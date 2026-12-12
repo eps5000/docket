@@ -3,6 +3,9 @@ import type { Env, Hono } from 'hono';
 import { defineRoute, type RouteDeps } from '../define.js';
 
 export function workersRoutes<E extends Env>(api: Hono<E>, deps: RouteDeps): void {
+  defineRoute(api, 'workers.list', deps, ({ read, query, services }) =>
+    services.workerMachines.workers(read, query.project),
+  );
   defineRoute(api, 'workers.machines', deps, ({ read, query, services }) =>
     services.workerMachines.machines(read, query.project),
   );

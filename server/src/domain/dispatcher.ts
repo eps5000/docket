@@ -1,0 +1,753 @@
+/** DKT-442: deterministic worker admission. Planning has no I/O or side effects. */
+import type { Config } from '../config.js';
+import type { Db } from '../db/client.js';
+import { newId } from './ids.js';
+import { BlockIndex } from './model.js';
+import { readyStates, transitiveUnlocks } from './next-work.js';
+import { projectPauses } from './project-pause.js';
+import { resolveSwitches } from './workflow-switches.js';
+import { SYSTEM_ACTOR, type WritePath } from './write.js';
+import { workerMachinesService } from './worker-machines.js';
+
+export interface DispatchState {
+  now: string;
+  host_limit: number;
+  epic_limit: number;
+  projects: {
+    key: string;
+    started_by: 'orca' | 'docket';
+    total_workers: number | null;
+    held: boolean;
+    paused: boolean;
+    role_agents: Record<string, string>;
+    fallback?: string[];
+    epic_run_cap?: number;
+    memory_threshold_mb: number | null;
+  }[];
+  epics: { id: string; project: string; rank: number | null; held: boolean; paused: boolean }[];
+  tickets: {
+    id: string;
+    project: string;
+    epic: string | null;
+    title: string;
+    role: string;
+    priority: number;
+    unlocks: number;
+    created_at: string;
+    parts: string[];
+    machine_ids?: string[];
+  }[];
+  active: {
+    item_id: string;
+    project: string;
+    epic: string | null;
+    role: string;
+    state: string;
+    machine_id: string | null;
+    parts: string[];
+  }[];
+  machines: {
+    id: string;
+    name: string;
+    project: string | null;
+    kind: 'local' | 'ssh' | 'box';
+    sort: number;
+    slots: number | null;
+    state: string;
+    free_memory_mb: number | null;
+  }[];
+  facts: {
+    kind: 'github' | 'agent_limit';
+    key: string;
+    remaining?: number;
+    reset_at: string | null;
+  }[];
+}
+
+export interface DispatchPlan {
+  starts: {
+    item_id: string;
+    project: string;
+    epic: string | null;
+    role: string;
+    machine_id: string;
+    agent: string;
+    reason: string;
+  }[];
+  waits: { item_id: string; project: string; epic: string | null; role: string; reason: string }[];
+}
+
+const openKey = (id: string, role: string) => `${id}\0${role}`;
+const inUse = (map: Map<string, number>, key: string | null) => (key ? (map.get(key) ?? 0) : 0);
+const add = (map: Map<string, number>, key: string | null) => {
+  if (key) map.set(key, inUse(map, key) + 1);
+};
+const validLimit = (fact: DispatchState['facts'][number], now: string) =>
+  !fact.reset_at || fact.reset_at > now;
+const resetWords = (value: string | null) =>
+  value ? ` until ${new Date(value).toISOString().slice(11, 16)} UTC` : '';
+
+/** Every candidate receives one start or one reason, in stable dispatch order. */
+export function planDispatch(state: DispatchState): DispatchPlan {
+  const projects = new Map(state.projects.map((p) => [p.key, p]));
+  const epics = new Map(state.epics.map((e) => [e.id, e]));
+  const machines = [...state.machines].sort(
+    (a, b) =>
+      a.sort - b.sort ||
+      (a.kind === 'local' ? -1 : b.kind === 'local' ? 1 : 0) ||
+      a.id.localeCompare(b.id),
+  );
+  const facts = new Map(
+    state.facts.filter((f) => validLimit(f, state.now)).map((f) => [`${f.kind}\0${f.key}`, f]),
+  );
+  const github = state.facts.find(
+    (f) =>
+      f.kind === 'github' &&
+      validLimit(f, state.now) &&
+      typeof f.remaining === 'number' &&
+      f.remaining < 500,
+  );
+  const projectUse = new Map<string, number>();
+  const epicUse = new Map<string, number>();
+  const machineUse = new Map<string, number>();
+  const occupied = new Map<string, string>();
+  const open = new Set<string>();
+  const parked = new Set<string>();
+  let hostUse = 0;
+  for (const row of state.active) {
+    const key = openKey(row.item_id, row.role);
+    open.add(key);
+    if (row.state === 'parked') {
+      parked.add(key);
+      continue;
+    }
+    if (row.role !== 'producer') {
+      hostUse++;
+      add(projectUse, row.project);
+      add(epicUse, row.epic);
+      add(machineUse, row.machine_id);
+    }
+    for (const part of row.parts) {
+      const key = `${row.project}\0${part}`;
+      if (!occupied.has(key)) occupied.set(key, row.item_id);
+    }
+  }
+  const ordered = [...state.tickets].sort(
+    (a, b) =>
+      (epics.get(a.epic ?? '')?.rank ?? Number.MAX_SAFE_INTEGER) -
+        (epics.get(b.epic ?? '')?.rank ?? Number.MAX_SAFE_INTEGER) ||
+      a.priority - b.priority ||
+      b.unlocks - a.unlocks ||
+      a.created_at.localeCompare(b.created_at) ||
+      a.id.localeCompare(b.id),
+  );
+  const starts: DispatchPlan['starts'] = [];
+  const waits: DispatchPlan['waits'] = [];
+  for (const t of ordered) {
+    const key = openKey(t.id, t.role);
+    if (open.has(key)) {
+      if (parked.has(key))
+        waits.push({
+          item_id: t.id,
+          project: t.project,
+          epic: t.epic,
+          role: t.role,
+          reason: 'Worker parked',
+        });
+      continue;
+    }
+    const p = projects.get(t.project);
+    const e = epics.get(t.epic ?? '');
+    let reason: string | null = null;
+    if (!p || p.started_by === 'orca') reason = 'Orca starts workers for this project';
+    else if (p.paused) reason = 'Project paused';
+    else if (p.held) reason = 'Project held';
+    else if (e?.paused) reason = 'Epic paused';
+    else if (e?.held) reason = 'Epic held';
+    else if (github) reason = `Starts wait for GitHub's limit${resetWords(github.reset_at)}`;
+    const conflict = reason
+      ? null
+      : t.parts.map((part) => occupied.get(`${t.project}\0${part}`)).find(Boolean);
+    if (!reason && conflict) reason = `Waits for ${conflict} (same files)`;
+    if (
+      !reason &&
+      p &&
+      (p.total_workers === null
+        ? hostUse >= state.host_limit
+        : inUse(projectUse, p.key) >= p.total_workers)
+    )
+      reason = 'Waiting for a free slot';
+    if (!reason && t.epic && inUse(epicUse, t.epic) >= (p?.epic_run_cap ?? state.epic_limit))
+      reason = 'Waiting for a free slot';
+    const candidates = p
+      ? [p.role_agents[t.role], ...(p.fallback ?? [])].filter((v): v is string => !!v)
+      : [];
+    const agent = candidates.find((candidate) => !facts.has(`agent_limit\0${candidate}`));
+    if (!reason && !agent) reason = `No working agent for ${t.role}s`;
+    let chosen: DispatchState['machines'][number] | undefined;
+    let memory: DispatchState['machines'][number] | undefined;
+    if (!reason && p)
+      for (const m of machines) {
+        if (
+          (m.project && m.project !== p.key) ||
+          (t.machine_ids && !t.machine_ids.includes(m.id)) ||
+          m.state === 'not_working'
+        )
+          continue;
+        if (inUse(machineUse, m.id) >= (m.slots ?? p.total_workers ?? state.host_limit)) continue;
+        if (
+          p.memory_threshold_mb !== null &&
+          (m.free_memory_mb === null || m.free_memory_mb < p.memory_threshold_mb)
+        ) {
+          memory ??= m;
+          continue;
+        }
+        chosen = m;
+        break;
+      }
+    if (!reason && !chosen)
+      reason = memory ? `Waits for free memory on ${memory.name}` : 'Waiting for a free slot';
+    if (reason) {
+      waits.push({ item_id: t.id, project: t.project, epic: t.epic, role: t.role, reason });
+      continue;
+    }
+    starts.push({
+      item_id: t.id,
+      project: t.project,
+      epic: t.epic,
+      role: t.role,
+      machine_id: chosen!.id,
+      agent: agent!,
+      reason: chosen!.state === 'unknown' ? 'Runner not connected' : 'Ready, free slot',
+    });
+    open.add(openKey(t.id, t.role));
+    hostUse++;
+    add(projectUse, t.project);
+    add(epicUse, t.epic);
+    add(machineUse, chosen!.id);
+    for (const part of t.parts) occupied.set(`${t.project}\0${part}`, t.id);
+  }
+  return { starts, waits };
+}
+
+type DbTicket = {
+  id: string;
+  project_key: string;
+  epic_id: string | null;
+  title: string;
+  type: string;
+  priority: number;
+  created_at: string;
+};
+type DbActive = {
+  item_id: string;
+  project_key: string;
+  epic_id: string | null;
+  role: string;
+  state: string;
+  machine_id: string | null;
+};
+type DbMachine = {
+  id: string;
+  name: string;
+  project_key: string | null;
+  kind: 'local' | 'ssh' | 'box';
+  sort: number;
+  slots: number | null;
+  state: string;
+  facts_json: string;
+};
+
+/** One bounded snapshot; no event-history scan. Ready eligibility reuses Work's rule. */
+export function dispatchState(db: Db, config: Config, now: string): DispatchState {
+  const sql = db.sqlite;
+  const paused = projectPauses(db);
+  const settings = sql.prepare('SELECT * FROM worker_settings').all() as {
+    project_key: string;
+    started_by: 'orca' | 'docket';
+    total_workers: number | null;
+    held: number;
+    role_agents_json: string;
+    memory_threshold_mb: number | null;
+  }[];
+  const chats = new Map(
+    (
+      sql.prepare('SELECT project_key, fallback_json FROM chat_settings').all() as {
+        project_key: string;
+        fallback_json: string;
+      }[]
+    ).map((r) => [r.project_key, JSON.parse(r.fallback_json) as string[]]),
+  );
+  const projects = settings.map((r) => ({
+    key: r.project_key,
+    started_by: r.started_by,
+    total_workers: r.total_workers,
+    held: !!r.held,
+    paused: paused.has(r.project_key),
+    role_agents: JSON.parse(r.role_agents_json) as Record<string, string>,
+    fallback: chats.get(r.project_key) ?? [],
+    epic_run_cap: resolveSwitches(db, r.project_key, { epicRunCap: config.epicRunCap }).epic_run_cap
+      .value,
+    memory_threshold_mb: r.memory_threshold_mb,
+  }));
+  const epics = (
+    sql
+      .prepare(
+        `SELECT i.id, i.project_key, i.status, h.held, e.rank FROM items i LEFT JOIN worker_epic_holds h ON h.item_id = i.id LEFT JOIN roadmap_entries e ON e.epic_id = i.id WHERE i.type = 'Epic' AND i.archived_at IS NULL`,
+      )
+      .all() as {
+      id: string;
+      project_key: string;
+      status: string;
+      held: number | null;
+      rank: number | null;
+    }[]
+  ).map((r) => ({
+    id: r.id,
+    project: r.project_key,
+    rank: r.rank,
+    held: !!r.held,
+    paused: !['ready', 'progress', 'review'].includes(r.status),
+  }));
+  const raw = sql
+    .prepare(
+      `SELECT id, project_key, epic_id, title, type, priority, created_at FROM items WHERE status = 'ready' AND type != 'Epic' AND archived_at IS NULL`,
+    )
+    .all() as DbTicket[];
+  const index = new BlockIndex(db);
+  const ready = readyStates(
+    db,
+    index,
+    raw.map((r) => r.id),
+    { ignorePause: true },
+  );
+  const eligible = raw.filter((r) => ready.get(r.id)?.startable);
+  const active = sql
+    .prepare(
+      `SELECT d.item_id, d.project_key, i.epic_id, d.role, d.state, d.machine_id FROM dispatches d JOIN items i ON i.id = d.item_id WHERE d.state NOT IN ('ended','lost')`,
+    )
+    .all() as DbActive[];
+  const openRuns = sql
+    .prepare(
+      `SELECT r.item_id, i.project_key, i.epic_id FROM runs r JOIN items i ON i.id = r.item_id WHERE r.is_lead = 1 AND r.state IN ('open','needs_input') AND i.type != 'Epic'`,
+    )
+    .all() as { item_id: string; project_key: string; epic_id: string | null }[];
+  const activeItems = new Set(active.map((r) => r.item_id));
+  for (const r of openRuns)
+    if (!activeItems.has(r.item_id))
+      active.push({ ...r, role: 'implementer', state: 'working', machine_id: null });
+  const parts = new Map<string, string[]>();
+  for (const row of sql.prepare('SELECT item_id, part_key FROM item_shared_changes').all() as {
+    item_id: string;
+    part_key: string;
+  }[]) {
+    const list = parts.get(row.item_id) ?? [];
+    list.push(row.part_key);
+    parts.set(row.item_id, list);
+  }
+  const machines = (
+    sql
+      .prepare(
+        'SELECT id, name, project_key, kind, sort, slots, state, facts_json FROM worker_machines',
+      )
+      .all() as DbMachine[]
+  ).map((r) => {
+    const facts = JSON.parse(r.facts_json) as { free_memory_mb?: number };
+    return {
+      id: r.id,
+      name: r.name,
+      project: r.project_key,
+      kind: r.kind,
+      sort: r.sort,
+      slots: r.slots,
+      state: r.state,
+      free_memory_mb: facts.free_memory_mb ?? null,
+    };
+  });
+  const capacity = (
+    sql.prepare('SELECT kind, key, value_json, reset_at FROM capacity_facts').all() as {
+      kind: 'github' | 'agent_limit';
+      key: string;
+      value_json: string;
+      reset_at: string | null;
+    }[]
+  ).map((r) => ({
+    kind: r.kind,
+    key: r.key,
+    remaining: (JSON.parse(r.value_json) as { remaining?: number }).remaining,
+    reset_at: r.reset_at,
+  }));
+  return {
+    now,
+    host_limit: config.runAdmission,
+    epic_limit: config.epicRunCap,
+    projects,
+    epics,
+    tickets: eligible.map((r) => ({
+      id: r.id,
+      project: r.project_key,
+      epic: r.epic_id,
+      title: r.title,
+      role: 'implementer',
+      priority: r.priority,
+      unlocks: transitiveUnlocks(index, r.id, (id) => index.type(id) !== 'Epic'),
+      created_at: r.created_at,
+      parts: parts.get(r.id) ?? [],
+    })),
+    active: active.map((r) => ({
+      item_id: r.item_id,
+      project: r.project_key,
+      epic: r.epic_id,
+      role: r.role,
+      state: r.state,
+      machine_id: r.machine_id,
+      parts: parts.get(r.item_id) ?? [],
+    })),
+    machines,
+    facts: capacity,
+  };
+}
+
+/** Called inside the pass transaction, once for the entire shared host. */
+function ensureThisPc(
+  w: Parameters<WritePath['run']>[1] extends (ctx: infer C) => unknown ? C : never,
+): void {
+  const existing = w.db.sqlite
+    .prepare("SELECT id FROM worker_machines WHERE kind = 'local' AND project_key IS NULL LIMIT 1")
+    .get();
+  if (existing) return;
+  const id = newId('wm');
+  w.insert('worker_machines', {
+    id,
+    project_key: null,
+    name: 'This PC',
+    kind: 'local',
+    config_json: '{}',
+    slots: null,
+    sort: 0,
+    hourly_price_usd: null,
+    weekly_cap_usd: null,
+    state: 'unknown',
+    facts_json: '{}',
+    last_seen: null,
+    version: 1,
+  });
+  w.event({
+    type: 'worker.updated',
+    summary: 'Docket added This PC',
+    objects: [{ kind: 'worker_machine', id }],
+    data: { machine: { id, version: 1 } },
+  });
+}
+
+/** Serialized by SQLite's immediate write transaction; the unique open-role index is the final guard. */
+export function runDispatcherPass(write: WritePath, config: Config): DispatchPlan {
+  return write.run(
+    { actor: SYSTEM_ACTOR, operation: 'dispatcher.pass', args: {}, idempotencyOnNoop: false },
+    (w) => {
+      const activeProject = w.db.sqlite
+        .prepare("SELECT 1 FROM worker_settings WHERE started_by = 'docket' LIMIT 1")
+        .get();
+      if (!activeProject) return { starts: [], waits: [] };
+      ensureThisPc(w);
+      const plan = planDispatch(dispatchState(w.db, config, w.now));
+      const openRole = w.db.sqlite.prepare(
+        "SELECT 1 FROM dispatches WHERE item_id = ? AND role = ? AND state NOT IN ('ended','lost') LIMIT 1",
+      );
+      for (const row of plan.starts) {
+        // Keep a stale or malformed candidate from aborting starts for the other tickets.
+        if (openRole.get(row.item_id, row.role)) continue;
+        const id = newId('dp');
+        w.insert('dispatches', {
+          id,
+          project_key: row.project,
+          item_id: row.item_id,
+          role: row.role,
+          run_id: null,
+          machine_id: row.machine_id,
+          box_name: null,
+          agent: row.agent,
+          model: null,
+          state: 'queued',
+          reason: row.reason,
+          brief_document_version_id: null,
+          requested_by: 'docket',
+          restarts: 0,
+          created_at: w.now,
+          ended_at: null,
+          end_reason: null,
+          version: 1,
+        });
+        w.event({
+          type: 'worker.updated',
+          summary: 'Docket queued a worker',
+          item_id: row.item_id,
+          project_key: row.project,
+          objects: [{ kind: 'dispatch', id }],
+          data: { dispatch: { id, item_id: row.item_id, role: row.role, state: 'queued' } },
+        });
+      }
+      return plan;
+    },
+  ).result;
+}
+
+/** The owner view shares the planner's wait reasons and exposes hold versions for owner writes. */
+export function readWorkers(db: Db, config: Config, now: string, project?: string) {
+  const state = dispatchState(db, config, now);
+  const plan = planDispatch(state);
+  const sql = db.sqlite;
+  const occupied = new Map<string, number>();
+  for (const active of state.active)
+    if (active.machine_id)
+      occupied.set(active.machine_id, (occupied.get(active.machine_id) ?? 0) + 1);
+  const machines = workerMachinesService
+    .machines({ db, actor: SYSTEM_ACTOR, now }, project)
+    .machines.map((m) => ({ ...m, used_slots: occupied.get(m.id) ?? 0 }));
+  const leadRuns = new Map(
+    (
+      sql
+        .prepare(
+          "SELECT item_id, client, state, last_signal_at FROM runs WHERE is_lead = 1 AND state IN ('open','needs_input','parked') AND item_id IN (SELECT id FROM items WHERE type = 'Epic')",
+        )
+        .all() as { item_id: string; client: string; state: string; last_signal_at: string }[]
+    ).map((r) => [r.item_id, r]),
+  );
+  const week = new Date(now);
+  const day = week.getUTCDay();
+  week.setUTCDate(week.getUTCDate() - ((day + 6) % 7));
+  week.setUTCHours(0, 0, 0, 0);
+  const weekStart = week.toISOString();
+  const weekCosts = new Map(
+    (
+      sql
+        .prepare(
+          `SELECT i.epic_id, coalesce(sum(d.cost_usd),0) AS amount FROM dispatches d JOIN items i ON i.id = d.item_id WHERE d.created_at >= ? AND (? IS NULL OR d.project_key = ?) GROUP BY i.epic_id`,
+        )
+        .all(weekStart, project ?? null, project ?? null) as {
+        epic_id: string | null;
+        amount: number;
+      }[]
+    ).map((r) => [r.epic_id, r.amount]),
+  );
+  const epics = sql
+    .prepare(
+      `SELECT i.id, i.project_key, i.title, i.producer, coalesce(h.held, 0) AS held, coalesce(h.version, 1) AS hold_version
+    FROM items i LEFT JOIN worker_epic_holds h ON h.item_id = i.id
+    WHERE i.type = 'Epic' AND i.archived_at IS NULL AND i.status NOT IN ('done','canceled')
+    ORDER BY i.id`,
+    )
+    .all() as {
+    id: string;
+    project_key: string;
+    title: string;
+    producer: string | null;
+    held: number;
+    hold_version: number;
+  }[];
+  const groups = epics
+    .filter((e) => !project || e.project_key === project)
+    .map((e) => ({
+      epic_id: e.id,
+      project: e.project_key,
+      title: e.title,
+      producer_label: e.producer,
+      held: !!e.held,
+      hold_version: e.hold_version,
+      week_cost_usd: weekCosts.get(e.id) ?? 0,
+      rows: [
+        {
+          role: 'producer',
+          item_id: e.id,
+          dispatch_id: null,
+          run_id: null,
+          machine_id: null,
+          agent: leadRuns.get(e.id)?.client ?? null,
+          model: null,
+          state:
+            leadRuns.get(e.id)?.state === 'parked'
+              ? 'parked'
+              : leadRuns.has(e.id)
+                ? 'working'
+                : 'waiting',
+          reason: null,
+          elapsed_ms: null,
+          last_output: null,
+          last_output_at: null,
+          last_write_at: leadRuns.get(e.id)?.last_signal_at ?? null,
+          restarts: 0,
+          box_hours: null,
+          cost_usd: null,
+        },
+      ] as {
+        role: string;
+        item_id: string;
+        dispatch_id: string | null;
+        run_id: string | null;
+        machine_id: string | null;
+        agent: string | null;
+        model: string | null;
+        state: string;
+        reason: string | null;
+        elapsed_ms: number | null;
+        last_output: string | null;
+        last_output_at: string | null;
+        last_write_at: string | null;
+        restarts: number;
+        box_hours: number | null;
+        cost_usd: number | null;
+      }[],
+    }));
+  const byEpic = new Map(groups.map((g) => [g.epic_id, g]));
+  const noEpic = {
+    epic_id: null as string | null,
+    project: project ?? 'all',
+    title: 'No epic',
+    producer_label: null,
+    held: false,
+    hold_version: 1,
+    week_cost_usd: weekCosts.get(null) ?? 0,
+    rows: [] as (typeof groups)[number]['rows'],
+  };
+  const dispatches = sql
+    .prepare(
+      `SELECT d.id, d.item_id, d.project_key, i.epic_id, d.role, d.run_id, d.machine_id, d.agent, d.model, d.state, d.reason,
+        d.created_at, d.last_output, d.last_output_at, d.last_write_at, d.restarts, d.box_hours, d.cost_usd
+    FROM dispatches d JOIN items i ON i.id = d.item_id WHERE d.state NOT IN ('ended','lost') ORDER BY d.created_at, d.id`,
+    )
+    .all() as {
+    id: string;
+    item_id: string;
+    project_key: string;
+    epic_id: string | null;
+    role: string;
+    run_id: string | null;
+    machine_id: string | null;
+    agent: string | null;
+    model: string | null;
+    state: string;
+    reason: string;
+    created_at: string;
+    last_output: string | null;
+    last_output_at: string | null;
+    last_write_at: string | null;
+    restarts: number;
+    box_hours: number | null;
+    cost_usd: number | null;
+  }[];
+  for (const d of dispatches) {
+    if (project && d.project_key !== project) continue;
+    (d.epic_id ? (byEpic.get(d.epic_id)?.rows ?? noEpic.rows) : noEpic.rows).push({
+      role: d.role,
+      item_id: d.item_id,
+      dispatch_id: d.id,
+      run_id: d.run_id,
+      machine_id: d.machine_id,
+      agent: d.agent,
+      model: d.model,
+      state: d.state,
+      reason: d.reason,
+      elapsed_ms: Math.max(0, Date.parse(now) - Date.parse(d.created_at)),
+      last_output: d.last_output,
+      last_output_at: d.last_output_at,
+      last_write_at: d.last_write_at,
+      restarts: d.restarts,
+      box_hours: d.box_hours,
+      cost_usd: d.cost_usd,
+    });
+  }
+  const queued = dispatches
+    .filter((d) => d.state === 'queued' && (!project || d.project_key === project))
+    .map((d) => ({
+      item_id: d.item_id,
+      project: d.project_key,
+      epic: d.epic_id,
+      role: d.role,
+      reason:
+        d.reason === 'Runner not connected'
+          ? d.reason
+          : d.machine_id
+            ? `Queued for ${state.machines.find((m) => m.id === d.machine_id)?.name ?? 'a machine'}`
+            : 'Queued for a machine',
+    }));
+  const cost = sql
+    .prepare(
+      'SELECT coalesce(sum(cost_usd), 0) AS amount FROM dispatches WHERE created_at >= ? AND (? IS NULL OR project_key = ?)',
+    )
+    .get(weekStart, project ?? null, project ?? null) as { amount: number };
+  const providerCosts = sql
+    .prepare(
+      `SELECT d.machine_id, coalesce(sum(d.cost_usd),0) AS amount FROM dispatches d JOIN worker_machines m ON m.id = d.machine_id WHERE m.kind = 'box' AND d.created_at >= ? AND (? IS NULL OR d.project_key = ?) GROUP BY d.machine_id`,
+    )
+    .all(weekStart, project ?? null, project ?? null) as { machine_id: string; amount: number }[];
+  const lastRunner = sql.prepare('SELECT max(last_seen_at) AS at FROM chat_runners').get() as {
+    at: string | null;
+  };
+  return {
+    machines,
+    groups: [...groups, noEpic],
+    waiting: [...queued, ...plan.waits.filter((w) => !project || w.project === project)],
+    week_cost_usd: cost.amount,
+    weekly_provider_costs: providerCosts.map((c) => ({
+      machine_id: c.machine_id,
+      cost_usd: c.amount,
+    })),
+    runner: {
+      state:
+        lastRunner.at && Date.parse(now) - Date.parse(lastRunner.at) < 90_000
+          ? ('working' as const)
+          : ('off' as const),
+      last_seen_at: lastRunner.at,
+    },
+  };
+}
+
+/** Ready, capacity, settings and run events debounce to one pass; a periodic scan recovers missed signals. */
+export function startDispatcher(
+  write: WritePath,
+  config: Config,
+  bus: {
+    on(event: 'change', listener: () => void): unknown;
+    off(event: 'change', listener: () => void): unknown;
+  },
+  onError: (error: unknown) => void,
+): () => void {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  let running = false;
+  let again = false;
+  const pass = () => {
+    if (running) {
+      again = true;
+      return;
+    }
+    running = true;
+    try {
+      runDispatcherPass(write, config);
+    } catch (error) {
+      onError(error);
+    } finally {
+      running = false;
+      if (again) {
+        again = false;
+        schedule();
+      }
+    }
+  };
+  const schedule = () => {
+    if (timer) return;
+    timer = setTimeout(() => {
+      timer = null;
+      pass();
+    }, 2_000);
+    timer.unref();
+  };
+  bus.on('change', schedule);
+  const interval = setInterval(pass, 60_000);
+  interval.unref();
+  schedule();
+  return () => {
+    if (timer) clearTimeout(timer);
+    clearInterval(interval);
+    bus.off('change', schedule);
+  };
+}

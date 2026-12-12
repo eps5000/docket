@@ -49,6 +49,7 @@ import {
  * install-shell.test.ts and push-root.test.ts).
  */
 const B2_ROUTES: readonly RouteId[] = [
+  'workers.list',
   'workers.machines',
   'workers.createMachine',
   'workers.updateMachine',
@@ -296,6 +297,7 @@ const TOKEN = 'A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8S9t0-_x';
 
 /** A valid request for every route. */
 const VALID: Record<RouteId, Req> = {
+  'workers.list': { query: { project: 'RCP' } },
   'workers.machines': { query: { project: 'RCP' } },
   'workers.createMachine': {
     body: {

@@ -110,6 +110,7 @@ describe('the service stubs', () => {
   const IMPLEMENTED: Record<string, readonly string[]> = {
     workerMachines: [
       'machines',
+      'workers',
       'createMachine',
       'updateMachine',
       'settings',
