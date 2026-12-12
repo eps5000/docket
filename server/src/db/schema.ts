@@ -2654,6 +2654,7 @@ export const chats = sqliteTable(
     session_agent: text('session_agent'),
     status: text('status').notNull().default('idle'),
     totals_json: text('totals_json').notNull().default('{}'),
+    last_read_message_id: text('last_read_message_id'),
     version: version(),
     ...timestamps,
   },

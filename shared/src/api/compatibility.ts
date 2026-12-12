@@ -158,7 +158,13 @@ export const API_COMPATIBILITY_HISTORY: readonly {
   },
   {
     version: 1,
-    digest: 'b37eb8cc0ee7fcc420a57ea6a08250a732ce6b540e3404790f63f5d4bd56f65b',
+    digest: 'e30b87635f7672b8d9d8957b9326af61921bcfe1b4039e63e804a181047f47ae',
+    compatible_reason:
+      'DKT-434 adds a lightweight chat status read and owner agent and read-marker mutations. Existing chat requests keep their meaning; older clients do not call the new routes.',
+  },
+  {
+    version: 1,
+    digest: '89f4afa311c5176f6fc13f4fa86b111ff24faf43472f3f5a85f3be6e3e1390bf',
     compatible_reason:
       'DKT-427 adds an optional output sequence to the host chat claim response for resumed waiting turns. Existing host and owner requests retain their meaning; older hosts ignore the additional response field.',
   },
