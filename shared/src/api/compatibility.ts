@@ -180,6 +180,12 @@ export const API_COMPATIBILITY_HISTORY: readonly {
     compatible_reason:
       'DKT-406 adds an optional stalled string to Roadmap rows and a stalled_chain problem kind. The epic roll-up stalled member was already optional. Existing owner actions, badge counts and older route fields retain their meaning.',
   },
+  {
+    version: 1,
+    digest: '7fd246ee2286553e8e7e4f8e3f7f633077fae6f4b88557033372d344bc64de5e',
+    compatible_reason:
+      'DKT-442 adds the Workers owner read and nullable local-machine slots for the default This PC row, combined with the DKT-406 Roadmap additions on main. Existing clients have no Workers screen and continue using their prior routes; no MCP tool changes.',
+  },
 ];
 
 export const API_COMPATIBILITY_VERSION = API_COMPATIBILITY_HISTORY.at(-1)!.version;

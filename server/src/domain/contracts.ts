@@ -1351,7 +1351,9 @@ export interface EpicPlanningService {
 export interface Services {
   chats: typeof chatsService;
   chatTurns: typeof chatTurnsService;
-  workerMachines: typeof workerMachinesService;
+  workerMachines: typeof workerMachinesService & {
+    workers(r: ReadContext, project?: string): RouteResult<'workers.list'>;
+  };
   known: ReturnType<typeof createKnownService>;
   items: ItemsService;
   runs: RunsService;

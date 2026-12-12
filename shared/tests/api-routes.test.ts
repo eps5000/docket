@@ -71,6 +71,7 @@ const EXPECTED = [
   'GET /api/projects/:key/chat-settings',
   'PUT /api/projects/:key/chat-settings',
   // DKT-441: owner worker storage and holds.
+  'GET /api/workers',
   'GET /api/worker-machines',
   'POST /api/worker-machines',
   'PUT /api/worker-machines/:id',
@@ -287,7 +288,7 @@ describe('the route table', () => {
     const labels = ROUTE_IDS.map((id) => routeLabel(API_ROUTES[id]));
     expect(new Set(labels).size).toBe(labels.length);
     expect([...labels].sort()).toEqual([...EXPECTED].sort());
-    expect(labels).toHaveLength(195);
+    expect(labels).toHaveLength(196);
   });
 
   it('puts each route in a known group, and every group has a route', () => {
