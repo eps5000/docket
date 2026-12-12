@@ -1,0 +1,585 @@
+/** Turn execution state shared by the host adapter and owner chat routes. */
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import { ToolError } from '@docket/shared';
+import type { ReadContext } from './contracts.js';
+import type { WriteContext } from './write.js';
+import { newId } from './ids.js';
+import { sanitizeAgentText, type ChatRow, type ChatTurn } from './chats.js';
+
+const LEASE_MS = 10 * 60_000;
+const MAX_OUTPUT_BYTES = 32 * 1024;
+type TurnRow = ChatTurn & {
+  output_sequence: number;
+  output_hash: string | null;
+  lease_token_hash: string | null;
+  output_last_at: string | null;
+  retry_count: number;
+  retry_of: string | null;
+  outcome: string | null;
+  reset_at: string | null;
+};
+type SettingsInput = {
+  agent: string | null;
+  model: string | null;
+  fallback: string[];
+  access: 'full' | 'read_docket';
+  wakes_per_hour: number;
+};
+type RunnerAgent = {
+  name: string;
+  state: string;
+  starts?: boolean;
+  signed_in?: boolean | null;
+  last_seen_at?: string;
+  version?: string | null;
+  start?: string | null;
+  sign_in?: string | null;
+};
+
+function turn(w: WriteContext, id: string): TurnRow {
+  const row = w.db.sqlite.prepare('SELECT * FROM chat_turns WHERE id = ?').get(id) as
+    TurnRow | undefined;
+  if (!row) throw new ToolError('not_found', 'No chat turn has that ID.');
+  return row;
+}
+function chat(w: WriteContext, id: string): ChatRow {
+  const row = w.db.sqlite.prepare('SELECT * FROM chats WHERE id = ?').get(id) as
+    ChatRow | undefined;
+  if (!row) throw new ToolError('not_found', 'No stored chat has that ID.');
+  return row;
+}
+function ensureChat(w: WriteContext, id: string): ChatRow {
+  const stored = w.db.sqlite.prepare('SELECT * FROM chats WHERE id = ?').get(id) as
+    ChatRow | undefined;
+  if (stored) return stored;
+  const advisor = /^ch_a_([A-Z]{2,5})$/.exec(id);
+  const epic = /^ch_e_([A-Z]{2,5}-[1-9][0-9]*)$/.exec(id);
+  if (!advisor && !epic) throw new ToolError('not_found', 'No chat has that ID.');
+  let projectKey: string;
+  let itemId: string | null = null;
+  let role = 'advisor';
+  if (advisor) {
+    projectKey = advisor[1]!;
+    settingsRow({ db: w.db, actor: w.actor, now: w.now }, projectKey);
+  } else {
+    const item = w.db.sqlite
+      .prepare("SELECT id, project_key, status FROM items WHERE id = ? AND type = 'Epic'")
+      .get(epic![1]) as { id: string; project_key: string; status: string } | undefined;
+    if (!item) throw new ToolError('not_found', 'No epic has that chat.');
+    projectKey = item.project_key;
+    settingsRow({ db: w.db, actor: w.actor, now: w.now }, projectKey);
+    itemId = item.id;
+    role = ['inbox', 'planning'].includes(item.status) ? 'planner' : 'producer';
+  }
+  w.insert('chats', {
+    id,
+    project_key: projectKey,
+    scope: advisor ? 'advisor' : 'epic',
+    item_id: itemId,
+    role,
+    agent: null,
+    model: null,
+    agent_session_id: null,
+    session_agent: null,
+    status: 'queued',
+    totals_json: '{}',
+    version: 1,
+  });
+  return chat(w, id);
+}
+function event(
+  w: WriteContext,
+  row: ChatRow,
+  before: TurnRow | null,
+  after: TurnRow,
+  summary: string,
+  message?: { old: { id: string; turn_id: string } | null; new: { id: string; turn_id: string } },
+): void {
+  const changed = w.require('chats', row.id) as unknown as ChatRow;
+  w.event({
+    type: 'chat.updated',
+    summary,
+    project_key: row.project_key,
+    objects: [{ kind: 'chat', id: row.id }],
+    data: {
+      chat: {
+        old: { id: row.id, status: row.status, version: row.version },
+        new: { id: changed.id, status: changed.status, version: changed.version },
+      },
+      message: message ?? { old: null, new: null },
+      turn: {
+        old: before && { id: before.id, state: before.state, version: before.version },
+        new: { id: after.id, state: after.state, version: after.version },
+      },
+    },
+  });
+}
+function currentStatus(w: WriteContext, id: string): string {
+  const active = w.db.sqlite
+    .prepare(
+      "SELECT state FROM chat_turns WHERE chat_id = ? AND state IN ('running','queued','waiting') ORDER BY CASE state WHEN 'running' THEN 0 WHEN 'queued' THEN 1 ELSE 2 END LIMIT 1",
+    )
+    .get(id) as { state: string } | undefined;
+  return active?.state ?? 'idle';
+}
+function running(w: WriteContext, row: TurnRow, leaseToken: string): TurnRow {
+  if (row.state !== 'running' || !row.lease_until || row.lease_until <= w.now)
+    throw new ToolError('conflict', 'This turn has no current lease; claim a queued turn.');
+  const expected = row.lease_token_hash;
+  const supplied = createHash('sha256').update(leaseToken).digest();
+  if (!expected || !timingSafeEqual(Buffer.from(expected, 'hex'), supplied))
+    throw new ToolError('forbidden', 'This runner does not hold the turn lease.');
+  return row;
+}
+function lease(now: string): string {
+  return new Date(Date.parse(now) + LEASE_MS).toISOString();
+}
+function agentMessage(w: WriteContext, row: TurnRow) {
+  return w.db.sqlite
+    .prepare(
+      "SELECT id, body, kind FROM chat_messages WHERE turn_id = ? AND author = 'agent' ORDER BY created_at DESC, id DESC LIMIT 1",
+    )
+    .get(row.id) as { id: string; body: string; kind: string } | undefined;
+}
+function settingsRow(r: ReadContext, key: string) {
+  const project = r.db.sqlite
+    .prepare('SELECT key FROM projects WHERE key = ? AND deleted_at IS NULL')
+    .get(key);
+  if (!project) throw new ToolError('not_found', 'No project has that key.');
+  const row = r.db.sqlite.prepare('SELECT * FROM chat_settings WHERE project_key = ?').get(key) as
+    | {
+        agent: string | null;
+        model: string | null;
+        fallback_json: string;
+        access: 'full' | 'read_docket';
+        wakes_per_hour: number;
+        version: number;
+      }
+    | undefined;
+  return {
+    agent: row?.agent ?? null,
+    model: row?.model ?? null,
+    fallback: JSON.parse(row?.fallback_json ?? '[]') as string[],
+    access: row?.access ?? 'full',
+    wakes_per_hour: row?.wakes_per_hour ?? 6,
+    version: row?.version ?? 0,
+  };
+}
+function runnerRow(r: ReadContext) {
+  const row = r.db.sqlite
+    .prepare(
+      "SELECT runner_version, agents_json, last_seen_at FROM chat_runners WHERE id = 'primary'",
+    )
+    .get() as { runner_version: string; agents_json: string; last_seen_at: string } | undefined;
+  return row
+    ? {
+        version: row.runner_version,
+        agents: JSON.parse(row.agents_json) as RunnerAgent[],
+        last_seen_at: row.last_seen_at,
+      }
+    : null;
+}
+
+export function queueTurn(
+  w: WriteContext,
+  chatId: string,
+  trigger: unknown,
+  options: { agent?: string | null; model?: string | null } = {},
+): TurnRow {
+  const existed = !!w.db.sqlite.prepare('SELECT 1 FROM chats WHERE id = ?').get(chatId);
+  const row = ensureChat(w, chatId);
+  const queued = w.db.sqlite
+    .prepare("SELECT * FROM chat_turns WHERE chat_id = ? AND state = 'queued'")
+    .get(chatId) as TurnRow | undefined;
+  if (queued) {
+    const triggers = JSON.parse(queued.trigger_json) as unknown[];
+    triggers.push(trigger);
+    w.update('chat_turns', queued.id, { trigger_json: JSON.stringify(triggers) });
+    w.update('chats', chatId, { status: row.status });
+    const after = turn(w, queued.id);
+    event(w, row, queued, after, 'Chat turn trigger joined');
+    return after;
+  }
+  const settings = settingsRow({ db: w.db, actor: w.actor, now: w.now }, row.project_key);
+  const value = {
+    id: newId('ct'),
+    chat_id: chatId,
+    trigger_json: JSON.stringify([trigger]),
+    agent: options.agent ?? row.agent ?? settings.agent,
+    model: options.model ?? row.model ?? settings.model,
+    state: 'queued',
+    wait_reason: null,
+    lease_until: null,
+    mcp_session_id: null,
+    usage_json: null,
+    cost_usd: null,
+    started_at: null,
+    ended_at: null,
+    output_sequence: 0,
+    output_hash: null,
+    output_last_at: null,
+    retry_count: 0,
+    retry_of: null,
+    outcome: null,
+    reset_at: null,
+    version: 1,
+  };
+  w.insert('chat_turns', value);
+  if (existed) w.update('chats', chatId, { status: 'queued' });
+  const after = turn(w, value.id);
+  event(w, row, null, after, 'Chat turn queued');
+  return after;
+}
+
+export const chatTurnsService = {
+  settings(r: ReadContext, key: string) {
+    return { settings: settingsRow(r, key), runner: runnerRow(r) };
+  },
+  saveSettings(w: WriteContext, key: string, input: SettingsInput, expectedVersion: number) {
+    if (w.actor.kind !== 'owner')
+      throw new ToolError('forbidden', 'Only the owner can change chat settings.');
+    const before = settingsRow({ db: w.db, actor: w.actor, now: w.now }, key);
+    if (before.version !== expectedVersion)
+      throw new ToolError('conflict', 'Chat settings changed since you read them.');
+    const runner = runnerRow({ db: w.db, actor: w.actor, now: w.now });
+    const working = new Set(
+      runner?.agents
+        .filter((a) => a.state === 'configured' || a.state === 'ready')
+        .map((a) => a.name) ?? [],
+    );
+    if (
+      (input.agent && !working.has(input.agent)) ||
+      input.fallback.some((name) => !working.has(name))
+    )
+      throw new ToolError('validation', 'Choose agents reported as working by the host runner.');
+    if (
+      new Set(input.fallback).size !== input.fallback.length ||
+      (input.agent && input.fallback.includes(input.agent))
+    )
+      throw new ToolError('validation', 'List distinct fallback agents after the primary agent.');
+    const row = w.db.sqlite.prepare('SELECT 1 FROM chat_settings WHERE project_key = ?').get(key);
+    if (row)
+      w.update('chat_settings', key, {
+        agent: input.agent,
+        model: input.model,
+        fallback_json: JSON.stringify(input.fallback),
+        access: input.access,
+        wakes_per_hour: input.wakes_per_hour,
+      });
+    else
+      w.insert('chat_settings', {
+        project_key: key,
+        agent: input.agent,
+        model: input.model,
+        fallback_json: JSON.stringify(input.fallback),
+        access: input.access,
+        wakes_per_hour: input.wakes_per_hour,
+        version: 1,
+      });
+    const after = settingsRow({ db: w.db, actor: w.actor, now: w.now }, key);
+    w.event({
+      type: 'chat.updated',
+      summary: 'Owner changed project chat settings',
+      project_key: key,
+      objects: [{ kind: 'project', id: key }],
+      data: { old: { version: before.version }, new: { version: after.version } },
+    });
+    return { settings: after };
+  },
+  heartbeat(w: WriteContext, version: string, agents: RunnerAgent[]) {
+    const row = w.db.sqlite.prepare("SELECT id FROM chat_runners WHERE id = 'primary'").get();
+    if (row)
+      w.update('chat_runners', 'primary', {
+        runner_version: version,
+        agents_json: JSON.stringify(agents),
+        last_seen_at: w.now,
+      });
+    else
+      w.insert('chat_runners', {
+        id: 'primary',
+        runner_version: version,
+        agents_json: JSON.stringify(agents),
+        last_seen_at: w.now,
+      });
+    w.event({
+      type: 'chat.updated',
+      summary: 'Chat runner reported configured agents',
+      objects: [],
+      data: { agents: agents.map((a) => a.name) },
+    });
+    return { ok: true };
+  },
+  /** Lease expiry is decided by Docket time, not a runner's clock. */
+  expire(w: WriteContext) {
+    const expired = w.db.sqlite
+      .prepare("SELECT * FROM chat_turns WHERE state = 'running' AND lease_until <= ?")
+      .all(w.now) as TurnRow[];
+    for (const old of expired) {
+      const parent = chat(w, old.chat_id);
+      w.update('chat_turns', old.id, {
+        state: 'interrupted',
+        outcome: 'interrupted',
+        wait_reason: 'Runner lease expired',
+        lease_until: null,
+        lease_token_hash: null,
+        ended_at: w.now,
+      });
+      w.update('chats', old.chat_id, {
+        status:
+          currentStatus(w, old.chat_id) === 'idle' ? 'interrupted' : currentStatus(w, old.chat_id),
+      });
+      event(w, parent, old, turn(w, old.id), 'Chat turn lease expired');
+    }
+    return expired.length;
+  },
+  wait(r: ReadContext) {
+    const row = r.db.sqlite
+      .prepare(
+        "SELECT t.*, c.project_key, c.scope, c.item_id, c.role, c.agent_session_id, c.session_agent, COALESCE(t.agent,s.agent) AS chosen_agent, COALESCE(t.model,s.model) AS chosen_model FROM chat_turns t JOIN chats c ON c.id = t.chat_id LEFT JOIN chat_settings s ON s.project_key = c.project_key WHERE t.state = 'queued' AND COALESCE(t.agent,s.agent) IS NOT NULL AND NOT EXISTS (SELECT 1 FROM chat_turns running WHERE running.chat_id = t.chat_id AND running.state = 'running') ORDER BY t.rowid LIMIT 1",
+      )
+      .get() as
+      | (TurnRow & {
+          project_key: string;
+          scope: string;
+          item_id: string | null;
+          role: string;
+          agent_session_id: string | null;
+          session_agent: string | null;
+          chosen_agent: string;
+          chosen_model: string | null;
+        })
+      | undefined;
+    return {
+      turn: row
+        ? {
+            id: row.id,
+            chat_id: row.chat_id,
+            project_key: row.project_key,
+            scope: row.scope,
+            item_id: row.item_id,
+            role: row.role,
+            trigger: JSON.parse(row.trigger_json),
+            agent: row.chosen_agent,
+            model: row.chosen_model,
+            agent_session_id: row.agent_session_id,
+            session_agent: row.session_agent,
+          }
+        : null,
+    };
+  },
+  claim(w: WriteContext, id: string) {
+    const old = turn(w, id);
+    const parent = chat(w, old.chat_id);
+    if (old.state !== 'queued') throw new ToolError('conflict', 'This turn is no longer queued.');
+    const other = w.db.sqlite
+      .prepare("SELECT 1 FROM chat_turns WHERE chat_id = ? AND state = 'running'")
+      .get(old.chat_id);
+    if (other) throw new ToolError('conflict', 'This chat already has a running turn.');
+    const settings = settingsRow({ db: w.db, actor: w.actor, now: w.now }, parent.project_key);
+    const agent = old.agent ?? settings.agent;
+    if (!agent)
+      throw new ToolError(
+        'conflict',
+        'Choose a working project chat agent before claiming this turn.',
+      );
+    const model = old.model ?? settings.model;
+    const leaseToken = randomBytes(32).toString('hex');
+    w.update('chat_turns', id, {
+      state: 'running',
+      agent,
+      model,
+      started_at: w.now,
+      lease_until: lease(w.now),
+      lease_token_hash: createHash('sha256').update(leaseToken).digest('hex'),
+    });
+    w.update('chats', old.chat_id, { status: 'running' });
+    const after = turn(w, id);
+    event(w, parent, old, after, 'Chat turn claimed by host');
+    return {
+      id,
+      chat_id: old.chat_id,
+      project_key: parent.project_key,
+      scope: parent.scope,
+      item_id: parent.item_id,
+      role: parent.role,
+      trigger: JSON.parse(old.trigger_json),
+      agent,
+      model,
+      agent_session_id: parent.agent_session_id,
+      session_agent: parent.session_agent,
+      lease_until: after.lease_until,
+      lease_token: leaseToken,
+      access: settings.access === 'full' ? 'full' : 'read',
+    };
+  },
+  session(
+    w: WriteContext,
+    id: string,
+    input: { mcp_session_id: string; agent_session_id: string; agent: string },
+    leaseToken: string,
+  ) {
+    const old = running(w, turn(w, id), leaseToken);
+    const parent = chat(w, old.chat_id);
+    if (
+      old.mcp_session_id === input.mcp_session_id &&
+      old.agent === input.agent &&
+      parent.agent_session_id === input.agent_session_id &&
+      parent.session_agent === input.agent
+    )
+      return { registered: true };
+    w.update('chat_turns', id, {
+      mcp_session_id: input.mcp_session_id,
+      agent: input.agent,
+      lease_until: lease(w.now),
+    });
+    w.update('chats', parent.id, {
+      agent_session_id: input.agent_session_id,
+      session_agent: input.agent,
+    });
+    event(w, parent, old, turn(w, id), 'Chat turn session registered');
+    return { registered: true };
+  },
+  output(
+    w: WriteContext,
+    id: string,
+    input: { sequence: number; text: string; kind: 'text' | 'line' },
+    leaseToken: string,
+  ) {
+    const old = running(w, turn(w, id), leaseToken);
+    const parent = chat(w, old.chat_id);
+    const hash = createHash('sha256').update(JSON.stringify(input)).digest('hex');
+    if (input.sequence === old.output_sequence) {
+      if (hash !== old.output_hash)
+        throw new ToolError('conflict', 'Output sequence was already used with different content.');
+      return { ack: input.sequence };
+    }
+    if (input.sequence !== old.output_sequence + 1)
+      throw new ToolError('conflict', 'Send the next output sequence.');
+    if (old.output_last_at && Date.parse(w.now) - Date.parse(old.output_last_at) < 500)
+      throw new ToolError('conflict', 'Wait at least 500 ms between output posts.');
+    if (Buffer.byteLength(input.text, 'utf8') > MAX_OUTPUT_BYTES)
+      throw new ToolError('validation', 'Output post is over 32 KB.');
+    const latest = agentMessage(w, old);
+    const existing = input.kind === 'text' && latest?.kind === 'text' ? latest : undefined;
+    const messageId = existing?.id ?? newId('cm');
+    if (existing)
+      w.update('chat_messages', existing.id, {
+        body: sanitizeAgentText(existing.body + input.text, (value) => w.maskAgentText(value)),
+      });
+    else
+      w.insert('chat_messages', {
+        id: messageId,
+        chat_id: old.chat_id,
+        author: 'agent',
+        turn_id: id,
+        kind: input.kind,
+        body: sanitizeAgentText(input.text, (value) => w.maskAgentText(value)),
+        ref_json: null,
+      });
+    w.update('chat_turns', id, {
+      output_sequence: input.sequence,
+      output_hash: hash,
+      output_last_at: w.now,
+      lease_until: lease(w.now),
+    });
+    w.update('chats', old.chat_id, { status: 'running' });
+    event(w, parent, old, turn(w, id), 'Agent posted chat output', {
+      old: existing ? { id: messageId, turn_id: id } : null,
+      new: { id: messageId, turn_id: id },
+    });
+    return { ack: input.sequence };
+  },
+  finish(
+    w: WriteContext,
+    id: string,
+    input: {
+      outcome: 'ok' | 'usage_limit' | 'signed_out' | 'failed' | 'interrupted';
+      agent?: string;
+      reset_at?: string;
+      reason?: string;
+      usage?: unknown;
+      cost_usd?: number | null;
+    },
+    leaseToken: string,
+  ) {
+    const old = running(w, turn(w, id), leaseToken);
+    const parent = chat(w, old.chat_id);
+    const state =
+      input.outcome === 'ok'
+        ? 'done'
+        : input.outcome === 'usage_limit'
+          ? 'waiting'
+          : input.outcome === 'interrupted'
+            ? 'interrupted'
+            : 'failed';
+    const reason =
+      input.outcome === 'usage_limit'
+        ? `${input.agent} usage limit${input.reset_at ? ` until ${input.reset_at}` : ''}`
+        : input.reason
+          ? w.maskAgentText(input.reason)
+          : input.outcome === 'signed_out'
+            ? 'Agent sign-in required'
+            : null;
+    w.update('chat_turns', id, {
+      state,
+      outcome: input.outcome,
+      wait_reason: reason,
+      reset_at: input.reset_at ?? null,
+      agent: input.agent ?? old.agent,
+      usage_json: input.usage == null ? null : JSON.stringify(input.usage),
+      cost_usd: input.cost_usd ?? null,
+      ended_at: w.now,
+      lease_until: null,
+      lease_token_hash: null,
+    });
+    const status = currentStatus(w, old.chat_id);
+    w.update('chats', old.chat_id, { status: status === 'idle' ? state : status });
+    event(w, parent, old, turn(w, id), 'Chat turn finished');
+    return { state };
+  },
+  retry(w: WriteContext, chatId: string, id: string, expectedVersion: number) {
+    if (w.actor.kind !== 'owner')
+      throw new ToolError('forbidden', 'Only the owner can retry a chat turn.');
+    const parent = chat(w, chatId);
+    if (parent.version !== expectedVersion)
+      throw new ToolError('conflict', 'This chat changed since you read it.');
+    const old = turn(w, id);
+    if (old.chat_id !== chatId)
+      throw new ToolError('not_found', 'No turn with that ID in this chat.');
+    if (old.state !== 'interrupted' || old.retry_count >= 1)
+      throw new ToolError('conflict', 'Only an interrupted turn can be retried once.');
+    const queued = w.db.sqlite
+      .prepare("SELECT 1 FROM chat_turns WHERE chat_id = ? AND state = 'queued'")
+      .get(chatId);
+    if (queued) throw new ToolError('conflict', 'This chat already has a queued turn.');
+    w.update('chat_turns', id, { retry_count: 1 });
+    const nextId = newId('ct');
+    w.insert('chat_turns', {
+      id: nextId,
+      chat_id: chatId,
+      trigger_json: old.trigger_json,
+      agent: old.agent,
+      model: old.model,
+      state: 'queued',
+      wait_reason: null,
+      lease_until: null,
+      mcp_session_id: null,
+      usage_json: null,
+      cost_usd: null,
+      started_at: null,
+      ended_at: null,
+      output_sequence: 0,
+      output_hash: null,
+      output_last_at: null,
+      retry_count: 1,
+      retry_of: id,
+      outcome: null,
+      reset_at: null,
+      version: 1,
+    });
+    w.update('chats', chatId, { status: 'queued' });
+    const after = turn(w, nextId);
+    event(w, parent, old, after, 'Owner retried interrupted chat turn');
+    return { turn: after };
+  },
+};

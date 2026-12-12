@@ -33,4 +33,21 @@ export function chatsRoutes<E extends Env>(api: Hono<E>, deps: RouteDeps): void 
     );
     return { mutation_id, ...result };
   });
+  defineRoute(api, 'chats.retry', deps, ({ mutate, params, body, services }) => {
+    const { result, mutation_id } = mutate(
+      (w) => services.chatTurns.retry(w, params.id, params.turn, body.expected_version),
+      body.idempotency_key,
+    );
+    return { mutation_id, ...result };
+  });
+  defineRoute(api, 'chats.settings', deps, ({ read, params, services }) =>
+    services.chatTurns.settings(read, params.key),
+  );
+  defineRoute(api, 'chats.saveSettings', deps, ({ mutate, params, body, services }) => {
+    const { result, mutation_id } = mutate(
+      (w) => services.chatTurns.saveSettings(w, params.key, body, body.expected_version),
+      body.idempotency_key,
+    );
+    return { mutation_id, ...result };
+  });
 }
