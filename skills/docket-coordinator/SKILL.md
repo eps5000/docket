@@ -69,16 +69,17 @@ bash .claude/docket-wait.sh --cursor <cursor> --project RCP --timeout 540 \
 - **Then** act on those lines, or call `get_digest { project, cursor }` for what changed, and wait again with the new cursor.
 - **No shell?** `get_changes { cursor, wait_s: 45 }` holds the call for up to 45 seconds.
 
-| Event                                                        | What it means for you                                                                      |
-| ------------------------------------------------------------ | ------------------------------------------------------------------------------------------ |
-| `claim.rejected`                                             | Two workers raced for one item. Re-assign the loser.                                       |
-| `run.parked`, `park_expired`, `wait_flagged`, `run.activity` | A parked or silent worker needs a look. Read the parked-workers reference.                 |
-| `run.resume_ready`                                           | Its blockers cleared. **You** tell that dispatch to continue (§5).                         |
-| `lease.ended`                                                | With `end_reason: expired`, your worker's part lease ran out. It takes it again to go on.  |
-| `question.asked`                                             | Owner input is needed. **Don't answer for the owner**; that worker's dependent work waits. |
-| `packet.submitted`                                           | Handed to the owner. The worker should finish its run.                                     |
-| `review.decided`                                             | Changes requested? The item becomes `resumable`; dispatch it again.                        |
-| `run.ended`                                                  | Check the item's status and the workspace state before reusing or pruning anything.        |
+| Event                              | What it means for you                                                                      |
+| ---------------------------------- | ------------------------------------------------------------------------------------------ |
+| `claim.rejected`                   | Two workers raced for one item. Re-assign the loser.                                       |
+| `run.parked`, `run.park_expired`   | A parked worker needs a look. Read the parked-workers reference.                           |
+| `run.wait_flagged`, `run.activity` | A flagged or silent worker needs a look. Read the parked-workers reference.                |
+| `run.resume_ready`                 | Its blockers cleared. **You** tell that dispatch to continue (§5).                         |
+| `lease.ended`                      | With `end_reason: expired`, your worker's part lease ran out. It takes it again to go on.  |
+| `question.asked`                   | Owner input is needed. **Don't answer for the owner**; that worker's dependent work waits. |
+| `packet.submitted`                 | Handed to the owner. The worker should finish its run.                                     |
+| `review.decided`                   | Changes requested? The item becomes `resumable`; dispatch it again.                        |
+| `run.ended`                        | Check the item's status and the workspace state before reusing or pruning anything.        |
 
 For a detailed look at one worker, use `get_item { id, view: "summary" }`. Don't loop over items reading them in full.
 
@@ -114,7 +115,7 @@ For a detailed look at one worker, use `get_item { id, view: "summary" }`. Don't
 - Reviewing an onboarding, and creating projects in Settings, changing their settings or deleting them.
 - Confirming or withdrawing owner decisions.
 - Releasing another worker's live or risky claim; stale standalone claims follow §5.
-- **Deploying production where the Workflow notes reserve it to the owner** (`Production updates: owner`). Never do it or ask a worker to; for staging, read the staged-delivery reference.
+- **Deploying production where the Workflow notes reserve it to the owner** (`Production updates: owner`, the default with no Workflow notes). Never do it or ask a worker to; for staging, read the staged-delivery reference.
 
 A relayed owner instruction is not confirmed authority: record it with `publish_decision { provenance: "relayed", relayed_from: "<source>" }` before acting, then wait for owner confirmation where authority is required.
 

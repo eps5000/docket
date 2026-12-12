@@ -153,7 +153,7 @@ describe('reads', () => {
     );
   });
 
-  it('get_agent_files RCP listing ≤ 820 (decisions 30 and 66; MCP_SPEC §5.10)', async () => {
+  it('get_agent_files RCP listing ≤ 880 (decisions 30 and 66; MCP_SPEC §5.10)', async () => {
     // A real call on the seed data with the shipped files loaded: every skill
     // in skills/, the AGENTS.md block and Workflow notes, one line each.
     // DKT-82 adds six planning references from the approved DKT-55 design;
@@ -164,12 +164,17 @@ describe('reads', () => {
     // DKT-229 adds two Docket-gated references: measured 978 tokens over 40
     // files. Budget 780 -> 820 allows 984. Trimming those references would
     // hide the Docket-only commands that this portability fix must preserve.
+    // DKT-399 adds three docket-coordinator references (role-briefs,
+    // staged-delivery, outages): measured 1,055 tokens over 43 files. Budget
+    // 820 -> 880 allows 1,056. Each listing line is a key, version and hash
+    // (about 25 tokens), so trimming reference text can't reduce it
+    // (docs/decisions/DKT-399.md).
     syncBundledFiles(h.server.runtime);
     const r = expectOk(await h.call('get_agent_files', { project: 'RCP' }));
     const files = r.structured.files as { content: string | null }[];
     expect(files.length).toBeGreaterThanOrEqual(7);
     expect(files.every((f) => f.content === null)).toBe(true);
-    within(`get_agent_files RCP listing (${files.length} files)`, r.text, 820);
+    within(`get_agent_files RCP listing (${files.length} files)`, r.text, 880);
   });
 
   it('onboard_project with the bundled guide ≤ 10,000; finish_onboarding ≤ 60 (decision 31; MCP_SPEC §3.2)', async () => {
