@@ -253,6 +253,7 @@ describe('DKT-406 stalled chains', () => {
       detail: string;
     }[];
     expect(plan.some((row) => row.detail.includes('USE TEMP B-TREE FOR GROUP BY'))).toBe(false);
+    expect(plan.some((row) => row.detail.includes('CORRELATED SCALAR SUBQUERY'))).toBe(false);
     const now = d.clock.now().toISOString();
     d.sql
       .prepare(
