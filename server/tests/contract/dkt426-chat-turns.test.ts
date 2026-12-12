@@ -13,14 +13,18 @@ type TestData = {
   state: string;
   registered: boolean;
   lease_until: string;
+  lease_token: string;
+  access: string;
   settings: object;
   runner: { agents: { name: string }[] };
 };
 let server: TestServer;
+let leases = new Map<string, string>();
 afterEach(async () => {
   if (server) await server.cleanup();
 });
 async function start() {
+  leases = new Map();
   server = createTestServer({ env: { DOCKET_HOST_RECEIPT_KEY: KEY } });
   insertProject(server.runtime.db, 'RCP');
   await call('POST', '/agent/chats/runner-heartbeat', {
@@ -28,24 +32,37 @@ async function start() {
     agents: [{ name: 'codex', state: 'configured' }],
   });
 }
-async function call(method: string, path: string, body?: object, key: string | null = KEY) {
+async function call(
+  method: string,
+  path: string,
+  body?: object,
+  key: string | null = KEY,
+  leaseOverride: string | null = null,
+) {
   if (body && /\/agent\/chats\/turns\/ct_[^/]+\/(claim|finish)$/.test(path))
     body = { idempotency_key: `test-${path}`, ...body };
+  const turnId = /\/agent\/chats\/turns\/(ct_[^/]+)\/(session|output|finish)$/.exec(path)?.[1];
+  const leaseToken = leaseOverride ?? (turnId && leases.get(turnId));
   const r = await server.request(path, {
     method,
     headers: {
       ...(key ? { 'x-docket-host-capability': key } : {}),
+      ...(leaseToken ? { 'x-docket-turn-lease': leaseToken } : {}),
       ...(body ? { 'content-type': 'application/json' } : {}),
     },
     body: body && JSON.stringify(body),
   });
   const text = await r.text();
-  return {
+  const result = {
     status: r.status,
     data: (r.headers.get('content-type')?.includes('application/json')
       ? JSON.parse(text)
       : { text }) as TestData,
   };
+  const claimedId = /\/agent\/chats\/turns\/(ct_[^/]+)\/claim$/.exec(path)?.[1];
+  if (claimedId && result.status === 200 && result.data.lease_token)
+    leases.set(claimedId, result.data.lease_token);
+  return result;
 }
 async function send(chat = 'ch_a_RCP', body = 'hello') {
   const row = server.runtime.db.sqlite
@@ -60,6 +77,115 @@ async function send(chat = 'ch_a_RCP', body = 'hello') {
 }
 
 describe('DKT-426 host turn queue', () => {
+  it('fences session, output and finish to the winning claim lease', async () => {
+    await start();
+    const id = (await send()).data.turn.id;
+    const path = `/agent/chats/turns/${id}`;
+    const won = await call('POST', `${path}/claim`, { idempotency_key: 'winner' });
+    expect(won.data.lease_token).toMatch(/^[a-f0-9]{64}$/);
+    expect((await call('POST', `${path}/claim`, { idempotency_key: 'loser' })).status).toBe(409);
+    expect(
+      (
+        await call(
+          'POST',
+          `${path}/session`,
+          {
+            mcp_session_id: 'mcp-loser',
+            agent_session_id: 'acp-loser',
+            agent: 'codex',
+          },
+          KEY,
+          '0'.repeat(64),
+        )
+      ).status,
+    ).toBe(403);
+    expect(
+      (
+        await call(
+          'POST',
+          `${path}/output`,
+          {
+            sequence: 1,
+            text: 'loser',
+            kind: 'text',
+          },
+          KEY,
+          '0'.repeat(64),
+        )
+      ).status,
+    ).toBe(403);
+    expect(
+      (
+        await call(
+          'POST',
+          `${path}/finish`,
+          {
+            outcome: 'failed',
+            idempotency_key: 'loser-finish',
+          },
+          KEY,
+          '0'.repeat(64),
+        )
+      ).status,
+    ).toBe(403);
+    expect(
+      (
+        await call('POST', `${path}/output`, {
+          sequence: 1,
+          text: 'winner',
+          kind: 'text',
+        })
+      ).status,
+    ).toBe(200);
+  });
+
+  it('claims read_docket settings with read access and keeps tool lines separate', async () => {
+    await start();
+    expect(
+      (
+        await call('PUT', '/api/projects/RCP/chat-settings', {
+          agent: 'codex',
+          model: null,
+          fallback: [],
+          access: 'read_docket',
+          wakes_per_hour: 6,
+          expected_version: 0,
+          idempotency_key: 'read-setting',
+        })
+      ).status,
+    ).toBe(200);
+    const id = (await send()).data.turn.id;
+    const path = `/agent/chats/turns/${id}`;
+    const claimed = await call('POST', `${path}/claim`, {});
+    expect(claimed.data.access).toBe('read');
+    expect(
+      (await call('POST', `${path}/output`, { sequence: 1, text: 'hello', kind: 'text' })).status,
+    ).toBe(200);
+    server.clock.advance(500);
+    expect(
+      (
+        await call('POST', `${path}/output`, {
+          sequence: 2,
+          text: 'used tool read_file',
+          kind: 'line',
+        })
+      ).status,
+    ).toBe(200);
+    server.clock.advance(500);
+    expect(
+      (await call('POST', `${path}/output`, { sequence: 3, text: 'world', kind: 'text' })).status,
+    ).toBe(200);
+    const messages = (await call('GET', '/api/chats/ch_a_RCP/messages')).data.messages as {
+      kind: string;
+      body: string;
+    }[];
+    expect(messages.filter((m) => m.kind === 'line').map((m) => m.body)).toEqual([
+      'used tool read_file',
+    ]);
+    expect(
+      messages.filter((m) => m.author === 'agent' && m.kind === 'text').map((m) => m.body),
+    ).toEqual(['helloworld']);
+  });
   it('replays lost claim and finish responses by key and rejects a changed replay', async () => {
     await start();
     const id = (await send()).data.turn.id;

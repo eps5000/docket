@@ -246,6 +246,8 @@ test('claimed turns use ACP new/load, stream bounded posts, usage, and idle clos
   assert.equal(events.find((e) => e.event === 'new').mcpServers[0].name, 'docket');
   assert.equal(events.find((e) => e.event === 'initialize').cwd, h.root);
   const outputs = h.posts.filter((p) => p.path?.endsWith('/output'));
+  assert.ok(outputs.some((p) => p.body.kind === 'line' && p.body.text.includes('used tool read_file')));
+  assert.ok(outputs.some((p) => p.body.kind === 'text' && p.body.text.includes('Hello ')));
   assert.ok(outputs.filter((p) => p.path.includes('ct_1')).length >= 2);
   assert.ok(outputs.filter((p) => p.path.includes('ct_2')).length >= 2);
   for (let i = 1; i < outputs.length; i++)
