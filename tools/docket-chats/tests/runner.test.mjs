@@ -1,0 +1,339 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { once } from 'node:events';
+import { randomUUID } from 'node:crypto';
+import { createRunner } from '../lib/runner.mjs';
+import { validateConfig } from '../lib/config.mjs';
+import { startAgent } from '../lib/acp-client.mjs';
+
+const fixture = resolve('tools/docket-chats/tests/fake-agent.mjs');
+async function harness(t, mode = 'ok', gate = null) {
+  const root = await mkdtemp(join(tmpdir(), 'docket-chats-test-'));
+  const events = join(root, 'agent-events.jsonl');
+  const posts = [];
+  const turns = [
+    {
+      id: 'ct_1',
+      chat_id: 'chat_1',
+      project_key: 'DKT',
+      scope: 'advisor',
+      agent: 'fixture',
+      model: 'test',
+      trigger: { text: 'private owner message' },
+    },
+    {
+      id: 'ct_2',
+      chat_id: 'chat_1',
+      project_key: 'DKT',
+      scope: 'advisor',
+      agent: 'fixture',
+      model: 'test',
+      trigger: { text: 'second message' },
+      agent_session_id: 'fake-session',
+      session_agent: 'fixture',
+    },
+  ];
+  let failOutputOnce = false;
+  let rejectOutputOnce = false;
+  const outputSeen = new Map();
+  const server = createServer(async (req, res) => {
+    assert.equal(req.headers['x-docket-host-capability'], 'fake-host-capability');
+    const path = req.url;
+    let text = '';
+    if (req.method === 'POST') for await (const chunk of req) text += chunk;
+    const body = text ? JSON.parse(text) : null;
+    const reply = (status, value) => {
+      res.writeHead(status, { 'content-type': 'application/json' });
+      res.end(JSON.stringify(value));
+    };
+    if (path === '/agent/chats/turns/wait') return reply(200, { turn: turns.shift() || null });
+    if (path.endsWith('/claim')) return reply(200, { ...body, lease_until: Date.now() + 60_000 });
+    if (path.endsWith('/output')) {
+      if (rejectOutputOnce) {
+        rejectOutputOnce = false;
+        return reply(400, { code: 'rejected' });
+      }
+      const key = `${path}:${body.sequence}`;
+      if (!outputSeen.has(key)) {
+        posts.push({ path, body, at: clock.now() });
+        outputSeen.set(key, body);
+      } else assert.deepEqual(body, outputSeen.get(key));
+      if (failOutputOnce) {
+        failOutputOnce = false;
+        return reply(503, { code: 'unavailable' });
+      }
+      return reply(200, { ack: body.sequence });
+    }
+    if (path.endsWith('/finish')) {
+      posts.push({ path, body, at: clock.now() });
+      return reply(200, { state: body.outcome });
+    }
+    if (path.endsWith('/session')) {
+      posts.push({ path, body, at: clock.now() });
+      return reply(200, { registered: true });
+    }
+    if (path.endsWith('/seed')) {
+      posts.push({ seed: path });
+      return reply(404, { code: 'not_found' });
+    }
+    if (path === '/agent/chats/runner-heartbeat') return reply(200, { ok: true });
+    return reply(404, { code: 'not_found' });
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const clock = {
+    time: 0,
+    now() {
+      return this.time;
+    },
+    async sleep(ms) {
+      this.time += ms;
+    },
+  };
+  const runner = createRunner({
+    baseUrl: `http://127.0.0.1:${server.address().port}`,
+    hostCapability: 'fake-host-capability',
+    chatsFolder: root,
+    home: root,
+    repository: resolve('.'),
+    agents: [
+      {
+        name: 'fixture',
+        command: process.execPath,
+        args: [fixture],
+        env: {
+          FAKE_AGENT_EVENTS: events,
+          FAKE_ACP_MODE: mode,
+          ...(gate && { FAKE_ACP_GATE: gate }),
+        },
+      },
+    ],
+    bridge: {
+      async open() {
+        return {
+          sessionId: 'mcp-fixture',
+          mcpServer: { name: 'docket', command: process.execPath, args: ['fake-bridge'], env: [] },
+          async heartbeat() {},
+          async close() {},
+        };
+      },
+    },
+    worktree: async () => root,
+    clock,
+    log: (message) => posts.push({ log: message }),
+  });
+  t.after(async () => {
+    await runner.close();
+    server.close();
+    await rm(root, { recursive: true, force: true });
+  });
+  return {
+    root,
+    runner,
+    posts,
+    events,
+    clock,
+    turns,
+    failNextOutput() {
+      failOutputOnce = true;
+    },
+    rejectNextOutput() {
+      rejectOutputOnce = true;
+    },
+  };
+}
+
+test('claimed turns use ACP new/load, stream bounded posts, usage, and idle close', async (t) => {
+  const h = await harness(t);
+  await h.runner.runOnce();
+  await h.runner.runOnce();
+  const events = (await readFile(h.events, 'utf8')).trim().split('\n').map(JSON.parse);
+  assert.equal(events.filter((e) => e.event === 'initialize').length, 1);
+  assert.equal(events.filter((e) => e.event === 'new').length, 1);
+  assert.equal(events.filter((e) => e.event === 'load').length, 1);
+  assert.equal(events.find((e) => e.event === 'new').mcpServers[0].name, 'docket');
+  assert.equal(events.find((e) => e.event === 'initialize').cwd, h.root);
+  const outputs = h.posts.filter((p) => p.path?.endsWith('/output'));
+  assert.ok(outputs.filter((p) => p.path.includes('ct_1')).length >= 2);
+  assert.ok(outputs.filter((p) => p.path.includes('ct_2')).length >= 2);
+  for (let i = 1; i < outputs.length; i++)
+    if (outputs[i].path === outputs[i - 1].path)
+      assert.ok(outputs[i].at - outputs[i - 1].at >= 500);
+  assert.equal(h.posts.filter((p) => p.path?.endsWith('/finish')).length, 2);
+  assert.equal(h.posts.find((p) => p.path?.endsWith('/finish')).body.outcome, 'ok');
+  assert.ok(h.posts.find((p) => p.path?.endsWith('/finish')).body.usage);
+  assert.deepEqual(
+    h.posts.filter((p) => p.path?.endsWith('/finish')).map((p) => p.body.usage.cost_usd),
+    [0.02, 0],
+  );
+  h.clock.time += 900_001;
+  await h.runner.closeIdle();
+  assert.equal(h.runner.activeAgents(), 0);
+});
+
+test('startup, auth and crash errors have plain outcomes and no message logging', async (t) => {
+  for (const mode of ['missing', 'auth', 'crash']) {
+    await t.test(mode, async (sub) => {
+      const h = await harness(sub, mode);
+      if (mode === 'missing') h.runner.setAgentCommand('fixture', join(h.root, 'missing-agent'));
+      await h.runner.runOnce();
+      const finish = h.posts.find((p) => p.path?.endsWith('/finish'))?.body;
+      assert.equal(
+        finish?.outcome,
+        mode === 'auth' ? 'signed_out' : mode === 'crash' ? 'interrupted' : 'failed',
+      );
+      assert.ok(typeof finish.reason === 'string' && !finish.reason.includes('private'));
+      assert.ok(!h.posts.some((p) => p.log?.includes('private owner message')));
+    });
+  }
+});
+
+test('Docket output outage reconnects without stopping ACP or double finishing', async (t) => {
+  const h = await harness(t);
+  h.failNextOutput();
+  await h.runner.runOnce();
+  assert.equal(h.posts.filter((p) => p.path?.endsWith('/finish')).length, 1);
+  assert.match(
+    h.posts
+      .filter((p) => p.path?.endsWith('/output'))
+      .map((p) => p.body.text)
+      .join(''),
+    /Hello [\s\S]*world/,
+  );
+});
+
+test('rejected output settles the claimed turn with a plain failed outcome', async (t) => {
+  const h = await harness(t);
+  h.rejectNextOutput();
+  await h.runner.runOnce();
+  const finishes = h.posts.filter((post) => post.path?.endsWith('/finish'));
+  assert.equal(finishes.length, 1);
+  assert.equal(finishes[0].body.outcome, 'failed');
+  assert.ok(!finishes[0].body.reason.includes('private owner message'));
+});
+
+test('different chats run concurrently without a global turn cap', async (t) => {
+  const gate = join(tmpdir(), `docket-chats-gate-${randomUUID()}`);
+  const h = await harness(t, 'ok', gate);
+  t.after(() => rm(gate, { force: true }));
+  h.turns[1].chat_id = 'chat_2';
+  assert.equal(await h.runner.dispatchOnce(), true);
+  assert.equal(await h.runner.dispatchOnce(), true);
+  let prompts = 0;
+  for (let attempt = 0; attempt < 200; attempt++) {
+    try {
+      prompts = (await readFile(h.events, 'utf8'))
+        .split('\n')
+        .filter((line) => line.includes('"event":"prompt"')).length;
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+    }
+    if (prompts === 2) break;
+    await new Promise((done) => setTimeout(done, 10));
+  }
+  await writeFile(gate, 'continue');
+  assert.equal(prompts, 2);
+});
+
+test('hosted run heartbeat, missing seed fallback, and key-free state', async (t) => {
+  const h = await harness(t);
+  const beats = [];
+  h.runner.setHostedRun('chat_1', 'run_fixture', async () => beats.push(h.clock.now()));
+  await h.runner.runOnce();
+  h.clock.time += 600_000;
+  await h.runner.heartbeatHostedRuns();
+  assert.deepEqual(beats, [h.clock.now()]);
+  const events = (await readFile(h.events, 'utf8')).trim().split('\n').map(JSON.parse);
+  assert.match(JSON.stringify(events.find((e) => e.event === 'prompt').prompt), /advisor/i);
+  assert.ok(h.posts.some((post) => post.seed === '/agent/chats/chat_1/seed'));
+  const state = JSON.stringify(h.runner.state());
+  assert.ok(!/api.?key|token|fake-host-capability/i.test(state));
+  assert.ok(
+    !/api.?key|token|fake-host-capability/i.test(
+      await readFile(join(h.root, 'state.json'), 'utf8'),
+    ),
+  );
+  assert.throws(
+    () =>
+      validateConfig({
+        agents: [{ env: { OPENAI_API_KEY: 'fake' } }],
+        repository: '.',
+        chatsFolder: '.',
+        bridgePath: '.',
+        home: '.',
+      }),
+    /credentials/,
+  );
+  assert.throws(
+    () =>
+      validateConfig({
+        agents: [{ name: 'fixture', command: 'agent', args: ['--api-key=fixture-secret'] }],
+        repository: '.',
+        chatsFolder: '.',
+        bridgePath: '.',
+        home: '.',
+      }),
+    /credentials/,
+  );
+});
+
+test('agent command arguments reject credential flags with separate or inline values', () => {
+  for (const args of [
+    ['--api-key', 'fixture-secret'],
+    ['--token', 'fixture-secret'],
+    ['--client-secret', 'fixture-secret'],
+    ['--password=fixture-secret'],
+    ['--api-key-file', 'fixture-path'],
+  ]) {
+    assert.throws(
+      () =>
+        validateConfig({
+          agents: [{ name: 'fixture', command: 'agent', args }],
+          repository: '.',
+          chatsFolder: '.',
+          bridgePath: '.',
+          home: '.',
+        }),
+      /credentials/,
+    );
+  }
+  assert.doesNotThrow(() =>
+    validateConfig({
+      agents: [{ name: 'fixture', command: 'agent', args: ['--max-output-tokens=1000'] }],
+      repository: '.',
+      chatsFolder: '.',
+      bridgePath: '.',
+      home: '.',
+    }),
+  );
+});
+
+test('signal-exited ACP child is dead and close resolves after its exit event', async (t) => {
+  const home = await mkdtemp(join(tmpdir(), 'docket-signal-agent-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const eventsFile = join(home, 'events.jsonl');
+  const agent = await startAgent(
+    {
+      command: process.execPath,
+      args: [fixture],
+      env: {
+        FAKE_AGENT_EVENTS: eventsFile,
+      },
+    },
+    home,
+    () => {},
+  );
+  const pid = JSON.parse((await readFile(eventsFile, 'utf8')).split('\n')[0]).pid;
+  process.kill(pid, 'SIGTERM');
+  for (let i = 0; i < 100 && agent.alive(); i++) await new Promise((done) => setTimeout(done, 10));
+  assert.equal(agent.alive(), false);
+  const closed = await Promise.race([
+    agent.close().then(() => true),
+    new Promise((done) => setTimeout(() => done(false), 500)),
+  ]);
+  assert.equal(closed, true);
+});

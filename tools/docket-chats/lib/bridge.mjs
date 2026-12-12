@@ -1,0 +1,79 @@
+import { randomUUID } from 'node:crypto';
+import { mkdir, readFile, rm } from 'node:fs/promises';
+import { join, resolve, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { createRequire } from 'node:module';
+
+const proxy = resolve(dirname(fileURLToPath(import.meta.url)), 'mcp-stdio.cjs');
+const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
+
+export function createBridge({ bridgePath, home, baseUrl = 'http://127.0.0.1:7420' }) {
+  if (!bridgePath) throw new Error('DKT-396 bridge path is required');
+  const script = resolve(bridgePath);
+  const sessionFolder = resolve(home, 'sessions');
+  const require = createRequire(import.meta.url);
+  return {
+    async open(turn) {
+      await mkdir(sessionFolder, { recursive: true, mode: 0o700 });
+      const sessionFile = join(sessionFolder, randomUUID() + '.json');
+      let sessionId = null;
+      const mcpServer = {
+        name: 'docket',
+        command: process.execPath,
+        args: [proxy],
+        env: [
+          { name: 'DOCKET_CHATS_BRIDGE_PATH', value: script },
+          { name: 'DOCKET_CHATS_SESSION_FILE', value: sessionFile },
+          { name: 'DOCKET_URL', value: baseUrl },
+          {
+            name: 'DOCKET_CLIENT',
+            value: turn.scope === 'advisor' ? `advisor-${turn.project_key}` : 'docket-worker',
+          },
+        ],
+      };
+      return {
+        mcpServer,
+        get sessionId() {
+          return sessionId;
+        },
+        async reset() {
+          sessionId = null;
+          await rm(sessionFile, { force: true });
+        },
+        async ready() {
+          for (let attempt = 0; attempt < 100; attempt++) {
+            try {
+              const data = JSON.parse(await readFile(sessionFile, 'utf8'));
+              if (data.session_id) {
+                sessionId = data.session_id;
+                return sessionId;
+              }
+            } catch (error) {
+              if (error.code !== 'ENOENT' && !(error instanceof SyntaxError)) throw error;
+            }
+            await sleep(100);
+          }
+          throw new Error('Docket MCP bridge did not start');
+        },
+        async hostedRuns() {
+          try {
+            return JSON.parse(await readFile(sessionFile, 'utf8')).run_ids || [];
+          } catch {
+            return [];
+          }
+        },
+        async heartbeat(runId) {
+          const client = require(script)({ url: baseUrl });
+          try {
+            await client.call('heartbeat', { run_id: runId });
+          } finally {
+            await client.close();
+          }
+        },
+        async close() {
+          await rm(sessionFile, { force: true });
+        },
+      };
+    },
+  };
+}

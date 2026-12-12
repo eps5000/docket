@@ -1,0 +1,321 @@
+import { createDocket, DocketError } from './docket.mjs';
+import { createWorktree } from './worktree.mjs';
+import { startAgent } from './acp-client.mjs';
+import { createBridge } from './bridge.mjs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+const IDLE_MS = 15 * 60_000;
+const HEARTBEAT_MS = 10 * 60_000;
+const REFRESH_MS = 24 * 60 * 60_000;
+const defaultClock = {
+  now: () => Date.now(),
+  sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+};
+const advisorBrief =
+  "You are this project's Docket advisor. Read the current Docket records before answering. Record work and decisions through Docket tools.";
+
+export function createRunner(options) {
+  const clock = options.clock || defaultClock;
+  const docket = options.docket || createDocket(options);
+  const worktree = options.worktree || createWorktree(options);
+  const agents = new Map(options.agents.map((agent) => [agent.name, { ...agent }]));
+  const bridgeFactory = options.bridge || createBridge(options);
+  const active = new Map();
+  const hosted = new Map();
+  const busyChats = new Set();
+  const running = new Set();
+  const log = options.log || (() => {});
+  const stateFile = options.home && join(options.home, 'state.json');
+  let sessionState = {};
+  if (stateFile) {
+    try {
+      sessionState = JSON.parse(readFileSync(stateFile, 'utf8'));
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+    }
+  }
+  const saveState = () => {
+    if (!stateFile) return;
+    mkdirSync(options.home, { recursive: true, mode: 0o700 });
+    writeFileSync(stateFile, JSON.stringify(sessionState), { mode: 0o600 });
+  };
+
+  async function retry(operation) {
+    for (;;) {
+      try {
+        return await operation();
+      } catch (error) {
+        if (!(error instanceof DocketError) || !['unreachable', 'unavailable'].includes(error.code))
+          throw error;
+        await clock.sleep(1000);
+      }
+    }
+  }
+  async function closeEntry(chatId, entry) {
+    active.delete(chatId);
+    await entry.agent.close();
+    await entry.bridge?.close();
+  }
+  async function closeIdle() {
+    for (const [chatId, entry] of active) {
+      if (!busyChats.has(chatId) && clock.now() - entry.lastUsed >= IDLE_MS)
+        await closeEntry(chatId, entry);
+    }
+  }
+  async function heartbeatHostedRuns() {
+    for (const entry of hosted.values()) {
+      if (clock.now() - entry.lastBeat >= HEARTBEAT_MS) {
+        if (!(entry.managedByProxy && active.has(entry.chatId))) await entry.heartbeat();
+        entry.lastBeat = clock.now();
+      }
+    }
+  }
+  async function heartbeatRunner() {
+    return docket.heartbeat({
+      version: 'DKT-425',
+      agents: [...agents.values()].map((agent) => ({ name: agent.name, state: 'configured' })),
+    });
+  }
+  async function claimNext() {
+    await closeIdle();
+    await heartbeatHostedRuns();
+    const available = await docket.wait();
+    const queued = available.turn;
+    if (!queued || busyChats.has(queued.chat_id)) return null;
+    const claimed = await docket.claim(queued.id);
+    return { ...queued, ...claimed };
+  }
+  async function processTurn(turn) {
+    let sequence = 0;
+    let pending = [];
+    let lastPost = -Infinity;
+    let outputChain = Promise.resolve();
+    let outputFailure = null;
+    let usage = null;
+    let sessionId = null;
+    function enqueue(value) {
+      if (outputFailure) return;
+      if (value.usage) usage = value.usage;
+      if (value.text) pending.push(value);
+      if (pending.length)
+        outputChain = outputChain.then(flush).catch((error) => {
+          outputFailure = error;
+          pending = [];
+        });
+    }
+    async function flush() {
+      if (!pending.length) return;
+      const elapsed = clock.now() - lastPost;
+      if (elapsed < 500) await clock.sleep(500 - elapsed);
+      const batch = pending.splice(0);
+      const body = {
+        sequence: ++sequence,
+        text: batch.map((part) => part.text).join(''),
+        kind: 'text',
+      };
+      const acknowledged = await retry(() => docket.output(turn.id, body));
+      if (acknowledged.ack !== body.sequence)
+        throw new Error('Docket output acknowledgement mismatch');
+      lastPost = clock.now();
+    }
+    let outcome = 'ok';
+    let reason;
+    let entry;
+    try {
+      const config = agents.get(turn.agent);
+      if (!config) throw new Error('Agent is not configured');
+      const cwd = await worktree(turn);
+      entry = active.get(turn.chat_id);
+      if (entry && (entry.name !== turn.agent || !entry.agent.alive())) {
+        await closeEntry(turn.chat_id, entry);
+        entry = null;
+      }
+      if (!entry) {
+        const bridge = await bridgeFactory.open(turn);
+        const updates = { current: null };
+        const agent = await startAgent(
+          config,
+          cwd,
+          (id, update) => updates.current?.(id, update),
+          options.permissionPolicy,
+        );
+        entry = {
+          name: turn.agent,
+          agent,
+          bridge,
+          updates,
+          startedAt: clock.now(),
+          lastUsed: clock.now(),
+          cwd,
+        };
+        active.set(turn.chat_id, entry);
+      }
+      entry.updates.current = (id, update) => {
+        if (!sessionId || id === sessionId) enqueue(update);
+      };
+      const mcpServers = [entry.bridge.mcpServer];
+      const savedSession = sessionState[turn.chat_id];
+      const previous =
+        turn.agent_session_id &&
+        turn.session_agent === turn.agent &&
+        savedSession?.id === turn.agent_session_id &&
+        savedSession?.agent === turn.agent &&
+        clock.now() - savedSession.createdAt < REFRESH_MS;
+      if (previous && entry.agent.capabilities.loadSession) {
+        sessionId = turn.agent_session_id;
+        try {
+          await entry.agent.loadSession({ sessionId, cwd, mcpServers });
+        } catch {
+          sessionId = null;
+        }
+      }
+      let seed = null;
+      if (!sessionId) {
+        try {
+          seed = await docket.seed(turn.chat_id);
+        } catch (error) {
+          if (!(error instanceof DocketError) || error.code !== 'not_found') throw error;
+        }
+        const created = await entry.agent.newSession({ cwd, mcpServers });
+        sessionId = created.sessionId;
+        sessionState[turn.chat_id] = {
+          id: sessionId,
+          agent: turn.agent,
+          createdAt: clock.now(),
+          cost: null,
+        };
+        saveState();
+      }
+      await entry.bridge.ready?.();
+      await retry(() =>
+        docket.session(turn.id, {
+          mcp_session_id: entry.bridge.sessionId,
+          agent_session_id: sessionId,
+          agent: turn.agent,
+        }),
+      );
+      const promptText = seed
+        ? [
+            seed.role_skill_key && `Use Docket role skill ${seed.role_skill_key}.`,
+            seed.brief_md,
+            seed.memory_md,
+            seed.memory_marks?.length &&
+              `Current memory status: ${JSON.stringify(seed.memory_marks)}`,
+            seed.digest_text,
+            ...(seed.messages || []).map((m) => m.body),
+          ]
+            .filter(Boolean)
+            .join('\n\n') +
+          '\n\n' +
+          JSON.stringify(turn.trigger)
+        : (turn.scope === 'advisor' && !previous ? advisorBrief + '\n\n' : '') +
+          JSON.stringify(turn.trigger);
+      const result = await entry.agent.prompt({
+        sessionId,
+        prompt: [{ type: 'text', text: promptText }],
+      });
+      if (result.stopReason === 'cancelled') {
+        outcome = 'interrupted';
+        reason = 'Agent turn was canceled';
+      } else if (result.stopReason !== 'end_turn') {
+        outcome = 'failed';
+        reason = 'Agent stopped before completing the turn';
+      }
+      entry.lastUsed = clock.now();
+      const cost = usage?.cost;
+      if (cost && cost.currency === 'USD') {
+        const previousCost = sessionState[turn.chat_id]?.cost;
+        const delta = cost.amount - (previousCost?.currency === 'USD' ? previousCost.amount : 0);
+        if (delta >= 0) {
+          usage = { ...usage, cost_usd: delta };
+          sessionState[turn.chat_id].cost = cost;
+          saveState();
+        }
+      }
+      for (const runId of (await entry.bridge.hostedRuns?.()) || []) {
+        hosted.set(runId, {
+          runId,
+          chatId: turn.chat_id,
+          managedByProxy: true,
+          heartbeat: () => entry.bridge.heartbeat(runId),
+          lastBeat: clock.now(),
+        });
+      }
+    } catch (error) {
+      const message = String(error?.message || '');
+      outcome =
+        error?.code === -32000 || /auth_required|authentication required/i.test(message)
+          ? 'signed_out'
+          : entry && !entry.agent.alive()
+            ? 'interrupted'
+            : 'failed';
+      reason =
+        outcome === 'signed_out'
+          ? 'Agent sign-in is required'
+          : outcome === 'interrupted'
+            ? 'Agent process ended during the turn'
+            : 'Agent turn could not start or complete';
+      log(`turn ${turn.id}: ${outcome}`);
+      if (entry && !entry.agent.alive()) await closeEntry(turn.chat_id, entry);
+    }
+    await outputChain;
+    if (outputFailure) {
+      outcome = 'failed';
+      reason = 'Docket refused streamed output';
+    }
+    await retry(() =>
+      docket.finish(turn.id, {
+        outcome,
+        ...(reason && { reason }),
+        usage,
+        cost_usd: usage?.cost_usd ?? null,
+      }),
+    );
+    if (entry) entry.updates.current = null;
+    return true;
+  }
+  async function runOnce() {
+    const turn = await claimNext();
+    if (!turn) return false;
+    busyChats.add(turn.chat_id);
+    try {
+      await processTurn(turn);
+    } finally {
+      busyChats.delete(turn.chat_id);
+    }
+    return true;
+  }
+  async function dispatchOnce() {
+    const turn = await claimNext();
+    if (!turn) return false;
+    busyChats.add(turn.chat_id);
+    const task = processTurn(turn)
+      .catch(() => log(`turn ${turn.id}: runner_error`))
+      .finally(() => {
+        busyChats.delete(turn.chat_id);
+        running.delete(task);
+      });
+    running.add(task);
+    return true;
+  }
+  return {
+    runOnce,
+    dispatchOnce,
+    closeIdle,
+    heartbeatHostedRuns,
+    heartbeatRunner,
+    activeAgents: () => active.size,
+    state: () => ({ active: [...active.keys()], hosted: [...hosted.keys()] }),
+    setAgentCommand(name, command) {
+      agents.get(name).command = command;
+    },
+    setHostedRun(chatId, runId, heartbeat) {
+      hosted.set(runId, { chatId, runId, heartbeat, lastBeat: clock.now() });
+    },
+    async close() {
+      await Promise.allSettled([...running]);
+      for (const [id, entry] of active) await closeEntry(id, entry);
+    },
+  };
+}
