@@ -11,6 +11,7 @@ import { formatAge, isoTitle } from '../../lib/format';
 import { runOwnerMutation, showToast } from '../../lib/undo';
 import { useSteer } from '../shared/steer';
 import { DocumentList } from './details/DocumentsSection';
+import { paths } from '../../lib/paths';
 
 const STEP_WORDS: Record<Planning['steps'][number]['state'], string> = {
   done: 'Done',
@@ -129,7 +130,7 @@ function HistoricalPlanning({ data, planning }: { data: ItemDetailResponse; plan
             {pinned.map((doc) => (
               <li key={doc.name}>
                 <a
-                  href={`/api/documents/${encodeURIComponent(doc.document_version_id)}/content`}
+                  href={paths.planningDocument(doc.document_version_id, doc.name)}
                   target="_blank"
                   rel="noreferrer"
                 >
@@ -348,7 +349,7 @@ function PlanningBody({ data, planning }: { data: ItemDetailResponse; planning: 
             {pinned.map((doc) => (
               <li key={doc.name}>
                 <a
-                  href={`/api/documents/${encodeURIComponent(doc.document_version_id)}/content`}
+                  href={paths.planningDocument(doc.document_version_id, doc.name)}
                   target="_blank"
                   rel="noreferrer"
                 >

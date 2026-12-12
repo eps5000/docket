@@ -12,11 +12,12 @@ import { Markdown } from '../shared/Markdown';
  * - PNG, JPEG, GIF, WebP and SVG: an `<img>` (an SVG is never inlined);
  * - MP4 and WebM: `<video controls>`;
  * - PDF: the browser's viewer in a sandboxed iframe;
+ * - HTML: fetched as text and rendered in a sandboxed srcdoc iframe;
  * - anything else: download only.
  * Bytes come from `GET /api/documents/:versionId/content`.
  */
 
-type Preview = 'markdown' | 'text' | 'json' | 'image' | 'video' | 'pdf' | 'none';
+type Preview = 'markdown' | 'text' | 'json' | 'html' | 'image' | 'video' | 'pdf' | 'none';
 
 const BY_EXT: Record<string, string> = {
   md: 'text/markdown',
@@ -27,6 +28,8 @@ const BY_EXT: Record<string, string> = {
   yaml: 'application/yaml',
   yml: 'application/yaml',
   csv: 'text/csv',
+  html: 'text/html',
+  htm: 'text/html',
   png: 'image/png',
   jpg: 'image/jpeg',
   jpeg: 'image/jpeg',
@@ -50,6 +53,7 @@ export function mimeOf(name: string, mime?: string): string {
 
 export function previewOf(mime: string): Preview {
   if (mime === 'text/markdown') return 'markdown';
+  if (mime === 'text/html') return 'html';
   if (mime === 'application/json') return 'json';
   if (
     ['text/plain', 'text/csv', 'application/yaml', 'text/yaml', 'application/x-yaml'].includes(mime)
@@ -62,7 +66,8 @@ export function previewOf(mime: string): Preview {
   return 'none';
 }
 
-const contentUrl = (versionId: string) => `/api/documents/${encodeURIComponent(versionId)}/content`;
+export const contentUrl = (versionId: string) =>
+  `/api/documents/${encodeURIComponent(versionId)}/content`;
 
 function TextPreview({ url, kind, name }: { url: string; kind: Preview; name: string }) {
   const [state, setState] = useState<{ text?: string; error?: unknown }>({});
@@ -71,6 +76,8 @@ function TextPreview({ url, kind, name }: { url: string; kind: Preview; name: st
     fetch(url, { credentials: 'same-origin' })
       .then(async (res) => {
         if (!res.ok) throw new Error(`Couldn’t load ${name} (HTTP ${res.status}).`);
+        if (Number(res.headers.get('content-length') ?? 0) > TEXT_PREVIEW_MAX)
+          throw new Error(`${name} is too large to preview. Download it to open it.`);
         return res.text();
       })
       .then((text) => live && setState({ text }))
@@ -82,6 +89,8 @@ function TextPreview({ url, kind, name }: { url: string; kind: Preview; name: st
   if (state.error) return <ErrorState error={state.error} />;
   if (state.text === undefined) return <Skeleton lines={4} label={`Loading ${name}`} />;
   if (kind === 'markdown') return <Markdown text={state.text} label={`${name} preview`} />;
+  if (kind === 'html')
+    return <iframe srcDoc={state.text} title={`${name} preview`} sandbox="" className="dochtml" />;
   let text = state.text;
   if (kind === 'json') {
     try {
@@ -97,31 +106,52 @@ function TextPreview({ url, kind, name }: { url: string; kind: Preview; name: st
   );
 }
 
-export function DocumentViewer({
-  doc,
-  onClose,
-}: {
-  /** `version` when known; `caption` for a packet attachment; `mime` and `size` when known. */
-  doc: {
-    versionId: string;
-    name: string;
-    version?: number;
-    by: string;
-    at: string;
-    caption?: string | null;
-    mime?: string;
-    size?: number;
-  };
-  onClose: () => void;
-}) {
+export interface DocumentViewDoc {
+  versionId: string;
+  name: string;
+  version?: number;
+  by?: string;
+  at?: string;
+  caption?: string | null;
+  mime?: string;
+  size?: number;
+}
+
+/** The same preview is used by the dialog and the planning document page. */
+export function DocumentPreview({ doc }: { doc: DocumentViewDoc }) {
   const url = contentUrl(doc.versionId);
   const mime = mimeOf(doc.name, doc.mime);
   let kind = previewOf(mime);
   const tooBig =
-    (kind === 'markdown' || kind === 'text' || kind === 'json') &&
+    (kind === 'markdown' || kind === 'text' || kind === 'json' || kind === 'html') &&
     doc.size !== undefined &&
     doc.size > TEXT_PREVIEW_MAX;
   if (tooBig) kind = 'none';
+  return (
+    <div className="docview" data-preview={kind}>
+      {kind === 'markdown' || kind === 'text' || kind === 'json' || kind === 'html' ? (
+        <TextPreview url={url} kind={kind} name={doc.name} />
+      ) : kind === 'image' ? (
+        <img src={url} alt={doc.caption ?? doc.name} className="docimg" />
+      ) : kind === 'video' ? (
+        <video src={url} controls className="docvideo" aria-label={doc.name} />
+      ) : kind === 'pdf' ? (
+        <iframe src={url} title={`${doc.name} preview`} sandbox="" className="docpdf" />
+      ) : (
+        <EmptyState
+          text={
+            tooBig
+              ? 'Too large to preview here. Download it to open it.'
+              : 'No preview for this type. Download it to open it.'
+          }
+        />
+      )}
+    </div>
+  );
+}
+
+export function DocumentViewer({ doc, onClose }: { doc: DocumentViewDoc; onClose: () => void }) {
+  const url = contentUrl(doc.versionId);
   return (
     <Dialog
       title={doc.name}
@@ -136,30 +166,16 @@ export function DocumentViewer({
         </>
       }
     >
-      <div className="src" style={{ marginBottom: 8 }} data-doc-meta="">
-        {doc.version !== undefined && `v${doc.version} · `}
-        {doc.caption && `${doc.caption} · `}
-        {doc.by} · {formatStamp(doc.at)}
-      </div>
-      <div className="docview" data-preview={kind}>
-        {kind === 'markdown' || kind === 'text' || kind === 'json' ? (
-          <TextPreview url={url} kind={kind} name={doc.name} />
-        ) : kind === 'image' ? (
-          <img src={url} alt={doc.caption ?? doc.name} className="docimg" />
-        ) : kind === 'video' ? (
-          <video src={url} controls className="docvideo" aria-label={doc.name} />
-        ) : kind === 'pdf' ? (
-          <iframe src={url} title={`${doc.name} preview`} sandbox="" className="docpdf" />
-        ) : (
-          <EmptyState
-            text={
-              tooBig
-                ? 'Too large to preview here. Download it to open it.'
-                : 'No preview for this type. Download it to open it.'
-            }
-          />
-        )}
-      </div>
+      {(doc.version !== undefined || doc.caption || doc.by || doc.at) && (
+        <div className="src" style={{ marginBottom: 8 }} data-doc-meta="">
+          {doc.version !== undefined && `v${doc.version} · `}
+          {doc.caption && `${doc.caption} · `}
+          {doc.by}
+          {doc.by && doc.at && ' · '}
+          {doc.at && formatStamp(doc.at)}
+        </div>
+      )}
+      <DocumentPreview doc={doc} />
     </Dialog>
   );
 }
