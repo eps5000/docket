@@ -420,6 +420,13 @@ export const chatTurnsService = {
   ) {
     const old = running(w, turn(w, id), leaseToken);
     const parent = chat(w, old.chat_id);
+    if (
+      old.mcp_session_id === input.mcp_session_id &&
+      old.agent === input.agent &&
+      parent.agent_session_id === input.agent_session_id &&
+      parent.session_agent === input.agent
+    )
+      return { registered: true };
     w.update('chat_turns', id, {
       mcp_session_id: input.mcp_session_id,
       agent: input.agent,
