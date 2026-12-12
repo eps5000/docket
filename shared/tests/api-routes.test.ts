@@ -131,6 +131,7 @@ const EXPECTED = [
   'PATCH /api/projects/:key',
   'DELETE /api/projects/:key',
   'POST /api/projects/:key/pause',
+  'POST /api/projects/:key/production-defer',
   'POST /api/projects/:key/resume',
   'GET /api/decisions',
   'GET /api/grants',
@@ -264,7 +265,7 @@ describe('the route table', () => {
     const labels = ROUTE_IDS.map((id) => routeLabel(API_ROUTES[id]));
     expect(new Set(labels).size).toBe(labels.length);
     expect([...labels].sort()).toEqual([...EXPECTED].sort());
-    expect(labels).toHaveLength(174);
+    expect(labels).toHaveLength(175);
   });
 
   it('puts each route in a known group, and every group has a route', () => {

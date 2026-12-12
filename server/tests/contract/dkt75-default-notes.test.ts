@@ -19,7 +19,7 @@ afterEach(async () => {
 const LABEL =
   'workflow: Docket default 1.1 (RCP has no notes of its own; owner-only switches until the kit is approved)';
 const RULES =
-  'Docket default 1.1 (no notes of its own) · owner-only until the kit is approved · Ready by owner · solo off · epic run cap 4';
+  'Docket default 1.1 (no notes of its own) · owner-only until the kit is approved · Ready by owner · solo off · epic run cap 4 · production updates owner';
 const LIMITS = { small: 1_000, medium: 3_000, large: 8_000 } as const;
 
 async function withDefaults() {

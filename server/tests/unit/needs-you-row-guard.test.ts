@@ -29,6 +29,7 @@ const ownerFixtures = {
   triage: true,
   recovery: true,
   governance: true,
+  production: true,
 } satisfies Record<OwnerAction['kind'], true>;
 
 const handledFixtures = {

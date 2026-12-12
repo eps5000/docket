@@ -86,6 +86,7 @@ import {
 } from '@docket/shared';
 import { migrationStatus, type Db } from '../db/client.js';
 import { APP_VERSION, readWebBundleId } from '../version.js';
+import { productionPending } from './production-pending.js';
 import {
   isNotImplemented,
   type BackupTrouble,
@@ -2208,15 +2209,30 @@ export function createViewsService(
       { project: scope, limit: 1, candidate_limit: 1 },
       deps.config,
     ).next_to_start;
+    const production = productionPending(r.db, scope, APP_VERSION, r.now);
+    const productionActions: NonNullable<NeedsYouResponse['owner_actions']> =
+      production.projects.map((group) => ({
+        id: `production:${group.project}`,
+        kind: 'production',
+        reason: `${group.waiting.length} finished ${group.waiting.length === 1 ? 'item waits' : 'items wait'} for the owner to update production: ${group.waiting.map((x) => `${x.id} ${x.title}`).join('; ')}.`,
+        action_text: `Update production for ${group.project} (${group.waiting.map((x) => x.id).join(', ')}); or defer revision ${group.revision}.`,
+        sources: [...group.waiting.map((x) => x.id), `revision:${group.revision}`],
+        target: group.waiting[0] ? `/items/${group.waiting[0].id}` : '/#needs-you',
+        item_id: null,
+      }));
     const result: NeedsYouResponse = {
       ...view,
       next_to_start,
-      owner_actions: routed.owner_actions?.map((row) => ({
-        ...row,
-        ...(row.item_id && states.has(row.item_id)
-          ? { workflow_state: states.get(row.item_id)! }
-          : {}),
-      })),
+      owner_actions: [
+        ...(routed.owner_actions ?? []).map((row) => ({
+          ...row,
+          ...(row.item_id && states.has(row.item_id)
+            ? { workflow_state: states.get(row.item_id)! }
+            : {}),
+        })),
+        ...productionActions,
+      ],
+      ...(production.unknown_reason ? { production_revision_note: production.unknown_reason } : {}),
       handled_by_others: visibleHandled?.map((row) => ({
         ...row,
         ...(row.item_id && states.has(row.item_id)
