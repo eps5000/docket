@@ -1,12 +1,15 @@
-import { readdirSync, readFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { drizzle } from 'drizzle-orm/better-sqlite3';
+import { migrate } from 'drizzle-orm/better-sqlite3/migrator';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { migrateDb, migrationsFolder, migrationStatus } from '../../src/db/client.js';
+import { migrateDb, migrationsFolder, migrationStatus, openDb } from '../../src/db/client.js';
 import {
   expectedMigrationCount,
   createTestDb,
   insertItem,
   insertProject,
+  tempDir,
   type TestDb,
 } from '../helpers.js';
 
@@ -38,7 +41,7 @@ describe('database client', () => {
   });
 
   it('applies every migration, and migrating again is a no-op', () => {
-    expect(expectedMigrationCount()).toBe(71); // DKT-443 dispatch claims after DKT-430
+    expect(expectedMigrationCount()).toBe(72); // DKT-443 dispatch claims after DKT-434 chat cursor
     expect(migrationStatus(t.db)).toEqual({
       current: true,
       applied: expectedMigrationCount(),
@@ -48,7 +51,48 @@ describe('database client', () => {
     expect(migrationStatus(t.db).applied).toBe(expectedMigrationCount());
   });
 
-  it('upgrades a populated 0068 database through chat wakes and dispatch claims', () => {
+  it('marks historical agent replies read during a populated chat cursor upgrade', () => {
+    const tmp = tempDir('docket-chat-cursor-upgrade-');
+    try {
+      const source = migrationsFolder();
+      const prior = join(tmp.dir, 'prior');
+      mkdirSync(join(prior, 'meta'), { recursive: true });
+      const journal = JSON.parse(readFileSync(join(source, 'meta', '_journal.json'), 'utf8')) as {
+        entries: { tag: string }[];
+      };
+      journal.entries.pop(); // DKT-443 claim fields
+      journal.entries.pop(); // DKT-434 read cursor
+      for (const { tag } of journal.entries)
+        copyFileSync(join(source, `${tag}.sql`), join(prior, `${tag}.sql`));
+      writeFileSync(join(prior, 'meta', '_journal.json'), JSON.stringify(journal));
+      const db = openDb(join(tmp.dir, 'docket.db'));
+      try {
+        migrate(drizzle(db.sqlite), { migrationsFolder: prior });
+        insertProject(db, 'RCP');
+        db.sqlite
+          .prepare(
+            "INSERT INTO chats (id, project_key, scope, role, created_at, updated_at) VALUES ('ch_a_RCP', 'RCP', 'advisor', 'advisor', ?, ?)",
+          )
+          .run(ts, ts);
+        const insert = db.sqlite.prepare(
+          "INSERT INTO chat_messages (id, chat_id, author, kind, body, created_at) VALUES (?, 'ch_a_RCP', ?, 'text', 'text', ?)",
+        );
+        insert.run('cm_old', 'agent', '2026-12-01T10:00:00Z');
+        insert.run('cm_latest', 'agent', '2026-12-01T10:01:00Z');
+        insert.run('cm_owner', 'owner', '2026-12-01T10:02:00Z');
+        migrateDb(db);
+        expect(
+          db.sqlite.prepare("SELECT last_read_message_id FROM chats WHERE id = 'ch_a_RCP'").get(),
+        ).toEqual({ last_read_message_id: 'cm_latest' });
+      } finally {
+        db.sqlite.close();
+      }
+    } finally {
+      tmp.cleanup();
+    }
+  });
+
+  it('upgrades a populated 0068 database to versioned chat wakes', () => {
     insertItem(t.db, { id: 'RCP-1', status: 'progress' });
     run("UPDATE items SET type = 'Epic' WHERE id = 'RCP-1'");
     run(
@@ -61,6 +105,7 @@ describe('database client', () => {
       ts,
     );
     run('DROP TABLE chat_wakes');
+    run('ALTER TABLE chats DROP COLUMN last_read_message_id');
     for (const column of [
       'runner_id',
       'claim_request_hash',
@@ -77,13 +122,12 @@ describe('database client', () => {
     ])
       run(`ALTER TABLE dispatches DROP COLUMN ${column}`);
     run('ALTER TABLE worker_sessions DROP COLUMN mcp_session_id');
-    for (let i = 0; i < 2; i++)
-      expect(
-        run(
-          'DELETE FROM __drizzle_migrations WHERE created_at = (SELECT max(created_at) FROM __drizzle_migrations)',
-        ).changes,
-      ).toBe(1);
-    expect(migrationStatus(t.db).applied).toBe(expectedMigrationCount() - 2);
+    expect(
+      run(
+        'DELETE FROM __drizzle_migrations WHERE created_at IN (SELECT created_at FROM __drizzle_migrations ORDER BY created_at DESC LIMIT 3)',
+      ).changes,
+    ).toBe(3);
+    expect(migrationStatus(t.db).applied).toBe(expectedMigrationCount() - 3);
     migrateDb(t.db);
     expect(migrationStatus(t.db).applied).toBe(expectedMigrationCount());
     expect(
@@ -100,9 +144,9 @@ describe('database client', () => {
     });
     expect(
       t.db.sqlite
-        .prepare("SELECT state, runner_id, output_sequence FROM dispatches WHERE id='dp_test'")
+        .prepare("SELECT runner_id,output_sequence,end_outcome FROM dispatches WHERE id='dp_test'")
         .get(),
-    ).toEqual({ state: 'queued', runner_id: null, output_sequence: 0 });
+    ).toEqual({ runner_id: null, output_sequence: 0, end_outcome: null });
   });
 
   it('creates every BUILD_SPEC §4 table', () => {

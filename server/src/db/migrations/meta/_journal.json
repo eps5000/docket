@@ -496,7 +496,14 @@
       "idx": 70,
       "version": "6",
       "when": 1796850000009,
-      "tag": "0070_dkt443_dispatch_claim",
+      "tag": "0070_dkt434_chat_read_cursor",
+      "breakpoints": true
+    },
+    {
+      "idx": 71,
+      "version": "6",
+      "when": 1796850000010,
+      "tag": "0071_dkt443_dispatch_claim",
       "breakpoints": true
     }
   ]
