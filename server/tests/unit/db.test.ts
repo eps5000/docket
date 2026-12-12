@@ -1,12 +1,15 @@
-import { readdirSync, readFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { drizzle } from 'drizzle-orm/better-sqlite3';
+import { migrate } from 'drizzle-orm/better-sqlite3/migrator';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { migrateDb, migrationsFolder, migrationStatus } from '../../src/db/client.js';
+import { migrateDb, migrationsFolder, migrationStatus, openDb } from '../../src/db/client.js';
 import {
   expectedMigrationCount,
   createTestDb,
   insertItem,
   insertProject,
+  tempDir,
   type TestDb,
 } from '../helpers.js';
 
@@ -38,7 +41,7 @@ describe('database client', () => {
   });
 
   it('applies every migration, and migrating again is a no-op', () => {
-    expect(expectedMigrationCount()).toBe(70); // DKT-430 chat wakes after DKT-441
+    expect(expectedMigrationCount()).toBe(71); // DKT-434 chat cursor after DKT-430 chat wakes
     expect(migrationStatus(t.db)).toEqual({
       current: true,
       applied: expectedMigrationCount(),
@@ -46,6 +49,46 @@ describe('database client', () => {
     });
     migrateDb(t.db);
     expect(migrationStatus(t.db).applied).toBe(expectedMigrationCount());
+  });
+
+  it('marks historical agent replies read during a populated chat cursor upgrade', () => {
+    const tmp = tempDir('docket-chat-cursor-upgrade-');
+    try {
+      const source = migrationsFolder();
+      const prior = join(tmp.dir, 'prior');
+      mkdirSync(join(prior, 'meta'), { recursive: true });
+      const journal = JSON.parse(readFileSync(join(source, 'meta', '_journal.json'), 'utf8')) as {
+        entries: { tag: string }[];
+      };
+      journal.entries.pop();
+      for (const { tag } of journal.entries)
+        copyFileSync(join(source, `${tag}.sql`), join(prior, `${tag}.sql`));
+      writeFileSync(join(prior, 'meta', '_journal.json'), JSON.stringify(journal));
+      const db = openDb(join(tmp.dir, 'docket.db'));
+      try {
+        migrate(drizzle(db.sqlite), { migrationsFolder: prior });
+        insertProject(db, 'RCP');
+        db.sqlite
+          .prepare(
+            "INSERT INTO chats (id, project_key, scope, role, created_at, updated_at) VALUES ('ch_a_RCP', 'RCP', 'advisor', 'advisor', ?, ?)",
+          )
+          .run(ts, ts);
+        const insert = db.sqlite.prepare(
+          "INSERT INTO chat_messages (id, chat_id, author, kind, body, created_at) VALUES (?, 'ch_a_RCP', ?, 'text', 'text', ?)",
+        );
+        insert.run('cm_old', 'agent', '2026-12-01T10:00:00Z');
+        insert.run('cm_latest', 'agent', '2026-12-01T10:01:00Z');
+        insert.run('cm_owner', 'owner', '2026-12-01T10:02:00Z');
+        migrateDb(db);
+        expect(
+          db.sqlite.prepare("SELECT last_read_message_id FROM chats WHERE id = 'ch_a_RCP'").get(),
+        ).toEqual({ last_read_message_id: 'cm_latest' });
+      } finally {
+        db.sqlite.close();
+      }
+    } finally {
+      tmp.cleanup();
+    }
   });
 
   it('upgrades a populated 0068 database to versioned chat wakes', () => {
@@ -57,12 +100,13 @@ describe('database client', () => {
       ts,
     );
     run('DROP TABLE chat_wakes');
+    run('ALTER TABLE chats DROP COLUMN last_read_message_id');
     expect(
       run(
-        'DELETE FROM __drizzle_migrations WHERE created_at = (SELECT max(created_at) FROM __drizzle_migrations)',
+        'DELETE FROM __drizzle_migrations WHERE created_at IN (SELECT created_at FROM __drizzle_migrations ORDER BY created_at DESC LIMIT 2)',
       ).changes,
-    ).toBe(1);
-    expect(migrationStatus(t.db).applied).toBe(expectedMigrationCount() - 1);
+    ).toBe(2);
+    expect(migrationStatus(t.db).applied).toBe(expectedMigrationCount() - 2);
     migrateDb(t.db);
     expect(migrationStatus(t.db).applied).toBe(expectedMigrationCount());
     expect(

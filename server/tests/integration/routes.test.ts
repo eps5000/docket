@@ -59,6 +59,9 @@ const B2_ROUTES: readonly RouteId[] = [
   'chats.advisor',
   'chats.epic',
   'chats.messages',
+  'chats.status',
+  'chats.selectAgent',
+  'chats.markRead',
   'chats.send',
   'chats.deleteMessage',
   'chats.stop',
@@ -342,6 +345,23 @@ const VALID: Record<RouteId, Req> = {
   'chats.advisor': { params: { key: 'RCP' } },
   'chats.epic': { params: { id: 'RCP-1' } },
   'chats.messages': { params: { id: 'ch_a_RCP' } },
+  'chats.status': { params: { id: 'ch_a_RCP' } },
+  'chats.selectAgent': {
+    params: { id: 'ch_a_RCP' },
+    body: {
+      agent: 'codex',
+      expected_version: 0,
+      idempotency_key: 'route-matrix-agent',
+    },
+  },
+  'chats.markRead': {
+    params: { id: 'ch_a_RCP' },
+    body: {
+      message_id: 'cm_01M9M5AYQSCZJQQGFS34W6SFNP',
+      expected_version: 0,
+      idempotency_key: 'route-matrix-read',
+    },
+  },
   'chats.send': {
     params: { id: 'ch_a_RCP' },
     body: { body: 'Hello', expected_version: 0, idempotency_key: 'route-matrix-send' },

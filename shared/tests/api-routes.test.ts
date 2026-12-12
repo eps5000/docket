@@ -62,7 +62,9 @@ const EXPECTED = [
   'GET /api/projects/:key/chats/advisor',
   'GET /api/items/:id/chat',
   'GET /api/chats/:id/messages',
+  'GET /api/chats/:id/status',
   'POST /api/chats/:id/messages',
+  'POST /api/chats/:id/read',
   'DELETE /api/chats/:id/messages/:messageId',
   'POST /api/chats/:id/stop',
   'POST /api/chats/:id/turns/:turn/retry',
@@ -195,6 +197,7 @@ const EXPECTED = [
   'GET /api/agent-files',
   'GET /api/agent-files/:key',
   'PUT /api/agent-files/:key',
+  'PUT /api/chats/:id/agent',
   'POST /api/agent-files/:key/revert',
   'GET /api/projects/:key/workflow',
   'PUT /api/projects/:key/workflow',
@@ -284,7 +287,7 @@ describe('the route table', () => {
     const labels = ROUTE_IDS.map((id) => routeLabel(API_ROUTES[id]));
     expect(new Set(labels).size).toBe(labels.length);
     expect([...labels].sort()).toEqual([...EXPECTED].sort());
-    expect(labels).toHaveLength(192);
+    expect(labels).toHaveLength(195);
   });
 
   it('puts each route in a known group, and every group has a route', () => {

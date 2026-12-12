@@ -78,6 +78,25 @@ export const deleteChatMessageResponse = ownerMutationOutput({
 });
 export const stopChatResponse = ownerMutationOutput({ turn: chatTurnSchema });
 export const retryChatResponse = ownerMutationOutput({ turn: chatTurnSchema });
+export const updateChatResponse = ownerMutationOutput({ chat: chatSchema });
+const runnerSchema = z.object({
+  version: z.string(),
+  agents: z.array(
+    z.object({
+      name: z.string(),
+      state: z.string(),
+      version: z.string().nullable().optional(),
+    }),
+  ),
+  last_seen_at: z.string(),
+});
+export const chatStatusResponse = jsonResponse({
+  chat: chatSchema,
+  unread_count: z.number().int().nonnegative(),
+  latest_agent_message_id: messageId.nullable(),
+  runner: runnerSchema.nullable(),
+  default_agent: optionalText,
+});
 export const chatSettingsSchema = z.object({
   agent: optionalText,
   model: optionalText,
@@ -88,19 +107,7 @@ export const chatSettingsSchema = z.object({
 });
 export const chatSettingsResponse = jsonResponse({
   settings: chatSettingsSchema,
-  runner: z
-    .object({
-      version: z.string(),
-      agents: z.array(
-        z.object({
-          name: z.string(),
-          state: z.string(),
-          version: z.string().nullable().optional(),
-        }),
-      ),
-      last_seen_at: z.string(),
-    })
-    .nullable(),
+  runner: runnerSchema.nullable(),
 });
 export const saveChatSettingsResponse = ownerMutationOutput({ settings: chatSettingsSchema });
 
@@ -134,6 +141,41 @@ export const chatsRoutes = {
     }),
     body: null,
     response: json(chatMessagesResponse),
+  }),
+  'chats.status': route({
+    method: 'GET',
+    path: '/api/chats/:id/status',
+    group: 'chats',
+    params: input({ id: chatId }),
+    query: noInput,
+    body: null,
+    response: json(chatStatusResponse),
+  }),
+  'chats.selectAgent': route({
+    method: 'PUT',
+    path: '/api/chats/:id/agent',
+    group: 'chats',
+    params: input({ id: chatId }),
+    query: noInput,
+    body: input({
+      agent: z.string().min(1).max(100),
+      expected_version: expectedVersion,
+      idempotency_key: z.string().min(1).max(100),
+    }),
+    response: json(updateChatResponse),
+  }),
+  'chats.markRead': route({
+    method: 'POST',
+    path: '/api/chats/:id/read',
+    group: 'chats',
+    params: input({ id: chatId }),
+    query: noInput,
+    body: input({
+      message_id: messageId,
+      expected_version: expectedVersion,
+      idempotency_key: z.string().min(1).max(100),
+    }),
+    response: json(updateChatResponse),
   }),
   'chats.send': route({
     method: 'POST',

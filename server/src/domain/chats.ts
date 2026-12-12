@@ -38,6 +38,7 @@ export interface ChatRow {
   session_agent: string | null;
   status: string;
   totals_json: string;
+  last_read_message_id: string | null;
   version: number;
   created_at: string;
   updated_at: string;
@@ -88,6 +89,7 @@ function identity(r: ReadContext, id: string): ChatRow {
       session_agent: null,
       status: 'empty',
       totals_json: '{}',
+      last_read_message_id: null,
       version: 0,
       created_at: r.now,
       updated_at: r.now,
@@ -113,6 +115,7 @@ function identity(r: ReadContext, id: string): ChatRow {
       session_agent: null,
       status: 'empty',
       totals_json: '{}',
+      last_read_message_id: null,
       version: 0,
       created_at: r.now,
       updated_at: r.now,
@@ -138,6 +141,57 @@ function readableChat(r: ReadContext, id: string): ChatRow & { wait_reason: stri
     )
     .get(id) as { wait_reason: string | null } | undefined;
   return { ...current, wait_reason: waiting?.wait_reason ?? null };
+}
+
+type RunnerRow = { runner_version: string; agents_json: string; last_seen_at: string };
+type RunnerAgent = { name: string; state: string; version?: string | null };
+const RUNNER_LIVE_MS = 150_000; // The host reports once a minute.
+function liveRunner(
+  r: ReadContext,
+): { version: string; agents: RunnerAgent[]; last_seen_at: string } | null {
+  const row = r.db.sqlite
+    .prepare(
+      "SELECT runner_version, agents_json, last_seen_at FROM chat_runners WHERE id = 'primary'",
+    )
+    .get() as RunnerRow | undefined;
+  if (
+    !row ||
+    !Number.isFinite(Date.parse(row.last_seen_at)) ||
+    Date.parse(r.now) - Date.parse(row.last_seen_at) > RUNNER_LIVE_MS
+  )
+    return null;
+  return {
+    version: row.runner_version,
+    agents: JSON.parse(row.agents_json) as RunnerAgent[],
+    last_seen_at: row.last_seen_at,
+  };
+}
+
+function agentMessage(r: ReadContext, chatId: string, messageId: string) {
+  return r.db.sqlite
+    .prepare(
+      "SELECT id, created_at FROM chat_messages WHERE id = ? AND chat_id = ? AND author = 'agent'",
+    )
+    .get(messageId, chatId) as { id: string; created_at: string } | undefined;
+}
+
+function unread(r: ReadContext, row: ChatRow) {
+  const latest = r.db.sqlite
+    .prepare(
+      "SELECT id, created_at FROM chat_messages WHERE chat_id = ? AND author = 'agent' ORDER BY created_at DESC, id DESC LIMIT 1",
+    )
+    .get(row.id) as { id: string; created_at: string } | undefined;
+  const seen = row.last_read_message_id
+    ? agentMessage(r, row.id, row.last_read_message_id)
+    : undefined;
+  const count = r.db.sqlite
+    .prepare(
+      "SELECT count(*) AS n FROM chat_messages WHERE chat_id = ? AND author = 'agent' AND (? IS NULL OR (created_at, id) > (?, ?))",
+    )
+    .get(row.id, seen?.created_at ?? null, seen?.created_at ?? null, seen?.id ?? null) as {
+    n: number;
+  };
+  return { unread_count: count.n, latest_agent_message_id: latest?.id ?? null };
 }
 
 const chatMessagesFirstPageSql = `SELECT * FROM chat_messages WHERE chat_id = ?
@@ -170,16 +224,24 @@ function page(r: ReadContext, id: string, before?: string, cardsAfter = 0) {
 
 type AuditValue = {
   id: string;
+  agent?: string | null;
+  last_read_message_id?: string | null;
   status?: string;
   state?: string;
   version?: number;
   turn_id?: string | null;
 };
 function snapshotChat(row: ChatRow): AuditValue {
-  return { id: row.id, status: row.status, version: row.version };
+  return {
+    id: row.id,
+    agent: row.agent,
+    last_read_message_id: row.last_read_message_id,
+    status: row.status,
+    version: row.version,
+  };
 }
 function snapshotTurn(row: ChatTurn): AuditValue {
-  return { id: row.id, state: row.state, version: row.version };
+  return { id: row.id, agent: row.agent, state: row.state, version: row.version };
 }
 function changed(
   w: WriteContext,
@@ -212,6 +274,82 @@ function requireOwner(w: WriteContext): void {
 }
 
 export const chatsService = {
+  status(r: ReadContext, id: string) {
+    const current = readableChat(r, id);
+    const defaultRow = r.db.sqlite
+      .prepare('SELECT agent FROM chat_settings WHERE project_key = ?')
+      .get(current.project_key) as { agent: string | null } | undefined;
+    return {
+      chat: current,
+      ...unread(r, current),
+      runner: liveRunner(r),
+      default_agent: defaultRow?.agent ?? null,
+    };
+  },
+  selectAgent(w: WriteContext, id: string, agent: string, expectedVersion: number) {
+    requireOwner(w);
+    const r: ReadContext = { db: w.db, actor: w.actor, now: w.now };
+    const current = chat(r, id);
+    checkChatVersion(w, current, expectedVersion);
+    if (current.status === 'empty')
+      throw new ToolError(
+        'conflict',
+        'Send the first message to start this chat, then change its agent.',
+      );
+    if (
+      !liveRunner(r)?.agents.some(
+        (entry) => entry.name === agent && ['configured', 'ready'].includes(entry.state),
+      )
+    )
+      throw new ToolError('validation', 'Choose a working agent reported by the host runner.');
+    if (current.agent !== agent) {
+      const queued = w.db.sqlite
+        .prepare("SELECT * FROM chat_turns WHERE chat_id = ? AND state = 'queued'")
+        .get(id) as ChatTurn | undefined;
+      w.update('chats', id, { agent, model: null });
+      if (queued) w.update('chat_turns', queued.id, { agent, model: null });
+      changed(
+        w,
+        current,
+        'Owner changed chat agent',
+        { old: null, new: null },
+        {
+          old: queued ? snapshotTurn(queued) : null,
+          new: queued
+            ? snapshotTurn(w.require('chat_turns', queued.id) as unknown as ChatTurn)
+            : null,
+        },
+      );
+    }
+    return { chat: chat(r, id) };
+  },
+  markRead(w: WriteContext, id: string, messageId: string, expectedVersion: number) {
+    requireOwner(w);
+    const r: ReadContext = { db: w.db, actor: w.actor, now: w.now };
+    const current = chat(r, id);
+    checkChatVersion(w, current, expectedVersion);
+    const target = agentMessage(r, id, messageId);
+    if (!target)
+      throw new ToolError('validation', 'Choose an agent reply in this chat to mark read.');
+    const prior = current.last_read_message_id
+      ? agentMessage(r, id, current.last_read_message_id)
+      : undefined;
+    if (
+      !prior ||
+      target.created_at > prior.created_at ||
+      (target.created_at === prior.created_at && target.id > prior.id)
+    ) {
+      w.update('chats', id, { last_read_message_id: messageId });
+      changed(
+        w,
+        current,
+        'Owner read chat replies',
+        { old: null, new: null },
+        { old: null, new: null },
+      );
+    }
+    return { chat: chat(r, id) };
+  },
   advisor(r: ReadContext, key: string) {
     const current = readableChat(r, `ch_a_${key}`);
     return { chat: current, ...page(r, current.id) };
