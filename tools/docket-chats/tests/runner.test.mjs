@@ -281,6 +281,27 @@ test('hosted run heartbeat, missing seed fallback, and key-free state', async (t
   );
 });
 
+test('agent command arguments reject credential flags with separate or inline values', () => {
+  for (const args of [
+    ['--api-key', 'fixture-secret'],
+    ['--token', 'fixture-secret'],
+    ['--client-secret', 'fixture-secret'],
+    ['--password=fixture-secret'],
+  ]) {
+    assert.throws(
+      () =>
+        validateConfig({
+          agents: [{ name: 'fixture', command: 'agent', args }],
+          repository: '.',
+          chatsFolder: '.',
+          bridgePath: '.',
+          home: '.',
+        }),
+      /credentials/,
+    );
+  }
+});
+
 test('signal-exited ACP child is dead and close resolves after its exit event', async (t) => {
   const home = await mkdtemp(join(tmpdir(), 'docket-signal-agent-'));
   t.after(() => rm(home, { recursive: true, force: true }));
