@@ -139,4 +139,39 @@ describe('DKT-403 epic-level Work read', () => {
       await work('layout=board&label=target'),
     );
   });
+
+  it('shows labeled epics selected by Shows canceled or Shows done', async () => {
+    const canceledEpic = item('Canceled child epic', 'Epic');
+    const doneEpic = item('Done child epic', 'Epic');
+    const canceledChild = item('Canceled labeled child', 'Task', canceledEpic);
+    const doneChild = item('Done labeled child', 'Task', doneEpic);
+    forceStatus(domain, canceledChild, 'canceled');
+    forceStatus(domain, doneChild, 'done');
+    const now = domain.clock.now().toISOString();
+    domain.sql
+      .prepare(
+        'INSERT INTO labels (id, project_key, name, created_at, updated_at) VALUES (?,?,?,?,?)',
+      )
+      .run('lbl_work_closed', 'TST', 'closed', now, now);
+    for (const [id, ticket] of [
+      ['il_work_canceled', canceledChild],
+      ['il_work_done', doneChild],
+    ]) {
+      domain.sql
+        .prepare(
+          'INSERT INTO item_labels (id, item_id, label_id, created_at, updated_at) VALUES (?,?,?,?,?)',
+        )
+        .run(id, ticket, 'lbl_work_closed', now, now);
+    }
+
+    const canceled = await work('level=epics&layout=board&label=closed&show=canceled');
+    expect(canceled.items).toEqual([]);
+    expect(canceled.filter_counts.quick.active).toBe(1);
+    expect(canceled.epics.map((epic) => epic.id)).toEqual([canceledEpic]);
+
+    const done = await work('level=epics&layout=board&label=closed&show=done');
+    expect(done.items).toEqual([]);
+    expect(done.filter_counts.quick.active).toBe(1);
+    expect(done.epics.map((epic) => epic.id)).toEqual([doneEpic]);
+  });
 });
