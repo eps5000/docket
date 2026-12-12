@@ -174,6 +174,12 @@ export const API_COMPATIBILITY_HISTORY: readonly {
     compatible_reason:
       'DKT-443 adds a host-only worker dispatch route inventory and makes frequent worker.updated observations quiet for unfiltered agent change waits. The event still streams to Workers clients. Existing owner and MCP routes keep their meaning; older clients do not call the new routes.',
   },
+  {
+    version: 1,
+    digest: 'c3000b54e47f65b5701e0aaaed493dff69e254c19400d64bacb61832de060f9e',
+    compatible_reason:
+      'DKT-442 adds the Workers owner read and nullable local-machine slots for the default This PC row. Existing clients have no Workers screen and continue using their prior routes; no MCP tool changes.',
+  },
 ];
 
 export const API_COMPATIBILITY_VERSION = API_COMPATIBILITY_HISTORY.at(-1)!.version;

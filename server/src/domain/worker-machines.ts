@@ -12,7 +12,7 @@ type MachineRow = {
   name: string;
   kind: 'local' | 'ssh' | 'box';
   config_json: string;
-  slots: number;
+  slots: number | null;
   sort: number;
   hourly_price_usd: number | null;
   weekly_cap_usd: number | null;
@@ -95,6 +95,8 @@ function checkConfig(input: MachineInput): void {
   const fields = Object.keys(c);
   if (input.kind === 'local' && fields.length !== 0)
     throw new ToolError('validation', 'This PC needs no adapter config.');
+  if (input.kind !== 'local' && input.slots === null)
+    throw new ToolError('validation', 'Only This PC can follow the total worker limit.');
   if (
     input.kind === 'ssh' &&
     !(typeof c.target === 'string' && typeof c.work_dir === 'string' && fields.length === 2)
@@ -155,10 +157,12 @@ export const workerMachinesService = {
       key
         ? r.db.sqlite
             .prepare(
-              'SELECT * FROM worker_machines WHERE project_key IS NULL OR project_key = ? ORDER BY sort, id',
+              "SELECT * FROM worker_machines WHERE project_key IS NULL OR project_key = ? ORDER BY sort, (kind != 'local'), id",
             )
             .all(key)
-        : r.db.sqlite.prepare('SELECT * FROM worker_machines ORDER BY sort, id').all()
+        : r.db.sqlite
+            .prepare("SELECT * FROM worker_machines ORDER BY sort, (kind != 'local'), id")
+            .all()
     ) as MachineRow[];
     return { machines: rows.map(machineView) };
   },

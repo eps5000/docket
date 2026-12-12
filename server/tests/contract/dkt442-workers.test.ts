@@ -13,6 +13,11 @@ beforeEach(() => {
     .run();
   s.runtime.db.sqlite
     .prepare(
+      "INSERT INTO runs (id,item_id,client,label,is_lead,state,last_signal_at,last_signal_kind,created_at,updated_at) VALUES ('run_epic','RCP-1','codex','producer',1,'open','2026-01-01T00:00:00Z','session','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z')",
+    )
+    .run();
+  s.runtime.db.sqlite
+    .prepare(
       "UPDATE worker_settings SET started_by = 'docket', role_agents_json = '{\"implementer\":\"codex\"}' WHERE project_key = 'RCP'",
     )
     .run();
@@ -29,7 +34,8 @@ const machineRows = () =>
 
 describe('DKT-442 pass and Workers read', () => {
   it('queues a newly Ready ticket within one pass and repeats without a duplicate', () => {
-    insertItem(s.runtime.db, { id: 'RCP-2', status: 'ready', epic_id: 'RCP-1' });
+    insertItem(s.runtime.db, { id: 'RCP-2', status: 'ready' });
+    s.runtime.db.sqlite.prepare("UPDATE items SET epic_id = 'RCP-1' WHERE id = 'RCP-2'").run();
     pass();
     expect(
       s.runtime.db.sqlite
@@ -66,9 +72,10 @@ describe('DKT-442 pass and Workers read', () => {
   });
 
   it('returns a producer-first epic group, hold version and a reasoned waiting queue', async () => {
-    insertItem(s.runtime.db, { id: 'RCP-2', status: 'ready', epic_id: 'RCP-1' });
-    insertItem(s.runtime.db, { id: 'RCP-3', status: 'ready', epic_id: 'RCP-1' });
-    insertItem(s.runtime.db, { id: 'RCP-4', status: 'ready', epic_id: 'RCP-1' });
+    for (const id of ['RCP-2', 'RCP-3', 'RCP-4']) {
+      insertItem(s.runtime.db, { id, status: 'ready' });
+      s.runtime.db.sqlite.prepare("UPDATE items SET epic_id = 'RCP-1' WHERE id = ?").run(id);
+    }
     pass();
     const response = await s.request('/api/workers?project=RCP');
     expect(response.status).toBe(200);
@@ -78,11 +85,8 @@ describe('DKT-442 pass and Workers read', () => {
       machines: unknown[];
       week_cost_usd: number;
     };
-    expect(body.groups[0]).toMatchObject({
-      epic_id: 'RCP-1',
-      hold_version: 1,
-      rows: [{ role: 'producer' }],
-    });
+    expect(body.groups[0]).toMatchObject({ epic_id: 'RCP-1', hold_version: 1 });
+    expect(body.groups[0]?.rows[0]).toMatchObject({ role: 'producer' });
     expect(body.waiting).toContainEqual(
       expect.objectContaining({ item_id: 'RCP-4', reason: 'Waiting for a free slot' }),
     );

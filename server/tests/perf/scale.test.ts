@@ -23,6 +23,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { Actor } from '../../src/domain/write.js';
 import { startHarness, type ContractHarness } from '../contract/harness.js';
 import { ORIGIN, parseSetCookies } from '../integration/harness.js';
+import { runDispatcherPass } from '../../src/domain/dispatcher.js';
 
 const PROJECTS = 20;
 const ITEMS = 5_000;
@@ -447,4 +448,12 @@ describe('scale (T143, SC-013): 20 projects, 5,000 items, 100,000 events', () =>
     }
     expect(slow).toEqual([]);
   }, 600_000);
+  it('plans one worker dispatch pass under 100 ms at this scale', () => {
+    sql().prepare("UPDATE worker_settings SET started_by = 'docket'").run();
+    const { write, config } = h.server.runtime;
+    runDispatcherPass(write, config); // warm the snapshot and create the one local row
+    const started = performance.now();
+    runDispatcherPass(write, config);
+    expect(performance.now() - started).toBeLessThan(100);
+  });
 });

@@ -50,6 +50,26 @@ const state = (patch: Partial<DispatchState> = {}): DispatchState => ({
 });
 
 describe('DKT-442 pure dispatcher', () => {
+  it('honors roadmap rank before priority, then age after equal priority and unlocks', () => {
+    const result = planDispatch(
+      state({
+        host_limit: 1,
+        machines: [{ ...state().machines[0]!, slots: 1 }],
+        epics: [
+          state().epics[0]!,
+          { id: 'DKT-2', project: 'DKT', rank: 2, held: false, paused: false },
+        ],
+        tickets: [
+          ticket('DKT-9', { epic: 'DKT-2', priority: 1 }),
+          ticket('DKT-3', { priority: 2, created_at: '2026-02-01T00:00:00Z' }),
+          ticket('DKT-2', { priority: 2, created_at: '2026-01-01T00:00:00Z' }),
+        ],
+      }),
+    );
+    expect(result.starts.map((s) => s.item_id)).toEqual(['DKT-2']);
+    expect(result.waits.map((w) => w.item_id)).toEqual(['DKT-3', 'DKT-9']);
+  });
+
   it('uses epic rank then digest priority, unlocks and age; counts slots and declared files', () => {
     const result = planDispatch(
       state({
@@ -81,7 +101,13 @@ describe('DKT-442 pure dispatcher', () => {
   ])('holds a project or agent condition: %j', (settings, reason) => {
     const result = planDispatch(
       state({
-        projects: [{ ...state().projects[0]!, ...settings }],
+        projects: [
+          {
+            ...state().projects[0]!,
+            ...settings,
+            started_by: settings.started_by as 'orca' | 'docket',
+          },
+        ],
         tickets: [ticket('DKT-1')],
       }),
     );
@@ -105,6 +131,18 @@ describe('DKT-442 pure dispatcher', () => {
     );
     expect(limited.starts).toHaveLength(0);
     expect(limited.waits[0]?.reason).toContain("GitHub's limit until 15:17");
+  });
+
+  it('skips an agent whose limit has not reset and uses a configured fallback', () => {
+    const limited = state({
+      tickets: [ticket('DKT-1')],
+      facts: [{ kind: 'agent_limit', key: 'codex', reset_at: '2026-12-12T17:00:00Z' }],
+    });
+    expect(planDispatch(limited).waits[0]?.reason).toBe('No working agent for implementers');
+    expect(
+      planDispatch({ ...limited, projects: [{ ...limited.projects[0]!, fallback: ['claude'] }] })
+        .starts[0]?.agent,
+    ).toBe('claude');
   });
 
   it('blocks low memory only when an owner threshold is set', () => {

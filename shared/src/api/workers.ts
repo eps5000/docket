@@ -26,7 +26,7 @@ const machineBody = input({
   name: z.string().trim().min(1).max(120),
   kind: z.enum(['local', 'ssh', 'box']),
   config,
-  slots: z.number().int().min(1).max(100),
+  slots: z.number().int().min(1).max(100).nullable(),
   sort: z.number().int().min(0),
   hourly_price_usd: price,
   weekly_cap_usd: price,
@@ -38,7 +38,7 @@ export const workerMachineSchema = z.object({
   name: z.string(),
   kind: z.enum(['local', 'ssh', 'box']),
   config,
-  slots: z.number(),
+  slots: z.number().nullable(),
   sort: z.number(),
   hourly_price_usd: z.number().nullable(),
   weekly_cap_usd: z.number().nullable(),
@@ -86,6 +86,48 @@ const holdResponse = ownerMutationOutput({
 });
 
 export const workersRoutes = {
+  'workers.list': route({
+    method: 'GET',
+    path: '/api/workers',
+    group: 'workers',
+    params: noInput,
+    query: input({ project: projectKey.optional() }),
+    body: null,
+    response: json(
+      jsonResponse({
+        machines: z.array(workerMachineSchema),
+        groups: z.array(
+          z.object({
+            epic_id: itemId.nullable(),
+            project: z.string(),
+            title: z.string(),
+            held: z.boolean(),
+            hold_version: z.number().int(),
+            rows: z.array(
+              z.object({
+                role: z.string(),
+                item_id: itemId,
+                machine_id: machineId.nullable(),
+                agent: z.string().nullable(),
+                state: z.string(),
+                cost_usd: z.number().nullable(),
+              }),
+            ),
+          }),
+        ),
+        waiting: z.array(
+          z.object({
+            item_id: itemId,
+            project: z.string(),
+            epic: itemId.nullable(),
+            role: z.string(),
+            reason: z.string(),
+          }),
+        ),
+        week_cost_usd: z.number(),
+      }),
+    ),
+  }),
   'workers.machines': route({
     method: 'GET',
     path: '/api/worker-machines',
