@@ -2642,6 +2642,15 @@ export function createViewsService(
           (i) => i.type === 'Epic' && i.archived_at === null && (!onboarded || onboarded.has(i.id)),
         )
         .sort(byPriorityThenId);
+      // A label scopes Work through its tickets. For the epic Board, the
+      // default Active view still includes Done epics with labeled children.
+      const labeledEpicIds = new Set(
+        epicLevel && input.label
+          ? rows
+              .filter((item) => !item.archived && item.status !== 'canceled' && item.epic)
+              .map((item) => item.epic!)
+          : [],
+      );
       const matchingEpics = (candidate: WorkFilter) => {
         const permitted = new Set(
           allEpicRows
@@ -2662,6 +2671,7 @@ export function createViewsService(
       const epicRows = allEpicRows.filter(
         (epic) =>
           (input.level !== 'epics' || !input.epic || epic.id === input.epic) &&
+          (!epicLevel || !input.label || labeledEpicIds.has(epic.id)) &&
           (targetEpics && !defaultEpicFilter
             ? currentMatches!.matched.has(epic.id)
             : epic.status !== 'canceled'),
@@ -2675,10 +2685,18 @@ export function createViewsService(
             !candidate.types?.length
           )
             return epicLevel
-              ? allEpicRows.filter((epic) => epic.status !== 'canceled').length +
+              ? allEpicRows.filter(
+                  (epic) =>
+                    epic.status !== 'canceled' &&
+                    (!input.epic || epic.id === input.epic) &&
+                    (!input.label || labeledEpicIds.has(epic.id)),
+                ).length +
                   new Set(
                     rows
-                      .filter((item) => !item.epic && isOpenStatus(item.status))
+                      .filter(
+                        (item) =>
+                          !input.epic && !item.epic && !item.archived && isOpenStatus(item.status),
+                      )
                       .map((item) => item.project),
                   ).size
               : allEpicRows.filter((epic) => isOpenStatus(epic.status)).length;

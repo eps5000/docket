@@ -39,7 +39,8 @@ test('a label scope shows only matching epics and counts their No epic groups', 
   await openBoard(page);
   await page.locator('.scopebtn').click();
   await page.getByRole('menuitemradio', { name: 'All projects' }).click();
-  await page.goto('/work?label=ui-refresh');
+  await page.getByRole('combobox', { name: 'Label' }).selectOption('ui-refresh');
+  await expect(page).toHaveURL(/\/work\?label=ui-refresh$/);
   const board = page.locator('[data-layout="board"]');
   await expect(board.locator('a.epiccard')).toHaveCount(2);
   await expect(board.locator('a.epiccard[href="/items/RCP-1?tab=map"]')).toBeVisible();

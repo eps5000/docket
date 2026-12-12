@@ -229,4 +229,54 @@ describe('Owner steps ahead', () => {
     expect(queries.some((sql) => sql.includes('FROM hr_items'))).toBe(true);
     expect(queries.some((sql) => sql.includes('FROM item_shared_changes'))).toBe(true);
   }, 15_000);
+
+  it('seeks only changed shared keys and ancestors through the project/key index', async () => {
+    const changed = await item('Change host helper');
+    expectOk(
+      await h.call('declare_shared_changes', {
+        id: changed.id,
+        changes: [{ part: 'file:sync-host', change: 'change' }],
+        new_parts: [{ key: 'file:sync-host', paths: ['tools/docket-sync/lib/runner.mjs'] }],
+      }),
+    );
+    h.server.runtime.db.sqlite
+      .prepare('UPDATE item_shared_changes SET part_key = ? WHERE item_id = ?')
+      .run('file:sync-host.member', changed.id);
+    status(changed.id, 'ready');
+    const db = h.server.runtime.db;
+    const scope = scoped(
+      readContext(db, OWNER_ACTOR, new Date()),
+      windowsOf(h.server.runtime.config),
+      'RCP',
+    );
+    const queries: string[] = [];
+    const sqlite = new Proxy(db.sqlite, {
+      get(target, prop) {
+        if (prop === 'prepare')
+          return (sql: string) => {
+            queries.push(sql);
+            return target.prepare(sql);
+          };
+        const value = Reflect.get(target, prop);
+        return typeof value === 'function' ? value.bind(target) : value;
+      },
+    });
+    const batch = ownerStepsAhead({ ...scope, db: { ...db, sqlite } });
+    expect(batch.rows).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          item_id: changed.id,
+          kind: 'host_install',
+          source: 'shared_change',
+        }),
+      ]),
+    );
+    const partRead = queries.find((sql) => sql.includes('JOIN shared_parts'));
+    expect(partRead).toBeDefined();
+    const plan = db.sqlite
+      .prepare(`EXPLAIN QUERY PLAN ${partRead}`)
+      .all(JSON.stringify([{ project_key: 'RCP', key: 'file:sync-host' }])) as { detail: string }[];
+    expect(plan.some((row) => row.detail.includes('shared_parts_project_key'))).toBe(true);
+    expect(plan.some((row) => row.detail.includes('SCAN p'))).toBe(false);
+  });
 });

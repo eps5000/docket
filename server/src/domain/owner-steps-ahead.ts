@@ -90,9 +90,9 @@ export function ownerStepsAhead(
     reviewByItem.set(review.item_id, list);
   }
   const partsByItem = new Map<string, { key: string; kind: SharedPartKind; paths: string }[]>();
-  // Read changed keys once, then resolve their dot-delimited ancestors from
-  // the project's part index. The former OR/LIKE join scanned every part for
-  // each candidate and dominated the Work roll-up's cold path.
+  // Read changed keys once, then seek only those keys and their dot-delimited
+  // ancestors through the project/key index. The former project-wide part
+  // read grew with every unrelated registered part on the Work roll-up path.
   const changes = s.db.sqlite
     .prepare(
       `SELECT c.item_id, c.part_key, i.project_key
@@ -102,12 +102,25 @@ export function ownerStepsAhead(
     )
     .all(wanted) as { item_id: string; part_key: string; project_key: string }[];
   if (changes.length) {
+    const wantedParts = new Map<string, { project_key: string; key: string }>();
+    for (const change of changes) {
+      let key = change.part_key;
+      while (key) {
+        wantedParts.set(`${change.project_key}\0${key}`, { project_key: change.project_key, key });
+        const dot = key.lastIndexOf('.');
+        if (dot < 0) break;
+        key = key.slice(0, dot);
+      }
+    }
     const parts = s.db.sqlite
       .prepare(
-        `SELECT project_key, key, kind, paths FROM shared_parts
-         WHERE archived_at IS NULL AND project_key IN (${projectHoles})`,
+        `SELECT p.project_key, p.key, p.kind, p.paths FROM json_each(?) wanted
+         JOIN shared_parts p INDEXED BY shared_parts_project_key
+           ON p.project_key = json_extract(wanted.value, '$.project_key')
+          AND p.key = json_extract(wanted.value, '$.key')
+         WHERE p.archived_at IS NULL`,
       )
-      .all(...projects) as {
+      .all(JSON.stringify([...wantedParts.values()])) as {
       project_key: string;
       key: string;
       kind: SharedPartKind;
