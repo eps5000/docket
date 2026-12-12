@@ -10,6 +10,7 @@ import { cursor, itemId, objectId, projectKey, text } from '../mcp/common.js';
 import { LIMITS } from '../mcp/limits.js';
 import { decisionScopeInputSchema } from '../mcp/review.js';
 import { decisionRecordSchema, ownerGrantSchema } from '../mcp/types.js';
+import { chatId } from './chats.js';
 import { grantProposalFields } from '../mcp/grant-proposal.js';
 import { PREAPPROVABLE_HOST_TARGETS } from './overview.js';
 import {
@@ -41,8 +42,18 @@ export const decisionsQuery = input({
     });
   }
 });
+/** Owner REST read only; the MCP decision schema and tool fields stay unchanged. */
+export const ownerDecisionRecordSchema = decisionRecordSchema.extend({
+  owner_words_via_chat: z.literal(true).optional(),
+  chat_source_message_id: z
+    .string()
+    .regex(/^cm_[A-Za-z0-9]+$/)
+    .optional(),
+  chat_source_chat_id: chatId.optional(),
+});
+export type OwnerDecisionRead = z.infer<typeof ownerDecisionRecordSchema>;
 export const decisionsResponse = jsonResponse({
-  items: z.array(decisionRecordSchema),
+  items: z.array(ownerDecisionRecordSchema),
   next_cursor: z.string().nullable(),
 });
 
@@ -57,7 +68,7 @@ export const publishDecisionBody = input({
   building_ticket_id: itemId.optional(),
   build_kind: z.enum(['code', 'agent_file']).optional(),
 });
-export const decisionResponse = ownerMutationOutput({ decision: decisionRecordSchema });
+export const decisionResponse = ownerMutationOutput({ decision: ownerDecisionRecordSchema });
 export const setDecisionBuildBody = input({
   building_ticket_id: itemId.nullable(),
   build_kind: z.enum(['code', 'agent_file']).optional(),
@@ -157,7 +168,7 @@ export const acknowledgeDecisionsBody = input({
   decision_ids: z.array(objectId).min(1).max(500),
 });
 export const acknowledgeDecisionsResponse = ownerMutationOutput({
-  decisions: z.array(decisionRecordSchema),
+  decisions: z.array(ownerDecisionRecordSchema),
 });
 
 export const decisionsRoutes = {

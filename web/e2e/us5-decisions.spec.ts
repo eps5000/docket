@@ -290,4 +290,39 @@ test.describe('Decisions on a label and in Settings', () => {
     await page.goto('/settings');
     await expect(link).toHaveText(`${before + 1} ${before + 1 === 1 ? 'decision' : 'decisions'}`);
   });
+
+  test('verified chat decision source link passes axe', async ({ ownerPage: page }) => {
+    await page.route('**/api/decisions?**', async (route) => {
+      const response = await route.fetch();
+      const body = (await response.json()) as { items: Array<Record<string, unknown>> };
+      body.items.unshift({
+        id: 'dec_chat_fixture',
+        project: 'RCP',
+        scope: { kind: 'project', id: null },
+        title: 'Choice from chat',
+        decision_md: 'Use the choice.',
+        rationale_md: null,
+        authority: 'agent',
+        author: 'codex',
+        status: 'active',
+        supersedes_id: null,
+        superseded_by_id: null,
+        created_at: '2026-11-20T10:00:00.000Z',
+        confirmed_at: null,
+        version: 1,
+        provenance: 'relayed',
+        relayed_from: 'chat:cm_owner',
+        owner_words_via_chat: true,
+        chat_source_message_id: 'cm_owner',
+        chat_source_chat_id: 'ch_a_RCP',
+      });
+      await route.fulfill({ response, json: body });
+    });
+    await page.goto('/projects/RCP/decisions');
+    const link = page.getByRole('link', { name: 'From your chat message' }).first();
+    await expect(link).toHaveAttribute('href', '/api/chats/ch_a_RCP/messages#cm_owner');
+    await expectAxeClean(page, 'project Decisions chat provenance', {
+      include: 'section[data-section="decisions"]',
+    });
+  });
 });

@@ -50,6 +50,24 @@ export interface Actor {
   via?: OwnerVia;
 }
 
+// MCP sessions are process-local. A restarted server cannot receive events from
+// a prior transport session, so registrations need no database warm-up.
+const activeChatSessions = new WeakMap<Db, Set<string>>();
+export function registerChatSession(db: Db, sessionId: string): void {
+  const active = activeChatSessions.get(db) ?? new Set<string>();
+  active.add(sessionId);
+  activeChatSessions.set(db, active);
+}
+export function unregisterChatSession(db: Db, sessionId: string | null, now: string): void {
+  if (!sessionId) return;
+  const stillRunning = db.sqlite
+    .prepare(
+      "SELECT 1 FROM chat_turns WHERE mcp_session_id = ? AND state = 'running' AND lease_until > ? LIMIT 1",
+    )
+    .get(sessionId, now);
+  if (!stillRunning) activeChatSessions.get(db)?.delete(sessionId);
+}
+
 /** Resolve the bridge session inside the same transaction as the event write. */
 export function runningChatTurn(
   db: Db,
@@ -57,6 +75,7 @@ export function runningChatTurn(
   now: string,
 ): { id: string; chat_id: string; message_id: string | null } | null {
   if (actor.kind !== 'agent' || !actor.session_id) return null;
+  if (!activeChatSessions.get(db)?.has(actor.session_id)) return null;
   const rows = db.sqlite
     .prepare(
       `SELECT id, chat_id, trigger_json FROM chat_turns

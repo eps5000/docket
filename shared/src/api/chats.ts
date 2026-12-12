@@ -62,6 +62,7 @@ export const chatTurnSchema = z.object({
 const page = {
   messages: z.array(chatMessageSchema).max(50),
   cards: z.array(chatCardSchema),
+  cards_next_after: z.number().int().positive().nullable(),
   next_before: messageId.nullable(),
 };
 export const chatReadResponse = jsonResponse({ chat: chatSchema, ...page });
@@ -127,7 +128,10 @@ export const chatsRoutes = {
     path: '/api/chats/:id/messages',
     group: 'chats',
     params: input({ id: chatId }),
-    query: input({ before: messageId.optional() }),
+    query: input({
+      before: messageId.optional(),
+      cards_after: z.coerce.number().int().positive().optional(),
+    }),
     body: null,
     response: json(chatMessagesResponse),
   }),

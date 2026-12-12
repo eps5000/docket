@@ -120,6 +120,65 @@ export function decisionById(db: Db, id: string): DecisionRecord | undefined {
   return row ? recordView(db, row) : undefined;
 }
 
+/** REST-only provenance projection. MCP decision records retain their existing shape. */
+export function decisionChatSources(db: Db, records: DecisionRecord[]) {
+  const candidates = new Map(
+    records
+      .filter(
+        (record) =>
+          record.provenance === 'relayed' &&
+          /^chat:cm_[A-Za-z0-9]+$/.test(record.relayed_from ?? ''),
+      )
+      .map((record) => [record.id, record]),
+  );
+  const sources = new Map<
+    string,
+    {
+      owner_words_via_chat: true;
+      chat_source_message_id: string;
+      chat_source_chat_id: string;
+    }
+  >();
+  if (!candidates.size) return sources;
+  const events = db.sqlite
+    .prepare(
+      `SELECT at, project_key, data FROM events
+     WHERE type = 'decision.published' AND actor_kind = 'agent'
+       AND project_key IN (SELECT value FROM json_each(?))
+       AND json_extract(data, '$.owner_words_via_chat') = 1
+       AND json_extract(data, '$.decision_id') IN (SELECT value FROM json_each(?))
+     ORDER BY seq DESC LIMIT ?`,
+    )
+    .all(
+      JSON.stringify([...new Set([...candidates.values()].map((record) => record.project))]),
+      JSON.stringify([...candidates.keys()]),
+      candidates.size,
+    ) as {
+    at: string;
+    project_key: string | null;
+    data: string;
+  }[];
+  for (const event of events) {
+    const data = JSON.parse(event.data) as Record<string, unknown>;
+    const record = candidates.get(data.decision_id as string);
+    if (
+      !record ||
+      record.created_at !== event.at ||
+      record.project !== event.project_key ||
+      record.relayed_from !== `chat:${data.chat_message}` ||
+      typeof data.chat_id !== 'string' ||
+      typeof data.chat_turn !== 'string'
+    )
+      continue;
+    sources.set(record.id, {
+      owner_words_via_chat: true,
+      chat_source_message_id: data.chat_message as string,
+      chat_source_chat_id: data.chat_id,
+    });
+  }
+  return sources;
+}
+
 // ---- Scope (the one rule) ----
 
 /** What an item inherits from: the item row and its label names. */
@@ -425,7 +484,7 @@ export function createDecisionsService(_deps: ServiceDeps): DecisionsService {
           title,
           decision_md: input.decision.trim(),
           rationale_md: input.rationale?.trim() || null,
-          authority: owner || ownerWordsViaChat ? 'owner' : 'agent',
+          authority: owner ? 'owner' : 'agent',
           author,
           status: 'active',
           supersedes_id: old?.id ?? null,
@@ -468,9 +527,15 @@ export function createDecisionsService(_deps: ServiceDeps): DecisionsService {
         ...where(record),
         data: {
           decision_id: id,
-          authority: owner || ownerWordsViaChat ? 'owner' : 'agent',
+          authority: owner ? 'owner' : 'agent',
           ...(agent ? { provenance } : {}),
-          ...(ownerWordsViaChat ? { chat_message: sourceId } : {}),
+          ...(ownerWordsViaChat
+            ? {
+                chat_message: sourceId,
+                chat_id: turn!.chat_id,
+                owner_words_via_chat: true,
+              }
+            : {}),
           scope: { kind: input.scope.kind, id: scopeId },
           ...(old ? { supersedes: old.id } : {}),
         },

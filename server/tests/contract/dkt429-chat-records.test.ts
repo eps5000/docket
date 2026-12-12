@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { chatReadResponse } from '@docket/shared';
 import { addProject, startDomain, type Domain } from '../us1-helpers.js';
-import { OWNER_ACTOR } from '../../src/domain/write.js';
+import { OWNER_ACTOR, registerChatSession } from '../../src/domain/write.js';
 import { decisionHold, heldByOwner } from '../../src/domain/decision-hold.js';
 import { askForm } from '../helpers.js';
 import { startHarness } from './harness.js';
@@ -27,6 +27,7 @@ function runningChat(session = 'sess-codex', secondBody?: string) {
       "UPDATE chat_turns SET state = 'running', mcp_session_id = ?, lease_until = ? WHERE id = ?",
     )
     .run(session, '2099-01-01T00:00:00.000Z', sent.turn.id);
+  registerChatSession(d.server.runtime.db, session);
   return {
     turn: sent.turn.id,
     message: sent.message.id,
@@ -207,14 +208,19 @@ describe('DKT-429 chat record tagging and provenance', () => {
     d.sql.prepare('UPDATE chat_messages SET turn_id = NULL WHERE id = ?').run(source.message);
     const item = d.write(d.agent('codex'), (w, s) =>
       s.items.create(w, {
-        project: 'TST', type: 'Implementation', title: 'Event-triggered work',
-        priority: 2, status: 'planning',
+        project: 'TST',
+        type: 'Implementation',
+        title: 'Event-triggered work',
+        priority: 2,
+        status: 'planning',
       }),
     );
     const read = d.services.chats.advisor(d.read(OWNER_ACTOR), 'TST');
-    expect(read.cards).toEqual(expect.arrayContaining([
-      expect.objectContaining({ record_id: item.id, turn_id: source.turn }),
-    ]));
+    expect(read.cards).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ record_id: item.id, turn_id: source.turn }),
+      ]),
+    );
   });
 
   it('links records in another authorised project from the same chat turn', () => {
@@ -222,53 +228,84 @@ describe('DKT-429 chat record tagging and provenance', () => {
     const source = runningChat();
     const decision = d.write(d.agent('codex'), (w, s) =>
       s.decisions.publish(w, {
-        project: 'OTH', scope: { kind: 'project' }, title: 'Other project choice',
+        project: 'OTH',
+        scope: { kind: 'project' },
+        title: 'Other project choice',
         decision: 'Use it.',
       }),
     );
     expect(d.services.chats.advisor(d.read(OWNER_ACTOR), 'TST').cards).toEqual(
-      expect.arrayContaining([expect.objectContaining({
-        record_id: decision.id, turn_id: source.turn,
-        href: expect.stringContaining('/projects/OTH/decisions'),
-      })]),
+      expect.arrayContaining([
+        expect.objectContaining({
+          record_id: decision.id,
+          turn_id: source.turn,
+          href: expect.stringContaining('/projects/OTH/decisions'),
+        }),
+      ]),
     );
   });
 
   it('pages card projection and batches record metadata', () => {
     runningChat();
     for (let i = 0; i < 60; i++)
-      d.write(d.agent('codex'), (w, s) => s.items.create(w, {
-        project: 'TST', type: 'Implementation', title: `Card ${i}`,
-        priority: 2, status: 'planning',
-      }));
+      d.write(d.agent('codex'), (w, s) =>
+        s.items.create(w, {
+          project: 'TST',
+          type: 'Implementation',
+          title: `Card ${i}`,
+          priority: 2,
+          status: 'planning',
+        }),
+      );
     const prepare = vi.spyOn(d.sql, 'prepare');
     const first = d.services.chats.advisor(d.read(OWNER_ACTOR), 'TST');
-    const metadataQueries = prepare.mock.calls.filter(([sql]) =>
-      typeof sql === 'string' && sql.includes('FROM items WHERE id = ?'));
+    const metadataQueries = prepare.mock.calls.filter(
+      ([sql]) => typeof sql === 'string' && sql.includes('FROM items WHERE id = ?'),
+    );
     prepare.mockRestore();
     expect(first.cards).toHaveLength(50);
     expect(first.cards_next_after).toBeTypeOf('number');
     expect(metadataQueries).toHaveLength(0);
-    const next = d.services.chats.messages(d.read(OWNER_ACTOR), 'ch_a_TST', undefined, first.cards_next_after!);
+    const next = d.services.chats.messages(
+      d.read(OWNER_ACTOR),
+      'ch_a_TST',
+      undefined,
+      first.cards_next_after!,
+    );
     expect(next.cards).toHaveLength(10);
     expect(next.cards_next_after).toBeNull();
   });
 
   it('does no chat-turn SQL lookup for an agent write outside a chat', () => {
     const prepare = vi.spyOn(d.sql, 'prepare');
-    d.write(d.agent('codex'), (w, s) => s.items.create(w, {
-      project: 'TST', type: 'Implementation', title: 'Ordinary work',
-      priority: 2, status: 'planning',
-    }));
-    const chatLookups = prepare.mock.calls.filter(([sql]) =>
-      typeof sql === 'string' && sql.includes('FROM chat_turns'));
+    d.write(d.agent('codex'), (w, s) =>
+      s.items.create(w, {
+        project: 'TST',
+        type: 'Implementation',
+        title: 'Ordinary work',
+        priority: 2,
+        status: 'planning',
+      }),
+    );
+    const chatLookups = prepare.mock.calls.filter(
+      ([sql]) => typeof sql === 'string' && sql.includes('FROM chat_turns'),
+    );
     prepare.mockRestore();
     expect(chatLookups).toHaveLength(0);
   });
 
-  it('accepts only an owner message in the calling turn chat as owner words via chat', () => {
+  it('accepts only an owner message in the calling turn chat as owner words via chat', async () => {
     const source = runningChat('sess-codex', 'Use this exact choice too.');
     const agent = d.agent('codex');
+    const item = d.write(agent, (w, s) =>
+      s.items.create(w, {
+        project: 'TST',
+        type: 'Implementation',
+        title: 'Decision consumer',
+        priority: 2,
+        status: 'planning',
+      }),
+    );
     const base = {
       project: 'TST',
       scope: { kind: 'project' as const },
@@ -292,7 +329,20 @@ describe('DKT-429 chat record tagging and provenance', () => {
       authority: 'agent',
       owner_words_via_chat: true,
     });
-    const held = decisionHold(d.db, { item_id: 'TST-1', parked_reason: ownerWords.id });
+    expect(ownerWords).not.toHaveProperty('owner_words_via_chat');
+    const readResponse = await d.server.request('/api/decisions?project=TST');
+    expect(readResponse.status).toBe(200);
+    const read = (await readResponse.json()) as { items: Array<Record<string, unknown>> };
+    expect(read.items.find((record) => record.id === ownerWords.id)).toMatchObject({
+      owner_words_via_chat: true,
+      chat_source_message_id: source.message,
+      chat_source_chat_id: 'ch_a_TST',
+    });
+    const held = decisionHold(d.server.runtime.db, {
+      item_id: item.id,
+      parked_reason: ownerWords.id,
+    });
+    expect(held.decision?.id).toBe(ownerWords.id);
     expect(heldByOwner(held)).toBe(false);
     const secondWords = d.write(agent, (w, s) =>
       s.decisions.publish(w, {

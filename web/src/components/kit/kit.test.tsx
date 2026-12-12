@@ -9,7 +9,12 @@ import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { RUN_STATES, RUN_STATE_LABELS, type DecisionRecord, type ItemWait } from '@docket/shared';
+import {
+  RUN_STATES,
+  RUN_STATE_LABELS,
+  type OwnerDecisionRead,
+  type ItemWait,
+} from '@docket/shared';
 import { STORAGE_KEYS } from '../../lib/persistence';
 import {
   Button,
@@ -470,17 +475,27 @@ describe('state → appearance', () => {
 
   it('links verified owner chat words without an Owner authority badge', () => {
     const record = {
-      id: 'dec_chat', project: 'RCP', scope: { kind: 'project', id: null },
-      title: 'Choice from chat', decision_md: 'Use the choice.', rationale_md: null,
-      authority: 'agent', author: 'codex', status: 'active',
-      supersedes_id: null, superseded_by_id: null,
-      created_at: '2026-11-20T10:00:00.000Z', confirmed_at: null, version: 1,
+      id: 'dec_chat',
+      project: 'RCP',
+      scope: { kind: 'project', id: null },
+      title: 'Choice from chat',
+      decision_md: 'Use the choice.',
+      rationale_md: null,
+      authority: 'agent',
+      author: 'codex',
+      status: 'active',
+      supersedes_id: null,
+      superseded_by_id: null,
+      created_at: '2026-11-20T10:00:00.000Z',
+      confirmed_at: null,
+      version: 1,
       owner_words_via_chat: true,
-      chat_source_message_id: 'cm_owner', chat_source_chat_id: 'ch_a_RCP',
-    } as DecisionRecord;
+      chat_source_message_id: 'cm_owner',
+      chat_source_chat_id: 'ch_a_RCP',
+    } as OwnerDecisionRead;
     const { container } = render(<DecisionRow record={record} canAct={false} />);
-    expect(screen.getByRole('link', { name: 'From your chat message' })).toHaveAttribute(
-      'href', '/api/chats/ch_a_RCP/messages#cm_owner',
+    expect(screen.getByRole('link', { name: 'From your chat message' }).getAttribute('href')).toBe(
+      '/api/chats/ch_a_RCP/messages#cm_owner',
     );
     expect(container.querySelector('.auth')?.textContent).toContain('Agent');
     expect(container.querySelector('.auth')?.textContent).not.toContain('Owner');

@@ -146,7 +146,7 @@ export const chatMessagesCursorSql = `SELECT * FROM chat_messages WHERE chat_id 
     AND (created_at, id) < (?, ?)
     ORDER BY created_at DESC, id DESC LIMIT ?`;
 
-function page(r: ReadContext, id: string, before?: string) {
+function page(r: ReadContext, id: string, before?: string, cardsAfter = 0) {
   chat(r, id);
   let cursor: { created_at: string; id: string } | undefined;
   if (before) {
@@ -163,7 +163,7 @@ function page(r: ReadContext, id: string, before?: string) {
   const messages = rows.slice(0, PAGE);
   return {
     messages,
-    cards: cardsForMessages(r, id, messages),
+    ...cardsForMessages(r, id, messages, cardsAfter),
     next_before: rows.length > PAGE ? rows[PAGE - 1]!.id : null,
   };
 }

@@ -128,9 +128,9 @@ export const API_COMPATIBILITY_HISTORY: readonly {
   },
   {
     version: 1,
-    digest: '86e7bce906c42c605743752c8a6a09f9250f1e1b1e95fa0ca97c32a25ef574a4',
+    digest: '172d7891eee7ee7c9b9c25e353885779a258fd68c6f2ede47f0b94fac53a68bf',
     compatible_reason:
-      'DKT-429 adds record cards to chat reads. Existing requests and chat fields retain their meaning; older clients ignore the added cards.',
+      'DKT-429 adds paged record cards to chat reads, an optional card cursor on message reads, and verified chat source fields on owner REST decision reads. Existing requests and fields retain their meaning; older clients ignore the additions. MCP fields are unchanged.',
   },
 ];
 
