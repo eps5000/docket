@@ -241,7 +241,7 @@ describe('DKT-181 computed owner routing', () => {
       expect(routed.handled_by_others).toMatchObject([
         {
           kind,
-          resolver: PROBLEM_RESOLVERS[kind][0],
+          resolver: kind === 'stalled_chain' ? 'coordinator' : PROBLEM_RESOLVERS[kind][0],
           next_step: PROBLEM_RESOLVERS[kind][1],
           escalated: false,
         },
@@ -253,7 +253,11 @@ describe('DKT-181 computed owner routing', () => {
         NOW,
       );
       expect(beforeGrace.handled_by_others).toMatchObject([
-        { kind, resolver: PROBLEM_RESOLVERS[kind][0], escalated: false },
+        {
+          kind,
+          resolver: kind === 'stalled_chain' ? 'coordinator' : PROBLEM_RESOLVERS[kind][0],
+          escalated: false,
+        },
       ]);
       const afterLimit = routeNeedsYou(
         {

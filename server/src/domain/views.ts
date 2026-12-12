@@ -1956,7 +1956,7 @@ export function createViewsService(
    * branches keep moving toward the conflict), then the rest, each with its
    * newest proposed resolution and whether an acknowledgement still covers it.
    */
-  function problemSet(r: ReadContext, scope: Scope, inScope?: Scoped) {
+  function problemSet(r: ReadContext, scope: Scope, inScope?: Scoped, includeStalled = false) {
     const s = inScope ?? scoped(r, windows(), scope);
     const runs = scopeRuns(s);
     const deferred = deferredOf(s);
@@ -1973,20 +1973,22 @@ export function createViewsService(
       drift: driftProblems(r.db, s.inScope, scope === 'all'),
       ...checkInsOf(checkInScan(r.db, r.now, deps.config, new Set(s.items.keys()))),
     });
-    const stalled = stalledEpics(
-      r.db,
-      deps.config,
-      r.now,
-      [...s.items.values()]
-        .filter(
-          (item) =>
-            item.type === 'Epic' &&
-            item.archived_at === null &&
-            item.status !== 'done' &&
-            item.status !== 'canceled',
+    const stalled = includeStalled
+      ? stalledEpics(
+          r.db,
+          deps.config,
+          r.now,
+          [...s.items.values()]
+            .filter(
+              (item) =>
+                item.type === 'Epic' &&
+                item.archived_at === null &&
+                item.status !== 'done' &&
+                item.status !== 'canceled',
+            )
+            .map((item) => item.id),
         )
-        .map((item) => item.id),
-    );
+      : new Map<string, string>();
     const stalledProducers = new Map(
       stalled.size
         ? (
@@ -2119,7 +2121,7 @@ export function createViewsService(
   const handledByAgents = (p: Problem) => p.explanation?.who === 'agent' && !p.reached_you;
 
   function needsYou(r: ReadContext, scope: Scope, workflowStates = true): NeedsYouResponse {
-    const { s, runs, deferred, shared, all } = problemSet(r, scope);
+    const { s, runs, deferred, shared, all } = problemSet(r, scope, undefined, true);
     const outside =
       scope === 'all'
         ? { items: new Map<string, ItemRow>(), rows: [] as ItemRow[] }
@@ -2630,7 +2632,7 @@ export function createViewsService(
         (!input.filter || input.filter === 'all');
       const epicFilter = targetEpics && defaultEpicFilter ? DEFAULT_WORK_FILTER : filter;
       const withProblems = new Set<string>();
-      const problems = problemSet(r, input.scope, s).all;
+      const problems = problemSet(r, input.scope, s, input.level === 'epics').all;
       for (const p of problems) {
         // Decision 62: an acknowledged problem isn't open.
         if (p.acknowledged) continue;
@@ -2986,14 +2988,19 @@ export function createViewsService(
           : [];
       const rollupScope =
         row.type === 'Epic'
-          ? problemSet(r, row.project_key, {
-              db: r.db,
-              now: r.now,
-              windows: windows(),
-              index,
-              items: new Map([row, ...childRows].map((item) => [item.id, item])),
-              inScope: (key) => key === row.project_key,
-            })
+          ? problemSet(
+              r,
+              row.project_key,
+              {
+                db: r.db,
+                now: r.now,
+                windows: windows(),
+                index,
+                items: new Map([row, ...childRows].map((item) => [item.id, item])),
+                inScope: (key) => key === row.project_key,
+              },
+              true,
+            )
           : null;
       const childIds = childRows.map((c) => c.id);
       const childPackets = openPackets(r.db, childIds);

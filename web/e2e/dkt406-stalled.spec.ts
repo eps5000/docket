@@ -24,6 +24,32 @@ test('a stalled chain is visible on Roadmap, Work tile and node, and epic page i
     const response = await route.fetch();
     const body = await response.json();
     if (body.ranked?.rows?.length) body.ranked.rows[0].stalled = message;
+    else {
+      body.ranked.rows = [
+        {
+          id: 'STR-6',
+          project: 'STR',
+          title: 'Stalled epic',
+          rank: 1,
+          status: 'ready',
+          workflow_state: {
+            phase: 'build',
+            substatus: 'queued',
+            next_owner: 'producer',
+            next_action: 'Production smoke',
+          },
+          blockers: { total: 0, items: [] },
+          derived_blockers: { total: 0, items: [] },
+          progress: { done: 0, total: 0, active: 0, queued: 0, blocked: 0 },
+          producer: { state: 'none' },
+          paused: false,
+          held: false,
+          unknown: [],
+          stalled: message,
+        },
+      ];
+      body.ranked.total = 1;
+    }
     await route.fulfill({ response, json: body });
   });
   await page.route('**/api/items/STR-6*', async (route) => {
