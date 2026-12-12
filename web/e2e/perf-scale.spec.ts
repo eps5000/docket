@@ -40,9 +40,9 @@ test.describe('owner views at scale (T143)', () => {
       ready: (p) => expect(p.locator(ROADMAP_READY)).toBeVisible(),
     },
     {
-      name: 'Work board (all, 5,000 items)',
+      name: 'Work board (all epics)',
       path: '/work',
-      ready: (p) => expect(p.locator('.board .tcard').first()).toBeVisible(),
+      ready: (p) => expect(p.locator('.epic-board .epiccard').first()).toBeVisible(),
     },
     {
       name: 'Work list (all)',
@@ -93,7 +93,9 @@ test.describe('owner views at scale (T143)', () => {
     const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
     await context.addInitScript(() => {
       localStorage.setItem('docket.notifications', 'off');
-      const selector = location.search.includes('layout=list') ? 'table tbody tr' : '.board .tcard';
+      const selector = location.search.includes('layout=list')
+        ? 'table tbody tr'
+        : '.epic-board .epiccard';
       const check = () => {
         const w = window as typeof window & { __workFirstLayout?: number };
         if (document.querySelector(selector) && w.__workFirstLayout === undefined) {
@@ -108,10 +110,9 @@ test.describe('owner views at scale (T143)', () => {
     await expect(warm.getByRole('heading', { name: /^For you now/ })).toBeVisible();
     await warm.close();
     const median = (xs: number[]) => [...xs].sort((a, b) => a - b)[Math.floor(xs.length / 2)]!;
-    for (const { name, path } of [
-      { name: 'board', path: '/work' },
-      { name: 'list', path: '/work?layout=list' },
-    ]) {
+    // List still has a preview-to-complete transition. The epic Board loads
+    // one complete response and is covered by the cold-layout rounds above.
+    for (const { name, path } of [{ name: 'list', path: '/work?layout=list' }]) {
       const samples: number[] = [];
       const previewBytes: number[] = [];
       const completeBytes: number[] = [];
@@ -143,10 +144,7 @@ test.describe('owner views at scale (T143)', () => {
       );
       expect(median(samples), `${name} cold first layout`).toBeLessThan(BUDGET_MS);
     }
-    for (const { name, path } of [
-      { name: 'board', path: '/work' },
-      { name: 'list', path: '/work?layout=list' },
-    ]) {
+    for (const { name, path } of [{ name: 'list', path: '/work?layout=list' }]) {
       const page = await context.newPage();
       let releaseComplete!: () => void;
       const completeGate = new Promise<void>((resolve) => {
@@ -161,9 +159,7 @@ test.describe('owner views at scale (T143)', () => {
         return url.pathname === '/api/work' && !url.searchParams.has('first');
       });
       await page.goto(path);
-      await expect(
-        page.locator(name === 'board' ? '.board .tcard' : 'table tbody tr').first(),
-      ).toBeVisible();
+      await expect(page.locator('table tbody tr').first()).toBeVisible();
       const layout = page.locator(`[data-layout="${name}"]`);
       await expect(layout).toHaveAttribute('aria-busy', 'true');
       await expect(page.locator('p[role="status"]')).toContainText(/Loading \d+ more/);
@@ -189,8 +185,8 @@ test.describe('owner views at scale (T143)', () => {
         await route.continue();
       }
     });
-    await fallback.goto('/work');
-    await expect(fallback.locator('.board .tcard').first()).toBeVisible({ timeout: 15_000 });
+    await fallback.goto('/work?layout=list');
+    await expect(fallback.locator('table tbody tr').first()).toBeVisible({ timeout: 15_000 });
     await fallback.close();
     await context.close();
   });

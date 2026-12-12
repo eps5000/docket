@@ -453,39 +453,33 @@ One global order of committed epics across every project, the Inbox candidates b
 
 ### 6.2 Work (`/work`)
 - **Header row:** h1 "Work", and on the right a segmented control: Board | List | Map | Timeline.
-- **Whole-page scope:** the Epic and Label selects stay above both panels in a group labelled "Scope for the whole page". Timeline uses these selects but no epic quick filters.
-- **Epics panel** (Board, List and Map): heading "Epics · N" ("N of M" while filtered), with the quick chips and Filters menu inside it as the group "Filter epics". Chips are Active, Startable, Waiting, Queued, Blocked and In progress; their counts and accessible names say "epics". Their agent-query titles remain. The Filters menu keeps For you, Human review later, Deferred review, Live run, Has a problem, Inferred type, Rollout and the Type ticks; checks narrow the quick filter (AND). The menu keeps its keyboard behavior (§6.2 before DKT-379). Applied checks have removable pills and Clear resets the epic filters. URL parameters and each project's remembered choice keep working, including old `filter=` links. The chips and menu affect epic tiles only.
-- **Epic tiles:** one equal-height, three-line `EpicCard` per matching epic; each filtered tile leads with its matching ticket count, and a "Tickets with no epic" tile appears when loose tickets match. A filtered scope line reads "Showing N epics with blocked tickets (T tickets), of M. The board below still shows every ticket." (with the selected filter word). The default view shows three rows, then *Show all N epics* (`aria-expanded`); filtered views show every match. The expansion resets on each visit. Done epics stay behind *Show N done* / *Hide done* (`aria-expanded`), except an empty epic or the chosen epic. Canceled epics never appear (§6.3). Clicking an epic opens its page; compact attention signals and `+N` follow DKT-377.
-- **Tickets panel:** heading "Tickets · N open", the sentence "Every ticket in scope. The epic filters don't apply here.", and the ticket type legend. Board, List and Map show every ticket in whole-page scope, independent of the epic chips. *Shows canceled* and *Archived* toggle ticket visibility here; they remain URL and remembered filter parameters. The Done column shows its five most recent cards, then *Show all N done* / *Show the 5 most recent* (`aria-expanded`).
+- **Whole-page scope:** the Epic and Label selects remain above Board, List and Map in a group labelled "Scope for the whole page". Timeline keeps its existing scope chip.
+- **Board epics (DKT-403):** Board shows epics, never ticket cards. The computed No epic group appears once per project with open loose tickets. Every epic tile opens its epic page's Map tab; No epic opens its project page. The Board requests `/api/work?level=epics`. `level=tickets` and omitted `level` retain the prior API response.
+- **Interim layouts:** List and Timeline keep their ticket views through DKT-422; Map keeps its ticket view through DKT-405. The production epic release waits for those follow-ups. These layouts request `level=tickets`.
+- **Epic filters:** the Board heading says "Epics · N" and its quick chips and Filters menu are grouped as "Filter epics". Active, Startable, Waiting, Queued, Blocked and In progress count epics (including a matching No epic group), and a filter applies to the whole Board. Checks narrow the quick filter; removable pills, Clear, URL parameters, remembered choices and old `filter=` links retain their behavior. List and Map keep their prior Epics and Tickets panels until their follow-ups.
+- **Epic tiles:** each equal-height, three-line compact tile names its epic, progress and roll-up counts. Its tooltip and accessible description list the counts in words (for you, problems, waits, not ready) and the underlying ticket details. The No epic tile carries the same roll-up. Canceled epics do not appear.
 - **A label filter** shows a callout: "Filtered by #label. Open the label page for its brief, progress by epic and bulk actions."
-- **First layout at scale:** the default Active Board and List show their first visible tickets while the complete Work response loads. Board column totals are accurate in this view, a "Loading N more" note explains the partial layout, and the Epics panel shows a loading state. The full response fills both panels without changing the URL or filter. A failed preview falls back to the complete response. Other filters and layouts load the complete response directly, keeping the previous view visible while a filter changes. Complete Board/List rows carry only rendered fields; opening an item fetches its detail. The 30-second Work refetch reuses cached data when the server returns 304 for an unchanged ETag.
+- **Loading and refetch:** the Board's epic response loads as one view, keeping the previous view visible while a filter changes. List and Map retain their ticket loading behavior. The 30-second refetch reuses cached data when the server returns 304 for an unchanged ETag.
 
 #### 6.2.1 Board
-- **Columns:** six, `repeat(6, minmax(176px,1fr))`, scrolling sideways when needed: Inbox · Planning ("Yours") · Ready · In progress · Review ("Your human review") · Done. Each header shows its name and count, under a 4px status rule in the bar colours (decision 59: In progress hatched green, Canceled hatched gray); the heading says the status, so the rule is `aria-hidden`.
-- **Ready** splits into *Startable · n*, then *Waiting · n* (decision 48), by the server's `ready_state`. Waiting items show as red ID chips, each followed by what it waits on in words ("waits on RCP-12"). "Waiting · n · Show" is **one button** across the column (at least 32px tall, `aria-expanded`, a chevron), which expands them to cards. A card waiting on something other than a blocker says so.
-- **Run line:** each claimed card ends with the lead's `RunLine` (§5): "parked · waiting on the coordinator · claude · orca-w4", in the parked style.
-- **Review cards** with a ready packet open the packet screen directly (`title` "Open the handoff packet"). Other cards open the item.
-- **Done** keeps every done item until it's archived (no time cutoff). Its five most recent cards show first, then *Show all N done* expands the column. Under *Shows canceled* a seventh column, Canceled, follows Done.
-- **Done** cards and the column:
-  - each card has *Archive* (a small button at the bottom right, outside the card link);
-  - the column header has *Archive all* (ghost button), which archives the visible done items;
-  - both show an Undo toast.
+- **Columns:** six status columns: Inbox, Planning, Ready, In progress, Review and Done. Each header names its status and epic count under the kit status rule. No epic tiles sit above the columns, one per project.
+- **Fit:** each column shows five compact epic tiles, then *Show all N* (`aria-expanded`); Done shows three before the same expansion. At 1440×900, 25 Inbox epics do not make the initial Board taller than the viewport. The columns may scroll sideways on narrower screens.
 
 #### 6.2.2 List
-A table with these columns: ID, Title (type icon + title + labels, with the epic link below), Status (+ the Queued, Blocked or Held chip), Priority, Lead · run, Human review, Last activity. The whole row is clickable. Empty: "No items match."
+Until DKT-422, a ticket table with ID, Title, Status, Priority, Lead · run, Human review and Last activity. Empty: "No items match."
 
 #### 6.2.3 Map
 A `ProgressMap` of the filtered set, titled "Outside this view". When no epic or label is chosen, show the callout "Tip: pick an epic or label above. A whole project on one map gets busy."
 
 #### 6.2.4 Timeline
-- **Week grid:** a left column (type icon + ID + truncated title), then week columns.
+- **Week grid:** until DKT-422, one row per dated ticket, with its ID and truncated title at left, then week columns.
 - **Per row:**
   - an entered-plan bar (rounded, `--info-soft` fill), with `title` "Planned Nov 4 → Nov 11 · set by claude";
   - an actual-time line (5px violet) below it;
   - bar text when relevant: "✓ done", "⊘ blocked", "overdue", or "⚠ blocker ends later";
   - text under the bar **only** when there's a blocker: "after DOC-4 ends Nov 10", with the risky one in bold `--bad`;
   - a dashed vertical tick at each blocker's planned end; a red "Now" line.
-- **Bottom:** a forecast lane per project (§9.1); a legend (Entered plan, Actual, Forecast, Blocker's planned end, Now); "Not on the timeline (no dates): ID, ID, …".
+- **Bottom:** a forecast lane per project (§9.1), a legend (Entered plan, Actual, Forecast, Blocker's planned end, Now) and the existing undated ticket list.
 - **Burn-down card** above the grid (§9.1), collapsed to its one-line summary until opened.
 - Archived items are excluded.
 

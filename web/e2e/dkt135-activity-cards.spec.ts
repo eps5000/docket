@@ -53,9 +53,14 @@ test('one reading on Work, Map and item detail; Details works by keyboard, point
   const beat = await agent.call('heartbeat', { run_id, phase: 'implementing' });
   expect(beat.isError, beat.text).toBe(false);
 
-  // Work → Board: the card says what is happening, how Docket knows and how fresh it is.
-  await page.goto('/work?layout=board');
-  const board = (id: string) => page.locator(`a.tcard[data-item="${id}"] [data-work-activity]`);
+  // Work → List keeps ticket activity while Board now shows epics.
+  await page.goto('/work?layout=list');
+  const board = (id: string) =>
+    page
+      .locator('[data-layout="list"]')
+      .getByRole('row')
+      .filter({ has: page.getByRole('link', { name: id, exact: true }) })
+      .locator('[data-work-activity]');
   await expect(board('RCP-17')).toHaveAttribute('data-work-activity', 'live');
   await expect(board('RCP-17').locator('[data-activity-line="1"]')).toHaveText(
     'Live · Implementing',
@@ -74,8 +79,8 @@ test('one reading on Work, Map and item detail; Details works by keyboard, point
     await page.locator('[data-work-activity][data-live]').count(),
   );
   await expect(page.locator('[data-activity-line="1"]', { hasText: /reported/i })).toHaveCount(0);
-  await expectAxeClean(page, 'Work board with activity lines', {
-    include: '[data-layout="board"]',
+  await expectAxeClean(page, 'Work list with activity lines', {
+    include: '[data-layout="list"]',
   });
   await shots(page, 'work');
 
@@ -187,7 +192,7 @@ test('holds, queues, blocks, unknowns and owner waits never pulse; reduced motio
     await agent.call('heartbeat', { run_id: claim.structured.run_id, phase: 'checks' });
   }
   await page.emulateMedia({ reducedMotion: 'reduce' });
-  await page.goto('/work?layout=board');
+  await page.goto('/work?layout=list');
   const dot = page.locator('[data-work-activity="live"] .wa-dot').first();
   await expect(dot).toBeVisible();
   expect(await dot.evaluate((el) => getComputedStyle(el).animationName)).toBe('none');
@@ -201,13 +206,14 @@ test('holds, queues, blocks, unknowns and owner waits never pulse; reduced motio
   ).toBe('tlpulse');
 });
 
-test('narrow width: the Board card and List row keep their lines and Details reachable', async ({
-  page,
-}) => {
+test('narrow width: the List row keeps its lines and Details reachable', async ({ page }) => {
   await inScope(page, 'RCP');
   await page.setViewportSize({ width: 1024, height: 768 });
-  await page.goto('/work?layout=board');
-  const card = page.locator('.tcw', { has: page.locator('a.tcard[data-item="RCP-23"]') });
+  await page.goto('/work?layout=list');
+  const card = page
+    .locator('[data-layout="list"]')
+    .getByRole('row')
+    .filter({ has: page.getByRole('link', { name: 'RCP-23', exact: true }) });
   await expect(card.locator('[data-activity-line="1"]')).toHaveText('Queued · after RCP-12');
   const button = card.getByRole('button', { name: 'Details: evidence for RCP-23' });
   await button.click();
@@ -216,5 +222,5 @@ test('narrow width: the Board card and List row keep their lines and Details rea
   );
   // The card's own link still opens the item; the disclosure never did.
   await expect(page).toHaveURL(/\/work/);
-  await expectAxeClean(page, 'narrow board, Details open', { include: '[data-layout="board"]' });
+  await expectAxeClean(page, 'narrow list, Details open', { include: '[data-layout="list"]' });
 });

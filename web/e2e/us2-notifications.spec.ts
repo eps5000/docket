@@ -117,7 +117,7 @@ test.describe('notifications', () => {
     await grantNotifications(page.context());
     await recordNotifications(page.context());
     await notificationsOn(page);
-    await page.goto('/work');
+    await page.goto('/work?layout=list');
     const before = await needsYouTitle(page);
     await expect(page).toHaveTitle(before);
 
@@ -183,7 +183,7 @@ test.describe('notifications', () => {
     await grantNotifications(page.context());
     await recordNotifications(page.context());
     await notificationsOn(page);
-    await page.goto('/work');
+    await page.goto('/work?layout=list');
     const before = await needsYouTitle(page);
     await expect(page).toHaveTitle(before);
 
@@ -193,7 +193,9 @@ test.describe('notifications', () => {
       const claim = await agent.call('claim_lead', { id: 'RCP-17', agent_label: 'e2e-w1' });
       expect(claim.isError, claim.text).toBe(false);
       const run_id = claim.structured.run_id as string;
-      const activity = page.locator('a.tcard[data-item="RCP-17"] [data-work-activity]');
+      const activity = page.locator(
+        '[data-layout="list"] tr.clickrow:has(a.mono:text-is("RCP-17")) [data-work-activity]',
+      );
       // DKT-135: live only on an observed session; otherwise unknown, never "reported" alone.
       await expect(activity).toHaveAttribute('data-work-activity', /^(live|unknown)$/);
       await expect(activity).toContainText(/Live · |Current activity unknown/);

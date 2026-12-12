@@ -40,14 +40,14 @@ test('the stress project is seeded', async ({ request }) => {
 test('an epic with no work tickets says so on the card and page', async ({ page }) => {
   await inStress(page, '/work');
   const epics = page.locator('[data-card="epics"]');
-  const empty = epics.locator('a.epiccard[href="/items/STR-1"]');
+  const empty = epics.locator('a.epiccard[href="/items/STR-1?tab=map"]');
   await expect(empty).toContainText('No tickets · In progress');
   await expect(empty.locator('.pbar')).toHaveCount(0);
-  await expect(epics.locator('a.epiccard[href="/items/STR-6"]')).toContainText(
+  await expect(epics.locator('a.epiccard[href="/items/STR-6?tab=map"]')).toContainText(
     'No tickets · Inbox',
   );
   // An epic with tickets keeps its bar and count.
-  const big = epics.locator('a.epiccard[href="/items/STR-3"]');
+  const big = epics.locator('a.epiccard[href="/items/STR-3?tab=map"]');
   await expect(big.locator('.pbar')).toHaveCount(1);
   await expect(big).toContainText(/\d+\/3\d · In progress/);
   await expectAxeClean(page, 'Epics row with empty epics', { include: '[data-card="epics"]' });

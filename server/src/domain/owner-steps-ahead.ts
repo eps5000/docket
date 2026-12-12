@@ -61,7 +61,6 @@ export function ownerStepsAhead(
   const projectHoles = projects.map(() => '?').join(', ');
   const wanted = JSON.stringify([...candidateIds]);
   const reviewScope = exactItems ? 'JOIN json_each(?) wanted ON wanted.value = h.item_id' : '';
-  const partScope = exactItems ? 'JOIN json_each(?) wanted ON wanted.value = c.item_id' : '';
   const scopeFilter = exactItems ? '' : `AND i.project_key IN (${projectHoles})`;
   const scopeArgs = exactItems ? [wanted] : projects;
   const reviewByItem = new Map<
@@ -91,23 +90,59 @@ export function ownerStepsAhead(
     reviewByItem.set(review.item_id, list);
   }
   const partsByItem = new Map<string, { key: string; kind: SharedPartKind; paths: string }[]>();
-  const parts = s.db.sqlite
+  // Read changed keys once, then seek only those keys and their dot-delimited
+  // ancestors through the project/key index. The former project-wide part
+  // read grew with every unrelated registered part on the Work roll-up path.
+  const changes = s.db.sqlite
     .prepare(
-      `SELECT DISTINCT c.item_id, p.key, p.kind, p.paths
-     FROM item_shared_changes c JOIN items i ON i.id = c.item_id ${partScope}
-     JOIN shared_parts p ON p.project_key = i.project_key
-       AND (c.part_key = p.key OR c.part_key LIKE p.key || '.%')
-     WHERE p.archived_at IS NULL AND i.archived_at IS NULL
-       ${scopeFilter}
-       AND (i.status IN ('ready', 'progress', 'review')
-            OR (i.type = 'Epic' AND i.status = 'planning'))`,
+      `SELECT c.item_id, c.part_key, i.project_key
+       FROM item_shared_changes c
+       JOIN json_each(?) wanted ON wanted.value = c.item_id
+       JOIN items i ON i.id = c.item_id`,
     )
-    .all(...scopeArgs) as { item_id: string; key: string; kind: SharedPartKind; paths: string }[];
-  for (const part of parts) {
-    if (!candidateIds.has(part.item_id)) continue;
-    const list = partsByItem.get(part.item_id) ?? [];
-    list.push(part);
-    partsByItem.set(part.item_id, list);
+    .all(wanted) as { item_id: string; part_key: string; project_key: string }[];
+  if (changes.length) {
+    const wantedParts = new Map<string, { project_key: string; key: string }>();
+    for (const change of changes) {
+      let key = change.part_key;
+      while (key) {
+        wantedParts.set(`${change.project_key}\0${key}`, { project_key: change.project_key, key });
+        const dot = key.lastIndexOf('.');
+        if (dot < 0) break;
+        key = key.slice(0, dot);
+      }
+    }
+    const parts = s.db.sqlite
+      .prepare(
+        `SELECT p.project_key, p.key, p.kind, p.paths FROM json_each(?) wanted
+         JOIN shared_parts p INDEXED BY shared_parts_project_key
+           ON p.project_key = json_extract(wanted.value, '$.project_key')
+          AND p.key = json_extract(wanted.value, '$.key')
+         WHERE p.archived_at IS NULL`,
+      )
+      .all(JSON.stringify([...wantedParts.values()])) as {
+      project_key: string;
+      key: string;
+      kind: SharedPartKind;
+      paths: string;
+    }[];
+    const byKey = new Map(parts.map((part) => [`${part.project_key}\0${part.key}`, part]));
+    const seen = new Set<string>();
+    for (const change of changes) {
+      let key = change.part_key;
+      while (key) {
+        const part = byKey.get(`${change.project_key}\0${key}`);
+        if (part && !seen.has(`${change.item_id}\0${part.key}`)) {
+          seen.add(`${change.item_id}\0${part.key}`);
+          const list = partsByItem.get(change.item_id) ?? [];
+          list.push(part);
+          partsByItem.set(change.item_id, list);
+        }
+        const dot = key.lastIndexOf('.');
+        if (dot < 0) break;
+        key = key.slice(0, dot);
+      }
+    }
   }
   let count = 0;
   let queued = 0;

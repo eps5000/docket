@@ -7,7 +7,7 @@ import { type ItemRow, type RunRow } from './model.js';
 import { PROBLEM_RESOLVERS } from './needs-you-routing.js';
 import { ownerStepsAhead } from './owner-steps-ahead.js';
 import { normalLine } from './ready-acceptance.js';
-import { pageWorkflowStates } from './workflow/page-states.js';
+import type { pageWorkflowStates } from './workflow/page-states.js';
 import type { Scoped } from './views.js';
 
 const kinds = [
@@ -154,7 +154,7 @@ function scopedPartialExits(s: Scoped, items: readonly ItemRow[]): OpenPartialEx
  */
 export function epicRollups(
   s: Scoped,
-  config: Config,
+  _config: Config,
   problems: readonly Problem[],
   targetGroup?: string,
   workflowStates?: ReturnType<typeof pageWorkflowStates>,
@@ -233,16 +233,12 @@ export function epicRollups(
     }
   }
 
-  // DKT-351's step projection is intentionally unbounded for this internal
-  // fold; Overview still uses its 30-row response limit.
-  const current =
-    workflowStates ??
-    pageWorkflowStates(
-      s.db,
-      items.map((item) => item.id),
-      s.now,
-      config,
-    );
+  // Supplied workflow states can provide current owner steps.
+  // The workflow engine currently emits owner_step only for Epics. This fold
+  // contains open tickets, so a full workflow page for every ticket cannot
+  // contribute a current owner step. Keep supplied states for callers that
+  // already projected them, and let ownerStepsAhead supply coming steps.
+  const current = workflowStates ?? new Map();
   const activeSteps = new Set<string>();
   for (const item of items) {
     const step = current.get(item.id)?.owner_step;
@@ -256,7 +252,9 @@ export function epicRollups(
       }),
     );
   }
-  const stepScope: Scoped = targetGroup ? { ...s, items: byId } : s;
+  // The roll-up only admits open tickets in byId. Scope the future-step read
+  // to those same tickets, including when all epics are requested at once.
+  const stepScope: Scoped = { ...s, items: byId };
   for (const step of ownerStepsAhead(stepScope, Number.POSITIVE_INFINITY, true).rows) {
     if (!byId.has(step.item_id) || activeSteps.has(step.key)) continue;
     const action = ownerStepAction(step.item_id, step.kind, packetReady.has(step.item_id));

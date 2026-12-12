@@ -133,7 +133,7 @@ test.describe('Needs you', () => {
 });
 
 test.describe('Work', () => {
-  test('Board: six columns, Ready split, Review cards open their packet, filters say their agent query', async ({
+  test('Board: six epic columns and filter queries; ticket review stays reachable', async ({
     page,
   }) => {
     await page.goto('/work');
@@ -142,8 +142,8 @@ test.describe('Work', () => {
       await expect(board.getByRole('region', { name: col })).toBeVisible();
     }
     const ready = board.getByRole('region', { name: 'Ready' });
-    await expect(ready).toContainText(/Startable · \d+/);
-    await expect(ready).toContainText(/Waiting · \d+/);
+    await expect(ready.locator('.epiccard').first()).toBeVisible();
+    await expect(board.locator('.tcard')).toHaveCount(0);
     // B43: the quick filters are chips; For you moved into the Filters menu.
     await expect(page.getByRole('button', { name: /^Active/ })).toHaveAttribute(
       'aria-pressed',
@@ -157,11 +157,12 @@ test.describe('Work', () => {
       'title',
       'Agent query: is:queued',
     );
-    // A Review card with a ready packet opens the packet screen.
-    const review = board.getByRole('region', { name: 'Review' });
-    const rcp12 = review.locator('[data-item="RCP-12"]');
-    await expect(rcp12).toHaveAttribute('title', 'Open the handoff packet');
-    await rcp12.click();
+    // Ticket review is still available from the ticket-oriented List and packet route.
+    await page.goto('/work?layout=list');
+    await expect(
+      page.locator('[data-layout="list"]').getByRole('link', { name: 'RCP-12' }),
+    ).toBeVisible();
+    await page.goto('/review/RCP-12');
     await expect(page).toHaveURL(/\/review\/RCP-12$/);
   });
 
@@ -169,16 +170,19 @@ test.describe('Work', () => {
     await page.goto('/work');
     const epics = page.locator('[data-card="epics"]');
     // 3 sample epics and the stress project's 10 (B35); the done STR-10 waits behind Show 1 done (B43).
-    await expect(epics.getByRole('heading', { name: 'Epics · 12' })).toBeVisible();
+    await expect(epics.getByRole('heading', { name: /^Epics · \d+$/ })).toBeVisible();
     const boardCount = await page.locator('[data-layout="board"] .colh > span').allTextContents();
     await page.getByRole('button', { name: 'Filters' }).click();
     await page.getByRole('menuitemcheckbox', { name: /^For you/ }).click();
     await expect(page).toHaveURL(/has=for_you/);
-    await expect(epics.getByRole('heading', { name: /^Epics · \d+ of \d+$/ })).toBeVisible();
-    await expect(page.locator('[data-layout="board"] .colh > span')).toHaveText(boardCount);
+    await expect(epics.getByRole('heading', { name: /^Epics · \d+$/ })).toBeVisible();
+    await expect(epics.locator('.work-scope-note')).toContainText(/Showing \d+ of \d+ epics/);
+    await expect
+      .poll(() => page.locator('[data-layout="board"] .colh > span').allTextContents())
+      .not.toEqual(boardCount);
     await page.keyboard.press('Escape');
     await epics.getByRole('link', { name: /Meal planning MVP/ }).click();
-    await expect(page).toHaveURL(/\/items\/RCP-1$/);
+    await expect(page).toHaveURL(/\/items\/RCP-1\?tab=map$/);
     await expect(h1(page)).toHaveText('Meal planning MVP');
   });
 
@@ -475,7 +479,7 @@ test.describe('performance (SC-013)', () => {
       await page.goto(path);
       // Work's Epics row completes in the background; its first card or row is the first layout.
       if (label === 'Work board') {
-        await expect(page.locator('[data-layout="board"] .tcard').first()).toBeVisible();
+        await expect(page.locator('[data-layout="board"] .epiccard').first()).toBeVisible();
       } else if (label === 'Work list') {
         await expect(page.locator('[data-layout="list"] tbody tr').first()).toBeVisible();
       } else {

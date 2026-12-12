@@ -1,14 +1,10 @@
 /**
- * Work filters and the Epics strip (B43, owner feedback from the Gameflow
- * pilot; UI_SPEC §6.2), against the seeded instance with the stress project
+ * Work filters on the epic Board (B43, updated by DKT-403; UI_SPEC §6.2),
+ * against the seeded instance with the stress project
  * (`STR`: 300 items, done epic STR-10, canceled items, blocked chains):
  *
- * - the Epics strip hides done epics with tickets behind *Show N done*
- *   (*Hide done*), keeps empty ones, and always keeps the filtered epic;
- * - the quick filters: *Active* (the default: no done items, and the Done
- *   column says how many it hides), *Blocked*, *In progress* and *Queued*
- *   (decision 57), each count
- *   matching the board; Back returns to the previous filter;
+ * - Done epics have their own three-tile column fold; empty epics remain;
+ * - quick filters count and filter epic tiles; Back restores the prior choice;
  * - the *Filters* menu from the keyboard: checks narrow, *Shows done* adds,
  *   pills remove one, *Clear* goes back to Active; axe in both themes;
  * - the choice is remembered per project, and old `filter=` links map;
@@ -44,7 +40,7 @@ const entry = (page: Page, name: string) =>
 const entryCount = async (page: Page, name: string) =>
   Number.parseInt((await entry(page, name).locator('.fcount').textContent()) ?? '', 10);
 
-/** The board's column counts, summed: every item the filter shows. */
+/** The board's column counts, summed: every epic the filter shows. */
 async function boardTotal(page: Page): Promise<number> {
   const counts = await page.locator('[data-layout="board"] .colh > span').allTextContents();
   return counts.reduce((n, c) => n + Number(c), 0);
@@ -52,38 +48,23 @@ async function boardTotal(page: Page): Promise<number> {
 const column = (page: Page, name: string) =>
   page.locator(`[data-layout="board"] section.col[aria-label="${name}"]`);
 
-test('the Epics strip hides done epics until Show N done, and keeps the filtered epic', async ({
-  page,
-}) => {
+test('the epic Board keeps empty and Done epics and scopes to a chosen epic', async ({ page }) => {
   await inScope(page, 'STR', '/work');
   const epics = page.locator('[data-card="epics"]');
-  const done = epics.locator('a.epiccard[href="/items/STR-10"]');
-  // 10 epics; STR-10 is done with 10 tickets, so it waits behind the toggle.
-  await expect(epics.getByRole('heading', { name: 'Epics · 9' })).toBeVisible();
-  await expect(done).toHaveCount(0);
-  // Empty epics stay (STR-1 In progress, STR-6 Inbox).
-  await expect(epics.locator('a.epiccard[href="/items/STR-1"]')).toBeVisible();
-  await expect(epics.locator('a.epiccard[href="/items/STR-6"]')).toBeVisible();
-  const toggle = epics.getByRole('button', { name: 'Show 1 done' });
-  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
-  await toggle.click();
-  await expect(epics.getByRole('heading', { name: 'Epics · 10' })).toBeVisible();
+  const done = epics.locator('a.epiccard[href="/items/STR-10?tab=map"]');
+  await expect(epics.locator('a.epiccard[href="/items/STR-1?tab=map"]')).toContainText(
+    'No tickets',
+  );
+  await expect(epics.locator('a.epiccard[href="/items/STR-6?tab=map"]')).toContainText(
+    'No tickets',
+  );
+  await expect(done).toBeVisible();
   await expect(done.locator('[data-epic-line="progress"]')).toContainText('10/10 · Done');
-  const hide = epics.getByRole('button', { name: 'Hide done' });
-  await expect(hide).toHaveAttribute('aria-expanded', 'true');
-  // expectAxeClean scans in both themes.
-  await expectAxeClean(page, 'Epics strip with done shown', { include: '[data-card="epics"]' });
-  await hide.click();
-  await expect(epics.getByRole('heading', { name: 'Epics · 9' })).toBeVisible();
-
-  // Scoped to the done epic: its card shows, and its Done tickets have a five-card fold.
+  await expectAxeClean(page, 'epic Board with Done', { include: '[data-card="epics"]' });
   await page.goto('/work?epic=STR-10');
   await expect(done).toBeVisible();
-  await expect(epics.getByRole('heading', { name: 'Epics · 10' })).toBeVisible();
-  await expect(epics.locator('[data-epics-done]')).toHaveCount(0);
-  await expect(column(page, 'Done').locator('.tcard')).toHaveCount(5);
-  await column(page, 'Done').getByRole('button', { name: 'Show all 10 done' }).click();
-  await expect(column(page, 'Done').locator('.tcard')).toHaveCount(10);
+  await expect(column(page, 'Done').locator('a.epiccard')).toHaveCount(1);
+  await expect(page.locator('[data-tickets-panel], .tcard')).toHaveCount(0);
 });
 
 test('the quick filters: Active by default, Blocked, In progress; Back returns', async ({
@@ -92,15 +73,12 @@ test('the quick filters: Active by default, Blocked, In progress; Back returns',
   await inScope(page, 'STR', '/work');
   await expect(page).toHaveURL(/\/work$/);
   await expect(chip(page, 'Active')).toHaveAttribute('aria-pressed', 'true');
-  // Done tickets are present, with the five most recent shown first.
-  await expect(column(page, 'Done').locator('.tcard')).toHaveCount(5);
+  await expect(column(page, 'Done').locator('a.epiccard')).toHaveCount(1);
   await expect(
     page.locator('[data-layout="board"] section.col[aria-label="Canceled"]'),
   ).toHaveCount(0);
-  const allTickets = await boardTotal(page);
-  await expect(page.locator('[data-card="epics"] .epiccard')).toHaveCount(
-    await chipCount(page, 'Active'),
-  );
+  const active = await chipCount(page, 'Active');
+  await expect(page.locator('[data-card="epics"] .epiccard')).toHaveCount(active);
   await expect(chip(page, 'Active')).toHaveAttribute('title', /^Agent query: /);
 
   await chip(page, 'Blocked').click();
@@ -111,13 +89,11 @@ test('the quick filters: Active by default, Blocked, In progress; Back returns',
     'Agent query: is:blocked -is:queued -is:held',
   );
   const blocked = await chipCount(page, 'Blocked');
-  await expect.poll(() => boardTotal(page)).toBe(allTickets);
   await expect(page.locator('[data-card="epics"] .epiccard')).toHaveCount(blocked);
 
   await chip(page, 'In progress').click();
   await expect(page).toHaveURL(/quick=progress/);
   const progress = await chipCount(page, 'In progress');
-  await expect.poll(() => boardTotal(page)).toBe(allTickets);
   await expect(page.locator('[data-card="epics"] .epiccard')).toHaveCount(progress);
 
   // Back and Forward walk the filter history.
@@ -129,24 +105,15 @@ test('the quick filters: Active by default, Blocked, In progress; Back returns',
   await page.goForward();
   await expect(chip(page, 'Blocked')).toHaveAttribute('aria-pressed', 'true');
 
-  // Decision 57: Queued is its own epic chip, while the board remains whole.
+  // Decision 57: Queued is its own epic chip.
   await chip(page, 'Queued').click();
   await expect(page).toHaveURL(/quick=queued/);
   await expect(chip(page, 'Queued')).toHaveAttribute('aria-pressed', 'true');
   await expect(chip(page, 'Queued')).toHaveAttribute('title', 'Agent query: is:queued');
   const queued = await chipCount(page, 'Queued');
   expect(queued + blocked).toBeGreaterThan(0);
-  await expect.poll(() => boardTotal(page)).toBe(allTickets);
   await expect(page.locator('[data-card="epics"] .epiccard')).toHaveCount(queued);
-
-  // Shows canceled adds a Canceled column.
-  await chip(page, 'Active').click();
-  await page
-    .locator('[data-tickets-panel]')
-    .getByRole('button', { name: 'Shows canceled' })
-    .click();
-  await expect(page).toHaveURL(/show=canceled/);
-  await expect(column(page, 'Canceled').locator('.tcard').first()).toBeVisible();
+  await expect(page.locator('[data-tickets-panel], .tcard')).toHaveCount(0);
 });
 
 test('the Filters menu from the keyboard: a combination, pills, Clear; axe in both themes', async ({
@@ -154,8 +121,7 @@ test('the Filters menu from the keyboard: a combination, pills, Clear; axe in bo
 }) => {
   await page.goto('/work');
   await expect(page.locator('[data-layout="board"]')).toBeVisible();
-  await expect(page.locator('[data-layout="board"]')).toHaveAttribute('aria-busy', 'false');
-  const allTickets = await boardTotal(page);
+  const allEpics = await boardTotal(page);
   const button = filtersButton(page);
   await expect(button).toHaveAttribute('aria-haspopup', 'menu');
   await button.focus();
@@ -188,7 +154,7 @@ test('the Filters menu from the keyboard: a combination, pills, Clear; axe in bo
   await page.keyboard.press(' ');
   await expect(page).toHaveURL(/has=for_you/);
   await expect(entry(page, 'For you')).toHaveAttribute('aria-checked', 'true');
-  await expect.poll(() => boardTotal(page)).toBe(allTickets);
+  await expect.poll(() => boardTotal(page)).toBeLessThanOrEqual(allEpics);
   await expect(page.locator('[data-card="epics"] .epiccard')).toHaveCount(forYou);
   await expect(button).toHaveText(/^Filters\s*1/);
 
@@ -202,7 +168,7 @@ test('the Filters menu from the keyboard: a combination, pills, Clear; axe in bo
   const both = await entryCount(page, 'Has a problem');
   await page.keyboard.press('Enter');
   await expect(page).toHaveURL(/has=for_you%2Chas_problem|has=for_you,has_problem/);
-  await expect.poll(() => boardTotal(page)).toBe(allTickets);
+  await expect.poll(() => boardTotal(page)).toBeLessThanOrEqual(forYou);
   await expect(page.locator('[data-card="epics"] .epiccard')).toHaveCount(both);
 
   // Escape closes the menu and returns to the button.
