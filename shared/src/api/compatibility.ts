@@ -158,9 +158,9 @@ export const API_COMPATIBILITY_HISTORY: readonly {
   },
   {
     version: 1,
-    digest: 'd85027877d60ae86e859de3ef28df4d10e437b6872df042b6fb2efa1bb7bf218',
+    digest: 'ea232584d243d7fc919e4544b5ee331434315c527d2235dd2fa60ef43379ff4b',
     compatible_reason:
-      'DKT-443 adds a host-only worker dispatch route inventory. Existing owner and MCP routes keep their meaning; older clients do not call the new routes.',
+      'DKT-443 adds a host-only worker dispatch route inventory and makes frequent worker.updated observations quiet for unfiltered agent change waits. The event still streams to Workers clients. Existing owner and MCP routes keep their meaning; older clients do not call the new routes.',
   },
 ];
 

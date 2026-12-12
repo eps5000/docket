@@ -36,6 +36,7 @@ type Dispatch = {
   state_observed_at: string | null;
   version: number;
   end_reason: string | null;
+  end_outcome: string | null;
   ended_at: string | null;
   box_state: string | null;
 };
@@ -83,6 +84,8 @@ function view(row: Dispatch) {
     turn_state: row.turn_state,
     state_observed_at: row.state_observed_at,
     end_reason: row.end_reason,
+    end_outcome: row.end_outcome,
+    output_sequence: row.output_sequence,
   };
 }
 function changed(w: WriteContext, before: Dispatch, after: Dispatch, summary: string): void {
@@ -112,12 +115,12 @@ function machineChanged(w: WriteContext, row: Machine, projectKey: string | null
 function leaseToken(key: string, id: string, runner: string, request: string): string {
   return createHmac('sha256', key).update(`${id}\0${runner}\0${request}`).digest('hex');
 }
-function claimed(r: ReadContext, id: string, token: string): Dispatch {
+function claimed(r: ReadContext, id: string, token: string, allowExpired = false): Dispatch {
   const row = dispatch(r, id);
   if (
     !row.lease_token_hash ||
     !row.lease_until ||
-    row.lease_until <= r.now ||
+    (!allowExpired && row.lease_until <= r.now) ||
     ['queued', 'ended', 'lost'].includes(row.state)
   )
     throw new ToolError('conflict', 'This dispatch has no current claim.');
@@ -170,15 +173,23 @@ export const dispatchesService = {
         before.runner_id === runner &&
         before.claim_request_hash === requestHash &&
         before.lease_until &&
-        before.lease_until > w.now &&
+        !['ended', 'lost'].includes(before.state) &&
         before.lease_token_hash === hash(token)
-      )
+      ) {
+        if (before.lease_until <= w.now) {
+          w.update('dispatches', id, {
+            lease_until: new Date(Date.parse(w.now) + LEASE_MS).toISOString(),
+          });
+          changed(w, before, dispatch(read(w), id), 'Runner renewed dispatch claim');
+        }
+        const current = dispatch(read(w), id);
         return {
-          dispatch: view(before),
+          dispatch: view(current),
           lease_token: token,
-          machine: this.machineConfig(read(w), before.machine_id),
-          workspace: workspace(read(w), before),
+          machine: this.machineConfig(read(w), current.machine_id),
+          workspace: workspace(read(w), current),
         };
+      }
       throw new ToolError(
         'conflict',
         'This dispatch was claimed by another runner or is no longer queued.',
@@ -366,6 +377,7 @@ export const dispatchesService = {
     w.update('dispatches', id, {
       state: 'ended',
       end_reason: w.maskAgentText(input.reason),
+      end_outcome: input.outcome,
       ended_at: endedAt,
       cost_usd: input.cost_usd ?? null,
       lease_until: endedAt,
@@ -394,9 +406,9 @@ export const dispatchesService = {
       }[];
     },
   ) {
-    for (const observation of input.machines) {
+    const machines = input.machines.map((observation) => {
       const row = machine(read(w), observation.id);
-      if (!row) throw new ToolError('not_found', 'No worker machine has that ID.');
+      if (!row) return { id: observation.id, accepted: false, code: 'not_found' };
       w.update('worker_machines', row.id, {
         state: observation.state,
         facts_json: JSON.stringify({
@@ -412,29 +424,37 @@ export const dispatchesService = {
         .prepare('SELECT project_key FROM worker_machines WHERE id = ?')
         .get(row.id) as { project_key: string | null };
       machineChanged(w, row, project.project_key);
-    }
-    for (const observation of input.workers) {
-      const before = active(w, observation.dispatch_id, observation.lease_token);
-      if (before.runner_id !== input.runner_id)
-        throw new ToolError('forbidden', 'This runner does not hold the dispatch.');
-      w.update('dispatches', before.id, {
-        process_state: observation.process_state,
-        turn_state: observation.turn_state,
-        last_output:
-          observation.last_output === undefined
-            ? before.last_output
-            : sanitizeAgentText(observation.last_output, (value) => w.maskAgentText(value)),
-        last_output_at: observation.last_output_at
-          ? laterOrNow(observation.last_output_at, w.now)
-          : before.last_output_at,
-        last_write_at: observation.last_write_at
-          ? laterOrNow(observation.last_write_at, w.now)
-          : before.last_write_at,
-        lease_until: new Date(Date.parse(w.now) + LEASE_MS).toISOString(),
-      });
-      changed(w, before, dispatch(read(w), before.id), 'Runner reported worker heartbeat');
-    }
-    return { accepted: true, observed_at: w.now, instructions: [] as object[] };
+      return { id: observation.id, accepted: true };
+    });
+    const workers = input.workers.map((observation) => {
+      try {
+        const before = claimed(read(w), observation.dispatch_id, observation.lease_token, true);
+        if (before.runner_id !== input.runner_id)
+          throw new ToolError('forbidden', 'This runner does not hold the dispatch.');
+        const until = new Date(Date.parse(w.now) + LEASE_MS).toISOString();
+        w.update('dispatches', before.id, {
+          process_state: observation.process_state,
+          turn_state: observation.turn_state,
+          last_output:
+            observation.last_output === undefined
+              ? before.last_output
+              : sanitizeAgentText(observation.last_output, (value) => w.maskAgentText(value)),
+          last_output_at: observation.last_output_at
+            ? laterOrNow(observation.last_output_at, w.now)
+            : before.last_output_at,
+          last_write_at: observation.last_write_at
+            ? laterOrNow(observation.last_write_at, w.now)
+            : before.last_write_at,
+          lease_until: until,
+        });
+        changed(w, before, dispatch(read(w), before.id), 'Runner reported worker heartbeat');
+        return { dispatch_id: before.id, accepted: true, lease_until: until };
+      } catch (error) {
+        if (!(error instanceof ToolError)) throw error;
+        return { dispatch_id: observation.dispatch_id, accepted: false, code: error.code };
+      }
+    });
+    return { accepted: true, observed_at: w.now, machines, workers, instructions: [] as object[] };
   },
   messages(r: ReadContext, id: string, token: string) {
     claimed(r, id, token);
@@ -491,7 +511,7 @@ export const dispatchesService = {
       (JSON.parse(selected.config_json) as { provider?: string }).provider !== input.provider
     )
       throw new ToolError('conflict', 'This dispatch has no matching box provider.');
-    if (input.event === 'created' && !before.box_name)
+    if ((input.event === 'created' || input.event === 'failed') && !before.box_name)
       w.update('dispatches', id, {
         box_name: input.box_name,
         box_state: input.event,

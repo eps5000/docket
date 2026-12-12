@@ -184,7 +184,7 @@ export function agentWorkersRoutes(app: Hono, runtime: Runtime): void {
       return write(
         runtime,
         'agent.dispatches.state',
-        { id: dispatchId, state: input.state, lease_proof: proof(token) },
+        { id: dispatchId, lease_proof: proof(token), payload_hash: proof(JSON.stringify(input)) },
         (w) =>
           dispatchesService.state(
             w,
@@ -206,7 +206,12 @@ export function agentWorkersRoutes(app: Hono, runtime: Runtime): void {
       return write(
         runtime,
         'agent.dispatches.output',
-        { id: dispatchId, sequence: input.sequence },
+        {
+          id: dispatchId,
+          sequence: input.sequence,
+          lease_proof: proof(token),
+          payload_hash: proof(JSON.stringify(input)),
+        },
         (w) =>
           dispatchesService.output(
             w,
@@ -216,6 +221,7 @@ export function agentWorkersRoutes(app: Hono, runtime: Runtime): void {
             input.text,
             input.observed_at,
           ),
+        input.idempotency_key,
       );
     }),
   );
@@ -227,8 +233,14 @@ export function agentWorkersRoutes(app: Hono, runtime: Runtime): void {
       return write(
         runtime,
         'agent.dispatches.session',
-        { id: dispatchId, agent: input.agent },
+        {
+          id: dispatchId,
+          agent: input.agent,
+          lease_proof: proof(token),
+          payload_hash: proof(JSON.stringify(input)),
+        },
         (w) => dispatchesService.session(w, dispatchId, token, input),
+        input.idempotency_key,
       );
     }),
   );
@@ -240,7 +252,7 @@ export function agentWorkersRoutes(app: Hono, runtime: Runtime): void {
       return write(
         runtime,
         'agent.dispatches.end',
-        { id: dispatchId, outcome: input.outcome, lease_proof: proof(token) },
+        { id: dispatchId, lease_proof: proof(token), payload_hash: proof(JSON.stringify(input)) },
         (w) => dispatchesService.end(w, dispatchId, token, input),
         input.idempotency_key,
       );
@@ -256,8 +268,10 @@ export function agentWorkersRoutes(app: Hono, runtime: Runtime): void {
           runner_id: input.runner_id,
           machines: input.machines.map((m) => m.id),
           workers: input.workers.map((w) => w.dispatch_id),
+          payload_hash: proof(JSON.stringify(input)),
         },
         (w) => dispatchesService.heartbeat(w, input),
+        input.idempotency_key,
       );
     }),
   );
@@ -284,7 +298,11 @@ export function agentWorkersRoutes(app: Hono, runtime: Runtime): void {
       return write(
         runtime,
         'agent.boxes.events',
-        { id: input.dispatch_id, event: input.event, lease_proof: proof(input.lease_token) },
+        {
+          id: input.dispatch_id,
+          lease_proof: proof(input.lease_token),
+          payload_hash: proof(JSON.stringify(input)),
+        },
         (w) => dispatchesService.boxEvent(w, input.dispatch_id, input.lease_token, input),
         input.idempotency_key,
       );

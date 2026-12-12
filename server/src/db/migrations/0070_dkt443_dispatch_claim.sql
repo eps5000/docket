@@ -9,4 +9,5 @@ ALTER TABLE `dispatches` ADD COLUMN `turn_state` text;--> statement-breakpoint
 ALTER TABLE `dispatches` ADD COLUMN `state_observed_at` text;--> statement-breakpoint
 ALTER TABLE `dispatches` ADD COLUMN `box_state` text;--> statement-breakpoint
 ALTER TABLE `dispatches` ADD COLUMN `box_observed_at` text;--> statement-breakpoint
+ALTER TABLE `dispatches` ADD COLUMN `end_outcome` text;--> statement-breakpoint
 ALTER TABLE `worker_sessions` ADD COLUMN `mcp_session_id` text;

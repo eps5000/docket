@@ -2914,6 +2914,7 @@ export const dispatches = sqliteTable(
     created_at: text('created_at').notNull(),
     ended_at: text('ended_at'),
     end_reason: text('end_reason'),
+    end_outcome: text('end_outcome'),
     runner_id: text('runner_id'),
     claim_request_hash: text('claim_request_hash'),
     lease_token_hash: text('lease_token_hash'),

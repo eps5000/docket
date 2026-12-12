@@ -73,6 +73,7 @@ describe('database client', () => {
       'state_observed_at',
       'box_state',
       'box_observed_at',
+      'end_outcome',
     ])
       run(`ALTER TABLE dispatches DROP COLUMN ${column}`);
     run('ALTER TABLE worker_sessions DROP COLUMN mcp_session_id');
