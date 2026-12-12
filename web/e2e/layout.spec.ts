@@ -125,9 +125,8 @@ test.describe('reduced motion (T144)', () => {
     await page.locator('.pm-node').first().hover();
     expect((await motion(page)).running).toEqual([]);
     // A toast: archive a done card, then the Undo toast appears without its slide-in.
-    await open(page, '/work?show=done');
-    const done = page.getByRole('region', { name: 'Done' });
-    await done.getByRole('button', { name: 'Archive' }).first().click();
+    await open(page, '/items/RCP-11');
+    await page.locator('.tk-head').getByRole('button', { name: 'Archive' }).click();
     await expect(page.getByRole('status').filter({ hasText: /Archived/ })).toBeVisible();
     expect((await motion(page)).running).toEqual([]);
     await page.getByRole('button', { name: 'Undo' }).click();
@@ -185,7 +184,7 @@ test.describe('1024×900 (T144)', () => {
     }) => {
       if (project === 'STR') await stressScope(page);
       await open(page, '/work');
-      await expect(page.locator('a.tcard').first()).toBeVisible();
+      await expect(page.locator('[data-layout="board"] a.epiccard').first()).toBeVisible();
       // Gameflow pilot: long titles and chips spilled past the card, because the
       // card's auto grid track grew to its widest child.
       // Text an ancestor inside the card cuts off (the run line's ellipsis, since #89) is

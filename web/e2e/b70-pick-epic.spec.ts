@@ -193,7 +193,7 @@ test('epic tiles omit no-dependency copy while the epic page keeps the full indi
   const epic = work.epics.find((e) => e.waits_on !== undefined);
   expect(epic, 'the stress project has an open epic with open tickets').toBeTruthy();
   expect(epic!.waits_on).toHaveLength(0);
-  const card = page.locator(`a.epiccard[href="/items/${epic!.id}"]`);
+  const card = page.locator(`a.epiccard[href="/items/${epic!.id}?tab=map"]`);
   await expect(card.locator('[data-epic-signal="deps"]')).toHaveCount(0);
 
   await page.goto(`/items/${epic!.id}`);

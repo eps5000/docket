@@ -76,21 +76,18 @@ test('pending production step fits Work and passes axe on item and Work in both 
   await expect(page.getByRole('tabpanel')).toContainText('Waiting for: Production smoke');
   await expectAxeClean(page, 'pending release item');
 
-  await page.goto('/work');
-  const card = page.locator('[data-layout="board"] [data-item="RCP-14"]');
+  await page.goto('/work?layout=list');
+  const card = page
+    .locator('[data-layout="list"] tr')
+    .filter({ has: page.getByRole('link', { name: 'RCP-14', exact: true }) });
   await expect(card).toContainText('Waiting for: Production smoke');
   await expect(card).toContainText('merged commit and deployed version');
+  await expectAxeClean(page, 'pending release Work list');
+  await page.goto('/work');
   const epicCard = page.locator('[data-card="epics"] .epiccard').filter({ hasText: 'RCP-1' });
   await expect(epicCard).toContainText('Waiting for: Production smoke');
   await expect(epicCard).toHaveAttribute('title', /merged commit and deployed version/);
-  await expectAxeClean(page, 'pending release Work');
-  await card.scrollIntoViewIfNeeded();
-  const bounds = await card.boundingBox();
-  expect(bounds).not.toBeNull();
-  expect(bounds!.y).toBeGreaterThanOrEqual(0);
-  expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(1440);
-  // scrollIntoViewIfNeeded can leave a fractional pixel at the viewport edge.
-  expect(bounds!.y + bounds!.height).toBeLessThanOrEqual(901);
+  await expectAxeClean(page, 'pending release Work board');
   await epicCard.scrollIntoViewIfNeeded();
   const epicBounds = await epicCard.boundingBox();
   expect(epicBounds).not.toBeNull();

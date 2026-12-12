@@ -407,6 +407,28 @@
   gap: 10px;
   margin-bottom: 8px;
 }
+.tl .work-loose {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.tl .work-loose-tile {
+  width: min(100%, 300px);
+  border-left-color: var(--ink-3);
+}
+.tl .board.epic-board {
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+}
+.tl .epic-board .col {
+  min-height: 0;
+}
+.tl .epic-board .epiccard-wrap {
+  margin-bottom: 6px;
+}
+.tl .epic-board .epiccard.empty {
+  padding: 6px 9px;
+}
 .tl .board {
   display: grid;
   grid-template-columns: repeat(6, minmax(176px, 1fr));

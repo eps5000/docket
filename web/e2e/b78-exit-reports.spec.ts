@@ -82,7 +82,7 @@ const ready = async (title: string, acceptance: string[]) => {
   return id;
 };
 
-test('a partial exit: the truthful run line, the card, the item page, the digest, Done refused, then settled', async ({
+test('a partial exit: the truthful run line, the item page, the digest, Done refused, then settled', async ({
   ownerPage: page,
 }) => {
   const flag = await ready('Synthetic format switch', ['The new format can be switched on']);
@@ -116,18 +116,6 @@ test('a partial exit: the truthful run line, the card, the item page, the digest
   await page.context().addInitScript(() => sessionStorage.setItem('docket.scope', 'RCP'));
   for (const vp of SIZES) {
     await page.setViewportSize({ width: vp.width, height: vp.height });
-
-    // The card leads with how it finished, then the park.
-    await page.goto('/work');
-    const card = page.locator(`a.tcard[data-item="${id}"]`);
-    await expect(card.locator('[data-finished-partly]')).toHaveText(/Finished partly: 1 item left/);
-    await expect(card.locator('[data-finished-partly]')).toHaveAttribute(
-      'title',
-      `${LEFT.text}: ${LEFT.why}`,
-    );
-    await noOverflow(page, vp.width);
-    await shots(page, `card-${vp.name}`);
-    await expectAxeClean(page, `card ${vp.name}`, { include: `a.tcard[data-item="${id}"]` });
 
     // The item page: each item, why, what would finish it, and the ticket.
     await page.goto(`/items/${id}`);

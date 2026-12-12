@@ -162,7 +162,7 @@ test('the Board, the Map and the workload bars hatch In progress in Done green',
   const progressColumn = page.locator(
     '[data-layout="board"] section.col[aria-label="In progress"]',
   );
-  await expect(progressColumn.locator('h2')).toHaveText('In progress');
+  await expect(progressColumn.locator('h3')).toHaveText('In progress');
 
   // The Map: In progress cards carry a hatched Done-green edge; Done cards a solid one with ✓.
   await page.goto('/work?layout=map');

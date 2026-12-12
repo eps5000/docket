@@ -25,6 +25,7 @@
  */
 import { openPartialExit, storedExit } from './exit-reports.js';
 import { epicRollups, groupOf, rollupFor } from './epic-rollup.js';
+import { epicEdges } from './epic-edges.js';
 import {
   auditFreshAt,
   ENDED_RESOURCE_AUDIT_FRESH_MS,
@@ -2473,6 +2474,7 @@ export function createViewsService(
     work(r, input): WorkResponse {
       const s = scoped(r, windows(), input.scope);
       if (
+        input.level !== 'epics' &&
         input.filter_target !== 'epics' &&
         input.first === '1' &&
         input.quick === 'active' &&
@@ -2488,8 +2490,10 @@ export function createViewsService(
       const att = attention(s);
       const deferred = deferredOf(s);
       const ctx = { db: s.db, windows: s.windows, now: s.now, index: s.index };
+      const epicLevel = input.level === 'epics';
 
-      // Board, list and map: tickets, never epics. Canceled items show only under Shows canceled (B43).
+      // The legacy ticket projection excludes epics. Epic-level Work uses the
+      // dedicated summary below; canceled items show only under Shows canceled (B43).
       // The onboarding review card's links (decision 31; B30): only what the session created or enriched.
       const onboarded = input.onboarding
         ? onboardingItemIds(r.db, input.onboarding, input.onboarding_change)
@@ -2504,7 +2508,7 @@ export function createViewsService(
       if (input.label) summaries = summaries.filter((i) => i.labels.includes(input.label!));
 
       const lastActivity = new Map<string, string>();
-      if (summaries.length > 0) {
+      if (!epicLevel && summaries.length > 0) {
         const ids = summaries.map((i) => i.id);
         for (const e of r.db.sqlite
           .prepare(
@@ -2517,13 +2521,15 @@ export function createViewsService(
           if (e.at) lastActivity.set(e.item_id, e.at);
         }
       }
-      const parked = leadParkedOf(s.db, summaries, s.now, s.index);
-      const partly = finishedPartlyOf(
-        s.db,
-        summaries.map((i) => i.id),
-      );
-      const sharedFlags = sharedFlagsOf(r.db);
-      const producers = producersByItem(r.db);
+      const parked = epicLevel ? null : leadParkedOf(s.db, summaries, s.now, s.index);
+      const partly = epicLevel
+        ? null
+        : finishedPartlyOf(
+            s.db,
+            summaries.map((i) => i.id),
+          );
+      const sharedFlags = epicLevel ? null : sharedFlagsOf(r.db);
+      const producers = epicLevel ? null : producersByItem(r.db);
       // Decision 57: an open blocker is Queued, Blocked or Held, by the one classification.
       const kinds = waitKindsOf(r.db, s.now, s.index, deps.config);
       kinds.reader.primeLeads([...s.items.keys()]);
@@ -2534,24 +2540,26 @@ export function createViewsService(
         summaries.filter((i) => i.status === 'ready').map((i) => i.id),
       );
       // Decision 62: the map marks tickets that joined their epic after it started.
-      const addedMidflight = new Set(
-        [
-          ...midflightByEpic(
-            r.db,
-            [...s.items.values()].filter((i) => i.type === 'Epic').map((i) => i.id),
-          ).values(),
-        ].flatMap((m) => m.added.map((t) => t.id)),
-      );
+      const addedMidflight = epicLevel
+        ? null
+        : new Set(
+            [
+              ...midflightByEpic(
+                r.db,
+                [...s.items.values()].filter((i) => i.type === 'Epic').map((i) => i.id),
+              ).values(),
+            ].flatMap((m) => m.added.map((t) => t.id)),
+          );
       const rows: WorkItem[] = summaries.map((i) => {
         const packet_ready = att.packets.has(i.id);
-        const flags = sharedFlags.get(i.id);
-        const producer = producers.get(i.id);
+        const flags = sharedFlags?.get(i.id);
+        const producer = producers?.get(i.id);
         const ready_state = ready.get(i.id);
         const wait = kinds.of(i.id);
         return {
           ...i,
-          lead_parked: parked(i),
-          ...(partly.has(i.id) ? { finished_partly: partly.get(i.id)! } : {}),
+          lead_parked: parked?.(i) ?? null,
+          ...(partly?.has(i.id) ? { finished_partly: partly.get(i.id)! } : {}),
           ...(ready_state ? { ready_state } : {}),
           ...(wait ? { wait } : {}),
           ...(producer ? { producer } : {}),
@@ -2559,7 +2567,7 @@ export function createViewsService(
           for_you: packet_ready || att.questions.has(i.id),
           last_activity_at: lastActivity.get(i.id) ?? i.updated_at,
           ...(flags ? { shared_flags: flags } : {}),
-          ...(addedMidflight.has(i.id) ? { added_midflight: true as const } : {}),
+          ...(addedMidflight?.has(i.id) ? { added_midflight: true as const } : {}),
         };
       });
 
@@ -2567,7 +2575,7 @@ export function createViewsService(
       // canceled items back. Without the new parameters, the old `filter` (default All) maps on.
       const filter =
         workFilterFromParams(input)?.filter ?? LEGACY_WORK_FILTERS[input.filter ?? 'all']!;
-      const targetEpics = input.filter_target === 'epics';
+      const targetEpics = input.filter_target === 'epics' || input.level === 'epics';
       const defaultEpicFilter =
         (!input.quick || input.quick === 'active') &&
         !input.has &&
@@ -2576,7 +2584,8 @@ export function createViewsService(
         (!input.filter || input.filter === 'all');
       const epicFilter = targetEpics && defaultEpicFilter ? DEFAULT_WORK_FILTER : filter;
       const withProblems = new Set<string>();
-      for (const p of problemSet(r, input.scope, s).all) {
+      const problems = problemSet(r, input.scope, s).all;
+      for (const p of problems) {
         // Decision 62: an acknowledged problem isn't open.
         if (p.acknowledged) continue;
         if (p.item_id) withProblems.add(p.item_id);
@@ -2616,7 +2625,7 @@ export function createViewsService(
       );
 
       // Only Map renders edges and outside blockers. Board/List fetch the item page on demand.
-      const mapLayout = input.layout === 'map';
+      const mapLayout = input.layout === 'map' && !epicLevel;
       const shown = new Set(mapLayout ? items.map((i) => i.id) : []);
       const outsideIds = new Set<string>();
       for (const id of shown) {
@@ -2633,6 +2642,20 @@ export function createViewsService(
           (i) => i.type === 'Epic' && i.archived_at === null && (!onboarded || onboarded.has(i.id)),
         )
         .sort(byPriorityThenId);
+      // A label scopes Work through its tickets. Match the selected epic
+      // filter, including Shows canceled/done; the default Board includes
+      // Done, so its broader display filter supplies label eligibility.
+      const labelEligibilityFilter = defaultEpicFilter ? boardFilter : epicFilter;
+      const labeledEpicIds = new Set(
+        epicLevel && input.label
+          ? rows
+              .filter(
+                (item, index) =>
+                  item.epic && workFilterPasses(labelEligibilityFilter, facts[index]!),
+              )
+              .map((item) => item.epic!)
+          : [],
+      );
       const matchingEpics = (candidate: WorkFilter) => {
         const permitted = new Set(
           allEpicRows
@@ -2650,10 +2673,13 @@ export function createViewsService(
         return { matched, loose };
       };
       const currentMatches = targetEpics && !defaultEpicFilter ? matchingEpics(epicFilter) : null;
-      const epicRows = allEpicRows.filter((epic) =>
-        targetEpics && !defaultEpicFilter
-          ? currentMatches!.matched.has(epic.id)
-          : epic.status !== 'canceled',
+      const epicRows = allEpicRows.filter(
+        (epic) =>
+          (input.level !== 'epics' || !input.epic || epic.id === input.epic) &&
+          (!epicLevel || !input.label || labeledEpicIds.has(epic.id)) &&
+          (targetEpics && !defaultEpicFilter
+            ? currentMatches!.matched.has(epic.id)
+            : epic.status !== 'canceled'),
       );
       if (targetEpics) {
         const count = (candidate: WorkFilter) => {
@@ -2663,9 +2689,29 @@ export function createViewsService(
             candidate.show.length === 0 &&
             !candidate.types?.length
           )
-            return allEpicRows.filter((epic) => isOpenStatus(epic.status)).length;
+            return epicLevel
+              ? allEpicRows.filter(
+                  (epic) =>
+                    epic.status !== 'canceled' &&
+                    (!input.epic || epic.id === input.epic) &&
+                    (!input.label || labeledEpicIds.has(epic.id)),
+                ).length +
+                  new Set(
+                    rows
+                      .filter(
+                        (item) =>
+                          !input.epic && !item.epic && !item.archived && isOpenStatus(item.status),
+                      )
+                      .map((item) => item.project),
+                  ).size
+              : allEpicRows.filter((epic) => isOpenStatus(epic.status)).length;
           const { matched, loose } = matchingEpics(candidate);
-          return matched.size + Number(loose.length > 0);
+          if (!epicLevel) return matched.size + Number(loose.length > 0);
+          const looseIds = new Set(loose);
+          return (
+            matched.size +
+            new Set(rows.filter((item) => looseIds.has(item.id)).map((item) => item.project)).size
+          );
         };
         filter_counts = {
           ...filter_counts,
@@ -2711,7 +2757,7 @@ export function createViewsService(
       );
       // Work may return hundreds of ticket cards, while its first render shows 60.
       // Later tickets get their full workflow state on the item page.
-      const workflowPage = items.slice(0, 60);
+      const workflowPage = epicLevel ? [] : items.slice(0, 60);
       const workflowStates = pageWorkflowStates(
         r.db,
         [
@@ -2783,6 +2829,45 @@ export function createViewsService(
           ...(release ? { release } : {}),
         };
       });
+
+      if (input.level === 'epics') {
+        const rollups = epicRollups(s, deps.config, problems);
+        const noEpic = new Map<string, number>();
+        for (const item of rows) {
+          if (
+            item.type !== 'Epic' &&
+            item.epic === null &&
+            !input.epic &&
+            item.status !== 'done' &&
+            item.status !== 'canceled' &&
+            (!currentMatches || currentMatches.loose.includes(item.id))
+          ) {
+            noEpic.set(item.project, (noEpic.get(item.project) ?? 0) + 1);
+          }
+        }
+        const groups = [...noEpic].map(([project, count]) => ({
+          project,
+          group: 'no-epic' as const,
+          title: 'No epic' as const,
+          count,
+          rollup: rollupFor(rollups, `no-epic:${project}`),
+        }));
+        const epic_links = epicEdges(r.db, {
+          ...(input.scope !== 'all' ? { project: input.scope } : {}),
+          ...(input.epic ? { epic: input.epic } : {}),
+        });
+        return {
+          layout: input.layout,
+          items: [],
+          epics: epics.map((epic) => ({ ...epic, rollup: rollupFor(rollups, epic.id) })),
+          no_epic: groups,
+          epic_links,
+          filter_counts,
+          links: [],
+          outside: [],
+          timeline: null,
+        };
+      }
 
       return {
         layout: input.layout,

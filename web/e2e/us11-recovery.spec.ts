@@ -12,7 +12,7 @@
  * - axe on each, in both themes.
  *
  * B20 adds the coordination views over the same state: the item's agent bar
- * (a parked lead, ready to resume or not), parked Board cards and the epic's
+ * (a parked lead, ready to resume or not), parked Work List rows and the epic's
  * Tickets list, the Needs you strip's links into Agents, and the workspace
  * chip on recovery Problems rows.
  *
@@ -281,7 +281,7 @@ test.describe.serial('US11 recovery', () => {
     await expect(block.getByRole('button', { name: 'Copy resume note' })).toBeVisible();
   });
 
-  test('B20: the agent bar, parked Board cards, the epic Tickets list and the strip links', async ({
+  test('B20: the agent bar, parked Work List rows, the epic Tickets list and the strip links', async ({
     ownerPage: page,
   }) => {
     await page.context().addInitScript(() => localStorage.setItem('docket.notifications', 'off'));
@@ -306,35 +306,39 @@ test.describe.serial('US11 recovery', () => {
     );
     await expect(bar.locator('[data-ab="parked"]')).toContainText('Ready to resume');
 
-    // Board: the DKT-135 activity lines, classified and privacy-safe, on each parked card.
-    await page.goto('/work');
+    // Work List: DKT-135 activity lines, classified and privacy-safe, on each parked row.
+    await page.goto('/work?layout=list');
     const activity = (id: string) =>
-      page.locator(`a.tcard[data-item="${id}"] [data-work-activity]`);
+      page.locator(
+        `[data-layout="list"] tr.clickrow:has(a.mono:text-is("${id}")) [data-work-activity]`,
+      );
     await expect(activity('RCP-17')).toHaveCount(1);
     await expect(activity('RCP-17')).toHaveAttribute('data-work-activity', 'on_hold');
     await expect(activity('RCP-17')).toContainText('On hold · coordinator');
     await expect(activity('RCP-18')).toHaveAttribute('data-work-activity', 'on_hold');
     await expect(activity('RCP-18')).toContainText('On hold · can resume');
     // No wrapped run line starts with the separator: each "·" sits on its segment's line.
-    const leading = await page.locator('a.tcard .work-activity .wa-heading').evaluateAll((els) =>
-      els.flatMap((el) => {
-        const lines = new Map<number, string>();
-        const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
-        for (let n = walker.nextNode(); n; n = walker.nextNode()) {
-          const text = n.textContent ?? '';
-          for (let i = 0; i < text.length; i++) {
-            const r = document.createRange();
-            r.setStart(n, i);
-            r.setEnd(n, i + 1);
-            const top = Math.round(r.getBoundingClientRect().top);
-            if (!lines.has(top)) lines.set(top, text.slice(i).trimStart());
+    const leading = await page
+      .locator('[data-layout="list"] .work-activity .wa-heading')
+      .evaluateAll((els) =>
+        els.flatMap((el) => {
+          const lines = new Map<number, string>();
+          const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+          for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+            const text = n.textContent ?? '';
+            for (let i = 0; i < text.length; i++) {
+              const r = document.createRange();
+              r.setStart(n, i);
+              r.setEnd(n, i + 1);
+              const top = Math.round(r.getBoundingClientRect().top);
+              if (!lines.has(top)) lines.set(top, text.slice(i).trimStart());
+            }
           }
-        }
-        return [...lines.values()].filter((l) => l.startsWith('·'));
-      }),
-    );
+          return [...lines.values()].filter((l) => l.startsWith('·'));
+        }),
+      );
     expect(leading).toEqual([]);
-    await expectAxeClean(page, 'board with parked cards', { include: '[data-layout="board"]' });
+    await expectAxeClean(page, 'List with parked rows', { include: '[data-layout="list"]' });
 
     // List rows use the same activity projection and retain distinct waits.
     await page.goto('/work?layout=list');

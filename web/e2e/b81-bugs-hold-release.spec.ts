@@ -101,7 +101,7 @@ test('the epic names the bugs, and canceling one requires a reason', async ({ pa
 test('Work, Pick next epic and the digest count both open bugs', async ({ page }) => {
   await page.goto('/work');
   await expect(
-    page.locator('a.epiccard[href="/items/RCP-1"] [data-epic-signal="release"]'),
+    page.locator('a.epiccard[href="/items/RCP-1?tab=map"] [data-epic-signal="release"]'),
   ).toContainText('Release waits on 2 bugs');
   await page.goto('/projects/RCP/next-epic');
   await expect(page.locator('[data-pick-row="RCP-1"] [data-pick-release]')).toBeVisible();

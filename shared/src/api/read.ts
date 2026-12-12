@@ -55,6 +55,7 @@ import {
   activityRowSchema,
   cardActivitySchema,
   epicCardSchema,
+  epicEdgeSchema,
   epicRollupSchema,
   epicWaitSchema,
   forecastSchema,
@@ -442,6 +443,8 @@ const csvOf = (keys: readonly string[]) =>
   });
 
 export const workQuery = input({
+  /** Omitted keeps the pre-DKT-403 ticket response for old clients. */
+  level: z.enum(['epics', 'tickets']).optional(),
   scope: scopeSchema,
   epic: itemId.optional(),
   label: labelNameSchema.optional(),
@@ -536,6 +539,20 @@ export const workResponse = jsonResponse({
     .optional(),
   /** Non-archived epics in scope (the Epics row; not shown on Timeline). */
   epics: z.array(epicCardSchema),
+  /** DKT-403: computed project group for open tickets without an epic. */
+  no_epic: z
+    .array(
+      z.object({
+        project: z.string(),
+        group: z.literal('no-epic'),
+        title: z.literal('No epic'),
+        count: z.number().int().nonnegative(),
+        rollup: epicRollupSchema,
+      }),
+    )
+    .optional(),
+  /** DKT-403: direct and ticket-derived links between epics. */
+  epic_links: z.array(epicEdgeSchema).optional(),
   /** Matching tickets without an epic, for the Epics panel's one loose-ticket tile. */
   loose_matched: z.object({ count: z.number().int(), ids: z.array(z.string()).max(3) }).optional(),
   /**
