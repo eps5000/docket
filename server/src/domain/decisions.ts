@@ -29,7 +29,7 @@ import { callerName } from './model.js';
 import { decisionBuildState, type BuildKind } from './decision-retirement.js';
 import { buildLinkVersionBumps } from './decision-provenance.js';
 import { ownerDecisionProvenance } from './decision-source-index.js';
-import type { InverseOp, WriteContext } from './write.js';
+import { ownerMessageInChat, runningChatTurn, type InverseOp, type WriteContext } from './write.js';
 import {
   applicableGrants,
   grantHistory,
@@ -361,6 +361,9 @@ export function createDecisionsService(_deps: ServiceDeps): DecisionsService {
           },
         );
       }
+      const turn = provenance === 'relayed' ? runningChatTurn(w.db, w.actor, w.now) : null;
+      const sourceId = /^chat:(cm_[A-Za-z0-9]+)$/.exec(relayedFrom ?? '')?.[1];
+      const ownerWordsViaChat = !!(turn && sourceId && ownerMessageInChat(w.db, turn, sourceId));
       const scopeId = checkScope(w.db, input.project, input.scope);
       const buildingTicket = input.building_ticket_id
         ? itemCore(w.db, input.building_ticket_id)
@@ -422,7 +425,7 @@ export function createDecisionsService(_deps: ServiceDeps): DecisionsService {
           title,
           decision_md: input.decision.trim(),
           rationale_md: input.rationale?.trim() || null,
-          authority: owner ? 'owner' : 'agent',
+          authority: owner || ownerWordsViaChat ? 'owner' : 'agent',
           author,
           status: 'active',
           supersedes_id: old?.id ?? null,
@@ -442,7 +445,7 @@ export function createDecisionsService(_deps: ServiceDeps): DecisionsService {
         scope_kind: input.scope.kind,
         scope_id: scopeId,
       };
-      const who = owner ? 'Owner' : author;
+      const who = owner ? 'Owner' : ownerWordsViaChat ? 'Owner words via chat' : author;
       if (old) {
         // The old record first, so undo restores it after removing the new one.
         const oldInverse = w.update('decision_records', old.id, { status: 'superseded' });
@@ -465,8 +468,9 @@ export function createDecisionsService(_deps: ServiceDeps): DecisionsService {
         ...where(record),
         data: {
           decision_id: id,
-          authority: owner ? 'owner' : 'agent',
+          authority: owner || ownerWordsViaChat ? 'owner' : 'agent',
           ...(agent ? { provenance } : {}),
+          ...(ownerWordsViaChat ? { chat_message: sourceId } : {}),
           scope: { kind: input.scope.kind, id: scopeId },
           ...(old ? { supersedes: old.id } : {}),
         },

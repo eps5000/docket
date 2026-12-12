@@ -126,6 +126,12 @@ export const API_COMPATIBILITY_HISTORY: readonly {
     compatible_reason:
       'DKT-426 adds owner chat retry and settings routes plus an optional chat wait reason. Existing requests and responses retain their meaning; old clients never call the new routes.',
   },
+  {
+    version: 1,
+    digest: '86e7bce906c42c605743752c8a6a09f9250f1e1b1e95fa0ca97c32a25ef574a4',
+    compatible_reason:
+      'DKT-429 adds record cards to chat reads. Existing requests and chat fields retain their meaning; older clients ignore the added cards.',
+  },
 ];
 
 export const API_COMPATIBILITY_VERSION = API_COMPATIBILITY_HISTORY.at(-1)!.version;

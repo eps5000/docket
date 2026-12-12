@@ -34,6 +34,15 @@ export const chatMessageSchema = z.object({
   ref_json: optionalText,
   created_at: z.string(),
 });
+export const chatCardSchema = z.object({
+  kind: z.enum(['decision', 'question', 'planning_form', 'owner_step', 'document', 'item', 'link']),
+  record_id: z.string(),
+  title: z.string(),
+  href: z.string().startsWith('/'),
+  source_message_id: messageId.nullable(),
+  turn_id: z.string().startsWith('ct_'),
+  event_seq: z.number().int().positive(),
+});
 export const chatTurnSchema = z.object({
   id: z.string(),
   chat_id: chatId,
@@ -50,7 +59,11 @@ export const chatTurnSchema = z.object({
   ended_at: optionalText,
   version: z.number().int().min(1),
 });
-const page = { messages: z.array(chatMessageSchema).max(50), next_before: messageId.nullable() };
+const page = {
+  messages: z.array(chatMessageSchema).max(50),
+  cards: z.array(chatCardSchema),
+  next_before: messageId.nullable(),
+};
 export const chatReadResponse = jsonResponse({ chat: chatSchema, ...page });
 export const chatMessagesResponse = jsonResponse(page);
 export const sendChatResponse = ownerMutationOutput({

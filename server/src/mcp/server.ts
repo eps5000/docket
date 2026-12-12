@@ -47,6 +47,8 @@ export function normaliseClientName(name: string | null | undefined): string {
 }
 
 export interface McpSessionInfo {
+  /** Transport-issued identity forwarded to Actor.session_id. Chat attribution resolves
+   * this ID against the registered running turn inside the write transaction. */
   session_id: string;
   /** Normalised client name. */
   client: string;

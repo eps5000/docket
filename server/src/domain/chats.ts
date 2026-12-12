@@ -3,6 +3,7 @@ import { ToolError, maskSecretLikeText } from '@docket/shared';
 import type { ReadContext } from './contracts.js';
 import type { WriteContext } from './write.js';
 import { newId } from './ids.js';
+import { cardsForMessages } from './chat-cards.js';
 
 const PAGE = 50;
 const MAX_BYTES = 32 * 1024;
@@ -159,8 +160,10 @@ function page(r: ReadContext, id: string, before?: string) {
       ? r.db.sqlite.prepare(chatMessagesCursorSql).all(id, cursor.created_at, cursor.id, PAGE + 1)
       : r.db.sqlite.prepare(chatMessagesFirstPageSql).all(id, PAGE + 1)
   ) as ChatMessage[];
+  const messages = rows.slice(0, PAGE);
   return {
-    messages: rows.slice(0, PAGE),
+    messages,
+    cards: cardsForMessages(r, id, messages),
     next_before: rows.length > PAGE ? rows[PAGE - 1]!.id : null,
   };
 }
