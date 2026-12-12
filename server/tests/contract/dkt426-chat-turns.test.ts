@@ -77,6 +77,32 @@ async function send(chat = 'ch_a_RCP', body = 'hello') {
 }
 
 describe('DKT-426 host turn queue', () => {
+  it('replays an identical session registration after a lost response without changing versions or audit', async () => {
+    await start();
+    const id = (await send()).data.turn.id;
+    expect((await call('POST', `/agent/chats/turns/${id}/claim`, {})).status).toBe(200);
+    const binding = {
+      mcp_session_id: 'mcp-lost-response',
+      agent_session_id: 'acp-lost-response',
+      agent: 'codex',
+    };
+    expect((await call('POST', `/agent/chats/turns/${id}/session`, binding)).status).toBe(200);
+    const before = server.runtime.db.sqlite
+      .prepare('SELECT version, lease_until FROM chat_turns WHERE id = ?')
+      .get(id);
+    const chatBefore = server.runtime.db.sqlite
+      .prepare("SELECT version, agent_session_id, session_agent FROM chats WHERE id = 'ch_a_RCP'")
+      .get();
+    const auditBefore = server.runtime.db.sqlite
+      .prepare("SELECT count(*) AS count FROM events WHERE type = 'chat.updated' AND project_key = 'RCP'")
+      .get();
+    server.clock.advance(1000);
+    expect((await call('POST', `/agent/chats/turns/${id}/session`, binding)).data.registered).toBe(true);
+    expect(server.runtime.db.sqlite.prepare('SELECT version, lease_until FROM chat_turns WHERE id = ?').get(id)).toEqual(before);
+    expect(server.runtime.db.sqlite.prepare("SELECT version, agent_session_id, session_agent FROM chats WHERE id = 'ch_a_RCP'").get()).toEqual(chatBefore);
+    expect(server.runtime.db.sqlite.prepare("SELECT count(*) AS count FROM events WHERE type = 'chat.updated' AND project_key = 'RCP'").get()).toEqual(auditBefore);
+  });
+
   it('fences session, output and finish to the winning claim lease', async () => {
     await start();
     const id = (await send()).data.turn.id;
