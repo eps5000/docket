@@ -263,12 +263,16 @@ function rowsOf(
   const producers = producersOf(r.db, epics);
   const progress = progressOf(r.db, index, epics);
   const derivedByTarget = new Map<string, ReturnType<typeof epicEdges>>();
-  for (const edge of epicEdges(r.db, {
-    project:
-      epics.length > 0 && epics.every((e) => e.project_key === epics[0]!.project_key)
-        ? epics[0]!.project_key
-        : undefined,
-  })) {
+  for (const edge of epicEdges(
+    r.db,
+    {
+      project:
+        epics.length > 0 && epics.every((e) => e.project_key === epics[0]!.project_key)
+          ? epics[0]!.project_key
+          : undefined,
+    },
+    { targetEpics: epics.map((e) => e.id), index, derivedOnly: true },
+  )) {
     if (!edge.derived || edge.cleared) continue;
     const list = derivedByTarget.get(edge.to) ?? [];
     list.push(edge);
