@@ -1,0 +1,12 @@
+[
+  {
+    "name": "Claude",
+    "command": "npx",
+    "args": ["-y", "@agentclientprotocol/claude-agent-acp@0.117.1"]
+  },
+  {
+    "name": "Codex",
+    "command": "npx",
+    "args": ["-y", "@agentclientprotocol/codex-acp@2.14.0"]
+  }
+]

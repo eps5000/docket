@@ -108,6 +108,12 @@ export const API_COMPATIBILITY_HISTORY: readonly {
     compatible_reason:
       'DKT-424 adds owner chat reads and mutations, chat.updated stream vocabulary, and secret masking. Existing routes and requests keep their meaning; old clients never call the new routes and receive a full read for an unknown chat event.',
   },
+  {
+    version: 1,
+    digest: '265a9971327694fadc56e2048535751e479b6f49bcc099fe6981983d6af9ecd2',
+    compatible_reason:
+      'DKT-433 adds tools/docket-chats as a known Overview host install target. Existing target values and request shapes retain their meaning; older clients can ignore the new target.',
+  },
 ];
 
 export const API_COMPATIBILITY_VERSION = API_COMPATIBILITY_HISTORY.at(-1)!.version;

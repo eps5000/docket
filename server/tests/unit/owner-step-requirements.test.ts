@@ -34,12 +34,14 @@ describe('DKT-206 host-installed owner steps', () => {
           { part: 'file:sync-host', change: 'change' },
           { part: 'file:relay-host', change: 'change' },
           { part: 'file:promote-host', change: 'change' },
+          { part: 'file:chats-host', change: 'change' },
           { part: 'file:unrelated-doc', change: 'change' },
         ],
         new_parts: [
           { key: 'file:sync-host', paths: ['Tools/Docket-Sync/lib/runner.mjs'] },
           { key: 'file:relay-host', paths: ['tools/docket-relay/lib/relay.mjs'] },
           { key: 'file:promote-host', paths: ['tools/docket-promote/docket-promote.mjs'] },
+          { key: 'file:chats-host', paths: ['tools/docket-chats/lib/runner.mjs'] },
           { key: 'file:unrelated-doc', paths: ['docs/docket-sync.md'] },
         ],
       }),
@@ -49,11 +51,13 @@ describe('DKT-206 host-installed owner steps', () => {
       'tools/docket-sync',
       'tools/docket-relay',
       'tools/docket-promote',
+      'tools/docket-chats',
     ]);
     expect(missingHostInstallSteps(h.server.runtime.db, item)).toEqual([
       'tools/docket-sync',
       'tools/docket-relay',
       'tools/docket-promote',
+      'tools/docket-chats',
     ]);
     expect(() => assertKnockOnsReady(h.server.runtime.db, [item])).toThrowError(
       'Declare the owner steps on each ticket first.',
