@@ -197,10 +197,14 @@ describe('DKT-401 epic roll-up', () => {
         }),
       ]),
     );
-    const scoped = epicEdges(d.server.runtime.db, {}, {
-      targetEpics: [epic],
-      index: new BlockIndex(d.server.runtime.db),
-    });
+    const scoped = epicEdges(
+      d.server.runtime.db,
+      {},
+      {
+        targetEpics: [epic],
+        index: new BlockIndex(d.server.runtime.db),
+      },
+    );
     expect(scoped).toEqual([
       expect.objectContaining({
         from: otherEpic,
