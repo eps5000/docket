@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { toStreamMessage } from '../../src/api/stream.js';
 import { chatsService, sanitizeAgentText } from '../../src/domain/chats.js';
 import { SYSTEM_ACTOR } from '../../src/domain/write.js';
+import { findSecret } from '@docket/shared';
 import { startHarness, type ContractHarness } from './harness.js';
 import { ORIGIN } from '../integration/harness.js';
 
@@ -17,7 +18,7 @@ const start = async () => {
   return h.server;
 };
 type ChatTestBody = {
-  chat: { id: string; scope: string; status: string };
+  chat: { id: string; scope: string; status: string; version: number };
   message: { id: string };
   turn: { id: string; state: string };
   messages: { id: string; body: string }[];
@@ -149,6 +150,37 @@ describe('DKT-424 chat store and owner API', () => {
     );
   });
 
+  it('requires a current version and replays keyed owner mutations once', async () => {
+    await start();
+    const id = await advisorId();
+    const body = { body: 'once', expected_version: 0, idempotency_key: 'send-once' };
+    const first = await request('POST', `/api/chats/${id}/messages`, body);
+    expect(first.status).toBe(200);
+    expect(first.data.chat.version).toBe(1);
+    const replay = await request('POST', `/api/chats/${id}/messages`, body);
+    expect(replay.data.message.id).toBe(first.data.message.id);
+    expect((await request('GET', `/api/chats/${id}/messages`)).data.messages).toHaveLength(1);
+    const stale = await request('POST', `/api/chats/${id}/messages`, {
+      body: 'stale', expected_version: 0, idempotency_key: 'stale-send',
+    });
+    expect(stale.status).toBe(409);
+    expect((stale.data as unknown as { error: { current: { version: number } } }).error.current.version).toBe(1);
+    const stopBody = { expected_version: 1, idempotency_key: 'stop-once' };
+    const stopped = await request('POST', `/api/chats/${id}/stop`, stopBody);
+    expect(stopped.status).toBe(200);
+    expect((await request('POST', `/api/chats/${id}/stop`, stopBody)).data.turn.id).toBe(stopped.data.turn.id);
+  });
+
+  it('keeps a running chat running when its last queued message is deleted', async () => {
+    await start();
+    const id = await advisorId();
+    const first = await request('POST', `/api/chats/${id}/messages`, { body: 'running' });
+    h!.server.runtime.db.sqlite.prepare("UPDATE chat_turns SET state = 'running' WHERE id = ?").run(first.data.turn.id);
+    const queued = await request('POST', `/api/chats/${id}/messages`, { body: 'queued' });
+    expect((await request('DELETE', `/api/chats/${id}/messages/${queued.data.message.id}`, {})).status).toBe(200);
+    expect((await request('GET', '/api/projects/RCP/chats/advisor')).data.chat.status).toBe('running');
+  });
+
   it('requires browser CSRF and records browser or script provenance', async () => {
     await start();
     const id = await advisorId();
@@ -231,6 +263,24 @@ describe('DKT-424 chat store and owner API', () => {
     ).toBe(sanitized);
   });
 
+  it('refuses and masks unpatterned service secrets by value', async () => {
+    await start();
+    const id = await advisorId();
+    const known = h!.server.runtime.secrets.known().find((value) => value.length >= 16 && !findSecret(value));
+    expect(known).toBeDefined();
+    const refused = await request('POST', `/api/chats/${id}/messages`, { body: `please ${known}` });
+    expect(refused.status).toBe(400);
+    expect(JSON.stringify(refused.data)).not.toContain(known);
+    const sent = await request('POST', `/api/chats/${id}/messages`, { body: 'ordinary text' });
+    h!.server.runtime.db.sqlite.prepare("UPDATE chat_turns SET state = 'running' WHERE id = ?").run(sent.data.turn.id);
+    const stored = h!.server.runtime.write.run(
+      { actor: SYSTEM_ACTOR, operation: 'test_known_secret_reply', args: {} },
+      (w) => chatsService.appendAgentText(w, id, sent.data.turn.id, `reply ${known}`),
+    ).result;
+    expect(stored.body.includes('[masked secret]')).toBe(true);
+    expect(stored.body.includes(known!)).toBe(false);
+  });
+
   it('emits one chat.updated event naming only its chat', async () => {
     await start();
     const id = await advisorId();
@@ -248,6 +298,11 @@ describe('DKT-424 chat store and owner API', () => {
     }[];
     expect(rows).toHaveLength(1);
     expect(toStreamMessage(rows[0]!).objects).toEqual([{ kind: 'chat', id }]);
+    const change = JSON.parse(rows[0]!.data!) as { chat: { old: unknown; new: unknown }; message: { old: unknown; new: unknown }; turn: { old: unknown; new: unknown } };
+    expect(change.chat).toMatchObject({ old: { status: 'empty', version: 0 }, new: { status: 'queued', version: 1 } });
+    expect(change.message).toMatchObject({ old: null, new: { id: expect.stringMatching(/^cm_/) } });
+    expect(change.turn).toMatchObject({ old: null, new: { id: expect.stringMatching(/^ct_/), state: 'queued' } });
+    expect(rows[0]!.data).not.toContain('one');
   });
 
   it('keeps child-process imports out of server/src', () => {
