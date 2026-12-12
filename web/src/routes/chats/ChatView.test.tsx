@@ -2,7 +2,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { MemoryRouter } from 'react-router';
+import { MemoryRouter, useLocation } from 'react-router';
 import { ChatView } from './ChatView';
 import { applyChange } from '../../app/useLiveStream';
 import { ConflictError, queryKeys } from '../../lib/api';
@@ -84,10 +84,15 @@ beforeEach(() => {
 
 function show(entry = '/') {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  function CurrentLocation() {
+    const location = useLocation();
+    return <output data-testid="current-location">{location.pathname + location.search}</output>;
+  }
   render(
     <MemoryRouter initialEntries={[entry]}>
       <QueryClientProvider client={client}>
         <ChatView epicId="TST-1" epicStatus="planning" />
+        <CurrentLocation />
       </QueryClientProvider>
     </MemoryRouter>,
   );
@@ -110,14 +115,15 @@ const card = (
 
 it('shows every record card in the turn with its record and source-message links', async () => {
   const cards = [
-    card('decision', 'dec_1', 1),
+    { ...card('decision', 'dec_1', 1), href: '/projects/TST/decisions?decision=dec_1' },
     card('question', 'q_1', 2),
     card('planning_form', 'q_2', 3),
     card('owner_step', 'TST-1', 4),
     card('document', 'doc_1', 5),
     card('item', 'TST-2', 6),
-    card('link', 'lnk_1', 7),
+    { ...card('link', 'lnk_1', 7), href: '/items/TST-2' },
   ];
+  cards[5]!.href = '/items/TST-2';
   api.read.mockResolvedValue({
     chat: { ...chat, status: 'idle' },
     messages: [
@@ -132,16 +138,160 @@ it('shows every record card in the turn with its record and source-message links
   api.decisions.mockResolvedValue({ items: [], next_cursor: null });
   show();
   await screen.findByText('I recorded these.');
-  for (const record of cards) {
+  const labels = [
+    'Decision',
+    'Question',
+    'Planning form',
+    'Owner step',
+    'Document',
+    'Ticket',
+    'Link',
+  ];
+  for (const [index, record] of cards.entries()) {
     const row = document.querySelector(`[data-record-id="${record.record_id}"]`);
     expect(row?.getAttribute('data-card-kind')).toBe(record.kind);
+    expect(row?.textContent).toContain(labels[index]);
     expect(row?.textContent).toContain(record.title);
     expect(row?.textContent).toContain(record.record_id);
-    expect(row?.querySelector<HTMLAnchorElement>(`a[href="${record.href}"]`)).toBeTruthy();
+    const recordLink = screen.getByRole('link', { name: record.title });
+    expect(recordLink.getAttribute('href')).toBe(record.href);
+    fireEvent.click(recordLink);
+    expect(screen.getByTestId('current-location').textContent).toBe(record.href);
     expect(row?.querySelector<HTMLAnchorElement>('a[href*="message=cm_1"]')?.textContent).toMatch(
       /From your chat message/,
     );
   }
+});
+
+it('keeps cards from unloaded turns in an earlier-records group, then moves them into the loaded message', async () => {
+  const oldCard = {
+    ...card('document', 'doc_old', 1),
+    source_message_id: 'cm_old',
+    turn_id: 'ct_old',
+  };
+  api.read.mockResolvedValue({
+    chat: { ...chat, status: 'idle' },
+    messages: [{ ...message('cm_new', 'agent', 'Latest reply'), turn_id: 'ct_new' }],
+    cards: [oldCard],
+    cards_next_after: null,
+    next_before: 'before-new',
+  });
+  api.page.mockResolvedValue({
+    chat,
+    messages: [{ ...message('cm_old', 'agent', 'Older reply'), turn_id: 'ct_old' }],
+    cards: [],
+    cards_next_after: null,
+    next_before: null,
+  });
+  show();
+  expect(await screen.findByRole('heading', { name: 'Earlier records' })).toBeTruthy();
+  const oldRow = document.querySelector('[data-record-id="doc_old"]')!;
+  expect(oldRow.closest('[data-message-id]')).toBeNull();
+  expect(
+    oldRow.compareDocumentPosition(screen.getByText('Latest reply')) &
+      Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Show earlier messages' }));
+  await screen.findByText('Older reply');
+  await waitFor(() =>
+    expect(
+      document
+        .querySelector('[data-record-id="doc_old"]')
+        ?.closest('[data-message-id]')
+        ?.getAttribute('data-message-id'),
+    ).toBe('cm_old'),
+  );
+  expect(screen.queryByRole('heading', { name: 'Earlier records' })).toBeNull();
+});
+
+it('finds a source anchor across several older pages without taking focus from the composer', async () => {
+  api.read.mockResolvedValue({
+    chat: { ...chat, status: 'idle' },
+    messages: [message('cm_latest', 'agent', 'Latest reply')],
+    cards: [],
+    cards_next_after: null,
+    next_before: 'page-1',
+  });
+  const pages = [
+    { messages: [message('cm_middle', 'agent', 'Middle reply')], next_before: 'page-2' },
+    { messages: [message('cm_older', 'agent', 'Older reply')], next_before: 'page-3' },
+    { messages: [message('cm_target', 'owner', 'The source words')], next_before: null },
+  ];
+  let release: (() => void) | undefined;
+  api.page.mockImplementation(async () => {
+    await new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    return { chat, cards: [], cards_next_after: null, ...pages.shift()! };
+  });
+  show('/items/TST-1?tab=chat&message=cm_target');
+  const composer = await screen.findByRole('textbox', { name: 'Message the planner' });
+  composer.focus();
+  for (let page = 0; page < 3; page += 1) {
+    await waitFor(() => expect(release).toBeTruthy());
+    const next = release!;
+    release = undefined;
+    next();
+  }
+  await waitFor(() => expect(document.getElementById('chat-message-cm_target')).toBeTruthy());
+  expect(document.getElementById('chat-message-cm_target')?.className).toContain(
+    'chat-message-highlight',
+  );
+  expect(document.activeElement).toBe(composer);
+  expect(api.page).toHaveBeenCalledTimes(3);
+});
+
+it('shows a new record after the 50-card cursor was exhausted and chat.updated arrives', async () => {
+  const first = Array.from({ length: 50 }, (_, index) =>
+    card('link', `lnk_${index + 1}`, index + 1),
+  );
+  const next = Array.from({ length: 10 }, (_, index) =>
+    card('link', `lnk_${index + 51}`, index + 51),
+  );
+  api.read
+    .mockResolvedValueOnce({
+      chat: { ...chat, status: 'idle' },
+      messages: [message('cm_2', 'agent', 'Records')],
+      cards: first,
+      cards_next_after: 50,
+      next_before: null,
+    })
+    .mockResolvedValue({
+      chat: { ...chat, status: 'idle', version: 5 },
+      messages: [message('cm_2', 'agent', 'Records')],
+      cards: first,
+      cards_next_after: 50,
+      next_before: null,
+    });
+  api.page
+    .mockResolvedValueOnce({
+      chat,
+      messages: [],
+      cards: next,
+      cards_next_after: null,
+      next_before: null,
+    })
+    .mockResolvedValue({
+      chat,
+      messages: [],
+      cards: [card('link', 'lnk_61', 61)],
+      cards_next_after: null,
+      next_before: null,
+    });
+  const client = show();
+  fireEvent.click(await screen.findByRole('button', { name: 'Show more records' }));
+  await waitFor(() =>
+    expect(document.querySelectorAll('[data-card-kind="link"]')).toHaveLength(60),
+  );
+  applyChange(
+    client,
+    JSON.stringify({ type: 'chat.updated', objects: [{ kind: 'chat', id: chat.id }] }),
+  );
+  await waitFor(() => expect(document.querySelector('[data-record-id="lnk_61"]')).toBeTruthy());
+  expect(api.page).toHaveBeenLastCalledWith({
+    params: { id: chat.id },
+    query: { cards_after: 60 },
+  });
 });
 
 it('answers a question and planning form through owner routes and withdraws only a cited chat decision', async () => {
