@@ -2642,12 +2642,17 @@ export function createViewsService(
           (i) => i.type === 'Epic' && i.archived_at === null && (!onboarded || onboarded.has(i.id)),
         )
         .sort(byPriorityThenId);
-      // A label scopes Work through its tickets. For the epic Board, the
-      // default Active view still includes Done epics with labeled children.
+      // A label scopes Work through its tickets. Match the selected epic
+      // filter, including Shows canceled/done; the default Board includes
+      // Done, so its broader display filter supplies label eligibility.
+      const labelEligibilityFilter = defaultEpicFilter ? boardFilter : epicFilter;
       const labeledEpicIds = new Set(
         epicLevel && input.label
           ? rows
-              .filter((item) => !item.archived && item.status !== 'canceled' && item.epic)
+              .filter(
+                (item, index) =>
+                  item.epic && workFilterPasses(labelEligibilityFilter, facts[index]!),
+              )
               .map((item) => item.epic!)
           : [],
       );
