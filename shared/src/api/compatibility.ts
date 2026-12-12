@@ -144,6 +144,12 @@ export const API_COMPATIBILITY_HISTORY: readonly {
     compatible_reason:
       'DKT-405 adds separate optional derived_blockers with ticket pairs to Roadmap rows. The existing direct blockers and required satisfied_when field retain their shape; older clients ignore the new list.',
   },
+  {
+    version: 1,
+    digest: 'e1728cba4ded4fb032d47eae58e365d742d11c1cd53edfc09655dc58716bc28d',
+    compatible_reason:
+      'DKT-406 adds an optional stalled string to Roadmap rows and a stalled_chain problem kind. The epic roll-up stalled member was already optional. Existing owner actions, badge counts and older route fields retain their meaning.',
+  },
 ];
 
 export const API_COMPATIBILITY_VERSION = API_COMPATIBILITY_HISTORY.at(-1)!.version;

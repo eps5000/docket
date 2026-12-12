@@ -290,6 +290,7 @@ export function rollupDescription(rollup: EpicRollup): string {
     `${counts.known_gap} not ready`,
   ];
   if (rows.length) parts.push(...rows.map((row) => `${row.item_id}: ${row.text}`));
+  if (rollup.stalled) parts.push(rollup.stalled);
   return parts.join('; ');
 }
 
@@ -300,6 +301,7 @@ function epicSignals(epic: EpicCardData, forYou: number): EpicSignal[] {
   const { queued = 0, blocked = 0 } = epic.children;
   if (epic.rollup) {
     const { counts, rows } = epic.rollup;
+    if (epic.rollup.stalled) add('stalled', epic.rollup.stalled, undefined, 'bad');
     const asks =
       counts.question +
       counts.packet +

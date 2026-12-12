@@ -24,7 +24,7 @@
  * shared with it (`dateRiskBlockers` in model.ts).
  */
 import { openPartialExit, storedExit } from './exit-reports.js';
-import { epicRollups, groupOf, rollupFor } from './epic-rollup.js';
+import { epicRollups, groupOf, rollupFor, stalledEpics } from './epic-rollup.js';
 import { epicEdges } from './epic-edges.js';
 import {
   auditFreshAt,
@@ -1973,6 +1973,51 @@ export function createViewsService(
       drift: driftProblems(r.db, s.inScope, scope === 'all'),
       ...checkInsOf(checkInScan(r.db, r.now, deps.config, new Set(s.items.keys()))),
     });
+    const stalled = stalledEpics(
+      r.db,
+      deps.config,
+      r.now,
+      [...s.items.values()]
+        .filter(
+          (item) =>
+            item.type === 'Epic' &&
+            item.archived_at === null &&
+            item.status !== 'done' &&
+            item.status !== 'canceled',
+        )
+        .map((item) => item.id),
+    );
+    const stalledProducers = new Map(
+      stalled.size
+        ? (
+            r.db.sqlite
+              .prepare(
+                'SELECT id, producer FROM items WHERE id IN (SELECT value FROM json_each(?))',
+              )
+              .all(JSON.stringify([...stalled.keys()])) as { id: string; producer: string | null }[]
+          ).map((row) => [row.id, row.producer])
+        : [],
+    );
+    const stalledProblems: Problem[] = [...stalled].map(([id, reason]) => {
+      const item = s.items.get(id)!;
+      return {
+        kind: 'stalled_chain',
+        id: `stalled_chain:${id}`,
+        item_id: id,
+        title: item.title,
+        reason,
+        related: [],
+        link_id: null,
+        run_id: null,
+        resource_ids: [],
+        explanation: explain.stalled_chain({
+          epic: id,
+          reason,
+          producer: stalledProducers.get(id) ?? null,
+        }),
+        observed_at: item.updated_at,
+      };
+    });
     const radar = radarProblems(
       r.db,
       shared.radar_findings,
@@ -1983,6 +2028,7 @@ export function createViewsService(
     const all = [
       ...radar,
       ...own,
+      ...stalledProblems,
       ...workflowProblems(r.db, s.inScope),
       ...promoteProblems(r.db, s.inScope),
     ];

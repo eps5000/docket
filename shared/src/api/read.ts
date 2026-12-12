@@ -157,6 +157,7 @@ export const PROBLEM_KINDS = [
   'merge_queue_failure',
   'cycle',
   'cross_epic_link',
+  'stalled_chain',
   'date_risk',
   'canceled_blocker',
   'deferred_verified_blocker',

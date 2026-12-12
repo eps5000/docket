@@ -144,6 +144,12 @@ export const PROBLEM_ROWS: Record<
     tone: 'warn',
     actions: [{ label: 'Fix', kind: 'link', to: itemTab('deps') }],
   },
+  stalled_chain: {
+    help: 'item.dependencies',
+    icon: 'pause',
+    tone: 'warn',
+    actions: [{ label: 'Open epic', kind: 'link', to: onBanner('map'), banner: true }],
+  },
   date_risk: {
     help: 'problems.date_risk',
     icon: 'date',

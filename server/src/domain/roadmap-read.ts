@@ -27,6 +27,7 @@ import type { Config } from '../config.js';
 import type { Db } from '../db/client.js';
 import type { ReadContext } from './contracts.js';
 import { epicEdges } from './epic-edges.js';
+import { stalledEpics } from './epic-rollup.js';
 import { BlockIndex, OPEN_STORED_SQL } from './model.js';
 import { projectPauses } from './project-pause.js';
 import { definitionFor } from './workflow/definition-for.js';
@@ -260,6 +261,16 @@ function rowsOf(
   pauses: ReadonlyMap<string, unknown>,
 ): RoadmapRow[] {
   const states = statesOf(r, config, epics);
+  const stalled = config
+    ? stalledEpics(
+        r.db,
+        config,
+        r.now,
+        epics.map((epic) => epic.id),
+        undefined,
+        states,
+      )
+    : new Map<string, string>();
   const producers = producersOf(r.db, epics);
   const progress = progressOf(r.db, index, epics);
   const derivedByTarget = new Map<string, ReturnType<typeof epicEdges>>();
@@ -328,6 +339,7 @@ function rowsOf(
         total: derivedBlockers.length,
         items: derivedBlockers.slice(0, ROADMAP_BLOCKER_PREVIEW),
       },
+      stalled: stalled.get(e.id) ?? null,
       progress: progress.get(e.id)!,
       producer: producers.get(e.id) ?? { state: 'none' },
       // The one pause fact the selector uses: a project pause or an owner status pin.

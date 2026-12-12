@@ -149,6 +149,14 @@ export function recoveryRoute(f: {
 // ---- Explanations, one per kind ----
 
 export const explain = {
+  stalled_chain(f: { epic: string; reason: string; producer: string | null }): ProblemExplanation {
+    return {
+      what: `${f.epic} ${f.reason}`,
+      fix: 'Assign a live holder to the next step, or raise the missing owner ask.',
+      who: 'agent',
+      who_text: f.producer ? `The epic producer (${f.producer})` : 'The Docket coordinator',
+    };
+  },
   merge_queue_failure(f: {
     repo: string;
     job: string;
