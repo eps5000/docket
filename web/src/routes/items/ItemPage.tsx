@@ -153,6 +153,7 @@ export function ItemPage() {
 
   // Start planning begins the planner's conversation on this same epic page.
   useEffect(() => {
+    if (kind !== 'epic') return;
     const phase = item?.workflow_state?.phase;
     if (!phase) return;
     if (
@@ -165,7 +166,7 @@ export function ItemPage() {
       setParams(next, { replace: true });
     }
     priorPhase.current = { id, phase };
-  }, [id, item?.workflow_state?.phase, params, setParams]);
+  }, [id, kind, item?.workflow_state?.phase, params, setParams]);
 
   // The open-item tab learns the type and title, and remembers the view.
   useEffect(() => {
