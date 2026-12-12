@@ -24,7 +24,7 @@
  * shared with it (`dateRiskBlockers` in model.ts).
  */
 import { openPartialExit, storedExit } from './exit-reports.js';
-import { epicRollups, groupOf, rollupFor } from './epic-rollup.js';
+import { epicRollups, groupOf, rollupFor, stalledEpics } from './epic-rollup.js';
 import { epicEdges } from './epic-edges.js';
 import {
   auditFreshAt,
@@ -1956,7 +1956,7 @@ export function createViewsService(
    * branches keep moving toward the conflict), then the rest, each with its
    * newest proposed resolution and whether an acknowledgement still covers it.
    */
-  function problemSet(r: ReadContext, scope: Scope, inScope?: Scoped) {
+  function problemSet(r: ReadContext, scope: Scope, inScope?: Scoped, includeStalled = false) {
     const s = inScope ?? scoped(r, windows(), scope);
     const runs = scopeRuns(s);
     const deferred = deferredOf(s);
@@ -1973,6 +1973,54 @@ export function createViewsService(
       drift: driftProblems(r.db, s.inScope, scope === 'all'),
       ...checkInsOf(checkInScan(r.db, r.now, deps.config, new Set(s.items.keys()))),
     });
+    const stalled = includeStalled
+      ? stalledEpics(
+          r.db,
+          deps.config,
+          r.now,
+          [...s.items.values()]
+            .filter(
+              (item) =>
+                item.type === 'Epic' &&
+                item.archived_at === null &&
+                item.status !== 'done' &&
+                item.status !== 'canceled',
+            )
+            .map((item) => item.id),
+          epicEdges(r.db, scope === 'all' ? {} : { project: scope }, { index: s.index }),
+        )
+      : new Map<string, string>();
+    const stalledProducers = new Map(
+      stalled.size
+        ? (
+            r.db.sqlite
+              .prepare(
+                'SELECT id, producer FROM items WHERE id IN (SELECT value FROM json_each(?))',
+              )
+              .all(JSON.stringify([...stalled.keys()])) as { id: string; producer: string | null }[]
+          ).map((row) => [row.id, row.producer])
+        : [],
+    );
+    const stalledProblems: Problem[] = [...stalled].map(([id, reason]) => {
+      const item = s.items.get(id)!;
+      return {
+        kind: 'stalled_chain',
+        id: `stalled_chain:${id}`,
+        item_id: id,
+        title: item.title,
+        reason,
+        related: [],
+        link_id: null,
+        run_id: null,
+        resource_ids: [],
+        explanation: explain.stalled_chain({
+          epic: id,
+          reason,
+          producer: stalledProducers.get(id) ?? null,
+        }),
+        observed_at: item.updated_at,
+      };
+    });
     const radar = radarProblems(
       r.db,
       shared.radar_findings,
@@ -1983,6 +2031,7 @@ export function createViewsService(
     const all = [
       ...radar,
       ...own,
+      ...stalledProblems,
       ...workflowProblems(r.db, s.inScope),
       ...promoteProblems(r.db, s.inScope),
     ];
@@ -2073,7 +2122,7 @@ export function createViewsService(
   const handledByAgents = (p: Problem) => p.explanation?.who === 'agent' && !p.reached_you;
 
   function needsYou(r: ReadContext, scope: Scope, workflowStates = true): NeedsYouResponse {
-    const { s, runs, deferred, shared, all } = problemSet(r, scope);
+    const { s, runs, deferred, shared, all } = problemSet(r, scope, undefined, true);
     const outside =
       scope === 'all'
         ? { items: new Map<string, ItemRow>(), rows: [] as ItemRow[] }
@@ -2255,6 +2304,12 @@ export function createViewsService(
     }
     const result: NeedsYouResponse = {
       ...view,
+      // The agent signal is already present in handled_by_others. Keep its
+      // new kind out of the older Problems surfaces, whose open tabs may have
+      // a fixed kind-to-row table from an earlier web bundle.
+      problems: view.problems.filter((problem) => problem.kind !== 'stalled_chain'),
+      agent_problems: view.agent_problems?.filter((problem) => problem.kind !== 'stalled_chain'),
+      acknowledged: view.acknowledged?.filter((problem) => problem.kind !== 'stalled_chain'),
       next_to_start,
       owner_actions: [
         ...(routed.owner_actions ?? []).map((row) => ({
@@ -2584,7 +2639,7 @@ export function createViewsService(
         (!input.filter || input.filter === 'all');
       const epicFilter = targetEpics && defaultEpicFilter ? DEFAULT_WORK_FILTER : filter;
       const withProblems = new Set<string>();
-      const problems = problemSet(r, input.scope, s).all;
+      const problems = problemSet(r, input.scope, s, input.level === 'epics').all;
       for (const p of problems) {
         // Decision 62: an acknowledged problem isn't open.
         if (p.acknowledged) continue;
@@ -2940,14 +2995,19 @@ export function createViewsService(
           : [];
       const rollupScope =
         row.type === 'Epic'
-          ? problemSet(r, row.project_key, {
-              db: r.db,
-              now: r.now,
-              windows: windows(),
-              index,
-              items: new Map([row, ...childRows].map((item) => [item.id, item])),
-              inScope: (key) => key === row.project_key,
-            })
+          ? problemSet(
+              r,
+              row.project_key,
+              {
+                db: r.db,
+                now: r.now,
+                windows: windows(),
+                index,
+                items: new Map([row, ...childRows].map((item) => [item.id, item])),
+                inScope: (key) => key === row.project_key,
+              },
+              true,
+            )
           : null;
       const childIds = childRows.map((c) => c.id);
       const childPackets = openPackets(r.db, childIds);
@@ -3242,7 +3302,10 @@ export function createViewsService(
         })),
         run_instructions: runInstructions(r.db, row.id),
         // Decision 37: the item's open problems for its banner, and proposals about the item.
-        problems: itemProblemsOf((rollupScope ?? problemSet(r, row.project_key)).all, row.id),
+        problems: itemProblemsOf(
+          (rollupScope ?? problemSet(r, row.project_key)).all,
+          row.id,
+        ).filter((problem) => problem.kind !== 'stalled_chain'),
         resolutions: openResolutions(r.db, new Set([row.id])).filter((x) => x.problem_id === null),
         // Decision 45: what its parked lead waits for, and the parked runs it would free.
         ...waitOf(r, row.id, index),

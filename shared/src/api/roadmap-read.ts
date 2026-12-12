@@ -86,6 +86,8 @@ export const roadmapRowSchema = z.object({
   derived_blockers: z
     .object({ total: z.number().int().min(0), items: z.array(derivedBlockerSchema) })
     .optional(),
+  /** DKT-406: computed signal for an open epic blocking other open epics. */
+  stalled: z.string().nullable().optional(),
   progress: roadmapProgress,
   producer: z.object({
     state: z.enum(['none', 'recorded', 'epic_lead', 'ticket_run']),

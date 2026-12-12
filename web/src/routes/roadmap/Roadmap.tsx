@@ -1286,6 +1286,11 @@ function RankedRow({
             {workflowText(row)}
           </span>
           <Blockers row={row} />
+          {row.stalled && (
+            <span className="chip c-bad" data-roadmap-stalled="">
+              {row.stalled}
+            </span>
+          )}
           <Progress row={row} />
           <span className="rm-producer">{producerText(row.producer)}</span>
           {row.paused && (

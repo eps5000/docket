@@ -21,12 +21,21 @@ const groups: { title: string; accept: (row: EpicRollupRow) => boolean }[] = [
 ];
 
 /** One ticket action per row; the action itself remains on the ticket page. */
-export function EpicRollup({ rollup }: { rollup: Pick<EpicRollupData, 'rows'> | undefined }) {
-  if (!rollup?.rows.length) return null;
+export function EpicRollup({
+  rollup,
+}: {
+  rollup: Pick<EpicRollupData, 'rows' | 'stalled'> | undefined;
+}) {
+  if (!rollup?.rows.length && !rollup?.stalled) return null;
   return (
     <section aria-label="Across its tickets" id="across-tickets" className="epic-rollup">
       <Card padded>
         <h2>Across its tickets</h2>
+        {rollup.stalled && (
+          <p className="chip c-bad" data-epic-stalled="">
+            {rollup.stalled}
+          </p>
+        )}
         <div className="kit-scroll-region" role="region" aria-label="Ticket oversight" tabIndex={0}>
           {groups.map((group) => {
             const rows = rollup.rows.filter(group.accept);

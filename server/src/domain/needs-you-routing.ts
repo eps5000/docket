@@ -53,6 +53,7 @@ export const PROBLEM_RESOLVERS = {
     'producer',
     'Link the epics or move the tickets together, then remove the ticket link.',
   ],
+  stalled_chain: ['producer', 'Assign a live holder to the next step, or raise the missing ask.'],
   date_risk: ['producer', 'Adjust the plan after checking blocker dates.'],
   canceled_blocker: ['producer', 'Remove the stale link or prepare a scope choice.'],
   deferred_verified_blocker: [
@@ -126,6 +127,7 @@ export const HANDLING_LIMIT_MS: Record<Problem['kind'], number> = {
   merge_queue_failure: 2 * HOUR,
   cycle: 24 * HOUR,
   cross_epic_link: 24 * HOUR,
+  stalled_chain: 4 * HOUR,
   date_risk: 24 * HOUR,
   canceled_blocker: 24 * HOUR,
   deferred_verified_blocker: 24 * HOUR,
@@ -760,6 +762,21 @@ export function routeNeedsYou(
   }
 
   const problemRows = problemRowsFor(view);
+  const stalledIds = problemRows
+    .filter((p) => p.kind === 'stalled_chain' && p.item_id)
+    .map((p) => p.item_id!);
+  const withProducer = new Set(
+    stalledIds.length
+      ? (
+          db.sqlite
+            .prepare(
+              `SELECT id FROM items WHERE producer IS NOT NULL AND trim(producer) <> ''
+      AND id IN (SELECT value FROM json_each(?))`,
+            )
+            .all(JSON.stringify(stalledIds)) as { id: string }[]
+        ).map((row) => row.id)
+      : [],
+  );
   for (const p of problemRows) {
     const [resolver, next_step] = PROBLEM_RESOLVERS[p.kind];
     const id = `problem:${p.id ?? `${p.kind}:${p.item_id ?? p.run_id ?? p.resource_ids[0] ?? 'service'}`}`;
@@ -768,7 +785,10 @@ export function routeNeedsYou(
         id,
         kind: p.kind,
         reason: p.reason,
-        resolver,
+        resolver:
+          p.kind === 'stalled_chain' && !withProducer.has(p.item_id ?? '')
+            ? 'coordinator'
+            : resolver,
         next_step,
         target: target(p.item_id, p.id),
         item_id: p.item_id,

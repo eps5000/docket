@@ -1,13 +1,17 @@
 /** DKT-401: open ticket oversight folded into epics and per-project No epic groups. */
 import type { EpicRollup, EpicRollupRow, OwnerStepAheadRow, Problem } from '@docket/shared';
 import type { Config } from '../config.js';
+import type { Db } from '../db/client.js';
+import type { EpicEdge } from '@docket/shared';
+import { epicEdges } from './epic-edges.js';
 import { storedExit, type OpenPartialExit, type StoredExit } from './exit-reports.js';
 import { openGaps, storedGaps } from './epic-readiness.js';
-import { type ItemRow, type RunRow } from './model.js';
+import { OPEN_STORED_SQL, type ItemRow, type RunRow } from './model.js';
 import { PROBLEM_RESOLVERS } from './needs-you-routing.js';
+import { projectPauses } from './project-pause.js';
 import { ownerStepsAhead } from './owner-steps-ahead.js';
 import { normalLine } from './ready-acceptance.js';
-import type { pageWorkflowStates } from './workflow/page-states.js';
+import { pageWorkflowStates } from './workflow/page-states.js';
 import type { Scoped } from './views.js';
 
 const kinds = [
@@ -32,6 +36,99 @@ const open = (item: ItemRow) =>
 export const groupOf = (item: Pick<ItemRow, 'epic_id' | 'project_key'>) =>
   item.epic_id ?? `no-epic:${item.project_key}`;
 const itemPath = (id: string, query = '') => `/items/${encodeURIComponent(id)}${query}`;
+
+/** One edge pass and two batched reads for the entire requested epic set. */
+export function stalledEpics(
+  db: Db,
+  config: Config,
+  now: string,
+  epicIds: readonly string[],
+  edges: readonly EpicEdge[] = epicEdges(db),
+  knownStates: ReturnType<typeof pageWorkflowStates> = new Map(),
+): Map<string, string> {
+  const result = new Map<string, string>();
+  if (!epicIds.length) return result;
+  const wanted = new Set(epicIds);
+  const targets = new Set(
+    (
+      db.sqlite
+        .prepare(
+          `SELECT id FROM items WHERE type = 'Epic' AND archived_at IS NULL
+      AND status NOT IN ('done', 'canceled')`,
+        )
+        .all() as { id: string }[]
+    ).map((row) => row.id),
+  );
+  const holds = new Map<string, Set<string>>();
+  for (const edge of edges) {
+    if (edge.cleared || !wanted.has(edge.from) || !targets.has(edge.to)) continue;
+    const group = holds.get(edge.from) ?? new Set<string>();
+    group.add(edge.to);
+    holds.set(edge.from, group);
+  }
+  if (!holds.size) return result;
+  const ids = JSON.stringify([...holds.keys()]);
+  const live = new Set(
+    (
+      db.sqlite
+        .prepare(
+          `SELECT DISTINCT COALESCE(i.epic_id, i.id) AS epic_id
+      FROM runs r JOIN items i ON i.id = r.item_id
+      WHERE r.state IN ${OPEN_STORED_SQL} AND r.lease_expires_at > ?
+        AND (i.id IN (SELECT value FROM json_each(?))
+          OR i.epic_id IN (SELECT value FROM json_each(?)))`,
+        )
+        .all(now, ids, ids) as { epic_id: string }[]
+    ).map((row) => row.epic_id),
+  );
+  const asked = new Set(
+    (
+      db.sqlite
+        .prepare(
+          `SELECT DISTINCT COALESCE(i.epic_id, i.id) AS epic_id
+      FROM items i LEFT JOIN questions q ON q.item_id = i.id
+      LEFT JOIN packets p ON p.item_id = i.id
+      WHERE (i.id IN (SELECT value FROM json_each(?))
+          OR i.epic_id IN (SELECT value FROM json_each(?)))
+        AND ((q.answered_at IS NULL AND q.withdrawn_at IS NULL AND q.id IS NOT NULL)
+          OR p.state = 'open')`,
+        )
+        .all(ids, ids) as { epic_id: string }[]
+    ).map((row) => row.epic_id),
+  );
+  // A held or already-asked step cannot be stalled. Avoid evaluating its
+  // workflow state, which is the most expensive part of this read.
+  const missing = [...holds.keys()].filter(
+    (id) => !live.has(id) && !asked.has(id) && !knownStates.has(id),
+  );
+  const states = missing.length ? pageWorkflowStates(db, missing, now, config) : new Map();
+  const pauses = projectPauses(db);
+  const projects = new Map(
+    (
+      db.sqlite
+        .prepare('SELECT id, project_key FROM items WHERE id IN (SELECT value FROM json_each(?))')
+        .all(ids) as { id: string; project_key: string }[]
+    ).map((row) => [row.id, row.project_key]),
+  );
+  for (const [id, downstream] of holds) {
+    const state = knownStates.get(id) ?? states.get(id);
+    if (!state || live.has(id) || asked.has(id)) continue;
+    // Start planning is an intentional owner choice. A missing owner ask in
+    // Release is a gap; DKT-402's computed production ask normally covers it.
+    if (state.next_owner === 'owner' && (state.phase !== 'release' || state.owner_step)) continue;
+    const count = downstream.size;
+    const prefix = `Stalled: holds up ${count} ${count === 1 ? 'epic' : 'epics'}`;
+    result.set(
+      id,
+      pauses.has(projects.get(id)!)
+        ? `${prefix}; project paused`
+        : state.next_owner === 'owner'
+          ? `${prefix}; waiting on ${state.next_action ?? 'the next step'}, nobody has asked you`
+          : `${prefix}; waiting on ${state.next_action ?? 'the next step'}, nobody holds or has asked for it`,
+    );
+  }
+  return result;
+}
 
 /** A future declaration has no owner control yet. Never point it at Checklist
  * as though it did; an actual open packet is the review action. */
@@ -174,6 +271,22 @@ export function epicRollups(
     rollup.counts[row.kind]++;
     groups.set(key, rollup);
   };
+  const epicIds = [...s.items.values()]
+    .filter(
+      (item) =>
+        item.type === 'Epic' &&
+        item.archived_at === null &&
+        item.status !== 'done' &&
+        item.status !== 'canceled' &&
+        (!targetGroup || item.id === targetGroup),
+    )
+    .map((item) => item.id);
+  const stalled = new Map(
+    problems
+      .filter((problem) => problem.kind === 'stalled_chain' && problem.item_id)
+      .map((problem) => [problem.item_id!, problem.reason]),
+  );
+  for (const id of epicIds) groups.set(id, { ...empty(), stalled: stalled.get(id) ?? null });
   if (!items.length) return groups;
   const ids = JSON.stringify(items.map((item) => item.id));
   const sql = s.db.sqlite;
