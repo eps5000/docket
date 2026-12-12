@@ -1,7 +1,8 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { chatReadResponse } from '@docket/shared';
 import { addProject, startDomain, type Domain } from '../us1-helpers.js';
 import { OWNER_ACTOR } from '../../src/domain/write.js';
+import { decisionHold, heldByOwner } from '../../src/domain/decision-hold.js';
 import { askForm } from '../helpers.js';
 import { startHarness } from './harness.js';
 import { ORIGIN } from '../integration/harness.js';
@@ -201,6 +202,70 @@ describe('DKT-429 chat record tagging and provenance', () => {
     );
   });
 
+  it('shows cards for a running event-triggered turn before its first output', () => {
+    const source = runningChat();
+    d.sql.prepare('UPDATE chat_messages SET turn_id = NULL WHERE id = ?').run(source.message);
+    const item = d.write(d.agent('codex'), (w, s) =>
+      s.items.create(w, {
+        project: 'TST', type: 'Implementation', title: 'Event-triggered work',
+        priority: 2, status: 'planning',
+      }),
+    );
+    const read = d.services.chats.advisor(d.read(OWNER_ACTOR), 'TST');
+    expect(read.cards).toEqual(expect.arrayContaining([
+      expect.objectContaining({ record_id: item.id, turn_id: source.turn }),
+    ]));
+  });
+
+  it('links records in another authorised project from the same chat turn', () => {
+    addProject(d, 'OTH');
+    const source = runningChat();
+    const decision = d.write(d.agent('codex'), (w, s) =>
+      s.decisions.publish(w, {
+        project: 'OTH', scope: { kind: 'project' }, title: 'Other project choice',
+        decision: 'Use it.',
+      }),
+    );
+    expect(d.services.chats.advisor(d.read(OWNER_ACTOR), 'TST').cards).toEqual(
+      expect.arrayContaining([expect.objectContaining({
+        record_id: decision.id, turn_id: source.turn,
+        href: expect.stringContaining('/projects/OTH/decisions'),
+      })]),
+    );
+  });
+
+  it('pages card projection and batches record metadata', () => {
+    runningChat();
+    for (let i = 0; i < 60; i++)
+      d.write(d.agent('codex'), (w, s) => s.items.create(w, {
+        project: 'TST', type: 'Implementation', title: `Card ${i}`,
+        priority: 2, status: 'planning',
+      }));
+    const prepare = vi.spyOn(d.sql, 'prepare');
+    const first = d.services.chats.advisor(d.read(OWNER_ACTOR), 'TST');
+    const metadataQueries = prepare.mock.calls.filter(([sql]) =>
+      typeof sql === 'string' && sql.includes('FROM items WHERE id = ?'));
+    prepare.mockRestore();
+    expect(first.cards).toHaveLength(50);
+    expect(first.cards_next_after).toBeTypeOf('number');
+    expect(metadataQueries).toHaveLength(0);
+    const next = d.services.chats.messages(d.read(OWNER_ACTOR), 'ch_a_TST', undefined, first.cards_next_after!);
+    expect(next.cards).toHaveLength(10);
+    expect(next.cards_next_after).toBeNull();
+  });
+
+  it('does no chat-turn SQL lookup for an agent write outside a chat', () => {
+    const prepare = vi.spyOn(d.sql, 'prepare');
+    d.write(d.agent('codex'), (w, s) => s.items.create(w, {
+      project: 'TST', type: 'Implementation', title: 'Ordinary work',
+      priority: 2, status: 'planning',
+    }));
+    const chatLookups = prepare.mock.calls.filter(([sql]) =>
+      typeof sql === 'string' && sql.includes('FROM chat_turns'));
+    prepare.mockRestore();
+    expect(chatLookups).toHaveLength(0);
+  });
+
   it('accepts only an owner message in the calling turn chat as owner words via chat', () => {
     const source = runningChat('sess-codex', 'Use this exact choice too.');
     const agent = d.agent('codex');
@@ -218,14 +283,17 @@ describe('DKT-429 chat record tagging and provenance', () => {
       }),
     );
     expect(ownerWords).toMatchObject({
-      authority: 'owner',
+      authority: 'agent',
       relayed_from: `chat:${source.message}`,
     });
     expect(eventData('decision.published').at(-1)).toMatchObject({
       chat_turn: source.turn,
       chat_message: source.message,
-      authority: 'owner',
+      authority: 'agent',
+      owner_words_via_chat: true,
     });
+    const held = decisionHold(d.db, { item_id: 'TST-1', parked_reason: ownerWords.id });
+    expect(heldByOwner(held)).toBe(false);
     const secondWords = d.write(agent, (w, s) =>
       s.decisions.publish(w, {
         ...base,
@@ -233,7 +301,7 @@ describe('DKT-429 chat record tagging and provenance', () => {
         relayed_from: `chat:${source.second_message}`,
       }),
     );
-    expect(secondWords.authority).toBe('owner');
+    expect(secondWords.authority).toBe('agent');
     expect(eventData('decision.published').at(-1)).toMatchObject({
       chat_turn: source.turn,
       chat_message: source.second_message,
