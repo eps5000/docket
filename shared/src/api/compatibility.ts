@@ -174,6 +174,12 @@ export const API_COMPATIBILITY_HISTORY: readonly {
     compatible_reason:
       'DKT-443 adds a host-only worker dispatch route inventory and makes frequent worker.updated observations quiet for unfiltered agent change waits. The event still streams to Workers clients. Existing owner and MCP routes keep their meaning; older clients do not call the new routes.',
   },
+  {
+    version: 1,
+    digest: '494afde94c8a33fdfd789f5fffad403dc30a00dec284c4e15e1b0d086945f969',
+    compatible_reason:
+      'DKT-406 adds an optional stalled string to Roadmap rows and a stalled_chain problem kind. The epic roll-up stalled member was already optional. Existing owner actions, badge counts and older route fields retain their meaning.',
+  },
 ];
 
 export const API_COMPATIBILITY_VERSION = API_COMPATIBILITY_HISTORY.at(-1)!.version;

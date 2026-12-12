@@ -34,6 +34,7 @@ export const PROBLEM_TITLES: Record<Problem['kind'], string> = {
   promote_failed: 'Release promotion failed',
   cycle: 'Dependency cycle',
   cross_epic_link: 'Ticket link across epics',
+  stalled_chain: 'Stalled epic chain',
   date_risk: 'Date conflict',
   canceled_blocker: 'Blocked by a canceled item',
   deferred_verified_blocker: 'Blocker not verified',
