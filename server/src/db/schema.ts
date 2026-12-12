@@ -2636,3 +2636,95 @@ export const settings = sqliteTable('settings', {
   value: text('value', { mode: 'json' }),
   ...timestamps,
 });
+
+/** DKT-424: durable owner chats; agent execution remains in the host runner. */
+export const chats = sqliteTable(
+  'chats',
+  {
+    id: id(),
+    project_key: text('project_key')
+      .notNull()
+      .references(() => projects.key, { onDelete: 'cascade' }),
+    scope: text('scope', { enum: ['advisor', 'epic'] }).notNull(),
+    item_id: text('item_id').references(() => items.id, { onDelete: 'cascade' }),
+    role: text('role').notNull(),
+    agent: text('agent'),
+    model: text('model'),
+    agent_session_id: text('agent_session_id'),
+    session_agent: text('session_agent'),
+    status: text('status').notNull().default('idle'),
+    totals_json: text('totals_json').notNull().default('{}'),
+    version: version(),
+    ...timestamps,
+  },
+  (t) => [
+    uniqueIndex('chats_advisor_once')
+      .on(t.project_key)
+      .where(sql`"scope" = 'advisor'`),
+    uniqueIndex('chats_epic_once')
+      .on(t.item_id)
+      .where(sql`"scope" = 'epic'`),
+    check('chats_scope', oneOf('scope', ['advisor', 'epic'])),
+    check(
+      'chats_scope_item',
+      sql`("scope" = 'advisor' AND "item_id" IS NULL) OR ("scope" = 'epic' AND "item_id" IS NOT NULL)`,
+    ),
+  ],
+);
+
+export const chat_turns = sqliteTable(
+  'chat_turns',
+  {
+    id: id(),
+    chat_id: text('chat_id')
+      .notNull()
+      .references(() => chats.id, { onDelete: 'cascade' }),
+    trigger_json: text('trigger_json').notNull(),
+    agent: text('agent'),
+    model: text('model'),
+    state: text('state', {
+      enum: ['queued', 'running', 'done', 'failed', 'interrupted', 'waiting'],
+    }).notNull(),
+    wait_reason: text('wait_reason'),
+    lease_until: text('lease_until'),
+    mcp_session_id: text('mcp_session_id'),
+    usage_json: text('usage_json'),
+    cost_usd: real('cost_usd'),
+    started_at: text('started_at'),
+    ended_at: text('ended_at'),
+    version: version(),
+  },
+  (t) => [
+    uniqueIndex('chat_turns_one_queued')
+      .on(t.chat_id)
+      .where(sql`"state" = 'queued'`),
+    index('chat_turns_chat_state').on(t.chat_id, t.state),
+    check(
+      'chat_turns_state',
+      oneOf('state', ['queued', 'running', 'done', 'failed', 'interrupted', 'waiting']),
+    ),
+  ],
+);
+
+export const chat_messages = sqliteTable(
+  'chat_messages',
+  {
+    id: id(),
+    chat_id: text('chat_id')
+      .notNull()
+      .references(() => chats.id, { onDelete: 'cascade' }),
+    author: text('author', { enum: ['owner', 'agent', 'docket'] }).notNull(),
+    turn_id: text('turn_id').references(() => chat_turns.id, { onDelete: 'set null' }),
+    kind: text('kind', { enum: ['text', 'card', 'line'] }).notNull(),
+    body: text('body').notNull(),
+    ref_json: text('ref_json'),
+    created_at: text('created_at').notNull(),
+  },
+  (t) => [
+    index('chat_messages_page').on(t.chat_id, t.created_at, t.id),
+    index('chat_messages_turn').on(t.turn_id),
+    check('chat_messages_author', oneOf('author', ['owner', 'agent', 'docket'])),
+    check('chat_messages_kind', oneOf('kind', ['text', 'card', 'line'])),
+    check('chat_messages_body_bytes', sql`length(cast("body" AS blob)) <= 32768`),
+  ],
+);

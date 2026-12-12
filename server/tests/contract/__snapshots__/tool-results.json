@@ -3326,6 +3326,7 @@
                 "type": {
                   "type": "string",
                   "enum": [
+                    "chat.updated",
                     "item.created",
                     "item.updated",
                     "item.status_changed",
@@ -7475,6 +7476,7 @@
             "type": {
               "type": "string",
               "enum": [
+                "chat.updated",
                 "item.created",
                 "item.updated",
                 "item.status_changed",
@@ -13583,6 +13585,7 @@
           "type": {
             "type": "string",
             "enum": [
+              "chat.updated",
               "item.created",
               "item.updated",
               "item.status_changed",

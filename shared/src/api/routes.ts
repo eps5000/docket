@@ -11,6 +11,7 @@
  * Shared contract file (tasks.md, Slice rules).
  */
 import type { z } from 'zod';
+import { chatsRoutes } from './chats.js';
 import { agentProposalsRoutes } from './agent-proposals.js';
 import { agentSetupRoutes } from './agent-setup.js';
 import { criticalPathRoutes } from './critical-path.js';
@@ -43,6 +44,7 @@ import { deliveryRoutes } from './delivery-metrics.js';
 import { estimateTrendsRoutes } from './estimate-trends.js';
 
 export const API_ROUTES = {
+  ...chatsRoutes,
   ...sessionRoutes,
   ...readRoutes,
   ...criticalPathRoutes,

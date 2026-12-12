@@ -82,3 +82,18 @@ export function assertNoSecrets(value: unknown, opts: SecretOptions = {}): void 
     });
   }
 }
+
+/** Agent replies cannot be refused after generation; mask recognized secrets before persistence. */
+export function maskSecretLikeText(text: string, opts: SecretOptions = {}): string {
+  let masked = text;
+  for (const value of opts.known ?? []) {
+    const known = value.trim();
+    if (known.length < MIN_KNOWN_LENGTH) continue;
+    const escaped = known.replace(/[-/\\^$*+?.()|[\]{}]/g, '\\$&');
+    masked = masked.replace(new RegExp(escaped, 'gi'), '[masked secret]');
+  }
+  for (const { re } of PATTERNS) {
+    masked = masked.replace(new RegExp(re.source, `${re.flags}g`), '[masked secret]');
+  }
+  return masked;
+}

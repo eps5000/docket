@@ -688,6 +688,7 @@ export const ACTOR_KINDS = ['owner', 'agent', 'system'] as const;
 export type ActorKind = (typeof ACTOR_KINDS)[number];
 
 export const EVENT_TYPES = [
+  'chat.updated',
   // Items
   'item.created',
   'item.updated',
@@ -888,6 +889,7 @@ export const FOR_YOU_EVENT_TYPES = [
 
 /** Kinds of object an event touches, as sent in the stream's `objects[]`. */
 export const OBJECT_KINDS = [
+  'chat',
   'project',
   'item',
   'label',
