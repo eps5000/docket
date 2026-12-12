@@ -9,7 +9,15 @@ import {
   useExternalStoreRuntime,
   type ThreadMessageLike,
 } from '@assistant-ui/react';
-import { createContext, useCallback, useContext, useMemo, useState } from 'react';
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { apiClient } from '../../app/queryClient';
 import { Button, ErrorState, Skeleton } from '../../components/kit';
 import { queryKeys } from '../../lib/api';
@@ -24,12 +32,17 @@ const epicChatId = (epicId: string) => `ch_e_${epicId}`;
 
 export function ChatView({ epicId, epicStatus }: { epicId: string; epicStatus: string }) {
   const chatId = epicChatId(epicId);
+  const client = useQueryClient();
   const query = useQuery({
     queryKey: queryKeys.chat(chatId),
-    queryFn: () => apiClient['chats.epic']({ params: { id: epicId } }),
+    queryFn: async () => {
+      const next = await apiClient['chats.epic']({ params: { id: epicId } });
+      return retainLatest(client.getQueryData<ChatRead>(queryKeys.chat(chatId)), next);
+    },
     refetchOnMount: 'always',
   });
-  if (query.isError) return <ErrorState error={query.error} onRetry={() => void query.refetch()} />;
+  if (query.isError && !query.data)
+    return <ErrorState error={query.error} onRetry={() => void query.refetch()} />;
   if (!query.data) return <Skeleton lines={5} label="Loading chat" />;
   return (
     <ChatThread
@@ -55,6 +68,20 @@ function convertMessage(message: Message): ThreadMessageLike {
     content: [{ type: 'text', text: message.body }],
     createdAt: new Date(message.created_at),
   };
+}
+
+function compareMessages(a: Message, b: Message): number {
+  if (a.created_at !== b.created_at) return a.created_at < b.created_at ? -1 : 1;
+  if (a.id === b.id) return 0;
+  return a.id < b.id ? -1 : 1;
+}
+
+function retainLatest(previous: ChatRead | undefined, next: ChatRead): ChatRead {
+  if (!previous || previous.chat.id !== next.chat.id) return next;
+  if (previous.chat.version > next.chat.version) return previous;
+  const byId = new Map(previous.messages.map((message) => [message.id, message]));
+  for (const message of next.messages) byId.set(message.id, message);
+  return { ...next, messages: [...byId.values()].sort((a, b) => compareMessages(b, a)) };
 }
 
 const StoredMessageContext = createContext(new Map<string, Message>());
@@ -93,17 +120,19 @@ function ChatComposer({
 }) {
   const aui = useAui();
   const text = useAuiState((state) => state.composer.text);
+  const latestText = useRef(text);
+  useEffect(() => {
+    latestText.current = text;
+  }, [text]);
   const submit = () => {
     if (!text.trim() || pending) return;
-    if (running) {
-      // Docket queues owner messages during a turn; assistant-ui's default
-      // composer blocks sends while running unless its own queue is enabled.
-      void send({ content: [{ type: 'text', text }] })
-        .then(() => aui.composer.setText(''))
-        .catch(() => undefined);
-    } else {
-      void aui.composer.send();
-    }
+    // Keep the draft until the POST is acknowledged. The runtime composer clears
+    // before onNew, which would lose text when Docket rejects a stale version.
+    void send({ content: [{ type: 'text', text }] })
+      .then(() => {
+        if (latestText.current === text) aui.composer.setText('');
+      })
+      .catch(() => undefined);
   };
   return (
     <ComposerPrimitive.Root className="chat-composer" onSubmit={(event) => event.preventDefault()}>
@@ -144,13 +173,10 @@ export function ChatThread({ read, readOnly = false }: { read: ChatRead; readOnl
   const [pending, setPending] = useState(false);
   const chat = read.chat;
   const messages = useMemo(() => {
-    const seen = new Set<string>();
-    // DKT-424 pages newest-first; the transcript and external runtime need oldest-first.
-    return [...older, ...[...read.messages].reverse()].filter((message) => {
-      if (seen.has(message.id)) return false;
-      seen.add(message.id);
-      return true;
-    });
+    const byId = new Map(older.map((message) => [message.id, message]));
+    for (const message of read.messages) byId.set(message.id, message);
+    // DKT-424 orders by created_at DESC, id DESC; the transcript is ascending.
+    return [...byId.values()].sort(compareMessages);
   }, [older, read.messages]);
   const before = cursor === undefined ? read.next_before : cursor;
   const running = chat.status === 'running';
@@ -161,33 +187,49 @@ export function ChatThread({ read, readOnly = false }: { read: ChatRead; readOnl
     [messages],
   );
 
-  const refresh = useCallback(async () => {
-    await client.invalidateQueries({ queryKey: queryKeys.chat(chat.id) });
-  }, [chat.id, client]);
   const send = useCallback(
     async (message: { content: readonly { type: string; text?: string }[] }) => {
       const body = textOf(message);
       if (!body || closed) return;
       setPending(true);
       setError(null);
+      let result: Awaited<ReturnType<(typeof apiClient)['chats.send']>>;
       try {
-        const result = await apiClient['chats.send']({
+        result = await apiClient['chats.send']({
           params: { id: chat.id },
           body: { body, expected_version: chat.version, idempotency_key: crypto.randomUUID() },
         });
-        toastSuccess('Message sent.', result.mutation_id);
-        await refresh();
       } catch (cause) {
-        if (!(await handleMutationError(cause, { refetch: [queryKeys.chat(chat.id)] }))) {
-          setError(cause instanceof Error ? cause.message : 'Could not send the message.');
-        }
-        await refresh();
+        const conflict = await handleMutationError(cause, { refetch: [] });
+        setError(
+          conflict
+            ? 'Chat changed. Review the latest messages, then send again.'
+            : 'Could not send the message. Try again.',
+        );
         throw cause;
       } finally {
         setPending(false);
       }
+      // The POST is acknowledged. A later cache/read failure must never turn
+      // this into a failed mutation or invite a retry with a fresh key.
+      try {
+        client.setQueryData<ChatRead>(queryKeys.chat(chat.id), (current) => {
+          if (!current || current.chat.version > result.chat.version) return current;
+          if (current.messages.some((item) => item.id === result.message.id)) return current;
+          const all = [result.message, ...current.messages].sort((a, b) => compareMessages(b, a));
+          return {
+            ...current,
+            chat: result.chat,
+            messages: all,
+            next_before: all.length > 50 ? all[49]!.id : current.next_before,
+          };
+        });
+      } catch {
+        setError('Message sent. The chat will update when the connection recovers.');
+      }
+      toastSuccess('Message sent.', result.mutation_id);
     },
-    [chat.id, chat.version, closed, refresh],
+    [chat.id, chat.version, client, closed],
   );
   const stop = useCallback(async () => {
     setError(null);
@@ -197,14 +239,15 @@ export function ChatThread({ read, readOnly = false }: { read: ChatRead; readOnl
         body: { expected_version: chat.version, idempotency_key: crypto.randomUUID() },
       });
       toastSuccess('Reply stopped.', result.mutation_id);
-      await refresh();
     } catch (cause) {
-      if (!(await handleMutationError(cause, { refetch: [queryKeys.chat(chat.id)] }))) {
-        setError(cause instanceof Error ? cause.message : 'Could not stop the reply.');
-      }
-      await refresh();
+      const conflict = await handleMutationError(cause, { refetch: [] });
+      setError(
+        conflict
+          ? 'Chat changed. Review the latest messages, then stop again.'
+          : 'Could not stop the reply. Try again.',
+      );
     }
-  }, [chat.id, chat.version, refresh]);
+  }, [chat.id, chat.version]);
   const loadEarlier = useCallback(async () => {
     if (!before) return;
     setError(null);
@@ -213,7 +256,12 @@ export function ChatThread({ read, readOnly = false }: { read: ChatRead; readOnl
         params: { id: chat.id },
         query: { before },
       });
-      setOlder((current) => [...[...page.messages].reverse(), ...current]);
+      setOlder((current) => {
+        const byId = new Map(current.map((message) => [message.id, message]));
+        for (const message of page.messages)
+          if (!byId.has(message.id)) byId.set(message.id, message);
+        return [...byId.values()];
+      });
       setCursor(page.next_before);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Could not load earlier messages.');

@@ -3,7 +3,8 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 const source = join(import.meta.dirname, '../..');
-const forbidden = /(?:assistant[-/]cloud|\bcloud\s*:)/i;
+const forbidden =
+  /(?:\bAssistantCloud\b|assistant[-/]cloud|\bcloud\s*(?=[:=,}])|['"]cloud['"]\s*:)/i;
 
 function violations(dir: string): string[] {
   return readdirSync(dir).flatMap((name) => {
@@ -23,6 +24,7 @@ describe('local chat dependency boundary', () => {
     'useChat({ cloud })',
     'useChat({ cloud, runtime })',
     "useChat({ 'cloud': client })",
+    '<ChatProvider cloud={client} />',
   ])('rejects forbidden cloud source: %s', (code) => {
     expect(forbidden.test(code)).toBe(true);
   });

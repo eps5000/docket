@@ -270,9 +270,9 @@ it('does not roll back a confirmed chat version when a stale stream read finishe
   await waitFor(() =>
     expect(client.getQueryState(queryKeys.chat(chat.id))?.fetchStatus).toBe('idle'),
   );
-  expect(client.getQueryData<{ chat: { version: number } }>(queryKeys.chat(chat.id))?.chat.version).toBe(
-    5,
-  );
+  expect(
+    client.getQueryData<{ chat: { version: number } }>(queryKeys.chat(chat.id))?.chat.version,
+  ).toBe(5);
   fireEvent.change(input, { target: { value: 'Second send' } });
   fireEvent.keyDown(input, { key: 'Enter' });
   await waitFor(() => expect(api.send).toHaveBeenCalledTimes(2));
@@ -381,6 +381,32 @@ it('treats an acknowledged send as sent when the stream refresh fails', async ()
   await waitFor(() => expect(api.read).toHaveBeenCalledTimes(2));
   expect(invalidate).toHaveBeenCalledTimes(1);
   expect(api.send).toHaveBeenCalledTimes(1);
+});
+
+it('does not turn a cache update failure into a failed POST', async () => {
+  api.read.mockResolvedValue({
+    chat: { ...chat, status: 'idle' },
+    messages: [],
+    next_before: null,
+  });
+  api.send.mockResolvedValue({
+    mutation_id: 'mut_confirmed',
+    chat: { ...chat, version: 5 },
+    message: message('cm_confirmed', 'owner', 'Confirmed'),
+    turn: {},
+  });
+  const client = show();
+  vi.spyOn(client, 'setQueryData').mockImplementation(() => {
+    throw new Error('Cache unavailable');
+  });
+  const input = await screen.findByRole<HTMLTextAreaElement>('textbox', {
+    name: 'Message the planner',
+  });
+  fireEvent.change(input, { target: { value: 'Confirmed' } });
+  fireEvent.keyDown(input, { key: 'Enter' });
+  await waitFor(() => expect(input.value).toBe(''));
+  expect(api.send).toHaveBeenCalledTimes(1);
+  expect(screen.getByRole('alert').textContent).toMatch(/message sent/i);
 });
 
 it('keeps the draft on a failed network send', async () => {
