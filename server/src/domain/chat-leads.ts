@@ -3,7 +3,7 @@ import { ToolError } from '@docket/shared';
 import type { Db } from '../db/client.js';
 import { newId } from './ids.js';
 import type { ChatRow } from './chats.js';
-import type { WriteContext } from './write.js';
+import type { InverseOp, WriteContext } from './write.js';
 
 export type EpicChatRole = 'planner' | 'producer';
 
@@ -65,4 +65,44 @@ export function syncEpicChatRole(w: WriteContext, chat: ChatRow): ChatRow {
     },
   });
   return after;
+}
+
+/** Withdraw only the unsent planning trigger; preserve owner messages sharing its turn. */
+export function cancelQueuedPlanningTurn(w: WriteContext, epicId: string): void {
+  const chatId = `ch_e_${epicId}`;
+  const queued = w.db.sqlite
+    .prepare("SELECT id, trigger_json FROM chat_turns WHERE chat_id = ? AND state = 'queued'")
+    .get(chatId) as { id: string; trigger_json: string } | undefined;
+  if (!queued) return;
+  const triggers = JSON.parse(queued.trigger_json) as { type?: string }[];
+  const remaining = triggers.filter((trigger) => trigger.type !== 'planning_request');
+  if (remaining.length === triggers.length) return;
+  const chat = w.require('chats', chatId) as unknown as ChatRow;
+  const inverse: InverseOp[] = [];
+  if (remaining.length) {
+    inverse.push(w.update('chat_turns', queued.id, { trigger_json: JSON.stringify(remaining) }));
+  } else {
+    inverse.push(w.remove('chat_turns', queued.id));
+    const active = w.db.sqlite
+      .prepare(
+        "SELECT state FROM chat_turns WHERE chat_id = ? AND state IN ('running','waiting') ORDER BY CASE state WHEN 'running' THEN 0 ELSE 1 END LIMIT 1",
+      )
+      .get(chatId) as { state: string } | undefined;
+    inverse.push(w.update('chats', chatId, { status: active?.state ?? 'idle' }));
+  }
+  w.event({
+    type: 'chat.updated',
+    summary: 'Withdrawn planning turn canceled',
+    project_key: chat.project_key,
+    objects: [{ kind: 'chat', id: chatId }],
+    data: {
+      chat: { old: { id: chatId, version: chat.version }, new: { id: chatId } },
+      turn: {
+        old: { id: queued.id, state: 'queued' },
+        new: remaining.length ? { id: queued.id, state: 'queued' } : null,
+      },
+      message: { old: null, new: null },
+    },
+    inverse,
+  });
 }

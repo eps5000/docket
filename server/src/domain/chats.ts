@@ -323,7 +323,7 @@ export const chatsService = {
         },
       );
     }
-    return { chat: chat(r, id) };
+    return { chat: readableChat(r, id) };
   },
   markRead(w: WriteContext, id: string, messageId: string, expectedVersion: number) {
     requireOwner(w);
@@ -350,7 +350,7 @@ export const chatsService = {
         { old: null, new: null },
       );
     }
-    return { chat: chat(r, id) };
+    return { chat: readableChat(r, id) };
   },
   advisor(r: ReadContext, key: string) {
     const current = readableChat(r, `ch_a_${key}`);
@@ -456,7 +456,7 @@ export const chatsService = {
       { old: queued ? snapshotTurn(queued) : null, new: snapshotTurn(turn) },
     );
     return {
-      chat: chat(r, id),
+      chat: readableChat(r, id),
       message: w.require('chat_messages', messageId) as unknown as ChatMessage,
       turn,
     };

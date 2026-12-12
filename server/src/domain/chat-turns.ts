@@ -2,7 +2,12 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { ToolError, type ChatHostClaimResume } from '@docket/shared';
 import type { ReadContext } from './contracts.js';
-import { registerChatSession, unregisterChatSession, type WriteContext } from './write.js';
+import {
+  registerChatSession,
+  unregisterChatSession,
+  type InverseOp,
+  type WriteContext,
+} from './write.js';
 import { newId } from './ids.js';
 import { sanitizeAgentText, type ChatRow, type ChatTurn } from './chats.js';
 import { epicChatPhase, syncEpicChatRole } from './chat-leads.js';
@@ -95,6 +100,7 @@ function event(
   after: TurnRow,
   summary: string,
   message?: { old: { id: string; turn_id: string } | null; new: { id: string; turn_id: string } },
+  inverse?: InverseOp[],
 ): void {
   const changed = w.require('chats', row.id) as unknown as ChatRow;
   w.event({
@@ -113,6 +119,7 @@ function event(
         new: { id: after.id, state: after.state, version: after.version },
       },
     },
+    ...(inverse ? { inverse } : {}),
   });
 }
 function currentStatus(w: WriteContext, id: string): string {
@@ -185,20 +192,29 @@ export function queueTurn(
   w: WriteContext,
   chatId: string,
   trigger: unknown,
-  options: { agent?: string | null; model?: string | null } = {},
+  options: { agent?: string | null; model?: string | null; undoable?: boolean } = {},
 ): TurnRow {
   const existed = !!w.db.sqlite.prepare('SELECT 1 FROM chats WHERE id = ?').get(chatId);
   const row = syncEpicChatRole(w, ensureChat(w, chatId));
+  const inverse: InverseOp[] = existed ? [] : [{ op: 'delete', table: 'chats', id: chatId }];
   const queued = w.db.sqlite
     .prepare("SELECT * FROM chat_turns WHERE chat_id = ? AND state = 'queued'")
     .get(chatId) as TurnRow | undefined;
   if (queued) {
     const triggers = JSON.parse(queued.trigger_json) as unknown[];
     triggers.push(trigger);
-    w.update('chat_turns', queued.id, { trigger_json: JSON.stringify(triggers) });
-    w.update('chats', chatId, { status: row.status });
+    inverse.push(w.update('chat_turns', queued.id, { trigger_json: JSON.stringify(triggers) }));
+    inverse.push(w.update('chats', chatId, { status: row.status }));
     const after = turn(w, queued.id);
-    event(w, row, queued, after, 'Chat turn trigger joined');
+    event(
+      w,
+      row,
+      queued,
+      after,
+      'Chat turn trigger joined',
+      undefined,
+      options.undoable ? inverse : undefined,
+    );
     return after;
   }
   const settings = settingsRow({ db: w.db, actor: w.actor, now: w.now }, row.project_key);
@@ -225,10 +241,10 @@ export function queueTurn(
     reset_at: null,
     version: 1,
   };
-  w.insert('chat_turns', value);
-  if (existed) w.update('chats', chatId, { status: 'queued' });
+  inverse.push(w.insert('chat_turns', value));
+  if (existed) inverse.push(w.update('chats', chatId, { status: 'queued' }));
   const after = turn(w, value.id);
-  event(w, row, null, after, 'Chat turn queued');
+  event(w, row, null, after, 'Chat turn queued', undefined, options.undoable ? inverse : undefined);
   return after;
 }
 
@@ -337,7 +353,7 @@ export const chatTurnsService = {
   wait(r: ReadContext) {
     const row = r.db.sqlite
       .prepare(
-        "SELECT t.*, c.project_key, c.scope, c.item_id, c.role, c.agent_session_id, c.session_agent, COALESCE(t.agent,s.agent) AS chosen_agent, COALESCE(t.model,s.model) AS chosen_model FROM chat_turns t JOIN chats c ON c.id = t.chat_id LEFT JOIN chat_settings s ON s.project_key = c.project_key WHERE (t.state = 'queued' OR (t.state = 'waiting' AND t.reset_at <= ?)) AND COALESCE(t.agent,s.agent) IS NOT NULL AND NOT EXISTS (SELECT 1 FROM chat_turns running WHERE running.chat_id = t.chat_id AND running.state = 'running') ORDER BY t.rowid LIMIT 1",
+        "SELECT t.*, c.project_key, c.scope, c.item_id, c.role, c.agent_session_id, c.session_agent, COALESCE(t.agent,s.agent) AS chosen_agent, COALESCE(t.model,s.model) AS chosen_model FROM chat_turns t JOIN chats c ON c.id = t.chat_id LEFT JOIN items epic ON epic.id = c.item_id LEFT JOIN chat_settings s ON s.project_key = c.project_key WHERE (t.state = 'queued' OR (t.state = 'waiting' AND t.reset_at <= ?)) AND (c.scope <> 'epic' OR epic.status NOT IN ('done','canceled')) AND COALESCE(t.agent,s.agent) IS NOT NULL AND NOT EXISTS (SELECT 1 FROM chat_turns running WHERE running.chat_id = t.chat_id AND running.state = 'running') ORDER BY t.rowid LIMIT 1",
       )
       .get(r.now) as
       | (TurnRow & {
@@ -371,7 +387,12 @@ export const chatTurnsService = {
   },
   claim(w: WriteContext, id: string) {
     const old = turn(w, id);
-    const parent = syncEpicChatRole(w, chat(w, old.chat_id));
+    const storedChat = chat(w, old.chat_id);
+    if (storedChat.item_id) {
+      const phase = epicChatPhase(w.db, storedChat.item_id);
+      if (phase.readOnly) throw new ToolError('conflict', phase.reason!);
+    }
+    const parent = syncEpicChatRole(w, storedChat);
     if (
       old.state !== 'queued' &&
       !(old.state === 'waiting' && old.reset_at && old.reset_at <= w.now)

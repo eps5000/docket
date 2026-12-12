@@ -1,12 +1,20 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { createRequire } from 'node:module';
+import { writeFileSync } from 'node:fs';
+import { createServer, type AddressInfo } from 'node:net';
+import { join } from 'node:path';
+import { serve } from '@hono/node-server';
 import { loadSampleSeed } from '../../src/db/seed/loader.js';
-import { OWNER_ACTOR, type Actor } from '../../src/domain/write.js';
+import { OWNER_ACTOR } from '../../src/domain/write.js';
 import { queueTurn } from '../../src/domain/chat-turns.js';
+import { mcpClientScript } from '../../src/domain/mcp-client-script.js';
+import { tempDir } from '../helpers.js';
 import { ORIGIN, createTestServer, parseSetCookies, type TestServer } from './harness.js';
 
 let s: TestServer;
 let sequence = 0;
 const HOST_KEY = 'dkt436_host_capability_1234567890123456';
+const require = createRequire(import.meta.url);
 beforeEach(() => {
   s = createTestServer({ env: { DOCKET_HOST_RECEIPT_KEY: HOST_KEY } });
   loadSampleSeed(s.runtime.db, { now: s.clock.now(), docsDir: s.runtime.config.paths.docs });
@@ -15,6 +23,13 @@ beforeEach(() => {
 afterEach(() => s.cleanup());
 
 const sql = () => s.runtime.db.sqlite;
+const freePort = () =>
+  new Promise<number>((resolve) => {
+    const socket = createServer().listen(0, '127.0.0.1', () => {
+      const port = (socket.address() as AddressInfo).port;
+      socket.close(() => resolve(port));
+    });
+  });
 function epic(): string {
   return s.runtime.write.run({ actor: OWNER_ACTOR, operation: 'test.create', args: {} }, (w) =>
     s.runtime.services.items.create(w, {
@@ -275,124 +290,159 @@ describe('DKT-436 hosted epic leads', () => {
   });
 
   it('binds planner and producer runs to the registered chat bridge session', async () => {
-    enableChats();
-    const id = epic();
-    expect((await startPlanning(id)).status).toBe(200);
-    // Seed the turn explicitly here so the run bridge is checked independently
-    // of Start planning's queue insertion above.
-    const turn = s.runtime.write.run(
-      { actor: OWNER_ACTOR, operation: 'test.turn', args: {} },
-      (w) => queueTurn(w, `ch_e_${id}`, { type: 'planning_request' }),
-    ).result;
-    // The fake runner registers the fake ACP agent's bridge session.
-    const session = 'dkt436-planner-session';
-    const plannerClaim = await host(`/agent/chats/turns/${turn.id}/claim`, {
-      idempotency_key: 'dkt436-planner-claim',
-    });
-    expect(plannerClaim.status).toBe(200);
-    const plannerLease = plannerClaim.body.lease_token as string;
-    expect(
-      (
-        await host(
-          `/agent/chats/turns/${turn.id}/session`,
-          {
-            mcp_session_id: session,
-            agent_session_id: 'acp-planner',
-            agent: 'codex',
-          },
-          plannerLease,
-        )
-      ).status,
-    ).toBe(200);
-    const actor: Actor = {
-      kind: 'agent',
-      client: 'codex',
-      label: 'hosted-planner',
-      session_id: session,
-    };
-    const lead = s.runtime.write.run({ actor, operation: 'test.claim', args: {} }, (w) =>
-      s.runtime.services.runs.claim(w, { id, agent_label: 'hosted-planner' }),
-    ).result;
-    const child = s.runtime.write.run(
-      { actor: { ...actor, run_id: lead.run_id }, operation: 'test.child', args: {} },
-      (w) =>
-        s.runtime.services.runs.startRun(w, {
-          id,
-          parent_run_id: lead.run_id,
-          agent_label: 'hosted-planner',
-        }),
-    ).result;
-    expect(
-      sql()
-        .prepare('SELECT parent_run_id, session_id FROM runs WHERE id = ?')
-        .get(child.run_id) as object,
-    ).toMatchObject({ parent_run_id: lead.run_id, session_id: session });
-    const tagged = sql()
-      .prepare(
-        "SELECT data FROM events WHERE type = 'claim.granted' AND item_id = ? ORDER BY seq DESC LIMIT 1",
-      )
-      .get(id) as { data: string };
-    expect(JSON.parse(tagged.data).chat_turn).toBe(turn.id);
-    expect(
-      (
-        await host(
-          `/agent/chats/turns/${turn.id}/finish`,
-          {
-            outcome: 'ok',
-            idempotency_key: 'dkt436-planner-finish',
-          },
-          plannerLease,
-        )
-      ).status,
-    ).toBe(200);
-    sql()
-      .prepare("UPDATE runs SET state = 'finished' WHERE id IN (?, ?)")
-      .run(lead.run_id, child.run_id);
-    sql().prepare("UPDATE items SET status = 'ready' WHERE id = ?").run(id);
-    s.runtime.write.run({ actor: OWNER_ACTOR, operation: 'test.producer-turn', args: {} }, (w) =>
-      queueTurn(w, `ch_e_${id}`, { type: 'owner_message', message_id: 'cm_test' }),
-    );
-    const producerTurn = sql()
-      .prepare("SELECT id FROM chat_turns WHERE chat_id = ? AND state = 'queued'")
-      .get(`ch_e_${id}`) as { id: string };
-    const producerSession = 'dkt436-producer-session';
-    const producerClaim = await host(`/agent/chats/turns/${producerTurn.id}/claim`, {
-      idempotency_key: 'dkt436-producer-claim',
-    });
-    expect(producerClaim.status).toBe(200);
-    expect(
-      (
-        await host(
-          `/agent/chats/turns/${producerTurn.id}/session`,
-          {
-            mcp_session_id: producerSession,
-            agent_session_id: 'acp-producer',
-            agent: 'codex',
-          },
-          producerClaim.body.lease_token as string,
-        )
-      ).status,
-    ).toBe(200);
-    const producer = s.runtime.write.run(
-      {
-        actor: {
-          kind: 'agent',
-          client: 'codex',
-          label: 'hosted-producer',
-          session_id: producerSession,
-        },
-        operation: 'test.producer-claim',
-        args: {},
+    const port = await freePort();
+    await s.cleanup();
+    s = createTestServer({
+      env: {
+        DOCKET_HOST_RECEIPT_KEY: HOST_KEY,
+        DOCKET_ALLOWED_HOSTS: `127.0.0.1:7420,127.0.0.1:${port}`,
       },
-      (w) => s.runtime.services.runs.claim(w, { id, agent_label: 'hosted-producer' }),
-    ).result;
-    expect(
+    });
+    loadSampleSeed(s.runtime.db, { now: s.clock.now(), docsDir: s.runtime.config.paths.docs });
+    const listener = await new Promise<ReturnType<typeof serve>>((resolve) => {
+      const server = serve({ fetch: s.app.fetch, hostname: '127.0.0.1', port }, () =>
+        resolve(server),
+      );
+    });
+    const tmp = tempDir('dkt436-real-bridge-');
+    const script = join(tmp.dir, 'docket-mcp.cjs');
+    writeFileSync(script, mcpClientScript());
+    type Bridge = {
+      call(
+        name: string,
+        args?: Record<string, unknown>,
+      ): Promise<{ isError?: boolean; structuredContent?: { run_id: string; session_id: string } }>;
+      close(): Promise<void>;
+    };
+    const bridgeFactory = require(script) as (options: Record<string, unknown>) => Bridge;
+    const bridgeOptions = {
+      url: `http://127.0.0.1:${port}`,
+      token: s.runtime.secrets.agentToken(),
+      clientName: 'codex',
+      store: join(tmp.dir, 'private'),
+    };
+    const plannerBridge = bridgeFactory(bridgeOptions);
+    let producerBridge: Bridge | undefined;
+    try {
+      enableChats();
+      const id = epic();
+      expect((await startPlanning(id)).status).toBe(200);
+      // Seed the turn explicitly here so the run bridge is checked independently
+      // of Start planning's queue insertion above.
+      const turn = s.runtime.write.run(
+        { actor: OWNER_ACTOR, operation: 'test.turn', args: {} },
+        (w) => queueTurn(w, `ch_e_${id}`, { type: 'planning_request' }),
+      ).result;
+      // The fake runner registers the fake ACP agent's bridge session.
+      const session = (await plannerBridge.call('whoami')).structuredContent!.session_id as string;
+      const plannerClaim = await host(`/agent/chats/turns/${turn.id}/claim`, {
+        idempotency_key: 'dkt436-planner-claim',
+      });
+      expect(plannerClaim.status).toBe(200);
+      const plannerLease = plannerClaim.body.lease_token as string;
+      expect(
+        (
+          await host(
+            `/agent/chats/turns/${turn.id}/session`,
+            {
+              mcp_session_id: session,
+              agent_session_id: 'acp-planner',
+              agent: 'codex',
+            },
+            plannerLease,
+          )
+        ).status,
+      ).toBe(200);
+      const leadResult = await plannerBridge.call('claim_lead', {
+        id,
+        agent_label: 'hosted-planner',
+      });
+      expect(leadResult.isError).not.toBe(true);
+      const lead = leadResult.structuredContent!;
+      const childResult = await plannerBridge.call('start_run', {
+        id,
+        parent_run_id: lead.run_id,
+        agent_label: 'hosted-planner',
+      });
+      expect(childResult.isError).not.toBe(true);
+      const child = childResult.structuredContent!;
+      expect(
+        sql()
+          .prepare('SELECT parent_run_id, session_id FROM runs WHERE id = ?')
+          .get(child.run_id) as object,
+      ).toMatchObject({ parent_run_id: lead.run_id, session_id: session });
+      const tagged = sql()
+        .prepare(
+          "SELECT data FROM events WHERE type = 'claim.granted' AND item_id = ? ORDER BY seq DESC LIMIT 1",
+        )
+        .get(id) as { data: string };
+      expect(JSON.parse(tagged.data).chat_turn).toBe(turn.id);
+      expect(
+        (
+          await host(
+            `/agent/chats/turns/${turn.id}/finish`,
+            {
+              outcome: 'ok',
+              idempotency_key: 'dkt436-planner-finish',
+            },
+            plannerLease,
+          )
+        ).status,
+      ).toBe(200);
       sql()
-        .prepare('SELECT is_lead, session_id FROM runs WHERE id = ?')
-        .get(producer.run_id) as object,
-    ).toMatchObject({ is_lead: 1, session_id: producerSession });
-    expect((await readChat(id)).body.messages.map((m: { body: string }) => m.body)).toContain(
-      'The producer is now leading this chat.',
-    );
+        .prepare("UPDATE runs SET state = 'finished' WHERE id IN (?, ?)")
+        .run(lead.run_id, child.run_id);
+      sql().prepare("UPDATE items SET status = 'ready' WHERE id = ?").run(id);
+      s.runtime.write.run({ actor: OWNER_ACTOR, operation: 'test.producer-turn', args: {} }, (w) =>
+        queueTurn(w, `ch_e_${id}`, { type: 'owner_message', message_id: 'cm_test' }),
+      );
+      const producerTurn = sql()
+        .prepare("SELECT id FROM chat_turns WHERE chat_id = ? AND state = 'queued'")
+        .get(`ch_e_${id}`) as { id: string };
+      await plannerBridge.close();
+      producerBridge = bridgeFactory({
+        ...bridgeOptions,
+        store: join(tmp.dir, 'producer-private'),
+      });
+      const producerSession = (await producerBridge.call('whoami')).structuredContent!
+        .session_id as string;
+      const producerClaim = await host(`/agent/chats/turns/${producerTurn.id}/claim`, {
+        idempotency_key: 'dkt436-producer-claim',
+      });
+      expect(producerClaim.status).toBe(200);
+      expect(
+        (
+          await host(
+            `/agent/chats/turns/${producerTurn.id}/session`,
+            {
+              mcp_session_id: producerSession,
+              agent_session_id: 'acp-producer',
+              agent: 'codex',
+            },
+            producerClaim.body.lease_token as string,
+          )
+        ).status,
+      ).toBe(200);
+      const producerResult = await producerBridge.call('claim_lead', {
+        id,
+        agent_label: 'hosted-producer',
+      });
+      expect(producerResult.isError).not.toBe(true);
+      const producer = producerResult.structuredContent!;
+      expect(
+        sql()
+          .prepare('SELECT is_lead, session_id FROM runs WHERE id = ?')
+          .get(producer.run_id) as object,
+      ).toMatchObject({ is_lead: 1, session_id: producerSession });
+      expect((await readChat(id)).body.messages.map((m: { body: string }) => m.body)).toContain(
+        'The producer is now leading this chat.',
+      );
+    } finally {
+      await producerBridge?.close();
+      await plannerBridge.close();
+      (listener as typeof listener & { closeAllConnections?: () => void }).closeAllConnections?.();
+      await new Promise<void>((resolve) => listener.close(() => resolve()));
+      tmp.cleanup();
+    }
   });
 });
