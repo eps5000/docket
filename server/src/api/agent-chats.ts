@@ -10,6 +10,8 @@ import { hostPromoteAuthorized } from './agent-promote.js';
 import { errorBody } from './guards.js';
 
 const id = z.string().regex(/^ct_[A-Za-z0-9]+$/);
+const replayKey = z.string().min(1).max(100);
+const claim = z.strictObject({ idempotency_key: replayKey });
 const session = z.strictObject({
   mcp_session_id: z.string().min(1).max(128),
   agent_session_id: z.string().min(1).max(256),
@@ -34,14 +36,15 @@ const usage = z.strictObject({
 const finish = z
   .strictObject({
     outcome: z.enum(['ok', 'usage_limit', 'signed_out', 'failed', 'interrupted']),
+    idempotency_key: replayKey,
     agent: z.string().min(1).max(100).optional(),
     reset_at: z.iso.datetime().optional(),
     reason: z.string().max(300).optional(),
     usage: usage.nullable().optional(),
     cost_usd: z.number().nonnegative().nullable().optional(),
   })
-  .refine((v) => v.outcome !== 'usage_limit' || !!v.agent, {
-    message: 'usage_limit requires agent',
+  .refine((v) => v.outcome !== 'usage_limit' || (!!v.agent && !!v.reset_at), {
+    message: 'usage_limit requires agent and reset_at',
   });
 const heartbeat = z.strictObject({
   version: z.string().min(1).max(100),
@@ -61,14 +64,30 @@ const heartbeat = z.strictObject({
 async function body<T>(c: Context, schema: z.ZodType<T>): Promise<T> {
   let raw: unknown;
   try {
-    raw = await c.req.json();
-  } catch {
+    const reader = c.req.raw.body?.getReader();
+    if (!reader) throw new Error('Missing body');
+    const chunks: Uint8Array[] = [];
+    let size = 0;
+    for (;;) {
+      const next = await reader.read();
+      if (next.done) break;
+      size += next.value.byteLength;
+      if (size > 64 * 1024) {
+        await reader.cancel();
+        throw new BodyTooLarge();
+      }
+      chunks.push(next.value);
+    }
+    raw = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks)));
+  } catch (error) {
+    if (error instanceof BodyTooLarge) throw error;
     throw new ToolError('validation', 'Send a JSON body.');
   }
   const parsed = schema.safeParse(raw);
   if (!parsed.success) throw validationError(`${c.req.method} ${c.req.path}`, schema, parsed.error);
   return parsed.data;
 }
+class BodyTooLarge extends Error {}
 function guard(runtime: Runtime, c: Context): Response | null {
   return hostPromoteAuthorized(runtime, c)
     ? null
@@ -79,8 +98,9 @@ function write<T>(
   operation: string,
   args: object,
   fn: (w: WriteContext) => T,
+  idempotencyKey?: string,
 ): T {
-  return runtime.write.run({ actor: SYSTEM_ACTOR, operation, args }, fn).result;
+  return runtime.write.run({ actor: SYSTEM_ACTOR, operation, args, idempotencyKey }, fn).result;
 }
 async function handle(
   runtime: Runtime,
@@ -92,6 +112,8 @@ async function handle(
   try {
     return c.json((await fn()) as object);
   } catch (error) {
+    if (error instanceof BodyTooLarge)
+      return c.json(errorBody('validation', 'Host request body is too large.'), 413);
     return errorResponse(c, error, runtime.log);
   }
 }
@@ -108,11 +130,17 @@ export function agentChatsRoutes(app: Hono, runtime: Runtime): void {
   app.post('/agent/chats/turns/:id/claim', (c) =>
     handle(runtime, c, async () => {
       const turnId = id.parse(c.req.param('id'));
-      await body(c, z.strictObject({}));
-      return write(runtime, 'agent.chats.claim', { id: turnId }, (w) => {
-        runtime.services.chatTurns.expire(w);
-        return runtime.services.chatTurns.claim(w, turnId);
-      });
+      const input = await body(c, claim);
+      return write(
+        runtime,
+        'agent.chats.claim',
+        { id: turnId },
+        (w) => {
+          runtime.services.chatTurns.expire(w);
+          return runtime.services.chatTurns.claim(w, turnId);
+        },
+        input.idempotency_key,
+      );
     }),
   );
   app.post('/agent/chats/turns/:id/session', (c) =>
@@ -137,8 +165,13 @@ export function agentChatsRoutes(app: Hono, runtime: Runtime): void {
     handle(runtime, c, async () => {
       const turnId = id.parse(c.req.param('id'));
       const input = await body(c, finish);
-      return write(runtime, 'agent.chats.finish', { id: turnId, outcome: input.outcome }, (w) =>
-        runtime.services.chatTurns.finish(w, turnId, input),
+      const { idempotency_key, ...result } = input;
+      return write(
+        runtime,
+        'agent.chats.finish',
+        { id: turnId, result },
+        (w) => runtime.services.chatTurns.finish(w, turnId, result),
+        idempotency_key,
       );
     }),
   );

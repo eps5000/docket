@@ -89,6 +89,7 @@ function event(
   before: TurnRow | null,
   after: TurnRow,
   summary: string,
+  message?: { old: { id: string; turn_id: string } | null; new: { id: string; turn_id: string } },
 ): void {
   const changed = w.require('chats', row.id) as unknown as ChatRow;
   w.event({
@@ -101,7 +102,7 @@ function event(
         old: { id: row.id, status: row.status, version: row.version },
         new: { id: changed.id, status: changed.status, version: changed.version },
       },
-      message: { old: null, new: null },
+      message: message ?? { old: null, new: null },
       turn: {
         old: before && { id: before.id, state: before.state, version: before.version },
         new: { id: after.id, state: after.state, version: after.version },
@@ -158,11 +159,13 @@ function settingsRow(r: ReadContext, key: string) {
 }
 function runnerRow(r: ReadContext) {
   const row = r.db.sqlite
-    .prepare("SELECT version, agents_json, last_seen_at FROM chat_runners WHERE id = 'primary'")
-    .get() as { version: string; agents_json: string; last_seen_at: string } | undefined;
+    .prepare(
+      "SELECT runner_version, agents_json, last_seen_at FROM chat_runners WHERE id = 'primary'",
+    )
+    .get() as { runner_version: string; agents_json: string; last_seen_at: string } | undefined;
   return row
     ? {
-        version: row.version,
+        version: row.runner_version,
         agents: JSON.parse(row.agents_json) as RunnerAgent[],
         last_seen_at: row.last_seen_at,
       }
@@ -279,14 +282,14 @@ export const chatTurnsService = {
     const row = w.db.sqlite.prepare("SELECT id FROM chat_runners WHERE id = 'primary'").get();
     if (row)
       w.update('chat_runners', 'primary', {
-        version,
+        runner_version: version,
         agents_json: JSON.stringify(agents),
         last_seen_at: w.now,
       });
     else
       w.insert('chat_runners', {
         id: 'primary',
-        version,
+        runner_version: version,
         agents_json: JSON.stringify(agents),
         last_seen_at: w.now,
       });
@@ -435,13 +438,14 @@ export const chatTurnsService = {
     if (Buffer.byteLength(input.text, 'utf8') > MAX_OUTPUT_BYTES)
       throw new ToolError('validation', 'Output post is over 32 KB.');
     const existing = input.kind === 'text' ? agentMessage(w, old) : undefined;
+    const messageId = existing?.id ?? newId('cm');
     if (existing)
       w.update('chat_messages', existing.id, {
         body: sanitizeAgentText(existing.body + input.text, (value) => w.maskAgentText(value)),
       });
     else
       w.insert('chat_messages', {
-        id: newId('cm'),
+        id: messageId,
         chat_id: old.chat_id,
         author: 'agent',
         turn_id: id,
@@ -456,7 +460,10 @@ export const chatTurnsService = {
       lease_until: lease(w.now),
     });
     w.update('chats', old.chat_id, { status: 'running' });
-    event(w, parent, old, turn(w, id), 'Agent posted chat output');
+    event(w, parent, old, turn(w, id), 'Agent posted chat output', {
+      old: existing ? { id: messageId, turn_id: id } : null,
+      new: { id: messageId, turn_id: id },
+    });
     return { ack: input.sequence };
   },
   finish(

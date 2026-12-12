@@ -19,7 +19,7 @@ CREATE TABLE `chat_settings` (
 );--> statement-breakpoint
 CREATE TABLE `chat_runners` (
   `id` text PRIMARY KEY NOT NULL,
-  `version` text NOT NULL,
+  `runner_version` text NOT NULL,
   `agents_json` text NOT NULL,
   `last_seen_at` text NOT NULL,
   `created_at` text NOT NULL,

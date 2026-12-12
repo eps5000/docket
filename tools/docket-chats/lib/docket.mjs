@@ -1,5 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { randomUUID } from 'node:crypto';
 
 export class DocketError extends Error {
   constructor(code, status) {
@@ -24,6 +25,7 @@ export function createDocket({
   fetchImpl = fetch,
 }) {
   const root = baseUrl.replace(/\/+$/, '');
+  const runnerId = randomUUID();
   if (!/^http:\/\/(127\.0\.0\.1|\[::1\])(?::\d+)?$/.test(root))
     throw new DocketError('loopback_required');
   async function request(path, body) {
@@ -58,10 +60,11 @@ export function createDocket({
   const turnPath = (id, operation) => `/agent/chats/turns/${encodeURIComponent(id)}/${operation}`;
   return {
     wait: () => request('/agent/chats/turns/wait'),
-    claim: (id) => request(turnPath(id, 'claim'), {}),
+    claim: (id) => request(turnPath(id, 'claim'), { idempotency_key: `${runnerId}:claim:${id}` }),
     session: (id, body) => request(turnPath(id, 'session'), body),
     output: (id, body) => request(turnPath(id, 'output'), body),
-    finish: (id, body) => request(turnPath(id, 'finish'), body),
+    finish: (id, body) =>
+      request(turnPath(id, 'finish'), { ...body, idempotency_key: `${runnerId}:finish:${id}` }),
     seed: (chatId) => request(`/agent/chats/${encodeURIComponent(chatId)}/seed`),
     heartbeat: (body) => request('/agent/chats/runner-heartbeat', body),
   };

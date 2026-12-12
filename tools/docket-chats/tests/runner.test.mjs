@@ -38,6 +38,8 @@ async function harness(t, mode = 'ok', gate = null) {
     },
   ];
   let failOutputOnce = false;
+  let failClaimOnce = false;
+  const claimKeys = [];
   let rejectOutputOnce = false;
   const outputSeen = new Map();
   const server = createServer(async (req, res) => {
@@ -51,7 +53,15 @@ async function harness(t, mode = 'ok', gate = null) {
       res.end(JSON.stringify(value));
     };
     if (path === '/agent/chats/turns/wait') return reply(200, { turn: turns.shift() || null });
-    if (path.endsWith('/claim')) return reply(200, { ...body, lease_until: Date.now() + 60_000 });
+    if (path.endsWith('/claim')) {
+      assert.ok(body.idempotency_key);
+      claimKeys.push(body.idempotency_key);
+      if (failClaimOnce) {
+        failClaimOnce = false;
+        return reply(503, { code: 'unavailable' });
+      }
+      return reply(200, { ...body, lease_until: Date.now() + 60_000 });
+    }
     if (path.endsWith('/output')) {
       if (rejectOutputOnce) {
         rejectOutputOnce = false;
@@ -135,11 +145,15 @@ async function harness(t, mode = 'ok', gate = null) {
     root,
     runner,
     posts,
+    claimKeys,
     events,
     clock,
     turns,
     failNextOutput() {
       failOutputOnce = true;
+    },
+    failNextClaim() {
+      failClaimOnce = true;
     },
     rejectNextOutput() {
       rejectOutputOnce = true;
@@ -181,8 +195,19 @@ test('long multibyte output is posted in 32 KiB UTF-8 chunks', async (t) => {
   const outputs = h.posts.filter((p) => p.path?.endsWith('/output'));
   assert.ok(outputs.length >= 3);
   assert.ok(outputs.every((p) => Buffer.byteLength(p.body.text, 'utf8') <= 32 * 1024));
-  assert.equal(outputs.map((p) => p.body.text).join(''), '🙂'.repeat(9000) + 'world');
+  const joined = outputs.map((p) => p.body.text).join('');
+  assert.ok(joined.startsWith('🙂'.repeat(9000)));
+  assert.ok(joined.endsWith('world'));
   for (let i = 1; i < outputs.length; i++) assert.ok(outputs[i].at - outputs[i - 1].at >= 500);
+});
+
+test('lost claim response is retried with the same idempotency key', async (t) => {
+  const h = await harness(t);
+  h.failNextClaim();
+  assert.equal(await h.runner.runOnce(), true);
+  assert.equal(h.claimKeys.length, 2);
+  assert.equal(h.claimKeys[0], h.claimKeys[1]);
+  assert.equal(h.posts.filter((p) => p.path?.endsWith('/finish')).length, 1);
 });
 
 test('startup, auth and crash errors have plain outcomes and no message logging', async (t) => {

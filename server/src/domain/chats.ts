@@ -130,6 +130,7 @@ function chat(r: ReadContext, id: string): ChatRow {
 
 function readableChat(r: ReadContext, id: string): ChatRow & { wait_reason: string | null } {
   const current = chat(r, id);
+  if (current.status !== 'waiting') return { ...current, wait_reason: null };
   const waiting = r.db.sqlite
     .prepare(
       "SELECT wait_reason FROM chat_turns WHERE chat_id = ? AND state = 'waiting' ORDER BY rowid DESC LIMIT 1",
@@ -241,6 +242,21 @@ export const chatsService = {
     const defaultAgent = w.db.sqlite
       .prepare('SELECT agent, model FROM chat_settings WHERE project_key = ?')
       .get(current.project_key) as { agent: string | null; model: string | null } | undefined;
+    if (selected?.agent) {
+      const runner = w.db.sqlite
+        .prepare("SELECT agents_json FROM chat_runners WHERE id = 'primary'")
+        .get() as { agents_json: string } | undefined;
+      const working =
+        runner &&
+        (JSON.parse(runner.agents_json) as { name: string; state: string }[]).some(
+          (entry) => entry.name === selected.agent && ['configured', 'ready'].includes(entry.state),
+        );
+      if (!working)
+        throw new ToolError(
+          'validation',
+          'Choose an agent reported as working by the host runner.',
+        );
+    }
     const agent = selected?.agent ?? current.agent ?? defaultAgent?.agent ?? null;
     const model = selected?.model ?? current.model ?? defaultAgent?.model ?? null;
     if (current.status === 'empty') {

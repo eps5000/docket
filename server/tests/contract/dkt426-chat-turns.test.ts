@@ -24,7 +24,8 @@ async function start() {
   server = createTestServer({ env: { DOCKET_HOST_RECEIPT_KEY: KEY } });
   insertProject(server.runtime.db, 'RCP');
   await call('POST', '/agent/chats/runner-heartbeat', {
-    version: 'test', agents: [{ name: 'codex', state: 'configured' }],
+    version: 'test',
+    agents: [{ name: 'codex', state: 'configured' }],
   });
 }
 async function call(method: string, path: string, body?: object, key: string | null = KEY) {
@@ -66,10 +67,18 @@ describe('DKT-426 host turn queue', () => {
     const claim = await call('POST', `${path}/claim`, { idempotency_key: 'claim-lost' });
     expect(claim.status).toBe(200);
     expect(await call('POST', `${path}/claim`, { idempotency_key: 'claim-lost' })).toEqual(claim);
-    const finish = await call('POST', `${path}/finish`, { outcome: 'ok', idempotency_key: 'finish-lost' });
+    const finish = await call('POST', `${path}/finish`, {
+      outcome: 'ok',
+      idempotency_key: 'finish-lost',
+    });
     expect(finish.status).toBe(200);
-    expect(await call('POST', `${path}/finish`, { outcome: 'ok', idempotency_key: 'finish-lost' })).toEqual(finish);
-    expect((await call('POST', `${path}/finish`, { outcome: 'failed', idempotency_key: 'finish-lost' })).status).toBe(400);
+    expect(
+      await call('POST', `${path}/finish`, { outcome: 'ok', idempotency_key: 'finish-lost' }),
+    ).toEqual(finish);
+    expect(
+      (await call('POST', `${path}/finish`, { outcome: 'failed', idempotency_key: 'finish-lost' }))
+        .status,
+    ).toBe(400);
   });
 
   it('lets only one of two distinct simultaneous claims take the same turn', async () => {
@@ -98,29 +107,47 @@ describe('DKT-426 host turn queue', () => {
   it('rejects unavailable owner-selected agents and usage limits without a reset time', async () => {
     await start();
     const unavailable = await call('POST', '/api/chats/ch_a_RCP/messages', {
-      body: 'pick another', agent: 'missing', expected_version: 0, idempotency_key: 'missing-agent',
+      body: 'pick another',
+      agent: 'missing',
+      expected_version: 0,
+      idempotency_key: 'missing-agent',
     });
     expect(unavailable.status).toBe(400);
     const id = (await send()).data.turn.id;
     await call('POST', `/agent/chats/turns/${id}/claim`, {});
-    expect((await call('POST', `/agent/chats/turns/${id}/finish`, {
-      outcome: 'usage_limit', agent: 'codex',
-    })).status).toBe(400);
+    expect(
+      (
+        await call('POST', `/agent/chats/turns/${id}/finish`, {
+          outcome: 'usage_limit',
+          agent: 'codex',
+        })
+      ).status,
+    ).toBe(400);
   });
 
   it('hides a stale wait reason after a new turn is queued and audits output message IDs', async () => {
     await start();
     const id = (await send()).data.turn.id;
     await call('POST', `/agent/chats/turns/${id}/claim`, {});
-    await call('POST', `/agent/chats/turns/${id}/output`, { sequence: 1, text: 'hello', kind: 'text' });
-    const event = server.runtime.db.sqlite.prepare("SELECT data FROM events WHERE type = 'chat.updated' ORDER BY seq DESC LIMIT 1").get() as { data: string };
+    await call('POST', `/agent/chats/turns/${id}/output`, {
+      sequence: 1,
+      text: 'hello',
+      kind: 'text',
+    });
+    const event = server.runtime.db.sqlite
+      .prepare("SELECT data FROM events WHERE type = 'chat.updated' ORDER BY seq DESC LIMIT 1")
+      .get() as { data: string };
     const message = JSON.parse(event.data).message;
     expect(message.new.id).toMatch(/^cm_/);
     expect(message.new.turn_id).toBe(id);
     await call('POST', `/agent/chats/turns/${id}/finish`, {
-      outcome: 'usage_limit', agent: 'codex', reset_at: '2026-11-15T00:00:00.000Z',
+      outcome: 'usage_limit',
+      agent: 'codex',
+      reset_at: '2026-11-15T00:00:00.000Z',
     });
-    expect((await call('GET', '/api/projects/RCP/chats/advisor')).data.chat.wait_reason).toContain('codex');
+    expect((await call('GET', '/api/projects/RCP/chats/advisor')).data.chat.wait_reason).toContain(
+      'codex',
+    );
     await send('ch_a_RCP', 'next');
     const read = await call('GET', '/api/projects/RCP/chats/advisor');
     expect(read.data.chat.status).toBe('queued');
@@ -128,14 +155,16 @@ describe('DKT-426 host turn queue', () => {
   });
 
   it('separates owner and host credentials in protected mode', async () => {
-    server = createTestServer({ env: { DOCKET_PROTECTED_MODE: 'on', DOCKET_HOST_RECEIPT_KEY: KEY } });
+    server = createTestServer({
+      env: { DOCKET_PROTECTED_MODE: 'on', DOCKET_HOST_RECEIPT_KEY: KEY },
+    });
     insertProject(server.runtime.db, 'RCP');
     expect((await call('GET', '/agent/chats/turns/wait', undefined, null)).status).toBe(403);
     expect((await call('GET', '/agent/chats/turns/wait')).status).toBe(200);
     const owner = await server.request('/api/projects/RCP/chats/advisor', {
       headers: { 'x-docket-host-capability': KEY },
     });
-    expect(owner.status).toBe(403);
+    expect(owner.status).toBe(401);
   });
   it('exports queueTurn for a new chat and joins later triggers without a second queued turn', async () => {
     await start();
@@ -305,7 +334,13 @@ describe('DKT-426 host turn queue', () => {
     expect(
       (await call('POST', `/api/chats/ch_a_RCP/turns/${first}/retry`, body)).data.turn.id,
     ).toBe(retry.data.turn.id);
-    expect((await call('POST', `/agent/chats/turns/${first}/claim`, {})).status).toBe(409);
+    expect(
+      (
+        await call('POST', `/agent/chats/turns/${first}/claim`, {
+          idempotency_key: 'different-runner',
+        })
+      ).status,
+    ).toBe(409);
     await call('POST', `/agent/chats/turns/${retry.data.turn.id}/claim`, {});
     await call('POST', `/agent/chats/turns/${retry.data.turn.id}/finish`, {
       outcome: 'interrupted',

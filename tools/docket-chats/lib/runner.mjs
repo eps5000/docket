@@ -83,7 +83,7 @@ export function createRunner(options) {
     const available = await docket.wait();
     const queued = available.turn;
     if (!queued || busyChats.has(queued.chat_id)) return null;
-    const claimed = await docket.claim(queued.id);
+    const claimed = await retry(() => docket.claim(queued.id));
     return { ...queued, ...claimed };
   }
   async function processTurn(turn) {
@@ -106,18 +106,31 @@ export function createRunner(options) {
     }
     async function flush() {
       if (!pending.length) return;
-      const elapsed = clock.now() - lastPost;
-      if (elapsed < 500) await clock.sleep(500 - elapsed);
       const batch = pending.splice(0);
-      const body = {
-        sequence: ++sequence,
-        text: batch.map((part) => part.text).join(''),
-        kind: 'text',
-      };
-      const acknowledged = await retry(() => docket.output(turn.id, body));
-      if (acknowledged.ack !== body.sequence)
-        throw new Error('Docket output acknowledgement mismatch');
-      lastPost = clock.now();
+      const text = batch.map((part) => part.text).join('');
+      const chunks = [];
+      let chunk = '';
+      let bytes = 0;
+      for (const char of text) {
+        const size = Buffer.byteLength(char, 'utf8');
+        if (bytes + size > 32 * 1024) {
+          chunks.push(chunk);
+          chunk = '';
+          bytes = 0;
+        }
+        chunk += char;
+        bytes += size;
+      }
+      if (chunk) chunks.push(chunk);
+      for (const part of chunks) {
+        const elapsed = clock.now() - lastPost;
+        if (elapsed < 500) await clock.sleep(500 - elapsed);
+        const body = { sequence: ++sequence, text: part, kind: 'text' };
+        const acknowledged = await retry(() => docket.output(turn.id, body));
+        if (acknowledged.ack !== body.sequence)
+          throw new Error('Docket output acknowledgement mismatch');
+        lastPost = clock.now();
+      }
     }
     let outcome = 'ok';
     let reason;

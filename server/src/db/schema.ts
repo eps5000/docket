@@ -2733,7 +2733,7 @@ export const chat_settings = sqliteTable('chat_settings', {
 
 export const chat_runners = sqliteTable('chat_runners', {
   id: id(),
-  version: text('version').notNull(),
+  runner_version: text('runner_version').notNull(),
   agents_json: text('agents_json').notNull(),
   last_seen_at: text('last_seen_at').notNull(),
   ...timestamps,
