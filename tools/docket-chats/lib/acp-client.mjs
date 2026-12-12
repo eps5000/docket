@@ -46,11 +46,15 @@ export async function startAgent(config, cwd, onUpdate, permissionPolicy = () =>
   const connection = app.connect(stream);
   let init;
   try {
-    init = await connection.agent.request(methods.agent.initialize, {
-      protocolVersion: PROTOCOL_VERSION,
-      clientInfo: { name: 'docket-chats', version: '1' },
-      clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
-    });
+    init = await connection.agent.request(
+      methods.agent.initialize,
+      {
+        protocolVersion: PROTOCOL_VERSION,
+        clientInfo: { name: 'docket-chats', version: '1' },
+        clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
+      },
+      { cancellationSignal: AbortSignal.timeout(30_000), stopWaitingOnCancel: true },
+    );
     if (init.protocolVersion !== PROTOCOL_VERSION)
       throw new Error('ACP protocol version unsupported');
   } catch (error) {
@@ -62,10 +66,16 @@ export async function startAgent(config, cwd, onUpdate, permissionPolicy = () =>
     capabilities: init.agentCapabilities || {},
     agentInfo: init.agentInfo || {},
     async newSession(params) {
-      return connection.agent.request(methods.agent.session.new, params);
+      return connection.agent.request(methods.agent.session.new, params, {
+        cancellationSignal: AbortSignal.timeout(30_000),
+        stopWaitingOnCancel: true,
+      });
     },
     async loadSession(params) {
-      return connection.agent.request(methods.agent.session.load, params);
+      return connection.agent.request(methods.agent.session.load, params, {
+        cancellationSignal: AbortSignal.timeout(30_000),
+        stopWaitingOnCancel: true,
+      });
     },
     async prompt(params) {
       return connection.agent.request(methods.agent.session.prompt, params);
