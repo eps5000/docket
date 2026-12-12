@@ -4,7 +4,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { afterEach, expect, it, vi } from 'vitest';
 import { ChatView } from './ChatView';
 import { applyChange } from '../../app/useLiveStream';
-import { ConflictError } from '../../lib/api';
+import { ConflictError, queryKeys } from '../../lib/api';
 
 const api = vi.hoisted(() => ({ read: vi.fn(), page: vi.fn(), send: vi.fn(), stop: vi.fn() }));
 globalThis.ResizeObserver = class {
@@ -178,6 +178,109 @@ it('renders newest-first responses in transcript order across older pages', asyn
   });
 });
 
+it('keeps the page boundary message when the latest page advances', async () => {
+  api.read
+    .mockResolvedValueOnce({
+      chat: { ...chat, status: 'idle' },
+      messages: [message('cm_3', 'agent', 'Third'), message('cm_2', 'owner', 'Second')],
+      next_before: 'cm_2',
+    })
+    .mockResolvedValue({
+      chat: { ...chat, status: 'idle', version: 5 },
+      messages: [message('cm_4', 'agent', 'Fourth'), message('cm_3', 'agent', 'Third')],
+      next_before: 'cm_3',
+    });
+  api.page.mockResolvedValue({ messages: [message('cm_1', 'owner', 'First')], next_before: null });
+  const client = show();
+  await screen.findByText('Third');
+  fireEvent.click(screen.getByRole('button', { name: 'Show earlier messages' }));
+  await screen.findByText('First');
+  applyChange(
+    client,
+    JSON.stringify({ type: 'chat.updated', objects: [{ kind: 'chat', id: chat.id }] }),
+  );
+  await screen.findByText('Fourth');
+  expect(
+    Array.from(document.querySelectorAll('[data-message-id]'), (node) =>
+      node.getAttribute('data-message-id'),
+    ),
+  ).toEqual(['cm_1', 'cm_2', 'cm_3', 'cm_4']);
+});
+
+it('keeps previously seen messages after an acknowledged send crosses page 50', async () => {
+  const rows = (first: number, last: number) =>
+    Array.from({ length: last - first + 1 }, (_, index) => {
+      const number = last - index;
+      return message(`cm_${String(number).padStart(3, '0')}`, 'owner', `Row ${number}`);
+    });
+  api.read
+    .mockResolvedValueOnce({
+      chat: { ...chat, status: 'idle' },
+      messages: rows(1, 50),
+      next_before: null,
+    })
+    .mockResolvedValue({
+      chat: { ...chat, status: 'idle', version: 5 },
+      messages: rows(2, 51),
+      next_before: 'cm_002',
+    });
+  api.send.mockResolvedValue({
+    mutation_id: 'mut_52',
+    chat: { ...chat, status: 'idle', version: 6 },
+    message: message('cm_052', 'owner', 'Row 52'),
+    turn: {},
+  });
+  const client = show();
+  await screen.findByText('Row 1');
+  applyChange(
+    client,
+    JSON.stringify({ type: 'chat.updated', objects: [{ kind: 'chat', id: chat.id }] }),
+  );
+  await screen.findByText('Row 51');
+  const input = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Message the planner' });
+  fireEvent.change(input, { target: { value: 'Row 52' } });
+  fireEvent.keyDown(input, { key: 'Enter' });
+  await screen.findByText('Row 52');
+  expect(screen.getByText('Row 1')).toBeTruthy();
+  expect(document.querySelectorAll('.chat-message')).toHaveLength(52);
+});
+
+it('does not roll back a confirmed chat version when a stale stream read finishes', async () => {
+  api.read
+    .mockResolvedValueOnce({ chat: { ...chat, status: 'idle' }, messages: [], next_before: null })
+    .mockResolvedValue({ chat: { ...chat, status: 'idle' }, messages: [], next_before: null });
+  api.send.mockImplementation(async ({ body }: { body: { body: string } }) => ({
+    mutation_id: 'mut_confirmed',
+    chat: { ...chat, status: 'idle', version: 5 },
+    message: message('cm_confirmed', 'owner', body.body),
+    turn: {},
+  }));
+  const client = show();
+  const input = await screen.findByRole<HTMLTextAreaElement>('textbox', {
+    name: 'Message the planner',
+  });
+  fireEvent.change(input, { target: { value: 'First send' } });
+  fireEvent.keyDown(input, { key: 'Enter' });
+  await screen.findByText('First send');
+  applyChange(
+    client,
+    JSON.stringify({ type: 'chat.updated', objects: [{ kind: 'chat', id: chat.id }] }),
+  );
+  await waitFor(() => expect(api.read).toHaveBeenCalledTimes(2));
+  await waitFor(() =>
+    expect(client.getQueryState(queryKeys.chat(chat.id))?.fetchStatus).toBe('idle'),
+  );
+  expect(client.getQueryData<{ chat: { version: number } }>(queryKeys.chat(chat.id))?.chat.version).toBe(
+    5,
+  );
+  fireEvent.change(input, { target: { value: 'Second send' } });
+  fireEvent.keyDown(input, { key: 'Enter' });
+  await waitFor(() => expect(api.send).toHaveBeenCalledTimes(2));
+  expect(api.send.mock.calls[1]?.[0]).toEqual(
+    expect.objectContaining({ body: expect.objectContaining({ expected_version: 5 }) }),
+  );
+});
+
 it('starts an empty chat with Enter using version zero', async () => {
   api.read.mockResolvedValue({
     chat: { ...chat, status: 'idle', version: 0 },
@@ -200,6 +303,7 @@ it('starts an empty chat with Enter using version zero', async () => {
       }),
     ),
   );
+  expect(await screen.findByText('Start')).toBeTruthy();
 });
 
 it('keeps Stop available when a queued owner message follows a running turn', async () => {
@@ -221,7 +325,11 @@ it('keeps Stop available when a queued owner message follows a running turn', as
 });
 
 it('keeps a stale send draft and shows a plain conflict without a second invalidation', async () => {
-  api.read.mockResolvedValue({ chat: { ...chat, status: 'idle' }, messages: [], next_before: null });
+  api.read.mockResolvedValue({
+    chat: { ...chat, status: 'idle' },
+    messages: [],
+    next_before: null,
+  });
   api.send.mockRejectedValue(
     new ConflictError('chats.send', {
       code: 'conflict',
@@ -273,4 +381,24 @@ it('treats an acknowledged send as sent when the stream refresh fails', async ()
   await waitFor(() => expect(api.read).toHaveBeenCalledTimes(2));
   expect(invalidate).toHaveBeenCalledTimes(1);
   expect(api.send).toHaveBeenCalledTimes(1);
+});
+
+it('keeps the draft on a failed network send', async () => {
+  api.read.mockResolvedValue({
+    chat: { ...chat, status: 'idle' },
+    messages: [],
+    next_before: null,
+  });
+  api.send.mockRejectedValue(new Error('Connection lost'));
+  show();
+  const input = await screen.findByRole<HTMLTextAreaElement>('textbox', {
+    name: 'Message the planner',
+  });
+  fireEvent.change(input, { target: { value: 'Try this later' } });
+  fireEvent.keyDown(input, { key: 'Enter' });
+  await waitFor(() => expect(api.send).toHaveBeenCalledTimes(1));
+  await waitFor(() =>
+    expect(screen.getByRole('alert').textContent).toBe('Could not send the message. Try again.'),
+  );
+  expect(input.value).toBe('Try this later');
 });
