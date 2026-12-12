@@ -156,6 +156,12 @@ export const API_COMPATIBILITY_HISTORY: readonly {
     compatible_reason:
       'DKT-441 adds owner worker machine, settings and hold routes plus worker.updated stream vocabulary. Existing routes and requests retain their meaning; old clients do not call the new routes and refresh fully for an unknown event.',
   },
+  {
+    version: 1,
+    digest: 'b37eb8cc0ee7fcc420a57ea6a08250a732ce6b540e3404790f63f5d4bd56f65b',
+    compatible_reason:
+      'DKT-427 adds an optional output sequence to the host chat claim response for resumed waiting turns. Existing host and owner requests retain their meaning; older hosts ignore the additional response field.',
+  },
 ];
 
 export const API_COMPATIBILITY_VERSION = API_COMPATIBILITY_HISTORY.at(-1)!.version;

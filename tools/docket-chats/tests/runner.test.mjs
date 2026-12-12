@@ -569,12 +569,26 @@ test('A limit switches to B in a fresh Docket seeded session; primary A returns 
     /switching.*B/i,
   );
   assert.equal(h.posts.find((p) => p.path?.endsWith('/finish')).body.outcome, 'ok');
+  h.turns[0].session_agent = 'B';
+  h.clock.time = Date.parse('2030-01-01T00:30:00.000Z');
+  await h.runner.runOnce();
+  h.turns.push({
+    id: 'ct_3',
+    chat_id: 'chat_1',
+    project_key: 'DKT',
+    scope: 'advisor',
+    access: 'full',
+    agent: 'A',
+    trigger: { text: 'third message' },
+    agent_session_id: 'fake-session',
+    session_agent: 'B',
+  });
   h.clock.time = Date.parse('2030-01-01T01:00:00.000Z');
   await h.runner.runOnce();
   const later = (await readFile(h.events, 'utf8')).trim().split('\n').map(JSON.parse);
   assert.deepEqual(
     later.filter((e) => e.event === 'prompt').map((e) => e.agent),
-    ['A', 'B', 'A'],
+    ['A', 'B', 'B', 'A'],
   );
 });
 

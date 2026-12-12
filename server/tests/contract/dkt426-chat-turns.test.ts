@@ -14,7 +14,9 @@ type TestData = {
   registered: boolean;
   lease_until: string;
   lease_token: string;
+  output_sequence: number;
   access: string;
+  agent: string;
   settings: object;
   runner: { agents: { name: string }[] };
 };
@@ -682,6 +684,21 @@ describe('DKT-426 host turn queue', () => {
         })
       ).status,
     ).toBe(200);
+    const versionBeforeReplay = server.runtime.db.sqlite
+      .prepare('SELECT version FROM chat_turns WHERE id = ?')
+      .get(id);
+    expect(
+      (
+        await call('POST', `${path}/session`, {
+          mcp_session_id: 'mcp-other',
+          agent_session_id: 'acp-other',
+          agent: 'other',
+        })
+      ).status,
+    ).toBe(200);
+    expect(
+      server.runtime.db.sqlite.prepare('SELECT version FROM chat_turns WHERE id = ?').get(id),
+    ).toEqual(versionBeforeReplay);
     expect(
       (
         await call('POST', `${path}/output`, {
@@ -717,7 +734,14 @@ describe('DKT-426 host turn queue', () => {
         })
       ).status,
     ).toBe(200);
-    expect((await call('POST', `${path}/finish`, { outcome: 'ok' })).data.state).toBe('done');
+    expect(
+      (
+        await call('POST', `${path}/finish`, {
+          outcome: 'ok',
+          idempotency_key: 'finish-after-reset',
+        })
+      ).data.state,
+    ).toBe('done');
     const rows = server.runtime.db.sqlite
       .prepare(
         "SELECT data FROM events WHERE type = 'chat.updated' AND project_key = 'RCP' ORDER BY seq",
