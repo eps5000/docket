@@ -1,6 +1,5 @@
 /** Bounded record cards projected from events attributed to a chat turn. */
 import type { ReadContext } from './contracts.js';
-import type { ChatMessage } from './chats.js';
 
 export interface ChatCard {
   kind: 'decision' | 'question' | 'planning_form' | 'owner_step' | 'document' | 'item' | 'link';
@@ -45,33 +44,20 @@ function mapRows<T extends { id: string }>(rows: T[]): Map<string, T> {
 }
 
 /** One bounded event page, with metadata fetched in a fixed number of queries. */
-export function cardsForMessages(
+export function cardsForChat(
   r: ReadContext,
   chatId: string,
-  messages: ChatMessage[],
   after = 0,
 ): { cards: ChatCard[]; cards_next_after: number | null } {
-  const turns = new Set(
-    messages.map((message) => message.turn_id).filter((id): id is string => !!id),
-  );
-  // An event-triggered turn may write records before posting any chat output.
-  const current = r.db.sqlite
-    .prepare('SELECT id FROM chat_turns WHERE chat_id = ? ORDER BY rowid DESC LIMIT 1')
-    .get(chatId) as { id: string } | undefined;
-  if (current) turns.add(current.id);
-  if (!turns.size) return { cards: [], cards_next_after: null };
-
   const rows = r.db.sqlite
     .prepare(
       `SELECT e.seq, e.type, e.summary, e.item_id, e.data,
-       json_extract(e.data, '$.chat_turn') AS turn_id
-     FROM events e JOIN chat_turns t ON t.id = json_extract(e.data, '$.chat_turn')
-     WHERE e.seq > ? AND t.chat_id = ? AND t.id IN (SELECT value FROM json_each(?))
-       AND e.type IN ('decision.published', 'question.asked', 'document.added',
-         'item.created', 'item.updated', 'link.added')
-     ORDER BY e.seq LIMIT ?`,
+       c.turn_id
+     FROM chat_record_events c JOIN events e ON e.seq = c.event_seq
+     WHERE c.chat_id = ? AND c.event_seq > ?
+     ORDER BY c.event_seq LIMIT ?`,
     )
-    .all(after, chatId, JSON.stringify([...turns]), PAGE + 1) as TaggedEvent[];
+    .all(chatId, after, PAGE + 1) as TaggedEvent[];
   const page = rows.slice(0, PAGE);
   const next = rows.length > PAGE ? page[PAGE - 1]!.seq : null;
   if (!page.length) return { cards: [], cards_next_after: null };

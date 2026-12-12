@@ -609,6 +609,46 @@ class Context implements WriteContext {
         this.idempotencyKey,
       ) as { seq: number };
     this.seqs.push(row.seq);
+    if (chatTurn) {
+      const id = (key: string) =>
+        typeof inputData[key] === 'string' ? (inputData[key] as string) : null;
+      const record = (() => {
+        switch (input.type) {
+          case 'decision.published':
+            return { kind: 'decision', id: id('decision_id') };
+          case 'question.asked':
+            return { kind: 'question', id: id('question_id') };
+          case 'document.added':
+            return { kind: 'document', id: id('document_id') };
+          case 'item.created':
+            return { kind: 'item', id: input.item_id };
+          case 'item.updated':
+            return {
+              kind:
+                inputData.changed &&
+                typeof inputData.changed === 'object' &&
+                'owner_steps' in inputData.changed
+                  ? 'owner_step'
+                  : 'item',
+              id: input.item_id,
+            };
+          case 'link.added':
+            return { kind: 'link', id: id('link_id') };
+          default:
+            return null;
+        }
+      })();
+      if (record?.id) {
+        this.db.sqlite
+          .prepare(
+            `INSERT INTO chat_record_events (chat_id, turn_id, record_kind, record_id, event_seq)
+           VALUES (?, ?, ?, ?, ?)
+           ON CONFLICT(turn_id, record_kind, record_id)
+           DO UPDATE SET event_seq = excluded.event_seq`,
+          )
+          .run(chatTurn.chat_id, chatTurn.id, record.kind, record.id, row.seq);
+      }
+    }
     if (roadmap && input.item_id) this.roadmapChanges.delete(input.item_id);
     return row.seq;
   }

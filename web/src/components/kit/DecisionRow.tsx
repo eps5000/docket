@@ -4,6 +4,7 @@ import { formatDay, isoTitle } from '../../lib/format';
 import { Button } from './Button';
 import { Chip } from './Chip';
 import { DecisionAuthorityBadge } from './Badges';
+import { paths } from '../../lib/paths';
 
 /**
  * One decision record (UI_SPEC §6.3.5). A shell: title, text (2 lines, then
@@ -60,16 +61,11 @@ export function DecisionRow({
           authority={record.authority}
           agent={record.authority === 'agent' ? record.author : undefined}
         />
-        {record.owner_words_via_chat &&
-          record.chat_source_chat_id &&
-          record.chat_source_message_id && (
-            <a
-              className="src"
-              href={`/api/chats/${encodeURIComponent(record.chat_source_chat_id)}/messages#${encodeURIComponent(record.chat_source_message_id)}`}
-            >
-              From your chat message
-            </a>
-          )}
+        {record.chat_provenance && (
+          <a className="src" href={paths.chatMessage(record.chat_provenance)}>
+            From your chat message
+          </a>
+        )}
         {record.authority === 'owner' && (
           <span className="src">
             {record.source_event_seq == null

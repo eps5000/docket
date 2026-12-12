@@ -44,12 +44,15 @@ export const decisionsQuery = input({
 });
 /** Owner REST read only; the MCP decision schema and tool fields stay unchanged. */
 export const ownerDecisionRecordSchema = decisionRecordSchema.extend({
-  owner_words_via_chat: z.literal(true).optional(),
-  chat_source_message_id: z
-    .string()
-    .regex(/^cm_[A-Za-z0-9]+$/)
+  chat_provenance: z
+    .strictObject({
+      kind: z.literal('owner_words_via_chat'),
+      message_id: z.string().regex(/^cm_[A-Za-z0-9]+$/),
+      chat_id: chatId,
+      project: projectKey,
+      item_id: itemId.nullable(),
+    })
     .optional(),
-  chat_source_chat_id: chatId.optional(),
 });
 export type OwnerDecisionRead = z.infer<typeof ownerDecisionRecordSchema>;
 export const decisionsResponse = jsonResponse({

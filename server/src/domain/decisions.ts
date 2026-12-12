@@ -134,9 +134,13 @@ export function decisionChatSources(db: Db, records: DecisionRecord[]) {
   const sources = new Map<
     string,
     {
-      owner_words_via_chat: true;
-      chat_source_message_id: string;
-      chat_source_chat_id: string;
+      chat_provenance: {
+        kind: 'owner_words_via_chat';
+        message_id: string;
+        chat_id: string;
+        project: string;
+        item_id: string | null;
+      };
     }
   >();
   if (!candidates.size) return sources;
@@ -170,10 +174,18 @@ export function decisionChatSources(db: Db, records: DecisionRecord[]) {
       typeof data.chat_turn !== 'string'
     )
       continue;
+    const chatId = data.chat_id;
+    const advisor = /^ch_a_([A-Z]{2,5})$/.exec(chatId);
+    const epic = /^ch_e_(([A-Z]{2,5})-[1-9][0-9]*)$/.exec(chatId);
+    if (!advisor && !epic) continue;
     sources.set(record.id, {
-      owner_words_via_chat: true,
-      chat_source_message_id: data.chat_message as string,
-      chat_source_chat_id: data.chat_id,
+      chat_provenance: {
+        kind: 'owner_words_via_chat',
+        message_id: data.chat_message as string,
+        chat_id: chatId,
+        project: advisor?.[1] ?? epic![2]!,
+        item_id: epic?.[1] ?? null,
+      },
     });
   }
   return sources;
@@ -387,6 +399,10 @@ export function createDecisionsService(_deps: ServiceDeps): DecisionsService {
   }
 
   return {
+    ownerRead(r, records) {
+      const sources = decisionChatSources(r.db, records);
+      return records.map((record) => ({ ...record, ...sources.get(record.id) }));
+    },
     listGrants: applicableGrants,
     grantHistory,
     confirmGrant,

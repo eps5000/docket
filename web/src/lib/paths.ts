@@ -68,6 +68,17 @@ export const paths = {
    */
   item: (id: string, tab?: ItemTab, step?: string, problem?: string) =>
     withQuery(`/items/${encodeURIComponent(id)}`, { tab, step, problem }),
+  /** A verified decision source opens its owner chat, with the source message selected. */
+  chatMessage: (source: { project: string; item_id: string | null; message_id: string }) =>
+    source.item_id
+      ? withQuery(`/items/${encodeURIComponent(source.item_id)}`, {
+          tab: 'chat',
+          message: source.message_id,
+        })
+      : withQuery(`/projects/${encodeURIComponent(source.project)}/decisions`, {
+          advisor: 'chat',
+          message: source.message_id,
+        }),
   /** Formatted planning document in a separate tab, pinned to one version. */
   planningDocument: (versionId: string, name: string) =>
     withQuery(`/documents/${encodeURIComponent(versionId)}/view`, { name }),

@@ -38,7 +38,7 @@ describe('database client', () => {
   });
 
   it('applies every migration, and migrating again is a no-op', () => {
-    expect(expectedMigrationCount()).toBe(67); // DKT-426 turn queue
+    expect(expectedMigrationCount()).toBe(68); // DKT-429 chat record index
     expect(migrationStatus(t.db)).toEqual({
       current: true,
       applied: expectedMigrationCount(),
