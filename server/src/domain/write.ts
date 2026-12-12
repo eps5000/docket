@@ -669,6 +669,8 @@ export interface WriteOptions {
   /** The caller's arguments: secret-checked, and hashed for idempotency. */
   args: unknown;
   idempotencyKey?: string | null;
+  /** Internal timer: do not reserve a key when a precondition left the write empty. */
+  idempotencyOnNoop?: boolean;
 }
 
 export interface WriteResult<T> {
@@ -864,7 +866,7 @@ export class WritePath {
             mutation_id: ctx.mutationId,
             ...(warnings.length > 0 ? { warnings } : {}),
           };
-          if (key) {
+          if (key && (opts.idempotencyOnNoop !== false || ctx.seqs.length > 0)) {
             this.db.sqlite
               .prepare(
                 `INSERT INTO idempotency (id, key, client, request_hash, response, expires_at, created_at, updated_at)

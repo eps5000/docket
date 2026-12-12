@@ -13,7 +13,7 @@ import { retireReleasePlaceholdersAtStart } from './domain/release-migration.js'
 import { ChangeWaiters } from './domain/change-wait.js';
 import type { Services } from './domain/contracts.js';
 import { createServices, type ServiceOverrides } from './domain/services.js';
-import { WritePath } from './domain/write.js';
+import { SYSTEM_ACTOR, WritePath } from './domain/write.js';
 import { projectWakeEvent, startChatWakes } from './domain/chat-wakes.js';
 import { retireScopeQuestionOnItemExit } from './domain/workflow/scope.js';
 import { CallLog } from './jobs/logs.js';
@@ -85,7 +85,7 @@ export function createRuntime(opts: RuntimeOptions = {}): Runtime {
     onItemUpdate: (w, before, set) =>
       retireScopeQuestionOnItemExit(w, before, set, config.engineWrites.includes('build')),
   });
-  const stopChatWakes = startChatWakes(write);
+  let stopChatWakes = () => {};
   // DKT-151 R7: untouched generated Release placeholders retire; their epics release on themselves.
   retireReleasePlaceholdersAtStart(write, log);
   captureCutoverDisagreements(db, config, clock().toISOString());
@@ -161,5 +161,14 @@ export function createRuntime(opts: RuntimeOptions = {}): Runtime {
       db.sqlite.close();
     },
   };
+  stopChatWakes = startChatWakes(
+    write,
+    () => {
+      const read = { db, actor: SYSTEM_ACTOR, now: clock().toISOString() };
+      const view = services.views.needsYou(read, { scope: 'all' }, { workflowStates: false });
+      return [...view.problems, ...(view.agent_problems ?? [])];
+    },
+    () => log('Chat wake reconcile failed; pending wakes remain durable.'),
+  );
   return runtime;
 }

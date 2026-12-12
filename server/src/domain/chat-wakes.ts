@@ -1,8 +1,10 @@
 /** DKT-430: durable, bounded event wakes for a hosted epic lead. */
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
+import type { Problem } from '@docket/shared';
 import type { Db } from '../db/client.js';
 import { projectPause } from './project-pause.js';
 import { queueTurn } from './chat-turns.js';
+import { PROBLEM_RESOLVERS } from './needs-you-routing.js';
 import { SYSTEM_ACTOR, type EventInput, type WriteContext, type WritePath } from './write.js';
 
 const QUIET_MS = 60_000;
@@ -13,6 +15,7 @@ type WakeRow = {
   id: string;
   chat_id: string;
   event_cursor: number;
+  source_key?: string | null;
   reason: string;
   event_type: string;
   at: string;
@@ -24,6 +27,8 @@ type WakeState = {
   hostedProjects: Map<string, boolean>;
   joining: Set<string>;
   timer: NodeJS.Timeout | null;
+  reconcileTimer: NodeJS.Timeout | null;
+  onError?: (error: unknown) => void;
 };
 const states = new WeakMap<Db, WakeState>();
 
@@ -37,7 +42,6 @@ const wakeTypes = new Set([
   'run.wait_flagged',
   'run.resume_ready',
   'run.check_in_overdue',
-  'run.status_updated',
 ]);
 
 function eligibleType(w: WriteContext, input: EventInput): boolean {
@@ -46,17 +50,8 @@ function eligibleType(w: WriteContext, input: EventInput): boolean {
     const changed = input.data?.changed as Record<string, { new?: unknown }> | undefined;
     return typeof changed?.epic_id?.new === 'string';
   }
-  if (input.type === 'run.status_updated') {
-    // Ordinary status and heartbeat reports are bookkeeping. A stale or
-    // producer-routed problem is a wake; DKT-413 can add worker_stalled here.
-    return (
-      input.data?.state === 'stale' ||
-      input.data?.status === 'stale' ||
-      input.data?.kind === 'stalled_chain' ||
-      input.data?.problem_kind === 'stalled_chain' ||
-      input.data?.route === 'producer'
-    );
-  }
+  if (input.type === 'run.check_in_overdue')
+    return (input.data?.route as { actor?: string } | undefined)?.actor === 'producer';
   return wakeTypes.has(input.type);
 }
 
@@ -184,10 +179,61 @@ function schedule(state: WakeState, backoff = false): void {
   const now = state.write.now().getTime();
   const delay = next <= now && backoff ? QUIET_MS : Math.max(1, next - now);
   state.timer = setTimeout(() => {
-    flushDueWakes(state.write);
-    schedule(state, true);
+    try {
+      flushDueWakes(state.write);
+    } catch (error) {
+      state.onError?.(error);
+    } finally {
+      schedule(state, true);
+    }
   }, delay);
   state.timer.unref();
+}
+
+function recordWake(
+  w: WriteContext,
+  state: WakeState,
+  chatId: string,
+  cursor: number,
+  reason: string,
+  eventType: string,
+  sourceKey: string | null = null,
+): void {
+  const id = `cw_${randomUUID()}`;
+  w.insert('chat_wakes', {
+    id,
+    chat_id: chatId,
+    event_cursor: cursor,
+    source_key: sourceKey,
+    reason,
+    event_type: eventType,
+    at: w.now,
+    turn_id: null,
+    queued_at: null,
+    launched: false,
+  });
+  const queued = w.db.sqlite
+    .prepare("SELECT id FROM chat_turns WHERE chat_id = ? AND state = 'queued'")
+    .get(chatId) as { id: string } | undefined;
+  if (queued) {
+    const turn = queueWakeTurn(
+      w,
+      chatId,
+      [
+        {
+          id,
+          chat_id: chatId,
+          event_cursor: cursor,
+          reason,
+          event_type: eventType,
+          at: w.now,
+          turn_id: null,
+        },
+      ],
+      state,
+    );
+    w.update('chat_wakes', id, { turn_id: turn.id, queued_at: w.now });
+  } else schedule(state);
 }
 
 /** Called only after the source event has been appended in its write transaction. */
@@ -231,61 +277,113 @@ export function projectWakeEvent(w: WriteContext, input: EventInput, cursor: num
   if (input.project_key && !projectHasHostedChat(w, input.project_key, state)) return;
   const epic = epicFor(w, input.item_id);
   if (!epic || (input.project_key && input.project_key !== epic.project)) return;
+  if (
+    epic.id === input.item_id &&
+    ['run.ended', 'run.parked', 'run.finished_partly'].includes(input.type)
+  )
+    return;
   if (projectPause(w.db, epic.project) || !hasHostedLead(w, epic.id, state)) return;
-  const chatId = `ch_e_${epic.id}`;
-  const id = `cw_${randomUUID()}`;
-  w.insert('chat_wakes', {
-    id,
-    chat_id: chatId,
-    event_cursor: cursor,
-    reason: input.summary,
-    event_type: input.type,
-    at: w.now,
-    turn_id: null,
-    queued_at: null,
-    launched: false,
-  });
-  const queued = w.db.sqlite
-    .prepare("SELECT id FROM chat_turns WHERE chat_id = ? AND state = 'queued'")
-    .get(chatId) as { id: string } | undefined;
-  if (queued) {
-    // The existing turn has not started. Add this wake without consuming an
-    // hourly wake launch; queueTurn owns trigger mutation and its audit event.
-    const turn = queueWakeTurn(
-      w,
-      chatId,
-      [
-        {
-          id,
-          chat_id: chatId,
-          event_cursor: cursor,
-          reason: input.summary,
-          event_type: input.type,
-          at: w.now,
-          turn_id: null,
-        },
-      ],
-      state,
+  recordWake(w, state, `ch_e_${epic.id}`, cursor, input.summary, input.type);
+}
+
+function derivedKey(w: WriteContext, chatId: string, problem: Problem): string {
+  // A new run-bound write starts a new quiet episode even if the run's last
+  // signal time did not change. Other problem kinds use their observed time.
+  const lastRunEvent =
+    problem.kind === 'stale_run' && problem.run_id
+      ? (
+          w.db.sqlite
+            .prepare('SELECT max(seq) AS seq FROM events WHERE run_id = ?')
+            .get(problem.run_id) as { seq: number | null }
+        ).seq
+      : null;
+  return createHash('sha256')
+    .update(
+      JSON.stringify([chatId, problem.kind, problem.id, problem.observed_at ?? '', lastRunEvent]),
+    )
+    .digest('hex');
+}
+
+/** Reconcile the real read-derived problem set; the timer calls this off the event hot path. */
+export function reconcileDerivedWakes(write: WritePath, problems: readonly Problem[]): number {
+  let recorded = 0;
+  for (const problem of problems) {
+    if (!problem.id || !problem.item_id || problem.acknowledged) continue;
+    // Check-in alerts carry their actual route in a durable event. All other
+    // producer problems, including DKT-398's stalled_chain, come from views.
+    if (problem.kind === 'check_in_overdue' || problem.kind === 'missed_pickup') continue;
+    if (
+      problem.kind !== 'stale_run' &&
+      PROBLEM_RESOLVERS[problem.kind]?.[0] !== 'producer' &&
+      String(problem.kind) !== 'stalled_chain'
+    )
+      continue;
+    const result = write.run(
+      { actor: SYSTEM_ACTOR, operation: 'chat.wake-derived', args: { problem: problem.id } },
+      (w) => {
+        const state = states.get(w.db);
+        const epic = epicFor(w, problem.item_id!);
+        if (!state || !epic || (problem.kind === 'stale_run' && epic.id === problem.item_id))
+          return false;
+        if (
+          projectPause(w.db, epic.project) ||
+          !projectHasHostedChat(w, epic.project, state) ||
+          !hasHostedLead(w, epic.id, state)
+        )
+          return false;
+        const chatId = `ch_e_${epic.id}`;
+        const sourceKey = derivedKey(w, chatId, problem);
+        if (w.db.sqlite.prepare('SELECT 1 FROM chat_wakes WHERE source_key = ?').get(sourceKey))
+          return false;
+        const cursor = w.event({
+          type: 'chat.updated',
+          summary: `Problem routed to the producer: ${problem.reason}`,
+          item_id: problem.item_id,
+          project_key: epic.project,
+          objects: [{ kind: 'chat', id: chatId }],
+          data: { problem_id: problem.id, kind: problem.kind, source_key: sourceKey },
+        });
+        recordWake(w, state, chatId, cursor, problem.reason, `problem.${problem.kind}`, sourceKey);
+        return true;
+      },
     );
-    w.update('chat_wakes', id, { turn_id: turn.id, queued_at: w.now });
-  } else {
-    schedule(state);
+    if (result.result && !result.replayed) recorded++;
   }
+  return recorded;
 }
 
 /** Flush due batches inside the ordinary write path; tests drive this with a fake clock. */
 export function flushDueWakes(write: WritePath): number {
   const groups = group(pending(write.db));
   let started = 0;
-  for (const [chatId, rows] of groups) {
-    if (write.now().getTime() < dueAt(rows)) continue;
+  for (const [chatId, snapshot] of groups) {
+    if (write.now().getTime() < dueAt(snapshot)) continue;
+    const cursors = snapshot.map((row) => row.event_cursor);
+    const key = `chat_wake_${createHash('sha256')
+      .update(JSON.stringify([chatId, cursors]))
+      .digest('hex')}`;
     const result = write.run(
       {
         actor: SYSTEM_ACTOR,
         operation: 'chat.wake',
-        args: { chatId, cursor: rows.at(-1)!.event_cursor },
+        args: { chatId, cursors },
+        idempotencyKey: key,
+        idempotencyOnNoop: false,
       },
       (w) => {
+        const rows = w.db.sqlite
+          .prepare(
+            'SELECT * FROM chat_wakes WHERE chat_id = ? AND turn_id IS NULL ORDER BY at,event_cursor',
+          )
+          .all(chatId) as WakeRow[];
+        // A second process may have consumed this snapshot, or another event
+        // may have extended the quiet window. Never queue from the stale read.
+        if (
+          rows.length !== cursors.length ||
+          rows.some((row, i) => row.event_cursor !== cursors[i]) ||
+          write.now().getTime() < dueAt(rows)
+        )
+          return false;
         const chat = w.db.sqlite
           .prepare('SELECT project_key,item_id FROM chats WHERE id = ?')
           .get(chatId) as { project_key: string; item_id: string | null } | undefined;
@@ -324,24 +422,51 @@ export function flushDueWakes(write: WritePath): number {
         return !queued;
       },
     );
-    if (result.result) started++;
+    if (result.result && !result.replayed) started++;
   }
   return started;
 }
 
 /** Install after the runtime's write path is ready; one startup scan recovers pending wakes. */
-export function startChatWakes(write: WritePath): () => void {
+export function startChatWakes(
+  write: WritePath,
+  readProblems?: () => readonly Problem[],
+  onError?: (error: unknown) => void,
+): () => void {
   const state: WakeState = {
     write,
     hosted: new Map(),
     hostedProjects: new Map(),
     joining: new Set(),
     timer: null,
+    reconcileTimer: null,
+    onError,
   };
   states.set(write.db, state);
   schedule(state);
+  if (readProblems) {
+    const scan = () => {
+      try {
+        const hosted = write.db.sqlite
+          .prepare(
+            `SELECT 1 FROM chats c JOIN items e ON e.id = c.item_id AND e.status = 'progress'
+           JOIN runs r ON r.item_id = e.id AND r.is_lead = 1 AND r.state IN ('open','needs_input','parked')
+           JOIN chat_turns t ON t.chat_id = c.id AND t.mcp_session_id = r.session_id
+           WHERE c.scope = 'epic' LIMIT 1`,
+          )
+          .get();
+        if (hosted) reconcileDerivedWakes(write, readProblems());
+      } catch (error) {
+        onError?.(error);
+      }
+    };
+    scan();
+    state.reconcileTimer = setInterval(scan, 30_000);
+    state.reconcileTimer.unref();
+  }
   return () => {
     if (state.timer) clearTimeout(state.timer);
+    if (state.reconcileTimer) clearInterval(state.reconcileTimer);
     states.delete(write.db);
   };
 }
