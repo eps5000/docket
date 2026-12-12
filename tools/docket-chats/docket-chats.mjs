@@ -1,0 +1,38 @@
+#!/usr/bin/env node
+import { readFile } from 'node:fs/promises';
+import { resolve } from 'node:path';
+import { createRunner } from './lib/runner.mjs';
+import { validateConfig } from './lib/config.mjs';
+
+const configPath = process.argv[2];
+if (!configPath) {
+  process.stderr.write('Usage: node docket-chats.mjs CONFIG_JSON\n');
+  process.exit(2);
+}
+const config = validateConfig(JSON.parse(await readFile(resolve(configPath), 'utf8')));
+const runner = createRunner(config);
+const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
+const heartbeat = () => {
+  void runner.heartbeatHostedRuns().catch(() => {});
+  void runner.heartbeatRunner().catch(() => {});
+};
+heartbeat();
+const heartbeatTimer = setInterval(heartbeat, 60_000);
+let stopped = false;
+process.once('SIGINT', () => {
+  stopped = true;
+});
+process.once('SIGTERM', () => {
+  stopped = true;
+});
+while (!stopped) {
+  try {
+    const worked = await runner.dispatchOnce();
+    if (!worked) await sleep(1000);
+  } catch (error) {
+    process.stderr.write(`docket-chats: ${error.code || 'runner_error'}\n`);
+    await sleep(5000);
+  }
+}
+clearInterval(heartbeatTimer);
+await runner.close();
