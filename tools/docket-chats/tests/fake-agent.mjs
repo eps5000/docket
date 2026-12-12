@@ -1,8 +1,9 @@
-import { agent, methods, ndJsonStream } from '../vendor/acp-sdk.mjs';
+import { agent, methods, ndJsonStream, RequestError } from '../vendor/acp-sdk.mjs';
 import { Readable, Writable } from 'node:stream';
-import { appendFileSync } from 'node:fs';
+import { appendFileSync, existsSync } from 'node:fs';
 
-const record = (event) => appendFileSync(process.env.FAKE_AGENT_EVENTS, JSON.stringify(event) + '\n');
+const record = (event) =>
+  appendFileSync(process.env.FAKE_AGENT_EVENTS, JSON.stringify(event) + '\n');
 const mode = process.env.FAKE_ACP_MODE || 'ok';
 let session = 'fake-session';
 const app = agent({ name: 'fake-agent' });
@@ -20,14 +21,24 @@ app.onRequest(methods.agent.session.load, async ({ params }) => {
 });
 app.onRequest(methods.agent.session.prompt, async ({ params, client }) => {
   record({ event: 'prompt', prompt: params.prompt });
-  if (mode === 'auth') throw Object.assign(new Error('auth_required: private fixture'), { code: -32000 });
+  if (process.env.FAKE_ACP_GATE) {
+    while (!existsSync(process.env.FAKE_ACP_GATE)) {
+      await new Promise((done) => setTimeout(done, 10));
+    }
+  }
+  if (mode === 'auth') throw RequestError.authRequired();
   await client.notify(methods.client.session.update, {
     sessionId: params.sessionId,
     update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Hello ' } },
   });
   await client.notify(methods.client.session.update, {
     sessionId: params.sessionId,
-    update: { sessionUpdate: 'tool_call', toolCallId: 'call-1', title: 'Read file', name: 'read_file' },
+    update: {
+      sessionUpdate: 'tool_call',
+      toolCallId: 'call-1',
+      title: 'Read file',
+      name: 'read_file',
+    },
   });
   await client.notify(methods.client.session.update, {
     sessionId: params.sessionId,
@@ -35,7 +46,12 @@ app.onRequest(methods.agent.session.prompt, async ({ params, client }) => {
   });
   await client.notify(methods.client.session.update, {
     sessionId: params.sessionId,
-    update: { sessionUpdate: 'usage_update', used: 20, size: 100, cost: { amount: 0.02, currency: 'USD' } },
+    update: {
+      sessionUpdate: 'usage_update',
+      used: 20,
+      size: 100,
+      cost: { amount: 0.02, currency: 'USD' },
+    },
   });
   if (mode === 'crash') process.exit(8);
   return { stopReason: 'end_turn' };
