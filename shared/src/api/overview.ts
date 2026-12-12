@@ -64,6 +64,7 @@ export const PREAPPROVABLE_HOST_TARGETS = [
   'tools/docket-sync',
   'tools/docket-relay',
   'tools/docket-promote',
+  'tools/docket-chats',
 ] as const;
 export const OWNER_STEP_HOST_ENVIRONMENT = 'docket-host';
 
