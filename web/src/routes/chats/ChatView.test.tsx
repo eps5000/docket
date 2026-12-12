@@ -3,8 +3,14 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ChatView } from './ChatView';
+import { applyChange } from '../../app/useLiveStream';
 
 const api = vi.hoisted(() => ({ read: vi.fn(), page: vi.fn(), send: vi.fn(), stop: vi.fn() }));
+globalThis.ResizeObserver = class {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+};
 vi.mock('../../app/queryClient', () => ({
   apiClient: {
     'chats.epic': api.read,
@@ -57,26 +63,124 @@ afterEach(() => {
 });
 
 it('reads latest messages, pages older, grows the agent reply, sends on Enter and stops', async () => {
-  api.read.mockResolvedValue({ chat, messages: [message('cm_2', 'agent', 'Partial')], next_before: 'cm_2' });
-  api.page.mockResolvedValue({ messages: [message('cm_1', 'owner', 'Earlier')], next_before: null });
-  api.send.mockResolvedValue({ chat: { ...chat, version: 5 }, message: message('cm_3', 'owner', 'Hello'), turn: {} });
+  api.read
+    .mockResolvedValueOnce({
+      chat,
+      messages: [message('cm_2', 'agent', 'Partial')],
+      next_before: 'cm_2',
+    })
+    .mockResolvedValue({
+      chat: { ...chat, version: 5 },
+      messages: [message('cm_2', 'agent', 'Partial answer')],
+      next_before: 'cm_2',
+    });
+  api.page.mockResolvedValue({
+    messages: [message('cm_1', 'owner', 'Earlier')],
+    next_before: null,
+  });
+  api.send.mockResolvedValue({
+    chat: { ...chat, version: 5 },
+    message: message('cm_3', 'owner', 'Hello'),
+    turn: {},
+  });
   api.stop.mockResolvedValue({ turn: { state: 'interrupted' } });
   const client = show();
   expect(await screen.findByText('Partial')).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: 'Show earlier messages' }));
   expect(await screen.findByText('Earlier')).toBeTruthy();
   expect(api.page).toHaveBeenCalledWith({ params: { id: chat.id }, query: { before: 'cm_2' } });
-  client.setQueryData(['docket', 'chat', chat.id], {
-    chat: { ...chat, version: 5 }, messages: [message('cm_2', 'agent', 'Partial answer')], next_before: 'cm_2',
-  });
+  applyChange(
+    client,
+    JSON.stringify({ type: 'chat.updated', objects: [{ kind: 'chat', id: chat.id }] }),
+  );
   expect(await screen.findByText('Partial answer')).toBeTruthy();
-  fireEvent.change(screen.getByRole('textbox', { name: 'Message the planner' }), { target: { value: 'Hello' } });
+  expect(document.querySelectorAll('[data-message-id="cm_2"]')).toHaveLength(1);
+  fireEvent.change(screen.getByRole('textbox', { name: 'Message the planner' }), {
+    target: { value: 'Hello' },
+  });
+  fireEvent.keyDown(screen.getByRole('textbox', { name: 'Message the planner' }), {
+    key: 'Enter',
+    shiftKey: true,
+  });
+  expect(api.send).not.toHaveBeenCalled();
   fireEvent.keyDown(screen.getByRole('textbox', { name: 'Message the planner' }), { key: 'Enter' });
-  await waitFor(() => expect(api.send).toHaveBeenCalledWith(expect.objectContaining({
-    params: { id: chat.id }, body: expect.objectContaining({ body: 'Hello', expected_version: 5, idempotency_key: expect.any(String) }),
-  })));
+  await waitFor(() =>
+    expect(api.send).toHaveBeenCalledWith(
+      expect.objectContaining({
+        params: { id: chat.id },
+        body: expect.objectContaining({
+          body: 'Hello',
+          expected_version: 5,
+          idempotency_key: expect.any(String),
+        }),
+      }),
+    ),
+  );
   fireEvent.click(screen.getByRole('button', { name: 'Stop reply' }));
-  await waitFor(() => expect(api.stop).toHaveBeenCalledWith(expect.objectContaining({
-    params: { id: chat.id }, body: expect.objectContaining({ expected_version: 5, idempotency_key: expect.any(String) }),
-  })));
+  await waitFor(() =>
+    expect(api.stop).toHaveBeenCalledWith(
+      expect.objectContaining({
+        params: { id: chat.id },
+        body: expect.objectContaining({ expected_version: 5, idempotency_key: expect.any(String) }),
+      }),
+    ),
+  );
+});
+
+it('renders the latest 50 stored messages without inventing an older page', async () => {
+  api.read.mockResolvedValue({
+    chat: { ...chat, status: 'idle' },
+    messages: Array.from({ length: 50 }, (_, i) =>
+      message(`cm_${i + 1}`, 'owner', `Message ${i + 1}`),
+    ),
+    next_before: null,
+  });
+  show();
+  expect(await screen.findByText('Message 50')).toBeTruthy();
+  expect(document.querySelectorAll('.chat-message')).toHaveLength(50);
+  expect(
+    screen.getByRole('button', { name: 'Show earlier messages' }).hasAttribute('disabled'),
+  ).toBe(true);
+});
+
+it('starts an empty chat with Enter using version zero', async () => {
+  api.read.mockResolvedValue({
+    chat: { ...chat, status: 'idle', version: 0 },
+    messages: [],
+    next_before: null,
+  });
+  api.send.mockResolvedValue({
+    chat: { ...chat, version: 1 },
+    message: message('cm_1', 'owner', 'Start'),
+    turn: {},
+  });
+  show();
+  const input = await screen.findByRole('textbox', { name: 'Message the planner' });
+  fireEvent.change(input, { target: { value: 'Start' } });
+  fireEvent.keyDown(input, { key: 'Enter' });
+  await waitFor(() =>
+    expect(api.send).toHaveBeenCalledWith(
+      expect.objectContaining({
+        body: expect.objectContaining({ body: 'Start', expected_version: 0 }),
+      }),
+    ),
+  );
+});
+
+it('keeps Stop available when a queued owner message follows a running turn', async () => {
+  api.read.mockResolvedValue({
+    chat: { ...chat, status: 'queued' },
+    messages: [],
+    next_before: null,
+  });
+  api.stop.mockResolvedValue({ turn: { state: 'interrupted' } });
+  show();
+  fireEvent.click(await screen.findByRole('button', { name: 'Stop reply' }));
+  await waitFor(() =>
+    expect(api.stop).toHaveBeenCalledWith(
+      expect.objectContaining({
+        body: expect.objectContaining({ expected_version: 4 }),
+      }),
+    ),
+  );
 });

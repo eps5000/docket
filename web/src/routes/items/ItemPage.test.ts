@@ -24,6 +24,7 @@ describe('epic Map tab progress', () => {
 describe('epic Chat tab', () => {
   it('defaults to Chat during Planning and Map otherwise', () => {
     expect(resolveTab('epic', null, undefined, 'planning')).toBe('chat');
+    expect(resolveTab('epic', null, 'planning', 'planning')).toBe('chat');
     expect(resolveTab('epic', null, undefined, 'build')).toBe('map');
     expect(resolveTab('epic', 'map', undefined, 'planning')).toBe('map');
     expect(resolveTab('ticket', 'chat')).toBe('details');
