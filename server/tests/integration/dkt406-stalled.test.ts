@@ -206,6 +206,24 @@ describe('DKT-406 stalled chains', () => {
     expect(await handledStall(first)).toMatchObject({ resolver: 'coordinator', escalated: true });
   });
 
+  it('restarts the clock when a child packet closes', async () => {
+    const first = await seededStall('direct');
+    const now = d.clock.now().toISOString();
+    d.sql
+      .prepare(
+        `INSERT INTO packets (id,item_id,round,content_hash,created_by,state,created_at,updated_at)
+         VALUES ('pkt_stall_child','RCP-14',99,'hash','fixture','open',?,?)`,
+      )
+      .run(now, now);
+    expect(stalled(first)).toBeNull();
+    d.clock.advance(HANDLING_LIMIT_MS.stalled_chain + 60_000);
+    d.sql.prepare("UPDATE packets SET state = 'withdrawn' WHERE id = 'pkt_stall_child'").run();
+    transitionEvent('RCP-14', 'packet.withdrawn', { packet_id: 'pkt_stall_child' });
+    expect(await handledStall(first)).toMatchObject({ resolver: 'producer', escalated: false });
+    d.clock.advance(HANDLING_LIMIT_MS.stalled_chain);
+    expect(await handledStall(first)).toMatchObject({ resolver: 'coordinator', escalated: true });
+  });
+
   it('keeps onset reads bounded as stalled epics grow and avoids grouping the event history', () => {
     const sources = Array.from({ length: 8 }, (_, n) => {
       const source = item(`Source epic ${n}`, 'Epic');
@@ -234,7 +252,13 @@ describe('DKT-406 stalled chains', () => {
         const eventReads = spy.mock.calls
           .map(([sql]) => sql)
           .filter((sql) => sql.includes('FROM events'));
-        return { result, onsets, eventReads, reads: spy.mock.calls.length };
+        return {
+          result,
+          onsets,
+          eventReads,
+          queries: spy.mock.calls.map(([sql]) => sql),
+          reads: spy.mock.calls.length,
+        };
       } finally {
         spy.mockRestore();
       }
@@ -248,12 +272,22 @@ describe('DKT-406 stalled chains', () => {
     expect(eight.reads).toBeLessThanOrEqual(one.reads + 1);
     const closedSql = eight.eventReads.find((sql) => sql.includes('run.ended'));
     expect(closedSql).toBeDefined();
-    const ids = JSON.stringify(sources);
-    const plan = d.sql.prepare(`EXPLAIN QUERY PLAN ${closedSql}`).all(ids, ids) as {
+    const plan = d.sql
+      .prepare(`EXPLAIN QUERY PLAN ${closedSql}`)
+      .all(...Array.from({ length: closedSql!.split('?').length - 1 }, () => sources[0])) as {
       detail: string;
     }[];
     expect(plan.some((row) => row.detail.includes('USE TEMP B-TREE FOR GROUP BY'))).toBe(false);
     expect(plan.some((row) => row.detail.includes('CORRELATED SCALAR SUBQUERY'))).toBe(false);
+    expect(plan.some((row) => row.detail.includes('events_item_type_seq'))).toBe(true);
+    const runSql = eight.queries.find((sql) => sql.includes('JOIN runs r INDEXED BY runs_item'));
+    expect(runSql).toBeDefined();
+    const runPlan = d.sql
+      .prepare(`EXPLAIN QUERY PLAN ${runSql}`)
+      .all(...Array.from({ length: runSql!.split('?').length - 1 }, () => sources[0])) as {
+      detail: string;
+    }[];
+    expect(runPlan.some((row) => row.detail.includes('SEARCH r USING INDEX runs_item'))).toBe(true);
     const now = d.clock.now().toISOString();
     d.sql
       .prepare(
