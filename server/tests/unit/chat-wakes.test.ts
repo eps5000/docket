@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { createTestServer, type TestServer } from '../integration/harness.js';
-import { createTestDb, insertItem, insertProject } from '../helpers.js';
-import { flushDueWakes } from '../../src/domain/chat-wakes.js';
+import { createTestDb, insertItem, insertProject, tempDir } from '../helpers.js';
+import { flushDueWakes, reconcileDerivedWakes } from '../../src/domain/chat-wakes.js';
 import { queueTurn } from '../../src/domain/chat-turns.js';
 import { OWNER_ACTOR, SYSTEM_ACTOR, WritePath } from '../../src/domain/write.js';
 
@@ -10,8 +10,8 @@ afterEach(async () => {
   if (server) await server.cleanup();
 });
 
-function setup() {
-  server = createTestServer();
+function setup(dataDir?: string) {
+  server = createTestServer({ dataDir });
   const db = server.runtime.db.sqlite;
   insertProject(server.runtime.db, 'RCP');
   insertItem(server.runtime.db, { id: 'RCP-1', status: 'progress' });
@@ -65,11 +65,9 @@ it('records only eligible epic wakes and joins an existing queued turn', () => {
   emit('run.ended', 'RCP-2');
   emit('run.parked', 'RCP-2');
   emit('run.finished_partly', 'RCP-2');
-  emit('run.check_in_overdue', 'RCP-2');
-  emit('run.status_updated', 'RCP-2', SYSTEM_ACTOR, { state: 'stale' });
-  emit('run.status_updated', 'RCP-2', SYSTEM_ACTOR, { kind: 'stalled_chain' });
+  emit('run.check_in_overdue', 'RCP-2', SYSTEM_ACTOR, { route: { actor: 'producer' } });
   emit('question.answered', 'RCP-1', OWNER_ACTOR);
-  expect(wakes()).toHaveLength(11);
+  expect(wakes()).toHaveLength(9);
   const at = server.clock.now().toISOString();
   db.prepare(
     "INSERT INTO runs (id,item_id,client,session_id,is_lead,state,last_signal_at,last_signal_kind,created_at,updated_at) VALUES ('run_no_chat','RCP-3','codex','mcp_other',1,'open',?,'session',?,?)",
@@ -78,7 +76,9 @@ it('records only eligible epic wakes and joins an existing queued turn', () => {
   emit('item.updated', 'RCP-2');
   emit('run.status_updated', 'RCP-2', SYSTEM_ACTOR, { state: 'working' });
   emit('chat.updated', 'RCP-1', OWNER_ACTOR); // Owner chat message has its own turn.
-  expect(wakes()).toHaveLength(11);
+  emit('run.check_in_overdue', 'RCP-2', SYSTEM_ACTOR, { route: { actor: 'owner' } });
+  emit('run.check_in_overdue', 'RCP-2', SYSTEM_ACTOR, { route: { actor: 'coordinator' } });
+  expect(wakes()).toHaveLength(9);
   server.clock.advance(60_000);
   expect(flushDueWakes(server.runtime.write)).toBe(1);
   expect(turns()).toHaveLength(1);
@@ -92,7 +92,30 @@ it('records only eligible epic wakes and joins an existing queued turn', () => {
     "INSERT INTO decision_records (id,project_key,scope_kind,title,decision_md,authority,author,status,pauses_project,created_at,updated_at) VALUES ('dec_pause','RCP','project','Pause','paused','owner','owner','active',1,?,?)",
   ).run(server.clock.now().toISOString(), server.clock.now().toISOString());
   emit('question.answered', 'RCP-2', OWNER_ACTOR);
-  expect(wakes()).toHaveLength(12);
+  expect(wakes()).toHaveLength(10);
+});
+
+it('records a real derived stale child run only once per quiet episode', () => {
+  const db = setup();
+  const at = server.clock.now().toISOString();
+  db.prepare(
+    "INSERT INTO runs (id,item_id,client,label,session_id,is_lead,state,last_signal_at,last_signal_kind,created_at,updated_at) VALUES ('run_stale_child','RCP-2','codex','child','mcp_child',1,'open',?,'session',?,?)",
+  ).run(at, at, at);
+  server.clock.advance(31 * 60_000);
+  const view = server.runtime.services.views.needsYou(
+    { db: server.runtime.db, actor: SYSTEM_ACTOR, now: server.clock.now().toISOString() },
+    { scope: 'RCP' },
+  );
+  const problems = [...view.problems, ...(view.agent_problems ?? [])];
+  expect(
+    problems.some(
+      (problem) => problem.kind === 'stale_run' && problem.run_id === 'run_stale_child',
+    ),
+  ).toBe(true);
+  expect(reconcileDerivedWakes(server.runtime.write, problems)).toBe(1);
+  expect(reconcileDerivedWakes(server.runtime.write, problems)).toBe(0);
+  expect(wakes()).toHaveLength(1);
+  expect(wakes()[0]!.reason).toContain('silent');
 });
 
 it('does not wake an Orca epic lead and joins an owner message already queued', () => {
@@ -188,6 +211,47 @@ it('batches with fake clock at 60 seconds quiet or 2 minutes maximum and caps tu
   ).toEqual({ n: 2 });
   server.clock.advance(3_600_001);
   expect(flushDueWakes(server.runtime.write)).toBe(1);
+});
+
+it('claims a pending batch once when a second flusher races after the first read', () => {
+  setup();
+  emit('run.ended', 'RCP-2');
+  server.clock.advance(60_000);
+  const write = server.runtime.write;
+  const other = new WritePath({ db: write.db, clock: server.clock.now });
+  const original = write.run.bind(write);
+  let raced = false;
+  const spy = vi.spyOn(write, 'run').mockImplementation((opts, fn) => {
+    if (opts.operation === 'chat.wake' && !raced) {
+      raced = true;
+      expect(flushDueWakes(other)).toBe(1);
+    }
+    return original(opts, fn);
+  });
+  expect(flushDueWakes(write)).toBe(0);
+  spy.mockRestore();
+  expect(turns()).toHaveLength(1);
+  expect(JSON.parse(turns()[0]!.trigger_json)).toHaveLength(1);
+  expect(wakes()[0]!.turn_id).toBe(turns()[0]!.id);
+});
+
+it('recovers a pending wake after restart without duplicating its turn', async () => {
+  const dir = tempDir('dkt430-restart-');
+  try {
+    setup(dir.dir);
+    emit('run.ended', 'RCP-2');
+    const clock = server.clock;
+    await server.cleanup();
+    server = createTestServer({ dataDir: dir.dir, clock });
+    expect(wakes()).toHaveLength(1);
+    clock.advance(60_000);
+    expect(flushDueWakes(server.runtime.write)).toBe(1);
+    expect(flushDueWakes(server.runtime.write)).toBe(0);
+    expect(turns()).toHaveLength(1);
+  } finally {
+    await server.cleanup();
+    dir.cleanup();
+  }
 });
 
 it('queues one producer turn when a child run finishes', () => {

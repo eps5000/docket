@@ -48,6 +48,37 @@ describe('database client', () => {
     expect(migrationStatus(t.db).applied).toBe(expectedMigrationCount());
   });
 
+  it('upgrades a populated 0067 database to versioned chat wakes', () => {
+    insertItem(t.db, { id: 'RCP-1', status: 'progress' });
+    run("UPDATE items SET type = 'Epic' WHERE id = 'RCP-1'");
+    run(
+      "INSERT INTO chats (id,project_key,scope,item_id,role,status,created_at,updated_at) VALUES ('ch_e_RCP-1','RCP','epic','RCP-1','producer','idle',?,?)",
+      ts,
+      ts,
+    );
+    run('DROP TABLE chat_wakes');
+    expect(
+      run(
+        'DELETE FROM __drizzle_migrations WHERE created_at = (SELECT max(created_at) FROM __drizzle_migrations)',
+      ).changes,
+    ).toBe(1);
+    expect(migrationStatus(t.db).applied).toBe(expectedMigrationCount() - 1);
+    migrateDb(t.db);
+    expect(migrationStatus(t.db).applied).toBe(expectedMigrationCount());
+    expect(
+      run(
+        "INSERT INTO chat_wakes (id,chat_id,event_cursor,reason,event_type,at) VALUES ('cw_test','ch_e_RCP-1',1,'wake','run.ended',?)",
+        ts,
+      ).changes,
+    ).toBe(1);
+    expect(
+      t.db.sqlite.prepare("SELECT version,source_key FROM chat_wakes WHERE id='cw_test'").get(),
+    ).toEqual({ version: 1, source_key: null });
+    expect(t.db.sqlite.prepare("SELECT id FROM chats WHERE id='ch_e_RCP-1'").get()).toEqual({
+      id: 'ch_e_RCP-1',
+    });
+  });
+
   it('creates every BUILD_SPEC §4 table', () => {
     const tables = (
       t.db.sqlite.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as {
