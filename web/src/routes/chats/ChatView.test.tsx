@@ -15,6 +15,10 @@ const api = vi.hoisted(() => ({
   status: vi.fn(),
   agent: vi.fn(),
   markRead: vi.fn(),
+  needsYou: vi.fn(),
+  decisions: vi.fn(),
+  withdraw: vi.fn(),
+  answer: vi.fn(),
 }));
 globalThis.ResizeObserver = class {
   observe() {}
@@ -30,6 +34,10 @@ vi.mock('../../app/queryClient', () => ({
     'chats.status': api.status,
     'chats.selectAgent': api.agent,
     'chats.markRead': api.markRead,
+    'needsYou.get': api.needsYou,
+    'decisions.list': api.decisions,
+    'decisions.withdraw': api.withdraw,
+    'items.answer': api.answer,
   },
 }));
 
@@ -74,10 +82,10 @@ beforeEach(() => {
   api.markRead.mockResolvedValue({ chat });
 });
 
-function show() {
+function show(entry = '/') {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
-    <MemoryRouter>
+    <MemoryRouter initialEntries={[entry]}>
       <QueryClientProvider client={client}>
         <ChatView epicId="TST-1" epicStatus="planning" />
       </QueryClientProvider>
@@ -85,6 +93,102 @@ function show() {
   );
   return client;
 }
+
+const card = (
+  kind: 'decision' | 'question' | 'planning_form' | 'owner_step' | 'document' | 'item' | 'link',
+  recordId: string,
+  eventSeq: number,
+) => ({
+  kind,
+  record_id: recordId,
+  title: `${kind} record`,
+  href: kind === 'document' ? '/documents/dv_1/view?name=spec.md' : '/items/TST-1',
+  source_message_id: 'cm_1',
+  turn_id: 'ct_1',
+  event_seq: eventSeq,
+});
+
+it('shows every record card in the turn with its record and source-message links', async () => {
+  const cards = [
+    card('decision', 'dec_1', 1),
+    card('question', 'q_1', 2),
+    card('planning_form', 'q_2', 3),
+    card('owner_step', 'TST-1', 4),
+    card('document', 'doc_1', 5),
+    card('item', 'TST-2', 6),
+    card('link', 'lnk_1', 7),
+  ];
+  api.read.mockResolvedValue({
+    chat: { ...chat, status: 'idle' },
+    messages: [message('cm_2', 'agent', 'I recorded these.'), message('cm_1', 'owner', 'Please record them.')],
+    cards,
+    cards_next_after: null,
+    next_before: null,
+  });
+  api.needsYou.mockResolvedValue({ for_you_now: [] });
+  api.decisions.mockResolvedValue({ items: [], next_cursor: null });
+  show();
+  await screen.findByText('I recorded these.');
+  for (const record of cards) {
+    const row = document.querySelector(`[data-record-id="${record.record_id}"]`);
+    expect(row?.getAttribute('data-card-kind')).toBe(record.kind);
+    expect(row?.textContent).toContain(record.title);
+    expect(row?.textContent).toContain(record.record_id);
+    expect(row?.querySelector<HTMLAnchorElement>(`a[href="${record.href}"]`)).toBeTruthy();
+    expect(row?.querySelector<HTMLAnchorElement>('a[href*="message=cm_1"]')?.textContent).toMatch(
+      /From your chat message/,
+    );
+  }
+});
+
+it('answers a question and planning form through owner routes and withdraws only a cited chat decision', async () => {
+  api.read.mockResolvedValue({
+    chat: { ...chat, status: 'idle' },
+    messages: [message('cm_2', 'agent', 'Records'), message('cm_1', 'owner', 'My words')],
+    cards: [card('decision', 'dec_1', 1), card('question', 'q_1', 2), card('planning_form', 'q_2', 3)],
+    cards_next_after: null,
+    next_before: null,
+  });
+  api.needsYou.mockResolvedValue({
+    for_you_now: [
+      { kind: 'question', item_id: 'TST-1', question_id: 'q_1', asked_by: 'codex', form: null },
+      {
+        kind: 'question', item_id: 'TST-1', question_id: 'q_2', asked_by: 'codex',
+        form: { form: { kind: 'confirm_outcomes', outcomes: 'Ship it' }, options: [{ label: 'Confirm outcomes' }] },
+      },
+    ],
+  });
+  api.decisions.mockResolvedValue({
+    items: [{ id: 'dec_1', status: 'active', version: 2, chat_provenance: { kind: 'owner_words_via_chat', message_id: 'cm_1', chat_id: chat.id } }],
+    next_cursor: null,
+  });
+  api.answer.mockResolvedValue({ mutation_id: 'mut_answer' });
+  api.withdraw.mockResolvedValue({ mutation_id: 'mut_withdraw' });
+  show();
+  fireEvent.click(await screen.findByRole('button', { name: 'Answer q_1' }));
+  fireEvent.change(screen.getByRole('textbox', { name: /Your answer/ }), { target: { value: 'Yes' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Send answer' }));
+  await waitFor(() => expect(api.answer).toHaveBeenCalledWith({ params: { id: 'TST-1' }, body: { question_id: 'q_1', text: 'Yes' } }));
+  fireEvent.click(screen.getByRole('button', { name: 'Confirm outcomes' }));
+  await waitFor(() => expect(api.answer).toHaveBeenCalledWith({ params: { id: 'TST-1' }, body: { question_id: 'q_2', option: 'Confirm outcomes' } }));
+  fireEvent.click(screen.getByRole('button', { name: 'Undo dec_1' }));
+  await waitFor(() => expect(api.withdraw).toHaveBeenCalledWith({ params: { id: 'dec_1' }, body: { reason: expect.any(String), expected_version: 2 } }));
+});
+
+it('scrolls to and highlights the message named by the URL', async () => {
+  const scroll = vi.fn();
+  Element.prototype.scrollIntoView = scroll;
+  api.read.mockResolvedValue({
+    chat: { ...chat, status: 'idle' },
+    messages: [message('cm_2', 'agent', 'Later'), message('cm_1', 'owner', 'Target')],
+    cards: [], cards_next_after: null, next_before: null,
+  });
+  show('/items/TST-1?tab=chat&message=cm_1');
+  await screen.findByText('Target');
+  await waitFor(() => expect(scroll).toHaveBeenCalled());
+  expect(document.querySelector('[data-message-id="cm_1"]')?.classList.contains('chat-message-highlight')).toBe(true);
+  expect(document.getElementById('chat-message-cm_1')).toBeTruthy();
+});
 
 afterEach(() => {
   cleanup();
