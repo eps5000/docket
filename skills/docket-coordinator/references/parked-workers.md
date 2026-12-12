@@ -1,7 +1,7 @@
 # Parked, silent and flagged workers
 
-**Read when:** A worker is parked, silent or flagged, a park ran out, a run's status is wrong, or a blocker holds only part of a story.
-**Don't read when:** Your workers are live and nothing in the digest is parked or flagged.
+**Read when:** A worker is parked, silent or flagged, a park ran out, a status is wrong, or a blocker holds part of a story.
+**Don't read when:** Workers are live; nothing in the digest is parked or flagged.
 
 ## Fixing a run's status
 

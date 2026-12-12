@@ -1,6 +1,6 @@
 # Crash recovery and re-dispatch
 
-**Read when:** After a crash or restart, `recovery_report` lists interrupted, stale, parked or orphaned entries, or work is left in an ended run's worktree.
+**Read when:** After a crash or restart, `recovery_report` lists entries to act on, or an ended run left work behind.
 **Don't read when:** `recovery_report` lists nothing to act on.
 
 The pruning rules in the skill always apply: prune only `safe_to_prune`, never `in_use`, `parked` or `at_risk`, and treat `unknown` as not safe.
