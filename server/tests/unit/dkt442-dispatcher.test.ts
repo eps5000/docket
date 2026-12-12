@@ -165,6 +165,7 @@ describe('DKT-442 pure dispatcher', () => {
           project: 'OTHER',
           epic: 'OTHER-1',
           role: 'implementer',
+          state: 'working',
           machine_id: 'wm_local',
           parts: [],
         },
@@ -176,7 +177,7 @@ describe('DKT-442 pure dispatcher', () => {
     ).toBe('Waiting for a free slot');
   });
 
-  it('plans a 20-project, 5,000-item, 100,000-event fixture under 100 ms', () => {
+  it('plans a 20-project, 5,000-item snapshot under 100 ms', () => {
     const projects = Array.from({ length: 20 }, (_, i) => ({
       ...state().projects[0]!,
       key: `P${i}`,
@@ -190,8 +191,7 @@ describe('DKT-442 pure dispatcher', () => {
     const tickets = Array.from({ length: 5000 }, (_, i) =>
       ticket(`P${i % 20}-${i + 2}`, { project: `P${i % 20}`, epic: `P${i % 20}-1` }),
     );
-    const events = Array.from({ length: 100_000 }, (_, i) => ({ seq: i + 1 }));
-    const fixture = state({ projects, epics, tickets, events, host_limit: 4 });
+    const fixture = state({ projects, epics, tickets, host_limit: 4 });
     const started = performance.now();
     const result = planDispatch(fixture);
     expect(performance.now() - started).toBeLessThan(100);

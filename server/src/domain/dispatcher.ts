@@ -42,6 +42,7 @@ export interface DispatchState {
     project: string;
     epic: string | null;
     role: string;
+    state: string;
     machine_id: string | null;
     parts: string[];
   }[];
@@ -61,8 +62,6 @@ export interface DispatchState {
     remaining?: number;
     reset_at: string | null;
   }[];
-  /** Historical events belong to the fixture, not the planner's admission inputs. */
-  events?: readonly unknown[];
 }
 
 export interface DispatchPlan {
@@ -85,7 +84,8 @@ const add = (map: Map<string, number>, key: string | null) => {
 };
 const validLimit = (fact: DispatchState['facts'][number], now: string) =>
   !fact.reset_at || fact.reset_at > now;
-const resetWords = (value: string | null) => (value ? ` until ${value.slice(11, 16)}` : '');
+const resetWords = (value: string | null) =>
+  value ? ` until ${new Date(value).toISOString().slice(11, 16)} UTC` : '';
 
 /** Every candidate receives one start or one reason, in stable dispatch order. */
 export function planDispatch(state: DispatchState): DispatchPlan {
@@ -112,15 +112,21 @@ export function planDispatch(state: DispatchState): DispatchPlan {
   const machineUse = new Map<string, number>();
   const occupied = new Map<string, string>();
   const open = new Set<string>();
+  const parked = new Set<string>();
   let hostUse = 0;
   for (const row of state.active) {
+    const key = openKey(row.item_id, row.role);
+    open.add(key);
+    if (row.state === 'parked') {
+      parked.add(key);
+      continue;
+    }
     if (row.role !== 'producer') {
       hostUse++;
       add(projectUse, row.project);
       add(epicUse, row.epic);
       add(machineUse, row.machine_id);
     }
-    open.add(openKey(row.item_id, row.role));
     for (const part of row.parts) {
       const key = `${row.project}\0${part}`;
       if (!occupied.has(key)) occupied.set(key, row.item_id);
@@ -138,7 +144,18 @@ export function planDispatch(state: DispatchState): DispatchPlan {
   const starts: DispatchPlan['starts'] = [];
   const waits: DispatchPlan['waits'] = [];
   for (const t of ordered) {
-    if (open.has(openKey(t.id, t.role))) continue;
+    const key = openKey(t.id, t.role);
+    if (open.has(key)) {
+      if (parked.has(key))
+        waits.push({
+          item_id: t.id,
+          project: t.project,
+          epic: t.epic,
+          role: t.role,
+          reason: 'Worker parked',
+        });
+      continue;
+    }
     const p = projects.get(t.project);
     const e = epics.get(t.epic ?? '');
     let reason: string | null = null;
@@ -227,6 +244,7 @@ type DbActive = {
   project_key: string;
   epic_id: string | null;
   role: string;
+  state: string;
   machine_id: string | null;
 };
 type DbMachine = {
@@ -306,7 +324,7 @@ export function dispatchState(db: Db, config: Config, now: string): DispatchStat
   const eligible = raw.filter((r) => ready.get(r.id)?.startable);
   const active = sql
     .prepare(
-      `SELECT d.item_id, d.project_key, i.epic_id, d.role, d.machine_id FROM dispatches d JOIN items i ON i.id = d.item_id WHERE d.state NOT IN ('ended','lost','parked')`,
+      `SELECT d.item_id, d.project_key, i.epic_id, d.role, d.state, d.machine_id FROM dispatches d JOIN items i ON i.id = d.item_id WHERE d.state NOT IN ('ended','lost')`,
     )
     .all() as DbActive[];
   const openRuns = sql
@@ -316,7 +334,8 @@ export function dispatchState(db: Db, config: Config, now: string): DispatchStat
     .all() as { item_id: string; project_key: string; epic_id: string | null }[];
   const activeItems = new Set(active.map((r) => r.item_id));
   for (const r of openRuns)
-    if (!activeItems.has(r.item_id)) active.push({ ...r, role: 'implementer', machine_id: null });
+    if (!activeItems.has(r.item_id))
+      active.push({ ...r, role: 'implementer', state: 'working', machine_id: null });
   const parts = new Map<string, string[]>();
   for (const row of sql.prepare('SELECT item_id, part_key FROM item_shared_changes').all() as {
     item_id: string;
@@ -380,6 +399,7 @@ export function dispatchState(db: Db, config: Config, now: string): DispatchStat
       project: r.project_key,
       epic: r.epic_id,
       role: r.role,
+      state: r.state,
       machine_id: r.machine_id,
       parts: parts.get(r.item_id) ?? [],
     })),
@@ -431,7 +451,12 @@ export function runDispatcherPass(write: WritePath, config: Config): DispatchPla
       if (!activeProject) return { starts: [], waits: [] };
       ensureThisPc(w);
       const plan = planDispatch(dispatchState(w.db, config, w.now));
+      const openRole = w.db.sqlite.prepare(
+        "SELECT 1 FROM dispatches WHERE item_id = ? AND role = ? AND state NOT IN ('ended','lost') LIMIT 1",
+      );
       for (const row of plan.starts) {
+        // Keep a stale or malformed candidate from aborting starts for the other tickets.
+        if (openRole.get(row.item_id, row.role)) continue;
         const id = newId('dp');
         w.insert('dispatches', {
           id,
@@ -612,7 +637,7 @@ export function readWorkers(db: Db, config: Config, now: string, project?: strin
   }[];
   for (const d of dispatches) {
     if (project && d.project_key !== project) continue;
-    (d.epic_id ? byEpic.get(d.epic_id)?.rows : noEpic.rows)?.push({
+    (d.epic_id ? (byEpic.get(d.epic_id)?.rows ?? noEpic.rows) : noEpic.rows).push({
       role: d.role,
       item_id: d.item_id,
       dispatch_id: d.id,
@@ -709,7 +734,7 @@ export function startDispatcher(
     }
   };
   const schedule = () => {
-    if (timer) clearTimeout(timer);
+    if (timer) return;
     timer = setTimeout(() => {
       timer = null;
       pass();

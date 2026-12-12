@@ -450,6 +450,13 @@ describe('scale (T143, SC-013): 20 projects, 5,000 items, 100,000 events', () =>
   }, 600_000);
   it('plans one worker dispatch pass under 100 ms at this scale', () => {
     sql().prepare("UPDATE worker_settings SET started_by = 'docket'").run();
+    sql()
+      .prepare("UPDATE items SET status = 'ready' WHERE type != 'Epic' AND project_key LIKE 'PX%'")
+      .run();
+    const ready = sql().prepare("SELECT count(*) AS n FROM items WHERE status = 'ready'").get() as {
+      n: number;
+    };
+    expect(ready.n).toBeGreaterThan(4_000);
     const { write, config } = h.server.runtime;
     runDispatcherPass(write, config); // warm the snapshot and create the one local row
     const started = performance.now();
