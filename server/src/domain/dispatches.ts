@@ -1,0 +1,539 @@
+/** Host runner observations for server-issued worker dispatches. */
+import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
+import { ToolError } from '@docket/shared';
+import type { ReadContext } from './contracts.js';
+import type { WriteContext } from './write.js';
+import { newId } from './ids.js';
+import { sanitizeAgentText } from './chats.js';
+import { projectGit } from './project-git.js';
+import { suggestedBranch } from './git-naming.js';
+
+const LEASE_MS = 10 * 60_000;
+type Dispatch = {
+  id: string;
+  project_key: string;
+  item_id: string;
+  role: string;
+  run_id: string | null;
+  machine_id: string | null;
+  box_name: string | null;
+  agent: string | null;
+  model: string | null;
+  state: string;
+  reason: string;
+  brief_document_version_id: string | null;
+  runner_id: string | null;
+  claim_request_hash: string | null;
+  lease_token_hash: string | null;
+  lease_until: string | null;
+  output_sequence: number;
+  output_hash: string | null;
+  last_output: string | null;
+  last_output_at: string | null;
+  last_write_at: string | null;
+  process_state: string | null;
+  turn_state: string | null;
+  state_observed_at: string | null;
+  version: number;
+  end_reason: string | null;
+  end_outcome: string | null;
+  ended_at: string | null;
+  box_state: string | null;
+};
+type Machine = {
+  id: string;
+  name: string;
+  kind: string;
+  config_json: string;
+  state: string;
+  version: number;
+};
+
+const hash = (value: string) => createHash('sha256').update(value).digest('hex');
+const read = (w: WriteContext): ReadContext => ({ db: w.db, actor: w.actor, now: w.now });
+function dispatch(r: ReadContext, id: string): Dispatch {
+  const row = r.db.sqlite.prepare('SELECT * FROM dispatches WHERE id = ?').get(id) as
+    Dispatch | undefined;
+  if (!row) throw new ToolError('not_found', 'No dispatch has that ID.');
+  return row;
+}
+function machine(r: ReadContext, id: string | null): Machine | null {
+  if (!id) return null;
+  return r.db.sqlite
+    .prepare('SELECT * FROM worker_machines WHERE id = ?')
+    .get(id) as Machine | null;
+}
+function view(row: Dispatch) {
+  return {
+    id: row.id,
+    project_key: row.project_key,
+    item_id: row.item_id,
+    role: row.role,
+    run_id: row.run_id,
+    machine_id: row.machine_id,
+    agent: row.agent,
+    model: row.model,
+    brief_document_version_id: row.brief_document_version_id,
+    state: row.state,
+    reason: row.reason,
+    version: row.version,
+    lease_until: row.lease_until,
+    last_output: row.last_output,
+    last_output_at: row.last_output_at,
+    process_state: row.process_state,
+    turn_state: row.turn_state,
+    state_observed_at: row.state_observed_at,
+    end_reason: row.end_reason,
+    end_outcome: row.end_outcome,
+    output_sequence: row.output_sequence,
+  };
+}
+function changed(w: WriteContext, before: Dispatch, after: Dispatch, summary: string): void {
+  w.event({
+    type: 'worker.updated',
+    summary,
+    item_id: after.item_id,
+    project_key: after.project_key,
+    objects: [{ kind: 'dispatch', id: after.id }],
+    data: {
+      dispatch: {
+        old: { id: before.id, state: before.state, version: before.version },
+        new: { id: after.id, state: after.state, version: after.version },
+      },
+    },
+  });
+}
+function machineChanged(w: WriteContext, row: Machine, projectKey: string | null): void {
+  w.event({
+    type: 'worker.updated',
+    summary: 'Runner reported worker machine facts',
+    project_key: projectKey,
+    objects: [{ kind: 'worker_machine', id: row.id }],
+    data: { machine: { id: row.id, version: row.version + 1 } },
+  });
+}
+function leaseToken(key: string, id: string, runner: string, request: string): string {
+  return createHmac('sha256', key).update(`${id}\0${runner}\0${request}`).digest('hex');
+}
+function claimed(r: ReadContext, id: string, token: string, allowExpired = false): Dispatch {
+  const row = dispatch(r, id);
+  if (
+    !row.lease_token_hash ||
+    !row.lease_until ||
+    (!allowExpired && row.lease_until <= r.now) ||
+    ['queued', 'ended', 'lost'].includes(row.state)
+  )
+    throw new ToolError('conflict', 'This dispatch has no current claim.');
+  const supplied = Buffer.from(hash(token), 'hex');
+  if (!timingSafeEqual(Buffer.from(row.lease_token_hash, 'hex'), supplied))
+    throw new ToolError('forbidden', 'This runner does not hold the dispatch lease.');
+  return row;
+}
+const active = (w: WriteContext, id: string, token: string) => claimed(read(w), id, token);
+function laterOrNow(value: string | undefined, now: string): string {
+  return value && value <= now ? value : now;
+}
+function workspace(r: ReadContext, row: Dispatch) {
+  const item = r.db.sqlite.prepare('SELECT title FROM items WHERE id = ?').get(row.item_id) as {
+    title: string;
+  };
+  const project = r.db.sqlite
+    .prepare('SELECT main_branch FROM projects WHERE key = ?')
+    .get(row.project_key) as { main_branch: string };
+  const git = projectGit(r.db, row.project_key);
+  return {
+    repository: git.github_repo,
+    base_ref: `origin/${project.main_branch}`,
+    branch_hint: suggestedBranch(row.item_id, item.title),
+    branch_rule: git.branch_rule,
+  };
+}
+
+export const dispatchesService = {
+  wait(r: ReadContext) {
+    const row = r.db.sqlite
+      .prepare(
+        `SELECT d.* FROM dispatches d
+      JOIN projects p ON p.key = d.project_key AND p.deleted_at IS NULL
+      LEFT JOIN worker_settings s ON s.project_key = d.project_key
+      LEFT JOIN items i ON i.id = d.item_id
+      LEFT JOIN worker_epic_holds h ON h.item_id = i.epic_id
+      WHERE d.state = 'queued' AND COALESCE(s.held,0) = 0 AND COALESCE(h.held,0) = 0
+      ORDER BY d.created_at, d.id LIMIT 1`,
+      )
+      .get() as Dispatch | undefined;
+    return { dispatch: row ? view(row) : null, wait_reason: row ? null : 'No queued dispatch' };
+  },
+  claim(w: WriteContext, id: string, runner: string, request: string, hostKey: string) {
+    const before = dispatch(read(w), id);
+    const requestHash = hash(request);
+    const token = leaseToken(hostKey, id, runner, request);
+    if (before.state !== 'queued') {
+      if (
+        before.runner_id === runner &&
+        before.claim_request_hash === requestHash &&
+        before.lease_until &&
+        !['ended', 'lost'].includes(before.state) &&
+        before.lease_token_hash === hash(token)
+      ) {
+        if (before.lease_until <= w.now) {
+          w.update('dispatches', id, {
+            lease_until: new Date(Date.parse(w.now) + LEASE_MS).toISOString(),
+          });
+          changed(w, before, dispatch(read(w), id), 'Runner renewed dispatch claim');
+        }
+        const current = dispatch(read(w), id);
+        return {
+          dispatch: view(current),
+          lease_token: token,
+          machine: this.machineConfig(read(w), current.machine_id),
+          workspace: workspace(read(w), current),
+        };
+      }
+      throw new ToolError(
+        'conflict',
+        'This dispatch was claimed by another runner or is no longer queued.',
+      );
+    }
+    const held = w.db.sqlite
+      .prepare(
+        `SELECT 1 FROM worker_settings s
+      LEFT JOIN items i ON i.id = ?
+      LEFT JOIN worker_epic_holds h ON h.item_id = i.epic_id
+      WHERE s.project_key = ? AND (s.held = 1 OR COALESCE(h.held,0) = 1)`,
+      )
+      .get(before.item_id, before.project_key);
+    if (held) throw new ToolError('conflict', 'Worker starts are held for this project or epic.');
+    const selected = this.machineConfig(read(w), before.machine_id);
+    w.update('dispatches', id, {
+      state: 'starting',
+      runner_id: runner,
+      claim_request_hash: requestHash,
+      lease_token_hash: hash(token),
+      lease_until: new Date(Date.parse(w.now) + LEASE_MS).toISOString(),
+    });
+    const after = dispatch(read(w), id);
+    changed(w, before, after, 'Runner claimed dispatch');
+    return {
+      dispatch: view(after),
+      lease_token: token,
+      machine: selected,
+      workspace: workspace(read(w), after),
+    };
+  },
+  machineConfig(r: ReadContext, id: string | null) {
+    const row = machine(r, id);
+    return (
+      row && {
+        id: row.id,
+        name: row.name,
+        kind: row.kind,
+        config: JSON.parse(row.config_json) as Record<string, unknown>,
+      }
+    );
+  },
+  state(
+    w: WriteContext,
+    id: string,
+    token: string,
+    next: string,
+    reason?: string,
+    observedAt?: string,
+  ) {
+    const before = active(w, id, token);
+    const allowed: Record<string, string[]> = {
+      starting: ['working', 'waiting', 'parked', 'stalled', 'ending'],
+      working: ['waiting', 'parked', 'stalled', 'ending'],
+      waiting: ['working', 'parked', 'stalled', 'ending'],
+      parked: ['starting', 'working', 'ending'],
+      stalled: ['working', 'waiting', 'parked', 'ending'],
+      ending: [],
+    };
+    if (before.state === next) return { dispatch: view(before) };
+    if (!allowed[before.state]?.includes(next))
+      throw new ToolError('conflict', 'That worker state transition is not allowed.');
+    w.update('dispatches', id, {
+      state: next,
+      reason: reason ?? before.reason,
+      state_observed_at: laterOrNow(observedAt, w.now),
+    });
+    const after = dispatch(read(w), id);
+    changed(w, before, after, 'Runner reported worker state');
+    return { dispatch: view(after) };
+  },
+  output(
+    w: WriteContext,
+    id: string,
+    token: string,
+    sequence: number,
+    text: string,
+    observedAt?: string,
+  ) {
+    const before = active(w, id, token);
+    const masked = sanitizeAgentText(text, (value) => w.maskAgentText(value));
+    const digest = hash(masked);
+    if (sequence <= before.output_sequence) {
+      if (sequence === before.output_sequence && digest === before.output_hash)
+        return { acknowledged_sequence: sequence, version: before.version };
+      throw new ToolError('conflict', 'Output sequence was already recorded with different text.');
+    }
+    if (sequence !== before.output_sequence + 1)
+      throw new ToolError('conflict', 'Send the next output sequence.');
+    w.update('dispatches', id, {
+      last_output: masked,
+      last_output_at: laterOrNow(observedAt, w.now),
+      output_sequence: sequence,
+      output_hash: digest,
+    });
+    const after = dispatch(read(w), id);
+    changed(w, before, after, 'Runner reported worker output');
+    return { acknowledged_sequence: sequence, version: after.version };
+  },
+  session(
+    w: WriteContext,
+    id: string,
+    token: string,
+    input: {
+      agent: string;
+      model?: string | null;
+      acp_session_id: string;
+      mcp_session_id?: string | null;
+      run_id?: string | null;
+    },
+  ) {
+    const before = active(w, id, token);
+    if (input.run_id && before.run_id && input.run_id !== before.run_id)
+      throw new ToolError('conflict', 'The dispatch is bound to another run.');
+    if (input.run_id) {
+      const run = w.db.sqlite.prepare('SELECT item_id FROM runs WHERE id = ?').get(input.run_id) as
+        { item_id: string } | undefined;
+      if (!run || run.item_id !== before.item_id)
+        throw new ToolError('conflict', 'The run does not belong to this dispatch item.');
+    }
+    const existing = w.db.sqlite
+      .prepare(
+        'SELECT * FROM worker_sessions WHERE dispatch_id = ? AND ended_at IS NULL ORDER BY started_at DESC LIMIT 1',
+      )
+      .get(id) as
+      | { id: string; agent: string; acp_session_id: string | null; mcp_session_id: string | null }
+      | undefined;
+    if (
+      existing?.acp_session_id === input.acp_session_id &&
+      existing.agent === input.agent &&
+      existing.mcp_session_id === (input.mcp_session_id ?? null)
+    )
+      return {
+        session: { id: existing.id, dispatch_id: id, acp_session_id: existing.acp_session_id },
+      };
+    if (existing)
+      w.update('worker_sessions', existing.id, { ended_at: w.now, end_reason: 'replaced' });
+    const sessionId = newId('ws');
+    w.insert('worker_sessions', {
+      id: sessionId,
+      dispatch_id: id,
+      agent: input.agent,
+      model: input.model ?? null,
+      acp_session_id: input.acp_session_id,
+      mcp_session_id: input.mcp_session_id ?? null,
+      started_at: w.now,
+    });
+    w.update('dispatches', id, {
+      agent: input.agent,
+      model: input.model ?? null,
+      run_id: input.run_id ?? before.run_id,
+    });
+    const after = dispatch(read(w), id);
+    changed(w, before, after, 'Runner bound worker session');
+    return {
+      session: { id: sessionId, dispatch_id: id, acp_session_id: input.acp_session_id },
+      dispatch: view(after),
+    };
+  },
+  end(
+    w: WriteContext,
+    id: string,
+    token: string,
+    input: {
+      outcome: string;
+      reason: string;
+      observed_at?: string;
+      usage?: Record<string, unknown> | null;
+      cost_usd?: number | null;
+    },
+  ) {
+    const before = active(w, id, token);
+    const endedAt = laterOrNow(input.observed_at, w.now);
+    const session = w.db.sqlite
+      .prepare(
+        'SELECT id FROM worker_sessions WHERE dispatch_id = ? AND ended_at IS NULL ORDER BY started_at DESC LIMIT 1',
+      )
+      .get(id) as { id: string } | undefined;
+    if (session)
+      w.update('worker_sessions', session.id, {
+        ended_at: endedAt,
+        end_reason: input.outcome,
+        usage_json: input.usage ? JSON.stringify(input.usage) : null,
+      });
+    w.update('dispatches', id, {
+      state: 'ended',
+      end_reason: w.maskAgentText(input.reason),
+      end_outcome: input.outcome,
+      ended_at: endedAt,
+      cost_usd: input.cost_usd ?? null,
+      lease_until: endedAt,
+    });
+    const after = dispatch(read(w), id);
+    changed(w, before, after, 'Runner ended dispatch');
+    return {
+      dispatch: view(after),
+      cleanup_state: after.box_name && after.box_state !== 'deleted' ? 'pending' : 'none',
+      restarts: 0,
+    };
+  },
+  heartbeat(
+    w: WriteContext,
+    input: {
+      runner_id: string;
+      machines: { id: string; state: string; facts: Record<string, unknown> }[];
+      workers: {
+        dispatch_id: string;
+        lease_token: string;
+        process_state: string;
+        turn_state: string;
+        last_output?: string;
+        last_output_at?: string;
+        last_write_at?: string;
+      }[];
+    },
+  ) {
+    const machines = input.machines.map((observation) => {
+      const row = machine(read(w), observation.id);
+      if (!row) return { id: observation.id, accepted: false, code: 'not_found' };
+      w.update('worker_machines', row.id, {
+        state: observation.state,
+        facts_json: JSON.stringify({
+          ...observation.facts,
+          version:
+            observation.facts.version === undefined
+              ? undefined
+              : w.maskAgentText(String(observation.facts.version)),
+        }),
+        last_seen: w.now,
+      });
+      const project = w.db.sqlite
+        .prepare('SELECT project_key FROM worker_machines WHERE id = ?')
+        .get(row.id) as { project_key: string | null };
+      machineChanged(w, row, project.project_key);
+      return { id: observation.id, accepted: true };
+    });
+    const workers = input.workers.map((observation) => {
+      try {
+        const before = claimed(read(w), observation.dispatch_id, observation.lease_token, true);
+        if (before.runner_id !== input.runner_id)
+          throw new ToolError('forbidden', 'This runner does not hold the dispatch.');
+        const until = new Date(Date.parse(w.now) + LEASE_MS).toISOString();
+        w.update('dispatches', before.id, {
+          process_state: observation.process_state,
+          turn_state: observation.turn_state,
+          last_output:
+            observation.last_output === undefined
+              ? before.last_output
+              : sanitizeAgentText(observation.last_output, (value) => w.maskAgentText(value)),
+          last_output_at: observation.last_output_at
+            ? laterOrNow(observation.last_output_at, w.now)
+            : before.last_output_at,
+          last_write_at: observation.last_write_at
+            ? laterOrNow(observation.last_write_at, w.now)
+            : before.last_write_at,
+          lease_until: until,
+        });
+        changed(w, before, dispatch(read(w), before.id), 'Runner reported worker heartbeat');
+        return { dispatch_id: before.id, accepted: true, lease_until: until };
+      } catch (error) {
+        if (!(error instanceof ToolError)) throw error;
+        return { dispatch_id: observation.dispatch_id, accepted: false, code: error.code };
+      }
+    });
+    return { accepted: true, observed_at: w.now, machines, workers, instructions: [] as object[] };
+  },
+  messages(r: ReadContext, id: string, token: string) {
+    claimed(r, id, token);
+    const rows = r.db.sqlite
+      .prepare(
+        "SELECT id, `from`, body, created_at FROM worker_messages WHERE dispatch_id = ? AND state = 'queued' ORDER BY created_at, id LIMIT 50",
+      )
+      .all(id) as { id: string; from: string; body: string; created_at: string }[];
+    return { messages: rows };
+  },
+  acknowledge(w: WriteContext, id: string, token: string, ack: string[]) {
+    const before = active(w, id, token);
+    let didChange = false;
+    for (const messageId of ack) {
+      const row = w.db.sqlite
+        .prepare('SELECT state FROM worker_messages WHERE id = ? AND dispatch_id = ?')
+        .get(messageId, id) as { state: string } | undefined;
+      if (!row) throw new ToolError('not_found', 'No message for this dispatch has that ID.');
+      if (row.state === 'queued') {
+        w.update('worker_messages', messageId, { state: 'delivered' });
+        didChange = true;
+      }
+    }
+    if (didChange) changed(w, before, dispatch(read(w), id), 'Runner acknowledged worker message');
+    return this.messages(read(w), id, token);
+  },
+  boxEvent(
+    w: WriteContext,
+    id: string,
+    token: string,
+    input: { event: string; box_name: string; provider: string; observed_at?: string },
+  ) {
+    const before = dispatch(read(w), id);
+    if (
+      !before.lease_token_hash ||
+      !timingSafeEqual(
+        Buffer.from(before.lease_token_hash, 'hex'),
+        Buffer.from(hash(token), 'hex'),
+      ) ||
+      (before.state === 'ended'
+        ? !before.ended_at || Date.parse(w.now) - Date.parse(before.ended_at) > 24 * 60 * 60_000
+        : !before.lease_until || before.lease_until <= w.now)
+    )
+      throw new ToolError('forbidden', 'This runner does not hold the box report lease.');
+    if (
+      input.box_name !== `docket-${id}` ||
+      (before.box_name && before.box_name !== input.box_name)
+    )
+      throw new ToolError('forbidden', 'Only the dispatch-owned box can be reported.');
+    const selected = machine(read(w), before.machine_id);
+    if (
+      !selected ||
+      selected.kind !== 'box' ||
+      (JSON.parse(selected.config_json) as { provider?: string }).provider !== input.provider
+    )
+      throw new ToolError('conflict', 'This dispatch has no matching box provider.');
+    if ((input.event === 'created' || input.event === 'failed') && !before.box_name)
+      w.update('dispatches', id, {
+        box_name: input.box_name,
+        box_state: input.event,
+        box_observed_at: laterOrNow(input.observed_at, w.now),
+      });
+    else if (!before.box_name)
+      throw new ToolError('conflict', 'Report box creation before later events.');
+    else
+      w.update('dispatches', id, {
+        box_state: input.event,
+        box_observed_at: laterOrNow(input.observed_at, w.now),
+      });
+    const after = dispatch(read(w), id);
+    changed(w, before, after, `Runner reported box ${input.event}`);
+    return {
+      box: {
+        dispatch_id: id,
+        name: input.box_name,
+        state: input.event,
+        observed_at: laterOrNow(input.observed_at, w.now),
+      },
+      cleanup_state: input.event === 'deleted' ? 'complete' : 'pending',
+    };
+  },
+};
