@@ -82,8 +82,9 @@ describe('the Problems rows (decision 37)', () => {
     );
     const row = document.querySelector('[data-problem="future_problem_kind"]') as HTMLElement;
     expect(row).toBeTruthy();
+    expect(within(row).getByText(radar().explanation!.what)).toBeTruthy();
     expect(
-      within(row).getByText('A newer server found a problem this tab does not name yet.'),
+      row.querySelector('[title="A newer server found a problem this tab does not name yet."]'),
     ).toBeTruthy();
     expect(within(row).getByRole('link', { name: 'Open the item' })).toBeTruthy();
   });

@@ -563,7 +563,7 @@ export function KindActions({ problem, place }: { problem: Problem; place: 'row'
     <>
       {problem.kind === 'unpushed_work' && <UnpushedOutcomes problem={problem} />}
       {problem.kind === 'idle_ticket' && <IdleActions problem={problem} />}
-      {m.actions.map((a) =>
+      {m?.actions.map((a) =>
         a.kind === 'link' ? (
           place === 'banner' && a.banner ? null : (
             <Link key={a.label} className="btn sm" to={a.to(problem)}>
@@ -590,8 +590,8 @@ export function ProblemRow({ problem, workspace }: { problem: Problem; workspace
       data-problem-id={problem.id}
       data-who={e?.who}
     >
-      <div className={`ico sm ico-${m.tone}`} aria-hidden="true">
-        <Icon name={m.icon} />
+      <div className={`ico sm ico-${m?.tone ?? 'warn'}`} aria-hidden="true">
+        <Icon name={m?.icon ?? 'warning'} />
       </div>
       <div style={{ minWidth: 0 }}>
         {/* One line: the item, who acts, then the actions (they wrap below when they don't fit). */}
@@ -609,7 +609,7 @@ export function ProblemRow({ problem, workspace }: { problem: Problem; workspace
           <div className="row prob-acts">
             <KindActions problem={problem} place="row" />
             <ProblemActions problem={problem} place="row" />
-            <HelpLink anchor={m.help} />
+            {m && <HelpLink anchor={m.help} />}
           </div>
         </div>
         {e ? (

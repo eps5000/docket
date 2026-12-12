@@ -133,7 +133,7 @@ function ProblemBanner({ problem: p, focused }: { problem: Problem; focused: boo
   const title =
     p.kind === 'radar_conflict' && p.related.length === 0
       ? 'Out of date with main'
-      : PROBLEM_TITLES[p.kind];
+      : (PROBLEM_TITLES[p.kind] ?? 'Problem');
   return (
     <div
       className={`banner prob${focused ? ' focused' : ''}${p.acknowledged ? ' acked' : ''}`}

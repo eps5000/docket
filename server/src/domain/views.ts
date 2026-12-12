@@ -2304,6 +2304,12 @@ export function createViewsService(
     }
     const result: NeedsYouResponse = {
       ...view,
+      // The agent signal is already present in handled_by_others. Keep its
+      // new kind out of the older Problems surfaces, whose open tabs may have
+      // a fixed kind-to-row table from an earlier web bundle.
+      problems: view.problems.filter((problem) => problem.kind !== 'stalled_chain'),
+      agent_problems: view.agent_problems?.filter((problem) => problem.kind !== 'stalled_chain'),
+      acknowledged: view.acknowledged?.filter((problem) => problem.kind !== 'stalled_chain'),
       next_to_start,
       owner_actions: [
         ...(routed.owner_actions ?? []).map((row) => ({
@@ -3296,7 +3302,10 @@ export function createViewsService(
         })),
         run_instructions: runInstructions(r.db, row.id),
         // Decision 37: the item's open problems for its banner, and proposals about the item.
-        problems: itemProblemsOf((rollupScope ?? problemSet(r, row.project_key)).all, row.id),
+        problems: itemProblemsOf(
+          (rollupScope ?? problemSet(r, row.project_key)).all,
+          row.id,
+        ).filter((problem) => problem.kind !== 'stalled_chain'),
         resolutions: openResolutions(r.db, new Set([row.id])).filter((x) => x.problem_id === null),
         // Decision 45: what its parked lead waits for, and the parked runs it would free.
         ...waitOf(r, row.id, index),

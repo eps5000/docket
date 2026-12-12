@@ -506,7 +506,7 @@ A ticket's critical-path link opens its epic's Map tab. A loose ticket's link op
 
 ### 6.3 Ticket and epic (`/items/:id`)
 
-An open epic with a stalled chain shows the same words above its tabs in the roll-up, even when it has no other roll-up rows. The item banner describes `stalled_chain` as a problem for its producer or the coordinator; it adds no owner ask.
+An open epic with a stalled chain shows the same words above its tabs in the roll-up, even when it has no other roll-up rows. Its producer or the coordinator sees the signal in Handled by others; it adds no owner ask or item problem banner.
 
 When an engine write group is enabled, the owner API pins a manual `PATCH /api/items/:id` status only if it disagrees with computed facts. A definition-permitted move such as standalone Planning to Ready stays unpinned and follows later events. `DELETE /api/items/:id/status-pin` clears it and lets the engine reconcile the stored status in the same mutation. DKT-263 owns the screen control and the disagreement display.
 

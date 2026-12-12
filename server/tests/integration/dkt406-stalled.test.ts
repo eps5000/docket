@@ -183,10 +183,22 @@ describe('DKT-406 stalled chains', () => {
     expect(needs.handled_by_others).toContainEqual(
       expect.objectContaining({ kind: 'stalled_chain', resolver: 'producer' }),
     );
-    expect(needs.owner_actions?.some((row) => row.kind === 'stalled_chain')).toBe(false);
+    expect(needs.owner_actions).not.toContainEqual(
+      expect.objectContaining({ kind: 'stalled_chain' }),
+    );
     for (const rows of [needs.problems, needs.agent_problems ?? [], needs.acknowledged ?? []]) {
       expect(rows.some((problem) => problem.kind === 'stalled_chain')).toBe(false);
     }
+
+    d.clock.advance(HANDLING_LIMIT_MS.stalled_chain + 60_000);
+    const agedResponse = await d.server.request('/api/needs-you?scope=RCP');
+    expect(agedResponse.status).toBe(200);
+    const aged = (await agedResponse.json()) as NeedsYouResponse;
+    expect(aged.handled_by_others).toContainEqual(
+      expect.objectContaining({ kind: 'stalled_chain', resolver: 'coordinator', escalated: true }),
+    );
+    expect(aged.problems.some((problem) => problem.kind === 'stalled_chain')).toBe(false);
+    expect(aged.agent_problems?.some((problem) => problem.kind === 'stalled_chain')).toBe(false);
 
     const detailResponse = await d.server.request(`/api/items/${first}`);
     expect(detailResponse.status).toBe(200);
