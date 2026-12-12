@@ -52,8 +52,8 @@ test('quiet lead clock on Work, Map, and item surfaces in both themes', async ({
   });
   await fixture(page);
 
-  await page.goto('/work?layout=board');
-  const card = page.locator('a.tcard[data-item="RCP-17"]');
+  await page.goto('/work?layout=list');
+  const card = page.locator('[data-layout="list"] tr.clickrow').filter({ hasText: 'RCP-17' });
   const clock = card.locator('[data-quiet-lead]');
   await expect(clock).toHaveCount(1);
   await expect(clock).toHaveAttribute(
@@ -63,11 +63,7 @@ test('quiet lead clock on Work, Map, and item surfaces in both themes', async ({
   await expect(card).toHaveAccessibleName(/Quiet lead/);
   await clock.hover();
   await expect(clock).toHaveAttribute('title', /Quiet lead · silent/);
-  await card.focus();
-  await expect
-    .poll(() => clock.evaluate((el) => getComputedStyle(el, '::after').content))
-    .toContain('Quiet lead');
-  await expectAxeClean(page, 'quiet lead on Work', { include: '[data-layout="board"]' });
+  await expectAxeClean(page, 'quiet lead on Work', { include: '[data-layout="list"]' });
   if (out) {
     mkdirSync(out, { recursive: true });
     for (const theme of ['light', 'dark'] as const) {

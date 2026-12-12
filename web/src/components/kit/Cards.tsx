@@ -381,11 +381,17 @@ export function EpicCard({
   );
   if (matched)
     signals.unshift({ key: 'matched', text: `${matched.count} ${matched.word}`, tone: 'info' });
-  const description = epic.rollup
-    ? rollupDescription(epic.rollup)
-    : signals
-        .map((signal) => `${signal.text}${signal.detail ? ` (${signal.detail})` : ''}`)
-        .join('; ');
+  const describedSignals = epic.rollup
+    ? signals.filter(
+        (signal) => !['for-you', 'problems', 'waits', 'not-ready'].includes(signal.key),
+      )
+    : signals;
+  const description = [
+    ...(epic.rollup ? [rollupDescription(epic.rollup)] : []),
+    ...describedSignals.map(
+      (signal) => `${signal.text}${signal.detail ? ` (${signal.detail})` : ''}`,
+    ),
+  ].join('; ');
 
   useLayoutEffect(() => {
     const line = lineRef.current;

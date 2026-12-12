@@ -43,9 +43,7 @@ describe('DKT-403 epic-level Work read', () => {
       expect(await work(`layout=${layout}&level=tickets`)).toEqual(omitted);
       expect(omitted.items).toHaveLength(2);
       const legacyEpics = await work(`layout=${layout}&filter_target=epics`);
-      expect(await work(`layout=${layout}&filter_target=epics&level=tickets`)).toEqual(
-        legacyEpics,
-      );
+      expect(await work(`layout=${layout}&filter_target=epics&level=tickets`)).toEqual(legacyEpics);
       expect(legacyEpics.filter_counts.quick.active).toBe(1);
     }
     for (const layout of ['board', 'list'] as const) {

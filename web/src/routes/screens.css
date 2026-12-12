@@ -417,7 +417,7 @@
   width: min(100%, 300px);
   border-left-color: var(--ink-3);
 }
-.tl .epic-board {
+.tl .board.epic-board {
   grid-template-columns: repeat(6, minmax(0, 1fr));
 }
 .tl .epic-board .col {

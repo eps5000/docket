@@ -54,7 +54,7 @@ export function EpicBoard({ epics }: { epics: readonly EpicCardData[] }) {
         const cap = status === 'done' ? 3 : 5;
         return (
           <section className="col" key={status} aria-label={STATUS_LABELS[status]}>
-            <i className={`colrule sb-${status}`} aria-hidden="true" />
+            <i className={`colrule sb-${status}`} data-colrule={status} aria-hidden="true" />
             <div className="colh">
               <h3 className="colname">{STATUS_LABELS[status]}</h3>
               <span>{cards.length}</span>
