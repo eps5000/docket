@@ -71,3 +71,29 @@ it('opens one compact batch with the owning ticket, step and prerequisite', asyn
   expect(within(section).getByText('Install the sync helper.')).toBeTruthy();
   expect(within(section).getByText(/Waits for: DKT-206 to clear/)).toBeTruthy();
 });
+
+it('groups the coming batch under its epic and the project No epic group', async () => {
+  render(
+    <MemoryRouter>
+      <OwnerStepsAhead
+        batch={{
+          count: 2,
+          queued: 2,
+          in_progress: 0,
+          rows: [
+            { ...row, epic: { id: 'DKT-398', title: 'Epic oversight' } },
+            {
+              ...row,
+              key: 'DKT-194/host_install/other',
+              item_id: 'DKT-194',
+              epic: { group: 'no-epic', project: 'DKT' },
+            },
+          ],
+        }}
+      />
+    </MemoryRouter>,
+  );
+  await userEvent.click(screen.getByRole('button', { name: /Coming up for you/ }));
+  expect(screen.getByRole('heading', { name: 'DKT-398 · Epic oversight' })).toBeTruthy();
+  expect(screen.getByRole('heading', { name: 'No epic · DKT' })).toBeTruthy();
+});

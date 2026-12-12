@@ -133,6 +133,7 @@ test('a real-length question: card and dialog at both sizes, axe, the recommenda
     await page.goto('/');
     const row = page.locator('[data-row="question"][data-item="RCP-17"]');
     await expect(row).toContainText(LONG.question.slice(0, 40));
+    await expect(row.locator('xpath=ancestor::*[@data-needs-epic-group][1]')).toBeVisible();
     await expect(row.locator('.q-rec')).toContainText('Use their usual portions');
     await row.scrollIntoViewIfNeeded();
     await shoot(page, `card-${vp.name}`);
@@ -154,6 +155,8 @@ test('a real-length question: card and dialog at both sizes, axe, the recommenda
   // Technical details stay collapsed until asked for.
   await page.setViewportSize({ width: 1440, height: 900 });
   const row = page.locator('[data-row="question"][data-item="RCP-17"]');
+  const group = row.locator('xpath=ancestor::*[@data-needs-epic-group][1]');
+  const beforeGroupCount = Number(await group.getAttribute('data-count'));
   await row.getByRole('button', { name: answerName }).click();
   const dialog = page.getByRole('dialog');
   await expect(dialog.getByText('dec_01JB7Q')).toBeHidden();
@@ -169,6 +172,7 @@ test('a real-length question: card and dialog at both sizes, axe, the recommenda
   const posted = toast(page, 'Answer posted to RCP-17. Delivery is pending.');
   await expect(posted).toBeVisible();
   await expect(row).toHaveCount(0);
+  await expect(group).toHaveAttribute('data-count', String(beforeGroupCount - 1));
 
   // Undo puts the question back, unread and unanswered.
   await posted.getByRole('button', { name: 'Undo' }).click();
