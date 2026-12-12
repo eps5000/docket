@@ -151,8 +151,13 @@ function queueWakeTurn(w: WriteContext, chatId: string, rows: WakeRow[], state: 
   }
 }
 
-function joinPendingTurn(w: WriteContext, chatId: string, state: WakeState): void {
-  if (state.joining.has(chatId)) return;
+function joinPendingTurn(
+  w: WriteContext,
+  chatId: string,
+  projectKey: string | null | undefined,
+  state: WakeState,
+): void {
+  if (state.joining.has(chatId) || !projectKey || projectPause(w.db, projectKey)) return;
   const rows = w.db.sqlite
     .prepare(
       'SELECT * FROM chat_wakes WHERE chat_id = ? AND turn_id IS NULL ORDER BY at,event_cursor',
@@ -195,7 +200,7 @@ export function projectWakeEvent(w: WriteContext, input: EventInput, cursor: num
     for (const ref of input.objects ?? []) {
       if (ref.kind === 'chat' && ref.id.startsWith('ch_e_')) {
         state.hosted.delete(ref.id.slice(5));
-        joinPendingTurn(w, ref.id, state);
+        joinPendingTurn(w, ref.id, input.project_key, state);
       }
     }
     return;

@@ -148,9 +148,14 @@ it('holds a pending wake through a project pause and queues it after resume', ()
   server.clock.advance(60_000);
   expect(flushDueWakes(server.runtime.write)).toBe(0);
   expect(turns()).toHaveLength(0);
+  server.runtime.write.run({ actor: OWNER_ACTOR, operation: 'test.owner-message', args: {} }, (w) =>
+    queueTurn(w, 'ch_e_RCP-1', { type: 'owner_message', message_id: 'cm_owner' }),
+  );
+  expect(wakes()[0]!.turn_id).toBeNull();
   db.prepare("UPDATE decision_records SET status = 'withdrawn' WHERE id = 'dec_pause'").run();
-  expect(flushDueWakes(server.runtime.write)).toBe(1);
+  expect(flushDueWakes(server.runtime.write)).toBe(0);
   expect(turns()).toHaveLength(1);
+  expect(wakes()[0]!.turn_id).toBe(turns()[0]!.id);
 });
 
 it('batches with fake clock at 60 seconds quiet or 2 minutes maximum and caps turns per hour', () => {
