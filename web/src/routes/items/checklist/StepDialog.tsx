@@ -13,7 +13,7 @@ import {
 import { apiClient } from '../../../app/queryClient';
 import { isConflict, queryKeys } from '../../../lib/api';
 import { formatStamp, isoTitle } from '../../../lib/format';
-import { showToast, toastSuccess, withWarnings } from '../../../lib/undo';
+import { showErrorToast, toastSuccess, withWarnings } from '../../../lib/undo';
 import { Markdown } from '../../shared/Markdown';
 import { ConflictCallout, SAVED_MESSAGE } from '../InlineEdit';
 
@@ -224,7 +224,7 @@ export function StepDialog({
         await queryClient.invalidateQueries({ queryKey: queryKeys.item(itemId) });
         return false;
       }
-      showToast(err instanceof Error && err.message ? err.message : 'Couldn’t save. Try again.');
+      showErrorToast(err, 'Couldn’t save. Try again.');
       return false;
     }
   };

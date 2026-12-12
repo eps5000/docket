@@ -22,7 +22,7 @@ import { useBreadcrumb } from '../../app/ShellState';
 import { queryKeys } from '../../lib/api';
 import { formatStamp, isoTitle } from '../../lib/format';
 import { paths } from '../../lib/paths';
-import { runOwnerMutation, showToast } from '../../lib/undo';
+import { runOwnerMutation, showErrorToast } from '../../lib/undo';
 import { DocumentViewer } from '../dialogs/DocumentViewer';
 import { LinkText } from '../shared/LinkText';
 import {
@@ -432,7 +432,7 @@ function StaleCallout({ data }: { data: ReviewResponse }) {
       );
       await queryClient.invalidateQueries({ queryKey: queryKeys.all });
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Couldn’t ask for a fresh packet. Try again.');
+      showErrorToast(err, 'Couldn’t ask for a fresh packet. Try again.');
     } finally {
       setBusy(false);
     }

@@ -19,7 +19,7 @@ vi.mock('../../app/queryClient', () => ({
     'questions.dismiss': mocks.dismiss,
   },
 }));
-vi.mock('../../lib/undo', () => ({ toastSuccess: mocks.success, showToast: mocks.error }));
+vi.mock('../../lib/undo', () => ({ toastSuccess: mocks.success, showErrorToast: mocks.error }));
 
 const handle = 'A'.repeat(43);
 const response = {
@@ -161,7 +161,10 @@ describe('owner successor picker', () => {
     await user.click(dialog.getByRole('button', { name: /Confirm implementation agent · run_1/ }));
     await waitFor(() =>
       expect(mocks.error).toHaveBeenCalledWith(
-        'That candidate is no longer available. Refresh the list.',
+        expect.objectContaining({
+          message: 'That candidate is no longer available. Refresh the list.',
+        }),
+        'Could not confirm this successor.',
       ),
     );
   });

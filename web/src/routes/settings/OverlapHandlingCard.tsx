@@ -6,8 +6,7 @@ import { QueryState } from '../../app/QueryState';
 import { apiClient } from '../../app/queryClient';
 import { HelpLink } from '../../help/HelpLink';
 import { queryKeys } from '../../lib/api';
-import { runOwnerMutation, showToast } from '../../lib/undo';
-import { errorText } from '../agent-files/install-common';
+import { runOwnerMutation, showErrorToast } from '../../lib/undo';
 import { OVERLAP_HANDLING_TEXT } from '../shared/sharedChanges';
 
 /**
@@ -44,7 +43,7 @@ export function OverlapHandlingCard() {
       );
       await qc.invalidateQueries({ queryKey: queryKeys.overlapHandling() });
     } catch (err) {
-      showToast(errorText(err));
+      showErrorToast(err);
     } finally {
       setPending(null);
     }

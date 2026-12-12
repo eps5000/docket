@@ -7,8 +7,7 @@ import { QueryState } from '../../app/QueryState';
 import { HelpLink } from '../../help/HelpLink';
 import { queryKeys } from '../../lib/api';
 import { formatAgo, isoTitle, pausedMark } from '../../lib/format';
-import { showToast } from '../../lib/undo';
-import { errorText } from '../agent-files/install-common';
+import { showToast, showErrorToast } from '../../lib/undo';
 import { USAGE_SOURCE_NOTE, USAGE_SOURCE_OFF_NOTE, USAGE_SOURCE_TITLE } from '../usage/usageText';
 import '../usage/usage.css';
 
@@ -51,7 +50,7 @@ export function UsageSourceCard({ projects }: { projects: SettingsResponse['proj
       ]);
       return true;
     } catch (err) {
-      showToast(errorText(err));
+      showErrorToast(err);
       return false;
     }
   };

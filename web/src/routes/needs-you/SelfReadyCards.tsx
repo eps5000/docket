@@ -8,8 +8,7 @@ import { HelpLink } from '../../help/HelpLink';
 import { queryKeys } from '../../lib/api';
 import { formatDay, isoTitle } from '../../lib/format';
 import { paths } from '../../lib/paths';
-import { runOwnerMutation, showToast } from '../../lib/undo';
-import { errorText } from '../agent-files/install-common';
+import { runOwnerMutation, showErrorToast } from '../../lib/undo';
 
 /**
  * Self-readied tickets (DKT-60 FR-306; UI_SPEC §6.1): a ticket added to its
@@ -41,7 +40,7 @@ function SelfReadyCard({ row: r }: { row: SelfReadiedRow }) {
     try {
       return await runOwnerMutation(fn, { success, refetch: [queryKeys.all] });
     } catch (err) {
-      showToast(errorText(err));
+      showErrorToast(err);
       return null;
     } finally {
       setBusy(false);
@@ -214,7 +213,7 @@ export function AcknowledgeSelfReady({ id }: { id: string }) {
         { success: `Acknowledged ${id}.`, refetch: [queryKeys.all] },
       );
     } catch (err) {
-      showToast(errorText(err));
+      showErrorToast(err);
     } finally {
       setBusy(false);
       await qc.invalidateQueries({ queryKey: queryKeys.all });

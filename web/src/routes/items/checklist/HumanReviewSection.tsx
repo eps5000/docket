@@ -7,7 +7,7 @@ import { apiClient } from '../../../app/queryClient';
 import { queryKeys } from '../../../lib/api';
 import { paths } from '../../../lib/paths';
 import { plural } from '../../../lib/format';
-import { runOwnerMutation, showToast } from '../../../lib/undo';
+import { runOwnerMutation, showErrorToast } from '../../../lib/undo';
 import type { ItemKind } from '../ItemPage';
 import { AddRow } from './AddRow';
 import { HelpLink } from '../../../help/HelpLink';
@@ -58,7 +58,7 @@ export function HumanReviewSection({ kind, data }: { kind: ItemKind; data: ItemD
         { success: 'Added to human review.', refetch: [queryKeys.item(item.id)] },
       );
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Couldn’t add it. Try again.');
+      showErrorToast(err, 'Couldn’t add it. Try again.');
     }
     await refresh();
   };
@@ -126,7 +126,7 @@ function HumanReviewRow({
       const res = await runOwnerMutation(fn, { success, refetch: [queryKeys.item(itemId)] });
       if (res) setEditing(false);
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Couldn’t save. Try again.');
+      showErrorToast(err, 'Couldn’t save. Try again.');
     } finally {
       setBusy(false);
       await onChanged();

@@ -6,7 +6,7 @@ import { Button, Card, CardHeader, EmptyState } from '../../components/kit';
 import { apiClient } from '../../app/queryClient';
 import { queryKeys } from '../../lib/api';
 import { paths } from '../../lib/paths';
-import { runOwnerMutation, showToast } from '../../lib/undo';
+import { runOwnerMutation, showErrorToast } from '../../lib/undo';
 
 /** Rows shown before *View all N →* (UI_SPEC §6.1). */
 export const LOWER_CARD_ROWS = 3;
@@ -78,9 +78,7 @@ function CreateTestTicket({ hrId }: { hrId: string }) {
         void runOwnerMutation(() => apiClient['deferred.followUp']({ params: { hrId } }), {
           success: (r) => `Created test ticket ${r.item.id} in Inbox.`,
         })
-          .catch((err: unknown) =>
-            showToast(err instanceof Error ? err.message : 'Couldn’t create it. Try again.'),
-          )
+          .catch((err: unknown) => showErrorToast(err, 'Couldn’t create it. Try again.'))
           .finally(() => {
             setBusy(false);
             void queryClient.invalidateQueries({ queryKey: queryKeys.all });

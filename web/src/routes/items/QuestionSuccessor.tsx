@@ -5,7 +5,7 @@ import { Button, Dialog, DialogCancel } from '../../components/kit';
 import { apiClient } from '../../app/queryClient';
 import { queryKeys } from '../../lib/api';
 import { formatClock, isoTitle } from '../../lib/format';
-import { showToast, toastSuccess } from '../../lib/undo';
+import { showErrorToast, toastSuccess } from '../../lib/undo';
 
 type Candidate = RouteResult<'questionSuccessors.list'>['candidates'][number];
 
@@ -51,7 +51,7 @@ export function QuestionSuccessor({
       setMootOpen(false);
       setMootReason('');
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Could not mark this answer moot.');
+      showErrorToast(err, 'Could not mark this answer moot.');
     } finally {
       setBusy(false);
       await Promise.all([
@@ -150,7 +150,7 @@ export function QuestionSuccessor({
       setOpen(false);
       setSelected(null);
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Could not confirm this successor.');
+      showErrorToast(err, 'Could not confirm this successor.');
     } finally {
       setBusy(false);
       await Promise.all([

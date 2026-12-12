@@ -6,7 +6,7 @@ import { Button, IconButton } from '../../components/kit';
 import { apiClient } from '../../app/queryClient';
 import { queryKeys } from '../../lib/api';
 import { paths } from '../../lib/paths';
-import { runOwnerMutation, showToast } from '../../lib/undo';
+import { runOwnerMutation, showErrorToast } from '../../lib/undo';
 import { SplitDialog } from './SplitItem';
 
 /**
@@ -172,7 +172,7 @@ function CancelConfirm({ data, onDone }: { data: ItemDetailResponse; onDone: () 
       if (res) await queryClient.invalidateQueries({ queryKey: queryKeys.all });
       onDone();
     } catch (err) {
-      showToast(err instanceof Error && err.message ? err.message : 'Couldn’t cancel. Try again.');
+      showErrorToast(err, 'Couldn’t cancel. Try again.');
       setBusy(false);
     }
   };

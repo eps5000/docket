@@ -7,6 +7,7 @@ import { savePatch } from './InlineEdit';
 vi.mock('../../app/queryClient', () => ({ apiClient: { 'items.patch': vi.fn() } }));
 vi.mock('../../lib/undo', () => ({
   showToast: vi.fn(),
+  showErrorToast: vi.fn(),
   toastSuccess: vi.fn(),
   withWarnings: (message: string) => message,
 }));
