@@ -281,15 +281,10 @@ describe('DKT-424 chat store and owner API', () => {
     await start();
     const plan = h!.server.runtime.db.sqlite
       .prepare(`EXPLAIN QUERY PLAN ${chatMessagesCursorSql}`)
-      .all(
-        'ch_a_RCP',
-        '2026-12-11T00:00:00.000Z',
-        '2026-12-11T00:00:00.000Z',
-        '2026-12-11T00:00:00.000Z',
-        'cm_old',
-        51,
-      ) as { detail: string }[];
-    expect(plan.some(({ detail }) => /chat_messages_page.*created_at</.test(detail))).toBe(true);
+      .all('ch_a_RCP', '2026-12-11T00:00:00.000Z', 'cm_old', 51) as { detail: string }[];
+    expect(plan.some(({ detail }) => /chat_messages_page.*\(created_at,id\)</.test(detail))).toBe(
+      true,
+    );
   });
 
   it('refuses owner secrets and masks and cuts agent output before storage', async () => {
