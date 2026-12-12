@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { WorkResponse } from '@docket/shared';
+import { epicEdges } from '../../src/domain/epic-edges.js';
+import { BlockIndex } from '../../src/domain/model.js';
 import { addProject, declareNone, forceStatus, startDomain, type Domain } from '../us1-helpers.js';
 
 let domain: Domain;
@@ -58,7 +60,7 @@ describe('DKT-403 epic-level Work read', () => {
     const second = item('Second epic', 'Epic');
     const child = item('First child', 'Task', first);
     const other = item('Second child', 'Task', second);
-    item('Loose task');
+    const loose = item('Loose task');
     const now = domain.clock.now().toISOString();
     domain.sql
       .prepare(
@@ -71,6 +73,30 @@ describe('DKT-403 epic-level Work read', () => {
     );
     link.run('lnk_work_direct', first, second, now, now);
     link.run('lnk_work_derived', other, child, now, now);
+    link.run('lnk_work_loose', loose, other, now, now);
+
+    const scoped = epicEdges(
+      domain.server.runtime.db,
+      { project: 'TST' },
+      {
+        targetEpics: [second],
+        index: new BlockIndex(domain.server.runtime.db),
+        derivedOnly: true,
+        includeNoEpic: true,
+      },
+    );
+    expect(scoped).toEqual([
+      expect.objectContaining({
+        from: 'no-epic:TST',
+        to: second,
+        ticket_pairs: [expect.objectContaining({ from: loose, to: other })],
+      }),
+    ]);
+    expect(
+      epicEdges(domain.server.runtime.db, { project: 'TST' }).some(
+        (edge) => edge.from === 'no-epic:TST',
+      ),
+    ).toBe(false);
 
     for (const layout of ['board', 'list', 'map'] as const) {
       const view = await work(`level=epics&layout=${layout}`);
@@ -87,6 +113,12 @@ describe('DKT-403 epic-level Work read', () => {
         expect.arrayContaining([
           expect.objectContaining({ from: first, to: second, derived: false }),
           expect.objectContaining({ from: second, to: first, derived: true }),
+          expect.objectContaining({
+            from: 'no-epic:TST',
+            to: second,
+            derived: true,
+            ticket_pairs: [expect.objectContaining({ from: loose, to: other })],
+          }),
         ]),
       );
       expect(view.filter_counts.quick.active, layout).toBe(3);

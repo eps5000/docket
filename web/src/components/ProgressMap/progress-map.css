@@ -277,6 +277,16 @@
   opacity: 0.55;
   stroke-dasharray: 4 3;
 }
+.tl .pm-edge.derived {
+  stroke-dasharray: 4 3;
+}
+.tl [data-layout='map'] .pm-edge.ok:not(.derived) {
+  stroke-dasharray: none;
+}
+
+.tl .work-map-links a {
+  text-decoration: underline;
+}
 .tl .pm-edge.hl {
   stroke: var(--brand);
   stroke-width: 2.5;

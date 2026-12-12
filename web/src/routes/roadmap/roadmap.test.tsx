@@ -48,6 +48,7 @@ interface Epic {
   substatus: string;
   next_owner: string | null;
   blockers: RoadmapRow['blockers']['items'];
+  derivedBlockers?: NonNullable<RoadmapRow['derived_blockers']>['items'];
   progress: { done: number; total: number };
   paused: boolean;
   held: boolean;
@@ -90,6 +91,14 @@ function baseState(): State {
       next_owner: 'implementer',
       progress: { done: 2, total: 6 },
       blockers: [{ id: 'DKT-1', title: 'Epic DKT-1', status: 'planning', satisfied_when: 'done' }],
+      derivedBlockers: [
+        {
+          id: 'DKT-1',
+          title: 'Epic DKT-1',
+          status: 'planning',
+          ticket_pairs: [{ from: 'DKT-10', to: 'GF-10', link_id: 'ticket-link', cleared: false }],
+        },
+      ],
     }),
     epic('DKT-2', {
       status: 'inbox',
@@ -132,6 +141,7 @@ function row(id: string): RoadmapRow {
       ? null
       : { phase: e.phase, substatus: e.substatus, next_owner: e.next_owner, next_action: null },
     blockers: { total: e.blockers.length, items: e.blockers },
+    derived_blockers: { total: e.derivedBlockers?.length ?? 0, items: e.derivedBlockers ?? [] },
     progress: { ...e.progress, active: 0, queued: 0, blocked: 0 },
     producer: { state: 'none' },
     paused: e.paused || state.pausedProjects.includes(projectOf(id)),
@@ -409,6 +419,8 @@ describe('Roadmap read (A1, P1, P4)', () => {
     expect(rowEl('DKT-1').textContent).toContain('0/3 tickets done');
     expect(rowEl('GF-1').textContent).toContain('Build · queued · implementer next');
     expect(rowEl('GF-1').textContent).toContain('Waits on: DKT-1 (until done)');
+    expect(rowEl('GF-1').textContent).toContain('through ticket links');
+    expect(rowEl('GF-1').textContent).toContain('DKT-10 → GF-10');
     expect(rowEl('GF-1').textContent).toContain('2/6 tickets done');
     expect(rowEl('DKT-2').textContent).toContain('Committed · Planning not started');
     expect(rowEl('GF-2').textContent).toContain('Paused · status pinned by you');

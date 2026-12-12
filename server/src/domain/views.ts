@@ -2852,10 +2852,14 @@ export function createViewsService(
           count,
           rollup: rollupFor(rollups, `no-epic:${project}`),
         }));
-        const epic_links = epicEdges(r.db, {
-          ...(input.scope !== 'all' ? { project: input.scope } : {}),
-          ...(input.epic ? { epic: input.epic } : {}),
-        });
+        const epic_links = epicEdges(
+          r.db,
+          {
+            ...(input.scope !== 'all' ? { project: input.scope } : {}),
+            ...(input.epic ? { epic: input.epic } : {}),
+          },
+          { includeNoEpic: true },
+        );
         return {
           layout: input.layout,
           items: [],

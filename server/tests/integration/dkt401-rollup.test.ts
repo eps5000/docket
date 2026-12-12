@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { addProject, declareNone, forceStatus, startDomain, type Domain } from '../us1-helpers.js';
 import { epicEdges } from '../../src/domain/epic-edges.js';
 import { ownerStepAction } from '../../src/domain/epic-rollup.js';
+import { BlockIndex } from '../../src/domain/model.js';
 
 let d: Domain;
 beforeEach(() => {
@@ -196,6 +197,22 @@ describe('DKT-401 epic roll-up', () => {
         }),
       ]),
     );
+    const scoped = epicEdges(
+      d.server.runtime.db,
+      {},
+      {
+        targetEpics: [epic],
+        index: new BlockIndex(d.server.runtime.db),
+      },
+    );
+    expect(scoped).toEqual([
+      expect.objectContaining({
+        from: otherEpic,
+        to: epic,
+        derived: true,
+        ticket_pairs: [expect.objectContaining({ from: outside, to: blocked })],
+      }),
+    ]);
     d.write(d.agent('codex', { label: 'fixture-producer' }), (w, s) =>
       s.evidence.addNote(w, { id: partial, text: 'Handled the remaining export.' }),
     );
