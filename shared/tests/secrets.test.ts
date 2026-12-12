@@ -1,6 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import { ToolError } from '../src/errors.js';
-import { assertNoSecrets, findSecret, scanForSecrets } from '../src/secrets.js';
+import { assertNoSecrets, findSecret, maskSecretLikeText, scanForSecrets } from '../src/secrets.js';
+
+describe('agent text masking', () => {
+  it('masks every secret-like value and a known token without changing ordinary text', () => {
+    const known = 'OWNER.SECRET.(ABC1234567890)';
+    const output = maskSecretLikeText(
+      `ordinary ${FAKE.sk} and ${FAKE.sk} and ${known.toLowerCase()}`,
+      { known: [known] },
+    );
+    expect(output).toBe('ordinary [masked secret] and [masked secret] and [masked secret]');
+  });
+});
 
 // Test values are assembled at runtime so no literal credential-shaped string
 // sits in the repository (and push protection never sees one).

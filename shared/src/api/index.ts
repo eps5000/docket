@@ -1,5 +1,6 @@
 /** The UI API contract: route schemas by group and the route table (tasks.md T044). */
 export * from './common.js';
+export * from './chats.js';
 export * from './compatibility.js';
 export * from './route.js';
 export * from './types.js';

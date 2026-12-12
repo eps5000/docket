@@ -2,7 +2,8 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { toStreamMessage } from '../../src/api/stream.js';
-import { sanitizeAgentText } from '../../src/domain/chats.js';
+import { chatsService, sanitizeAgentText } from '../../src/domain/chats.js';
+import { SYSTEM_ACTOR } from '../../src/domain/write.js';
 import { startHarness, type ContractHarness } from './harness.js';
 import { ORIGIN } from '../integration/harness.js';
 
@@ -14,6 +15,13 @@ afterEach(async () => {
 const start = async () => {
   h = await startHarness();
   return h.server;
+};
+type ChatTestBody = {
+  chat: { id: string; scope: string; status: string };
+  message: { id: string };
+  turn: { id: string; state: string };
+  messages: { id: string; body: string }[];
+  next_before: string | null;
 };
 const request = async (
   method: string,
@@ -29,8 +37,8 @@ const request = async (
   return {
     status: r.status,
     data: r.headers.get('content-type')?.includes('application/json')
-      ? ((await r.json()) as Record<string, any>)
-      : {},
+      ? ((await r.json()) as ChatTestBody)
+      : ({} as ChatTestBody),
   };
 };
 const advisorId = async () => {
@@ -77,23 +85,68 @@ describe('DKT-424 chat store and owner API', () => {
     expect(advisor.data.chat.scope).toBe('advisor');
     expect(epic.data.chat.scope).toBe('epic');
     const id = advisor.data.chat.id as string;
-    const first = await request('POST', `/api/chats/${id}/messages`, { body: 'first' });
-    const second = await request('POST', `/api/chats/${id}/messages`, { body: 'second' });
+    const browserGet = await h!.server.app.request(`${ORIGIN}/api/projects/RCP/chats/advisor`, {
+      headers: { origin: ORIGIN },
+    });
+    const cookie = browserGet.headers.get('set-cookie') ?? '';
+    const csrf = /docket_csrf=([^;]+)/.exec(cookie)?.[1] ?? '';
+    const tabHeaders = { origin: ORIGIN, cookie, 'x-docket-csrf': csrf };
+    const [first, second] = await Promise.all([
+      request('POST', `/api/chats/${id}/messages`, { body: 'first' }, tabHeaders),
+      request('POST', `/api/chats/${id}/messages`, { body: 'second' }, tabHeaders),
+    ]);
     expect(first.status).toBe(200);
     expect(second.status).toBe(200);
     expect(first.data.turn.id).toBe(second.data.turn.id);
     expect(second.data.message.id).not.toBe(first.data.message.id);
+    const messages = (await request('GET', `/api/chats/${id}/messages`)).data.messages;
+    expect(messages.map((m) => m.body).sort()).toEqual(['first', 'second']);
+    const storedTurn = h!.server.runtime.db.sqlite
+      .prepare('SELECT trigger_json FROM chat_turns WHERE id = ?')
+      .get(first.data.turn.id) as { trigger_json: string };
     expect(
-      (await request('GET', `/api/chats/${id}/messages`)).data.messages.map(
-        (m: { body: string }) => m.body,
-      ),
-    ).toEqual(['second', 'first']);
+      (JSON.parse(storedTurn.trigger_json) as { message_id: string }[]).map((t) => t.message_id),
+    ).toEqual(messages.map((m) => m.id).reverse());
     expect(
       (await request('DELETE', `/api/chats/${id}/messages/${second.data.message.id}`, {})).status,
     ).toBe(200);
     const stopped = await request('POST', `/api/chats/${id}/stop`, {});
     expect(stopped.status).toBe(200);
     expect(stopped.data.turn.state).toBe('interrupted');
+  });
+
+  it('queues the next turn when the current turn is running', async () => {
+    await start();
+    const id = await advisorId();
+    const first = await request('POST', `/api/chats/${id}/messages`, { body: 'first' });
+    const sql = h!.server.runtime.db.sqlite;
+    sql.prepare("UPDATE chat_turns SET state = 'running' WHERE id = ?").run(first.data.turn.id);
+    const second = await request('POST', `/api/chats/${id}/messages`, { body: 'second' });
+    expect(second.data.turn.id).not.toBe(first.data.turn.id);
+    const third = await request('POST', `/api/chats/${id}/messages`, { body: 'third' });
+    expect(third.data.turn.id).toBe(second.data.turn.id);
+    expect(
+      (await request('DELETE', `/api/chats/${id}/messages/${first.data.message.id}`, {})).status,
+    ).toBe(409);
+    expect(
+      (
+        sql
+          .prepare("SELECT count(*) AS n FROM chat_turns WHERE chat_id = ? AND state = 'queued'")
+          .get(id) as { n: number }
+      ).n,
+    ).toBe(1);
+    const stop = await request('POST', `/api/chats/${id}/stop`, {});
+    expect(stop.data.turn.id).toBe(first.data.turn.id);
+    expect(
+      (
+        sql.prepare('SELECT state FROM chat_turns WHERE id = ?').get(second.data.turn.id) as {
+          state: string;
+        }
+      ).state,
+    ).toBe('queued');
+    expect((await request('GET', '/api/projects/RCP/chats/advisor')).data.chat.status).toBe(
+      'queued',
+    );
   });
 
   it('requires browser CSRF and records browser or script provenance', async () => {
@@ -136,7 +189,7 @@ describe('DKT-424 chat store and owner API', () => {
       ).toBe(200);
     const latest = (await request('GET', '/api/projects/RCP/chats/advisor')).data;
     expect(latest.messages).toHaveLength(50);
-    expect(latest.messages[0].body).toBe('message 51');
+    expect(latest.messages[0]!.body).toBe('message 51');
     const old = (await request('GET', `/api/chats/${id}/messages?before=${latest.next_before}`))
       .data;
     expect(old.messages.map((m: { body: string }) => m.body)).toEqual(['message 1', 'message 0']);
@@ -154,6 +207,28 @@ describe('DKT-424 chat store and owner API', () => {
     expect(sanitized).toContain('[masked');
     expect(sanitized).toContain('[cut');
     expect(Buffer.byteLength(sanitized)).toBeLessThanOrEqual(32 * 1024);
+    const sent = await request('POST', `/api/chats/${id}/messages`, { body: 'hello' });
+    h!.server.runtime.db.sqlite
+      .prepare("UPDATE chat_turns SET state = 'running' WHERE id = ?")
+      .run(sent.data.turn.id);
+    const stored = h!.server.runtime.write.run(
+      { actor: SYSTEM_ACTOR, operation: 'test_agent_reply', args: {} },
+      (w) =>
+        chatsService.appendAgentText(
+          w,
+          id,
+          sent.data.turn.id,
+          `reply ${secret} ${'x'.repeat(33_000)}`,
+        ),
+    ).result;
+    expect(stored.body).toBe(sanitized);
+    expect(
+      (
+        h!.server.runtime.db.sqlite
+          .prepare('SELECT body FROM chat_messages WHERE id = ?')
+          .get(stored.id) as { body: string }
+      ).body,
+    ).toBe(sanitized);
   });
 
   it('emits one chat.updated event naming only its chat', async () => {
@@ -164,9 +239,15 @@ describe('DKT-424 chat store and owner API', () => {
       .prepare(
         "SELECT seq, type, item_id, project_key, data FROM events WHERE type = 'chat.updated'",
       )
-      .all() as any[];
+      .all() as {
+      seq: number;
+      type: string;
+      item_id: string | null;
+      project_key: string | null;
+      data: string | null;
+    }[];
     expect(rows).toHaveLength(1);
-    expect(toStreamMessage(rows[0]).objects).toEqual([{ kind: 'chat', id }]);
+    expect(toStreamMessage(rows[0]!).objects).toEqual([{ kind: 'chat', id }]);
   });
 
   it('keeps child-process imports out of server/src', () => {

@@ -344,6 +344,7 @@ export async function fetchWork(
 
 /** Query key families; every key starts with `['docket', family]`. */
 export const QUERY_FAMILIES = [
+  'chat',
   'bootstrap',
   'needsYou',
   'work',
@@ -393,6 +394,7 @@ const ROOT = 'docket';
 export const queryKeys = {
   all: [ROOT] as const,
   family: (family: QueryFamily) => [ROOT, family] as const,
+  chat: (id: string) => [ROOT, 'chat', id] as const,
   bootstrap: () => [ROOT, 'bootstrap'] as const,
   needsYou: (query: RouteQueryInput<'needsYou.get'> = {}) => [ROOT, 'needsYou', query] as const,
   /**
@@ -503,6 +505,7 @@ const DECISIONS = ['decisions', 'item', 'labels', 'settings', 'needsYou', 'boots
  * are narrowed to the event's item objects when it lists any.
  */
 export const INVALIDATION: Record<EventType, readonly QueryFamily[]> = {
+  'chat.updated': ['chat'],
   'item.created': [...ITEM_VIEWS, 'bootstrap', 'settings'],
   'item.updated': [...ITEM_VIEWS, 'review'],
   // B41: a close's branch joins the item's reported branches (Shared changes).
@@ -665,6 +668,11 @@ const PER_ITEM: readonly QueryFamily[] = ['item', 'review', 'itemShared', 'itemG
  * count (bootstrap) and Needs you when `for_you` is true.
  */
 export function keysForChange(change: StreamChange): QueryKey[] {
+  if (change.type === 'chat.updated') {
+    return [...new Set(change.objects.filter((o) => o.kind === 'chat').map((o) => o.id))].map(
+      (id) => queryKeys.chat(id),
+    );
+  }
   const families = new Set<QueryFamily>(INVALIDATION[change.type] ?? QUERY_FAMILIES);
   if (change.for_you) {
     families.add('bootstrap');

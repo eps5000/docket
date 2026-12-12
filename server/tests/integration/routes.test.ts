@@ -49,6 +49,12 @@ import {
  * install-shell.test.ts and push-root.test.ts).
  */
 const B2_ROUTES: readonly RouteId[] = [
+  'chats.advisor',
+  'chats.epic',
+  'chats.messages',
+  'chats.send',
+  'chats.deleteMessage',
+  'chats.stop',
   'projects.productionDefer',
   'session.unlock',
   'session.lock',
@@ -277,6 +283,15 @@ const TOKEN = 'A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8S9t0-_x';
 
 /** A valid request for every route. */
 const VALID: Record<RouteId, Req> = {
+  'chats.advisor': { params: { key: 'RCP' } },
+  'chats.epic': { params: { id: 'RCP-1' } },
+  'chats.messages': { params: { id: 'ch_a_RCP' } },
+  'chats.send': { params: { id: 'ch_a_RCP' }, body: { body: 'Hello' } },
+  'chats.deleteMessage': {
+    params: { id: 'ch_a_RCP', messageId: 'cm_01M9M5AYQSCZJQQGFS34W6SFNP' },
+    body: {},
+  },
+  'chats.stop': { params: { id: 'ch_a_RCP' }, body: {} },
   'projects.productionDefer': {
     params: { key: 'RCP' },
     body: { revision: 'abc1234', reason: 'Later release window.' },
@@ -946,7 +961,8 @@ describe.each(ROUTE_IDS)('%s', (id) => {
           id === 'resourceRegister.intent' ||
           id.startsWith('resourceRegister.host') ||
           id === 'resourceRegister.coverage' ||
-          id === 'projects.productionDefer'
+          id === 'projects.productionDefer' ||
+          id === 'chats.stop'
           ? [200, 404, 409]
           : [200, 404],
       ).toContain(res.status);
