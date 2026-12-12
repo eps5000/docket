@@ -73,6 +73,12 @@ async function host(path: string, body: object, lease?: string) {
   });
   return { status: response.status, body: (await response.json()) as Record<string, any> }; // eslint-disable-line @typescript-eslint/no-explicit-any
 }
+async function hostWait() {
+  const response = await s.request('/agent/chats/turns/wait', {
+    headers: { 'x-docket-host-capability': HOST_KEY },
+  });
+  return { status: response.status, body: (await response.json()) as Record<string, any> }; // eslint-disable-line @typescript-eslint/no-explicit-any
+}
 const startPlanning = (id: string) =>
   owner('POST', `/api/items/${id}/planning-request`, { expected_version: version(id) });
 const readChat = (id: string) => owner('GET', `/api/items/${id}/chat`);
@@ -84,6 +90,52 @@ const send = (id: string) =>
   });
 
 describe('DKT-436 hosted epic leads', () => {
+  it('undo of Start planning cancels its queued turn and returns the epic to Inbox', async () => {
+    enableChats();
+    const id = epic();
+    const requested = await startPlanning(id);
+    expect(requested.status).toBe(200);
+    const undone = await owner('POST', `/api/mutations/${requested.body.mutation_id}/undo`, {});
+    expect(undone.status).toBe(200);
+    expect(
+      (sql().prepare('SELECT status FROM items WHERE id = ?').get(id) as { status: string }).status,
+    ).toBe('inbox');
+    expect(
+      (
+        sql()
+          .prepare("SELECT count(*) AS n FROM chat_turns WHERE chat_id = ? AND state = 'queued'")
+          .get(`ch_e_${id}`) as { n: number }
+      ).n,
+    ).toBe(0);
+  });
+
+  it('withdrawal cancels the queued planner turn and Undo of withdrawal restores it', async () => {
+    enableChats();
+    const id = epic();
+    expect((await startPlanning(id)).status).toBe(200);
+    const withdrawn = await owner('DELETE', `/api/items/${id}/planning-request`, {
+      expected_version: version(id),
+    });
+    expect(withdrawn.status).toBe(200);
+    expect(
+      (
+        sql()
+          .prepare("SELECT count(*) AS n FROM chat_turns WHERE chat_id = ? AND state = 'queued'")
+          .get(`ch_e_${id}`) as { n: number }
+      ).n,
+    ).toBe(0);
+    expect(
+      (await owner('POST', `/api/mutations/${withdrawn.body.mutation_id}/undo`, {})).status,
+    ).toBe(200);
+    expect(
+      (
+        sql()
+          .prepare("SELECT count(*) AS n FROM chat_turns WHERE chat_id = ? AND state = 'queued'")
+          .get(`ch_e_${id}`) as { n: number }
+      ).n,
+    ).toBe(1);
+  });
+
   it('queues exactly one planning_request turn on Start planning when chats are enabled, even with no runner', async () => {
     enableChats();
     const id = epic();
@@ -135,6 +187,64 @@ describe('DKT-436 hosted epic leads', () => {
     expect((await readChat(id)).body.messages.map((m: { body: string }) => m.body)).toContain(
       'The producer is now leading this chat.',
     );
+  });
+
+  it('does not offer or claim a queued turn while the epic is terminal, then resumes after reopening', async () => {
+    enableChats();
+    const id = epic();
+    expect((await startPlanning(id)).status).toBe(200);
+    const turn = sql().prepare('SELECT id FROM chat_turns WHERE chat_id = ?').get(`ch_e_${id}`) as {
+      id: string;
+    };
+    for (const terminal of ['done', 'canceled']) {
+      sql().prepare('UPDATE items SET status = ? WHERE id = ?').run(terminal, id);
+      expect((await hostWait()).body.turn).toBeNull();
+      expect(
+        (
+          await host(`/agent/chats/turns/${turn.id}/claim`, {
+            idempotency_key: `terminal-${terminal}`,
+          })
+        ).status,
+      ).toBe(409);
+    }
+    sql().prepare("UPDATE items SET status = 'planning' WHERE id = ?").run(id);
+    expect((await hostWait()).body.turn.id).toBe(turn.id);
+    expect(
+      (await host(`/agent/chats/turns/${turn.id}/claim`, { idempotency_key: 'reopened' })).status,
+    ).toBe(200);
+  });
+
+  it('returns the phase-derived role from agent selection and read-marker mutations', async () => {
+    const id = epic();
+    expect((await send(id)).status).toBe(200);
+    sql().prepare("UPDATE items SET status = 'ready' WHERE id = ?").run(id);
+    expect(
+      (
+        await host('/agent/chats/runner-heartbeat', {
+          version: 'test',
+          agents: [{ name: 'codex', state: 'configured' }],
+        })
+      ).status,
+    ).toBe(200);
+    const selected = await owner('PUT', `/api/chats/ch_e_${id}/agent`, {
+      agent: 'codex',
+      expected_version: chatVersion(id),
+      idempotency_key: 'select-after-ready',
+    });
+    expect(selected.status).toBe(200);
+    expect(selected.body.chat.role).toBe('producer');
+    sql()
+      .prepare(
+        "INSERT INTO chat_messages (id, chat_id, author, turn_id, kind, body, created_at) VALUES ('cm_DKT436REPLY', ?, 'agent', NULL, 'text', 'reply', ?)",
+      )
+      .run(`ch_e_${id}`, s.clock.now().toISOString());
+    const read = await owner('POST', `/api/chats/ch_e_${id}/read`, {
+      message_id: 'cm_DKT436REPLY',
+      expected_version: chatVersion(id),
+      idempotency_key: 'read-after-ready',
+    });
+    expect(read.status).toBe(200);
+    expect(read.body.chat.role).toBe('producer');
   });
 
   it('derives the role from phase, refuses terminal epic messages, restores on reopen and shows a role-change line on the next turn', async () => {
