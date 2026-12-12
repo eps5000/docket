@@ -104,7 +104,13 @@ export const API_COMPATIBILITY_HISTORY: readonly {
   },
   {
     version: 1,
-    digest: 'c1ea079d5aa7af9fa44a487a597ab375d3460e825a80d9c2fdcf4bd9dbe47e2b',
+    digest: 'b7dfafe5ec00bd4315d9bf8c8291880db267435b34b844874cc818c3097a8b29',
+    compatible_reason:
+      'DKT-424 adds owner chat reads and mutations, chat.updated stream vocabulary, and secret masking. Existing routes and requests keep their meaning; old clients never call the new routes and receive a full read for an unknown chat event.',
+  },
+  {
+    version: 1,
+    digest: '4b8b9ce0aff61a162a596039299ab382b3ce5c14a47390de9096857916cbee87',
     compatible_reason:
       'DKT-403 adds an optional level=epics Work request with epic roll-ups, No epic groups and epic links. Omitted level and level=tickets retain the previous response, so older clients keep their ticket view.',
   },

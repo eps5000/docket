@@ -58,6 +58,13 @@ import {
 
 /** BUILD_SPEC §7, the clarification routes, the recovery routes (decision 26), the agent setup routes (decision 29), and `/agent-upload` (§5.10). */
 const EXPECTED = [
+  // DKT-424: durable chat reads and owner mutations.
+  'GET /api/projects/:key/chats/advisor',
+  'GET /api/items/:id/chat',
+  'GET /api/chats/:id/messages',
+  'POST /api/chats/:id/messages',
+  'DELETE /api/chats/:id/messages/:messageId',
+  'POST /api/chats/:id/stop',
   'POST /api/session/unlock',
   'POST /api/session/lock',
   'POST /api/session/rotate-key',
@@ -266,7 +273,7 @@ describe('the route table', () => {
     const labels = ROUTE_IDS.map((id) => routeLabel(API_ROUTES[id]));
     expect(new Set(labels).size).toBe(labels.length);
     expect([...labels].sort()).toEqual([...EXPECTED].sort());
-    expect(labels).toHaveLength(176);
+    expect(labels).toHaveLength(182);
   });
 
   it('puts each route in a known group, and every group has a route', () => {

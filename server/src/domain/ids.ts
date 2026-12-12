@@ -27,6 +27,8 @@ export const ID_PREFIXES = {
   question_relay: 'qrl',
   /** A run's declared resource (MCP_SPEC §4 Resource; BUILD_SPEC §4 `run_resources`). */
   resource: 'rsc',
+  chat_message: 'cm',
+  chat_turn: 'ct',
   /** DKT-174: managed resource register intent/receipt. */
   registered_resource: 'rrg',
   resource_transfer_request: 'rrq',
