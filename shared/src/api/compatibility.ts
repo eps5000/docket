@@ -110,7 +110,13 @@ export const API_COMPATIBILITY_HISTORY: readonly {
   },
   {
     version: 1,
-    digest: '4b8b9ce0aff61a162a596039299ab382b3ce5c14a47390de9096857916cbee87',
+    digest: '265a9971327694fadc56e2048535751e479b6f49bcc099fe6981983d6af9ecd2',
+    compatible_reason:
+      'DKT-433 adds tools/docket-chats as a known Overview host install target. Existing target values and request shapes retain their meaning; older clients can ignore the new target.',
+  },
+  {
+    version: 1,
+    digest: '827e24cb1d061e5d11e1cbae493c2983d8680861bc63160f22f52a27ad92c315',
     compatible_reason:
       'DKT-403 adds an optional level=epics Work request with epic roll-ups, No epic groups and epic links. Omitted level and level=tickets retain the previous response, so older clients keep their ticket view.',
   },
