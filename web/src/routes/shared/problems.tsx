@@ -13,8 +13,7 @@ import { apiClient } from '../../app/queryClient';
 import { queryKeys } from '../../lib/api';
 import { formatAgo, isoTitle } from '../../lib/format';
 import { paths } from '../../lib/paths';
-import { runOwnerMutation, showToast } from '../../lib/undo';
-import { errorText } from '../agent-files/install-common';
+import { runOwnerMutation, showErrorToast } from '../../lib/undo';
 import { Markdown } from './Markdown';
 
 /**
@@ -189,7 +188,7 @@ function useAct() {
       await qc.invalidateQueries({ queryKey: queryKeys.all });
       return out;
     } catch (err) {
-      showToast(errorText(err));
+      showErrorToast(err);
       return null;
     } finally {
       setBusy(false);

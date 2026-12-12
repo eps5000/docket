@@ -9,8 +9,7 @@ import { HelpLink } from '../../help/HelpLink';
 import { queryKeys } from '../../lib/api';
 import { formatDay, isoTitle } from '../../lib/format';
 import { paths } from '../../lib/paths';
-import { runOwnerMutation, showToast } from '../../lib/undo';
-import { errorText } from '../agent-files/install-common';
+import { runOwnerMutation, showErrorToast } from '../../lib/undo';
 
 function useRun() {
   const qc = useQueryClient();
@@ -20,7 +19,7 @@ function useRun() {
     try {
       return await runOwnerMutation(fn, { success, refetch: [queryKeys.all] });
     } catch (err) {
-      showToast(errorText(err));
+      showErrorToast(err);
       return null;
     } finally {
       setBusy(false);

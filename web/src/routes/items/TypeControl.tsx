@@ -9,7 +9,7 @@ import {
 import { Button, RolloutMark, TypeBadge } from '../../components/kit';
 import { apiClient } from '../../app/queryClient';
 import { queryKeys } from '../../lib/api';
-import { runOwnerMutation, showToast } from '../../lib/undo';
+import { runOwnerMutation, showErrorToast } from '../../lib/undo';
 
 /** The types a ticket can take (an Epic stays an Epic; a Release is made with its epic). */
 const TICKET_TYPES = ['Exploration', 'Design', 'Implementation', 'Bug'] as const;
@@ -42,7 +42,7 @@ export function TypeControl({ data }: { data: ItemDetailResponse }) {
       );
       if (res) await queryClient.invalidateQueries({ queryKey: queryKeys.all });
     } catch (err) {
-      showToast(err instanceof Error && err.message ? err.message : 'That didn’t work. Try again.');
+      showErrorToast(err, 'That didn’t work. Try again.');
     } finally {
       setBusy(false);
     }

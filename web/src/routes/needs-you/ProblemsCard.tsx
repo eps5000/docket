@@ -17,7 +17,7 @@ import type { HelpAnchor } from '../../help/anchors';
 import { HelpLink } from '../../help/HelpLink';
 import { queryKeys } from '../../lib/api';
 import { paths, type ItemTab } from '../../lib/paths';
-import { runOwnerMutation, showToast } from '../../lib/undo';
+import { runOwnerMutation, showErrorToast } from '../../lib/undo';
 import { plural } from '../../lib/format';
 import { ProblemActions, ProblemLines, WhoChip } from '../shared/problems';
 import { IdleActions } from './IdleActions';
@@ -360,7 +360,7 @@ async function release(p: Problem) {
       });
     }
   } catch (err) {
-    showToast(err instanceof Error ? err.message : 'That didn’t work. Try again.');
+    showErrorToast(err, 'That didn’t work. Try again.');
   }
 }
 
@@ -402,7 +402,7 @@ function UnpushedOutcomes({ problem }: { problem: Problem }) {
       );
       setOpen(null);
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'That didn’t work. Try again.');
+      showErrorToast(err, 'That didn’t work. Try again.');
     } finally {
       setBusy(false);
     }

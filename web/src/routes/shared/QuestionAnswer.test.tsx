@@ -229,7 +229,7 @@ describe('the answer dialog', () => {
     await user.click(dialog.getByRole('button', { name: 'Send answer' }));
     await waitFor(() =>
       expect(toasts.snapshot()[0]).toMatchObject({
-        message: 'Reload this page before retrying.',
+        message: 'Reload this page before retrying. (validation)',
         tone: 'error',
       }),
     );

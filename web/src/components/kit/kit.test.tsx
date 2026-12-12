@@ -428,6 +428,31 @@ describe('Toast', () => {
     expect(alert.textContent).toContain('Reload this page');
     expect(alert.classList.contains('toast-error')).toBe(true);
   });
+
+  it('keeps an error until dismissal and copies its complete displayed text', async () => {
+    const previousClipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText },
+    });
+    try {
+      vi.useFakeTimers();
+      render(<Region initial={[{ id: 5, message: 'Full error (validation)', tone: 'error' }]} />);
+      const alert = screen.getByRole('alert');
+      act(() => vi.advanceTimersByTime(TOAST_UNDO_MS + 1));
+      expect(alert.isConnected).toBe(true);
+      fireEvent.click(screen.getByRole('button', { name: 'Copy error' }));
+      await act(async () => Promise.resolve());
+      expect(writeText).toHaveBeenCalledWith('Full error (validation)');
+      expect(alert.textContent).toContain('Copied');
+      fireEvent.click(screen.getByRole('button', { name: 'Dismiss error' }));
+      expect(screen.queryByRole('alert')).toBeNull();
+    } finally {
+      if (previousClipboard) Object.defineProperty(navigator, 'clipboard', previousClipboard);
+      else Reflect.deleteProperty(navigator, 'clipboard');
+    }
+  });
 });
 
 // ---- State → appearance (UI_SPEC §5) ----

@@ -20,7 +20,7 @@ import { HelpLink } from '../../help/HelpLink';
 import { queryKeys } from '../../lib/api';
 import { formatAgo, isoTitle } from '../../lib/format';
 import { paths } from '../../lib/paths';
-import { runOwnerMutation, showToast } from '../../lib/undo';
+import { runOwnerMutation, showErrorToast } from '../../lib/undo';
 import { DiffView } from './DiffView';
 import { CopyBlock } from './install-common';
 import { connectionSentText, possessive, versionsOf } from './model';
@@ -258,7 +258,7 @@ function DriftCard({
         );
       }
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'That didn’t work. Try again.');
+      showErrorToast(err, 'That didn’t work. Try again.');
     } finally {
       setBusy(false);
       if (kind !== 'restore' || d.install.method === 'push') {

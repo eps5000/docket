@@ -1443,6 +1443,8 @@
   display: grid;
   gap: 8px;
   justify-items: end;
+  max-height: calc(100vh - 48px);
+  overflow-y: auto;
 }
 .tl .toast {
   background: var(--ink);
@@ -1454,6 +1456,7 @@
   gap: 12px;
   align-items: center;
   max-width: 460px;
+  min-width: 0;
   box-shadow: var(--shadow);
   animation: tltoast 0.2s ease-out;
 }
@@ -1461,6 +1464,19 @@
   background: var(--bad-soft);
   color: var(--bad);
   border: 1px solid var(--bad);
+}
+.tl .toast-message {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.tl .error-copy {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+.tl .error-copy-status {
+  font-size: 12px;
 }
 .tl .toast button {
   background: none;
@@ -1473,6 +1489,17 @@
 }
 .tl .toast button:focus-visible {
   outline-color: var(--panel);
+}
+.tl .toast-error .iconbtn {
+  color: var(--bad);
+  border-color: var(--bad);
+  background: var(--bad-soft);
+}
+.tl .toast-error .iconbtn:hover {
+  background: var(--panel);
+}
+.tl .toast-error .iconbtn:focus-visible {
+  outline-color: var(--bad);
 }
 @keyframes tltoast {
   from {

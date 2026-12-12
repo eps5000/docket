@@ -1,4 +1,6 @@
 import { useEffect, useRef } from 'react';
+import { IconButton } from './Button';
+import { ErrorCopyButton } from './ErrorCopyButton';
 
 /** UI_SPEC §4 Toast: 3.2 s, or 6 s with Undo. */
 export const TOAST_MS = 3200;
@@ -12,24 +14,30 @@ export interface ToastData {
   onUndo?: () => void;
 }
 
-/** One toast. It dismisses itself after 3.2 s, or 6 s with Undo; hovering or focusing it doesn't extend it. */
+/** Info toasts dismiss after 3.2 s, or 6 s with Undo. Errors stay until dismissed. */
 export function Toast({ toast, onDismiss }: { toast: ToastData; onDismiss: (id: number) => void }) {
   const dismiss = useRef(onDismiss);
   useEffect(() => {
     dismiss.current = onDismiss;
   });
   const undoable = !!toast.onUndo;
+  const error = toast.tone === 'error';
   useEffect(() => {
+    if (error) return;
     const t = setTimeout(() => dismiss.current(toast.id), undoable ? TOAST_UNDO_MS : TOAST_MS);
     return () => clearTimeout(t);
-  }, [toast.id, undoable]);
+  }, [toast.id, undoable, error]);
   return (
     <div
-      className={`toast${toast.tone === 'error' ? ' toast-error' : ''}`}
+      className={`toast${error ? ' toast-error' : ''}`}
       data-toast={toast.id}
-      role={toast.tone === 'error' ? 'alert' : undefined}
+      role={error ? 'alert' : undefined}
     >
-      <span>{toast.message}</span>
+      <span className="toast-message">{toast.message}</span>
+      {error && <ErrorCopyButton text={toast.message} />}
+      {error && (
+        <IconButton icon="x" aria-label="Dismiss error" onClick={() => onDismiss(toast.id)} />
+      )}
       {toast.onUndo && (
         <button
           type="button"

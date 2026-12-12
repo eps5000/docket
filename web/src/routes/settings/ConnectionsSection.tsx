@@ -19,7 +19,7 @@ import { useBootstrap } from '../../app/useBootstrap';
 import { QueryState } from '../../app/QueryState';
 import { formatAgo, formatStamp, isoTitle, plural } from '../../lib/format';
 import { paths } from '../../lib/paths';
-import { showToast } from '../../lib/undo';
+import { showToast, showErrorToast } from '../../lib/undo';
 import { HelpLink } from '../../help/HelpLink';
 import { GitHubCard } from './GitHubCard';
 import { WorktreeHelperCard } from './WorktreeHelperCard';
@@ -412,7 +412,7 @@ function ServiceHealthCard({ query }: { query: UseQueryResult<SettingsResponse> 
       await apiClient['session.lock']({});
       navigate(paths.unlock(), { replace: true });
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Couldn’t lock. Try again.');
+      showErrorToast(err, 'Couldn’t lock. Try again.');
     }
   };
   const rotate = async () => {
@@ -421,7 +421,7 @@ function ServiceHealthCard({ query }: { query: UseQueryResult<SettingsResponse> 
       navigate(paths.unlock(), { replace: true });
     } catch (err) {
       setRotating(false);
-      showToast(err instanceof Error ? err.message : 'Couldn’t rotate the key. Try again.');
+      showErrorToast(err, 'Couldn’t rotate the key. Try again.');
     }
   };
   return (

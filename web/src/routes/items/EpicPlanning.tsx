@@ -8,7 +8,7 @@ import { Button, Section } from '../../components/kit';
 import { apiClient } from '../../app/queryClient';
 import { queryKeys } from '../../lib/api';
 import { formatAge, isoTitle } from '../../lib/format';
-import { runOwnerMutation, showToast } from '../../lib/undo';
+import { runOwnerMutation, showErrorToast } from '../../lib/undo';
 import { useSteer } from '../shared/steer';
 import { DocumentList } from './details/DocumentsSection';
 import { paths } from '../../lib/paths';
@@ -214,9 +214,7 @@ function StartPlanning({ data, unplanned }: { data: ItemDetailResponse; unplanne
       );
       if (res) setNote('');
     } catch (err) {
-      showToast(
-        err instanceof Error && err.message ? err.message : 'Couldn’t start planning. Try again.',
-      );
+      showErrorToast(err, 'Couldn’t start planning. Try again.');
     } finally {
       setBusy(false);
     }
@@ -267,9 +265,7 @@ function WithdrawButton({ data }: { data: ItemDetailResponse }) {
         },
       );
     } catch (err) {
-      showToast(
-        err instanceof Error && err.message ? err.message : 'Couldn’t withdraw. Try again.',
-      );
+      showErrorToast(err, 'Couldn’t withdraw. Try again.');
     } finally {
       setBusy(false);
     }

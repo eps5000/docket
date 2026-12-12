@@ -8,8 +8,7 @@ import { useShell } from '../../app/ShellState';
 import { HelpLink } from '../../help/HelpLink';
 import { queryKeys } from '../../lib/api';
 import { paths } from '../../lib/paths';
-import { runOwnerMutation, showToast } from '../../lib/undo';
-import { errorText } from '../agent-files/install-common';
+import { runOwnerMutation, showErrorToast } from '../../lib/undo';
 import { overlapOutcomeText, partsText } from '../shared/sharedChanges';
 import { ProblemLines, WarningMark } from '../shared/problems';
 
@@ -61,7 +60,7 @@ function useDecide() {
       });
       await qc.invalidateQueries({ queryKey: queryKeys.all });
     } catch (err) {
-      showToast(errorText(err));
+      showErrorToast(err);
     } finally {
       setBusy(false);
     }
