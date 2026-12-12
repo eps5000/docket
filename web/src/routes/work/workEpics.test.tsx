@@ -4,6 +4,8 @@ import { MemoryRouter } from 'react-router';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { EpicCard, EpicRollup } from '@docket/shared';
 import { EpicBoard } from './EpicLayouts';
+import { MapLayout } from './MapLayout';
+import { EpicRollup as EpicRollupView } from '../items/EpicRollup';
 
 afterEach(cleanup);
 
@@ -97,4 +99,34 @@ describe('DKT-403 epic Work layouts', () => {
     fireEvent.click(within(column).getByRole('button', { name: 'Show all 25' }));
     expect(within(column).getAllByRole('link')).toHaveLength(25);
   });
+});
+
+it('shows the stalled chain in the Work tile, Map node and epic roll-up', () => {
+  const message =
+    'Stalled: holds up 2 epics; waiting on Production smoke, nobody holds or has asked for it';
+  const stalled = { ...rollup, stalled: message };
+  const epic = {
+    ...card('TST-1'),
+    rollup: stalled,
+    human_review: { declared: 0, ready: 0, approved: 0, deferred: 0 },
+    lead: null,
+    blocked: false,
+    blocked_by: [],
+    archived: false,
+    priority: 2,
+    project: 'TST',
+    labels: [],
+    epic: null,
+    epic_title: null,
+  } as EpicCard;
+  show(<EpicBoard epics={[epic]} />);
+  expect(screen.getByRole('link', { name: /Epic TST-1/ }).textContent).toContain(
+    'Stalled: holds up 2 epics',
+  );
+  cleanup();
+  show(<MapLayout data={{ epics: [epic], epic_links: [], no_epic: [] } as never} scoped />);
+  expect(screen.getByText(message)).toBeTruthy();
+  cleanup();
+  show(<EpicRollupView rollup={stalled} />);
+  expect(screen.getByText(message)).toBeTruthy();
 });

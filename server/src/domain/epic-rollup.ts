@@ -1,13 +1,17 @@
 /** DKT-401: open ticket oversight folded into epics and per-project No epic groups. */
 import type { EpicRollup, EpicRollupRow, OwnerStepAheadRow, Problem } from '@docket/shared';
 import type { Config } from '../config.js';
+import type { Db } from '../db/client.js';
+import type { EpicEdge } from '@docket/shared';
+import { epicEdges } from './epic-edges.js';
 import { storedExit, type OpenPartialExit, type StoredExit } from './exit-reports.js';
 import { openGaps, storedGaps } from './epic-readiness.js';
-import { type ItemRow, type RunRow } from './model.js';
+import { OPEN_STORED_SQL, type ItemRow, type RunRow } from './model.js';
 import { PROBLEM_RESOLVERS } from './needs-you-routing.js';
+import { projectPauses } from './project-pause.js';
 import { ownerStepsAhead } from './owner-steps-ahead.js';
 import { normalLine } from './ready-acceptance.js';
-import type { pageWorkflowStates } from './workflow/page-states.js';
+import { pageWorkflowStates } from './workflow/page-states.js';
 import type { Scoped } from './views.js';
 
 const kinds = [
@@ -32,6 +36,276 @@ const open = (item: ItemRow) =>
 export const groupOf = (item: Pick<ItemRow, 'epic_id' | 'project_key'>) =>
   item.epic_id ?? `no-epic:${item.project_key}`;
 const itemPath = (id: string, query = '') => `/items/${encodeURIComponent(id)}${query}`;
+
+/** One edge pass with batched reads for the requested epic set. */
+export function stalledEpics(
+  db: Db,
+  config: Config,
+  now: string,
+  epicIds: readonly string[],
+  edges: readonly EpicEdge[] = epicEdges(db),
+  knownStates: ReturnType<typeof pageWorkflowStates> = new Map(),
+  observedAt?: Map<string, string>,
+): Map<string, string> {
+  const result = new Map<string, string>();
+  if (!epicIds.length) return result;
+  const wanted = new Set(epicIds);
+  const targetIds = [
+    ...new Set(
+      edges.filter((edge) => !edge.cleared && wanted.has(edge.from)).map((edge) => edge.to),
+    ),
+  ];
+  if (!targetIds.length) return result;
+  const targets = new Set(
+    (
+      db.sqlite
+        .prepare(
+          `SELECT id FROM items WHERE type = 'Epic' AND archived_at IS NULL
+      AND status NOT IN ('done', 'canceled')
+      AND id IN (SELECT value FROM json_each(?))`,
+        )
+        .all(JSON.stringify(targetIds)) as { id: string }[]
+    ).map((row) => row.id),
+  );
+  const holds = new Map<string, Set<string>>();
+  for (const edge of edges) {
+    if (edge.cleared || !wanted.has(edge.from) || !targets.has(edge.to)) continue;
+    const group = holds.get(edge.from) ?? new Set<string>();
+    group.add(edge.to);
+    holds.set(edge.from, group);
+  }
+  if (!holds.size) return result;
+  const ids = JSON.stringify([...holds.keys()]);
+  const live = new Set(
+    (
+      db.sqlite
+        .prepare(
+          `SELECT DISTINCT COALESCE(i.epic_id, i.id) AS epic_id
+      FROM runs r JOIN items i ON i.id = r.item_id
+      WHERE r.state IN ${OPEN_STORED_SQL}
+        AND (r.lease_expires_at > ? OR (i.epic_id IS NOT NULL AND r.lease_expires_at IS NULL))
+        AND (i.id IN (SELECT value FROM json_each(?))
+          OR i.epic_id IN (SELECT value FROM json_each(?)))`,
+        )
+        .all(now, ids, ids) as { epic_id: string }[]
+    ).map((row) => row.epic_id),
+  );
+  const asked = new Set(
+    (
+      db.sqlite
+        .prepare(
+          `SELECT DISTINCT COALESCE(i.epic_id, i.id) AS epic_id
+      FROM items i LEFT JOIN questions q ON q.item_id = i.id
+      LEFT JOIN packets p ON p.item_id = i.id
+      WHERE (i.id IN (SELECT value FROM json_each(?))
+          OR i.epic_id IN (SELECT value FROM json_each(?)))
+        AND ((q.answered_at IS NULL AND q.withdrawn_at IS NULL AND q.id IS NOT NULL)
+          OR p.state = 'open')`,
+        )
+        .all(ids, ids) as { epic_id: string }[]
+    ).map((row) => row.epic_id),
+  );
+  // A held or already-asked step cannot be stalled. Avoid evaluating its
+  // workflow state, which is the most expensive part of this read.
+  const missing = [...holds.keys()].filter(
+    (id) => !live.has(id) && !asked.has(id) && !knownStates.has(id),
+  );
+  const states = missing.length ? pageWorkflowStates(db, missing, now, config) : new Map();
+  const pauses = projectPauses(db);
+  const projects = new Map(
+    (
+      db.sqlite
+        .prepare('SELECT id, project_key FROM items WHERE id IN (SELECT value FROM json_each(?))')
+        .all(ids) as { id: string; project_key: string }[]
+    ).map((row) => [row.id, row.project_key]),
+  );
+  for (const [id, downstream] of holds) {
+    const state = knownStates.get(id) ?? states.get(id);
+    if (!state || live.has(id) || asked.has(id)) continue;
+    // Start planning is an intentional owner choice. A missing owner ask in
+    // Release is a gap; DKT-402's computed production ask normally covers it.
+    if (state.next_owner === 'owner' && (state.phase !== 'release' || state.owner_step)) continue;
+    const count = downstream.size;
+    const prefix = `Stalled: holds up ${count} ${count === 1 ? 'epic' : 'epics'}`;
+    result.set(
+      id,
+      pauses.has(projects.get(id)!)
+        ? `${prefix}; project paused`
+        : state.next_owner === 'owner'
+          ? `${prefix}; waiting on ${state.next_action ?? 'the next step'}, nobody has asked you`
+          : `${prefix}; waiting on ${state.next_action ?? 'the next step'}, nobody holds or has asked for it`,
+    );
+  }
+  if (observedAt && result.size) {
+    // A stall starts when the last condition making it unheld becomes true.
+    // Use transition records rather than generic updated_at fields: edits to
+    // titles, link reasons and closed runs must not move the escalation clock.
+    // Read these records in sets, never once per epic.
+    const stalledIds = [...result.keys()];
+    const marks = (values: readonly unknown[]) => values.map(() => '?').join(', ');
+    const member = `(i.id IN (${marks(stalledIds)}) OR i.epic_id IN (${marks(stalledIds)}))`;
+    const memberArgs = [...stalledIds, ...stalledIds];
+    const latest = (id: string, at: string | null) => {
+      if (at && at <= now && at > (observedAt.get(id) ?? '')) observedAt.set(id, at);
+    };
+    const linkOwners = new Map<string, Set<string>>();
+    const statusOwners = new Map<string, Set<string>>();
+    const runOwners = new Map<string, Set<string>>();
+    const askOwners = new Map<string, Set<string>>();
+    const own = (map: Map<string, Set<string>>, itemId: string, epicId: string) => {
+      const owners = map.get(itemId) ?? new Set<string>();
+      owners.add(epicId);
+      map.set(itemId, owners);
+    };
+    for (const id of stalledIds) {
+      own(runOwners, id, id);
+      own(askOwners, id, id);
+    }
+    for (const edge of edges) {
+      if (!result.has(edge.from) || edge.cleared || !targets.has(edge.to)) continue;
+      own(statusOwners, edge.from, edge.from);
+      own(statusOwners, edge.to, edge.from);
+      if (edge.derived) {
+        for (const pair of edge.ticket_pairs.filter((pair) => !pair.cleared)) {
+          own(statusOwners, pair.from, edge.from);
+          own(statusOwners, pair.to, edge.from);
+        }
+      }
+      const linkIds = edge.derived
+        ? edge.ticket_pairs.filter((pair) => !pair.cleared).map((pair) => pair.link_id)
+        : edge.link_id
+          ? [edge.link_id]
+          : [];
+      for (const linkId of linkIds) {
+        const owners = linkOwners.get(linkId) ?? new Set<string>();
+        owners.add(edge.from);
+        linkOwners.set(linkId, owners);
+      }
+    }
+    if (linkOwners.size) {
+      const linkIds = [...linkOwners.keys()];
+      const rows = db.sqlite
+        .prepare(
+          `SELECT l.id, l.created_at AS link_at
+           FROM links l
+           WHERE l.id IN (${marks(linkIds)})`,
+        )
+        .all(...linkIds) as {
+        id: string;
+        link_at: string;
+      }[];
+      for (const row of rows) {
+        for (const id of linkOwners.get(row.id) ?? []) {
+          latest(id, row.link_at);
+        }
+      }
+    }
+    // Run rows supply expiry times and the IDs of ended child runs. An end
+    // timestamp is an event, not the mutable runs.updated_at column.
+    const runs = db.sqlite
+      .prepare(
+        `SELECT r.item_id, COALESCE(i.epic_id, i.id) AS epic_id,
+                r.state, r.lease_expires_at
+         FROM items i JOIN runs r INDEXED BY runs_item ON r.item_id = i.id
+         WHERE ${member}
+           AND (r.state NOT IN ${OPEN_STORED_SQL}
+             OR (r.state IN ${OPEN_STORED_SQL} AND r.lease_expires_at <= ?))`,
+      )
+      .all(...memberArgs, now) as {
+      item_id: string;
+      epic_id: string;
+      state: string;
+      lease_expires_at: string | null;
+    }[];
+    for (const row of runs) {
+      if (row.state === 'open' || row.state === 'needs_input' || row.state === 'parked')
+        latest(row.epic_id, row.lease_expires_at);
+      else own(runOwners, row.item_id, row.epic_id);
+    }
+    const questions = db.sqlite
+      .prepare(
+        `SELECT COALESCE(i.epic_id, i.id) AS epic_id,
+                MAX(COALESCE(q.answered_at, q.withdrawn_at)) AS last_at
+         FROM items i JOIN questions q ON q.item_id = i.id
+         WHERE ${member}
+           AND (q.answered_at IS NOT NULL OR q.withdrawn_at IS NOT NULL)
+         GROUP BY COALESCE(i.epic_id, i.id)`,
+      )
+      .all(...memberArgs) as { epic_id: string; last_at: string | null }[];
+    for (const row of questions) latest(row.epic_id, row.last_at);
+    const packets = db.sqlite
+      .prepare(
+        `SELECT DISTINCT p.item_id, COALESCE(i.epic_id, i.id) AS epic_id
+         FROM items i JOIN packets p ON p.item_id = i.id
+         WHERE ${member} AND p.state <> 'open'`,
+      )
+      .all(...memberArgs) as { item_id: string; epic_id: string }[];
+    for (const row of packets) own(askOwners, row.item_id, row.epic_id);
+
+    const eventIds = [
+      ...new Set([...statusOwners.keys(), ...runOwners.keys(), ...askOwners.keys()]),
+    ];
+    const linkIds = [...linkOwners.keys()];
+    const linkBranch = linkIds.length
+      ? `UNION ALL
+         SELECT item_id, type, seq FROM events INDEXED BY events_item_type_seq
+         WHERE item_id IN (${marks(eventIds)}) AND type = 'link.updated'
+           AND json_extract(data, '$.link_id') IN (${marks(linkIds)})
+           AND COALESCE(json_array_length(json_extract(data, '$.reblocked')), 0) > 0`
+      : '';
+    const eventGroups = db.sqlite
+      .prepare(
+        `SELECT item_id, type, MAX(seq) AS seq
+         FROM events INDEXED BY events_item_type_seq
+         WHERE item_id IN (${marks(eventIds)})
+           AND type IN ('item.status_changed', 'run.ended', 'run.parked',
+                        'claim.released', 'packet.withdrawn', 'review.decided')
+         GROUP BY item_id, type
+         ${linkBranch}`,
+      )
+      .all(...eventIds, ...(linkIds.length ? [...eventIds, ...linkIds] : [])) as {
+      item_id: string;
+      type: string;
+      seq: number;
+    }[];
+    if (eventGroups.length) {
+      const seqs = eventGroups.map((row) => row.seq);
+      const times = new Map(
+        (
+          db.sqlite
+            .prepare(`SELECT seq, at, data FROM events WHERE seq IN (${marks(seqs)})`)
+            .all(...seqs) as {
+            seq: number;
+            at: string;
+            data: string | Record<string, unknown> | null;
+          }[]
+        ).map((row) => [row.seq, row]),
+      );
+      for (const group of eventGroups) {
+        const event = times.get(group.seq);
+        if (!event) continue;
+        if (group.type === 'item.status_changed') {
+          for (const id of statusOwners.get(group.item_id) ?? []) latest(id, event.at);
+        } else if (group.type === 'link.updated') {
+          const data = typeof event.data === 'string' ? JSON.parse(event.data) : event.data;
+          const linkId = data && typeof data === 'object' ? data.link_id : undefined;
+          if (typeof linkId === 'string')
+            for (const id of linkOwners.get(linkId) ?? []) latest(id, event.at);
+        } else if (
+          group.type === 'run.ended' ||
+          group.type === 'run.parked' ||
+          group.type === 'claim.released'
+        ) {
+          for (const id of runOwners.get(group.item_id) ?? []) latest(id, event.at);
+        } else {
+          for (const id of askOwners.get(group.item_id) ?? []) latest(id, event.at);
+        }
+      }
+    }
+    for (const id of result.keys()) if (!observedAt.has(id)) observedAt.set(id, now);
+  }
+  return result;
+}
 
 /** A future declaration has no owner control yet. Never point it at Checklist
  * as though it did; an actual open packet is the review action. */
@@ -174,6 +448,22 @@ export function epicRollups(
     rollup.counts[row.kind]++;
     groups.set(key, rollup);
   };
+  const epicIds = [...s.items.values()]
+    .filter(
+      (item) =>
+        item.type === 'Epic' &&
+        item.archived_at === null &&
+        item.status !== 'done' &&
+        item.status !== 'canceled' &&
+        (!targetGroup || item.id === targetGroup),
+    )
+    .map((item) => item.id);
+  const stalled = new Map(
+    problems
+      .filter((problem) => problem.kind === 'stalled_chain' && problem.item_id)
+      .map((problem) => [problem.item_id!, problem.reason]),
+  );
+  for (const id of epicIds) groups.set(id, { ...empty(), stalled: stalled.get(id) ?? null });
   if (!items.length) return groups;
   const ids = JSON.stringify(items.map((item) => item.id));
   const sql = s.db.sqlite;

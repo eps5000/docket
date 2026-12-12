@@ -26,15 +26,20 @@ export function EpicRollup({
   unreadReplies = 0,
   epicId,
 }: {
-  rollup: Pick<EpicRollupData, 'rows'> | undefined;
+  rollup: Pick<EpicRollupData, 'rows' | 'stalled'> | undefined;
   unreadReplies?: number;
   epicId?: string;
 }) {
-  if (!rollup?.rows.length && !unreadReplies) return null;
+  if (!rollup?.rows.length && !rollup?.stalled && !unreadReplies) return null;
   return (
     <section aria-label="Across its tickets" id="across-tickets" className="epic-rollup">
       <Card padded>
         <h2>Across its tickets</h2>
+        {rollup?.stalled && (
+          <p className="chip c-bad" data-epic-stalled="">
+            {rollup.stalled}
+          </p>
+        )}
         <div className="kit-scroll-region" role="region" aria-label="Ticket oversight" tabIndex={0}>
           {!!unreadReplies && epicId && (
             <p className="epic-rollup-chat-line">
