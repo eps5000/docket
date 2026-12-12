@@ -338,6 +338,16 @@ describe('query keys', () => {
 });
 
 describe('event → query-key invalidation (contracts/events.md)', () => {
+  it('invalidates only the named chat for chat.updated', () => {
+    expect(
+      keysForChange({
+        seq: 1,
+        type: 'chat.updated' as EventType,
+        objects: [{ kind: 'chat' as never, id: 'ch_a_RCP' }],
+        for_you: false,
+      }),
+    ).toEqual([['docket', 'chat', 'ch_a_RCP']]);
+  });
   it('covers every event type, with known families only', () => {
     expect(Object.keys(INVALIDATION).sort()).toEqual([...EVENT_TYPES].sort());
     for (const families of Object.values(INVALIDATION)) {
