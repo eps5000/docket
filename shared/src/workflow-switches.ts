@@ -289,7 +289,7 @@ export const RULES_NONE = 'none · owner-only defaults apply';
 /**
  * The text after `rules: ` in `get_context` and under the Workflow notes
  * editor (FR-103): the switches and where they came from. For example
- * `Workflow notes v3 · Ready by producer · solo off · epic run cap 4`.
+ * `Workflow notes v3 · Ready by producer · solo off · epic run cap 4 · production updates agents`.
  */
 export function rulesLine(p: ParsedSwitches, notesVersion?: number | null): string {
   if (p.notes === 'none') return RULES_NONE;

@@ -49,6 +49,24 @@ it('keeps the common Production smoke read to a fixed query count as finished ep
 });
 afterEach(() => d.cleanup());
 
+it('does not invent Production smoke for a Review epic with no packet', () => {
+  d.sql
+    .prepare(
+      "INSERT INTO items (id, project_key, type, title, status, priority, version, created_at, updated_at) VALUES ('DKT-200', 'DKT', 'Epic', 'Review without packet', 'review', 2, 1, '2026-12-01T00:00:00Z', '2026-12-01T00:00:00Z')",
+    )
+    .run();
+  d.sql
+    .prepare(
+      "INSERT INTO items (id, project_key, epic_id, type, title, status, priority, version, created_at, updated_at) VALUES ('DKT-201', 'DKT', 'DKT-200', 'Implementation', 'Finished ticket', 'done', 2, 1, '2026-12-01T00:00:00Z', '2026-12-01T00:00:00Z')",
+    )
+    .run();
+  expect(d.sql.prepare("SELECT status FROM items WHERE id = 'DKT-200'").get()).toEqual({
+    status: 'review',
+  });
+  expect(d.sql.prepare("SELECT 1 FROM packets WHERE item_id = 'DKT-200'").get()).toBeUndefined();
+  expect(productionPending(d.server.runtime.db, 'DKT', '0.0.0').waiting).toEqual([]);
+});
+
 it('lists only Done Docket work merged after the running PR and fails closed on unknown revision', () => {
   const sql = d.sql;
   sql

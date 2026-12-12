@@ -371,7 +371,7 @@ test.describe('Agent files (US13)', () => {
     await expect(wf.getByText('Using Docket’s default 1.1')).toBeVisible();
     // DKT-60 FR-103: the rules line agents get; the default's switches don't apply.
     await expect(wf.locator('[data-workflow-rules]')).toHaveText(
-      'Rules: Docket default 1.1 (no notes of its own) · owner-only until the kit is approved · Ready by owner · solo off · epic run cap 4',
+      'Rules: Docket default 1.1 (no notes of its own) · owner-only until the kit is approved · Ready by owner · solo off · epic run cap 4 · production updates owner',
     );
     await shoot(page, '4-workflow-default', wf);
     await expectAxeClean(page, 'Agent files: Using Docket’s default');
@@ -399,7 +399,7 @@ test.describe('Agent files (US13)', () => {
     await expect(toast(page, /Saved the Workflow notes of Recipe App \(v1\)\./)).toBeVisible();
     await expect(wf.locator('[data-markdown] li')).toHaveCount(3);
     await expect(wf.locator('[data-workflow-rules]')).toHaveText(
-      'Rules: Workflow notes v1, no Switches block: Docket defaults · Ready by producer · solo off · epic run cap 4',
+      'Rules: Workflow notes v1, no Switches block: Docket defaults · Ready by producer · solo off · epic run cap 4 · production updates agents',
     );
     // Let the toast finish fading in: mid-animation, its colours fail contrast.
     await page

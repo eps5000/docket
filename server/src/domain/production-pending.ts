@@ -81,6 +81,8 @@ export function productionPending(
   for (const project of ownerProjects) {
     if (project.repo === DOCKET_REPO && (docketOwners.length !== 1 || !docket?.revision)) continue;
     const waiting: ProductionWaiting[] = [];
+    // Production smoke is a Progress release check. Review epics are not a
+    // production wait, even if a historical row lacks its review packet.
     // The common no-review path can be decided from one indexed batch. Keep
     // unusual packet, gap, mid-flight and smoke-evidence cases on the exact
     // workflow evaluator, without running it once for every finished epic.
@@ -88,7 +90,6 @@ export function productionPending(
       .prepare(
         `SELECT e.id, e.title, e.type, e.status,
           (e.known_gaps IS NOT NULL
-           OR EXISTS (SELECT 1 FROM workflow_grandfathered f WHERE f.epic_id = e.id AND e.status = 'review')
            OR EXISTS (SELECT 1 FROM packets p WHERE p.item_id = e.id)
            OR EXISTS (SELECT 1 FROM hr_items h WHERE h.item_id = e.id)
            OR EXISTS (SELECT 1 FROM items rel WHERE rel.epic_id = e.id AND rel.type = 'Release'
@@ -108,7 +109,7 @@ export function productionPending(
              AND c.state NOT IN ('pass', 'skipped') AND c.after_review = 0)
           ) AS needs_exact_state
         FROM items e
-      WHERE e.project_key = ? AND e.type = 'Epic' AND e.status IN ('progress', 'review') AND e.archived_at IS NULL
+      WHERE e.project_key = ? AND e.type = 'Epic' AND e.status = 'progress' AND e.archived_at IS NULL
         AND EXISTS (SELECT 1 FROM items child WHERE child.epic_id = e.id AND child.type NOT IN ('Epic', 'Release')
           AND child.status = 'done' AND child.archived_at IS NULL)
         AND NOT EXISTS (SELECT 1 FROM items child WHERE child.epic_id = e.id AND child.type NOT IN ('Epic', 'Release') AND child.status <> 'done' AND child.archived_at IS NULL)`,
@@ -117,7 +118,7 @@ export function productionPending(
       id: string;
       title: string;
       type: string;
-      status: 'progress' | 'review';
+      status: 'progress';
       needs_exact_state: number;
     }[];
     const definition = definitionFor(db, project.key);

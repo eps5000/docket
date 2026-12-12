@@ -147,7 +147,7 @@ describe('resolveSwitches (server resolver)', () => {
     expect(r.notes_version).toBe(1);
     expect(r.ready_authority.value).toBe('planners');
     expect(r.rules).toBe(
-      'Workflow notes v1 · Ready by planners · solo on · epic run cap 4 (default)',
+      'Workflow notes v1 · Ready by planners · solo on · epic run cap 4 (default) · production updates agents (default)',
     );
     save('   \n', 1);
     expect(resolveSwitches(d.server.runtime.db, 'RCP').notes).toBe('none');
