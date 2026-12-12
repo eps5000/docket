@@ -202,6 +202,22 @@ test('reused ACP agent changes from full to read policy on the next turn', async
     events.filter((event) => event.event === 'permission').map((event) => event.outcome.optionId),
     ['allow', 'allow', 'reject', 'reject'],
   );
+  assert.deepEqual(
+    events.filter((event) => event.event === 'mode').map((event) => event.modeId),
+    ['read-only'],
+  );
+});
+
+test('reused ACP agent restores its normal mode when access changes from read to full', async (t) => {
+  const h = await harness(t, 'ok', null, 'read', ['read'], 'full');
+  await h.runner.runOnce();
+  await h.runner.runOnce();
+  const events = (await readFile(h.events, 'utf8')).trim().split('\n').map(JSON.parse);
+  assert.equal(events.filter((event) => event.event === 'load').length, 1);
+  assert.deepEqual(
+    events.filter((event) => event.event === 'mode').map((event) => event.modeId),
+    ['read-only', 'agent'],
+  );
 });
 
 test('claimed turns use ACP new/load, stream bounded posts, usage, and idle close', async (t) => {

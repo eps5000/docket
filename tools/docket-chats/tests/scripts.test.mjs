@@ -6,6 +6,13 @@ import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
 
 const root = 'tools/docket-chats';
+test('Linux CI runs the fake ACP suite including the POSIX launcher test', async () => {
+  const workflow = await readFile('.github/workflows/ci.yml', 'utf8');
+  assert.match(
+    workflow,
+    /lint:\s+[\s\S]*?runs-on: ubuntu-latest[\s\S]*?node --test tools\/docket-chats\/tests\/\*\.test\.mjs/,
+  );
+});
 test('launchers pass configured Docket URL and host key to the runner', async () => {
   for (const file of ['launch.ps1', 'launch.sh']) {
     const source = await readFile(join(root, file), 'utf8');
