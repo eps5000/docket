@@ -261,39 +261,27 @@ function rowsOf(
   pauses: ReadonlyMap<string, unknown>,
 ): RoadmapRow[] {
   const states = statesOf(r, config, epics);
+  const scopedProject =
+    epics.length > 0 && epics.every((e) => e.project_key === epics[0]!.project_key)
+      ? epics[0]!.project_key
+      : undefined;
+  const edges = epicEdges(r.db, { project: scopedProject }, { index, includeNoEpic: true });
   const stalled = config
     ? stalledEpics(
         r.db,
         config,
         r.now,
         epics.map((epic) => epic.id),
-        epicEdges(
-          r.db,
-          {
-            project:
-              epics.length > 0 && epics.every((e) => e.project_key === epics[0]!.project_key)
-                ? epics[0]!.project_key
-                : undefined,
-          },
-          { index },
-        ),
+        edges,
         states,
       )
     : new Map<string, string>();
   const producers = producersOf(r.db, epics);
   const progress = progressOf(r.db, index, epics);
   const derivedByTarget = new Map<string, ReturnType<typeof epicEdges>>();
-  for (const edge of epicEdges(
-    r.db,
-    {
-      project:
-        epics.length > 0 && epics.every((e) => e.project_key === epics[0]!.project_key)
-          ? epics[0]!.project_key
-          : undefined,
-    },
-    { targetEpics: epics.map((e) => e.id), index, derivedOnly: true, includeNoEpic: true },
-  )) {
-    if (!edge.derived || edge.cleared) continue;
+  const pageIds = new Set(epics.map((epic) => epic.id));
+  for (const edge of edges) {
+    if (!edge.derived || edge.cleared || !pageIds.has(edge.to)) continue;
     const list = derivedByTarget.get(edge.to) ?? [];
     list.push(edge);
     derivedByTarget.set(edge.to, list);
