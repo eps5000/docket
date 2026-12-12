@@ -143,6 +143,40 @@ it('renders the latest 50 stored messages without inventing an older page', asyn
   ).toBe(true);
 });
 
+it('renders newest-first responses in transcript order across older pages', async () => {
+  api.read.mockResolvedValue({
+    chat: { ...chat, status: 'idle' },
+    messages: [message('cm_6', 'agent', 'Sixth'), message('cm_5', 'owner', 'Fifth')],
+    next_before: 'cm_5',
+  });
+  api.page
+    .mockResolvedValueOnce({
+      messages: [message('cm_4', 'agent', 'Fourth'), message('cm_3', 'owner', 'Third')],
+      next_before: 'cm_3',
+    })
+    .mockResolvedValueOnce({
+      messages: [message('cm_2', 'agent', 'Second'), message('cm_1', 'owner', 'First')],
+      next_before: null,
+    });
+  show();
+  const ids = () =>
+    Array.from(document.querySelectorAll('[data-message-id]'), (node) =>
+      node.getAttribute('data-message-id'),
+    );
+  expect(await screen.findByText('Sixth')).toBeTruthy();
+  expect(ids()).toEqual(['cm_5', 'cm_6']);
+  fireEvent.click(screen.getByRole('button', { name: 'Show earlier messages' }));
+  await screen.findByText('Third');
+  expect(ids()).toEqual(['cm_3', 'cm_4', 'cm_5', 'cm_6']);
+  fireEvent.click(screen.getByRole('button', { name: 'Show earlier messages' }));
+  await screen.findByText('First');
+  expect(ids()).toEqual(['cm_1', 'cm_2', 'cm_3', 'cm_4', 'cm_5', 'cm_6']);
+  expect(api.page).toHaveBeenNthCalledWith(2, {
+    params: { id: chat.id },
+    query: { before: 'cm_3' },
+  });
+});
+
 it('starts an empty chat with Enter using version zero', async () => {
   api.read.mockResolvedValue({
     chat: { ...chat, status: 'idle', version: 0 },

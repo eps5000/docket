@@ -44,6 +44,56 @@ test('epic chat has idle, replying and new states in both themes without remote 
   };
   let response = { chat, messages: [] as unknown[], next_before: null as string | null };
   await page.route(`**/api/items/${id}/chat`, (route) => route.fulfill({ json: response }));
+  const sent: string[] = [];
+  await page.route(`**/api/chats/${chat.id}/messages`, (route) => {
+    if (route.request().method() !== 'POST') return route.continue();
+    const body = route.request().postDataJSON() as {
+      body: string;
+      expected_version: number;
+      idempotency_key: string;
+    };
+    expect(body.expected_version).toBe(response.chat.version);
+    expect(body.idempotency_key).toBeTruthy();
+    sent.push(body.body);
+    const ownerMessage = {
+      id: 'cm_owner1',
+      chat_id: chat.id,
+      author: 'owner',
+      kind: 'text',
+      body: body.body,
+      turn_id: null,
+      ref_json: null,
+      created_at: '2026-12-12T01:01:00Z',
+    };
+    response = {
+      ...response,
+      chat: { ...response.chat, version: response.chat.version + 1 },
+      messages: [ownerMessage, ...response.messages],
+    };
+    return route.fulfill({
+      json: {
+        mutation_id: 'mut_1',
+        chat: response.chat,
+        message: ownerMessage,
+        turn: {
+          id: 'ct_1',
+          chat_id: chat.id,
+          trigger_json: '{}',
+          agent: null,
+          model: null,
+          state: 'queued',
+          wait_reason: null,
+          lease_until: null,
+          mcp_session_id: null,
+          usage_json: null,
+          cost_usd: null,
+          started_at: null,
+          ended_at: null,
+          version: 1,
+        },
+      },
+    });
+  });
   await page.goto(`/items/${id}`);
   await expect(page.getByRole('tab', { name: 'Chat' })).toHaveAttribute('aria-selected', 'true');
   const scenarios: Array<[string, typeof response]> = [
@@ -92,8 +142,22 @@ test('epic chat has idle, replying and new states in both themes without remote 
     response = next;
     await page.reload();
     await expect(page.getByRole('region', { name: 'Chat messages' })).toBeVisible();
+    const input = page.getByRole('textbox', { name: 'Message the planner' });
+    if (state === 'new chat') {
+      await input.focus();
+      await input.fill('First line');
+      await input.press('Shift+Enter');
+      await input.type('Second line');
+      await expect(input).toHaveValue('First line\nSecond line');
+      expect(sent).toEqual([]);
+      await input.press('Enter');
+      await expect.poll(() => sent).toEqual(['First line\nSecond line']);
+      await expect(page.getByText('First line\nSecond line')).toBeVisible();
+      await expect(input).toBeFocused();
+    }
     if (state === 'replying') {
       await expect(page.getByText('A partial answer')).toBeVisible();
+      await input.focus();
       response = {
         ...response,
         messages: [{ ...(response.messages[0] as object), body: 'A partial answer grows' }],
@@ -101,11 +165,19 @@ test('epic chat has idle, replying and new states in both themes without remote 
       await expect.poll(() => streamRequested).toBe(true);
       releaseStream?.();
       await expect(page.getByText('A partial answer grows')).toBeVisible();
+      await expect(input).toBeFocused();
     }
     await expectAxeClean(page, `epic chat ${state}`);
-    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
-      1440,
-    );
+    const fit = await page.evaluate(() => ({
+      pageWidth: document.documentElement.scrollWidth,
+      pageHeight: document.documentElement.scrollHeight,
+      viewportWidth: innerWidth,
+      viewportHeight: innerHeight,
+      chatScrolls: document.querySelector('.chat-log')!.scrollHeight >
+        document.querySelector('.chat-log')!.clientHeight,
+    }));
+    expect(fit.pageWidth, `${state} horizontal fit`).toBeLessThanOrEqual(fit.viewportWidth + 1);
+    expect(fit.pageHeight, `${state} vertical fit`).toBeLessThanOrEqual(fit.viewportHeight + 1);
     expect(remote, `remote requests during ${state}`).toEqual([]);
   }
 });
