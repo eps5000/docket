@@ -90,6 +90,12 @@ export const API_COMPATIBILITY_HISTORY: readonly {
     compatible_reason:
       'DKT-402 adds a production owner-action kind, an optional revision note, and an owner-only production defer route. Existing requests and response fields keep their meaning; definition 19 refreshes workflow-state tokens.',
   },
+  {
+    version: 1,
+    digest: 'f75d284d08091d5885a24bf49776be1323eba2d04ba2ddf2b192a1904d9144f0',
+    compatible_reason:
+      'DKT-401 adds an optional computed epic roll-up to epic item detail and a No epic read route. Existing requests and ticket fields retain their meaning; older clients ignore the optional field.',
+  },
 ];
 
 export const API_COMPATIBILITY_VERSION = API_COMPATIBILITY_HISTORY.at(-1)!.version;

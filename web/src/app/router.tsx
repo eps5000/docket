@@ -15,6 +15,7 @@ import { AgentFiles } from '../routes/agent-files/AgentFiles';
 import { Agents } from '../routes/agents/Agents';
 import { HelpArticlePage, HelpIndex } from '../routes/help/HelpPages';
 import { ItemPage } from '../routes/items/ItemPage';
+import { NoEpicPage } from '../routes/items/NoEpicPage';
 import { ProjectDecisionsPage } from '../routes/decisions/ProjectDecisionsPage';
 import { LabelPage } from '../routes/labels/LabelPage';
 import { NotFound } from '../routes/NotFound';
@@ -54,6 +55,7 @@ export const shellRoutes: RouteObject[] = [
   { path: 'needs-you', element: <LegacyNeedsYou /> },
   { path: 'work', element: <Work /> },
   { path: 'items/:id', element: <ItemPage /> },
+  { path: 'projects/:key/no-epic', element: <NoEpicPage /> },
   { path: 'review/:id', element: <PacketScreen /> },
   { path: 'labels/:project/:name', element: <LabelPage /> },
   // Decision 38: a project's Decisions page.

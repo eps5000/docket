@@ -201,6 +201,7 @@ describe('the service stubs', () => {
       'brief',
       'work',
       'itemDetail',
+      'noEpic',
       'itemActivity',
       'agents',
       'runCustody',

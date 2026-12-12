@@ -298,6 +298,53 @@ export const epicCardSchema = itemSummarySchema.extend({
 });
 export type EpicCard = z.infer<typeof epicCardSchema>;
 
+/** DKT-401: computed oversight of open tickets; every row opens its ticket action. */
+export const epicRollupKindSchema = z.enum([
+  'question',
+  'packet',
+  'owner_step',
+  'known_gap',
+  'problem',
+  'outside_blocker',
+  'partial_exit',
+]);
+export const epicRollupRowSchema = z.object({
+  kind: epicRollupKindSchema,
+  item_id: z.string(),
+  item_title: z.string(),
+  text: z.string(),
+  action_label: z.string(),
+  action_href: z.string(),
+  when: z.enum(['now', 'coming']).optional(),
+  resolver: z.string().optional(),
+});
+export const epicRollupSchema = z.object({
+  rows: z.array(epicRollupRowSchema),
+  counts: z.record(epicRollupKindSchema, z.number().int().nonnegative()),
+  /** DKT-406 supplies this computed flag after the edge and roll-up slice. */
+  stalled: z.string().nullable().optional(),
+});
+export type EpicRollup = z.infer<typeof epicRollupSchema>;
+export type EpicRollupRow = z.infer<typeof epicRollupRowSchema>;
+
+/** One direct epic link or one grouped edge for ticket links crossing a pair. */
+export const epicEdgeSchema = z.object({
+  from: z.string(),
+  to: z.string(),
+  derived: z.boolean(),
+  cleared: z.boolean(),
+  link_id: z.string().optional(),
+  ticket_pairs: z.array(
+    z.object({
+      link_id: z.string(),
+      from: z.string(),
+      to: z.string(),
+      cleared: z.boolean(),
+    }),
+  ),
+});
+export type EpicEdge = z.infer<typeof epicEdgeSchema>;
+
 /** A link between two items on the map and the Dependencies tab. */
 export const linkEdgeSchema = z.object({
   link_id: z.string(),
