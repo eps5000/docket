@@ -373,7 +373,14 @@ describe('DKT-426 host turn queue', () => {
     const heartbeat = await call('POST', '/agent/chats/runner-heartbeat', {
       version: '1.0',
       agents: [
-        { name: 'codex', state: 'configured', version: '1.0' },
+        {
+          name: 'codex',
+          state: 'ready',
+          starts: true,
+          signed_in: true,
+          version: null,
+          last_seen_at: '2026-11-14T00:00:00.000Z',
+        },
         { name: 'claude', state: 'configured', version: '2.0' },
       ],
     });

@@ -9,6 +9,7 @@ export const HOST_INSTALLED_ROOTS = [
   'tools/docket-sync',
   'tools/docket-relay',
   'tools/docket-promote',
+  'tools/docket-chats',
 ] as const;
 
 /** Explicit declarations carry attribution; derived steps retain their own source kind. */

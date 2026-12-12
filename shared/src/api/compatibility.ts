@@ -110,7 +110,13 @@ export const API_COMPATIBILITY_HISTORY: readonly {
   },
   {
     version: 1,
-    digest: 'cfd31ab0d9dd2cdb832624cc7bc7393e8a7eea53c488ceacdd81729826c0af67',
+    digest: '265a9971327694fadc56e2048535751e479b6f49bcc099fe6981983d6af9ecd2',
+    compatible_reason:
+      'DKT-433 adds tools/docket-chats as a known Overview host install target. Existing target values and request shapes retain their meaning; older clients can ignore the new target.',
+  },
+  {
+    version: 1,
+    digest: 'b69149a8a554ae76be63bd1d783396826ef52bb56cb01424c584731788efd5cf',
     compatible_reason:
       'DKT-426 adds owner chat retry and settings routes plus an optional chat wait reason. Existing requests and responses retain their meaning; old clients never call the new routes.',
   },

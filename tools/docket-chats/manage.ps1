@@ -1,0 +1,139 @@
+# Headless per-user Scheduled Task. Install copies only the named runner files;
+# Remove unregisters the task and deletes only those installed code files.
+param(
+  [ValidateSet('Install', 'Remove', 'Verify')][string]$Action,
+  [string]$Config,
+  [string]$DocketUrl = 'http://127.0.0.1:7420',
+  [string]$HostKeyFile,
+  [string]$Node,
+  [string]$TaskName = 'Docket Chats'
+)
+
+$script:TopFiles = @('docket-chats.mjs', 'agents.json', 'launch.ps1', 'launch.sh', 'manage.ps1', 'README.md')
+$script:LibFiles = @('acp-client.mjs', 'agent-checks.mjs', 'bridge.mjs', 'config.mjs', 'docket.mjs', 'mcp-stdio.cjs', 'permissions.mjs', 'runner.mjs', 'worktree.mjs')
+$script:VendorFiles = @('acp-sdk.mjs', 'LICENSE', 'README.md')
+
+function Get-Paths {
+  if (-not $env:LOCALAPPDATA) { throw 'LOCALAPPDATA is not set.' }
+  $root = Join-Path $env:LOCALAPPDATA 'docket-chats'
+  $app = Join-Path $root 'app'
+  return @{ Root=$root; App=$app; Lib=(Join-Path $app 'lib'); Vendor=(Join-Path $app 'vendor'); Launcher=(Join-Path $app 'launch.ps1') }
+}
+function Get-Task([string]$Name) {
+  return @(Get-ScheduledTask -ErrorAction Stop | Where-Object { $_.TaskName -eq $Name -and $_.TaskPath -eq '\' })
+}
+function Test-OwnedTask($Task, $Paths) {
+  $actions = @($Task.Actions)
+  if ($actions.Count -ne 1 -or -not $actions[0]) { return $false }
+  $action = $actions[0]
+  $marker = "-File `"$($Paths.Launcher)`""
+  return ([string]$action.WorkingDirectory -ieq [string]$Paths.App) -and
+    ([string]$action.Arguments).IndexOf($marker, [StringComparison]::OrdinalIgnoreCase) -ge 0
+}
+function Assert-Plain([string]$Path, [bool]$Directory) {
+  try { $attributes = [IO.File]::GetAttributes($Path) }
+  catch [IO.FileNotFoundException] { return }
+  catch [IO.DirectoryNotFoundException] { return }
+  if (($attributes -band [IO.FileAttributes]::ReparsePoint) -or
+      ([bool]($attributes -band [IO.FileAttributes]::Directory) -ne $Directory)) {
+    throw "Unsafe install path: $Path"
+  }
+}
+function Copy-Known($paths) {
+  foreach ($dir in @($paths.Root, $paths.App, $paths.Lib, $paths.Vendor)) { Assert-Plain $dir $true }
+  foreach ($group in @(@($PSScriptRoot, $paths.App, $script:TopFiles),
+                     @((Join-Path $PSScriptRoot 'lib'), $paths.Lib, $script:LibFiles),
+                     @((Join-Path $PSScriptRoot 'vendor'), $paths.Vendor, $script:VendorFiles))) {
+    foreach ($file in $group[2]) { Assert-Plain (Join-Path $group[1] $file) $false }
+  }
+  foreach ($dir in @($paths.Lib, $paths.Vendor)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
+  foreach ($file in $script:TopFiles) { Copy-Item -LiteralPath (Join-Path $PSScriptRoot $file) -Destination $paths.App -Force -ErrorAction Stop }
+  foreach ($file in $script:LibFiles) { Copy-Item -LiteralPath (Join-Path $PSScriptRoot "lib/$file") -Destination $paths.Lib -Force -ErrorAction Stop }
+  foreach ($file in $script:VendorFiles) { Copy-Item -LiteralPath (Join-Path $PSScriptRoot "vendor/$file") -Destination $paths.Vendor -Force -ErrorAction Stop }
+}
+function Invoke-Manage {
+  try {
+    $paths = Get-Paths
+    if ($Action -eq 'Verify') {
+      $task = @(Get-Task $TaskName)
+      if ($task.Count -ne 1) { throw 'Scheduled task is missing.' }
+      if (-not (Test-OwnedTask $task[0] $paths)) { throw 'Scheduled task is not this runner.' }
+      Write-Output "PROVEN: task $($task[0].State)."
+      return 0
+    }
+    if ($Action -eq 'Install') {
+      if (-not $Config -or -not (Test-Path -LiteralPath $Config -PathType Leaf)) { throw 'Install needs an existing -Config file.' }
+      if ($DocketUrl -notmatch '^http://(127\.0\.0\.1|\[::1\])(:\d+)?/?$') { throw 'Docket URL must be loopback HTTP.' }
+      if (-not $HostKeyFile) { $HostKeyFile = Join-Path (Join-Path $env:LOCALAPPDATA 'docket-sync') 'host-capability' }
+      if (-not (Test-Path -LiteralPath $HostKeyFile -PathType Leaf)) { throw 'Host key file is missing.' }
+      if (-not $Node) { $Node = (Get-Command node -ErrorAction Stop).Source }
+      elseif (-not [IO.Path]::IsPathRooted($Node)) { $Node = (Get-Command $Node -ErrorAction Stop).Source }
+      $Config = [IO.Path]::GetFullPath($Config)
+      $HostKeyFile = [IO.Path]::GetFullPath($HostKeyFile)
+      $Node = [IO.Path]::GetFullPath($Node)
+      foreach ($value in @($Config, $HostKeyFile, $Node)) {
+        if ($value -match '["\r\n]') { throw 'Install paths cannot contain quotes or line breaks.' }
+      }
+      if ($PSScriptRoot.TrimEnd('\','/') -ieq $paths.App.TrimEnd('\','/')) { throw 'Install from a checkout, not the installed app.' }
+      $powershell = Join-Path $PSHOME 'powershell.exe'
+      $arguments = "-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$($paths.Launcher)`" -Node `"$Node`" -Config `"$Config`" -DocketUrl `"$DocketUrl`" -HostKeyFile `"$HostKeyFile`""
+      $encodedArguments = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($arguments))
+      $conhost = Join-Path $env:WINDIR 'System32\conhost.exe'
+      $actionJson = & $Node (Join-Path $PSScriptRoot '../windows-task-action.mjs') `
+        --powershell $powershell --arguments-base64 $encodedArguments --conhost $conhost `
+        --build ([Environment]::OSVersion.Version.Build)
+      if ($LASTEXITCODE -ne 0) { throw 'Cannot register a safe headless task action.' }
+      $taskSpec = $actionJson | ConvertFrom-Json
+      $existing = @(Get-Task $TaskName)
+      if ($existing.Count -gt 1 -or ($existing.Count -eq 1 -and -not (Test-OwnedTask $existing[0] $paths))) {
+        throw 'A task with this name is not this runner; nothing was changed.'
+      }
+      if ($existing.Count -eq 1 -and $existing[0].State -in @('Running','Queued')) {
+        throw 'Stop the runner before reinstalling; nothing was changed.'
+      }
+      Copy-Known $paths
+      $action = New-ScheduledTaskAction -Execute $taskSpec.execute -Argument $taskSpec.arguments -WorkingDirectory $paths.App
+      $user = "$env:USERDOMAIN\$env:USERNAME"
+      $trigger = New-ScheduledTaskTrigger -AtLogOn -User $user
+      $principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Limited
+      $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -MultipleInstances IgnoreNew -ExecutionTimeLimit ([TimeSpan]::Zero)
+      Register-ScheduledTask -TaskName $TaskName -TaskPath '\' -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Force -ErrorAction Stop | Out-Null
+      $registered = @(Get-Task $TaskName)
+      if ($registered.Count -ne 1) { throw 'Task registration could not be verified.' }
+      if (-not (Test-OwnedTask $registered[0] $paths)) { throw 'Task action could not be verified.' }
+      Write-Output "PROVEN: installed $($paths.App) and registered $TaskName; not started."
+      return 0
+    }
+    if ($Action -eq 'Remove') {
+      foreach ($dir in @($paths.Root, $paths.App, $paths.Lib, $paths.Vendor)) { Assert-Plain $dir $true }
+      $task = @(Get-Task $TaskName)
+      if ($task.Count -gt 0) {
+        if ($task.Count -ne 1 -or -not (Test-OwnedTask $task[0] $paths)) { throw 'Scheduled task is not this runner; nothing was removed.' }
+        if ($task[0].State -in @('Running','Queued')) {
+          Stop-ScheduledTask -TaskName $TaskName -TaskPath '\' -ErrorAction Stop
+          $task = @(Get-Task $TaskName)
+          if ($task[0].State -in @('Running','Queued')) { throw 'Task has not stopped; nothing was removed.' }
+        }
+        Unregister-ScheduledTask -TaskName $TaskName -TaskPath '\' -Confirm:$false -ErrorAction Stop
+      }
+      if (@(Get-Task $TaskName).Count -gt 0) { throw 'Task removal could not be verified.' }
+      foreach ($group in @(@($paths.App, $script:TopFiles), @($paths.Lib, $script:LibFiles), @($paths.Vendor, $script:VendorFiles))) {
+        foreach ($file in $group[1]) {
+          $target = Join-Path $group[0] $file
+          Assert-Plain $target $false
+          if (Test-Path -LiteralPath $target) { Remove-Item -LiteralPath $target -Force -ErrorAction Stop }
+        }
+      }
+      foreach ($dir in @($paths.Lib, $paths.Vendor, $paths.App, $paths.Root)) {
+        if (Test-Path -LiteralPath $dir) { [IO.Directory]::Delete($dir, $false) }
+      }
+      Write-Output 'PROVEN: task and known runner files removed.'
+      return 0
+    }
+    throw 'Use -Action Install, Remove or Verify.'
+  } catch {
+    [Console]::Error.WriteLine("FAILED: $($_.Exception.Message)")
+    return 1
+  }
+}
+if ($MyInvocation.InvocationName -ne '.') { exit (Invoke-Manage) }
