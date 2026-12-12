@@ -7,8 +7,28 @@
  */
 import type { Env, Hono } from 'hono';
 import { defineRoute, type RouteDeps } from '../define.js';
+import { ToolError } from '@docket/shared';
 
 export function steerRoutes<E extends Env>(api: Hono<E>, deps: RouteDeps): void {
+  defineRoute(api, 'projects.productionDefer', deps, ({ services, mutate, params, body }) => {
+    const { result, mutation_id } = mutate((w) => {
+      const current = services.views
+        .needsYou(w, { scope: params.key }, { workflowStates: false })
+        .owner_actions?.find((a) => a.kind === 'production' && a.id === `production:${params.key}`);
+      if (!current?.sources.includes(`revision:${body.revision}`))
+        throw new ToolError(
+          'conflict',
+          'The production ask changed. Refresh Needs you and defer its current revision.',
+        );
+      return services.decisions.publish(w, {
+        project: params.key,
+        scope: { kind: 'project' },
+        title: `Production update deferred: ${body.revision}`,
+        decision: `Defer production update for revision ${body.revision}. Reason: ${body.reason}`,
+      });
+    });
+    return { mutation_id, decision: result };
+  });
   // Decision 37: acknowledging a problem, and the owner's choice on a proposed resolution
   // (both undoable).
   defineRoute(api, 'problems.acknowledge', deps, ({ services, mutate, body }) => {

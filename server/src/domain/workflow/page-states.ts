@@ -30,6 +30,7 @@ export function pageWorkflowStates(
   const seqs = stateSeqs(db, existing);
   const definitions = new Map<string, ReturnType<typeof definitionFor>>();
   const ownerCache = new Map<string, WorkflowState['next_owner']>();
+  const productionUpdatesCache = new Map<string, 'owner' | 'agents'>();
   primeParentOwnerPage(pageDb, snapshots, ownerCache);
   for (const id of existing) {
     const item = snapshots.get(id)?.item ?? requireItem(pageDb, id);
@@ -45,6 +46,7 @@ export function pageWorkflowStates(
         snapshot: snapshots.get(id),
         token_seq: seqs.get(id),
         owner_cache: ownerCache,
+        production_updates_cache: productionUpdatesCache,
         definition,
       }),
     );

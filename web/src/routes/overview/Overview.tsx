@@ -271,6 +271,11 @@ function RoutedNeedsYouSection({ data }: { data: NeedsYouResponse }) {
       <h2 id="needs-you-title" className="ov-h2" tabIndex={-1}>
         Needs you{actions.length ? ` · ${actions.length}` : ''}
       </h2>
+      {data.production_revision_note && (
+        <p className="src">
+          {data.production_revision_note} No production ask was raised for Docket work.
+        </p>
+      )}
       {otherCount > 0 && (
         <p className="src">
           <Link to={paths.needsYou()} onClick={() => setScope('all')}>

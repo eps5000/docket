@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { evaluate } from '../../src/domain/workflow/engine.js';
+import { saveWorkflowEdit } from '../../src/domain/agent-files.js';
+import { OWNER_ACTOR } from '../../src/domain/write.js';
 import { expectOk, startHarness, type ContractHarness } from './harness.js';
 
 let h: ContractHarness;
@@ -9,6 +11,15 @@ beforeEach(async () => {
 afterEach(() => h.close());
 
 async function finishedBuild() {
+  h.server.runtime.write.run({ actor: OWNER_ACTOR, operation: 'test_notes', args: {} }, (w) =>
+    saveWorkflowEdit(w, {
+      project: 'RCP',
+      content_md: '# Workflow\n\n## Switches\n- Production updates: agents\n',
+      note: null,
+      author: 'owner',
+      how: 'You saved',
+    }),
+  );
   const epic = (
     expectOk(
       await h.call('create_item', {

@@ -140,12 +140,14 @@ async function burst() {
       Math.max(...results.filter((_, n) => paths[n] === path).map((r) => r.ms)),
     ]),
   );
+  const needs_you_requests = results.filter((_, n) => paths[n] === 'needs-you');
   return {
     ms: performance.now() - start,
     failures: results.filter((r) => !r.ok).length,
     slowest_ms: Math.max(...results.map((r) => r.ms)),
     sync_status: results.at(-1).status,
     path_max_ms,
+    needs_you_requests,
   };
 }
 let madeVolume = false;
@@ -222,12 +224,26 @@ try {
     }
   })();
   const bursts = [];
+  const needsYouRequests = [];
   const loadStart = performance.now();
+  let samplingNeedsYou = true;
+  const needsYouLoop = (async () => {
+    while (samplingNeedsYou) {
+      const at = performance.now();
+      needsYouRequests.push(await timedFetch('/api/needs-you?scope=GF'));
+      await pause(Math.max(0, 2000 - (performance.now() - at)));
+    }
+  })();
   for (let scheduled = 0; scheduled < seconds * 1000; scheduled += 90_000) {
     await pause(Math.max(0, scheduled - (performance.now() - loadStart)));
-    bursts.push(await burst());
+    const result = await burst();
+    needsYouRequests.push(...result.needs_you_requests);
+    delete result.needs_you_requests;
+    bursts.push(result);
   }
   await pause(Math.max(0, seconds * 1000 - (performance.now() - loadStart)));
+  samplingNeedsYou = false;
+  await needsYouLoop;
   probing = false;
   await probeLoop;
   docker('stop', '-t', '10', server);
@@ -265,6 +281,20 @@ try {
         startup_ms: startupMs,
         startup_probe_failures: startup.filter((p) => !p.ok).length,
         bursts,
+        needs_you_requests: {
+          count: needsYouRequests.length,
+          failures: needsYouRequests.filter((r) => !r.ok).length,
+          median_ms: percentile(
+            needsYouRequests.map((r) => r.ms),
+            0.5,
+          ),
+          p95_ms: percentile(
+            needsYouRequests.map((r) => r.ms),
+            0.95,
+          ),
+          max_ms: Math.max(...needsYouRequests.map((r) => r.ms)),
+          samples_ms: needsYouRequests.map((r) => Math.round(r.ms * 10) / 10),
+        },
         health_probes: health.length,
         health_failures: health.filter((p) => !p.ok).length,
         health_failures_at_s: health.filter((p) => !p.ok).map((p) => Math.round(p.at_s)),

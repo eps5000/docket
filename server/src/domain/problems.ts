@@ -1116,6 +1116,7 @@ const STRICT_WORDS: Record<SwitchKey, string> = {
   review_env: 'the review environment stays merge',
   promote_command: 'no promotion command runs',
   smoke_command: 'no smoke command runs',
+  production_updates: 'only you update production',
 };
 
 /** `workflow_missing:RCP:v0`: the notes version the problem is about (0: never saved). */

@@ -49,6 +49,7 @@ import {
  * install-shell.test.ts and push-root.test.ts).
  */
 const B2_ROUTES: readonly RouteId[] = [
+  'projects.productionDefer',
   'session.unlock',
   'session.lock',
   'session.rotateKey',
@@ -275,6 +276,10 @@ const TOKEN = 'A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8S9t0-_x';
 
 /** A valid request for every route. */
 const VALID: Record<RouteId, Req> = {
+  'projects.productionDefer': {
+    params: { key: 'RCP' },
+    body: { revision: 'abc1234', reason: 'Later release window.' },
+  },
   'questionSuccessors.list': { params: { id: 'q_01M8TTEY8C6X4M6FRC6PC5XC27' } },
   'questionSuccessors.review': {
     params: { id: 'q_01M8TTEY8C6X4M6FRC6PC5XC27' },
@@ -938,7 +943,8 @@ describe.each(ROUTE_IDS)('%s', (id) => {
           id.startsWith('roadmap.') ||
           id === 'resourceRegister.intent' ||
           id.startsWith('resourceRegister.host') ||
-          id === 'resourceRegister.coverage'
+          id === 'resourceRegister.coverage' ||
+          id === 'projects.productionDefer'
           ? [200, 404, 409]
           : [200, 404],
       ).toContain(res.status);
