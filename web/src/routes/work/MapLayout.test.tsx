@@ -8,18 +8,32 @@ import { MapLayout } from './MapLayout';
 
 afterEach(cleanup);
 
+const epics = Array.from({ length: 61 }, (_, index) => ({
+  id: `GF-${index + 1}`,
+  project: 'GF',
+  title: `Epic ${index + 1}`,
+  type: 'Epic',
+  status: 'ready',
+  priority: 2,
+  epic: null,
+  epic_title: null,
+  labels: [],
+  blocked: false,
+  blocked_by: [],
+  unblocks: 0,
+  archived: false,
+  planned_start: null,
+  planned_end: null,
+  effort: null,
+  jira_key: null,
+  version: 1,
+  updated_at: '2026-12-12T00:00:00.000Z',
+  human_review: { declared: 0, ready: 0, approved: 0, deferred: 0 },
+  lead: null,
+  children: { total: 0, done: 0, by_status: {}, for_you: 0, queued: 0, blocked: 0 },
+})) satisfies EpicCard[];
+
 it('shows a Gameflow-sized epic graph with direct and grouped ticket links', () => {
-  const epics = Array.from({ length: 61 }, (_, index) => ({
-    id: `GF-${index + 1}`,
-    project: 'GF',
-    title: `Epic ${index + 1}`,
-    type: 'Epic',
-    status: 'ready',
-    blocked: false,
-    blocked_by: [],
-    human_review: { declared: 0, ready: 0, approved: 0, deferred: 0 },
-    lead: null,
-  })) as EpicCard[];
   const direct = Array.from({ length: 22 }, (_, index) => ({
     from: `GF-${index + 1}`,
     to: `GF-${index + 2}`,
@@ -66,12 +80,79 @@ it('shows a Gameflow-sized epic graph with direct and grouped ticket links', () 
   );
   expect(container.querySelectorAll('[data-pid]')).toHaveLength(61);
   expect(container.querySelector('[data-pid="GF-400"]')).toBeNull();
-  expect(container.querySelector('[data-pid="GF-1"]')).toHaveAttribute(
-    'data-map-target',
+  expect(container.querySelector('[data-pid="GF-1"]')?.getAttribute('data-map-target')).toBe(
     '/items/GF-1?tab=map',
   );
   expect(screen.getByText(/GF-400.*GF-500/)).toBeTruthy();
   expect(screen.getByText(/GF-401.*GF-501/)).toBeTruthy();
   expect(container.querySelectorAll('[data-epic-edge="direct"]')).toHaveLength(22);
   expect(container.querySelectorAll('[data-epic-edge="derived"]')).toHaveLength(1);
+});
+
+it('draws the No epic group when an API edge names it', () => {
+  const data = {
+    epics: [epics[0]],
+    items: [],
+    epic_links: [
+      {
+        from: 'no-epic:GF',
+        to: 'GF-1',
+        derived: true,
+        cleared: false,
+        ticket_pairs: [{ link_id: 'loose-1', from: 'GF-90', to: 'GF-91', cleared: false }],
+      },
+    ],
+    no_epic: [{ project: 'GF', count: 1 }],
+  } as unknown as WorkResponse;
+  const { container } = render(
+    <QueryClientProvider client={new QueryClient()}>
+      <MemoryRouter>
+        <MapLayout data={data} scoped={false} />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+  expect(container.querySelector('[data-pid="no-epic:GF"]')?.getAttribute('data-map-target')).toBe(
+    '/projects/GF/no-epic',
+  );
+});
+
+it('routes cross-project blockers through an out-of-view epic without guessing its status', () => {
+  const data = {
+    epics: [epics[0]],
+    items: [],
+    epic_links: [
+      {
+        from: 'DKT-9',
+        to: 'GF-1',
+        derived: false,
+        cleared: false,
+        link_id: 'cross-in',
+        ticket_pairs: [],
+      },
+      {
+        from: 'GF-1',
+        to: 'DKT-10',
+        derived: false,
+        cleared: false,
+        link_id: 'cross-out',
+        ticket_pairs: [],
+      },
+    ],
+    no_epic: [],
+  } as unknown as WorkResponse;
+  const { container } = render(
+    <QueryClientProvider client={new QueryClient()}>
+      <MemoryRouter>
+        <MapLayout data={data} scoped={false} />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+  expect(container.querySelectorAll('[data-pid]')).toHaveLength(3);
+  expect(container.querySelector('[data-pid="DKT-9"]')?.textContent).toContain(
+    'Status outside this view',
+  );
+  expect(container.querySelector('[data-pid="DKT-10"]')?.textContent).toContain(
+    'Status outside this view',
+  );
+  expect(container.querySelectorAll('[data-epic-edge="direct"]')).toHaveLength(2);
 });

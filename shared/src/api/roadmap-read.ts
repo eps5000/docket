@@ -49,7 +49,14 @@ const blockerSchema = z.object({
   id: z.string(),
   title: z.string(),
   status: z.enum(STATUSES),
-  satisfied_when: z.enum(SATISFIED_WHEN),
+  satisfied_when: z.enum(SATISFIED_WHEN).optional(),
+  /** A grouped cross-epic ticket dependency, beside any direct epic wait. */
+  derived: z.boolean().optional(),
+  ticket_pairs: z
+    .array(
+      z.object({ link_id: z.string(), from: z.string(), to: z.string(), cleared: z.boolean() }),
+    )
+    .optional(),
 });
 
 /** Tickets of the epic: finished, being worked, waiting their turn, and waiting on something. */

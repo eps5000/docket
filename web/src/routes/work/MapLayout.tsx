@@ -1,34 +1,162 @@
-import { useSearchParams } from 'react-router';
-import type { WorkResponse } from '@docket/shared';
-import { Callout, EmptyState } from '../../components/kit';
-import { GoalMap } from '../shared/GoalMap';
+import { useMemo } from 'react';
+import { Link } from 'react-router';
+import type { EpicEdge, WorkResponse } from '@docket/shared';
+import { EmptyState } from '../../components/kit';
+import { ProgressMap, type MapItem } from '../../components/ProgressMap';
+import { paths } from '../../lib/paths';
 
-/**
- * Map (UI_SPEC §6.2.3): a ProgressMap of the filtered set, with blockers
- * from outside it under "Outside this view". With no epic or label chosen,
- * the tip callout.
- */
-export function MapLayout({ data, scoped }: { data: WorkResponse; scoped: boolean }) {
-  // A goal's chain can sit entirely outside the current filters.
-  const [params] = useSearchParams();
+const edgeId = (edge: EpicEdge) =>
+  edge.derived
+    ? `derived:${edge.from}:${edge.to}`
+    : (edge.link_id ?? `direct:${edge.from}:${edge.to}`);
+const NO_EDGES: readonly EpicEdge[] = [];
+const placeholder = (id: string): MapItem => ({
+  id,
+  project: id.split('-')[0] ?? id,
+  title: `Epic ${id}`,
+  type: 'Epic',
+  // Placement needs a status; the card labels the out-of-view state as unknown.
+  status: 'inbox',
+  priority: 2,
+  epic: null,
+  epic_title: null,
+  labels: [],
+  blocked: false,
+  blocked_by: [],
+  archived: false,
+  lead: null,
+  human_review: { declared: 0, ready: 0, approved: 0, deferred: 0 },
+});
+
+/** Work > Map uses the existing routed map at epic granularity. */
+export function MapLayout({ data }: { data: WorkResponse; scoped: boolean }) {
+  const edges = data.epic_links ?? NO_EDGES;
+  const items = useMemo(() => {
+    const nodes: MapItem[] = [...data.epics];
+    // The computed No epic group participates only when the API supplies an edge to it.
+    const linked = new Set(edges.flatMap((edge) => [edge.from, edge.to]));
+    for (const group of data.no_epic ?? []) {
+      const id = `no-epic:${group.project}`;
+      if (!linked.has(id)) continue;
+      nodes.push({
+        id,
+        project: group.project,
+        title: `No epic · ${group.project}`,
+        type: 'Epic',
+        status: 'inbox',
+        priority: 2,
+        epic: null,
+        epic_title: null,
+        labels: [],
+        blocked: false,
+        blocked_by: [],
+        archived: false,
+        lead: null,
+        human_review: { declared: 0, ready: 0, approved: 0, deferred: 0 },
+      });
+    }
+    return nodes;
+  }, [data.epics, data.no_epic, edges]);
+  const visibleIds = useMemo(() => new Set(items.map((item) => item.id)), [items]);
+  const visibleEdges = useMemo(
+    () => edges.filter((edge) => visibleIds.has(edge.from) || visibleIds.has(edge.to)),
+    [edges, visibleIds],
+  );
+  const extraItems = useMemo(
+    () =>
+      [
+        ...new Set(visibleEdges.filter((edge) => !visibleIds.has(edge.to)).map((edge) => edge.to)),
+      ].map(placeholder),
+    [visibleEdges, visibleIds],
+  );
+  const outside = useMemo(
+    () =>
+      [
+        ...new Set(
+          visibleEdges.filter((edge) => !visibleIds.has(edge.from)).map((edge) => edge.from),
+        ),
+      ]
+        .filter((id) => !extraItems.some((item) => item.id === id))
+        .map(placeholder),
+    [visibleEdges, visibleIds, extraItems],
+  );
+  const unknownStatusIds = useMemo(
+    () => new Set([...outside, ...extraItems].map((item) => item.id)),
+    [outside, extraItems],
+  );
+  const links = useMemo(
+    () =>
+      visibleEdges.map((edge) => ({
+        link_id: edgeId(edge),
+        from: edge.from,
+        to: edge.to,
+        type: 'blocks' as const,
+        satisfied_when: null,
+        cleared: edge.cleared,
+      })),
+    [visibleEdges],
+  );
+  const details = useMemo(
+    () =>
+      new Map(
+        visibleEdges.map((edge) => [
+          edgeId(edge),
+          {
+            derived: edge.derived,
+            description: edge.derived
+              ? `${edge.from} blocks ${edge.to} from ticket links: ${edge.ticket_pairs.map((pair) => `${pair.from} → ${pair.to}`).join(', ')}`
+              : `${edge.from} blocks ${edge.to} directly`,
+          },
+        ]),
+      ),
+    [visibleEdges],
+  );
+  const itemHref = (id: string) =>
+    id.startsWith('no-epic:') ? paths.noEpic(id.slice('no-epic:'.length)) : paths.item(id, 'map');
+
   return (
-    <div className="card pad" data-layout="map">
-      {!scoped && (
-        <Callout className="mb">
-          Tip: pick an epic or label above. A whole project on one map gets busy.
-        </Callout>
-      )}
-      {data.items.length === 0 && !params.get('goal') ? (
-        <EmptyState text="No items match." />
+    <section className="card pad" data-layout="map" aria-label="Epic dependency map">
+      <h2>Epic map · {items.length}</h2>
+      {items.length === 0 ? (
+        <EmptyState text="No epics match." />
       ) : (
-        <GoalMap
-          items={data.items}
-          outside={data.outside}
-          links={data.links}
+        <ProgressMap
+          items={items}
+          outside={outside}
+          extraItems={extraItems}
+          unknownStatusIds={unknownStatusIds}
+          links={links}
           outsideTitle="Outside this view"
-          goals={data.epics}
+          edgeDetails={details}
+          itemHref={itemHref}
+          showAllLinks
         />
       )}
-    </div>
+      {visibleEdges.length > 0 && (
+        <details className="work-map-links">
+          <summary>Links · {visibleEdges.length} (solid direct, dashed from ticket links)</summary>
+          <ul aria-label="Epic links">
+            {visibleEdges.map((edge) => (
+              <li key={edgeId(edge)} data-epic-edge={edge.derived ? 'derived' : 'direct'}>
+                <Link to={itemHref(edge.from)}>{edge.from}</Link> blocks{' '}
+                <Link to={itemHref(edge.to)}>{edge.to}</Link>
+                {edge.derived ? ' · from ticket links' : ' · direct'}
+                {edge.derived && (
+                  <ul>
+                    {edge.ticket_pairs.map((pair) => (
+                      <li key={pair.link_id}>
+                        <Link to={paths.item(pair.from)}>{pair.from}</Link> →{' '}
+                        <Link to={paths.item(pair.to)}>{pair.to}</Link>
+                        {pair.cleared ? ' · cleared' : ''}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+    </section>
   );
 }

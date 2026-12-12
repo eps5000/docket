@@ -26,6 +26,7 @@ import {
 import type { Config } from '../config.js';
 import type { Db } from '../db/client.js';
 import type { ReadContext } from './contracts.js';
+import { epicEdges } from './epic-edges.js';
 import { BlockIndex, OPEN_STORED_SQL } from './model.js';
 import { projectPauses } from './project-pause.js';
 import { definitionFor } from './workflow/definition-for.js';
@@ -261,9 +262,26 @@ function rowsOf(
   const states = statesOf(r, config, epics);
   const producers = producersOf(r.db, epics);
   const progress = progressOf(r.db, index, epics);
+  const derivedByTarget = new Map<string, ReturnType<typeof epicEdges>>();
+  for (const edge of epicEdges(r.db, {
+    project:
+      epics.length > 0 && epics.every((e) => e.project_key === epics[0]!.project_key)
+        ? epics[0]!.project_key
+        : undefined,
+  })) {
+    if (!edge.derived || edge.cleared) continue;
+    const list = derivedByTarget.get(edge.to) ?? [];
+    list.push(edge);
+    derivedByTarget.set(edge.to, list);
+  }
   const titles = new Map<string, string>();
   const rows = epics.map((e) => ({ e, block: index.state(e.id) }));
-  const blockerIds = [...new Set(rows.flatMap(({ block }) => block.blocked_by))];
+  const blockerIds = [
+    ...new Set([
+      ...rows.flatMap(({ block }) => block.blocked_by),
+      ...[...derivedByTarget.values()].flatMap((edges) => edges.map((edge) => edge.from)),
+    ]),
+  ];
   if (blockerIds.length) {
     for (const t of r.db.sqlite
       .prepare('SELECT id, title FROM items WHERE id IN (SELECT value FROM json_each(?))')
@@ -276,6 +294,23 @@ function rowsOf(
       block.blocked_by.includes(l.from_id),
     );
     const unique = [...new Map(links.map((l) => [l.from_id, l])).values()];
+    const derived = derivedByTarget.get(e.id) ?? [];
+    const blockers = [
+      ...unique.map((l) => ({
+        id: l.from_id,
+        title: titles.get(l.from_id) ?? l.from_id,
+        status: index.status(l.from_id) ?? 'inbox',
+        satisfied_when: index.rule(l),
+        derived: false,
+      })),
+      ...derived.map((edge) => ({
+        id: edge.from,
+        title: titles.get(edge.from) ?? edge.from,
+        status: index.status(edge.from) ?? ('inbox' as const),
+        derived: true,
+        ticket_pairs: edge.ticket_pairs,
+      })),
+    ];
     return {
       id: e.id,
       project: e.project_key,
@@ -284,13 +319,8 @@ function rowsOf(
       status: e.status,
       workflow_state: state,
       blockers: {
-        total: unique.length,
-        items: unique.slice(0, ROADMAP_BLOCKER_PREVIEW).map((l) => ({
-          id: l.from_id,
-          title: titles.get(l.from_id) ?? l.from_id,
-          status: index.status(l.from_id) ?? 'inbox',
-          satisfied_when: index.rule(l),
-        })),
+        total: blockers.length,
+        items: blockers.slice(0, ROADMAP_BLOCKER_PREVIEW),
       },
       progress: progress.get(e.id)!,
       producer: producers.get(e.id) ?? { state: 'none' },

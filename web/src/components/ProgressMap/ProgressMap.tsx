@@ -78,6 +78,13 @@ export interface ProgressMapProps {
    * the Release (decision 67) carries its badge. Keep it stable between renders.
    */
   release?: MapRelease | null;
+  /** Epic graph metadata; the shared layout still owns routing. */
+  edgeDetails?: ReadonlyMap<string, { derived: boolean; description: string }>;
+  itemHref?: (id: string) => string;
+  showAllLinks?: boolean;
+  /** Linked targets outside the filtered read; routed but excluded from counts. */
+  extraItems?: readonly MapItem[];
+  unknownStatusIds?: ReadonlySet<string>;
 }
 
 /** An epic's Release, how many tickets it waits for, and how many bugs are open (decision 67). */
@@ -148,8 +155,13 @@ export function ProgressMap({
   home,
   critical = null,
   release = null,
+  edgeDetails,
+  itemHref,
+  showAllLinks = false,
+  extraItems = NO_EXTRAS,
+  unknownStatusIds,
 }: ProgressMapProps) {
-  const extras = critical?.extras ?? NO_EXTRAS;
+  const extras = critical?.extras ?? extraItems;
   const withBugs = release !== null;
   const layout = useMemo(
     () => layoutMap(items, outside, links, extras, { bugs: withBugs }),
@@ -164,10 +176,10 @@ export function ProgressMap({
   );
   const edges = useMemo(
     () =>
-      hideImplied && implied.size > 0
+      !showAllLinks && hideImplied && implied.size > 0
         ? layout.edges.filter((e) => !implied.has(e.link_id))
         : layout.edges,
-    [hideImplied, implied, layout.edges],
+    [hideImplied, implied, layout.edges, showAllLinks],
   );
   const hiddenCount = hideImplied ? implied.size : 0;
   // A whole workspace on one map (thousands of cards) renders each column's first cards at
@@ -488,7 +500,7 @@ export function ProgressMap({
 
       <div className="pm-tools">
         <span className="src pm-hint">Drag to pan</span>
-        {layout.edges.length > 0 && (
+        {layout.edges.length > 0 && !showAllLinks && (
           <span className="pm-implied" title={HIDE_IMPLIED_HELP}>
             <input
               id={hideId}
@@ -622,6 +634,7 @@ export function ProgressMap({
                       className={[
                         'pm-edge',
                         a.cleared && 'ok',
+                        edgeDetails?.get(a.link_id)?.derived && 'derived',
                         on && 'hl',
                         related && !on && 'dim',
                         critical && (critical.linkIds.has(a.link_id) ? 'crit' : 'critoff'),
@@ -630,10 +643,14 @@ export function ProgressMap({
                         .join(' ')}
                       data-from={a.from}
                       data-to={a.to}
+                      data-derived={edgeDetails?.get(a.link_id)?.derived || undefined}
                       d={a.d}
                       markerEnd={`url(#${a.cleared ? `pa-ok-${uid}` : `pa-${uid}`})`}
                     >
-                      <title>{`${a.from} blocks ${a.to}: ${a.reason || 'no reason given'}`}</title>
+                      <title>
+                        {edgeDetails?.get(a.link_id)?.description ??
+                          `${a.from} blocks ${a.to}: ${a.reason || 'no reason given'}`}
+                      </title>
                     </path>
                   );
                 })}
@@ -657,6 +674,8 @@ export function ProgressMap({
                     <MapCard
                       key={i.id}
                       item={i}
+                      href={itemHref?.(i.id)}
+                      unknownStatus={unknownStatusIds?.has(i.id)}
                       outside={
                         c.ext || extraIds.has(i.id) ? { label: outsideLabel(i, home) } : null
                       }

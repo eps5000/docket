@@ -1008,12 +1008,16 @@ function Blockers({ row }: { row: RoadmapRow }) {
     <span className="rm-blockers" data-roadmap-blockers={total}>
       Waits on:{' '}
       {items.map((b, i) => (
-        <span key={b.id}>
+        <span key={`${b.id}-${b.derived ? 'derived' : 'direct'}`}>
           {i > 0 && ', '}
           <Link to={paths.item(b.id)} className="mono">
             {b.id}
-          </Link>{' '}
-          <span className="muted">(until {b.satisfied_when})</span>
+          </Link>
+          <span className="muted">
+            {b.derived
+              ? ` (through ticket links${b.ticket_pairs?.length ? `: ${b.ticket_pairs.map((pair) => `${pair.from} → ${pair.to}`).join(', ')}` : ''})`
+              : ` (until ${b.satisfied_when})`}
+          </span>
         </span>
       ))}
       {total > items.length && ` and ${total - items.length} more`}

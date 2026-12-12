@@ -46,6 +46,10 @@ export interface MapCardProps {
   bugMark?: boolean;
   /** Decision 67: this is the epic's Release; the tickets it waits for and open bugs hold it. */
   release?: { openBugs: number; left: number } | null;
+  /** A caller-owned destination, such as an epic's Map tab. */
+  href?: string;
+  /** The API supplied an edge but this node's summary is outside the filtered read. */
+  unknownStatus?: boolean;
 }
 
 /** Packet ready (filled) or human review later (outlined); none otherwise (UI_SPEC §5). */
@@ -69,6 +73,8 @@ export function MapCard({
   critical,
   bugMark,
   release,
+  href,
+  unknownStatus = false,
 }: MapCardProps) {
   const navigate = useNavigate();
   const kind = item.status === 'ready' ? waitKindOf(item) : null;
@@ -93,7 +99,7 @@ export function MapCard({
       type="button"
       className={[
         'pm-node',
-        `ps-${item.status}`,
+        unknownStatus ? 'ps-unknown' : `ps-${item.status}`,
         blockedReady && 'blk',
         queuedReady && 'que',
         outside && 'ext',
@@ -109,6 +115,7 @@ export function MapCard({
         .filter(Boolean)
         .join(' ')}
       data-pid={item.id}
+      data-map-target={href}
       style={top === undefined || activity ? undefined : { top }}
       aria-current={current ? 'page' : undefined}
       title={[
@@ -120,7 +127,7 @@ export function MapCard({
       ]
         .filter(Boolean)
         .join(' · ')}
-      onClick={() => navigate(paths.item(item.id))}
+      onClick={() => navigate(href ?? paths.item(item.id))}
       onMouseEnter={trace(true)}
       onMouseLeave={trace(false)}
       onFocus={trace(true)}
@@ -158,7 +165,7 @@ export function MapCard({
       </span>{' '}
       <span className="pm-title">{item.title}</span>{' '}
       <span className="pm-status">
-        <span>{STATUS_LABELS[item.status]}</span>
+        <span>{unknownStatus ? 'Status outside this view' : STATUS_LABELS[item.status]}</span>
         <QuietLeadClock quiet={activity?.quiet_lead} withinControl />
         {waiting ? (
           <>
