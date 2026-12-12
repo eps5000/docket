@@ -3,6 +3,7 @@ import { Link } from 'react-router';
 import { Section } from '../../components/kit';
 import { paths } from '../../lib/paths';
 import { OwnerStepApproval } from './OwnerStepApproval';
+import { epicHref, epicLabel, groupOwnerSteps } from './ownerEpicGroups';
 
 type Batch = OverviewResponse['owner_steps_ahead'];
 
@@ -28,18 +29,25 @@ export function OwnerStepsAhead({ batch }: { batch: Batch | undefined }) {
         aria-label="Upcoming owner steps"
         tabIndex={0}
       >
-        <ol>
-          {batch.rows.map((row) => (
-            <li key={row.key}>
-              <Link to={paths.item(row.item_id)}>
-                {row.item_id} · {row.item_title}
-              </Link>
-              <div>{row.text}</div>
-              <div className="src">Waits for: {row.waits_on}</div>
-              <OwnerStepApproval row={row} />
-            </li>
-          ))}
-        </ol>
+        {groupOwnerSteps(batch.rows).map((group) => (
+          <section key={epicLabel(group.epic)} className="stack ov-step-epic-group">
+            <h4>
+              <Link to={epicHref(group.epic)}>{epicLabel(group.epic)}</Link>
+            </h4>
+            <ol>
+              {group.rows.map((row) => (
+                <li key={row.key}>
+                  <Link to={paths.item(row.item_id)}>
+                    {row.item_id} · {row.item_title}
+                  </Link>
+                  <div>{row.text}</div>
+                  <div className="src">Waits for: {row.waits_on}</div>
+                  <OwnerStepApproval row={row} />
+                </li>
+              ))}
+            </ol>
+          </section>
+        ))}
       </div>
       {batch.count > batch.rows.length && (
         <p className="src">

@@ -17,6 +17,7 @@ import { HelpArticlePage, HelpIndex } from '../routes/help/HelpPages';
 import { ItemPage } from '../routes/items/ItemPage';
 import { NoEpicPage } from '../routes/items/NoEpicPage';
 import { ProjectDecisionsPage } from '../routes/decisions/ProjectDecisionsPage';
+import { PlanningDocumentPage } from '../routes/documents/PlanningDocumentPage';
 import { LabelPage } from '../routes/labels/LabelPage';
 import { NotFound } from '../routes/NotFound';
 import { Overview } from '../routes/overview/Overview';
@@ -100,7 +101,10 @@ function LegacyAgentSetup() {
 }
 
 export function appRoutes(): RouteObject[] {
-  const routes: RouteObject[] = [{ path: '/unlock', element: <Unlock /> }];
+  const routes: RouteObject[] = [
+    { path: '/unlock', element: <Unlock /> },
+    { path: '/documents/:versionId/view', element: <PlanningDocumentPage /> },
+  ];
   if (KitGallery) {
     routes.push({
       path: '/dev/kit',

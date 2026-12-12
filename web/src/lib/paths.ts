@@ -67,6 +67,9 @@ export const paths = {
    */
   item: (id: string, tab?: ItemTab, step?: string, problem?: string) =>
     withQuery(`/items/${encodeURIComponent(id)}`, { tab, step, problem }),
+  /** Formatted planning document in a separate tab, pinned to one version. */
+  planningDocument: (versionId: string, name: string) =>
+    withQuery(`/documents/${encodeURIComponent(versionId)}/view`, { name }),
   noEpic: (project: string) => `/projects/${encodeURIComponent(project)}/no-epic`,
   /** Decision 48: the critical path to a ticket or epic, on its epic's Map when it has one. */
   criticalPath: (id: string, epic: string | null) =>

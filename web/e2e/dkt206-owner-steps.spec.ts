@@ -14,6 +14,7 @@ test('future owner steps open from one Overview batch and fit with Needs You', a
       item_id: 'RCP-17',
       item_title: 'Sync helper',
       project: 'RCP',
+      epic: { id: 'RCP-4', title: 'First epic' },
       phase: 'queued',
       kind: 'host_install',
       target: 'tools/docket-sync',
@@ -26,6 +27,7 @@ test('future owner steps open from one Overview batch and fit with Needs You', a
       item_id: 'RCP-18',
       item_title: 'Release review',
       project: 'RCP',
+      epic: { group: 'no-epic', project: 'RCP' },
       phase: 'in_progress',
       kind: 'release_review',
       target: 'launch',
@@ -83,6 +85,8 @@ test('future owner steps open from one Overview batch and fit with Needs You', a
     ),
   ).toBeLessThanOrEqual(0);
   await toggle.click();
+  await expect(ahead.getByRole('heading', { name: 'RCP-4 · First epic' })).toBeVisible();
+  await expect(ahead.getByRole('heading', { name: 'No epic · RCP' })).toBeVisible();
   const scroller = ahead.getByRole('region', { name: 'Upcoming owner steps' });
   await expect(scroller.locator('li')).toHaveCount(30);
   expect(await scroller.evaluate((element) => element.scrollHeight > element.clientHeight)).toBe(

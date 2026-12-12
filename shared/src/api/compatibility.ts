@@ -98,7 +98,13 @@ export const API_COMPATIBILITY_HISTORY: readonly {
   },
   {
     version: 1,
-    digest: '664b9097bdb7b8e0fa9922705e91816db0cc509c1f8e4cd13bcccccb3d1a3e69',
+    digest: 'e3c310e1f9f39edded83ad943f67605340d1337b21f9327dc5f8bbe878f18437',
+    compatible_reason:
+      'DKT-404 adds optional computed epic context to Needs you owner actions and Overview Coming up rows. Existing requests and action counts retain their meaning; older clients ignore the new field.',
+  },
+  {
+    version: 1,
+    digest: 'c1ea079d5aa7af9fa44a487a597ab375d3460e825a80d9c2fdcf4bd9dbe47e2b',
     compatible_reason:
       'DKT-403 adds an optional level=epics Work request with epic roll-ups, No epic groups and epic links. Omitted level and level=tickets retain the previous response, so older clients keep their ticket view.',
   },

@@ -421,6 +421,7 @@ describe('skills lint (T148)', () => {
         "Don't edit installed files",
         '## Owner-only (don',
         'Run two workers on one item.',
+        '**Deploying production where the Workflow notes reserve it to the owner**',
       ],
       'docket-delivery': [
         "**The project's Workflow notes decide what this project allows;**",
