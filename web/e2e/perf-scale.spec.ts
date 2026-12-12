@@ -86,7 +86,7 @@ test.describe('owner views at scale (T143)', () => {
     },
   ];
 
-  test('Work epic List cold first layout stays under 1 s at canonical scale', async ({
+  test('Work board and list cold first layout stays under 1 s at canonical scale', async ({
     browser,
   }) => {
     test.setTimeout(480_000);
@@ -95,10 +95,10 @@ test.describe('owner views at scale (T143)', () => {
       localStorage.setItem('docket.notifications', 'off');
       const check = () => {
         const w = window as typeof window & { __workFirstLayout?: number };
-        if (
-          document.querySelector('[data-layout="list"] tbody tr') &&
-          w.__workFirstLayout === undefined
-        ) {
+        const selector = location.search.includes('layout=list')
+          ? '[data-layout="list"] tbody tr'
+          : '.epic-board .epiccard';
+        if (document.querySelector(selector) && w.__workFirstLayout === undefined) {
           w.__workFirstLayout = performance.now();
         }
       };
@@ -109,36 +109,41 @@ test.describe('owner views at scale (T143)', () => {
     await warm.goto('/');
     await expect(warm.getByRole('heading', { name: /^For you now/ })).toBeVisible();
     await warm.close();
-    const samples: number[] = [];
-    for (let round = 0; round < 7; round++) {
-      const page = await context.newPage();
-      const response = page.waitForResponse((r) => new URL(r.url()).pathname === '/api/work');
-      await page.goto('/work?layout=list');
-      await page.waitForFunction(
-        () =>
-          (window as typeof window & { __workFirstLayout?: number }).__workFirstLayout !==
-          undefined,
+    for (const { name, path } of [
+      { name: 'board', path: '/work' },
+      { name: 'list', path: '/work?layout=list' },
+    ]) {
+      const samples: number[] = [];
+      for (let round = 0; round < 7; round++) {
+        const page = await context.newPage();
+        const response = page.waitForResponse((r) => new URL(r.url()).pathname === '/api/work');
+        await page.goto(path);
+        await page.waitForFunction(
+          () =>
+            (window as typeof window & { __workFirstLayout?: number }).__workFirstLayout !==
+            undefined,
+        );
+        samples.push(
+          await page.evaluate(
+            () => (window as typeof window & { __workFirstLayout: number }).__workFirstLayout,
+          ),
+        );
+        const reply = await response;
+        const url = new URL(reply.url());
+        expect(url.searchParams.get('level')).toBe('epics');
+        expect(url.searchParams.has('first')).toBe(false);
+        const work = await reply.json();
+        expect(work.items).toEqual([]);
+        expect(work.epics.length).toBeGreaterThan(0);
+        await expectAxeClean(page, `canonical epic ${name}`);
+        await page.close();
+      }
+      const median = [...samples].sort((a, b) => a - b)[Math.floor(samples.length / 2)]!;
+      console.log(
+        `Work ${name} canonical cold first layout: ${samples.map(Math.round).join(', ')} ms`,
       );
-      samples.push(
-        await page.evaluate(
-          () => (window as typeof window & { __workFirstLayout: number }).__workFirstLayout,
-        ),
-      );
-      const reply = await response;
-      const url = new URL(reply.url());
-      expect(url.searchParams.get('level')).toBe('epics');
-      expect(url.searchParams.has('first')).toBe(false);
-      const work = await reply.json();
-      expect(work.items).toEqual([]);
-      expect(work.epics.length).toBeGreaterThan(0);
-      await expectAxeClean(page, 'canonical epic List');
-      await page.close();
+      expect(median, `${name} cold first layout`).toBeLessThan(BUDGET_MS);
     }
-    const median = [...samples].sort((a, b) => a - b)[Math.floor(samples.length / 2)]!;
-    console.log(
-      `Work epic List canonical cold first layout: ${samples.map(Math.round).join(', ')} ms`,
-    );
-    expect(median).toBeLessThan(BUDGET_MS);
     await context.close();
   });
   test('every owner view is on screen in under 1 s', async ({ browser }) => {
