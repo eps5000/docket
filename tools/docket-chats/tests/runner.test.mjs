@@ -175,6 +175,16 @@ test('claimed turns use ACP new/load, stream bounded posts, usage, and idle clos
   assert.equal(h.runner.activeAgents(), 0);
 });
 
+test('long multibyte output is posted in 32 KiB UTF-8 chunks', async (t) => {
+  const h = await harness(t, 'long');
+  await h.runner.runOnce();
+  const outputs = h.posts.filter((p) => p.path?.endsWith('/output'));
+  assert.ok(outputs.length >= 3);
+  assert.ok(outputs.every((p) => Buffer.byteLength(p.body.text, 'utf8') <= 32 * 1024));
+  assert.equal(outputs.map((p) => p.body.text).join(''), '🙂'.repeat(9000) + 'world');
+  for (let i = 1; i < outputs.length; i++) assert.ok(outputs[i].at - outputs[i - 1].at >= 500);
+});
+
 test('startup, auth and crash errors have plain outcomes and no message logging', async (t) => {
   for (const mode of ['missing', 'auth', 'crash']) {
     await t.test(mode, async (sub) => {
