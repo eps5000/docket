@@ -36,12 +36,135 @@ import { releaseDetails, releaseGates, releaseTicketOf } from '../release.js';
 import { remainingTicketResources } from '../resource-cleanup.js';
 import { shapingMissing } from '../shaping.js';
 import { estimateBlocksReady } from '../estimate.js';
-import { cardGithubOf, githubPrFactsUsable } from '../sync.js';
+import { githubPrFactsUsable, prUrlKey } from '../sync.js';
 import { planningApprovalFacts, usesLegacyPlanningBridge } from './planning-approval.js';
 import { scopeChangeSeq, scopeChangeSeqs } from './scope-currency.js';
 
 export type FactSet = Record<FactName, boolean>;
 export type PrFactSource = 'sync' | 'reported' | 'unknown';
+
+interface ReportedPr {
+  id: string;
+  url: string | null;
+  label: string;
+  state: string | null;
+  attributed: boolean;
+}
+interface ObservedPr {
+  repo: string;
+  number: number;
+  state: string;
+  kind: 'primary' | 'related';
+}
+interface PrInputs {
+  pr_observations: string;
+  reported_prs: string;
+}
+interface WorkflowPrFacts {
+  open: boolean;
+  merged: boolean;
+  openIdentity?: string;
+  source: PrFactSource;
+}
+
+// Run-bound reports can prove a merge. Unattributed explicit links also count
+// for the open guard, without gaining authority to prove delivery.
+// Row order breaks timestamp ties because reports may arrive in the same millisecond.
+const PR_INPUT_COLUMNS = `
+  (SELECT json_group_array(json_object('state', p.state, 'repo', p.repo,
+     'number', p.number, 'kind', l.kind))
+   FROM github_pr_links l JOIN github_prs p ON p.id = l.pr_id
+   WHERE l.item_id = i.id) AS pr_observations,
+  (SELECT json_group_array(json_object('id', id, 'url', url, 'label', label,
+     'state', state, 'attributed', attributed) ORDER BY created_at DESC, ordinal DESC)
+   FROM (
+     SELECT a.id, a.url, a.label, lower(a.state) AS state, a.created_at, a.rowid AS ordinal, 1 AS attributed
+     FROM artifacts a INDEXED BY artifacts_reported_pr
+     JOIN runs r ON r.id = a.run_id AND r.item_id = i.id
+     WHERE a.item_id = i.id AND a.kind = 'pr' AND a.run_id IS NOT NULL
+     UNION ALL
+     SELECT a.id, a.url, a.label, lower(a.state), a.created_at, a.rowid, 0
+     FROM artifacts a INDEXED BY artifacts_item
+     WHERE a.item_id = i.id AND a.kind = 'pr' AND a.run_id IS NULL
+   )) AS reported_prs`;
+
+function reportedPrIdentity(pr: ReportedPr): { url?: string; number?: number } {
+  if (!pr.url) {
+    const number = pr.label.match(/#(\d+)\b/)?.[1];
+    return number ? { number: Number(number) } : {};
+  }
+  const github = pr.url.match(/^https?:\/\/github\.com\/([^/]+\/[^/]+)\/pull\/(\d+)(?:[/?#]|$)/i);
+  return github
+    ? { url: prUrlKey(github[1]!, Number(github[2])), number: Number(github[2]) }
+    : { url: pr.url };
+}
+
+function resolvePrFacts(
+  db: Db,
+  now: string,
+  inputs: PrInputs,
+  freshRepos = new Map<string, boolean>(),
+): WorkflowPrFacts {
+  const reports = (JSON.parse(inputs.reported_prs) as ReportedPr[]).map((report) => ({
+    ...report,
+    ...reportedPrIdentity(report),
+  }));
+  const observations = JSON.parse(inputs.pr_observations) as ObservedPr[];
+  const urlsByNumber = new Map<number, Set<string>>();
+  for (const { url, number } of [
+    ...reports,
+    ...observations.map((pr) => ({ url: prUrlKey(pr.repo, pr.number), number: pr.number })),
+  ]) {
+    if (!url || number === undefined) continue;
+    const urls = urlsByNumber.get(number) ?? new Set<string>();
+    urls.add(url);
+    urlsByNumber.set(number, urls);
+  }
+
+  type PrState = { state: string; identity?: string; mergeEvidence: boolean; synced: boolean };
+  const latest = new Map<string, PrState>();
+  const explicitLinks = new Set<string>();
+  for (const report of reports) {
+    const { number, url, state, id, attributed } = report;
+    const urls = number === undefined ? undefined : urlsByNumber.get(number);
+    const identity = url ?? (number === undefined ? undefined : `#${number}`);
+    const key = url ?? (urls?.size === 1 ? [...urls][0]! : (identity ?? id));
+    explicitLinks.add(key);
+    if ((state === 'open' || state === 'merged' || state === 'closed') && !latest.has(key))
+      latest.set(key, { state, identity, mergeEvidence: !!attributed, synced: false });
+  }
+  for (const pr of observations) {
+    const key = prUrlKey(pr.repo, pr.number);
+    if (pr.kind !== 'primary' && !explicitLinks.has(key)) continue;
+    if (!freshRepos.has(pr.repo)) freshRepos.set(pr.repo, githubPrFactsUsable(db, now, pr.repo));
+    if (!freshRepos.get(pr.repo)) continue;
+    latest.set(key, { state: pr.state, identity: key, mergeEvidence: true, synced: true });
+  }
+  const prs = [...latest.values()];
+  const open = prs.filter((pr) => pr.state === 'open');
+  return {
+    open: open.length > 0,
+    merged: prs.some((pr) => pr.state === 'merged' && pr.mergeEvidence),
+    openIdentity: open.find((pr) => pr.identity)?.identity,
+    source:
+      open.length > 0
+        ? open.some((pr) => pr.synced)
+          ? 'sync'
+          : 'reported'
+        : prs.some((pr) => pr.synced)
+          ? 'sync'
+          : prs.length
+            ? 'reported'
+            : 'unknown',
+  };
+}
+
+export function workflowPrFacts(db: Db, itemId: string, now: string): WorkflowPrFacts {
+  const inputs = db.sqlite
+    .prepare(`SELECT ${PR_INPUT_COLUMNS} FROM items i WHERE i.id = ?`)
+    .get(itemId) as PrInputs;
+  return resolvePrFacts(db, now, inputs);
+}
 
 /** An owner review Bug is already an approved finding on its epic. */
 function ownerReviewBug(type: string, epicId: string | null, fromReview: string | null): boolean {
@@ -55,12 +178,14 @@ function ownerReviewBug(type: string, epicId: string | null, fromReview: string 
 export interface FactOptions {
   config?: Config;
   pr_source?: { value: PrFactSource };
+  open_pr?: { value?: string };
 }
 
 export interface TicketFactSnapshot {
   item: Pick<ItemRow, 'id' | 'type' | 'status' | 'epic_id' | 'project_key'>;
   facts: FactSet;
   pr_fact_source: PrFactSource;
+  open_pr?: string;
   owner_waits: number;
   problems: number;
   blocker_id?: string;
@@ -91,20 +216,12 @@ export function pageTicketFacts(
       EXISTS (SELECT 1 FROM item_shared_changes c WHERE c.item_id = i.id) AS has_shared,
       EXISTS (SELECT 1 FROM commits c WHERE c.item_id = i.id) AS has_commit,
       EXISTS (SELECT 1 FROM artifacts a WHERE a.item_id = i.id AND a.kind = 'pr')
-      OR EXISTS (SELECT 1 FROM github_pr_links l WHERE l.item_id = i.id) AS has_pr_link,
+      OR EXISTS (SELECT 1 FROM github_pr_links l WHERE l.item_id = i.id AND l.kind = 'primary') AS has_pr_link,
       (SELECT r.state FROM runs r WHERE r.item_id = i.id AND r.is_lead = 1 AND r.state IN ${OPEN_STORED_SQL} LIMIT 1) AS lead_state,
       (SELECT r.waiting_on FROM runs r WHERE r.item_id = i.id AND r.is_lead = 1 AND r.state IN ${OPEN_STORED_SQL} LIMIT 1) AS lead_waiting_on,
       (SELECT count(*) FROM questions q WHERE q.item_id = i.id AND q.answered_at IS NULL AND q.withdrawn_at IS NULL) AS owner_waits,
       EXISTS (SELECT 1 FROM links l WHERE l.to_id = i.id AND l.type = 'blocks') AS has_link,
-      (SELECT json_object('state', p.state, 'repo', p.repo) FROM github_pr_links l
-       JOIN github_prs p ON p.id = l.pr_id
-       WHERE l.item_id = i.id AND l.kind = 'primary'
-       ORDER BY p.remote_updated_at DESC, p.number DESC LIMIT 1) AS pr_observation,
-      (SELECT a.state FROM artifacts a INDEXED BY artifacts_reported_pr
-       JOIN runs r ON r.id = a.run_id AND r.item_id = i.id
-       WHERE a.item_id = i.id AND a.kind = 'pr' AND a.run_id IS NOT NULL
-         AND a.state IN ('open', 'merged')
-       ORDER BY a.created_at DESC, a.id DESC LIMIT 1) AS reported_pr_state,
+      ${PR_INPUT_COLUMNS},
       EXISTS (SELECT 1 FROM hr_items h WHERE h.item_id = i.id) AS has_hr,
       EXISTS (SELECT 1 FROM agent_checks c WHERE c.item_id = i.id) AS has_checks,
       EXISTS (SELECT 1 FROM agent_checks c WHERE c.item_id = i.id
@@ -141,8 +258,8 @@ export function pageTicketFacts(
     lead_waiting_on: string | null;
     owner_waits: number;
     has_link: number;
-    pr_observation: string | null;
-    reported_pr_state: string | null;
+    pr_observations: string;
+    reported_prs: string;
     has_hr: number;
     has_checks: number;
     checks_evidenced: number;
@@ -366,21 +483,9 @@ export function pageTicketFacts(
       ['ready', 'progress', 'review', 'done'].includes(row.status) ||
       gapsCleared(storedGaps(row.known_gaps));
     facts.epic_build_open = !!row.epic_id && (buildOpen.get(row.epic_id) ?? false);
-    const syncedPr = row.pr_observation as string | null;
-    const observation = syncedPr ? (JSON.parse(syncedPr) as { state: string; repo: string }) : null;
-    if (observation && !freshRepos.has(observation.repo))
-      freshRepos.set(observation.repo, githubPrFactsUsable(db, now, observation.repo));
-    const prState =
-      (observation && freshRepos.get(observation.repo) ? observation.state : null) ??
-      row.reported_pr_state;
-    const prFactSource: PrFactSource =
-      observation && freshRepos.get(observation.repo)
-        ? 'sync'
-        : row.reported_pr_state
-          ? 'reported'
-          : 'unknown';
-    facts.pr_open = prState === 'open';
-    facts.pr_merged = prState === 'merged';
+    const pr = resolvePrFacts(db, now, row, freshRepos);
+    facts.pr_open = !facts.item_done && pr.open;
+    facts.pr_merged = !facts.pr_open && pr.merged;
     const reviewEnv = pageReviewEnv(row.project_key);
     facts.reached_review_env =
       (row.type === 'Exploration' && !row.has_commit && !row.has_pr_link) ||
@@ -455,7 +560,8 @@ export function pageTicketFacts(
         project_key: row.project_key,
       },
       facts,
-      pr_fact_source: prFactSource,
+      pr_fact_source: pr.source,
+      open_pr: pr.openIdentity,
       owner_waits: row.owner_waits,
       problems: 0,
       ...(blockerId ? { blocker_id: blockerId } : {}),
@@ -602,24 +708,11 @@ export function computeFacts(db: Db, itemId: string, now: string, opts: FactOpti
       !scope.owner_choice &&
       scope.note_event_seq > lastScopeChange;
     facts.owner_scope_answered = !!scope?.owner_choice;
-    const pr = cardGithubOf(db, now, [itemId], []).tickets.get(itemId);
-    const reportedPr =
-      pr && !pr.stale
-        ? null
-        : (db.sqlite
-            .prepare(
-              `SELECT a.state FROM artifacts a INDEXED BY artifacts_reported_pr
-             JOIN runs r ON r.id = a.run_id AND r.item_id = ?
-             WHERE a.item_id = ? AND a.kind = 'pr' AND a.run_id IS NOT NULL
-               AND a.state IN ('open', 'merged')
-             ORDER BY a.created_at DESC, a.id DESC LIMIT 1`,
-            )
-            .get(itemId, itemId) as { state: string } | undefined);
-    const prState = (pr && !pr.stale ? pr.state : null) ?? reportedPr?.state;
-    if (opts.pr_source)
-      opts.pr_source.value = pr && !pr.stale ? 'sync' : reportedPr ? 'reported' : 'unknown';
-    facts.pr_open = prState === 'open';
-    facts.pr_merged = prState === 'merged';
+    const pr = workflowPrFacts(db, itemId, now);
+    if (opts.pr_source) opts.pr_source.value = pr.source;
+    if (opts.open_pr) opts.open_pr.value = pr.openIdentity;
+    facts.pr_open = !facts.item_done && pr.open;
+    facts.pr_merged = !facts.pr_open && pr.merged;
     const reviewEnv = reviewEnvFor(db, item.project_key);
     const noCodeChange =
       item.type === 'Exploration' &&
@@ -627,7 +720,9 @@ export function computeFacts(db: Db, itemId: string, now: string, opts: FactOpti
       !db.sqlite
         .prepare("SELECT 1 FROM artifacts WHERE item_id = ? AND kind = 'pr' LIMIT 1")
         .get(itemId) &&
-      !db.sqlite.prepare('SELECT 1 FROM github_pr_links WHERE item_id = ? LIMIT 1').get(itemId);
+      !db.sqlite
+        .prepare("SELECT 1 FROM github_pr_links WHERE item_id = ? AND kind = 'primary' LIMIT 1")
+        .get(itemId);
     facts.reached_review_env =
       noCodeChange ||
       (facts.pr_merged &&
