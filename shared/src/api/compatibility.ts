@@ -102,6 +102,12 @@ export const API_COMPATIBILITY_HISTORY: readonly {
     compatible_reason:
       'DKT-404 adds optional computed epic context to Needs you owner actions and Overview Coming up rows. Existing requests and action counts retain their meaning; older clients ignore the new field.',
   },
+  {
+    version: 1,
+    digest: 'b7dfafe5ec00bd4315d9bf8c8291880db267435b34b844874cc818c3097a8b29',
+    compatible_reason:
+      'DKT-424 adds owner chat reads and mutations, chat.updated stream vocabulary, and secret masking. Existing routes and requests keep their meaning; old clients never call the new routes and receive a full read for an unknown chat event.',
+  },
 ];
 
 export const API_COMPATIBILITY_VERSION = API_COMPATIBILITY_HISTORY.at(-1)!.version;

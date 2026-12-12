@@ -38,6 +38,7 @@ describe('database client', () => {
   });
 
   it('applies every migration, and migrating again is a no-op', () => {
+    expect(expectedMigrationCount()).toBe(66); // DKT-424 chat tables
     expect(migrationStatus(t.db)).toEqual({
       current: true,
       applied: expectedMigrationCount(),
