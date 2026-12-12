@@ -795,6 +795,36 @@ describe('DKT-304 legacy planning verification exit', () => {
 });
 
 describe('DKT-258 planning approval records', () => {
+  it('confirms the maximum-length outcomes and keeps the full text in the owner question', async () => {
+    const id = await epic();
+    const runId = await lead(id);
+    const owner = await ownerApi();
+    const outcomes = 'O'.repeat(4000);
+    const questionId = await ask(
+      id,
+      runId,
+      { kind: 'confirm_outcomes', outcomes },
+      'Confirm outcomes',
+    );
+    const answer = await owner('POST', `/api/items/${id}/answer`, {
+      question_id: questionId,
+      option: 'Confirm outcomes',
+    });
+    expect(answer.status).toBe(200);
+    const row = h.server.runtime.db.sqlite
+      .prepare(
+        `SELECT d.decision_md, q.form_json
+         FROM planning_approvals p
+         JOIN decision_records d ON d.id = p.decision_id
+         JOIN questions q ON q.id = p.question_id
+         WHERE p.epic_id = ? AND p.kind = 'outcomes'`,
+      )
+      .get(id) as { decision_md: string; form_json: string };
+    expect(row.decision_md.length).toBeLessThanOrEqual(4000);
+    expect(row.decision_md).toContain(questionId);
+    expect(JSON.parse(row.form_json).form.outcomes).toBe(outcomes);
+  });
+
   it('uses exact approved version pins without treating an older cohort marker as approval', async () => {
     const older = await epic();
     const planned = await epic();
