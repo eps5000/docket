@@ -138,6 +138,12 @@ test('question Answer, planning Confirm outcomes and chat decision Undo use owne
       },
     ],
     recommendation_reason: 'The current week is most useful.',
+    gap: {
+      kind: 'non_action',
+      category: 'product_behavior',
+      choice: 'Opening week',
+      boundary: 'The owner chooses which week the planner shows after reload.',
+    },
   });
   expect(asked.isError, asked.text).toBe(false);
   const questionId = String(asked.structured.question_id);
@@ -157,6 +163,9 @@ test('question Answer, planning Confirm outcomes and chat decision Undo use owne
       expect.objectContaining({ kind: 'question', item_id: 'RCP-17', question_id: questionId }),
     ]),
   );
+  const questionRow = needs.for_you_now.find(
+    (row: { question_id?: string }) => row.question_id === questionId,
+  );
   const digest = await agent.call('get_digest', { project: 'RCP' });
   expect(digest.isError, digest.text).toBe(false);
   expect(digest.text).toContain('RCP-17');
@@ -165,16 +174,13 @@ test('question Answer, planning Confirm outcomes and chat decision Undo use owne
   await page.route('**/api/needs-you**', async (route) => {
     const response = await route.fetch();
     const body = await response.json();
-    const original = body.for_you_now.find(
-      (row: { question_id?: string }) => row.question_id === questionId,
-    );
     body.for_you_now.push({
-      ...original,
+      ...questionRow,
       question_id: formId,
       item_id: 'RCP-1',
       text: 'Confirm the chat outcomes?',
       form: {
-        ...original.form,
+        ...questionRow.form,
         options: [
           {
             label: 'Confirm outcomes',

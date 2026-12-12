@@ -212,6 +212,63 @@ it('answers a question and planning form through owner routes and withdraws only
   );
 });
 
+it('offers the exact planning-set approval option through the owner answer route', async () => {
+  api.read.mockResolvedValue({
+    chat: { ...chat, status: 'idle' },
+    messages: [
+      message('cm_2', 'agent', 'Planning set'),
+      message('cm_1', 'owner', 'Please show it'),
+    ],
+    cards: [card('planning_form', 'q_approval', 1)],
+    cards_next_after: null,
+    next_before: null,
+  });
+  api.needsYou.mockResolvedValue({
+    for_you_now: [
+      {
+        kind: 'question',
+        item_id: 'TST-1',
+        question_id: 'q_approval',
+        asked_by: 'codex',
+        form: {
+          options: [{ label: 'Approve planning set' }, { label: 'Request changes' }],
+          form: {
+            kind: 'approve_planning_set',
+            documents: [{ name: 'spec.md', document_version_id: 'dv_spec' }],
+          },
+        },
+      },
+    ],
+  });
+  api.answer.mockResolvedValue({ mutation_id: 'mut_approval' });
+  show();
+  expect(await screen.findByRole('link', { name: 'spec.md' })).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Approve planning set' }));
+  await waitFor(() =>
+    expect(api.answer).toHaveBeenCalledWith({
+      params: { id: 'TST-1' },
+      body: { question_id: 'q_approval', option: 'Approve planning set' },
+    }),
+  );
+});
+
+it('does not present Undo for an agent decision without verified owner-chat provenance', async () => {
+  api.read.mockResolvedValue({
+    chat: { ...chat, status: 'idle' },
+    messages: [message('cm_2', 'agent', 'Independent decision')],
+    cards: [card('decision', 'dec_2', 1)],
+    cards_next_after: null,
+    next_before: null,
+  });
+  api.decisions.mockResolvedValue({
+    items: [{ id: 'dec_2', status: 'active', version: 1, authority: 'agent' }],
+    next_cursor: null,
+  });
+  show();
+  expect(await screen.findByRole('button', { name: 'Confirm dec_2' })).toBeTruthy();
+  expect(screen.queryByRole('button', { name: 'Undo dec_2' })).toBeNull();
+});
+
 it('scrolls to and highlights the message named by the URL', async () => {
   const scroll = vi.fn();
   Element.prototype.scrollIntoView = scroll;

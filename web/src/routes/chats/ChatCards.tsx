@@ -102,8 +102,8 @@ function QuestionCardAction({ card, chat }: { card: ChatCard; chat: ChatRead['ch
   const [replying, setReplying] = useState(false);
   const [busy, setBusy] = useState(false);
   const needsYou = useQuery({
-    queryKey: queryKeys.needsYou({ scope: chat.project_key }),
-    queryFn: () => apiClient['needsYou.get']({ query: { scope: chat.project_key } }),
+    queryKey: queryKeys.needsYou({ scope: 'all' }),
+    queryFn: () => apiClient['needsYou.get']({ query: { scope: 'all' } }),
   });
   const row = needsYou.data?.for_you_now.find(
     (candidate) => candidate.kind === 'question' && candidate.question_id === card.record_id,
@@ -192,7 +192,9 @@ function QuestionCardAction({ card, chat }: { card: ChatCard; chat: ChatRead['ch
   );
 }
 
-function DecisionCardAction({ card, project }: { card: ChatCard; project: string }) {
+function DecisionCardAction({ card, project: chatProject }: { card: ChatCard; project: string }) {
+  const project =
+    /^\/(?:items|projects|labels)\/([A-Z]{2,5})(?:-|\/|$)/.exec(card.href)?.[1] ?? chatProject;
   const client = useQueryClient();
   const [busy, setBusy] = useState(false);
   const decisions = useQuery({
