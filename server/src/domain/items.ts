@@ -23,6 +23,7 @@ import {
   type Status,
 } from '@docket/shared';
 import { evaluate } from './workflow/engine.js';
+import { workflowPrFacts } from './workflow/facts.js';
 import {
   applyTransitions,
   assertEngineOwnedStatusMove,
@@ -1306,6 +1307,18 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
         if (!input.override_reason) assertBugRegressionReady(w.db, item.id);
         // DKT-60 FR-303, FR-304: the Ready switch, then a current pass by someone else.
         assertReadyAllowed(w, item);
+      }
+      if (to === 'done') {
+        const pr = workflowPrFacts(w.db, item.id, w.now);
+        if (pr.open) {
+          const name = pr.openIdentity ? `PR ${pr.openIdentity}` : 'A linked PR';
+          if (agent)
+            throw new ToolError(
+              'conflict',
+              `${name} is open on ${item.id}. Merge or close it before marking the ticket Done.`,
+            );
+          w.warn(`${name} is still open on ${item.id}.`);
+        }
       }
       // Decision 39: an unapproved change to an approved design pauses this item.
       if (to === 'done') assertDesignCleared(w.db, item, 'close', !agent);
