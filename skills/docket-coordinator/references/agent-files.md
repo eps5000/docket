@@ -1,6 +1,6 @@
 # Agent files: updates, connecting and local edits
 
-**Read when:** An `update:` line appears, a worker can't reach Docket or lacks `docket-worker`, or a run shows "edited locally".
+**Read when:** An `update:` line, a worker can't reach Docket or lacks `docket-worker`, or a run shows "edited locally".
 **Don't read when:** The agent files are installed, current and unedited.
 
 The owner installs the skills, their references and the project's `AGENTS.md` / `CLAUDE.md` section from Agent files, and the install log shows which versions each repo got.
