@@ -15,10 +15,24 @@ function violations(dir: string): string[] {
 }
 
 describe('local chat dependency boundary', () => {
-  it('detects both forbidden imports and a cloud option', () => {
-    expect(forbidden.test("import 'assistant-cloud' ")).toBe(true);
-    expect(forbidden.test('useChat({ cloud: client })')).toBe(true);
+  it.each([
+    "import 'assistant-cloud'",
+    "import { AssistantCloud } from '@assistant-ui/react'",
+    'const client = AssistantCloud',
+    'useChat({ cloud: client })',
+    'useChat({ cloud })',
+    'useChat({ cloud, runtime })',
+    "useChat({ 'cloud': client })",
+  ])('rejects forbidden cloud source: %s', (code) => {
+    expect(forbidden.test(code)).toBe(true);
   });
+
+  it.each(['const cloudBackup = true', 'useChat({ local: client })', 'Jira Cloud project'])(
+    'allows unrelated source: %s',
+    (code) => {
+      expect(forbidden.test(code)).toBe(false);
+    },
+  );
 
   it('keeps assistant cloud and cloud options out of web source', () => {
     expect(violations(source)).toEqual([]);

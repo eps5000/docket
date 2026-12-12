@@ -4,6 +4,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { afterEach, expect, it, vi } from 'vitest';
 import { ChatView } from './ChatView';
 import { applyChange } from '../../app/useLiveStream';
+import { ConflictError } from '../../lib/api';
 
 const api = vi.hoisted(() => ({ read: vi.fn(), page: vi.fn(), send: vi.fn(), stop: vi.fn() }));
 globalThis.ResizeObserver = class {
@@ -217,4 +218,59 @@ it('keeps Stop available when a queued owner message follows a running turn', as
       }),
     ),
   );
+});
+
+it('keeps a stale send draft and shows a plain conflict without a second invalidation', async () => {
+  api.read.mockResolvedValue({ chat: { ...chat, status: 'idle' }, messages: [], next_before: null });
+  api.send.mockRejectedValue(
+    new ConflictError('chats.send', {
+      code: 'conflict',
+      message: 'version mismatch: expected 4, actual 5',
+    }),
+  );
+  const client = show();
+  const invalidate = vi.spyOn(client, 'invalidateQueries');
+  const input = await screen.findByRole<HTMLTextAreaElement>('textbox', {
+    name: 'Message the planner',
+  });
+  fireEvent.change(input, { target: { value: 'Keep this draft' } });
+  fireEvent.keyDown(input, { key: 'Enter' });
+  await waitFor(() => expect(api.send).toHaveBeenCalledTimes(1));
+  await waitFor(() => expect(screen.getByRole('alert').textContent).toMatch(/chat changed/i));
+  expect(input.value).toBe('Keep this draft');
+  expect(screen.getByRole('alert').textContent).not.toMatch(/version mismatch/i);
+  applyChange(
+    client,
+    JSON.stringify({ type: 'chat.updated', objects: [{ kind: 'chat', id: chat.id }] }),
+  );
+  expect(invalidate).toHaveBeenCalledTimes(1);
+});
+
+it('treats an acknowledged send as sent when the stream refresh fails', async () => {
+  api.read
+    .mockResolvedValueOnce({ chat: { ...chat, status: 'idle' }, messages: [], next_before: null })
+    .mockRejectedValue(new Error('Read unavailable'));
+  api.send.mockResolvedValue({
+    mutation_id: 'mut_1',
+    chat: { ...chat, version: 5 },
+    message: message('cm_1', 'owner', 'Already sent'),
+    turn: {},
+  });
+  const client = show();
+  const invalidate = vi.spyOn(client, 'invalidateQueries');
+  const input = await screen.findByRole<HTMLTextAreaElement>('textbox', {
+    name: 'Message the planner',
+  });
+  fireEvent.change(input, { target: { value: 'Already sent' } });
+  fireEvent.keyDown(input, { key: 'Enter' });
+  await waitFor(() => expect(api.send).toHaveBeenCalledTimes(1));
+  await waitFor(() => expect(input.value).toBe(''));
+  expect(invalidate).not.toHaveBeenCalled();
+  applyChange(
+    client,
+    JSON.stringify({ type: 'chat.updated', objects: [{ kind: 'chat', id: chat.id }] }),
+  );
+  await waitFor(() => expect(api.read).toHaveBeenCalledTimes(2));
+  expect(invalidate).toHaveBeenCalledTimes(1);
+  expect(api.send).toHaveBeenCalledTimes(1);
 });
