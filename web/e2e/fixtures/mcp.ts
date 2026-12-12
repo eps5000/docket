@@ -54,6 +54,8 @@ export interface ToolCallResult {
 
 export interface McpAgent {
   client: Client;
+  /** The HTTP session registered with a claimed chat turn by the test host. */
+  readonly sessionId: string | undefined;
   /** Call a tool; never throws for tool errors (they come back with `isError`). */
   call(name: string, args?: Record<string, unknown>): Promise<ToolCallResult>;
   listTools(): Promise<string[]>;
@@ -90,6 +92,9 @@ export async function connectAgent(name = 'e2e-agent', version = '0.0.0'): Promi
   await client.connect(transport);
   return {
     client,
+    get sessionId() {
+      return transport.sessionId;
+    },
     async call(tool, args = {}) {
       // Legacy seeded journeys claim children directly. Establish the held
       // parent precondition through the real MCP claim, as the contract harness does.

@@ -8,3 +8,5 @@ services:
     environment:
       DOCKET_PUSH_ROOT: /tmp/host-code
       DOCKET_PUSH_HOST_PATH: C:/Users/owner/code
+      # The hosted browser shard scripts real chat turns against this disposable stack.
+      DOCKET_HOST_RECEIPT_KEY: ${DOCKET_E2E_HOST_CAPABILITY:-}
