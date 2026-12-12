@@ -1,0 +1,82 @@
+// @vitest-environment jsdom
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, expect, it, vi } from 'vitest';
+import { ChatView } from './ChatView';
+
+const api = vi.hoisted(() => ({ read: vi.fn(), page: vi.fn(), send: vi.fn(), stop: vi.fn() }));
+vi.mock('../../app/queryClient', () => ({
+  apiClient: {
+    'chats.epic': api.read,
+    'chats.messages': api.page,
+    'chats.send': api.send,
+    'chats.stop': api.stop,
+  },
+}));
+
+const message = (id: string, author: 'owner' | 'agent', body: string) => ({
+  id,
+  chat_id: 'ch_e_TST-1',
+  author,
+  turn_id: author === 'agent' ? 'ct_1' : null,
+  kind: 'text' as const,
+  body,
+  ref_json: null,
+  created_at: '2026-12-12T01:00:00Z',
+});
+const chat = {
+  id: 'ch_e_TST-1',
+  project_key: 'TST',
+  scope: 'epic',
+  item_id: 'TST-1',
+  role: 'planner',
+  agent: null,
+  model: null,
+  agent_session_id: null,
+  session_agent: null,
+  status: 'running',
+  totals_json: '{}',
+  version: 4,
+  created_at: '',
+  updated_at: '',
+};
+
+function show() {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(
+    <QueryClientProvider client={client}>
+      <ChatView epicId="TST-1" epicStatus="planning" />
+    </QueryClientProvider>,
+  );
+  return client;
+}
+
+afterEach(() => {
+  cleanup();
+  for (const fn of Object.values(api)) fn.mockReset();
+});
+
+it('reads latest messages, pages older, grows the agent reply, sends on Enter and stops', async () => {
+  api.read.mockResolvedValue({ chat, messages: [message('cm_2', 'agent', 'Partial')], next_before: 'cm_2' });
+  api.page.mockResolvedValue({ messages: [message('cm_1', 'owner', 'Earlier')], next_before: null });
+  api.send.mockResolvedValue({ chat: { ...chat, version: 5 }, message: message('cm_3', 'owner', 'Hello'), turn: {} });
+  api.stop.mockResolvedValue({ turn: { state: 'interrupted' } });
+  const client = show();
+  expect(await screen.findByText('Partial')).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Show earlier messages' }));
+  expect(await screen.findByText('Earlier')).toBeTruthy();
+  expect(api.page).toHaveBeenCalledWith({ params: { id: chat.id }, query: { before: 'cm_2' } });
+  client.setQueryData(['docket', 'chat', chat.id], {
+    chat: { ...chat, version: 5 }, messages: [message('cm_2', 'agent', 'Partial answer')], next_before: 'cm_2',
+  });
+  expect(await screen.findByText('Partial answer')).toBeTruthy();
+  fireEvent.change(screen.getByRole('textbox', { name: 'Message the planner' }), { target: { value: 'Hello' } });
+  fireEvent.keyDown(screen.getByRole('textbox', { name: 'Message the planner' }), { key: 'Enter' });
+  await waitFor(() => expect(api.send).toHaveBeenCalledWith(expect.objectContaining({
+    params: { id: chat.id }, body: expect.objectContaining({ body: 'Hello', expected_version: 5, idempotency_key: expect.any(String) }),
+  })));
+  fireEvent.click(screen.getByRole('button', { name: 'Stop reply' }));
+  await waitFor(() => expect(api.stop).toHaveBeenCalledWith(expect.objectContaining({
+    params: { id: chat.id }, body: expect.objectContaining({ expected_version: 5, idempotency_key: expect.any(String) }),
+  })));
+});

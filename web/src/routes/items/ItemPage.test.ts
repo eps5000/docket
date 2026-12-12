@@ -20,3 +20,14 @@ describe('epic Map tab progress', () => {
     expect(itemTabs('epic', data).find((tab) => tab.key === 'map')?.count).toBe('1/2');
   });
 });
+
+describe('epic Chat tab', () => {
+  it('defaults to Chat during Planning and Map otherwise', () => {
+    expect(resolveTab('epic', null, undefined, 'planning')).toBe('chat');
+    expect(resolveTab('epic', null, undefined, 'build')).toBe('map');
+    expect(resolveTab('epic', 'map', undefined, 'planning')).toBe('map');
+    expect(resolveTab('ticket', 'chat')).toBe('details');
+    expect(itemTabs('epic').some((tab) => tab.key === 'chat')).toBe(true);
+    expect(itemTabs('ticket').some((tab) => tab.key === 'chat')).toBe(false);
+  });
+});
