@@ -27,29 +27,31 @@ export function EpicRollup({ rollup }: { rollup: Pick<EpicRollupData, 'rows'> | 
     <section aria-label="Across its tickets" id="across-tickets" className="epic-rollup">
       <Card padded>
         <h2>Across its tickets</h2>
-        {groups.map((group) => {
-          const rows = rollup.rows.filter(group.accept);
-          if (!rows.length) return null;
-          return (
-            <div className="epic-rollup-group" key={group.title}>
-              <h3>
-                {group.title} · {rows.length}
-              </h3>
-              <ul>
-                {rows.map((row, index) => (
-                  <li key={`${row.kind}/${row.item_id}/${index}`}>
-                    <Link to={`/items/${encodeURIComponent(row.item_id)}`} className="mono">
-                      {row.item_id}
-                    </Link>{' '}
-                    {row.item_title}: {row.text}{' '}
-                    {row.resolver && <span className="src">· handled by {row.resolver}</span>}{' '}
-                    <Link to={row.action_href}>{row.action_label}</Link>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          );
-        })}
+        <div className="kit-scroll-region" role="region" aria-label="Ticket oversight" tabIndex={0}>
+          {groups.map((group) => {
+            const rows = rollup.rows.filter(group.accept);
+            if (!rows.length) return null;
+            return (
+              <div className="epic-rollup-group" key={group.title}>
+                <h3>
+                  {group.title} · {rows.length}
+                </h3>
+                <ul>
+                  {rows.map((row, index) => (
+                    <li key={`${row.kind}/${row.item_id}/${index}`}>
+                      <Link to={`/items/${encodeURIComponent(row.item_id)}`} className="mono">
+                        {row.item_id}
+                      </Link>{' '}
+                      {row.item_title}: {row.text}{' '}
+                      {row.resolver && <span className="src">· handled by {row.resolver}</span>}{' '}
+                      <Link to={row.action_href}>{row.action_label}</Link>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            );
+          })}
+        </div>
       </Card>
     </section>
   );

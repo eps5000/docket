@@ -47,6 +47,10 @@ test('epic and No epic show ticket actions above tabs in both themes at 1440x900
       await page.goto('/items/RCP-1');
       const section = page.getByRole('region', { name: 'Across its tickets' });
       await expect(section).toBeVisible();
+      const tabRow = page.getByRole('tab', { name: /^Map/ });
+      const tabBox = await tabRow.boundingBox();
+      expect(tabBox).not.toBeNull();
+      expect(tabBox!.y + tabBox!.height).toBeLessThanOrEqual(900);
       await expect(section.getByRole('link', { name: /Open packet/ }).first()).toHaveAttribute(
         'href',
         /review/,
