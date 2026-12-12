@@ -1,5 +1,8 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import { Link, useLocation } from 'react-router';
+import { apiClient } from './queryClient';
+import { queryKeys } from '../lib/api';
 import { Button, Icon, IconButton } from '../components/kit';
 import { navSection } from './Sidebar';
 import { nextTheme, useShell, type BreadcrumbSpec, type Crumb, type Theme } from './ShellState';
@@ -189,11 +192,30 @@ function NewButton() {
 
 /** Header: breadcrumb · + New item (▾) · Search (Ctrl K) · theme (UI_SPEC §2). */
 export function Header() {
-  const { theme, setTheme, setPaletteOpen } = useShell();
+  const { theme, setTheme, setPaletteOpen, scope, advisorOpen, setAdvisorOpen } = useShell();
+  const advisorId = scope === 'all' ? null : `ch_a_${scope}`;
+  const status = useQuery({
+    queryKey: queryKeys.chatStatus(advisorId ?? 'none'),
+    queryFn: () => apiClient['chats.status']({ params: { id: advisorId! } }),
+    enabled: advisorId !== null,
+  });
   return (
     <header className="top">
       <Breadcrumb />
       <NewButton />
+      {advisorId && (
+        <button
+          type="button"
+          className="btn advisor-toggle"
+          aria-expanded={advisorOpen}
+          onClick={() => setAdvisorOpen(!advisorOpen)}
+        >
+          Advisor
+          {(status.data?.unread_count ?? 0) > 0 && (
+            <span className="advisor-unread" aria-label="new reply" />
+          )}
+        </button>
+      )}
       <button
         type="button"
         className="search"

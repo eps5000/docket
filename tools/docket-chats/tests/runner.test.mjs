@@ -517,7 +517,10 @@ test('a cleared advisor session receives the memory-only fact in its fresh promp
   h.turns[1].agent_session_id = null;
   await h.runner.runOnce();
   await h.runner.runOnce();
-  const prompts = (await readFile(h.events, 'utf8')).trim().split('\n').map(JSON.parse)
+  const prompts = (await readFile(h.events, 'utf8'))
+    .trim()
+    .split('\n')
+    .map(JSON.parse)
     .filter((event) => event.event === 'prompt');
   assert.equal(prompts.length, 2);
   assert.match(JSON.stringify(prompts[1].prompt), /The blue launch marker belongs to RCP-1/);

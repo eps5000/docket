@@ -113,8 +113,40 @@ export const chatSettingsResponse = jsonResponse({
   runner: runnerSchema.nullable(),
 });
 export const saveChatSettingsResponse = ownerMutationOutput({ settings: chatSettingsSchema });
+export const advisorMemoryResponse = jsonResponse({
+  content_md: z.string(),
+  version_no: z.number().int().nonnegative(),
+  document_version_id: z.string().nullable(),
+});
+export const saveAdvisorMemoryResponse = ownerMutationOutput({
+  content_md: z.string(),
+  version_no: z.number().int().positive(),
+  document_version_id: z.string(),
+});
 
 export const chatsRoutes = {
+  'advisorMemory.get': route({
+    method: 'GET',
+    path: '/api/projects/:key/documents/advisor-memory.md',
+    group: 'chats',
+    params: input({ key: projectKey }),
+    query: noInput,
+    body: null,
+    response: json(advisorMemoryResponse),
+  }),
+  'advisorMemory.save': route({
+    method: 'PUT',
+    path: '/api/projects/:key/documents/advisor-memory.md',
+    group: 'chats',
+    params: input({ key: projectKey }),
+    query: noInput,
+    body: input({
+      content_md: z.string().max(262144),
+      expected_version: expectedVersion,
+      idempotency_key: z.string().min(1).max(100),
+    }),
+    response: json(saveAdvisorMemoryResponse),
+  }),
   'chats.advisor': route({
     method: 'GET',
     path: '/api/projects/:key/chats/advisor',

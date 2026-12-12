@@ -296,6 +296,15 @@ const TOKEN = 'A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8S9t0-_x';
 
 /** A valid request for every route. */
 const VALID: Record<RouteId, Req> = {
+  'advisorMemory.get': { params: { key: 'RCP' } },
+  'advisorMemory.save': {
+    params: { key: 'RCP' },
+    body: {
+      content_md: '- RCP-1 is active (owner, 2026-12-12)\n',
+      expected_version: 0,
+      idempotency_key: 'route-matrix-advisor-memory',
+    },
+  },
   'workers.machines': { query: { project: 'RCP' } },
   'workers.createMachine': {
     body: {

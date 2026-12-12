@@ -180,6 +180,12 @@ export const API_COMPATIBILITY_HISTORY: readonly {
     compatible_reason:
       'DKT-406 adds an optional stalled string to Roadmap rows and a stalled_chain problem kind. The epic roll-up stalled member was already optional. Existing owner actions, badge counts and older route fields retain their meaning.',
   },
+  {
+    version: 1,
+    digest: 'cc17480e18ae97a86384a66aca664cd92dfefdee277acb6696f5c33c153e6447',
+    compatible_reason:
+      'DKT-431 adds owner advisor-memory read and versioned save routes. Existing chat and document requests retain their meaning; older clients do not call the new routes.',
+  },
 ];
 
 export const API_COMPATIBILITY_VERSION = API_COMPATIBILITY_HISTORY.at(-1)!.version;

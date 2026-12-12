@@ -207,10 +207,12 @@ export function agentChatsRoutes(app: Hono, runtime: Runtime): void {
       ),
     ),
   );
-  // DKT-431 supplies the role-specific seed pack. Its absence is a documented runner fallback.
   app.get('/agent/chats/:chat_id/seed', (c) =>
-    handle(runtime, c, () => {
-      throw new ToolError('not_found', 'Chat seed pack is not available yet.');
-    }),
+    handle(runtime, c, () =>
+      runtime.services.advisorMemory.seed(
+        readContext(runtime.db, SYSTEM_ACTOR, runtime.clock().toISOString()),
+        c.req.param('chat_id'),
+      ),
+    ),
   );
 }

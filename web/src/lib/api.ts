@@ -398,6 +398,7 @@ export const queryKeys = {
   chat: (id: string) => [ROOT, 'chat', id] as const,
   /** DKT-434: status is a small read used by the unopened Chat tab and roll-up. */
   chatStatus: (id: string) => [ROOT, 'chat', id, 'status'] as const,
+  advisorMemory: (key: string) => [ROOT, 'advisor-memory', key] as const,
   bootstrap: () => [ROOT, 'bootstrap'] as const,
   needsYou: (query: RouteQueryInput<'needsYou.get'> = {}) => [ROOT, 'needsYou', query] as const,
   /**
@@ -673,6 +674,7 @@ const PER_ITEM: readonly QueryFamily[] = ['item', 'review', 'itemShared', 'itemG
  * count (bootstrap) and Needs you when `for_you` is true.
  */
 export function keysForChange(change: StreamChange): QueryKey[] {
+  if (change.type === 'document.added') return [queryKeys.family('item'), [ROOT, 'advisor-memory']];
   if (change.type === 'chat.updated') {
     const ids = [...new Set(change.objects.filter((o) => o.kind === 'chat').map((o) => o.id))];
     return ids.length ? ids.map((id) => queryKeys.chat(id)) : [queryKeys.family('chat')];

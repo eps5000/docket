@@ -2,7 +2,9 @@ import { expect, expectAxeClean, test, useSeededContainer } from './fixtures';
 
 useSeededContainer();
 
-test('project Advisor persists across pages, saves dated memory, and opens a linked message', async ({ ownerPage: page }) => {
+test('project Advisor persists across pages, saves dated memory, and opens a linked message', async ({
+  ownerPage: page,
+}) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('/work');
   await page.locator('.scopebtn').click();
@@ -10,6 +12,7 @@ test('project Advisor persists across pages, saves dated memory, and opens a lin
   await page.getByRole('button', { name: /Advisor/ }).click();
   const panel = page.getByRole('complementary', { name: /Advisor · RCP/ });
   await expect(panel).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(1441);
   await expect(panel.getByRole('tab', { name: 'Chat' })).toHaveAttribute('aria-selected', 'true');
   await panel.getByRole('tab', { name: 'Memory' }).click();
   await panel.getByRole('button', { name: 'Add an entry' }).click();
@@ -18,23 +21,34 @@ test('project Advisor persists across pages, saves dated memory, and opens a lin
   await panel.getByLabel('Date').fill('2026-12-12');
   await panel.getByRole('button', { name: 'Save memory' }).click();
   await expect(panel.getByText(/RCP-1 needs review/)).toBeVisible();
-  await page.goto('/roadmap');
+  await page.getByRole('link', { name: 'Roadmap' }).click();
   await expect(panel).toBeVisible();
   await expect(panel.getByRole('tab', { name: 'Memory' })).toHaveAttribute('aria-selected', 'true');
   for (const theme of ['light', 'dark'] as const) {
-    await page.evaluate((value) => { document.body.dataset.theme = value; }, theme);
+    await page.evaluate((value) => {
+      document.body.dataset.theme = value;
+    }, theme);
     await expectAxeClean(page, `Advisor panel ${theme}`);
   }
   await page.route('**/api/projects/RCP/chats/advisor', async (route) => {
     const response = await route.fetch();
     const data = await response.json();
-    data.messages = [{
-      id: 'cm_source', chat_id: 'ch_a_RCP', author: 'owner', turn_id: null,
-      kind: 'text', body: 'Source decision words', ref_json: null,
-      created_at: new Date().toISOString(),
-    }, ...data.messages];
+    data.messages = [
+      {
+        id: 'cm_source',
+        chat_id: 'ch_a_RCP',
+        author: 'owner',
+        turn_id: null,
+        kind: 'text',
+        body: 'Source decision words',
+        ref_json: null,
+        created_at: new Date().toISOString(),
+      },
+      ...data.messages,
+    ];
     await route.fulfill({ response, json: data });
   });
+  await page.evaluate(() => sessionStorage.setItem('docket.scope', 'all'));
   await page.goto('/projects/RCP/decisions?advisor=open&message=cm_source');
   await expect(panel).toBeVisible();
   await expect(panel.getByRole('tab', { name: 'Chat' })).toHaveAttribute('aria-selected', 'true');

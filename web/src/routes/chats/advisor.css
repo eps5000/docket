@@ -1,0 +1,139 @@
+.tl .shell.advisor-open {
+  grid-template-columns: 220px minmax(0, 1fr) minmax(320px, 420px);
+}
+.tl .advisor-toggle {
+  white-space: nowrap;
+}
+.tl .advisor-unread {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  margin-left: 5px;
+  background: var(--brand);
+}
+.tl .advisor-panel {
+  min-width: 0;
+  height: 100vh;
+  position: sticky;
+  top: 0;
+  overflow: auto;
+  padding: 16px;
+  border-left: 1px solid var(--line);
+  background: var(--panel);
+}
+.tl .advisor-panel-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.tl .advisor-panel-header h1 {
+  margin: 0;
+  font-size: 17px;
+}
+.tl .advisor-tabs {
+  display: flex;
+  gap: 3px;
+  border-bottom: 1px solid var(--line);
+  margin: 16px 0;
+}
+.tl .advisor-tabs button {
+  padding: 8px 14px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--ink-2);
+  font: inherit;
+  cursor: pointer;
+}
+.tl .advisor-tabs button[aria-selected='true'] {
+  border-color: var(--brand);
+  color: var(--ink);
+  font-weight: 650;
+}
+.tl .advisor-panel [role='tabpanel'][hidden] {
+  display: none;
+}
+.tl .advisor-panel .chat-view {
+  max-width: none;
+}
+.tl .advisor-intro {
+  color: var(--ink-2);
+  font-size: 13px;
+}
+.tl .advisor-panel .chat-log {
+  min-height: 220px;
+  max-height: min(45vh, 420px);
+}
+.tl .advisor-message-highlight {
+  outline: 3px solid var(--brand);
+  outline-offset: 2px;
+}
+.tl .advisor-memory {
+  display: grid;
+  gap: 12px;
+}
+.tl .advisor-memory p {
+  margin: 0;
+  color: var(--ink-2);
+}
+.tl .advisor-memory-list {
+  display: grid;
+  gap: 8px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.tl .advisor-memory-list li {
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  display: grid;
+  gap: 8px;
+  overflow-wrap: anywhere;
+}
+.tl .advisor-memory-list small {
+  display: block;
+  margin-top: 5px;
+  color: var(--ink-2);
+}
+.tl .advisor-memory-actions {
+  display: flex;
+  gap: 8px;
+}
+.tl .advisor-memory-bottom {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  color: var(--ink-2);
+  font-size: 12px;
+}
+.tl .advisor-memory-form {
+  display: grid;
+  gap: 10px;
+}
+.tl .advisor-memory-form label {
+  display: grid;
+  gap: 3px;
+}
+.tl .advisor-memory-form input {
+  width: 100%;
+  min-width: 0;
+  padding: 8px;
+  border: 1px solid var(--ctl);
+  border-radius: 7px;
+  background: var(--panel);
+  color: var(--ink);
+  font: inherit;
+}
+.tl .advisor-memory-form > div {
+  display: flex;
+  gap: 8px;
+}
+@media (max-width: 1000px) {
+  .tl .shell.advisor-open {
+    grid-template-columns: 56px minmax(0, 1fr) minmax(300px, 40vw);
+  }
+}
