@@ -140,7 +140,7 @@ export const API_COMPATIBILITY_HISTORY: readonly {
   },
   {
     version: 1,
-    digest: 'de5de9615bcb086f802c632584615257ee9ec7c8de47fa27f71ba3e082e2fe47',
+    digest: 'de0969e264c35ae44307f2a1d37e7d6a8b557af5d72b0b10abbf1039ef25182e',
     compatible_reason:
       'DKT-405 adds separate optional derived_blockers with ticket pairs to Roadmap rows. The existing direct blockers and required satisfied_when field retain their shape; older clients ignore the new list.',
   },
