@@ -11,12 +11,16 @@ test('stdio MCP proxy uses the installed bridge and exposes its session ID', asy
   const home = await mkdtemp(join(tmpdir(), 'docket-chats-bridge-'));
   const bridgePath = join(home, 'docket-mcp.cjs');
   const sessionFile = join(home, 'session.json');
+  const callsFile = join(home, 'calls.jsonl');
   await writeFile(
     bridgePath,
-    `module.exports = () => ({
-    call: async (name, args) => name === 'whoami' ? {structuredContent:{session_id:'mcp-session'}} :
-      name === 'claim_lead' ? {structuredContent:{run_id:'run_fake'}} :
-      {structuredContent:{ok:true}},
+    `let firstFinish = true; const fs = require('node:fs');
+    module.exports = () => ({
+    call: async (name, args) => { fs.appendFileSync(process.env.FAKE_BRIDGE_CALLS, JSON.stringify({name,args})+'\\n');
+      if (name === 'whoami') return {structuredContent:{session_id:'mcp-session'}};
+      if (name === 'claim_lead') return {structuredContent:{run_id:'run_fake'}};
+      if (name === 'finish_run' && firstFinish) {firstFinish=false; return {isError:true,structuredContent:{code:'unavailable'}};}
+      return {structuredContent:{ok:true}}; },
     list: async () => ({tools:[{name:'whoami'}]}), close: async () => {},
   });`,
   );
@@ -25,6 +29,9 @@ test('stdio MCP proxy uses the installed bridge and exposes its session ID', asy
       ...process.env,
       DOCKET_CHATS_BRIDGE_PATH: bridgePath,
       DOCKET_CHATS_SESSION_FILE: sessionFile,
+      DOCKET_CHATS_TEST_HEARTBEAT_MS: '20',
+      NODE_ENV: 'test',
+      FAKE_BRIDGE_CALLS: callsFile,
     },
     stdio: ['pipe', 'pipe', 'ignore'],
     windowsHide: true,
@@ -60,4 +67,19 @@ test('stdio MCP proxy uses the installed bridge and exposes its session ID', asy
     session_id: 'mcp-session',
     run_ids: ['run_fake'],
   });
+  const rejected = await request(4, 'tools/call', {
+    name: 'finish_run',
+    arguments: { run_id: 'run_fake' },
+  });
+  assert.equal(rejected.result.isError, true);
+  assert.deepEqual(JSON.parse(await readFile(sessionFile, 'utf8')).run_ids, ['run_fake']);
+  let heartbeatObserved = false;
+  for (let i = 0; i < 100; i++) {
+    heartbeatObserved = (await readFile(callsFile, 'utf8')).includes('"name":"heartbeat"');
+    if (heartbeatObserved) break;
+    await new Promise((done) => setTimeout(done, 10));
+  }
+  assert.equal(heartbeatObserved, true);
+  await request(5, 'tools/call', { name: 'finish_run', arguments: { run_id: 'run_fake' } });
+  assert.deepEqual(JSON.parse(await readFile(sessionFile, 'utf8')).run_ids, []);
 });

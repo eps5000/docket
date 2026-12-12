@@ -8,7 +8,7 @@ const mode = process.env.FAKE_ACP_MODE || 'ok';
 let session = 'fake-session';
 const app = agent({ name: 'fake-agent' });
 app.onRequest(methods.agent.initialize, async () => {
-  record({ event: 'initialize', cwd: process.cwd() });
+  record({ event: 'initialize', cwd: process.cwd(), pid: process.pid });
   return { protocolVersion: 1, agentCapabilities: { loadSession: true }, authMethods: [] };
 });
 app.onRequest(methods.agent.session.new, async ({ params }) => {
@@ -54,6 +54,7 @@ app.onRequest(methods.agent.session.prompt, async ({ params, client }) => {
     },
   });
   if (mode === 'crash') process.exit(8);
+  if (mode === 'signal') process.kill(process.pid, 'SIGTERM');
   return { stopReason: 'end_turn' };
 });
 const stream = ndJsonStream(Writable.toWeb(process.stdout), Readable.toWeb(process.stdin));

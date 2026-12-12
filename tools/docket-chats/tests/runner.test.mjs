@@ -8,6 +8,7 @@ import { once } from 'node:events';
 import { randomUUID } from 'node:crypto';
 import { createRunner } from '../lib/runner.mjs';
 import { validateConfig } from '../lib/config.mjs';
+import { startAgent } from '../lib/acp-client.mjs';
 
 const fixture = resolve('tools/docket-chats/tests/fake-agent.mjs');
 async function harness(t, mode = 'ok', gate = null) {
@@ -37,6 +38,7 @@ async function harness(t, mode = 'ok', gate = null) {
     },
   ];
   let failOutputOnce = false;
+  let rejectOutputOnce = false;
   const outputSeen = new Map();
   const server = createServer(async (req, res) => {
     assert.equal(req.headers['x-docket-host-capability'], 'fake-host-capability');
@@ -51,6 +53,10 @@ async function harness(t, mode = 'ok', gate = null) {
     if (path === '/agent/chats/turns/wait') return reply(200, { turn: turns.shift() || null });
     if (path.endsWith('/claim')) return reply(200, { ...body, lease_until: Date.now() + 60_000 });
     if (path.endsWith('/output')) {
+      if (rejectOutputOnce) {
+        rejectOutputOnce = false;
+        return reply(400, { code: 'rejected' });
+      }
       const key = `${path}:${body.sequence}`;
       if (!outputSeen.has(key)) {
         posts.push({ path, body, at: clock.now() });
@@ -135,6 +141,9 @@ async function harness(t, mode = 'ok', gate = null) {
     failNextOutput() {
       failOutputOnce = true;
     },
+    rejectNextOutput() {
+      rejectOutputOnce = true;
+    },
   };
 }
 
@@ -197,6 +206,16 @@ test('Docket output outage reconnects without stopping ACP or double finishing',
   );
 });
 
+test('rejected output settles the claimed turn with a plain failed outcome', async (t) => {
+  const h = await harness(t);
+  h.rejectNextOutput();
+  await h.runner.runOnce();
+  const finishes = h.posts.filter((post) => post.path?.endsWith('/finish'));
+  assert.equal(finishes.length, 1);
+  assert.equal(finishes[0].body.outcome, 'failed');
+  assert.ok(!finishes[0].body.reason.includes('private owner message'));
+});
+
 test('different chats run concurrently without a global turn cap', async (t) => {
   const gate = join(tmpdir(), `docket-chats-gate-${randomUUID()}`);
   const h = await harness(t, 'ok', gate);
@@ -249,4 +268,41 @@ test('hosted run heartbeat, missing seed fallback, and key-free state', async (t
       }),
     /credentials/,
   );
+  assert.throws(
+    () =>
+      validateConfig({
+        agents: [{ name: 'fixture', command: 'agent', args: ['--api-key=fixture-secret'] }],
+        repository: '.',
+        chatsFolder: '.',
+        bridgePath: '.',
+        home: '.',
+      }),
+    /credentials/,
+  );
+});
+
+test('signal-exited ACP child is dead and close resolves after its exit event', async (t) => {
+  const home = await mkdtemp(join(tmpdir(), 'docket-signal-agent-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const eventsFile = join(home, 'events.jsonl');
+  const agent = await startAgent(
+    {
+      command: process.execPath,
+      args: [fixture],
+      env: {
+        FAKE_AGENT_EVENTS: eventsFile,
+      },
+    },
+    home,
+    () => {},
+  );
+  const pid = JSON.parse((await readFile(eventsFile, 'utf8')).split('\n')[0]).pid;
+  process.kill(pid, 'SIGTERM');
+  for (let i = 0; i < 100 && agent.alive(); i++) await new Promise((done) => setTimeout(done, 10));
+  assert.equal(agent.alive(), false);
+  const closed = await Promise.race([
+    agent.close().then(() => true),
+    new Promise((done) => setTimeout(() => done(false), 500)),
+  ]);
+  assert.equal(closed, true);
 });
