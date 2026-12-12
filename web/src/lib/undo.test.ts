@@ -96,9 +96,10 @@ describe('toast-with-undo plumbing', () => {
     toasts.snapshot()[0]!.onUndo!();
     await vi.waitFor(() =>
       expect(toasts.snapshot().map((t) => t.message)).toContain(
-        'Undo is only possible within 60 seconds of the change. Make the change again instead. (conflict)',
+        'Undo is only possible within 60 seconds of the change. Make the change again instead.',
       ),
     );
+    expect(toasts.snapshot().at(-1)?.tone).toBeUndefined();
   });
 
   it('turns a 409 on a mutation into the conflict toast and a refetch', async () => {
@@ -108,8 +109,9 @@ describe('toast-with-undo plumbing', () => {
       await handleMutationError(err, { actor: 'codex', refetch: [queryKeys.item('RCP-12')] }),
     ).toBe(true);
     expect(toasts.snapshot().map((t) => t.message)).toEqual([
-      'Changed by codex just now. Showing the latest. (conflict)',
+      'Changed by codex just now. Showing the latest.',
     ]);
+    expect(toasts.snapshot()[0]?.tone).toBeUndefined();
     expect(invalidateQueries).toHaveBeenCalledWith({ queryKey: ['docket', 'item', 'RCP-12'] });
     expect(await handleMutationError(new Error('boom'))).toBe(false);
   });
@@ -125,7 +127,7 @@ describe('toast-with-undo plumbing', () => {
     );
     expect(out).toBeNull();
     expect(rollback).toHaveBeenCalled();
-    expect(toasts.snapshot()[0]?.message).toBe(`${conflictMessage(undefined)} (conflict)`);
+    expect(toasts.snapshot()[0]?.message).toBe(conflictMessage(undefined));
   });
 
   it('by default waits for every refetch before Undone; background: true does not (DKT-326)', async () => {
@@ -168,6 +170,15 @@ describe('toast-with-undo plumbing', () => {
     ]);
     toasts.dismiss(id);
     expect(toasts.snapshot().map((t) => t.message)).toEqual(['info2', 'info3', 'info4']);
+  });
+
+  it('appends an API code when the message mentions it, but does not duplicate a final suffix', () => {
+    showErrorToast({ message: 'The validation failed.', code: 'validation' });
+    showErrorToast({ message: 'The validation failed. (validation)', code: 'validation' });
+    expect(toasts.snapshot().map((t) => t.message)).toEqual([
+      'The validation failed. (validation)',
+      'The validation failed. (validation)',
+    ]);
   });
 });
 

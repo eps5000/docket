@@ -87,7 +87,7 @@ export function showErrorToast(
         ? value.message
         : fallback;
   const code = typeof value?.code === 'string' && value.code.trim() ? value.code : null;
-  return toasts.show(code && !message.includes(code) ? `${message} (${code})` : message, {
+  return toasts.show(code && !message.endsWith(`(${code})`) ? `${message} (${code})` : message, {
     tone: 'error',
   });
 }
@@ -151,7 +151,7 @@ export async function undoMutation(
     // 409: too late, already undone, or changed since. The server's message says which.
     if (isConflict(err)) {
       await refetchAll();
-      showErrorToast(err);
+      toasts.show(err.message);
       return false;
     }
     showErrorToast(err, 'Undo failed. Try again.');
@@ -195,7 +195,7 @@ export async function handleMutationError(
     const keys = opts.refetch ?? [queryKeys.all];
     await Promise.all(keys.map((queryKey) => deps!.queryClient.invalidateQueries({ queryKey })));
   }
-  showErrorToast({ message: conflictMessage(opts.actor), code: err.code });
+  toasts.show(conflictMessage(opts.actor));
   return true;
 }
 
