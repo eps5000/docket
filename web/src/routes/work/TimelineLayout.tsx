@@ -273,7 +273,15 @@ function TimelineRowView({
         </span>
       </div>
       <div className="track" role="cell">
-        <span className="sr">{hasPlan ? describeRow(row) : 'No planned dates.'}</span>
+        <span className="sr">
+          {hasPlan
+            ? describeRow(row)
+            : `No planned dates.${
+                row.actual_start
+                  ? ` Actual ${dayLabel(row.actual_start)} → ${row.actual_end ? dayLabel(row.actual_end) : 'now'}.`
+                  : ''
+              }`}
+        </span>
         {nowX !== null && <div className="now" aria-hidden="true" style={{ left: `${nowX}%` }} />}
         {deps.map((b) => (
           <div

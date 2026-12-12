@@ -39,7 +39,23 @@ const noEpic = [
 
 describe('DKT-422 epic Work layouts', () => {
   it('lists one row per epic and one No epic group without ticket rows', () => {
-    show(<EpicListLayout epics={[epic('STR-6'), epic('STR-8')]} noEpic={noEpic} />);
+    const signalEpic = {
+      ...epic('STR-6'),
+      rollup: {
+        counts: {
+          question: 1,
+          packet: 1,
+          owner_step: 0,
+          known_gap: 0,
+          problem: 1,
+          outside_blocker: 0,
+          partial_exit: 0,
+        },
+        rows: [],
+      },
+      waits_on: [{ epic: 'STR-4', title: 'Dependency', tickets: 1 }],
+    } as EpicCard;
+    show(<EpicListLayout epics={[signalEpic, epic('STR-8')]} noEpic={noEpic} />);
     const table = screen.getByRole('table', { name: 'Epics' });
     expect(within(table).getAllByRole('row')).toHaveLength(4);
     expect(within(table).getByRole('link', { name: /STR-6/ }).getAttribute('href')).toBe(
@@ -51,6 +67,7 @@ describe('DKT-422 epic Work layouts', () => {
         .getAttribute('href'),
     ).toBe('/projects/STR/no-epic');
     expect(within(table).queryByText('STR-2')).toBeNull();
+    expect(within(table).getByText('2 for you · 1 problem · Waits on 1 epic')).toBeTruthy();
   });
 
   it('shows every epic and the No epic group in Timeline, including undated ones', () => {
@@ -59,5 +76,41 @@ describe('DKT-422 epic Work layouts', () => {
     expect(within(grid).getAllByRole('row')).toHaveLength(4);
     expect(within(grid).getByRole('link', { name: /No epic/ })).toBeTruthy();
     expect(within(grid).queryByText('STR-2')).toBeNull();
+  });
+
+  it('announces actual dates when an epic has no planned dates', () => {
+    const active = epic('STR-6');
+    show(
+      <TimelineLayout
+        timeline={{
+          from: '2026-12-01',
+          to: '2026-12-31',
+          rows: [
+            {
+              id: active.id,
+              title: active.title,
+              type: 'Epic',
+              project: 'STR',
+              status: 'progress',
+              blocked: false,
+              planned_start: null,
+              planned_end: null,
+              dates_set_by: null,
+              actual_start: '2026-12-03',
+              actual_end: null,
+              overdue: false,
+              blockers: [],
+            },
+          ],
+          undated: [active.id],
+          forecasts: [],
+          time_zone: 'UTC',
+        }}
+        epics={[active]}
+      />,
+    );
+    expect(screen.getByRole('rowheader', { name: /STR-6/ }).parentElement?.textContent).toContain(
+      'No planned dates. Actual Dec 3 → now.',
+    );
   });
 });

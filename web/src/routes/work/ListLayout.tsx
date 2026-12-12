@@ -1,5 +1,5 @@
 import { useNavigate } from 'react-router';
-import { type EpicCard, type WorkItem, type WorkResponse } from '@docket/shared';
+import { type EpicCard, type EpicRollup, type WorkItem, type WorkResponse } from '@docket/shared';
 import {
   BlockedChip,
   WaitChip,
@@ -20,6 +20,28 @@ import { paths } from '../../lib/paths';
 import { useRenderLimit } from '../../lib/progressive';
 import { Link } from 'react-router';
 import { WorkflowLine } from '../../components/kit/WorkflowLine';
+
+function attentionText(rollup: EpicRollup | undefined, epicWaits = 0): string {
+  const counts = rollup?.counts;
+  const rows = rollup?.rows ?? [];
+  const forYou =
+    (counts?.question ?? 0) +
+    (counts?.packet ?? 0) +
+    (counts?.known_gap ?? 0) +
+    rows.filter((row) => row.kind === 'owner_step' && row.when === 'now').length;
+  const problems = (counts?.problem ?? 0) + (counts?.partial_exit ?? 0);
+  const waits =
+    (counts?.outside_blocker ?? 0) +
+    rows.filter((row) => row.kind === 'owner_step' && row.when === 'coming').length;
+  const parts = [
+    forYou && `${forYou} for you`,
+    problems && `${problems} ${problems === 1 ? 'problem' : 'problems'}`,
+    waits && `${waits} ${waits === 1 ? 'wait' : 'waits'}`,
+    epicWaits && `Waits on ${epicWaits} ${epicWaits === 1 ? 'epic' : 'epics'}`,
+    rollup?.stalled && 'Stalled',
+  ].filter(Boolean);
+  return parts.length ? parts.join(' · ') : 'Nothing';
+}
 
 /** The owner-facing Work list is an epic table; ticket detail remains on epic pages. */
 export function EpicListLayout({
@@ -58,7 +80,7 @@ export function EpicListLayout({
                   </th>
                   <td>Always open</td>
                   <td>{group.count} open</td>
-                  <td>{group.rollup.rows.length || 'Nothing'}</td>
+                  <td>{attentionText(group.rollup)}</td>
                   <td>None</td>
                   <td>Each ticket has its own lead</td>
                 </tr>
@@ -76,7 +98,7 @@ export function EpicListLayout({
                   <td>
                     {epic.children.done}/{epic.children.total}
                   </td>
-                  <td>{epic.rollup?.rows.length || 'Nothing'}</td>
+                  <td>{attentionText(epic.rollup, epic.waits_on?.length)}</td>
                   <td>
                     {epic.waits_on?.map((wait) => wait.epic ?? 'No epic').join(', ') || 'None'}
                   </td>

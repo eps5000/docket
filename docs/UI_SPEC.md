@@ -466,13 +466,13 @@ One global order of committed epics across every project, the Inbox candidates b
 - **Fit:** each column shows five compact epic tiles, then *Show all N* (`aria-expanded`); Done shows three before the same expansion. At 1440×900, 25 Inbox epics do not make the initial Board taller than the viewport. The columns may scroll sideways on narrower screens.
 
 #### 6.2.2 List
-An epic table from `level=epics`, with one row per matching epic and one No epic row per project when open loose tickets exist. Columns: Epic (ID and title, opening its Map tab), Status, Tickets done/total, Needs attention, Waits on, and Producer. The No epic row opens the project No epic page and names its open-ticket count. No ticket rows appear. Empty: "No epics yet."
+An epic table from `level=epics`, with one row per matching epic and one No epic row per project when open loose tickets exist. Columns: Epic (ID and title, opening its Map tab), Status, Tickets done/total, Needs attention, Waits on, and Producer. Needs attention names each nonzero roll-up count, such as "2 for you · 1 problem · Waits on 1 epic", rather than combining kinds into one number. The No epic row opens the project No epic page and names its open-ticket count. No ticket rows appear. Empty: "No epics yet."
 
 #### 6.2.3 Map
 A `ProgressMap` of the filtered set, titled "Outside this view". When no epic or label is chosen, show the callout "Tip: pick an epic or label above. A whole project on one map gets busy."
 
 #### 6.2.4 Timeline
-- **Week grid:** one row per matching epic, plus one No epic group per project with open loose tickets, from `level=epics`; no ticket rows. The epic ID and truncated title appear at left, then week columns. An epic without plan dates still has a row marked "No planned dates." No epic has no entered plan until the owner gives that group dates.
+- **Week grid:** one row per matching epic, plus one No epic group per project with open loose tickets, from `level=epics`; no ticket rows. The epic ID and truncated title appear at left, then week columns. An epic without plan dates still has a row marked "No planned dates." Its screen-reader description includes actual dates when present. No epic has no entered plan until the owner gives that group dates.
 - **Per row:**
   - an entered-plan bar (rounded, `--info-soft` fill), with `title` "Planned Nov 4 → Nov 11 · set by claude";
   - an actual-time line (5px violet) below it;

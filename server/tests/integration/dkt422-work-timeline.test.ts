@@ -51,6 +51,13 @@ describe('DKT-422 epic Timeline response', () => {
     expect(epicView.timeline?.rows.find((row) => row.id === undated)?.planned_start).toBeNull();
     expect(epicView.timeline?.rows.some((row) => row.id === child || row.id === loose)).toBe(false);
 
+    const scopedResponse = await domain.server.request(
+      `/api/work?scope=TST&layout=timeline&level=epics&epic=${dated}`,
+    );
+    expect(scopedResponse.status).toBe(200);
+    const scoped = (await scopedResponse.json()) as WorkResponse;
+    expect(scoped.timeline?.rows.map((row) => row.id)).toEqual([dated]);
+
     const ticketView = await work('tickets');
     expect(ticketView.timeline?.rows.some((row) => row.id === dated)).toBe(false);
     expect(ticketView.timeline?.undated).toContain(child);
