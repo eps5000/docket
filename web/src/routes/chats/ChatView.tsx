@@ -14,6 +14,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -167,11 +168,35 @@ function ChatComposer({
 /** T9's Advisor panel can reuse this same stored-message thread with its own read route. */
 export function ChatThread({ read, readOnly = false }: { read: ChatRead; readOnly?: boolean }) {
   const client = useQueryClient();
+  const viewRef = useRef<HTMLElement>(null);
   const [older, setOlder] = useState<Message[]>([]);
   const [cursor, setCursor] = useState<string | null | undefined>();
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
   const chat = read.chat;
+  useLayoutEffect(() => {
+    if (chat.scope !== 'epic') return;
+    const view = viewRef.current;
+    if (!view) return;
+    const fit = () => {
+      const page = view.closest<HTMLElement>('.view');
+      const bottomPadding = page ? parseFloat(getComputedStyle(page).paddingBottom) || 0 : 0;
+      const minimumHeight = 500;
+      let available = window.innerHeight - view.getBoundingClientRect().top - bottomPadding;
+      if (available < minimumHeight) {
+        // The epic header and oversight roll-up can be taller than the viewport.
+        // Bring the tabs into view once, then keep scrolling inside the chat.
+        view
+          .closest('[role="tabpanel"]')
+          ?.previousElementSibling?.scrollIntoView({ block: 'start' });
+        available = window.innerHeight - view.getBoundingClientRect().top - bottomPadding;
+      }
+      view.style.setProperty('--chat-height', `${Math.max(minimumHeight, available)}px`);
+    };
+    fit();
+    window.addEventListener('resize', fit);
+    return () => window.removeEventListener('resize', fit);
+  }, [chat.scope]);
   const messages = useMemo(() => {
     const byId = new Map(older.map((message) => [message.id, message]));
     for (const message of read.messages) byId.set(message.id, message);
@@ -303,14 +328,15 @@ export function ChatThread({ read, readOnly = false }: { read: ChatRead; readOnl
     <AssistantRuntimeProvider runtime={runtime}>
       <StoredMessageContext.Provider value={messageById}>
         <section
-          className="chat-view"
+          ref={viewRef}
+          className={`chat-view${chat.scope === 'epic' ? ' chat-view-epic' : ''}`}
           aria-label={chat.scope === 'advisor' ? 'Advisor chat' : 'Epic chat'}
         >
           <header className="chat-heading">
             <h2>Chat with the {role}</h2>
             {/* DKT-434 adds status and agent controls here. */}
           </header>
-          <ThreadPrimitive.Root>
+          <ThreadPrimitive.Root className="chat-thread">
             <ThreadPrimitive.Viewport
               className="chat-log"
               role="region"
