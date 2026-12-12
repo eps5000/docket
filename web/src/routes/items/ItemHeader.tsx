@@ -214,7 +214,7 @@ export function ItemHeader({ id, data }: { id: string; data?: ItemDetailResponse
           {item.epic && item.epic_title && (
             <>
               <span className="muted">in</span>
-              <Link className="epiclink" to={paths.item(item.epic)}>
+              <Link className="epiclink" to={`${paths.item(item.epic)}#across-tickets`}>
                 <span className="ed" aria-hidden="true">
                   ◆
                 </span>{' '}

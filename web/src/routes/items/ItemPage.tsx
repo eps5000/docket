@@ -17,6 +17,7 @@ import { DetailsTab } from './DetailsTab';
 import { EpicMapTab } from './EpicMapTab';
 import { EpicPlanning } from './EpicPlanning';
 import { EpicReleaseTab } from './EpicReleaseTab';
+import { EpicRollup } from './EpicRollup';
 import { ItemBanners } from './ItemBanners';
 import { ItemHeader } from './ItemHeader';
 import { claimConflict } from './activity/LeadAndRunsSection';
@@ -175,6 +176,7 @@ export function ItemPage() {
       <ItemHeader id={id} data={data} />
       {data && <AgentBar data={data} />}
       {data && <ItemBanners data={data} />}
+      {kind === 'epic' && <EpicRollup rollup={data?.rollup} />}
       <ViewTabs
         label={kind === 'epic' ? 'Epic views' : 'Ticket views'}
         tabs={itemTabs(kind, data, { inCycle })}

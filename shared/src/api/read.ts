@@ -54,6 +54,7 @@ import {
   activityRowSchema,
   cardActivitySchema,
   epicCardSchema,
+  epicRollupSchema,
   epicWaitSchema,
   forecastSchema,
   healthSchema,
@@ -601,6 +602,8 @@ export type RunInstructions = z.infer<typeof runInstructionsSchema>;
 
 export const itemDetailResponse = jsonResponse({
   item: itemSchema,
+  /** DKT-401: present on epics; tickets keep their existing detail and epic link. */
+  rollup: epicRollupSchema.optional(),
   /** DKT-331: server-checked owner Done affordance for a no-packet Bug. */
   owner_done: z
     .strictObject({
@@ -744,6 +747,15 @@ export const itemDetailResponse = jsonResponse({
 });
 export type ItemDetailResponse = z.infer<typeof itemDetailResponse>;
 
+export const noEpicParams = input({ key: z.string().regex(/^[A-Z][A-Z0-9]{0,9}$/) });
+export const noEpicResponse = jsonResponse({
+  project: z.string(),
+  group: z.literal('no-epic'),
+  title: z.literal('No epic'),
+  rollup: epicRollupSchema,
+});
+export type NoEpicResponse = z.infer<typeof noEpicResponse>;
+
 /** DKT-114: older activity is fetched separately; the existing first page stays intact.
  * DKT-123 registers GET /api/items/:id/activity with these schemas when its handler lands. */
 export const itemActivityPageQuery = input({
@@ -870,6 +882,15 @@ export const readRoutes = {
     query: noInput,
     body: null,
     response: json(itemDetailResponse),
+  }),
+  'projects.noEpic': route({
+    method: 'GET',
+    path: '/api/projects/:key/no-epic',
+    group: 'read',
+    params: noEpicParams,
+    query: noInput,
+    body: null,
+    response: json(noEpicResponse),
   }),
   /** DKT-123: stable older pages beyond the item detail's first 200 rows. */
   'items.activity': route({

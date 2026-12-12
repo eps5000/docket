@@ -129,6 +129,9 @@ test.describe('the progress map', () => {
 
     // Drag the background to pan (cards still open on click).
     const canvas = map(page).getByRole('region', { name: /Progress map/ });
+    // The epic's roll-up sits above the tabs, so bring the canvas fully into
+    // the viewport before using screen coordinates for the pointer gesture.
+    await canvas.scrollIntoViewIfNeeded();
     const box = (await canvas.boundingBox())!;
     const before = await canvas.evaluate((el) => el.scrollLeft);
     // The top padding is background on every platform (the bottom edge can be a scrollbar).
