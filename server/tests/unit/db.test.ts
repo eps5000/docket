@@ -38,7 +38,7 @@ describe('database client', () => {
   });
 
   it('applies every migration, and migrating again is a no-op', () => {
-    expect(expectedMigrationCount()).toBe(69); // DKT-430 chat wakes
+    expect(expectedMigrationCount()).toBe(70); // DKT-430 chat wakes after DKT-441
     expect(migrationStatus(t.db)).toEqual({
       current: true,
       applied: expectedMigrationCount(),
@@ -48,7 +48,7 @@ describe('database client', () => {
     expect(migrationStatus(t.db).applied).toBe(expectedMigrationCount());
   });
 
-  it('upgrades a populated 0067 database to versioned chat wakes', () => {
+  it('upgrades a populated 0068 database to versioned chat wakes', () => {
     insertItem(t.db, { id: 'RCP-1', status: 'progress' });
     run("UPDATE items SET type = 'Epic' WHERE id = 'RCP-1'");
     run(

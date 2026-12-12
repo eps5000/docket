@@ -1319,9 +1319,11 @@ export function createRunsService(deps: ServiceDeps): RunsService {
           );
         }
         if (input.orchestrator?.dispatch_id && admission.active_global >= admission.global) {
+          const scope = admission.global_source === 'settings' ? 'for this project' : 'globally';
+          const from = admission.global_source === 'settings' ? 'Settings' : 'config';
           throw new ToolError(
             'conflict',
-            `Orca worker admission is full (${admission.active_global}/${admission.global} globally, from config). Keep this dispatch queued; it can start when a run parks or finishes.`,
+            `Orca worker admission is full (${admission.active_global}/${admission.global} ${scope}, from ${from}). Keep this dispatch queued; it can start when a run parks or finishes.`,
             { details: { admission } },
           );
         }

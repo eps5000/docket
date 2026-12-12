@@ -55,6 +55,31 @@ function fakeFetch(status: number, json: unknown) {
 
 const COOKIES = 'theme=dark; docket_csrf=abc123-_x; other=1';
 
+it('maps a worker.updated dispatch to the Workers query and its item', () => {
+  expect(
+    keysForChange({
+      seq: 1,
+      type: 'worker.updated' as EventType,
+      objects: [
+        { kind: 'dispatch', id: 'dp_test' },
+        { kind: 'item', id: 'RCP-2' },
+      ],
+      for_you: false,
+    }),
+  ).toEqual([queryKeys.workers(), queryKeys.item('RCP-2')]);
+});
+
+it('maps a worker.updated machine with no item to the Workers query only', () => {
+  expect(
+    keysForChange({
+      seq: 2,
+      type: 'worker.updated' as EventType,
+      objects: [{ kind: 'worker_machine', id: 'wm_test' }],
+      for_you: false,
+    }),
+  ).toEqual([queryKeys.workers()]);
+});
+
 it('fetches, parses and keys the estimate trends route for both consumers', async () => {
   const query = {
     project: 'DKT',
