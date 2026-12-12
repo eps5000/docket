@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { addProject, declareNone, forceStatus, startDomain, type Domain } from '../us1-helpers.js';
 import { stalledEpics } from '../../src/domain/epic-rollup.js';
 import {
@@ -204,6 +204,55 @@ describe('DKT-406 stalled chains', () => {
     expect(await handledStall(first)).toMatchObject({ resolver: 'producer', escalated: false });
     d.clock.advance(1_000);
     expect(await handledStall(first)).toMatchObject({ resolver: 'coordinator', escalated: true });
+  });
+
+  it('keeps onset reads bounded as stalled epics grow and avoids grouping the event history', () => {
+    const sources = Array.from({ length: 8 }, (_, n) => {
+      const source = item(`Source epic ${n}`, 'Epic');
+      blocks(source, item(`Target epic ${n}`, 'Epic'));
+      return source;
+    });
+    const state = new Map(
+      sources.map((id) => [
+        id,
+        { phase: 'build', next_owner: 'implementer', next_action: 'Resume work' } as never,
+      ]),
+    );
+    const measure = (ids: string[]) => {
+      const spy = vi.spyOn(d.sql, 'prepare');
+      try {
+        const onsets = new Map<string, string>();
+        const result = stalledEpics(
+          d.server.runtime.db,
+          d.server.runtime.config,
+          d.clock.now().toISOString(),
+          ids,
+          undefined,
+          state,
+          onsets,
+        );
+        const eventReads = spy.mock.calls
+          .map(([sql]) => sql)
+          .filter((sql) => sql.includes('FROM events'));
+        return { result, onsets, eventReads, reads: spy.mock.calls.length };
+      } finally {
+        spy.mockRestore();
+      }
+    };
+    const one = measure(sources.slice(0, 1));
+    const eight = measure(sources);
+    expect(one.result.size).toBe(1);
+    expect(eight.result.size).toBe(8);
+    expect(eight.onsets.size).toBe(8);
+    expect(eight.eventReads.length).toBe(one.eventReads.length);
+    expect(eight.reads).toBeLessThanOrEqual(one.reads + 1);
+    const closedSql = eight.eventReads.find((sql) => sql.includes('run.ended'));
+    expect(closedSql).toBeDefined();
+    const ids = JSON.stringify(sources);
+    const plan = d.sql.prepare(`EXPLAIN QUERY PLAN ${closedSql}`).all(ids, ids) as {
+      detail: string;
+    }[];
+    expect(plan.some((row) => row.detail.includes('USE TEMP B-TREE FOR GROUP BY'))).toBe(false);
   });
 
   it('treats an owner-held release step as stalled only until its ask exists', () => {
