@@ -188,6 +188,8 @@ export function ChatThread({ read, readOnly = false }: { read: ChatRead; readOnl
   const [chosenAgent, setChosenAgent] = useState<string | null>(null);
   const readAttempt = useRef<string | null>(null);
   const readFailures = useRef({ key: '', count: 0 });
+  const exhaustedFetchAt = useRef(0);
+  const nextEventRetryAt = useRef(0);
   const readRetryTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [readRetry, setReadRetry] = useState(0);
   useEffect(
@@ -236,7 +238,21 @@ export function ChatThread({ read, readOnly = false }: { read: ChatRead; readOnl
     )
       return;
     const attempt = `${status.chat.version}/${status.latest_agent_message_id}`;
-    if (readAttempt.current === attempt) return;
+    if (readAttempt.current === attempt) {
+      if (readFailures.current.count <= 3 || statusQuery.dataUpdatedAt <= exhaustedFetchAt.current)
+        return;
+      // After the automatic retries, a later status read may try once more.
+      // Repeated heartbeat events cannot create a tight mutation loop.
+      if (Date.now() < nextEventRetryAt.current) {
+        if (!readRetryTimer.current)
+          readRetryTimer.current = setTimeout(() => {
+            readRetryTimer.current = null;
+            setReadRetry((count) => count + 1);
+          }, nextEventRetryAt.current - Date.now());
+        return;
+      }
+      readFailures.current.count = 3;
+    }
     readAttempt.current = attempt;
     void apiClient['chats.markRead']({
       params: { id: chat.id },
@@ -248,11 +264,9 @@ export function ChatThread({ read, readOnly = false }: { read: ChatRead; readOnl
     })
       .then((result) => {
         readFailures.current = { key: '', count: 0 };
-        client.setQueryData(queryKeys.chatStatus(chat.id), {
-          ...status,
-          chat: result.chat,
-          unread_count: 0,
-        });
+        // A newer agent reply may have arrived while this mutation was in flight.
+        // Read the server count again instead of replacing it with stale zero.
+        void client.invalidateQueries({ queryKey: queryKeys.chatStatus(chat.id) });
         client.setQueryData<ChatRead>(queryKeys.chat(chat.id), (current) =>
           current && current.chat.version < result.chat.version
             ? { ...current, chat: result.chat }
@@ -264,9 +278,14 @@ export function ChatThread({ read, readOnly = false }: { read: ChatRead; readOnl
         readFailures.current = { key: attempt, count: failures };
         // A conflict may have come from another tab. Refresh the version before
         // each bounded retry, and use a new idempotency key for a new attempt.
-        if (failures > 3) return;
+        if (failures > 3) {
+          exhaustedFetchAt.current = statusQuery.dataUpdatedAt;
+          nextEventRetryAt.current = Date.now() + 1_000;
+          return;
+        }
         readRetryTimer.current = setTimeout(
           () => {
+            readRetryTimer.current = null;
             void client
               .invalidateQueries({ queryKey: queryKeys.chatStatus(chat.id) })
               .finally(() => {
@@ -277,7 +296,7 @@ export function ChatThread({ read, readOnly = false }: { read: ChatRead; readOnl
           500 * 2 ** (failures - 1),
         );
       });
-  }, [chat.id, client, messages, readRetry, status]);
+  }, [chat.id, client, messages, readRetry, status, statusQuery.dataUpdatedAt]);
   const before = cursor === undefined ? read.next_before : cursor;
   const running = chat.status === 'running';
   const stoppable = running || chat.status === 'queued';
