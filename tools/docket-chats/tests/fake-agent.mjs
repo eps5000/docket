@@ -109,6 +109,7 @@ app.onRequest(methods.agent.session.prompt, async ({ params, client }) => {
   });
   if (mode === 'crash') process.exit(8);
   if (mode === 'signal') process.kill(process.pid, 'SIGTERM');
+  if (mode === 'stop-error') return { stopReason: 'error' };
   return { stopReason: 'end_turn' };
 });
 const stream = ndJsonStream(Writable.toWeb(process.stdout), Readable.toWeb(process.stdin));

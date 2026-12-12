@@ -542,6 +542,19 @@ test('recorded Claude and Codex ACP quota errors wait with a reset; unknown erro
   }
 });
 
+test('resolved ACP error stop reason fails and offers a manual switch', async (t) => {
+  const h = await harness(t, 'stop-error');
+  await h.runner.runOnce();
+  assert.equal(h.posts.find((p) => p.path?.endsWith('/finish'))?.body.outcome, 'failed');
+  assert.match(
+    h.posts
+      .filter((p) => p.path?.endsWith('/output'))
+      .map((p) => p.body.text)
+      .join(''),
+    /manual switch/i,
+  );
+});
+
 test('A limit switches to B in a fresh Docket seeded session; primary A returns after reset', async (t) => {
   const h = await harness(t, 'ok', null, 'full', [], 'full', {
     primary: 'A',
