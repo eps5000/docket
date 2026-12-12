@@ -191,29 +191,38 @@ export function stalledEpics(
       }
     }
     if (statusOwners.size) {
-      const events = db.sqlite
+      const statusEvents = db.sqlite
         .prepare(
-          `SELECT item_id, type, at, data FROM events
-           WHERE item_id IN (SELECT value FROM json_each(?))
-             AND type IN ('item.status_changed', 'link.updated')`,
+          `SELECT wanted.value AS item_id,
+                  (SELECT e.at FROM events e
+                   WHERE e.item_id = wanted.value AND e.type = 'item.status_changed'
+                   ORDER BY e.seq DESC LIMIT 1) AS last_at
+           FROM json_each(?) wanted`,
         )
         .all(JSON.stringify([...statusOwners.keys()])) as {
         item_id: string;
-        type: string;
+        last_at: string | null;
+      }[];
+      for (const event of statusEvents) {
+        for (const id of statusOwners.get(event.item_id) ?? []) latest(id, event.last_at);
+      }
+      const linkEvents = db.sqlite
+        .prepare(
+          `SELECT item_id, at, data FROM events
+           WHERE item_id IN (SELECT value FROM json_each(?)) AND type = 'link.updated'`,
+        )
+        .all(JSON.stringify([...statusOwners.keys()])) as {
+        item_id: string;
         at: string;
         data: string | Record<string, unknown> | null;
       }[];
-      for (const event of events) {
-        if (event.type === 'item.status_changed') {
-          for (const id of statusOwners.get(event.item_id) ?? []) latest(id, event.at);
-        } else {
-          // A reason edit does not change whether the link holds the chain.
-          const data = typeof event.data === 'string' ? JSON.parse(event.data) : event.data;
-          const linkId = data && typeof data === 'object' ? data.link_id : undefined;
-          if (typeof linkId !== 'string' || !Array.isArray(data?.reblocked)) continue;
-          if (!data.reblocked.length) continue;
-          for (const id of linkOwners.get(linkId) ?? []) latest(id, event.at);
-        }
+      for (const event of linkEvents) {
+        // A reason edit does not change whether the link holds the chain.
+        const data = typeof event.data === 'string' ? JSON.parse(event.data) : event.data;
+        const linkId = data && typeof data === 'object' ? data.link_id : undefined;
+        if (typeof linkId !== 'string' || !Array.isArray(data?.reblocked)) continue;
+        if (!data.reblocked.length) continue;
+        for (const id of linkOwners.get(linkId) ?? []) latest(id, event.at);
       }
     }
     const member = `(i.id IN (SELECT value FROM json_each(?))
@@ -230,14 +239,34 @@ export function stalledEpics(
     for (const row of runs) latest(row.epic_id, row.last_at);
     const closed = db.sqlite
       .prepare(
-        `SELECT COALESCE(i.epic_id, i.id) AS epic_id, MAX(e.at) AS last_at
-         FROM events e JOIN items i ON i.id = e.item_id
-         WHERE e.type IN ('run.ended', 'run.parked', 'claim.released',
-                          'packet.withdrawn', 'review.decided')
-           AND ${member} GROUP BY COALESCE(i.epic_id, i.id)`,
+        `SELECT COALESCE(i.epic_id, i.id) AS epic_id,
+                (SELECT e.at FROM events e WHERE e.item_id = i.id AND e.type = 'run.ended'
+                 ORDER BY e.seq DESC LIMIT 1) AS run_ended_at,
+                (SELECT e.at FROM events e WHERE e.item_id = i.id AND e.type = 'run.parked'
+                 ORDER BY e.seq DESC LIMIT 1) AS run_parked_at,
+                (SELECT e.at FROM events e WHERE e.item_id = i.id AND e.type = 'claim.released'
+                 ORDER BY e.seq DESC LIMIT 1) AS claim_released_at,
+                (SELECT e.at FROM events e WHERE e.item_id = i.id AND e.type = 'packet.withdrawn'
+                 ORDER BY e.seq DESC LIMIT 1) AS packet_withdrawn_at,
+                (SELECT e.at FROM events e WHERE e.item_id = i.id AND e.type = 'review.decided'
+                 ORDER BY e.seq DESC LIMIT 1) AS review_decided_at
+         FROM items i WHERE ${member}`,
       )
-      .all(stalledIds, stalledIds) as { epic_id: string; last_at: string | null }[];
-    for (const row of closed) latest(row.epic_id, row.last_at);
+      .all(stalledIds, stalledIds) as {
+      epic_id: string;
+      run_ended_at: string | null;
+      run_parked_at: string | null;
+      claim_released_at: string | null;
+      packet_withdrawn_at: string | null;
+      review_decided_at: string | null;
+    }[];
+    for (const row of closed) {
+      latest(row.epic_id, row.run_ended_at);
+      latest(row.epic_id, row.run_parked_at);
+      latest(row.epic_id, row.claim_released_at);
+      latest(row.epic_id, row.packet_withdrawn_at);
+      latest(row.epic_id, row.review_decided_at);
+    }
     const questions = db.sqlite
       .prepare(
         `SELECT COALESCE(i.epic_id, i.id) AS epic_id,

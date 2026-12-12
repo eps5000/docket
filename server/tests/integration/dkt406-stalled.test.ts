@@ -253,6 +253,15 @@ describe('DKT-406 stalled chains', () => {
       detail: string;
     }[];
     expect(plan.some((row) => row.detail.includes('USE TEMP B-TREE FOR GROUP BY'))).toBe(false);
+    const now = d.clock.now().toISOString();
+    d.sql
+      .prepare(
+        'INSERT INTO questions (id,item_id,text,asked_by,created_at,updated_at) VALUES (?,?,?,?,?,?)',
+      )
+      .run('q_held_onset', sources[0], 'Which step?', 'fixture', now, now);
+    const held = measure(sources.slice(0, 1));
+    expect(held.result.size).toBe(0);
+    expect(held.eventReads).toEqual([]);
   });
 
   it('treats an owner-held release step as stalled only until its ask exists', () => {
