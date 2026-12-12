@@ -8,8 +8,11 @@ const PAGE = 50;
 const MAX_BYTES = 32 * 1024;
 const CUT = '\n[cut to 32 KB]';
 
-export function sanitizeAgentText(body: string): string {
-  const masked = maskSecretLikeText(body);
+export function sanitizeAgentText(
+  body: string,
+  mask: (text: string) => string = maskSecretLikeText,
+): string {
+  const masked = mask(body);
   if (Buffer.byteLength(masked, 'utf8') <= MAX_BYTES) return masked;
   const chars = Array.from(masked);
   let low = 0;
@@ -34,6 +37,7 @@ export interface ChatRow {
   session_agent: string | null;
   status: string;
   totals_json: string;
+  version: number;
   created_at: string;
   updated_at: string;
 }
@@ -61,6 +65,7 @@ export interface ChatTurn {
   cost_usd: number | null;
   started_at: string | null;
   ended_at: string | null;
+  version: number;
 }
 
 function identity(r: ReadContext, id: string): ChatRow {
@@ -82,6 +87,7 @@ function identity(r: ReadContext, id: string): ChatRow {
       session_agent: null,
       status: 'empty',
       totals_json: '{}',
+      version: 0,
       created_at: r.now,
       updated_at: r.now,
     };
@@ -106,6 +112,7 @@ function identity(r: ReadContext, id: string): ChatRow {
       session_agent: null,
       status: 'empty',
       totals_json: '{}',
+      version: 0,
       created_at: r.now,
       updated_at: r.now,
     };
@@ -150,13 +157,42 @@ function page(r: ReadContext, id: string, before?: string) {
   };
 }
 
-function changed(w: WriteContext, row: ChatRow, summary: string): void {
+type AuditValue = {
+  id: string;
+  status?: string;
+  state?: string;
+  version?: number;
+  turn_id?: string | null;
+};
+function snapshotChat(row: ChatRow): AuditValue {
+  return { id: row.id, status: row.status, version: row.version };
+}
+function snapshotTurn(row: ChatTurn): AuditValue {
+  return { id: row.id, state: row.state, version: row.version };
+}
+function changed(
+  w: WriteContext,
+  row: ChatRow,
+  summary: string,
+  message: { old: AuditValue | null; new: AuditValue | null },
+  turn: { old: AuditValue | null; new: AuditValue | null },
+): void {
+  const after = w.require('chats', row.id) as unknown as ChatRow;
   w.event({
     type: 'chat.updated',
     summary,
     project_key: row.project_key,
     objects: [{ kind: 'chat', id: row.id }],
+    data: { chat: { old: snapshotChat(row), new: snapshotChat(after) }, message, turn },
   });
+}
+
+function checkChatVersion(w: WriteContext, row: ChatRow, expected: number): void {
+  if (row.version !== expected)
+    throw new ToolError('conflict', 'This chat changed since you read it. Reload and retry.', {
+      current: row,
+    });
+  if (row.status !== 'empty') w.checkVersion('chats', row.id, expected);
 }
 
 function requireOwner(w: WriteContext): void {
@@ -174,10 +210,17 @@ export const chatsService = {
     return { chat: current, ...page(r, current.id) };
   },
   messages: page,
-  send(w: WriteContext, id: string, body: string, selected?: { agent?: string; model?: string }) {
+  send(
+    w: WriteContext,
+    id: string,
+    body: string,
+    expectedVersion: number,
+    selected?: { agent?: string; model?: string },
+  ) {
     requireOwner(w);
     const r: ReadContext = { db: w.db, actor: w.actor, now: w.now };
     const current = chat(r, id);
+    checkChatVersion(w, current, expectedVersion);
     if (current.item_id) {
       const item = w.db.sqlite
         .prepare('SELECT status FROM items WHERE id = ?')
@@ -191,7 +234,8 @@ export const chatsService = {
     if (current.status === 'empty') {
       w.insert('chats', {
         ...current,
-        status: 'idle',
+        status: 'queued',
+        version: 1,
         agent: selected?.agent ?? null,
         model: selected?.model ?? null,
       });
@@ -205,7 +249,7 @@ export const chatsService = {
       const triggers = JSON.parse(queued.trigger_json) as unknown[];
       triggers.push({ type: 'owner_message', message_id: messageId });
       w.update('chat_turns', queued.id, { trigger_json: JSON.stringify(triggers) });
-      turn = { ...queued, trigger_json: JSON.stringify(triggers) };
+      turn = { ...queued, trigger_json: JSON.stringify(triggers), version: queued.version + 1 };
     } else {
       turn = {
         id: newId('ct'),
@@ -221,6 +265,7 @@ export const chatsService = {
         cost_usd: null,
         started_at: null,
         ended_at: null,
+        version: 1,
       };
       w.insert('chat_turns', { ...turn });
     }
@@ -233,18 +278,25 @@ export const chatsService = {
       body,
       ref_json: null,
     });
-    w.update('chats', id, { status: 'queued', role: current.role });
-    changed(w, current, 'Owner sent a chat message');
+    if (current.status !== 'empty') w.update('chats', id, { status: 'queued', role: current.role });
+    changed(
+      w,
+      current,
+      'Owner sent a chat message',
+      { old: null, new: { id: messageId, turn_id: turn.id } },
+      { old: queued ? snapshotTurn(queued) : null, new: snapshotTurn(turn) },
+    );
     return {
       chat: chat(r, id),
       message: w.require('chat_messages', messageId) as unknown as ChatMessage,
       turn,
     };
   },
-  deleteQueued(w: WriteContext, id: string, messageId: string) {
+  deleteQueued(w: WriteContext, id: string, messageId: string, expectedVersion: number) {
     requireOwner(w);
     const r: ReadContext = { db: w.db, actor: w.actor, now: w.now };
     const current = chat(r, id);
+    checkChatVersion(w, current, expectedVersion);
     const message = w.db.sqlite
       .prepare('SELECT * FROM chat_messages WHERE id = ? AND chat_id = ?')
       .get(messageId, id) as ChatMessage | undefined;
@@ -261,15 +313,29 @@ export const chatsService = {
     ).filter((t) => t.message_id !== messageId);
     if (triggers.length === 0) {
       w.remove('chat_turns', turn.id);
-      w.update('chats', id, { status: 'idle' });
     } else w.update('chat_turns', turn.id, { trigger_json: JSON.stringify(triggers) });
-    changed(w, current, 'Owner removed a queued chat message');
+    const remaining = w.db.sqlite
+      .prepare(
+        "SELECT state FROM chat_turns WHERE chat_id = ? AND state IN ('queued','running','waiting') ORDER BY CASE state WHEN 'queued' THEN 0 WHEN 'running' THEN 1 ELSE 2 END LIMIT 1",
+      )
+      .get(id) as { state: string } | undefined;
+    w.update('chats', id, { status: remaining?.state ?? 'idle' });
+    const afterTurn =
+      triggers.length === 0 ? null : (w.require('chat_turns', turn.id) as unknown as ChatTurn);
+    changed(
+      w,
+      current,
+      'Owner removed a queued chat message',
+      { old: { id: messageId, turn_id: turn.id }, new: null },
+      { old: snapshotTurn(turn), new: afterTurn ? snapshotTurn(afterTurn) : null },
+    );
     return { deleted: true as const, message_id: messageId };
   },
-  stop(w: WriteContext, id: string) {
+  stop(w: WriteContext, id: string, expectedVersion: number) {
     requireOwner(w);
     const r: ReadContext = { db: w.db, actor: w.actor, now: w.now };
     const current = chat(r, id);
+    checkChatVersion(w, current, expectedVersion);
     const turn = w.db.sqlite
       .prepare(
         "SELECT * FROM chat_turns WHERE chat_id = ? AND state IN ('running', 'queued') ORDER BY CASE state WHEN 'running' THEN 0 ELSE 1 END LIMIT 1",
@@ -281,8 +347,15 @@ export const chatsService = {
       .prepare("SELECT 1 FROM chat_turns WHERE chat_id = ? AND state = 'queued'")
       .get(id);
     w.update('chats', id, { status: nextQueued ? 'queued' : 'interrupted' });
-    changed(w, current, 'Owner stopped a chat turn');
-    return { turn: { ...turn, state: 'interrupted' as const, ended_at: w.now, lease_until: null } };
+    const afterTurn = w.require('chat_turns', turn.id) as unknown as ChatTurn;
+    changed(
+      w,
+      current,
+      'Owner stopped a chat turn',
+      { old: null, new: null },
+      { old: snapshotTurn(turn), new: snapshotTurn(afterTurn) },
+    );
+    return { turn: afterTurn };
   },
   /** Called by the host output adapter after sanitizing its write-path arguments. */
   appendAgentText(w: WriteContext, id: string, turnId: string, text: string) {
@@ -300,10 +373,20 @@ export const chatsService = {
       author: 'agent',
       turn_id: turnId,
       kind: 'text',
-      body: sanitizeAgentText(text),
+      body: sanitizeAgentText(text, (value) => w.maskAgentText(value)),
       ref_json: null,
     });
-    changed(w, current, 'Agent replied in chat');
+    w.update('chats', id, { status: current.status });
+    changed(
+      w,
+      current,
+      'Agent replied in chat',
+      { old: null, new: { id: messageId, turn_id: turnId } },
+      {
+        old: snapshotTurn(w.require('chat_turns', turnId) as unknown as ChatTurn),
+        new: snapshotTurn(w.require('chat_turns', turnId) as unknown as ChatTurn),
+      },
+    );
     return w.require('chat_messages', messageId) as unknown as ChatMessage;
   },
 };

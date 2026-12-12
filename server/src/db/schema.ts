@@ -2654,6 +2654,7 @@ export const chats = sqliteTable(
     session_agent: text('session_agent'),
     status: text('status').notNull().default('idle'),
     totals_json: text('totals_json').notNull().default('{}'),
+    version: version(),
     ...timestamps,
   },
   (t) => [
@@ -2691,6 +2692,7 @@ export const chat_turns = sqliteTable(
     cost_usd: real('cost_usd'),
     started_at: text('started_at'),
     ended_at: text('ended_at'),
+    version: version(),
   },
   (t) => [
     uniqueIndex('chat_turns_one_queued')

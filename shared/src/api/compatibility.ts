@@ -104,7 +104,7 @@ export const API_COMPATIBILITY_HISTORY: readonly {
   },
   {
     version: 1,
-    digest: 'dd90142a4a243c6a494345dc11122bf0b8feea827340339f298062bf3746d339',
+    digest: 'b7dfafe5ec00bd4315d9bf8c8291880db267435b34b844874cc818c3097a8b29',
     compatible_reason:
       'DKT-424 adds owner chat reads and mutations, chat.updated stream vocabulary, and secret masking. Existing routes and requests keep their meaning; old clients never call the new routes and receive a full read for an unknown chat event.',
   },

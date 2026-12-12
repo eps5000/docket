@@ -17,6 +17,7 @@ const start = async () => {
   h = await startHarness();
   return h.server;
 };
+let requestNo = 0;
 type ChatTestBody = {
   chat: { id: string; scope: string; status: string; version: number };
   message: { id: string };
@@ -30,17 +31,42 @@ const request = async (
   body?: unknown,
   headers: Record<string, string> = {},
 ) => {
-  const r = await h!.server.app.request(`${ORIGIN}${path}`, {
-    method,
-    headers: { ...(body === undefined ? {} : { 'content-type': 'application/json' }), ...headers },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
-  return {
-    status: r.status,
-    data: r.headers.get('content-type')?.includes('application/json')
-      ? ((await r.json()) as ChatTestBody)
-      : ({} as ChatTestBody),
+  const chatId = /^\/api\/chats\/(ch_[^/]+)\/(?:messages|stop)/.exec(path)?.[1];
+  const automatic =
+    !!chatId &&
+    method !== 'GET' &&
+    body !== undefined &&
+    typeof body === 'object' &&
+    body !== null &&
+    !('expected_version' in body);
+  const version = () =>
+    (
+      h!.server.runtime.db.sqlite.prepare('SELECT version FROM chats WHERE id = ?').get(chatId) as
+        { version: number } | undefined
+    )?.version ?? 0;
+  const payload = automatic
+    ? { ...(body as object), expected_version: version(), idempotency_key: `test-${++requestNo}` }
+    : body;
+  const send = async (value: unknown) => {
+    const r = await h!.server.app.request(`${ORIGIN}${path}`, {
+      method,
+      headers: {
+        ...(value === undefined ? {} : { 'content-type': 'application/json' }),
+        ...headers,
+      },
+      body: value === undefined ? undefined : JSON.stringify(value),
+    });
+    return {
+      status: r.status,
+      data: r.headers.get('content-type')?.includes('application/json')
+        ? ((await r.json()) as ChatTestBody)
+        : ({} as ChatTestBody),
+    };
   };
+  const first = await send(payload);
+  if (automatic && first.status === 409)
+    return send({ ...(payload as object), expected_version: version() });
+  return first;
 };
 const advisorId = async () => {
   const result = await request('GET', '/api/projects/RCP/chats/advisor');
@@ -114,6 +140,18 @@ describe('DKT-424 chat store and owner API', () => {
     const stopped = await request('POST', `/api/chats/${id}/stop`, {});
     expect(stopped.status).toBe(200);
     expect(stopped.data.turn.state).toBe('interrupted');
+    const changes = h!.server.runtime.db.sqlite
+      .prepare("SELECT data FROM events WHERE type = 'chat.updated' ORDER BY seq")
+      .all() as { data: string }[];
+    expect(changes).toHaveLength(4);
+    expect(JSON.parse(changes[2]!.data).message).toMatchObject({
+      old: { id: second.data.message.id },
+      new: null,
+    });
+    expect(JSON.parse(changes[3]!.data).turn).toMatchObject({
+      old: { state: 'queued' },
+      new: { state: 'interrupted' },
+    });
   });
 
   it('queues the next turn when the current turn is running', async () => {
@@ -161,24 +199,36 @@ describe('DKT-424 chat store and owner API', () => {
     expect(replay.data.message.id).toBe(first.data.message.id);
     expect((await request('GET', `/api/chats/${id}/messages`)).data.messages).toHaveLength(1);
     const stale = await request('POST', `/api/chats/${id}/messages`, {
-      body: 'stale', expected_version: 0, idempotency_key: 'stale-send',
+      body: 'stale',
+      expected_version: 0,
+      idempotency_key: 'stale-send',
     });
     expect(stale.status).toBe(409);
-    expect((stale.data as unknown as { error: { current: { version: number } } }).error.current.version).toBe(1);
+    expect(
+      (stale.data as unknown as { error: { current: { version: number } } }).error.current.version,
+    ).toBe(1);
     const stopBody = { expected_version: 1, idempotency_key: 'stop-once' };
     const stopped = await request('POST', `/api/chats/${id}/stop`, stopBody);
     expect(stopped.status).toBe(200);
-    expect((await request('POST', `/api/chats/${id}/stop`, stopBody)).data.turn.id).toBe(stopped.data.turn.id);
+    expect((await request('POST', `/api/chats/${id}/stop`, stopBody)).data.turn.id).toBe(
+      stopped.data.turn.id,
+    );
   });
 
   it('keeps a running chat running when its last queued message is deleted', async () => {
     await start();
     const id = await advisorId();
     const first = await request('POST', `/api/chats/${id}/messages`, { body: 'running' });
-    h!.server.runtime.db.sqlite.prepare("UPDATE chat_turns SET state = 'running' WHERE id = ?").run(first.data.turn.id);
+    h!.server.runtime.db.sqlite
+      .prepare("UPDATE chat_turns SET state = 'running' WHERE id = ?")
+      .run(first.data.turn.id);
     const queued = await request('POST', `/api/chats/${id}/messages`, { body: 'queued' });
-    expect((await request('DELETE', `/api/chats/${id}/messages/${queued.data.message.id}`, {})).status).toBe(200);
-    expect((await request('GET', '/api/projects/RCP/chats/advisor')).data.chat.status).toBe('running');
+    expect(
+      (await request('DELETE', `/api/chats/${id}/messages/${queued.data.message.id}`, {})).status,
+    ).toBe(200);
+    expect((await request('GET', '/api/projects/RCP/chats/advisor')).data.chat.status).toBe(
+      'running',
+    );
   });
 
   it('requires browser CSRF and records browser or script provenance', async () => {
@@ -254,6 +304,7 @@ describe('DKT-424 chat store and owner API', () => {
         ),
     ).result;
     expect(stored.body).toBe(sanitized);
+    expect((await request('GET', '/api/projects/RCP/chats/advisor')).data.chat.version).toBe(2);
     expect(
       (
         h!.server.runtime.db.sqlite
@@ -266,13 +317,17 @@ describe('DKT-424 chat store and owner API', () => {
   it('refuses and masks unpatterned service secrets by value', async () => {
     await start();
     const id = await advisorId();
-    const known = h!.server.runtime.secrets.known().find((value) => value.length >= 16 && !findSecret(value));
+    const known = h!.server.runtime.secrets
+      .known()
+      .find((value) => value.length >= 16 && !findSecret(value));
     expect(known).toBeDefined();
     const refused = await request('POST', `/api/chats/${id}/messages`, { body: `please ${known}` });
     expect(refused.status).toBe(400);
     expect(JSON.stringify(refused.data)).not.toContain(known);
     const sent = await request('POST', `/api/chats/${id}/messages`, { body: 'ordinary text' });
-    h!.server.runtime.db.sqlite.prepare("UPDATE chat_turns SET state = 'running' WHERE id = ?").run(sent.data.turn.id);
+    h!.server.runtime.db.sqlite
+      .prepare("UPDATE chat_turns SET state = 'running' WHERE id = ?")
+      .run(sent.data.turn.id);
     const stored = h!.server.runtime.write.run(
       { actor: SYSTEM_ACTOR, operation: 'test_known_secret_reply', args: {} },
       (w) => chatsService.appendAgentText(w, id, sent.data.turn.id, `reply ${known}`),
@@ -298,10 +353,20 @@ describe('DKT-424 chat store and owner API', () => {
     }[];
     expect(rows).toHaveLength(1);
     expect(toStreamMessage(rows[0]!).objects).toEqual([{ kind: 'chat', id }]);
-    const change = JSON.parse(rows[0]!.data!) as { chat: { old: unknown; new: unknown }; message: { old: unknown; new: unknown }; turn: { old: unknown; new: unknown } };
-    expect(change.chat).toMatchObject({ old: { status: 'empty', version: 0 }, new: { status: 'queued', version: 1 } });
+    const change = JSON.parse(rows[0]!.data!) as {
+      chat: { old: unknown; new: unknown };
+      message: { old: unknown; new: unknown };
+      turn: { old: unknown; new: unknown };
+    };
+    expect(change.chat).toMatchObject({
+      old: { status: 'empty', version: 0 },
+      new: { status: 'queued', version: 1 },
+    });
     expect(change.message).toMatchObject({ old: null, new: { id: expect.stringMatching(/^cm_/) } });
-    expect(change.turn).toMatchObject({ old: null, new: { id: expect.stringMatching(/^ct_/), state: 'queued' } });
+    expect(change.turn).toMatchObject({
+      old: null,
+      new: { id: expect.stringMatching(/^ct_/), state: 'queued' },
+    });
     expect(rows[0]!.data).not.toContain('one');
   });
 

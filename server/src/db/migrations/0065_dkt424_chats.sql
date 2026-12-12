@@ -10,6 +10,7 @@ CREATE TABLE `chats` (
   `session_agent` text,
   `status` text NOT NULL DEFAULT 'idle',
   `totals_json` text NOT NULL DEFAULT '{}',
+  `version` integer NOT NULL DEFAULT 1,
   `created_at` text NOT NULL,
   `updated_at` text NOT NULL,
   CHECK ((`scope` = 'advisor' AND `item_id` IS NULL) OR (`scope` = 'epic' AND `item_id` IS NOT NULL))
@@ -29,7 +30,8 @@ CREATE TABLE `chat_turns` (
   `usage_json` text,
   `cost_usd` real,
   `started_at` text,
-  `ended_at` text
+  `ended_at` text,
+  `version` integer NOT NULL DEFAULT 1
 );--> statement-breakpoint
 CREATE UNIQUE INDEX `chat_turns_one_queued` ON `chat_turns` (`chat_id`) WHERE `state` = 'queued';--> statement-breakpoint
 CREATE INDEX `chat_turns_chat_state` ON `chat_turns` (`chat_id`, `state`);--> statement-breakpoint

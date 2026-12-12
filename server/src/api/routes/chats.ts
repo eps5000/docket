@@ -12,17 +12,24 @@ export function chatsRoutes<E extends Env>(api: Hono<E>, deps: RouteDeps): void 
     chatsService.messages(read, params.id, query.before),
   );
   defineRoute(api, 'chats.send', deps, ({ mutate, params, body }) => {
-    const { result, mutation_id } = mutate((w) => chatsService.send(w, params.id, body.body, body));
-    return { mutation_id, ...result };
-  });
-  defineRoute(api, 'chats.deleteMessage', deps, ({ mutate, params }) => {
-    const { result, mutation_id } = mutate((w) =>
-      chatsService.deleteQueued(w, params.id, params.messageId),
+    const { result, mutation_id } = mutate(
+      (w) => chatsService.send(w, params.id, body.body, body.expected_version, body),
+      body.idempotency_key,
     );
     return { mutation_id, ...result };
   });
-  defineRoute(api, 'chats.stop', deps, ({ mutate, params }) => {
-    const { result, mutation_id } = mutate((w) => chatsService.stop(w, params.id));
+  defineRoute(api, 'chats.deleteMessage', deps, ({ mutate, params, body }) => {
+    const { result, mutation_id } = mutate(
+      (w) => chatsService.deleteQueued(w, params.id, params.messageId, body.expected_version),
+      body.idempotency_key,
+    );
+    return { mutation_id, ...result };
+  });
+  defineRoute(api, 'chats.stop', deps, ({ mutate, params, body }) => {
+    const { result, mutation_id } = mutate(
+      (w) => chatsService.stop(w, params.id, body.expected_version),
+      body.idempotency_key,
+    );
     return { mutation_id, ...result };
   });
 }

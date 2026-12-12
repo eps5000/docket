@@ -1,7 +1,7 @@
 /** DKT-424 owner chat routes and stored record envelopes. */
 import { z } from 'zod';
 import { itemId, projectKey } from '../mcp/common.js';
-import { input, jsonResponse, noInput, ownerMutationOutput } from './common.js';
+import { expectedVersion, input, jsonResponse, noInput, ownerMutationOutput } from './common.js';
 import { json, route } from './route.js';
 
 export const chatId = z.string().regex(/^ch_(?:a_[A-Z]{2,5}|e_[A-Z]{2,5}-[1-9][0-9]*)$/);
@@ -19,6 +19,7 @@ export const chatSchema = z.object({
   session_agent: optionalText,
   status: z.string(),
   totals_json: z.string(),
+  version: z.number().int().min(0),
   created_at: z.string(),
   updated_at: z.string(),
 });
@@ -46,6 +47,7 @@ export const chatTurnSchema = z.object({
   cost_usd: z.number().nullable(),
   started_at: optionalText,
   ended_at: optionalText,
+  version: z.number().int().min(1),
 });
 const page = { messages: z.array(chatMessageSchema).max(50), next_before: messageId.nullable() };
 export const chatReadResponse = jsonResponse({ chat: chatSchema, ...page });
@@ -99,6 +101,8 @@ export const chatsRoutes = {
       body: z.string().min(1).max(32768),
       agent: z.string().min(1).max(100).optional(),
       model: z.string().min(1).max(100).optional(),
+      expected_version: expectedVersion,
+      idempotency_key: z.string().min(1).max(100),
     }),
     response: json(sendChatResponse),
   }),
@@ -108,7 +112,7 @@ export const chatsRoutes = {
     group: 'chats',
     params: input({ id: chatId, messageId }),
     query: noInput,
-    body: noInput,
+    body: input({ expected_version: expectedVersion, idempotency_key: z.string().min(1).max(100) }),
     response: json(deleteChatMessageResponse),
   }),
   'chats.stop': route({
@@ -117,7 +121,7 @@ export const chatsRoutes = {
     group: 'chats',
     params: input({ id: chatId }),
     query: noInput,
-    body: noInput,
+    body: input({ expected_version: expectedVersion, idempotency_key: z.string().min(1).max(100) }),
     response: json(stopChatResponse),
   }),
 } as const;

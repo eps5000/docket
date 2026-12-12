@@ -286,12 +286,18 @@ const VALID: Record<RouteId, Req> = {
   'chats.advisor': { params: { key: 'RCP' } },
   'chats.epic': { params: { id: 'RCP-1' } },
   'chats.messages': { params: { id: 'ch_a_RCP' } },
-  'chats.send': { params: { id: 'ch_a_RCP' }, body: { body: 'Hello' } },
+  'chats.send': {
+    params: { id: 'ch_a_RCP' },
+    body: { body: 'Hello', expected_version: 0, idempotency_key: 'route-matrix-send' },
+  },
   'chats.deleteMessage': {
     params: { id: 'ch_a_RCP', messageId: 'cm_01M9M5AYQSCZJQQGFS34W6SFNP' },
-    body: {},
+    body: { expected_version: 0, idempotency_key: 'route-matrix-delete' },
   },
-  'chats.stop': { params: { id: 'ch_a_RCP' }, body: {} },
+  'chats.stop': {
+    params: { id: 'ch_a_RCP' },
+    body: { expected_version: 0, idempotency_key: 'route-matrix-stop' },
+  },
   'projects.productionDefer': {
     params: { key: 'RCP' },
     body: { revision: 'abc1234', reason: 'Later release window.' },
@@ -962,7 +968,8 @@ describe.each(ROUTE_IDS)('%s', (id) => {
           id.startsWith('resourceRegister.host') ||
           id === 'resourceRegister.coverage' ||
           id === 'projects.productionDefer' ||
-          id === 'chats.stop'
+          id === 'chats.stop' ||
+          id === 'chats.deleteMessage'
           ? [200, 404, 409]
           : [200, 404],
       ).toContain(res.status);
