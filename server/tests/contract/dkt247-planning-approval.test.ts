@@ -822,6 +822,8 @@ describe('DKT-258 planning approval records', () => {
       .get(id) as { decision_md: string; form: string };
     expect(row.decision_md.length).toBeLessThanOrEqual(4000);
     expect(row.decision_md).toContain(questionId);
+    expect(row.decision_md).toContain('O'.repeat(100));
+    expect(row.decision_md).toMatch(/… Full text in the question\.$/);
     expect(JSON.parse(row.form).form.outcomes).toBe(outcomes);
   });
 
@@ -892,7 +894,8 @@ describe('DKT-258 planning approval records', () => {
       .get(id) as { decision_md: string; documents_json: string };
     expect(row.decision_md.length).toBeLessThanOrEqual(4000);
     expect(row.decision_md).toContain(questionId);
-    expect(row.decision_md).toContain('50');
+    expect(row.decision_md).toContain('plan.md');
+    expect(row.decision_md).toMatch(/\+\d+ more \(full list in question\)\.$/);
     expect(JSON.parse(row.documents_json)).toEqual(
       [...documents].sort((a, b) => a.name.localeCompare(b.name)),
     );

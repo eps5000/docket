@@ -503,11 +503,31 @@ export function recordPlanningQuestion(
   return inverse;
 }
 
-/** The question retains the complete outcomes; the approval row pins every document version. */
+/** Keep decision reads useful while the question and approval row retain the complete payloads. */
 function planningDecisionText(form: PlanningQuestionForm, questionId: string): string {
-  return form.kind === 'confirm_outcomes'
-    ? `The owner confirmed the outcomes in question ${questionId}.`
-    : `The owner approved ${form.documents.length} planning document versions in question ${questionId}.`;
+  if (form.kind === 'confirm_outcomes') {
+    const prefix = `The owner confirmed the outcomes in question ${questionId}: `;
+    const full = prefix + form.outcomes;
+    if (full.length <= DECISION_MD_MAX) return full;
+    const suffix = '… Full text in the question.';
+    return (
+      prefix +
+      form.outcomes.slice(0, Math.max(0, DECISION_MD_MAX - prefix.length - suffix.length)) +
+      suffix
+    );
+  }
+
+  const prefix = `The owner approved planning document versions in question ${questionId}: `;
+  const versions = form.documents.map((doc) => `${doc.name} ${doc.document_version_id}`);
+  for (let shown = versions.length; shown >= 0; shown--) {
+    const remaining = versions.length - shown;
+    const suffix = remaining
+      ? `${shown ? ', ' : ''}+${remaining} more (full list in question).`
+      : '.';
+    const text = prefix + versions.slice(0, shown).join(', ') + suffix;
+    if (text.length <= DECISION_MD_MAX) return text;
+  }
+  return `${prefix}+${versions.length} more (full list in question).`;
 }
 
 /** Only the owner answer route can turn a submitted form into an owner decision. */
