@@ -6,6 +6,8 @@
 
 Copy this folder to a host installation and create a private JSON config outside the checkout. `agents.json` contains the two starter presets: Claude (`@agentclientprotocol/claude-agent-acp@0.117.1`) and Codex (`@agentclientprotocol/codex-acp@2.14.0`). Copy the agent entries you want into `agents` in the config; no agent is selected as the Docket project default. The pinned `npx` commands install those adapters on first use and may use the agents' own network connections. Claude's adapter needs Claude Code 2.1.328 or newer.
 
+On Windows, the runner starts `npx` through Node's `npx-cli.js` entrypoint with separate arguments. This avoids `.cmd` shell interpretation and needs the npm installation beside Node. Other ACP commands must be directly executable by Node's process launcher; a custom npm agent can use `npx` with a pinned package in `args`.
+
 ```json
 {
   "agents": [
@@ -23,6 +25,8 @@ To add any ACP agent, add a unique name, its ACP start `command` and optional `a
 
 The project chat setting chooses `full` access in the chat worktree or `read` access. Read access rejects edit and command permission requests and chooses an offered read-only agent mode. ACP permission replies are a policy signal to the agent; OS isolation is outside ACP, so run only agents you trust under your own user account.
 
+Permission requests need a recognized kind and explicit worktree locations; requests without a proved in-worktree path are rejected. The runner updates policy on each turn even when an ACP process is reused. It stops agent process trees when they go idle or fail to initialize.
+
 ## Launch
 
 Windows: `powershell -NoProfile -File ./launch.ps1 -Node node -Config C:\path\config.json -DocketUrl http://127.0.0.1:7420 -HostKeyFile C:\path\host-capability`.
@@ -32,5 +36,7 @@ macOS/Linux: `./launch.sh /path/config.json http://127.0.0.1:7420 /path/host-cap
 The launchers set `DOCKET_CHATS_URL` and `DOCKET_SYNC_HOST_KEY_FILE`; the key's contents never go in a command. The runner connects only to the configured loopback Docket URL. ACP agents manage their own network connections. The runner never logs owner message text.
 
 On Windows, `powershell -NoProfile -File ./manage.ps1 -Action Install -Config C:\path\config.json -DocketUrl http://127.0.0.1:7420 -HostKeyFile C:\path\host-capability` copies the known runtime files into `%LOCALAPPDATA%\docket-chats\app` and registers a hidden, limited, interactive logon Scheduled Task. It does not start the task. `-Action Verify` reads the task state. `-Action Remove` stops and unregisters it and removes only the known installed code files. Keep your private config and host key elsewhere. For a different Node binary, pass `-Node` to Install.
+
+Install can be repeated while the task is stopped; it checks that the existing task belongs to this runner, refreshes the files and re-registers it. It refuses to overwrite a running or unrelated task.
 
 The production runner is installed after the owner's production Update. Agents start a separate dev runner for the epic release review; this ticket's fake-ACP tests do not run a real chat.

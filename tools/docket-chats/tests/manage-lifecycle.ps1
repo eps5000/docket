@@ -13,13 +13,17 @@ Set-Content -LiteralPath $keyPath -Value 'fake-key'
 $script:fakeTask = $null
 $script:registerCount = 0
 function Get-ScheduledTask { if ($script:fakeTask) { $script:fakeTask } }
-function New-ScheduledTaskAction { return @{ action = 'hidden' } }
+function New-ScheduledTaskAction {
+  param([string]$Execute, [string]$Argument, [string]$WorkingDirectory)
+  return [pscustomobject]@{ Execute = $Execute; Arguments = $Argument; WorkingDirectory = $WorkingDirectory }
+}
 function New-ScheduledTaskTrigger { return @{ trigger = 'logon' } }
 function New-ScheduledTaskPrincipal { return @{ principal = 'limited' } }
 function New-ScheduledTaskSettingsSet { return @{ settings = 'one' } }
 function Register-ScheduledTask {
+  param([string]$TaskName, [string]$TaskPath, $Action)
   $script:registerCount += 1
-  $script:fakeTask = [pscustomobject]@{ TaskName = 'Docket Chats Test'; TaskPath = '\'; State = 'Ready' }
+  $script:fakeTask = [pscustomobject]@{ TaskName = 'Docket Chats Test'; TaskPath = '\'; State = 'Ready'; Actions = @($Action) }
   return $script:fakeTask
 }
 function Unregister-ScheduledTask { $script:fakeTask = $null }

@@ -1,7 +1,25 @@
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { Readable, Writable } from 'node:stream';
 import { once } from 'node:events';
+import { dirname, join } from 'node:path';
+import { existsSync } from 'node:fs';
+import { promisify } from 'node:util';
 import { client, methods, ndJsonStream, PROTOCOL_VERSION } from '../vendor/acp-sdk.mjs';
+
+const execFileAsync = promisify(execFile);
+
+export function resolveAgentCommand(
+  config,
+  platform = process.platform,
+  nodePath = process.execPath,
+) {
+  if (platform === 'win32' && /^(npx|npx\.cmd)$/i.test(config.command)) {
+    const cli = join(dirname(nodePath), 'node_modules', 'npm', 'bin', 'npx-cli.js');
+    if (!existsSync(cli)) throw new Error('npx is unavailable beside Node');
+    return { command: nodePath, args: [cli, ...(config.args || [])] };
+  }
+  return { command: config.command, args: config.args || [] };
+}
 
 function plainUpdate(update) {
   if (update.sessionUpdate === 'agent_message_chunk' && update.content?.type === 'text')
@@ -16,21 +34,68 @@ function plainUpdate(update) {
   return null;
 }
 
-export async function closeAgentProcess(connection, child) {
+async function taskkillTree(pid) {
+  await execFileAsync('taskkill.exe', ['/PID', String(pid), '/T', '/F'], {
+    windowsHide: true,
+    timeout: 5_000,
+  });
+}
+
+async function waitForExit(exited, ms) {
+  let timer;
+  const timed = new Promise((done) => {
+    timer = setTimeout(() => done(false), ms);
+  });
+  try {
+    return await Promise.race([exited.then(() => true), timed]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export async function closeAgentProcess(connection, child, options = {}) {
+  const {
+    platform = process.platform,
+    graceMs = 2_000,
+    signalGroup = process.kill,
+    killTree = taskkillTree,
+  } = options;
   connection.close();
   if (child.exitCode !== null || child.signalCode !== null) return;
   const exited = once(child, 'exit');
   if (child.exitCode !== null || child.signalCode !== null) return;
-  child.kill();
-  await exited;
+  if (platform === 'win32') {
+    try {
+      await killTree(child.pid);
+    } catch {
+      if (child.exitCode !== null || child.signalCode !== null) return;
+      if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+      throw new Error('Agent process tree could not be stopped');
+    }
+  } else {
+    try {
+      signalGroup(-child.pid, 'SIGTERM');
+    } catch {
+      child.kill('SIGTERM');
+    }
+    await waitForExit(exited, graceMs);
+    try {
+      signalGroup(-child.pid, 'SIGKILL');
+    } catch {
+      if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+    }
+  }
+  if (!(await waitForExit(exited, graceMs))) throw new Error('Agent process did not exit');
 }
 
 export async function startAgent(config, cwd, onUpdate, permissionPolicy = () => false) {
-  const child = spawn(config.command, config.args || [], {
+  const launch = resolveAgentCommand(config);
+  const child = spawn(launch.command, launch.args, {
     cwd,
     env: { ...process.env, ...(config.env || {}) },
     stdio: ['pipe', 'pipe', 'ignore'],
     windowsHide: true,
+    detached: process.platform !== 'win32',
   });
   await new Promise((resolve, reject) => {
     child.once('spawn', resolve);
@@ -68,8 +133,11 @@ export async function startAgent(config, cwd, onUpdate, permissionPolicy = () =>
     if (init.protocolVersion !== PROTOCOL_VERSION)
       throw new Error('ACP protocol version unsupported');
   } catch (error) {
-    connection.close();
-    child.kill();
+    try {
+      await closeAgentProcess(connection, child);
+    } catch {
+      /* retain the initialize failure */
+    }
     throw error;
   }
   return {

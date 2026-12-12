@@ -2,9 +2,21 @@ import { isAbsolute, relative, resolve, sep } from 'node:path';
 import { realpathSync } from 'node:fs';
 
 const readKinds = new Set(['read', 'search', 'think']);
+const permittedKinds = new Set([
+  'read',
+  'search',
+  'think',
+  'edit',
+  'delete',
+  'move',
+  'execute',
+  'fetch',
+  'switch_mode',
+]);
 
 function inside(path, cwd) {
-  if (!isAbsolute(path)) return false;
+  if (typeof path !== 'string' || !isAbsolute(path)) return false;
+  if (path.split(/[\\/]/).includes('..')) return false;
   let target = resolve(path);
   const missing = [];
   while (true) {
@@ -36,7 +48,9 @@ function inside(path, cwd) {
 export function allowsPermission(access, params, cwd) {
   const call = params?.toolCall;
   if (!call || !['full', 'read'].includes(access)) return false;
-  if (call.locations?.some(({ path }) => !inside(path, cwd))) return false;
+  if (!permittedKinds.has(call.kind) || !Array.isArray(call.locations) || !call.locations.length)
+    return false;
+  if (call.locations.some(({ path }) => !inside(path, cwd))) return false;
   if (access === 'full') return true;
   return readKinds.has(call.kind);
 }

@@ -22,6 +22,14 @@ function Get-Paths {
 function Get-Task([string]$Name) {
   return @(Get-ScheduledTask -ErrorAction Stop | Where-Object { $_.TaskName -eq $Name -and $_.TaskPath -eq '\' })
 }
+function Test-OwnedTask($Task, $Paths) {
+  $actions = @($Task.Actions)
+  if ($actions.Count -ne 1 -or -not $actions[0]) { return $false }
+  $action = $actions[0]
+  $marker = "-File `"$($Paths.Launcher)`""
+  return ([string]$action.WorkingDirectory -ieq [string]$Paths.App) -and
+    ([string]$action.Arguments).IndexOf($marker, [StringComparison]::OrdinalIgnoreCase) -ge 0
+}
 function Assert-Plain([string]$Path, [bool]$Directory) {
   try { $attributes = [IO.File]::GetAttributes($Path) }
   catch [IO.FileNotFoundException] { return }
@@ -49,6 +57,7 @@ function Invoke-Manage {
     if ($Action -eq 'Verify') {
       $task = @(Get-Task $TaskName)
       if ($task.Count -ne 1) { throw 'Scheduled task is missing.' }
+      if (-not (Test-OwnedTask $task[0] $paths)) { throw 'Scheduled task is not this runner.' }
       Write-Output "PROVEN: task $($task[0].State)."
       return 0
     }
@@ -65,7 +74,6 @@ function Invoke-Manage {
       foreach ($value in @($Config, $HostKeyFile, $Node)) {
         if ($value -match '["\r\n]') { throw 'Install paths cannot contain quotes or line breaks.' }
       }
-      if (@(Get-Task $TaskName).Count -gt 0) { throw 'Remove the existing task before installing.' }
       if ($PSScriptRoot.TrimEnd('\','/') -ieq $paths.App.TrimEnd('\','/')) { throw 'Install from a checkout, not the installed app.' }
       $powershell = Join-Path $PSHOME 'powershell.exe'
       $arguments = "-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$($paths.Launcher)`" -Node `"$Node`" -Config `"$Config`" -DocketUrl `"$DocketUrl`" -HostKeyFile `"$HostKeyFile`""
@@ -76,14 +84,23 @@ function Invoke-Manage {
         --build ([Environment]::OSVersion.Version.Build)
       if ($LASTEXITCODE -ne 0) { throw 'Cannot register a safe headless task action.' }
       $taskSpec = $actionJson | ConvertFrom-Json
+      $existing = @(Get-Task $TaskName)
+      if ($existing.Count -gt 1 -or ($existing.Count -eq 1 -and -not (Test-OwnedTask $existing[0] $paths))) {
+        throw 'A task with this name is not this runner; nothing was changed.'
+      }
+      if ($existing.Count -eq 1 -and $existing[0].State -in @('Running','Queued')) {
+        throw 'Stop the runner before reinstalling; nothing was changed.'
+      }
       Copy-Known $paths
       $action = New-ScheduledTaskAction -Execute $taskSpec.execute -Argument $taskSpec.arguments -WorkingDirectory $paths.App
       $user = "$env:USERDOMAIN\$env:USERNAME"
       $trigger = New-ScheduledTaskTrigger -AtLogOn -User $user
       $principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Limited
       $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -MultipleInstances IgnoreNew -ExecutionTimeLimit ([TimeSpan]::Zero)
-      Register-ScheduledTask -TaskName $TaskName -TaskPath '\' -Action $action -Trigger $trigger -Principal $principal -Settings $settings -ErrorAction Stop | Out-Null
-      if (@(Get-Task $TaskName).Count -ne 1) { throw 'Task registration could not be verified.' }
+      Register-ScheduledTask -TaskName $TaskName -TaskPath '\' -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Force -ErrorAction Stop | Out-Null
+      $registered = @(Get-Task $TaskName)
+      if ($registered.Count -ne 1) { throw 'Task registration could not be verified.' }
+      if (-not (Test-OwnedTask $registered[0] $paths)) { throw 'Task action could not be verified.' }
       Write-Output "PROVEN: installed $($paths.App) and registered $TaskName; not started."
       return 0
     }
@@ -91,6 +108,7 @@ function Invoke-Manage {
       foreach ($dir in @($paths.Root, $paths.App, $paths.Lib, $paths.Vendor)) { Assert-Plain $dir $true }
       $task = @(Get-Task $TaskName)
       if ($task.Count -gt 0) {
+        if ($task.Count -ne 1 -or -not (Test-OwnedTask $task[0] $paths)) { throw 'Scheduled task is not this runner; nothing was removed.' }
         if ($task[0].State -in @('Running','Queued')) {
           Stop-ScheduledTask -TaskName $TaskName -TaskPath '\' -ErrorAction Stop
           $task = @(Get-Task $TaskName)

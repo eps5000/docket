@@ -148,23 +148,26 @@ export function createRunner(options) {
       if (!entry) {
         const bridge = await bridgeFactory.open(turn);
         const updates = { current: null };
+        const policy = { access: turn.access || 'full' };
         const agent = await startAgent(
           config,
           cwd,
           (id, update) => updates.current?.(id, update),
-          (params, worktreeRoot) => allowsPermission(turn.access || 'full', params, worktreeRoot),
+          (params, worktreeRoot) => allowsPermission(policy.access, params, worktreeRoot),
         );
         entry = {
           name: turn.agent,
           agent,
           bridge,
           updates,
+          policy,
           startedAt: clock.now(),
           lastUsed: clock.now(),
           cwd,
         };
         active.set(turn.chat_id, entry);
       }
+      entry.policy.access = turn.access || 'full';
       entry.updates.current = (id, update) => {
         if (!sessionId || id === sessionId) enqueue(update);
       };

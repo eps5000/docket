@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { readPresets, checkAgents } from '../lib/agent-checks.mjs';
@@ -14,6 +14,10 @@ test('Claude and Codex pinned presets plus a user agent get ACP checks and heart
   const root = await mkdtemp(join(tmpdir(), 'docket-agent-checks-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   const presets = await readPresets();
+  const fakeNode = join(root, 'node.exe');
+  const fakeNpx = join(root, 'node_modules', 'npm', 'bin', 'npx-cli.js');
+  await mkdir(join(root, 'node_modules', 'npm', 'bin'), { recursive: true });
+  await writeFile(fakeNpx, '');
   assert.deepEqual(
     presets.map(({ name }) => name),
     ['Claude', 'Codex'],
@@ -24,10 +28,12 @@ test('Claude and Codex pinned presets plus a user agent get ACP checks and heart
       preset.args.join(' '),
       /@agentclientprotocol\/(claude-agent-acp|codex-acp)@\d+\.\d+\.\d+/,
     );
-    const launch = resolveAgentCommand(preset, 'win32', process.execPath);
-    assert.equal(launch.command, process.execPath);
+    const launch = resolveAgentCommand(preset, 'win32', fakeNode);
+    assert.equal(launch.command, fakeNode);
     assert.ok(existsSync(launch.args[0]), 'Windows npx JS entry must exist');
     assert.deepEqual(launch.args.slice(1), preset.args);
+    if (process.platform === 'win32')
+      assert.ok(existsSync(resolveAgentCommand(preset, 'win32', process.execPath).args[0]));
   }
   const agents = presets.map((agent, i) => ({
     ...agent,
