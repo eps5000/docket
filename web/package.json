@@ -14,8 +14,9 @@
     "e2e": "playwright test"
   },
   "dependencies": {
-    "@tanstack/react-query": "^5.107.1",
+    "@assistant-ui/react": "0.15.40",
     "@docket/shared": "workspace:^",
+    "@tanstack/react-query": "^5.107.1",
     "dompurify": "3.4.17",
     "markdown-it": "15.0.3",
     "react": "^19.3.1",

@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { useEffect } from 'react';
+import { lazy, Suspense, useEffect, useRef } from 'react';
 import { useParams, useSearchParams } from 'react-router';
 import type { ItemDetailResponse } from '@docket/shared';
 import { Button, ErrorState, Skeleton, ViewTabs, type ViewTab } from '../../components/kit';
@@ -31,16 +31,25 @@ const EPIC_TABS: readonly ItemTab[] = [
   'planning',
   'checklist',
   'map',
+  'chat',
   'release',
   'activity',
 ];
 
 /**
  * The view tab to show: the URL's, else the tab you last used for this item,
- * else Map for an epic and Details for a ticket. `deps` and `map` swap.
+ * else Chat while an epic is in Planning, Map for other epics, and Details
+ * for a ticket. `deps` and `map` swap.
  */
-export function resolveTab(kind: ItemKind, fromUrl: string | null, remembered?: ItemTab): ItemTab {
-  const wanted = (fromUrl ?? remembered ?? (kind === 'epic' ? 'map' : 'details')) as ItemTab;
+export function resolveTab(
+  kind: ItemKind,
+  fromUrl: string | null,
+  remembered?: ItemTab,
+  phase?: string,
+): ItemTab {
+  const wanted = (fromUrl ??
+    (kind === 'epic' && phase === 'planning' ? 'chat' : remembered) ??
+    (kind === 'epic' ? 'map' : 'details')) as ItemTab;
   if (kind === 'epic' && wanted === 'deps') return 'map';
   if (kind === 'ticket' && wanted === 'map') return 'deps';
   return (kind === 'epic' ? EPIC_TABS : TICKET_TABS).includes(wanted) ? wanted : 'details';
@@ -98,6 +107,9 @@ export function itemTabs(
           hint: 'Where it sits: what it waits on and what it unblocks',
         },
     ...(kind === 'epic'
+      ? [{ key: 'chat' as const, label: 'Chat', hint: 'Messages with this epic’s lead' }]
+      : []),
+    ...(kind === 'epic'
       ? [{ key: 'release' as const, label: 'Release', hint: 'Release gates and review' }]
       : []),
     {
@@ -136,7 +148,25 @@ export function ItemPage() {
   // The item page carries every link of a cycle the item is in (BUILD_SPEC §5.2).
   const inCycle = kind === 'ticket' && !!data && cyclesIn(data.links).some((c) => c.includes(id));
   const remembered = tabs.tabs.find((t) => t.id === id)?.view;
-  const tab = resolveTab(kind, params.get('tab'), remembered);
+  const tab = resolveTab(kind, params.get('tab'), remembered, item?.workflow_state?.phase);
+  const priorPhase = useRef<{ id: string; phase: string } | null>(null);
+
+  // Start planning begins the planner's conversation on this same epic page.
+  useEffect(() => {
+    if (kind !== 'epic') return;
+    const phase = item?.workflow_state?.phase;
+    if (!phase) return;
+    if (
+      priorPhase.current?.id === id &&
+      priorPhase.current.phase !== 'planning' &&
+      phase === 'planning'
+    ) {
+      const next = new URLSearchParams(params);
+      next.set('tab', 'chat');
+      setParams(next, { replace: true });
+    }
+    priorPhase.current = { id, phase };
+  }, [id, kind, item?.workflow_state?.phase, params, setParams]);
 
   // The open-item tab learns the type and title, and remembers the view.
   useEffect(() => {
@@ -221,9 +251,19 @@ function TabBody({ tab, kind, data }: { tab: ItemTab; kind: ItemKind; data: Item
       return <DependenciesTab data={data} />;
     case 'map':
       return <EpicMapTab data={data} />;
+    case 'chat':
+      return kind === 'epic' ? (
+        <Suspense fallback={<Skeleton lines={4} label="Loading chat" />}>
+          <LazyChatView epicId={data.item.id} epicStatus={data.item.status} />
+        </Suspense>
+      ) : null;
     case 'release':
       return <EpicReleaseTab data={data} />;
     case 'activity':
       return <ActivityTab kind={kind} data={data} />;
   }
 }
+
+const LazyChatView = lazy(() =>
+  import('../chats/ChatView').then((module) => ({ default: module.ChatView })),
+);

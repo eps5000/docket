@@ -1,0 +1,81 @@
+.tl .chat-view {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  max-width: 920px;
+}
+
+.tl .chat-heading h2 {
+  margin: 0;
+}
+.tl .chat-log {
+  display: grid;
+  align-content: start;
+  gap: 10px;
+  min-height: 280px;
+  max-height: min(52vh, 500px);
+  overflow: auto;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel);
+}
+.tl .chat-log > .btn {
+  justify-self: center;
+}
+.tl .chat-message {
+  min-width: 0;
+  max-width: 85%;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel-2);
+  overflow-wrap: anywhere;
+}
+.tl .chat-message-user {
+  justify-self: end;
+  background: var(--brand-soft);
+}
+.tl .chat-message-author {
+  color: var(--ink-2);
+  font-size: 12px;
+  font-weight: 650;
+}
+.tl .chat-message-time {
+  margin-left: 8px;
+  color: var(--ink-3);
+  font-size: 12px;
+}
+.tl .chat-message p {
+  margin: 5px 0 0;
+  white-space: pre-wrap;
+}
+.tl .chat-empty,
+.tl .chat-closed {
+  color: var(--ink-2);
+}
+.tl .chat-composer {
+  display: grid;
+  gap: 7px;
+}
+.tl .chat-composer label {
+  font-weight: 650;
+}
+.tl .chat-composer textarea {
+  width: 100%;
+  min-height: 76px;
+  resize: vertical;
+  padding: 9px 10px;
+  border: 1px solid var(--ctl);
+  border-radius: 7px;
+  color: var(--ink);
+  background: var(--panel);
+  font: inherit;
+}
+.tl .chat-actions {
+  display: flex;
+  gap: 8px;
+}
+.tl .chat-error {
+  color: var(--bad);
+}
