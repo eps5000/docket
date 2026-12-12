@@ -9,7 +9,12 @@ import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { RUN_STATES, RUN_STATE_LABELS, type ItemWait } from '@docket/shared';
+import {
+  RUN_STATES,
+  RUN_STATE_LABELS,
+  type OwnerDecisionRead,
+  type ItemWait,
+} from '@docket/shared';
 import { STORAGE_KEYS } from '../../lib/persistence';
 import {
   Button,
@@ -17,6 +22,7 @@ import {
   DialogCancel,
   EpicCard,
   DecisionAuthorityBadge,
+  DecisionRow,
   EditableText,
   ErrorState,
   InlineEditor,
@@ -465,6 +471,68 @@ describe('state → appearance', () => {
     const badges = [...container.querySelectorAll('.auth')];
     expect(badges.map((b) => b.textContent)).toEqual(['Owner', 'Agent · claude']);
     expect(container.querySelector('[class*="pv-owner"]')).toBeNull();
+  });
+
+  it('links verified owner chat words without an Owner authority badge', () => {
+    const record = {
+      id: 'dec_chat',
+      project: 'RCP',
+      scope: { kind: 'project', id: null },
+      title: 'Choice from chat',
+      decision_md: 'Use the choice.',
+      rationale_md: null,
+      authority: 'agent',
+      author: 'codex',
+      status: 'active',
+      supersedes_id: null,
+      superseded_by_id: null,
+      created_at: '2026-11-20T10:00:00.000Z',
+      confirmed_at: null,
+      version: 1,
+      chat_provenance: {
+        kind: 'owner_words_via_chat',
+        message_id: 'cm_owner',
+        chat_id: 'ch_a_RCP',
+        project: 'RCP',
+        item_id: null,
+      },
+    } as OwnerDecisionRead;
+    const { container } = render(<DecisionRow record={record} canAct={false} />);
+    expect(screen.getByRole('link', { name: 'From your chat message' }).getAttribute('href')).toBe(
+      '/projects/RCP/decisions?advisor=open&message=cm_owner',
+    );
+    expect(container.querySelector('.auth')?.textContent).toContain('Agent');
+    expect(container.querySelector('.auth')?.textContent).not.toContain('Owner');
+  });
+
+  it('links epic chat words to the epic Chat tab', () => {
+    const record = {
+      id: 'dec_epic_chat',
+      project: 'RCP',
+      scope: { kind: 'epic', id: 'RCP-1' },
+      title: 'Epic choice',
+      decision_md: 'Use it.',
+      rationale_md: null,
+      authority: 'agent',
+      author: 'codex',
+      status: 'active',
+      supersedes_id: null,
+      superseded_by_id: null,
+      created_at: '2026-11-20T10:00:00.000Z',
+      confirmed_at: null,
+      version: 1,
+      chat_provenance: {
+        kind: 'owner_words_via_chat',
+        message_id: 'cm_epic',
+        chat_id: 'ch_e_RCP-1',
+        project: 'RCP',
+        item_id: 'RCP-1',
+      },
+    } as OwnerDecisionRead;
+    render(<DecisionRow record={record} canAct={false} />);
+    expect(screen.getByRole('link', { name: 'From your chat message' }).getAttribute('href')).toBe(
+      '/items/RCP-1?tab=chat&message=cm_epic',
+    );
   });
 
   it('labels priority for screen readers', () => {

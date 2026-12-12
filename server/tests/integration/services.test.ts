@@ -278,6 +278,7 @@ describe('the service stubs', () => {
     diagnostics: ['calls'],
     // US5 (B12, T114).
     decisions: [
+      'ownerRead',
       'publish',
       'setBuild',
       'list',

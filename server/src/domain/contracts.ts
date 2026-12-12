@@ -76,6 +76,7 @@ import {
   type ProposalsResponse,
   type RestoreDriftResponse,
   type DecisionRecord,
+  type OwnerDecisionRead,
   type OwnerGrant,
   type EventRow,
   type Forecast,
@@ -1095,6 +1096,8 @@ export interface SubgraphService {
 
 /** Decision records (§5.14): authority from the actor; owner records are authoritative. */
 export interface DecisionsService {
+  /** Owner REST projection only; MCP decision records retain their existing shape. */
+  ownerRead(r: ReadContext, records: DecisionRecord[]): OwnerDecisionRead[];
   listGrants(r: ReadContext, itemId: string): OwnerGrant[];
   grantHistory(r: ReadContext, itemId: string, cursor?: string): ReturnType<typeof grantHistory>;
   confirmGrant(w: WriteContext, input: ConfirmGrantInput): OwnerGrant;
