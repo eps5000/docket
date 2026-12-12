@@ -1,9 +1,12 @@
 import { agent, methods, ndJsonStream, RequestError } from '../vendor/acp-sdk.mjs';
 import { Readable, Writable } from 'node:stream';
-import { appendFileSync, existsSync } from 'node:fs';
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 
 const record = (event) =>
-  appendFileSync(process.env.FAKE_AGENT_EVENTS, JSON.stringify(event) + '\n');
+  appendFileSync(
+    process.env.FAKE_AGENT_EVENTS,
+    JSON.stringify({ agent: process.env.FAKE_AGENT_NAME || 'fixture', ...event }) + '\n',
+  );
 const mode = process.env.FAKE_ACP_MODE || 'ok';
 let session = 'fake-session';
 const app = agent({ name: 'fake-agent' });
@@ -42,6 +45,14 @@ app.onRequest(methods.agent.session.load, async ({ params }) => {
 });
 app.onRequest(methods.agent.session.prompt, async ({ params, client }) => {
   record({ event: 'prompt', prompt: params.prompt });
+  if (mode === 'limit') {
+    const marker = process.env.FAKE_ACP_LIMIT_ONCE_FILE;
+    if (!marker || !existsSync(marker)) {
+      if (marker) writeFileSync(marker, 'limited');
+      const fixture = JSON.parse(readFileSync(process.env.FAKE_ACP_LIMIT_FIXTURE, 'utf8'));
+      throw new RequestError(fixture.code, fixture.message, fixture.data);
+    }
+  }
   if (process.env.FAKE_ACP_PERMISSIONS) {
     for (const request of JSON.parse(process.env.FAKE_ACP_PERMISSIONS)) {
       const reply = await client.request(methods.client.session.requestPermission, {

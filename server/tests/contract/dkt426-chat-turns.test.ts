@@ -644,4 +644,85 @@ describe('DKT-426 host turn queue', () => {
         .get(),
     ).toEqual({ n: 0 });
   });
+
+  it('serves fallback order to the host and resumes the same waiting turn at reset', async () => {
+    await start();
+    await call('POST', '/agent/chats/runner-heartbeat', {
+      version: 'test',
+      agents: [
+        { name: 'codex', state: 'ready' },
+        { name: 'other', state: 'ready' },
+      ],
+    });
+    expect(
+      (
+        await call('PUT', '/api/projects/RCP/chat-settings', {
+          agent: 'codex',
+          model: null,
+          fallback: ['other'],
+          access: 'full',
+          wakes_per_hour: 6,
+          expected_version: 0,
+          idempotency_key: 'fallback-setting',
+        })
+      ).status,
+    ).toBe(200);
+    expect((await call('GET', '/agent/chats/projects/RCP/settings')).data.settings).toMatchObject({
+      fallback: ['other'],
+    });
+    const id = (await send()).data.turn.id;
+    const path = `/agent/chats/turns/${id}`;
+    expect((await call('POST', `${path}/claim`, {})).status).toBe(200);
+    expect(
+      (
+        await call('POST', `${path}/session`, {
+          mcp_session_id: 'mcp-other',
+          agent_session_id: 'acp-other',
+          agent: 'other',
+        })
+      ).status,
+    ).toBe(200);
+    expect(
+      (
+        await call('POST', `${path}/output`, {
+          sequence: 1,
+          kind: 'line',
+          text: 'Waiting for usage reset',
+        })
+      ).status,
+    ).toBe(200);
+    const reset_at = '2026-11-14T12:00:02.000Z';
+    expect(
+      (
+        await call('POST', `${path}/finish`, {
+          outcome: 'usage_limit',
+          agent: 'other',
+          reset_at,
+        })
+      ).data.state,
+    ).toBe('waiting');
+    expect((await call('GET', '/agent/chats/turns/wait')).data.turn).toBeNull();
+    server.clock.advance(2000);
+    expect((await call('GET', '/agent/chats/turns/wait')).data.turn.id).toBe(id);
+    const resumed = await call('POST', `${path}/claim`, { idempotency_key: 'claim-after-reset' });
+    expect(resumed.status).toBe(200);
+    expect(resumed.data.agent).toBe('codex');
+    expect(resumed.data.output_sequence).toBe(1);
+    expect(
+      (
+        await call('POST', `${path}/output`, {
+          sequence: 2,
+          kind: 'text',
+          text: 'resumed',
+        })
+      ).status,
+    ).toBe(200);
+    expect((await call('POST', `${path}/finish`, { outcome: 'ok' })).data.state).toBe('done');
+    const rows = server.runtime.db.sqlite
+      .prepare(
+        "SELECT data FROM events WHERE type = 'chat.updated' AND project_key = 'RCP' ORDER BY seq",
+      )
+      .all() as { data: string }[];
+    expect(rows.some((row) => JSON.parse(row.data).turn?.new?.state === 'running')).toBe(true);
+  });
 });
