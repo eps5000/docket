@@ -1274,7 +1274,7 @@ export interface BackupService {
 
 /** Dates, burn-down and forecast (§5.9). Forecasts never overwrite planned dates. */
 export interface ForecastService {
-  timeline(r: ReadContext, input: RouteQuery<'work.get'>): Timeline;
+  timeline(r: ReadContext, input: RouteQuery<'work.get'>, work?: WorkResponse): Timeline;
   burndown(r: ReadContext, input: RouteQuery<'burndown.get'>): BurndownResponse;
   forecast(r: ReadContext, input: { project: string }): Forecast;
 }

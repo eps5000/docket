@@ -184,11 +184,11 @@ test.describe('axe on every route, both themes (T142)', () => {
       data: {},
     });
     expect(res.status(), await res.text()).toBe(200);
-    await page.goto('/work?layout=list&has=archived');
-    const row = page.locator('[data-layout="list"] tr.clickrow').filter({ hasText: 'RCP-11' });
-    await expect(row).toBeVisible();
-    expect(await row.evaluate((el) => getComputedStyle(el).opacity)).toBe('1');
-    await expectAxeClean(page, 'archived tickets in List', { include: '[data-layout="list"]' });
+    await page.goto('/items/RCP-11');
+    const card = page.locator('.tk-head');
+    await expect(card).toBeVisible();
+    expect(await card.evaluate((el) => getComputedStyle(el).opacity)).toBe('1');
+    await expectAxeClean(page, 'archived ticket');
   });
 });
 

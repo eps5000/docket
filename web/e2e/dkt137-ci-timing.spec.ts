@@ -88,7 +88,7 @@ const ci = (id: string) => {
 };
 
 async function fixture(page: Page) {
-  await page.route(/\/api\/(work(?:\?|$)|items\/RCP-(?:1|17)(?:\?|$))/, async (route) => {
+  await page.route(/\/api\/(work(?:\?|$)|items\/RCP-(?:1|17|19)(?:\?|$))/, async (route) => {
     const response = await route.fetch();
     const data = await response.json();
     const path = new URL(route.request().url()).pathname;
@@ -104,12 +104,14 @@ async function fixture(page: Page) {
       }
     } else if (path === '/api/items/RCP-17') {
       data.card_activity = ci('RCP-17')!.activity;
+    } else if (path === '/api/items/RCP-19') {
+      data.card_activity = ci('RCP-19')!.activity;
     }
     await route.fulfill({ response, json: data });
   });
 }
 
-test('exact CI states agree on Work, Map and detail in light and dark', async ({ page, agent }) => {
+test('exact CI states agree on Map and detail in light and dark', async ({ page, agent }) => {
   await unlock(page.context());
   const claim = await agent.call('claim_lead', { id: 'RCP-17', agent_label: 'e2e-dkt137' });
   expect(claim.isError, claim.text).toBe(false);
@@ -118,38 +120,12 @@ test('exact CI states agree on Work, Map and detail in light and dark', async ({
     sessionStorage.setItem('docket.scope', 'RCP');
   });
   await fixture(page);
-  await page.goto('/work?layout=list');
-  for (const [id, phrase, exact, stale] of cases) {
-    const card = page.locator(`[data-layout="list"] tr.clickrow:has(a.mono:text-is("${id}"))`);
-    await expect(card.locator('[data-activity-line="1"]')).toContainText(phrase);
-    await expect(card.locator('[data-activity-line]')).toHaveCount(2);
-    await expect(card.locator('.wa-dot')).toHaveCount(0);
-    if (exact && !stale) {
-      await expect(card.getByRole('link', { name: /PR run/ })).toHaveAttribute(
-        'href',
-        `https://github.com/acme/web/actions/runs/${exact.run_id}/attempts/${exact.attempt}`,
-      );
-    } else {
-      await expect(card.locator('[data-ci-phase="pr_head"]')).toContainText(
-        stale ? 'Out of date' : 'Unknown',
-      );
-    }
-  }
-  await expect(
-    page.locator(
-      '[data-layout="list"] tr.clickrow:has(a.mono:text-is("RCP-17")) [data-ci-phase="pr_head"]',
-    ),
-  ).toContainText(`jobs checked ${jobsSeen} · last observed ${seen}`);
-  const staleCard = page.locator('[data-layout="list"] tr.clickrow:has(a.mono:text-is("RCP-19"))');
-  await staleCard.getByRole('button', { name: 'Details: evidence for RCP-19' }).click();
-  await expect(
-    staleCard.getByRole('region', { name: 'Activity evidence for RCP-19' }),
-  ).toContainText('CI details unavailable');
-  await expect(
-    staleCard.getByRole('region', { name: 'Activity evidence for RCP-19' }).getByRole('link'),
-  ).toHaveCount(0);
-  await staleCard.getByRole('button', { name: 'Details: evidence for RCP-19' }).click();
-  await expectAxeClean(page, 'CI states on Work', { include: '[data-layout="list"]' });
+  await page.goto('/items/RCP-19');
+  await page.getByRole('button', { name: 'Details: evidence for RCP-19' }).click();
+  const stale = page.getByRole('region', { name: 'Activity evidence for RCP-19' });
+  await expect(stale).toContainText('CI details unavailable');
+  await expect(stale.getByRole('link')).toHaveCount(0);
+  await expectAxeClean(page, 'CI states on ticket');
   if (out) {
     mkdirSync(out, { recursive: true });
     for (const theme of ['light', 'dark'] as const) {

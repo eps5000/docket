@@ -126,91 +126,52 @@ async function openBurndown(page: Page) {
   await expect(toggle).toHaveAttribute('aria-expanded', 'true');
 }
 
-/** Text a sighted user sees in the grid: everything but sr-only text and attributes. */
-async function visibleGridText(page: Page): Promise<string> {
-  return grid(page).evaluate((root) => {
-    const parts: string[] = [];
-    const walk = (node: Node) => {
-      if (node.nodeType === Node.TEXT_NODE) parts.push(node.textContent ?? '');
-      if (node instanceof Element && node.classList.contains('sr')) return;
-      node.childNodes.forEach(walk);
-    };
-    walk(root);
-    return parts.join(' ');
-  });
-}
-
 test.describe('Work → Timeline', () => {
-  test('planned and actual bars, set-by on hover only, blocker ticks, risk text, undated list and forecast lane', async ({
+  test('epic grid keeps the ticket date contract on the legacy API', async ({
     ownerPage: page,
   }) => {
     await openWork(page);
     await expect(page.locator('[data-layout="board"]')).toBeVisible();
-
-    // The seed's timeline and burn-down render in under 1 s from the layout switch.
     const t0 = Date.now();
     await page
       .getByRole('group', { name: 'Layout' })
       .getByRole('button', { name: 'Timeline' })
       .click();
-    await expect(timelineRow(page, 'RCP-16')).toBeVisible();
-    // The burn-down starts collapsed to its one-line summary (B20).
+    await expect(timelineRow(page, 'RCP-1')).toBeVisible();
+    await expect(timelineRow(page, 'RCP-16')).toHaveCount(0);
     await expect(burndownCard(page).locator('[data-burndown-summary]')).toBeVisible();
     const ms = Date.now() - t0;
-    console.log(`Timeline and burn-down for the seed rendered in ${ms} ms`);
+    console.log(`Epic Timeline and burn-down for the seed rendered in ${ms} ms`);
     expect(ms).toBeLessThan(1000);
     await expect(page).toHaveURL(/layout=timeline/);
 
-    // RCP-16: planned to start before DOC-4 (another project) is planned to end.
-    const rcp16 = timelineRow(page, 'RCP-16');
-    const planned = rcp16.locator('[data-bar="planned"]');
-    await expect(planned).toHaveText('⚠ blocker ends later');
-    await expect(planned).toHaveClass(/risk/);
-    await expect(planned).toHaveAttribute(
-      'title',
-      /^Planned \w{3} \d+ → \w{3} \d+ · set by owner$/,
+    const response = await page.request.get('/api/work?scope=RCP&level=tickets&layout=timeline');
+    expect(response.ok()).toBe(true);
+    const legacy = await response.json();
+    const rcp16 = legacy.timeline.rows.find((row: { id: string }) => row.id === 'RCP-16');
+    expect(rcp16).toMatchObject({ overdue: false });
+    expect(rcp16.blockers).toEqual(
+      expect.arrayContaining([expect.objectContaining({ id: 'DOC-4', risky: true })]),
     );
-    await expect(rcp16.locator('[data-after]')).toContainText(/^after .*DOC-4 ends \w{3} \d+/);
-    await expect(rcp16.locator('[data-after] b.risk')).toContainText('DOC-4 ends');
-    await expect(rcp16.locator('[data-dep="DOC-4"]')).toHaveClass(/risk/);
-    await expect(rcp16.locator('[data-dep="RCP-19"]')).not.toHaveClass(/risk/);
-    await expect(rcp16.locator('.track > .sr')).toContainText('(date risk)');
+    expect(legacy.timeline.rows.some((row: { id: string }) => row.id === 'RCP-14')).toBe(true);
+    expect(legacy.timeline.undated).toContain('RCP-20');
 
-    // Actual time: RCP-14 is in progress since its start; RCP-11 is done.
-    await expect(timelineRow(page, 'RCP-14').locator('[data-bar="actual"]')).toBeVisible();
-    await expect(timelineRow(page, 'RCP-11').locator('[data-bar="planned"]')).toHaveText('✓ done');
-    // Planning items without dates stay off the grid.
-    await expect(timelineRow(page, 'RCP-20')).toHaveCount(0);
-
-    // Who set the dates: on hover (title) only, never as visible text.
-    expect(await visibleGridText(page)).not.toMatch(/set by/);
-    await planned.hover();
-    await expect(planned).toHaveAttribute('title', /set by owner/);
-
-    // The Now line, the legend and the undated list.
-    await expect(rcp16.locator('.now')).toHaveCount(1);
     const legend = grid(page).getByRole('group', { name: 'Legend' });
     for (const name of ['Entered plan', 'Actual', 'Forecast', 'Blocker’s planned end', 'Now']) {
       await expect(legend).toContainText(name);
     }
     const undated = grid(page).locator('[data-undated]');
     await expect(undated).toContainText('Not on the timeline (no dates):');
-    await expect(undated.getByRole('link', { name: 'RCP-20' })).toBeVisible();
-    await expect(undated).not.toContainText('DOC-');
-
-    // The forecast lane: not enough history in the seed.
+    await expect(undated).not.toContainText('RCP-20');
     const lane = grid(page).locator('[data-forecast-lane="RCP"]');
     await expect(lane).toContainText('Forecast · Recipe App backlog');
     await expect(lane).toContainText(
       'No forecast yet: needs 8 completed items with effort (have 0).',
     );
-    await expect(lane.locator('.bar.forecast')).toHaveCount(0);
-
-    await expectAxeClean(page, 'Timeline');
+    await expectAxeClean(page, 'Epic Timeline');
     await shoot(page, 'timeline');
     await shoot(page, 'timeline-grid', grid(page));
   });
-
   test('an active epic or label filter shows as a removable chip (B18)', async ({
     ownerPage: page,
   }) => {
@@ -243,9 +204,8 @@ test.describe('Work → Timeline', () => {
     await expect(problem).toContainText(/before its blocker DOC-4 is planned to finish/);
     await problem.getByRole('link', { name: 'Timeline' }).click();
     await expect(page).toHaveURL(/\/work\?layout=timeline/);
-    await expect(timelineRow(page, 'RCP-16').locator('[data-bar="planned"]')).toHaveText(
-      '⚠ blocker ends later',
-    );
+    await expect(timelineRow(page, 'RCP-1')).toBeVisible();
+    await expect(timelineRow(page, 'RCP-16')).toHaveCount(0);
   });
 });
 
@@ -310,9 +270,13 @@ test.describe('with enough history', () => {
 
   test('a P50–P85 forecast lane and band; planned dates unchanged', async ({ ownerPage: page }) => {
     await openWork(page, 'timeline');
-    const plannedBefore = await timelineRow(page, 'RCP-16')
-      .locator('[data-bar="planned"]')
-      .getAttribute('title');
+    const ticketTimeline = async () => {
+      const response = await page.request.get('/api/work?scope=RCP&level=tickets&layout=timeline');
+      expect(response.ok()).toBe(true);
+      const work = await response.json();
+      return work.timeline.rows.find((row: { id: string }) => row.id === 'RCP-16');
+    };
+    const plannedBefore = (await ticketTimeline()).planned_start;
 
     seedHistory();
     await page.reload();
@@ -341,10 +305,7 @@ test.describe('with enough history', () => {
     await expect(card.locator('[data-addition] title')).toContainText(['+4 pts: RCP-920 added']);
 
     // Forecasts never move planned dates.
-    await expect(timelineRow(page, 'RCP-16').locator('[data-bar="planned"]')).toHaveAttribute(
-      'title',
-      plannedBefore!,
-    );
+    expect((await ticketTimeline()).planned_start).toBe(plannedBefore);
 
     await expectAxeClean(page, 'Timeline with a forecast');
     await shoot(page, 'forecast-lane', lane);

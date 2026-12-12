@@ -218,14 +218,9 @@ test('an overlap: the refused claim asks you once, Work shows it, and They’re 
   await expectAxeClean(page, 'Needs you, an overlap card');
   await shoot(page, 'overlap-card', card);
 
-  // The interim ticket List keeps the overlap marker while Board shows epics.
-  await page.goto('/work?layout=list&quick=waiting');
-  const row = page
-    .locator('[data-layout="list"]')
-    .getByRole('row')
-    .filter({ has: page.getByRole('link', { name: 'RCP-17', exact: true }) });
-  await expect(row).toBeVisible();
-  await expect(row).toContainText('overlap');
+  // The ticket page keeps the overlap marker while Work shows epics.
+  await page.goto('/items/RCP-17');
+  await expect(page.getByRole('main')).toContainText('Overlaps RCP-14 on model Recipe');
 
   // They're compatible, with a note: the note box takes focus.
   await page.goto('/');

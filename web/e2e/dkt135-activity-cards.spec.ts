@@ -53,38 +53,8 @@ test('one reading on Work, Map and item detail; Details works by keyboard, point
   const beat = await agent.call('heartbeat', { run_id, phase: 'implementing' });
   expect(beat.isError, beat.text).toBe(false);
 
-  // Work → List keeps ticket activity while Board now shows epics.
+  // The same words from the server on the legacy ticket API and item page (FR-010).
   await page.goto('/work?layout=list');
-  const board = (id: string) =>
-    page
-      .locator('[data-layout="list"]')
-      .getByRole('row')
-      .filter({ has: page.getByRole('link', { name: id, exact: true }) })
-      .locator('[data-work-activity]');
-  await expect(board('RCP-17')).toHaveAttribute('data-work-activity', 'live');
-  await expect(board('RCP-17').locator('[data-activity-line="1"]')).toHaveText(
-    'Live · Implementing',
-  );
-  await expect(board('RCP-17').locator('[data-activity-line="2"]')).toHaveText(/^Session \d+[sm]$/);
-  // Ready cards behind a blocker fold into "Waiting · n" (decision 48); a Planning one shows.
-  await expect(board('RCP-23')).toHaveAttribute('data-work-activity', 'queued');
-  await expect(board('RCP-23').locator('[data-activity-line="1"]')).toHaveText(
-    'Queued · after RCP-12',
-  );
-  await expect(board('RCP-23').locator('[data-activity-line="2"]')).toHaveText(
-    /^Docket \d+[sm] · RCP-12 next$/,
-  );
-  // Only live cards carry the mark, and no card says only "reported".
-  expect(await page.locator('.wa-dot').count()).toBe(
-    await page.locator('[data-work-activity][data-live]').count(),
-  );
-  await expect(page.locator('[data-activity-line="1"]', { hasText: /reported/i })).toHaveCount(0);
-  await expectAxeClean(page, 'Work list with activity lines', {
-    include: '[data-layout="list"]',
-  });
-  await shots(page, 'work');
-
-  // The same words from the server on Work and the item page (FR-010).
   const work = await api<WorkResponse>(page, '/api/work?scope=RCP');
   const detail = await api<ItemDetailResponse>(page, '/api/items/RCP-17');
   expect(words(detail.card_activity)).toEqual(
@@ -162,16 +132,8 @@ test('one reading on Work, Map and item detail; Details works by keyboard, point
 
 test('holds, queues, blocks, unknowns and owner waits never pulse; reduced motion stops it', async ({
   page,
-  agent,
 }) => {
   await inScope(page, 'all');
-  await page.goto('/work?layout=list');
-  const row = (id: string) =>
-    page
-      .locator('[data-layout="list"]')
-      .getByRole('row')
-      .filter({ has: page.getByRole('link', { name: id, exact: true }) })
-      .locator('[data-work-activity]');
   const cases = [
     ['DOC-4', 'on_hold', 'On hold · your answer'],
     ['DOC-7', 'blocked', 'Blocked · blocker loop'],
@@ -179,25 +141,31 @@ test('holds, queues, blocks, unknowns and owner waits never pulse; reduced motio
     ['RCP-12', 'waiting', 'Waiting on owner review'],
     ['RCP-15', 'unknown', 'Current activity unknown'],
   ] as const;
-  for (const [id, kind, text] of cases) {
-    await expect(row(id), id).toHaveAttribute('data-work-activity', kind);
-    await expect(row(id).locator('[data-activity-line="1"]'), id).toHaveText(text);
-    await expect(row(id).locator('.wa-dot'), id).toHaveCount(0);
-  }
-  await expectAxeClean(page, 'Work list with activity lines', { include: '[data-layout="list"]' });
-
-  // A live card under reduced motion keeps its mark, still.
-  const claim = await agent.call('claim_lead', { id: 'RCP-22', agent_label: 'e2e-dkt135-2' });
-  if (!claim.isError) {
-    await agent.call('heartbeat', { run_id: claim.structured.run_id, phase: 'checks' });
-  }
-  await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.goto('/work?layout=list');
+  const work = await api<WorkResponse>(page, '/api/work?scope=all&level=tickets');
+  for (const [id, kind, text] of cases) {
+    const reading = work.items.find((item) => item.id === id)?.activity;
+    expect(reading?.kind, id).toBe(kind);
+    expect(reading?.line1.text, id).toBe(text);
+    await page.goto(`/items/${id}`);
+    await expect(page.locator('.wa-dot'), id).toHaveCount(0);
+  }
+  await expectAxeClean(page, 'ticket activity lines');
+
+  // The live mark's CSS stops pulsing under reduced motion. The first test
+  // proves the mark's observed-run admission; this checks the style in isolation.
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.goto('/items/RCP-17');
+  await page.evaluate(() => {
+    const host = document.createElement('span');
+    host.dataset.workActivity = 'live';
+    host.innerHTML = '<span class="wa-dot"></span>';
+    document.body.append(host);
+  });
   const dot = page.locator('[data-work-activity="live"] .wa-dot').first();
   await expect(dot).toBeVisible();
   expect(await dot.evaluate((el) => getComputedStyle(el).animationName)).toBe('none');
   await page.emulateMedia({ reducedMotion: 'no-preference' });
-  await page.reload();
   expect(
     await page
       .locator('[data-work-activity="live"] .wa-dot')
@@ -209,18 +177,15 @@ test('holds, queues, blocks, unknowns and owner waits never pulse; reduced motio
 test('narrow width: the List row keeps its lines and Details reachable', async ({ page }) => {
   await inScope(page, 'RCP');
   await page.setViewportSize({ width: 1024, height: 768 });
-  await page.goto('/work?layout=list');
-  const card = page
-    .locator('[data-layout="list"]')
-    .getByRole('row')
-    .filter({ has: page.getByRole('link', { name: 'RCP-23', exact: true }) });
+  await page.goto('/items/RCP-1?tab=map');
+  const card = page.locator('.pm-node[data-pid="RCP-23"]');
   await expect(card.locator('[data-activity-line="1"]')).toHaveText('Queued · after RCP-12');
-  const button = card.getByRole('button', { name: 'Details: evidence for RCP-23' });
+  const button = page.getByRole('button', { name: 'Details: evidence for RCP-23' });
   await button.click();
-  await expect(card.getByRole('region', { name: 'Activity evidence for RCP-23' })).toContainText(
+  await expect(page.getByRole('region', { name: 'Activity evidence for RCP-23' })).toContainText(
     'Starts after RCP-12',
   );
   // The card's own link still opens the item; the disclosure never did.
-  await expect(page).toHaveURL(/\/work/);
-  await expectAxeClean(page, 'narrow list, Details open', { include: '[data-layout="list"]' });
+  await expect(page).toHaveURL(/\/items\/RCP-1\?tab=map/);
+  await expectAxeClean(page, 'narrow map, Details open', { include: '[data-progress-map]' });
 });

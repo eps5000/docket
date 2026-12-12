@@ -229,18 +229,13 @@ test.describe('archive', () => {
     await page.locator('.tk-head').getByRole('button', { name: 'Archive', exact: true }).click();
     await expect(page.locator('.tk-head').getByRole('button', { name: 'Unarchive' })).toBeVisible();
 
-    // Archived is a ticket List toggle; the ticket remains reachable there.
+    // The archived ticket remains reachable by its own page.
     await page.goto('/work?layout=list');
-    const archivedToggle = page
-      .locator('[data-tickets-panel]')
-      .getByRole('button', { name: 'Archived' });
-    await archivedToggle.click();
-    await expect(page).toHaveURL(/has=archived/);
-    await expect(archivedToggle).toHaveAttribute('aria-pressed', 'true');
-    await expect(
-      page.locator('[data-layout="list"] tr.clickrow').filter({ hasText: 'RCP-11' }),
-    ).toBeVisible();
-    await expectAxeClean(page, 'Archived filter', { include: '[data-layout="list"]' });
+    await expect(page.locator('[data-layout="list"] [data-row]').first()).toBeVisible();
+    await expect(page.locator('[data-layout="list"]')).not.toContainText('RCP-11');
+    await expectAxeClean(page, 'Epic List', { include: '[data-layout="list"]' });
+    await openItem(page, 'RCP-11');
+    await expect(page.locator('.tk-head').getByRole('button', { name: 'Unarchive' })).toBeVisible();
 
     // The epic folds its archived ticket away.
     await openItem(page, 'RCP-1');
