@@ -94,7 +94,7 @@ test('a stalled chain is visible on Roadmap, Work tile and node, and epic page i
     );
     await expectStalledFlagFits(
       page,
-      page.locator('a.epiccard[href="/items/STR-6?tab=map"] [data-epic-signal="stalled"]'),
+      page.locator('a.epiccard[href="/items/STR-6?tab=map"] [data-epic-stalled]'),
     );
     await expectAxeClean(page, `stalled Work tile ${theme}`, { themes: [theme] });
 

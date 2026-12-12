@@ -1973,6 +1973,7 @@ export function createViewsService(
       drift: driftProblems(r.db, s.inScope, scope === 'all'),
       ...checkInsOf(checkInScan(r.db, r.now, deps.config, new Set(s.items.keys()))),
     });
+    const stalledOnsets = new Map<string, string>();
     const stalled = includeStalled
       ? stalledEpics(
           r.db,
@@ -1988,6 +1989,8 @@ export function createViewsService(
             )
             .map((item) => item.id),
           epicEdges(r.db, scope === 'all' ? {} : { project: scope }, { index: s.index }),
+          undefined,
+          stalledOnsets,
         )
       : new Map<string, string>();
     const stalledProducers = new Map(
@@ -2018,7 +2021,7 @@ export function createViewsService(
           reason,
           producer: stalledProducers.get(id) ?? null,
         }),
-        observed_at: item.updated_at,
+        observed_at: stalledOnsets.get(id) ?? r.now,
       };
     });
     const radar = radarProblems(

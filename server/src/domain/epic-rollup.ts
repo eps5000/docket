@@ -45,18 +45,26 @@ export function stalledEpics(
   epicIds: readonly string[],
   edges: readonly EpicEdge[] = epicEdges(db),
   knownStates: ReturnType<typeof pageWorkflowStates> = new Map(),
+  observedAt?: Map<string, string>,
 ): Map<string, string> {
   const result = new Map<string, string>();
   if (!epicIds.length) return result;
   const wanted = new Set(epicIds);
+  const targetIds = [
+    ...new Set(
+      edges.filter((edge) => !edge.cleared && wanted.has(edge.from)).map((edge) => edge.to),
+    ),
+  ];
+  if (!targetIds.length) return result;
   const targets = new Set(
     (
       db.sqlite
         .prepare(
           `SELECT id FROM items WHERE type = 'Epic' AND archived_at IS NULL
-      AND status NOT IN ('done', 'canceled')`,
+      AND status NOT IN ('done', 'canceled')
+      AND id IN (SELECT value FROM json_each(?))`,
         )
-        .all() as { id: string }[]
+        .all(JSON.stringify(targetIds)) as { id: string }[]
     ).map((row) => row.id),
   );
   const holds = new Map<string, Set<string>>();
@@ -74,7 +82,8 @@ export function stalledEpics(
         .prepare(
           `SELECT DISTINCT COALESCE(i.epic_id, i.id) AS epic_id
       FROM runs r JOIN items i ON i.id = r.item_id
-      WHERE r.state IN ${OPEN_STORED_SQL} AND r.lease_expires_at > ?
+      WHERE r.state IN ${OPEN_STORED_SQL}
+        AND (r.lease_expires_at > ? OR (i.epic_id IS NOT NULL AND r.lease_expires_at IS NULL))
         AND (i.id IN (SELECT value FROM json_each(?))
           OR i.epic_id IN (SELECT value FROM json_each(?)))`,
         )
@@ -126,6 +135,84 @@ export function stalledEpics(
           ? `${prefix}; waiting on ${state.next_action ?? 'the next step'}, nobody has asked you`
           : `${prefix}; waiting on ${state.next_action ?? 'the next step'}, nobody holds or has asked for it`,
     );
+  }
+  if (observedAt && result.size) {
+    // A stall starts when the last condition making it unheld becomes true.
+    // Read the relevant transition times in sets, never once per epic.
+    const stalledIds = JSON.stringify([...result.keys()]);
+    const latest = (id: string, at: string | null) => {
+      if (at && at <= now && at > (observedAt.get(id) ?? '')) observedAt.set(id, at);
+    };
+    const linkOwners = new Map<string, Set<string>>();
+    for (const edge of edges) {
+      if (!result.has(edge.from) || edge.cleared || !targets.has(edge.to)) continue;
+      const linkIds = edge.derived
+        ? edge.ticket_pairs.filter((pair) => !pair.cleared).map((pair) => pair.link_id)
+        : edge.link_id
+          ? [edge.link_id]
+          : [];
+      for (const linkId of linkIds) {
+        const owners = linkOwners.get(linkId) ?? new Set<string>();
+        owners.add(edge.from);
+        linkOwners.set(linkId, owners);
+      }
+    }
+    if (linkOwners.size) {
+      const rows = db.sqlite
+        .prepare(
+          `SELECT l.id, l.updated_at AS link_at,
+                  a.updated_at AS from_at, b.updated_at AS to_at
+           FROM links l JOIN items a ON a.id = l.from_id JOIN items b ON b.id = l.to_id
+           WHERE l.id IN (SELECT value FROM json_each(?))`,
+        )
+        .all(JSON.stringify([...linkOwners.keys()])) as {
+        id: string;
+        link_at: string;
+        from_at: string;
+        to_at: string;
+      }[];
+      for (const row of rows) {
+        for (const id of linkOwners.get(row.id) ?? []) {
+          latest(id, row.link_at);
+          // A status change can make an existing link uncleared again.
+          latest(id, row.from_at);
+          latest(id, row.to_at);
+        }
+      }
+    }
+    const member = `(i.id IN (SELECT value FROM json_each(?))
+                OR i.epic_id IN (SELECT value FROM json_each(?)))`;
+    const runs = db.sqlite
+      .prepare(
+        `SELECT COALESCE(i.epic_id, i.id) AS epic_id,
+                MAX(CASE WHEN r.state IN ${OPEN_STORED_SQL} AND r.lease_expires_at <= ?
+                         THEN r.lease_expires_at
+                         WHEN r.state NOT IN ${OPEN_STORED_SQL} THEN r.updated_at
+                         END) AS last_at
+         FROM runs r JOIN items i ON i.id = r.item_id
+         WHERE ${member} GROUP BY COALESCE(i.epic_id, i.id)`,
+      )
+      .all(now, stalledIds, stalledIds) as { epic_id: string; last_at: string | null }[];
+    for (const row of runs) latest(row.epic_id, row.last_at);
+    const questions = db.sqlite
+      .prepare(
+        `SELECT COALESCE(i.epic_id, i.id) AS epic_id,
+                MAX(COALESCE(q.answered_at, q.withdrawn_at)) AS last_at
+         FROM questions q JOIN items i ON i.id = q.item_id
+         WHERE ${member} GROUP BY COALESCE(i.epic_id, i.id)`,
+      )
+      .all(stalledIds, stalledIds) as { epic_id: string; last_at: string | null }[];
+    for (const row of questions) latest(row.epic_id, row.last_at);
+    const packets = db.sqlite
+      .prepare(
+        `SELECT COALESCE(i.epic_id, i.id) AS epic_id, MAX(p.updated_at) AS last_at
+         FROM packets p JOIN items i ON i.id = p.item_id
+         WHERE p.state <> 'open' AND ${member}
+         GROUP BY COALESCE(i.epic_id, i.id)`,
+      )
+      .all(stalledIds, stalledIds) as { epic_id: string; last_at: string | null }[];
+    for (const row of packets) latest(row.epic_id, row.last_at);
+    for (const id of result.keys()) if (!observedAt.has(id)) observedAt.set(id, now);
   }
   return result;
 }

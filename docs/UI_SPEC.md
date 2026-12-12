@@ -454,7 +454,7 @@ One global order of committed epics across every project, the Inbox candidates b
 - **Narrow (≤ 700px):** each ranked row stacks: handle, position and title, then its facts one per line, then the Move button on its own line (its menu opens rightwards from it, inside the window), names unchanged; candidates wrap their title and button under the ID. Down to 375px nothing scrolls sideways.
 
 ### 6.2 Work (`/work`)
-- **Stalled chain (DKT-406):** the Board epic tile and Work Map epic node show the same “Stalled: holds up N epics” signal and missing next step in visible words and their accessible descriptions. The problem belongs to agents handling work, not an owner ask.
+- **Stalled chain (DKT-406):** the Board epic tile and Work Map epic node show the same “Stalled: holds up N epics” signal and missing next step in visible words and their accessible descriptions. The tile wraps the full signal below its compact attention line so the words remain visible at board width. The problem belongs to agents handling work, not an owner ask.
 - **Header row:** h1 "Work", and on the right a segmented control: Board | List | Map | Timeline.
 - **Whole-page scope:** the Epic and Label selects remain above Board, List and Map in a group labelled "Scope for the whole page". Timeline keeps its existing scope chip.
 - **Board epics (DKT-403):** Board shows epics, never ticket cards. The computed No epic group appears once per project with open loose tickets. Every epic tile opens its epic page's Map tab; No epic opens its project page. The Board requests `/api/work?level=epics`. `level=tickets` and omitted `level` retain the prior API response.

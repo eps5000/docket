@@ -301,7 +301,6 @@ function epicSignals(epic: EpicCardData, forYou: number): EpicSignal[] {
   const { queued = 0, blocked = 0 } = epic.children;
   if (epic.rollup) {
     const { counts, rows } = epic.rollup;
-    if (epic.rollup.stalled) add('stalled', epic.rollup.stalled, undefined, 'bad');
     const asks =
       counts.question +
       counts.packet +
@@ -414,7 +413,7 @@ export function EpicCard({
   return (
     <div className="epiccard-wrap">
       <Link
-        className={total === 0 ? 'epiccard empty' : 'epiccard'}
+        className={`epiccard${total === 0 ? ' empty' : ''}${epic.rollup?.stalled ? ' stalled' : ''}`}
         to={paths.item(epic.id, 'map')}
         aria-current={current || undefined}
         aria-describedby={description ? descriptionId : undefined}
@@ -462,6 +461,11 @@ export function EpicCard({
             +{signals.length}
           </span>
         </span>
+        {epic.rollup?.stalled && (
+          <span className="epiccard-stalled" data-epic-stalled="">
+            {epic.rollup.stalled}
+          </span>
+        )}
       </Link>
       {description && (
         <span id={descriptionId} hidden>
