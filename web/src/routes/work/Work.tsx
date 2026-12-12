@@ -71,11 +71,22 @@ export function readWorkParams(params: URLSearchParams) {
  */
 export function Work() {
   const queryClient = useQueryClient();
-  const { scope } = useShell();
+  const { scope, setScope } = useShell();
   const [params, setParams] = useSearchParams();
   const location = useLocation();
   const navigate = useNavigate();
   const { layout, epic, label, onboarding, onboarding_change } = readWorkParams(params);
+  const boot = useBootstrap();
+  const onboardingScope = onboarding ? params.get('scope') : null;
+  useEffect(() => {
+    if (
+      onboardingScope &&
+      onboardingScope !== scope &&
+      boot.data?.projects.some((project) => project.key === onboardingScope)
+    ) {
+      setScope(onboardingScope);
+    }
+  }, [onboardingScope, scope, boot.data, setScope]);
   // An in-page hash entry (the skip link's #main) is made by the browser, with no router state:
   // it is never an arrival, so it keeps the filter its URL says.
   const settled = isSettled(location.state) || location.hash !== '';

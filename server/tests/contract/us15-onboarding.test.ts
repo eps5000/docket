@@ -442,6 +442,12 @@ describe('finish_onboarding and the owner review', () => {
     });
     // The onboarding review is the owner action; its recorded project decision is not.
     expect(needs.project_decisions ?? []).toEqual([]);
+    expect(
+      (needs.owner_actions as S[]).find((action) => action.id === `onboarding:${session_id}`),
+    ).toMatchObject({
+      epic: { group: 'no-epic', project: 'GF' },
+      target: `/work?scope=GF&onboarding=${session_id}`,
+    });
     const boot = (await owner('GET', '/api/bootstrap')).body.counts as { for_you: number };
     expect(boot.for_you).toBe(bootBefore.for_you + 1);
     const listed = (await owner('GET', '/api/onboarding?project=GF')).body.sessions as S[];

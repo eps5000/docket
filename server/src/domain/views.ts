@@ -24,7 +24,7 @@
  * shared with it (`dateRiskBlockers` in model.ts).
  */
 import { openPartialExit, storedExit } from './exit-reports.js';
-import { epicRollups, rollupFor } from './epic-rollup.js';
+import { epicRollups, groupOf, rollupFor } from './epic-rollup.js';
 import {
   auditFreshAt,
   ENDED_RESOURCE_AUDIT_FRESH_MS,
@@ -2220,13 +2220,61 @@ export function createViewsService(
         sources: [...group.waiting.map((x) => x.id), `revision:${group.revision}`],
         target: group.waiting[0] ? `/items/${group.waiting[0].id}` : '/#needs-you',
         item_id: null,
+        epic: { group: 'no-epic', project: group.project },
       }));
+    const onboardingProjects = new Map(
+      (view.onboarding_reviews ?? []).map((row) => [row.id, row.project]),
+    );
+    const actionItems = new Map([...s.items, ...outside.items]);
+    const missingIds = [
+      ...new Set(
+        (routed.owner_actions ?? [])
+          .map((row) => row.item_id)
+          .filter((id): id is string => !!id && !actionItems.has(id)),
+      ),
+    ];
+    if (missingIds.length) {
+      const rows = r.db.sqlite
+        .prepare('SELECT * FROM items WHERE id IN (SELECT value FROM json_each(?))')
+        .all(JSON.stringify(missingIds)) as ItemRow[];
+      for (const row of rows) actionItems.set(row.id, row);
+    }
+    const missingEpicIds = [
+      ...new Set(
+        [...actionItems.values()]
+          .map((item) => item.epic_id)
+          .filter((id): id is string => !!id && !actionItems.has(id)),
+      ),
+    ];
+    if (missingEpicIds.length) {
+      const rows = r.db.sqlite
+        .prepare('SELECT * FROM items WHERE id IN (SELECT value FROM json_each(?))')
+        .all(JSON.stringify(missingEpicIds)) as ItemRow[];
+      for (const row of rows) actionItems.set(row.id, row);
+    }
     const result: NeedsYouResponse = {
       ...view,
       next_to_start,
       owner_actions: [
         ...(routed.owner_actions ?? []).map((row) => ({
           ...row,
+          epic: (() => {
+            const item = row.item_id ? actionItems.get(row.item_id) : undefined;
+            const key = item ? groupOf(item) : null;
+            if (item?.type === 'Epic') return { id: item.id, title: item.title };
+            if (item && key && !key.startsWith('no-epic:'))
+              return { id: key, title: actionItems.get(key)?.title ?? key };
+            const project =
+              item?.project_key ??
+              (row.id.startsWith('onboarding:')
+                ? onboardingProjects.get(row.id.slice('onboarding:'.length))
+                : undefined) ??
+              row.item_id?.split('-')[0] ??
+              row.target.match(/^\/projects\/([^/]+)/)?.[1] ??
+              row.target.match(/[?&]project=([^&]+)/)?.[1] ??
+              'DKT';
+            return { group: 'no-epic' as const, project };
+          })(),
           ...(row.item_id && states.has(row.item_id)
             ? { workflow_state: states.get(row.item_id)! }
             : {}),

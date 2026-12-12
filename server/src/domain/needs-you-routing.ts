@@ -831,7 +831,7 @@ export function routeNeedsYou(
         reason: 'Finished onboarding awaits personal approval.',
         action_text: `Review ${row.project} onboarding: ${row.summary ?? 'the proposed project setup'}. Approve, request changes, or defer.`,
         sources: [row.id],
-        target: `/work?onboarding=${encodeURIComponent(row.id)}`,
+        target: `/work?scope=${encodeURIComponent(row.project)}&onboarding=${encodeURIComponent(row.id)}`,
         item_id: null,
       });
     }

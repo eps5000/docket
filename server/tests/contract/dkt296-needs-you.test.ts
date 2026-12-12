@@ -122,10 +122,20 @@ it('keeps GF-25 outcome approval above shaped children and in the RCP scoped dig
   const response = await h.server.request('/api/needs-you?scope=RCP');
   expect(response.status).toBe(200);
   const page = (await response.json()) as {
-    owner_actions: { item_id: string | null; sources: string[] }[];
+    owner_actions: {
+      item_id: string | null;
+      sources: string[];
+      epic?: { id: string; title: string } | { group: 'no-epic'; project: string };
+    }[];
     for_you_now: { question_id?: string; project: string }[];
   };
   expect(page.owner_actions.some((row) => row.sources.includes(question_id))).toBe(true);
+  expect(page.owner_actions.every((row) => row.epic !== undefined)).toBe(true);
+  expect(page.owner_actions.find((row) => row.sources.includes(question_id))?.epic).toEqual({
+    id: epic.id,
+    title: 'GF-25 planning',
+  });
+  expect(page.owner_actions.length).toBeGreaterThan(0);
   expect(
     page.for_you_now.some((row) => row.question_id === question_id && row.project === 'GF'),
   ).toBe(true);
