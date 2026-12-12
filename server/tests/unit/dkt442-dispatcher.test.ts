@@ -1,0 +1,162 @@
+import { performance } from 'node:perf_hooks';
+import { describe, expect, it } from 'vitest';
+import { planDispatch, type DispatchState } from '../../src/domain/dispatcher.js';
+
+const ticket = (id: string, patch: Record<string, unknown> = {}) => ({
+  id,
+  project: 'DKT',
+  epic: 'DKT-1',
+  title: id,
+  role: 'implementer',
+  priority: 2,
+  unlocks: 0,
+  created_at: '2026-01-01T00:00:00Z',
+  parts: [] as string[],
+  ...patch,
+});
+
+const state = (patch: Partial<DispatchState> = {}): DispatchState => ({
+  now: '2026-12-12T15:00:00Z',
+  host_limit: 2,
+  epic_limit: 4,
+  projects: [
+    {
+      key: 'DKT',
+      started_by: 'docket',
+      total_workers: null,
+      held: false,
+      paused: false,
+      role_agents: { implementer: 'codex' },
+      memory_threshold_mb: null,
+    },
+  ],
+  epics: [{ id: 'DKT-1', project: 'DKT', rank: 1, held: false, paused: false }],
+  tickets: [],
+  active: [],
+  machines: [
+    {
+      id: 'wm_local',
+      name: 'This PC',
+      project: null,
+      kind: 'local',
+      sort: 0,
+      slots: null,
+      state: 'working',
+      free_memory_mb: 128,
+    },
+  ],
+  facts: [],
+  ...patch,
+});
+
+describe('DKT-442 pure dispatcher', () => {
+  it('uses epic rank then digest priority, unlocks and age; counts slots and declared files', () => {
+    const result = planDispatch(
+      state({
+        tickets: [
+          ticket('DKT-3', { priority: 3 }),
+          ticket('DKT-2', { priority: 1, unlocks: 1, parts: ['server/src/a.ts'] }),
+          ticket('DKT-1', { priority: 1, unlocks: 2, parts: ['server/src/a.ts'] }),
+          ticket('DKT-4', { priority: 2 }),
+        ],
+      }),
+    );
+    expect(result.starts.map((x) => x.item_id)).toEqual(['DKT-1', 'DKT-4']);
+    expect(result.waits).toContainEqual(
+      expect.objectContaining({ item_id: 'DKT-2', reason: 'Waits for DKT-1 (same files)' }),
+    );
+    expect(result.waits).toContainEqual(
+      expect.objectContaining({ item_id: 'DKT-3', reason: 'Waiting for a free slot' }),
+    );
+  });
+
+  it.each([
+    [{ started_by: 'docket', held: false, paused: true }, 'Project paused'],
+    [{ started_by: 'docket', held: true, paused: false }, 'Project held'],
+    [{ started_by: 'orca', held: false, paused: false }, 'Orca starts workers for this project'],
+    [
+      { started_by: 'docket', held: false, paused: false, role_agents: {} },
+      'No working agent for implementers',
+    ],
+  ])('holds a project or agent condition: %j', (settings, reason) => {
+    const result = planDispatch(
+      state({
+        projects: [{ ...state().projects[0]!, ...settings }],
+        tickets: [ticket('DKT-1')],
+      }),
+    );
+    expect(result.starts).toHaveLength(0);
+    expect(result.waits).toContainEqual(expect.objectContaining({ item_id: 'DKT-1', reason }));
+  });
+
+  it('holds an epic and a low GitHub capacity with distinct reasons', () => {
+    const held = planDispatch(
+      state({ epics: [{ ...state().epics[0]!, held: true }], tickets: [ticket('DKT-1')] }),
+    );
+    expect(held.starts).toHaveLength(0);
+    expect(held.waits[0]?.reason).toBe('Epic held');
+    const limited = planDispatch(
+      state({
+        tickets: [ticket('DKT-1')],
+        facts: [
+          { kind: 'github', key: 'github', remaining: 499, reset_at: '2026-12-12T15:17:00Z' },
+        ],
+      }),
+    );
+    expect(limited.starts).toHaveLength(0);
+    expect(limited.waits[0]?.reason).toContain("GitHub's limit until 15:17");
+  });
+
+  it('blocks low memory only when an owner threshold is set', () => {
+    const low = state({
+      tickets: [ticket('DKT-1')],
+      projects: [{ ...state().projects[0]!, memory_threshold_mb: 256 }],
+    });
+    expect(planDispatch(low).waits[0]?.reason).toBe('Waits for free memory on This PC');
+    expect(planDispatch(state({ tickets: [ticket('DKT-1')] })).starts).toHaveLength(1);
+  });
+
+  it('counts a Settings cap only within its project, while machine slots count every project', () => {
+    const base = state({
+      projects: [{ ...state().projects[0]!, total_workers: 2 }],
+      tickets: [ticket('DKT-1')],
+      active: [
+        {
+          item_id: 'OTHER-1',
+          project: 'OTHER',
+          epic: 'OTHER-1',
+          role: 'implementer',
+          machine_id: 'wm_local',
+          parts: [],
+        },
+      ],
+    });
+    expect(planDispatch(base).starts).toHaveLength(1);
+    expect(
+      planDispatch({ ...base, machines: [{ ...base.machines[0]!, slots: 1 }] }).waits[0]?.reason,
+    ).toBe('Waiting for a free slot');
+  });
+
+  it('plans a 20-project, 5,000-item, 100,000-event fixture under 100 ms', () => {
+    const projects = Array.from({ length: 20 }, (_, i) => ({
+      ...state().projects[0]!,
+      key: `P${i}`,
+    }));
+    const epics = projects.map((p, i) => ({
+      ...state().epics[0]!,
+      id: `${p.key}-1`,
+      project: p.key,
+      rank: i + 1,
+    }));
+    const tickets = Array.from({ length: 5000 }, (_, i) =>
+      ticket(`P${i % 20}-${i + 2}`, { project: `P${i % 20}`, epic: `P${i % 20}-1` }),
+    );
+    const events = Array.from({ length: 100_000 }, (_, i) => ({ seq: i + 1 }));
+    const fixture = state({ projects, epics, tickets, events, host_limit: 4 });
+    const started = performance.now();
+    const result = planDispatch(fixture);
+    expect(performance.now() - started).toBeLessThan(100);
+    expect(result.starts).toHaveLength(4);
+    expect(result.waits).toHaveLength(4996);
+  });
+});
