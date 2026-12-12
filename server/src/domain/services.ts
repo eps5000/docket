@@ -74,7 +74,6 @@ export function createServices(
     workerMachines: {
       ...workerMachinesService,
       workers: (read, project) => ({
-        ...workerMachinesService.machines(read, project),
         ...readWorkers(read.db, deps.config, read.now, project),
       }),
     },

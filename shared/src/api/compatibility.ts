@@ -176,7 +176,7 @@ export const API_COMPATIBILITY_HISTORY: readonly {
   },
   {
     version: 1,
-    digest: 'c3000b54e47f65b5701e0aaaed493dff69e254c19400d64bacb61832de060f9e',
+    digest: '70070553c6de21fb6723219e43b8de56f817a6e1c8a67b3c4a19c387f762f7b2',
     compatible_reason:
       'DKT-442 adds the Workers owner read and nullable local-machine slots for the default This PC row. Existing clients have no Workers screen and continue using their prior routes; no MCP tool changes.',
   },

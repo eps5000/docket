@@ -87,6 +87,17 @@ describe('DKT-442 pass and Workers read', () => {
     };
     expect(body.groups[0]).toMatchObject({ epic_id: 'RCP-1', hold_version: 1 });
     expect(body.groups[0]?.rows[0]).toMatchObject({ role: 'producer' });
+    expect(body.groups[0]?.rows[1]).toMatchObject({
+      role: 'implementer',
+      state: 'queued',
+      reason: 'Runner not connected',
+    });
+    expect(body).toMatchObject({
+      runner: { state: 'off' },
+      weekly_provider_costs: [],
+      week_cost_usd: 0,
+    });
+    expect(body.machines[0]).toMatchObject({ used_slots: 2 });
     expect(body.waiting).toContainEqual(
       expect.objectContaining({ item_id: 'RCP-4', reason: 'Waiting for a free slot' }),
     );
