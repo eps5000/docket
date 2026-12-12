@@ -2717,6 +2717,28 @@ export const chat_turns = sqliteTable(
   ],
 );
 
+/** DKT-430: one durable wake per eligible source event. Pending rows have no turn. */
+export const chat_wakes = sqliteTable(
+  'chat_wakes',
+  {
+    id: id(),
+    chat_id: text('chat_id')
+      .notNull()
+      .references(() => chats.id, { onDelete: 'cascade' }),
+    event_cursor: integer('event_cursor').notNull().unique(),
+    reason: text('reason').notNull(),
+    event_type: text('event_type').notNull(),
+    at: text('at').notNull(),
+    turn_id: text('turn_id').references(() => chat_turns.id, { onDelete: 'set null' }),
+    queued_at: text('queued_at'),
+    launched: integer('launched', { mode: 'boolean' }).notNull().default(false),
+  },
+  (t) => [
+    index('chat_wakes_pending').on(t.chat_id, t.turn_id, t.at),
+    index('chat_wakes_hour').on(t.chat_id, t.queued_at),
+  ],
+);
+
 export const chat_settings = sqliteTable('chat_settings', {
   project_key: text('project_key')
     .primaryKey()

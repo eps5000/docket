@@ -477,6 +477,13 @@
       "when": 1796850000006,
       "tag": "0067_dkt429_chat_record_events",
       "breakpoints": true
+    },
+    {
+      "idx": 68,
+      "version": "6",
+      "when": 1796850000007,
+      "tag": "0068_dkt430_chat_wakes",
+      "breakpoints": true
     }
   ]
 }

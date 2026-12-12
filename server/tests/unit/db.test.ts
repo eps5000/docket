@@ -38,7 +38,7 @@ describe('database client', () => {
   });
 
   it('applies every migration, and migrating again is a no-op', () => {
-    expect(expectedMigrationCount()).toBe(68); // DKT-429 chat record index
+    expect(expectedMigrationCount()).toBe(69); // DKT-430 chat wakes
     expect(migrationStatus(t.db)).toEqual({
       current: true,
       applied: expectedMigrationCount(),
@@ -90,6 +90,7 @@ describe('database client', () => {
       'documents',
       'document_versions',
       'events',
+      'chat_wakes',
       'idempotency',
       'decision_records',
       'owner_sessions',

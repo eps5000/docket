@@ -1,8 +1,9 @@
-import { afterEach, expect, it } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import { createTestServer, type TestServer } from '../integration/harness.js';
 import { insertItem, insertProject } from '../helpers.js';
 import { flushDueWakes } from '../../src/domain/chat-wakes.js';
-import { OWNER_ACTOR, SYSTEM_ACTOR } from '../../src/domain/write.js';
+import { queueTurn } from '../../src/domain/chat-turns.js';
+import { OWNER_ACTOR, SYSTEM_ACTOR, WritePath } from '../../src/domain/write.js';
 
 let server: TestServer;
 afterEach(async () => {
@@ -32,9 +33,9 @@ function setup() {
   return db;
 }
 
-function emit(type: string, itemId: string, actor = SYSTEM_ACTOR) {
+function emit(type: string, itemId: string, actor = SYSTEM_ACTOR, data?: Record<string, unknown>) {
   server.runtime.write.run({ actor, operation: `test.${type}`, args: { itemId } }, (w) =>
-    w.event({ type: type as never, item_id: itemId, project_key: 'RCP', summary: type }),
+    w.event({ type: type as never, item_id: itemId, project_key: 'RCP', summary: type, data }),
   );
 }
 
@@ -63,11 +64,17 @@ it('records only eligible epic wakes and joins an existing queued turn', () => {
   emit('run.resume_ready', 'RCP-2');
   emit('run.ended', 'RCP-2');
   emit('run.parked', 'RCP-2');
-  expect(wakes()).toHaveLength(6);
+  emit('run.finished_partly', 'RCP-2');
+  emit('run.check_in_overdue', 'RCP-2');
+  emit('run.status_updated', 'RCP-2', SYSTEM_ACTOR, { state: 'stale' });
+  emit('run.status_updated', 'RCP-2', SYSTEM_ACTOR, { kind: 'stalled_chain' });
+  emit('question.answered', 'RCP-1', OWNER_ACTOR);
+  expect(wakes()).toHaveLength(11);
   emit('question.answered', 'RCP-3', OWNER_ACTOR);
   emit('item.updated', 'RCP-2');
+  emit('run.status_updated', 'RCP-2', SYSTEM_ACTOR, { state: 'working' });
   emit('chat.updated', 'RCP-1', OWNER_ACTOR); // Owner chat message has its own turn.
-  expect(wakes()).toHaveLength(6);
+  expect(wakes()).toHaveLength(11);
   server.clock.advance(60_000);
   expect(flushDueWakes(server.runtime.write)).toBe(1);
   expect(turns()).toHaveLength(1);
@@ -81,7 +88,25 @@ it('records only eligible epic wakes and joins an existing queued turn', () => {
     "INSERT INTO decision_records (id,project_key,scope_kind,title,decision_md,authority,author,status,pauses_project,created_at,updated_at) VALUES ('dec_pause','RCP','project','Pause','paused','owner','owner','active',1,?,?)",
   ).run(server.clock.now().toISOString(), server.clock.now().toISOString());
   emit('question.answered', 'RCP-2', OWNER_ACTOR);
-  expect(wakes()).toHaveLength(7);
+  expect(wakes()).toHaveLength(12);
+});
+
+it('does not wake an Orca epic lead and joins an owner message already queued', () => {
+  const db = setup();
+  db.prepare("UPDATE runs SET session_id = 'orca_session' WHERE id = 'run_hosted'").run();
+  emit('question.answered', 'RCP-2', OWNER_ACTOR);
+  expect(wakes()).toHaveLength(0);
+  db.prepare("UPDATE runs SET session_id = 'mcp_hosted' WHERE id = 'run_hosted'").run();
+  emit('claim.granted', 'RCP-1'); // Lead change invalidates the cached negative result.
+  server.runtime.write.run({ actor: OWNER_ACTOR, operation: 'test.owner-message', args: {} }, (w) =>
+    queueTurn(w, 'ch_e_RCP-1', { type: 'owner_message', message_id: 'cm_owner' }),
+  );
+  const queuedId = turns()[0]!.id;
+  emit('question.answered', 'RCP-2', OWNER_ACTOR);
+  expect(wakes()).toHaveLength(1);
+  expect(turns()).toHaveLength(1);
+  expect(turns()[0]!.id).toBe(queuedId);
+  expect(JSON.parse(turns()[0]!.trigger_json)).toHaveLength(2);
 });
 
 it('batches with fake clock at 60 seconds quiet or 2 minutes maximum and caps turns per hour', () => {
@@ -112,11 +137,35 @@ it('batches with fake clock at 60 seconds quiet or 2 minutes maximum and caps tu
   expect(
     db.prepare("SELECT count(*) AS n FROM chat_turns WHERE trigger_json LIKE '%wake%'").get(),
   ).toEqual({ n: 2 });
+  server.clock.advance(3_600_001);
+  expect(flushDueWakes(server.runtime.write)).toBe(1);
 });
 
 it('queues one producer turn when a child run finishes', () => {
-  setup();
-  emit('run.ended', 'RCP-2');
+  const db = setup();
+  const at = server.clock.now().toISOString();
+  db.prepare(
+    "INSERT INTO runs (id,item_id,parent_run_id,client,label,session_id,is_lead,state,last_signal_at,last_signal_kind,created_at,updated_at) VALUES ('run_child','RCP-2','run_hosted','codex','worker','mcp_child',0,'open',?,'session',?,?)",
+  ).run(at, at, at);
+  server.runtime.write.run(
+    {
+      actor: {
+        kind: 'agent',
+        client: 'codex',
+        label: 'worker',
+        session_id: 'mcp_child',
+        run_id: 'run_child',
+      },
+      operation: 'finish_run',
+      args: { run_id: 'run_child' },
+    },
+    (w) =>
+      server.runtime.services.runs.finish(w, {
+        run_id: 'run_child',
+        result: 'finished',
+        summary: 'Done.',
+      }),
+  );
   server.clock.advance(60_000);
   expect(flushDueWakes(server.runtime.write)).toBe(1);
   expect(turns()).toHaveLength(1);
@@ -124,4 +173,20 @@ it('queues one producer turn when a child run finishes', () => {
     type: 'wake',
     events: [expect.objectContaining({ type: 'run.ended' })],
   });
+});
+
+it('adds no SQL query to an unrelated event write', () => {
+  const db = setup();
+  const baseline = new WritePath({ db: server.runtime.db, clock: server.clock.now });
+  const prepare = vi.spyOn(db, 'prepare');
+  baseline.run(
+    { actor: SYSTEM_ACTOR, operation: 'baseline-unrelated', args: { itemId: 'RCP-2' } },
+    (w) =>
+      w.event({ type: 'item.updated', item_id: 'RCP-2', project_key: 'RCP', summary: 'unrelated' }),
+  );
+  const before = prepare.mock.calls.length;
+  prepare.mockClear();
+  emit('item.updated', 'RCP-2');
+  expect(prepare.mock.calls.length).toBe(before);
+  prepare.mockRestore();
 });
