@@ -69,6 +69,17 @@ it('maps a worker.updated dispatch to the Workers query and its item', () => {
   ).toEqual([queryKeys.workers(), queryKeys.item('RCP-2')]);
 });
 
+it('maps a worker.updated machine with no item to the Workers query only', () => {
+  expect(
+    keysForChange({
+      seq: 2,
+      type: 'worker.updated' as EventType,
+      objects: [{ kind: 'worker_machine', id: 'wm_test' }],
+      for_you: false,
+    }),
+  ).toEqual([queryKeys.workers()]);
+});
+
 it('fetches, parses and keys the estimate trends route for both consumers', async () => {
   const query = {
     project: 'DKT',

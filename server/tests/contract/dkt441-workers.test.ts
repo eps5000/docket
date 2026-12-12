@@ -193,6 +193,22 @@ describe('DKT-441 owner worker routes', () => {
       });
   });
 
+  it('refuses project deletion while a dispatch is open', async () => {
+    s.runtime.db.sqlite
+      .prepare(
+        "INSERT INTO dispatches (id, project_key, item_id, role, state, reason, requested_by, created_at) VALUES ('dp_open','RCP','RCP-1','implementer','working','test','owner','2026-01-01T00:00:00Z')",
+      )
+      .run();
+    const deleted = await call('DELETE', '/api/projects/RCP', { confirm_key: 'RCP' });
+    expect(deleted.status).toBe(409);
+    expect(s.runtime.db.sqlite.prepare("SELECT deleted_at FROM projects WHERE key = 'RCP'").get()).toEqual({
+      deleted_at: null,
+    });
+    expect(s.runtime.db.sqlite.prepare("SELECT id FROM dispatches WHERE id = 'dp_open'").get()).toEqual({
+      id: 'dp_open',
+    });
+  });
+
   it('saves worker settings and project and epic holds, then uses Settings admission in the digest', async () => {
     const settings = {
       started_by: 'orca',
