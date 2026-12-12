@@ -1,5 +1,8 @@
 #!/usr/bin/env node
-/** Repeatable DKT-393 burst on an isolated native Docker volume copied from a backup. */
+/** Repeatable DKT-393 burst on an isolated native Docker volume copied from a backup.
+ * Optional --work-path and --roadmap-path sample those reads once per second;
+ * omitting either keeps the original burst and output unchanged.
+ */
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -19,10 +22,17 @@ const port = Number(args.port ?? 17493);
 const label = args.label ?? 'baseline';
 const workPath = args['work-path'] ?? '/api/work?scope=GF&layout=board';
 const sampleWork = args['work-path'] !== undefined;
+const roadmapPath = args['roadmap-path'] ?? '/api/roadmap?project=GF';
+const sampleRoadmap = args['roadmap-path'] !== undefined;
 if (!/^[a-z0-9-]+$/.test(label) || !Number.isInteger(seconds) || seconds < 60 || seconds > 600)
   throw new Error('Use a simple label and 60-600 seconds');
 if ((workPath !== '/api/work' && !workPath.startsWith('/api/work?')) || workPath.includes('#'))
   throw new Error('work-path must be an /api/work query');
+if (
+  (roadmapPath !== '/api/roadmap' && !roadmapPath.startsWith('/api/roadmap?')) ||
+  roadmapPath.includes('#')
+)
+  throw new Error('roadmap-path must be an /api/roadmap query');
 if (!existsSync(archive)) throw new Error(`Backup archive is missing: ${archive}`);
 const volume = `dkt393-${label}`;
 const seed = `dkt393-seed-${label}`;
@@ -231,13 +241,22 @@ try {
   const bursts = [];
   const needsYouRequests = [];
   const workRequests = [];
+  const roadmapRequests = [];
   const loadStart = performance.now();
   let samplingNeedsYou = true;
   let samplingWork = sampleWork;
+  let samplingRoadmap = sampleRoadmap;
   const workLoop = (async () => {
     while (samplingWork) {
       const at = performance.now();
       workRequests.push(await timedFetch(workPath));
+      await pause(Math.max(0, 1000 - (performance.now() - at)));
+    }
+  })();
+  const roadmapLoop = (async () => {
+    while (samplingRoadmap) {
+      const at = performance.now();
+      roadmapRequests.push(await timedFetch(roadmapPath));
       await pause(Math.max(0, 1000 - (performance.now() - at)));
     }
   })();
@@ -260,6 +279,8 @@ try {
   await needsYouLoop;
   samplingWork = false;
   await workLoop;
+  samplingRoadmap = false;
+  await roadmapLoop;
   probing = false;
   await probeLoop;
   docker('stop', '-t', '10', server);
@@ -311,6 +332,24 @@ try {
                   0.95,
                 ),
                 samples_ms: workRequests.map((r) => Math.round(r.ms * 10) / 10),
+              },
+            }
+          : {}),
+        ...(sampleRoadmap
+          ? {
+              roadmap_path: roadmapPath,
+              roadmap_requests: {
+                count: roadmapRequests.length,
+                failures: roadmapRequests.filter((r) => !r.ok).length,
+                median_ms: percentile(
+                  roadmapRequests.map((r) => r.ms),
+                  0.5,
+                ),
+                p95_ms: percentile(
+                  roadmapRequests.map((r) => r.ms),
+                  0.95,
+                ),
+                samples_ms: roadmapRequests.map((r) => Math.round(r.ms * 10) / 10),
               },
             }
           : {}),
