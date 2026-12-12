@@ -16,10 +16,13 @@ CREATE TABLE `worker_machines_dkt442` (
   `updated_at` text NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
 );--> statement-breakpoint
 INSERT INTO `worker_machines_dkt442` SELECT * FROM `worker_machines`;--> statement-breakpoint
+CREATE TEMP TABLE `dkt442_dispatch_machines` AS SELECT `id`, `machine_id` FROM `dispatches` WHERE `machine_id` IS NOT NULL;--> statement-breakpoint
 DROP TRIGGER `worker_settings_deleted_project`;--> statement-breakpoint
 DROP TABLE `worker_machines`;--> statement-breakpoint
 ALTER TABLE `worker_machines_dkt442` RENAME TO `worker_machines`;--> statement-breakpoint
 CREATE INDEX `worker_machines_project_sort` ON `worker_machines` (`project_key`, `sort`);--> statement-breakpoint
+UPDATE `dispatches` SET `machine_id` = (SELECT `machine_id` FROM `dkt442_dispatch_machines` WHERE `dkt442_dispatch_machines`.`id` = `dispatches`.`id`) WHERE `id` IN (SELECT `id` FROM `dkt442_dispatch_machines`);--> statement-breakpoint
+DROP TABLE `dkt442_dispatch_machines`;--> statement-breakpoint
 CREATE TRIGGER `worker_settings_deleted_project` AFTER UPDATE OF `deleted_at` ON `projects` WHEN NEW.`deleted_at` IS NOT NULL BEGIN
   DELETE FROM `worker_settings` WHERE `project_key` = NEW.`key`;
   DELETE FROM `worker_machines` WHERE `project_key` = NEW.`key`;

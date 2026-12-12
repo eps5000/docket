@@ -41,7 +41,7 @@ describe('database client', () => {
   });
 
   it('applies every migration, and migrating again is a no-op', () => {
-    expect(expectedMigrationCount()).toBe(72); // DKT-443 dispatch claims after DKT-434 chat cursor
+    expect(expectedMigrationCount()).toBe(73); // DKT-442 nullable local slots after DKT-443 claims
     expect(migrationStatus(t.db)).toEqual({
       current: true,
       applied: expectedMigrationCount(),
@@ -60,6 +60,7 @@ describe('database client', () => {
       const journal = JSON.parse(readFileSync(join(source, 'meta', '_journal.json'), 'utf8')) as {
         entries: { tag: string }[];
       };
+      journal.entries.pop(); // DKT-442 nullable local slots
       journal.entries.pop(); // DKT-443 claim fields
       journal.entries.pop(); // DKT-434 read cursor
       for (const { tag } of journal.entries)
@@ -104,6 +105,10 @@ describe('database client', () => {
       "INSERT INTO dispatches (id,project_key,item_id,role,state,reason,requested_by,created_at) VALUES ('dp_test','RCP','RCP-1','implementer','queued','Ready','docket',?)",
       ts,
     );
+    run(
+      "INSERT INTO worker_machines (id,name,kind,slots,sort) VALUES ('wm_test','This PC','local',2,0)",
+    );
+    run("UPDATE dispatches SET machine_id = 'wm_test' WHERE id = 'dp_test'");
     run('DROP TABLE chat_wakes');
     run('ALTER TABLE chats DROP COLUMN last_read_message_id');
     for (const column of [
@@ -124,10 +129,10 @@ describe('database client', () => {
     run('ALTER TABLE worker_sessions DROP COLUMN mcp_session_id');
     expect(
       run(
-        'DELETE FROM __drizzle_migrations WHERE created_at IN (SELECT created_at FROM __drizzle_migrations ORDER BY created_at DESC LIMIT 3)',
+        'DELETE FROM __drizzle_migrations WHERE created_at IN (SELECT created_at FROM __drizzle_migrations ORDER BY created_at DESC LIMIT 4)',
       ).changes,
-    ).toBe(3);
-    expect(migrationStatus(t.db).applied).toBe(expectedMigrationCount() - 3);
+    ).toBe(4);
+    expect(migrationStatus(t.db).applied).toBe(expectedMigrationCount() - 4);
     migrateDb(t.db);
     expect(migrationStatus(t.db).applied).toBe(expectedMigrationCount());
     expect(
@@ -144,9 +149,11 @@ describe('database client', () => {
     });
     expect(
       t.db.sqlite
-        .prepare("SELECT runner_id,output_sequence,end_outcome FROM dispatches WHERE id='dp_test'")
+        .prepare(
+          "SELECT runner_id,output_sequence,end_outcome,machine_id FROM dispatches WHERE id='dp_test'",
+        )
         .get(),
-    ).toEqual({ runner_id: null, output_sequence: 0, end_outcome: null });
+    ).toEqual({ runner_id: null, output_sequence: 0, end_outcome: null, machine_id: 'wm_test' });
   });
 
   it('creates every BUILD_SPEC §4 table', () => {
