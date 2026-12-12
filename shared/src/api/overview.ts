@@ -67,12 +67,20 @@ export const PREAPPROVABLE_HOST_TARGETS = [
 ] as const;
 export const OWNER_STEP_HOST_ENVIRONMENT = 'docket-host';
 
+/** The computed grouping shared by current owner asks and future owner steps. */
+export const ownerEpicSchema = z.union([
+  z.object({ id: z.string(), title: z.string() }),
+  z.object({ group: z.literal('no-epic'), project: z.string() }),
+]);
+export type OwnerEpic = z.infer<typeof ownerEpicSchema>;
+
 const ownerStepAheadRow = z.object({
   /** Stable across a change from a derived requirement to a declaration. */
   key: z.string(),
   item_id: z.string(),
   item_title: z.string(),
   project: z.string(),
+  epic: ownerEpicSchema.optional(),
   phase: z.enum(['queued', 'in_progress']),
   kind: z.enum(['host_install', 'release_review', 'owner_decision', 'epic_ready']),
   target: z.string(),

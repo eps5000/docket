@@ -62,7 +62,7 @@ if (path.basename(process.argv[1] ?? '') === 'orchestration') {
   const logPath = process.env.FAKE_ORCA_LOG;
   const plan = JSON.parse(fs.readFileSync(process.env.FAKE_ORCA_PLAN, 'utf8'));
   const prior = fs.existsSync(logPath)
-    ? fs.readFileSync(logPath, 'utf8').split('\\n').filter(Boolean).map((l) => JSON.parse(l))
+    ? fs.readFileSync(logPath, 'utf8').replace(/[^\\n]*$/, '').split('\\n').filter(Boolean).map((l) => JSON.parse(l))
     : [];
   const orcaEnv = Object.keys(process.env).filter((k) => /^ORCA_/i.test(k));
   fs.appendFileSync(logPath, JSON.stringify({ at: Date.now(), args, orcaEnv }) + '\\n');
@@ -828,6 +828,9 @@ async function harness(): Promise<Harness> {
   const calls = () =>
     existsSync(logPath)
       ? readFileSync(logPath, 'utf8')
+          // The fake CLI appends JSONL while the relay is polled. A read can
+          // end in the middle of its current write; the next poll sees it.
+          .replace(/[^\n]*$/, '')
           .split('\n')
           .filter(Boolean)
           .map((line) => JSON.parse(line) as { at: number; args: string[]; orcaEnv: string[] })

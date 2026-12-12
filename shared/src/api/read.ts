@@ -31,6 +31,7 @@ import {
 } from '../mcp/types.js';
 import { input, jsonResponse, noInput, scopeSchema } from './common.js';
 import { onboardingSessionSchema } from './onboarding.js';
+import { ownerEpicSchema } from './overview.js';
 import { nextToStartSchema } from './roadmap-read.js';
 import { WORK_CHECKS, WORK_QUICK, WORK_SHOWS, WORK_TYPES } from '../work-filter.js';
 import { itemWaitSchema } from '../wait-kind.js';
@@ -284,6 +285,8 @@ export const ownerActionSchema = z.object({
   sources: z.array(z.string()),
   target: z.string(),
   item_id: z.string().nullable(),
+  /** Additive for older server responses; every new server action supplies it. */
+  epic: ownerEpicSchema.optional(),
   workflow_state: workflowStateSchema.optional(),
   resource_decision: z.object({ resource_id: z.string(), triage_seq: z.number().int() }).optional(),
 });

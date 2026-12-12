@@ -159,6 +159,11 @@ export function ownerStepsAhead(
         item_id: item.id,
         item_title: item.title,
         project: item.project_key,
+        epic: item.epic_id
+          ? { id: item.epic_id, title: s.items.get(item.epic_id)?.title ?? item.epic_id }
+          : item.type === 'Epic'
+            ? { id: item.id, title: item.title }
+            : { group: 'no-epic', project: item.project_key },
         phase,
         kind: step.kind,
         target: step.target,
