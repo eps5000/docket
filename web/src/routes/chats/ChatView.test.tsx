@@ -120,7 +120,10 @@ it('shows every record card in the turn with its record and source-message links
   ];
   api.read.mockResolvedValue({
     chat: { ...chat, status: 'idle' },
-    messages: [message('cm_2', 'agent', 'I recorded these.'), message('cm_1', 'owner', 'Please record them.')],
+    messages: [
+      message('cm_2', 'agent', 'I recorded these.'),
+      message('cm_1', 'owner', 'Please record them.'),
+    ],
     cards,
     cards_next_after: null,
     next_before: null,
@@ -145,7 +148,11 @@ it('answers a question and planning form through owner routes and withdraws only
   api.read.mockResolvedValue({
     chat: { ...chat, status: 'idle' },
     messages: [message('cm_2', 'agent', 'Records'), message('cm_1', 'owner', 'My words')],
-    cards: [card('decision', 'dec_1', 1), card('question', 'q_1', 2), card('planning_form', 'q_2', 3)],
+    cards: [
+      card('decision', 'dec_1', 1),
+      card('question', 'q_1', 2),
+      card('planning_form', 'q_2', 3),
+    ],
     cards_next_after: null,
     next_before: null,
   });
@@ -153,26 +160,56 @@ it('answers a question and planning form through owner routes and withdraws only
     for_you_now: [
       { kind: 'question', item_id: 'TST-1', question_id: 'q_1', asked_by: 'codex', form: null },
       {
-        kind: 'question', item_id: 'TST-1', question_id: 'q_2', asked_by: 'codex',
-        form: { form: { kind: 'confirm_outcomes', outcomes: 'Ship it' }, options: [{ label: 'Confirm outcomes' }] },
+        kind: 'question',
+        item_id: 'TST-1',
+        question_id: 'q_2',
+        asked_by: 'codex',
+        form: {
+          form: { kind: 'confirm_outcomes', outcomes: 'Ship it' },
+          options: [{ label: 'Confirm outcomes' }],
+        },
       },
     ],
   });
   api.decisions.mockResolvedValue({
-    items: [{ id: 'dec_1', status: 'active', version: 2, chat_provenance: { kind: 'owner_words_via_chat', message_id: 'cm_1', chat_id: chat.id } }],
+    items: [
+      {
+        id: 'dec_1',
+        status: 'active',
+        version: 2,
+        chat_provenance: { kind: 'owner_words_via_chat', message_id: 'cm_1', chat_id: chat.id },
+      },
+    ],
     next_cursor: null,
   });
   api.answer.mockResolvedValue({ mutation_id: 'mut_answer' });
   api.withdraw.mockResolvedValue({ mutation_id: 'mut_withdraw' });
   show();
   fireEvent.click(await screen.findByRole('button', { name: 'Answer q_1' }));
-  fireEvent.change(screen.getByRole('textbox', { name: /Your answer/ }), { target: { value: 'Yes' } });
+  fireEvent.change(screen.getByRole('textbox', { name: /Your answer/ }), {
+    target: { value: 'Yes' },
+  });
   fireEvent.click(screen.getByRole('button', { name: 'Send answer' }));
-  await waitFor(() => expect(api.answer).toHaveBeenCalledWith({ params: { id: 'TST-1' }, body: { question_id: 'q_1', text: 'Yes' } }));
+  await waitFor(() =>
+    expect(api.answer).toHaveBeenCalledWith({
+      params: { id: 'TST-1' },
+      body: { question_id: 'q_1', text: 'Yes' },
+    }),
+  );
   fireEvent.click(screen.getByRole('button', { name: 'Confirm outcomes' }));
-  await waitFor(() => expect(api.answer).toHaveBeenCalledWith({ params: { id: 'TST-1' }, body: { question_id: 'q_2', option: 'Confirm outcomes' } }));
+  await waitFor(() =>
+    expect(api.answer).toHaveBeenCalledWith({
+      params: { id: 'TST-1' },
+      body: { question_id: 'q_2', option: 'Confirm outcomes' },
+    }),
+  );
   fireEvent.click(screen.getByRole('button', { name: 'Undo dec_1' }));
-  await waitFor(() => expect(api.withdraw).toHaveBeenCalledWith({ params: { id: 'dec_1' }, body: { reason: expect.any(String), expected_version: 2 } }));
+  await waitFor(() =>
+    expect(api.withdraw).toHaveBeenCalledWith({
+      params: { id: 'dec_1' },
+      body: { reason: expect.any(String), expected_version: 2 },
+    }),
+  );
 });
 
 it('scrolls to and highlights the message named by the URL', async () => {
@@ -181,13 +218,67 @@ it('scrolls to and highlights the message named by the URL', async () => {
   api.read.mockResolvedValue({
     chat: { ...chat, status: 'idle' },
     messages: [message('cm_2', 'agent', 'Later'), message('cm_1', 'owner', 'Target')],
-    cards: [], cards_next_after: null, next_before: null,
+    cards: [],
+    cards_next_after: null,
+    next_before: null,
   });
   show('/items/TST-1?tab=chat&message=cm_1');
   await screen.findByText('Target');
   await waitFor(() => expect(scroll).toHaveBeenCalled());
-  expect(document.querySelector('[data-message-id="cm_1"]')?.classList.contains('chat-message-highlight')).toBe(true);
+  expect(
+    document
+      .querySelector('[data-message-id="cm_1"]')
+      ?.classList.contains('chat-message-highlight'),
+  ).toBe(true);
   expect(document.getElementById('chat-message-cm_1')).toBeTruthy();
+});
+
+it('pages to an older source message before highlighting it', async () => {
+  const scroll = vi.fn();
+  Element.prototype.scrollIntoView = scroll;
+  api.read.mockResolvedValue({
+    chat: { ...chat, status: 'idle' },
+    messages: [message('cm_2', 'agent', 'Latest')],
+    cards: [],
+    cards_next_after: null,
+    next_before: 'cm_2',
+  });
+  api.page.mockResolvedValue({
+    messages: [message('cm_1', 'owner', 'Older target')],
+    cards: [],
+    cards_next_after: null,
+    next_before: null,
+  });
+  show('/items/TST-1?tab=chat&message=cm_1');
+  await screen.findByText('Older target');
+  await waitFor(() => expect(scroll).toHaveBeenCalled());
+  expect(api.page).toHaveBeenCalledWith({ params: { id: chat.id }, query: { before: 'cm_2' } });
+  expect(
+    document
+      .querySelector('[data-message-id="cm_1"]')
+      ?.classList.contains('chat-message-highlight'),
+  ).toBe(true);
+});
+
+it('loads another bounded card page without duplicating records', async () => {
+  api.read.mockResolvedValue({
+    chat: { ...chat, status: 'idle' },
+    messages: [message('cm_2', 'agent', 'Recorded'), message('cm_1', 'owner', 'My words')],
+    cards: [card('item', 'TST-2', 1)],
+    cards_next_after: 1,
+    next_before: null,
+  });
+  api.page.mockResolvedValue({
+    messages: [],
+    cards: [card('item', 'TST-2', 1), card('link', 'lnk_2', 2)],
+    cards_next_after: null,
+    next_before: null,
+  });
+  show();
+  fireEvent.click(await screen.findByRole('button', { name: 'Show more records' }));
+  await waitFor(() => expect(document.querySelectorAll('[data-card-kind]')).toHaveLength(2));
+  expect(api.page).toHaveBeenCalledWith({ params: { id: chat.id }, query: { cards_after: 1 } });
+  expect(screen.queryByRole('button', { name: 'Show more records' })).toBeNull();
 });
 
 afterEach(() => {

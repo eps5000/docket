@@ -19,12 +19,14 @@ import {
   useRef,
   useState,
 } from 'react';
+import { useLocation } from 'react-router';
 import { apiClient } from '../../app/queryClient';
 import { Button, ErrorState, Skeleton } from '../../components/kit';
 import { queryKeys } from '../../lib/api';
 import { handleMutationError, toastSuccess } from '../../lib/undo';
 import { AgentPicker } from './AgentPicker';
 import { ChatStatus } from './ChatStatus';
+import { ChatCards, type ChatCard } from './ChatCards';
 import { useRunnerExpiry } from './useRunnerExpiry';
 import './chats.css';
 
@@ -85,19 +87,39 @@ function retainLatest(previous: ChatRead | undefined, next: ChatRead): ChatRead 
   if (previous.chat.version > next.chat.version) return previous;
   const byId = new Map(previous.messages.map((message) => [message.id, message]));
   for (const message of next.messages) byId.set(message.id, message);
-  return { ...next, messages: [...byId.values()].sort((a, b) => compareMessages(b, a)) };
+  const cards = new Map(
+    (previous.cards ?? []).map((card) => [`${card.turn_id}:${card.kind}:${card.record_id}`, card]),
+  );
+  for (const card of next.cards ?? [])
+    cards.set(`${card.turn_id}:${card.kind}:${card.record_id}`, card);
+  return {
+    ...next,
+    messages: [...byId.values()].sort((a, b) => compareMessages(b, a)),
+    cards: [...cards.values()].sort((a, b) => a.event_seq - b.event_seq),
+  };
 }
 
 const StoredMessageContext = createContext(new Map<string, Message>());
+const RecordCardsContext = createContext<{
+  byMessage: Map<string, ChatCard[]>;
+  messages: Message[];
+  chat: ChatRead['chat'];
+  target: string | null;
+} | null>(null);
 
 function ChatMessageRow() {
   const id = useAuiState((state) => state.message.id);
   const role = useAuiState((state) => state.message.role);
   const stored = useContext(StoredMessageContext).get(id);
+  const records = useContext(RecordCardsContext);
   const author = stored?.author === 'docket' ? 'Docket' : role === 'user' ? 'You' : 'Docket agent';
   const when = stored?.created_at ? new Date(stored.created_at) : null;
   return (
-    <MessagePrimitive.Root className={`chat-message chat-message-${role}`} data-message-id={id}>
+    <MessagePrimitive.Root
+      id={`chat-message-${id}`}
+      className={`chat-message chat-message-${role}${records?.target === id ? ' chat-message-highlight' : ''}`}
+      data-message-id={id}
+    >
       <span className="chat-message-author">{author}</span>
       {when && Number.isFinite(when.valueOf()) && (
         <time className="chat-message-time" dateTime={stored!.created_at}>
@@ -105,6 +127,13 @@ function ChatMessageRow() {
         </time>
       )}
       <MessagePrimitive.Parts />
+      {records && (
+        <ChatCards
+          cards={records.byMessage.get(id) ?? []}
+          messages={records.messages}
+          chat={records.chat}
+        />
+      )}
     </MessagePrimitive.Root>
   );
 }
@@ -171,8 +200,15 @@ function ChatComposer({
 /** T9's Advisor panel can reuse this same stored-message thread with its own read route. */
 export function ChatThread({ read, readOnly = false }: { read: ChatRead; readOnly?: boolean }) {
   const client = useQueryClient();
+  const location = useLocation();
+  const requestedMessage = new URLSearchParams(location.search).get('message');
+  const target =
+    requestedMessage && /^cm_[A-Za-z0-9]+$/.test(requestedMessage) ? requestedMessage : null;
   const viewRef = useRef<HTMLElement>(null);
   const [older, setOlder] = useState<Message[]>([]);
+  const [extraCards, setExtraCards] = useState<ChatCard[]>([]);
+  const [cardCursor, setCardCursor] = useState<number | null | undefined>();
+  const [loadingCards, setLoadingCards] = useState(false);
   const [cursor, setCursor] = useState<string | null | undefined>();
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
@@ -227,6 +263,28 @@ export function ChatThread({ read, readOnly = false }: { read: ChatRead; readOnl
     // DKT-424 orders by created_at DESC, id DESC; the transcript is ascending.
     return [...byId.values()].sort(compareMessages);
   }, [older, read.messages]);
+  const cards = useMemo(() => {
+    const byRecord = new Map<string, ChatCard>();
+    for (const card of [...(read.cards ?? []), ...extraCards])
+      byRecord.set(`${card.turn_id}:${card.kind}:${card.record_id}`, card);
+    return [...byRecord.values()].sort((a, b) => a.event_seq - b.event_seq);
+  }, [extraCards, read.cards]);
+  const recordPlacement = useMemo(() => {
+    const byMessage = new Map<string, ChatCard[]>();
+    const orphan: ChatCard[] = [];
+    for (const card of cards) {
+      const agentMessage = [...messages]
+        .reverse()
+        .find((message) => message.turn_id === card.turn_id && message.author === 'agent');
+      const attachment =
+        agentMessage ??
+        messages.find((message) => message.id === card.source_message_id) ??
+        [...messages].reverse().find((message) => message.turn_id === card.turn_id);
+      if (attachment) byMessage.set(attachment.id, [...(byMessage.get(attachment.id) ?? []), card]);
+      else orphan.push(card);
+    }
+    return { byMessage, orphan };
+  }, [cards, messages]);
   useEffect(() => {
     if (!status?.unread_count || !status.latest_agent_message_id) return;
     // The status read can race ahead of the transcript read. Only a reply
@@ -423,6 +481,58 @@ export function ChatThread({ read, readOnly = false }: { read: ChatRead; readOnl
       throw cause;
     }
   }, [before, chat.id]);
+  const loadingTarget = useRef(false);
+  const scrolledTarget = useRef<string | null>(null);
+  useEffect(() => {
+    if (!target) {
+      scrolledTarget.current = null;
+      return;
+    }
+    const scrollToTarget = () => {
+      const element = document.getElementById(`chat-message-${target}`);
+      if (!element) return false;
+      if (scrolledTarget.current !== target) {
+        element.scrollIntoView?.({ block: 'center' });
+        scrolledTarget.current = target;
+      }
+      return true;
+    };
+    if (scrollToTarget()) return;
+    if (messages.some((message) => message.id === target)) {
+      // assistant-ui commits its external-store rows after the parent render.
+      const log = viewRef.current?.querySelector('.chat-log');
+      if (!log) return;
+      const observer = new MutationObserver(() => {
+        if (scrollToTarget()) observer.disconnect();
+      });
+      observer.observe(log, { childList: true, subtree: true });
+      return () => observer.disconnect();
+    }
+    if (!before || loadingTarget.current) return;
+    loadingTarget.current = true;
+    void loadEarlier()
+      .catch(() => undefined)
+      .finally(() => {
+        loadingTarget.current = false;
+      });
+  }, [before, loadEarlier, messages, target]);
+  const moreCards = cardCursor === undefined ? read.cards_next_after : cardCursor;
+  const loadMoreCards = async () => {
+    if (!moreCards || loadingCards) return;
+    setLoadingCards(true);
+    try {
+      const page = await apiClient['chats.messages']({
+        params: { id: chat.id },
+        query: { cards_after: moreCards },
+      });
+      setExtraCards((current) => [...current, ...page.cards]);
+      setCardCursor(page.cards_next_after);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not load more records.');
+    } finally {
+      setLoadingCards(false);
+    }
+  };
 
   const runtime = useExternalStoreRuntime<Message>({
     messages,
@@ -472,61 +582,70 @@ export function ChatThread({ read, readOnly = false }: { read: ChatRead; readOnl
   return (
     <AssistantRuntimeProvider runtime={runtime}>
       <StoredMessageContext.Provider value={messageById}>
-        <section
-          ref={viewRef}
-          className={`chat-view${chat.scope === 'epic' ? ' chat-view-epic' : ''}`}
-          aria-label={chat.scope === 'advisor' ? 'Advisor chat' : 'Epic chat'}
-        >
-          <header className="chat-heading">
-            <h2>Chat with the {role}</h2>
-            {status && (
-              <>
-                <ChatStatus chat={status.chat} role={role} runnerRunning={!!status.runner} />
-                <AgentPicker
-                  agents={workingAgents}
-                  value={selectedAgent}
-                  empty={chat.status === 'empty'}
-                  disabled={closed || pending}
-                  onChange={(agent) => void selectAgent(agent)}
+        <RecordCardsContext.Provider value={{ ...recordPlacement, messages, chat, target }}>
+          <section
+            ref={viewRef}
+            className={`chat-view${chat.scope === 'epic' ? ' chat-view-epic' : ''}`}
+            aria-label={chat.scope === 'advisor' ? 'Advisor chat' : 'Epic chat'}
+          >
+            <header className="chat-heading">
+              <h2>Chat with the {role}</h2>
+              {status && (
+                <>
+                  <ChatStatus chat={status.chat} role={role} runnerRunning={!!status.runner} />
+                  <AgentPicker
+                    agents={workingAgents}
+                    value={selectedAgent}
+                    empty={chat.status === 'empty'}
+                    disabled={closed || pending}
+                    onChange={(agent) => void selectAgent(agent)}
+                  />
+                </>
+              )}
+            </header>
+            <ThreadPrimitive.Root className="chat-thread">
+              <ThreadPrimitive.Viewport
+                className="chat-log"
+                role="region"
+                aria-label="Chat messages"
+                tabIndex={0}
+                aria-live="polite"
+              >
+                <ThreadPrimitive.LoadEarlier className="btn">
+                  Show earlier messages
+                </ThreadPrimitive.LoadEarlier>
+                {messages.length === 0 && (
+                  <p className="chat-empty">Start a chat with the {role}.</p>
+                )}
+                <ThreadPrimitive.Messages
+                  components={{ UserMessage: ChatMessageRow, AssistantMessage: ChatMessageRow }}
                 />
-              </>
-            )}
-          </header>
-          <ThreadPrimitive.Root className="chat-thread">
-            <ThreadPrimitive.Viewport
-              className="chat-log"
-              role="region"
-              aria-label="Chat messages"
-              tabIndex={0}
-              aria-live="polite"
-            >
-              <ThreadPrimitive.LoadEarlier className="btn">
-                Show earlier messages
-              </ThreadPrimitive.LoadEarlier>
-              {messages.length === 0 && <p className="chat-empty">Start a chat with the {role}.</p>}
-              <ThreadPrimitive.Messages
-                components={{ UserMessage: ChatMessageRow, AssistantMessage: ChatMessageRow }}
-              />
-              {/* DKT-435 adds linked record cards beside their stored messages. */}
-            </ThreadPrimitive.Viewport>
-            {error && (
-              <p className="chat-error" role="alert">
-                {error}
-              </p>
-            )}
-            {closed ? (
-              <p className="chat-closed">This epic’s chat is read only.</p>
-            ) : (
-              <ChatComposer
-                role={role}
-                running={stoppable}
-                pending={pending}
-                send={send}
-                stop={stop}
-              />
-            )}
-          </ThreadPrimitive.Root>
-        </section>
+                <ChatCards cards={recordPlacement.orphan} messages={messages} chat={chat} />
+                {moreCards && (
+                  <Button size="sm" disabled={loadingCards} onClick={() => void loadMoreCards()}>
+                    Show more records
+                  </Button>
+                )}
+              </ThreadPrimitive.Viewport>
+              {error && (
+                <p className="chat-error" role="alert">
+                  {error}
+                </p>
+              )}
+              {closed ? (
+                <p className="chat-closed">This epic’s chat is read only.</p>
+              ) : (
+                <ChatComposer
+                  role={role}
+                  running={stoppable}
+                  pending={pending}
+                  send={send}
+                  stop={stop}
+                />
+              )}
+            </ThreadPrimitive.Root>
+          </section>
+        </RecordCardsContext.Provider>
       </StoredMessageContext.Provider>
     </AssistantRuntimeProvider>
   );
