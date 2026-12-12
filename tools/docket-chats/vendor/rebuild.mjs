@@ -43,11 +43,14 @@ try {
     legalComments: 'none',
   });
   stop();
-  execFileSync(
-    process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm',
-    ['exec', 'prettier', '--write', join(here, 'acp-sdk.mjs')],
-    { stdio: 'inherit', shell: process.platform === 'win32' },
-  );
+  // The generated minified line needs two formatting passes to reach Prettier's fixed point.
+  for (let pass = 0; pass < 2; pass++) {
+    execFileSync(
+      process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm',
+      ['exec', 'prettier', '--write', join(here, 'acp-sdk.mjs')],
+      { stdio: 'inherit', shell: process.platform === 'win32' },
+    );
+  }
   const sdk = join(temporary, 'node_modules', '@agentclientprotocol', 'sdk');
   await writeFile(join(here, 'LICENSE'), await readFile(join(sdk, 'LICENSE')));
 } finally {

@@ -55,6 +55,8 @@ test('new chat gets latest main; later turns preserve the agent-owned worktree',
   assert.equal(await ensure(turn), target);
   assert.equal((await git(target, 'rev-parse', 'HEAD')).stdout.trim(), before);
   assert.equal(await readFile(join(target, 'agent-note.md'), 'utf8'), 'agent work\n');
+  await git(repository, 'remote', 'set-url', 'origin', join(home, 'missing-origin.git'));
+  assert.equal(await ensure(turn), target);
   const outside = join(home, 'outside');
   await mkdir(outside);
   await symlink(
@@ -63,4 +65,6 @@ test('new chat gets latest main; later turns preserve the agent-owned worktree',
     process.platform === 'win32' ? 'junction' : 'dir',
   );
   await assert.rejects(ensure({ scope: 'epic', item_id: 'DKT-2' }), /symlink|outside/i);
+  const beforeGit = createWorktree({ repository: join(home, 'missing-repository'), chatsFolder });
+  await assert.rejects(beforeGit({ scope: 'epic', item_id: 'DKT-2' }), /symlink|outside/i);
 });

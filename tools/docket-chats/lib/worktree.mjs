@@ -1,5 +1,5 @@
-import { mkdir, stat } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
+import { lstat, mkdir, realpath } from 'node:fs/promises';
+import { isAbsolute, join, relative, resolve } from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 
@@ -16,18 +16,25 @@ export function createWorktree({ repository, chatsFolder }) {
     const target = resolve(chatsFolder, name);
     if (target !== join(resolve(chatsFolder), name)) throw new Error('Invalid chat worktree path');
     await mkdir(chatsFolder, { recursive: true });
-    await git(repository, 'fetch', 'origin', 'main');
+    const folderInfo = await lstat(chatsFolder);
+    if (folderInfo.isSymbolicLink()) throw new Error('Chats folder symlink is not allowed');
+    const canonicalFolder = await realpath(chatsFolder);
     let exists = false;
     try {
-      exists = (await stat(target)).isDirectory();
+      const targetInfo = await lstat(target);
+      if (targetInfo.isSymbolicLink()) throw new Error('Chat worktree symlink is not allowed');
+      if (!targetInfo.isDirectory()) throw new Error('Chat worktree path is not a directory');
+      const canonicalTarget = await realpath(target);
+      const inside = relative(canonicalFolder, canonicalTarget);
+      if (!inside || inside.startsWith('..') || isAbsolute(inside))
+        throw new Error('Chat worktree is outside chats folder');
+      exists = true;
     } catch (error) {
       if (error.code !== 'ENOENT') throw error;
     }
-    if (!exists) await git(repository, 'worktree', 'add', '--detach', target, 'origin/main');
-    else {
-      await git(target, 'fetch', 'origin', 'main');
-      await git(target, 'merge', '--ff-only', 'origin/main');
-    }
+    if (exists) return target;
+    await git(repository, 'fetch', 'origin', 'main');
+    await git(repository, 'worktree', 'add', '--detach', target, 'origin/main');
     return target;
   };
 }

@@ -47,7 +47,7 @@ async function handle(message) {
           writeSession();
         }
       }
-      if (['finish_run', 'release_lead'].includes(message.params?.name)) {
+      if (!result.isError && ['finish_run', 'release_lead'].includes(message.params?.name)) {
         runIds.delete(message.params?.arguments?.run_id);
         writeSession();
       }
@@ -70,9 +70,13 @@ input.on('line', (line) => {
     await handle(message);
   });
 });
+const heartbeatMs =
+  process.env.NODE_ENV === 'test' && Number(process.env.DOCKET_CHATS_TEST_HEARTBEAT_MS) > 0
+    ? Number(process.env.DOCKET_CHATS_TEST_HEARTBEAT_MS)
+    : 600_000;
 const timer = setInterval(() => {
   for (const runId of runIds) void client.call('heartbeat', { run_id: runId }).catch(() => {});
-}, 600_000);
+}, heartbeatMs);
 input.on('close', () => {
   clearInterval(timer);
   void client.close();

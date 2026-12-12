@@ -6073,15 +6073,13 @@ var ve = S([re(), c()]).nullable(),
   wf = l({
     protocolVersion: bu,
     agentCapabilities: a(
-      _f
-        .optional()
-        .default({
-          loadSession: !1,
-          promptCapabilities: { image: !1, audio: !1, embeddedContext: !1 },
-          mcpCapabilities: { http: !1, sse: !1 },
-          sessionCapabilities: {},
-          auth: {},
-        }),
+      _f.optional().default({
+        loadSession: !1,
+        promptCapabilities: { image: !1, audio: !1, embeddedContext: !1 },
+        mcpCapabilities: { http: !1, sse: !1 },
+        sessionCapabilities: {},
+        auth: {},
+      }),
       () => ({
         loadSession: !1,
         promptCapabilities: { image: !1, audio: !1, embeddedContext: !1 },

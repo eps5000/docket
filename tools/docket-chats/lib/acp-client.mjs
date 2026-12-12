@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process';
 import { Readable, Writable } from 'node:stream';
+import { once } from 'node:events';
 import { client, methods, ndJsonStream, PROTOCOL_VERSION } from '../vendor/acp-sdk.mjs';
 
 function plainUpdate(update) {
@@ -13,6 +14,15 @@ function plainUpdate(update) {
   if (update.sessionUpdate === 'usage_update')
     return { usage: { used: update.used, size: update.size, cost: update.cost ?? null } };
   return null;
+}
+
+export async function closeAgentProcess(connection, child) {
+  connection.close();
+  if (child.exitCode !== null || child.signalCode !== null) return;
+  const exited = once(child, 'exit');
+  if (child.exitCode !== null || child.signalCode !== null) return;
+  child.kill();
+  await exited;
 }
 
 export async function startAgent(config, cwd, onUpdate, permissionPolicy = () => false) {
@@ -81,13 +91,8 @@ export async function startAgent(config, cwd, onUpdate, permissionPolicy = () =>
       return connection.agent.request(methods.agent.session.prompt, params);
     },
     async close() {
-      connection.close();
-      if (child.exitCode === null) {
-        const exited = new Promise((resolve) => child.once('exit', resolve));
-        child.kill();
-        await exited;
-      }
+      await closeAgentProcess(connection, child);
     },
-    alive: () => child.exitCode === null && !connection.signal.aborted,
+    alive: () => child.exitCode === null && child.signalCode === null && !connection.signal.aborted,
   };
 }

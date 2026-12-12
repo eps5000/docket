@@ -91,12 +91,18 @@ export function createRunner(options) {
     let pending = [];
     let lastPost = -Infinity;
     let outputChain = Promise.resolve();
+    let outputFailure = null;
     let usage = null;
     let sessionId = null;
     function enqueue(value) {
+      if (outputFailure) return;
       if (value.usage) usage = value.usage;
       if (value.text) pending.push(value);
-      if (pending.length) outputChain = outputChain.then(flush);
+      if (pending.length)
+        outputChain = outputChain.then(flush).catch((error) => {
+          outputFailure = error;
+          pending = [];
+        });
     }
     async function flush() {
       if (!pending.length) return;
@@ -254,6 +260,10 @@ export function createRunner(options) {
       if (entry && !entry.agent.alive()) await closeEntry(turn.chat_id, entry);
     }
     await outputChain;
+    if (outputFailure) {
+      outcome = 'failed';
+      reason = 'Docket refused streamed output';
+    }
     await retry(() =>
       docket.finish(turn.id, {
         outcome,
