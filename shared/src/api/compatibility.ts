@@ -146,7 +146,19 @@ export const API_COMPATIBILITY_HISTORY: readonly {
   },
   {
     version: 1,
-    digest: 'e1728cba4ded4fb032d47eae58e365d742d11c1cd53edfc09655dc58716bc28d',
+    digest: 'e9229b215e2c8ab37c5e749756a8413bb98f98641869a5b3d0ed4f56a3df0abc',
+    compatible_reason:
+      'DKT-429 adds paged record cards to chat reads, an optional card cursor on message reads, and verified chat source fields on owner REST decision reads. Existing requests and fields retain their meaning; older clients ignore the additions. MCP fields are unchanged.',
+  },
+  {
+    version: 1,
+    digest: '0fd106bcfddb15ba7ab0044ebf3aa17ee4e317b4be1f81fb2c719b471d59ea3e',
+    compatible_reason:
+      'DKT-441 adds owner worker machine, settings and hold routes plus worker.updated stream vocabulary. Existing routes and requests retain their meaning; old clients do not call the new routes and refresh fully for an unknown event.',
+  },
+  {
+    version: 1,
+    digest: '839a379fab9c25767c4686071fa31b8860bd989c78ebf3cadf797340646c95e2',
     compatible_reason:
       'DKT-406 adds an optional stalled string to Roadmap rows and a stalled_chain problem kind. The epic roll-up stalled member was already optional. Existing owner actions, badge counts and older route fields retain their meaning.',
   },

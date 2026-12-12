@@ -2,7 +2,7 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { ToolError } from '@docket/shared';
 import type { ReadContext } from './contracts.js';
-import type { WriteContext } from './write.js';
+import { registerChatSession, unregisterChatSession, type WriteContext } from './write.js';
 import { newId } from './ids.js';
 import { sanitizeAgentText, type ChatRow, type ChatTurn } from './chats.js';
 
@@ -329,6 +329,7 @@ export const chatTurnsService = {
           currentStatus(w, old.chat_id) === 'idle' ? 'interrupted' : currentStatus(w, old.chat_id),
       });
       event(w, parent, old, turn(w, old.id), 'Chat turn lease expired');
+      unregisterChatSession(w.db, old.mcp_session_id, w.now);
     }
     return expired.length;
   },
@@ -425,8 +426,10 @@ export const chatTurnsService = {
       old.agent === input.agent &&
       parent.agent_session_id === input.agent_session_id &&
       parent.session_agent === input.agent
-    )
+    ) {
+      registerChatSession(w.db, input.mcp_session_id);
       return { registered: true };
+    }
     w.update('chat_turns', id, {
       mcp_session_id: input.mcp_session_id,
       agent: input.agent,
@@ -437,6 +440,9 @@ export const chatTurnsService = {
       session_agent: input.agent,
     });
     event(w, parent, old, turn(w, id), 'Chat turn session registered');
+    registerChatSession(w.db, input.mcp_session_id);
+    if (old.mcp_session_id !== input.mcp_session_id)
+      unregisterChatSession(w.db, old.mcp_session_id, w.now);
     return { registered: true };
   },
   output(
@@ -535,6 +541,7 @@ export const chatTurnsService = {
     const status = currentStatus(w, old.chat_id);
     w.update('chats', old.chat_id, { status: status === 'idle' ? state : status });
     event(w, parent, old, turn(w, id), 'Chat turn finished');
+    unregisterChatSession(w.db, old.mcp_session_id, w.now);
     return { state };
   },
   retry(w: WriteContext, chatId: string, id: string, expectedVersion: number) {

@@ -1,0 +1,204 @@
+/** Bounded record cards projected from events attributed to a chat turn. */
+import type { ReadContext } from './contracts.js';
+
+export interface ChatCard {
+  kind: 'decision' | 'question' | 'planning_form' | 'owner_step' | 'document' | 'item' | 'link';
+  record_id: string;
+  title: string;
+  href: string;
+  source_message_id: string | null;
+  turn_id: string;
+  event_seq: number;
+}
+
+interface TaggedEvent {
+  seq: number;
+  type: string;
+  summary: string;
+  item_id: string | null;
+  data: string;
+  turn_id: string;
+}
+
+const PAGE = 50;
+const itemHref = (id: string) => `/items/${encodeURIComponent(id)}`;
+const decisionHref = (decision: DecisionMeta) => {
+  const scope = decision.scope_id;
+  if ((decision.scope_kind === 'epic' || decision.scope_kind === 'item') && scope)
+    return `${itemHref(scope)}?tab=details`;
+  if (decision.scope_kind === 'label' && scope)
+    return `/labels/${encodeURIComponent(decision.project_key)}/${encodeURIComponent(scope)}`;
+  return `/projects/${encodeURIComponent(decision.project_key)}/decisions?decision=${encodeURIComponent(decision.id)}`;
+};
+
+type Meta = { id: string; title: string; project_key: string };
+type DecisionMeta = Meta & { scope_kind: string; scope_id: string | null };
+type QuestionMeta = { id: string; title: string; item_id: string; form: string | null };
+type DocumentMeta = { id: string; title: string; item_id: string | null };
+
+function ids(rows: TaggedEvent[], type: string, key: string): string[] {
+  const values = rows
+    .filter((row) => row.type === type)
+    .map((row) => {
+      const data = JSON.parse(row.data) as Record<string, unknown>;
+      return typeof data[key] === 'string' ? data[key] : null;
+    });
+  return [...new Set(values.filter((value): value is string => value !== null))];
+}
+
+function mapRows<T extends { id: string }>(rows: T[]): Map<string, T> {
+  return new Map(rows.map((row) => [row.id, row]));
+}
+
+/** One bounded event page, with metadata fetched in a fixed number of queries. */
+export function cardsForChat(
+  r: ReadContext,
+  chatId: string,
+  after = 0,
+): { cards: ChatCard[]; cards_next_after: number | null } {
+  const rows = r.db.sqlite
+    .prepare(
+      `SELECT e.seq, e.type, e.summary, e.item_id, e.data,
+       c.turn_id
+     FROM chat_record_events c JOIN events e ON e.seq = c.event_seq
+     WHERE c.chat_id = ? AND c.event_seq > ?
+     ORDER BY c.event_seq LIMIT ?`,
+    )
+    .all(chatId, after, PAGE + 1) as TaggedEvent[];
+  const page = rows.slice(0, PAGE);
+  const next = rows.length > PAGE ? page[PAGE - 1]!.seq : null;
+  if (!page.length) return { cards: [], cards_next_after: null };
+
+  const decisions = mapRows(
+    r.db.sqlite
+      .prepare(
+        `SELECT d.id, d.title, d.project_key, d.scope_kind, d.scope_id FROM decision_records d
+     JOIN projects p ON p.key = d.project_key AND p.deleted_at IS NULL
+     WHERE d.id IN (SELECT value FROM json_each(?))`,
+      )
+      .all(JSON.stringify(ids(page, 'decision.published', 'decision_id'))) as DecisionMeta[],
+  );
+  const questions = mapRows(
+    r.db.sqlite
+      .prepare(
+        `SELECT q.id, q.text AS title, q.item_id, q.form FROM questions q
+     JOIN items i ON i.id = q.item_id JOIN projects p ON p.key = i.project_key
+     WHERE p.deleted_at IS NULL AND q.id IN (SELECT value FROM json_each(?))`,
+      )
+      .all(JSON.stringify(ids(page, 'question.asked', 'question_id'))) as QuestionMeta[],
+  );
+  const documents = mapRows(
+    r.db.sqlite
+      .prepare(
+        `SELECT d.id, d.name AS title, d.item_id FROM documents d
+     JOIN projects p ON p.key = d.project_key AND p.deleted_at IS NULL
+     WHERE d.id IN (SELECT value FROM json_each(?))`,
+      )
+      .all(JSON.stringify(ids(page, 'document.added', 'document_id'))) as DocumentMeta[],
+  );
+  const itemIds = [
+    ...new Set(
+      page.flatMap((row) => {
+        const data = JSON.parse(row.data) as Record<string, unknown>;
+        const target = row.type === 'link.added' && typeof data.to === 'string' ? data.to : null;
+        return [row.item_id, target].filter((id): id is string => !!id);
+      }),
+    ),
+  ];
+  const items = mapRows(
+    r.db.sqlite
+      .prepare(
+        `SELECT i.id, i.title, i.project_key FROM items i
+     JOIN projects p ON p.key = i.project_key AND p.deleted_at IS NULL
+     WHERE i.id IN (SELECT value FROM json_each(?))`,
+      )
+      .all(JSON.stringify(itemIds)) as Meta[],
+  );
+
+  const byRecord = new Map<string, ChatCard>();
+  for (const row of page) {
+    const data = JSON.parse(row.data) as Record<string, unknown>;
+    const id = (key: string) => (typeof data[key] === 'string' ? (data[key] as string) : null);
+    const source = id('chat_message');
+    let card: ChatCard | null = null;
+    const base = { source_message_id: source, turn_id: row.turn_id, event_seq: row.seq };
+    const decision = decisions.get(id('decision_id') ?? '');
+    const question = questions.get(id('question_id') ?? '');
+    const document = documents.get(id('document_id') ?? '');
+    const item = items.get(row.item_id ?? '');
+    if (row.type === 'decision.published' && decision)
+      card = {
+        ...base,
+        kind: 'decision',
+        record_id: decision.id,
+        title: decision.title,
+        href: decisionHref(decision),
+      };
+    else if (row.type === 'question.asked' && question) {
+      const form = question.form
+        ? (JSON.parse(question.form) as { form?: { kind?: string } })
+        : null;
+      card = {
+        ...base,
+        kind:
+          form?.form?.kind === 'confirm_outcomes' || form?.form?.kind === 'approve_planning_set'
+            ? 'planning_form'
+            : 'question',
+        record_id: question.id,
+        title: question.title,
+        href: itemHref(question.item_id),
+      };
+    } else if (row.type === 'document.added' && document) {
+      const version = id('document_version_id');
+      card = {
+        ...base,
+        kind: 'document',
+        record_id: document.id,
+        title: document.title,
+        href: version
+          ? `/documents/${encodeURIComponent(version)}/view?name=${encodeURIComponent(document.title)}`
+          : document.item_id
+            ? itemHref(document.item_id)
+            : '/',
+      };
+    } else if (row.type === 'link.added' && id('link_id')) {
+      const from = id('from');
+      const to = id('to');
+      const target = items.get(to ?? '');
+      if (target)
+        card = {
+          ...base,
+          kind: 'link',
+          record_id: id('link_id')!,
+          title: from && to ? `${from} → ${to}` : row.summary,
+          href: itemHref(target.id),
+        };
+    } else if (
+      row.type === 'item.updated' &&
+      item &&
+      data.changed &&
+      typeof data.changed === 'object' &&
+      'owner_steps' in data.changed
+    )
+      card = {
+        ...base,
+        kind: 'owner_step',
+        record_id: item.id,
+        title: `Owner step on ${item.id}`,
+        href: itemHref(item.id),
+      };
+    else if ((row.type === 'item.created' || row.type === 'item.updated') && item)
+      card = {
+        ...base,
+        kind: 'item',
+        record_id: item.id,
+        title: item.title,
+        href: itemHref(item.id),
+      };
+    if (card) byRecord.set(`${row.turn_id}:${card.kind}:${card.record_id}`, card);
+  }
+  return {
+    cards: [...byRecord.values()].sort((a, b) => a.event_seq - b.event_seq),
+    cards_next_after: next,
+  };
+}

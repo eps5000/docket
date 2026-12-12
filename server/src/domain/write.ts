@@ -50,6 +50,70 @@ export interface Actor {
   via?: OwnerVia;
 }
 
+// MCP sessions are process-local. A restarted server cannot receive events from
+// a prior transport session, so registrations need no database warm-up.
+const activeChatSessions = new WeakMap<Db, Set<string>>();
+export function registerChatSession(db: Db, sessionId: string): void {
+  const active = activeChatSessions.get(db) ?? new Set<string>();
+  active.add(sessionId);
+  activeChatSessions.set(db, active);
+}
+export function unregisterChatSession(db: Db, sessionId: string | null, now: string): void {
+  if (!sessionId) return;
+  const stillRunning = db.sqlite
+    .prepare(
+      "SELECT 1 FROM chat_turns WHERE mcp_session_id = ? AND state = 'running' AND lease_until > ? LIMIT 1",
+    )
+    .get(sessionId, now);
+  if (!stillRunning) activeChatSessions.get(db)?.delete(sessionId);
+}
+
+/** Resolve the bridge session inside the same transaction as the event write. */
+export function runningChatTurn(
+  db: Db,
+  actor: Actor,
+  now: string,
+): { id: string; chat_id: string; message_id: string | null } | null {
+  if (actor.kind !== 'agent' || !actor.session_id) return null;
+  if (!activeChatSessions.get(db)?.has(actor.session_id)) return null;
+  const rows = db.sqlite
+    .prepare(
+      `SELECT id, chat_id, trigger_json FROM chat_turns
+       WHERE mcp_session_id = ? AND state = 'running' AND lease_until > ? LIMIT 2`,
+    )
+    .all(actor.session_id, now) as { id: string; chat_id: string; trigger_json: string }[];
+  // A bridge session accidentally registered to two turns cannot safely attribute either.
+  if (rows.length !== 1) return null;
+  const turn = rows[0]!;
+  const triggers = JSON.parse(turn.trigger_json) as { type?: string; message_id?: string }[];
+  const message = triggers.find((trigger) => {
+    if (trigger.type !== 'owner_message' || !trigger.message_id) return false;
+    return !!db.sqlite
+      .prepare(
+        "SELECT 1 FROM chat_messages WHERE id = ? AND chat_id = ? AND turn_id = ? AND author = 'owner'",
+      )
+      .get(trigger.message_id, turn.chat_id, turn.id);
+  });
+  return { id: turn.id, chat_id: turn.chat_id, message_id: message?.message_id ?? null };
+}
+
+/** A prior or current owner message in this turn's chat; queued future turns do not count. */
+export function ownerMessageInChat(
+  db: Db,
+  turn: { id: string; chat_id: string },
+  messageId: string,
+): boolean {
+  return !!db.sqlite
+    .prepare(
+      `SELECT 1 FROM chat_messages source
+     JOIN chat_turns source_turn ON source_turn.id = source.turn_id
+     JOIN chat_turns current_turn ON current_turn.id = ?
+     WHERE source.id = ? AND source.chat_id = ? AND source.author = 'owner'
+       AND source_turn.rowid <= current_turn.rowid`,
+    )
+    .get(turn.id, messageId, turn.chat_id);
+}
+
 /**
  * How an owner mutation reached the API (owner decision 32; BUILD_SPEC §3):
  * from the browser UI, or from a script, with the first token of its user
@@ -502,8 +566,22 @@ class Context implements WriteContext {
     // Decision 32: an owner event records how the owner made it (browser, or a script and its agent).
     const via = this.actor.kind === 'owner' ? this.actor.via : undefined;
     const roadmap = input.item_id ? this.roadmapChanges.get(input.item_id) : undefined;
+    const chatTurn = runningChatTurn(this.db, this.actor, this.now);
+    const inputData = { ...(input.data ?? {}) };
+    const requestedMessage = inputData.chat_message;
+    delete inputData.chat_turn;
+    delete inputData.chat_message;
+    const sourceMessage =
+      chatTurn &&
+      typeof requestedMessage === 'string' &&
+      ownerMessageInChat(this.db, chatTurn, requestedMessage)
+        ? requestedMessage
+        : chatTurn?.message_id;
     const data = {
-      ...(input.data ?? {}),
+      ...inputData,
+      ...(chatTurn
+        ? { chat_turn: chatTurn.id, ...(sourceMessage ? { chat_message: sourceMessage } : {}) }
+        : {}),
       ...(roadmap ? { roadmap } : {}),
       ...(session ? { onboarding_session: session } : {}),
       ...(via ? { via: via.via, ...(via.via === 'script' ? { user_agent: via.agent } : {}) } : {}),
@@ -531,6 +609,46 @@ class Context implements WriteContext {
         this.idempotencyKey,
       ) as { seq: number };
     this.seqs.push(row.seq);
+    if (chatTurn) {
+      const id = (key: string) =>
+        typeof inputData[key] === 'string' ? (inputData[key] as string) : null;
+      const record = (() => {
+        switch (input.type) {
+          case 'decision.published':
+            return { kind: 'decision', id: id('decision_id') };
+          case 'question.asked':
+            return { kind: 'question', id: id('question_id') };
+          case 'document.added':
+            return { kind: 'document', id: id('document_id') };
+          case 'item.created':
+            return { kind: 'item', id: input.item_id };
+          case 'item.updated':
+            return {
+              kind:
+                inputData.changed &&
+                typeof inputData.changed === 'object' &&
+                'owner_steps' in inputData.changed
+                  ? 'owner_step'
+                  : 'item',
+              id: input.item_id,
+            };
+          case 'link.added':
+            return { kind: 'link', id: id('link_id') };
+          default:
+            return null;
+        }
+      })();
+      if (record?.id) {
+        this.db.sqlite
+          .prepare(
+            `INSERT INTO chat_record_events (chat_id, turn_id, record_kind, record_id, event_seq)
+           VALUES (?, ?, ?, ?, ?)
+           ON CONFLICT(turn_id, record_kind, record_id)
+           DO UPDATE SET event_seq = excluded.event_seq`,
+          )
+          .run(chatTurn.chat_id, chatTurn.id, record.kind, record.id, row.seq);
+      }
+    }
     if (roadmap && input.item_id) this.roadmapChanges.delete(input.item_id);
     return row.seq;
   }

@@ -39,6 +39,7 @@ import type { ConditionalInput, ConditionalResult } from './conditional-wait.js'
 import type { createTaskBudgetStopService } from './task-budget-stop.js';
 import type { chatsService } from './chats.js';
 import type { chatTurnsService } from './chat-turns.js';
+import type { workerMachinesService } from './worker-machines.js';
 import {
   ToolError,
   type ActivityPhase,
@@ -76,6 +77,7 @@ import {
   type ProposalsResponse,
   type RestoreDriftResponse,
   type DecisionRecord,
+  type OwnerDecisionRead,
   type OwnerGrant,
   type EventRow,
   type Forecast,
@@ -1095,6 +1097,8 @@ export interface SubgraphService {
 
 /** Decision records (§5.14): authority from the actor; owner records are authoritative. */
 export interface DecisionsService {
+  /** Owner REST projection only; MCP decision records retain their existing shape. */
+  ownerRead(r: ReadContext, records: DecisionRecord[]): OwnerDecisionRead[];
   listGrants(r: ReadContext, itemId: string): OwnerGrant[];
   grantHistory(r: ReadContext, itemId: string, cursor?: string): ReturnType<typeof grantHistory>;
   confirmGrant(w: WriteContext, input: ConfirmGrantInput): OwnerGrant;
@@ -1347,6 +1351,7 @@ export interface EpicPlanningService {
 export interface Services {
   chats: typeof chatsService;
   chatTurns: typeof chatTurnsService;
+  workerMachines: typeof workerMachinesService;
   known: ReturnType<typeof createKnownService>;
   items: ItemsService;
   runs: RunsService;

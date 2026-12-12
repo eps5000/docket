@@ -10,6 +10,7 @@ import { createChecklistService } from './checklist.js';
 import { createContextService } from './context.js';
 import { chatsService } from './chats.js';
 import { chatTurnsService } from './chat-turns.js';
+import { workerMachinesService } from './worker-machines.js';
 import type { ServiceDeps, Services } from './contracts.js';
 import { createDecisionsService } from './decisions.js';
 import { createDiagnosticsService } from './diagnostics.js';
@@ -69,6 +70,7 @@ export function createServices(
   const services: Services = {
     chats: chatsService,
     chatTurns: chatTurnsService,
+    workerMachines: workerMachinesService,
     known: createKnownService(full),
     items: createItemsService(full),
     runs: createRunsService(full),

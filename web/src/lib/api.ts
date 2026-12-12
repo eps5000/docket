@@ -348,6 +348,7 @@ export const QUERY_FAMILIES = [
   'bootstrap',
   'needsYou',
   'work',
+  'workers',
   'burndown',
   'item',
   'review',
@@ -417,6 +418,7 @@ export const queryKeys = {
   usageItem: (id: string) => [ROOT, 'item', id, 'usage'] as const,
   usageSettings: () => [ROOT, 'settings', 'usage'] as const,
   work: (query: RouteQueryInput<'work.get'> = {}) => [ROOT, 'work', query] as const,
+  workers: () => [ROOT, 'workers'] as const,
   burndown: (query: RouteQueryInput<'burndown.get'> = {}) => [ROOT, 'burndown', query] as const,
   item: (id: string) => [ROOT, 'item', id] as const,
   /** Owner-only live successor candidates; refreshed with the item. */
@@ -506,6 +508,7 @@ const DECISIONS = ['decisions', 'item', 'labels', 'settings', 'needsYou', 'boots
  */
 export const INVALIDATION: Record<EventType, readonly QueryFamily[]> = {
   'chat.updated': ['chat'],
+  'worker.updated': ['workers', 'item'],
   'item.created': [...ITEM_VIEWS, 'bootstrap', 'settings'],
   'item.updated': [...ITEM_VIEWS, 'review'],
   // B41: a close's branch joins the item's reported branches (Shared changes).
@@ -672,6 +675,14 @@ export function keysForChange(change: StreamChange): QueryKey[] {
     return [...new Set(change.objects.filter((o) => o.kind === 'chat').map((o) => o.id))].map(
       (id) => queryKeys.chat(id),
     );
+  }
+  if (change.type === 'worker.updated') {
+    const ids = [...new Set(change.objects.filter((o) => o.kind === 'item').map((o) => o.id))];
+    return [
+      queryKeys.workers(),
+      ...ids.map((id) => queryKeys.item(id)),
+      ...(change.for_you ? [queryKeys.bootstrap(), queryKeys.needsYou()] : []),
+    ];
   }
   const families = new Set<QueryFamily>(INVALIDATION[change.type] ?? QUERY_FAMILIES);
   if (change.for_you) {

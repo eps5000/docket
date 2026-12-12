@@ -21,6 +21,7 @@ export type ApiMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
  * (decision 48, BUILD_SPEC §5.34).
  */
 export const API_GROUPS = [
+  'workers',
   'chats',
   'session',
   'read',

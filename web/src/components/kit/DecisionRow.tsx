@@ -1,9 +1,10 @@
 import { useId, useLayoutEffect, useRef, useState } from 'react';
-import type { DecisionRecord } from '@docket/shared';
+import type { OwnerDecisionRead } from '@docket/shared';
 import { formatDay, isoTitle } from '../../lib/format';
 import { Button } from './Button';
 import { Chip } from './Chip';
 import { DecisionAuthorityBadge } from './Badges';
+import { paths } from '../../lib/paths';
 
 /**
  * One decision record (UI_SPEC §6.3.5). A shell: title, text (2 lines, then
@@ -22,7 +23,7 @@ export function DecisionRow({
   onGrant,
   onSetBuild,
 }: {
-  record: DecisionRecord;
+  record: OwnerDecisionRead;
   /** False for read-only places (an inherited record shown on a ticket may still act; the caller decides). */
   canAct: boolean;
   /** "Project", "◆ Epic name", "#label", "This item" (ticket Details, where records are inherited). */
@@ -60,6 +61,11 @@ export function DecisionRow({
           authority={record.authority}
           agent={record.authority === 'agent' ? record.author : undefined}
         />
+        {record.chat_provenance && (
+          <a className="src" href={paths.chatMessage(record.chat_provenance)}>
+            From your chat message
+          </a>
+        )}
         {record.authority === 'owner' && (
           <span className="src">
             {record.source_event_seq == null
