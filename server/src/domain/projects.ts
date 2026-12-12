@@ -289,6 +289,13 @@ export function createProjectsService(deps: ServiceDeps): ProjectsService {
           details: { fields: { confirm_key: `must be ${row.key}` } },
         });
       }
+      const activeWorker = sql
+        .prepare(
+          "SELECT 1 FROM dispatches WHERE project_key = ? AND state NOT IN ('ended','lost') LIMIT 1",
+        )
+        .get(row.key);
+      if (activeWorker)
+        throw new ToolError('conflict', `Stop ${row.key}'s workers before deleting the project.`);
       const n = (q: string) => (sql.prepare(q).get({ key: row.key }) as { n: number }).n;
       const counts = {
         items: n('SELECT count(*) AS n FROM items WHERE project_key = @key'),
