@@ -115,9 +115,17 @@ describe('DKT-443 host dispatch API', () => {
     ).toBe(200);
     expect(
       server.runtime.db.sqlite
-        .prepare("SELECT state, end_reason, last_output FROM dispatches WHERE id = 'dp_test'")
+        .prepare(
+          "SELECT state, end_reason, last_output, last_write_at, state_observed_at FROM dispatches WHERE id = 'dp_test'",
+        )
         .get(),
-    ).toMatchObject({ state: 'ended', end_reason: 'Run finished', last_output: 'ready' });
+    ).toMatchObject({
+      state: 'ended',
+      end_reason: 'Run finished',
+      last_output: 'ready',
+      last_write_at: null,
+      state_observed_at: server.clock.now().toISOString(),
+    });
     expect(
       server.runtime.db.sqlite
         .prepare("SELECT count(*) AS n FROM worker_sessions WHERE dispatch_id = 'dp_test'")

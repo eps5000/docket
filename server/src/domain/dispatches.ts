@@ -33,6 +33,7 @@ type Dispatch = {
   last_write_at: string | null;
   process_state: string | null;
   turn_state: string | null;
+  state_observed_at: string | null;
   version: number;
   end_reason: string | null;
   ended_at: string | null;
@@ -80,6 +81,7 @@ function view(row: Dispatch) {
     last_output_at: row.last_output_at,
     process_state: row.process_state,
     turn_state: row.turn_state,
+    state_observed_at: row.state_observed_at,
     end_reason: row.end_reason,
   };
 }
@@ -242,7 +244,7 @@ export const dispatchesService = {
     w.update('dispatches', id, {
       state: next,
       reason: reason ?? before.reason,
-      last_write_at: laterOrNow(observedAt, w.now),
+      state_observed_at: laterOrNow(observedAt, w.now),
     });
     const after = dispatch(read(w), id);
     changed(w, before, after, 'Runner reported worker state');
@@ -370,7 +372,11 @@ export const dispatchesService = {
     });
     const after = dispatch(read(w), id);
     changed(w, before, after, 'Runner ended dispatch');
-    return { dispatch: view(after), cleanup_state: 'pending', restarts: 0 };
+    return {
+      dispatch: view(after),
+      cleanup_state: after.box_name && after.box_state !== 'deleted' ? 'pending' : 'none',
+      restarts: 0,
+    };
   },
   heartbeat(
     w: WriteContext,

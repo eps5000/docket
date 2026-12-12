@@ -2922,6 +2922,7 @@ export const dispatches = sqliteTable(
     output_hash: text('output_hash'),
     process_state: text('process_state'),
     turn_state: text('turn_state'),
+    state_observed_at: text('state_observed_at'),
     box_state: text('box_state'),
     box_observed_at: text('box_observed_at'),
     version: version(),

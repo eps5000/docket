@@ -38,7 +38,7 @@ describe('database client', () => {
   });
 
   it('applies every migration, and migrating again is a no-op', () => {
-    expect(expectedMigrationCount()).toBe(70); // DKT-430 chat wakes after DKT-441
+    expect(expectedMigrationCount()).toBe(71); // DKT-443 dispatch claims after DKT-430
     expect(migrationStatus(t.db)).toEqual({
       current: true,
       applied: expectedMigrationCount(),
@@ -48,7 +48,7 @@ describe('database client', () => {
     expect(migrationStatus(t.db).applied).toBe(expectedMigrationCount());
   });
 
-  it('upgrades a populated 0068 database to versioned chat wakes', () => {
+  it('upgrades a populated 0068 database through chat wakes and dispatch claims', () => {
     insertItem(t.db, { id: 'RCP-1', status: 'progress' });
     run("UPDATE items SET type = 'Epic' WHERE id = 'RCP-1'");
     run(
@@ -56,13 +56,33 @@ describe('database client', () => {
       ts,
       ts,
     );
+    run(
+      "INSERT INTO dispatches (id,project_key,item_id,role,state,reason,requested_by,created_at) VALUES ('dp_test','RCP','RCP-1','implementer','queued','Ready','docket',?)",
+      ts,
+    );
     run('DROP TABLE chat_wakes');
-    expect(
-      run(
-        'DELETE FROM __drizzle_migrations WHERE created_at = (SELECT max(created_at) FROM __drizzle_migrations)',
-      ).changes,
-    ).toBe(1);
-    expect(migrationStatus(t.db).applied).toBe(expectedMigrationCount() - 1);
+    for (const column of [
+      'runner_id',
+      'claim_request_hash',
+      'lease_token_hash',
+      'lease_until',
+      'output_sequence',
+      'output_hash',
+      'process_state',
+      'turn_state',
+      'state_observed_at',
+      'box_state',
+      'box_observed_at',
+    ])
+      run(`ALTER TABLE dispatches DROP COLUMN ${column}`);
+    run('ALTER TABLE worker_sessions DROP COLUMN mcp_session_id');
+    for (let i = 0; i < 2; i++)
+      expect(
+        run(
+          'DELETE FROM __drizzle_migrations WHERE created_at = (SELECT max(created_at) FROM __drizzle_migrations)',
+        ).changes,
+      ).toBe(1);
+    expect(migrationStatus(t.db).applied).toBe(expectedMigrationCount() - 2);
     migrateDb(t.db);
     expect(migrationStatus(t.db).applied).toBe(expectedMigrationCount());
     expect(
@@ -77,6 +97,11 @@ describe('database client', () => {
     expect(t.db.sqlite.prepare("SELECT id FROM chats WHERE id='ch_e_RCP-1'").get()).toEqual({
       id: 'ch_e_RCP-1',
     });
+    expect(
+      t.db.sqlite
+        .prepare("SELECT state, runner_id, output_sequence FROM dispatches WHERE id='dp_test'")
+        .get(),
+    ).toEqual({ state: 'queued', runner_id: null, output_sequence: 0 });
   });
 
   it('creates every BUILD_SPEC §4 table', () => {

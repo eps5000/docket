@@ -6,6 +6,7 @@ ALTER TABLE `dispatches` ADD COLUMN `output_sequence` integer NOT NULL DEFAULT 0
 ALTER TABLE `dispatches` ADD COLUMN `output_hash` text;--> statement-breakpoint
 ALTER TABLE `dispatches` ADD COLUMN `process_state` text;--> statement-breakpoint
 ALTER TABLE `dispatches` ADD COLUMN `turn_state` text;--> statement-breakpoint
+ALTER TABLE `dispatches` ADD COLUMN `state_observed_at` text;--> statement-breakpoint
 ALTER TABLE `dispatches` ADD COLUMN `box_state` text;--> statement-breakpoint
 ALTER TABLE `dispatches` ADD COLUMN `box_observed_at` text;--> statement-breakpoint
 ALTER TABLE `worker_sessions` ADD COLUMN `mcp_session_id` text;
