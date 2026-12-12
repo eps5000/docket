@@ -17,7 +17,7 @@
  */
 import { expect, test, type Page } from '@playwright/test';
 import { unlock } from './fixtures/unlock';
-import { axeInThemes } from './fixtures/axe';
+import { expectAxeClean } from './fixtures';
 
 const BUDGET_MS = 1_000;
 /** The Roadmap's first meaningful render: a ranked row and the candidates lane's content. */
@@ -86,19 +86,19 @@ test.describe('owner views at scale (T143)', () => {
     },
   ];
 
-  test('Work board and list cold first layout stays under 1 s at canonical scale', async ({
+  test('Work epic List cold first layout stays under 1 s at canonical scale', async ({
     browser,
   }) => {
     test.setTimeout(480_000);
     const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
     await context.addInitScript(() => {
       localStorage.setItem('docket.notifications', 'off');
-      const selector = location.search.includes('layout=list')
-        ? 'table tbody tr'
-        : '.epic-board .epiccard';
       const check = () => {
         const w = window as typeof window & { __workFirstLayout?: number };
-        if (document.querySelector(selector) && w.__workFirstLayout === undefined) {
+        if (
+          document.querySelector('[data-layout="list"] tbody tr') &&
+          w.__workFirstLayout === undefined
+        ) {
           w.__workFirstLayout = performance.now();
         }
       };
@@ -109,88 +109,38 @@ test.describe('owner views at scale (T143)', () => {
     await warm.goto('/');
     await expect(warm.getByRole('heading', { name: /^For you now/ })).toBeVisible();
     await warm.close();
-    const median = (xs: number[]) => [...xs].sort((a, b) => a - b)[Math.floor(xs.length / 2)]!;
-    // List still has a preview-to-complete transition. The epic Board loads
-    // one complete response and is covered by the cold-layout rounds above.
-    for (const { name, path } of [{ name: 'list', path: '/work?layout=list' }]) {
-      const samples: number[] = [];
-      const previewBytes: number[] = [];
-      const completeBytes: number[] = [];
-      for (let round = 0; round < 7; round++) {
-        const page = await context.newPage();
-        const response = page.waitForResponse((r) => new URL(r.url()).pathname === '/api/work');
-        const complete = page.waitForResponse((r) => {
-          const url = new URL(r.url());
-          return url.pathname === '/api/work' && !url.searchParams.has('first');
-        });
-        await page.goto(path);
-        await page.waitForFunction(
-          () =>
-            (window as typeof window & { __workFirstLayout?: number }).__workFirstLayout !==
-            undefined,
-        );
-        samples.push(
-          await page.evaluate(
-            () => (window as typeof window & { __workFirstLayout: number }).__workFirstLayout,
-          ),
-        );
-        previewBytes.push((await (await response).body()).byteLength);
-        // Keep each cold sample independent of the preceding page's complete background read.
-        completeBytes.push((await (await complete).body()).byteLength);
-        await page.close();
-      }
-      console.log(
-        `Work ${name} canonical cold first layout (new tab, warmed browser context): ${samples.map(Math.round).join(', ')} ms; preview ${Math.round(median(previewBytes))} bytes; complete ${Math.round(median(completeBytes))} bytes`,
-      );
-      expect(median(samples), `${name} cold first layout`).toBeLessThan(BUDGET_MS);
-    }
-    for (const { name, path } of [{ name: 'list', path: '/work?layout=list' }]) {
+    const samples: number[] = [];
+    for (let round = 0; round < 7; round++) {
       const page = await context.newPage();
-      let releaseComplete!: () => void;
-      const completeGate = new Promise<void>((resolve) => {
-        releaseComplete = resolve;
-      });
-      await page.route('**/api/work?**', async (route) => {
-        if (!new URL(route.request().url()).searchParams.has('first')) await completeGate;
-        await route.continue();
-      });
-      const complete = page.waitForResponse((r) => {
-        const url = new URL(r.url());
-        return url.pathname === '/api/work' && !url.searchParams.has('first');
-      });
-      await page.goto(path);
-      await expect(page.locator('table tbody tr').first()).toBeVisible();
-      const layout = page.locator(`[data-layout="${name}"]`);
-      await expect(layout).toHaveAttribute('aria-busy', 'true');
-      await expect(page.locator('p[role="status"]')).toContainText(/Loading \d+ more/);
-      const previewAxe = await axeInThemes(page);
-      for (const result of previewAxe)
-        expect(result.serious, `${name} preview ${result.theme} axe`).toEqual([]);
-      releaseComplete();
-      const work = await (await complete).json();
-      expect(work.items.length).toBeGreaterThan(100);
-      await expect(layout).toHaveAttribute('aria-busy', 'false');
-      const axe = await axeInThemes(page);
-      for (const result of axe) expect(result.serious, `${name} ${result.theme} axe`).toEqual([]);
-      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
-        1440,
+      const response = page.waitForResponse((r) => new URL(r.url()).pathname === '/api/work');
+      await page.goto('/work?layout=list');
+      await page.waitForFunction(
+        () =>
+          (window as typeof window & { __workFirstLayout?: number }).__workFirstLayout !==
+          undefined,
       );
+      samples.push(
+        await page.evaluate(
+          () => (window as typeof window & { __workFirstLayout: number }).__workFirstLayout,
+        ),
+      );
+      const reply = await response;
+      const url = new URL(reply.url());
+      expect(url.searchParams.get('level')).toBe('epics');
+      expect(url.searchParams.has('first')).toBe(false);
+      const work = await reply.json();
+      expect(work.items).toEqual([]);
+      expect(work.epics.length).toBeGreaterThan(0);
+      await expectAxeClean(page, 'canonical epic List');
       await page.close();
     }
-    const fallback = await context.newPage();
-    await fallback.route('**/api/work?**', async (route) => {
-      if (new URL(route.request().url()).searchParams.has('first')) {
-        await route.fulfill({ status: 500, body: 'preview unavailable' });
-      } else {
-        await route.continue();
-      }
-    });
-    await fallback.goto('/work?layout=list');
-    await expect(fallback.locator('table tbody tr').first()).toBeVisible({ timeout: 15_000 });
-    await fallback.close();
+    const median = [...samples].sort((a, b) => a - b)[Math.floor(samples.length / 2)]!;
+    console.log(
+      `Work epic List canonical cold first layout: ${samples.map(Math.round).join(', ')} ms`,
+    );
+    expect(median).toBeLessThan(BUDGET_MS);
     await context.close();
   });
-
   test('every owner view is on screen in under 1 s', async ({ browser }) => {
     test.setTimeout(300_000);
     const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });

@@ -3,11 +3,11 @@
  * FR-080–FR-082): the `forecast` service. Nothing here writes: forecasts never
  * overwrite planned dates, and reading them appends no event.
  *
- * **Timeline** (`GET /api/work?layout=timeline`): dated tickets in scope with
- * their planned dates and who set them, actual dates from status history,
- * unresolved blockers with their planned ends, the date risk (the same rule
- * as Problems: `dateRiskBlockers` in model.ts), the undated open tickets, and
- * one forecast per project in scope.
+ * **Timeline** (`GET /api/work?layout=timeline`): epic rows and No epic groups
+ * for `level=epics`; legacy ticket rows for `level=tickets`. Planned dates and
+ * their source, actual dates from status history, unresolved blockers and date
+ * risk accompany the rows. The ticket route uses the Problems risk rule
+ * (`dateRiskBlockers` in model.ts). Both levels retain a forecast per project.
  *
  * **Burn-down** (`GET /api/burndown`): remaining effort at the end of each
  * local day (config `TZ`) for the last 28 days, replayed from events. The

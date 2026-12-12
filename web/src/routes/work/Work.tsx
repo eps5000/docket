@@ -1,7 +1,7 @@
 import { useNoProjects } from '../../app/useBootstrap';
 import { NoProjectsPointer } from '../needs-you/Welcome';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useEffect, useState } from 'react';
+import { useEffect } from 'react';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router';
 import {
   ONBOARDING_CHANGES,
@@ -117,43 +117,13 @@ export function Work() {
     // Decision 67: only these types.
     ...(filter.types?.length ? { type: filter.types.join(',') } : {}),
   };
-  const first =
-    layout === 'map' &&
-    filter.quick === 'active' &&
-    filter.has.length === 0 &&
-    filter.show.length === 0 &&
-    !filter.types?.length &&
-    !epic &&
-    !label &&
-    !onboarding;
-  // The first screen uses the existing small ticket response. The complete
-  // response supplies the epic panel and the Done cards in the background.
-  const firstQ = { ...q, filter_target: undefined, first: '1' as const };
-  const firstQuery = useQuery({
-    queryKey: queryKeys.work(firstQ),
-    queryFn: () => apiClient['work.get']({ query: firstQ }),
-    enabled: first,
-    retry: false,
-  });
-  const qKey = JSON.stringify(q);
-  const [fullFor, setFullFor] = useState<string | null>(null);
-  useEffect(() => {
-    if (!first || (!firstQuery.data && !firstQuery.isError)) return;
-    const timer = setTimeout(() => setFullFor(qKey), firstQuery.isError ? 0 : 500);
-    return () => clearTimeout(timer);
-  }, [first, firstQuery.data, firstQuery.isError, qKey]);
-  const fullQuery = useQuery({
+  const query = useQuery({
     queryKey: queryKeys.work(q),
     queryFn: () => fetchWork(q, queryClient.getQueryData<WorkResponse>(queryKeys.work(q))),
-    enabled: !first || fullFor === qKey,
     placeholderData: (previous) => previous,
     refetchInterval: 30_000,
     refetchOnMount: 'always',
   });
-  const query =
-    !first || fullQuery.data || fullQuery.isError || (firstQuery.isError && fullFor === qKey)
-      ? fullQuery
-      : firstQuery;
   const baseQ = { ...q, quick: 'active' as const, has: undefined, type: undefined };
   const filtered = filter.quick !== 'active' || epicHas.length > 0 || !!filter.types?.length;
   const baseQuery = useQuery({

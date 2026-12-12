@@ -18,7 +18,7 @@ test('pending production step fits Work and passes axe on item and Work in both 
   await unlock(page.context());
   await page.setViewportSize({ width: 1440, height: 900 });
 
-  await page.route('**/api/items/RCP-1', async (route) => {
+  await page.route(/\/api\/items\/RCP-(?:1|14)(?:\?|$)/, async (route) => {
     const response = await route.fetch();
     const body = await response.json();
     body.item.workflow_state = {
@@ -76,13 +76,10 @@ test('pending production step fits Work and passes axe on item and Work in both 
   await expect(page.getByRole('tabpanel')).toContainText('Waiting for: Production smoke');
   await expectAxeClean(page, 'pending release item');
 
-  await page.goto('/work?layout=list');
-  const card = page
-    .locator('[data-layout="list"] tr')
-    .filter({ has: page.getByRole('link', { name: 'RCP-14', exact: true }) });
-  await expect(card).toContainText('Waiting for: Production smoke');
-  await expect(card).toContainText('merged commit and deployed version');
-  await expectAxeClean(page, 'pending release Work list');
+  await page.goto('/items/RCP-14');
+  await expect(page.getByRole('main')).toContainText('release checks');
+  await expect(page.getByRole('main')).toContainText('merged commit and deployed version');
+  await expectAxeClean(page, 'pending release ticket');
   await page.goto('/work');
   const epicCard = page.locator('[data-card="epics"] .epiccard').filter({ hasText: 'RCP-1' });
   await expect(epicCard).toContainText('Waiting for: Production smoke');

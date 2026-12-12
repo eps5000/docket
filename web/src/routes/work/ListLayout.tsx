@@ -1,5 +1,5 @@
 import { useNavigate } from 'react-router';
-import { STATUS_LABELS, type EpicCard, type WorkItem, type WorkResponse } from '@docket/shared';
+import { type EpicCard, type WorkItem, type WorkResponse } from '@docket/shared';
 import {
   BlockedChip,
   WaitChip,
@@ -70,7 +70,9 @@ export function EpicListLayout({
                       <span className="mono">{epic.id}</span> · {epic.title}
                     </Link>
                   </th>
-                  <td>{STATUS_LABELS[epic.status]}</td>
+                  <td>
+                    <StatusChip status={epic.status} />
+                  </td>
                   <td>
                     {epic.children.done}/{epic.children.total}
                   </td>
