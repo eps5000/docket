@@ -19,12 +19,12 @@ import { QueryState } from '../../app/QueryState';
 import { useShell } from '../../app/ShellState';
 import { fetchWork, queryKeys } from '../../lib/api';
 import { paths, type WorkLayout } from '../../lib/paths';
-import { BoardLayout } from './BoardLayout';
 import { EpicsRow } from './EpicsRow';
+import { EpicBoard, NoEpicGroups } from './EpicLayouts';
 import { ListLayout } from './ListLayout';
 import { MapLayout } from './MapLayout';
 import { TimelineLayout } from './TimelineLayout';
-import { WorkFilters } from './WorkFilters';
+import { EpicFilters, WorkFilters } from './WorkFilters';
 import { PausedBanners } from '../shared/ProjectPause';
 import {
   isSettled,
@@ -66,8 +66,8 @@ export function readWorkParams(params: URLSearchParams) {
 
 /**
  * Work (`/work`, UI_SPEC §6.2): header with the layout control, the filter
- * whole-page scope, the Epics panel, then the Tickets panel. US2 (T082) fills
- * Board and List, US4 Map, US8 Timeline.
+ * whole-page scope and an epic-only Board. List, Map and Timeline retain their
+ * ticket layouts until their follow-up tickets land.
  */
 export function Work() {
   const queryClient = useQueryClient();
@@ -91,7 +91,9 @@ export function Work() {
     );
   }, [settledSearch, location.hash, navigate]);
   const epicHas = filter.has.filter((key) => key !== 'archived');
+  const epicBoard = layout === 'board';
   const q = {
+    level: epicBoard ? ('epics' as const) : ('tickets' as const),
     scope,
     layout,
     epic,
@@ -105,7 +107,7 @@ export function Work() {
     ...(filter.types?.length ? { type: filter.types.join(',') } : {}),
   };
   const first =
-    (layout === 'board' || layout === 'list') &&
+    layout === 'list' &&
     filter.quick === 'active' &&
     filter.has.length === 0 &&
     filter.show.length === 0 &&
@@ -159,7 +161,7 @@ export function Work() {
     queryKey: queryKeys.work(ticketQ),
     queryFn: () =>
       fetchWork(ticketQ, queryClient.getQueryData<WorkResponse>(queryKeys.work(ticketQ))),
-    enabled: ticketHas || ticketCanceled,
+    enabled: !epicBoard && (ticketHas || ticketCanceled),
   });
   const set = (patch: Record<string, string | undefined>) => {
     const next = new URLSearchParams(params);
@@ -238,7 +240,22 @@ export function Work() {
       <QueryState query={query} skeleton={<WorkSkeleton layout={layout} />}>
         {(d) => (
           <>
-            {layout !== 'timeline' &&
+            {epicBoard ? (
+              <div className="card pad workpanel" aria-label="Epics" data-card="epics">
+                <div className="epicpanel-head">
+                  <h2>Epics · {d.epics.length + (d.no_epic?.length ?? 0)}</h2>
+                  <EpicFilters filter={filter} counts={d.filter_counts} onFilter={setFilter} />
+                </div>
+                {baseQuery.data && filtered && (
+                  <p className="src work-scope-note">
+                    Showing {d.epics.length} of {baseQuery.data.epics.length} epics.
+                  </p>
+                )}
+                <NoEpicGroups groups={d.no_epic ?? []} />
+                <EpicBoard epics={d.epics} />
+              </div>
+            ) : (
+              layout !== 'timeline' &&
               (d.preview ? (
                 <div className="card pad workpanel" aria-label="Epics" data-card="epics">
                   <Skeleton lines={1} delayMs={0} label="Loading epics" />
@@ -259,9 +276,10 @@ export function Work() {
                   )}
                   onFilter={setFilter}
                 />
-              ))}
+              ))
+            )}
             {label && layout !== 'timeline' && <LabelCallout label={label} />}
-            {layout !== 'timeline' && (
+            {!epicBoard && layout !== 'timeline' && (
               <section className="card pad workpanel" data-tickets-panel="" aria-label="Tickets">
                 <div className="ticketpanel-head">
                   <h2>
@@ -307,14 +325,6 @@ export function Work() {
                     ))}
                   </span>
                 </div>
-                {layout === 'board' && (
-                  <BoardLayout
-                    items={(ticketData ?? d).items}
-                    counts={(ticketData ?? d).board_counts}
-                    showCanceled={ticketCanceled}
-                    remaining={remaining}
-                  />
-                )}
                 {layout === 'list' && (
                   <ListLayout items={(ticketData ?? d).items} remaining={remaining} />
                 )}

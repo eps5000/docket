@@ -6,6 +6,7 @@ import { Link } from 'react-router';
 import {
   STATUS_LABELS,
   type EpicCard as EpicCardData,
+  type EpicRollup,
   type LeadParked,
   type WorkItem,
 } from '@docket/shared';
@@ -271,12 +272,48 @@ export function fitEpicSignals(
 
 type EpicSignal = { key: string; text: string; detail?: string; tone?: string };
 
+/** The same complete words serve the tile's tooltip and accessible description. */
+export function rollupDescription(rollup: EpicRollup): string {
+  const { counts, rows } = rollup;
+  const forYou =
+    counts.question +
+    counts.packet +
+    rows.filter((r) => r.kind === 'owner_step' && r.when === 'now').length;
+  const problems = counts.problem + counts.partial_exit;
+  const waits =
+    counts.outside_blocker +
+    rows.filter((r) => r.kind === 'owner_step' && r.when === 'coming').length;
+  const parts = [
+    `${forYou} for you`,
+    `${problems} ${problems === 1 ? 'problem' : 'problems'}`,
+    `${waits} ${waits === 1 ? 'wait' : 'waits'}`,
+    `${counts.known_gap} not ready`,
+  ];
+  if (rows.length) parts.push(...rows.map((row) => `${row.item_id}: ${row.text}`));
+  return parts.join('; ');
+}
+
 function epicSignals(epic: EpicCardData, forYou: number): EpicSignal[] {
   const signals: EpicSignal[] = [];
   const add = (key: string, text: string, detail?: string, tone?: string) =>
     signals.push({ key, text, detail, tone });
   const { queued = 0, blocked = 0 } = epic.children;
-  if (forYou > 0) add('for-you', `${forYou} for you`, undefined, 'warn');
+  if (epic.rollup) {
+    const { counts, rows } = epic.rollup;
+    const asks =
+      counts.question +
+      counts.packet +
+      rows.filter((r) => r.kind === 'owner_step' && r.when === 'now').length;
+    const problems = counts.problem + counts.partial_exit;
+    const waits =
+      counts.outside_blocker +
+      rows.filter((r) => r.kind === 'owner_step' && r.when === 'coming').length;
+    if (asks) add('for-you', `${asks} for you`, undefined, 'warn');
+    if (problems)
+      add('problems', `${problems} ${problems === 1 ? 'problem' : 'problems'}`, undefined, 'bad');
+    if (waits) add('waits', `${waits} ${waits === 1 ? 'wait' : 'waits'}`);
+    if (counts.known_gap) add('not-ready', `${counts.known_gap} not ready`);
+  } else if (forYou > 0) add('for-you', `${forYou} for you`, undefined, 'warn');
   if (epic.child_activity?.live || epic.activity?.live) add('live', 'Live', undefined, 'ok');
   else if (epic.activity && epic.activity.kind === 'on_hold')
     add('on-hold', 'On hold', epic.activity.line1.text, 'warn');
@@ -344,9 +381,11 @@ export function EpicCard({
   );
   if (matched)
     signals.unshift({ key: 'matched', text: `${matched.count} ${matched.word}`, tone: 'info' });
-  const description = signals
-    .map((signal) => `${signal.text}${signal.detail ? ` (${signal.detail})` : ''}`)
-    .join('; ');
+  const description = epic.rollup
+    ? rollupDescription(epic.rollup)
+    : signals
+        .map((signal) => `${signal.text}${signal.detail ? ` (${signal.detail})` : ''}`)
+        .join('; ');
 
   useLayoutEffect(() => {
     const line = lineRef.current;
@@ -368,7 +407,7 @@ export function EpicCard({
     <div className="epiccard-wrap">
       <Link
         className={total === 0 ? 'epiccard empty' : 'epiccard'}
-        to={paths.item(epic.id)}
+        to={paths.item(epic.id, 'map')}
         aria-current={current || undefined}
         aria-describedby={description ? descriptionId : undefined}
         title={[epic.title, description].filter(Boolean).join('\n')}

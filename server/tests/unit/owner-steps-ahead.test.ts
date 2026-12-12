@@ -58,6 +58,10 @@ describe('Owner steps ahead', () => {
         new_parts: [{ key: 'file:sync-host', paths: ['tools/docket-sync/lib/runner.mjs'] }],
       }),
     );
+    // Legacy child keys still inherit their declared parent part's host path.
+    h.server.runtime.db.sqlite
+      .prepare('UPDATE item_shared_changes SET part_key = ? WHERE item_id = ?')
+      .run('file:sync-host.member', queued.id);
     status(queued.id, 'ready');
     const active = await item('Review launch');
     expectOk(

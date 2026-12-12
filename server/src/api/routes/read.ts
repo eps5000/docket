@@ -75,7 +75,7 @@ export function readRoutes<E extends Env>(api: Hono<E>, deps: RouteDeps): void {
       if (workCache.size >= 8) workCache.delete(workCache.keys().next().value!);
       workCache.set(cacheKey, work);
     }
-    if (query.layout !== 'timeline') return work;
+    if (query.layout !== 'timeline' || query.level === 'epics') return work;
     return { ...work, timeline: services.forecast.timeline(read, query) };
   });
 

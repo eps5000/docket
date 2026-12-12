@@ -17,12 +17,17 @@ const archive = resolve(args.archive ?? join(tmpdir(), 'dkt393-backup.tar.gz'));
 const seconds = Number(args.seconds ?? 300);
 const port = Number(args.port ?? 17493);
 const label = args.label ?? 'baseline';
+const workPath = args['work-path'] ?? '/api/work?scope=GF&layout=board';
+const sampleWork = args['work-path'] !== undefined;
 if (!/^[a-z0-9-]+$/.test(label) || !Number.isInteger(seconds) || seconds < 60 || seconds > 600)
   throw new Error('Use a simple label and 60-600 seconds');
+if ((workPath !== '/api/work' && !workPath.startsWith('/api/work?')) || workPath.includes('#'))
+  throw new Error('work-path must be an /api/work query');
 if (!existsSync(archive)) throw new Error(`Backup archive is missing: ${archive}`);
 const volume = `dkt393-${label}`;
 const seed = `dkt393-seed-${label}`;
 const server = `dkt393-server-${label}`;
+const extract = `dkt393-extract-${label}`;
 const temp = mkdtempSync(join(tmpdir(), `dkt393-${label}-`));
 const docker = (...argv) =>
   execFileSync('docker', argv, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
@@ -106,7 +111,7 @@ const syncRecords = Array.from({ length: 151 }, (_, n) => ({
 async function burst() {
   const start = performance.now();
   const requests = [
-    ...Array.from({ length: 8 }, () => timedFetch('/api/work?scope=GF&layout=board')),
+    ...Array.from({ length: 8 }, () => timedFetch(workPath)),
     timedFetch('/api/overview?scope=GF'),
     timedFetch('/api/overview?scope=GF'),
     timedFetch('/api/needs-you?scope=GF'),
@@ -225,8 +230,17 @@ try {
   })();
   const bursts = [];
   const needsYouRequests = [];
+  const workRequests = [];
   const loadStart = performance.now();
   let samplingNeedsYou = true;
+  let samplingWork = sampleWork;
+  const workLoop = (async () => {
+    while (samplingWork) {
+      const at = performance.now();
+      workRequests.push(await timedFetch(workPath));
+      await pause(Math.max(0, 1000 - (performance.now() - at)));
+    }
+  })();
   const needsYouLoop = (async () => {
     while (samplingNeedsYou) {
       const at = performance.now();
@@ -244,13 +258,14 @@ try {
   await pause(Math.max(0, seconds * 1000 - (performance.now() - loadStart)));
   samplingNeedsYou = false;
   await needsYouLoop;
+  samplingWork = false;
+  await workLoop;
   probing = false;
   await probeLoop;
   docker('stop', '-t', '10', server);
   docker('rm', server);
   startedServer = false;
   const lagPath = join(temp, 'lag.jsonl');
-  const extract = `dkt393-extract-${label}`;
   docker(
     'run',
     '-d',
@@ -281,6 +296,24 @@ try {
         startup_ms: startupMs,
         startup_probe_failures: startup.filter((p) => !p.ok).length,
         bursts,
+        ...(sampleWork
+          ? {
+              work_path: workPath,
+              work_requests: {
+                count: workRequests.length,
+                failures: workRequests.filter((r) => !r.ok).length,
+                median_ms: percentile(
+                  workRequests.map((r) => r.ms),
+                  0.5,
+                ),
+                p95_ms: percentile(
+                  workRequests.map((r) => r.ms),
+                  0.95,
+                ),
+                samples_ms: workRequests.map((r) => Math.round(r.ms * 10) / 10),
+              },
+            }
+          : {}),
         needs_you_requests: {
           count: needsYouRequests.length,
           failures: needsYouRequests.filter((r) => !r.ok).length,
@@ -326,6 +359,9 @@ try {
   }
   try {
     docker('rm', '-f', seed);
+  } catch {}
+  try {
+    docker('rm', '-f', extract);
   } catch {}
   if (madeVolume) {
     try {
