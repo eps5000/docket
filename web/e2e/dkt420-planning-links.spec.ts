@@ -1,0 +1,97 @@
+import { expect, test, useSeededContainer } from './fixtures/index';
+import { ownerApprovePlanning } from './fixtures/owner';
+
+useSeededContainer();
+
+test('planning approval opens rendered spec while keeping the draft answer', async ({
+  agent,
+  ownerPage: page,
+}) => {
+  const created = await agent.call('create_item', {
+    project: 'RCP',
+    type: 'Epic',
+    title: 'Formatted planning documents',
+    status: 'inbox',
+  });
+  expect(created.isError, created.text).toBe(false);
+  const epic = (created.structured.item as { id: string }).id;
+
+  await page.goto(`/items/${epic}?tab=planning`);
+  await page.getByRole('button', { name: 'Start planning' }).click();
+  const claimed = await agent.call('claim_lead', { id: epic, agent_label: 'planning-producer' });
+  expect(claimed.isError, claimed.text).toBe(false);
+  const leadRun = claimed.structured.run_id as string;
+  const started = await agent.call('start_run', {
+    id: epic,
+    parent_run_id: leadRun,
+    agent_label: 'planning-writer',
+  });
+  expect(started.isError, started.text).toBe(false);
+  const plannerRun = started.structured.run_id as string;
+  await ownerApprovePlanning(
+    agent,
+    epic,
+    plannerRun,
+    { kind: 'confirm_outcomes', outcomes: 'Read formatted planning documents.' },
+    'Confirm outcomes',
+  );
+
+  const documents: { name: string; document_version_id: string }[] = [];
+  for (const [name, content_text] of [
+    ['spec.md', '# Planning specification\n\nA **formatted** requirement.'],
+    ['plan.md', '# Planning implementation\n\nThe implementation plan.'],
+  ]) {
+    const stored = await agent.call('put_document', {
+      item_id: epic,
+      name,
+      kind: 'planning',
+      content_text,
+      run_id: plannerRun,
+    });
+    expect(stored.isError, stored.text).toBe(false);
+    documents.push({ name, document_version_id: stored.structured.document_version_id as string });
+  }
+  const asked = await agent.call('ask_owner', {
+    id: epic,
+    run_id: plannerRun,
+    question: 'Approve this planning set?',
+    context: 'The spec and plan are ready for review.',
+    why_it_matters: 'Build follows the approved planning set.',
+    options: [
+      {
+        label: 'Approve planning set',
+        description: 'Use these exact document versions.',
+        consequences: 'Planning can proceed.',
+        recommended: true,
+      },
+      {
+        label: 'Request changes',
+        description: 'Revise the planning set.',
+        consequences: 'Planning remains open.',
+      },
+    ],
+    recommendation_reason: 'The set matches the confirmed outcome.',
+    gap: {
+      kind: 'non_action',
+      category: 'work_scope',
+      choice: 'Approve planning.',
+      boundary: 'Only the owner decides.',
+    },
+    form: { kind: 'approve_planning_set', documents },
+  });
+  expect(asked.isError, asked.text).toBe(false);
+
+  await page.goto(`/items/${epic}?tab=planning`);
+  await page.locator('[data-banner="question"]').getByRole('button', { name: /Answer/ }).click();
+  const approval = page.getByRole('dialog', { name: 'Approve this planning set?' });
+  const draft = approval.getByRole('textbox', { name: 'Add a note (optional)' });
+  await draft.fill('Keep the API example in the final spec.');
+  const specLink = approval.getByRole('link', { name: 'spec.md' });
+  const [documentPage] = await Promise.all([page.waitForEvent('popup'), specLink.click()]);
+  await expect(documentPage.getByRole('heading', { name: 'Planning specification' })).toBeVisible();
+  await expect(documentPage.getByText('A formatted requirement.')).toBeVisible();
+  await documentPage.close();
+  await expect(approval).toBeVisible();
+  await expect(draft).toHaveValue('Keep the API example in the final spec.');
+  await expect(specLink).toBeFocused();
+});
