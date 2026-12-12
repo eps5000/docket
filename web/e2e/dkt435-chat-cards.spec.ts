@@ -1,9 +1,54 @@
 import { expect, expectAxeClean, test, useSeededContainer } from './fixtures';
 import { execFileSync } from 'node:child_process';
+import type { Page } from '@playwright/test';
 import { CONTAINER } from './fixtures/container';
-import { connectAgent } from './fixtures/mcp';
+import { connectAgent, type McpAgent } from './fixtures/mcp';
 
 useSeededContainer();
+
+const HOST_KEY = 'docket-e2e-host-capability-only-435';
+async function hostPost(page: Page, path: string, data: object, lease?: string) {
+  const response = await page.request.post(path, {
+    data,
+    headers: {
+      'x-docket-host-capability': HOST_KEY,
+      ...(lease ? { 'x-docket-turn-lease': lease } : {}),
+    },
+  });
+  expect(response.status(), `${path}: ${await response.text()}`).toBe(200);
+  return response.json();
+}
+
+async function startScriptedTurn(page: Page, agent: McpAgent, epicId: string, ownerWords: string) {
+  await hostPost(page, '/agent/chats/runner-heartbeat', {
+    version: 'dkt435-e2e',
+    agents: [{ name: 'codex', state: 'configured' }],
+  });
+  await page.goto(`/items/${epicId}?tab=chat`);
+  const input = page.getByRole('textbox', { name: 'Message the planner' });
+  await expect(input).toBeVisible();
+  const sentResponse = page.waitForResponse(
+    (response) =>
+      response.url().endsWith(`/api/chats/ch_e_${epicId}/messages`) &&
+      response.request().method() === 'POST',
+  );
+  await input.fill(ownerWords);
+  await input.press('Enter');
+  const sent = await (await sentResponse).json();
+  const turnId = String(sent.turn.id);
+  const messageId = String(sent.message.id);
+  const claimed = await hostPost(page, `/agent/chats/turns/${turnId}/claim`, {
+    idempotency_key: `dkt435-claim-${turnId}`,
+  });
+  expect(agent.sessionId).toBeTruthy();
+  await hostPost(
+    page,
+    `/agent/chats/turns/${turnId}/session`,
+    { mcp_session_id: agent.sessionId, agent_session_id: `dkt435-${turnId}`, agent: 'codex' },
+    String(claimed.lease_token),
+  );
+  return { turnId, messageId };
+}
 
 function chatRead(epicId: string, cards: object[]) {
   const chatId = `ch_e_${epicId}`;
@@ -115,144 +160,195 @@ test('all seven cards fit the epic chat and source links highlight messages in b
   await expectAxeClean(page, 'DKT-435 chat record cards at 1440x900');
 });
 
-test('question Answer, planning Confirm outcomes and chat decision Undo use owner routes', async ({
-  agent,
+test('real chat decision Undo and question and planning Answer use owner routes', async ({
   ownerPage: page,
 }) => {
-  const claim = await agent.call('claim_lead', { id: 'RCP-17', agent_label: 'dkt435-e2e' });
-  expect(claim.isError, claim.text).toBe(false);
-  const asked = await agent.call('ask_owner', {
-    id: 'RCP-17',
-    run_id: claim.structured.run_id,
-    question: 'Which week should the planner show?',
-    context: 'The planner can remember one week.',
-    why_it_matters: 'It determines the first screen after reload.',
-    options: [
-      {
-        label: 'Current week',
-        description: 'Start with today.',
-        consequences: 'Older plans need navigation.',
-        recommended: true,
-      },
-      {
-        label: 'Last week',
-        description: 'Keep prior view.',
-        consequences: 'The current plan may be hidden.',
-      },
-    ],
-    recommendation_reason: 'The current week is most useful.',
-    gap: {
-      kind: 'non_action',
-      category: 'product_behavior',
-      choice: 'Opening week',
-      boundary: 'The owner chooses which week the planner shows after reload.',
-    },
-  });
-  expect(asked.isError, asked.text).toBe(false);
-  const questionId = String(asked.structured.question_id);
-  const published = await agent.call('publish_decision', {
-    project: 'RCP',
-    scope: { kind: 'item', id: 'RCP-17' },
-    title: 'Use the owner chat choice',
-    decision: 'Keep the selected week.',
-  });
-  expect(published.isError, published.text).toBe(false);
-  const decisionId = (published.structured.decision as { id: string }).id;
-  const needsResponse = await page.request.get('/api/needs-you?scope=RCP');
-  expect(needsResponse.ok()).toBe(true);
-  const needs = await needsResponse.json();
-  expect(needs.for_you_now).toEqual(
-    expect.arrayContaining([
-      expect.objectContaining({ kind: 'question', item_id: 'RCP-17', question_id: questionId }),
-    ]),
-  );
-  const questionRow = needs.for_you_now.find(
-    (row: { question_id?: string }) => row.question_id === questionId,
-  );
-  const digest = await agent.call('get_digest', { project: 'RCP' });
-  expect(digest.isError, digest.text).toBe(false);
-  expect(digest.text).toContain('RCP-17');
-
-  const formId = 'q_form';
-  await page.route('**/api/needs-you**', async (route) => {
-    const response = await route.fetch();
-    const body = await response.json();
-    body.for_you_now.push({
-      ...questionRow,
-      question_id: formId,
-      item_id: 'RCP-1',
-      text: 'Confirm the chat outcomes?',
-      form: {
-        ...questionRow.form,
-        options: [
-          {
-            label: 'Confirm outcomes',
-            description: 'Approve',
-            consequences: 'Planning continues.',
-          },
-          { label: 'Request changes', description: 'Revise', consequences: 'Planning waits.' },
-        ],
-        form: { kind: 'confirm_outcomes', outcomes: 'Ship the chat cards.' },
-      },
+  const agent = await connectAgent('codex');
+  try {
+    const created = await agent.call('create_item', {
+      project: 'RCP',
+      type: 'Epic',
+      title: 'Owner route chat proof',
+      status: 'planning',
     });
-    await route.fulfill({ response, json: body });
-  });
-  await page.route('**/api/decisions?**', async (route) => {
-    const response = await route.fetch();
-    const body = await response.json();
-    for (const decision of body.items)
-      if (decision.id === decisionId)
-        decision.chat_provenance = {
-          kind: 'owner_words_via_chat',
-          message_id: 'cm_owner',
-          chat_id: 'ch_e_RCP-1',
-          project: 'RCP',
-          item_id: 'RCP-1',
-        };
-    await route.fulfill({ response, json: body });
-  });
-  const planningAnswers: unknown[] = [];
-  await page.route('**/api/items/RCP-1/answer', async (route) => {
-    const body = route.request().postDataJSON();
-    if (body.question_id !== formId) return route.continue();
-    planningAnswers.push(body);
-    await route.fulfill({ json: { mutation_id: 'mut_form', question: {} } });
-  });
-  await page.route('**/api/items/RCP-1/chat', (route) =>
-    route.fulfill({
-      json: chatRead('RCP-1', [
-        card('question', questionId, 1, '/items/RCP-17'),
-        card('planning_form', formId, 2, '/items/RCP-1'),
-        card('decision', decisionId, 3, '/items/RCP-17?tab=details'),
+    expect(created.isError, created.text).toBe(false);
+    const epicId = (created.structured.item as { id: string }).id;
+    const claim = await agent.call('claim_lead', { id: epicId, agent_label: 'codex' });
+    expect(claim.isError, claim.text).toBe(false);
+    const runId = String(claim.structured.run_id);
+    const { messageId } = await startScriptedTurn(
+      page,
+      agent,
+      epicId,
+      'My choice is the current week. Please record it.',
+    );
+    const published = await agent.call('publish_decision', {
+      project: 'RCP',
+      scope: { kind: 'item', id: epicId },
+      title: 'Use the owner chat choice',
+      decision: 'Open the current week.',
+      provenance: 'relayed',
+      relayed_from: `chat:${messageId}`,
+    });
+    expect(published.isError, published.text).toBe(false);
+    const decisionId = (published.structured.decision as { id: string }).id;
+    const ordinaryQuestion = 'Which week should the planner show?';
+    const baseQuestion = {
+      id: epicId,
+      run_id: runId,
+      question: ordinaryQuestion,
+      context: 'The planner can remember one week.',
+      why_it_matters: 'It determines the first screen after reload.',
+      options: [
+        {
+          label: 'Current week',
+          description: 'Start with today.',
+          consequences: 'Older plans need navigation.',
+          recommended: true,
+        },
+        {
+          label: 'Last week',
+          description: 'Keep prior view.',
+          consequences: 'The current plan may be hidden.',
+        },
+      ],
+      recommendation_reason: 'The current week is most useful.',
+      gap: {
+        kind: 'non_action',
+        category: 'product_behavior',
+        choice: 'Opening week',
+        boundary: 'The owner chooses which week the planner shows after reload.',
+      },
+    };
+    const asked = await agent.call('ask_owner', baseQuestion);
+    expect(asked.isError, asked.text).toBe(false);
+    const questionId = String(asked.structured.question_id);
+
+    const needsResponse = await page.request.get('/api/needs-you?scope=RCP');
+    expect(needsResponse.ok()).toBe(true);
+    const needs = await needsResponse.json();
+    expect(needs.for_you_now).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          kind: 'question',
+          item_id: epicId,
+          question_id: questionId,
+          text: ordinaryQuestion,
+        }),
       ]),
-    }),
-  );
-  await page.goto('/items/RCP-1?tab=chat');
-  const records = page.getByRole('region', { name: 'Chat messages' });
-  await records.getByRole('button', { name: `Answer ${questionId}` }).click();
-  await page
-    .getByRole('dialog')
-    .getByRole('radio', { name: /Current week/ })
-    .check();
-  await page.getByRole('dialog').getByRole('button', { name: 'Send answer' }).click();
-  await expect
-    .poll(async () => {
-      const response = await page.request.get('/api/items/RCP-17');
-      return (await response.json()).item.open_question?.answer;
-    })
-    .toContain('Current week');
-  await records.getByRole('button', { name: 'Confirm outcomes' }).click();
-  await expect.poll(() => planningAnswers.length).toBe(1);
-  expect(planningAnswers[0]).toEqual({ question_id: formId, option: 'Confirm outcomes' });
-  await records.getByRole('button', { name: `Undo ${decisionId}` }).click();
-  await expect
-    .poll(async () => {
-      const response = await page.request.get('/api/decisions?project=RCP&include_inactive=true');
-      return (await response.json()).items.find(
+    );
+    expect(needs.owner_actions).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          kind: 'question',
+          item_id: epicId,
+          epic: expect.objectContaining({ id: epicId }),
+        }),
+      ]),
+    );
+    const digest = await agent.call('get_digest', { project: 'RCP' });
+    expect(digest.isError, digest.text).toBe(false);
+    expect(digest.structured.owner).toEqual(
+      expect.objectContaining({
+        rows: expect.arrayContaining([
+          expect.objectContaining({
+            item_id: epicId,
+            text: expect.stringContaining(ordinaryQuestion),
+          }),
+        ]),
+      }),
+    );
+
+    await page.reload();
+    const records = page.getByRole('region', { name: 'Chat messages' });
+    await records.getByRole('button', { name: `Answer ${questionId}` }).click();
+    await page
+      .getByRole('dialog')
+      .getByRole('radio', { name: /Current week/ })
+      .check();
+    const answered = page.waitForResponse(
+      (response) =>
+        response.url().endsWith(`/api/items/${epicId}/answer`) &&
+        response.request().method() === 'POST',
+    );
+    await page.getByRole('dialog').getByRole('button', { name: 'Send answer' }).click();
+    expect((await answered).status()).toBe(200);
+    await expect
+      .poll(async () => {
+        const response = await page.request.get('/api/needs-you?scope=RCP');
+        return (await response.json()).for_you_now.some(
+          (row: { question_id?: string }) => row.question_id === questionId,
+        );
+      })
+      .toBe(false);
+    const readAnswer = await agent.call('get_item', { id: epicId, run_id: runId });
+    expect(readAnswer.isError, readAnswer.text).toBe(false);
+
+    const planningQuestion = 'Confirm these chat outcomes?';
+    const planning = await agent.call('ask_owner', {
+      ...baseQuestion,
+      question: planningQuestion,
+      options: [
+        {
+          label: 'Confirm outcomes',
+          description: 'Approve the outcome.',
+          consequences: 'Planning continues.',
+          recommended: true,
+        },
+        {
+          label: 'Request changes',
+          description: 'Revise the outcome.',
+          consequences: 'Planning waits.',
+        },
+      ],
+      recommendation_reason: 'The owner stated this outcome in chat.',
+      gap: {
+        kind: 'non_action',
+        category: 'product_behavior',
+        choice: 'Chat outcome',
+        boundary: 'The owner confirms the recorded outcome.',
+      },
+      form: { kind: 'confirm_outcomes', outcomes: 'Open the current week.' },
+    });
+    expect(planning.isError, planning.text).toBe(false);
+    const formId = String(planning.structured.question_id);
+    await page.reload();
+    const confirm = records.getByRole('button', { name: 'Confirm outcomes' });
+    await expect(confirm).toBeVisible();
+    const approved = page.waitForResponse(
+      (response) =>
+        response.url().endsWith(`/api/items/${epicId}/answer`) &&
+        response.request().method() === 'POST',
+    );
+    await confirm.click();
+    expect((await approved).status()).toBe(200);
+    await expect
+      .poll(async () => {
+        const response = await page.request.get('/api/needs-you?scope=RCP');
+        return (await response.json()).for_you_now.some(
+          (row: { question_id?: string }) => row.question_id === formId,
+        );
+      })
+      .toBe(false);
+
+    const beforeUndo = await page.request.get('/api/decisions?project=RCP&include_inactive=true');
+    expect(
+      (await beforeUndo.json()).items.find(
         (decision: { id: string }) => decision.id === decisionId,
-      )?.status;
-    })
-    .toBe('withdrawn');
+      ),
+    ).toMatchObject({ chat_provenance: { kind: 'owner_words_via_chat', message_id: messageId } });
+    await records.getByRole('button', { name: `Undo ${decisionId}` }).click();
+    await expect
+      .poll(async () => {
+        const response = await page.request.get('/api/decisions?project=RCP&include_inactive=true');
+        return (await response.json()).items.find(
+          (decision: { id: string }) => decision.id === decisionId,
+        )?.status;
+      })
+      .toBe('withdrawn');
+  } finally {
+    await agent.close();
+  }
 });
 
 test('a scripted planning turn saves spec.md with a card and event linked to the owner message', async ({
