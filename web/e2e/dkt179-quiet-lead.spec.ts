@@ -52,30 +52,28 @@ test('quiet lead clock on Work, Map, and item surfaces in both themes', async ({
   });
   await fixture(page);
 
-  await page.goto('/work?layout=list');
-  const card = page.locator('[data-layout="list"] tr.clickrow').filter({ hasText: 'RCP-17' });
-  const clock = card.locator('[data-quiet-lead]');
+  await page.goto('/items/RCP-17');
+  const header = page.locator('.itemhead');
+  const clock = page.locator('[data-quiet-lead]');
   await expect(clock).toHaveCount(1);
   await expect(clock).toHaveAttribute(
     'aria-label',
     /Quiet lead · silent .* · lease expires in .* · holder Codex · quiet-lead/,
   );
-  await expect(card).toHaveAccessibleName(/Quiet lead/);
   await clock.hover();
   await expect(clock).toHaveAttribute('title', /Quiet lead · silent/);
-  await expectAxeClean(page, 'quiet lead on Work', { include: '[data-layout="list"]' });
+  await expectAxeClean(page, 'quiet lead on ticket');
   if (out) {
     mkdirSync(out, { recursive: true });
     for (const theme of ['light', 'dark'] as const) {
       await setTheme(page, theme);
-      await card.screenshot({ path: join(out, `dkt179-clock-work-${theme}.png`) });
+      await header.screenshot({ path: join(out, `dkt179-clock-work-${theme}.png`) });
     }
   }
 
   await page.goto('/work?layout=list');
-  const listRow = page.locator('[data-layout="list"] tr.clickrow').filter({ hasText: 'RCP-17' });
-  await expect(listRow.locator('[data-quiet-lead]')).toHaveCount(1);
-  await expectAxeClean(page, 'quiet lead on Work List', { include: '[data-layout="list"]' });
+  await expect(page.locator('[data-layout="list"] [data-row]').first()).toBeVisible();
+  await expectAxeClean(page, 'epic Work List', { include: '[data-layout="list"]' });
 
   await page.goto('/items/RCP-1?tab=map');
   const map = page.locator('.pm-node[data-pid="RCP-17"]');

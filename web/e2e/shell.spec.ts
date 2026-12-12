@@ -358,7 +358,7 @@ test.describe('axe: every shell in both themes', () => {
     await expectAxeClean(page, 'Overview (empty)');
 
     await page.goto('/work?layout=list');
-    await expect(page.getByText('No items match.')).toBeVisible();
+    await expect(page.getByText('No epics yet.')).toBeVisible();
     await expectAxeClean(page, 'Work list (empty)');
 
     await page.goto('/agents');

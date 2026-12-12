@@ -574,7 +574,7 @@ export const workResponse = jsonResponse({
   links: z.array(linkEdgeSchema),
   /** Blockers of `items` that aren't in `items` (the map's "Outside this view" column). */
   outside: z.array(itemSummarySchema),
-  /** Present only for `layout=timeline`. */
+  /** For `layout=timeline`: epic and No epic rows at `level=epics`, ticket rows at `level=tickets` or omitted level. */
   timeline: timelineSchema.nullable(),
 });
 export type WorkResponse = z.infer<typeof workResponse>;

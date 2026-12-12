@@ -306,59 +306,15 @@ test.describe.serial('US11 recovery', () => {
     );
     await expect(bar.locator('[data-ab="parked"]')).toContainText('Ready to resume');
 
-    // Work List: DKT-135 activity lines, classified and privacy-safe, on each parked row.
-    await page.goto('/work?layout=list');
-    const activity = (id: string) =>
-      page.locator(
-        `[data-layout="list"] tr.clickrow:has(a.mono:text-is("${id}")) [data-work-activity]`,
-      );
-    await expect(activity('RCP-17')).toHaveCount(1);
-    await expect(activity('RCP-17')).toHaveAttribute('data-work-activity', 'on_hold');
-    await expect(activity('RCP-17')).toContainText('On hold · coordinator');
-    await expect(activity('RCP-18')).toHaveAttribute('data-work-activity', 'on_hold');
-    await expect(activity('RCP-18')).toContainText('On hold · can resume');
-    // No wrapped run line starts with the separator: each "·" sits on its segment's line.
-    const leading = await page
-      .locator('[data-layout="list"] .work-activity .wa-heading')
-      .evaluateAll((els) =>
-        els.flatMap((el) => {
-          const lines = new Map<number, string>();
-          const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
-          for (let n = walker.nextNode(); n; n = walker.nextNode()) {
-            const text = n.textContent ?? '';
-            for (let i = 0; i < text.length; i++) {
-              const r = document.createRange();
-              r.setStart(n, i);
-              r.setEnd(n, i + 1);
-              const top = Math.round(r.getBoundingClientRect().top);
-              if (!lines.has(top)) lines.set(top, text.slice(i).trimStart());
-            }
-          }
-          return [...lines.values()].filter((l) => l.startsWith('·'));
-        }),
-      );
-    expect(leading).toEqual([]);
-    await expectAxeClean(page, 'List with parked rows', { include: '[data-layout="list"]' });
-
-    // List rows use the same activity projection and retain distinct waits.
-    await page.goto('/work?layout=list');
-    const listRow = (id: string) =>
-      page
-        .locator('[data-layout="list"]')
-        .getByRole('row')
-        .filter({ has: page.getByRole('link', { name: id, exact: true }) });
-    await expect(listRow('RCP-17').locator('[data-work-activity="on_hold"]')).toContainText(
-      'On hold · coordinator',
-    );
-    await expect(listRow('RCP-18').locator('[data-work-activity="on_hold"]')).toContainText(
-      'On hold · can resume',
-    );
-
-    // The epic's Tickets list uses the same pieces.
+    // Epic Tickets retains the distinct parked run and wait states.
     await page.goto('/items/RCP-1?tab=details');
+    await expectAxeClean(page, 'Epic Tickets with parked rows', {
+      include: '[data-section="tickets"]',
+    });
     await expect(page.locator('[data-ticket="RCP-17"] .runline .rl')).toHaveText(
       /^parked\s· waiting on the coordinator\s· claude · orca-w3$/,
     );
+    await expect(page.locator('[data-ticket="RCP-18"] .runline .rl')).toContainText('parked');
     // Decision 57: its open blocker shows as Queued, Blocked or Held.
     await expect(page.locator('[data-ticket="RCP-16"] [data-wait]')).toHaveCount(1);
     await expectAxeClean(page, 'epic tickets with run state');

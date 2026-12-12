@@ -3,11 +3,11 @@
  * FR-080–FR-082): the `forecast` service. Nothing here writes: forecasts never
  * overwrite planned dates, and reading them appends no event.
  *
- * **Timeline** (`GET /api/work?layout=timeline`): dated tickets in scope with
- * their planned dates and who set them, actual dates from status history,
- * unresolved blockers with their planned ends, the date risk (the same rule
- * as Problems: `dateRiskBlockers` in model.ts), the undated open tickets, and
- * one forecast per project in scope.
+ * **Timeline** (`GET /api/work?layout=timeline`): epic rows and No epic groups
+ * for `level=epics`; legacy ticket rows for `level=tickets`. Planned dates and
+ * their source, actual dates from status history, unresolved blockers and date
+ * risk accompany the rows. The ticket route uses the Problems risk rule
+ * (`dateRiskBlockers` in model.ts). Both levels retain a forecast per project.
  *
  * **Burn-down** (`GET /api/burndown`): remaining effort at the end of each
  * local day (config `TZ`) for the last 28 days, replayed from events. The
@@ -43,6 +43,7 @@ import {
   type Forecast,
   type Status,
   type Timeline,
+  type WorkResponse,
 } from '@docket/shared';
 import type { ForecastService, ReadContext, ServiceDeps } from './contracts.js';
 import { compareIds } from './links.js';
@@ -553,41 +554,72 @@ export function createForecastService(deps: ServiceDeps): ForecastService {
   const tz = () => deps.config.tz;
 
   return {
-    timeline(r, input): Timeline {
+    timeline(r, input, work?: WorkResponse): Timeline {
       const sql = r.db.sqlite;
       const zone = tz();
       const today = localDay(r.now, zone);
       const projects = liveProjects(r, input.scope);
-      const labelled = input.label
-        ? new Set(
-            (
-              sql
-                .prepare(
-                  `SELECT il.item_id FROM item_labels il JOIN labels l ON l.id = il.label_id WHERE l.name = ?`,
-                )
-                .all(input.label) as { item_id: string }[]
-            ).map((x) => x.item_id),
-          )
-        : null;
-      // Tickets in scope; archived and canceled items leave the timeline (UI_SPEC §6.2.4, §6.3).
-      const tickets = (
-        sql
-          .prepare(
-            `SELECT * FROM items WHERE type <> 'Epic' AND status <> 'canceled' AND archived_at IS NULL
-             AND project_key IN (SELECT value FROM json_each(?))`,
-          )
-          .all(JSON.stringify(projects)) as ItemRow[]
-      ).filter(
-        (i) => (!input.epic || i.epic_id === input.epic) && (!labelled || labelled.has(i.id)),
-      );
-      const dated = tickets.filter((i) => i.planned_start !== null || i.planned_end !== null);
+      const labelled =
+        input.level !== 'epics' && input.label
+          ? new Set(
+              (
+                sql
+                  .prepare(
+                    `SELECT il.item_id FROM item_labels il JOIN labels l ON l.id = il.label_id WHERE l.name = ?`,
+                  )
+                  .all(input.label) as { item_id: string }[]
+              ).map((x) => x.item_id),
+            )
+          : null;
+      // The epic-level request uses the Work projection as its exact membership
+      // source, so label and chip filters cannot leave ticket rows behind.
+      const epicIds = input.level === 'epics' ? new Set(work?.epics.map((e) => e.id) ?? []) : null;
+      // Archived and canceled items leave the timeline (UI_SPEC §6.2.4, §6.3).
+      // Query only the filtered epic IDs. A project-wide epic scan followed by
+      // JS filtering gets expensive when a selected chip shows just one epic.
+      const tickets = epicIds
+        ? (sql
+            .prepare(
+              `SELECT * FROM items WHERE id IN (SELECT value FROM json_each(?))
+               AND type = 'Epic' AND status <> 'canceled' AND archived_at IS NULL`,
+            )
+            .all(JSON.stringify([...epicIds])) as ItemRow[])
+        : (
+            sql
+              .prepare(
+                `SELECT * FROM items WHERE type <> 'Epic' AND status <> 'canceled' AND archived_at IS NULL
+                 AND project_key IN (SELECT value FROM json_each(?))`,
+              )
+              .all(JSON.stringify(projects)) as ItemRow[]
+          ).filter(
+            (i) => (!input.epic || i.epic_id === input.epic) && (!labelled || labelled.has(i.id)),
+          );
+      const dated = epicIds
+        ? tickets
+        : tickets.filter((i) => i.planned_start !== null || i.planned_end !== null);
       const undated = tickets
-        .filter((i) => i.planned_start === null && i.planned_end === null && OPEN.has(i.status))
+        .filter(
+          (i) =>
+            i.planned_start === null && i.planned_end === null && (epicIds || OPEN.has(i.status)),
+        )
         .map((i) => i.id)
         .sort(compareIds);
 
-      const index = new BlockIndex(r.db);
-      const blockerIds = new Set(dated.flatMap((i) => index.state(i.id).blocked_by));
+      // Epic blockers are already in the Work projection; the ticket path
+      // alone needs BlockIndex's full graph and satisfaction rules.
+      const index = epicIds ? null : new BlockIndex(r.db);
+      const epicBlockers = new Map<string, Set<string>>();
+      if (epicIds) {
+        for (const edge of work?.epic_links ?? []) {
+          if (edge.cleared || !epicIds.has(edge.to)) continue;
+          const sources = epicBlockers.get(edge.to) ?? new Set<string>();
+          sources.add(edge.from);
+          epicBlockers.set(edge.to, sources);
+        }
+      }
+      const blockersFor = (id: string) =>
+        epicIds ? [...(epicBlockers.get(id) ?? [])] : index!.state(id).blocked_by;
+      const blockerIds = new Set(dated.flatMap((i) => blockersFor(i.id)));
       const ends = new Map(
         (
           sql
@@ -629,12 +661,20 @@ export function createForecastService(deps: ServiceDeps): ForecastService {
       const rows: Timeline['rows'] = dated
         .sort(
           (a, b) =>
-            (a.planned_start ?? a.planned_end!).localeCompare(b.planned_start ?? b.planned_end!) ||
-            compareIds(a.id, b.id),
+            (a.planned_start ?? a.planned_end ?? '').localeCompare(
+              b.planned_start ?? b.planned_end ?? '',
+            ) || compareIds(a.id, b.id),
         )
         .map((i) => {
-          const state = index.state(i.id);
-          const risky = new Set(dateRiskBlockers(index, i, plannedEnd));
+          const state = index?.state(i.id);
+          const risky = epicIds
+            ? new Set(
+                blockersFor(i.id).filter(
+                  (id) =>
+                    !!i.planned_start && !!plannedEnd(id) && plannedEnd(id)! >= i.planned_start!,
+                ),
+              )
+            : new Set(dateRiskBlockers(index!, i, plannedEnd));
           const a = actual(i);
           return {
             id: i.id,
@@ -642,20 +682,41 @@ export function createForecastService(deps: ServiceDeps): ForecastService {
             type: i.type,
             project: i.project_key,
             status: i.status,
-            blocked: state.blocked,
+            blocked: epicIds ? blockersFor(i.id).length > 0 : state!.blocked,
             planned_start: i.planned_start,
             planned_end: i.planned_end,
             dates_set_by: i.dates_set_by,
             actual_start: a.start,
             actual_end: a.end,
             overdue: OPEN.has(i.status) && i.planned_end !== null && i.planned_end < today,
-            blockers: state.blocked_by.map((b) => ({
+            blockers: blockersFor(i.id).map((b) => ({
               id: b,
               planned_end: plannedEnd(b),
               risky: risky.has(b),
             })),
           };
         });
+
+      if (epicIds) {
+        for (const group of work?.no_epic ?? []) {
+          rows.push({
+            id: `no-epic:${group.project}`,
+            title: `No epic · ${group.project}`,
+            type: 'Epic',
+            project: group.project,
+            status: 'inbox',
+            blocked: false,
+            planned_start: null,
+            planned_end: null,
+            dates_set_by: null,
+            actual_start: null,
+            actual_end: null,
+            overdue: false,
+            blockers: [],
+          });
+          undated.push(`no-epic:${group.project}`);
+        }
+      }
 
       const forecasts = projects.map((project) => ({
         project,

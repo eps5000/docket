@@ -455,31 +455,31 @@ One global order of committed epics across every project, the Inbox candidates b
 - **Header row:** h1 "Work", and on the right a segmented control: Board | List | Map | Timeline.
 - **Whole-page scope:** the Epic and Label selects remain above Board, List and Map in a group labelled "Scope for the whole page". Timeline keeps its existing scope chip.
 - **Board epics (DKT-403):** Board shows epics, never ticket cards. The computed No epic group appears once per project with open loose tickets. Every epic tile opens its epic page's Map tab; No epic opens its project page. The Board requests `/api/work?level=epics`. `level=tickets` and omitted `level` retain the prior API response.
-- **Interim layouts:** List and Timeline keep their ticket views through DKT-422; Map keeps its ticket view through DKT-405. The production epic release waits for those follow-ups. These layouts request `level=tickets`.
-- **Epic filters:** the Board heading says "Epics · N" and its quick chips and Filters menu are grouped as "Filter epics". Active, Startable, Waiting, Queued, Blocked and In progress count epics (including a matching No epic group), and a filter applies to the whole Board. Checks narrow the quick filter; removable pills, Clear, URL parameters, remembered choices and old `filter=` links retain their behavior. List and Map keep their prior Epics and Tickets panels until their follow-ups.
+- **Interim Map:** Map keeps its ticket view through DKT-405. The production epic release waits for that follow-up. Map requests `level=tickets`; Board, List and Timeline request `level=epics`.
+- **Epic filters:** the Board and List heading says "Epics · N" and its quick chips and Filters menu are grouped as "Filter epics". Active, Startable, Waiting, Queued, Blocked and In progress count epics (including a matching No epic group), and a filter applies to the whole view. Checks narrow the quick filter; removable pills, Clear, URL parameters, remembered choices and old `filter=` links retain their behavior. Map keeps its ticket panel until its follow-up.
 - **Epic tiles:** each equal-height, three-line compact tile names its epic, progress and roll-up counts. Its tooltip and accessible description list the counts in words (for you, problems, waits, not ready) and the underlying ticket details. The No epic tile carries the same roll-up. Canceled epics do not appear.
 - **A label filter** shows a callout: "Filtered by #label. Open the label page for its brief, progress by epic and bulk actions."
-- **Loading and refetch:** the Board's epic response loads as one view, keeping the previous view visible while a filter changes. List and Map retain their ticket loading behavior. The 30-second refetch reuses cached data when the server returns 304 for an unchanged ETag.
+- **Loading and refetch:** the Board, List and Timeline epic response loads as one view, keeping the previous view visible while a filter changes. Map retains its ticket loading behavior. The 30-second refetch reuses cached data when the server returns 304 for an unchanged ETag.
 
 #### 6.2.1 Board
 - **Columns:** six status columns: Inbox, Planning, Ready, In progress, Review and Done. Each header names its status and epic count under the kit status rule. No epic tiles sit above the columns, one per project.
 - **Fit:** each column shows five compact epic tiles, then *Show all N* (`aria-expanded`); Done shows three before the same expansion. At 1440×900, 25 Inbox epics do not make the initial Board taller than the viewport. The columns may scroll sideways on narrower screens.
 
 #### 6.2.2 List
-Until DKT-422, a ticket table with ID, Title, Status, Priority, Lead · run, Human review and Last activity. Empty: "No items match."
+An epic table from `level=epics`, with one row per matching epic and one No epic row per project when open loose tickets exist. Columns: Epic (ID and title, opening its Map tab), Status, Tickets done/total, Needs attention, Waits on, and Producer. Needs attention names each nonzero roll-up count, such as "2 for you · 1 problem · Waits on 1 epic", rather than combining kinds into one number. The No epic row opens the project No epic page and names its open-ticket count. No ticket rows appear. Empty: "No epics yet."
 
 #### 6.2.3 Map
 A `ProgressMap` of the filtered set, titled "Outside this view". When no epic or label is chosen, show the callout "Tip: pick an epic or label above. A whole project on one map gets busy."
 
 #### 6.2.4 Timeline
-- **Week grid:** until DKT-422, one row per dated ticket, with its ID and truncated title at left, then week columns.
+- **Week grid:** one row per matching epic, plus one No epic group per project with open loose tickets, from `level=epics`; no ticket rows. The epic ID and truncated title appear at left, then week columns. An epic without plan dates still has a row marked "No planned dates." Its screen-reader description includes actual dates when present. No epic has no entered plan until the owner gives that group dates.
 - **Per row:**
   - an entered-plan bar (rounded, `--info-soft` fill), with `title` "Planned Nov 4 → Nov 11 · set by claude";
   - an actual-time line (5px violet) below it;
   - bar text when relevant: "✓ done", "⊘ blocked", "overdue", or "⚠ blocker ends later";
   - text under the bar **only** when there's a blocker: "after DOC-4 ends Nov 10", with the risky one in bold `--bad`;
   - a dashed vertical tick at each blocker's planned end; a red "Now" line.
-- **Bottom:** a forecast lane per project (§9.1), a legend (Entered plan, Actual, Forecast, Blocker's planned end, Now) and the existing undated ticket list.
+- **Bottom:** a forecast lane per project (§9.1), a legend (Entered plan, Actual, Forecast, Blocker's planned end, Now) and an undated epic and No epic list.
 - **Burn-down card** above the grid (§9.1), collapsed to its one-line summary until opened.
 - Archived items are excluded.
 
@@ -1046,7 +1046,7 @@ Help anchors: `agent-files.page` (the h1), `agent-files.workflow`, `agent-files.
 - **Agent-created projects** show a "created by <agent> · review" chip in Settings and in the project switcher until reviewed. In Settings it links to Needs you; in the switcher it sits under the project's name.
 - **B30 details:**
   - *New project* sits in the Projects card's footer, next to *Import from Jira…*. A taken key says "GF is taken. Pick another key." and *Create project* stays disabled. "Onboard it with an agent" shows both lines with *Copy* (the prompt as `/mcp__docket__onboard GF`, the Claude Code form), *Import from Jira…* (opening the import with the new project as its target), *Switch to GF* and *Done*.
-  - The card sits above For you now, one per session. *Created* and *Enriched* open Work's list with only those items (`?onboarding=<id>&onboarding_change=created`), and a removable chip says why the list is short: "Onboarding by claude (GF) · created". *Documents* and *Decisions* open Settings, where the project's decisions are; the proposal link opens Agent files' proposals for the project. The footer says "n items in GF · nothing was made Ready".
+  - The card sits above For you now, one per session. *Created* and *Enriched* open Work filtered to the affected epics (`?onboarding=<id>&onboarding_change=created`); the epic's Tickets section shows its individual items. A removable chip says why the view is short: "Onboarding by claude (GF) · created". *Documents* and *Decisions* open Settings, where the project's decisions are; the proposal link opens Agent files' proposals for the project. The footer says "n items in GF · nothing was made Ready".
   - Each card counts toward the for-you badge and the tab title. `onboarding.finished` notifies (§6.7a).
   - Agent files lists the guide as "Onboarding guide", after the AGENTS.md block, editable as the default or per project like the others.
 - **The workflow kit** (DKT-60 slice 2, FR-203–FR-207; BUILD_SPEC §5.49): the onboarding card gains a **Workflow kit** section under the summary, before the counts:

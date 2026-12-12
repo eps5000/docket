@@ -263,16 +263,25 @@ test.describe('Onboarding (US15)', () => {
     await expect(install).toBeVisible();
     await install.getByRole('button', { name: 'Cancel' }).click();
 
-    // Created: Work, only the items it created, with a removable chip.
+    // Created: Work shows the created epic; its tickets remain on the epic page.
     await gf.locator('[data-onb-link="created"]').click();
     await expect(page).toHaveURL(/\/work\?.*onboarding=onb_.*onboarding_change=created/);
     const filter = page.locator('[data-onboarding-filter]');
     await expect(filter.getByRole('button')).toHaveText(/Onboarding by claude \(GF\) · created/);
-    await expect(page.getByText('Lobby screen', { exact: true })).toBeVisible();
-    await expect(page.getByText('Matchmaking queue', { exact: true })).toBeVisible();
+    const createdEpic = page.locator('[data-card="epics"] a').filter({ hasText: 'Match flow' });
+    await expect(createdEpic).toHaveCount(1);
+    await expect(page.locator('[data-card="epics"]')).toContainText('Epics · 1');
+    await expect(page.getByText('Lobby screen', { exact: true })).toHaveCount(0);
+    await expect(page.getByText('Matchmaking queue', { exact: true })).toHaveCount(0);
     await expect(page.getByText('Sound settings')).toHaveCount(0);
     await shoot(page, '3-work-filtered', page.locator('.work'));
     await expectAxeClean(page, 'Work: onboarding filter');
+    await createdEpic.click();
+    await page.getByRole('tab', { name: /^Details/ }).click();
+    await expect(page.locator('[data-section="tickets"]')).toContainText('Lobby screen');
+    await expect(page.locator('[data-section="tickets"]')).toContainText('Matchmaking queue');
+    await page.goBack();
+    await expect(filter).toBeVisible();
     await filter.getByRole('button').click();
     await expect(page.locator('[data-onboarding-filter]')).toHaveCount(0);
     await expect(page).not.toHaveURL(/onboarding=/);

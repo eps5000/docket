@@ -55,7 +55,7 @@ test('shows workflow state across item, planning, Work, Needs You and maps', asy
   await capture(page, 'work-board');
   await expectAxeClean(page, 'workflow Work board');
   await page.goto('/work?layout=list');
-  await expect(page.locator('[data-layout="list"] .workflow-line').first()).toBeVisible();
+  await expect(page.locator('[data-layout="list"] [data-row]').first()).toBeVisible();
   await capture(page, 'work-list');
   await expectAxeClean(page, 'workflow Work list');
   await page.goto('/work?layout=map');
