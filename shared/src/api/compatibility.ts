@@ -144,6 +144,12 @@ export const API_COMPATIBILITY_HISTORY: readonly {
     compatible_reason:
       'DKT-405 adds separate optional derived_blockers with ticket pairs to Roadmap rows. The existing direct blockers and required satisfied_when field retain their shape; older clients ignore the new list.',
   },
+  {
+    version: 1,
+    digest: 'e9229b215e2c8ab37c5e749756a8413bb98f98641869a5b3d0ed4f56a3df0abc',
+    compatible_reason:
+      'DKT-429 adds paged record cards to chat reads, an optional card cursor on message reads, and verified chat source fields on owner REST decision reads. Existing requests and fields retain their meaning; older clients ignore the additions. MCP fields are unchanged.',
+  },
 ];
 
 export const API_COMPATIBILITY_VERSION = API_COMPATIBILITY_HISTORY.at(-1)!.version;

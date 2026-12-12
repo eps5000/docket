@@ -10,7 +10,7 @@ export function chatsRoutes<E extends Env>(api: Hono<E>, deps: RouteDeps): void 
     services.chats.epic(read, params.id),
   );
   defineRoute(api, 'chats.messages', deps, ({ read, params, query, services }) =>
-    services.chats.messages(read, params.id, query.before),
+    services.chats.messages(read, params.id, query.before, query.cards_after),
   );
   defineRoute(api, 'chats.send', deps, ({ mutate, params, body, services }) => {
     const { result, mutation_id } = mutate(

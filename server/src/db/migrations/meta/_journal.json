@@ -470,6 +470,13 @@
       "when": 1796850000005,
       "tag": "0066_dkt426_turn_queue",
       "breakpoints": true
+    },
+    {
+      "idx": 67,
+      "version": "6",
+      "when": 1796850000006,
+      "tag": "0067_dkt429_chat_record_events",
+      "breakpoints": true
     }
   ]
 }

@@ -1,8 +1,9 @@
 /** Durable owner chats and queued turns; execution belongs to the host runner. */
 import { ToolError, maskSecretLikeText } from '@docket/shared';
 import type { ReadContext } from './contracts.js';
-import type { WriteContext } from './write.js';
+import { unregisterChatSession, type WriteContext } from './write.js';
 import { newId } from './ids.js';
+import { cardsForChat } from './chat-cards.js';
 
 const PAGE = 50;
 const MAX_BYTES = 32 * 1024;
@@ -145,7 +146,7 @@ export const chatMessagesCursorSql = `SELECT * FROM chat_messages WHERE chat_id 
     AND (created_at, id) < (?, ?)
     ORDER BY created_at DESC, id DESC LIMIT ?`;
 
-function page(r: ReadContext, id: string, before?: string) {
+function page(r: ReadContext, id: string, before?: string, cardsAfter = 0) {
   chat(r, id);
   let cursor: { created_at: string; id: string } | undefined;
   if (before) {
@@ -159,8 +160,10 @@ function page(r: ReadContext, id: string, before?: string) {
       ? r.db.sqlite.prepare(chatMessagesCursorSql).all(id, cursor.created_at, cursor.id, PAGE + 1)
       : r.db.sqlite.prepare(chatMessagesFirstPageSql).all(id, PAGE + 1)
   ) as ChatMessage[];
+  const messages = rows.slice(0, PAGE);
   return {
-    messages: rows.slice(0, PAGE),
+    messages,
+    ...cardsForChat(r, id, cardsAfter),
     next_before: rows.length > PAGE ? rows[PAGE - 1]!.id : null,
   };
 }
@@ -371,6 +374,7 @@ export const chatsService = {
       .get(id) as ChatTurn | undefined;
     if (!turn) throw new ToolError('conflict', 'No turn is running or queued in this chat.');
     w.update('chat_turns', turn.id, { state: 'interrupted', ended_at: w.now, lease_until: null });
+    unregisterChatSession(w.db, turn.mcp_session_id, w.now);
     const nextQueued = w.db.sqlite
       .prepare("SELECT 1 FROM chat_turns WHERE chat_id = ? AND state = 'queued'")
       .get(id);

@@ -29,7 +29,7 @@ import { callerName } from './model.js';
 import { decisionBuildState, type BuildKind } from './decision-retirement.js';
 import { buildLinkVersionBumps } from './decision-provenance.js';
 import { ownerDecisionProvenance } from './decision-source-index.js';
-import type { InverseOp, WriteContext } from './write.js';
+import { ownerMessageInChat, runningChatTurn, type InverseOp, type WriteContext } from './write.js';
 import {
   applicableGrants,
   grantHistory,
@@ -118,6 +118,77 @@ export function recordView(db: Db, d: DecisionDbRow): DecisionRecord {
 export function decisionById(db: Db, id: string): DecisionRecord | undefined {
   const row = db.sqlite.prepare(`${SELECT} WHERE d.id = ?`).get(id) as DecisionDbRow | undefined;
   return row ? recordView(db, row) : undefined;
+}
+
+/** REST-only provenance projection. MCP decision records retain their existing shape. */
+export function decisionChatSources(db: Db, records: DecisionRecord[]) {
+  const candidates = new Map(
+    records
+      .filter(
+        (record) =>
+          record.provenance === 'relayed' &&
+          /^chat:cm_[A-Za-z0-9]+$/.test(record.relayed_from ?? ''),
+      )
+      .map((record) => [record.id, record]),
+  );
+  const sources = new Map<
+    string,
+    {
+      chat_provenance: {
+        kind: 'owner_words_via_chat';
+        message_id: string;
+        chat_id: string;
+        project: string;
+        item_id: string | null;
+      };
+    }
+  >();
+  if (!candidates.size) return sources;
+  const events = db.sqlite
+    .prepare(
+      `SELECT at, project_key, data FROM events
+     WHERE type = 'decision.published' AND actor_kind = 'agent'
+       AND project_key IN (SELECT value FROM json_each(?))
+       AND json_extract(data, '$.owner_words_via_chat') = 1
+       AND json_extract(data, '$.decision_id') IN (SELECT value FROM json_each(?))
+     ORDER BY seq DESC LIMIT ?`,
+    )
+    .all(
+      JSON.stringify([...new Set([...candidates.values()].map((record) => record.project))]),
+      JSON.stringify([...candidates.keys()]),
+      candidates.size,
+    ) as {
+    at: string;
+    project_key: string | null;
+    data: string;
+  }[];
+  for (const event of events) {
+    const data = JSON.parse(event.data) as Record<string, unknown>;
+    const record = candidates.get(data.decision_id as string);
+    if (
+      !record ||
+      record.created_at !== event.at ||
+      record.project !== event.project_key ||
+      record.relayed_from !== `chat:${data.chat_message}` ||
+      typeof data.chat_id !== 'string' ||
+      typeof data.chat_turn !== 'string'
+    )
+      continue;
+    const chatId = data.chat_id;
+    const advisor = /^ch_a_([A-Z]{2,5})$/.exec(chatId);
+    const epic = /^ch_e_(([A-Z]{2,5})-[1-9][0-9]*)$/.exec(chatId);
+    if (!advisor && !epic) continue;
+    sources.set(record.id, {
+      chat_provenance: {
+        kind: 'owner_words_via_chat',
+        message_id: data.chat_message as string,
+        chat_id: chatId,
+        project: advisor?.[1] ?? epic![2]!,
+        item_id: epic?.[1] ?? null,
+      },
+    });
+  }
+  return sources;
 }
 
 // ---- Scope (the one rule) ----
@@ -328,6 +399,10 @@ export function createDecisionsService(_deps: ServiceDeps): DecisionsService {
   }
 
   return {
+    ownerRead(r, records) {
+      const sources = decisionChatSources(r.db, records);
+      return records.map((record) => ({ ...record, ...sources.get(record.id) }));
+    },
     listGrants: applicableGrants,
     grantHistory,
     confirmGrant,
@@ -361,6 +436,9 @@ export function createDecisionsService(_deps: ServiceDeps): DecisionsService {
           },
         );
       }
+      const turn = provenance === 'relayed' ? runningChatTurn(w.db, w.actor, w.now) : null;
+      const sourceId = /^chat:(cm_[A-Za-z0-9]+)$/.exec(relayedFrom ?? '')?.[1];
+      const ownerWordsViaChat = !!(turn && sourceId && ownerMessageInChat(w.db, turn, sourceId));
       const scopeId = checkScope(w.db, input.project, input.scope);
       const buildingTicket = input.building_ticket_id
         ? itemCore(w.db, input.building_ticket_id)
@@ -442,7 +520,7 @@ export function createDecisionsService(_deps: ServiceDeps): DecisionsService {
         scope_kind: input.scope.kind,
         scope_id: scopeId,
       };
-      const who = owner ? 'Owner' : author;
+      const who = owner ? 'Owner' : ownerWordsViaChat ? 'Owner words via chat' : author;
       if (old) {
         // The old record first, so undo restores it after removing the new one.
         const oldInverse = w.update('decision_records', old.id, { status: 'superseded' });
@@ -467,6 +545,13 @@ export function createDecisionsService(_deps: ServiceDeps): DecisionsService {
           decision_id: id,
           authority: owner ? 'owner' : 'agent',
           ...(agent ? { provenance } : {}),
+          ...(ownerWordsViaChat
+            ? {
+                chat_message: sourceId,
+                chat_id: turn!.chat_id,
+                owner_words_via_chat: true,
+              }
+            : {}),
           scope: { kind: input.scope.kind, id: scopeId },
           ...(old ? { supersedes: old.id } : {}),
         },

@@ -65,43 +65,44 @@ export function decisionsRoutes<E extends Env>(api: Hono<E>, deps: RouteDeps): v
     return { mutation_id, grant: result };
   });
 
-  defineRoute(api, 'decisions.list', deps, ({ services, read, query }) =>
-    services.decisions.list(read, {
+  defineRoute(api, 'decisions.list', deps, ({ services, read, query }) => {
+    const page = services.decisions.list(read, {
       project: query.project,
       scope: query.scope_kind ? { kind: query.scope_kind, id: query.scope_id } : undefined,
       include_inactive: query.include_inactive,
       cursor: query.cursor,
       limit: LIMITS.page_max,
-    }),
-  );
-
-  defineRoute(api, 'decisions.create', deps, ({ services, mutate, body }) => {
-    const { result, mutation_id } = mutate((w) => services.decisions.publish(w, body));
-    return { mutation_id, decision: result };
+    });
+    return { ...page, items: services.decisions.ownerRead(read, page.items) };
   });
-  defineRoute(api, 'decisions.setBuild', deps, ({ services, mutate, params, body }) => {
+
+  defineRoute(api, 'decisions.create', deps, ({ services, mutate, read, body }) => {
+    const { result, mutation_id } = mutate((w) => services.decisions.publish(w, body));
+    return { mutation_id, decision: services.decisions.ownerRead(read, [result])[0]! };
+  });
+  defineRoute(api, 'decisions.setBuild', deps, ({ services, mutate, read, params, body }) => {
     const { result, mutation_id } = mutate((w) =>
       services.decisions.setBuild(w, { decision_id: params.id, ...body }),
     );
-    return { mutation_id, decision: result };
+    return { mutation_id, decision: services.decisions.ownerRead(read, [result])[0]! };
   });
 
-  defineRoute(api, 'decisions.confirm', deps, ({ services, mutate, params, body }) => {
+  defineRoute(api, 'decisions.confirm', deps, ({ services, mutate, read, params, body }) => {
     const { result, mutation_id } = mutate((w) =>
       services.decisions.confirm(w, { decision_id: params.id, ...body }),
     );
-    return { mutation_id, decision: result };
+    return { mutation_id, decision: services.decisions.ownerRead(read, [result])[0]! };
   });
 
-  defineRoute(api, 'decisions.acknowledge', deps, ({ services, mutate, body }) => {
+  defineRoute(api, 'decisions.acknowledge', deps, ({ services, mutate, read, body }) => {
     const { result, mutation_id } = mutate((w) => services.decisions.acknowledge(w, body));
-    return { mutation_id, decisions: result };
+    return { mutation_id, decisions: services.decisions.ownerRead(read, result) };
   });
 
-  defineRoute(api, 'decisions.withdraw', deps, ({ services, mutate, params, body }) => {
+  defineRoute(api, 'decisions.withdraw', deps, ({ services, mutate, read, params, body }) => {
     const { result, mutation_id } = mutate((w) =>
       services.decisions.withdraw(w, { decision_id: params.id, ...body }),
     );
-    return { mutation_id, decision: result };
+    return { mutation_id, decision: services.decisions.ownerRead(read, [result])[0]! };
   });
 }
