@@ -324,18 +324,27 @@ it('keeps Stop available when a queued owner message follows a running turn', as
   );
 });
 
-it('keeps a stale send draft and shows a plain conflict without a second invalidation', async () => {
-  api.read.mockResolvedValue({
-    chat: { ...chat, status: 'idle' },
-    messages: [],
-    next_before: null,
-  });
-  api.send.mockRejectedValue(
-    new ConflictError('chats.send', {
-      code: 'conflict',
-      message: 'version mismatch: expected 4, actual 5',
-    }),
-  );
+it('refreshes once after a missed chat update so a stale draft can be retried', async () => {
+  api.read
+    .mockResolvedValueOnce({ chat: { ...chat, status: 'idle' }, messages: [], next_before: null })
+    .mockResolvedValue({
+      chat: { ...chat, status: 'idle', version: 5 },
+      messages: [],
+      next_before: null,
+    });
+  api.send
+    .mockRejectedValueOnce(
+      new ConflictError('chats.send', {
+        code: 'conflict',
+        message: 'version mismatch: expected 4, actual 5',
+      }),
+    )
+    .mockResolvedValue({
+      mutation_id: 'mut_retry',
+      chat: { ...chat, version: 6 },
+      message: message('cm_retry', 'owner', 'Keep this draft'),
+      turn: {},
+    });
   const client = show();
   const invalidate = vi.spyOn(client, 'invalidateQueries');
   const input = await screen.findByRole<HTMLTextAreaElement>('textbox', {
@@ -347,10 +356,14 @@ it('keeps a stale send draft and shows a plain conflict without a second invalid
   await waitFor(() => expect(screen.getByRole('alert').textContent).toMatch(/chat changed/i));
   expect(input.value).toBe('Keep this draft');
   expect(screen.getByRole('alert').textContent).not.toMatch(/version mismatch/i);
-  applyChange(
-    client,
-    JSON.stringify({ type: 'chat.updated', objects: [{ kind: 'chat', id: chat.id }] }),
+  await waitFor(() => expect(api.read).toHaveBeenCalledTimes(2));
+  expect(invalidate).toHaveBeenCalledTimes(1);
+  fireEvent.keyDown(input, { key: 'Enter' });
+  await waitFor(() => expect(api.send).toHaveBeenCalledTimes(2));
+  expect(api.send.mock.calls[1]?.[0]).toEqual(
+    expect.objectContaining({ body: expect.objectContaining({ expected_version: 5 }) }),
   );
+  await waitFor(() => expect(input.value).toBe(''));
   expect(invalidate).toHaveBeenCalledTimes(1);
 });
 
