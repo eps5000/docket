@@ -5,6 +5,8 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { readPresets, checkAgents } from '../lib/agent-checks.mjs';
 import { createRunner } from '../lib/runner.mjs';
+import { resolveAgentCommand } from '../lib/acp-client.mjs';
+import { existsSync } from 'node:fs';
 
 const fixture = resolve('tools/docket-chats/tests/fake-agent.mjs');
 
@@ -22,6 +24,10 @@ test('Claude and Codex pinned presets plus a user agent get ACP checks and heart
       preset.args.join(' '),
       /@agentclientprotocol\/(claude-agent-acp|codex-acp)@\d+\.\d+\.\d+/,
     );
+    const launch = resolveAgentCommand(preset, 'win32', process.execPath);
+    assert.equal(launch.command, process.execPath);
+    assert.ok(existsSync(launch.args[0]), 'Windows npx JS entry must exist');
+    assert.deepEqual(launch.args.slice(1), preset.args);
   }
   const agents = presets.map((agent, i) => ({
     ...agent,

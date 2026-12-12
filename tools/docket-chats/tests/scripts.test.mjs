@@ -52,6 +52,30 @@ test('Windows manager copies the complete installed runtime into an isolated fol
     assert.ok((await stat(join(temp, 'docket-chats', file))).isFile(), file);
 });
 
+test('Windows manager registers, re-registers and removes with a fake task scheduler', async (t) => {
+  if (process.platform !== 'win32')
+    return t.skip('PowerShell Scheduled Task installer is Windows only');
+  const temp = await mkdtemp(join(tmpdir(), 'docket-chats-lifecycle-'));
+  t.after(() => rm(temp, { recursive: true, force: true }));
+  const result = spawnSync(
+    'powershell',
+    [
+      '-NoProfile',
+      '-File',
+      resolve(root, 'tests/manage-lifecycle.ps1'),
+      '-TempRoot',
+      temp,
+      '-Source',
+      resolve(root, 'manage.ps1'),
+      '-Node',
+      process.execPath,
+    ],
+    { encoding: 'utf8' },
+  );
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /PROVEN: install, repeat install, remove/);
+});
+
 test('PowerShell launcher passes URL and host key path to its child', async (t) => {
   if (process.platform !== 'win32') return t.skip('PowerShell launcher is Windows only');
   const temp = await mkdtemp(join(tmpdir(), 'docket-chats-launch-'));

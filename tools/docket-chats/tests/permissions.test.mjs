@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { resolve } from 'node:path';
 import { mkdtemp, rm, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, sep } from 'node:path';
 import { allowsPermission, readOnlyMode } from '../lib/permissions.mjs';
 
 const cwd = resolve('tools/docket-chats');
@@ -14,6 +14,16 @@ test('full access permits worktree requests but rejects named paths outside it',
   assert.equal(allowsPermission('full', toolCall('execute', resolve(cwd, 'lib')), cwd), true);
   assert.equal(
     allowsPermission('full', toolCall('edit', resolve(cwd, '..', 'elsewhere')), cwd),
+    false,
+  );
+  assert.equal(allowsPermission('full', toolCall('other', resolve(cwd, 'README.md')), cwd), false);
+  assert.equal(allowsPermission('full', toolCall('execute'), cwd), false);
+  assert.equal(
+    allowsPermission(
+      'full',
+      toolCall('edit', `${cwd}${sep}..${sep}docket-chats${sep}README.md`),
+      cwd,
+    ),
     false,
   );
 });

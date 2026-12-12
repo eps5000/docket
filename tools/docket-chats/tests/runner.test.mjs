@@ -11,7 +11,14 @@ import { validateConfig } from '../lib/config.mjs';
 import { startAgent } from '../lib/acp-client.mjs';
 
 const fixture = resolve('tools/docket-chats/tests/fake-agent.mjs');
-async function harness(t, mode = 'ok', gate = null, access = 'full', permissions = []) {
+async function harness(
+  t,
+  mode = 'ok',
+  gate = null,
+  access = 'full',
+  permissions = [],
+  secondAccess = access,
+) {
   const root = await mkdtemp(join(tmpdir(), 'docket-chats-test-'));
   const events = join(root, 'agent-events.jsonl');
   const posts = [];
@@ -31,7 +38,7 @@ async function harness(t, mode = 'ok', gate = null, access = 'full', permissions
       chat_id: 'chat_1',
       project_key: 'DKT',
       scope: 'advisor',
-      access,
+      access: secondAccess,
       agent: 'fixture',
       model: 'test',
       trigger: { text: 'second message' },
@@ -183,6 +190,18 @@ test('runner applies full and read ACP permission policies and read-only mode', 
       );
     });
   }
+});
+
+test('reused ACP agent changes from full to read policy on the next turn', async (t) => {
+  const h = await harness(t, 'ok', null, 'full', ['edit', 'execute'], 'read');
+  await h.runner.runOnce();
+  await h.runner.runOnce();
+  const events = (await readFile(h.events, 'utf8')).trim().split('\n').map(JSON.parse);
+  assert.equal(events.filter((event) => event.event === 'initialize').length, 1);
+  assert.deepEqual(
+    events.filter((event) => event.event === 'permission').map((event) => event.outcome.optionId),
+    ['allow', 'allow', 'reject', 'reject'],
+  );
 });
 
 test('claimed turns use ACP new/load, stream bounded posts, usage, and idle close', async (t) => {
