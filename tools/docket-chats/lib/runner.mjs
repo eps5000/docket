@@ -4,12 +4,15 @@ import { startAgent } from './acp-client.mjs';
 import { checkAgents } from './agent-checks.mjs';
 import { allowsPermission, readOnlyMode } from './permissions.mjs';
 import { createBridge } from './bridge.mjs';
+import { earliestReset, nextAgent, usageLimit } from './fallback.mjs';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 const IDLE_MS = 15 * 60_000;
 const HEARTBEAT_MS = 10 * 60_000;
 const REFRESH_MS = 24 * 60 * 60_000;
+const MANUAL_SWITCH_LINE =
+  'Agent could not complete the turn. Manual switch to another agent is available.\n';
 const defaultClock = {
   now: () => Date.now(),
   sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
@@ -27,6 +30,7 @@ export function createRunner(options) {
   const hosted = new Map();
   const busyChats = new Set();
   const running = new Set();
+  const limitedAgents = new Map();
   let checkedAgents = null;
   let checkedAt = -Infinity;
   let checkingAgents = null;
@@ -101,7 +105,7 @@ export function createRunner(options) {
     return { ...queued, ...claimed, access: claimed.access === 'full' ? 'full' : 'read' };
   }
   async function processTurn(turn) {
-    let sequence = 0;
+    let sequence = turn.output_sequence || 0;
     let pending = [];
     let lastPost = -Infinity;
     let outputChain = Promise.resolve();
@@ -157,164 +161,224 @@ export function createRunner(options) {
     let outcome = 'ok';
     let reason;
     let entry;
+    let limited;
+    let fallback = [];
     try {
-      const config = agents.get(turn.agent);
-      if (!config) throw new Error('Agent is not configured');
-      const cwd = await worktree(turn);
-      entry = active.get(turn.chat_id);
-      if (entry && (entry.name !== turn.agent || !entry.agent.alive())) {
-        await closeEntry(turn.chat_id, entry);
-        entry = null;
-      }
-      if (!entry) {
-        const bridge = await bridgeFactory.open(turn);
-        const updates = { current: null };
-        const policy = { access: turn.access === 'full' ? 'full' : 'read' };
-        const agent = await startAgent(
-          config,
-          cwd,
-          (id, update) => updates.current?.(id, update),
-          (params, worktreeRoot) => allowsPermission(policy.access, params, worktreeRoot),
-        );
-        entry = {
-          name: turn.agent,
-          agent,
-          bridge,
-          updates,
-          policy,
-          startedAt: clock.now(),
-          lastUsed: clock.now(),
-          cwd,
-        };
-        active.set(turn.chat_id, entry);
-      }
-      entry.policy.access = turn.access === 'full' ? 'full' : 'read';
-      entry.updates.current = (id, update) => {
-        if (!sessionId || id === sessionId) enqueue(update);
-      };
-      const mcpServers = [entry.bridge.mcpServer];
-      const savedSession = sessionState[turn.chat_id];
-      let sessionModes = entry.modes || savedSession?.modes || null;
-      let normalModeId = entry.normalModeId || savedSession?.normalModeId || null;
-      const previous =
-        turn.agent_session_id &&
-        turn.session_agent === turn.agent &&
-        savedSession?.id === turn.agent_session_id &&
-        savedSession?.agent === turn.agent &&
-        clock.now() - savedSession.createdAt < REFRESH_MS;
-      if (previous && entry.agent.capabilities.loadSession) {
-        sessionId = turn.agent_session_id;
-        try {
-          const loaded = await entry.agent.loadSession({ sessionId, cwd, mcpServers });
-          if (loaded.modes) sessionModes = loaded.modes;
-        } catch {
-          sessionId = null;
-        }
-      }
-      let seed = null;
-      if (!sessionId) {
-        try {
-          seed = await docket.seed(turn.chat_id);
-        } catch (error) {
-          if (!(error instanceof DocketError) || error.code !== 'not_found') throw error;
-        }
-        const created = await entry.agent.newSession({ cwd, mcpServers });
-        sessionId = created.sessionId;
-        sessionModes = created.modes || null;
-        const readModeId = readOnlyMode(sessionModes);
-        normalModeId =
-          sessionModes?.currentModeId === readModeId
-            ? sessionModes?.availableModes?.find(({ id }) => id !== readModeId)?.id || null
-            : sessionModes?.currentModeId || null;
-        entry.appliedModeId = sessionModes?.currentModeId || null;
-        sessionState[turn.chat_id] = {
-          id: sessionId,
-          agent: turn.agent,
-          createdAt: clock.now(),
-          cost: null,
-          modes: sessionModes,
-          normalModeId,
-        };
-        saveState();
-      }
-      entry.modes = sessionModes;
-      entry.normalModeId = normalModeId;
-      const modeId = entry.policy.access === 'read' ? readOnlyMode(sessionModes) : normalModeId;
-      if (modeId && entry.appliedModeId !== modeId) {
-        await entry.agent.setMode(sessionId, modeId);
-        entry.appliedModeId = modeId;
-      }
-      await entry.bridge.ready?.();
-      await retry(() =>
-        docket.session(turn.id, {
-          mcp_session_id: entry.bridge.sessionId,
-          agent_session_id: sessionId,
-          agent: turn.agent,
-        }),
-      );
-      const promptText = seed
-        ? [
-            seed.role_skill_key && `Use Docket role skill ${seed.role_skill_key}.`,
-            seed.brief_md,
-            seed.memory_md,
-            seed.memory_marks?.length &&
-              `Current memory status: ${JSON.stringify(seed.memory_marks)}`,
-            seed.digest_text,
-            ...(seed.messages || []).map((m) => m.body),
-          ]
-            .filter(Boolean)
-            .join('\n\n') +
-          '\n\n' +
-          JSON.stringify(turn.trigger)
-        : (turn.scope === 'advisor' && !previous ? advisorBrief + '\n\n' : '') +
-          JSON.stringify(turn.trigger);
-      const result = await entry.agent.prompt({
-        sessionId,
-        prompt: [{ type: 'text', text: promptText }],
+      fallback = (await retry(() => docket.settings(turn.project_key))).settings.fallback;
+    } catch {
+      outcome = 'failed';
+      reason = 'Project chat settings could not be read';
+    }
+    const order = [turn.agent, ...(Array.isArray(fallback) ? fallback : [])];
+    let agentName = reason ? null : nextAgent(turn.agent, fallback, limitedAgents, clock.now());
+    if (agentName && agentName !== turn.agent)
+      enqueue({
+        kind: 'line',
+        text: `Switching to ${agentName} while ${turn.agent} is usage limited.\n`,
       });
-      if (result.stopReason === 'cancelled') {
-        outcome = 'interrupted';
-        reason = 'Agent turn was canceled';
-      } else if (result.stopReason !== 'end_turn') {
-        outcome = 'failed';
-        reason = 'Agent stopped before completing the turn';
-      }
-      entry.lastUsed = clock.now();
-      const cost = usage?.cost;
-      if (cost && cost.currency === 'USD') {
-        const previousCost = sessionState[turn.chat_id]?.cost;
-        const delta = cost.amount - (previousCost?.currency === 'USD' ? previousCost.amount : 0);
-        if (delta >= 0) {
-          usage = { ...usage, cost_usd: delta };
-          sessionState[turn.chat_id].cost = cost;
+    while (agentName) {
+      sessionId = null;
+      try {
+        const config = agents.get(agentName);
+        if (!config) throw new Error('Agent is not configured');
+        const cwd = await worktree(turn);
+        entry = active.get(turn.chat_id);
+        if (entry && (entry.name !== agentName || !entry.agent.alive())) {
+          await closeEntry(turn.chat_id, entry);
+          entry = null;
+        }
+        if (!entry) {
+          const bridge = await bridgeFactory.open(turn);
+          const updates = { current: null };
+          const policy = { access: turn.access === 'full' ? 'full' : 'read' };
+          const agent = await startAgent(
+            config,
+            cwd,
+            (id, update) => updates.current?.(id, update),
+            (params, worktreeRoot) => allowsPermission(policy.access, params, worktreeRoot),
+          );
+          entry = {
+            name: agentName,
+            agent,
+            bridge,
+            updates,
+            policy,
+            startedAt: clock.now(),
+            lastUsed: clock.now(),
+            cwd,
+          };
+          active.set(turn.chat_id, entry);
+        }
+        entry.policy.access = turn.access === 'full' ? 'full' : 'read';
+        entry.updates.current = (id, update) => {
+          if (!sessionId || id === sessionId) enqueue(update);
+        };
+        const mcpServers = [entry.bridge.mcpServer];
+        const savedSession = sessionState[turn.chat_id];
+        let sessionModes = entry.modes || savedSession?.modes || null;
+        let normalModeId = entry.normalModeId || savedSession?.normalModeId || null;
+        const previous =
+          turn.agent_session_id &&
+          turn.session_agent === agentName &&
+          savedSession?.id === turn.agent_session_id &&
+          savedSession?.agent === agentName &&
+          clock.now() - savedSession.createdAt < REFRESH_MS;
+        if (previous && entry.agent.capabilities.loadSession) {
+          sessionId = turn.agent_session_id;
+          try {
+            const loaded = await entry.agent.loadSession({ sessionId, cwd, mcpServers });
+            if (loaded.modes) sessionModes = loaded.modes;
+          } catch {
+            sessionId = null;
+          }
+        }
+        let seed = null;
+        if (!sessionId) {
+          try {
+            seed = await docket.seed(turn.chat_id);
+          } catch (error) {
+            if (!(error instanceof DocketError) || error.code !== 'not_found') throw error;
+          }
+          const created = await entry.agent.newSession({ cwd, mcpServers });
+          sessionId = created.sessionId;
+          sessionModes = created.modes || null;
+          const readModeId = readOnlyMode(sessionModes);
+          normalModeId =
+            sessionModes?.currentModeId === readModeId
+              ? sessionModes?.availableModes?.find(({ id }) => id !== readModeId)?.id || null
+              : sessionModes?.currentModeId || null;
+          entry.appliedModeId = sessionModes?.currentModeId || null;
+          sessionState[turn.chat_id] = {
+            id: sessionId,
+            agent: agentName,
+            createdAt: clock.now(),
+            cost: null,
+            modes: sessionModes,
+            normalModeId,
+          };
           saveState();
         }
-      }
-      for (const runId of (await entry.bridge.hostedRuns?.()) || []) {
-        hosted.set(runId, {
-          runId,
-          chatId: turn.chat_id,
-          managedByProxy: true,
-          heartbeat: () => entry.bridge.heartbeat(runId),
-          lastBeat: clock.now(),
+        entry.modes = sessionModes;
+        entry.normalModeId = normalModeId;
+        const modeId = entry.policy.access === 'read' ? readOnlyMode(sessionModes) : normalModeId;
+        if (modeId && entry.appliedModeId !== modeId) {
+          await entry.agent.setMode(sessionId, modeId);
+          entry.appliedModeId = modeId;
+        }
+        await entry.bridge.ready?.();
+        await retry(() =>
+          docket.session(turn.id, {
+            mcp_session_id: entry.bridge.sessionId,
+            agent_session_id: sessionId,
+            agent: agentName,
+          }),
+        );
+        const promptText = seed
+          ? [
+              seed.role_skill_key && `Use Docket role skill ${seed.role_skill_key}.`,
+              seed.brief_md,
+              seed.memory_md,
+              seed.memory_marks?.length &&
+                `Current memory status: ${JSON.stringify(seed.memory_marks)}`,
+              seed.digest_text,
+              ...(seed.messages || []).map((m) => m.body),
+            ]
+              .filter(Boolean)
+              .join('\n\n') +
+            '\n\n' +
+            JSON.stringify(turn.trigger)
+          : (turn.scope === 'advisor' && !previous ? advisorBrief + '\n\n' : '') +
+            JSON.stringify(turn.trigger);
+        const result = await entry.agent.prompt({
+          sessionId,
+          prompt: [{ type: 'text', text: promptText }],
         });
+        if (result.stopReason === 'cancelled') {
+          outcome = 'interrupted';
+          reason = 'Agent turn was canceled';
+        } else if (result.stopReason !== 'end_turn') {
+          outcome = 'failed';
+          reason = 'Agent stopped before completing the turn';
+          enqueue({ kind: 'line', text: MANUAL_SWITCH_LINE });
+        }
+        entry.lastUsed = clock.now();
+        const cost = usage?.cost;
+        if (cost && cost.currency === 'USD') {
+          const previousCost = sessionState[turn.chat_id]?.cost;
+          const delta = cost.amount - (previousCost?.currency === 'USD' ? previousCost.amount : 0);
+          if (delta >= 0) {
+            usage = { ...usage, cost_usd: delta };
+            sessionState[turn.chat_id].cost = cost;
+            saveState();
+          }
+        }
+        for (const runId of (await entry.bridge.hostedRuns?.()) || []) {
+          hosted.set(runId, {
+            runId,
+            chatId: turn.chat_id,
+            managedByProxy: true,
+            heartbeat: () => entry.bridge.heartbeat(runId),
+            lastBeat: clock.now(),
+          });
+        }
+      } catch (error) {
+        const reset = usageLimit(error, clock.now());
+        if (reset) {
+          limitedAgents.set(agentName, reset);
+          if (entry) {
+            entry.updates.current = null;
+            await closeEntry(turn.chat_id, entry);
+            entry = null;
+          }
+          delete sessionState[turn.chat_id];
+          saveState();
+          const next = nextAgent(turn.agent, fallback, limitedAgents, clock.now());
+          if (next) {
+            enqueue({
+              kind: 'line',
+              text: `Switching to ${next} while ${agentName} is usage limited.\n`,
+            });
+            await outputChain;
+            if (outputFailure) {
+              outcome = 'failed';
+              reason = 'Docket refused streamed output';
+              break;
+            }
+            agentName = next;
+            continue;
+          }
+          limited = earliestReset(limitedAgents, order, clock.now());
+          outcome = 'usage_limit';
+          enqueue({ kind: 'line', text: `Waiting for usage reset at ${limited.reset_at}.\n` });
+          break;
+        }
+        const message = String(error?.message || '');
+        outcome =
+          error?.code === -32000 || /auth_required|authentication required/i.test(message)
+            ? 'signed_out'
+            : entry && !entry.agent.alive()
+              ? 'interrupted'
+              : 'failed';
+        reason =
+          outcome === 'signed_out'
+            ? 'Agent sign-in is required'
+            : outcome === 'interrupted'
+              ? 'Agent process ended during the turn'
+              : 'Agent turn could not start or complete';
+        if (outcome === 'failed')
+          enqueue({
+            kind: 'line',
+            text: MANUAL_SWITCH_LINE,
+          });
+        log(`turn ${turn.id}: ${outcome}`);
+        if (entry && !entry.agent.alive()) await closeEntry(turn.chat_id, entry);
       }
-    } catch (error) {
-      const message = String(error?.message || '');
-      outcome =
-        error?.code === -32000 || /auth_required|authentication required/i.test(message)
-          ? 'signed_out'
-          : entry && !entry.agent.alive()
-            ? 'interrupted'
-            : 'failed';
-      reason =
-        outcome === 'signed_out'
-          ? 'Agent sign-in is required'
-          : outcome === 'interrupted'
-            ? 'Agent process ended during the turn'
-            : 'Agent turn could not start or complete';
-      log(`turn ${turn.id}: ${outcome}`);
-      if (entry && !entry.agent.alive()) await closeEntry(turn.chat_id, entry);
+      break;
+    }
+    if (!agentName && !reason) {
+      limited = earliestReset(limitedAgents, order, clock.now());
+      outcome = 'usage_limit';
+      enqueue({ kind: 'line', text: `Waiting for usage reset at ${limited.reset_at}.\n` });
     }
     await outputChain;
     if (outputFailure) {
@@ -324,6 +388,7 @@ export function createRunner(options) {
     await retry(() =>
       docket.finish(turn.id, {
         outcome,
+        ...(limited && { agent: limited.agent, reset_at: limited.reset_at }),
         ...(reason && { reason }),
         usage,
         cost_usd: usage?.cost_usd ?? null,

@@ -164,7 +164,13 @@ export const API_COMPATIBILITY_HISTORY: readonly {
   },
   {
     version: 1,
-    digest: '58df8277e7abf7813f9349ff1d586da796cd72246a25807cb82043814140f80b',
+    digest: '89f4afa311c5176f6fc13f4fa86b111ff24faf43472f3f5a85f3be6e3e1390bf',
+    compatible_reason:
+      'DKT-427 adds an optional output sequence to the host chat claim response for resumed waiting turns. Existing host and owner requests retain their meaning; older hosts ignore the additional response field.',
+  },
+  {
+    version: 1,
+    digest: '644845fdab512db330ed8177a4fde6d2c00867128a64f62868c802e5a78e12e3',
     compatible_reason:
       'DKT-406 adds an optional stalled string to Roadmap rows and a stalled_chain problem kind. The epic roll-up stalled member was already optional. Existing owner actions, badge counts and older route fields retain their meaning.',
   },

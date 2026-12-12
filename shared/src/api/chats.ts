@@ -4,6 +4,9 @@ import { itemId, projectKey } from '../mcp/common.js';
 import { expectedVersion, input, jsonResponse, noInput, ownerMutationOutput } from './common.js';
 import { json, route } from './route.js';
 
+/** Optional additive host claim field for resuming a waiting turn's output stream (DKT-427). */
+export type ChatHostClaimResume = { output_sequence: number };
+
 export const chatId = z.string().regex(/^ch_(?:a_[A-Z]{2,5}|e_[A-Z]{2,5}-[1-9][0-9]*)$/);
 const messageId = z.string().regex(/^cm_[A-Za-z0-9]+$/);
 const optionalText = z.string().nullable();
