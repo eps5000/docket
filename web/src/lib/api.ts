@@ -395,6 +395,8 @@ export const queryKeys = {
   all: [ROOT] as const,
   family: (family: QueryFamily) => [ROOT, family] as const,
   chat: (id: string) => [ROOT, 'chat', id] as const,
+  /** DKT-434: status is a small read used by the unopened Chat tab and roll-up. */
+  chatStatus: (id: string) => [ROOT, 'chat', id, 'status'] as const,
   bootstrap: () => [ROOT, 'bootstrap'] as const,
   needsYou: (query: RouteQueryInput<'needsYou.get'> = {}) => [ROOT, 'needsYou', query] as const,
   /**
@@ -669,9 +671,8 @@ const PER_ITEM: readonly QueryFamily[] = ['item', 'review', 'itemShared', 'itemG
  */
 export function keysForChange(change: StreamChange): QueryKey[] {
   if (change.type === 'chat.updated') {
-    return [...new Set(change.objects.filter((o) => o.kind === 'chat').map((o) => o.id))].map(
-      (id) => queryKeys.chat(id),
-    );
+    const ids = [...new Set(change.objects.filter((o) => o.kind === 'chat').map((o) => o.id))];
+    return ids.length ? ids.map((id) => queryKeys.chat(id)) : [queryKeys.family('chat')];
   }
   const families = new Set<QueryFamily>(INVALIDATION[change.type] ?? QUERY_FAMILIES);
   if (change.for_you) {

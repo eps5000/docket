@@ -23,6 +23,8 @@ import { apiClient } from '../../app/queryClient';
 import { Button, ErrorState, Skeleton } from '../../components/kit';
 import { queryKeys } from '../../lib/api';
 import { handleMutationError, toastSuccess } from '../../lib/undo';
+import { AgentPicker } from './AgentPicker';
+import { ChatStatus } from './ChatStatus';
 import './chats.css';
 
 type ChatRead = Awaited<ReturnType<(typeof apiClient)['chats.epic']>>;
@@ -174,6 +176,45 @@ export function ChatThread({ read, readOnly = false }: { read: ChatRead; readOnl
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
   const chat = read.chat;
+  const statusQuery = useQuery({
+    queryKey: queryKeys.chatStatus(chat.id),
+    queryFn: () => apiClient['chats.status']({ params: { id: chat.id } }),
+    refetchOnMount: 'always',
+    refetchInterval: 30_000,
+  });
+  const status = statusQuery.data;
+  const currentVersion = Math.max(chat.version, status?.chat.version ?? 0);
+  const [chosenAgent, setChosenAgent] = useState<string | null>(null);
+  const readAttempt = useRef<string | null>(null);
+  useEffect(() => {
+    if (!status?.unread_count || !status.latest_agent_message_id) return;
+    const attempt = `${status.chat.version}/${status.latest_agent_message_id}`;
+    if (readAttempt.current === attempt) return;
+    readAttempt.current = attempt;
+    void apiClient['chats.markRead']({
+      params: { id: chat.id },
+      body: {
+        message_id: status.latest_agent_message_id,
+        expected_version: status.chat.version,
+        idempotency_key: crypto.randomUUID(),
+      },
+    })
+      .then((result) => {
+        client.setQueryData(queryKeys.chatStatus(chat.id), {
+          ...status,
+          chat: result.chat,
+          unread_count: 0,
+        });
+        client.setQueryData<ChatRead>(queryKeys.chat(chat.id), (current) =>
+          current && current.chat.version < result.chat.version
+            ? { ...current, chat: result.chat }
+            : current,
+        );
+      })
+      .catch(() => {
+        void client.invalidateQueries({ queryKey: queryKeys.chatStatus(chat.id) });
+      });
+  }, [chat.id, client, status]);
   useLayoutEffect(() => {
     if (chat.scope !== 'epic') return;
     const view = viewRef.current;
@@ -211,6 +252,20 @@ export function ChatThread({ read, readOnly = false }: { read: ChatRead; readOnl
     () => new Map(messages.map((message) => [message.id, message])),
     [messages],
   );
+  const role =
+    chat.scope === 'advisor' ? 'advisor' : chat.role === 'producer' ? 'producer' : 'planner';
+  const workingAgents = status?.runner?.agents ?? [];
+  const defaultAgent = status?.default_agent;
+  const selectedAgent =
+    chosenAgent ??
+    (chat.status === 'empty'
+      ? workingAgents.some(
+          (agent) => agent.name === defaultAgent && ['configured', 'ready'].includes(agent.state),
+        )
+        ? defaultAgent
+        : workingAgents.find((agent) => ['configured', 'ready'].includes(agent.state))?.name
+      : chat.agent) ??
+    '';
 
   const refreshConflict = useCallback(
     async (cause: unknown) => {
@@ -239,7 +294,12 @@ export function ChatThread({ read, readOnly = false }: { read: ChatRead; readOnl
       try {
         result = await apiClient['chats.send']({
           params: { id: chat.id },
-          body: { body, expected_version: chat.version, idempotency_key: crypto.randomUUID() },
+          body: {
+            body,
+            ...(chat.version === 0 && selectedAgent ? { agent: selectedAgent } : {}),
+            expected_version: currentVersion,
+            idempotency_key: crypto.randomUUID(),
+          },
         });
       } catch (cause) {
         const conflict = await refreshConflict(cause);
@@ -271,14 +331,14 @@ export function ChatThread({ read, readOnly = false }: { read: ChatRead; readOnl
       }
       toastSuccess('Message sent.', result.mutation_id);
     },
-    [chat.id, chat.version, client, closed, refreshConflict],
+    [chat.id, chat.version, client, closed, currentVersion, refreshConflict, selectedAgent],
   );
   const stop = useCallback(async () => {
     setError(null);
     try {
       const result = await apiClient['chats.stop']({
         params: { id: chat.id },
-        body: { expected_version: chat.version, idempotency_key: crypto.randomUUID() },
+        body: { expected_version: currentVersion, idempotency_key: crypto.randomUUID() },
       });
       toastSuccess('Reply stopped.', result.mutation_id);
     } catch (cause) {
@@ -289,7 +349,7 @@ export function ChatThread({ read, readOnly = false }: { read: ChatRead; readOnl
           : 'Could not stop the reply. Try again.',
       );
     }
-  }, [chat.id, chat.version, refreshConflict]);
+  }, [chat.id, currentVersion, refreshConflict]);
   const loadEarlier = useCallback(async () => {
     if (!before) return;
     setError(null);
@@ -322,8 +382,40 @@ export function ChatThread({ read, readOnly = false }: { read: ChatRead; readOnl
     onNew: send,
     onCancel: stop,
   });
-  const role =
-    chat.scope === 'advisor' ? 'advisor' : chat.role === 'producer' ? 'producer' : 'planner';
+  const selectAgent = async (agent: string) => {
+    if (chat.status === 'empty') {
+      setChosenAgent(agent);
+      return;
+    }
+    setPending(true);
+    setError(null);
+    try {
+      const result = await apiClient['chats.selectAgent']({
+        params: { id: chat.id },
+        body: { agent, expected_version: currentVersion, idempotency_key: crypto.randomUUID() },
+      });
+      setChosenAgent(null);
+      client.setQueryData<ChatRead>(queryKeys.chat(chat.id), (current) =>
+        current && current.chat.version <= result.chat.version
+          ? { ...current, chat: result.chat }
+          : current,
+      );
+      client.setQueryData(queryKeys.chatStatus(chat.id), (current: typeof status) =>
+        current && current.chat.version <= result.chat.version
+          ? { ...current, chat: result.chat }
+          : current,
+      );
+    } catch (cause) {
+      const conflict = await refreshConflict(cause);
+      setError(
+        conflict
+          ? 'Chat changed. Choose an agent again.'
+          : 'Could not change the agent. Try again.',
+      );
+    } finally {
+      setPending(false);
+    }
+  };
   return (
     <AssistantRuntimeProvider runtime={runtime}>
       <StoredMessageContext.Provider value={messageById}>
@@ -334,7 +426,18 @@ export function ChatThread({ read, readOnly = false }: { read: ChatRead; readOnl
         >
           <header className="chat-heading">
             <h2>Chat with the {role}</h2>
-            {/* DKT-434 adds status and agent controls here. */}
+            {status && (
+              <>
+                <ChatStatus chat={status.chat} role={role} runnerRunning={!!status.runner} />
+                <AgentPicker
+                  agents={workingAgents}
+                  value={selectedAgent}
+                  empty={chat.status === 'empty'}
+                  disabled={closed || pending}
+                  onChange={(agent) => void selectAgent(agent)}
+                />
+              </>
+            )}
           </header>
           <ThreadPrimitive.Root className="chat-thread">
             <ThreadPrimitive.Viewport

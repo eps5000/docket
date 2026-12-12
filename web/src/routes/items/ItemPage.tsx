@@ -59,7 +59,7 @@ export function resolveTab(
 export function itemTabs(
   kind: ItemKind,
   data?: ItemDetailResponse,
-  opts: { inCycle?: boolean } = {},
+  opts: { inCycle?: boolean; unreadReplies?: number } = {},
 ): ViewTab<ItemTab>[] {
   const item = data?.item;
   const work = item?.checklist.work ?? [];
@@ -107,7 +107,19 @@ export function itemTabs(
           hint: 'Where it sits: what it waits on and what it unblocks',
         },
     ...(kind === 'epic'
-      ? [{ key: 'chat' as const, label: 'Chat', hint: 'Messages with this epic’s lead' }]
+      ? [
+          {
+            key: 'chat' as const,
+            label: 'Chat',
+            dot: opts.unreadReplies
+              ? {
+                  tone: 'info' as const,
+                  text: `${opts.unreadReplies} new ${opts.unreadReplies === 1 ? 'reply' : 'replies'}`,
+                }
+              : undefined,
+            hint: 'Messages with this epic’s lead',
+          },
+        ]
       : []),
     ...(kind === 'epic'
       ? [{ key: 'release' as const, label: 'Release', hint: 'Release gates and review' }]
@@ -145,6 +157,13 @@ export function ItemPage() {
   const data = query.data;
   const item = data?.item;
   const kind: ItemKind = item?.type === 'Epic' ? 'epic' : 'ticket';
+  const chatStatus = useQuery({
+    queryKey: queryKeys.chatStatus(`ch_e_${id}`),
+    queryFn: () => apiClient['chats.status']({ params: { id: `ch_e_${id}` } }),
+    enabled: kind === 'epic' && !!item,
+    refetchInterval: 30_000,
+  });
+  const unreadReplies = chatStatus.data?.unread_count ?? 0;
   // The item page carries every link of a cycle the item is in (BUILD_SPEC §5.2).
   const inCycle = kind === 'ticket' && !!data && cyclesIn(data.links).some((c) => c.includes(id));
   const remembered = tabs.tabs.find((t) => t.id === id)?.view;
@@ -206,10 +225,12 @@ export function ItemPage() {
       <ItemHeader id={id} data={data} />
       {data && <AgentBar data={data} />}
       {data && <ItemBanners data={data} />}
-      {kind === 'epic' && <EpicRollup rollup={data?.rollup} />}
+      {kind === 'epic' && (
+        <EpicRollup rollup={data?.rollup} unreadReplies={unreadReplies} epicId={id} />
+      )}
       <ViewTabs
         label={kind === 'epic' ? 'Epic views' : 'Ticket views'}
-        tabs={itemTabs(kind, data, { inCycle })}
+        tabs={itemTabs(kind, data, { inCycle, unreadReplies })}
         active={tab}
         onChange={setTab}
         extra={

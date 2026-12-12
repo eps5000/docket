@@ -5,8 +5,8 @@ export interface ViewTab<K extends string = string> {
   label: string;
   /** Muted text after the label; zero counts are hidden (UI_SPEC §10). */
   count?: number | string;
-  /** A 7px attention dot with sr-only text ("packet ready", "stale run", "in a dependency cycle"). */
-  dot?: { tone: 'warn' | 'bad'; text: string };
+  /** A 7px dot with sr-only text; info is for a new reply, not owner attention. */
+  dot?: { tone: 'info' | 'warn' | 'bad'; text: string };
   /** One-line hint in `title`. */
   hint?: string;
 }
@@ -85,7 +85,7 @@ export function ViewTabs<K extends string>({
                 {t.dot && (
                   <>
                     <span
-                      className={`tabdot${t.dot.tone === 'bad' ? ' bad' : ''}`}
+                      className={`tabdot ${t.dot.tone}`}
                       aria-hidden="true"
                       title={t.dot.text}
                     />

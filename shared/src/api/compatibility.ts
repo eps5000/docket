@@ -150,6 +150,12 @@ export const API_COMPATIBILITY_HISTORY: readonly {
     compatible_reason:
       'DKT-429 adds paged record cards to chat reads, an optional card cursor on message reads, and verified chat source fields on owner REST decision reads. Existing requests and fields retain their meaning; older clients ignore the additions. MCP fields are unchanged.',
   },
+  {
+    version: 1,
+    digest: '18175a260e3a0e867c123213a916d9be2a3a40abb61e6d4eaf5cb874bc2f8a00',
+    compatible_reason:
+      'DKT-434 adds a lightweight chat status read and owner agent and read-marker mutations. Existing chat requests keep their meaning; older clients do not call the new routes.',
+  },
 ];
 
 export const API_COMPATIBILITY_VERSION = API_COMPATIBILITY_HISTORY.at(-1)!.version;

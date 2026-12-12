@@ -2,6 +2,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { MemoryRouter } from 'react-router';
 import { ChatView } from './ChatView';
 import { applyChange } from '../../app/useLiveStream';
 import { ConflictError, queryKeys } from '../../lib/api';
@@ -76,9 +77,11 @@ beforeEach(() => {
 function show() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
-    <QueryClientProvider client={client}>
-      <ChatView epicId="TST-1" epicStatus="planning" />
-    </QueryClientProvider>,
+    <MemoryRouter>
+      <QueryClientProvider client={client}>
+        <ChatView epicId="TST-1" epicStatus="planning" />
+      </QueryClientProvider>
+    </MemoryRouter>,
   );
   return client;
 }

@@ -20,6 +20,43 @@
 .tl .chat-heading h2 {
   margin: 0;
 }
+.tl .chat-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 16px;
+}
+.tl .chat-status {
+  margin: 0;
+  color: var(--ink-2);
+}
+.tl .chat-agent-picker {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+.tl .chat-agent-picker label {
+  white-space: nowrap;
+}
+.tl .chat-agent-picker select {
+  border: 1px solid var(--ctl);
+  border-radius: 7px;
+  background: var(--panel);
+  color: var(--ink);
+  padding: 5px 8px;
+  font: inherit;
+}
+.tl .chat-runner-banner {
+  flex-basis: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--warn);
+  border-radius: 7px;
+  background: var(--warn-soft);
+}
 .tl .chat-log {
   position: relative;
   display: grid;
