@@ -173,8 +173,6 @@ test('epic chat has idle, replying and new states in both themes without remote 
       pageHeight: document.documentElement.scrollHeight,
       viewportWidth: innerWidth,
       viewportHeight: innerHeight,
-      chatScrolls: document.querySelector('.chat-log')!.scrollHeight >
-        document.querySelector('.chat-log')!.clientHeight,
     }));
     expect(fit.pageWidth, `${state} horizontal fit`).toBeLessThanOrEqual(fit.viewportWidth + 1);
     expect(fit.pageHeight, `${state} vertical fit`).toBeLessThanOrEqual(fit.viewportHeight + 1);

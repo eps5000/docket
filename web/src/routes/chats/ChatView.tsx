@@ -145,7 +145,8 @@ export function ChatThread({ read, readOnly = false }: { read: ChatRead; readOnl
   const chat = read.chat;
   const messages = useMemo(() => {
     const seen = new Set<string>();
-    return [...older, ...read.messages].filter((message) => {
+    // DKT-424 pages newest-first; the transcript and external runtime need oldest-first.
+    return [...older, ...[...read.messages].reverse()].filter((message) => {
       if (seen.has(message.id)) return false;
       seen.add(message.id);
       return true;
@@ -212,7 +213,7 @@ export function ChatThread({ read, readOnly = false }: { read: ChatRead; readOnl
         params: { id: chat.id },
         query: { before },
       });
-      setOlder((current) => [...page.messages, ...current]);
+      setOlder((current) => [...[...page.messages].reverse(), ...current]);
       setCursor(page.next_before);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Could not load earlier messages.');
