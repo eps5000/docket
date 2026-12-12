@@ -168,17 +168,10 @@ export function referenceProblems(skill: SkillFile, refs: readonly ReferenceFile
   const listed = new Map(table.rows.map((r) => [r.file, r]));
   for (const ref of refs) {
     const gates = referenceGates(ref.text);
-    // DKT-411 moved role instructions into Docket's composed brief. Its
-    // retained reference is exactly one pointer line; the core table has the gate.
-    const briefPointer =
-      skill.folder === 'docket-coordinator' &&
-      ref.file === 'references/role-briefs.md' &&
-      ref.text.trim() ===
-        'Docket composes each role brief; read the stored `brief-<run_id>.md` through `get_item`.';
     if (!/^[a-z0-9]+(-[a-z0-9]+)*\.md$/.test(ref.file.slice('references/'.length))) {
       out.push(`${ref.file}: name it <topic>.md with a-z, 0-9 and single hyphens`);
     }
-    if (!gates && !briefPointer)
+    if (!gates)
       out.push(
         `${ref.file}: no "**Read when:**" and "**Don't read when:**" lines under its heading`,
       );

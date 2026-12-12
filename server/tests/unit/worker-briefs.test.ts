@@ -11,24 +11,33 @@ const workspace = {
 const item = {
   id: 'RCP-17',
   title: 'Repair the reload jump',
-  type: 'Bug',
+  type: 'Bug' as const,
   acceptance: ['ACCEPTANCE_SENTINEL_DO_NOT_COPY'],
   workflow_notes: 'WORKFLOW_SENTINEL_DO_NOT_COPY',
 };
 const head_sha = 'a'.repeat(40);
 
 function brief(role: WorkerRole): string {
+  const agent_label = `rcp-17-${role}`;
   if (role === 'reviewer')
     return composeWorkerBrief({
       role,
       item,
       workspace,
+      agent_label,
       head_sha,
       pr: 'https://github.com/example/repo/pull/17',
+      implementer_dispatch_id: 'dp_implementer_17',
     });
   if (role === 'takeover')
-    return composeWorkerBrief({ role, item, workspace, released_lead: 'prior-implementer' });
-  return composeWorkerBrief({ role, item, workspace });
+    return composeWorkerBrief({
+      role,
+      item,
+      workspace,
+      agent_label,
+      released_lead: 'prior-implementer',
+    });
+  return composeWorkerBrief({ role, item, workspace, agent_label });
 }
 
 describe('DKT-411 worker role briefs', () => {
@@ -48,6 +57,10 @@ describe('DKT-411 worker role briefs', () => {
       expect(text).toContain(workspace.path);
       expect(text).toContain(workspace.branch);
       expect(text).toContain(workspace.base_ref);
+      expect(text).toContain(`rcp-17-${role}`);
+      expect(text).toMatch(/Follow:.*docket-(worker|planner)/);
+      expect(text).toContain('park_run');
+      expect(text).toContain('orchestrator: true');
       expect(text).toMatch(/Report:/);
       expect(text).toMatch(/Finish:/);
       expect(text).not.toContain(item.acceptance[0]);
@@ -60,8 +73,13 @@ describe('DKT-411 worker role briefs', () => {
         expect(text).toMatch(/read.only/i);
         expect(text).toContain('readiness: pass');
         expect(text).toContain('readiness: gaps');
+        expect(text).toContain('Inbox bug');
       }
-      if (role === 'reviewer') expect(text).toMatch(/read.only/i);
+      if (role === 'reviewer') {
+        expect(text).toMatch(/read.only/i);
+        expect(text).toContain('Inbox bug');
+        expect(text).toContain('dp_implementer_17');
+      }
       if (role === 'planner') expect(text).toMatch(/shape.*ticket/i);
       if (role === 'investigator') expect(text).toMatch(/reproduce.*bug/i);
     },
@@ -82,12 +100,13 @@ describe('DKT-411 worker role briefs', () => {
     expect(takeover).toMatch(/evidence/i);
   });
 
-  it('leaves the coordinator reference as a one-line pointer', () => {
+  it('preserves the coordinator reference for current orchestrators', () => {
     const path = fileURLToPath(
       new URL('../../../skills/docket-coordinator/references/role-briefs.md', import.meta.url),
     );
-    const lines = readFileSync(path, 'utf8').trim().split(/\r?\n/);
-    expect(lines).toHaveLength(1);
-    expect(lines[0]).toMatch(/Docket.*brief/i);
+    const text = readFileSync(path, 'utf8');
+    expect(text).toContain('**Read when:**');
+    expect(text).toContain('## End of dispatch');
+    expect(text).toContain('Producer');
   });
 });

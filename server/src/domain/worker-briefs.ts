@@ -1,17 +1,19 @@
 /** DKT-411: deterministic, restartable worker prompts (BUILD_SPEC §5.75). */
+import type { ItemType } from '@docket/shared';
 
 export type WorkerRole =
   'implementer' | 'takeover' | 'verifier' | 'reviewer' | 'planner' | 'investigator';
 
 interface BriefContext {
-  item: { id: string; title: string; type: string };
+  item: { id: string; title: string; type: ItemType };
   workspace: { path: string; branch: string; base_ref: string };
+  agent_label: string;
 }
 
 export type WorkerBriefInput = BriefContext &
   (
     | { role: Exclude<WorkerRole, 'reviewer' | 'takeover'> }
-    | { role: 'reviewer'; head_sha: string; pr: string }
+    | { role: 'reviewer'; head_sha: string; pr: string; implementer_dispatch_id: string }
     | { role: 'takeover'; released_lead: string }
   );
 
@@ -31,11 +33,14 @@ const roleName: Record<WorkerRole, string> = {
  * Item acceptance and Workflow notes are deliberately absent from this input.
  */
 export function composeWorkerBrief(input: WorkerBriefInput): string {
-  const { role, item, workspace } = input;
+  const { role, item, workspace, agent_label } = input;
   const lines = [
     `# ${roleName[role]} brief for ${item.id}`,
     `Item: ${item.id} — ${item.title} (${item.type}). Read its current get_context before acting.`,
     `Workspace: ${workspace.path}; branch: ${workspace.branch}; base: ${workspace.base_ref}.`,
+    `Claim label: ${agent_label}. The runner uses it for claim_lead or start_run; keep the returned run_id on Docket calls.`,
+    `Follow: ${role === 'planner' ? 'docket-planner' : 'docket-worker'} for this run, subject to the role boundary below.`,
+    'Wait: If you need the coordinator before continuing, park_run with a reason and waiting_on { orchestrator: true }; do not end silently.',
   ];
 
   switch (role) {
@@ -67,6 +72,7 @@ export function composeWorkerBrief(input: WorkerBriefInput): string {
     case 'verifier':
       lines.push(
         'Boundary: Read-only readiness verification. Check the current item or epic, its links, questions, shared parts, evidence and gaps against the approved design. Do not edit code, claims, checks, status or labels.',
+        'You may file a separate Inbox bug with evidence; do not change the reviewed item.',
         'Verdict: Write one note on the item: "readiness: pass" or "readiness: gaps" with numbered findings.',
         'Report: Record that readiness note in Docket and send its result to the producer.',
         'Finish: Finish this child run in the same MCP session after recording the note.',
@@ -76,8 +82,9 @@ export function composeWorkerBrief(input: WorkerBriefInput): string {
       lines.push(
         `Review target: PR ${input.pr}; exact head SHA ${input.head_sha}. Compare that head with ${workspace.base_ref}; a later commit needs a fresh review.`,
         'Boundary: Read-only exact-head review. Inspect the diff, tests and risks for this ticket. Do not edit code, claims, checks, status or labels.',
+        'You may file a separate Inbox bug with evidence; do not change the reviewed item.',
         `Verdict: Write "Head review ${input.head_sha}: PASS" or "Head review ${input.head_sha}: CHANGES NEEDED" with numbered file:line findings and a fix for each.`,
-        'Report: Add the verdict on this item in Docket; send it to the implementer and producer.',
+        `Report: Add the verdict on this item in Docket; send it to the implementer's dispatch ${input.implementer_dispatch_id} and the producer.`,
         'Finish: Finish this child run in the same MCP session after recording the verdict.',
       );
       break;

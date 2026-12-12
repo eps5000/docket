@@ -16,6 +16,7 @@ describe('DKT-411 stored worker brief', () => {
       role: 'implementer',
       item: { id: 'RCP-17', title: 'Fix the reload jump', type: 'Bug' },
       workspace: { path: 'C:/work/rcp-17', branch: 'eps5000/rcp-17', base_ref: 'origin/main' },
+      agent_label: 'rcp-17-implementer',
     });
     const run_id = expectOk(
       await h.call('claim_lead', {
