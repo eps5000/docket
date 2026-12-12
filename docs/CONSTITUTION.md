@@ -11,9 +11,8 @@ Use the mission as the guiding star for product and feature decisions. `docs/BUI
 Principles I-VIII are Docket's product principles.
 
 ### I. Coordinator, Not Dispatcher
-Docket is the enforced source of truth that agents work through. It is not an agent runner.
-- The service MUST NOT launch, schedule or message agents, and MUST NOT call model APIs (owner
-  decisions 2 and 18, requirement O08). Orca, or the owner, starts agents.
+Docket is the enforced source of truth that agents work through. Its host runner is a separate tool.
+- The service MUST NOT call model APIs or run agent processes. Docket's host runner (docket-chats) MAY run turns of the owner's chats with the agent tools the user has set up: a turn the owner starts by a message, and a turn that wakes an epic's lead agent on that epic's events under the owner's chat settings. Every turn MUST be recorded with its trigger, agent tool, model and cost (when the tool reports it). Starting other agents (workers) still needs an amendment (DKT-278).
 - It MUST answer, authoritatively and at any moment: what work exists, what is eligible to start,
   who holds it, what it depends on, which decisions apply, and what the owner must verify.
 - Features that would make the service start or steer agents need a constitution amendment.
@@ -254,6 +253,7 @@ continues.
 
 ### Amendments
 
+- **2.2.0** (2026-12-11, DKT-423): amends Principle I to permit the separate host runner to answer owner chat messages and wake epic leads, while the service still cannot run agents or call models; owner approval dec_01M9M53MJ0Z4X0N90521WAD839 pinned the exact text in DKT-307 plan.md v3.
 - **2.1.0** (2026-12-01, DKT-160): adds XXV, deterministic tools before agent instructions (starter XIX, so Docket starter 1.1.0), because most rules and risk signals need no judgment and agent directions bloat agent files (decision dec_01M8SE8XQ02HKCAZ79TRKJHVC4).
 - **2.0.1** (2026-11-30, DKT-96): moved the unchanged 2.0.0 principles to `docs/CONSTITUTION.md` and marked V1 artifacts as history when Docket retired its own Spec Kit install.
 - **2.0.0** (2026-11-30, DKT-71): Docket now runs on Docket's default workflow, with its work
@@ -269,4 +269,4 @@ continues.
 - **1.1.0** (2026-11-15): the build runs contracts first, with the batch run plan.
 - **1.0.0** (2026-11-14): ratified with the V1 Spec Kit build.
 
-**Version**: 2.1.0 | **Based on**: Docket starter 1.1.0 | **Ratified**: 2026-11-14 | **Last Amended**: 2026-12-01
+**Version**: 2.2.0 | **Based on**: Docket starter 1.1.0 | **Ratified**: 2026-11-14 | **Last Amended**: 2026-12-11
