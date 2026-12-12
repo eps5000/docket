@@ -1,9 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { HOST_DISPATCH_ROUTES } from '@docket/shared';
 import { insertItem, insertProject } from '../helpers.js';
-import { createTestServer, type TestServer } from '../integration/harness.js';
+import { createTestServer, PROTECTED_MODE, type TestServer } from '../integration/harness.js';
 
 const capability = 'host_test_capability_1234567890123456';
-type Reply = { dispatch?: Record<string, unknown> | null; lease_token?: string; messages?: { id: string; body: string }[]; [key: string]: unknown };
+type Reply = {
+  dispatch?: Record<string, unknown> | null;
+  lease_token?: string;
+  messages?: { id: string; body: string }[];
+  [key: string]: unknown;
+};
 let server: TestServer;
 let request = 0;
 
@@ -12,10 +18,14 @@ beforeEach(() => {
   insertProject(server.runtime.db, 'RCP');
   insertItem(server.runtime.db, { id: 'RCP-1', status: 'ready' });
   server.runtime.db.sqlite
-    .prepare("INSERT INTO worker_machines (id, name, kind, slots, sort) VALUES ('wm_test','This PC','local',2,0)")
+    .prepare(
+      "INSERT INTO worker_machines (id, name, kind, slots, sort) VALUES ('wm_test','This PC','local',2,0)",
+    )
     .run();
   server.runtime.db.sqlite
-    .prepare("INSERT INTO dispatches (id, project_key, item_id, role, machine_id, agent, state, reason, requested_by, created_at) VALUES ('dp_test','RCP','RCP-1','implementer','wm_test','codex','queued','Ready','docket',?)")
+    .prepare(
+      "INSERT INTO dispatches (id, project_key, item_id, role, machine_id, agent, state, reason, requested_by, created_at) VALUES ('dp_test','RCP','RCP-1','implementer','wm_test','codex','queued','Ready','docket',?)",
+    )
     .run(server.clock.now().toISOString());
 });
 afterEach(async () => server.cleanup());
@@ -32,7 +42,11 @@ async function call(method: string, path: string, body?: object, lease?: string,
   });
   const text = await response.text();
   let data: Reply = {};
-  try { data = JSON.parse(text) as Reply; } catch { data = { text }; }
+  try {
+    data = JSON.parse(text) as Reply;
+  } catch {
+    data = { text };
+  }
   return { status: response.status, data };
 }
 
@@ -45,67 +59,285 @@ async function claim() {
 describe('DKT-443 host dispatch API', () => {
   it('waits, claims once, records state, output, sessions and end with worker.updated writes', async () => {
     expect((await call('GET', '/agent/dispatches/wait')).data.dispatch).toMatchObject({
-      id: 'dp_test', item_id: 'RCP-1', machine_id: 'wm_test', agent: 'codex',
+      id: 'dp_test',
+      item_id: 'RCP-1',
+      machine_id: 'wm_test',
+      agent: 'codex',
     });
     const lease = await claim();
-    expect((await call('POST', '/agent/dispatches/dp_test/claim', { runner_id: 'other' })).status).toBe(409);
+    expect(
+      (await call('POST', '/agent/dispatches/dp_test/claim', { runner_id: 'other' })).status,
+    ).toBe(409);
     expect((await call('GET', '/agent/dispatches/wait')).data.dispatch).toBeNull();
-    expect((await call('POST', '/agent/dispatches/dp_test/state', { state: 'working', reason: 'Agent started' }, lease)).status).toBe(200);
-    expect((await call('POST', '/agent/dispatches/dp_test/output', { sequence: 1, text: 'ready', observed_at: server.clock.now().toISOString() }, lease)).status).toBe(200);
-    expect((await call('POST', '/agent/dispatches/dp_test/session', { agent: 'codex', model: 'test', acp_session_id: 'acp-1', run_id: null }, lease)).status).toBe(200);
-    expect((await call('POST', '/agent/dispatches/dp_test/end', { outcome: 'ended', reason: 'Run finished', observed_at: server.clock.now().toISOString() }, lease)).status).toBe(200);
-    expect(server.runtime.db.sqlite.prepare("SELECT state, end_reason, last_output FROM dispatches WHERE id = 'dp_test'").get()).toMatchObject({ state: 'ended', end_reason: 'Run finished', last_output: 'ready' });
-    expect(server.runtime.db.sqlite.prepare("SELECT count(*) AS n FROM worker_sessions WHERE dispatch_id = 'dp_test'").get()).toEqual({ n: 1 });
-    expect(server.runtime.db.sqlite.prepare("SELECT count(*) AS n FROM events WHERE type = 'worker.updated'").get()).toEqual({ n: 5 });
+    expect(
+      (
+        await call(
+          'POST',
+          '/agent/dispatches/dp_test/state',
+          { state: 'working', reason: 'Agent started' },
+          lease,
+        )
+      ).status,
+    ).toBe(200);
+    expect(
+      (
+        await call(
+          'POST',
+          '/agent/dispatches/dp_test/output',
+          { sequence: 1, text: 'ready', observed_at: server.clock.now().toISOString() },
+          lease,
+        )
+      ).status,
+    ).toBe(200);
+    expect(
+      (
+        await call(
+          'POST',
+          '/agent/dispatches/dp_test/session',
+          { agent: 'codex', model: 'test', acp_session_id: 'acp-1', run_id: null },
+          lease,
+        )
+      ).status,
+    ).toBe(200);
+    expect(
+      (
+        await call(
+          'POST',
+          '/agent/dispatches/dp_test/end',
+          {
+            outcome: 'ended',
+            reason: 'Run finished',
+            observed_at: server.clock.now().toISOString(),
+          },
+          lease,
+        )
+      ).status,
+    ).toBe(200);
+    expect(
+      server.runtime.db.sqlite
+        .prepare("SELECT state, end_reason, last_output FROM dispatches WHERE id = 'dp_test'")
+        .get(),
+    ).toMatchObject({ state: 'ended', end_reason: 'Run finished', last_output: 'ready' });
+    expect(
+      server.runtime.db.sqlite
+        .prepare("SELECT count(*) AS n FROM worker_sessions WHERE dispatch_id = 'dp_test'")
+        .get(),
+    ).toEqual({ n: 1 });
+    expect(
+      server.runtime.db.sqlite
+        .prepare("SELECT count(*) AS n FROM events WHERE type = 'worker.updated'")
+        .get(),
+    ).toEqual({ n: 5 });
   });
 
   it('refuses every host route without the capability, requires the claim lease, and masks and caps output', async () => {
-    const paths: [string, string, object?][] = [
-      ['GET', '/agent/dispatches/wait'],
-      ['POST', '/agent/dispatches/dp_test/claim', { runner_id: 'primary' }],
-      ['POST', '/agent/dispatches/dp_test/state', {}],
-      ['POST', '/agent/dispatches/dp_test/output', {}],
-      ['POST', '/agent/dispatches/dp_test/session', {}],
-      ['POST', '/agent/dispatches/dp_test/end', {}],
-      ['POST', '/agent/workers/heartbeat', {}],
-      ['GET', '/agent/dispatches/dp_test/messages'],
-      ['POST', '/agent/boxes/events', {}],
-    ];
-    for (const [method, path, body] of paths) {
+    for (const route of HOST_DISPATCH_ROUTES) {
+      const method = route.method;
+      const path = route.path.replace(':id', 'dp_test');
+      const body = method === 'POST' ? {} : undefined;
       expect((await call(method, path, body, undefined, '')).status, path).toBe(403);
       expect((await call(method, path, body, undefined, 'wrong')).status, path).toBe(403);
+      const mixed = await server.request(path, {
+        method,
+        headers: { 'x-docket-host-capability': capability, authorization: 'Bearer other' },
+        body: body && JSON.stringify(body),
+      });
+      expect(mixed.status, path).toBe(403);
     }
     const lease = await claim();
-    expect((await call('POST', '/agent/dispatches/dp_test/state', { state: 'working' })).status).toBe(403);
-    expect((await call('POST', '/agent/dispatches/dp_test/state', { state: 'working' }, 'wrong')).status).toBe(403);
-    const output = await call('POST', '/agent/dispatches/dp_test/output', {
-      sequence: 1,
-      text: 'api_key=sk-abcdefghijklmnopqrstuvwxyz1234567890\n' + 'x'.repeat(40000),
-      observed_at: server.clock.now().toISOString(),
-    }, lease);
+    expect(
+      (await call('POST', '/agent/dispatches/dp_test/state', { state: 'working' })).status,
+    ).toBe(403);
+    expect(
+      (await call('POST', '/agent/dispatches/dp_test/state', { state: 'working' }, 'wrong')).status,
+    ).toBe(403);
+    expect(
+      (
+        await call(
+          'POST',
+          '/agent/dispatches/dp_test/state',
+          { state: 'working', idempotency_key: 'state-once' },
+          lease,
+        )
+      ).status,
+    ).toBe(200);
+    expect(
+      (
+        await call(
+          'POST',
+          '/agent/dispatches/dp_test/state',
+          { state: 'working', idempotency_key: 'state-once' },
+          '0'.repeat(64),
+        )
+      ).status,
+    ).not.toBe(200);
+    const output = await call(
+      'POST',
+      '/agent/dispatches/dp_test/output',
+      {
+        sequence: 1,
+        text: 'api_key=sk-abcdefghijklmnopqrstuvwxyz1234567890\n' + 'x'.repeat(40000),
+        observed_at: server.clock.now().toISOString(),
+      },
+      lease,
+    );
     expect(output.status).toBe(200);
-    const stored = server.runtime.db.sqlite.prepare("SELECT last_output FROM dispatches WHERE id = 'dp_test'").get() as { last_output: string };
-    expect(stored.last_output).toContain('[redacted]');
+    const stored = server.runtime.db.sqlite
+      .prepare("SELECT last_output FROM dispatches WHERE id = 'dp_test'")
+      .get() as { last_output: string };
+    expect(stored.last_output).toContain('[masked secret]');
     expect(stored.last_output).toContain('[cut to 32 KB]');
     expect(stored.last_output).not.toContain('abcdefghijklmnopqrstuvwxyz1234567890');
     expect(Buffer.byteLength(stored.last_output)).toBeLessThanOrEqual(32768);
-    expect((await call('POST', '/agent/dispatches/dp_test/output', { sequence: 1, text: 'different' }, lease)).status).toBe(409);
+    expect(
+      (
+        await call(
+          'POST',
+          '/agent/dispatches/dp_test/output',
+          { sequence: 1, text: 'different' },
+          lease,
+        )
+      ).status,
+    ).toBe(409);
   });
 
   it('records machine and worker heartbeat facts and acknowledges messages exactly once', async () => {
     const lease = await claim();
     const beat = await call('POST', '/agent/workers/heartbeat', {
       runner_id: 'primary',
-      machines: [{ id: 'wm_test', state: 'ready', facts: { free_memory_mb: 4096, load: 0.2, version: '22.12' } }],
-      workers: [{ dispatch_id: 'dp_test', lease_token: lease, process_state: 'alive', turn_state: 'running', last_output: 'Working', last_output_at: server.clock.now().toISOString() }],
+      machines: [
+        {
+          id: 'wm_test',
+          state: 'ready',
+          facts: { free_memory_mb: 4096, load: 0.2, version: '22.12' },
+        },
+      ],
+      workers: [
+        {
+          dispatch_id: 'dp_test',
+          lease_token: lease,
+          process_state: 'alive',
+          turn_state: 'running',
+          last_output: 'Working',
+          last_output_at: server.clock.now().toISOString(),
+        },
+      ],
     });
     expect(beat.status).toBe(200);
-    expect(server.runtime.db.sqlite.prepare("SELECT state, facts_json FROM worker_machines WHERE id = 'wm_test'").get()).toMatchObject({ state: 'ready', facts_json: expect.stringContaining('4096') });
-    expect(server.runtime.db.sqlite.prepare("SELECT last_output FROM dispatches WHERE id = 'dp_test'").get()).toEqual({ last_output: 'Working' });
-    server.runtime.db.sqlite.prepare("INSERT INTO worker_messages (id, dispatch_id, `from`, body, state, created_at) VALUES ('msg_one','dp_test','producer','Please check','queued',?)").run(server.clock.now().toISOString());
-    expect((await call('GET', '/agent/dispatches/dp_test/messages', undefined, lease)).data.messages).toMatchObject([{ id: 'msg_one', body: 'Please check' }]);
-    expect((await call('GET', '/agent/dispatches/dp_test/messages?ack=msg_one', undefined, lease)).data.messages).toEqual([]);
-    expect((await call('GET', '/agent/dispatches/dp_test/messages', undefined, lease)).data.messages).toEqual([]);
-    expect(server.runtime.db.sqlite.prepare("SELECT state FROM worker_messages WHERE id = 'msg_one'").get()).toEqual({ state: 'delivered' });
+    expect(
+      server.runtime.db.sqlite
+        .prepare("SELECT state, facts_json FROM worker_machines WHERE id = 'wm_test'")
+        .get(),
+    ).toMatchObject({ state: 'ready', facts_json: expect.stringContaining('4096') });
+    expect(
+      server.runtime.db.sqlite
+        .prepare("SELECT last_output FROM dispatches WHERE id = 'dp_test'")
+        .get(),
+    ).toEqual({ last_output: 'Working' });
+    server.runtime.db.sqlite
+      .prepare(
+        "INSERT INTO worker_messages (id, dispatch_id, `from`, body, state, created_at) VALUES ('msg_one','dp_test','producer','Please check','queued',?)",
+      )
+      .run(server.clock.now().toISOString());
+    expect(
+      (await call('GET', '/agent/dispatches/dp_test/messages', undefined, lease)).data.messages,
+    ).toMatchObject([{ id: 'msg_one', body: 'Please check' }]);
+    expect(
+      (await call('GET', '/agent/dispatches/dp_test/messages?ack=msg_one', undefined, lease)).data
+        .messages,
+    ).toEqual([]);
+    expect(
+      (await call('GET', '/agent/dispatches/dp_test/messages', undefined, lease)).data.messages,
+    ).toEqual([]);
+    expect(
+      server.runtime.db.sqlite
+        .prepare("SELECT state FROM worker_messages WHERE id = 'msg_one'")
+        .get(),
+    ).toEqual({ state: 'delivered' });
+  });
+
+  it('replays only the same runner claim and tracks only its configured box through end cleanup', async () => {
+    server.runtime.db.sqlite
+      .prepare("UPDATE worker_machines SET kind = 'box', config_json = ? WHERE id = 'wm_test'")
+      .run(
+        JSON.stringify({
+          provider: 'fake',
+          create: ['fake'],
+          reach: ['fake'],
+          list: ['fake'],
+          delete: ['fake'],
+        }),
+      );
+    const first = await call('POST', '/agent/dispatches/dp_test/claim', {
+      runner_id: 'primary',
+      idempotency_key: 'one-claim',
+    });
+    expect(first.status).toBe(200);
+    const second = await call('POST', '/agent/dispatches/dp_test/claim', {
+      runner_id: 'primary',
+      idempotency_key: 'one-claim',
+    });
+    expect(second.data.lease_token).toBe(first.data.lease_token);
+    expect(
+      (
+        await call('POST', '/agent/dispatches/dp_test/claim', {
+          runner_id: 'primary',
+          idempotency_key: 'other-claim',
+        })
+      ).status,
+    ).toBe(409);
+    const lease = first.data.lease_token as string;
+    const box = {
+      dispatch_id: 'dp_test',
+      lease_token: lease,
+      event: 'created',
+      box_name: 'docket-dp_test',
+      provider: 'fake',
+    };
+    expect(
+      (await call('POST', '/agent/boxes/events', { ...box, box_name: 'foreign-box' })).status,
+    ).toBe(403);
+    expect((await call('POST', '/agent/boxes/events', box)).status).toBe(200);
+    expect(
+      (
+        await call(
+          'POST',
+          '/agent/dispatches/dp_test/end',
+          { outcome: 'ended', reason: 'Done' },
+          lease,
+        )
+      ).status,
+    ).toBe(200);
+    expect((await call('POST', '/agent/boxes/events', { ...box, event: 'deleted' })).status).toBe(
+      200,
+    );
+    expect(
+      server.runtime.db.sqlite
+        .prepare("SELECT box_name, box_state FROM dispatches WHERE id = 'dp_test'")
+        .get(),
+    ).toEqual({ box_name: 'docket-dp_test', box_state: 'deleted' });
+  });
+
+  it('keeps a queued dispatch unclaimable while its project is held', async () => {
+    server.runtime.db.sqlite
+      .prepare("UPDATE worker_settings SET held = 1 WHERE project_key = 'RCP'")
+      .run();
+    expect((await call('GET', '/agent/dispatches/wait')).data.dispatch).toBeNull();
+    expect(
+      (await call('POST', '/agent/dispatches/dp_test/claim', { runner_id: 'primary' })).status,
+    ).toBe(409);
+  });
+
+  it('uses only the host capability in protected mode', async () => {
+    await server.cleanup();
+    server = createTestServer({ env: { ...PROTECTED_MODE, DOCKET_HOST_RECEIPT_KEY: capability } });
+    expect((await call('GET', '/agent/dispatches/wait')).status).toBe(200);
+    expect((await call('GET', '/agent/dispatches/wait', undefined, undefined, '')).status).toBe(
+      403,
+    );
+    const bearer = await server.request('/agent/dispatches/wait', {
+      headers: { authorization: `Bearer ${server.runtime.secrets.agentToken()}` },
+    });
+    expect(bearer.status).toBe(403);
   });
 });

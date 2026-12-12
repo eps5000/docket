@@ -1,0 +1,293 @@
+/** Host-capability routes for Docket's worker runner. */
+import { createHash } from 'node:crypto';
+import { z } from 'zod';
+import type { Context, Hono } from 'hono';
+import { ToolError, validationError } from '@docket/shared';
+import type { Runtime } from '../runtime.js';
+import { dispatchesService } from '../domain/dispatches.js';
+import { readContext } from '../domain/contracts.js';
+import { SYSTEM_ACTOR, type WriteContext } from '../domain/write.js';
+import { errorResponse } from './app.js';
+import { hostPromoteAuthorized } from './agent-promote.js';
+import { errorBody } from './guards.js';
+
+const id = z.string().regex(/^dp_[A-Za-z0-9_]+$/);
+const replayKey = z.string().min(1).max(100);
+const time = z.iso.datetime();
+const claim = z.strictObject({ idempotency_key: replayKey, runner_id: z.string().min(1).max(100) });
+const state = z.strictObject({
+  idempotency_key: replayKey,
+  state: z.enum(['starting', 'working', 'waiting', 'parked', 'stalled', 'ending']),
+  reason: z.string().max(300).optional(),
+  observed_at: time.optional(),
+});
+const output = z.strictObject({
+  idempotency_key: replayKey,
+  sequence: z.number().int().positive(),
+  text: z.string().max(65536),
+  observed_at: time.optional(),
+});
+const session = z.strictObject({
+  idempotency_key: replayKey,
+  agent: z.string().min(1).max(100),
+  model: z.string().max(100).nullable().optional(),
+  acp_session_id: z.string().min(1).max(256),
+  mcp_session_id: z.string().max(128).nullable().optional(),
+  run_id: z.string().nullable().optional(),
+});
+const end = z.strictObject({
+  idempotency_key: replayKey,
+  outcome: z.enum(['ended', 'failed', 'interrupted']),
+  reason: z.string().min(1).max(300),
+  observed_at: time.optional(),
+  usage: z
+    .strictObject({
+      input_tokens: z.number().nonnegative().optional(),
+      output_tokens: z.number().nonnegative().optional(),
+      total_tokens: z.number().nonnegative().optional(),
+      cost_usd: z.number().nonnegative().optional(),
+    })
+    .nullable()
+    .optional(),
+  cost_usd: z.number().nonnegative().nullable().optional(),
+});
+const machine = z.strictObject({
+  id: z.string().min(1).max(100),
+  state: z.enum(['ready', 'unavailable', 'unknown']),
+  facts: z.strictObject({
+    free_memory_mb: z.number().nonnegative().optional(),
+    load: z.number().nonnegative().optional(),
+    version: z.string().max(100).optional(),
+  }),
+});
+const worker = z.strictObject({
+  dispatch_id: id,
+  lease_token: z.string().regex(/^[a-f0-9]{64}$/),
+  process_state: z.enum(['alive', 'exited', 'unreachable']),
+  turn_state: z.enum(['running', 'idle', 'parked']),
+  last_output: z.string().max(65536).optional(),
+  last_output_at: time.optional(),
+  last_write_at: time.optional(),
+});
+const heartbeat = z.strictObject({
+  idempotency_key: replayKey,
+  runner_id: z.string().min(1).max(100),
+  machines: z.array(machine).max(100),
+  workers: z.array(worker).max(100),
+});
+const box = z.strictObject({
+  idempotency_key: replayKey,
+  dispatch_id: id,
+  lease_token: z.string().regex(/^[a-f0-9]{64}$/),
+  event: z.enum(['created', 'reachable', 'setup', 'deleted', 'failed']),
+  box_name: z.string().min(1).max(200),
+  provider: z.string().min(1).max(100),
+  observed_at: time.optional(),
+});
+const messageQuery = z.strictObject({ ack: z.string().max(4000).optional() });
+const waitQuery = z.strictObject({});
+const proof = (token: string) => createHash('sha256').update(token).digest('hex');
+
+async function body<T>(c: Context, schema: z.ZodType<T>): Promise<T> {
+  let raw: unknown;
+  try {
+    const reader = c.req.raw.body?.getReader();
+    if (!reader) throw new Error('Missing body');
+    const chunks: Uint8Array[] = [];
+    let size = 0;
+    for (;;) {
+      const next = await reader.read();
+      if (next.done) break;
+      size += next.value.byteLength;
+      if (size > 128 * 1024) {
+        await reader.cancel();
+        throw new BodyTooLarge();
+      }
+      chunks.push(next.value);
+    }
+    raw = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks)));
+  } catch (error) {
+    if (error instanceof BodyTooLarge) throw error;
+    throw new ToolError('validation', 'Send a JSON body.');
+  }
+  const parsed = schema.safeParse(raw);
+  if (!parsed.success) throw validationError(`${c.req.method} ${c.req.path}`, schema, parsed.error);
+  return parsed.data;
+}
+class BodyTooLarge extends Error {}
+function lease(c: Context): string {
+  const value = c.req.header('x-docket-dispatch-lease');
+  if (!value || !/^[a-f0-9]{64}$/.test(value))
+    throw new ToolError('forbidden', 'A current dispatch lease is required.');
+  return value;
+}
+function write<T>(
+  runtime: Runtime,
+  operation: string,
+  args: object,
+  fn: (w: WriteContext) => T,
+  key?: string,
+): T {
+  return runtime.write.run({ actor: SYSTEM_ACTOR, operation, args, idempotencyKey: key }, fn)
+    .result;
+}
+async function handle(
+  runtime: Runtime,
+  c: Context,
+  fn: () => Promise<unknown> | unknown,
+): Promise<Response> {
+  if (!hostPromoteAuthorized(runtime, c))
+    return c.json(errorBody('forbidden', 'Host capability is unavailable or invalid.'), 403);
+  try {
+    return c.json((await fn()) as object);
+  } catch (error) {
+    if (error instanceof BodyTooLarge)
+      return c.json(errorBody('validation', 'Host request body is too large.'), 413);
+    return errorResponse(c, error, runtime.log);
+  }
+}
+
+export function agentWorkersRoutes(app: Hono, runtime: Runtime): void {
+  const r = () => readContext(runtime.db, SYSTEM_ACTOR, runtime.clock().toISOString());
+  app.get('/agent/dispatches/wait', (c) =>
+    handle(runtime, c, () => {
+      const parsed = waitQuery.safeParse(c.req.query());
+      if (!parsed.success)
+        throw validationError(`${c.req.method} ${c.req.path}`, waitQuery, parsed.error);
+      return dispatchesService.wait(r());
+    }),
+  );
+  app.post('/agent/dispatches/:id/claim', (c) =>
+    handle(runtime, c, async () => {
+      const dispatchId = id.parse(c.req.param('id'));
+      const input = await body(c, claim);
+      return write(
+        runtime,
+        'agent.dispatches.claim',
+        { id: dispatchId, runner_id: input.runner_id },
+        (w) =>
+          dispatchesService.claim(
+            w,
+            dispatchId,
+            input.runner_id,
+            input.idempotency_key,
+            runtime.config.hostReceiptKey!,
+          ),
+      );
+    }),
+  );
+  app.post('/agent/dispatches/:id/state', (c) =>
+    handle(runtime, c, async () => {
+      const dispatchId = id.parse(c.req.param('id'));
+      const input = await body(c, state);
+      const token = lease(c);
+      return write(
+        runtime,
+        'agent.dispatches.state',
+        { id: dispatchId, state: input.state, lease_proof: proof(token) },
+        (w) =>
+          dispatchesService.state(
+            w,
+            dispatchId,
+            token,
+            input.state,
+            input.reason,
+            input.observed_at,
+          ),
+        input.idempotency_key,
+      );
+    }),
+  );
+  app.post('/agent/dispatches/:id/output', (c) =>
+    handle(runtime, c, async () => {
+      const dispatchId = id.parse(c.req.param('id'));
+      const input = await body(c, output);
+      const token = lease(c);
+      return write(
+        runtime,
+        'agent.dispatches.output',
+        { id: dispatchId, sequence: input.sequence },
+        (w) =>
+          dispatchesService.output(
+            w,
+            dispatchId,
+            token,
+            input.sequence,
+            input.text,
+            input.observed_at,
+          ),
+      );
+    }),
+  );
+  app.post('/agent/dispatches/:id/session', (c) =>
+    handle(runtime, c, async () => {
+      const dispatchId = id.parse(c.req.param('id'));
+      const input = await body(c, session);
+      const token = lease(c);
+      return write(
+        runtime,
+        'agent.dispatches.session',
+        { id: dispatchId, agent: input.agent },
+        (w) => dispatchesService.session(w, dispatchId, token, input),
+      );
+    }),
+  );
+  app.post('/agent/dispatches/:id/end', (c) =>
+    handle(runtime, c, async () => {
+      const dispatchId = id.parse(c.req.param('id'));
+      const input = await body(c, end);
+      const token = lease(c);
+      return write(
+        runtime,
+        'agent.dispatches.end',
+        { id: dispatchId, outcome: input.outcome, lease_proof: proof(token) },
+        (w) => dispatchesService.end(w, dispatchId, token, input),
+        input.idempotency_key,
+      );
+    }),
+  );
+  app.post('/agent/workers/heartbeat', (c) =>
+    handle(runtime, c, async () => {
+      const input = await body(c, heartbeat);
+      return write(
+        runtime,
+        'agent.workers.heartbeat',
+        {
+          runner_id: input.runner_id,
+          machines: input.machines.map((m) => m.id),
+          workers: input.workers.map((w) => w.dispatch_id),
+        },
+        (w) => dispatchesService.heartbeat(w, input),
+      );
+    }),
+  );
+  app.get('/agent/dispatches/:id/messages', (c) =>
+    handle(runtime, c, () => {
+      const dispatchId = id.parse(c.req.param('id'));
+      const token = lease(c);
+      const parsed = messageQuery.safeParse(c.req.query());
+      if (!parsed.success)
+        throw validationError(`${c.req.method} ${c.req.path}`, messageQuery, parsed.error);
+      const ack = parsed.data.ack?.split(',').filter(Boolean) ?? [];
+      if (ack.length > 50 || ack.some((value) => !/^msg_[A-Za-z0-9_]+$/.test(value)))
+        throw new ToolError('validation', 'Acknowledge at most 50 message IDs.');
+      return ack.length
+        ? write(runtime, 'agent.dispatches.messages.ack', { id: dispatchId, ack }, (w) =>
+            dispatchesService.acknowledge(w, dispatchId, token, ack),
+          )
+        : dispatchesService.messages(r(), dispatchId, token);
+    }),
+  );
+  app.post('/agent/boxes/events', (c) =>
+    handle(runtime, c, async () => {
+      const input = await body(c, box);
+      return write(
+        runtime,
+        'agent.boxes.events',
+        { id: input.dispatch_id, event: input.event, lease_proof: proof(input.lease_token) },
+        (w) => dispatchesService.boxEvent(w, input.dispatch_id, input.lease_token, input),
+        input.idempotency_key,
+      );
+    }),
+  );
+}

@@ -156,6 +156,12 @@ export const API_COMPATIBILITY_HISTORY: readonly {
     compatible_reason:
       'DKT-441 adds owner worker machine, settings and hold routes plus worker.updated stream vocabulary. Existing routes and requests retain their meaning; old clients do not call the new routes and refresh fully for an unknown event.',
   },
+  {
+    version: 1,
+    digest: 'd85027877d60ae86e859de3ef28df4d10e437b6872df042b6fb2efa1bb7bf218',
+    compatible_reason:
+      'DKT-443 adds a host-only worker dispatch route inventory. Existing owner and MCP routes keep their meaning; older clients do not call the new routes.',
+  },
 ];
 
 export const API_COMPATIBILITY_VERSION = API_COMPATIBILITY_HISTORY.at(-1)!.version;

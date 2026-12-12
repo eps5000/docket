@@ -31,6 +31,7 @@ export const ID_PREFIXES = {
   chat_turn: 'ct',
   worker_machine: 'wm',
   dispatch: 'dp',
+  worker_session: 'ws',
   /** DKT-174: managed resource register intent/receipt. */
   registered_resource: 'rrg',
   resource_transfer_request: 'rrq',
