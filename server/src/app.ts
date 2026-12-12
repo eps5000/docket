@@ -12,6 +12,7 @@ import { producerReplace } from './api/producer-replace.js';
 import { standaloneLeadRelease } from './api/standalone-lead-release.js';
 import { agentUpdate, agentUpdateScript } from './api/agent-update.js';
 import { agentChatsRoutes } from './api/agent-chats.js';
+import { agentWorkersRoutes } from './api/agent-workers.js';
 import { installRoutes } from './api/routes/install.js';
 import { uploadRoutes } from './api/routes/upload.js';
 import { migrationStatus } from './db/client.js';
@@ -129,7 +130,10 @@ export function createApp(runtime: Runtime, { webRoot }: AppOptions): Hono {
         c.req.path === '/agent/promote-config' ||
         c.req.path === '/agent/producer-replace' ||
         c.req.path === '/agent/standalone-lead-release' ||
-        c.req.path.startsWith('/agent/chats/')
+        c.req.path.startsWith('/agent/chats/') ||
+        c.req.path.startsWith('/agent/dispatches/') ||
+        c.req.path === '/agent/workers/heartbeat' ||
+        c.req.path === '/agent/boxes/events'
       )
         return next();
       if (c.req.path === '/agent/changes/wait' && c.req.header('x-docket-host-capability')) {
@@ -149,6 +153,7 @@ export function createApp(runtime: Runtime, { webRoot }: AppOptions): Hono {
   app.post('/agent/producer-replace', (c) => producerReplace(runtime, c));
   app.post('/agent/standalone-lead-release', (c) => standaloneLeadRelease(runtime, c));
   agentChatsRoutes(app, runtime);
+  agentWorkersRoutes(app, runtime);
   // Decision 56: a project takes its own update, behind the same guards.
   app.get('/agent/update/:script', (c) => agentUpdateScript(c));
   app.post('/agent/update', (c) => agentUpdate(runtime, c));

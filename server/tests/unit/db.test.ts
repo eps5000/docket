@@ -41,7 +41,7 @@ describe('database client', () => {
   });
 
   it('applies every migration, and migrating again is a no-op', () => {
-    expect(expectedMigrationCount()).toBe(71); // DKT-434 chat cursor after DKT-430 chat wakes
+    expect(expectedMigrationCount()).toBe(72); // DKT-443 dispatch claims after DKT-434 chat cursor
     expect(migrationStatus(t.db)).toEqual({
       current: true,
       applied: expectedMigrationCount(),
@@ -60,7 +60,8 @@ describe('database client', () => {
       const journal = JSON.parse(readFileSync(join(source, 'meta', '_journal.json'), 'utf8')) as {
         entries: { tag: string }[];
       };
-      journal.entries.pop();
+      journal.entries.pop(); // DKT-443 claim fields
+      journal.entries.pop(); // DKT-434 read cursor
       for (const { tag } of journal.entries)
         copyFileSync(join(source, `${tag}.sql`), join(prior, `${tag}.sql`));
       writeFileSync(join(prior, 'meta', '_journal.json'), JSON.stringify(journal));
@@ -99,14 +100,34 @@ describe('database client', () => {
       ts,
       ts,
     );
+    run(
+      "INSERT INTO dispatches (id,project_key,item_id,role,state,reason,requested_by,created_at) VALUES ('dp_test','RCP','RCP-1','implementer','queued','Ready','docket',?)",
+      ts,
+    );
     run('DROP TABLE chat_wakes');
     run('ALTER TABLE chats DROP COLUMN last_read_message_id');
+    for (const column of [
+      'runner_id',
+      'claim_request_hash',
+      'lease_token_hash',
+      'lease_until',
+      'output_sequence',
+      'output_hash',
+      'process_state',
+      'turn_state',
+      'state_observed_at',
+      'box_state',
+      'box_observed_at',
+      'end_outcome',
+    ])
+      run(`ALTER TABLE dispatches DROP COLUMN ${column}`);
+    run('ALTER TABLE worker_sessions DROP COLUMN mcp_session_id');
     expect(
       run(
-        'DELETE FROM __drizzle_migrations WHERE created_at IN (SELECT created_at FROM __drizzle_migrations ORDER BY created_at DESC LIMIT 2)',
+        'DELETE FROM __drizzle_migrations WHERE created_at IN (SELECT created_at FROM __drizzle_migrations ORDER BY created_at DESC LIMIT 3)',
       ).changes,
-    ).toBe(2);
-    expect(migrationStatus(t.db).applied).toBe(expectedMigrationCount() - 2);
+    ).toBe(3);
+    expect(migrationStatus(t.db).applied).toBe(expectedMigrationCount() - 3);
     migrateDb(t.db);
     expect(migrationStatus(t.db).applied).toBe(expectedMigrationCount());
     expect(
@@ -121,6 +142,11 @@ describe('database client', () => {
     expect(t.db.sqlite.prepare("SELECT id FROM chats WHERE id='ch_e_RCP-1'").get()).toEqual({
       id: 'ch_e_RCP-1',
     });
+    expect(
+      t.db.sqlite
+        .prepare("SELECT runner_id,output_sequence,end_outcome FROM dispatches WHERE id='dp_test'")
+        .get(),
+    ).toEqual({ runner_id: null, output_sequence: 0, end_outcome: null });
   });
 
   it('creates every BUILD_SPEC §4 table', () => {
