@@ -37,6 +37,7 @@ import { notAvailableYet as sharedNotAvailableYet } from '@docket/shared';
 import type { Runtime } from '../runtime.js';
 import type { ConditionalInput, ConditionalResult } from './conditional-wait.js';
 import type { createTaskBudgetStopService } from './task-budget-stop.js';
+import type { chatsService } from './chats.js';
 import {
   ToolError,
   type ActivityPhase,
@@ -1343,6 +1344,7 @@ export interface EpicPlanningService {
 
 /** Every service. Adapters reach the domain only through this. */
 export interface Services {
+  chats: typeof chatsService;
   known: ReturnType<typeof createKnownService>;
   items: ItemsService;
   runs: RunsService;

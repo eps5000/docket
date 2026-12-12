@@ -8,6 +8,7 @@ import { createArchiveService } from './archive.js';
 import { createBackupService } from './backup.js';
 import { createChecklistService } from './checklist.js';
 import { createContextService } from './context.js';
+import { chatsService } from './chats.js';
 import type { ServiceDeps, Services } from './contracts.js';
 import { createDecisionsService } from './decisions.js';
 import { createDiagnosticsService } from './diagnostics.js';
@@ -65,6 +66,7 @@ export function createServices(
   const full: ServiceDeps = { ...deps, services: () => services };
   const baseViews = createViewsService(full, liveSessions);
   const services: Services = {
+    chats: chatsService,
     known: createKnownService(full),
     items: createItemsService(full),
     runs: createRunsService(full),
