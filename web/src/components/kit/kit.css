@@ -1219,6 +1219,17 @@
   color: var(--ink);
   text-decoration: none;
 }
+.tl a.epiccard.stalled {
+  grid-template-rows: 19px 18px 18px auto;
+}
+.tl .epiccard-stalled {
+  min-width: 0;
+  color: var(--bad);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
 .tl a.epiccard:hover {
   border-color: var(--brand);
   border-left-color: var(--t-epic);

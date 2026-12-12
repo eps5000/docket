@@ -278,6 +278,32 @@ test('runner applies full and read ACP permission policies and read-only mode', 
   }
 });
 
+test('epic turns tell the ACP agent the epic, phase role and bridge run claim', async (t) => {
+  const h = await harness(t);
+  h.turns[0].scope = 'epic';
+  h.turns[0].item_id = 'DKT-307';
+  h.turns[0].role = 'planner';
+  h.turns[0].trigger = [{ type: 'planning_request' }];
+  h.turns[1].scope = 'epic';
+  h.turns[1].item_id = 'DKT-307';
+  h.turns[1].role = 'producer';
+  await h.runner.runOnce();
+  await h.runner.runOnce();
+  const prompts = (await readFile(h.events, 'utf8'))
+    .trim()
+    .split('\n')
+    .map(JSON.parse)
+    .filter((event) => event.event === 'prompt')
+    .map((event) => JSON.stringify(event.prompt));
+  assert.match(prompts[0], /DKT-307/);
+  assert.match(prompts[0], /planner/);
+  assert.match(prompts[0], /claim_lead/);
+  assert.match(prompts[0], /start_run/);
+  assert.match(prompts[1], /DKT-307/);
+  assert.match(prompts[1], /producer/);
+  assert.match(prompts[1], /claim_lead/);
+});
+
 test('missing access fails closed to read policy and ACP read-only mode', async (t) => {
   const h = await harness(t, 'ok', null, 'full', ['edit']);
   // The wait snapshot advertises full, but the authoritative claim omits access.

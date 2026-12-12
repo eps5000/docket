@@ -21,6 +21,7 @@
  */
 import type {
   CardActivity,
+  EpicRollup,
   ItemSummary,
   ItemWait,
   LinkEdge,
@@ -42,6 +43,8 @@ export type MapItem = Omit<ItemSummary, UnusedWorkFields> &
     midflight_reason?: string;
     /** DKT-135: the server's activity reading, as two lines under the status. */
     activity?: CardActivity | null;
+    /** DKT-406: Work's epic map shows the same computed stalled flag as its tile. */
+    rollup?: EpicRollup;
   };
 
 /** Decision 57: the server's kind; an item it didn't classify counts as Blocked while blocked. */

@@ -164,6 +164,7 @@ export function MapCard({
         )}
       </span>{' '}
       <span className="pm-title">{item.title}</span>{' '}
+      {item.rollup?.stalled && <span className="pm-stalled">{item.rollup.stalled}</span>}{' '}
       <span className="pm-status">
         <span>{unknownStatus ? 'Status outside this view' : STATUS_LABELS[item.status]}</span>
         <QuietLeadClock quiet={activity?.quiet_lead} withinControl />

@@ -290,6 +290,7 @@ export function rollupDescription(rollup: EpicRollup): string {
     `${counts.known_gap} not ready`,
   ];
   if (rows.length) parts.push(...rows.map((row) => `${row.item_id}: ${row.text}`));
+  if (rollup.stalled) parts.push(rollup.stalled);
   return parts.join('; ');
 }
 
@@ -412,7 +413,7 @@ export function EpicCard({
   return (
     <div className="epiccard-wrap">
       <Link
-        className={total === 0 ? 'epiccard empty' : 'epiccard'}
+        className={`epiccard${total === 0 ? ' empty' : ''}${epic.rollup?.stalled ? ' stalled' : ''}`}
         to={paths.item(epic.id, 'map')}
         aria-current={current || undefined}
         aria-describedby={description ? descriptionId : undefined}
@@ -460,6 +461,11 @@ export function EpicCard({
             +{signals.length}
           </span>
         </span>
+        {epic.rollup?.stalled && (
+          <span className="epiccard-stalled" data-epic-stalled="">
+            {epic.rollup.stalled}
+          </span>
+        )}
       </Link>
       {description && (
         <span id={descriptionId} hidden>

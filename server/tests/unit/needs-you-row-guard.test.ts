@@ -39,6 +39,7 @@ const handledFixtures = {
   merge_queue_failure: true,
   cycle: true,
   cross_epic_link: true,
+  stalled_chain: true,
   date_risk: true,
   canceled_blocker: true,
   deferred_verified_blocker: true,
