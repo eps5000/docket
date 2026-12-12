@@ -1956,13 +1956,7 @@ export function createViewsService(
    * branches keep moving toward the conflict), then the rest, each with its
    * newest proposed resolution and whether an acknowledgement still covers it.
    */
-  function problemSet(
-    r: ReadContext,
-    scope: Scope,
-    inScope?: Scoped,
-    includeStalled = false,
-    knownEpicEdges?: ReturnType<typeof epicEdges>,
-  ) {
+  function problemSet(r: ReadContext, scope: Scope, inScope?: Scoped, includeStalled = false) {
     const s = inScope ?? scoped(r, windows(), scope);
     const runs = scopeRuns(s);
     const deferred = deferredOf(s);
@@ -1993,8 +1987,7 @@ export function createViewsService(
                 item.status !== 'canceled',
             )
             .map((item) => item.id),
-          knownEpicEdges ??
-            epicEdges(r.db, scope === 'all' ? {} : { project: scope }, { index: s.index }),
+          epicEdges(r.db, scope === 'all' ? {} : { project: scope }, { index: s.index }),
         )
       : new Map<string, string>();
     const stalledProducers = new Map(
@@ -2640,15 +2633,7 @@ export function createViewsService(
         (!input.filter || input.filter === 'all');
       const epicFilter = targetEpics && defaultEpicFilter ? DEFAULT_WORK_FILTER : filter;
       const withProblems = new Set<string>();
-      // Work already returns these edges. Share that pass with the stalled
-      // roll-up instead of reading the same links a second time.
-      const allEpicEdges = epicLevel
-        ? epicEdges(r.db, input.scope === 'all' ? {} : { project: input.scope }, {
-            index: s.index,
-            includeNoEpic: true,
-          })
-        : [];
-      const problems = problemSet(r, input.scope, s, epicLevel, allEpicEdges).all;
+      const problems = problemSet(r, input.scope, s, input.level === 'epics').all;
       for (const p of problems) {
         // Decision 62: an acknowledged problem isn't open.
         if (p.acknowledged) continue;
@@ -2916,9 +2901,14 @@ export function createViewsService(
           count,
           rollup: rollupFor(rollups, `no-epic:${project}`),
         }));
-        const epic_links = input.epic
-          ? allEpicEdges.filter((edge) => edge.from === input.epic || edge.to === input.epic)
-          : allEpicEdges;
+        const epic_links = epicEdges(
+          r.db,
+          {
+            ...(input.scope !== 'all' ? { project: input.scope } : {}),
+            ...(input.epic ? { epic: input.epic } : {}),
+          },
+          { includeNoEpic: true },
+        );
         return {
           layout: input.layout,
           items: [],
