@@ -34,9 +34,10 @@ export function runAdmission(
       .prepare(
         `SELECT count(*) AS n FROM runs r JOIN items i ON i.id = r.item_id
          WHERE r.is_lead = 1 AND r.state IN ('open', 'needs_input') AND i.type != 'Epic'
-           AND json_extract(r.orchestrator, '$.dispatch_id') IS NOT NULL`,
+           AND json_extract(r.orchestrator, '$.dispatch_id') IS NOT NULL
+           AND (? = 'config' OR i.project_key = ?)`,
       )
-      .get() as { n: number }
+      .get(global_source, project) as { n: number }
   ).n;
   const active_epic = epic
     ? (

@@ -201,10 +201,14 @@ describe('DKT-441 owner worker routes', () => {
       .run();
     const deleted = await call('DELETE', '/api/projects/RCP', { confirm_key: 'RCP' });
     expect(deleted.status).toBe(409);
-    expect(s.runtime.db.sqlite.prepare("SELECT deleted_at FROM projects WHERE key = 'RCP'").get()).toEqual({
+    expect(
+      s.runtime.db.sqlite.prepare("SELECT deleted_at FROM projects WHERE key = 'RCP'").get(),
+    ).toEqual({
       deleted_at: null,
     });
-    expect(s.runtime.db.sqlite.prepare("SELECT id FROM dispatches WHERE id = 'dp_open'").get()).toEqual({
+    expect(
+      s.runtime.db.sqlite.prepare("SELECT id FROM dispatches WHERE id = 'dp_open'").get(),
+    ).toEqual({
       id: 'dp_open',
     });
   });

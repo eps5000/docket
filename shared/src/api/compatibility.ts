@@ -152,7 +152,7 @@ export const API_COMPATIBILITY_HISTORY: readonly {
   },
   {
     version: 1,
-    digest: '9b1267e732f97e79efb07e8159ad4f790459c16e3a6abea84d3b0a8103c8c962',
+    digest: '0fd106bcfddb15ba7ab0044ebf3aa17ee4e317b4be1f81fb2c719b471d59ea3e',
     compatible_reason:
       'DKT-441 adds owner worker machine, settings and hold routes plus worker.updated stream vocabulary. Existing routes and requests retain their meaning; old clients do not call the new routes and refresh fully for an unknown event.',
   },

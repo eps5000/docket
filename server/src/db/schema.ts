@@ -2787,36 +2787,64 @@ export const worker_machines = sqliteTable(
     check('worker_machines_kind', oneOf('kind', ['local', 'ssh', 'box'])),
     check('worker_machines_slots', sql`"slots" >= 1 AND "slots" <= 100`),
     check('worker_machines_sort', sql`"sort" >= 0`),
+    check(
+      'worker_machines_hourly_price',
+      sql`"hourly_price_usd" IS NULL OR "hourly_price_usd" >= 0`,
+    ),
+    check('worker_machines_weekly_cap', sql`"weekly_cap_usd" IS NULL OR "weekly_cap_usd" >= 0`),
   ],
 );
 
-export const worker_settings = sqliteTable('worker_settings', {
-  project_key: text('project_key')
-    .primaryKey()
-    .references(() => projects.key, { onDelete: 'cascade' }),
-  started_by: text('started_by', { enum: ['orca', 'docket'] })
-    .notNull()
-    .default('orca'),
-  total_workers: integer('total_workers'),
-  role_agents_json: text('role_agents_json').notNull().default('{}'),
-  own_starts: text('own_starts', { enum: ['over_cap_after_confirm', 'within_caps'] })
-    .notNull()
-    .default('over_cap_after_confirm'),
-  remote_sign_in_json: text('remote_sign_in_json').notNull().default('{}'),
-  memory_threshold_mb: integer('memory_threshold_mb'),
-  held: integer('held', { mode: 'boolean' }).notNull().default(false),
-  version: version(),
-  ...timestamps,
-});
+export const worker_settings = sqliteTable(
+  'worker_settings',
+  {
+    project_key: text('project_key')
+      .primaryKey()
+      .references(() => projects.key, { onDelete: 'cascade' }),
+    started_by: text('started_by', { enum: ['orca', 'docket'] })
+      .notNull()
+      .default('orca'),
+    total_workers: integer('total_workers'),
+    role_agents_json: text('role_agents_json').notNull().default('{}'),
+    own_starts: text('own_starts', { enum: ['over_cap_after_confirm', 'within_caps'] })
+      .notNull()
+      .default('over_cap_after_confirm'),
+    remote_sign_in_json: text('remote_sign_in_json').notNull().default('{}'),
+    memory_threshold_mb: integer('memory_threshold_mb'),
+    held: integer('held', { mode: 'boolean' }).notNull().default(false),
+    version: version(),
+    ...timestamps,
+  },
+  () => [
+    check('worker_settings_started_by', oneOf('started_by', ['orca', 'docket'])),
+    check(
+      'worker_settings_total',
+      sql`"total_workers" IS NULL OR ("total_workers" >= 1 AND "total_workers" <= 100)`,
+    ),
+    check(
+      'worker_settings_own_starts',
+      oneOf('own_starts', ['over_cap_after_confirm', 'within_caps']),
+    ),
+    check(
+      'worker_settings_memory',
+      sql`"memory_threshold_mb" IS NULL OR "memory_threshold_mb" >= 1`,
+    ),
+    check('worker_settings_held', sql`"held" IN (0,1)`),
+  ],
+);
 
-export const worker_epic_holds = sqliteTable('worker_epic_holds', {
-  item_id: text('item_id')
-    .primaryKey()
-    .references(() => items.id, { onDelete: 'cascade' }),
-  held: integer('held', { mode: 'boolean' }).notNull().default(true),
-  version: version(),
-  ...timestamps,
-});
+export const worker_epic_holds = sqliteTable(
+  'worker_epic_holds',
+  {
+    item_id: text('item_id')
+      .primaryKey()
+      .references(() => items.id, { onDelete: 'cascade' }),
+    held: integer('held', { mode: 'boolean' }).notNull().default(true),
+    version: version(),
+    ...timestamps,
+  },
+  () => [check('worker_epic_holds_held', sql`"held" IN (0,1)`)],
+);
 
 export const dispatches = sqliteTable(
   'dispatches',
@@ -2870,6 +2898,20 @@ export const dispatches = sqliteTable(
       .on(t.item_id, t.role)
       .where(sql`"state" NOT IN ('ended','lost')`),
     index('dispatches_project_state').on(t.project_key, t.state),
+    check(
+      'dispatches_state',
+      oneOf('state', [
+        'queued',
+        'starting',
+        'working',
+        'waiting',
+        'parked',
+        'stalled',
+        'ending',
+        'ended',
+        'lost',
+      ]),
+    ),
   ],
 );
 
@@ -2889,25 +2931,40 @@ export const worker_sessions = sqliteTable('worker_sessions', {
   ...timestamps,
 });
 
-export const worker_messages = sqliteTable('worker_messages', {
-  id: id(),
-  dispatch_id: text('dispatch_id')
-    .notNull()
-    .references(() => dispatches.id, { onDelete: 'cascade' }),
-  from: text('from', { enum: ['owner', 'producer', 'docket'] }).notNull(),
-  body: text('body').notNull(),
-  state: text('state', { enum: ['queued', 'delivered'] }).notNull(),
-  version: version(),
-  ...timestamps,
-});
+export const worker_messages = sqliteTable(
+  'worker_messages',
+  {
+    id: id(),
+    dispatch_id: text('dispatch_id')
+      .notNull()
+      .references(() => dispatches.id, { onDelete: 'cascade' }),
+    from: text('from', { enum: ['owner', 'producer', 'docket'] }).notNull(),
+    body: text('body').notNull(),
+    state: text('state', { enum: ['queued', 'delivered'] }).notNull(),
+    version: version(),
+    ...timestamps,
+  },
+  () => [
+    check('worker_messages_from', oneOf('from', ['owner', 'producer', 'docket'])),
+    check('worker_messages_state', oneOf('state', ['queued', 'delivered'])),
+    check('worker_messages_body_bytes', sql`length(cast("body" AS blob)) <= 32768`),
+  ],
+);
 
-export const capacity_facts = sqliteTable('capacity_facts', {
-  id: id(),
-  kind: text('kind', { enum: ['github', 'agent_limit'] }).notNull(),
-  key: text('key').notNull(),
-  value_json: text('value_json').notNull(),
-  reset_at: text('reset_at'),
-  observed_at: text('observed_at').notNull(),
-  version: version(),
-  ...timestamps,
-});
+export const capacity_facts = sqliteTable(
+  'capacity_facts',
+  {
+    id: id(),
+    kind: text('kind', { enum: ['github', 'agent_limit'] }).notNull(),
+    key: text('key').notNull(),
+    value_json: text('value_json').notNull(),
+    reset_at: text('reset_at'),
+    observed_at: text('observed_at').notNull(),
+    version: version(),
+    ...timestamps,
+  },
+  (t) => [
+    uniqueIndex('capacity_facts_kind_key').on(t.kind, t.key),
+    check('capacity_facts_kind', oneOf('kind', ['github', 'agent_limit'])),
+  ],
+);

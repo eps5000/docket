@@ -676,6 +676,14 @@ export function keysForChange(change: StreamChange): QueryKey[] {
       (id) => queryKeys.chat(id),
     );
   }
+  if (change.type === 'worker.updated') {
+    const ids = [...new Set(change.objects.filter((o) => o.kind === 'item').map((o) => o.id))];
+    return [
+      queryKeys.workers(),
+      ...ids.map((id) => queryKeys.item(id)),
+      ...(change.for_you ? [queryKeys.bootstrap(), queryKeys.needsYou()] : []),
+    ];
+  }
   const families = new Set<QueryFamily>(INVALIDATION[change.type] ?? QUERY_FAMILIES);
   if (change.for_you) {
     families.add('bootstrap');
