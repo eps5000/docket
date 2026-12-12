@@ -572,7 +572,7 @@ export function createDigestService(deps: ServiceDeps): DigestService {
       const countText = shown.length
         ? `${shown.join(' · ')}${epicCounts.length > 4 ? ` · +${epicCounts.length - 4} more` : ''}`
         : '0 active in epics';
-      const admissionLine = `${admission.per_epic} per epic (${admission.source === 'workflow_notes' ? 'Workflow notes' : 'config'}) · ${admission.global} global (config) · ${countText}`;
+      const admissionLine = `${admission.per_epic} per epic (${admission.source === 'workflow_notes' ? 'Workflow notes' : 'config'}) · ${admission.global} global (${admission.global_source === 'settings' ? 'Settings' : 'config'}) · ${countText}`;
       const resourceInventory = resourceRows.length
         ? {
             queued: ready.length,

@@ -9,6 +9,7 @@ export interface RunAdmission {
   active_global: number;
   active_epic: number;
   source: 'workflow_notes' | 'config';
+  global_source: 'settings' | 'config';
 }
 
 export function runAdmission(
@@ -23,6 +24,11 @@ export function runAdmission(
     reading.source === 'notes' || reading.source === 'unreadable' ? 'workflow_notes' : 'config';
   const per_epic = source === 'workflow_notes' ? reading.value : config.epicRunCap;
   const sql = db.sqlite;
+  const saved = sql
+    .prepare('SELECT total_workers FROM worker_settings WHERE project_key = ?')
+    .get(project) as { total_workers: number | null } | undefined;
+  const global = saved?.total_workers ?? config.runAdmission;
+  const global_source = saved?.total_workers == null ? 'config' : 'settings';
   const active_global = (
     sql
       .prepare(
@@ -43,5 +49,5 @@ export function runAdmission(
           .get(epic) as { n: number }
       ).n
     : 0;
-  return { global: config.runAdmission, per_epic, active_global, active_epic, source };
+  return { global, per_epic, active_global, active_epic, source, global_source };
 }

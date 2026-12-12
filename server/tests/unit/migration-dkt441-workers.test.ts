@@ -15,7 +15,7 @@ it('upgrades populated data without changing prior rows and removes worker recor
     const journal = JSON.parse(readFileSync(join(source, 'meta', '_journal.json'), 'utf8')) as {
       entries: { idx: number; tag: string }[];
     };
-    journal.entries = journal.entries.filter(({ idx }) => idx < 67);
+    journal.entries = journal.entries.filter(({ idx }) => idx < 68);
     for (const { tag } of journal.entries)
       copyFileSync(join(source, `${tag}.sql`), join(prior, `${tag}.sql`));
     writeFileSync(join(prior, 'meta', '_journal.json'), JSON.stringify(journal));
@@ -24,13 +24,19 @@ it('upgrades populated data without changing prior rows and removes worker recor
       migrate(drizzle(db.sqlite), { migrationsFolder: prior });
       insertProject(db, 'RCP');
       insertItem(db, { id: 'RCP-1', status: 'planning' });
-      const beforeProject = db.sqlite.prepare("SELECT * FROM projects WHERE key = 'RCP'").get();
-      const beforeItem = db.sqlite.prepare("SELECT * FROM items WHERE id = 'RCP-1'").get();
-      migrateDb(db);
-      expect(db.sqlite.prepare("SELECT * FROM projects WHERE key = 'RCP'").get()).toEqual(
-        beforeProject,
+      const priorTables = (
+        db.sqlite
+          .prepare(
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name != '__drizzle_migrations'",
+          )
+          .all() as { name: string }[]
+      ).map(({ name }) => name);
+      const before = new Map(
+        priorTables.map((name) => [name, db.sqlite.prepare(`SELECT * FROM "${name}"`).all()]),
       );
-      expect(db.sqlite.prepare("SELECT * FROM items WHERE id = 'RCP-1'").get()).toEqual(beforeItem);
+      migrateDb(db);
+      for (const [name, rows] of before)
+        expect(db.sqlite.prepare(`SELECT * FROM "${name}"`).all(), name).toEqual(rows);
       for (const table of [
         'worker_machines',
         'dispatches',

@@ -1,21 +1,30 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { insertItem, insertProject } from '../helpers.js';
-import { createTestServer, ORIGIN, type TestServer } from '../integration/harness.js';
+import { createTestServer, ORIGIN, readUntil, type TestServer } from '../integration/harness.js';
 import { runAdmission } from '../../src/domain/run-admission.js';
 
 let s: TestServer;
 beforeEach(() => {
   s = createTestServer({ env: { DOCKET_RUN_ADMISSION: '2' } });
   insertProject(s.runtime.db, 'RCP');
-  insertItem(s.runtime.db, { id: 'RCP-1', type: 'Epic', status: 'planning' });
+  insertItem(s.runtime.db, { id: 'RCP-1', status: 'planning' });
+  s.runtime.db.sqlite.prepare("UPDATE items SET type = 'Epic' WHERE id = 'RCP-1'").run();
 });
 afterEach(async () => s.cleanup());
 
+let requestNo = 0;
 const call = (method: string, path: string, body?: unknown, headers: Record<string, string> = {}) =>
   s.request(path, {
     method,
     headers: { 'content-type': 'application/json', ...headers },
-    body: body === undefined ? undefined : JSON.stringify(body),
+    body:
+      body === undefined
+        ? undefined
+        : JSON.stringify(
+            method === 'GET' || method === 'DELETE'
+              ? body
+              : { ...(body as object), idempotency_key: `worker-test-${++requestNo}` },
+          ),
   });
 
 describe('DKT-441 owner worker routes', () => {
@@ -78,6 +87,17 @@ describe('DKT-441 owner worker routes', () => {
     expect(
       (await call('POST', '/api/worker-machines', { ...local, secret: 'do-not-store' })).status,
     ).toBe(400);
+    expect(
+      (
+        await call('POST', '/api/worker-machines', {
+          name: 'Bad SSH',
+          kind: 'ssh',
+          config: { target: 'home', work_dir: '/work', token: 'do-not-store' },
+          slots: 1,
+          sort: 3,
+        })
+      ).status,
+    ).toBe(400);
     const events = s.runtime.db.sqlite
       .prepare("SELECT data FROM events WHERE type = 'worker.updated' ORDER BY seq")
       .all() as { data: string }[];
@@ -88,6 +108,89 @@ describe('DKT-441 owner worker routes', () => {
       'script',
       'script',
     ]);
+  });
+
+  it('streams one worker.updated change for a machine write', async () => {
+    const stream = await s.request('/api/stream');
+    setTimeout(() => {
+      void call('POST', '/api/worker-machines', {
+        name: 'This PC',
+        kind: 'local',
+        config: {},
+        slots: 1,
+        sort: 0,
+      });
+    }, 0);
+    const text = await readUntil(stream, (part) => part.includes('event: change'));
+    expect(text).toContain('"type":"worker.updated"');
+    expect(text.match(/event: change/g)).toHaveLength(1);
+  });
+
+  it('replays an owner machine create with the same idempotency key once', async () => {
+    const body = {
+      name: 'This PC',
+      kind: 'local',
+      config: {},
+      slots: 1,
+      sort: 0,
+      idempotency_key: 'same-machine-request',
+    };
+    const send = () =>
+      s.request('/api/worker-machines', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+    const first = await send();
+    const again = await send();
+    expect(first.status).toBe(200);
+    expect(again.status).toBe(200);
+    expect(await again.json()).toEqual(await first.json());
+    expect(
+      s.runtime.db.sqlite
+        .prepare("SELECT count(*) AS n FROM events WHERE type = 'worker.updated'")
+        .get(),
+    ).toEqual({ n: 1 });
+  });
+
+  it('deletes stored worker descendants through the owner project tombstone route', async () => {
+    const machine = await call('POST', '/api/worker-machines', {
+      project_key: 'RCP',
+      name: 'This PC',
+      kind: 'local',
+      config: {},
+      slots: 1,
+      sort: 0,
+    });
+    expect(machine.status).toBe(200);
+    const machineId = ((await machine.json()) as { machine: { id: string } }).machine.id;
+    s.runtime.db.sqlite
+      .prepare(
+        "INSERT INTO dispatches (id, project_key, item_id, role, machine_id, state, reason, requested_by, created_at) VALUES ('dp_test','RCP','RCP-1','implementer',?,'ended','test','owner','2026-01-01T00:00:00Z')",
+      )
+      .run(machineId);
+    s.runtime.db.sqlite
+      .prepare(
+        "INSERT INTO worker_sessions (id, dispatch_id, agent, started_at) VALUES ('ws_test','dp_test','codex','2026-01-01T00:00:00Z')",
+      )
+      .run();
+    s.runtime.db.sqlite
+      .prepare(
+        "INSERT INTO worker_messages (id, dispatch_id, `from`, body, state, created_at) VALUES ('msg_test','dp_test','owner','hello','queued','2026-01-01T00:00:00Z')",
+      )
+      .run();
+    const deleted = await call('DELETE', '/api/projects/RCP', { confirm_key: 'RCP' });
+    expect(deleted.status).toBe(200);
+    for (const table of [
+      'worker_machines',
+      'worker_settings',
+      'dispatches',
+      'worker_sessions',
+      'worker_messages',
+    ])
+      expect(s.runtime.db.sqlite.prepare(`SELECT count(*) AS n FROM ${table}`).get()).toEqual({
+        n: 0,
+      });
   });
 
   it('saves worker settings and project and epic holds, then uses Settings admission in the digest', async () => {

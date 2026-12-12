@@ -61,7 +61,7 @@ it('maps a worker.updated dispatch to the Workers query and its item', () => {
       seq: 1,
       type: 'worker.updated' as EventType,
       objects: [
-        { kind: 'dispatch' as never, id: 'dp_test' },
+        { kind: 'dispatch', id: 'dp_test' },
         { kind: 'item', id: 'RCP-2' },
       ],
       for_you: false,

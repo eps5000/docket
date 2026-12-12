@@ -3,6 +3,7 @@ import type { EventType } from '@docket/shared';
 
 const WORK_EVENT: Record<EventType, boolean> = {
   'chat.updated': false,
+  'worker.updated': false,
   'item.created': true,
   'item.updated': true,
   'item.status_changed': true,
