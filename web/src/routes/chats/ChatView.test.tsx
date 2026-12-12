@@ -1,12 +1,20 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ChatView } from './ChatView';
 import { applyChange } from '../../app/useLiveStream';
 import { ConflictError, queryKeys } from '../../lib/api';
 
-const api = vi.hoisted(() => ({ read: vi.fn(), page: vi.fn(), send: vi.fn(), stop: vi.fn() }));
+const api = vi.hoisted(() => ({
+  read: vi.fn(),
+  page: vi.fn(),
+  send: vi.fn(),
+  stop: vi.fn(),
+  status: vi.fn(),
+  agent: vi.fn(),
+  markRead: vi.fn(),
+}));
 globalThis.ResizeObserver = class {
   observe() {}
   unobserve() {}
@@ -18,6 +26,9 @@ vi.mock('../../app/queryClient', () => ({
     'chats.messages': api.page,
     'chats.send': api.send,
     'chats.stop': api.stop,
+    'chats.status': api.status,
+    'chats.selectAgent': api.agent,
+    'chats.markRead': api.markRead,
   },
 }));
 
@@ -47,6 +58,20 @@ const chat = {
   created_at: '',
   updated_at: '',
 };
+
+beforeEach(() => {
+  api.status.mockResolvedValue({
+    chat: { ...chat, status: 'idle' },
+    unread_count: 0,
+    runner: {
+      version: 'test',
+      last_seen_at: new Date().toISOString(),
+      agents: [{ name: 'codex', state: 'configured' }],
+    },
+    default_agent: 'codex',
+  });
+  api.markRead.mockResolvedValue({ chat });
+});
 
 function show() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -462,4 +487,116 @@ it('keeps the draft on a failed network send', async () => {
     expect(screen.getByRole('alert').textContent).toBe('Could not send the message. Try again.'),
   );
   expect(input.value).toBe('Try this later');
+});
+
+it('shows idle, replying, waiting with reset, and runner off without hiding messages', async () => {
+  api.read.mockResolvedValue({
+    chat: { ...chat, status: 'idle' },
+    messages: [message('cm_1', 'agent', 'Kept reply')],
+    next_before: null,
+  });
+  const client = show();
+  expect(await screen.findByText('Idle')).toBeTruthy();
+  expect(screen.getByText('Kept reply')).toBeTruthy();
+  api.status.mockResolvedValue({
+    chat: { ...chat, status: 'running' },
+    unread_count: 0,
+    runner: { version: 'test', last_seen_at: new Date().toISOString(), agents: [] },
+    default_agent: null,
+  });
+  await client.invalidateQueries({ queryKey: queryKeys.chat(chat.id) });
+  expect(await screen.findByText('Planner is replying')).toBeTruthy();
+  api.status.mockResolvedValue({
+    chat: {
+      ...chat,
+      status: 'waiting',
+      wait_reason: 'codex usage limit until 2026-12-13T14:00:00Z',
+    },
+    unread_count: 0,
+    runner: { version: 'test', last_seen_at: new Date().toISOString(), agents: [] },
+    default_agent: null,
+  });
+  await client.invalidateQueries({ queryKey: queryKeys.chat(chat.id) });
+  expect(await screen.findByText(/Waiting:.*codex.*usage limit.*Dec/)).toBeTruthy();
+  api.status.mockResolvedValue({
+    chat: { ...chat, status: 'queued' },
+    unread_count: 0,
+    runner: null,
+    default_agent: null,
+  });
+  await client.invalidateQueries({ queryKey: queryKeys.chat(chat.id) });
+  expect(await screen.findByText('Runner not running')).toBeTruthy();
+  expect(screen.getByText(/Your messages are kept/)).toBeTruthy();
+  expect(screen.getByText('Kept reply')).toBeTruthy();
+});
+
+it('lists working agents and changes an existing chat through a guarded owner route', async () => {
+  api.read.mockResolvedValue({
+    chat: { ...chat, status: 'idle' },
+    messages: [],
+    next_before: null,
+  });
+  api.status.mockResolvedValue({
+    chat: { ...chat, status: 'idle' },
+    unread_count: 0,
+    runner: {
+      version: 'test',
+      last_seen_at: new Date().toISOString(),
+      agents: [
+        { name: 'codex', state: 'configured' },
+        { name: 'claude', state: 'signed_out' },
+      ],
+    },
+    default_agent: 'codex',
+  });
+  api.agent.mockResolvedValue({ chat: { ...chat, agent: 'codex', version: 5 } });
+  show();
+  const picker = await screen.findByRole<HTMLSelectElement>('combobox', { name: 'Runs on' });
+  expect(Array.from(picker.options, (option) => option.textContent)).toContain('codex');
+  expect(Array.from(picker.options, (option) => option.textContent)).not.toContain('claude');
+  fireEvent.change(picker, { target: { value: 'codex' } });
+  await waitFor(() =>
+    expect(api.agent).toHaveBeenCalledWith(
+      expect.objectContaining({
+        params: { id: chat.id },
+        body: { agent: 'codex', expected_version: 4, idempotency_key: expect.any(String) },
+      }),
+    ),
+  );
+});
+
+it('picks an agent before the first message and sends it with the empty chat version', async () => {
+  api.read.mockResolvedValue({
+    chat: { ...chat, status: 'empty', version: 0 },
+    messages: [],
+    next_before: null,
+  });
+  api.status.mockResolvedValue({
+    chat: { ...chat, status: 'empty', version: 0 },
+    unread_count: 0,
+    runner: {
+      version: 'test',
+      last_seen_at: new Date().toISOString(),
+      agents: [{ name: 'codex', state: 'configured' }],
+    },
+    default_agent: 'codex',
+  });
+  api.send.mockResolvedValue({
+    chat: { ...chat, version: 1 },
+    message: message('cm_first', 'owner', 'Start'),
+    turn: {},
+  });
+  show();
+  expect(await screen.findByLabelText('Start this chat on')).toBeTruthy();
+  fireEvent.change(screen.getByRole('textbox', { name: 'Message the planner' }), {
+    target: { value: 'Start' },
+  });
+  fireEvent.keyDown(screen.getByRole('textbox', { name: 'Message the planner' }), { key: 'Enter' });
+  await waitFor(() =>
+    expect(api.send).toHaveBeenCalledWith(
+      expect.objectContaining({
+        body: expect.objectContaining({ agent: 'codex', expected_version: 0 }),
+      }),
+    ),
+  );
 });
