@@ -2692,12 +2692,22 @@ export const chat_turns = sqliteTable(
     cost_usd: real('cost_usd'),
     started_at: text('started_at'),
     ended_at: text('ended_at'),
+    output_sequence: integer('output_sequence').notNull().default(0),
+    output_hash: text('output_hash'),
+    output_last_at: text('output_last_at'),
+    retry_count: integer('retry_count').notNull().default(0),
+    retry_of: text('retry_of'),
+    outcome: text('outcome'),
+    reset_at: text('reset_at'),
     version: version(),
   },
   (t) => [
     uniqueIndex('chat_turns_one_queued')
       .on(t.chat_id)
       .where(sql`"state" = 'queued'`),
+    uniqueIndex('chat_turns_one_running')
+      .on(t.chat_id)
+      .where(sql`"state" = 'running'`),
     index('chat_turns_chat_state').on(t.chat_id, t.state),
     check(
       'chat_turns_state',
@@ -2705,6 +2715,29 @@ export const chat_turns = sqliteTable(
     ),
   ],
 );
+
+export const chat_settings = sqliteTable('chat_settings', {
+  project_key: text('project_key')
+    .primaryKey()
+    .references(() => projects.key, { onDelete: 'cascade' }),
+  agent: text('agent'),
+  model: text('model'),
+  fallback_json: text('fallback_json').notNull().default('[]'),
+  access: text('access', { enum: ['full', 'read_docket'] })
+    .notNull()
+    .default('full'),
+  wakes_per_hour: integer('wakes_per_hour').notNull().default(6),
+  version: version(),
+  ...timestamps,
+});
+
+export const chat_runners = sqliteTable('chat_runners', {
+  id: id(),
+  version: text('version').notNull(),
+  agents_json: text('agents_json').notNull(),
+  last_seen_at: text('last_seen_at').notNull(),
+  ...timestamps,
+});
 
 export const chat_messages = sqliteTable(
   'chat_messages',

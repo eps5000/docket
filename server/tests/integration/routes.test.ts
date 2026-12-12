@@ -55,6 +55,9 @@ const B2_ROUTES: readonly RouteId[] = [
   'chats.send',
   'chats.deleteMessage',
   'chats.stop',
+  'chats.retry',
+  'chats.settings',
+  'chats.saveSettings',
   'projects.productionDefer',
   'session.unlock',
   'session.lock',
@@ -297,6 +300,23 @@ const VALID: Record<RouteId, Req> = {
   'chats.stop': {
     params: { id: 'ch_a_RCP' },
     body: { expected_version: 0, idempotency_key: 'route-matrix-stop' },
+  },
+  'chats.retry': {
+    params: { id: 'ch_a_RCP', turn: 'ct_01M9M5AYQSCZJQQGFS34W6SFNP' },
+    body: { expected_version: 0, idempotency_key: 'route-matrix-retry' },
+  },
+  'chats.settings': { params: { key: 'RCP' } },
+  'chats.saveSettings': {
+    params: { key: 'RCP' },
+    body: {
+      agent: 'codex',
+      model: 'default',
+      fallback: [],
+      access: 'full',
+      wakes_per_hour: 6,
+      expected_version: 0,
+      idempotency_key: 'route-matrix-settings',
+    },
   },
   'projects.productionDefer': {
     params: { key: 'RCP' },
@@ -953,6 +973,13 @@ describe.each(ROUTE_IDS)('%s', (id) => {
         record(id, 'valid', '400 (implemented: no release reported)');
         return;
       }
+      if (id === 'chats.saveSettings') {
+        expect([400, 404], label).toContain(res.status);
+        if (res.status === 400) expect((await errorOf(res)).message).toContain('working');
+        record(id, 'exists', 'yes');
+        record(id, 'valid', `${res.status} (implemented: no project or configured agent)`);
+        return;
+      }
       expect(res.status, label).not.toBe(400);
       expect(res.status, label).not.toBe(501);
       // Grant routes are state dependent: a missing pinned source or grant is
@@ -969,6 +996,7 @@ describe.each(ROUTE_IDS)('%s', (id) => {
           id === 'resourceRegister.coverage' ||
           id === 'projects.productionDefer' ||
           id === 'chats.stop' ||
+          id === 'chats.retry' ||
           id === 'chats.deleteMessage'
           ? [200, 404, 409]
           : [200, 404],

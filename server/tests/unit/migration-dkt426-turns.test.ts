@@ -45,9 +45,11 @@ it('DKT-426 upgrades populated chat rows with lease, settings and runner records
       );
       expect(
         db.sqlite
-          .prepare("SELECT state, output_sequence, retry_count FROM chat_turns WHERE id = 'ct_old'")
+          .prepare(
+            "SELECT state, output_sequence, retry_count, retry_of FROM chat_turns WHERE id = 'ct_old'",
+          )
           .get(),
-      ).toEqual({ state: 'queued', output_sequence: 0, retry_count: 0 });
+      ).toEqual({ state: 'queued', output_sequence: 0, retry_count: 0, retry_of: null });
       expect(db.sqlite.prepare('SELECT count(*) AS n FROM chat_settings').get()).toEqual({ n: 0 });
       expect(db.sqlite.prepare('SELECT count(*) AS n FROM chat_runners').get()).toEqual({ n: 0 });
       expect(db.sqlite.pragma('foreign_key_check')).toEqual([]);

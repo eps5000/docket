@@ -108,6 +108,12 @@ export const API_COMPATIBILITY_HISTORY: readonly {
     compatible_reason:
       'DKT-424 adds owner chat reads and mutations, chat.updated stream vocabulary, and secret masking. Existing routes and requests keep their meaning; old clients never call the new routes and receive a full read for an unknown chat event.',
   },
+  {
+    version: 1,
+    digest: 'cfd31ab0d9dd2cdb832624cc7bc7393e8a7eea53c488ceacdd81729826c0af67',
+    compatible_reason:
+      'DKT-426 adds owner chat retry and settings routes plus an optional chat wait reason. Existing requests and responses retain their meaning; old clients never call the new routes.',
+  },
 ];
 
 export const API_COMPATIBILITY_VERSION = API_COMPATIBILITY_HISTORY.at(-1)!.version;

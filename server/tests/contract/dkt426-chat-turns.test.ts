@@ -1,8 +1,21 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { createTestServer, ORIGIN, type TestServer } from '../integration/harness.js';
+import { createTestServer, type TestServer } from '../integration/harness.js';
 import { insertProject } from '../helpers.js';
+import { queueTurn } from '../../src/domain/chat-turns.js';
+import { SYSTEM_ACTOR } from '../../src/domain/write.js';
 
 const KEY = 'host_test_capability_1234567890123456';
+type TestData = {
+  turn: { id: string; state: string };
+  chat: { id: string; status: string; wait_reason: string; version: number };
+  messages: { author: string; body: string }[];
+  ack: number;
+  state: string;
+  registered: boolean;
+  lease_until: string;
+  settings: object;
+  runner: { agents: { name: string }[] };
+};
 let server: TestServer;
 afterEach(async () => {
   if (server) await server.cleanup();
@@ -25,7 +38,7 @@ async function call(method: string, path: string, body?: object, key: string | n
     status: r.status,
     data: (r.headers.get('content-type')?.includes('application/json')
       ? JSON.parse(text)
-      : { text }) as any,
+      : { text }) as TestData,
   };
 }
 async function send(chat = 'ch_a_RCP', body = 'hello') {
@@ -34,12 +47,30 @@ async function send(chat = 'ch_a_RCP', body = 'hello') {
     .get(chat) as { version: number } | undefined;
   return call('POST', `/api/chats/${chat}/messages`, {
     body,
+    agent: 'codex',
     expected_version: row?.version ?? 0,
     idempotency_key: `send-${body}`,
   });
 }
 
 describe('DKT-426 host turn queue', () => {
+  it('exports queueTurn for a new chat and joins later triggers without a second queued turn', async () => {
+    await start();
+    const first = server.runtime.write.run(
+      { actor: SYSTEM_ACTOR, operation: 'test.queue', args: {} },
+      (w) => queueTurn(w, 'ch_a_RCP', { type: 'wake', reason: 'first' }),
+    ).result;
+    const second = server.runtime.write.run(
+      { actor: SYSTEM_ACTOR, operation: 'test.queue', args: {} },
+      (w) => queueTurn(w, 'ch_a_RCP', { type: 'wake', reason: 'second' }),
+    ).result;
+    expect(second.id).toBe(first.id);
+    expect(JSON.parse(second.trigger_json)).toEqual([
+      { type: 'wake', reason: 'first' },
+      { type: 'wake', reason: 'second' },
+    ]);
+    expect((await call('GET', '/agent/chats/turns/wait')).data.turn).toBeNull();
+  });
   it('waits, claims, appends ordered output to one agent message, registers session and finishes with usage', async () => {
     await start();
     const queued = await send();
@@ -76,6 +107,15 @@ describe('DKT-426 host turn queue', () => {
     expect(
       (
         await call('POST', `/agent/chats/turns/${id}/output`, {
+          sequence: 2,
+          text: 'too soon',
+          kind: 'text',
+        })
+      ).status,
+    ).toBe(409);
+    expect(
+      (
+        await call('POST', `/agent/chats/turns/${id}/output`, {
           sequence: 1,
           text: 'Hello ',
           kind: 'text',
@@ -93,9 +133,17 @@ describe('DKT-426 host turn queue', () => {
       ).data.ack,
     ).toBe(2);
     const messages = (await call('GET', '/api/chats/ch_a_RCP/messages')).data.messages;
-    expect(messages.filter((m: any) => m.author === 'agent').map((m: any) => m.body)).toEqual([
+    expect(messages.filter((m) => m.author === 'agent').map((m) => m.body)).toEqual([
       'Hello world',
     ]);
+    expect(
+      (
+        await call('POST', `/agent/chats/turns/${id}/finish`, {
+          outcome: 'ok',
+          usage: { private_text: 'must not be stored' },
+        })
+      ).status,
+    ).toBe(400);
     const finish = await call('POST', `/agent/chats/turns/${id}/finish`, {
       outcome: 'ok',
       usage: { input_tokens: 10, output_tokens: 2 },
@@ -115,6 +163,7 @@ describe('DKT-426 host turn queue', () => {
     const id = (await send()).data.turn.id;
     const routes: [string, string, object?][] = [
       ['GET', '/agent/chats/turns/wait'],
+      ['GET', '/agent/chats/projects/RCP/settings'],
       ['POST', `/agent/chats/turns/${id}/claim`, {}],
       ['POST', `/agent/chats/turns/${id}/session`, {}],
       ['POST', `/agent/chats/turns/${id}/output`, {}],
@@ -144,7 +193,7 @@ describe('DKT-426 host turn queue', () => {
     insertProject(server.runtime.db, 'ALT');
     const other = (await send('ch_a_ALT', 'other')).data.turn.id;
     expect((await call('POST', `/agent/chats/turns/${other}/claim`, {})).status).toBe(200);
-    server.clock.advance(61_000);
+    server.clock.advance(10 * 60_000 + 1);
     await call('GET', '/agent/chats/turns/wait');
     expect(
       server.runtime.db.sqlite.prepare('SELECT state FROM chat_turns WHERE id = ?').get(first),
@@ -169,11 +218,15 @@ describe('DKT-426 host turn queue', () => {
     const retry = await call('POST', `/api/chats/ch_a_RCP/turns/${first}/retry`, body);
     expect(retry.status).toBe(200);
     expect(retry.data.turn.state).toBe('queued');
+    expect(retry.data.turn.id).not.toBe(first);
     expect(
       (await call('POST', `/api/chats/ch_a_RCP/turns/${first}/retry`, body)).data.turn.id,
     ).toBe(retry.data.turn.id);
-    await call('POST', `/agent/chats/turns/${first}/claim`, {});
-    await call('POST', `/agent/chats/turns/${first}/finish`, { outcome: 'interrupted' });
+    expect((await call('POST', `/agent/chats/turns/${first}/claim`, {})).status).toBe(409);
+    await call('POST', `/agent/chats/turns/${retry.data.turn.id}/claim`, {});
+    await call('POST', `/agent/chats/turns/${retry.data.turn.id}/finish`, {
+      outcome: 'interrupted',
+    });
     const nextVersion = (
       server.runtime.db.sqlite.prepare("SELECT version FROM chats WHERE id = 'ch_a_RCP'").get() as {
         version: number;
@@ -187,10 +240,26 @@ describe('DKT-426 host turn queue', () => {
         })
       ).status,
     ).toBe(409);
+    expect(
+      (
+        await call('POST', `/api/chats/ch_a_RCP/turns/${retry.data.turn.id}/retry`, {
+          expected_version: nextVersion,
+          idempotency_key: 'retry-3',
+        })
+      ).status,
+    ).toBe(409);
   });
 
   it('stores project settings, runner agents and usage-limit wait state; project deletion cascades', async () => {
     await start();
+    const heartbeat = await call('POST', '/agent/chats/runner-heartbeat', {
+      version: '1.0',
+      agents: [
+        { name: 'codex', state: 'configured', version: '1.0' },
+        { name: 'claude', state: 'configured', version: '2.0' },
+      ],
+    });
+    expect(heartbeat.status).toBe(200);
     const settings = {
       agent: 'codex',
       model: 'default',
@@ -201,14 +270,6 @@ describe('DKT-426 host turn queue', () => {
       idempotency_key: 'settings-1',
     };
     expect((await call('PUT', '/api/projects/RCP/chat-settings', settings)).status).toBe(200);
-    const heartbeat = await call('POST', '/agent/chats/runner-heartbeat', {
-      version: '1.0',
-      agents: [
-        { name: 'codex', state: 'configured', version: '1.0' },
-        { name: 'claude', state: 'signed_out', version: '2.0' },
-      ],
-    });
-    expect(heartbeat.status).toBe(200);
     const served = await call('GET', '/agent/chats/projects/RCP/settings');
     expect(served.data.settings).toMatchObject({
       agent: 'codex',
@@ -217,8 +278,19 @@ describe('DKT-426 host turn queue', () => {
       access: 'full',
       wakes_per_hour: 6,
     });
-    expect(served.data.runner.agents[0].name).toBe('codex');
-    const id = (await send()).data.turn.id;
+    expect(served.data.runner.agents[0]?.name).toBe('codex');
+    const id = (
+      await call('POST', '/api/chats/ch_a_RCP/messages', {
+        body: 'use project agent',
+        expected_version: 0,
+        idempotency_key: 'default-agent',
+      })
+    ).data.turn.id;
+    expect((await call('GET', '/agent/chats/turns/wait')).data.turn).toMatchObject({
+      id,
+      agent: 'codex',
+      model: 'default',
+    });
     await call('POST', `/agent/chats/turns/${id}/claim`, {});
     expect(
       (
@@ -229,6 +301,11 @@ describe('DKT-426 host turn queue', () => {
         })
       ).data.state,
     ).toBe('waiting');
+    expect(
+      server.runtime.db.sqlite
+        .prepare('SELECT agent, reset_at, outcome FROM chat_turns WHERE id = ?')
+        .get(id),
+    ).toEqual({ agent: 'codex', reset_at: '2026-11-15T00:00:00.000Z', outcome: 'usage_limit' });
     const read = await call('GET', '/api/projects/RCP/chats/advisor');
     expect(read.data.chat.status).toBe('waiting');
     expect(read.data.chat.wait_reason).toContain('codex');

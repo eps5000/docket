@@ -9,6 +9,7 @@ import { createBackupService } from './backup.js';
 import { createChecklistService } from './checklist.js';
 import { createContextService } from './context.js';
 import { chatsService } from './chats.js';
+import { chatTurnsService } from './chat-turns.js';
 import type { ServiceDeps, Services } from './contracts.js';
 import { createDecisionsService } from './decisions.js';
 import { createDiagnosticsService } from './diagnostics.js';
@@ -67,6 +68,7 @@ export function createServices(
   const baseViews = createViewsService(full, liveSessions);
   const services: Services = {
     chats: chatsService,
+    chatTurns: chatTurnsService,
     known: createKnownService(full),
     items: createItemsService(full),
     runs: createRunsService(full),
