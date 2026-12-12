@@ -46,6 +46,8 @@ import {
 import { typeInfoOf, type StoredPlanningRequest, type TypeInfo } from './ticket-types.js';
 import { latestScopeChange, scopeChangeLabel } from './workflow/scope-currency.js';
 import type { InverseOp, WriteContext } from './write.js';
+import { queueTurn } from './chat-turns.js';
+import { cancelQueuedPlanningTurn } from './chat-leads.js';
 
 const PLANNABLE = new Set(['inbox', 'planning']);
 const AT_LEAST_READY = ['ready', 'progress', 'review', 'done'];
@@ -693,6 +695,13 @@ export function createEpicPlanningService(deps: ServiceDeps): EpicPlanningServic
       });
       if (move && enginePlanning)
         applyTransitions(w, [item.id], { event_seq: seq }, w.now, deps.config);
+      // A configured chat queues even when its host runner is offline. Projects
+      // without a chosen chat agent retain the existing planning request flow.
+      const chatAgent = w.db.sqlite
+        .prepare('SELECT agent FROM chat_settings WHERE project_key = ?')
+        .get(item.project_key) as { agent: string | null } | undefined;
+      if (chatAgent?.agent)
+        queueTurn(w, `ch_e_${item.id}`, { type: 'planning_request' }, { undoable: true });
       return summary(w, item.id);
     },
 
@@ -717,6 +726,7 @@ export function createEpicPlanningService(deps: ServiceDeps): EpicPlanningServic
         data: { requested_at: stored.at },
         inverse: [inverse],
       });
+      cancelQueuedPlanningTurn(w, item.id);
       return summary(w, item.id);
     },
   };

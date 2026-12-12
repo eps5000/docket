@@ -273,8 +273,13 @@ export function createRunner(options) {
             agent: agentName,
           }),
         );
+        const epicLeadBrief =
+          turn.scope === 'epic'
+            ? `You are the ${turn.role} for epic ${turn.item_id}. Use Docket MCP through this turn's registered bridge session. Read get_context on ${turn.item_id} first. If you have no live run for this epic, ${turn.role === 'planner' ? `claim_lead on ${turn.item_id} when no lead is held, then start_run as its planning child with that lead's run_id as parent_run_id; if a planning lead already exists, start_run under that lead using the normal planning workflow` : `claim_lead on ${turn.item_id} as its producer when Ready`}. Keep your run_id and do not claim a second run when one is already live. If another agent holds the lead, report the conflict instead of taking it over.`
+            : '';
         const promptText = seed
           ? [
+              epicLeadBrief,
               seed.role_skill_key && `Use Docket role skill ${seed.role_skill_key}.`,
               seed.brief_md,
               seed.memory_md,
@@ -288,6 +293,7 @@ export function createRunner(options) {
             '\n\n' +
             JSON.stringify(turn.trigger)
           : (turn.scope === 'advisor' && !previous ? advisorBrief + '\n\n' : '') +
+            (epicLeadBrief ? epicLeadBrief + '\n\n' : '') +
             JSON.stringify(turn.trigger);
         const result = await entry.agent.prompt({
           sessionId,
