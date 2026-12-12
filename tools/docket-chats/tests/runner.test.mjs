@@ -501,6 +501,28 @@ test('hosted run heartbeat, missing seed fallback, and key-free state', async (t
   );
 });
 
+test('a cleared advisor session receives the memory-only fact in its fresh prompt', async (t) => {
+  const fact = 'The blue launch marker belongs to RCP-1';
+  const h = await harness(t, 'ok', null, 'full', [], 'full', {
+    seed: {
+      role_skill_key: null,
+      brief_md: 'Docket advisor',
+      memory_md: `- ${fact} (owner note, 2026-12-01)`,
+      memory_marks: [],
+      messages: [],
+      digest_text: 'No current work',
+    },
+  });
+  h.turns[0].agent_session_id = null;
+  h.turns[1].agent_session_id = null;
+  await h.runner.runOnce();
+  await h.runner.runOnce();
+  const prompts = (await readFile(h.events, 'utf8')).trim().split('\n').map(JSON.parse)
+    .filter((event) => event.event === 'prompt');
+  assert.equal(prompts.length, 2);
+  assert.match(JSON.stringify(prompts[1].prompt), /The blue launch marker belongs to RCP-1/);
+});
+
 test('agent command arguments reject credential flags with separate or inline values', () => {
   for (const args of [
     ['--api-key', 'fixture-secret'],
