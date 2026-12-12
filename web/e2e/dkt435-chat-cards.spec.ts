@@ -1,4 +1,7 @@
 import { expect, expectAxeClean, test, useSeededContainer } from './fixtures';
+import { execFileSync } from 'node:child_process';
+import { CONTAINER } from './fixtures/container';
+import { connectAgent } from './fixtures/mcp';
 
 useSeededContainer();
 
@@ -250,4 +253,113 @@ test('question Answer, planning Confirm outcomes and chat decision Undo use owne
       )?.status;
     })
     .toBe('withdrawn');
+});
+
+test('a scripted planning turn saves spec.md with a card and event linked to the owner message', async ({
+  ownerPage: page,
+}) => {
+  const agent = await connectAgent('codex');
+  try {
+    const created = await agent.call('create_item', {
+      project: 'RCP',
+      type: 'Epic',
+      title: 'Scripted chat planning proof',
+      status: 'planning',
+    });
+    expect(created.isError, created.text).toBe(false);
+    const epicId = (created.structured.item as { id: string }).id;
+    const claim = await agent.call('claim_lead', { id: epicId, agent_label: 'codex' });
+    expect(claim.isError, claim.text).toBe(false);
+    const runId = String(claim.structured.run_id);
+    const hostHeaders = { 'x-docket-host-capability': 'docket-e2e-host-capability-only-435' };
+    const hostPost = async (path: string, data: object, lease?: string) => {
+      const response = await page.request.post(path, {
+        data,
+        headers: { ...hostHeaders, ...(lease ? { 'x-docket-turn-lease': lease } : {}) },
+      });
+      expect(response.status(), `${path}: ${await response.text()}`).toBe(200);
+      return response.json();
+    };
+    await hostPost('/agent/chats/runner-heartbeat', {
+      version: 'dkt435-e2e',
+      agents: [{ name: 'codex', state: 'configured' }],
+    });
+
+    await page.goto(`/items/${epicId}?tab=chat`);
+    const input = page.getByRole('textbox', { name: 'Message the planner' });
+    await expect(input).toBeVisible();
+    const sentResponse = page.waitForResponse(
+      (response) =>
+        response.url().endsWith(`/api/chats/ch_e_${epicId}/messages`) &&
+        response.request().method() === 'POST',
+    );
+    await input.fill('The agreed outcome is a clear spec. Please save spec.md.');
+    await input.press('Enter');
+    const sent = await (await sentResponse).json();
+    const turnId = String(sent.turn.id);
+    const messageId = String(sent.message.id);
+
+    const claimed = await hostPost(`/agent/chats/turns/${turnId}/claim`, {
+      idempotency_key: 'dkt435-claim',
+    });
+    expect(agent.sessionId).toBeTruthy();
+    await hostPost(
+      `/agent/chats/turns/${turnId}/session`,
+      { mcp_session_id: agent.sessionId, agent_session_id: 'dkt435-scripted', agent: 'codex' },
+      String(claimed.lease_token),
+    );
+    const stored = await agent.call('put_document', {
+      item_id: epicId,
+      name: 'spec.md',
+      kind: 'planning',
+      content_text: '# Clear spec\n\nThe owner chose a clear outcome.',
+      run_id: runId,
+    });
+    expect(stored.isError, stored.text).toBe(false);
+    const versionId = String(stored.structured.document_version_id);
+    const readResponse = await page.request.get(`/api/items/${epicId}/chat`);
+    expect(readResponse.status()).toBe(200);
+    const read = await readResponse.json();
+    const documentCard = read.cards.find(
+      (record: { kind: string; href: string }) =>
+        record.kind === 'document' && record.href.includes(versionId),
+    );
+    expect(documentCard).toMatchObject({
+      kind: 'document',
+      source_message_id: messageId,
+      turn_id: turnId,
+    });
+
+    await page.reload();
+    const rendered = page.locator(
+      `[data-card-kind="document"][data-record-id="${documentCard.record_id}"]`,
+    );
+    await expect(rendered).toContainText('spec.md');
+    await expect(rendered.getByRole('link', { name: /From your chat message/ })).toHaveAttribute(
+      'href',
+      new RegExp(`message=${messageId}$`),
+    );
+    const script = [
+      "const { DatabaseSync } = require('node:sqlite');",
+      "const db = new DatabaseSync('/data/docket.db', { readOnly: true });",
+      "const event = db.prepare('SELECT data FROM events WHERE seq = ?').get(Number(process.argv[1]));",
+      'console.log(event?.data ?? "null");',
+    ].join('');
+    const event = JSON.parse(
+      execFileSync(
+        'docker',
+        ['exec', CONTAINER, 'node', '-e', script, String(documentCard.event_seq)],
+        {
+          encoding: 'utf8',
+        },
+      ),
+    );
+    expect(event).toMatchObject({
+      document_version_id: versionId,
+      chat_turn: turnId,
+      chat_message: messageId,
+    });
+  } finally {
+    await agent.close();
+  }
 });
