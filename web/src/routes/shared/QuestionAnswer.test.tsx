@@ -534,10 +534,10 @@ describe('the answer dialog', () => {
     const dialog = within(await open(user));
     expect(dialog.getByText(/Old rule/).textContent).toContain('New rule');
     expect(dialog.getByRole('link', { name: 'spec.md approved' }).getAttribute('href')).toBe(
-      '/api/documents/dv_approved/content',
+      '/documents/dv_approved/view?name=spec.md',
     );
     expect(dialog.getByRole('link', { name: 'spec.md current' }).getAttribute('href')).toBe(
-      '/api/documents/dv_current/content',
+      '/documents/dv_current/view?name=spec.md',
     );
   });
   it('shows the typed uncovered boundary before the owner sends an answer', async () => {

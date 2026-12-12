@@ -1,4 +1,4 @@
-import { expect, test, useSeededContainer } from './fixtures/index';
+import { expect, expectAxeClean, test, useSeededContainer } from './fixtures/index';
 import { ownerApprovePlanning } from './fixtures/owner';
 
 useSeededContainer();
@@ -7,6 +7,7 @@ test('planning approval opens rendered spec while keeping the draft answer', asy
   agent,
   ownerPage: page,
 }) => {
+  test.setTimeout(90_000);
   const created = await agent.call('create_item', {
     project: 'RCP',
     type: 'Epic',
@@ -37,10 +38,15 @@ test('planning approval opens rendered spec while keeping the draft answer', asy
   );
 
   const documents: { name: string; document_version_id: string }[] = [];
-  for (const [name, content_text] of [
+  const contents: [string, string][] = [
     ['spec.md', '# Planning specification\n\nA **formatted** requirement.'],
     ['plan.md', '# Planning implementation\n\nThe implementation plan.'],
-  ]) {
+    [
+      'prototype.html',
+      '<!doctype html><html lang="en"><head><title>Planning prototype</title></head><body><h1>Planning prototype</h1><p>Prototype page.</p></body></html>',
+    ],
+  ];
+  for (const [name, content_text] of contents) {
     const stored = await agent.call('put_document', {
       item_id: epic,
       name,
@@ -82,7 +88,10 @@ test('planning approval opens rendered spec while keeping the draft answer', asy
   expect(asked.isError, asked.text).toBe(false);
 
   await page.goto(`/items/${epic}?tab=planning`);
-  await page.locator('[data-banner="question"]').getByRole('button', { name: /Answer/ }).click();
+  await page
+    .locator('[data-banner="question"]')
+    .getByRole('button', { name: /Answer/ })
+    .click();
   const approval = page.getByRole('dialog', { name: 'Approve this planning set?' });
   const draft = approval.getByRole('textbox', { name: 'Add a note (optional)' });
   await draft.fill('Keep the API example in the final spec.');
@@ -90,8 +99,38 @@ test('planning approval opens rendered spec while keeping the draft answer', asy
   const [documentPage] = await Promise.all([page.waitForEvent('popup'), specLink.click()]);
   await expect(documentPage.getByRole('heading', { name: 'Planning specification' })).toBeVisible();
   await expect(documentPage.getByText('A formatted requirement.')).toBeVisible();
-  await documentPage.close();
+  await documentPage.setViewportSize({ width: 1440, height: 900 });
+  await expectAxeClean(documentPage, 'formatted planning document', {
+    include: '.planning-document-page',
+  });
+  expect(
+    await documentPage.evaluate(() => document.documentElement.scrollWidth),
+  ).toBeLessThanOrEqual(1440);
+  await documentPage.getByRole('button', { name: 'Close tab' }).click();
+  await expect.poll(() => documentPage.isClosed()).toBe(true);
   await expect(approval).toBeVisible();
   await expect(draft).toHaveValue('Keep the API example in the final spec.');
   await expect(specLink).toBeFocused();
+
+  const [prototypePage] = await Promise.all([
+    page.waitForEvent('popup'),
+    approval.getByRole('link', { name: 'prototype.html' }).click(),
+  ]);
+  const prototype = prototypePage.locator('iframe[title="prototype.html preview"]');
+  await expect(prototype).toHaveAttribute('sandbox', '');
+  await expect(
+    prototypePage.frameLocator('iframe[title="prototype.html preview"]').getByRole('heading', {
+      name: 'Planning prototype',
+    }),
+  ).toBeVisible();
+  await prototypePage.close();
+  await expect(draft).toHaveValue('Keep the API example in the final spec.');
+
+  await approval.getByRole('button', { name: 'Cancel' }).click();
+  const pinnedSpec = page
+    .getByRole('list', { name: 'Pinned planning versions' })
+    .getByRole('link', { name: /spec\.md/ });
+  const [pinnedPage] = await Promise.all([page.waitForEvent('popup'), pinnedSpec.click()]);
+  await expect(pinnedPage.getByRole('heading', { name: 'Planning specification' })).toBeVisible();
+  await pinnedPage.close();
 });

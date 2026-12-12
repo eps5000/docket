@@ -10,6 +10,7 @@ import {
 import { Button, Dialog, DialogCancel } from '../../components/kit';
 import { apiClient } from '../../app/queryClient';
 import { showToast } from '../../lib/undo';
+import { paths } from '../../lib/paths';
 import { useSteer } from './steer';
 import './question-answer.css';
 
@@ -309,7 +310,7 @@ function QuestionDialog({
               {form.form.documents.map((doc) => (
                 <li key={doc.name}>
                   <a
-                    href={`/api/documents/${encodeURIComponent(doc.document_version_id)}/content`}
+                    href={paths.planningDocument(doc.document_version_id, doc.name)}
                     target="_blank"
                     rel="noreferrer"
                   >
@@ -323,13 +324,27 @@ function QuestionDialog({
                 <h3 className="q-head">Changed lines since your approval</h3>
                 <pre className="q-text q-diff">{form.form.diff}</pre>
                 <p className="q-text">
-                  {form.form.full_versions?.map((version) => (
-                    <span key={version.url}>
-                      <a href={version.url} target="_blank" rel="noreferrer">
-                        {version.name}
-                      </a>{' '}
-                    </span>
-                  ))}
+                  {form.form.full_versions?.map((version) => {
+                    const versionId = /^\/api\/documents\/(dv_[A-Za-z0-9_-]+)\/content$/.exec(
+                      version.url,
+                    )?.[1];
+                    const name = version.name.replace(/ (approved|current)$/, '');
+                    return (
+                      <span key={version.url}>
+                        {versionId ? (
+                          <a
+                            href={paths.planningDocument(versionId, name)}
+                            target="_blank"
+                            rel="noreferrer"
+                          >
+                            {version.name}
+                          </a>
+                        ) : (
+                          version.name
+                        )}{' '}
+                      </span>
+                    );
+                  })}
                 </p>
               </>
             )}

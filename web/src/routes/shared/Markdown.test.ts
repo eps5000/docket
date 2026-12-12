@@ -58,7 +58,7 @@ describe('the document viewer’s preview (BUILD_SPEC §5.10)', () => {
       'image',
       'video',
       'pdf',
-      'none',
+      'html',
       'none',
     ]);
   });

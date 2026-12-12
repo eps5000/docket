@@ -1399,6 +1399,36 @@
   border: 1px solid var(--line);
   border-radius: 8px;
 }
+.tl .dochtml {
+  width: 100%;
+  height: 60vh;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.tl .planning-document-page {
+  width: min(100% - 32px, 1280px);
+  margin: 24px auto;
+}
+.tl .planning-document-page .card {
+  padding: 16px;
+}
+.tl .planning-document-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+.tl .planning-document-head h1 {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.tl .planning-document-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
 .tl .cancelbox {
   display: grid;
   gap: 8px;
