@@ -124,6 +124,31 @@ describe('DKT-436 hosted epic leads', () => {
     ).toBe(0);
   });
 
+  it('keeps Start planning undoable when a reopened epic needs a chat role change', async () => {
+    enableChats();
+    const id = epic();
+    expect((await send(id)).status).toBe(200);
+    sql().prepare("UPDATE chat_turns SET state = 'done' WHERE chat_id = ?").run(`ch_e_${id}`);
+    sql().prepare("UPDATE chats SET status = 'idle' WHERE id = ?").run(`ch_e_${id}`);
+    sql().prepare("UPDATE items SET status = 'ready' WHERE id = ?").run(id);
+    expect((await send(id)).status).toBe(200);
+    sql().prepare("UPDATE chat_turns SET state = 'done' WHERE chat_id = ?").run(`ch_e_${id}`);
+    sql().prepare("UPDATE chats SET status = 'idle' WHERE id = ?").run(`ch_e_${id}`);
+    sql().prepare("UPDATE items SET status = 'planning' WHERE id = ?").run(id);
+    const requested = await startPlanning(id);
+    expect(requested.status).toBe(200);
+    expect(
+      (await owner('POST', `/api/mutations/${requested.body.mutation_id}/undo`, {})).status,
+    ).toBe(200);
+    expect(
+      (
+        sql()
+          .prepare("SELECT count(*) AS n FROM chat_turns WHERE chat_id = ? AND state = 'queued'")
+          .get(`ch_e_${id}`) as { n: number }
+      ).n,
+    ).toBe(0);
+  });
+
   it('withdrawal cancels the queued planner turn and Undo of withdrawal restores it', async () => {
     enableChats();
     const id = epic();

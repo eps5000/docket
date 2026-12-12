@@ -195,7 +195,10 @@ export function queueTurn(
   options: { agent?: string | null; model?: string | null; undoable?: boolean } = {},
 ): TurnRow {
   const existed = !!w.db.sqlite.prepare('SELECT 1 FROM chats WHERE id = ?').get(chatId);
-  const row = syncEpicChatRole(w, ensureChat(w, chatId));
+  // An owner planning request must remain undoable. If its existing chat's
+  // role changed, the claim will add the role line when the turn actually runs.
+  const raw = ensureChat(w, chatId);
+  const row = options.undoable ? raw : syncEpicChatRole(w, raw);
   const inverse: InverseOp[] = existed ? [] : [{ op: 'delete', table: 'chats', id: chatId }];
   const queued = w.db.sqlite
     .prepare("SELECT * FROM chat_turns WHERE chat_id = ? AND state = 'queued'")
