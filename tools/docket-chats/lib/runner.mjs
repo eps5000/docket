@@ -11,6 +11,8 @@ import { join } from 'node:path';
 const IDLE_MS = 15 * 60_000;
 const HEARTBEAT_MS = 10 * 60_000;
 const REFRESH_MS = 24 * 60 * 60_000;
+const MANUAL_SWITCH_LINE =
+  'Agent could not complete the turn. Manual switch to another agent is available.\n';
 const defaultClock = {
   now: () => Date.now(),
   sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
@@ -297,6 +299,7 @@ export function createRunner(options) {
         } else if (result.stopReason !== 'end_turn') {
           outcome = 'failed';
           reason = 'Agent stopped before completing the turn';
+          enqueue({ kind: 'line', text: MANUAL_SWITCH_LINE });
         }
         entry.lastUsed = clock.now();
         const cost = usage?.cost;
@@ -365,7 +368,7 @@ export function createRunner(options) {
         if (outcome === 'failed')
           enqueue({
             kind: 'line',
-            text: 'Agent could not complete the turn. Manual switch to another agent is available.\n',
+            text: MANUAL_SWITCH_LINE,
           });
         log(`turn ${turn.id}: ${outcome}`);
         if (entry && !entry.agent.alive()) await closeEntry(turn.chat_id, entry);
