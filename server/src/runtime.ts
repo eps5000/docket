@@ -14,6 +14,7 @@ import { ChangeWaiters } from './domain/change-wait.js';
 import type { Services } from './domain/contracts.js';
 import { createServices, type ServiceOverrides } from './domain/services.js';
 import { WritePath } from './domain/write.js';
+import { projectWakeEvent, startChatWakes } from './domain/chat-wakes.js';
 import { retireScopeQuestionOnItemExit } from './domain/workflow/scope.js';
 import { CallLog } from './jobs/logs.js';
 import { registerPrompts } from './mcp/prompts.js';
@@ -80,9 +81,11 @@ export function createRuntime(opts: RuntimeOptions = {}): Runtime {
     clock,
     knownSecrets: () => secrets.known(),
     onCommit: (seqs) => bus.emit('change', seqs),
+    onEvent: projectWakeEvent,
     onItemUpdate: (w, before, set) =>
       retireScopeQuestionOnItemExit(w, before, set, config.engineWrites.includes('build')),
   });
+  const stopChatWakes = startChatWakes(write);
   // DKT-151 R7: untouched generated Release placeholders retire; their epics release on themselves.
   retireReleasePlaceholdersAtStart(write, log);
   captureCutoverDisagreements(db, config, clock().toISOString());
@@ -150,6 +153,7 @@ export function createRuntime(opts: RuntimeOptions = {}): Runtime {
     async close() {
       if (closed) return;
       closed = true;
+      stopChatWakes();
       bus.emit('close');
       // B52: a radar run in flight stops before the database it would write to closes.
       await services.sharedChanges.stopRadar();

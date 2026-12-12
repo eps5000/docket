@@ -293,6 +293,7 @@ class Context implements WriteContext {
     readonly idempotencyKey: string | null,
     private readonly knownSecrets: () => readonly string[],
     private readonly onItemUpdate?: (w: WriteContext, before: Row, set: Row) => void,
+    private readonly onEvent?: (w: WriteContext, input: EventInput, seq: number) => void,
     private readonly undoOf?: string | null,
   ) {}
 
@@ -649,6 +650,7 @@ class Context implements WriteContext {
           .run(chatTurn.chat_id, chatTurn.id, record.kind, record.id, row.seq);
       }
     }
+    this.onEvent?.(this, input, row.seq);
     if (roadmap && input.item_id) this.roadmapChanges.delete(input.item_id);
     return row.seq;
   }
@@ -686,6 +688,8 @@ export interface WritePathOptions {
   onCommit?: (seqs: number[]) => void;
   /** Reconcile workflow-owned questions after any item status or epic move, including undo. */
   onItemUpdate?: (w: WriteContext, before: Row, set: Row) => void;
+  /** Project eligible events inside the source transaction, after their append. */
+  onEvent?: (w: WriteContext, input: EventInput, seq: number) => void;
 }
 
 /** The idempotency scope of an actor: its client, or `owner` / `system`. */
@@ -743,6 +747,10 @@ export function mapDbError(err: unknown): unknown {
  * attachments), uses it, so open screens still hear about those writes (B18).
  */
 const commitListeners = new WeakMap<Db, (seqs: number[]) => void>();
+const eventProjectors = new WeakMap<
+  Db,
+  (w: WriteContext, input: EventInput, seq: number) => void
+>();
 
 export class WritePath {
   readonly db: Db;
@@ -750,14 +758,17 @@ export class WritePath {
   private readonly knownSecrets: () => readonly string[];
   private readonly onCommit?: (seqs: number[]) => void;
   private readonly onItemUpdate?: (w: WriteContext, before: Row, set: Row) => void;
+  private readonly onEvent?: (w: WriteContext, input: EventInput, seq: number) => void;
 
   constructor(opts: WritePathOptions) {
     this.db = opts.db;
     this.clock = opts.clock ?? (() => new Date());
     this.knownSecrets = opts.knownSecrets ?? (() => []);
     if (opts.onCommit) commitListeners.set(opts.db, opts.onCommit);
+    if (opts.onEvent) eventProjectors.set(opts.db, opts.onEvent);
     this.onCommit = opts.onCommit;
     this.onItemUpdate = opts.onItemUpdate;
+    this.onEvent = opts.onEvent;
   }
 
   now(): Date {
@@ -831,6 +842,7 @@ export class WritePath {
             key,
             this.knownSecrets,
             this.onItemUpdate,
+            this.onEvent ?? eventProjectors.get(this.db),
             undoTarget(opts),
           );
           ctx.assertRoadmapUndoRevision();

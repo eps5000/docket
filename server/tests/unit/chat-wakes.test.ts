@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { createTestServer, type TestServer } from '../integration/harness.js';
-import { insertItem, insertProject } from '../helpers.js';
+import { createTestDb, insertItem, insertProject } from '../helpers.js';
 import { flushDueWakes } from '../../src/domain/chat-wakes.js';
 import { queueTurn } from '../../src/domain/chat-turns.js';
 import { OWNER_ACTOR, SYSTEM_ACTOR, WritePath } from '../../src/domain/write.js';
@@ -70,6 +70,10 @@ it('records only eligible epic wakes and joins an existing queued turn', () => {
   emit('run.status_updated', 'RCP-2', SYSTEM_ACTOR, { kind: 'stalled_chain' });
   emit('question.answered', 'RCP-1', OWNER_ACTOR);
   expect(wakes()).toHaveLength(11);
+  const at = server.clock.now().toISOString();
+  db.prepare(
+    "INSERT INTO runs (id,item_id,client,session_id,is_lead,state,last_signal_at,last_signal_kind,created_at,updated_at) VALUES ('run_no_chat','RCP-3','codex','mcp_other',1,'open',?,'session',?,?)",
+  ).run(at, at, at);
   emit('question.answered', 'RCP-3', OWNER_ACTOR);
   emit('item.updated', 'RCP-2');
   emit('run.status_updated', 'RCP-2', SYSTEM_ACTOR, { state: 'working' });
@@ -107,6 +111,20 @@ it('does not wake an Orca epic lead and joins an owner message already queued', 
   expect(turns()).toHaveLength(1);
   expect(turns()[0]!.id).toBe(queuedId);
   expect(JSON.parse(turns()[0]!.trigger_json)).toHaveLength(2);
+});
+
+it('holds a pending wake through a project pause and queues it after resume', () => {
+  const db = setup();
+  emit('run.ended', 'RCP-2');
+  db.prepare(
+    "INSERT INTO decision_records (id,project_key,scope_kind,title,decision_md,authority,author,status,pauses_project,created_at,updated_at) VALUES ('dec_pause','RCP','project','Pause','paused','owner','owner','active',1,?,?)",
+  ).run(server.clock.now().toISOString(), server.clock.now().toISOString());
+  server.clock.advance(60_000);
+  expect(flushDueWakes(server.runtime.write)).toBe(0);
+  expect(turns()).toHaveLength(0);
+  db.prepare("UPDATE decision_records SET status = 'withdrawn' WHERE id = 'dec_pause'").run();
+  expect(flushDueWakes(server.runtime.write)).toBe(1);
+  expect(turns()).toHaveLength(1);
 });
 
 it('batches with fake clock at 60 seconds quiet or 2 minutes maximum and caps turns per hour', () => {
@@ -177,15 +195,20 @@ it('queues one producer turn when a child run finishes', () => {
 
 it('adds no SQL query to an unrelated event write', () => {
   const db = setup();
-  const baseline = new WritePath({ db: server.runtime.db, clock: server.clock.now });
-  const prepare = vi.spyOn(db, 'prepare');
+  const plain = createTestDb();
+  insertProject(plain.db, 'RCP');
+  insertItem(plain.db, { id: 'RCP-2' });
+  const baseline = new WritePath({ db: plain.db, clock: server.clock.now });
+  const baselinePrepare = vi.spyOn(plain.db.sqlite, 'prepare');
   baseline.run(
     { actor: SYSTEM_ACTOR, operation: 'baseline-unrelated', args: { itemId: 'RCP-2' } },
     (w) =>
       w.event({ type: 'item.updated', item_id: 'RCP-2', project_key: 'RCP', summary: 'unrelated' }),
   );
-  const before = prepare.mock.calls.length;
-  prepare.mockClear();
+  const before = baselinePrepare.mock.calls.length;
+  baselinePrepare.mockRestore();
+  plain.cleanup();
+  const prepare = vi.spyOn(db, 'prepare');
   emit('item.updated', 'RCP-2');
   expect(prepare.mock.calls.length).toBe(before);
   prepare.mockRestore();
