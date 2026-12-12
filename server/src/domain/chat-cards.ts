@@ -22,10 +22,17 @@ interface TaggedEvent {
 
 const PAGE = 50;
 const itemHref = (id: string) => `/items/${encodeURIComponent(id)}`;
-const decisionHref = (project: string, id: string) =>
-  `/projects/${encodeURIComponent(project)}/decisions?decision=${encodeURIComponent(id)}`;
+const decisionHref = (decision: DecisionMeta) => {
+  const scope = decision.scope_id;
+  if ((decision.scope_kind === 'epic' || decision.scope_kind === 'item') && scope)
+    return `${itemHref(scope)}?tab=details`;
+  if (decision.scope_kind === 'label' && scope)
+    return `/labels/${encodeURIComponent(decision.project_key)}/${encodeURIComponent(scope)}`;
+  return `/projects/${encodeURIComponent(decision.project_key)}/decisions?decision=${encodeURIComponent(decision.id)}`;
+};
 
 type Meta = { id: string; title: string; project_key: string };
+type DecisionMeta = Meta & { scope_kind: string; scope_id: string | null };
 type QuestionMeta = { id: string; title: string; item_id: string; form: string | null };
 type DocumentMeta = { id: string; title: string; item_id: string | null };
 
@@ -65,11 +72,11 @@ export function cardsForChat(
   const decisions = mapRows(
     r.db.sqlite
       .prepare(
-        `SELECT d.id, d.title, d.project_key FROM decision_records d
+        `SELECT d.id, d.title, d.project_key, d.scope_kind, d.scope_id FROM decision_records d
      JOIN projects p ON p.key = d.project_key AND p.deleted_at IS NULL
      WHERE d.id IN (SELECT value FROM json_each(?))`,
       )
-      .all(JSON.stringify(ids(page, 'decision.published', 'decision_id'))) as Meta[],
+      .all(JSON.stringify(ids(page, 'decision.published', 'decision_id'))) as DecisionMeta[],
   );
   const questions = mapRows(
     r.db.sqlite
@@ -125,7 +132,7 @@ export function cardsForChat(
         kind: 'decision',
         record_id: decision.id,
         title: decision.title,
-        href: decisionHref(decision.project_key, decision.id),
+        href: decisionHref(decision),
       };
     else if (row.type === 'question.asked' && question) {
       const form = question.form

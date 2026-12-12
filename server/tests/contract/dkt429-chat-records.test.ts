@@ -222,7 +222,6 @@ describe('DKT-429 chat record tagging and provenance', () => {
         title: 'Scoped item',
         priority: 2,
         status: 'planning',
-        epic_id: epic.id,
       }),
     );
     d.sql

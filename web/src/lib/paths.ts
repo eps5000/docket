@@ -76,7 +76,7 @@ export const paths = {
           message: source.message_id,
         })
       : withQuery(`/projects/${encodeURIComponent(source.project)}/decisions`, {
-          advisor: 'chat',
+          advisor: 'open',
           message: source.message_id,
         }),
   /** Formatted planning document in a separate tab, pinned to one version. */
