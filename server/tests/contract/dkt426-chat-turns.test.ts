@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { createTestServer, type TestServer } from '../integration/harness.js';
+import { createTestServer, parseSetCookies, type TestServer } from '../integration/harness.js';
 import { insertProject } from '../helpers.js';
 import { queueTurn } from '../../src/domain/chat-turns.js';
 import { SYSTEM_ACTOR } from '../../src/domain/write.js';
@@ -159,12 +159,26 @@ describe('DKT-426 host turn queue', () => {
       env: { DOCKET_PROTECTED_MODE: 'on', DOCKET_HOST_RECEIPT_KEY: KEY },
     });
     insertProject(server.runtime.db, 'RCP');
+    const unlocked = await server.request('/api/session/unlock', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'user-agent': 'vitest' },
+      body: JSON.stringify({ key: server.runtime.secrets.ownerKey() }),
+    });
+    expect(unlocked.status).toBe(200);
+    const cookies = parseSetCookies(unlocked);
+    const cookie = `docket_owner=${cookies.docket_owner!.value}; docket_csrf=${cookies.docket_csrf!.value}`;
     expect((await call('GET', '/agent/chats/turns/wait', undefined, null)).status).toBe(403);
+    expect((await server.request('/agent/chats/turns/wait', { headers: { cookie } })).status).toBe(
+      403,
+    );
     expect((await call('GET', '/agent/chats/turns/wait')).status).toBe(200);
     const owner = await server.request('/api/projects/RCP/chats/advisor', {
       headers: { 'x-docket-host-capability': KEY },
     });
     expect(owner.status).toBe(401);
+    expect(
+      (await server.request('/api/projects/RCP/chats/advisor', { headers: { cookie } })).status,
+    ).toBe(200);
   });
   it('exports queueTurn for a new chat and joins later triggers without a second queued turn', async () => {
     await start();
