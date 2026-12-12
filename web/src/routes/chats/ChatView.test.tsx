@@ -580,7 +580,10 @@ it('picks an agent before the first message and sends it with the empty chat ver
     runner: {
       version: 'test',
       last_seen_at: new Date().toISOString(),
-      agents: [{ name: 'codex', state: 'configured' }],
+      agents: [
+        { name: 'codex', state: 'configured' },
+        { name: 'claude', state: 'ready' },
+      ],
     },
     default_agent: 'codex',
   });
@@ -590,7 +593,10 @@ it('picks an agent before the first message and sends it with the empty chat ver
     turn: {},
   });
   show();
-  expect(await screen.findByLabelText('Start this chat on')).toBeTruthy();
+  const picker = await screen.findByRole<HTMLSelectElement>('combobox', {
+    name: 'Start this chat on',
+  });
+  fireEvent.change(picker, { target: { value: 'claude' } });
   fireEvent.change(screen.getByRole('textbox', { name: 'Message the planner' }), {
     target: { value: 'Start' },
   });
@@ -598,10 +604,78 @@ it('picks an agent before the first message and sends it with the empty chat ver
   await waitFor(() =>
     expect(api.send).toHaveBeenCalledWith(
       expect.objectContaining({
-        body: expect.objectContaining({ agent: 'codex', expected_version: 0 }),
+        body: expect.objectContaining({ agent: 'claude', expected_version: 0 }),
       }),
     ),
   );
+});
+
+it('keeps a newer unread status when an earlier read mark resolves late', async () => {
+  api.read.mockResolvedValue({
+    chat,
+    messages: [message('cm_old', 'agent', 'Earlier reply')],
+    next_before: null,
+  });
+  const initial = {
+    chat,
+    unread_count: 1,
+    latest_agent_message_id: 'cm_old',
+    runner: null,
+    default_agent: null,
+  };
+  const newer = {
+    chat: { ...chat, version: 6 },
+    unread_count: 1,
+    latest_agent_message_id: 'cm_later',
+    runner: null,
+    default_agent: null,
+  };
+  api.status.mockResolvedValueOnce(initial).mockResolvedValue(newer);
+  let resolveMark!: (value: { chat: typeof chat }) => void;
+  api.markRead.mockReturnValue(
+    new Promise((resolve) => {
+      resolveMark = resolve;
+    }),
+  );
+  const client = show();
+  await waitFor(() => expect(api.markRead).toHaveBeenCalledTimes(1));
+  applyChange(
+    client,
+    JSON.stringify({ type: 'chat.updated', objects: [{ kind: 'chat', id: chat.id }] }),
+  );
+  await waitFor(() =>
+    expect(client.getQueryData<typeof newer>(queryKeys.chatStatus(chat.id))?.chat.version).toBe(6),
+  );
+  resolveMark({ chat: { ...chat, version: 5 } });
+  await waitFor(() =>
+    expect(client.getQueryData<typeof newer>(queryKeys.chatStatus(chat.id))?.unread_count).toBe(1),
+  );
+  expect(client.getQueryData<typeof newer>(queryKeys.chatStatus(chat.id))?.chat.version).toBe(6);
+});
+
+it('tries once on a later heartbeat after bounded read-mark retries exhaust', async () => {
+  api.read.mockResolvedValue({
+    chat,
+    messages: [message('cm_new', 'agent', 'New reply')],
+    next_before: null,
+  });
+  api.status.mockResolvedValue({
+    chat,
+    unread_count: 1,
+    latest_agent_message_id: 'cm_new',
+    runner: null,
+    default_agent: null,
+  });
+  api.markRead.mockRejectedValue(new Error('offline'));
+  const client = show();
+  await waitFor(() => expect(api.markRead).toHaveBeenCalledTimes(4), { timeout: 6500 });
+  const readsBeforeEvent = api.status.mock.calls.length;
+  applyChange(
+    client,
+    JSON.stringify({ type: 'chat.updated', objects: [{ kind: 'chat', id: chat.id }] }),
+  );
+  await waitFor(() => expect(api.status).toHaveBeenCalledTimes(readsBeforeEvent + 1));
+  await waitFor(() => expect(api.markRead).toHaveBeenCalledTimes(5), { timeout: 2500 });
 });
 
 it('marks only an agent reply present in the rendered transcript', async () => {
