@@ -12,6 +12,7 @@
  */
 import type { z } from 'zod';
 import { chatsRoutes } from './chats.js';
+import { workersRoutes } from './workers.js';
 import { agentProposalsRoutes } from './agent-proposals.js';
 import { agentSetupRoutes } from './agent-setup.js';
 import { criticalPathRoutes } from './critical-path.js';
@@ -45,6 +46,7 @@ import { estimateTrendsRoutes } from './estimate-trends.js';
 
 export const API_ROUTES = {
   ...chatsRoutes,
+  ...workersRoutes,
   ...sessionRoutes,
   ...readRoutes,
   ...criticalPathRoutes,

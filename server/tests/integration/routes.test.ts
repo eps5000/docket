@@ -49,6 +49,13 @@ import {
  * install-shell.test.ts and push-root.test.ts).
  */
 const B2_ROUTES: readonly RouteId[] = [
+  'workers.machines',
+  'workers.createMachine',
+  'workers.updateMachine',
+  'workers.settings',
+  'workers.saveSettings',
+  'workers.holdProject',
+  'workers.holdEpic',
   'chats.advisor',
   'chats.epic',
   'chats.messages',
@@ -286,6 +293,52 @@ const TOKEN = 'A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8S9t0-_x';
 
 /** A valid request for every route. */
 const VALID: Record<RouteId, Req> = {
+  'workers.machines': { query: { project: 'RCP' } },
+  'workers.createMachine': {
+    body: {
+      name: 'This PC',
+      kind: 'local',
+      config: {},
+      slots: 1,
+      sort: 0,
+      idempotency_key: 'route-matrix-worker-create',
+    },
+  },
+  'workers.updateMachine': {
+    params: { id: 'wm_01M9M5AYQSCZJQQGFS34W6SFNP' },
+    body: {
+      name: 'This PC',
+      kind: 'local',
+      config: {},
+      slots: 1,
+      sort: 0,
+      expected_version: 1,
+      idempotency_key: 'route-matrix-worker-update',
+    },
+  },
+  'workers.settings': { params: { key: 'RCP' } },
+  'workers.saveSettings': {
+    params: { key: 'RCP' },
+    body: {
+      started_by: 'orca',
+      total_workers: null,
+      role_agents: {},
+      own_starts: 'over_cap_after_confirm',
+      remote_sign_in: {},
+      memory_threshold_mb: null,
+      held: false,
+      expected_version: 1,
+      idempotency_key: 'route-matrix-worker-settings',
+    },
+  },
+  'workers.holdProject': {
+    params: { key: 'RCP' },
+    body: { held: true, expected_version: 1, idempotency_key: 'route-matrix-worker-project-hold' },
+  },
+  'workers.holdEpic': {
+    params: { id: 'RCP-1' },
+    body: { held: true, expected_version: 1, idempotency_key: 'route-matrix-worker-epic-hold' },
+  },
   'chats.advisor': { params: { key: 'RCP' } },
   'chats.epic': { params: { id: 'RCP-1' } },
   'chats.messages': { params: { id: 'ch_a_RCP' } },
