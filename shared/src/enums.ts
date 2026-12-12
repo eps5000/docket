@@ -863,6 +863,8 @@ export const QUIET_EVENT_TYPES: readonly string[] = [
   'update.finished',
   // DKT-134: a declared phase is frequent bookkeeping; overdue check-ins are routed on their own.
   'run.activity_declared',
+  // DKT-443: frequent host observations still stream to Workers but do not wake agents.
+  'worker.updated',
 ] satisfies EventType[];
 
 /**
