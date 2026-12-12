@@ -1,0 +1,207 @@
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { loadSampleSeed } from '../../src/db/seed/loader.js';
+import { OWNER_ACTOR, type Actor } from '../../src/domain/write.js';
+import { queueTurn } from '../../src/domain/chat-turns.js';
+import { ORIGIN, createTestServer, parseSetCookies, type TestServer } from './harness.js';
+
+let s: TestServer;
+let sequence = 0;
+beforeEach(() => {
+  s = createTestServer();
+  loadSampleSeed(s.runtime.db, { now: s.clock.now(), docsDir: s.runtime.config.paths.docs });
+  sequence = 0;
+});
+afterEach(() => s.cleanup());
+
+const sql = () => s.runtime.db.sqlite;
+function epic(): string {
+  return s.runtime.write.run({ actor: OWNER_ACTOR, operation: 'test.create', args: {} }, (w) =>
+    s.runtime.services.items.create(w, {
+      project: 'RCP',
+      type: 'Epic',
+      title: 'Hosted planning',
+      priority: 2,
+      status: 'inbox',
+    }),
+  ).result.id;
+}
+function version(id: string): number {
+  return (sql().prepare('SELECT version FROM items WHERE id = ?').get(id) as { version: number })
+    .version;
+}
+function chatVersion(id: string): number {
+  return (
+    (
+      sql().prepare('SELECT version FROM chats WHERE id = ?').get(`ch_e_${id}`) as
+        { version: number } | undefined
+    )?.version ?? 0
+  );
+}
+function enableChats() {
+  sql()
+    .prepare(
+      'INSERT INTO chat_settings (project_key, agent, created_at, updated_at) VALUES (?, ?, ?, ?)',
+    )
+    .run('RCP', 'codex', s.clock.now().toISOString(), s.clock.now().toISOString());
+}
+async function owner(method: string, path: string, body?: unknown) {
+  const bootstrap = await s.request('/api/bootstrap');
+  const csrf = parseSetCookies(bootstrap).docket_csrf!.value;
+  const response = await s.request(path, {
+    method,
+    headers: {
+      'content-type': 'application/json',
+      origin: ORIGIN,
+      'sec-fetch-site': 'same-origin',
+      cookie: `docket_csrf=${csrf}`,
+      'x-docket-csrf': csrf,
+    },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
+  return { status: response.status, body: (await response.json()) as Record<string, any> }; // eslint-disable-line @typescript-eslint/no-explicit-any
+}
+const startPlanning = (id: string) =>
+  owner('POST', `/api/items/${id}/planning-request`, { expected_version: version(id) });
+const readChat = (id: string) => owner('GET', `/api/items/${id}/chat`);
+const send = (id: string) =>
+  owner('POST', `/api/chats/ch_e_${id}/messages`, {
+    body: `hello ${++sequence}`,
+    expected_version: chatVersion(id),
+    idempotency_key: `dkt436-${sequence}`,
+  });
+
+describe('DKT-436 hosted epic leads', () => {
+  it('queues exactly one planning_request turn on Start planning when chats are enabled, even with no runner', async () => {
+    enableChats();
+    const id = epic();
+    expect((await startPlanning(id)).status).toBe(200);
+    const turns = sql()
+      .prepare('SELECT trigger_json FROM chat_turns WHERE chat_id = ?')
+      .all(`ch_e_${id}`) as { trigger_json: string }[];
+    expect(turns).toHaveLength(1);
+    expect(JSON.parse(turns[0]!.trigger_json)).toEqual([{ type: 'planning_request' }]);
+    expect((await readChat(id)).body.chat.role).toBe('planner');
+    expect((await startPlanning(id)).status).toBe(409);
+    expect(
+      (
+        sql()
+          .prepare('SELECT count(*) AS n FROM chat_turns WHERE chat_id = ?')
+          .get(`ch_e_${id}`) as { n: number }
+      ).n,
+    ).toBe(1);
+  });
+
+  it('keeps the existing planning request flow when chats are off', async () => {
+    const id = epic();
+    expect((await startPlanning(id)).status).toBe(200);
+    expect(
+      (
+        sql()
+          .prepare('SELECT count(*) AS n FROM chat_turns WHERE chat_id = ?')
+          .get(`ch_e_${id}`) as { n: number }
+      ).n,
+    ).toBe(0);
+    expect(
+      (sql().prepare('SELECT status FROM items WHERE id = ?').get(id) as { status: string }).status,
+    ).toBe('planning');
+  });
+
+  it('derives the role from phase, refuses terminal epic messages, restores on reopen and shows a role-change line on the next turn', async () => {
+    const id = epic();
+    expect((await send(id)).status).toBe(200);
+    expect((await readChat(id)).body.chat.role).toBe('planner');
+    sql().prepare('UPDATE items SET status = ? WHERE id = ?').run('ready', id);
+    expect((await readChat(id)).body.chat.role).toBe('producer');
+    expect((await send(id)).status).toBe(200);
+    const lines = (await readChat(id)).body.messages.filter(
+      (m: { kind: string }) => m.kind === 'line',
+    );
+    expect(lines.map((m: { body: string }) => m.body)).toContain(
+      'The producer is now leading this chat.',
+    );
+    for (const terminal of ['done', 'canceled']) {
+      sql().prepare('UPDATE items SET status = ? WHERE id = ?').run(terminal, id);
+      expect((await send(id)).status).toBe(409);
+      expect((await readChat(id)).body.chat.role).toBe('producer');
+      sql().prepare('UPDATE items SET status = ? WHERE id = ?').run('planning', id);
+      expect((await send(id)).status).toBe(200);
+    }
+    expect((await readChat(id)).body.chat.role).toBe('planner');
+  });
+
+  it('binds planner and producer runs to the registered chat bridge session', async () => {
+    enableChats();
+    const id = epic();
+    expect((await startPlanning(id)).status).toBe(200);
+    // Seed the turn explicitly here so the run bridge is checked independently
+    // of Start planning's queue insertion above.
+    const turn = s.runtime.write.run(
+      { actor: OWNER_ACTOR, operation: 'test.turn', args: {} },
+      (w) => queueTurn(w, `ch_e_${id}`, { type: 'planning_request' }),
+    ).result;
+    // The fake ACP agent uses the MCP bridge session registered by its hosted turn.
+    const session = 'dkt436-planner-session';
+    sql()
+      .prepare("UPDATE chat_turns SET state = 'running', mcp_session_id = ? WHERE id = ?")
+      .run(session, turn.id);
+    const actor: Actor = {
+      kind: 'agent',
+      client: 'codex',
+      label: 'hosted-planner',
+      session_id: session,
+    };
+    const lead = s.runtime.write.run({ actor, operation: 'test.claim', args: {} }, (w) =>
+      s.runtime.services.runs.claim(w, { id, agent_label: 'hosted-planner' }),
+    ).result;
+    const child = s.runtime.write.run(
+      { actor: { ...actor, run_id: lead.run_id }, operation: 'test.child', args: {} },
+      (w) =>
+        s.runtime.services.runs.startRun(w, {
+          id,
+          parent_run_id: lead.run_id,
+          agent_label: 'hosted-planner',
+        }),
+    ).result;
+    expect(
+      sql()
+        .prepare('SELECT parent_run_id, session_id FROM runs WHERE id = ?')
+        .get(child.run_id) as object,
+    ).toMatchObject({ parent_run_id: lead.run_id, session_id: session });
+    sql()
+      .prepare("UPDATE runs SET state = 'finished' WHERE id IN (?, ?)")
+      .run(lead.run_id, child.run_id);
+    sql().prepare("UPDATE chat_turns SET state = 'done' WHERE id = ?").run(turn.id);
+    sql().prepare("UPDATE items SET status = 'ready' WHERE id = ?").run(id);
+    s.runtime.write.run({ actor: OWNER_ACTOR, operation: 'test.producer-turn', args: {} }, (w) =>
+      queueTurn(w, `ch_e_${id}`, { type: 'owner_message', message_id: 'cm_test' }),
+    );
+    const producerTurn = sql()
+      .prepare("SELECT id FROM chat_turns WHERE chat_id = ? AND state = 'queued'")
+      .get(`ch_e_${id}`) as { id: string };
+    const producerSession = 'dkt436-producer-session';
+    sql()
+      .prepare("UPDATE chat_turns SET state = 'running', mcp_session_id = ? WHERE id = ?")
+      .run(producerSession, producerTurn.id);
+    const producer = s.runtime.write.run(
+      {
+        actor: {
+          kind: 'agent',
+          client: 'codex',
+          label: 'hosted-producer',
+          session_id: producerSession,
+        },
+        operation: 'test.producer-claim',
+        args: {},
+      },
+      (w) => s.runtime.services.runs.claim(w, { id, agent_label: 'hosted-producer' }),
+    ).result;
+    expect(
+      sql()
+        .prepare('SELECT is_lead, session_id FROM runs WHERE id = ?')
+        .get(producer.run_id) as object,
+    ).toMatchObject({ is_lead: 1, session_id: producerSession });
+    expect((await readChat(id)).body.messages.map((m: { body: string }) => m.body)).toContain(
+      'The producer is now leading this chat.',
+    );
+  });
+});
