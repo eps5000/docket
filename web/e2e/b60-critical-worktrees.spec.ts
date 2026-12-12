@@ -161,12 +161,21 @@ test('a goal is chosen and cleared by keyboard', async ({ page }) => {
   await expect(page.locator('.pm-node.crit')).toHaveCount(0);
 });
 
-test('the ticket and epic pages link to it', async ({ page }) => {
+test('a loose-ticket critical path link opens No epic and shows the chain', async ({ page }) => {
   await page.goto(`/items/${GOAL}?tab=deps`);
   await page.getByRole('link', { name: /See what’s holding this up/ }).click();
-  await expect(page).toHaveURL(new RegExp(`goal=${GOAL}`));
+  await expect(page).toHaveURL(new RegExp(`/projects/STR/no-epic\\?goal=${GOAL}$`));
+  await expect(page.locator('[data-no-epic="STR"] h1')).toHaveText('No epic');
   await expect(nextLine(page)).toBeVisible();
+  await panel(page).locator('summary').click();
+  await expect(panel(page).locator('ol > li')).toHaveCount(5);
+  await expectAxeClean(page, 'No epic blocker chain');
+  await page.getByRole('button', { name: 'Clear goal' }).click();
+  await expect(page).toHaveURL(/\/projects\/STR\/no-epic$/);
+  await expect(panel(page)).toHaveCount(0);
+});
 
+test('the epic page links to its critical path on its Map tab', async ({ page }) => {
   await page.goto(`/items/${EPIC}?tab=map`);
   await page.getByRole('link', { name: /See what’s holding this epic up/ }).click();
   await expect(page).toHaveURL(/goal=STR-3/);

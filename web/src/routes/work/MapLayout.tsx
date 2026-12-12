@@ -1,14 +1,9 @@
 import { useMemo } from 'react';
-import { useQuery } from '@tanstack/react-query';
-import { Link, useSearchParams } from 'react-router';
+import { Link } from 'react-router';
 import type { EpicEdge, WorkResponse } from '@docket/shared';
-import { Button, EmptyState, Skeleton } from '../../components/kit';
+import { EmptyState } from '../../components/kit';
 import { ProgressMap, type MapItem } from '../../components/ProgressMap';
-import { apiClient } from '../../app/queryClient';
-import { QueryState } from '../../app/QueryState';
-import { queryKeys } from '../../lib/api';
 import { paths } from '../../lib/paths';
-import { ChainSummary } from '../shared/GoalMap';
 
 const edgeId = (edge: EpicEdge) =>
   edge.derived
@@ -33,37 +28,8 @@ const placeholder = (id: string): MapItem => ({
   human_review: { declared: 0, ready: 0, approved: 0, deferred: 0 },
 });
 
-/** A loose ticket can still open its blocker chain without putting ticket nodes on Work Map. */
-function WorkGoalSummary({ goal }: { goal: string }) {
-  const [params, setParams] = useSearchParams();
-  const query = useQuery({
-    queryKey: queryKeys.criticalPath(goal),
-    queryFn: () => apiClient['items.criticalPath']({ params: { id: goal } }),
-  });
-  const clear = () => {
-    const next = new URLSearchParams(params);
-    next.delete('goal');
-    setParams(next, { replace: true });
-  };
-  return (
-    <section className="card pad" data-critical-path="" aria-label={`Blocker chain for ${goal}`}>
-      <div className="cp-head">
-        <h2>What’s holding up {goal}</h2>
-        <Button size="sm" onClick={clear}>
-          Clear goal
-        </Button>
-      </div>
-      <QueryState query={query} skeleton={<Skeleton lines={2} label="Finding the chain" />}>
-        {(data) => <ChainSummary data={data} />}
-      </QueryState>
-    </section>
-  );
-}
-
 /** Work > Map uses the existing routed map at epic granularity. */
 export function MapLayout({ data }: { data: WorkResponse; scoped: boolean }) {
-  const [params] = useSearchParams();
-  const goal = params.get('goal');
   const edges = data.epic_links ?? NO_EDGES;
   const items = useMemo(() => {
     const nodes: MapItem[] = [...data.epics];
@@ -149,53 +115,48 @@ export function MapLayout({ data }: { data: WorkResponse; scoped: boolean }) {
     id.startsWith('no-epic:') ? paths.noEpic(id.slice('no-epic:'.length)) : paths.item(id, 'map');
 
   return (
-    <>
-      {goal && <WorkGoalSummary goal={goal} />}
-      <section className="card pad" data-layout="map" aria-label="Epic dependency map">
-        <h2>Epic map · {items.length}</h2>
-        {items.length === 0 ? (
-          <EmptyState text="No epics match." />
-        ) : (
-          <ProgressMap
-            items={items}
-            outside={outside}
-            extraItems={extraItems}
-            unknownStatusIds={unknownStatusIds}
-            links={links}
-            outsideTitle="Outside this view"
-            edgeDetails={details}
-            itemHref={itemHref}
-            showAllLinks
-          />
-        )}
-        {visibleEdges.length > 0 && (
-          <details className="work-map-links">
-            <summary>
-              Links · {visibleEdges.length} (solid direct, dashed from ticket links)
-            </summary>
-            <ul aria-label="Epic links">
-              {visibleEdges.map((edge) => (
-                <li key={edgeId(edge)} data-epic-edge={edge.derived ? 'derived' : 'direct'}>
-                  <Link to={itemHref(edge.from)}>{edge.from}</Link> blocks{' '}
-                  <Link to={itemHref(edge.to)}>{edge.to}</Link>
-                  {edge.derived ? ' · from ticket links' : ' · direct'}
-                  {edge.derived && (
-                    <ul>
-                      {edge.ticket_pairs.map((pair) => (
-                        <li key={pair.link_id}>
-                          <Link to={paths.item(pair.from)}>{pair.from}</Link> →{' '}
-                          <Link to={paths.item(pair.to)}>{pair.to}</Link>
-                          {pair.cleared ? ' · cleared' : ''}
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                </li>
-              ))}
-            </ul>
-          </details>
-        )}
-      </section>
-    </>
+    <section className="card pad" data-layout="map" aria-label="Epic dependency map">
+      <h2>Epic map · {items.length}</h2>
+      {items.length === 0 ? (
+        <EmptyState text="No epics match." />
+      ) : (
+        <ProgressMap
+          items={items}
+          outside={outside}
+          extraItems={extraItems}
+          unknownStatusIds={unknownStatusIds}
+          links={links}
+          outsideTitle="Outside this view"
+          edgeDetails={details}
+          itemHref={itemHref}
+          showAllLinks
+        />
+      )}
+      {visibleEdges.length > 0 && (
+        <details className="work-map-links">
+          <summary>Links · {visibleEdges.length} (solid direct, dashed from ticket links)</summary>
+          <ul aria-label="Epic links">
+            {visibleEdges.map((edge) => (
+              <li key={edgeId(edge)} data-epic-edge={edge.derived ? 'derived' : 'direct'}>
+                <Link to={itemHref(edge.from)}>{edge.from}</Link> blocks{' '}
+                <Link to={itemHref(edge.to)}>{edge.to}</Link>
+                {edge.derived ? ' · from ticket links' : ' · direct'}
+                {edge.derived && (
+                  <ul>
+                    {edge.ticket_pairs.map((pair) => (
+                      <li key={pair.link_id}>
+                        <Link to={paths.item(pair.from)}>{pair.from}</Link> →{' '}
+                        <Link to={paths.item(pair.to)}>{pair.to}</Link>
+                        {pair.cleared ? ' · cleared' : ''}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+    </section>
   );
 }

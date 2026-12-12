@@ -72,11 +72,12 @@ export const paths = {
   planningDocument: (versionId: string, name: string) =>
     withQuery(`/documents/${encodeURIComponent(versionId)}/view`, { name }),
   noEpic: (project: string) => `/projects/${encodeURIComponent(project)}/no-epic`,
-  /** Decision 48: the critical path to a ticket or epic, on its epic's Map when it has one. */
-  criticalPath: (id: string, epic: string | null) =>
-    epic
-      ? withQuery(`/items/${encodeURIComponent(epic)}`, { tab: 'map', goal: id })
-      : withQuery('/work', { layout: 'map', goal: id }),
+  /** Decision 48: ticket chains live on their epic's Map, or the project's No epic page. */
+  criticalPath: (id: string, epic: string | null, project?: string) => {
+    if (epic) return withQuery(`/items/${encodeURIComponent(epic)}`, { tab: 'map', goal: id });
+    if (!project) throw new Error('A loose ticket critical path needs its project');
+    return withQuery(`/projects/${encodeURIComponent(project)}/no-epic`, { goal: id });
+  },
   /** Decision 54: which open epic to hand to a new agent. */
   pickEpic: (project: string) => `/projects/${encodeURIComponent(project)}/next-epic`,
   review: (id: string, round?: number) => withQuery(`/review/${encodeURIComponent(id)}`, { round }),
