@@ -1,0 +1,389 @@
+/** Durable owner chats and queued turns; execution belongs to the host runner. */
+import { ToolError, maskSecretLikeText } from '@docket/shared';
+import type { ReadContext } from './contracts.js';
+import type { WriteContext } from './write.js';
+import { newId } from './ids.js';
+
+const PAGE = 50;
+const MAX_BYTES = 32 * 1024;
+const CUT = '\n[cut to 32 KB]';
+
+export function sanitizeAgentText(
+  body: string,
+  mask: (text: string) => string = maskSecretLikeText,
+): string {
+  const masked = mask(body);
+  if (Buffer.byteLength(masked, 'utf8') <= MAX_BYTES) return masked;
+  const chars = Array.from(masked);
+  let low = 0;
+  let high = chars.length;
+  while (low < high) {
+    const mid = Math.ceil((low + high) / 2);
+    if (Buffer.byteLength(chars.slice(0, mid).join('') + CUT, 'utf8') <= MAX_BYTES) low = mid;
+    else high = mid - 1;
+  }
+  return chars.slice(0, low).join('') + CUT;
+}
+
+export interface ChatRow {
+  id: string;
+  project_key: string;
+  scope: 'advisor' | 'epic';
+  item_id: string | null;
+  role: string;
+  agent: string | null;
+  model: string | null;
+  agent_session_id: string | null;
+  session_agent: string | null;
+  status: string;
+  totals_json: string;
+  version: number;
+  created_at: string;
+  updated_at: string;
+}
+export interface ChatMessage {
+  id: string;
+  chat_id: string;
+  author: 'owner' | 'agent' | 'docket';
+  turn_id: string | null;
+  kind: 'text' | 'card' | 'line';
+  body: string;
+  ref_json: string | null;
+  created_at: string;
+}
+export interface ChatTurn {
+  id: string;
+  chat_id: string;
+  trigger_json: string;
+  agent: string | null;
+  model: string | null;
+  state: 'queued' | 'running' | 'done' | 'failed' | 'interrupted' | 'waiting';
+  wait_reason: string | null;
+  lease_until: string | null;
+  mcp_session_id: string | null;
+  usage_json: string | null;
+  cost_usd: number | null;
+  started_at: string | null;
+  ended_at: string | null;
+  version: number;
+}
+
+function identity(r: ReadContext, id: string): ChatRow {
+  const advisor = /^ch_a_([A-Z]{2,5})$/.exec(id);
+  if (advisor) {
+    const project = r.db.sqlite
+      .prepare('SELECT key FROM projects WHERE key = ? AND deleted_at IS NULL')
+      .get(advisor[1]);
+    if (!project) throw new ToolError('not_found', 'No chat for that project.');
+    return {
+      id,
+      project_key: advisor[1]!,
+      scope: 'advisor',
+      item_id: null,
+      role: 'advisor',
+      agent: null,
+      model: null,
+      agent_session_id: null,
+      session_agent: null,
+      status: 'empty',
+      totals_json: '{}',
+      version: 0,
+      created_at: r.now,
+      updated_at: r.now,
+    };
+  }
+  const epic = /^ch_e_([A-Z]{2,5}-[1-9][0-9]*)$/.exec(id);
+  if (epic) {
+    const item = r.db.sqlite
+      .prepare(
+        "SELECT i.id, i.project_key, i.status FROM items i JOIN projects p ON p.key = i.project_key WHERE i.id = ? AND i.type = 'Epic' AND p.deleted_at IS NULL",
+      )
+      .get(epic[1]) as { id: string; project_key: string; status: string } | undefined;
+    if (!item) throw new ToolError('not_found', 'No epic chat for that item.');
+    return {
+      id,
+      project_key: item.project_key,
+      scope: 'epic',
+      item_id: item.id,
+      role: ['inbox', 'planning'].includes(item.status) ? 'planner' : 'producer',
+      agent: null,
+      model: null,
+      agent_session_id: null,
+      session_agent: null,
+      status: 'empty',
+      totals_json: '{}',
+      version: 0,
+      created_at: r.now,
+      updated_at: r.now,
+    };
+  }
+  throw new ToolError('not_found', 'No chat with that ID.');
+}
+
+function chat(r: ReadContext, id: string): ChatRow {
+  const virtual = identity(r, id);
+  return (
+    (r.db.sqlite.prepare('SELECT * FROM chats WHERE id = ?').get(id) as ChatRow | undefined) ??
+    virtual
+  );
+}
+
+const chatMessagesFirstPageSql = `SELECT * FROM chat_messages WHERE chat_id = ?
+    ORDER BY created_at DESC, id DESC LIMIT ?`;
+export const chatMessagesCursorSql = `SELECT * FROM chat_messages WHERE chat_id = ?
+    AND (created_at, id) < (?, ?)
+    ORDER BY created_at DESC, id DESC LIMIT ?`;
+
+function page(r: ReadContext, id: string, before?: string) {
+  chat(r, id);
+  let cursor: { created_at: string; id: string } | undefined;
+  if (before) {
+    cursor = r.db.sqlite
+      .prepare('SELECT created_at, id FROM chat_messages WHERE id = ? AND chat_id = ?')
+      .get(before, id) as typeof cursor;
+    if (!cursor) throw new ToolError('validation', 'The message cursor is not in this chat.');
+  }
+  const rows = (
+    cursor
+      ? r.db.sqlite.prepare(chatMessagesCursorSql).all(id, cursor.created_at, cursor.id, PAGE + 1)
+      : r.db.sqlite.prepare(chatMessagesFirstPageSql).all(id, PAGE + 1)
+  ) as ChatMessage[];
+  return {
+    messages: rows.slice(0, PAGE),
+    next_before: rows.length > PAGE ? rows[PAGE - 1]!.id : null,
+  };
+}
+
+type AuditValue = {
+  id: string;
+  status?: string;
+  state?: string;
+  version?: number;
+  turn_id?: string | null;
+};
+function snapshotChat(row: ChatRow): AuditValue {
+  return { id: row.id, status: row.status, version: row.version };
+}
+function snapshotTurn(row: ChatTurn): AuditValue {
+  return { id: row.id, state: row.state, version: row.version };
+}
+function changed(
+  w: WriteContext,
+  row: ChatRow,
+  summary: string,
+  message: { old: AuditValue | null; new: AuditValue | null },
+  turn: { old: AuditValue | null; new: AuditValue | null },
+): void {
+  const after = w.require('chats', row.id) as unknown as ChatRow;
+  w.event({
+    type: 'chat.updated',
+    summary,
+    project_key: row.project_key,
+    objects: [{ kind: 'chat', id: row.id }],
+    data: { chat: { old: snapshotChat(row), new: snapshotChat(after) }, message, turn },
+  });
+}
+
+function checkChatVersion(w: WriteContext, row: ChatRow, expected: number): void {
+  if (row.version !== expected)
+    throw new ToolError('conflict', 'This chat changed since you read it. Reload and retry.', {
+      current: row,
+    });
+  if (row.status !== 'empty') w.checkVersion('chats', row.id, expected);
+}
+
+function requireOwner(w: WriteContext): void {
+  if (w.actor.kind !== 'owner')
+    throw new ToolError('forbidden', 'Only the owner can change a chat.');
+}
+
+export const chatsService = {
+  advisor(r: ReadContext, key: string) {
+    const current = chat(r, `ch_a_${key}`);
+    return { chat: current, ...page(r, current.id) };
+  },
+  epic(r: ReadContext, itemId: string) {
+    const current = chat(r, `ch_e_${itemId}`);
+    return { chat: current, ...page(r, current.id) };
+  },
+  messages: page,
+  send(
+    w: WriteContext,
+    id: string,
+    body: string,
+    expectedVersion: number,
+    selected?: { agent?: string; model?: string },
+  ) {
+    requireOwner(w);
+    const r: ReadContext = { db: w.db, actor: w.actor, now: w.now };
+    const current = chat(r, id);
+    checkChatVersion(w, current, expectedVersion);
+    if (current.item_id) {
+      const item = w.db.sqlite
+        .prepare('SELECT status FROM items WHERE id = ?')
+        .get(current.item_id) as { status: string };
+      if (['done', 'canceled'].includes(item.status))
+        throw new ToolError('conflict', 'This epic chat is read-only.');
+    }
+    if (!body.trim()) throw new ToolError('validation', 'Write a message before sending.');
+    if (Buffer.byteLength(body, 'utf8') > MAX_BYTES)
+      throw new ToolError('validation', 'The message is over 32 KB; shorten it.');
+    if (current.status === 'empty') {
+      w.insert('chats', {
+        ...current,
+        status: 'queued',
+        version: 1,
+        agent: selected?.agent ?? null,
+        model: selected?.model ?? null,
+      });
+    }
+    const queued = w.db.sqlite
+      .prepare("SELECT * FROM chat_turns WHERE chat_id = ? AND state = 'queued'")
+      .get(id) as ChatTurn | undefined;
+    const messageId = newId('cm');
+    let turn: ChatTurn;
+    if (queued) {
+      const triggers = JSON.parse(queued.trigger_json) as unknown[];
+      triggers.push({ type: 'owner_message', message_id: messageId });
+      w.update('chat_turns', queued.id, { trigger_json: JSON.stringify(triggers) });
+      turn = { ...queued, trigger_json: JSON.stringify(triggers), version: queued.version + 1 };
+    } else {
+      turn = {
+        id: newId('ct'),
+        chat_id: id,
+        trigger_json: JSON.stringify([{ type: 'owner_message', message_id: messageId }]),
+        agent: current.agent ?? selected?.agent ?? null,
+        model: current.model ?? selected?.model ?? null,
+        state: 'queued',
+        wait_reason: null,
+        lease_until: null,
+        mcp_session_id: null,
+        usage_json: null,
+        cost_usd: null,
+        started_at: null,
+        ended_at: null,
+        version: 1,
+      };
+      w.insert('chat_turns', { ...turn });
+    }
+    w.insert('chat_messages', {
+      id: messageId,
+      chat_id: id,
+      author: 'owner',
+      turn_id: turn.id,
+      kind: 'text',
+      body,
+      ref_json: null,
+    });
+    if (current.status !== 'empty') w.update('chats', id, { status: 'queued', role: current.role });
+    changed(
+      w,
+      current,
+      'Owner sent a chat message',
+      { old: null, new: { id: messageId, turn_id: turn.id } },
+      { old: queued ? snapshotTurn(queued) : null, new: snapshotTurn(turn) },
+    );
+    return {
+      chat: chat(r, id),
+      message: w.require('chat_messages', messageId) as unknown as ChatMessage,
+      turn,
+    };
+  },
+  deleteQueued(w: WriteContext, id: string, messageId: string, expectedVersion: number) {
+    requireOwner(w);
+    const r: ReadContext = { db: w.db, actor: w.actor, now: w.now };
+    const current = chat(r, id);
+    checkChatVersion(w, current, expectedVersion);
+    const message = w.db.sqlite
+      .prepare('SELECT * FROM chat_messages WHERE id = ? AND chat_id = ?')
+      .get(messageId, id) as ChatMessage | undefined;
+    if (!message) throw new ToolError('not_found', 'No message with that ID in this chat.');
+    const turn = message.turn_id
+      ? (w.db.sqlite.prepare('SELECT * FROM chat_turns WHERE id = ?').get(message.turn_id) as
+          ChatTurn | undefined)
+      : undefined;
+    if (message.author !== 'owner' || !turn || turn.state !== 'queued')
+      throw new ToolError('conflict', 'This message has already been sent to the runner.');
+    w.remove('chat_messages', messageId);
+    const triggers = (
+      JSON.parse(turn.trigger_json) as { type: string; message_id?: string }[]
+    ).filter((t) => t.message_id !== messageId);
+    if (triggers.length === 0) {
+      w.remove('chat_turns', turn.id);
+    } else w.update('chat_turns', turn.id, { trigger_json: JSON.stringify(triggers) });
+    const remaining = w.db.sqlite
+      .prepare(
+        "SELECT state FROM chat_turns WHERE chat_id = ? AND state IN ('queued','running','waiting') ORDER BY CASE state WHEN 'queued' THEN 0 WHEN 'running' THEN 1 ELSE 2 END LIMIT 1",
+      )
+      .get(id) as { state: string } | undefined;
+    w.update('chats', id, { status: remaining?.state ?? 'idle' });
+    const afterTurn =
+      triggers.length === 0 ? null : (w.require('chat_turns', turn.id) as unknown as ChatTurn);
+    changed(
+      w,
+      current,
+      'Owner removed a queued chat message',
+      { old: { id: messageId, turn_id: turn.id }, new: null },
+      { old: snapshotTurn(turn), new: afterTurn ? snapshotTurn(afterTurn) : null },
+    );
+    return { deleted: true as const, message_id: messageId };
+  },
+  stop(w: WriteContext, id: string, expectedVersion: number) {
+    requireOwner(w);
+    const r: ReadContext = { db: w.db, actor: w.actor, now: w.now };
+    const current = chat(r, id);
+    checkChatVersion(w, current, expectedVersion);
+    const turn = w.db.sqlite
+      .prepare(
+        "SELECT * FROM chat_turns WHERE chat_id = ? AND state IN ('running', 'queued') ORDER BY CASE state WHEN 'running' THEN 0 ELSE 1 END LIMIT 1",
+      )
+      .get(id) as ChatTurn | undefined;
+    if (!turn) throw new ToolError('conflict', 'No turn is running or queued in this chat.');
+    w.update('chat_turns', turn.id, { state: 'interrupted', ended_at: w.now, lease_until: null });
+    const nextQueued = w.db.sqlite
+      .prepare("SELECT 1 FROM chat_turns WHERE chat_id = ? AND state = 'queued'")
+      .get(id);
+    w.update('chats', id, { status: nextQueued ? 'queued' : 'interrupted' });
+    const afterTurn = w.require('chat_turns', turn.id) as unknown as ChatTurn;
+    changed(
+      w,
+      current,
+      'Owner stopped a chat turn',
+      { old: null, new: null },
+      { old: snapshotTurn(turn), new: snapshotTurn(afterTurn) },
+    );
+    return { turn: afterTurn };
+  },
+  /** Called by the host output adapter after sanitizing its write-path arguments. */
+  appendAgentText(w: WriteContext, id: string, turnId: string, text: string) {
+    const r: ReadContext = { db: w.db, actor: w.actor, now: w.now };
+    const current = chat(r, id);
+    const turn = w.db.sqlite
+      .prepare('SELECT state FROM chat_turns WHERE id = ? AND chat_id = ?')
+      .get(turnId, id) as { state: string } | undefined;
+    if (!turn) throw new ToolError('not_found', 'No turn with that ID in this chat.');
+    if (turn.state !== 'running') throw new ToolError('conflict', 'This turn is not running.');
+    const messageId = newId('cm');
+    w.insert('chat_messages', {
+      id: messageId,
+      chat_id: id,
+      author: 'agent',
+      turn_id: turnId,
+      kind: 'text',
+      body: sanitizeAgentText(text, (value) => w.maskAgentText(value)),
+      ref_json: null,
+    });
+    w.update('chats', id, { status: current.status });
+    changed(
+      w,
+      current,
+      'Agent replied in chat',
+      { old: null, new: { id: messageId, turn_id: turnId } },
+      {
+        old: snapshotTurn(w.require('chat_turns', turnId) as unknown as ChatTurn),
+        new: snapshotTurn(w.require('chat_turns', turnId) as unknown as ChatTurn),
+      },
+    );
+    return w.require('chat_messages', messageId) as unknown as ChatMessage;
+  },
+};

@@ -304,6 +304,9 @@ export function createProjectsService(deps: ServiceDeps): ProjectsService {
         )
         .run({ key: row.key });
       sql.prepare('DELETE FROM usage_turns WHERE project_key = ?').run(row.key);
+      // Chats belong to the project even when the project row remains as a tombstone.
+      // Their messages and turns cascade from the chat rows.
+      sql.prepare('DELETE FROM chats WHERE project_key = ?').run(row.key);
       sql.prepare('DELETE FROM items WHERE project_key = ?').run(row.key);
       sql.prepare('DELETE FROM documents WHERE project_key = ?').run(row.key);
       sql.prepare('DELETE FROM labels WHERE project_key = ?').run(row.key);

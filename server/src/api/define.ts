@@ -87,7 +87,10 @@ export interface RouteContext<K extends RouteId> {
   readonly services: Services;
   readonly read: ReadContext;
   /** Run `fn` as one mutation through the write path: secret checks, one transaction, events. */
-  mutate<T>(fn: (w: WriteContext) => T): { result: T; mutation_id: string };
+  mutate<T>(
+    fn: (w: WriteContext) => T,
+    idempotencyKey?: string,
+  ): { result: T; mutation_id: string };
   /** A server-authored mutation following a host report, with system event provenance. */
   mutateSystem<T>(fn: (w: WriteContext) => T): { result: T; mutation_id: string };
 }
@@ -259,11 +262,11 @@ export function defineRoute<K extends RouteId, E extends Env>(
         actor,
         services: deps.services,
         read: readContext(deps.write.db, actor, deps.write.now()),
-        mutate: (fn) => {
+        mutate: (fn, idempotencyKey) => {
           // A token route's path holds its credential (`/install/:token`): it never
           // reaches the write path's secret scan, request hash or warnings.
           const args = route.auth === 'token' ? { body } : { params, body };
-          const out = deps.write.run({ actor, operation: label, args }, fn);
+          const out = deps.write.run({ actor, operation: label, args, idempotencyKey }, fn);
           for (const w of out.warnings) if (!warnings.includes(w)) warnings.push(w);
           return { result: out.result, mutation_id: out.mutation_id };
         },

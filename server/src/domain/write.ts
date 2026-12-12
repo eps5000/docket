@@ -24,6 +24,7 @@ import {
   EVENT_TYPES,
   ToolError,
   assertNoSecrets,
+  maskSecretLikeText,
   type ActorKind,
   type EventType,
   type ObjectKind,
@@ -194,6 +195,8 @@ export interface WriteContext {
   /** The caller's idempotency key, applied by the write path that built this context; null without one. */
   readonly idempotencyKey: string | null;
   readonly db: Db;
+  /** Mask both patterned and service-owned secret values before storing agent output. */
+  maskAgentText(text: string): string;
   get(table: string, id: string): Row | undefined;
   /** The row, or `not_found`. */
   require(table: string, id: string): Row;
@@ -224,9 +227,14 @@ class Context implements WriteContext {
     readonly now: string,
     readonly mutationId: string,
     readonly idempotencyKey: string | null,
+    private readonly knownSecrets: () => readonly string[],
     private readonly onItemUpdate?: (w: WriteContext, before: Row, set: Row) => void,
     private readonly undoOf?: string | null,
   ) {}
+
+  maskAgentText(text: string): string {
+    return maskSecretLikeText(text, { known: this.knownSecrets() });
+  }
 
   assertRoadmapUndoRevision(): void {
     if (!this.undoOf) return;
@@ -703,6 +711,7 @@ export class WritePath {
             nowIso,
             newId('mut', now.getTime()),
             key,
+            this.knownSecrets,
             this.onItemUpdate,
             undoTarget(opts),
           );

@@ -27,6 +27,7 @@ import { mapDbError, type WritePath } from '../domain/write.js';
 import type { RouteDeps } from './define.js';
 import { errorBody } from './guards.js';
 import { decisionsRoutes } from './routes/decisions.js';
+import { chatsRoutes } from './routes/chats.js';
 import { depsRoutes } from './routes/deps.js';
 import { diagnosticsRoutes } from './routes/diagnostics.js';
 import { importRoutes } from './routes/import.js';
@@ -134,6 +135,7 @@ export function createApiApp(deps: ApiDeps): Hono<ApiEnv> {
 
   // One file per group (contracts/ui-api.md); slices fill in the services behind them.
   readRoutes(api, routeDeps);
+  chatsRoutes(api, routeDeps);
   reviewRoutes(api, routeDeps);
   depsRoutes(api, routeDeps);
   decisionsRoutes(api, routeDeps);
