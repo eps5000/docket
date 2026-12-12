@@ -89,7 +89,17 @@ function baseState(): State {
       substatus: 'queued',
       next_owner: 'implementer',
       progress: { done: 2, total: 6 },
-      blockers: [{ id: 'DKT-1', title: 'Epic DKT-1', status: 'planning', satisfied_when: 'done' }],
+      blockers: [
+        { id: 'DKT-1', title: 'Epic DKT-1', status: 'planning', satisfied_when: 'done' },
+        {
+          id: 'DKT-1',
+          title: 'Epic DKT-1',
+          status: 'planning',
+          satisfied_when: 'done',
+          derived: true,
+          ticket_pairs: [{ from: 'DKT-10', to: 'GF-10', link_id: 'ticket-link', cleared: false }],
+        },
+      ],
     }),
     epic('DKT-2', {
       status: 'inbox',
@@ -409,6 +419,8 @@ describe('Roadmap read (A1, P1, P4)', () => {
     expect(rowEl('DKT-1').textContent).toContain('0/3 tickets done');
     expect(rowEl('GF-1').textContent).toContain('Build · queued · implementer next');
     expect(rowEl('GF-1').textContent).toContain('Waits on: DKT-1 (until done)');
+    expect(rowEl('GF-1').textContent).toContain('through ticket links');
+    expect(rowEl('GF-1').textContent).toContain('DKT-10 → GF-10');
     expect(rowEl('GF-1').textContent).toContain('2/6 tickets done');
     expect(rowEl('DKT-2').textContent).toContain('Committed · Planning not started');
     expect(rowEl('GF-2').textContent).toContain('Paused · status pinned by you');
