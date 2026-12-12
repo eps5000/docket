@@ -128,6 +128,10 @@ function chat(r: ReadContext, id: string): ChatRow {
   );
 }
 
+export const chatMessagesCursorSql = `SELECT * FROM chat_messages WHERE chat_id = ?
+    AND (? IS NULL OR created_at < ? OR (created_at = ? AND id < ?))
+    ORDER BY created_at DESC, id DESC LIMIT ?`;
+
 function page(r: ReadContext, id: string, before?: string) {
   chat(r, id);
   let cursor: { created_at: string; id: string } | undefined;
@@ -138,11 +142,7 @@ function page(r: ReadContext, id: string, before?: string) {
     if (!cursor) throw new ToolError('validation', 'The message cursor is not in this chat.');
   }
   const rows = r.db.sqlite
-    .prepare(
-      `SELECT * FROM chat_messages WHERE chat_id = ?
-    AND (? IS NULL OR created_at < ? OR (created_at = ? AND id < ?))
-    ORDER BY created_at DESC, id DESC LIMIT ?`,
-    )
+    .prepare(chatMessagesCursorSql)
     .all(
       id,
       cursor?.created_at ?? null,

@@ -2,7 +2,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { toStreamMessage } from '../../src/api/stream.js';
-import { chatsService, sanitizeAgentText } from '../../src/domain/chats.js';
+import { chatMessagesCursorSql, chatsService, sanitizeAgentText } from '../../src/domain/chats.js';
 import { SYSTEM_ACTOR } from '../../src/domain/write.js';
 import { findSecret } from '@docket/shared';
 import { startHarness, type ContractHarness } from './harness.js';
@@ -275,6 +275,21 @@ describe('DKT-424 chat store and owner API', () => {
     const old = (await request('GET', `/api/chats/${id}/messages?before=${latest.next_before}`))
       .data;
     expect(old.messages.map((m: { body: string }) => m.body)).toEqual(['message 1', 'message 0']);
+  });
+
+  it('seeks the message index for a deep before page', async () => {
+    await start();
+    const plan = h!.server.runtime.db.sqlite
+      .prepare(`EXPLAIN QUERY PLAN ${chatMessagesCursorSql}`)
+      .all(
+        'ch_a_RCP',
+        '2026-12-11T00:00:00.000Z',
+        '2026-12-11T00:00:00.000Z',
+        '2026-12-11T00:00:00.000Z',
+        'cm_old',
+        51,
+      ) as { detail: string }[];
+    expect(plan.some(({ detail }) => /chat_messages_page.*created_at</.test(detail))).toBe(true);
   });
 
   it('refuses owner secrets and masks and cuts agent output before storage', async () => {
