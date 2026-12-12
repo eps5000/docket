@@ -104,4 +104,39 @@ describe('DKT-403 epic-level Work read', () => {
     expect(again.status).toBe(304);
     expect(again.headers.get('etag')).toBe(etag);
   });
+
+  it('limits default epic tiles and chip counts to tickets in the selected label', async () => {
+    const matching = item('Matching epic', 'Epic');
+    const unrelated = item('Unrelated epic', 'Epic');
+    const child = item('Labeled child', 'Task', matching);
+    item('Other child', 'Task', unrelated);
+    const loose = item('Labeled loose task');
+    const now = domain.clock.now().toISOString();
+    domain.sql
+      .prepare(
+        'INSERT INTO labels (id, project_key, name, created_at, updated_at) VALUES (?,?,?,?,?)',
+      )
+      .run('lbl_work_target', 'TST', 'target', now, now);
+    for (const [id, ticket] of [
+      ['il_work_child', child],
+      ['il_work_loose', loose],
+    ]) {
+      domain.sql
+        .prepare(
+          'INSERT INTO item_labels (id, item_id, label_id, created_at, updated_at) VALUES (?,?,?,?,?)',
+        )
+        .run(id, ticket, 'lbl_work_target', now, now);
+    }
+
+    const view = await work('level=epics&layout=board&label=target');
+    expect(view.epics.map((epic) => epic.id)).toEqual([matching]);
+    expect(view.no_epic).toEqual([expect.objectContaining({ project: 'TST', count: 1 })]);
+    expect(view.filter_counts.quick.active).toBe(2);
+    expect((await work('level=epics&layout=board&label=absent')).filter_counts.quick.active).toBe(
+      0,
+    );
+    expect(await work('level=tickets&layout=board&label=target')).toEqual(
+      await work('layout=board&label=target'),
+    );
+  });
 });

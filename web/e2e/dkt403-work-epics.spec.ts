@@ -32,6 +32,31 @@ test('stress seed Board shows epics only and opens an epic Map tab', async ({ pa
   await expect(page.getByRole('tab', { name: 'Map' })).toHaveAttribute('aria-selected', 'true');
 });
 
+test('a label scope shows only matching epics and counts their No epic groups', async ({
+  page,
+  request,
+}) => {
+  await openBoard(page);
+  await page.locator('.scopebtn').click();
+  await page.getByRole('menuitemradio', { name: 'All projects' }).click();
+  await page.goto('/work?label=ui-refresh');
+  const board = page.locator('[data-layout="board"]');
+  await expect(board.locator('a.epiccard')).toHaveCount(2);
+  await expect(board.locator('a.epiccard[href="/items/RCP-1?tab=map"]')).toBeVisible();
+  await expect(board.locator('a.epiccard[href="/items/RCP-2?tab=map"]')).toBeVisible();
+  const response = await request.get(
+    '/api/work?scope=all&label=ui-refresh&level=epics&layout=board',
+  );
+  const view = (await response.json()) as {
+    epics: { id: string }[];
+    no_epic: unknown[];
+    filter_counts: { quick: { active: number } };
+  };
+  expect(view.epics.map((epic) => epic.id)).toEqual(['RCP-1', 'RCP-2']);
+  expect(view.no_epic).toEqual([]);
+  expect(view.filter_counts.quick.active).toBe(2);
+});
+
 test('Gameflow-sized epic fixture fits the first 25 Inbox epics and passes axe in both themes', async ({
   page,
 }) => {
