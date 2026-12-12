@@ -9,8 +9,9 @@ let session = 'fake-session';
 const app = agent({ name: 'fake-agent' });
 app.onRequest(methods.agent.initialize, async () => {
   record({ event: 'initialize', cwd: process.cwd(), pid: process.pid });
-  return { protocolVersion: 1, agentCapabilities: { loadSession: true }, authMethods: [] };
+  return { protocolVersion: 1, agentCapabilities: { loadSession: true }, agentInfo: { name: 'fake-agent', version: 'test-1' }, authMethods: [] };
 });
+app.onRequest(methods.agent.auth.status, async () => ({ state: process.env.FAKE_ACP_AUTH || 'authenticated' }));
 app.onRequest(methods.agent.session.new, async ({ params }) => {
   record({ event: 'new', mcpServers: params.mcpServers, cwd: params.cwd });
   return { sessionId: session };
