@@ -683,13 +683,41 @@ it('refreshes status on chat.updated without a recurring status poll', async () 
   const client = show();
   expect(await screen.findByText('Idle')).toBeTruthy();
   expect(
-    client.getQueryCache().find({ queryKey: queryKeys.chatStatus(chat.id) })?.options
-      .refetchInterval,
+    (
+      client.getQueryCache().find({ queryKey: queryKeys.chatStatus(chat.id) })?.options as {
+        refetchInterval?: unknown;
+      }
+    )?.refetchInterval,
   ).toBeUndefined();
   applyChange(
     client,
     JSON.stringify({ type: 'chat.updated', objects: [{ kind: 'chat', id: chat.id }] }),
   );
   expect(await screen.findByText('Runner not running')).toBeTruthy();
+  expect(api.status).toHaveBeenCalledTimes(2);
+});
+
+it('refreshes once when a runner heartbeat expires without another event', async () => {
+  api.read.mockResolvedValue({ chat, messages: [], next_before: null });
+  api.status
+    .mockResolvedValueOnce({
+      chat: { ...chat, status: 'queued' },
+      unread_count: 0,
+      runner: {
+        version: 'test',
+        last_seen_at: new Date(Date.now() - 149_700).toISOString(),
+        agents: [],
+      },
+      default_agent: null,
+    })
+    .mockResolvedValue({
+      chat: { ...chat, status: 'queued' },
+      unread_count: 0,
+      runner: null,
+      default_agent: null,
+    });
+  show();
+  expect(await screen.findByText('Waiting to reply')).toBeTruthy();
+  expect(await screen.findByText('Runner not running', {}, { timeout: 3000 })).toBeTruthy();
   expect(api.status).toHaveBeenCalledTimes(2);
 });

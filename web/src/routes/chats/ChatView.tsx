@@ -25,6 +25,7 @@ import { queryKeys } from '../../lib/api';
 import { handleMutationError, toastSuccess } from '../../lib/undo';
 import { AgentPicker } from './AgentPicker';
 import { ChatStatus } from './ChatStatus';
+import { useRunnerExpiry } from './useRunnerExpiry';
 import './chats.css';
 
 type ChatRead = Awaited<ReturnType<(typeof apiClient)['chats.epic']>>;
@@ -180,41 +181,21 @@ export function ChatThread({ read, readOnly = false }: { read: ChatRead; readOnl
     queryKey: queryKeys.chatStatus(chat.id),
     queryFn: () => apiClient['chats.status']({ params: { id: chat.id } }),
     refetchOnMount: 'always',
-    refetchInterval: 30_000,
   });
   const status = statusQuery.data;
+  useRunnerExpiry(chat.id, status?.runner?.last_seen_at);
   const currentVersion = Math.max(chat.version, status?.chat.version ?? 0);
   const [chosenAgent, setChosenAgent] = useState<string | null>(null);
   const readAttempt = useRef<string | null>(null);
-  useEffect(() => {
-    if (!status?.unread_count || !status.latest_agent_message_id) return;
-    const attempt = `${status.chat.version}/${status.latest_agent_message_id}`;
-    if (readAttempt.current === attempt) return;
-    readAttempt.current = attempt;
-    void apiClient['chats.markRead']({
-      params: { id: chat.id },
-      body: {
-        message_id: status.latest_agent_message_id,
-        expected_version: status.chat.version,
-        idempotency_key: crypto.randomUUID(),
-      },
-    })
-      .then((result) => {
-        client.setQueryData(queryKeys.chatStatus(chat.id), {
-          ...status,
-          chat: result.chat,
-          unread_count: 0,
-        });
-        client.setQueryData<ChatRead>(queryKeys.chat(chat.id), (current) =>
-          current && current.chat.version < result.chat.version
-            ? { ...current, chat: result.chat }
-            : current,
-        );
-      })
-      .catch(() => {
-        void client.invalidateQueries({ queryKey: queryKeys.chatStatus(chat.id) });
-      });
-  }, [chat.id, client, status]);
+  const readFailures = useRef({ key: '', count: 0 });
+  const readRetryTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [readRetry, setReadRetry] = useState(0);
+  useEffect(
+    () => () => {
+      if (readRetryTimer.current) clearTimeout(readRetryTimer.current);
+    },
+    [],
+  );
   useLayoutEffect(() => {
     if (chat.scope !== 'epic') return;
     const view = viewRef.current;
@@ -244,6 +225,59 @@ export function ChatThread({ read, readOnly = false }: { read: ChatRead; readOnl
     // DKT-424 orders by created_at DESC, id DESC; the transcript is ascending.
     return [...byId.values()].sort(compareMessages);
   }, [older, read.messages]);
+  useEffect(() => {
+    if (!status?.unread_count || !status.latest_agent_message_id) return;
+    // The status read can race ahead of the transcript read. Only a reply
+    // present in this committed thread can clear the owner's unread signal.
+    if (
+      !messages.some(
+        (message) => message.id === status.latest_agent_message_id && message.author === 'agent',
+      )
+    )
+      return;
+    const attempt = `${status.chat.version}/${status.latest_agent_message_id}`;
+    if (readAttempt.current === attempt) return;
+    readAttempt.current = attempt;
+    void apiClient['chats.markRead']({
+      params: { id: chat.id },
+      body: {
+        message_id: status.latest_agent_message_id,
+        expected_version: status.chat.version,
+        idempotency_key: crypto.randomUUID(),
+      },
+    })
+      .then((result) => {
+        readFailures.current = { key: '', count: 0 };
+        client.setQueryData(queryKeys.chatStatus(chat.id), {
+          ...status,
+          chat: result.chat,
+          unread_count: 0,
+        });
+        client.setQueryData<ChatRead>(queryKeys.chat(chat.id), (current) =>
+          current && current.chat.version < result.chat.version
+            ? { ...current, chat: result.chat }
+            : current,
+        );
+      })
+      .catch(() => {
+        const failures = readFailures.current.key === attempt ? readFailures.current.count + 1 : 1;
+        readFailures.current = { key: attempt, count: failures };
+        // A conflict may have come from another tab. Refresh the version before
+        // each bounded retry, and use a new idempotency key for a new attempt.
+        if (failures > 3) return;
+        readRetryTimer.current = setTimeout(
+          () => {
+            void client
+              .invalidateQueries({ queryKey: queryKeys.chatStatus(chat.id) })
+              .finally(() => {
+                readAttempt.current = null;
+                setReadRetry((count) => count + 1);
+              });
+          },
+          500 * 2 ** (failures - 1),
+        );
+      });
+  }, [chat.id, client, messages, readRetry, status]);
   const before = cursor === undefined ? read.next_before : cursor;
   const running = chat.status === 'running';
   const stoppable = running || chat.status === 'queued';

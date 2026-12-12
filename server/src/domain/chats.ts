@@ -224,16 +224,24 @@ function page(r: ReadContext, id: string, before?: string, cardsAfter = 0) {
 
 type AuditValue = {
   id: string;
+  agent?: string | null;
+  last_read_message_id?: string | null;
   status?: string;
   state?: string;
   version?: number;
   turn_id?: string | null;
 };
 function snapshotChat(row: ChatRow): AuditValue {
-  return { id: row.id, status: row.status, version: row.version };
+  return {
+    id: row.id,
+    agent: row.agent,
+    last_read_message_id: row.last_read_message_id,
+    status: row.status,
+    version: row.version,
+  };
 }
 function snapshotTurn(row: ChatTurn): AuditValue {
-  return { id: row.id, state: row.state, version: row.version };
+  return { id: row.id, agent: row.agent, state: row.state, version: row.version };
 }
 function changed(
   w: WriteContext,
@@ -295,13 +303,22 @@ export const chatsService = {
     )
       throw new ToolError('validation', 'Choose a working agent reported by the host runner.');
     if (current.agent !== agent) {
+      const queued = w.db.sqlite
+        .prepare("SELECT * FROM chat_turns WHERE chat_id = ? AND state = 'queued'")
+        .get(id) as ChatTurn | undefined;
       w.update('chats', id, { agent, model: null });
+      if (queued) w.update('chat_turns', queued.id, { agent, model: null });
       changed(
         w,
         current,
         'Owner changed chat agent',
         { old: null, new: null },
-        { old: null, new: null },
+        {
+          old: queued ? snapshotTurn(queued) : null,
+          new: queued
+            ? snapshotTurn(w.require('chat_turns', queued.id) as unknown as ChatTurn)
+            : null,
+        },
       );
     }
     return { chat: chat(r, id) };

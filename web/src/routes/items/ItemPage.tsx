@@ -21,6 +21,7 @@ import { EpicRollup } from './EpicRollup';
 import { ItemBanners } from './ItemBanners';
 import { ItemHeader } from './ItemHeader';
 import { claimConflict } from './activity/LeadAndRunsSection';
+import { useRunnerExpiry } from '../chats/useRunnerExpiry';
 import '../screens.css';
 
 export type ItemKind = 'ticket' | 'epic';
@@ -161,8 +162,8 @@ export function ItemPage() {
     queryKey: queryKeys.chatStatus(`ch_e_${id}`),
     queryFn: () => apiClient['chats.status']({ params: { id: `ch_e_${id}` } }),
     enabled: kind === 'epic' && !!item,
-    refetchInterval: 30_000,
   });
+  useRunnerExpiry(`ch_e_${id}`, chatStatus.data?.runner?.last_seen_at);
   const unreadReplies = chatStatus.data?.unread_count ?? 0;
   // The item page carries every link of a cycle the item is in (BUILD_SPEC §5.2).
   const inCycle = kind === 'ticket' && !!data && cyclesIn(data.links).some((c) => c.includes(id));
