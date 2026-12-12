@@ -67,7 +67,10 @@ app.onRequest(methods.agent.session.prompt, async ({ params, client }) => {
   if (mode === 'auth') throw RequestError.authRequired();
   await client.notify(methods.client.session.update, {
     sessionId: params.sessionId,
-    update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Hello ' } },
+    update: {
+      sessionUpdate: 'agent_message_chunk',
+      content: { type: 'text', text: mode === 'long' ? '🙂'.repeat(9000) : 'Hello ' },
+    },
   });
   await client.notify(methods.client.session.update, {
     sessionId: params.sessionId,

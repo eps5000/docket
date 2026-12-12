@@ -18,6 +18,7 @@ export const chatSchema = z.object({
   agent_session_id: optionalText,
   session_agent: optionalText,
   status: z.string(),
+  wait_reason: optionalText.optional(),
   totals_json: z.string(),
   version: z.number().int().min(0),
   created_at: z.string(),
@@ -62,6 +63,32 @@ export const deleteChatMessageResponse = ownerMutationOutput({
   message_id: messageId,
 });
 export const stopChatResponse = ownerMutationOutput({ turn: chatTurnSchema });
+export const retryChatResponse = ownerMutationOutput({ turn: chatTurnSchema });
+export const chatSettingsSchema = z.object({
+  agent: optionalText,
+  model: optionalText,
+  fallback: z.array(z.string().min(1).max(100)).max(10),
+  access: z.enum(['full', 'read_docket']),
+  wakes_per_hour: z.number().int().min(0).max(168),
+  version: z.number().int().min(0),
+});
+export const chatSettingsResponse = jsonResponse({
+  settings: chatSettingsSchema,
+  runner: z
+    .object({
+      version: z.string(),
+      agents: z.array(
+        z.object({
+          name: z.string(),
+          state: z.string(),
+          version: z.string().nullable().optional(),
+        }),
+      ),
+      last_seen_at: z.string(),
+    })
+    .nullable(),
+});
+export const saveChatSettingsResponse = ownerMutationOutput({ settings: chatSettingsSchema });
 
 export const chatsRoutes = {
   'chats.advisor': route({
@@ -123,5 +150,40 @@ export const chatsRoutes = {
     query: noInput,
     body: input({ expected_version: expectedVersion, idempotency_key: z.string().min(1).max(100) }),
     response: json(stopChatResponse),
+  }),
+  'chats.retry': route({
+    method: 'POST',
+    path: '/api/chats/:id/turns/:turn/retry',
+    group: 'chats',
+    params: input({ id: chatId, turn: z.string().startsWith('ct_') }),
+    query: noInput,
+    body: input({ expected_version: expectedVersion, idempotency_key: z.string().min(1).max(100) }),
+    response: json(retryChatResponse),
+  }),
+  'chats.settings': route({
+    method: 'GET',
+    path: '/api/projects/:key/chat-settings',
+    group: 'chats',
+    params: input({ key: projectKey }),
+    query: noInput,
+    body: null,
+    response: json(chatSettingsResponse),
+  }),
+  'chats.saveSettings': route({
+    method: 'PUT',
+    path: '/api/projects/:key/chat-settings',
+    group: 'chats',
+    params: input({ key: projectKey }),
+    query: noInput,
+    body: input({
+      agent: optionalText,
+      model: optionalText,
+      fallback: z.array(z.string().min(1).max(100)).max(10),
+      access: z.enum(['full', 'read_docket']),
+      wakes_per_hour: z.number().int().min(0).max(168),
+      expected_version: expectedVersion,
+      idempotency_key: z.string().min(1).max(100),
+    }),
+    response: json(saveChatSettingsResponse),
   }),
 } as const;

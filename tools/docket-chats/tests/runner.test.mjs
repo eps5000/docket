@@ -46,7 +46,11 @@ async function harness(
       session_agent: 'fixture',
     },
   ];
+  const claimedAccess = new Map();
+  let omitClaimAccess = false;
   let failOutputOnce = false;
+  let failClaimOnce = false;
+  const claimKeys = [];
   let rejectOutputOnce = false;
   const outputSeen = new Map();
   const server = createServer(async (req, res) => {
@@ -59,9 +63,30 @@ async function harness(
       res.writeHead(status, { 'content-type': 'application/json' });
       res.end(JSON.stringify(value));
     };
-    if (path === '/agent/chats/turns/wait') return reply(200, { turn: turns.shift() || null });
-    if (path.endsWith('/claim')) return reply(200, { ...body, lease_until: Date.now() + 60_000 });
+    if (path === '/agent/chats/turns/wait') {
+      const turn = turns.shift() || null;
+      if (turn) claimedAccess.set(turn.id, turn.access);
+      return reply(200, { turn });
+    }
+    if (path.endsWith('/claim')) {
+      assert.ok(body.idempotency_key);
+      claimKeys.push(body.idempotency_key);
+      if (failClaimOnce) {
+        failClaimOnce = false;
+        return reply(503, { code: 'unavailable' });
+      }
+      const turnId = /\/turns\/(ct_[^/]+)\/claim$/.exec(path)?.[1];
+      const access = omitClaimAccess ? undefined : claimedAccess.get(turnId);
+      omitClaimAccess = false;
+      return reply(200, {
+        ...body,
+        access,
+        lease_token: 'a'.repeat(64),
+        lease_until: Date.now() + 60_000,
+      });
+    }
     if (path.endsWith('/output')) {
+      assert.equal(req.headers['x-docket-turn-lease'], 'a'.repeat(64));
       if (rejectOutputOnce) {
         rejectOutputOnce = false;
         return reply(400, { code: 'rejected' });
@@ -78,10 +103,13 @@ async function harness(
       return reply(200, { ack: body.sequence });
     }
     if (path.endsWith('/finish')) {
+      assert.equal(req.headers['x-docket-turn-lease'], 'a'.repeat(64));
+      assert.ok(body.idempotency_key);
       posts.push({ path, body, at: clock.now() });
       return reply(200, { state: body.outcome });
     }
     if (path.endsWith('/session')) {
+      assert.equal(req.headers['x-docket-turn-lease'], 'a'.repeat(64));
       posts.push({ path, body, at: clock.now() });
       return reply(200, { registered: true });
     }
@@ -149,11 +177,18 @@ async function harness(
     root,
     runner,
     posts,
+    claimKeys,
     events,
     clock,
     turns,
     failNextOutput() {
       failOutputOnce = true;
+    },
+    failNextClaim() {
+      failClaimOnce = true;
+    },
+    omitNextClaimAccess() {
+      omitClaimAccess = true;
     },
     rejectNextOutput() {
       rejectOutputOnce = true;
@@ -190,6 +225,16 @@ test('runner applies full and read ACP permission policies and read-only mode', 
       );
     });
   }
+});
+
+test('missing access fails closed to read policy and ACP read-only mode', async (t) => {
+  const h = await harness(t, 'ok', null, 'full', ['edit']);
+  // The wait snapshot advertises full, but the authoritative claim omits access.
+  h.omitNextClaimAccess();
+  await h.runner.runOnce();
+  const events = (await readFile(h.events, 'utf8')).trim().split('\n').map(JSON.parse);
+  assert.equal(events.find((event) => event.event === 'permission').outcome.optionId, 'reject');
+  assert.ok(events.some((event) => event.event === 'mode' && event.modeId === 'read-only'));
 });
 
 test('reused ACP agent changes from full to read policy on the next turn', async (t) => {
@@ -231,6 +276,10 @@ test('claimed turns use ACP new/load, stream bounded posts, usage, and idle clos
   assert.equal(events.find((e) => e.event === 'new').mcpServers[0].name, 'docket');
   assert.equal(events.find((e) => e.event === 'initialize').cwd, h.root);
   const outputs = h.posts.filter((p) => p.path?.endsWith('/output'));
+  assert.ok(
+    outputs.some((p) => p.body.kind === 'line' && p.body.text.includes('used tool read_file')),
+  );
+  assert.ok(outputs.some((p) => p.body.kind === 'text' && p.body.text.includes('Hello ')));
   assert.ok(outputs.filter((p) => p.path.includes('ct_1')).length >= 2);
   assert.ok(outputs.filter((p) => p.path.includes('ct_2')).length >= 2);
   for (let i = 1; i < outputs.length; i++)
@@ -246,6 +295,27 @@ test('claimed turns use ACP new/load, stream bounded posts, usage, and idle clos
   h.clock.time += 900_001;
   await h.runner.closeIdle();
   assert.equal(h.runner.activeAgents(), 0);
+});
+
+test('long multibyte output is posted in 32 KiB UTF-8 chunks', async (t) => {
+  const h = await harness(t, 'long');
+  await h.runner.runOnce();
+  const outputs = h.posts.filter((p) => p.path?.endsWith('/output'));
+  assert.ok(outputs.length >= 3);
+  assert.ok(outputs.every((p) => Buffer.byteLength(p.body.text, 'utf8') <= 32 * 1024));
+  const joined = outputs.map((p) => p.body.text).join('');
+  assert.ok(joined.startsWith('🙂'.repeat(9000)));
+  assert.ok(joined.endsWith('world'));
+  for (let i = 1; i < outputs.length; i++) assert.ok(outputs[i].at - outputs[i - 1].at >= 500);
+});
+
+test('lost claim response is retried with the same idempotency key', async (t) => {
+  const h = await harness(t);
+  h.failNextClaim();
+  assert.equal(await h.runner.runOnce(), true);
+  assert.equal(h.claimKeys.length, 2);
+  assert.equal(h.claimKeys[0], h.claimKeys[1]);
+  assert.equal(h.posts.filter((p) => p.path?.endsWith('/finish')).length, 1);
 });
 
 test('startup, auth and crash errors have plain outcomes and no message logging', async (t) => {

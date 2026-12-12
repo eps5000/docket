@@ -128,6 +128,17 @@ function chat(r: ReadContext, id: string): ChatRow {
   );
 }
 
+function readableChat(r: ReadContext, id: string): ChatRow & { wait_reason: string | null } {
+  const current = chat(r, id);
+  if (current.status !== 'waiting') return { ...current, wait_reason: null };
+  const waiting = r.db.sqlite
+    .prepare(
+      "SELECT wait_reason FROM chat_turns WHERE chat_id = ? AND state = 'waiting' ORDER BY rowid DESC LIMIT 1",
+    )
+    .get(id) as { wait_reason: string | null } | undefined;
+  return { ...current, wait_reason: waiting?.wait_reason ?? null };
+}
+
 const chatMessagesFirstPageSql = `SELECT * FROM chat_messages WHERE chat_id = ?
     ORDER BY created_at DESC, id DESC LIMIT ?`;
 export const chatMessagesCursorSql = `SELECT * FROM chat_messages WHERE chat_id = ?
@@ -199,11 +210,11 @@ function requireOwner(w: WriteContext): void {
 
 export const chatsService = {
   advisor(r: ReadContext, key: string) {
-    const current = chat(r, `ch_a_${key}`);
+    const current = readableChat(r, `ch_a_${key}`);
     return { chat: current, ...page(r, current.id) };
   },
   epic(r: ReadContext, itemId: string) {
-    const current = chat(r, `ch_e_${itemId}`);
+    const current = readableChat(r, `ch_e_${itemId}`);
     return { chat: current, ...page(r, current.id) };
   },
   messages: page,
@@ -228,13 +239,33 @@ export const chatsService = {
     if (!body.trim()) throw new ToolError('validation', 'Write a message before sending.');
     if (Buffer.byteLength(body, 'utf8') > MAX_BYTES)
       throw new ToolError('validation', 'The message is over 32 KB; shorten it.');
+    const defaultAgent = w.db.sqlite
+      .prepare('SELECT agent, model FROM chat_settings WHERE project_key = ?')
+      .get(current.project_key) as { agent: string | null; model: string | null } | undefined;
+    if (selected?.agent) {
+      const runner = w.db.sqlite
+        .prepare("SELECT agents_json FROM chat_runners WHERE id = 'primary'")
+        .get() as { agents_json: string } | undefined;
+      const working =
+        runner &&
+        (JSON.parse(runner.agents_json) as { name: string; state: string }[]).some(
+          (entry) => entry.name === selected.agent && ['configured', 'ready'].includes(entry.state),
+        );
+      if (!working)
+        throw new ToolError(
+          'validation',
+          'Choose an agent reported as working by the host runner.',
+        );
+    }
+    const agent = selected?.agent ?? current.agent ?? defaultAgent?.agent ?? null;
+    const model = selected?.model ?? current.model ?? defaultAgent?.model ?? null;
     if (current.status === 'empty') {
       w.insert('chats', {
         ...current,
         status: 'queued',
         version: 1,
-        agent: selected?.agent ?? null,
-        model: selected?.model ?? null,
+        agent,
+        model,
       });
     }
     const queued = w.db.sqlite
@@ -252,8 +283,8 @@ export const chatsService = {
         id: newId('ct'),
         chat_id: id,
         trigger_json: JSON.stringify([{ type: 'owner_message', message_id: messageId }]),
-        agent: current.agent ?? selected?.agent ?? null,
-        model: current.model ?? selected?.model ?? null,
+        agent,
+        model,
         state: 'queued',
         wait_reason: null,
         lease_until: null,

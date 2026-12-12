@@ -126,6 +126,18 @@ export const API_COMPATIBILITY_HISTORY: readonly {
     compatible_reason:
       'DKT-422 fills the existing nullable timeline field for the opt-in level=epics Work request with epic and No epic rows. Omitted level and level=tickets keep their prior ticket timeline; the schema shape is unchanged.',
   },
+  {
+    version: 1,
+    digest: '4342454215b179915632c6ed9139d7a9700cdf9b5786cea870b359c21d935001',
+    compatible_reason:
+      'DKT-426 adds owner chat retry and settings routes plus an optional chat wait reason. Existing requests and responses retain their meaning; old clients never call the new routes.',
+  },
+  {
+    version: 1,
+    digest: '02fa3b23cf52633c71248fee39c560716d34ef7e596c6274c6165d03545df0f3',
+    compatible_reason:
+      'DKT-422 epic timeline data and DKT-426 chat routes are combined after the main merge. The former remains opt-in through level=epics; the latter adds optional owner routes and wait reason. Existing ticket Work and chat requests retain their meaning.',
+  },
 ];
 
 export const API_COMPATIBILITY_VERSION = API_COMPATIBILITY_HISTORY.at(-1)!.version;

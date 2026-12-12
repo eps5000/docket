@@ -38,6 +38,7 @@ import type { Runtime } from '../runtime.js';
 import type { ConditionalInput, ConditionalResult } from './conditional-wait.js';
 import type { createTaskBudgetStopService } from './task-budget-stop.js';
 import type { chatsService } from './chats.js';
+import type { chatTurnsService } from './chat-turns.js';
 import {
   ToolError,
   type ActivityPhase,
@@ -1345,6 +1346,7 @@ export interface EpicPlanningService {
 /** Every service. Adapters reach the domain only through this. */
 export interface Services {
   chats: typeof chatsService;
+  chatTurns: typeof chatTurnsService;
   known: ReturnType<typeof createKnownService>;
   items: ItemsService;
   runs: RunsService;
