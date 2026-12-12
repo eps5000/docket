@@ -6,6 +6,7 @@ import { seedFreshGithubSource } from './fresh-github-source.js';
 import { expectOk, expectToolError, startHarness, type ContractHarness } from './harness.js';
 
 let h: ContractHarness;
+const regressionCheck = 'Regression test: linked changes';
 
 beforeEach(async () => {
   h = await startHarness({ env: { DOCKET_ENGINE_WRITES: 'build' } });
@@ -27,7 +28,7 @@ async function claim(type: 'Implementation' | 'Bug' = 'Implementation') {
       type,
       title: 'Ship linked changes',
       outcome_md: 'The linked changes ship.',
-      acceptance: ['The linked changes ship.'],
+      acceptance: ['The linked changes ship.', ...(type === 'Bug' ? [regressionCheck] : [])],
       shared: 'none',
     }),
   ).structured.item as { id: string };
@@ -39,7 +40,7 @@ async function claim(type: 'Implementation' | 'Bug' = 'Implementation') {
 
 type Ticket = Awaited<ReturnType<typeof claim>>;
 
-async function link(ticket: Ticket, number: number, state: string, label = 'Reported change') {
+async function link(ticket: Ticket, number: number, state?: string, label = 'Reported change') {
   h.server.clock.advance(1);
   expectOk(
     await h.call('link_artifact', {
@@ -122,7 +123,21 @@ describe('DKT-410 linked PRs and Done', () => {
 
   it('lets the owner close an eligible Bug and returns an open PR warning', async () => {
     const ticket = await claim('Bug');
+    await link(ticket, 410, 'merged');
     await link(ticket, 411, 'open');
+    expectOk(
+      await h.call('set_checks', {
+        ...ticket,
+        checks: [
+          {
+            text: regressionCheck,
+            state: 'pass',
+            evidence: 'RED abcdef1; GREEN abcdef2',
+          },
+        ],
+      }),
+    );
+    expect(stored(ticket.id).status).toBe('progress');
     const unlock = await h.server.request('/api/session/unlock', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
@@ -145,7 +160,11 @@ describe('DKT-410 linked PRs and Done', () => {
     expect(response.status).toBe(200);
     expect(await response.json()).toMatchObject({ warnings: [expect.stringContaining('411')] });
     expect(stored(ticket.id).status).toBe('done');
-    expect(evaluate(db(), ticket.id, now()).flags.disagrees).toBe(false);
+    const snapshot = pageTicketFacts(db(), [ticket.id], true, undefined, now()).get(ticket.id)!;
+    for (const options of [{}, { snapshot }]) {
+      const state = evaluate(db(), ticket.id, now(), options);
+      expect(state).toMatchObject({ status: 'done', flags: { disagrees: false } });
+    }
   });
 
   it('ignores a sync-only related open PR', async () => {
@@ -155,6 +174,17 @@ describe('DKT-410 linked PRs and Done', () => {
 
     await passChecks(ticket);
     expect(stored(ticket.id).status).toBe('done');
+  });
+
+  it('holds an explicitly linked PR with an observed open state and no reported state', async () => {
+    const ticket = await claim();
+    await link(ticket, 410, 'merged');
+    await link(ticket, 411);
+    observe(ticket.id, 411, 'open', 'related');
+
+    await passChecks(ticket);
+    expect(stored(ticket.id).status).toBe('progress');
+    expect(evaluate(db(), ticket.id, now()).next_action).toContain('411');
   });
 
   it('uses a fresh observation of closure for the same explicitly linked related PR', async () => {

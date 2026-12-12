@@ -180,9 +180,10 @@ export function evaluate(
   const item = opts.snapshot?.item ?? requireItem(db, itemId);
   const definition = opts.definition ?? definitionFor(db, item.project_key);
   const prSource: { value: PrFactSource } = { value: 'unknown' };
+  const openPr: { value?: string } = {};
   const facts =
     opts.snapshot?.facts ??
-    computeFacts(db, itemId, now, { config: opts.config, pr_source: prSource });
+    computeFacts(db, itemId, now, { config: opts.config, pr_source: prSource, open_pr: openPr });
   const question_waits =
     opts.snapshot?.owner_waits ??
     (
@@ -287,6 +288,13 @@ export function evaluate(
       owner_waits,
       dynamic_owner,
     });
+  }
+  const openPrIdentity = opts.snapshot?.open_pr ?? openPr.value;
+  if (facts.pr_open && openPrIdentity && state.next_action) {
+    state.next_action =
+      state.substatus === 'in_merge'
+        ? `Review and merge or close PR ${openPrIdentity} for ${itemId}`
+        : `${state.next_action}. PR ${openPrIdentity} is still open`;
   }
   state.flags.problems = opts.snapshot?.problems ?? (facts.promote_failed ? 1 : 0);
   if (state.substatus === 'scope_check') {
