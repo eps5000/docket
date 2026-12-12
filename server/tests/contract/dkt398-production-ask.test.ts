@@ -1,23 +1,31 @@
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { saveWorkflowEdit } from '../../src/domain/agent-files.js';
 import { evaluate } from '../../src/domain/workflow/engine.js';
+import { seedFreshGithubSource } from './fresh-github-source.js';
 import { OWNER_ACTOR } from '../../src/domain/write.js';
 import { ORIGIN, parseSetCookies } from '../integration/harness.js';
 import { expectOk, startHarness, type ContractHarness } from './harness.js';
 
 let h: ContractHarness;
 beforeEach(async () => {
-  h = await startHarness({ env: { DOCKET_ENGINE_WRITES: 'release' } });
+  h = await startHarness({ env: { DOCKET_ENGINE_WRITES: 'build,release' } });
 });
 afterEach(() => h.close());
 
-async function gf538() {
+async function gf538(options: { finish?: boolean; suffix?: string; mergedAt?: string } = {}) {
+  const suffix = options.suffix ?? 'first';
+  const mergedAt = options.mergedAt ?? '2026-11-05T10:00:00Z';
+  seedFreshGithubSource(
+    h.server.runtime.db,
+    h.server.runtime.clock().toISOString(),
+    'eps5000/recipes',
+  );
   const epic = (
     expectOk(
       await h.call('create_item', {
         project: 'RCP',
         type: 'Epic',
-        title: 'GF-538 production wait',
+        title: `GF-538 production wait ${suffix}`,
         status: 'planning',
         outcome_md: 'Release the completed build.',
         acceptance: ['Production smoke is recorded.'],
@@ -29,7 +37,7 @@ async function gf538() {
       await h.call('create_item', {
         project: 'RCP',
         type: 'Implementation',
-        title: 'Completed work',
+        title: `Completed work ${suffix}`,
         epic,
         status: 'planning',
         outcome_md: 'Build.',
@@ -44,26 +52,66 @@ async function gf538() {
     .prepare('INSERT INTO workflow_grandfathered (epic_id) VALUES (?)')
     .run(epic);
   h.server.runtime.db.sqlite.prepare("UPDATE items SET status = 'progress' WHERE id = ?").run(epic);
-  h.server.runtime.db.sqlite.prepare("UPDATE items SET status = 'done' WHERE id = ?").run(ticket);
+  h.server.runtime.db.sqlite.prepare("UPDATE items SET status = 'ready' WHERE id = ?").run(ticket);
+  const check = (
+    expectOk(await h.call('set_checks', { id: ticket, checks: [{ text: 'Merged build proof' }] }))
+      .structured.checks as { id: string }[]
+  )[0]!;
+  const ticketRun = expectOk(await h.call('claim_lead', { id: ticket, agent_label: 'gf-builder' }))
+    .structured.run_id as string;
+  h.server.runtime.db.sqlite
+    .prepare("UPDATE items SET status = 'progress' WHERE id = ?")
+    .run(ticket);
   h.server.runtime.db.sqlite
     .prepare(
-      "INSERT INTO github_prs (id, repo, number, title, head_branch, state, draft, merged_sha, base_branch, default_branch, merged_at, ci, opened_at, remote_updated_at, created_at, updated_at) VALUES ('gf-regression-pr', 'eps5000/recipes', 9999, 'GF regression', 'gf-regression', 'merged', 0, ?, 'main', 'main', ?, 'passed', ?, ?, ?, ?)",
+      'INSERT INTO github_prs (id, repo, number, title, head_branch, state, draft, merged_sha, base_branch, default_branch, merged_at, ci, opened_at, remote_updated_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
     )
     .run(
-      'f'.repeat(40),
-      '2026-11-05T10:00:00Z',
+      `gf-regression-pr-${suffix}`,
+      'eps5000/recipes',
+      suffix === 'first' ? 9999 : 9998,
+      `GF regression ${suffix}`,
+      `gf-regression-${suffix}`,
+      'merged',
+      suffix === 'first' ? 'f'.repeat(40) : 'e'.repeat(40),
+      'main',
+      'main',
+      mergedAt,
+      'passed',
       '2026-11-05T09:00:00Z',
-      '2026-11-05T10:00:00Z',
-      '2026-11-05T10:00:00Z',
-      '2026-11-05T10:00:00Z',
+      mergedAt,
+      mergedAt,
+      mergedAt,
     );
   h.server.runtime.db.sqlite
     .prepare(
-      "INSERT INTO github_pr_links (id, pr_id, item_id, kind, created_at, updated_at) VALUES ('gf-regression-link', 'gf-regression-pr', ?, 'primary', ?, ?)",
+      'INSERT INTO github_pr_links (id, pr_id, item_id, kind, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)',
     )
-    .run(ticket, '2026-11-05T10:00:00Z', '2026-11-05T10:00:00Z');
+    .run(
+      `gf-regression-link-${suffix}`,
+      `gf-regression-pr-${suffix}`,
+      ticket,
+      'primary',
+      mergedAt,
+      mergedAt,
+    );
   expectOk(await h.call('release_lead', { id: epic, run_id, reason: 'Build complete.' }));
-  return epic;
+  const finish = async () => {
+    expectOk(
+      await h.call('update_check', {
+        id: ticket,
+        check_id: check.id,
+        state: 'pass',
+        evidence: 'Merged build proof verified',
+        run_id: ticketRun,
+      }),
+    );
+    expect(
+      h.server.runtime.db.sqlite.prepare('SELECT status FROM items WHERE id = ?').get(ticket),
+    ).toEqual({ status: 'done' });
+  };
+  if (options.finish !== false) await finish();
+  return { epic, ticket, finish };
 }
 
 const ownerNotes = (mode: 'owner' | 'agents') => {
@@ -79,7 +127,7 @@ const ownerNotes = (mode: 'owner' | 'agents') => {
 };
 
 it('GF-538 raises one owner ask and epic waiting line on the very next read only in owner mode', async () => {
-  const epic = await gf538();
+  const { epic, finish } = await gf538({ finish: false });
   const read = async () => {
     const response = await h.server.request('/api/needs-you?scope=RCP');
     expect(response.status).toBe(200);
@@ -88,6 +136,8 @@ it('GF-538 raises one owner ask and epic waiting line on the very next read only
   ownerNotes('agents');
   expect((await read()).owner_actions.filter((x) => x.kind === 'production')).toEqual([]);
   ownerNotes('owner');
+  expect((await read()).owner_actions.filter((x) => x.kind === 'production')).toEqual([]);
+  await finish();
   expect((await read()).owner_actions.filter((x) => x.kind === 'production')).toHaveLength(1);
   expect(
     evaluate(h.server.runtime.db, epic, h.server.runtime.clock().toISOString()).owner_step?.text,
@@ -98,7 +148,7 @@ it('GF-538 raises one owner ask and epic waiting line on the very next read only
 });
 
 it('clears the project ask as soon as Production smoke passes', async () => {
-  const epic = await gf538();
+  const { epic } = await gf538();
   ownerNotes('owner');
   const before = await h.server.request('/api/needs-you?scope=RCP');
   expect(
@@ -125,7 +175,7 @@ it('clears the project ask as soon as Production smoke passes', async () => {
 });
 
 it('owner defer records the revision and clears the ask; agent credentials are refused', async () => {
-  const epic = await gf538();
+  const { epic } = await gf538();
   ownerNotes('owner');
   const before = await h.server.request('/api/needs-you?scope=RCP');
   const ask = (
@@ -157,12 +207,6 @@ it('owner defer records the revision and clears the ask; agent credentials are r
     cookie: `docket_owner=${cookies.docket_owner!.value}; docket_csrf=${cookies.docket_csrf!.value}`,
     'x-docket-csrf': cookies.docket_csrf!.value,
   };
-  const stale = await h.server.app.request(`${ORIGIN}${path}`, {
-    method: 'POST',
-    headers: ownerHeaders,
-    body: JSON.stringify({ revision: 'old-revision', reason: 'Stale page.' }),
-  });
-  expect(stale.status).toBe(409);
   const owner = await h.server.app.request(`${ORIGIN}${path}`, {
     method: 'POST',
     headers: ownerHeaders,
@@ -178,5 +222,22 @@ it('owner defer records the revision and clears the ask; agent credentials are r
   const response = await h.server.request('/api/needs-you?scope=RCP');
   const page = (await response.json()) as { owner_actions: { kind: string }[] };
   expect(page.owner_actions.filter((x) => x.kind === 'production')).toEqual([]);
+  await gf538({ suffix: 'second', mergedAt: '2026-11-06T10:00:00Z' });
+  const next = await h.server.request('/api/needs-you?scope=RCP');
+  const nextAsk = (
+    (await next.json()) as { owner_actions: { kind: string; sources: string[] }[] }
+  ).owner_actions.find((x) => x.kind === 'production');
+  expect(nextAsk).toBeDefined();
+  expect(nextAsk!.sources).toContain(epic);
+  const nextRevision = nextAsk!.sources
+    .find((x) => x.startsWith('revision:'))!
+    .slice('revision:'.length);
+  expect(nextRevision).not.toBe(revision);
+  const stale = await h.server.app.request(`${ORIGIN}${path}`, {
+    method: 'POST',
+    headers: ownerHeaders,
+    body: JSON.stringify({ revision, reason: 'Stale page.' }),
+  });
+  expect(stale.status).toBe(409);
   expect(epic).toBeTruthy();
 });

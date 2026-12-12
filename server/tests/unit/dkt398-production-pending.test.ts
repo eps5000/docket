@@ -1,11 +1,51 @@
-import { afterEach, beforeEach, expect, it } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { productionPending } from '../../src/domain/production-pending.js';
+import { evaluate } from '../../src/domain/workflow/engine.js';
 import { addProject, startDomain, type Domain } from '../us1-helpers.js';
 
 let d: Domain;
 beforeEach(() => {
   d = startDomain({ seed: false });
   addProject(d, 'DKT');
+});
+
+it('keeps the common Production smoke read to a fixed query count as finished epics grow', () => {
+  const addFinishedEpic = (n: number) => {
+    const id = `DKT-${n * 2 + 10}`;
+    const child = `DKT-${n * 2 + 11}`;
+    d.sql
+      .prepare(
+        "INSERT INTO items (id, project_key, type, title, status, priority, version, created_at, updated_at) VALUES (?, 'DKT', 'Epic', ?, 'progress', 2, 1, '2026-12-01T00:00:00Z', '2026-12-01T00:00:00Z')",
+      )
+      .run(id, `Production epic ${n}`);
+    d.sql
+      .prepare(
+        "INSERT INTO items (id, project_key, epic_id, type, title, status, priority, version, created_at, updated_at) VALUES (?, 'DKT', ?, 'Implementation', ?, 'done', 2, 1, '2026-12-01T00:00:00Z', '2026-12-01T00:00:00Z')",
+      )
+      .run(child, id, `Finished ticket ${n}`);
+    return id;
+  };
+  const firstId = addFinishedEpic(0);
+  const state = evaluate(d.server.runtime.db, firstId, '2026-12-02T00:00:00Z');
+  expect(state.substatus).toBe('release_checks');
+  expect(state.pending_steps?.some((step) => step.kind === 'production_smoke')).toBe(true);
+  const count = () => {
+    const spy = vi.spyOn(d.sql, 'prepare');
+    try {
+      const result = productionPending(d.server.runtime.db, 'DKT', '0.0.0');
+      return { reads: spy.mock.calls.length, waiting: result.waiting.length };
+    } finally {
+      spy.mockRestore();
+    }
+  };
+  const one = count();
+  d.sql.transaction(() => {
+    for (let n = 1; n < 100; n++) addFinishedEpic(n);
+  })();
+  const hundred = count();
+  expect(one.waiting).toBe(1);
+  expect(hundred.waiting).toBe(100);
+  expect(hundred.reads).toBeLessThanOrEqual(one.reads + 1);
 });
 afterEach(() => d.cleanup());
 

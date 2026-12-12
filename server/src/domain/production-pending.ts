@@ -47,6 +47,12 @@ export function runningDocketRevision(db: Db, version = APP_VERSION) {
       merged_at: null,
       reason: 'Unknown running revision: SHA does not uniquely match a merged Docket PR.',
     };
+  if (!Number.isFinite(Date.parse(rows[0]!.merged_at)))
+    return {
+      revision: null,
+      merged_at: null,
+      reason: 'Unknown running revision: the matched PR has no usable merge time.',
+    };
   return {
     revision: rows[0]!.merged_sha.toLowerCase(),
     merged_at: rows[0]!.merged_at,
@@ -75,11 +81,36 @@ export function productionPending(
   for (const project of ownerProjects) {
     if (project.repo === DOCKET_REPO && (docketOwners.length !== 1 || !docket?.revision)) continue;
     const waiting: ProductionWaiting[] = [];
+    // The common no-review path can be decided from one indexed batch. Keep
+    // unusual packet, gap, mid-flight and smoke-evidence cases on the exact
+    // workflow evaluator, without running it once for every finished epic.
     const epicRows = db.sqlite
       .prepare(
-        `SELECT e.id, e.title, e.type, e.status FROM items e
+        `SELECT e.id, e.title, e.type, e.status,
+          (e.known_gaps IS NOT NULL
+           OR EXISTS (SELECT 1 FROM workflow_grandfathered f WHERE f.epic_id = e.id AND e.status = 'review')
+           OR EXISTS (SELECT 1 FROM packets p WHERE p.item_id = e.id)
+           OR EXISTS (SELECT 1 FROM hr_items h WHERE h.item_id = e.id)
+           OR EXISTS (SELECT 1 FROM items rel WHERE rel.epic_id = e.id AND rel.type = 'Release'
+             AND rel.archived_at IS NULL AND rel.status != 'canceled')
+           OR EXISTS (SELECT 1 FROM work_steps s WHERE s.item_id = e.id AND s.state NOT IN ('done', 'skipped'))
+           OR EXISTS (SELECT 1 FROM items child WHERE child.epic_id = e.id AND child.known_gaps IS NOT NULL)
+           OR EXISTS (SELECT 1 FROM runs r WHERE r.item_id = e.id AND json_valid(r.exit_report)
+             AND json_extract(r.exit_report, '$.outcome') = 'partial')
+           OR EXISTS (SELECT 1 FROM items child JOIN runs r ON r.item_id = child.id
+             WHERE child.epic_id = e.id AND json_valid(r.exit_report)
+               AND json_extract(r.exit_report, '$.outcome') = 'partial')
+           OR EXISTS (SELECT 1 FROM items child JOIN workflow_event_summary s ON s.item_id = child.id
+             WHERE child.epic_id = e.id AND s.last_join_at IS NOT NULL)
+           OR EXISTS (SELECT 1 FROM agent_checks c WHERE c.item_id = e.id
+             AND c.state = 'pass' AND lower(c.text) LIKE 'production smoke%')
+           OR EXISTS (SELECT 1 FROM agent_checks c WHERE c.item_id = e.id
+             AND c.state NOT IN ('pass', 'skipped') AND c.after_review = 0)
+          ) AS needs_exact_state
+        FROM items e
       WHERE e.project_key = ? AND e.type = 'Epic' AND e.status IN ('progress', 'review') AND e.archived_at IS NULL
-        AND EXISTS (SELECT 1 FROM items child WHERE child.epic_id = e.id AND child.type NOT IN ('Epic', 'Release'))
+        AND EXISTS (SELECT 1 FROM items child WHERE child.epic_id = e.id AND child.type NOT IN ('Epic', 'Release')
+          AND child.status = 'done' AND child.archived_at IS NULL)
         AND NOT EXISTS (SELECT 1 FROM items child WHERE child.epic_id = e.id AND child.type NOT IN ('Epic', 'Release') AND child.status <> 'done' AND child.archived_at IS NULL)`,
       )
       .all(project.key) as {
@@ -87,10 +118,22 @@ export function productionPending(
       title: string;
       type: string;
       status: 'progress' | 'review';
+      needs_exact_state: number;
     }[];
+    const definition = definitionFor(db, project.key);
     for (const epic of epicRows) {
+      if (!epic.needs_exact_state) {
+        waiting.push({
+          id: epic.id,
+          title: epic.title,
+          type: epic.type,
+          project: project.key,
+          source: 'smoke',
+        });
+        continue;
+      }
       const state = evaluateFacts(epic.id, epic.type, epic.status, computeFacts(db, epic.id, now), {
-        definition: definitionFor(db, project.key),
+        definition,
       });
       if (
         state.substatus === 'release_checks' &&
@@ -105,25 +148,23 @@ export function productionPending(
         });
     }
     if (project.repo === DOCKET_REPO && docket?.revision && docket.merged_at) {
+      const waitingIds = new Set(waiting.map((row) => row.id));
       const rows = db.sqlite
         .prepare(
-          `SELECT i.id, i.title, i.type, pr.merged_sha, pr.merged_at
+          `SELECT i.id, i.title, i.type, pr.merged_sha
         FROM items i JOIN github_pr_links l ON l.item_id = i.id AND l.kind = 'primary'
         JOIN github_prs pr ON pr.id = l.pr_id
         WHERE i.project_key = ? AND i.status = 'done' AND i.archived_at IS NULL
           AND lower(pr.repo) = ? AND pr.state = 'merged' AND pr.merged_at IS NOT NULL
-          AND pr.base_branch = pr.default_branch AND pr.merged_sha IS NOT NULL`,
+          AND pr.base_branch = pr.default_branch AND pr.merged_sha IS NOT NULL
+          AND julianday(pr.merged_at) > julianday(?)`,
         )
-        .all(project.key, DOCKET_REPO) as (Omit<ProductionWaiting, 'project' | 'source'> & {
-        merged_at: string;
-        merged_sha: string;
-      })[];
+        .all(project.key, DOCKET_REPO, docket.merged_at) as (Omit<
+        ProductionWaiting,
+        'project' | 'source'
+      > & { merged_sha: string })[];
       for (const row of rows) {
-        const itemTime = Date.parse(row.merged_at);
-        const runningTime = Date.parse(docket.merged_at);
-        if (!Number.isFinite(itemTime) || !Number.isFinite(runningTime) || itemTime <= runningTime)
-          continue;
-        if (!waiting.some((x) => x.id === row.id))
+        if (!waitingIds.has(row.id)) {
           waiting.push({
             id: row.id,
             title: row.title,
@@ -132,6 +173,8 @@ export function productionPending(
             source: 'revision',
             merged_sha: row.merged_sha,
           });
+          waitingIds.add(row.id);
+        }
       }
     }
     if (!waiting.length) continue;
