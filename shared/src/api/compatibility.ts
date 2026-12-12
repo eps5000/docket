@@ -138,6 +138,12 @@ export const API_COMPATIBILITY_HISTORY: readonly {
     compatible_reason:
       'DKT-422 epic timeline data and DKT-426 chat routes are combined after the main merge. The former remains opt-in through level=epics; the latter adds optional owner routes and wait reason. Existing ticket Work and chat requests retain their meaning.',
   },
+  {
+    version: 1,
+    digest: 'de0969e264c35ae44307f2a1d37e7d6a8b557af5d72b0b10abbf1039ef25182e',
+    compatible_reason:
+      'DKT-405 adds separate optional derived_blockers with ticket pairs to Roadmap rows. The existing direct blockers and required satisfied_when field retain their shape; older clients ignore the new list.',
+  },
 ];
 
 export const API_COMPATIBILITY_VERSION = API_COMPATIBILITY_HISTORY.at(-1)!.version;

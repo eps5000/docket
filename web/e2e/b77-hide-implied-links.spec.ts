@@ -3,9 +3,9 @@
  * RCP-11 → RCP-12 → RCP-22; this spec adds the shortcut RCP-11 → RCP-22, which
  * that chain already shows.
  *
- * - The epic Map tab and Work → Map leave the shortcut out while *Hide implied
- *   links* is on (the default), with "1 hidden" beside it; off draws it, and a
- *   reload remembers that.
+ * - The epic Map tab leaves the shortcut out while *Hide implied links* is on
+ *   (the default), with "1 hidden" beside it; off draws it, and a reload
+ *   remembers that. Work → Map shows epic edges only.
  * - The link itself is unchanged: RCP-22's Dependencies tab lists both
  *   blockers, with "Also implied through RCP-12" on RCP-11.
  * - axe in both themes, no horizontal overflow, and screenshots at 1440 x 900
@@ -103,13 +103,14 @@ test('the epic map hides the implied arrow by default, shows it when off, and re
   expect(await page.evaluate(() => localStorage.getItem('docket.mapHideImplied'))).toBeNull();
 });
 
-test('Work → Map, the project map, hides it too', async ({ page }) => {
+test('Work → Map shows only epic nodes and has no ticket implied-link control', async ({
+  page,
+}) => {
   await page.goto('/work?layout=map&epic=RCP-1');
-  await expect(
-    map(page).locator('path.pm-edge[data-from="RCP-12"][data-to="RCP-22"]'),
-  ).toBeAttached();
+  await expect(map(page).locator('.pm-node[data-pid="RCP-1"]')).toBeVisible();
+  await expect(map(page).locator('.pm-node[data-pid="RCP-12"]')).toHaveCount(0);
+  await expect(toggle(page)).toHaveCount(0);
   await expect(shortcut(page)).toHaveCount(0);
-  await expect(map(page).locator('[data-implied-hidden]')).toHaveText(/\d+ hidden/);
 });
 
 test('the Dependencies tab lists both blockers and notes the implied one', async ({ page }) => {

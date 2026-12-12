@@ -97,6 +97,31 @@ const blocks = (from: string, to: string) =>
        VALUES (?, ?, ?, 'blocks', 'done', 'owner', 1, ?, ?)`,
     )
     .run(`lnk_${from}_${to}`, from, to, NOW, NOW);
+
+function ticket(id: string, epic: string) {
+  s.runtime.write.run({ actor: OWNER_ACTOR, operation: 'fixture.ticket', args: { id } }, (w) => {
+    const inverse = w.insert('items', {
+      id,
+      project_key: id.split('-')[0],
+      epic_id: epic,
+      type: 'Implementation',
+      title: `Ticket ${id}`,
+      description_md: '',
+      outcome_md: '',
+      status: 'ready',
+      priority: 2,
+      imported: true,
+      version: 1,
+    });
+    w.event({
+      type: 'item.created',
+      item_id: id,
+      project_key: id.split('-')[0],
+      summary: `${id} imported`,
+      inverse: [inverse],
+    });
+  });
+}
 const ownerQuestion = (id: string) =>
   sql()
     .prepare(
@@ -177,6 +202,29 @@ describe('the frozen fixture', () => {
 });
 
 describe('global ranked read (FR-004)', () => {
+  it('shows a derived wait beside a direct wait, with its ticket pair', async () => {
+    ticket('GF-10', 'GF-2');
+    ticket('GF-11', 'GF-1');
+    blocks('GF-10', 'GF-11');
+    const body = await ok();
+    const row = body.ranked.rows.find((entry: J) => entry.id === 'GF-1');
+    expect(row.blockers).toMatchObject({
+      total: 1,
+      items: [expect.objectContaining({ id: 'GF-2', satisfied_when: 'done' })],
+    });
+    expect(row.blockers.items[0]).not.toHaveProperty('derived');
+    expect(row.derived_blockers).toEqual({
+      total: 1,
+      items: [
+        expect.objectContaining({
+          id: 'GF-2',
+          ticket_pairs: [
+            { from: 'GF-10', to: 'GF-11', link_id: 'lnk_GF-10_GF-11', cleared: false },
+          ],
+        }),
+      ],
+    });
+  });
   it('returns the six ranked epics in global order with state, blockers, progress and unknowns', async () => {
     const body = await ok();
     expect(body.project).toBe('all');

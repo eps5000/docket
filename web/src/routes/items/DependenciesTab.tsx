@@ -166,7 +166,10 @@ export function DependenciesTab({ data }: { data: ItemDetailResponse }) {
         </Link>
       )}
       {waits.length > 0 && (
-        <Link className="btn ghost sm seemap" to={paths.criticalPath(item.id, item.epic)}>
+        <Link
+          className="btn ghost sm seemap"
+          to={paths.criticalPath(item.id, item.epic, item.project)}
+        >
           See what’s holding this up →
         </Link>
       )}

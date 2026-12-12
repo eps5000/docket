@@ -5,21 +5,18 @@ import { useEffect } from 'react';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router';
 import {
   ONBOARDING_CHANGES,
-  ITEM_TYPES,
   WORK_LAYOUTS,
-  toggleWorkFilter,
   type OnboardingChange,
   type WorkFilter,
   type WorkResponse,
 } from '@docket/shared';
-import { Button, Callout, SegmentedControl, Skeleton, TypeBadge } from '../../components/kit';
+import { Callout, SegmentedControl, Skeleton } from '../../components/kit';
 import { useBootstrap } from '../../app/useBootstrap';
 import { apiClient } from '../../app/queryClient';
 import { QueryState } from '../../app/QueryState';
 import { useShell } from '../../app/ShellState';
 import { fetchWork, queryKeys } from '../../lib/api';
 import { paths, type WorkLayout } from '../../lib/paths';
-import { EpicsRow } from './EpicsRow';
 import { EpicBoard, NoEpicGroups } from './EpicLayouts';
 import { EpicListLayout } from './ListLayout';
 import { MapLayout } from './MapLayout';
@@ -66,8 +63,7 @@ export function readWorkParams(params: URLSearchParams) {
 
 /**
  * Work (`/work`, UI_SPEC §6.2): header with the layout control, the filter
- * whole-page scope and epic-only Board, List and Timeline. Map remains a
- * ticket layout until DKT-405.
+ * whole-page scope and epic-only Board, List, Map and Timeline.
  */
 export function Work() {
   const queryClient = useQueryClient();
@@ -102,9 +98,10 @@ export function Work() {
     );
   }, [settledSearch, location.hash, navigate]);
   const epicHas = filter.has.filter((key) => key !== 'archived');
-  const epicLayout = layout !== 'map';
+  const epicBoard = layout === 'board';
+  const epicMap = layout === 'map';
   const q = {
-    level: epicLayout ? ('epics' as const) : ('tickets' as const),
+    level: 'epics' as const,
     scope,
     layout,
     epic,
@@ -131,19 +128,6 @@ export function Work() {
     queryFn: () => fetchWork(baseQ, queryClient.getQueryData<WorkResponse>(queryKeys.work(baseQ))),
     enabled: filtered,
   });
-  const ticketHas = filter.has.includes('archived');
-  const ticketCanceled = filter.show.includes('canceled');
-  const ticketQ = {
-    ...q,
-    has: ticketHas ? 'archived' : undefined,
-    show: ticketCanceled ? 'canceled' : undefined,
-  };
-  const ticketQuery = useQuery({
-    queryKey: queryKeys.work(ticketQ),
-    queryFn: () =>
-      fetchWork(ticketQ, queryClient.getQueryData<WorkResponse>(queryKeys.work(ticketQ))),
-    enabled: !epicLayout && (ticketHas || ticketCanceled),
-  });
   const set = (patch: Record<string, string | undefined>) => {
     const next = new URLSearchParams(params);
     for (const [k, v] of Object.entries(patch)) {
@@ -158,7 +142,6 @@ export function Work() {
     setParams(withWorkFilter(params, f), { state: SETTLED });
   };
   const data: WorkResponse | undefined = query.data;
-  const ticketData = ticketHas || ticketCanceled ? (ticketQuery.data ?? data) : data;
   const scopeEpics = baseQuery.data?.epics ?? data?.epics ?? [];
   const noProjects = useNoProjects();
 
@@ -212,7 +195,7 @@ export function Work() {
       <QueryState query={query} skeleton={<WorkSkeleton layout={layout} />}>
         {(d) => (
           <>
-            {epicLayout && layout !== 'timeline' ? (
+            {epicBoard || layout === 'list' ? (
               <div className="card pad workpanel" aria-label="Epics" data-card="epics">
                 <div className="epicpanel-head">
                   <h2>Epics · {d.epics.length + (d.no_epic?.length ?? 0)}</h2>
@@ -232,85 +215,10 @@ export function Work() {
                   <EpicListLayout epics={d.epics} noEpic={d.no_epic} />
                 )}
               </div>
-            ) : (
-              layout === 'map' &&
-              (d.preview ? (
-                <div className="card pad workpanel" aria-label="Epics" data-card="epics">
-                  <Skeleton lines={1} delayMs={0} label="Loading epics" />
-                </div>
-              ) : (
-                <EpicsRow
-                  key={scope}
-                  epics={d.epics}
-                  current={epic}
-                  filter={filter}
-                  counts={d.filter_counts}
-                  total={baseQuery.data?.filter_counts.quick.active}
-                  layout={layout}
-                  loose={d.loose_matched}
-                  ticketTotal={d.epics.reduce(
-                    (sum, card) => sum + (card.matched ?? 0),
-                    d.loose_matched?.count ?? 0,
-                  )}
-                  onFilter={setFilter}
-                />
-              ))
-            )}
+            ) : epicMap ? (
+              <MapLayout data={d} scoped={!!epic || !!label} />
+            ) : null}
             {label && layout !== 'timeline' && <LabelCallout label={label} />}
-            {layout === 'map' && (
-              <section className="card pad workpanel" data-tickets-panel="" aria-label="Tickets">
-                <div className="ticketpanel-head">
-                  <h2>
-                    Tickets ·{' '}
-                    {d.preview && d.board_counts
-                      ? d.board_counts.inbox +
-                        d.board_counts.planning +
-                        d.board_counts.ready +
-                        d.board_counts.progress +
-                        d.board_counts.review
-                      : (ticketData ?? d).items.filter(
-                          (item) => item.status !== 'done' && item.status !== 'canceled',
-                        ).length}{' '}
-                    open
-                  </h2>
-                  <span className="src">
-                    Every ticket in scope. The epic filters don't apply here.
-                  </span>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    aria-pressed={ticketCanceled}
-                    onClick={() => setFilter(toggleWorkFilter(filter, 'canceled'))}
-                  >
-                    Shows canceled
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    aria-pressed={ticketHas}
-                    onClick={() => setFilter(toggleWorkFilter(filter, 'archived'))}
-                  >
-                    Archived
-                  </Button>
-                  <span
-                    className="row wrap"
-                    style={{ gap: 12 }}
-                    role="group"
-                    aria-label="Item types"
-                  >
-                    {ITEM_TYPES.map((type) => (
-                      <TypeBadge key={type} type={type} />
-                    ))}
-                  </span>
-                </div>
-                {layout === 'map' && (
-                  <MapLayout
-                    data={{ ...(ticketData ?? d), epics: scopeEpics }}
-                    scoped={!!epic || !!label}
-                  />
-                )}
-              </section>
-            )}
             {layout === 'timeline' && (
               <TimelineLayout
                 timeline={d.timeline}

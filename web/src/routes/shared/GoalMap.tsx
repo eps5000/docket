@@ -58,7 +58,7 @@ export function criticalOverlay(
 }
 
 /** The chain's words: the ticket to move next and why, then the chain as an ordered list. */
-function ChainSummary({ data }: { data: CriticalPathResponse }) {
+export function ChainSummary({ data }: { data: CriticalPathResponse }) {
   const { goal, next, chain } = data;
   if (data.state === 'finished') {
     return <p className="src">{goal.id} is finished. Nothing is holding it up.</p>;
