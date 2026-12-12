@@ -121,14 +121,23 @@ it('keeps cleared direct links solid and derived links dashed', () => {
     epics: epics.slice(0, 3),
     items: [],
     epic_links: [
-      { link_id: 'direct-ok', from: 'GF-1', to: 'GF-2', derived: false, cleared: true, ticket_pairs: [] },
+      {
+        link_id: 'direct-ok',
+        from: 'GF-1',
+        to: 'GF-2',
+        derived: false,
+        cleared: true,
+        ticket_pairs: [],
+      },
       { from: 'GF-2', to: 'GF-3', derived: true, cleared: true, ticket_pairs: [] },
     ],
     no_epic: [],
   } as unknown as WorkResponse;
   const { container } = render(
     <QueryClientProvider client={new QueryClient()}>
-      <MemoryRouter><MapLayout data={data} scoped={false} /></MemoryRouter>
+      <MemoryRouter>
+        <MapLayout data={data} scoped={false} />
+      </MemoryRouter>
     </QueryClientProvider>,
   );
   const direct = container.querySelector<SVGPathElement>('.pm-edge[data-from="GF-1"]');

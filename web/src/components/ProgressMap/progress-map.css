@@ -280,6 +280,9 @@
 .tl .pm-edge.derived {
   stroke-dasharray: 4 3;
 }
+.tl [data-layout='map'] .pm-edge.ok:not(.derived) {
+  stroke-dasharray: none;
+}
 
 .tl .work-map-links a {
   text-decoration: underline;

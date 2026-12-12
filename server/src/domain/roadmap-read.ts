@@ -271,7 +271,7 @@ function rowsOf(
           ? epics[0]!.project_key
           : undefined,
     },
-    { targetEpics: epics.map((e) => e.id), index, derivedOnly: true },
+    { targetEpics: epics.map((e) => e.id), index, derivedOnly: true, includeNoEpic: true },
   )) {
     if (!edge.derived || edge.cleared) continue;
     const list = derivedByTarget.get(edge.to) ?? [];
@@ -299,22 +299,20 @@ function rowsOf(
     );
     const unique = [...new Map(links.map((l) => [l.from_id, l])).values()];
     const derived = derivedByTarget.get(e.id) ?? [];
-    const blockers = [
-      ...unique.map((l) => ({
-        id: l.from_id,
-        title: titles.get(l.from_id) ?? l.from_id,
-        status: index.status(l.from_id) ?? 'inbox',
-        satisfied_when: index.rule(l),
-        derived: false,
-      })),
-      ...derived.map((edge) => ({
-        id: edge.from,
-        title: titles.get(edge.from) ?? edge.from,
-        status: index.status(edge.from) ?? ('inbox' as const),
-        derived: true,
-        ticket_pairs: edge.ticket_pairs,
-      })),
-    ];
+    const blockers = unique.map((l) => ({
+      id: l.from_id,
+      title: titles.get(l.from_id) ?? l.from_id,
+      status: index.status(l.from_id) ?? 'inbox',
+      satisfied_when: index.rule(l),
+    }));
+    const derivedBlockers = derived.map((edge) => ({
+      id: edge.from,
+      title: edge.from.startsWith('no-epic:')
+        ? `No epic · ${edge.from.slice('no-epic:'.length)}`
+        : (titles.get(edge.from) ?? edge.from),
+      status: index.status(edge.from) ?? ('inbox' as const),
+      ticket_pairs: edge.ticket_pairs,
+    }));
     return {
       id: e.id,
       project: e.project_key,
@@ -325,6 +323,10 @@ function rowsOf(
       blockers: {
         total: blockers.length,
         items: blockers.slice(0, ROADMAP_BLOCKER_PREVIEW),
+      },
+      derived_blockers: {
+        total: derivedBlockers.length,
+        items: derivedBlockers.slice(0, ROADMAP_BLOCKER_PREVIEW),
       },
       progress: progress.get(e.id)!,
       producer: producers.get(e.id) ?? { state: 'none' },

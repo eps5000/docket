@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { WorkResponse } from '@docket/shared';
+import { epicEdges } from '../../src/domain/epic-edges.js';
+import { BlockIndex } from '../../src/domain/model.js';
 import { addProject, declareNone, forceStatus, startDomain, type Domain } from '../us1-helpers.js';
 
 let domain: Domain;
@@ -72,6 +74,29 @@ describe('DKT-403 epic-level Work read', () => {
     link.run('lnk_work_direct', first, second, now, now);
     link.run('lnk_work_derived', other, child, now, now);
     link.run('lnk_work_loose', loose, other, now, now);
+
+    const scoped = epicEdges(
+      domain.server.runtime.db,
+      { project: 'TST' },
+      {
+        targetEpics: [second],
+        index: new BlockIndex(domain.server.runtime.db),
+        derivedOnly: true,
+        includeNoEpic: true,
+      },
+    );
+    expect(scoped).toEqual([
+      expect.objectContaining({
+        from: 'no-epic:TST',
+        to: second,
+        ticket_pairs: [expect.objectContaining({ from: loose, to: other })],
+      }),
+    ]);
+    expect(
+      epicEdges(domain.server.runtime.db, { project: 'TST' }).some(
+        (edge) => edge.from === 'no-epic:TST',
+      ),
+    ).toBe(false);
 
     for (const layout of ['board', 'list', 'map'] as const) {
       const view = await work(`level=epics&layout=${layout}`);

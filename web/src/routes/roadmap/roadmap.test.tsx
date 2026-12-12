@@ -48,6 +48,7 @@ interface Epic {
   substatus: string;
   next_owner: string | null;
   blockers: RoadmapRow['blockers']['items'];
+  derivedBlockers?: NonNullable<RoadmapRow['derived_blockers']>['items'];
   progress: { done: number; total: number };
   paused: boolean;
   held: boolean;
@@ -89,14 +90,12 @@ function baseState(): State {
       substatus: 'queued',
       next_owner: 'implementer',
       progress: { done: 2, total: 6 },
-      blockers: [
-        { id: 'DKT-1', title: 'Epic DKT-1', status: 'planning', satisfied_when: 'done' },
+      blockers: [{ id: 'DKT-1', title: 'Epic DKT-1', status: 'planning', satisfied_when: 'done' }],
+      derivedBlockers: [
         {
           id: 'DKT-1',
           title: 'Epic DKT-1',
           status: 'planning',
-          satisfied_when: 'done',
-          derived: true,
           ticket_pairs: [{ from: 'DKT-10', to: 'GF-10', link_id: 'ticket-link', cleared: false }],
         },
       ],
@@ -142,6 +141,7 @@ function row(id: string): RoadmapRow {
       ? null
       : { phase: e.phase, substatus: e.substatus, next_owner: e.next_owner, next_action: null },
     blockers: { total: e.blockers.length, items: e.blockers },
+    derived_blockers: { total: e.derivedBlockers?.length ?? 0, items: e.derivedBlockers ?? [] },
     progress: { ...e.progress, active: 0, queued: 0, blocked: 0 },
     producer: { state: 'none' },
     paused: e.paused || state.pausedProjects.includes(projectOf(id)),

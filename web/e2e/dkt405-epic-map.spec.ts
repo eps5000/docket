@@ -1,14 +1,17 @@
 import type { Page } from '@playwright/test';
-import { expect, expectAxeClean, test, unlock, useSeededContainer } from './fixtures';
+import { connectAgent, expect, expectAxeClean, test, unlock, useSeededContainer } from './fixtures';
 
 useSeededContainer();
 
-test.beforeEach(async ({ page }) => {
+test.beforeEach(async ({ page }, testInfo) => {
   await unlock(page.context());
-  await page.addInitScript(() => {
-    localStorage.setItem('docket.notifications', 'off');
-    sessionStorage.setItem('docket.scope', 'STR');
-  });
+  await page.addInitScript(
+    (project) => {
+      localStorage.setItem('docket.notifications', 'off');
+      sessionStorage.setItem('docket.scope', project);
+    },
+    testInfo.title.includes('real loose-ticket') ? 'RCP' : 'STR',
+  );
 });
 
 async function openMap(page: Page) {
@@ -62,8 +65,16 @@ test('Gameflow-sized Work Map shows every epic dependency and opens the epic Map
   await expect(page.locator('[data-epic-edge="direct"]')).toHaveCount(22);
   await expect(page.locator('[data-epic-edge="derived"]')).toHaveCount(1);
   await expect(page.locator('.pm-edge[data-derived="true"]')).toHaveCount(1);
-  expect(await page.locator('.pm-edge[data-from="STR-1001"]').evaluate((edge) => getComputedStyle(edge).strokeDasharray)).toBe('none');
-  expect(await page.locator('.pm-edge[data-derived="true"]').evaluate((edge) => getComputedStyle(edge).strokeDasharray)).not.toBe('none');
+  expect(
+    await page
+      .locator('.pm-edge[data-from="STR-1001"]')
+      .evaluate((edge) => getComputedStyle(edge).strokeDasharray),
+  ).toBe('none');
+  expect(
+    await page
+      .locator('.pm-edge[data-derived="true"]')
+      .evaluate((edge) => getComputedStyle(edge).strokeDasharray),
+  ).not.toBe('none');
   const fits = await page
     .locator('[data-layout="map"]')
     .evaluate((element) => element.getBoundingClientRect().bottom <= 900);
@@ -93,4 +104,40 @@ test('stress seed Work Map has zero ticket nodes, and Roadmap passes axe in both
   await page.goto('/roadmap');
   await expect(page.getByRole('heading', { name: 'Roadmap', exact: true })).toBeVisible();
   await expectAxeClean(page, 'Roadmap with epic waits');
+});
+
+test('a real loose-ticket API link reaches the No epic node on Work Map', async ({ page }) => {
+  const agent = await connectAgent('codex');
+  try {
+    const linked = await agent.call('link_items', { from: 'RCP-20', to: 'RCP-22', type: 'blocks' });
+    expect(linked.isError, linked.text).toBe(false);
+  } finally {
+    await agent.close();
+  }
+  const response = await page.request.get('/api/work?scope=RCP&layout=map&level=epics');
+  expect(response.ok()).toBe(true);
+  const body = (await response.json()) as {
+    items: unknown[];
+    epic_links: {
+      from: string;
+      to: string;
+      derived: boolean;
+      ticket_pairs: { from: string; to: string }[];
+    }[];
+  };
+  expect(body.items).toEqual([]);
+  const edge = body.epic_links.find(
+    (item) =>
+      item.from === 'no-epic:RCP' &&
+      item.ticket_pairs.some((pair) => pair.from === 'RCP-20' && pair.to === 'RCP-22'),
+  );
+  expect(edge).toMatchObject({ derived: true });
+  await page.goto('/work?layout=map');
+  await expect(page.locator('[data-pid="no-epic:RCP"]')).toBeVisible();
+  await expect(
+    page.locator('[data-epic-edge="derived"]').filter({ hasText: 'no-epic:RCP' }),
+  ).toHaveCount(1);
+  await expect(page.locator('[data-pid="RCP-20"]')).toHaveCount(0);
+  await page.locator('[data-pid="no-epic:RCP"]').click();
+  await expect(page).toHaveURL(/\/projects\/RCP\/no-epic$/);
 });

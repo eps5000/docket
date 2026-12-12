@@ -11,6 +11,8 @@ interface EpicEdgeOptions {
   index?: BlockIndex;
   /** Roadmap already reads direct blockers from BlockIndex. */
   derivedOnly?: boolean;
+  /** Project loose-ticket endpoints to the computed No epic group. */
+  includeNoEpic?: boolean;
 }
 
 export function epicEdges(
@@ -21,6 +23,15 @@ export function epicEdges(
   if (options.targetEpics?.length === 0) return [];
   const index = options.index ?? new BlockIndex(db);
   const targetIds = options.targetEpics ? JSON.stringify(options.targetEpics) : null;
+  const fromGroup = options.includeNoEpic
+    ? "COALESCE(a.epic_id, 'no-epic:' || a.project_key)"
+    : 'a.epic_id';
+  const toGroup = options.includeNoEpic
+    ? "COALESCE(b.epic_id, 'no-epic:' || b.project_key)"
+    : 'b.epic_id';
+  const groupBoundary = options.includeNoEpic
+    ? `${fromGroup} <> ${toGroup}`
+    : 'a.epic_id IS NOT NULL AND b.epic_id IS NOT NULL AND a.epic_id <> b.epic_id';
   const direct = options.derivedOnly
     ? []
     : (db.sqlite
@@ -59,16 +70,16 @@ export function epicEdges(
     ? (db.sqlite
         .prepare(
           `SELECT l.id AS link_id, l.from_id AS "from", l.to_id AS "to",
-                  a.epic_id AS from_epic, b.epic_id AS to_epic
+                  ${fromGroup} AS from_epic, ${toGroup} AS to_epic
            FROM links l INDEXED BY links_to
            JOIN items a ON a.id = l.from_id JOIN items b ON b.id = l.to_id
            WHERE l.to_id IN (
              SELECT id FROM items INDEXED BY items_epic
              WHERE epic_id IN (SELECT value FROM json_each(?))
            ) AND l.type = 'blocks' AND a.type <> 'Epic' AND b.type <> 'Epic'
-             AND a.epic_id IS NOT NULL AND b.epic_id IS NOT NULL AND a.epic_id <> b.epic_id
+             AND ${groupBoundary}
              AND (? IS NULL OR a.project_key = ? OR b.project_key = ?)
-             AND (? IS NULL OR a.epic_id = ? OR b.epic_id = ?)
+             AND (? IS NULL OR ${fromGroup} = ? OR ${toGroup} = ?)
            ORDER BY l.from_id, l.to_id`,
         )
         .all(
@@ -80,7 +91,27 @@ export function epicEdges(
           scope.epic ?? null,
           scope.epic ?? null,
         ) as ReturnType<typeof crossEpicTicketLinks>)
-    : crossEpicTicketLinks(db, scope);
+    : options.includeNoEpic
+      ? (db.sqlite
+          .prepare(
+            `SELECT l.id AS link_id, l.from_id AS "from", l.to_id AS "to",
+                    ${fromGroup} AS from_epic, ${toGroup} AS to_epic
+             FROM links l JOIN items a ON a.id = l.from_id JOIN items b ON b.id = l.to_id
+             WHERE l.type = 'blocks' AND a.type <> 'Epic' AND b.type <> 'Epic'
+               AND ${groupBoundary}
+               AND (? IS NULL OR a.project_key = ? OR b.project_key = ?)
+               AND (? IS NULL OR ${fromGroup} = ? OR ${toGroup} = ?)
+             ORDER BY l.from_id, l.to_id`,
+          )
+          .all(
+            scope.project ?? null,
+            scope.project ?? null,
+            scope.project ?? null,
+            scope.epic ?? null,
+            scope.epic ?? null,
+            scope.epic ?? null,
+          ) as ReturnType<typeof crossEpicTicketLinks>)
+      : crossEpicTicketLinks(db, scope);
   for (const link of ticketLinks) {
     const key = `${link.from_epic}\0${link.to_epic}`;
     let edge = derived.get(key);

@@ -12,8 +12,8 @@ const edgeId = (edge: EpicEdge) =>
 const NO_EDGES: readonly EpicEdge[] = [];
 const placeholder = (id: string): MapItem => ({
   id,
-  project: id.split('-')[0] ?? id,
-  title: `Epic ${id}`,
+  project: id.startsWith('no-epic:') ? id.slice('no-epic:'.length) : (id.split('-')[0] ?? id),
+  title: id.startsWith('no-epic:') ? `No epic · ${id.slice('no-epic:'.length)}` : `Epic ${id}`,
   type: 'Epic',
   // Placement needs a status; the card labels the out-of-view state as unknown.
   status: 'inbox',
