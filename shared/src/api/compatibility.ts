@@ -102,6 +102,12 @@ export const API_COMPATIBILITY_HISTORY: readonly {
     compatible_reason:
       'DKT-404 adds optional computed epic context to Needs you owner actions and Overview Coming up rows. Existing requests and action counts retain their meaning; older clients ignore the new field.',
   },
+  {
+    version: 1,
+    digest: 'e02e694fcb26ddff51eb63d58fa1b23b99f889cb8b0cc0028091387e0b0ba02d',
+    compatible_reason:
+      'DKT-433 adds tools/docket-chats as a known Overview host install target. Existing target values and request shapes retain their meaning; older clients can ignore the new target.',
+  },
 ];
 
 export const API_COMPATIBILITY_VERSION = API_COMPATIBILITY_HISTORY.at(-1)!.version;

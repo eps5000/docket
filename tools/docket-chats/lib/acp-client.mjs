@@ -75,6 +75,27 @@ export async function startAgent(config, cwd, onUpdate, permissionPolicy = () =>
   return {
     capabilities: init.agentCapabilities || {},
     agentInfo: init.agentInfo || {},
+    authMethods: init.authMethods || [],
+    async authStatus() {
+      return connection.agent.request(
+        methods.agent.auth.status,
+        {},
+        {
+          cancellationSignal: AbortSignal.timeout(5_000),
+          stopWaitingOnCancel: true,
+        },
+      );
+    },
+    async setMode(sessionId, modeId) {
+      return connection.agent.request(
+        methods.agent.session.setMode,
+        { sessionId, modeId },
+        {
+          cancellationSignal: AbortSignal.timeout(5_000),
+          stopWaitingOnCancel: true,
+        },
+      );
+    },
     async newSession(params) {
       return connection.agent.request(methods.agent.session.new, params, {
         cancellationSignal: AbortSignal.timeout(30_000),

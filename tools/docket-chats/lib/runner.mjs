@@ -1,6 +1,8 @@
 import { createDocket, DocketError } from './docket.mjs';
 import { createWorktree } from './worktree.mjs';
 import { startAgent } from './acp-client.mjs';
+import { checkAgents } from './agent-checks.mjs';
+import { allowsPermission, readOnlyMode } from './permissions.mjs';
 import { createBridge } from './bridge.mjs';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -25,6 +27,9 @@ export function createRunner(options) {
   const hosted = new Map();
   const busyChats = new Set();
   const running = new Set();
+  let checkedAgents = null;
+  let checkedAt = -Infinity;
+  let checkingAgents = null;
   const log = options.log || (() => {});
   const stateFile = options.home && join(options.home, 'state.json');
   let sessionState = {};
@@ -72,9 +77,18 @@ export function createRunner(options) {
     }
   }
   async function heartbeatRunner() {
+    if (!checkedAgents || clock.now() - checkedAt >= 5 * 60_000) {
+      checkingAgents ||= checkAgents([...agents.values()], options.repository || process.cwd());
+      try {
+        checkedAgents = await checkingAgents;
+        checkedAt = clock.now();
+      } finally {
+        checkingAgents = null;
+      }
+    }
     return docket.heartbeat({
-      version: 'DKT-425',
-      agents: [...agents.values()].map((agent) => ({ name: agent.name, state: 'configured' })),
+      version: 'DKT-433',
+      agents: checkedAgents,
     });
   }
   async function claimNext() {
@@ -138,7 +152,7 @@ export function createRunner(options) {
           config,
           cwd,
           (id, update) => updates.current?.(id, update),
-          options.permissionPolicy,
+          (params, worktreeRoot) => allowsPermission(turn.access || 'full', params, worktreeRoot),
         );
         entry = {
           name: turn.agent,
@@ -156,6 +170,7 @@ export function createRunner(options) {
       };
       const mcpServers = [entry.bridge.mcpServer];
       const savedSession = sessionState[turn.chat_id];
+      let sessionModes = null;
       const previous =
         turn.agent_session_id &&
         turn.session_agent === turn.agent &&
@@ -165,7 +180,8 @@ export function createRunner(options) {
       if (previous && entry.agent.capabilities.loadSession) {
         sessionId = turn.agent_session_id;
         try {
-          await entry.agent.loadSession({ sessionId, cwd, mcpServers });
+          const loaded = await entry.agent.loadSession({ sessionId, cwd, mcpServers });
+          sessionModes = loaded.modes;
         } catch {
           sessionId = null;
         }
@@ -179,6 +195,7 @@ export function createRunner(options) {
         }
         const created = await entry.agent.newSession({ cwd, mcpServers });
         sessionId = created.sessionId;
+        sessionModes = created.modes;
         sessionState[turn.chat_id] = {
           id: sessionId,
           agent: turn.agent,
@@ -186,6 +203,10 @@ export function createRunner(options) {
           cost: null,
         };
         saveState();
+      }
+      if (turn.access === 'read') {
+        const modeId = readOnlyMode(sessionModes);
+        if (modeId) await entry.agent.setMode(sessionId, modeId);
       }
       await entry.bridge.ready?.();
       await retry(() =>

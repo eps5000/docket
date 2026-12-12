@@ -1,0 +1,36 @@
+# Docket chat runner
+
+`docket-chats` runs the owner's Docket chats through local ACP agents. It needs Node 22, a local Docket server, a host capability key file and the agents' normal sign-ins. It stores no provider key. The Docket server URL must use loopback HTTP.
+
+## Configure
+
+Copy this folder to a host installation and create a private JSON config outside the checkout. `agents.json` contains the two starter presets: Claude (`@agentclientprotocol/claude-agent-acp@0.117.1`) and Codex (`@agentclientprotocol/codex-acp@2.14.0`). Copy the agent entries you want into `agents` in the config; no agent is selected as the Docket project default. The pinned `npx` commands install those adapters on first use and may use the agents' own network connections. Claude's adapter needs Claude Code 2.1.328 or newer.
+
+```json
+{
+  "agents": [
+    { "name": "Claude", "command": "npx", "args": ["-y", "@agentclientprotocol/claude-agent-acp@0.117.1"] },
+    { "name": "Codex", "command": "npx", "args": ["-y", "@agentclientprotocol/codex-acp@2.14.0"] }
+  ],
+  "repository": "/absolute/path/to/repository",
+  "chatsFolder": "/absolute/path/to/chat-worktrees",
+  "bridgePath": "/absolute/path/to/docket-mcp-bridge.mjs",
+  "home": "/absolute/path/to/private/runner-home"
+}
+```
+
+To add any ACP agent, add a unique name, its ACP start `command` and optional `args` to `agents`. For example, an installed agent whose ACP mode is `--acp` can use `{ "name": "Mine", "command": "my-agent", "args": ["--acp"] }`. Sign in using that agent's normal setup before choosing it in Docket. Never put a credential in a command, arguments, environment entry or config file. The runner checks each configured agent with ACP `initialize` and, where offered, `auth/status`; a missing auth status reports unknown instead of guessing that it is signed in.
+
+The project chat setting chooses `full` access in the chat worktree or `read` access. Read access rejects edit and command permission requests and chooses an offered read-only agent mode. ACP permission replies are a policy signal to the agent; OS isolation is outside ACP, so run only agents you trust under your own user account.
+
+## Launch
+
+Windows: `powershell -NoProfile -File ./launch.ps1 -Node node -Config C:\path\config.json -DocketUrl http://127.0.0.1:7420 -HostKeyFile C:\path\host-capability`.
+
+macOS/Linux: `./launch.sh /path/config.json http://127.0.0.1:7420 /path/host-capability`.
+
+The launchers set `DOCKET_CHATS_URL` and `DOCKET_SYNC_HOST_KEY_FILE`; the key's contents never go in a command. The runner connects only to the configured loopback Docket URL. ACP agents manage their own network connections. The runner never logs owner message text.
+
+On Windows, `powershell -NoProfile -File ./manage.ps1 -Action Install -Config C:\path\config.json -DocketUrl http://127.0.0.1:7420 -HostKeyFile C:\path\host-capability` copies the known runtime files into `%LOCALAPPDATA%\docket-chats\app` and registers a hidden, limited, interactive logon Scheduled Task. It does not start the task. `-Action Verify` reads the task state. `-Action Remove` stops and unregisters it and removes only the known installed code files. Keep your private config and host key elsewhere. For a different Node binary, pass `-Node` to Install.
+
+The production runner is installed after the owner's production Update. Agents start a separate dev runner for the epic release review; this ticket's fake-ACP tests do not run a real chat.

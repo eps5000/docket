@@ -9,12 +9,32 @@ let session = 'fake-session';
 const app = agent({ name: 'fake-agent' });
 app.onRequest(methods.agent.initialize, async () => {
   record({ event: 'initialize', cwd: process.cwd(), pid: process.pid });
-  return { protocolVersion: 1, agentCapabilities: { loadSession: true }, agentInfo: { name: 'fake-agent', version: 'test-1' }, authMethods: [] };
+  return {
+    protocolVersion: 1,
+    agentCapabilities: { loadSession: true },
+    agentInfo: { name: 'fake-agent', version: 'test-1' },
+    authMethods: [],
+  };
 });
-app.onRequest(methods.agent.auth.status, async () => ({ state: process.env.FAKE_ACP_AUTH || 'authenticated' }));
+app.onRequest(methods.agent.auth.status, async () => ({
+  state: process.env.FAKE_ACP_AUTH || 'authenticated',
+}));
 app.onRequest(methods.agent.session.new, async ({ params }) => {
   record({ event: 'new', mcpServers: params.mcpServers, cwd: params.cwd });
-  return { sessionId: session };
+  return {
+    sessionId: session,
+    modes: {
+      currentModeId: 'agent',
+      availableModes: [
+        { id: 'agent', name: 'Agent' },
+        { id: 'read-only', name: 'Read Only' },
+      ],
+    },
+  };
+});
+app.onRequest(methods.agent.session.setMode, async ({ params }) => {
+  record({ event: 'mode', modeId: params.modeId });
+  return {};
 });
 app.onRequest(methods.agent.session.load, async ({ params }) => {
   record({ event: 'load', sessionId: params.sessionId });
@@ -22,6 +42,23 @@ app.onRequest(methods.agent.session.load, async ({ params }) => {
 });
 app.onRequest(methods.agent.session.prompt, async ({ params, client }) => {
   record({ event: 'prompt', prompt: params.prompt });
+  if (process.env.FAKE_ACP_PERMISSIONS) {
+    for (const request of JSON.parse(process.env.FAKE_ACP_PERMISSIONS)) {
+      const reply = await client.request(methods.client.session.requestPermission, {
+        sessionId: params.sessionId,
+        toolCall: {
+          toolCallId: 'call-permission',
+          kind: request.kind,
+          locations: [{ path: request.path }],
+        },
+        options: [
+          { optionId: 'allow', name: 'Allow', kind: 'allow_once' },
+          { optionId: 'reject', name: 'Reject', kind: 'reject_once' },
+        ],
+      });
+      record({ event: 'permission', kind: request.kind, outcome: reply.outcome });
+    }
+  }
   if (process.env.FAKE_ACP_GATE) {
     while (!existsSync(process.env.FAKE_ACP_GATE)) {
       await new Promise((done) => setTimeout(done, 10));

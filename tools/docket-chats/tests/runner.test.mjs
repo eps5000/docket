@@ -11,7 +11,7 @@ import { validateConfig } from '../lib/config.mjs';
 import { startAgent } from '../lib/acp-client.mjs';
 
 const fixture = resolve('tools/docket-chats/tests/fake-agent.mjs');
-async function harness(t, mode = 'ok', gate = null) {
+async function harness(t, mode = 'ok', gate = null, access = 'full', permissions = []) {
   const root = await mkdtemp(join(tmpdir(), 'docket-chats-test-'));
   const events = join(root, 'agent-events.jsonl');
   const posts = [];
@@ -21,6 +21,7 @@ async function harness(t, mode = 'ok', gate = null) {
       chat_id: 'chat_1',
       project_key: 'DKT',
       scope: 'advisor',
+      access,
       agent: 'fixture',
       model: 'test',
       trigger: { text: 'private owner message' },
@@ -30,6 +31,7 @@ async function harness(t, mode = 'ok', gate = null) {
       chat_id: 'chat_1',
       project_key: 'DKT',
       scope: 'advisor',
+      access,
       agent: 'fixture',
       model: 'test',
       trigger: { text: 'second message' },
@@ -109,6 +111,11 @@ async function harness(t, mode = 'ok', gate = null) {
           FAKE_AGENT_EVENTS: events,
           FAKE_ACP_MODE: mode,
           ...(gate && { FAKE_ACP_GATE: gate }),
+          ...(permissions.length && {
+            FAKE_ACP_PERMISSIONS: JSON.stringify(
+              permissions.map((kind) => ({ kind, path: join(root, 'file.txt') })),
+            ),
+          }),
         },
       },
     ],
@@ -146,6 +153,37 @@ async function harness(t, mode = 'ok', gate = null) {
     },
   };
 }
+
+test('runner applies full and read ACP permission policies and read-only mode', async (t) => {
+  for (const access of ['full', 'read']) {
+    await t.test(access, async (sub) => {
+      const h = await harness(sub, 'ok', null, access, ['read', 'edit', 'execute']);
+      await h.runner.runOnce();
+      const events = (await readFile(h.events, 'utf8')).trim().split('\n').map(JSON.parse);
+      const grants = events
+        .filter((event) => event.event === 'permission')
+        .map(({ kind, outcome }) => [kind, outcome.optionId]);
+      assert.deepEqual(
+        grants,
+        access === 'full'
+          ? [
+              ['read', 'allow'],
+              ['edit', 'allow'],
+              ['execute', 'allow'],
+            ]
+          : [
+              ['read', 'allow'],
+              ['edit', 'reject'],
+              ['execute', 'reject'],
+            ],
+      );
+      assert.equal(
+        events.some((event) => event.event === 'mode' && event.modeId === 'read-only'),
+        access === 'read',
+      );
+    });
+  }
+});
 
 test('claimed turns use ACP new/load, stream bounded posts, usage, and idle close', async (t) => {
   const h = await harness(t);

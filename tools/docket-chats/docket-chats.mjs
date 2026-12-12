@@ -10,6 +10,7 @@ if (!configPath) {
   process.exit(2);
 }
 const config = validateConfig(JSON.parse(await readFile(resolve(configPath), 'utf8')));
+if (process.env.DOCKET_CHATS_URL) config.baseUrl = process.env.DOCKET_CHATS_URL;
 const runner = createRunner(config);
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 const heartbeat = () => {
