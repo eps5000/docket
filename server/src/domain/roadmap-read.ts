@@ -267,7 +267,16 @@ function rowsOf(
         config,
         r.now,
         epics.map((epic) => epic.id),
-        undefined,
+        epicEdges(
+          r.db,
+          {
+            project:
+              epics.length > 0 && epics.every((e) => e.project_key === epics[0]!.project_key)
+                ? epics[0]!.project_key
+                : undefined,
+          },
+          { index },
+        ),
         states,
       )
     : new Map<string, string>();

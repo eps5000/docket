@@ -96,7 +96,11 @@ export function stalledEpics(
         .all(ids, ids) as { epic_id: string }[]
     ).map((row) => row.epic_id),
   );
-  const missing = [...holds.keys()].filter((id) => !knownStates.has(id));
+  // A held or already-asked step cannot be stalled. Avoid evaluating its
+  // workflow state, which is the most expensive part of this read.
+  const missing = [...holds.keys()].filter(
+    (id) => !live.has(id) && !asked.has(id) && !knownStates.has(id),
+  );
   const states = missing.length ? pageWorkflowStates(db, missing, now, config) : new Map();
   const pauses = projectPauses(db);
   const projects = new Map(

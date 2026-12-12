@@ -1987,6 +1987,7 @@ export function createViewsService(
                 item.status !== 'canceled',
             )
             .map((item) => item.id),
+          epicEdges(r.db, scope === 'all' ? {} : { project: scope }, { index: s.index }),
         )
       : new Map<string, string>();
     const stalledProducers = new Map(
