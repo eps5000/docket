@@ -7,6 +7,8 @@ import type { WriteContext } from './write.js';
 export const ADVISOR_MEMORY_NAME = 'advisor-memory.md';
 const ENTRY = /^- (.+) \((.+), (\d{4}-\d{2}-\d{2})\)$/;
 const ITEM = /\b[A-Z]{2,5}-[1-9][0-9]*\b/g;
+const MAX_MARK_ENTRIES = 200;
+const MAX_MARK_ITEMS = 500;
 
 export interface AdvisorMemoryPage {
   content_md: string;
@@ -63,20 +65,32 @@ export function createAdvisorMemoryService(deps: ServiceDeps) {
   }
 
   function marks(r: ReadContext, project: string, content: string) {
+    const entries = parseAdvisorEntries(content).slice(-MAX_MARK_ENTRIES);
+    const ids = [...new Set(entries.flatMap((memory) => memory.entry.match(ITEM) ?? []))].slice(
+      0,
+      MAX_MARK_ITEMS,
+    );
+    if (ids.length === 0) return [];
+    const placeholders = ids.map(() => '?').join(', ');
+    const items = r.db.sqlite
+      .prepare(`SELECT id, status FROM items WHERE project_key = ? AND id IN (${placeholders})`)
+      .all(project, ...ids) as { id: string; status: string }[];
+    const statuses = new Map(items.map((item) => [item.id, item.status]));
+    const changes = r.db.sqlite
+      .prepare(
+        `SELECT item_id, MAX(at) AS latest_at FROM events
+         WHERE type = 'item.status_changed' AND item_id IN (${placeholders})
+         GROUP BY item_id`,
+      )
+      .all(...ids) as { item_id: string; latest_at: string }[];
+    const latest = new Map(changes.map((change) => [change.item_id, change.latest_at]));
     const result: { entry: string; item_id: string; live_status: string }[] = [];
-    for (const memory of parseAdvisorEntries(content)) {
+    for (const memory of entries) {
       for (const id of new Set(memory.entry.match(ITEM) ?? [])) {
-        const item = r.db.sqlite
-          .prepare('SELECT status FROM items WHERE id = ? AND project_key = ?')
-          .get(id, project) as { status: string } | undefined;
-        if (!item) continue;
-        const changed = r.db.sqlite
-          .prepare(
-            `SELECT 1 FROM events
-          WHERE item_id = ? AND type = 'item.status_changed' AND at > ? LIMIT 1`,
-          )
-          .get(id, `${memory.date}T23:59:59.999Z`);
-        if (changed) result.push({ entry: memory.entry, item_id: id, live_status: item.status });
+        const status = statuses.get(id);
+        const changedAt = latest.get(id);
+        if (status && changedAt && changedAt > `${memory.date}T23:59:59.999Z`)
+          result.push({ entry: memory.entry, item_id: id, live_status: status });
       }
     }
     return result;

@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { apiClient } from '../../app/queryClient';
 import { Button, ErrorState, Skeleton } from '../../components/kit';
 import { queryKeys } from '../../lib/api';
@@ -190,10 +190,35 @@ export function AdvisorPanel({
   focusMessageId: string | null;
   onClose: () => void;
 }) {
-  const [tab, setTab] = useState<'chat' | 'memory'>('chat');
-  const activeTab = focusMessageId ? 'chat' : tab;
+  const [tabChoice, setTabChoice] = useState<{ tab: 'chat' | 'memory'; link: string | null }>({
+    tab: 'chat',
+    link: focusMessageId,
+  });
+  const [handledFocusId, setHandledFocusId] = useState<string | null>(null);
+  const tab = tabChoice.link === focusMessageId ? tabChoice.tab : 'chat';
+  const activeTab = focusMessageId && handledFocusId !== focusMessageId ? 'chat' : tab;
   const [older, setOlder] = useState<AdvisorRead['messages']>([]);
   const panel = useRef<HTMLElement>(null);
+  const closeButton = useRef<HTMLButtonElement>(null);
+  const opener = useRef<HTMLButtonElement>(null);
+  const close = useCallback(() => {
+    onClose();
+    window.requestAnimationFrame(() => opener.current?.focus());
+  }, [onClose]);
+  useEffect(() => {
+    opener.current = document.querySelector<HTMLButtonElement>('.advisor-toggle');
+    const frame = window.requestAnimationFrame(() => closeButton.current?.focus());
+    return () => window.cancelAnimationFrame(frame);
+  }, []);
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || document.querySelector('[role="dialog"]')) return;
+      event.preventDefault();
+      close();
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [close]);
   const chatId = `ch_a_${projectKey}`;
   const query = useQuery({
     queryKey: queryKeys.chat(chatId),
@@ -248,6 +273,7 @@ export function AdvisorPanel({
     if (!row) return;
     row.classList.add('advisor-message-highlight');
     row.scrollIntoView({ block: 'center' });
+    setHandledFocusId(focusMessageId);
     return () => row.classList.remove('advisor-message-highlight');
   }, [focusMessageId, read, activeTab]);
 
@@ -255,7 +281,7 @@ export function AdvisorPanel({
     <aside ref={panel} className="advisor-panel" aria-label={`Advisor · ${projectKey}`}>
       <header className="advisor-panel-header">
         <h1>Advisor · {projectKey}</h1>
-        <Button size="sm" onClick={onClose}>
+        <Button ref={closeButton} size="sm" onClick={close}>
           Close
         </Button>
       </header>
@@ -266,7 +292,7 @@ export function AdvisorPanel({
           id="advisor-chat-tab"
           aria-controls="advisor-chat-pane"
           aria-selected={activeTab === 'chat'}
-          onClick={() => setTab('chat')}
+          onClick={() => setTabChoice({ tab: 'chat', link: focusMessageId })}
         >
           Chat
         </button>
@@ -276,7 +302,7 @@ export function AdvisorPanel({
           id="advisor-memory-tab"
           aria-controls="advisor-memory-pane"
           aria-selected={activeTab === 'memory'}
-          onClick={() => setTab('memory')}
+          onClick={() => setTabChoice({ tab: 'memory', link: focusMessageId })}
         >
           Memory
         </button>

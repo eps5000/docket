@@ -44,23 +44,27 @@ test('project Advisor persists across pages, saves dated memory, and opens a lin
     }, theme);
     await expectAxeClean(page, `Advisor panel ${theme}`);
   }
+  const chatResponse = await page.request.get('/api/projects/RCP/chats/advisor');
+  const chatData = await chatResponse.json();
   await page.route('**/api/projects/RCP/chats/advisor', async (route) => {
-    const response = await route.fetch();
-    const data = await response.json();
-    data.messages = [
-      {
-        id: 'cm_source',
-        chat_id: 'ch_a_RCP',
-        author: 'owner',
-        turn_id: null,
-        kind: 'text',
-        body: 'Source decision words',
-        ref_json: null,
-        created_at: new Date().toISOString(),
+    await route.fulfill({
+      json: {
+        ...chatData,
+        messages: [
+          {
+            id: 'cm_source',
+            chat_id: 'ch_a_RCP',
+            author: 'owner',
+            turn_id: null,
+            kind: 'text',
+            body: 'Source decision words',
+            ref_json: null,
+            created_at: new Date().toISOString(),
+          },
+          ...chatData.messages,
+        ],
       },
-      ...data.messages,
-    ];
-    await route.fulfill({ response, json: data });
+    });
   });
   await page.evaluate(() => sessionStorage.setItem('docket.scope', 'all'));
   await page.goto('/projects/RCP/decisions?advisor=open&message=cm_source');
@@ -70,12 +74,11 @@ test('project Advisor persists across pages, saves dated memory, and opens a lin
   await panel.getByRole('tab', { name: 'Memory' }).click();
   await expect(panel.getByRole('tab', { name: 'Memory' })).toHaveAttribute('aria-selected', 'true');
   await panel.getByRole('button', { name: 'Close' }).click();
-  await page.route('**/api/chats/ch_a_RCP/status', async (route) => {
-    const response = await route.fetch();
-    const data = await response.json();
-    data.unread_count = 1;
-    await route.fulfill({ response, json: data });
-  });
+  const statusResponse = await page.request.get('/api/chats/ch_a_RCP/status');
+  const statusData = await statusResponse.json();
+  await page.route('**/api/chats/ch_a_RCP/status', (route) =>
+    route.fulfill({ json: { ...statusData, unread_count: 1 } }),
+  );
   await page.evaluate(() => sessionStorage.setItem('docket.scope', 'all'));
   await page.goto('/projects/RCP/decisions');
   const advisor = page.getByRole('button', { name: 'Advisor (new reply)' });

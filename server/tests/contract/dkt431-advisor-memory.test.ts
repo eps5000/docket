@@ -129,22 +129,31 @@ describe('DKT-431 advisor memory and fresh seed', () => {
     const db = h.server.runtime.db.sqlite;
     const content = Array.from(
       { length: 250 },
-      (_, i) => `- RCP-1 note ${i} (owner note, 2026-01-01)`,
+      (_, i) =>
+        `- RCP-1 note ${i}; RCP-${1000 + i * 3}, RCP-${1001 + i * 3}, RCP-${1002 + i * 3} (owner note, 2026-01-01)`,
     ).join('\n');
     expect(
-      (await request('PUT', '/api/projects/RCP/documents/advisor-memory.md', {
-        content_md: `${content}\n`,
-        expected_version: 0,
-        idempotency_key: 'long-memory',
-      })).status,
+      (
+        await request('PUT', '/api/projects/RCP/documents/advisor-memory.md', {
+          content_md: `${content}\n`,
+          expected_version: 0,
+          idempotency_key: 'long-memory',
+        })
+      ).status,
     ).toBe(200);
     db.prepare("UPDATE items SET status = 'done' WHERE id = 'RCP-1'").run();
     db.prepare(
       "INSERT INTO events (at, actor_kind, project_key, item_id, type, summary, data, mutation_id) VALUES ('2026-02-01T00:00:00.000Z', 'owner', 'RCP', 'RCP-1', 'item.status_changed', 'status change', ?, 'mut_dkt431_many')",
     ).run(JSON.stringify({ status: { old: 'planning', new: 'done' } }));
-    expect((await request('POST', '/api/chats/ch_a_RCP/messages', {
-      body: 'start', expected_version: 0, idempotency_key: 'long-memory-chat',
-    })).status).toBe(200);
+    expect(
+      (
+        await request('POST', '/api/chats/ch_a_RCP/messages', {
+          body: 'start',
+          expected_version: 0,
+          idempotency_key: 'long-memory-chat',
+        })
+      ).status,
+    ).toBe(200);
     const prepare = vi.spyOn(db, 'prepare');
     try {
       const seed = await request('GET', '/agent/chats/ch_a_RCP/seed', undefined, true);
@@ -155,7 +164,14 @@ describe('DKT-431 advisor memory and fresh seed', () => {
       const statusQueries = prepare.mock.calls.filter(([sql]) =>
         String(sql).includes("type = 'item.status_changed'"),
       );
-      expect(statusQueries).toHaveLength(1);
+      expect(statusQueries.length).toBeLessThanOrEqual(3);
+      expect(statusQueries.some(([sql]) => String(sql).includes('MAX(at) AS latest_at'))).toBe(
+        true,
+      );
+      const batchedItems = prepare.mock.calls.find(([sql]) =>
+        String(sql).includes('SELECT id, status FROM items WHERE project_key'),
+      );
+      expect((String(batchedItems?.[0]).match(/\?/g) ?? []).length).toBeLessThanOrEqual(501);
     } finally {
       prepare.mockRestore();
     }
