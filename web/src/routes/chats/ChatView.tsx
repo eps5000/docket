@@ -187,6 +187,23 @@ export function ChatThread({ read, readOnly = false }: { read: ChatRead; readOnl
     [messages],
   );
 
+  const refreshConflict = useCallback(
+    async (cause: unknown) => {
+      const conflict = await handleMutationError(cause, { refetch: [] });
+      if (conflict) {
+        // The event that changed the version may have been missed while offline.
+        // One fallback read lets the kept draft use the current version on retry.
+        try {
+          await client.invalidateQueries({ queryKey: queryKeys.chat(chat.id) });
+        } catch {
+          // Keep the draft and conflict message if the read is still unavailable.
+        }
+      }
+      return conflict;
+    },
+    [chat.id, client],
+  );
+
   const send = useCallback(
     async (message: { content: readonly { type: string; text?: string }[] }) => {
       const body = textOf(message);
@@ -200,7 +217,7 @@ export function ChatThread({ read, readOnly = false }: { read: ChatRead; readOnl
           body: { body, expected_version: chat.version, idempotency_key: crypto.randomUUID() },
         });
       } catch (cause) {
-        const conflict = await handleMutationError(cause, { refetch: [] });
+        const conflict = await refreshConflict(cause);
         setError(
           conflict
             ? 'Chat changed. Review the latest messages, then send again.'
@@ -229,7 +246,7 @@ export function ChatThread({ read, readOnly = false }: { read: ChatRead; readOnl
       }
       toastSuccess('Message sent.', result.mutation_id);
     },
-    [chat.id, chat.version, client, closed],
+    [chat.id, chat.version, client, closed, refreshConflict],
   );
   const stop = useCallback(async () => {
     setError(null);
@@ -240,14 +257,14 @@ export function ChatThread({ read, readOnly = false }: { read: ChatRead; readOnl
       });
       toastSuccess('Reply stopped.', result.mutation_id);
     } catch (cause) {
-      const conflict = await handleMutationError(cause, { refetch: [] });
+      const conflict = await refreshConflict(cause);
       setError(
         conflict
           ? 'Chat changed. Review the latest messages, then stop again.'
           : 'Could not stop the reply. Try again.',
       );
     }
-  }, [chat.id, chat.version]);
+  }, [chat.id, chat.version, refreshConflict]);
   const loadEarlier = useCallback(async () => {
     if (!before) return;
     setError(null);

@@ -324,6 +324,28 @@ it('keeps Stop available when a queued owner message follows a running turn', as
   );
 });
 
+it('refreshes the chat after a stale Stop before another attempt', async () => {
+  api.read
+    .mockResolvedValueOnce({ chat, messages: [], next_before: null })
+    .mockResolvedValue({ chat: { ...chat, version: 5 }, messages: [], next_before: null });
+  api.stop
+    .mockRejectedValueOnce(
+      new ConflictError('chats.stop', { code: 'conflict', message: 'version mismatch' }),
+    )
+    .mockResolvedValue({ turn: { state: 'interrupted' } });
+  const client = show();
+  const invalidate = vi.spyOn(client, 'invalidateQueries');
+  fireEvent.click(await screen.findByRole('button', { name: 'Stop reply' }));
+  await waitFor(() => expect(api.read).toHaveBeenCalledTimes(2));
+  expect(invalidate).toHaveBeenCalledTimes(1);
+  fireEvent.click(screen.getByRole('button', { name: 'Stop reply' }));
+  await waitFor(() => expect(api.stop).toHaveBeenCalledTimes(2));
+  expect(api.stop.mock.calls[1]?.[0]).toEqual(
+    expect.objectContaining({ body: expect.objectContaining({ expected_version: 5 }) }),
+  );
+  expect(invalidate).toHaveBeenCalledTimes(1);
+});
+
 it('refreshes once after a missed chat update so a stale draft can be retried', async () => {
   api.read
     .mockResolvedValueOnce({ chat: { ...chat, status: 'idle' }, messages: [], next_before: null })
