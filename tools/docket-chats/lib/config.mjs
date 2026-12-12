@@ -1,4 +1,6 @@
 export function validateConfig(config) {
+  const credentialFlag =
+    /^--(?:[a-z0-9]+[-_])*(?:api[-_]?key|access[-_]?key|private[-_]?key|token|secret|password|credential)(?:$|[=:]|[-_](?:file|path|value)(?:$|[=:]))/i;
   const required = ['agents', 'repository', 'chatsFolder', 'bridgePath', 'home'];
   if (!config || !Array.isArray(config.agents) || required.some((key) => !config[key])) {
     throw new Error('Runner config needs agents, repository, chatsFolder, bridgePath and home');
@@ -6,7 +8,8 @@ export function validateConfig(config) {
   function scan(value) {
     if (
       typeof value === 'string' &&
-      /(?:--|\b)(?:api[-_]?key|token|secret|password|credential)\s*(?:=|:)/i.test(value)
+      (credentialFlag.test(value) ||
+        /(?:--|\b)(?:api[-_]?key|token|secret|password|credential)\s*(?:=|:)/i.test(value))
     ) {
       throw new Error('Runner config must not contain credentials');
     }

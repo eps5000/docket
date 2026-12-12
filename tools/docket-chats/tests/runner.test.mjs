@@ -287,6 +287,7 @@ test('agent command arguments reject credential flags with separate or inline va
     ['--token', 'fixture-secret'],
     ['--client-secret', 'fixture-secret'],
     ['--password=fixture-secret'],
+    ['--api-key-file', 'fixture-path'],
   ]) {
     assert.throws(
       () =>
@@ -300,6 +301,15 @@ test('agent command arguments reject credential flags with separate or inline va
       /credentials/,
     );
   }
+  assert.doesNotThrow(() =>
+    validateConfig({
+      agents: [{ name: 'fixture', command: 'agent', args: ['--max-output-tokens=1000'] }],
+      repository: '.',
+      chatsFolder: '.',
+      bridgePath: '.',
+      home: '.',
+    }),
+  );
 });
 
 test('signal-exited ACP child is dead and close resolves after its exit event', async (t) => {
