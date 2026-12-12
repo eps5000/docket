@@ -76,6 +76,26 @@ async function handledStall(epic: string) {
   );
 }
 
+function statusTransition(id: string, oldStatus: string, newStatus: string) {
+  forceStatus(d, id, newStatus);
+  const item = d.sql.prepare('SELECT project_key FROM items WHERE id = ?').get(id) as {
+    project_key: string;
+  };
+  d.sql
+    .prepare(
+      `INSERT INTO events (at,actor_kind,project_key,item_id,type,summary,data,mutation_id)
+       VALUES (?,'system',?,?,'item.status_changed',?,?,?)`,
+    )
+    .run(
+      d.clock.now().toISOString(),
+      item.project_key,
+      id,
+      `${id} moved to ${newStatus}`,
+      JSON.stringify({ status: { old: oldStatus, new: newStatus } }),
+      `fixture-status-${id}-${d.clock.now().getTime()}`,
+    );
+}
+
 describe('DKT-406 stalled chains', () => {
   it('flags an unheld direct epic blocker and clears when its next step gets a run or an ask', async () => {
     const first = await seededStall('direct');
@@ -138,6 +158,46 @@ describe('DKT-406 stalled chains', () => {
     expect(await handledStall(first)).toMatchObject({ resolver: 'coordinator', escalated: true });
     forceStatus(d, 'RCP-14', 'done');
     expect(stalled(first)).toBeNull();
+  });
+
+  it('does not restart a direct stall clock for a title edit', async () => {
+    const first = await seededStall('direct');
+    d.clock.advance(HANDLING_LIMIT_MS.stalled_chain / 2);
+    d.sql
+      .prepare('UPDATE items SET title = ?, updated_at = ? WHERE id = ?')
+      .run('Renamed epic', d.clock.now().toISOString(), first);
+    d.clock.advance(HANDLING_LIMIT_MS.stalled_chain / 2 - 1_000);
+    expect(await handledStall(first)).toMatchObject({ resolver: 'producer', escalated: false });
+    d.clock.advance(1_000);
+    expect(await handledStall(first)).toMatchObject({ resolver: 'coordinator', escalated: true });
+  });
+
+  it('restarts a direct stall clock when its source epic reopens', async () => {
+    const first = await seededStall('direct');
+    statusTransition(first, 'ready', 'done');
+    expect(stalled(first)).toBeNull();
+    d.clock.advance(HANDLING_LIMIT_MS.stalled_chain + 60_000);
+    statusTransition(first, 'done', 'progress');
+    expect(stalled(first)).toMatch(/^Stalled:/);
+    expect(await handledStall(first)).toMatchObject({ resolver: 'producer', escalated: false });
+    d.clock.advance(HANDLING_LIMIT_MS.stalled_chain - 1_000);
+    expect(await handledStall(first)).toMatchObject({ resolver: 'producer', escalated: false });
+    d.clock.advance(1_000);
+    expect(await handledStall(first)).toMatchObject({ resolver: 'coordinator', escalated: true });
+  });
+
+  it('restarts a derived stall clock when the containing downstream epic reopens', async () => {
+    const first = await seededStall('derived');
+    statusTransition('DOC-10', 'ready', 'done');
+    expect(stalled(first)).toBeNull();
+    d.clock.advance(HANDLING_LIMIT_MS.stalled_chain + 60_000);
+    statusTransition('DOC-10', 'done', 'ready');
+    expect(stalled(first)).toMatch(/^Stalled:/);
+    expect(await handledStall(first)).toMatchObject({ resolver: 'producer', escalated: false });
+    d.clock.advance(HANDLING_LIMIT_MS.stalled_chain - 1_000);
+    expect(await handledStall(first)).toMatchObject({ resolver: 'producer', escalated: false });
+    d.clock.advance(1_000);
+    expect(await handledStall(first)).toMatchObject({ resolver: 'coordinator', escalated: true });
   });
 
   it('treats an owner-held release step as stalled only until its ask exists', () => {
