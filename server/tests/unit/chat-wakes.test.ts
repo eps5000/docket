@@ -113,6 +113,32 @@ it('does not wake an Orca epic lead and joins an owner message already queued', 
   expect(JSON.parse(turns()[0]!.trigger_json)).toHaveLength(2);
 });
 
+it('joins pending wakes when an owner message queues a turn before the timer fires', () => {
+  setup();
+  emit('run.ended', 'RCP-2');
+  server.clock.advance(30_000);
+  server.runtime.write.run({ actor: OWNER_ACTOR, operation: 'test.owner-message', args: {} }, (w) =>
+    queueTurn(w, 'ch_e_RCP-1', { type: 'owner_message', message_id: 'cm_owner' }),
+  );
+  expect(turns()).toHaveLength(1);
+  expect(wakes()[0]!.turn_id).toBe(turns()[0]!.id);
+  expect(JSON.parse(turns()[0]!.trigger_json)).toHaveLength(2);
+  server.clock.advance(60_000);
+  expect(flushDueWakes(server.runtime.write)).toBe(0);
+});
+
+it('wakes when an existing item is added to the epic', () => {
+  setup();
+  emit('item.updated', 'RCP-2', SYSTEM_ACTOR, {
+    changed: { epic_id: { old: null, new: 'RCP-1' } },
+  });
+  expect(wakes()).toHaveLength(1);
+  emit('item.updated', 'RCP-2', SYSTEM_ACTOR, {
+    changed: { title: { old: 'old', new: 'new' } },
+  });
+  expect(wakes()).toHaveLength(1);
+});
+
 it('holds a pending wake through a project pause and queues it after resume', () => {
   const db = setup();
   emit('run.ended', 'RCP-2');

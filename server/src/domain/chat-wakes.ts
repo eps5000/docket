@@ -22,6 +22,7 @@ type WakeState = {
   write: WritePath;
   hosted: Map<string, boolean>;
   hostedProjects: Map<string, boolean>;
+  joining: Set<string>;
   timer: NodeJS.Timeout | null;
 };
 const states = new WeakMap<Db, WakeState>();
@@ -29,6 +30,7 @@ const states = new WeakMap<Db, WakeState>();
 const wakeTypes = new Set([
   'question.answered',
   'item.created',
+  'item.updated',
   'run.ended',
   'run.parked',
   'run.finished_partly',
@@ -40,6 +42,10 @@ const wakeTypes = new Set([
 
 function eligibleType(w: WriteContext, input: EventInput): boolean {
   if (input.type === 'question.answered') return w.actor.kind === 'owner';
+  if (input.type === 'item.updated') {
+    const changed = input.data?.changed as Record<string, { new?: unknown }> | undefined;
+    return typeof changed?.epic_id?.new === 'string';
+  }
   if (input.type === 'run.status_updated') {
     // Ordinary status and heartbeat reports are bookkeeping. A stale or
     // producer-routed problem is a wake; DKT-413 can add worker_stalled here.
@@ -136,6 +142,32 @@ function group(rows: WakeRow[]): Map<string, WakeRow[]> {
   return byChat;
 }
 
+function queueWakeTurn(w: WriteContext, chatId: string, rows: WakeRow[], state: WakeState) {
+  state.joining.add(chatId);
+  try {
+    return queueTurn(w, chatId, trigger(rows));
+  } finally {
+    state.joining.delete(chatId);
+  }
+}
+
+function joinPendingTurn(w: WriteContext, chatId: string, state: WakeState): void {
+  if (state.joining.has(chatId)) return;
+  const rows = w.db.sqlite
+    .prepare(
+      'SELECT * FROM chat_wakes WHERE chat_id = ? AND turn_id IS NULL ORDER BY at,event_cursor',
+    )
+    .all(chatId) as WakeRow[];
+  if (rows.length === 0) return;
+  const queued = w.db.sqlite
+    .prepare("SELECT id FROM chat_turns WHERE chat_id = ? AND state = 'queued'")
+    .get(chatId);
+  if (!queued) return;
+  const turn = queueWakeTurn(w, chatId, rows, state);
+  for (const row of rows) w.update('chat_wakes', row.id, { turn_id: turn.id, queued_at: w.now });
+  schedule(state);
+}
+
 function schedule(state: WakeState, backoff = false): void {
   if (state.timer) clearTimeout(state.timer);
   const groups = group(pending(state.write.db));
@@ -161,7 +193,10 @@ export function projectWakeEvent(w: WriteContext, input: EventInput, cursor: num
   if (input.type === 'chat.updated') {
     if (input.project_key) state.hostedProjects.delete(input.project_key);
     for (const ref of input.objects ?? []) {
-      if (ref.kind === 'chat' && ref.id.startsWith('ch_e_')) state.hosted.delete(ref.id.slice(5));
+      if (ref.kind === 'chat' && ref.id.startsWith('ch_e_')) {
+        state.hosted.delete(ref.id.slice(5));
+        joinPendingTurn(w, ref.id, state);
+      }
     }
     return;
   }
@@ -211,10 +246,10 @@ export function projectWakeEvent(w: WriteContext, input: EventInput, cursor: num
   if (queued) {
     // The existing turn has not started. Add this wake without consuming an
     // hourly wake launch; queueTurn owns trigger mutation and its audit event.
-    const turn = queueTurn(
+    const turn = queueWakeTurn(
       w,
       chatId,
-      trigger([
+      [
         {
           id,
           chat_id: chatId,
@@ -224,7 +259,8 @@ export function projectWakeEvent(w: WriteContext, input: EventInput, cursor: num
           at: w.now,
           turn_id: null,
         },
-      ]),
+      ],
+      state,
     );
     w.update('chat_wakes', id, { turn_id: turn.id, queued_at: w.now });
   } else {
@@ -273,7 +309,7 @@ export function flushDueWakes(write: WritePath): number {
             .get(chatId, new Date(Date.parse(w.now) - HOUR_MS).toISOString()) as { n: number }
         ).n;
         if (!queued && launched >= cap) return false;
-        const turn = queueTurn(w, chatId, trigger(rows));
+        const turn = queueWakeTurn(w, chatId, rows, state);
         for (const [index, row] of rows.entries())
           w.update('chat_wakes', row.id, {
             turn_id: turn.id,
@@ -290,7 +326,13 @@ export function flushDueWakes(write: WritePath): number {
 
 /** Install after the runtime's write path is ready; one startup scan recovers pending wakes. */
 export function startChatWakes(write: WritePath): () => void {
-  const state: WakeState = { write, hosted: new Map(), hostedProjects: new Map(), timer: null };
+  const state: WakeState = {
+    write,
+    hosted: new Map(),
+    hostedProjects: new Map(),
+    joining: new Set(),
+    timer: null,
+  };
   states.set(write.db, state);
   schedule(state);
   return () => {
