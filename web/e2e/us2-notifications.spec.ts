@@ -193,9 +193,10 @@ test.describe('notifications', () => {
       const claim = await agent.call('claim_lead', { id: 'RCP-17', agent_label: 'e2e-w1' });
       expect(claim.isError, claim.text).toBe(false);
       const run_id = claim.structured.run_id as string;
-      const activity = page.locator(
-        '[data-layout="list"] tr.clickrow:has(a.mono:text-is("RCP-17")) [data-work-activity]',
-      );
+      await page.goto('/items/RCP-17');
+      const activity = page
+        .getByRole('region', { name: 'Lead agent' })
+        .locator('[data-work-activity]');
       // DKT-135: live only on an observed session; otherwise unknown, never "reported" alone.
       await expect(activity).toHaveAttribute('data-work-activity', /^(live|unknown)$/);
       await expect(activity).toContainText(/Live · |Current activity unknown/);

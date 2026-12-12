@@ -157,11 +157,9 @@ test.describe('Work', () => {
       'title',
       'Agent query: is:queued',
     );
-    // Ticket review is still available from the ticket-oriented List and packet route.
+    // Ticket review remains available through its packet route.
     await page.goto('/work?layout=list');
-    await expect(
-      page.locator('[data-layout="list"]').getByRole('link', { name: 'RCP-12' }),
-    ).toBeVisible();
+    await expect(page.locator('[data-layout="list"] [data-row]').first()).toBeVisible();
     await page.goto('/review/RCP-12');
     await expect(page).toHaveURL(/\/review\/RCP-12$/);
   });
@@ -186,18 +184,15 @@ test.describe('Work', () => {
     await expect(h1(page)).toHaveText('Meal planning MVP');
   });
 
-  test('List: one row per item with status, lead · run, human review and last activity', async ({
-    page,
-  }) => {
+  test('List: one row per epic opens its Map tab', async ({ page }) => {
     await page.goto('/work?layout=list');
     const list = page.locator('[data-layout="list"]');
     const row = list
       .getByRole('row')
-      .filter({ has: page.getByRole('link', { name: 'RCP-14', exact: true }) });
+      .filter({ has: page.getByRole('link', { name: /RCP-1 · Meal planning MVP/ }) });
     await expect(row).toContainText('In progress');
-    await expect(row.locator('[data-work-activity="live"]')).toContainText('Live · ');
-    await row.getByRole('cell').nth(1).click();
-    await expect(page).toHaveURL(/\/items\/RCP-14$/);
+    await row.getByRole('link', { name: /RCP-1 · Meal planning MVP/ }).click();
+    await expect(page).toHaveURL(/\/items\/RCP-1\?tab=map$/);
   });
 });
 

@@ -47,21 +47,20 @@ test('a ticket behind moving work is Queued and calm; a loop is Blocked and says
   page,
 }) => {
   await inScope(page, 'RCP');
-  await page.goto('/work?layout=list');
-  const row = (id: string) => page.locator('tr', { has: page.locator(`a[href="/items/${id}"]`) });
   // RCP-16 waits on DOC-4 (a live lead) and RCP-19 (a packet in review): both are moving.
-  const queued = row('RCP-16').locator('[data-wait]');
+  await page.goto('/items/RCP-16');
+  const queued = page.locator('[data-wait]').first();
   await expect(queued).toHaveAttribute('data-wait', 'queued');
   await expect(queued).toHaveText('◷ Queued · Starts after RCP-19’s design and 1 more');
-  await expect(row('RCP-16').locator('.st-blocked')).toHaveCount(0);
+  await expect(page.locator('.st-blocked')).toHaveCount(0);
 
   // DOC-7 and DOC-8 block each other: that needs attention.
   await inScope(page, 'DOC');
-  await page.goto('/work?layout=list');
-  const loop = row('DOC-7').locator('[data-wait]');
+  await page.goto('/items/DOC-7');
+  const loop = page.locator('[data-wait]').first();
   await expect(loop).toHaveAttribute('data-wait', 'blocked');
   await expect(loop).toHaveAttribute('data-wait-reason', 'cycle');
-  await expect(loop).toContainText('⊘ Blocked · Blocker loop');
+  await expect(loop).toContainText('⊘ Blocked · Its blockers loop back through');
   await expect(loop).toHaveAttribute('title', /loop back through/);
 
   // The item page spells the reason out, and the blockers in neutral words.
@@ -125,9 +124,9 @@ test('Queued and Blocked are separate filters, and their counts agree everywhere
 test('status is never colour alone, and the Map legend says queued and blocked', async ({
   page,
 }) => {
-  await inScope(page, 'STR');
-  await page.goto('/work?layout=list');
-  const chips = page.locator('[data-layout="list"] [data-wait]');
+  await inScope(page, 'RCP');
+  await page.goto('/items/RCP-16');
+  const chips = page.locator('[data-wait]');
   await expect(chips.first()).toBeVisible();
   const texts = await chips.allTextContents();
   for (const t of texts) expect(t).toMatch(/Queued|Blocked|Held/);
@@ -151,7 +150,7 @@ for (const size of SIZES) {
       );
 
     await page.goto('/work?layout=list');
-    await expect(page.locator('[data-layout="list"] [data-wait]').first()).toBeVisible();
+    await expect(page.locator('[data-layout="list"] [data-row]').first()).toBeVisible();
     await expectAxeClean(page, `Work list on stress data at ${size.name}`);
     await noOverflow();
     await shots(page, `stress-list-${size.name}`);
@@ -189,7 +188,7 @@ for (const size of SIZES) {
       );
 
     await page.goto('/work?layout=list&quick=queued');
-    await expect(page.locator('[data-layout="list"] [data-wait="queued"]').first()).toBeVisible();
+    await expect(page.locator('[data-layout="list"] [data-row]').first()).toBeVisible();
     await expectAxeClean(page, `Work list, Queued, at ${size.name}`);
     await noOverflow();
     await shots(page, `queued-list-${size.name}`);
@@ -215,7 +214,7 @@ for (const size of SIZES) {
 
     await inScope(page, 'DOC');
     await page.goto('/work?layout=list&quick=blocked');
-    await expect(page.locator('[data-layout="list"] [data-wait="blocked"]').first()).toBeVisible();
+    await expect(page.locator('[data-layout="list"] [data-row]').first()).toBeVisible();
     await expectAxeClean(page, `Work list, Blocked, at ${size.name}`);
     await noOverflow();
     await shots(page, `blocked-list-${size.name}`);

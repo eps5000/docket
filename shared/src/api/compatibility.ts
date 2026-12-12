@@ -122,13 +122,25 @@ export const API_COMPATIBILITY_HISTORY: readonly {
   },
   {
     version: 1,
+    digest: 'd69311c8c4228d9d3117628e3ed2124cab08d5982a2e0d4ad0103ae5671a9858',
+    compatible_reason:
+      'DKT-422 fills the existing nullable timeline field for the opt-in level=epics Work request with epic and No epic rows. Omitted level and level=tickets keep their prior ticket timeline; the schema shape is unchanged.',
+  },
+  {
+    version: 1,
     digest: '4342454215b179915632c6ed9139d7a9700cdf9b5786cea870b359c21d935001',
     compatible_reason:
       'DKT-426 adds owner chat retry and settings routes plus an optional chat wait reason. Existing requests and responses retain their meaning; old clients never call the new routes.',
   },
   {
     version: 1,
-    digest: '172d7891eee7ee7c9b9c25e353885779a258fd68c6f2ede47f0b94fac53a68bf',
+    digest: '02fa3b23cf52633c71248fee39c560716d34ef7e596c6274c6165d03545df0f3',
+    compatible_reason:
+      'DKT-422 epic timeline data and DKT-426 chat routes are combined after the main merge. The former remains opt-in through level=epics; the latter adds optional owner routes and wait reason. Existing ticket Work and chat requests retain their meaning.',
+  },
+  {
+    version: 1,
+    digest: '3cde01e701b847a04f6fe25e7b26c5d013d4891393fac9c7b7035288a9c70e56',
     compatible_reason:
       'DKT-429 adds paged record cards to chat reads, an optional card cursor on message reads, and verified chat source fields on owner REST decision reads. Existing requests and fields retain their meaning; older clients ignore the additions. MCP fields are unchanged.',
   },

@@ -1,5 +1,5 @@
 import { useNavigate } from 'react-router';
-import type { WorkItem } from '@docket/shared';
+import { type EpicCard, type EpicRollup, type WorkItem, type WorkResponse } from '@docket/shared';
 import {
   BlockedChip,
   WaitChip,
@@ -20,6 +20,98 @@ import { paths } from '../../lib/paths';
 import { useRenderLimit } from '../../lib/progressive';
 import { Link } from 'react-router';
 import { WorkflowLine } from '../../components/kit/WorkflowLine';
+
+function attentionText(rollup: EpicRollup | undefined, epicWaits = 0): string {
+  const counts = rollup?.counts;
+  const rows = rollup?.rows ?? [];
+  const forYou =
+    (counts?.question ?? 0) +
+    (counts?.packet ?? 0) +
+    (counts?.known_gap ?? 0) +
+    rows.filter((row) => row.kind === 'owner_step' && row.when === 'now').length;
+  const problems = (counts?.problem ?? 0) + (counts?.partial_exit ?? 0);
+  const waits =
+    (counts?.outside_blocker ?? 0) +
+    rows.filter((row) => row.kind === 'owner_step' && row.when === 'coming').length;
+  const parts = [
+    forYou && `${forYou} for you`,
+    problems && `${problems} ${problems === 1 ? 'problem' : 'problems'}`,
+    waits && `${waits} ${waits === 1 ? 'wait' : 'waits'}`,
+    epicWaits && `Waits on ${epicWaits} ${epicWaits === 1 ? 'epic' : 'epics'}`,
+    rollup?.stalled && 'Stalled',
+  ].filter(Boolean);
+  return parts.length ? parts.join(' · ') : 'Nothing';
+}
+
+/** The owner-facing Work list is an epic table; ticket detail remains on epic pages. */
+export function EpicListLayout({
+  epics,
+  noEpic = [],
+}: {
+  epics: readonly EpicCard[];
+  noEpic?: WorkResponse['no_epic'];
+}) {
+  return (
+    <div className="card" style={{ overflow: 'auto' }} data-layout="list">
+      <table aria-label="Epics">
+        <thead>
+          <tr>
+            <th scope="col">Epic</th>
+            <th scope="col">Status</th>
+            <th scope="col">Tickets</th>
+            <th scope="col">Needs attention</th>
+            <th scope="col">Waits on</th>
+            <th scope="col">Producer</th>
+          </tr>
+        </thead>
+        <tbody>
+          {epics.length + noEpic.length === 0 ? (
+            <tr>
+              <td colSpan={6} data-empty="">
+                No epics yet.
+              </td>
+            </tr>
+          ) : (
+            <>
+              {noEpic.map((group) => (
+                <tr key={group.project} data-row={`no-epic:${group.project}`}>
+                  <th scope="row">
+                    <Link to={paths.noEpic(group.project)}>No epic · {group.project}</Link>
+                  </th>
+                  <td>Always open</td>
+                  <td>{group.count} open</td>
+                  <td>{attentionText(group.rollup)}</td>
+                  <td>None</td>
+                  <td>Each ticket has its own lead</td>
+                </tr>
+              ))}
+              {epics.map((epic) => (
+                <tr key={epic.id} data-row={epic.id}>
+                  <th scope="row">
+                    <Link to={`${paths.item(epic.id)}?tab=map`}>
+                      <span className="mono">{epic.id}</span> · {epic.title}
+                    </Link>
+                  </th>
+                  <td>
+                    <StatusChip status={epic.status} />
+                  </td>
+                  <td>
+                    {epic.children.done}/{epic.children.total}
+                  </td>
+                  <td>{attentionText(epic.rollup, epic.waits_on?.length)}</td>
+                  <td>
+                    {epic.waits_on?.map((wait) => wait.epic ?? 'No epic').join(', ') || 'None'}
+                  </td>
+                  <td>{epic.lead ? leadName(epic.lead) : 'No producer yet'}</td>
+                </tr>
+              ))}
+            </>
+          )}
+        </tbody>
+      </table>
+    </div>
+  );
+}
 
 /**
  * List (UI_SPEC §6.2.2): ID, Type (decision 67: icon and name, inferred and rollout in
