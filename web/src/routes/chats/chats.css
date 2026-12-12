@@ -5,10 +5,23 @@
   max-width: 920px;
 }
 
+.tl .chat-view-epic {
+  grid-template-rows: auto minmax(0, 1fr);
+  height: var(--chat-height, auto);
+}
+
+.tl .chat-view-epic .chat-thread {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto auto;
+  gap: 12px;
+  min-height: 0;
+}
+
 .tl .chat-heading h2 {
   margin: 0;
 }
 .tl .chat-log {
+  position: relative;
   display: grid;
   align-content: start;
   gap: 10px;
@@ -19,6 +32,11 @@
   border: 1px solid var(--line);
   border-radius: 10px;
   background: var(--panel);
+}
+
+.tl .chat-view-epic .chat-log {
+  min-height: 0;
+  max-height: none;
 }
 .tl .chat-log > .btn {
   justify-self: center;

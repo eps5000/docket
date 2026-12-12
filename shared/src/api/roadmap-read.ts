@@ -52,6 +52,16 @@ const blockerSchema = z.object({
   satisfied_when: z.enum(SATISFIED_WHEN),
 });
 
+/** Additive ticket-derived waits; the legacy direct blocker shape stays exact. */
+const derivedBlockerSchema = z.object({
+  id: z.string(),
+  title: z.string(),
+  status: z.enum(STATUSES),
+  ticket_pairs: z.array(
+    z.object({ link_id: z.string(), from: z.string(), to: z.string(), cleared: z.boolean() }),
+  ),
+});
+
 /** Tickets of the epic: finished, being worked, waiting their turn, and waiting on something. */
 export const roadmapProgress = z.object({
   done: z.number().int().min(0),
@@ -72,6 +82,10 @@ export const roadmapRowSchema = z.object({
   workflow_state: workflowSummary.nullable(),
   /** The unresolved blockers of the epic: a capped preview and the full count. */
   blockers: z.object({ total: z.number().int().min(0), items: z.array(blockerSchema) }),
+  /** Grouped unresolved cross-epic ticket waits, separate from direct epic blockers. */
+  derived_blockers: z
+    .object({ total: z.number().int().min(0), items: z.array(derivedBlockerSchema) })
+    .optional(),
   progress: roadmapProgress,
   producer: z.object({
     state: z.enum(['none', 'recorded', 'epic_lead', 'ticket_run']),

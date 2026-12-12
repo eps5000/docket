@@ -1,16 +1,47 @@
 import { useQuery } from '@tanstack/react-query';
-import { Link, useParams } from 'react-router';
-import { Card, ErrorState, Skeleton } from '../../components/kit';
+import { Link, useParams, useSearchParams } from 'react-router';
+import { Button, Card, ErrorState, Skeleton } from '../../components/kit';
 import { apiClient } from '../../app/queryClient';
+import { QueryState } from '../../app/QueryState';
 import { useBreadcrumb } from '../../app/ShellState';
 import { useBootstrap } from '../../app/useBootstrap';
+import { queryKeys } from '../../lib/api';
 import { paths } from '../../lib/paths';
+import { ChainSummary } from '../shared/GoalMap';
 import { EpicRollup } from './EpicRollup';
 import '../screens.css';
+
+function NoEpicGoalSummary({ goal }: { goal: string }) {
+  const [params, setParams] = useSearchParams();
+  const query = useQuery({
+    queryKey: queryKeys.criticalPath(goal),
+    queryFn: () => apiClient['items.criticalPath']({ params: { id: goal } }),
+  });
+  const clear = () => {
+    const next = new URLSearchParams(params);
+    next.delete('goal');
+    setParams(next, { replace: true });
+  };
+  return (
+    <section className="card pad" data-critical-path="" aria-label={`Blocker chain for ${goal}`}>
+      <div className="cp-head">
+        <h2>What’s holding up {goal}</h2>
+        <Button size="sm" onClick={clear}>
+          Clear goal
+        </Button>
+      </div>
+      <QueryState query={query} skeleton={<Skeleton lines={2} label="Finding the chain" />}>
+        {(data) => <ChainSummary data={data} />}
+      </QueryState>
+    </section>
+  );
+}
 
 /** The computed home for a project's loose open tickets. */
 export function NoEpicPage() {
   const { key = '' } = useParams();
+  const [params] = useSearchParams();
+  const goal = params.get('goal');
   const boot = useBootstrap();
   const project = boot.data?.projects.find((p) => p.key === key);
   useBreadcrumb({
@@ -32,6 +63,7 @@ export function NoEpicPage() {
         <h1>No epic</h1>
         <p className="src">{project?.name ?? key} · open tickets without an epic</p>
       </div>
+      {goal && <NoEpicGoalSummary goal={goal} />}
       {query.isError ? (
         <ErrorState error={query.error} onRetry={() => void query.refetch()} />
       ) : !query.data ? (
