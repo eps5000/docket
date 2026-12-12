@@ -45,6 +45,7 @@ import { HeldResourceChoice } from './HeldResourceChoice';
 import { NeedsYouGroups, needsYouProblemGroups } from './NeedsYouGroups';
 import { OverviewStats } from './OverviewStats';
 import { OwnerStepsAhead } from './OwnerStepsAhead';
+import { epicHref, epicKey, epicLabel, groupOwnerActions } from './ownerEpicGroups';
 import { useOverviewWindow, WINDOW_LABELS, WINDOW_WORDS } from './overviewWindow';
 import { UsageCard } from './UsageCard';
 import { WorkloadCard } from './WorkloadCard';
@@ -264,7 +265,10 @@ function RoutedNeedsYouSection({ data }: { data: NeedsYouResponse }) {
       (r.kind === 'question' && (r.older ?? !r.run_id)),
   );
   const projectOf = (a: (typeof actions)[number]) =>
-    a.item_id?.split('-')[0] ?? a.target.match(/^\/projects\/([^/]+)/)?.[1] ?? null;
+    a.item_id?.split('-')[0] ??
+    (a.epic && 'project' in a.epic ? a.epic.project : a.epic?.id.split('-')[0]) ??
+    a.target.match(/^\/projects\/([^/]+)/)?.[1] ??
+    null;
   const otherCount = scope === 'all' ? 0 : actions.filter((a) => projectOf(a) !== scope).length;
   return (
     <section id="needs-you" className="needs-you" tabIndex={-1} aria-labelledby="needs-you-title">
@@ -283,7 +287,6 @@ function RoutedNeedsYouSection({ data }: { data: NeedsYouResponse }) {
           </Link>
         </p>
       )}
-      {forYouRows.length > 0 && <ForYouNow rows={forYouRows} />}
       {actions.length === 0 ? (
         <Card padded data-card="nothing-needs-you">
           <p className="ov-nothing">
@@ -291,24 +294,61 @@ function RoutedNeedsYouSection({ data }: { data: NeedsYouResponse }) {
           </p>
         </Card>
       ) : (
-        <div className="card pad" data-owner-actions={actions.length}>
-          <ul>
-            {actions.map((a) => (
-              <li key={a.id}>
-                {a.workflow_state ? (
-                  <WorkflowLine
-                    state={a.workflow_state}
-                    ownerAction={{ text: a.action_text, target: a.target }}
-                  />
-                ) : (
-                  <Link to={a.target}>{a.action_text}</Link>
-                )}
-                {!a.workflow_state && <p className="src">{a.reason}</p>}
-                {a.resource_decision && <HeldResourceChoice action={a} />}
-              </li>
-            ))}
-          </ul>
+        <div data-owner-actions={actions.length}>
+          {groupOwnerActions(actions).map((group) => {
+            const sources = new Set(group.actions.flatMap((action) => action.sources));
+            const rows = forYouRows.filter((row) =>
+              sources.has(row.kind === 'packet' ? row.packet_id : row.question_id),
+            );
+            return (
+              <section
+                key={epicLabel(group.epic)}
+                className="card pad ny-epic-group"
+                data-needs-epic-group=""
+                data-epic-key={epicKey(group.epic)}
+                data-count={group.actions.length}
+                aria-label={`${epicLabel(group.epic)} · ${group.actions.length} asks`}
+              >
+                <h3>
+                  <Link to={epicHref(group.epic)}>{epicLabel(group.epic)}</Link> ·{' '}
+                  {group.actions.length}
+                </h3>
+                {rows.length > 0 && <ForYouNow rows={rows} />}
+                <ul>
+                  {group.actions.map((a) => (
+                    <li key={a.id}>
+                      {a.workflow_state ? (
+                        <WorkflowLine
+                          state={a.workflow_state}
+                          ownerAction={{ text: a.action_text, target: a.target }}
+                        />
+                      ) : (
+                        <Link to={a.target}>{a.action_text}</Link>
+                      )}
+                      {!a.workflow_state && <p className="src">{a.reason}</p>}
+                      {a.resource_decision && <HeldResourceChoice action={a} />}
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            );
+          })}
         </div>
+      )}
+      {forYouRows.some(
+        (row) =>
+          !actions.some((action) =>
+            action.sources.includes(row.kind === 'packet' ? row.packet_id : row.question_id),
+          ),
+      ) && (
+        <ForYouNow
+          rows={forYouRows.filter(
+            (row) =>
+              !actions.some((action) =>
+                action.sources.includes(row.kind === 'packet' ? row.packet_id : row.question_id),
+              ),
+          )}
+        />
       )}
       <OnboardingReviews
         sessions={(data.onboarding_reviews ?? []).filter((r) => sources.has(r.id))}

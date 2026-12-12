@@ -265,6 +265,27 @@
 .tl #problems {
   scroll-margin-top: 12px;
 }
+.tl .ny-epic-group {
+  margin-bottom: 8px;
+  min-width: 0;
+}
+.tl .ny-epic-group > h3,
+.tl .ov-step-epic-group > h4 {
+  margin: 0 0 6px;
+  font-size: 14px;
+}
+.tl .ny-epic-group > ul {
+  margin: 4px 0 0;
+  padding-left: 20px;
+  overflow-wrap: anywhere;
+}
+.tl .ny-epic-group [data-card='for-you'] {
+  margin: 6px 0;
+}
+.tl .ov-step-epic-group + .ov-step-epic-group {
+  border-top: 1px solid var(--line);
+  padding-top: 8px;
+}
 .tl .ov-hlist {
   list-style: none;
   margin: 0;
