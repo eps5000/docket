@@ -1,5 +1,5 @@
 /** Turn execution state shared by the host adapter and owner chat routes. */
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { ToolError } from '@docket/shared';
 import type { ReadContext } from './contracts.js';
 import type { WriteContext } from './write.js';
@@ -11,6 +11,7 @@ const MAX_OUTPUT_BYTES = 32 * 1024;
 type TurnRow = ChatTurn & {
   output_sequence: number;
   output_hash: string | null;
+  lease_token_hash: string | null;
   output_last_at: string | null;
   retry_count: number;
   retry_of: string | null;
@@ -121,9 +122,13 @@ function currentStatus(w: WriteContext, id: string): string {
     .get(id) as { state: string } | undefined;
   return active?.state ?? 'idle';
 }
-function running(w: WriteContext, row: TurnRow): TurnRow {
+function running(w: WriteContext, row: TurnRow, leaseToken: string): TurnRow {
   if (row.state !== 'running' || !row.lease_until || row.lease_until <= w.now)
     throw new ToolError('conflict', 'This turn has no current lease; claim a queued turn.');
+  const expected = row.lease_token_hash;
+  const supplied = createHash('sha256').update(leaseToken).digest();
+  if (!expected || !timingSafeEqual(Buffer.from(expected, 'hex'), supplied))
+    throw new ToolError('forbidden', 'This runner does not hold the turn lease.');
   return row;
 }
 function lease(now: string): string {
@@ -132,9 +137,9 @@ function lease(now: string): string {
 function agentMessage(w: WriteContext, row: TurnRow) {
   return w.db.sqlite
     .prepare(
-      "SELECT id, body FROM chat_messages WHERE turn_id = ? AND author = 'agent' AND kind = 'text' ORDER BY created_at, id LIMIT 1",
+      "SELECT id, body, kind FROM chat_messages WHERE turn_id = ? AND author = 'agent' ORDER BY created_at DESC, id DESC LIMIT 1",
     )
-    .get(row.id) as { id: string; body: string } | undefined;
+    .get(row.id) as { id: string; body: string; kind: string } | undefined;
 }
 function settingsRow(r: ReadContext, key: string) {
   const project = r.db.sqlite
@@ -316,6 +321,7 @@ export const chatTurnsService = {
         outcome: 'interrupted',
         wait_reason: 'Runner lease expired',
         lease_until: null,
+        lease_token_hash: null,
         ended_at: w.now,
       });
       w.update('chats', old.chat_id, {
@@ -377,12 +383,14 @@ export const chatTurnsService = {
         'Choose a working project chat agent before claiming this turn.',
       );
     const model = old.model ?? settings.model;
+    const leaseToken = randomBytes(32).toString('hex');
     w.update('chat_turns', id, {
       state: 'running',
       agent,
       model,
       started_at: w.now,
       lease_until: lease(w.now),
+      lease_token_hash: createHash('sha256').update(leaseToken).digest('hex'),
     });
     w.update('chats', old.chat_id, { status: 'running' });
     const after = turn(w, id);
@@ -400,14 +408,17 @@ export const chatTurnsService = {
       agent_session_id: parent.agent_session_id,
       session_agent: parent.session_agent,
       lease_until: after.lease_until,
+      lease_token: leaseToken,
+      access: settings.access === 'full' ? 'full' : 'read',
     };
   },
   session(
     w: WriteContext,
     id: string,
     input: { mcp_session_id: string; agent_session_id: string; agent: string },
+    leaseToken: string,
   ) {
-    const old = running(w, turn(w, id));
+    const old = running(w, turn(w, id), leaseToken);
     const parent = chat(w, old.chat_id);
     w.update('chat_turns', id, {
       mcp_session_id: input.mcp_session_id,
@@ -425,8 +436,9 @@ export const chatTurnsService = {
     w: WriteContext,
     id: string,
     input: { sequence: number; text: string; kind: 'text' | 'line' },
+    leaseToken: string,
   ) {
-    const old = running(w, turn(w, id));
+    const old = running(w, turn(w, id), leaseToken);
     const parent = chat(w, old.chat_id);
     const hash = createHash('sha256').update(JSON.stringify(input)).digest('hex');
     if (input.sequence === old.output_sequence) {
@@ -440,7 +452,8 @@ export const chatTurnsService = {
       throw new ToolError('conflict', 'Wait at least 500 ms between output posts.');
     if (Buffer.byteLength(input.text, 'utf8') > MAX_OUTPUT_BYTES)
       throw new ToolError('validation', 'Output post is over 32 KB.');
-    const existing = input.kind === 'text' ? agentMessage(w, old) : undefined;
+    const latest = agentMessage(w, old);
+    const existing = input.kind === 'text' && latest?.kind === 'text' ? latest : undefined;
     const messageId = existing?.id ?? newId('cm');
     if (existing)
       w.update('chat_messages', existing.id, {
@@ -480,8 +493,9 @@ export const chatTurnsService = {
       usage?: unknown;
       cost_usd?: number | null;
     },
+    leaseToken: string,
   ) {
-    const old = running(w, turn(w, id));
+    const old = running(w, turn(w, id), leaseToken);
     const parent = chat(w, old.chat_id);
     const state =
       input.outcome === 'ok'
@@ -509,6 +523,7 @@ export const chatTurnsService = {
       cost_usd: input.cost_usd ?? null,
       ended_at: w.now,
       lease_until: null,
+      lease_token_hash: null,
     });
     const status = currentStatus(w, old.chat_id);
     w.update('chats', old.chat_id, { status: status === 'idle' ? state : status });

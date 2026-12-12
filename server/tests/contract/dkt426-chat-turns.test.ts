@@ -8,7 +8,7 @@ const KEY = 'host_test_capability_1234567890123456';
 type TestData = {
   turn: { id: string; state: string };
   chat: { id: string; status: string; wait_reason: string; version: number };
-  messages: { author: string; body: string }[];
+  messages: { author: string; kind: string; body: string }[];
   ack: number;
   state: string;
   registered: boolean;
@@ -83,6 +83,10 @@ describe('DKT-426 host turn queue', () => {
     const path = `/agent/chats/turns/${id}`;
     const won = await call('POST', `${path}/claim`, { idempotency_key: 'winner' });
     expect(won.data.lease_token).toMatch(/^[a-f0-9]{64}$/);
+    const stored = server.runtime.db.sqlite
+      .prepare('SELECT lease_token_hash FROM chat_turns WHERE id = ?')
+      .get(id) as { lease_token_hash: string };
+    expect(stored.lease_token_hash).not.toBe(won.data.lease_token);
     expect((await call('POST', `${path}/claim`, { idempotency_key: 'loser' })).status).toBe(409);
     expect(
       (
@@ -175,16 +179,20 @@ describe('DKT-426 host turn queue', () => {
     expect(
       (await call('POST', `${path}/output`, { sequence: 3, text: 'world', kind: 'text' })).status,
     ).toBe(200);
-    const messages = (await call('GET', '/api/chats/ch_a_RCP/messages')).data.messages as {
-      kind: string;
-      body: string;
-    }[];
+    const messages = (await call('GET', '/api/chats/ch_a_RCP/messages')).data.messages;
     expect(messages.filter((m) => m.kind === 'line').map((m) => m.body)).toEqual([
       'used tool read_file',
     ]);
     expect(
-      messages.filter((m) => m.author === 'agent' && m.kind === 'text').map((m) => m.body),
-    ).toEqual(['helloworld']);
+      messages
+        .filter((m) => m.author === 'agent')
+        .reverse()
+        .map((m) => [m.kind, m.body]),
+    ).toEqual([
+      ['text', 'hello'],
+      ['line', 'used tool read_file'],
+      ['text', 'world'],
+    ]);
   });
   it('replays lost claim and finish responses by key and rejects a changed replay', async () => {
     await start();
@@ -201,6 +209,17 @@ describe('DKT-426 host turn queue', () => {
     expect(
       await call('POST', `${path}/finish`, { outcome: 'ok', idempotency_key: 'finish-lost' }),
     ).toEqual(finish);
+    expect(
+      (
+        await call(
+          'POST',
+          `${path}/finish`,
+          { outcome: 'ok', idempotency_key: 'finish-lost' },
+          KEY,
+          '',
+        )
+      ).status,
+    ).toBe(403);
     expect(
       (await call('POST', `${path}/finish`, { outcome: 'failed', idempotency_key: 'finish-lost' }))
         .status,

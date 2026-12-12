@@ -2694,6 +2694,7 @@ export const chat_turns = sqliteTable(
     ended_at: text('ended_at'),
     output_sequence: integer('output_sequence').notNull().default(0),
     output_hash: text('output_hash'),
+    lease_token_hash: text('lease_token_hash'),
     output_last_at: text('output_last_at'),
     retry_count: integer('retry_count').notNull().default(0),
     retry_of: text('retry_of'),

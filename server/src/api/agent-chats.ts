@@ -1,4 +1,5 @@
 /** Host-capability adapter for the durable chat turn queue. */
+import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import type { Context, Hono } from 'hono';
 import { ToolError, validationError } from '@docket/shared';
@@ -96,6 +97,12 @@ function guard(runtime: Runtime, c: Context): Response | null {
     ? null
     : c.json(errorBody('forbidden', 'Host capability is unavailable or invalid.'), 403);
 }
+function lease(c: Context): string {
+  const token = c.req.header('x-docket-turn-lease');
+  if (!token || !/^[a-f0-9]{64}$/.test(token))
+    throw new ToolError('forbidden', 'A current turn lease is required.');
+  return token;
+}
 function write<T>(
   runtime: Runtime,
   operation: string,
@@ -150,8 +157,9 @@ export function agentChatsRoutes(app: Hono, runtime: Runtime): void {
     handle(runtime, c, async () => {
       const turnId = id.parse(c.req.param('id'));
       const input = await body(c, session);
+      const token = lease(c);
       return write(runtime, 'agent.chats.session', { id: turnId, input }, (w) =>
-        runtime.services.chatTurns.session(w, turnId, input),
+        runtime.services.chatTurns.session(w, turnId, input, token),
       );
     }),
   );
@@ -159,8 +167,9 @@ export function agentChatsRoutes(app: Hono, runtime: Runtime): void {
     handle(runtime, c, async () => {
       const turnId = id.parse(c.req.param('id'));
       const input = await body(c, output);
+      const token = lease(c);
       return write(runtime, 'agent.chats.output', { id: turnId, sequence: input.sequence }, (w) =>
-        runtime.services.chatTurns.output(w, turnId, input),
+        runtime.services.chatTurns.output(w, turnId, input, token),
       );
     }),
   );
@@ -168,12 +177,13 @@ export function agentChatsRoutes(app: Hono, runtime: Runtime): void {
     handle(runtime, c, async () => {
       const turnId = id.parse(c.req.param('id'));
       const input = await body(c, finish);
+      const token = lease(c);
       const { idempotency_key, ...result } = input;
       return write(
         runtime,
         'agent.chats.finish',
-        { id: turnId, result },
-        (w) => runtime.services.chatTurns.finish(w, turnId, result),
+        { id: turnId, result, lease_proof: createHash('sha256').update(token).digest('hex') },
+        (w) => runtime.services.chatTurns.finish(w, turnId, result, token),
         idempotency_key,
       );
     }),

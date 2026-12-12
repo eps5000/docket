@@ -26,9 +26,10 @@ export function createDocket({
 }) {
   const root = baseUrl.replace(/\/+$/, '');
   const runnerId = randomUUID();
+  const leases = new Map();
   if (!/^http:\/\/(127\.0\.0\.1|\[::1\])(?::\d+)?$/.test(root))
     throw new DocketError('loopback_required');
-  async function request(path, body) {
+  async function request(path, body, leaseToken) {
     const key =
       hostCapability || (capabilityFile && (await readFile(capabilityFile, 'utf8')).trim());
     if (!key) throw new DocketError('host_capability_absent');
@@ -40,6 +41,7 @@ export function createDocket({
         headers: {
           accept: 'application/json',
           'x-docket-host-capability': key,
+          ...(leaseToken ? { 'x-docket-turn-lease': leaseToken } : {}),
           ...(body === undefined ? {} : { 'content-type': 'application/json' }),
         },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
@@ -58,13 +60,32 @@ export function createDocket({
     }
   }
   const turnPath = (id, operation) => `/agent/chats/turns/${encodeURIComponent(id)}/${operation}`;
+  const held = (id) => {
+    const token = leases.get(id);
+    if (!token) throw new DocketError('lease_absent');
+    return token;
+  };
   return {
     wait: () => request('/agent/chats/turns/wait'),
-    claim: (id) => request(turnPath(id, 'claim'), { idempotency_key: `${runnerId}:claim:${id}` }),
-    session: (id, body) => request(turnPath(id, 'session'), body),
-    output: (id, body) => request(turnPath(id, 'output'), body),
-    finish: (id, body) =>
-      request(turnPath(id, 'finish'), { ...body, idempotency_key: `${runnerId}:finish:${id}` }),
+    async claim(id) {
+      const result = await request(turnPath(id, 'claim'), {
+        idempotency_key: `${runnerId}:claim:${id}`,
+      });
+      if (!/^[a-f0-9]{64}$/.test(result.lease_token || '')) throw new DocketError('bad_response');
+      leases.set(id, result.lease_token);
+      return result;
+    },
+    session: (id, body) => request(turnPath(id, 'session'), body, held(id)),
+    output: (id, body) => request(turnPath(id, 'output'), body, held(id)),
+    async finish(id, body) {
+      const result = await request(
+        turnPath(id, 'finish'),
+        { ...body, idempotency_key: `${runnerId}:finish:${id}` },
+        held(id),
+      );
+      leases.delete(id);
+      return result;
+    },
     seed: (chatId) => request(`/agent/chats/${encodeURIComponent(chatId)}/seed`),
     heartbeat: (body) => request('/agent/chats/runner-heartbeat', body),
   };

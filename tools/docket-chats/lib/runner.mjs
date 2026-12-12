@@ -98,7 +98,7 @@ export function createRunner(options) {
     const queued = available.turn;
     if (!queued || busyChats.has(queued.chat_id)) return null;
     const claimed = await retry(() => docket.claim(queued.id));
-    return { ...queued, ...claimed };
+    return { ...queued, ...claimed, access: claimed.access === 'full' ? 'full' : 'read' };
   }
   async function processTurn(turn) {
     let sequence = 0;
@@ -121,25 +121,33 @@ export function createRunner(options) {
     async function flush() {
       if (!pending.length) return;
       const batch = pending.splice(0);
-      const text = batch.map((part) => part.text).join('');
-      const chunks = [];
-      let chunk = '';
-      let bytes = 0;
-      for (const char of text) {
-        const size = Buffer.byteLength(char, 'utf8');
-        if (bytes + size > 32 * 1024) {
-          chunks.push(chunk);
-          chunk = '';
-          bytes = 0;
-        }
-        chunk += char;
-        bytes += size;
+      const segments = [];
+      for (const part of batch) {
+        const kind = part.kind === 'line' ? 'line' : 'text';
+        const last = segments.at(-1);
+        if (last?.kind === kind) last.text += part.text;
+        else segments.push({ kind, text: part.text });
       }
-      if (chunk) chunks.push(chunk);
+      const chunks = [];
+      for (const segment of segments) {
+        let chunk = '';
+        let bytes = 0;
+        for (const char of segment.text) {
+          const size = Buffer.byteLength(char, 'utf8');
+          if (bytes + size > 32 * 1024) {
+            chunks.push({ kind: segment.kind, text: chunk });
+            chunk = '';
+            bytes = 0;
+          }
+          chunk += char;
+          bytes += size;
+        }
+        if (chunk) chunks.push({ kind: segment.kind, text: chunk });
+      }
       for (const part of chunks) {
         const elapsed = clock.now() - lastPost;
         if (elapsed < 500) await clock.sleep(500 - elapsed);
-        const body = { sequence: ++sequence, text: part, kind: 'text' };
+        const body = { sequence: ++sequence, ...part };
         const acknowledged = await retry(() => docket.output(turn.id, body));
         if (acknowledged.ack !== body.sequence)
           throw new Error('Docket output acknowledgement mismatch');
@@ -161,7 +169,7 @@ export function createRunner(options) {
       if (!entry) {
         const bridge = await bridgeFactory.open(turn);
         const updates = { current: null };
-        const policy = { access: turn.access || 'full' };
+        const policy = { access: turn.access === 'full' ? 'full' : 'read' };
         const agent = await startAgent(
           config,
           cwd,
@@ -180,7 +188,7 @@ export function createRunner(options) {
         };
         active.set(turn.chat_id, entry);
       }
-      entry.policy.access = turn.access || 'full';
+      entry.policy.access = turn.access === 'full' ? 'full' : 'read';
       entry.updates.current = (id, update) => {
         if (!sessionId || id === sessionId) enqueue(update);
       };
@@ -231,7 +239,7 @@ export function createRunner(options) {
       }
       entry.modes = sessionModes;
       entry.normalModeId = normalModeId;
-      const modeId = turn.access === 'read' ? readOnlyMode(sessionModes) : normalModeId;
+      const modeId = entry.policy.access === 'read' ? readOnlyMode(sessionModes) : normalModeId;
       if (modeId && entry.appliedModeId !== modeId) {
         await entry.agent.setMode(sessionId, modeId);
         entry.appliedModeId = modeId;

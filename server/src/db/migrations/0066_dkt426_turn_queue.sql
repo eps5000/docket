@@ -1,5 +1,6 @@
 ALTER TABLE `chat_turns` ADD `output_sequence` integer NOT NULL DEFAULT 0;--> statement-breakpoint
 ALTER TABLE `chat_turns` ADD `output_hash` text;--> statement-breakpoint
+ALTER TABLE `chat_turns` ADD `lease_token_hash` text;--> statement-breakpoint
 ALTER TABLE `chat_turns` ADD `output_last_at` text;--> statement-breakpoint
 ALTER TABLE `chat_turns` ADD `retry_count` integer NOT NULL DEFAULT 0;--> statement-breakpoint
 ALTER TABLE `chat_turns` ADD `retry_of` text REFERENCES `chat_turns`(`id`) ON DELETE SET NULL;--> statement-breakpoint
