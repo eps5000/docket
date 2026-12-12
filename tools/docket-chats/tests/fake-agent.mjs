@@ -5,7 +5,9 @@ import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs
 const record = (event) =>
   appendFileSync(
     process.env.FAKE_AGENT_EVENTS,
-    JSON.stringify({ agent: process.env.FAKE_AGENT_NAME || 'fixture', ...event }) + '\n',
+    JSON.stringify(
+      process.env.FAKE_AGENT_NAME ? { agent: process.env.FAKE_AGENT_NAME, ...event } : event,
+    ) + '\n',
   );
 const mode = process.env.FAKE_ACP_MODE || 'ok';
 let session = 'fake-session';
