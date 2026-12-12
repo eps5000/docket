@@ -152,7 +152,13 @@ export const API_COMPATIBILITY_HISTORY: readonly {
   },
   {
     version: 1,
-    digest: '18175a260e3a0e867c123213a916d9be2a3a40abb61e6d4eaf5cb874bc2f8a00',
+    digest: '0fd106bcfddb15ba7ab0044ebf3aa17ee4e317b4be1f81fb2c719b471d59ea3e',
+    compatible_reason:
+      'DKT-441 adds owner worker machine, settings and hold routes plus worker.updated stream vocabulary. Existing routes and requests retain their meaning; old clients do not call the new routes and refresh fully for an unknown event.',
+  },
+  {
+    version: 1,
+    digest: 'e30b87635f7672b8d9d8957b9326af61921bcfe1b4039e63e804a181047f47ae',
     compatible_reason:
       'DKT-434 adds a lightweight chat status read and owner agent and read-marker mutations. Existing chat requests keep their meaning; older clients do not call the new routes.',
   },

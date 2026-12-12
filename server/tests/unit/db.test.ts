@@ -38,7 +38,7 @@ describe('database client', () => {
   });
 
   it('applies every migration, and migrating again is a no-op', () => {
-    expect(expectedMigrationCount()).toBe(69); // DKT-434 chat last-read cursor
+    expect(expectedMigrationCount()).toBe(70); // DKT-434 chat cursor after DKT-441 worker store
     expect(migrationStatus(t.db)).toEqual({
       current: true,
       applied: expectedMigrationCount(),

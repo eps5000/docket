@@ -130,6 +130,51 @@ describe('DKT-91 run admission', () => {
     );
   });
 
+  it('counts a Settings total per project while the config fallback remains host-wide', () => {
+    addProject(d, 'GF');
+    const gfItem = () => {
+      const id = d.write(worker(), (w, s) =>
+        s.items.create(w, {
+          project: 'GF',
+          type: 'Implementation',
+          title: 'Gameflow ticket',
+          priority: 2,
+          status: 'planning',
+        }),
+      ).id;
+      forceStatus(d, id, 'ready');
+      return id;
+    };
+    claim(gfItem(), true);
+    claim(gfItem(), true);
+    expect(runAdmission(d.server.runtime.db, d.server.runtime.config, 'RCP', null)).toMatchObject({
+      global: 2,
+      global_source: 'config',
+      active_global: 2,
+    });
+    d.server.runtime.db.sqlite
+      .prepare("UPDATE worker_settings SET total_workers = 2 WHERE project_key = 'RCP'")
+      .run();
+    expect(runAdmission(d.server.runtime.db, d.server.runtime.config, 'RCP', null)).toMatchObject({
+      global: 2,
+      global_source: 'settings',
+      active_global: 0,
+    });
+    claim(item(), true);
+    claim(item(), true);
+    const third = item();
+    const refused = d.fails(
+      worker(),
+      (w, s) =>
+        s.runs.claim(w, {
+          id: third,
+          orchestrator: { name: 'orca', dispatch_id: 'ctx_third_rcp' },
+        }),
+      'conflict',
+    );
+    expect(refused.message).toContain('from Settings');
+  });
+
   it('never caps the owner, even after an epic and Orca dispatches reach their limits', () => {
     const e = epic();
     claim(item(e), true);

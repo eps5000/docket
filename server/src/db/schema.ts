@@ -2763,3 +2763,209 @@ export const chat_messages = sqliteTable(
     check('chat_messages_body_bytes', sql`length(cast("body" AS blob)) <= 32768`),
   ],
 );
+
+// DKT-441: worker storage. The host runner writes dispatch lifecycle in later tickets.
+export const worker_machines = sqliteTable(
+  'worker_machines',
+  {
+    id: id(),
+    project_key: text('project_key').references(() => projects.key, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    kind: text('kind', { enum: ['local', 'ssh', 'box'] }).notNull(),
+    config_json: text('config_json').notNull().default('{}'),
+    slots: integer('slots').notNull(),
+    sort: integer('sort').notNull(),
+    hourly_price_usd: real('hourly_price_usd'),
+    weekly_cap_usd: real('weekly_cap_usd'),
+    state: text('state').notNull().default('unknown'),
+    facts_json: text('facts_json').notNull().default('{}'),
+    last_seen: text('last_seen'),
+    version: version(),
+    ...timestamps,
+  },
+  (t) => [
+    index('worker_machines_project_sort').on(t.project_key, t.sort),
+    check('worker_machines_kind', oneOf('kind', ['local', 'ssh', 'box'])),
+    check('worker_machines_slots', sql`"slots" >= 1 AND "slots" <= 100`),
+    check('worker_machines_sort', sql`"sort" >= 0`),
+    check(
+      'worker_machines_hourly_price',
+      sql`"hourly_price_usd" IS NULL OR "hourly_price_usd" >= 0`,
+    ),
+    check('worker_machines_weekly_cap', sql`"weekly_cap_usd" IS NULL OR "weekly_cap_usd" >= 0`),
+  ],
+);
+
+export const worker_settings = sqliteTable(
+  'worker_settings',
+  {
+    project_key: text('project_key')
+      .primaryKey()
+      .references(() => projects.key, { onDelete: 'cascade' }),
+    started_by: text('started_by', { enum: ['orca', 'docket'] })
+      .notNull()
+      .default('orca'),
+    total_workers: integer('total_workers'),
+    role_agents_json: text('role_agents_json').notNull().default('{}'),
+    own_starts: text('own_starts', { enum: ['over_cap_after_confirm', 'within_caps'] })
+      .notNull()
+      .default('over_cap_after_confirm'),
+    remote_sign_in_json: text('remote_sign_in_json').notNull().default('{}'),
+    memory_threshold_mb: integer('memory_threshold_mb'),
+    held: integer('held', { mode: 'boolean' }).notNull().default(false),
+    version: version(),
+    ...timestamps,
+  },
+  () => [
+    check('worker_settings_started_by', oneOf('started_by', ['orca', 'docket'])),
+    check(
+      'worker_settings_total',
+      sql`"total_workers" IS NULL OR ("total_workers" >= 1 AND "total_workers" <= 100)`,
+    ),
+    check(
+      'worker_settings_own_starts',
+      oneOf('own_starts', ['over_cap_after_confirm', 'within_caps']),
+    ),
+    check(
+      'worker_settings_memory',
+      sql`"memory_threshold_mb" IS NULL OR "memory_threshold_mb" >= 1`,
+    ),
+    check('worker_settings_held', sql`"held" IN (0,1)`),
+  ],
+);
+
+export const worker_epic_holds = sqliteTable(
+  'worker_epic_holds',
+  {
+    item_id: text('item_id')
+      .primaryKey()
+      .references(() => items.id, { onDelete: 'cascade' }),
+    held: integer('held', { mode: 'boolean' }).notNull().default(true),
+    version: version(),
+    ...timestamps,
+  },
+  () => [check('worker_epic_holds_held', sql`"held" IN (0,1)`)],
+);
+
+export const dispatches = sqliteTable(
+  'dispatches',
+  {
+    id: id(),
+    project_key: text('project_key')
+      .notNull()
+      .references(() => projects.key, { onDelete: 'cascade' }),
+    item_id: text('item_id')
+      .notNull()
+      .references(() => items.id, { onDelete: 'cascade' }),
+    role: text('role').notNull(),
+    run_id: text('run_id').references(() => runs.id, { onDelete: 'set null' }),
+    machine_id: text('machine_id').references(() => worker_machines.id, { onDelete: 'set null' }),
+    box_name: text('box_name'),
+    agent: text('agent'),
+    model: text('model'),
+    state: text('state', {
+      enum: [
+        'queued',
+        'starting',
+        'working',
+        'waiting',
+        'parked',
+        'stalled',
+        'ending',
+        'ended',
+        'lost',
+      ],
+    }).notNull(),
+    reason: text('reason').notNull(),
+    brief_document_version_id: text('brief_document_version_id').references(
+      () => document_versions.id,
+      { onDelete: 'set null' },
+    ),
+    requested_by: text('requested_by').notNull(),
+    restarts: integer('restarts').notNull().default(0),
+    last_output: text('last_output'),
+    last_output_at: text('last_output_at'),
+    last_write_at: text('last_write_at'),
+    box_hours: real('box_hours'),
+    cost_usd: real('cost_usd'),
+    created_at: text('created_at').notNull(),
+    ended_at: text('ended_at'),
+    end_reason: text('end_reason'),
+    version: version(),
+    updated_at: text('updated_at').notNull(),
+  },
+  (t) => [
+    uniqueIndex('dispatches_one_open_role')
+      .on(t.item_id, t.role)
+      .where(sql`"state" NOT IN ('ended','lost')`),
+    index('dispatches_project_state').on(t.project_key, t.state),
+    check(
+      'dispatches_state',
+      oneOf('state', [
+        'queued',
+        'starting',
+        'working',
+        'waiting',
+        'parked',
+        'stalled',
+        'ending',
+        'ended',
+        'lost',
+      ]),
+    ),
+  ],
+);
+
+export const worker_sessions = sqliteTable('worker_sessions', {
+  id: id(),
+  dispatch_id: text('dispatch_id')
+    .notNull()
+    .references(() => dispatches.id, { onDelete: 'cascade' }),
+  agent: text('agent').notNull(),
+  model: text('model'),
+  acp_session_id: text('acp_session_id'),
+  started_at: text('started_at').notNull(),
+  ended_at: text('ended_at'),
+  end_reason: text('end_reason'),
+  usage_json: text('usage_json'),
+  version: version(),
+  ...timestamps,
+});
+
+export const worker_messages = sqliteTable(
+  'worker_messages',
+  {
+    id: id(),
+    dispatch_id: text('dispatch_id')
+      .notNull()
+      .references(() => dispatches.id, { onDelete: 'cascade' }),
+    from: text('from', { enum: ['owner', 'producer', 'docket'] }).notNull(),
+    body: text('body').notNull(),
+    state: text('state', { enum: ['queued', 'delivered'] }).notNull(),
+    version: version(),
+    ...timestamps,
+  },
+  () => [
+    check('worker_messages_from', oneOf('from', ['owner', 'producer', 'docket'])),
+    check('worker_messages_state', oneOf('state', ['queued', 'delivered'])),
+    check('worker_messages_body_bytes', sql`length(cast("body" AS blob)) <= 32768`),
+  ],
+);
+
+export const capacity_facts = sqliteTable(
+  'capacity_facts',
+  {
+    id: id(),
+    kind: text('kind', { enum: ['github', 'agent_limit'] }).notNull(),
+    key: text('key').notNull(),
+    value_json: text('value_json').notNull(),
+    reset_at: text('reset_at'),
+    observed_at: text('observed_at').notNull(),
+    version: version(),
+    ...timestamps,
+  },
+  (t) => [
+    uniqueIndex('capacity_facts_kind_key').on(t.kind, t.key),
+    check('capacity_facts_kind', oneOf('kind', ['github', 'agent_limit'])),
+  ],
+);

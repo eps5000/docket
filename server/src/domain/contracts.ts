@@ -39,6 +39,7 @@ import type { ConditionalInput, ConditionalResult } from './conditional-wait.js'
 import type { createTaskBudgetStopService } from './task-budget-stop.js';
 import type { chatsService } from './chats.js';
 import type { chatTurnsService } from './chat-turns.js';
+import type { workerMachinesService } from './worker-machines.js';
 import {
   ToolError,
   type ActivityPhase,
@@ -1350,6 +1351,7 @@ export interface EpicPlanningService {
 export interface Services {
   chats: typeof chatsService;
   chatTurns: typeof chatTurnsService;
+  workerMachines: typeof workerMachinesService;
   known: ReturnType<typeof createKnownService>;
   items: ItemsService;
   runs: RunsService;
