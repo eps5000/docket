@@ -1,6 +1,7 @@
 import { performance } from 'node:perf_hooks';
-import { describe, expect, it } from 'vitest';
-import { planDispatch, type DispatchState } from '../../src/domain/dispatcher.js';
+import { describe, expect, it, vi } from 'vitest';
+import type { WritePath } from '../../src/domain/write.js';
+import { planDispatch, startDispatcher, type DispatchState } from '../../src/domain/dispatcher.js';
 
 const ticket = (id: string, patch: Record<string, unknown> = {}) => ({
   id,
@@ -130,7 +131,7 @@ describe('DKT-442 pure dispatcher', () => {
       }),
     );
     expect(limited.starts).toHaveLength(0);
-    expect(limited.waits[0]?.reason).toContain("GitHub's limit until 15:17");
+    expect(limited.waits[0]?.reason).toBe("Starts wait for GitHub's limit until 15:17 UTC");
   });
 
   it('skips an agent whose limit has not reset and uses a configured fallback', () => {
@@ -196,5 +197,29 @@ describe('DKT-442 pure dispatcher', () => {
     expect(performance.now() - started).toBeLessThan(100);
     expect(result.starts).toHaveLength(4);
     expect(result.waits).toHaveLength(4996);
+  });
+});
+
+describe('DKT-442 pass scheduling', () => {
+  it('runs within two seconds of the first change even while more changes arrive', () => {
+    vi.useFakeTimers();
+    const run = vi.fn(() => ({ result: { starts: [], waits: [] } }));
+    const listeners = new Set<() => void>();
+    const bus = {
+      on: (_event: 'change', listener: () => void) => listeners.add(listener),
+      off: (_event: 'change', listener: () => void) => listeners.delete(listener),
+    };
+    const stop = startDispatcher({ run } as unknown as WritePath, {} as never, bus, () => {});
+    try {
+      vi.advanceTimersByTime(1000);
+      for (const listener of listeners) listener();
+      vi.advanceTimersByTime(900);
+      for (const listener of listeners) listener();
+      vi.advanceTimersByTime(100);
+      expect(run).toHaveBeenCalledTimes(1);
+    } finally {
+      stop();
+      vi.useRealTimers();
+    }
   });
 });

@@ -71,6 +71,50 @@ describe('DKT-442 pass and Workers read', () => {
     ).toEqual({ n: 1 });
   });
 
+  it('keeps a parked dispatch open without blocking an unrelated Ready ticket', async () => {
+    insertItem(s.runtime.db, { id: 'RCP-2', status: 'ready' });
+    insertItem(s.runtime.db, { id: 'RCP-3', status: 'ready' });
+    s.runtime.db.sqlite
+      .prepare("UPDATE items SET epic_id = 'RCP-1' WHERE id IN ('RCP-2','RCP-3')")
+      .run();
+    s.runtime.db.sqlite
+      .prepare(
+        "INSERT INTO dispatches (id,project_key,item_id,role,state,reason,requested_by,created_at) VALUES ('dp_parked','RCP','RCP-2','implementer','parked','Worker parked','docket','2026-01-01T00:00:00Z')",
+      )
+      .run();
+
+    expect(() => pass()).not.toThrow();
+    expect(
+      s.runtime.db.sqlite
+        .prepare(
+          "SELECT item_id,state FROM dispatches WHERE item_id IN ('RCP-2','RCP-3') ORDER BY item_id",
+        )
+        .all(),
+    ).toEqual([
+      { item_id: 'RCP-2', state: 'parked' },
+      { item_id: 'RCP-3', state: 'queued' },
+    ]);
+    const response = await s.request('/api/workers?project=RCP');
+    const body = (await response.json()) as { waiting: { item_id: string; reason: string }[] };
+    expect(body.waiting).toContainEqual(
+      expect.objectContaining({ item_id: 'RCP-2', reason: 'Worker parked' }),
+    );
+  });
+
+  it('keeps an open worker visible after its epic is Done', async () => {
+    insertItem(s.runtime.db, { id: 'RCP-2', status: 'ready' });
+    s.runtime.db.sqlite.prepare("UPDATE items SET epic_id = 'RCP-1' WHERE id = 'RCP-2'").run();
+    pass();
+    s.runtime.db.sqlite.prepare("UPDATE items SET status = 'done' WHERE id = 'RCP-1'").run();
+    const response = await s.request('/api/workers?project=RCP');
+    const body = (await response.json()) as {
+      groups: { title: string; rows: { item_id: string }[] }[];
+    };
+    expect(body.groups.find((group) => group.title === 'No epic')?.rows).toContainEqual(
+      expect.objectContaining({ item_id: 'RCP-2' }),
+    );
+  });
+
   it('returns a producer-first epic group, hold version and a reasoned waiting queue', async () => {
     for (const id of ['RCP-2', 'RCP-3', 'RCP-4']) {
       insertItem(s.runtime.db, { id, status: 'ready' });
