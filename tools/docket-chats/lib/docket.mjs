@@ -87,6 +87,8 @@ export function createDocket({
       return result;
     },
     seed: (chatId) => request(`/agent/chats/${encodeURIComponent(chatId)}/seed`),
+    settings: (projectKey) =>
+      request(`/agent/chats/projects/${encodeURIComponent(projectKey)}/settings`),
     heartbeat: (body) => request('/agent/chats/runner-heartbeat', body),
   };
 }
