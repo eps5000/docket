@@ -1,0 +1,5 @@
+{
+  "code": -32003,
+  "message": "Usage limit exceeded",
+  "data": { "poolId": "codex", "meterId": "primary" }
+}

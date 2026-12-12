@@ -1,0 +1,5 @@
+{
+  "code": -32603,
+  "message": "Provider failed near private owner message",
+  "data": { "resetsAt": "2030-01-01T01:00:00.000Z" }
+}
