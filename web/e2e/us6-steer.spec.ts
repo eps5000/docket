@@ -256,6 +256,7 @@ test.describe('Lead and runs', () => {
     await expect(released).toContainText(
       `RCP-15 is now ${(await statusChip.textContent())?.trim()}.`,
     );
+    await expect(page.getByRole('tab', { name: 'Activity' })).toHaveAttribute('aria-selected', 'true');
     await expect(runs.locator(`[data-run="${oldRun}"]`)).toContainText('interrupted');
 
     // codex comes back: its old run gets conflict with the current state.
