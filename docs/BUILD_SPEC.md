@@ -401,6 +401,7 @@ H10.
   - png, jpg, gif, webp, and svg (served as `<img>`, never inline);
   - mp4 and webm: `<video controls>`;
   - pdf: browser viewer in a sandboxed iframe;
+  - html planning prototypes: fetch the stored bytes as text and render them in an iframe with an empty sandbox, without script or same-origin privilege; the content endpoint still serves them as attachments;
   - anything else: download only.
 - Responses set `Content-Disposition` and `X-Content-Type-Options: nosniff`.
 
