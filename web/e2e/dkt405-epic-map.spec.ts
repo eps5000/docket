@@ -40,7 +40,7 @@ test('Gameflow-sized Work Map shows every epic dependency and opens the epic Map
         from: `STR-${1001 + index}`,
         to: `STR-${1002 + index}`,
         derived: false,
-        cleared: false,
+        cleared: index === 0,
         ticket_pairs: [],
       })),
       {
@@ -62,6 +62,8 @@ test('Gameflow-sized Work Map shows every epic dependency and opens the epic Map
   await expect(page.locator('[data-epic-edge="direct"]')).toHaveCount(22);
   await expect(page.locator('[data-epic-edge="derived"]')).toHaveCount(1);
   await expect(page.locator('.pm-edge[data-derived="true"]')).toHaveCount(1);
+  expect(await page.locator('.pm-edge[data-from="STR-1001"]').evaluate((edge) => getComputedStyle(edge).strokeDasharray)).toBe('none');
+  expect(await page.locator('.pm-edge[data-derived="true"]').evaluate((edge) => getComputedStyle(edge).strokeDasharray)).not.toBe('none');
   const fits = await page
     .locator('[data-layout="map"]')
     .evaluate((element) => element.getBoundingClientRect().bottom <= 900);

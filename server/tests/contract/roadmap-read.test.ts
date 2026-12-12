@@ -207,19 +207,23 @@ describe('global ranked read (FR-004)', () => {
     ticket('GF-11', 'GF-1');
     blocks('GF-10', 'GF-11');
     const body = await ok();
-    const waits = body.ranked.rows.find((row: J) => row.id === 'GF-1').blockers.items;
-    expect(waits).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({ id: 'GF-2', derived: false }),
+    const row = body.ranked.rows.find((entry: J) => entry.id === 'GF-1');
+    expect(row.blockers).toMatchObject({
+      total: 1,
+      items: [expect.objectContaining({ id: 'GF-2', satisfied_when: 'done' })],
+    });
+    expect(row.blockers.items[0]).not.toHaveProperty('derived');
+    expect(row.derived_blockers).toEqual({
+      total: 1,
+      items: [
         expect.objectContaining({
           id: 'GF-2',
-          derived: true,
           ticket_pairs: [
             { from: 'GF-10', to: 'GF-11', link_id: 'lnk_GF-10_GF-11', cleared: false },
           ],
         }),
-      ]),
-    );
+      ],
+    });
   });
   it('returns the six ranked epics in global order with state, blockers, progress and unknowns', async () => {
     const body = await ok();
