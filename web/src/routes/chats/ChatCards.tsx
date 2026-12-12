@@ -198,24 +198,25 @@ function DecisionCardAction({ card, project: chatProject }: { card: ChatCard; pr
   const client = useQueryClient();
   const [busy, setBusy] = useState(false);
   const decisions = useQuery({
-    queryKey: [...queryKeys.all, 'chatCardDecisions', project, card.record_id],
+    // React Query shares this paginated project read across every decision card.
+    queryKey: [...queryKeys.all, 'chatCardDecisions', project],
     queryFn: async () => {
       let cursor: string | undefined;
       const seen = new Set<string>();
+      const items: Awaited<ReturnType<(typeof apiClient)['decisions.list']>>['items'] = [];
       do {
         const page = await apiClient['decisions.list']({
           query: { project, include_inactive: true, ...(cursor ? { cursor } : {}) },
         });
-        const match = page.items.find((item) => item.id === card.record_id);
-        if (match) return match;
+        items.push(...page.items);
         cursor = page.next_cursor ?? undefined;
         if (!cursor || seen.has(cursor)) break;
         seen.add(cursor);
       } while (cursor);
-      return null;
+      return items;
     },
   });
-  const decision = decisions.data;
+  const decision = decisions.data?.find((item) => item.id === card.record_id);
   if (!decision || decision.status !== 'active') return null;
   const fromOwnerWords =
     decision.chat_provenance?.kind === 'owner_words_via_chat' &&
@@ -253,7 +254,7 @@ function DecisionCardAction({ card, project: chatProject }: { card: ChatCard; pr
           .finally(() => {
             setBusy(false);
             void client.invalidateQueries({
-              queryKey: [...queryKeys.all, 'chatCardDecisions', project, card.record_id],
+              queryKey: [...queryKeys.all, 'chatCardDecisions', project],
             });
           });
       }}

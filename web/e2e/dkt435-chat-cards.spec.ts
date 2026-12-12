@@ -367,42 +367,11 @@ test('a scripted planning turn saves spec.md with a card and event linked to the
     const claim = await agent.call('claim_lead', { id: epicId, agent_label: 'codex' });
     expect(claim.isError, claim.text).toBe(false);
     const runId = String(claim.structured.run_id);
-    const hostHeaders = { 'x-docket-host-capability': 'docket-e2e-host-capability-only-435' };
-    const hostPost = async (path: string, data: object, lease?: string) => {
-      const response = await page.request.post(path, {
-        data,
-        headers: { ...hostHeaders, ...(lease ? { 'x-docket-turn-lease': lease } : {}) },
-      });
-      expect(response.status(), `${path}: ${await response.text()}`).toBe(200);
-      return response.json();
-    };
-    await hostPost('/agent/chats/runner-heartbeat', {
-      version: 'dkt435-e2e',
-      agents: [{ name: 'codex', state: 'configured' }],
-    });
-
-    await page.goto(`/items/${epicId}?tab=chat`);
-    const input = page.getByRole('textbox', { name: 'Message the planner' });
-    await expect(input).toBeVisible();
-    const sentResponse = page.waitForResponse(
-      (response) =>
-        response.url().endsWith(`/api/chats/ch_e_${epicId}/messages`) &&
-        response.request().method() === 'POST',
-    );
-    await input.fill('The agreed outcome is a clear spec. Please save spec.md.');
-    await input.press('Enter');
-    const sent = await (await sentResponse).json();
-    const turnId = String(sent.turn.id);
-    const messageId = String(sent.message.id);
-
-    const claimed = await hostPost(`/agent/chats/turns/${turnId}/claim`, {
-      idempotency_key: 'dkt435-claim',
-    });
-    expect(agent.sessionId).toBeTruthy();
-    await hostPost(
-      `/agent/chats/turns/${turnId}/session`,
-      { mcp_session_id: agent.sessionId, agent_session_id: 'dkt435-scripted', agent: 'codex' },
-      String(claimed.lease_token),
+    const { turnId, messageId } = await startScriptedTurn(
+      page,
+      agent,
+      epicId,
+      'The agreed outcome is a clear spec. Please save spec.md.',
     );
     const stored = await agent.call('put_document', {
       item_id: epicId,

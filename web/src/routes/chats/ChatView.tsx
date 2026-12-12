@@ -209,6 +209,7 @@ export function ChatThread({ read, readOnly = false }: { read: ChatRead; readOnl
   const [extraCards, setExtraCards] = useState<ChatCard[]>([]);
   const [cardCursor, setCardCursor] = useState<number | null | undefined>();
   const [loadingCards, setLoadingCards] = useState(false);
+  const reconciledCardRead = useRef<ChatRead | null>(null);
   const [cursor, setCursor] = useState<string | null | undefined>();
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
@@ -527,12 +528,32 @@ export function ChatThread({ read, readOnly = false }: { read: ChatRead; readOnl
       });
       setExtraCards((current) => [...current, ...page.cards]);
       setCardCursor(page.cards_next_after);
+      if (page.cards_next_after === null) reconciledCardRead.current = read;
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Could not load more records.');
     } finally {
       setLoadingCards(false);
     }
   };
+  useEffect(() => {
+    if (cardCursor !== null || loadingCards || reconciledCardRead.current === read) return;
+    reconciledCardRead.current = read;
+    const newest = cards.at(-1)?.event_seq ?? 0;
+    setLoadingCards(true);
+    void apiClient['chats.messages']({
+      params: { id: chat.id },
+      query: { cards_after: newest },
+    })
+      .then((page) => {
+        setExtraCards((current) => [...current, ...page.cards]);
+        setCardCursor(page.cards_next_after);
+      })
+      .catch((cause: unknown) => {
+        setError(cause instanceof Error ? cause.message : 'Could not load more records.');
+        setCardCursor(newest);
+      })
+      .finally(() => setLoadingCards(false));
+  }, [cardCursor, cards, chat.id, loadingCards, read]);
 
   const runtime = useExternalStoreRuntime<Message>({
     messages,
@@ -617,10 +638,18 @@ export function ChatThread({ read, readOnly = false }: { read: ChatRead; readOnl
                 {messages.length === 0 && (
                   <p className="chat-empty">Start a chat with the {role}.</p>
                 )}
+                {before && recordPlacement.orphan.length > 0 && (
+                  <section className="chat-earlier-records" aria-label="Earlier records">
+                    <h3>Earlier records</h3>
+                    <ChatCards cards={recordPlacement.orphan} messages={messages} chat={chat} />
+                  </section>
+                )}
                 <ThreadPrimitive.Messages
                   components={{ UserMessage: ChatMessageRow, AssistantMessage: ChatMessageRow }}
                 />
-                <ChatCards cards={recordPlacement.orphan} messages={messages} chat={chat} />
+                {!before && (
+                  <ChatCards cards={recordPlacement.orphan} messages={messages} chat={chat} />
+                )}
                 {moreCards && (
                   <Button size="sm" disabled={loadingCards} onClick={() => void loadMoreCards()}>
                     Show more records

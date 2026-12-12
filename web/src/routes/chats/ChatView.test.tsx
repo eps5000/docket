@@ -406,16 +406,21 @@ it('does not present Undo for an agent decision without verified owner-chat prov
   api.read.mockResolvedValue({
     chat: { ...chat, status: 'idle' },
     messages: [message('cm_2', 'agent', 'Independent decision')],
-    cards: [card('decision', 'dec_2', 1)],
+    cards: [card('decision', 'dec_2', 1), card('decision', 'dec_3', 2)],
     cards_next_after: null,
     next_before: null,
   });
   api.decisions.mockResolvedValue({
-    items: [{ id: 'dec_2', status: 'active', version: 1, authority: 'agent' }],
+    items: [
+      { id: 'dec_2', status: 'active', version: 1, authority: 'agent' },
+      { id: 'dec_3', status: 'active', version: 1, authority: 'agent' },
+    ],
     next_cursor: null,
   });
   show();
   expect(await screen.findByRole('button', { name: 'Confirm dec_2' })).toBeTruthy();
+  expect(await screen.findByRole('button', { name: 'Confirm dec_3' })).toBeTruthy();
+  expect(api.decisions).toHaveBeenCalledTimes(1);
   expect(screen.queryByRole('button', { name: 'Undo dec_2' })).toBeNull();
 });
 
