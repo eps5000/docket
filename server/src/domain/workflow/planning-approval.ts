@@ -7,6 +7,7 @@ import {
 import { readFileSync, statSync } from 'node:fs';
 import { isAbsolute, relative, resolve } from 'node:path';
 import type { Db } from '../../db/client.js';
+import { DECISION_MD_MAX } from '../../db/schema.js';
 import type { ServiceDeps } from '../contracts.js';
 import { newId } from '../ids.js';
 import { ms, requireItem } from '../model.js';
@@ -481,6 +482,12 @@ export function recordPlanningQuestion(
   questionId: string,
   form: PlanningQuestionForm,
 ): InverseOp {
+  const decisionText = planningDecisionText(form, questionId);
+  if (decisionText.length > DECISION_MD_MAX)
+    throw new ToolError(
+      'validation',
+      `The planning decision would exceed ${DECISION_MD_MAX} characters. Shorten the form and ask again.`,
+    );
   const id = newId('pap', ms(w.now));
   const inverse = w.insert('planning_approvals', {
     id,
@@ -494,6 +501,13 @@ export function recordPlanningQuestion(
     invalidated_reason: null,
   });
   return inverse;
+}
+
+/** The question retains the complete outcomes; the approval row pins every document version. */
+function planningDecisionText(form: PlanningQuestionForm, questionId: string): string {
+  return form.kind === 'confirm_outcomes'
+    ? `The owner confirmed the outcomes in question ${questionId}.`
+    : `The owner approved ${form.documents.length} planning document versions in question ${questionId}.`;
 }
 
 /** Only the owner answer route can turn a submitted form into an owner decision. */
@@ -547,10 +561,7 @@ export function onPlanningAnswer(
       form.kind === 'confirm_outcomes'
         ? `Confirmed outcomes for ${epicId}`
         : `Approved planning set for ${epicId}`,
-    decision:
-      form.kind === 'confirm_outcomes'
-        ? `The owner confirmed these outcomes: ${form.outcomes}`
-        : `The owner approved these exact planning document versions: ${form.documents.map((doc) => `${doc.name} ${doc.document_version_id}`).join(', ')}.`,
+    decision: planningDecisionText(form, questionId),
   });
   const inverse = w.update('planning_approvals', row.id, {
     decision_id: decision.id,

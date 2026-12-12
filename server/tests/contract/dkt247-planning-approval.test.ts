@@ -813,16 +813,117 @@ describe('DKT-258 planning approval records', () => {
     expect(answer.status).toBe(200);
     const row = h.server.runtime.db.sqlite
       .prepare(
-        `SELECT d.decision_md, q.form_json
+        `SELECT d.decision_md, q.form
          FROM planning_approvals p
          JOIN decision_records d ON d.id = p.decision_id
          JOIN questions q ON q.id = p.question_id
          WHERE p.epic_id = ? AND p.kind = 'outcomes'`,
       )
-      .get(id) as { decision_md: string; form_json: string };
+      .get(id) as { decision_md: string; form: string };
     expect(row.decision_md.length).toBeLessThanOrEqual(4000);
     expect(row.decision_md).toContain(questionId);
-    expect(JSON.parse(row.form_json).form.outcomes).toBe(outcomes);
+    expect(JSON.parse(row.form).form.outcomes).toBe(outcomes);
+  });
+
+  it('approves 50 planning documents with full version pins and a bounded decision', async () => {
+    const id = await epic();
+    const runId = await lead(id);
+    const owner = await ownerApi();
+    const outcomesQuestion = await ask(
+      id,
+      runId,
+      { kind: 'confirm_outcomes', outcomes: 'Ship the plan.' },
+      'Confirm outcomes',
+    );
+    expect(
+      (
+        await owner('POST', `/api/items/${id}/answer`, {
+          question_id: outcomesQuestion,
+          option: 'Confirm outcomes',
+        })
+      ).status,
+    ).toBe(200);
+    expectOk(await h.call('get_item', { id, run_id: runId }));
+    const names = [
+      'spec.md',
+      'plan.md',
+      ...Array.from(
+        { length: 48 },
+        (_, i) => `prototype-${String(i).padStart(2, '0')}-${'x'.repeat(98)}.html`,
+      ),
+    ];
+    const documents = [] as { name: string; document_version_id: string }[];
+    for (const name of names) {
+      const result = expectOk(
+        await h.call('put_document', {
+          item_id: id,
+          name,
+          kind: 'planning',
+          content_text: `# ${name}`,
+          run_id: runId,
+        }),
+      );
+      documents.push({
+        name,
+        document_version_id: result.structured.document_version_id as string,
+      });
+    }
+    const questionId = await ask(
+      id,
+      runId,
+      { kind: 'approve_planning_set', documents },
+      'Approve planning set',
+    );
+    expect(
+      (
+        await owner('POST', `/api/items/${id}/answer`, {
+          question_id: questionId,
+          option: 'Approve planning set',
+        })
+      ).status,
+    ).toBe(200);
+    const row = h.server.runtime.db.sqlite
+      .prepare(
+        `SELECT d.decision_md, p.documents_json
+         FROM planning_approvals p
+         JOIN decision_records d ON d.id = p.decision_id
+         WHERE p.epic_id = ? AND p.kind = 'set'`,
+      )
+      .get(id) as { decision_md: string; documents_json: string };
+    expect(row.decision_md.length).toBeLessThanOrEqual(4000);
+    expect(row.decision_md).toContain(questionId);
+    expect(row.decision_md).toContain('50');
+    expect(JSON.parse(row.documents_json)).toEqual(
+      [...documents].sort((a, b) => a.name.localeCompare(b.name)),
+    );
+  });
+
+  it('rejects outcomes beyond the form limit when asked, before creating an owner question', async () => {
+    const id = await epic();
+    const runId = await lead(id);
+    const result = await h.call('ask_owner', {
+      id,
+      run_id: runId,
+      question: 'Do you confirm these outcomes?',
+      context: 'The planner has written the outcomes.',
+      why_it_matters: 'The work must follow your confirmed outcomes.',
+      options: options('Confirm outcomes'),
+      recommendation_reason: 'The outcomes match the plan.',
+      gap: {
+        kind: 'non_action',
+        category: 'work_scope',
+        choice: 'Confirm outcomes.',
+        boundary: 'Only the owner decides.',
+      },
+      form: { kind: 'confirm_outcomes', outcomes: 'O'.repeat(4001) },
+    });
+    expect(result.isError).toBe(true);
+    expect(JSON.stringify(result)).toContain('4000');
+    expect(
+      h.server.runtime.db.sqlite
+        .prepare('SELECT count(*) AS n FROM questions WHERE item_id = ?')
+        .get(id),
+    ).toEqual({ n: 0 });
   });
 
   it('uses exact approved version pins without treating an older cohort marker as approval', async () => {
