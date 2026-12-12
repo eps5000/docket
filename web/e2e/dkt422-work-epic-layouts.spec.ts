@@ -25,7 +25,9 @@ for (const layout of ['list', 'timeline'] as const) {
     await page.goto(`/work?layout=${layout}`);
     await expect(page.locator(`[data-layout="${layout}"]`)).toBeVisible();
     for (const epic of work.epics) {
-      await expect(page.locator(`[data-layout="${layout}"] [data-row="${epic.id}"]`)).toHaveCount(1);
+      await expect(page.locator(`[data-layout="${layout}"] [data-row="${epic.id}"]`)).toHaveCount(
+        1,
+      );
     }
     for (const group of work.no_epic) {
       await expect(

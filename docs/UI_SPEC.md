@@ -455,7 +455,7 @@ One global order of committed epics across every project, the Inbox candidates b
 - **Header row:** h1 "Work", and on the right a segmented control: Board | List | Map | Timeline.
 - **Whole-page scope:** the Epic and Label selects remain above Board, List and Map in a group labelled "Scope for the whole page". Timeline keeps its existing scope chip.
 - **Board epics (DKT-403):** Board shows epics, never ticket cards. The computed No epic group appears once per project with open loose tickets. Every epic tile opens its epic page's Map tab; No epic opens its project page. The Board requests `/api/work?level=epics`. `level=tickets` and omitted `level` retain the prior API response.
-- **Interim layouts:** List and Timeline keep their ticket views through DKT-422; Map keeps its ticket view through DKT-405. The production epic release waits for those follow-ups. These layouts request `level=tickets`.
+- **Interim Map:** Map keeps its ticket view through DKT-405. The production epic release waits for that follow-up. Map requests `level=tickets`; Board, List and Timeline request `level=epics`.
 - **Epic filters:** the Board heading says "Epics · N" and its quick chips and Filters menu are grouped as "Filter epics". Active, Startable, Waiting, Queued, Blocked and In progress count epics (including a matching No epic group), and a filter applies to the whole Board. Checks narrow the quick filter; removable pills, Clear, URL parameters, remembered choices and old `filter=` links retain their behavior. List and Map keep their prior Epics and Tickets panels until their follow-ups.
 - **Epic tiles:** each equal-height, three-line compact tile names its epic, progress and roll-up counts. Its tooltip and accessible description list the counts in words (for you, problems, waits, not ready) and the underlying ticket details. The No epic tile carries the same roll-up. Canceled epics do not appear.
 - **A label filter** shows a callout: "Filtered by #label. Open the label page for its brief, progress by epic and bulk actions."
@@ -466,20 +466,20 @@ One global order of committed epics across every project, the Inbox candidates b
 - **Fit:** each column shows five compact epic tiles, then *Show all N* (`aria-expanded`); Done shows three before the same expansion. At 1440×900, 25 Inbox epics do not make the initial Board taller than the viewport. The columns may scroll sideways on narrower screens.
 
 #### 6.2.2 List
-Until DKT-422, a ticket table with ID, Title, Status, Priority, Lead · run, Human review and Last activity. Empty: "No items match."
+An epic table from `level=epics`, with one row per matching epic and one No epic row per project when open loose tickets exist. Columns: Epic (ID and title, opening its Map tab), Status, Tickets done/total, Needs attention, Waits on, and Producer. The No epic row opens the project No epic page and names its open-ticket count. No ticket rows appear. Empty: "No epics yet."
 
 #### 6.2.3 Map
 A `ProgressMap` of the filtered set, titled "Outside this view". When no epic or label is chosen, show the callout "Tip: pick an epic or label above. A whole project on one map gets busy."
 
 #### 6.2.4 Timeline
-- **Week grid:** until DKT-422, one row per dated ticket, with its ID and truncated title at left, then week columns.
+- **Week grid:** one row per matching epic, plus one No epic group per project with open loose tickets, from `level=epics`; no ticket rows. The epic ID and truncated title appear at left, then week columns. An epic without plan dates still has a row marked "No planned dates." No epic has no entered plan until the owner gives that group dates.
 - **Per row:**
   - an entered-plan bar (rounded, `--info-soft` fill), with `title` "Planned Nov 4 → Nov 11 · set by claude";
   - an actual-time line (5px violet) below it;
   - bar text when relevant: "✓ done", "⊘ blocked", "overdue", or "⚠ blocker ends later";
   - text under the bar **only** when there's a blocker: "after DOC-4 ends Nov 10", with the risky one in bold `--bad`;
   - a dashed vertical tick at each blocker's planned end; a red "Now" line.
-- **Bottom:** a forecast lane per project (§9.1), a legend (Entered plan, Actual, Forecast, Blocker's planned end, Now) and the existing undated ticket list.
+- **Bottom:** a forecast lane per project (§9.1), a legend (Entered plan, Actual, Forecast, Blocker's planned end, Now) and an undated epic and No epic list.
 - **Burn-down card** above the grid (§9.1), collapsed to its one-line summary until opened.
 - Archived items are excluded.
 

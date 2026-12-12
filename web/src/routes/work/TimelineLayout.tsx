@@ -1,6 +1,6 @@
 import { Fragment, type CSSProperties } from 'react';
 import { Link } from 'react-router';
-import type { Timeline } from '@docket/shared';
+import type { EpicCard, Timeline, WorkResponse } from '@docket/shared';
 import { Card, EmptyState, TypeIcon } from '../../components/kit';
 import { useBootstrap } from '../../app/useBootstrap';
 import { paths } from '../../lib/paths';
@@ -34,23 +34,78 @@ import './timeline.css';
  */
 export function TimelineLayout({
   timeline,
+  epics,
+  noEpic = [],
   epic,
   label,
 }: {
   timeline: Timeline | null;
+  epics?: readonly EpicCard[];
+  noEpic?: WorkResponse['no_epic'];
   epic?: string;
   label?: string;
 }) {
   const boot = useBootstrap();
-  // Hundreds of dated rows render progressively: the first screenful at once (lib/progressive.ts).
-  const limit = useRenderLimit(timeline?.rows.length ?? 0);
+  const today = new Date().toISOString().slice(0, 10);
+  const day = new Date(`${today}T00:00:00Z`).getUTCDay();
+  const monday = addDays(today, -((day + 6) % 7));
+  const grid = timeline ?? {
+    from: monday,
+    to: addDays(monday, 34),
+    rows: [],
+    undated: [],
+    forecasts: [],
+    time_zone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+  };
+  const byId = new Map(grid.rows.map((row) => [row.id, row]));
+  // The Work response is the membership source: the server's epic filter has
+  // already selected exactly these epics and No epic groups.
+  const rows: TimelineRow[] = epics
+    ? [
+        ...epics.map(
+          (item) =>
+            byId.get(item.id) ?? {
+              id: item.id,
+              title: item.title,
+              type: 'Epic' as const,
+              project: item.project,
+              status: item.status,
+              blocked: item.blocked,
+              planned_start: item.planned_start,
+              planned_end: item.planned_end,
+              dates_set_by: null,
+              actual_start: null,
+              actual_end: null,
+              overdue: false,
+              blockers: [],
+            },
+        ),
+        ...noEpic.map((group) => ({
+          id: `no-epic:${group.project}`,
+          title: `No epic · ${group.project}`,
+          type: 'Epic' as const,
+          project: group.project,
+          status: 'inbox' as const,
+          blocked: false,
+          planned_start: null,
+          planned_end: null,
+          dates_set_by: null,
+          actual_start: null,
+          actual_end: null,
+          overdue: false,
+          blockers: [],
+        })),
+      ]
+    : grid.rows;
+  // Hundreds of rows render progressively: the first screenful at once.
+  const limit = useRenderLimit(rows.length);
   const shortName = (key: string) =>
     boot.data?.projects.find((p) => p.key === key)?.short_name ?? key;
-  if (!timeline) return null;
-  const { from, to, rows } = timeline;
+  if (!timeline && !epics) return null;
+  const { from, to } = grid;
   const span = Math.max(1, daysBetween(from, to) + 1);
   const pct = (day: string) => (daysBetween(from, day) / span) * 100;
-  const now = zonedNow(new Date(), timeline.time_zone);
+  const now = zonedNow(new Date(), grid.time_zone);
   const nowX = ((daysBetween(from, now.day) + now.fraction) / span) * 100;
   const nowShown = nowX >= 0 && nowX <= 100;
   const weeks = weekStarts(from, to);
@@ -83,7 +138,7 @@ export function TimelineLayout({
             {rows.slice(0, limit).map((r) => (
               <TimelineRowView key={r.id} row={r} pct={pct} nowX={nowShown ? nowX : null} />
             ))}
-            {timeline.forecasts.map(({ project, forecast }) => (
+            {grid.forecasts.map(({ project, forecast }) => (
               <div className="tl-row lane" role="row" key={project} data-forecast-lane={project}>
                 <div className="lbl" role="rowheader">
                   <b>Forecast · {shortName(project)} backlog</b>
@@ -147,16 +202,25 @@ export function TimelineLayout({
           </div>
           <div className="src" data-undated="">
             Not on the timeline (no dates):{' '}
-            {timeline.undated.length === 0
+            {rows.filter((row) => !row.planned_start && !row.planned_end).length === 0
               ? 'none'
-              : timeline.undated.map((id, i) => (
-                  <Fragment key={id}>
-                    {i > 0 && ', '}
-                    <Link to={paths.item(id)} className="mono">
-                      {id}
-                    </Link>
-                  </Fragment>
-                ))}
+              : rows
+                  .filter((row) => !row.planned_start && !row.planned_end)
+                  .map((row, i) => (
+                    <Fragment key={row.id}>
+                      {i > 0 && ', '}
+                      <Link
+                        to={
+                          row.id.startsWith('no-epic:')
+                            ? paths.noEpic(row.project)
+                            : paths.item(row.id)
+                        }
+                        className="mono"
+                      >
+                        {row.id.startsWith('no-epic:') ? row.title : row.id}
+                      </Link>
+                    </Fragment>
+                  ))}
           </div>
         </div>
       </Card>
@@ -181,11 +245,12 @@ function TimelineRowView({
   pct: (day: string) => number;
   nowX: number | null;
 }) {
-  const { start, end } = plannedSpan(row);
+  const hasPlan = !!(row.planned_start || row.planned_end);
+  const { start, end } = hasPlan ? plannedSpan(row) : { start: '', end: '' };
   const risky = isRisky(row);
   const done = row.status === 'done';
   const text = barText(row);
-  const deps = datedBlockers(row);
+  const deps = hasPlan ? datedBlockers(row) : [];
   const endX = (day: string) => pct(addDays(day, 1));
   const actualEnd = row.actual_end ? endX(row.actual_end) : nowX;
   const cls = ['bar', 'planned', risky && 'risk', done && 'done'].filter(Boolean).join(' ');
@@ -193,15 +258,22 @@ function TimelineRowView({
     <div className="tl-row" role="row" data-row={row.id}>
       <div className="lbl" role="rowheader">
         <TypeIcon type={row.type} />
-        <Link to={paths.item(row.id)} className="mono">
-          {row.id}
+        <Link
+          to={
+            row.id.startsWith('no-epic:')
+              ? paths.noEpic(row.project)
+              : `${paths.item(row.id)}?tab=map`
+          }
+          className="mono"
+        >
+          {row.id.startsWith('no-epic:') ? row.title : row.id}
         </Link>
         <span className="t" title={row.title}>
           {row.title}
         </span>
       </div>
       <div className="track" role="cell">
-        <span className="sr">{describeRow(row)}</span>
+        <span className="sr">{hasPlan ? describeRow(row) : 'No planned dates.'}</span>
         {nowX !== null && <div className="now" aria-hidden="true" style={{ left: `${nowX}%` }} />}
         {deps.map((b) => (
           <div
@@ -213,15 +285,17 @@ function TimelineRowView({
             title={`${b.id} planned to finish ${dayLabel(b.planned_end)}`}
           />
         ))}
-        <div
-          className={cls}
-          aria-hidden="true"
-          data-bar="planned"
-          title={plannedTitle(row)}
-          style={span2(pct(start), endX(end))}
-        >
-          {text}
-        </div>
+        {hasPlan && (
+          <div
+            className={cls}
+            aria-hidden="true"
+            data-bar="planned"
+            title={plannedTitle(row)}
+            style={span2(pct(start), endX(end))}
+          >
+            {text}
+          </div>
+        )}
         {row.actual_start && actualEnd !== null && (
           <div
             className="bar actual"

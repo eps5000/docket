@@ -120,6 +120,12 @@ export const API_COMPATIBILITY_HISTORY: readonly {
     compatible_reason:
       'DKT-403 adds an optional level=epics Work request with epic roll-ups, No epic groups and epic links. Omitted level and level=tickets retain the previous response, so older clients keep their ticket view.',
   },
+  {
+    version: 1,
+    digest: 'd69311c8c4228d9d3117628e3ed2124cab08d5982a2e0d4ad0103ae5671a9858',
+    compatible_reason:
+      'DKT-422 fills the existing nullable timeline field for the opt-in level=epics Work request with epic and No epic rows. Omitted level and level=tickets keep their prior ticket timeline; the schema shape is unchanged.',
+  },
 ];
 
 export const API_COMPATIBILITY_VERSION = API_COMPATIBILITY_HISTORY.at(-1)!.version;

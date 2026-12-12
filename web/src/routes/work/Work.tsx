@@ -21,7 +21,7 @@ import { fetchWork, queryKeys } from '../../lib/api';
 import { paths, type WorkLayout } from '../../lib/paths';
 import { EpicsRow } from './EpicsRow';
 import { EpicBoard, NoEpicGroups } from './EpicLayouts';
-import { ListLayout } from './ListLayout';
+import { EpicListLayout } from './ListLayout';
 import { MapLayout } from './MapLayout';
 import { TimelineLayout } from './TimelineLayout';
 import { EpicFilters, WorkFilters } from './WorkFilters';
@@ -66,8 +66,8 @@ export function readWorkParams(params: URLSearchParams) {
 
 /**
  * Work (`/work`, UI_SPEC §6.2): header with the layout control, the filter
- * whole-page scope and an epic-only Board. List, Map and Timeline retain their
- * ticket layouts until their follow-up tickets land.
+ * whole-page scope and epic-only Board, List and Timeline. Map remains a
+ * ticket layout until DKT-405.
  */
 export function Work() {
   const queryClient = useQueryClient();
@@ -102,9 +102,9 @@ export function Work() {
     );
   }, [settledSearch, location.hash, navigate]);
   const epicHas = filter.has.filter((key) => key !== 'archived');
-  const epicBoard = layout === 'board';
+  const epicLayout = layout !== 'map';
   const q = {
-    level: epicBoard ? ('epics' as const) : ('tickets' as const),
+    level: epicLayout ? ('epics' as const) : ('tickets' as const),
     scope,
     layout,
     epic,
@@ -118,7 +118,7 @@ export function Work() {
     ...(filter.types?.length ? { type: filter.types.join(',') } : {}),
   };
   const first =
-    layout === 'list' &&
+    layout === 'map' &&
     filter.quick === 'active' &&
     filter.has.length === 0 &&
     filter.show.length === 0 &&
@@ -172,7 +172,7 @@ export function Work() {
     queryKey: queryKeys.work(ticketQ),
     queryFn: () =>
       fetchWork(ticketQ, queryClient.getQueryData<WorkResponse>(queryKeys.work(ticketQ))),
-    enabled: !epicBoard && (ticketHas || ticketCanceled),
+    enabled: !epicLayout && (ticketHas || ticketCanceled),
   });
   const set = (patch: Record<string, string | undefined>) => {
     const next = new URLSearchParams(params);
@@ -188,15 +188,6 @@ export function Work() {
     setParams(withWorkFilter(params, f), { state: SETTLED });
   };
   const data: WorkResponse | undefined = query.data;
-  const remaining =
-    data?.preview && data.board_counts
-      ? data.board_counts.inbox +
-        data.board_counts.planning +
-        data.board_counts.ready +
-        data.board_counts.progress +
-        data.board_counts.review -
-        data.items.length
-      : 0;
   const ticketData = ticketHas || ticketCanceled ? (ticketQuery.data ?? data) : data;
   const scopeEpics = baseQuery.data?.epics ?? data?.epics ?? [];
   const noProjects = useNoProjects();
@@ -251,7 +242,7 @@ export function Work() {
       <QueryState query={query} skeleton={<WorkSkeleton layout={layout} />}>
         {(d) => (
           <>
-            {epicBoard ? (
+            {epicLayout && layout !== 'timeline' ? (
               <div className="card pad workpanel" aria-label="Epics" data-card="epics">
                 <div className="epicpanel-head">
                   <h2>Epics · {d.epics.length + (d.no_epic?.length ?? 0)}</h2>
@@ -262,11 +253,17 @@ export function Work() {
                     Showing {d.epics.length} of {baseQuery.data.epics.length} epics.
                   </p>
                 )}
-                <NoEpicGroups groups={d.no_epic ?? []} />
-                <EpicBoard epics={d.epics} />
+                {layout === 'board' ? (
+                  <>
+                    <NoEpicGroups groups={d.no_epic ?? []} />
+                    <EpicBoard epics={d.epics} />
+                  </>
+                ) : (
+                  <EpicListLayout epics={d.epics} noEpic={d.no_epic} />
+                )}
               </div>
             ) : (
-              layout !== 'timeline' &&
+              layout === 'map' &&
               (d.preview ? (
                 <div className="card pad workpanel" aria-label="Epics" data-card="epics">
                   <Skeleton lines={1} delayMs={0} label="Loading epics" />
@@ -290,7 +287,7 @@ export function Work() {
               ))
             )}
             {label && layout !== 'timeline' && <LabelCallout label={label} />}
-            {!epicBoard && layout !== 'timeline' && (
+            {layout === 'map' && (
               <section className="card pad workpanel" data-tickets-panel="" aria-label="Tickets">
                 <div className="ticketpanel-head">
                   <h2>
@@ -336,9 +333,6 @@ export function Work() {
                     ))}
                   </span>
                 </div>
-                {layout === 'list' && (
-                  <ListLayout items={(ticketData ?? d).items} remaining={remaining} />
-                )}
                 {layout === 'map' && (
                   <MapLayout
                     data={{ ...(ticketData ?? d), epics: scopeEpics }}
@@ -348,7 +342,13 @@ export function Work() {
               </section>
             )}
             {layout === 'timeline' && (
-              <TimelineLayout timeline={d.timeline} epic={epic} label={label} />
+              <TimelineLayout
+                timeline={d.timeline}
+                epics={d.epics}
+                noEpic={d.no_epic}
+                epic={epic}
+                label={label}
+              />
             )}
           </>
         )}

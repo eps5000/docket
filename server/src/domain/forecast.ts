@@ -43,6 +43,7 @@ import {
   type Forecast,
   type Status,
   type Timeline,
+  type WorkResponse,
 } from '@docket/shared';
 import type { ForecastService, ReadContext, ServiceDeps } from './contracts.js';
 import { compareIds } from './links.js';
@@ -553,7 +554,7 @@ export function createForecastService(deps: ServiceDeps): ForecastService {
   const tz = () => deps.config.tz;
 
   return {
-    timeline(r, input): Timeline {
+    timeline(r, input, work?: WorkResponse): Timeline {
       const sql = r.db.sqlite;
       const zone = tz();
       const today = localDay(r.now, zone);
@@ -569,25 +570,45 @@ export function createForecastService(deps: ServiceDeps): ForecastService {
             ).map((x) => x.item_id),
           )
         : null;
-      // Tickets in scope; archived and canceled items leave the timeline (UI_SPEC §6.2.4, §6.3).
+      // The epic-level request uses the Work projection as its exact membership
+      // source, so label and chip filters cannot leave ticket rows behind.
+      const epicIds = input.level === 'epics' ? new Set(work?.epics.map((e) => e.id) ?? []) : null;
+      // Archived and canceled items leave the timeline (UI_SPEC §6.2.4, §6.3).
       const tickets = (
         sql
           .prepare(
-            `SELECT * FROM items WHERE type <> 'Epic' AND status <> 'canceled' AND archived_at IS NULL
+            `SELECT * FROM items WHERE type ${epicIds ? '=' : '<>'} 'Epic' AND status <> 'canceled' AND archived_at IS NULL
              AND project_key IN (SELECT value FROM json_each(?))`,
           )
           .all(JSON.stringify(projects)) as ItemRow[]
-      ).filter(
-        (i) => (!input.epic || i.epic_id === input.epic) && (!labelled || labelled.has(i.id)),
+      ).filter((i) =>
+        epicIds
+          ? epicIds.has(i.id)
+          : (!input.epic || i.epic_id === input.epic) && (!labelled || labelled.has(i.id)),
       );
-      const dated = tickets.filter((i) => i.planned_start !== null || i.planned_end !== null);
+      const dated = epicIds
+        ? tickets
+        : tickets.filter((i) => i.planned_start !== null || i.planned_end !== null);
       const undated = tickets
-        .filter((i) => i.planned_start === null && i.planned_end === null && OPEN.has(i.status))
+        .filter(
+          (i) =>
+            i.planned_start === null && i.planned_end === null && (epicIds || OPEN.has(i.status)),
+        )
         .map((i) => i.id)
         .sort(compareIds);
 
       const index = new BlockIndex(r.db);
-      const blockerIds = new Set(dated.flatMap((i) => index.state(i.id).blocked_by));
+      const blockersFor = (id: string) =>
+        epicIds
+          ? [
+              ...new Set(
+                work?.epic_links
+                  ?.filter((edge) => !edge.cleared && edge.to === id)
+                  .map((edge) => edge.from) ?? [],
+              ),
+            ]
+          : index.state(id).blocked_by;
+      const blockerIds = new Set(dated.flatMap((i) => blockersFor(i.id)));
       const ends = new Map(
         (
           sql
@@ -629,12 +650,20 @@ export function createForecastService(deps: ServiceDeps): ForecastService {
       const rows: Timeline['rows'] = dated
         .sort(
           (a, b) =>
-            (a.planned_start ?? a.planned_end!).localeCompare(b.planned_start ?? b.planned_end!) ||
-            compareIds(a.id, b.id),
+            (a.planned_start ?? a.planned_end ?? '').localeCompare(
+              b.planned_start ?? b.planned_end ?? '',
+            ) || compareIds(a.id, b.id),
         )
         .map((i) => {
           const state = index.state(i.id);
-          const risky = new Set(dateRiskBlockers(index, i, plannedEnd));
+          const risky = epicIds
+            ? new Set(
+                blockersFor(i.id).filter(
+                  (id) =>
+                    !!i.planned_start && !!plannedEnd(id) && plannedEnd(id)! > i.planned_start!,
+                ),
+              )
+            : new Set(dateRiskBlockers(index, i, plannedEnd));
           const a = actual(i);
           return {
             id: i.id,
@@ -642,20 +671,41 @@ export function createForecastService(deps: ServiceDeps): ForecastService {
             type: i.type,
             project: i.project_key,
             status: i.status,
-            blocked: state.blocked,
+            blocked: epicIds ? blockersFor(i.id).length > 0 : state.blocked,
             planned_start: i.planned_start,
             planned_end: i.planned_end,
             dates_set_by: i.dates_set_by,
             actual_start: a.start,
             actual_end: a.end,
             overdue: OPEN.has(i.status) && i.planned_end !== null && i.planned_end < today,
-            blockers: state.blocked_by.map((b) => ({
+            blockers: blockersFor(i.id).map((b) => ({
               id: b,
               planned_end: plannedEnd(b),
               risky: risky.has(b),
             })),
           };
         });
+
+      if (epicIds) {
+        for (const group of work?.no_epic ?? []) {
+          rows.push({
+            id: `no-epic:${group.project}`,
+            title: `No epic · ${group.project}`,
+            type: 'Epic',
+            project: group.project,
+            status: 'inbox',
+            blocked: false,
+            planned_start: null,
+            planned_end: null,
+            dates_set_by: null,
+            actual_start: null,
+            actual_end: null,
+            overdue: false,
+            blockers: [],
+          });
+          undated.push(`no-epic:${group.project}`);
+        }
+      }
 
       const forecasts = projects.map((project) => ({
         project,
