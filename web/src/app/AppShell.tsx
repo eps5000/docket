@@ -188,6 +188,7 @@ export function AppShell() {
         </div>
         {advisorOpen && scope !== 'all' && (
           <AdvisorPanel
+            key={scope}
             projectKey={scope}
             focusMessageId={focusMessageId}
             onClose={() => setAdvisorOpen(false)}

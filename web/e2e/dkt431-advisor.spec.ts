@@ -21,6 +21,15 @@ test('project Advisor persists across pages, saves dated memory, and opens a lin
   await panel.getByLabel('Date').fill('2026-12-12');
   await panel.getByRole('button', { name: 'Save memory' }).click();
   await expect(panel.getByText(/RCP-1 needs review/)).toBeVisible();
+  await panel.getByRole('button', { name: /Edit: RCP-1 needs review/ }).click();
+  await panel.getByRole('textbox', { name: 'Fact' }).fill('RCP-1 review corrected');
+  await panel.getByRole('textbox', { name: 'Source' }).fill('owner correction');
+  await panel.getByLabel('Date').fill('2026-12-11');
+  await panel.getByRole('button', { name: 'Save memory' }).click();
+  await panel.getByRole('tab', { name: 'Chat' }).click();
+  await panel.getByRole('tab', { name: 'Memory' }).click();
+  await expect(panel.getByText('RCP-1 review corrected')).toBeVisible();
+  await expect(panel.getByText('owner correction · 2026-12-11')).toBeVisible();
   await page.getByRole('link', { name: 'Roadmap' }).click();
   await expect(panel).toBeVisible();
   await expect(panel.getByRole('tab', { name: 'Memory' })).toHaveAttribute('aria-selected', 'true');

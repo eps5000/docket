@@ -49,6 +49,8 @@ import {
  * install-shell.test.ts and push-root.test.ts).
  */
 const B2_ROUTES: readonly RouteId[] = [
+  'advisorMemory.get',
+  'advisorMemory.save',
   'workers.machines',
   'workers.createMachine',
   'workers.updateMachine',
