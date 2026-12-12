@@ -1,5 +1,5 @@
-import { isAbsolute, relative, resolve, sep } from 'node:path';
-import { realpathSync } from 'node:fs';
+import { isAbsolute, join, parse, relative, resolve, sep } from 'node:path';
+import { lstatSync, realpathSync } from 'node:fs';
 
 const readKinds = new Set(['read', 'search', 'think']);
 const permittedKinds = new Set([
@@ -17,32 +17,28 @@ const permittedKinds = new Set([
 function inside(path, cwd) {
   if (typeof path !== 'string' || !isAbsolute(path)) return false;
   if (path.split(/[\\/]/).includes('..')) return false;
-  let target = resolve(path);
-  const missing = [];
-  while (true) {
+  const target = resolve(path);
+  const root = resolve(cwd);
+  const remainder = relative(root, target);
+  if (remainder === '..' || remainder.startsWith(`..${sep}`) || isAbsolute(remainder)) return false;
+  const volumeRoot = parse(target).root;
+  let current = volumeRoot;
+  let missing = false;
+  for (const segment of target.slice(volumeRoot.length).split(sep).filter(Boolean)) {
+    current = join(current, segment);
+    if (missing) continue;
     try {
-      target = realpathSync(target);
-      break;
+      const stat = lstatSync(current);
+      if (stat.isSymbolicLink()) return false;
+      const actual = realpathSync.native(current);
+      const normalize = (value) => (process.platform === 'win32' ? value.toLowerCase() : value);
+      if (normalize(actual) !== normalize(current)) return false;
     } catch (error) {
       if (error.code !== 'ENOENT') return false;
-      const parent = resolve(target, '..');
-      if (parent === target) return false;
-      missing.unshift(target.slice(parent.length + (parent.endsWith(sep) ? 0 : 1)));
-      target = parent;
+      missing = true;
     }
   }
-  target = resolve(target, ...missing);
-  let root;
-  try {
-    root = realpathSync(cwd);
-  } catch {
-    return false;
-  }
-  const remainder = relative(root, target);
-  return (
-    remainder === '' ||
-    (remainder !== '..' && !remainder.startsWith(`..${sep}`) && !isAbsolute(remainder))
-  );
+  return true;
 }
 
 export function allowsPermission(access, params, cwd) {

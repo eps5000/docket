@@ -173,7 +173,8 @@ export function createRunner(options) {
       };
       const mcpServers = [entry.bridge.mcpServer];
       const savedSession = sessionState[turn.chat_id];
-      let sessionModes = null;
+      let sessionModes = entry.modes || savedSession?.modes || null;
+      let normalModeId = entry.normalModeId || savedSession?.normalModeId || null;
       const previous =
         turn.agent_session_id &&
         turn.session_agent === turn.agent &&
@@ -184,7 +185,7 @@ export function createRunner(options) {
         sessionId = turn.agent_session_id;
         try {
           const loaded = await entry.agent.loadSession({ sessionId, cwd, mcpServers });
-          sessionModes = loaded.modes;
+          if (loaded.modes) sessionModes = loaded.modes;
         } catch {
           sessionId = null;
         }
@@ -198,18 +199,29 @@ export function createRunner(options) {
         }
         const created = await entry.agent.newSession({ cwd, mcpServers });
         sessionId = created.sessionId;
-        sessionModes = created.modes;
+        sessionModes = created.modes || null;
+        const readModeId = readOnlyMode(sessionModes);
+        normalModeId =
+          sessionModes?.currentModeId === readModeId
+            ? sessionModes?.availableModes?.find(({ id }) => id !== readModeId)?.id || null
+            : sessionModes?.currentModeId || null;
+        entry.appliedModeId = sessionModes?.currentModeId || null;
         sessionState[turn.chat_id] = {
           id: sessionId,
           agent: turn.agent,
           createdAt: clock.now(),
           cost: null,
+          modes: sessionModes,
+          normalModeId,
         };
         saveState();
       }
-      if (turn.access === 'read') {
-        const modeId = readOnlyMode(sessionModes);
-        if (modeId) await entry.agent.setMode(sessionId, modeId);
+      entry.modes = sessionModes;
+      entry.normalModeId = normalModeId;
+      const modeId = turn.access === 'read' ? readOnlyMode(sessionModes) : normalModeId;
+      if (modeId && entry.appliedModeId !== modeId) {
+        await entry.agent.setMode(sessionId, modeId);
+        entry.appliedModeId = modeId;
       }
       await entry.bridge.ready?.();
       await retry(() =>

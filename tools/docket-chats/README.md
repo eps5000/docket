@@ -25,7 +25,7 @@ To add any ACP agent, add a unique name, its ACP start `command` and optional `a
 
 The project chat setting chooses `full` access in the chat worktree or `read` access. Read access rejects edit and command permission requests and chooses an offered read-only agent mode. ACP permission replies are a policy signal to the agent; OS isolation is outside ACP, so run only agents you trust under your own user account.
 
-Permission requests need a recognized kind and explicit worktree locations; requests without a proved in-worktree path are rejected. The runner updates policy on each turn even when an ACP process is reused. It stops agent process trees when they go idle or fail to initialize.
+Permission requests need a recognized kind and explicit worktree locations; requests without a proved in-worktree path are rejected. Any link or Windows junction in a requested path is rejected, including one that currently points inside the worktree. The runner updates policy and selects the offered mode on each turn even when an ACP process is reused and `session/load` omits mode choices. It stops agent process trees when they go idle or fail to initialize.
 
 ## Launch
 
