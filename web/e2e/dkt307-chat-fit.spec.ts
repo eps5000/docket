@@ -117,6 +117,10 @@ for (const header of ['long', 'short'] as const) {
     );
     await log.focus();
     await expect(log).toBeFocused();
+    const pageScroll = await page.evaluate(() => window.scrollY);
+    await log.press('End');
+    await expect.poll(() => log.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
+    expect(await page.evaluate(() => window.scrollY)).toBe(pageScroll);
     await expectAxeClean(page, `${header} epic chat at 1440x900`);
     expect(remote, `${header} epic chat remote requests`).toEqual([]);
   });
