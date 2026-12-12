@@ -55,3 +55,20 @@ it('shows each ticket action above the epic tabs and hides an empty roll-up', ()
   );
   expect(screen.queryByRole('region', { name: 'Across its tickets' })).toBeNull();
 });
+
+it('shows one new chat reply in the epic roll-up and clears it when read', () => {
+  const view = render(
+    <MemoryRouter>
+      <EpicRollup rollup={{ rows: [] }} unreadReplies={1} epicId="TST-1" />
+    </MemoryRouter>,
+  );
+  expect(screen.getByRole('link', { name: 'Chat · 1 new reply' }).getAttribute('href')).toBe(
+    '/items/TST-1?tab=chat',
+  );
+  view.rerender(
+    <MemoryRouter>
+      <EpicRollup rollup={{ rows: [] }} unreadReplies={0} epicId="TST-1" />
+    </MemoryRouter>,
+  );
+  expect(screen.queryByRole('link', { name: /new reply/ })).toBeNull();
+});

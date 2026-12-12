@@ -158,7 +158,13 @@ export const API_COMPATIBILITY_HISTORY: readonly {
   },
   {
     version: 1,
-    digest: '839a379fab9c25767c4686071fa31b8860bd989c78ebf3cadf797340646c95e2',
+    digest: 'e30b87635f7672b8d9d8957b9326af61921bcfe1b4039e63e804a181047f47ae',
+    compatible_reason:
+      'DKT-434 adds a lightweight chat status read and owner agent and read-marker mutations. Existing chat requests keep their meaning; older clients do not call the new routes.',
+  },
+  {
+    version: 1,
+    digest: '58df8277e7abf7813f9349ff1d586da796cd72246a25807cb82043814140f80b',
     compatible_reason:
       'DKT-406 adds an optional stalled string to Roadmap rows and a stalled_chain problem kind. The epic roll-up stalled member was already optional. Existing owner actions, badge counts and older route fields retain their meaning.',
   },

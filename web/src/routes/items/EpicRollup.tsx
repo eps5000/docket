@@ -23,22 +23,33 @@ const groups: { title: string; accept: (row: EpicRollupRow) => boolean }[] = [
 /** One ticket action per row; the action itself remains on the ticket page. */
 export function EpicRollup({
   rollup,
+  unreadReplies = 0,
+  epicId,
 }: {
   rollup: Pick<EpicRollupData, 'rows' | 'stalled'> | undefined;
+  unreadReplies?: number;
+  epicId?: string;
 }) {
-  if (!rollup?.rows.length && !rollup?.stalled) return null;
+  if (!rollup?.rows.length && !rollup?.stalled && !unreadReplies) return null;
   return (
     <section aria-label="Across its tickets" id="across-tickets" className="epic-rollup">
       <Card padded>
         <h2>Across its tickets</h2>
-        {rollup.stalled && (
+        {rollup?.stalled && (
           <p className="chip c-bad" data-epic-stalled="">
             {rollup.stalled}
           </p>
         )}
         <div className="kit-scroll-region" role="region" aria-label="Ticket oversight" tabIndex={0}>
+          {!!unreadReplies && epicId && (
+            <p className="epic-rollup-chat-line">
+              <Link to={`/items/${encodeURIComponent(epicId)}?tab=chat`}>
+                Chat · {unreadReplies} new {unreadReplies === 1 ? 'reply' : 'replies'}
+              </Link>
+            </p>
+          )}
           {groups.map((group) => {
-            const rows = rollup.rows.filter(group.accept);
+            const rows = rollup?.rows.filter(group.accept) ?? [];
             if (!rows.length) return null;
             return (
               <div className="epic-rollup-group" key={group.title}>

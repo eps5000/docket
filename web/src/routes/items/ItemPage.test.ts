@@ -31,4 +31,15 @@ describe('epic Chat tab', () => {
     expect(itemTabs('epic').some((tab) => tab.key === 'chat')).toBe(true);
     expect(itemTabs('ticket').some((tab) => tab.key === 'chat')).toBe(false);
   });
+  it('shows an accessible unread dot only on an epic Chat tab', () => {
+    expect(
+      itemTabs('epic', undefined, { unreadReplies: 1 }).find((tab) => tab.key === 'chat')?.dot,
+    ).toEqual({ tone: 'info', text: '1 new reply' });
+    expect(
+      itemTabs('epic', undefined, { unreadReplies: 0 }).find((tab) => tab.key === 'chat')?.dot,
+    ).toBeUndefined();
+    expect(
+      itemTabs('ticket', undefined, { unreadReplies: 1 }).some((tab) => tab.key === 'chat'),
+    ).toBe(false);
+  });
 });
