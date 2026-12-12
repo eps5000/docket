@@ -6,8 +6,9 @@ import { ORIGIN, createTestServer, parseSetCookies, type TestServer } from './ha
 
 let s: TestServer;
 let sequence = 0;
+const HOST_KEY = 'dkt436_host_capability_1234567890123456';
 beforeEach(() => {
-  s = createTestServer();
+  s = createTestServer({ env: { DOCKET_HOST_RECEIPT_KEY: HOST_KEY } });
   loadSampleSeed(s.runtime.db, { now: s.clock.now(), docsDir: s.runtime.config.paths.docs });
   sequence = 0;
 });
@@ -60,6 +61,18 @@ async function owner(method: string, path: string, body?: unknown) {
   });
   return { status: response.status, body: (await response.json()) as Record<string, any> }; // eslint-disable-line @typescript-eslint/no-explicit-any
 }
+async function host(path: string, body: object, lease?: string) {
+  const response = await s.request(path, {
+    method: 'POST',
+    headers: {
+      'x-docket-host-capability': HOST_KEY,
+      ...(lease ? { 'x-docket-turn-lease': lease } : {}),
+      'content-type': 'application/json',
+    },
+    body: JSON.stringify(body),
+  });
+  return { status: response.status, body: (await response.json()) as Record<string, any> }; // eslint-disable-line @typescript-eslint/no-explicit-any
+}
 const startPlanning = (id: string) =>
   owner('POST', `/api/items/${id}/planning-request`, { expected_version: version(id) });
 const readChat = (id: string) => owner('GET', `/api/items/${id}/chat`);
@@ -106,6 +119,24 @@ describe('DKT-436 hosted epic leads', () => {
     ).toBe('planning');
   });
 
+  it('uses the current role if an old queued turn is claimed after the epic reaches Ready', async () => {
+    enableChats();
+    const id = epic();
+    expect((await startPlanning(id)).status).toBe(200);
+    const turn = sql().prepare('SELECT id FROM chat_turns WHERE chat_id = ?').get(`ch_e_${id}`) as {
+      id: string;
+    };
+    sql().prepare("UPDATE items SET status = 'ready' WHERE id = ?").run(id);
+    const claim = await host(`/agent/chats/turns/${turn.id}/claim`, {
+      idempotency_key: 'dkt436-late-claim',
+    });
+    expect(claim.status).toBe(200);
+    expect(claim.body.role).toBe('producer');
+    expect((await readChat(id)).body.messages.map((m: { body: string }) => m.body)).toContain(
+      'The producer is now leading this chat.',
+    );
+  });
+
   it('derives the role from phase, refuses terminal epic messages, restores on reopen and shows a role-change line on the next turn', async () => {
     const id = epic();
     expect((await send(id)).status).toBe(200);
@@ -121,7 +152,11 @@ describe('DKT-436 hosted epic leads', () => {
     );
     for (const terminal of ['done', 'canceled']) {
       sql().prepare('UPDATE items SET status = ? WHERE id = ?').run(terminal, id);
-      expect((await send(id)).status).toBe(409);
+      const refused = await send(id);
+      expect(refused.status).toBe(409);
+      expect(refused.body.error.message).toContain(
+        `This epic is ${terminal}; its chat is read-only.`,
+      );
       expect((await readChat(id)).body.chat.role).toBe('producer');
       sql().prepare('UPDATE items SET status = ? WHERE id = ?').run('planning', id);
       expect((await send(id)).status).toBe(200);
@@ -139,11 +174,26 @@ describe('DKT-436 hosted epic leads', () => {
       { actor: OWNER_ACTOR, operation: 'test.turn', args: {} },
       (w) => queueTurn(w, `ch_e_${id}`, { type: 'planning_request' }),
     ).result;
-    // The fake ACP agent uses the MCP bridge session registered by its hosted turn.
+    // The fake runner registers the fake ACP agent's bridge session.
     const session = 'dkt436-planner-session';
-    sql()
-      .prepare("UPDATE chat_turns SET state = 'running', mcp_session_id = ? WHERE id = ?")
-      .run(session, turn.id);
+    const plannerClaim = await host(`/agent/chats/turns/${turn.id}/claim`, {
+      idempotency_key: 'dkt436-planner-claim',
+    });
+    expect(plannerClaim.status).toBe(200);
+    const plannerLease = plannerClaim.body.lease_token as string;
+    expect(
+      (
+        await host(
+          `/agent/chats/turns/${turn.id}/session`,
+          {
+            mcp_session_id: session,
+            agent_session_id: 'acp-planner',
+            agent: 'codex',
+          },
+          plannerLease,
+        )
+      ).status,
+    ).toBe(200);
     const actor: Actor = {
       kind: 'agent',
       client: 'codex',
@@ -167,10 +217,27 @@ describe('DKT-436 hosted epic leads', () => {
         .prepare('SELECT parent_run_id, session_id FROM runs WHERE id = ?')
         .get(child.run_id) as object,
     ).toMatchObject({ parent_run_id: lead.run_id, session_id: session });
+    const tagged = sql()
+      .prepare(
+        "SELECT data FROM events WHERE type = 'claim.granted' AND item_id = ? ORDER BY seq DESC LIMIT 1",
+      )
+      .get(id) as { data: string };
+    expect(JSON.parse(tagged.data).chat_turn).toBe(turn.id);
+    expect(
+      (
+        await host(
+          `/agent/chats/turns/${turn.id}/finish`,
+          {
+            outcome: 'ok',
+            idempotency_key: 'dkt436-planner-finish',
+          },
+          plannerLease,
+        )
+      ).status,
+    ).toBe(200);
     sql()
       .prepare("UPDATE runs SET state = 'finished' WHERE id IN (?, ?)")
       .run(lead.run_id, child.run_id);
-    sql().prepare("UPDATE chat_turns SET state = 'done' WHERE id = ?").run(turn.id);
     sql().prepare("UPDATE items SET status = 'ready' WHERE id = ?").run(id);
     s.runtime.write.run({ actor: OWNER_ACTOR, operation: 'test.producer-turn', args: {} }, (w) =>
       queueTurn(w, `ch_e_${id}`, { type: 'owner_message', message_id: 'cm_test' }),
@@ -179,9 +246,23 @@ describe('DKT-436 hosted epic leads', () => {
       .prepare("SELECT id FROM chat_turns WHERE chat_id = ? AND state = 'queued'")
       .get(`ch_e_${id}`) as { id: string };
     const producerSession = 'dkt436-producer-session';
-    sql()
-      .prepare("UPDATE chat_turns SET state = 'running', mcp_session_id = ? WHERE id = ?")
-      .run(producerSession, producerTurn.id);
+    const producerClaim = await host(`/agent/chats/turns/${producerTurn.id}/claim`, {
+      idempotency_key: 'dkt436-producer-claim',
+    });
+    expect(producerClaim.status).toBe(200);
+    expect(
+      (
+        await host(
+          `/agent/chats/turns/${producerTurn.id}/session`,
+          {
+            mcp_session_id: producerSession,
+            agent_session_id: 'acp-producer',
+            agent: 'codex',
+          },
+          producerClaim.body.lease_token as string,
+        )
+      ).status,
+    ).toBe(200);
     const producer = s.runtime.write.run(
       {
         actor: {

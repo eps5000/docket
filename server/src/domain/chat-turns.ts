@@ -5,6 +5,7 @@ import type { ReadContext } from './contracts.js';
 import { registerChatSession, unregisterChatSession, type WriteContext } from './write.js';
 import { newId } from './ids.js';
 import { sanitizeAgentText, type ChatRow, type ChatTurn } from './chats.js';
+import { epicChatPhase, syncEpicChatRole } from './chat-leads.js';
 
 const LEASE_MS = 10 * 60_000;
 const MAX_OUTPUT_BYTES = 32 * 1024;
@@ -69,7 +70,7 @@ function ensureChat(w: WriteContext, id: string): ChatRow {
     projectKey = item.project_key;
     settingsRow({ db: w.db, actor: w.actor, now: w.now }, projectKey);
     itemId = item.id;
-    role = ['inbox', 'planning'].includes(item.status) ? 'planner' : 'producer';
+    role = epicChatPhase(w.db, item.id).role;
   }
   w.insert('chats', {
     id,
@@ -187,7 +188,7 @@ export function queueTurn(
   options: { agent?: string | null; model?: string | null } = {},
 ): TurnRow {
   const existed = !!w.db.sqlite.prepare('SELECT 1 FROM chats WHERE id = ?').get(chatId);
-  const row = ensureChat(w, chatId);
+  const row = syncEpicChatRole(w, ensureChat(w, chatId));
   const queued = w.db.sqlite
     .prepare("SELECT * FROM chat_turns WHERE chat_id = ? AND state = 'queued'")
     .get(chatId) as TurnRow | undefined;
@@ -358,7 +359,7 @@ export const chatTurnsService = {
             project_key: row.project_key,
             scope: row.scope,
             item_id: row.item_id,
-            role: row.role,
+            role: row.item_id ? epicChatPhase(r.db, row.item_id).role : row.role,
             trigger: JSON.parse(row.trigger_json),
             agent: row.chosen_agent,
             model: row.chosen_model,
@@ -370,7 +371,7 @@ export const chatTurnsService = {
   },
   claim(w: WriteContext, id: string) {
     const old = turn(w, id);
-    const parent = chat(w, old.chat_id);
+    const parent = syncEpicChatRole(w, chat(w, old.chat_id));
     if (
       old.state !== 'queued' &&
       !(old.state === 'waiting' && old.reset_at && old.reset_at <= w.now)
