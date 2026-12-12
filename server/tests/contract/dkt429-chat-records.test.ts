@@ -223,6 +223,20 @@ describe('DKT-429 chat record tagging and provenance', () => {
     );
   });
 
+  it('keeps a finished no-output turn card after a newer turn starts', () => {
+    const source = runningChat();
+    d.sql.prepare('UPDATE chat_messages SET turn_id = NULL WHERE id = ?').run(source.message);
+    const item = d.write(d.agent('codex'), (w, s) => s.items.create(w, {
+      project: 'TST', type: 'Implementation', title: 'Finished event work',
+      priority: 2, status: 'planning',
+    }));
+    d.sql.prepare("UPDATE chat_turns SET state = 'done' WHERE id = ?").run(source.turn);
+    d.write(OWNER_ACTOR, (w, s) => s.chats.send(w, 'ch_a_TST', 'A newer turn.', 1));
+    expect(d.services.chats.advisor(d.read(OWNER_ACTOR), 'TST').cards).toEqual(
+      expect.arrayContaining([expect.objectContaining({ record_id: item.id, turn_id: source.turn })]),
+    );
+  });
+
   it('links records in another authorised project from the same chat turn', () => {
     addProject(d, 'OTH');
     const source = runningChat();
@@ -276,6 +290,32 @@ describe('DKT-429 chat record tagging and provenance', () => {
     expect(next.cards_next_after).toBeNull();
   });
 
+  it('returns one card for a record changed across card cursor pages', () => {
+    runningChat();
+    let item = d.write(d.agent('codex'), (w, s) => s.items.create(w, {
+      project: 'TST', type: 'Implementation', title: 'Repeated work',
+      priority: 2, status: 'planning',
+    }));
+    for (let i = 0; i < 55; i++) {
+      item = d.write(d.agent('codex'), (w, s) => s.items.update(w, {
+        id: item.id, expected_version: item.version, title: `Repeated work ${i}`,
+      } as never));
+    }
+    const first = d.services.chats.advisor(d.read(OWNER_ACTOR), 'TST');
+    const next = first.cards_next_after
+      ? d.services.chats.messages(d.read(OWNER_ACTOR), 'ch_a_TST', undefined, first.cards_next_after)
+      : { cards: [] };
+    expect([...first.cards, ...next.cards].filter((card) => card.record_id === item.id)).toHaveLength(1);
+    expect(first.cards_next_after).toBeNull();
+  });
+
+  it('uses an indexed chat card lookup independent of unrelated events', () => {
+    const plan = d.sql.prepare(
+      'EXPLAIN QUERY PLAN SELECT event_seq FROM chat_record_events WHERE chat_id = ? AND event_seq > ? ORDER BY event_seq LIMIT 51',
+    ).all('ch_a_TST', 0) as { detail: string }[];
+    expect(plan.some((row) => row.detail.includes('chat_record_events_chat_seq'))).toBe(true);
+  });
+
   it('does no chat-turn SQL lookup for an agent write outside a chat', () => {
     const prepare = vi.spyOn(d.sql, 'prepare');
     d.write(d.agent('codex'), (w, s) =>
@@ -290,6 +330,20 @@ describe('DKT-429 chat record tagging and provenance', () => {
     const chatLookups = prepare.mock.calls.filter(
       ([sql]) => typeof sql === 'string' && sql.includes('FROM chat_turns'),
     );
+    prepare.mockRestore();
+    expect(chatLookups).toHaveLength(0);
+  });
+
+  it('removes a stopped turn session from the hot-path gate', () => {
+    runningChat();
+    d.write(OWNER_ACTOR, (w, s) => s.chats.stop(w, 'ch_a_TST', 1));
+    const prepare = vi.spyOn(d.sql, 'prepare');
+    d.write(d.agent('codex'), (w, s) => s.items.create(w, {
+      project: 'TST', type: 'Implementation', title: 'After Stop',
+      priority: 2, status: 'planning',
+    }));
+    const chatLookups = prepare.mock.calls.filter(([sql]) =>
+      typeof sql === 'string' && sql.includes('FROM chat_turns'));
     prepare.mockRestore();
     expect(chatLookups).toHaveLength(0);
   });
@@ -334,9 +388,13 @@ describe('DKT-429 chat record tagging and provenance', () => {
     expect(readResponse.status).toBe(200);
     const read = (await readResponse.json()) as { items: Array<Record<string, unknown>> };
     expect(read.items.find((record) => record.id === ownerWords.id)).toMatchObject({
-      owner_words_via_chat: true,
-      chat_source_message_id: source.message,
-      chat_source_chat_id: 'ch_a_TST',
+      chat_provenance: {
+        kind: 'owner_words_via_chat',
+        message_id: source.message,
+        chat_id: 'ch_a_TST',
+        project: 'TST',
+        item_id: null,
+      },
     });
     const held = decisionHold(d.server.runtime.db, {
       item_id: item.id,

@@ -312,15 +312,16 @@ test.describe('Decisions on a label and in Settings', () => {
         version: 1,
         provenance: 'relayed',
         relayed_from: 'chat:cm_owner',
-        owner_words_via_chat: true,
-        chat_source_message_id: 'cm_owner',
-        chat_source_chat_id: 'ch_a_RCP',
+        chat_provenance: {
+          kind: 'owner_words_via_chat', message_id: 'cm_owner',
+          chat_id: 'ch_a_RCP', project: 'RCP', item_id: null,
+        },
       });
       await route.fulfill({ response, json: body });
     });
     await page.goto('/projects/RCP/decisions');
     const link = page.getByRole('link', { name: 'From your chat message' }).first();
-    await expect(link).toHaveAttribute('href', '/api/chats/ch_a_RCP/messages#cm_owner');
+    await expect(link).toHaveAttribute('href', '/projects/RCP/decisions?advisor=chat&message=cm_owner');
     await expectAxeClean(page, 'project Decisions chat provenance', {
       include: 'section[data-section="decisions"]',
     });
