@@ -195,7 +195,7 @@ export function AgentFiles() {
               <DefaultsTable
                 files={list.data.files.filter((f) => f.kind !== 'template')}
                 projects={projects}
-                customizedIn={list.data.customized_in}
+                customizedIn={list.data.customized_in ?? {}}
                 selected={file}
                 onOpen={openFile}
                 proposals={counts}
