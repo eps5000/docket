@@ -56,12 +56,18 @@ function baseVersion(repo: string, base: string) {
 export function verifyCompatibilityChanges(repo: string, base: string): string[] {
   const reachable = reachableSources(repo);
   const errors: string[] = [];
-  function check(changed: string[], version: number, read: (name: string) => string) {
+  function check(
+    changed: string[],
+    added: string[],
+    version: number,
+    read: (name: string) => string,
+    legacyMigration = false,
+  ) {
     const contractChanges = changed
       .filter((name) => name.startsWith('shared/src/'))
       .map((name) => name.slice('shared/src/'.length))
       .filter((name) => reachable.has(name));
-    const entryFiles = changed.filter(
+    const entryFiles = added.filter(
       (name) =>
         name.startsWith('shared/src/api/compatibility/') &&
         name.endsWith('.json') &&
@@ -88,6 +94,12 @@ export function verifyCompatibilityChanges(repo: string, base: string): string[]
         errors.push(`${entryFiles[index]} needs a compatible reason or version bump`);
       if (!Array.isArray(entry.sources) || entry.sources.length === 0)
         errors.push(`${entryFiles[index]} must name the sources it classifies`);
+      if (!legacyMigration && Array.isArray(entry.sources)) {
+        for (const source of entry.sources) {
+          if (!contractChanges.includes(source))
+            errors.push(`${entryFiles[index]} classifies unchanged ${source}`);
+        }
+      }
     }
   }
   const commits = git(repo, 'rev-list', '--reverse', `${base}..HEAD`).split('\n').filter(Boolean);
@@ -97,13 +109,21 @@ export function verifyCompatibilityChanges(repo: string, base: string): string[]
     const parent = parents[1]!;
     check(
       git(repo, 'diff', '--name-only', parent, commit, '--').split('\n').filter(Boolean),
+      git(repo, 'diff', '--diff-filter=A', '--name-only', parent, commit, '--')
+        .split('\n')
+        .filter(Boolean),
       baseVersion(repo, parent),
       (name) => git(repo, 'show', `${commit}:${name}`),
+      spawnSync('git', ['cat-file', '-e', `${parent}:shared/src/api/compatibility/history.json`], {
+        cwd: repo,
+        stdio: 'ignore',
+      }).status !== 0,
     );
   }
   // Catch tracked edits before commit as well. CI checks the complete commit range above.
   check(
     git(repo, 'diff', '--name-only', 'HEAD', '--').split('\n').filter(Boolean),
+    git(repo, 'diff', '--diff-filter=A', '--name-only', 'HEAD', '--').split('\n').filter(Boolean),
     baseVersion(repo, 'HEAD'),
     (name) => readFileSync(join(repo, name), 'utf8'),
   );
