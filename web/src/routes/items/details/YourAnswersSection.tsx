@@ -8,17 +8,14 @@ import { queryKeys } from '../../../lib/api';
 import { paths } from '../../../lib/paths';
 import { runOwnerMutation, showErrorToast } from '../../../lib/undo';
 
-type LatestAnswer = { question_id: string; question: string; answer: string };
-
 /** The newest answer stays visible after an agent reads it; older answers remain in Decisions. */
 export function YourAnswersSection({ data }: { data: ItemDetailResponse }) {
   const queryClient = useQueryClient();
   const [confirm, setConfirm] = useState(false);
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
-  // DKT-487 adds this optional read field. Older servers still return the unanswered item record.
-  const latest = (data as ItemDetailResponse & { latest_answer?: LatestAnswer | null })
-    .latest_answer;
+  // Older servers still return the unanswered item record.
+  const latest = data.latest_answer;
   const old = data.item.open_question;
   const answer =
     latest ??
