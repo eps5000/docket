@@ -6,8 +6,7 @@ import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { createBoxAdapter, sweepBoxes } from '../lib/workers/boxes.mjs';
-import { runBoxCleanup } from '../lib/workers/cleanup.mjs';
+import { createBoxAdapter } from '../lib/workers/boxes.mjs';
 
 const dispatch = { id: 'dp_test', item_id: 'DKT-1', project_key: 'DKT' };
 const machine = {
@@ -174,48 +173,6 @@ test('a timed-out create cleans every partial box and requeues after bounded att
   assert.equal(f.boxes.size, 0);
 });
 
-test('sweep deletes only recorded ended docket boxes, retains unknown and retries failed deletes', async () => {
-  const boxes = new Set(['docket-dp_ended', 'docket-dp_unknown', 'devbox-run-owner']);
-  let now = 0;
-  let fail = true;
-  const deleted = [];
-  const problems = [];
-  const args = {
-    providers: [
-      {
-        ...machine,
-        config: { ...machine.config, list: ['fake', 'list'], delete: ['fake', 'delete', '{name}'] },
-      },
-    ],
-    records: [
-      { dispatch_id: 'dp_ended', box_name: 'docket-dp_ended', state: 'ended', provider: 'fake' },
-    ],
-    clock: { now: () => now },
-    command: async (argv) => {
-      if (argv[1] === 'list') return [...boxes].join('\n');
-      if (argv[1] === 'delete') {
-        if (fail) throw new Error('delete unavailable');
-        boxes.delete(argv[2]);
-        deleted.push(argv[2]);
-      }
-    },
-    onProblem: async (problem) => problems.push(problem),
-  };
-  const first = await sweepBoxes(args);
-  assert.equal(first.unknown[0], 'docket-dp_unknown');
-  assert.equal(first.unknown_reason, 'Not started by Docket');
-  assert.equal(boxes.has('devbox-run-owner'), true);
-  assert.equal(deleted.length, 0);
-  now = 60 * 60_000 + 1;
-  await sweepBoxes(args);
-  assert.equal(problems[0].kind, 'dispatch_resources');
-  fail = false;
-  now += 10 * 60_000;
-  await sweepBoxes(args);
-  assert.deepEqual(deleted, ['docket-dp_ended']);
-  assert.equal(boxes.has('docket-dp_unknown'), true);
-});
-
 test('Namespace preset matches recorded pilot commands, price and three-slot cap', async () => {
   const providers = JSON.parse(
     await readFile(new URL('../providers.json', import.meta.url), 'utf8'),
@@ -228,47 +185,6 @@ test('Namespace preset matches recorded pilot commands, price and three-slot cap
   assert.ok(namespace.create.includes('45m'));
   assert.deepEqual(namespace.reach, ['devbox', 'configure-ssh', '{name}']);
   assert.deepEqual(namespace.delete, ['devbox', 'delete', '{name}', '--force']);
-});
-
-test('host cleanup inventories provider records and reports only an owned ended deletion', async () => {
-  const requests = [];
-  const commands = [];
-  const record = {
-    dispatch_id: 'dp_ended',
-    box_name: 'docket-dp_ended',
-    state: 'ended',
-    provider: 'fake',
-    box_observed_at: '2026-12-13T10:00:00.000Z',
-  };
-  const result = await runBoxCleanup({
-    hostCapability: 'host-key',
-    clock: { now: () => Date.parse('2026-12-13T10:30:00.000Z') },
-    command: async (args) => {
-      commands.push(args);
-      return args[1] === 'list' ? 'docket-dp_ended\ndocket-dp_unknown\nowner-devbox-run' : '';
-    },
-    fetchImpl: async (url, init) => {
-      requests.push({ url, init });
-      return new Response(
-        JSON.stringify(
-          init.method === 'POST' ? { accepted: true } : { providers: [machine], records: [record] },
-        ),
-        { status: 200 },
-      );
-    },
-  });
-  assert.deepEqual(result.deleted, ['docket-dp_ended']);
-  assert.deepEqual(result.unknown, ['docket-dp_unknown']);
-  assert.deepEqual(
-    commands.map((args) => args[1]),
-    ['list', 'delete'],
-  );
-  assert.equal(requests.length, 2);
-  assert.equal(requests[0].init.headers['x-docket-host-capability'], 'host-key');
-  const report = JSON.parse(requests[1].init.body);
-  assert.equal(report.box_name, 'docket-dp_ended');
-  assert.equal(report.event, 'deleted');
-  assert.equal(report.box_hours, 0.5);
 });
 
 test('fake provider commands create and delete only their local Docker container', async (t) => {

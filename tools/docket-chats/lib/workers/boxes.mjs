@@ -10,7 +10,6 @@ const exec = promisify(execFile);
 const safeDispatch = /^dp_[A-Za-z0-9_]+$/;
 const safeProvider = /^[A-Za-z0-9_-]{1,100}$/;
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-const failures = new Map();
 
 export class BoxRequeueError extends Error {
   constructor(reason) {
@@ -254,63 +253,3 @@ export function createBoxAdapter(config) {
   };
 }
 
-/** Lists only the provider's Docket prefix and requires an exact server record before delete. */
-export async function sweepBoxes({
-  providers,
-  records,
-  command = runCommand,
-  clock = { now: () => Date.now() },
-  onProblem = async () => {},
-}) {
-  const result = { deleted: [], unknown: [], unknown_reason: 'Not started by Docket', failed: [] };
-  const owned = new Map(records.map((record) => [`${record.provider}:${record.box_name}`, record]));
-  for (const machine of providers) {
-    const c = provider(machine);
-    const output = String(await command(c.list));
-    let names;
-    if (c.list.includes('json')) {
-      const start = output.indexOf('[');
-      if (start < 0) throw new Error('Box provider list is not JSON');
-      const listed = JSON.parse(output.slice(start));
-      if (!Array.isArray(listed)) throw new Error('Box provider list is not an array');
-      names = listed.map((box) => box?.name).filter((name) => typeof name === 'string');
-    } else
-      names = output
-        .split(/\r?\n/)
-        .map((line) => line.trim())
-        .filter(Boolean);
-    for (const name of names) {
-      if (!/^docket-dp_[A-Za-z0-9_]+$/.test(name)) continue;
-      const record = owned.get(`${c.provider}:${name}`);
-      if (!record) {
-        result.unknown.push(name);
-        continue;
-      }
-      if (record.state !== 'ended') continue;
-      const key = `${c.provider}:${name}`;
-      const failure = failures.get(key);
-      if (failure && clock.now() < failure.next) continue;
-      try {
-        await command(expand(c.delete, name));
-        failures.delete(key);
-        result.deleted.push(name);
-      } catch {
-        const first = failure?.first ?? clock.now();
-        const attempts = (failure?.attempts ?? 0) + 1;
-        failures.set(key, {
-          first,
-          attempts,
-          next: clock.now() + Math.min(10 * 60_000, 30_000 * 2 ** (attempts - 1)),
-        });
-        result.failed.push(name);
-        if (clock.now() - first >= 60 * 60_000)
-          await onProblem({
-            kind: 'dispatch_resources',
-            dispatch_id: record.dispatch_id,
-            box_name: name,
-          });
-      }
-    }
-  }
-  return result;
-}
