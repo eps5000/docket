@@ -4,7 +4,7 @@
  */
 import { join } from 'node:path';
 import type { EpicPick } from '@docket/shared';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { loadSampleSeed } from '../../src/db/seed/loader.js';
 import {
   bestReason,
@@ -562,12 +562,34 @@ describe('the indicator', () => {
     make('Task', 'External two', external, 'ready', 'EXT');
     blocks(external, local);
 
-    const work = d.services.views.work(d.read(OWNER), {
-      scope: 'TST',
-      layout: 'board',
-    } as Parameters<typeof d.services.views.work>[1]);
-    expect(work.epics.find((row) => row.id === mine)?.waits_on).toEqual([
-      { epic: external, title: 'External', tickets: 2 },
-    ]);
+    const prepare = vi.spyOn(d.sql, 'prepare');
+    const globalGraphReads = () =>
+      prepare.mock.calls.filter(([query]) =>
+        /SELECT i\.id, i\.project_key, i\.type, i\.title, i\.status/.test(query),
+      );
+    const work = () =>
+      d.services.views.work(d.read(OWNER), {
+        scope: 'TST',
+        layout: 'board',
+      } as Parameters<typeof d.services.views.work>[1]);
+    try {
+      expect(work().epics.find((row) => row.id === mine)?.waits_on).toEqual([
+        { epic: external, title: 'External', tickets: 2 },
+      ]);
+      expect(globalGraphReads()).toHaveLength(1);
+
+      prepare.mockClear();
+      work();
+      expect(globalGraphReads()).toHaveLength(0);
+
+      d.sql.prepare('UPDATE items SET title = ? WHERE id = ?').run('External changed', external);
+      prepare.mockClear();
+      expect(work().epics.find((row) => row.id === mine)?.waits_on).toEqual([
+        { epic: external, title: 'External changed', tickets: 2 },
+      ]);
+      expect(globalGraphReads()).toHaveLength(1);
+    } finally {
+      prepare.mockRestore();
+    }
   });
 });
