@@ -17,6 +17,15 @@ function workVersion(etag: string | null): string {
   return fields!.slice(1, 4).join(':');
 }
 
+type Timing = {
+  layout: number;
+  navigation: number;
+  workStart: number;
+  workTtfb: number;
+  workEnd: number;
+  scriptEnd: number;
+};
+
 test('Work board and list cold first layout stays under 1 s at canonical scale', async ({
   browser,
 }) => {
@@ -48,6 +57,7 @@ test('Work board and list cold first layout stays under 1 s at canonical scale',
     { name: 'list', path: '/work?layout=list' },
   ]) {
     const samples: number[] = [];
+    const timings: Timing[] = [];
     for (let round = 0; round < 7; round++) {
       const page = await context.newPage();
       if (injectedWorkDelay) {
@@ -63,12 +73,25 @@ test('Work board and list cold first layout stays under 1 s at canonical scale',
           (window as typeof window & { __workFirstLayout?: number }).__workFirstLayout !==
           undefined,
       );
-      samples.push(
-        await page.evaluate(
-          () => (window as typeof window & { __workFirstLayout: number }).__workFirstLayout,
-        ),
-      );
       const reply = await response;
+      const timing = await page.evaluate(() => {
+        const resources = performance.getEntriesByType('resource') as PerformanceResourceTiming[];
+        const work = resources.find((entry) => new URL(entry.name).pathname === '/api/work');
+        const scripts = resources.filter((entry) => entry.initiatorType === 'script');
+        const navigation = performance.getEntriesByType(
+          'navigation',
+        )[0] as PerformanceNavigationTiming;
+        return {
+          layout: (window as typeof window & { __workFirstLayout: number }).__workFirstLayout,
+          navigation: navigation?.responseEnd ?? -1,
+          workStart: work?.startTime ?? -1,
+          workTtfb: work ? work.responseStart - work.startTime : -1,
+          workEnd: work?.responseEnd ?? -1,
+          scriptEnd: Math.max(0, ...scripts.map((entry) => entry.responseEnd)),
+        };
+      });
+      samples.push(timing.layout);
+      timings.push(timing);
       const url = new URL(reply.url());
       expect(url.searchParams.get('level')).toBe('epics');
       expect(url.searchParams.has('first')).toBe(false);
@@ -80,6 +103,9 @@ test('Work board and list cold first layout stays under 1 s at canonical scale',
       await page.close();
     }
     distributions.push({ name, samples });
+    console.log(
+      `Work ${name} runner timing (ms; navigation/work start/Work TTFB/Work end/script end): ${JSON.stringify(timings.map(({ navigation, workStart, workTtfb, workEnd, scriptEnd }) => [navigation, workStart, workTtfb, workEnd, scriptEnd].map(Math.round)))}`,
+    );
   }
   await context.close();
   for (const { name, samples } of distributions) {
