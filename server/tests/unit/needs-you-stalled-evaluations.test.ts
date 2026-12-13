@@ -93,6 +93,20 @@ describe('DKT-478 Needs you stalled evaluations', () => {
     expect(evaluated).not.toContain(first);
   });
 
+  it('does not extend the clock expiry through repeated unrelated notes', () => {
+    seedStall();
+    expect(readStall()).toBeDefined();
+    d.clock.advance(20_000);
+    event('DKT-60', 'note.added', 'DKT');
+    expect(readStall()).toBeDefined();
+    d.clock.advance(20_000);
+    event('DKT-60', 'note.added', 'DKT');
+    vi.mocked(pageStates.pageWorkflowStates).mockClear();
+    expect(readStall()).toBeDefined();
+    const evaluated = vi.mocked(pageStates.pageWorkflowStates).mock.calls.flatMap(([, ids]) => ids);
+    expect(evaluated).toContain(first);
+  });
+
   it.each(['link', 'status', 'run', 'question', 'packet'] as const)(
     'clears a cached stall after a committed %s change',
     (change) => {

@@ -2082,7 +2082,9 @@ export function createViewsService(
               : undefined;
           cached = {
             seq,
-            expiresAt: nowMs + 30_000,
+            // Retain the original deadline across unrelated notes. Repeated
+            // notes must not keep a clock-dependent workflow state forever.
+            expiresAt: unrelatedNoteProject ? cached!.expiresAt : nowMs + 30_000,
             scopes: new Map(),
             ...(unrelatedNoteProject
               ? {
