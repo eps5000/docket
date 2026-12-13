@@ -90,6 +90,29 @@ const open = async (user: ReturnType<typeof userEvent.setup>) => {
 };
 
 describe('the answer dialog', () => {
+  it('opens a plain-text question with its context and sends the typed answer', async () => {
+    render(
+      <QueryClientProvider client={createAppQueryClient()}>
+        <QuestionAnswer
+          itemId="RCP-17"
+          questionId="q_1"
+          question="What should change?"
+          form={null}
+          agent="codex"
+          askedAt="2026-12-02T10:00:00.000Z"
+          buttonLabel="Answer codex on RCP-17"
+        />
+      </QueryClientProvider>,
+    );
+    const user = userEvent.setup();
+    const dialog = within(await open(user));
+    expect(dialog.getByText(/codex asked/)).toBeTruthy();
+    await user.type(dialog.getByRole('textbox', { name: 'Your answer' }), 'Change the order.');
+    await user.click(dialog.getByRole('button', { name: 'Send answer' }));
+    await waitFor(() =>
+      expect(bodies[0]).toMatchObject({ question_id: 'q_1', text: 'Change the order.' }),
+    );
+  });
   it('restores an edited epic-scoped grant and note after a page reload', async () => {
     const grant = {
       project: 'RCP',
