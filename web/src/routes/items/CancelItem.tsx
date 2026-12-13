@@ -132,7 +132,7 @@ export function CancelMenu({ data }: { data: ItemDetailResponse }) {
   );
 }
 
-function CancelConfirm({ data, onDone }: { data: ItemDetailResponse; onDone: () => void }) {
+export function CancelConfirm({ data, onDone }: { data: ItemDetailResponse; onDone: () => void }) {
   const { item } = data;
   const queryClient = useQueryClient();
   const keep = useRef<HTMLButtonElement>(null);

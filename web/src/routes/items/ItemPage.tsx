@@ -224,7 +224,7 @@ export function ItemPage() {
   return (
     <div className="itempage" data-item-page={id}>
       <ItemHeader id={id} data={data} />
-      {data && <AgentBar data={data} />}
+      {kind === 'ticket' && data && <AgentBar data={data} />}
       {data && <ItemBanners data={data} />}
       {kind === 'epic' && (
         <EpicRollup rollup={data?.rollup} unreadReplies={unreadReplies} epicId={id} />
