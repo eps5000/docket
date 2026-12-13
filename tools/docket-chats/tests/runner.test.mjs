@@ -361,7 +361,7 @@ test('claimed turns use ACP new/resume, stream bounded posts, usage, and idle cl
   assert.equal(events.find((e) => e.event === 'initialize').cwd, h.root);
   const outputs = h.posts.filter((p) => p.path?.endsWith('/output'));
   assert.ok(
-    outputs.some((p) => p.body.kind === 'line' && p.body.text.includes('used tool read_file')),
+    outputs.some((p) => p.body.kind === 'line' && p.body.text.includes('used tool Read file')),
   );
   assert.ok(outputs.some((p) => p.body.kind === 'text' && p.body.text.includes('Hello ')));
   assert.ok(outputs.filter((p) => p.path.includes('ct_1')).length >= 2);

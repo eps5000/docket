@@ -63,6 +63,7 @@ test('Claude and Codex pinned presets plus a user agent get ACP checks and heart
     ],
   );
   assert.ok(states.every(({ version }) => version === 'test-1'));
+  assert.equal(states[1].sign_in, 'Run codex login in PowerShell.');
   for (const path of ['0.jsonl', '1.jsonl', 'custom.jsonl'])
     assert.match(await readFile(join(root, path), 'utf8'), /"event":"initialize"/);
   let heartbeat;
@@ -86,6 +87,7 @@ test('Claude and Codex pinned presets plus a user agent get ACP checks and heart
       ['Custom', true, true],
     ],
   );
+  assert.equal(heartbeat.agents[1].sign_in, 'Run codex login in PowerShell.');
 });
 
 test('a missing command reports unavailable without leaking command text', async () => {
