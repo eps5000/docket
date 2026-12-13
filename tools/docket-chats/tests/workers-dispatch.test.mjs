@@ -42,6 +42,8 @@ async function harness(t, options = {}) {
   let failBrief = false;
   let requeueLostClaim = false;
   let claimResponseGates = [];
+  let waitGate = null;
+  let endGate = null;
   const allAgents = [];
   let lastAgent;
   let updateFn;
@@ -70,6 +72,11 @@ async function harness(t, options = {}) {
     assert.equal(init.headers['x-docket-host-capability'], 'private-host-capability');
     const reply = (value) => new Response(JSON.stringify(value), { status: 200 });
     if (path === '/agent/dispatches/wait') {
+      if (waitGate) {
+        const gate = waitGate;
+        waitGate = null;
+        await gate;
+      }
       if (!pending) return reply({ dispatch: null });
       pending = false;
       return reply({ dispatch });
@@ -121,6 +128,11 @@ async function harness(t, options = {}) {
       return reply({ session: { id: 'ws_test' } });
     }
     if (path.endsWith('/state') || path.endsWith('/end')) {
+      if (path.endsWith('/end') && endGate) {
+        const gate = endGate;
+        endGate = null;
+        await gate;
+      }
       if (goneIds.has(path.split('/')[3])) return new Response('{}', { status: 409 });
       if (path.endsWith('/state') && body.state === 'parked' && failParkReport) {
         failParkReport = false;
@@ -303,6 +315,16 @@ async function harness(t, options = {}) {
         () => new Promise((resolve) => releases.push(resolve)),
       );
       return releases;
+    },
+    pauseNextWait() {
+      let release;
+      waitGate = new Promise((resolve) => { release = resolve; });
+      return release;
+    },
+    pauseNextEnd() {
+      let release;
+      endGate = new Promise((resolve) => { release = resolve; });
+      return release;
     },
     failParkReport: () => {
       failParkReport = true;
@@ -628,6 +650,24 @@ test('pending wake retry survives a runner restart', async (t) => {
   assert.equal(h.bridgeCalls.filter((call) => call.name === 'claim_lead').length, 1);
 });
 
+test('the first wake saves retry intent before bridge rebind', async (t) => {
+  const h = await harness(t);
+  await h.loop.dispatchOnce();
+  h.setRunState('parked');
+  await h.loop.heartbeat();
+  h.pauseNextStart();
+  h.wake();
+  const waking = h.loop.heartbeat();
+  while (h.machineCalls.filter((call) => call.method === 'start').length < 2)
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  const saved = JSON.parse(await readFile(join(h.root, 'workers', 'state.json'), 'utf8'));
+  h.unblockNextStart();
+  await waking;
+  assert.equal(saved.claims[0].wakePending, true);
+  const finished = JSON.parse(await readFile(join(h.root, 'workers', 'state.json'), 'utf8'));
+  assert.equal(finished.claims[0].wakePending, false);
+});
+
 test('a stop instruction cancels a pending local wake retry', async (t) => {
   const h = await harness(t);
   await h.loop.dispatchOnce();
@@ -661,6 +701,27 @@ test('lost host claim response retries in-process with its original key', async 
   assert.equal(h.loop.activeCount(), 1);
   const claims = h.calls.filter((call) => call.path.endsWith('/claim')).map((call) => call.body);
   assert.deepEqual(claims[1], claims[0]);
+  assert.equal(h.machineCalls.filter((call) => call.method === 'start').length, 1);
+});
+
+test('a failed claim during replay remains retryable after replay completes', async (t) => {
+  const h = await harness(t, { pendingEndReplay: true });
+  const releaseWait = h.pauseNextWait();
+  h.loseAndRequeueClaim();
+  const first = h.loop.dispatchOnce();
+  while (!h.calls.some((call) => call.path === '/agent/dispatches/wait'))
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  h.failEnd(false);
+  const releaseEnd = h.pauseNextEnd();
+  const beat = h.loop.heartbeat();
+  while (h.calls.filter((call) => call.path === '/agent/dispatches/dp_pending/end').length < 2)
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  releaseWait();
+  await assert.rejects(first, /claim response lost/);
+  releaseEnd();
+  await beat;
+  await h.loop.dispatchOnce();
+  assert.equal(h.calls.filter((call) => call.path === '/agent/dispatches/dp_test/claim').length, 2);
   assert.equal(h.machineCalls.filter((call) => call.method === 'start').length, 1);
 });
 
