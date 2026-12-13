@@ -15,7 +15,7 @@ const exec = promisify(execFile);
 const fixture = resolve('tools/docket-chats/tests/fixtures/sshd');
 const repo = resolve('.');
 
-async function sshd(t) {
+async function sshd(t, options = {}) {
   const root = await mkdtemp(join(tmpdir(), 'docket-ssh-test-'));
   const name = `docket-ssh-test-${randomUUID().slice(0, 8)}`;
   const image = `${name}:test`;
@@ -40,6 +40,8 @@ async function sshd(t) {
     `type=bind,source=${repo},target=/repo,readonly`,
     '-e',
     `AUTHORIZED_KEY=${publicKey}`,
+    '-e',
+    `GATEWAY_PORTS=${options.gatewayPorts ? 'yes' : 'no'}`,
     '-p',
     '127.0.0.1::22',
     image,
@@ -79,6 +81,17 @@ test('SSH machine reports Node, git and ACP readiness, starts a worker at latest
   await exec('git', ['-C', checkout, 'add', '.']);
   await exec('git', ['-C', checkout, 'commit', '-m', 'latest']);
   await exec('git', ['-C', checkout, 'push', '-u', 'origin', 'main']);
+  await exec('ssh', [
+    '-F',
+    host.config,
+    '-T',
+    'docket-test',
+    'git',
+    '--git-dir',
+    '/workspace/origin.git',
+    'rev-parse',
+    'refs/heads/main',
+  ]);
   const machine = {
     id: 'wm_ssh',
     kind: 'ssh',
@@ -130,9 +143,13 @@ test('SSH machine reports Node, git and ACP readiness, starts a worker at latest
   const session = await agent.newSession({ cwd, mcpServers: [] });
   await agent.prompt({ sessionId: session.sessionId, prompt: [{ type: 'text', text: 'test' }] });
   assert.equal(agent.alive(), true);
-  await exec('docker', ['stop', host.name]);
-  for (let attempt = 0; attempt < 30 && agent.alive(); attempt++)
-    await new Promise((done) => setTimeout(done, 100));
+  await exec('docker', ['pause', host.name]);
+  try {
+    for (let attempt = 0; attempt < 160 && agent.alive(); attempt++)
+      await new Promise((done) => setTimeout(done, 100));
+  } finally {
+    await exec('docker', ['unpause', host.name]);
+  }
   assert.equal(agent.alive(), false);
   await adapter.teardown({ agent, dispatch, workspace, machine, cwd, reason: 'lost' });
 });
@@ -352,6 +369,85 @@ test('remote bridge uses the keyed gateway and removes the private run credentia
   await bridge.call('claim_lead', { id: 'DKT-448', agent_label: 'dkt-448-implementer' });
   assert.equal(await bridge.hasCredential('run_ssh_test'), true);
   await agent.close();
+  await adapter.teardown({ agent, dispatch, machine, cwd, reason: 'parked' });
   await bridge.close();
+  assert.equal(await bridge.hasCredential('run_ssh_test'), true);
+  const wakeBridge = await adapter.openBridge({ dispatch, machine, worktree: cwd });
+  t.after(() => wakeBridge.close());
+  const wakeAgent = await adapter.start({
+    agentConfig: {
+      name: 'fake',
+      command: 'node',
+      args: ['/repo/tools/docket-chats/tests/fake-agent.mjs'],
+    },
+    cwd,
+    dispatch,
+    machine,
+    onUpdate: () => {},
+  });
+  t.after(() => wakeAgent.close());
+  await wakeAgent.newSession({ cwd, mcpServers: [wakeBridge.mcpServer] });
+  await wakeBridge.ready();
+  await wakeBridge.call('heartbeat', { run_id: 'run_ssh_test' });
+  assert.equal(await wakeBridge.hasCredential('run_ssh_test'), true);
+  await adapter.teardown({ agent: wakeAgent, dispatch, machine, cwd, reason: 'ended' });
+  await wakeBridge.close();
   assert.equal(await bridge.hasCredential('run_ssh_test'), false);
+});
+
+test('a public reverse bind is refused even when sshd accepts it', async (t) => {
+  const host = await sshd(t, { gatewayPorts: true });
+  const bridgePath = join(host.root, 'bridge.cjs');
+  await writeFile(bridgePath, 'module.exports = () => ({});\n');
+  const adapter = createSshAdapter({ sshConfigPath: host.config, home: host.root, bridgePath });
+  t.after(() => adapter.close());
+  const machine = { config: { target: 'docket-test', work_dir: '/workspace/workers' } };
+  const dispatch = { id: 'dp_public_test' };
+  let bridge;
+  try {
+    bridge = await adapter.openBridge({ dispatch, machine });
+    assert.fail('reverse bind unexpectedly accepted');
+  } catch (error) {
+    assert.match(error.message, /public reverse bind/);
+  } finally {
+    await bridge?.close();
+  }
+});
+
+test('failed close retries cleanup and terminal teardown after restart removes the private folder', async (t) => {
+  const host = await sshd(t);
+  const bridgePath = join(host.root, 'bridge.cjs');
+  await writeFile(bridgePath, 'module.exports = () => ({});\n');
+  const config = { sshConfigPath: host.config, home: host.root, bridgePath };
+  const adapter = createSshAdapter(config);
+  t.after(() => adapter.close());
+  const machine = { config: { target: 'docket-test', work_dir: '/workspace/workers' } };
+  const dispatch = { id: 'dp_retry_test' };
+  const folder = '/workspace/workers/.docket-runner/dp_retry_test';
+  const bridge = await adapter.openBridge({ dispatch, machine });
+  await exec('docker', ['stop', host.name]);
+  await assert.rejects(bridge.close());
+  await exec('docker', ['start', host.name]);
+  const published = (await exec('docker', ['port', host.name, '22/tcp'])).stdout.trim();
+  const port = Number(published.match(/:(\d+)$/)?.[1]);
+  await writeFile(
+    host.config,
+    (await readFile(host.config, 'utf8')).replace(/  Port \d+/, `  Port ${port}`),
+  );
+  for (let attempt = 0; attempt < 30; attempt++) {
+    try {
+      await exec('ssh', ['-F', host.config, '-T', 'docket-test', 'true'], { timeout: 2000 });
+      break;
+    } catch {
+      if (attempt === 29) throw new Error('SSH machine did not restart');
+      await new Promise((done) => setTimeout(done, 200));
+    }
+  }
+  await bridge.close();
+  await assert.rejects(exec('ssh', ['-F', host.config, '-T', 'docket-test', 'test', '-d', folder]));
+  await exec('ssh', ['-F', host.config, '-T', 'docket-test', 'mkdir', '-p', folder]);
+  const restarted = createSshAdapter(config);
+  t.after(() => restarted.close());
+  await restarted.teardown({ dispatch, machine, reason: 'ended' });
+  await assert.rejects(exec('ssh', ['-F', host.config, '-T', 'docket-test', 'test', '-d', folder]));
 });
