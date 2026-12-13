@@ -274,7 +274,7 @@ export function createSshAdapter(config) {
         machine,
         `
         const fs=require('node:fs');const cp=require('node:child_process');
-        const git=(args)=>cp.execFileSync('git',args,{encoding:'utf8',timeout:30000}).trim();
+        const git=(args)=>cp.execFileSync('git',args,{encoding:'utf8',timeout:120000}).trim();
         fs.mkdirSync(payload.workDir,{recursive:true,mode:0o700});
         const fresh=!fs.existsSync(payload.cwd+'/.git');
         if(fresh)git(['clone','--no-checkout','--',payload.repository,payload.cwd]);
@@ -303,6 +303,7 @@ export function createSshAdapter(config) {
           base: workspace.base_ref.slice(7),
           branch,
         },
+        180_000,
       );
       await installFiles(config, machine, dispatch, {
         'remote-agent.cjs': await readFile(join(here, 'remote-agent.cjs'), 'utf8'),
