@@ -6,6 +6,22 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
+import { createBridge } from '../lib/bridge.mjs';
+
+test('chat heartbeat survives a closed session file', async (t) => {
+  const home = await mkdtemp(join(tmpdir(), 'docket-chat-heartbeat-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const script = join(home, 'bridge.cjs');
+  await writeFile(
+    script,
+    'module.exports = () => ({ call: async (name) => ({ structuredContent: { name } }), close: async () => {} });\n',
+  );
+  const bridge = await createBridge({ bridgePath: script, home }).open({ scope: 'worker' });
+  await bridge.close();
+  assert.deepEqual(await bridge.heartbeat('run_test'), {
+    structuredContent: { name: 'heartbeat' },
+  });
+});
 
 test('stdio MCP proxy uses the installed bridge and exposes its session ID', async (t) => {
   const home = await mkdtemp(join(tmpdir(), 'docket-chats-bridge-'));
@@ -29,6 +45,7 @@ test('stdio MCP proxy uses the installed bridge and exposes its session ID', asy
       ...process.env,
       DOCKET_CHATS_BRIDGE_PATH: bridgePath,
       DOCKET_CHATS_SESSION_FILE: sessionFile,
+      DOCKET_CHATS_WORKER: '1',
       DOCKET_CHATS_TEST_HEARTBEAT_MS: '20',
       NODE_ENV: 'test',
       FAKE_BRIDGE_CALLS: callsFile,
@@ -63,10 +80,20 @@ test('stdio MCP proxy uses the installed bridge and exposes its session ID', asy
       .run_id,
     'run_fake',
   );
-  assert.deepEqual(JSON.parse(await readFile(sessionFile, 'utf8')), {
-    session_id: 'mcp-session',
-    run_ids: ['run_fake'],
+  const control = JSON.parse(await readFile(sessionFile, 'utf8'));
+  assert.equal(control.session_id, 'mcp-session');
+  assert.deepEqual(control.run_ids, ['run_fake']);
+  assert.equal(typeof control.control_port, 'number');
+  assert.equal(
+    (await fetch(`http://127.0.0.1:${control.control_port}`, { method: 'POST' })).status,
+    403,
+  );
+  const throughBridge = await fetch(`http://127.0.0.1:${control.control_port}`, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${control.control_token}` },
+    body: JSON.stringify({ name: 'heartbeat', args: { run_id: 'run_fake' } }),
   });
+  assert.equal((await throughBridge.json()).structuredContent.ok, true);
   const rejected = await request(4, 'tools/call', {
     name: 'finish_run',
     arguments: { run_id: 'run_fake' },

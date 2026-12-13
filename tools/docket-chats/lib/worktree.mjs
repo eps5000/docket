@@ -9,7 +9,7 @@ async function git(cwd, ...args) {
   await exec('git', args, { cwd, windowsHide: true });
 }
 
-export function createWorktree({ repository, chatsFolder }) {
+export function createWorktree({ repository, chatsFolder, baseRef = 'origin/main' }) {
   return async function ensureWorktree(turn) {
     const name = turn.scope === 'advisor' ? `${turn.project_key}-advisor` : turn.item_id;
     if (!safe.test(name || '')) throw new Error('Invalid chat worktree name');
@@ -33,8 +33,10 @@ export function createWorktree({ repository, chatsFolder }) {
       if (error.code !== 'ENOENT') throw error;
     }
     if (exists) return target;
-    await git(repository, 'fetch', 'origin', 'main');
-    await git(repository, 'worktree', 'add', '--detach', target, 'origin/main');
+    if (!/^origin\/[A-Za-z0-9._/-]+$/.test(baseRef) || baseRef.includes('..'))
+      throw new Error('Invalid worktree base ref');
+    await git(repository, 'fetch', 'origin', baseRef.slice(7));
+    await git(repository, 'worktree', 'add', '--detach', target, baseRef);
     return target;
   };
 }

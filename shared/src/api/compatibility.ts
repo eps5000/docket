@@ -192,6 +192,12 @@ export const API_COMPATIBILITY_HISTORY: readonly {
     compatible_reason:
       'DKT-431 adds owner advisor-memory read and versioned save routes, combined with the DKT-442 Workers additions on main. Existing chat and document requests retain their meaning; older clients do not call the new routes.',
   },
+  {
+    version: 1,
+    digest: '3a18c4fd9ad15f5ac6ca41cf227a6865d48a1fa6120cdcefc663001a18b2e392',
+    compatible_reason:
+      'DKT-444 adds a read-only host worker brief route. Existing owner, MCP and host requests retain their meaning; older runners do not call the new route.',
+  },
 ];
 
 export const API_COMPATIBILITY_VERSION = API_COMPATIBILITY_HISTORY.at(-1)!.version;
