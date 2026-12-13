@@ -71,6 +71,10 @@ export class WaitKinds {
   private readonly memo = new Map<string, ItemWait | null>();
   private readonly facts = new Map<string, NodeFact>();
   private readonly pauses = new Map<string, string | null>();
+  private readonly itemTexts = new Map<
+    string,
+    { description_md: string; outcome_md: string; created_at: string }
+  >();
 
   constructor(
     readonly db: Db,
@@ -93,6 +97,30 @@ export class WaitKinds {
   /** The kind only. */
   kindOf(id: string): WaitKind | null {
     return this.of(id)?.kind ?? null;
+  }
+
+  /** Prime only unresolved blockers; their facts are shared by all Work cards. */
+  primeWorkFacts(): void {
+    const ids = new Set<string>();
+    for (const target of this.index.blockers.keys()) {
+      for (const blocker of this.index.state(target, this.now).blocked_by) ids.add(blocker);
+    }
+    if (ids.size === 0) return;
+    const wanted = [...ids];
+    this.reader.primeWorkFacts(wanted);
+    for (const row of this.db.sqlite
+      .prepare(
+        `SELECT id, description_md, outcome_md, created_at FROM items
+         WHERE id IN (SELECT value FROM json_each(?))`,
+      )
+      .all(JSON.stringify(wanted)) as {
+      id: string;
+      description_md: string;
+      outcome_md: string;
+      created_at: string;
+    }[]) {
+      this.itemTexts.set(row.id, row);
+    }
   }
 
   /** How many of these items are Queued, Blocked and Held. */
@@ -255,9 +283,12 @@ export class WaitKinds {
 
     // B54/B58: its text says an owner decision is pending, and nobody has asked for it.
     if (held === null) {
-      const texts = this.db.sqlite
-        .prepare('SELECT description_md, outcome_md, created_at FROM items WHERE id = ?')
-        .get(b) as { description_md: string; outcome_md: string; created_at: string } | undefined;
+      const texts =
+        this.itemTexts.get(b) ??
+        (this.db.sqlite
+          .prepare('SELECT description_md, outcome_md, created_at FROM items WHERE id = ?')
+          .get(b) as
+          { description_md: string; outcome_md: string; created_at: string } | undefined);
       if (
         texts &&
         (saysOwnerDecisionPending(texts.description_md) ||
