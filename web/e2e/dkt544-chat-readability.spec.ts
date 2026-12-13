@@ -107,7 +107,7 @@ test('planning chat and Advisor read clearly at 1440x900 in both themes', async 
         'cm_5',
         'agent',
         'text',
-        `${reply}\n\nHere is the **answer**.\n\n\`\`\`ts\nconst ${'veryLongIdentifier'.repeat(6)} = 1;\n\`\`\`\n\n| Long heading | Wide column |\n| --- | --- |\n| ${'wideCell'.repeat(8)} | value |`,
+        `${reply}\n\nHere is the **answer**.\n\n\`\`\`ts\nconst ${'veryLongIdentifier'.repeat(6)} = 1;\n\`\`\`\n\n| Long heading | Wide column |\n| --- | --- |\n| ${'wideCell'.repeat(8)} | value |\n\n| Finding | Next step | Record |\n| --- | --- | --- |\n| The planner reviewed the last owner note and found the requested change. | A shorter answer keeps the record readable inside the chat panel. | The linked ticket holds the complete result for later review. |`,
         5,
       ),
       message(chat.id, 'cm_4', 'agent', 'line', toolLine!, 4),
@@ -163,6 +163,18 @@ test('planning chat and Advisor read clearly at 1440x900 in both themes', async 
   const answer = log.locator('.chat-record-answer');
   await expect(answer).toHaveCSS('-webkit-line-clamp', '2');
   await expect(log.getByRole('region', { name: 'Reply table' })).toHaveAttribute('tabindex', '0');
+  const planningTable = log.locator('table').nth(1);
+  expect(
+    await planningTable.evaluate(
+      (table) => table.getBoundingClientRect().width <= table.parentElement!.clientWidth + 1,
+    ),
+  ).toBe(true);
+  expect(
+    await planningTable
+      .locator('td')
+      .first()
+      .evaluate((cell) => cell.getBoundingClientRect().height > 42),
+  ).toBe(true);
   await log.evaluate((element) => {
     element.scrollTop = 0;
   });
@@ -196,6 +208,7 @@ test('planning chat and Advisor read clearly at 1440x900 in both themes', async 
   await panel.getByRole('region', { name: 'Chat messages' }).evaluate((element) => {
     element.scrollTop = 0;
   });
+  await panel.locator('table').nth(1).scrollIntoViewIfNeeded();
   for (const theme of ['light', 'dark'] as const) {
     await page.evaluate((value) => {
       document.body.dataset.theme = value;

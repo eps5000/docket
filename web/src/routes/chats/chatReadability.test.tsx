@@ -17,6 +17,7 @@ const api = vi.hoisted(() => ({
   messages: vi.fn(),
   selectAgent: vi.fn(),
   retry: vi.fn(),
+  send: vi.fn(),
 }));
 vi.mock('../../app/queryClient', () => ({
   apiClient: {
@@ -26,6 +27,7 @@ vi.mock('../../app/queryClient', () => ({
     'chats.messages': api.messages,
     'chats.selectAgent': api.selectAgent,
     'chats.retry': api.retry,
+    'chats.send': api.send,
     'needsYou.get': api.needsYou,
     'decisions.list': api.decisions,
     'items.get': api.item,
@@ -167,6 +169,56 @@ it('shows the real default on a started chat even when it is signed out, or no s
   show([message('cm_1', 'agent', 'text', 'Started.', 1)]);
   const emptyPicker = await screen.findByRole<HTMLSelectElement>('combobox', { name: 'Runs on' });
   await waitFor(() => expect(emptyPicker.value).toBe(''));
+});
+
+it('starts an empty chat on a working agent when its default is signed out', async () => {
+  const empty = { ...chat, status: 'empty', version: 0 };
+  api.status.mockResolvedValue({
+    chat: empty,
+    unread_count: 0,
+    latest_agent_message_id: null,
+    default_agent: 'Codex',
+    runner: {
+      version: 'test',
+      last_seen_at: new Date().toISOString(),
+      agents: [
+        { name: 'Claude', state: 'ready' },
+        { name: 'Codex', state: 'signed_out' },
+      ],
+    },
+  });
+  api.read.mockResolvedValue({
+    chat: empty,
+    messages: [],
+    cards: [],
+    cards_next_after: null,
+    next_before: null,
+  });
+  api.send.mockResolvedValue({
+    chat: { ...empty, version: 1, agent: 'Claude' },
+    message: message('cm_sent', 'owner', 'text', 'Hello', 1),
+  });
+  render(
+    <MemoryRouter>
+      <QueryClientProvider
+        client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+      >
+        <ChatView epicId="TST-1" epicStatus="planning" />
+      </QueryClientProvider>
+    </MemoryRouter>,
+  );
+  const picker = await screen.findByRole<HTMLSelectElement>('combobox', {
+    name: 'Start this chat on',
+  });
+  await waitFor(() => expect(picker.value).toBe('Claude'));
+  fireEvent.change(screen.getByRole('textbox', { name: 'Message the planner' }), {
+    target: { value: 'Hello' },
+  });
+  fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+  await waitFor(() => expect(api.send).toHaveBeenCalled());
+  expect(api.send).toHaveBeenCalledWith(
+    expect.objectContaining({ body: expect.objectContaining({ agent: 'Claude' }) }),
+  );
 });
 
 it('sets an unset agent before retrying a signed-out turn', async () => {
