@@ -18,6 +18,8 @@ test('an owner releases a live Epic lead and another producer claims it without 
     const oldRun = first.structured.run_id as string;
 
     await page.goto('/items/RCP-1');
+    await page.getByRole('link', { name: 'Agents on it' }).click();
+    await expect(page).toHaveURL(/\/items\/RCP-1\?tab=activity#agent-panel$/);
     const bar = page.getByRole('region', { name: 'Lead agent' });
     await expect(bar).toContainText('claude · old-producer');
     await bar.getByRole('button', { name: 'Release lead claim…' }).click();

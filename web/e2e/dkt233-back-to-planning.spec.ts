@@ -6,9 +6,10 @@ test('owner confirms the epic reset, children stay put, and planning can restart
   ownerPage: page,
 }) => {
   await page.goto('/items/RCP-1');
-  const trigger = page.getByRole('button', { name: 'Back to Planning' });
+  const trigger = page.getByRole('button', { name: 'More actions' });
   await expect(trigger).toBeVisible();
   await trigger.click();
+  await page.getByRole('menuitem', { name: 'Back to Planning' }).click();
   const confirm = page.getByRole('group', { name: 'Move RCP-1 back to Planning' });
   await expect(confirm.getByRole('button', { name: 'Keep item' })).toBeFocused();
   await expect(confirm).toContainText('children keep their statuses');
@@ -17,6 +18,7 @@ test('owner confirms the epic reset, children stay put, and planning can restart
   await page.keyboard.press('Escape');
   await expect(trigger).toBeFocused();
   await trigger.click();
+  await page.getByRole('menuitem', { name: 'Back to Planning' }).click();
   await confirm.getByRole('button', { name: 'Move to Planning' }).click();
   await expect(page.locator('[data-section="header"] .chip.st-planning')).toBeVisible();
   await page.getByRole('tab', { name: /^Planning/ }).click();

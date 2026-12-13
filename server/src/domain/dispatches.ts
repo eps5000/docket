@@ -7,6 +7,9 @@ import { newId } from './ids.js';
 import { sanitizeAgentText } from './chats.js';
 import { projectGit } from './project-git.js';
 import { suggestedBranch } from './git-naming.js';
+import { parkInfo } from './recovery-model.js';
+import { projectPause } from './project-pause.js';
+import type { RunRow } from './model.js';
 
 const LEASE_MS = 10 * 60_000;
 const IDLE_PROMPT = 'Your turn ended. Finish the run, park it with what you wait for, or continue.';
@@ -174,6 +177,90 @@ function workspace(r: ReadContext, row: Dispatch) {
 }
 
 export const dispatchesService = {
+  assertProducerMessage(w: WriteContext, itemId: string) {
+    const target = w.db.sqlite
+      .prepare(
+        `SELECT run_id FROM dispatches WHERE item_id = ?
+         AND state NOT IN ('queued','ending','ended','lost') AND end_outcome IS NULL
+         ORDER BY created_at DESC,id DESC LIMIT 1`,
+      )
+      .get(itemId) as { run_id: string | null } | undefined;
+    if (!target)
+      throw new ToolError('conflict', 'This ticket has no open worker dispatch to message.');
+    if (!target.run_id)
+      throw new ToolError('conflict', 'This worker dispatch has no claimed run yet.');
+    const item = w.db.sqlite.prepare('SELECT epic_id FROM items WHERE id = ?').get(itemId) as
+      { epic_id: string | null } | undefined;
+    const lead = w.actor.run_id
+      ? (w.db.sqlite
+          .prepare('SELECT item_id,session_id,is_lead,state FROM runs WHERE id = ?')
+          .get(w.actor.run_id) as
+          | { item_id: string; session_id: string | null; is_lead: number; state: string }
+          | undefined)
+      : undefined;
+    if (
+      !item?.epic_id ||
+      !lead ||
+      lead.item_id !== item.epic_id ||
+      lead.session_id !== w.actor.session_id ||
+      lead.is_lead !== 1 ||
+      !['open', 'needs_input', 'parked'].includes(lead.state)
+    )
+      throw new ToolError('forbidden', 'Only this ticket’s epic producer can message its worker.');
+  },
+  ownerMessage(w: WriteContext, dispatchId: string, text: string, expectedVersion?: number) {
+    const row = dispatch(read(w), dispatchId);
+    const result = this.queueMessage(w, row.item_id, text, 'owner', dispatchId, expectedVersion);
+    w.event({
+      type: 'note.added',
+      summary: text,
+      item_id: row.item_id,
+      project_key: row.project_key,
+      data: { text, to: 'worker', message_id: result.message_id, state: 'queued' },
+    });
+    return result;
+  },
+  queueMessage(
+    w: WriteContext,
+    itemId: string,
+    text: string,
+    from: 'owner' | 'producer',
+    dispatchId?: string,
+    expectedVersion?: number,
+  ) {
+    const target = w.db.sqlite
+      .prepare(
+        `SELECT d.* FROM dispatches d WHERE d.item_id = ? AND (? IS NULL OR d.id = ?)
+         AND d.state NOT IN ('queued','ending','ended','lost')
+         AND d.end_outcome IS NULL ORDER BY d.created_at DESC,d.id DESC LIMIT 1`,
+      )
+      .get(itemId, dispatchId ?? null, dispatchId ?? null) as Dispatch | undefined;
+    if (!target)
+      throw new ToolError('conflict', 'This ticket has no open worker dispatch to message.');
+    if (!target.run_id)
+      throw new ToolError('conflict', 'This worker dispatch has no claimed run yet.');
+    if (expectedVersion !== undefined && target.version !== expectedVersion)
+      throw new ToolError('conflict', 'This worker changed since you read it. Read it and retry.');
+    if (from === 'producer') this.assertProducerMessage(w, itemId);
+    const id = newId('msg');
+    w.insert('worker_messages', {
+      id,
+      dispatch_id: target.id,
+      from,
+      body: text,
+      state: 'queued',
+      created_at: w.now,
+    });
+    w.event({
+      type: 'worker.updated',
+      summary: `${from === 'owner' ? 'Owner' : 'Producer'} queued a worker message`,
+      item_id: itemId,
+      project_key: target.project_key,
+      objects: [{ kind: 'dispatch', id: target.id }],
+      data: { dispatch: { id: target.id, message_id: id, message_state: 'queued' } },
+    });
+    return { message_id: id, dispatch_id: target.id, state: 'queued' as const };
+  },
   wait(r: ReadContext) {
     const row = r.db.sqlite
       .prepare(
@@ -459,6 +546,7 @@ export const dispatchesService = {
       machineChanged(w, row, project.project_key);
       return { id: observation.id, accepted: true };
     });
+    const instructions: { action: 'wake'; dispatch_id: string; reason: string }[] = [];
     const workers = input.workers.map((observation) => {
       try {
         // A refused worker must not leave its row half updated while other
@@ -532,7 +620,7 @@ export const dispatchesService = {
                 )
                 .get(before.id, IDLE_PROMPT);
               if (!prior) {
-                const messageId = newId('wm');
+                const messageId = newId('msg');
                 w.insert('worker_messages', {
                   id: messageId,
                   dispatch_id: before.id,
@@ -568,6 +656,77 @@ export const dispatchesService = {
               }
             }
           }
+          if (before.state === 'parked' && before.run_id) {
+            const parked = w.db.sqlite
+              .prepare(
+                'SELECT state,item_id,waiting_on,parked_at,updated_at,parked_reason FROM runs WHERE id = ?',
+              )
+              .get(before.run_id) as
+              | (Pick<RunRow, 'state' | 'item_id' | 'waiting_on' | 'parked_at' | 'updated_at'> & {
+                  parked_reason: string | null;
+                })
+              | undefined;
+            if (parked?.state === 'parked' && !projectPause(w.db, before.project_key)) {
+              const held = !!w.db.sqlite
+                .prepare(
+                  `SELECT 1 FROM worker_settings s
+                   LEFT JOIN items i ON i.id = ?
+                   LEFT JOIN worker_epic_holds h ON h.item_id = i.epic_id
+                   WHERE s.project_key = ? AND (s.held = 1 OR COALESCE(h.held,0) = 1)`,
+                )
+                .get(before.item_id, before.project_key);
+              const readyNow = !held && parkInfo(w.db, parked, w.now).resume_ready;
+              const resumeSource = `resume:${before.run_id}:${parked.parked_at ?? parked.updated_at}`;
+              const ready = w.db.sqlite
+                .prepare(
+                  `SELECT seq,summary FROM events WHERE type = 'run.resume_ready'
+                   AND item_id = ? AND at >= ?
+                   AND json_extract(data,'$.run_id') = ?
+                   AND json_extract(data,'$.dispatch_id') = ?
+                   AND NOT EXISTS (
+                     SELECT 1 FROM events receipt WHERE receipt.type = 'worker.updated'
+                       AND json_extract(receipt.data,'$.wake_instruction.source') = ?
+                   )
+                   ORDER BY seq DESC LIMIT 1`,
+                )
+                .get(
+                  before.item_id,
+                  parked.parked_at ?? parked.updated_at,
+                  before.run_id,
+                  before.id,
+                  resumeSource,
+                ) as { seq: number; summary: string } | undefined;
+              const messages = w.db.sqlite
+                .prepare(
+                  `SELECT id,"from" AS sender FROM worker_messages WHERE dispatch_id = ? AND state = 'queued'
+                   AND "from" <> 'docket' AND NOT EXISTS (
+                     SELECT 1 FROM events receipt WHERE receipt.type = 'worker.updated'
+                       AND json_extract(receipt.data,'$.wake_instruction.source') = 'message:' || worker_messages.id
+                   ) ORDER BY created_at,id`,
+                )
+                .all(before.id) as { id: string; sender: string }[];
+              const messageWakes = messages.some((message) => !held || message.sender === 'owner');
+              const sources = [
+                readyNow && ready && resumeSource,
+                ...(messageWakes ? messages.map((message) => `message:${message.id}`) : []),
+              ].filter((value): value is string => Boolean(value));
+              if (sources.length > 0) {
+                const reason = messageWakes
+                  ? 'Queued message for parked worker'
+                  : 'Run resume_ready';
+                instructions.push({ action: 'wake', dispatch_id: before.id, reason });
+                for (const source of sources)
+                  w.event({
+                    type: 'worker.updated',
+                    summary: `Docket instructed the runner to wake ${before.item_id}: ${reason}`,
+                    item_id: before.item_id,
+                    project_key: before.project_key,
+                    objects: [{ kind: 'dispatch', id: before.id }],
+                    data: { wake_instruction: { dispatch_id: before.id, source, reason } },
+                  });
+              }
+            }
+          }
           return { dispatch_id: before.id, accepted: true, lease_until: until };
         })();
       } catch (error) {
@@ -575,7 +734,7 @@ export const dispatchesService = {
         return { dispatch_id: observation.dispatch_id, accepted: false, code: error.code };
       }
     });
-    return { accepted: true, observed_at: w.now, machines, workers, instructions: [] as object[] };
+    return { accepted: true, observed_at: w.now, machines, workers, instructions };
   },
   messages(r: ReadContext, id: string, token: string) {
     claimed(r, id, token);
