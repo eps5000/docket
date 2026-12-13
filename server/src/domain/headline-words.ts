@@ -23,6 +23,7 @@ export const PROBLEM_HEADLINE_TITLES = {
   resume_unattended: 'An agent is ready to continue but has not returned.',
   agent_files_drift: 'Agent instructions changed outside the approved path.',
   radar_conflict: 'Two branches change the same files.',
+  append_only_bare: 'A change names a shared list but not its own entry.',
   wait_no_next_step: 'A wait has no next step.',
   wait_owner_unasked: 'Your decision is needed but nobody has asked you yet.',
   wait_missing_wake: 'An agent may not be told when it can continue.',

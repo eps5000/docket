@@ -41,7 +41,7 @@ describe('database client', () => {
   });
 
   it('applies every migration, and migrating again is a no-op', () => {
-    expect(expectedMigrationCount()).toBe(74); // DKT-432 chat settings after DKT-442 local slots
+    expect(expectedMigrationCount()).toBe(75); // DKT-463 append-only parts after DKT-432 chat settings
     expect(migrationStatus(t.db)).toEqual({
       current: true,
       applied: expectedMigrationCount(),
@@ -49,6 +49,40 @@ describe('database client', () => {
     });
     migrateDb(t.db);
     expect(migrationStatus(t.db).applied).toBe(expectedMigrationCount());
+  });
+
+  it('marks an existing DKT API compatibility ledger append-only on upgrade', () => {
+    const tmp = tempDir('docket-append-only-upgrade-');
+    try {
+      const source = migrationsFolder();
+      const prior = join(tmp.dir, 'prior');
+      mkdirSync(join(prior, 'meta'), { recursive: true });
+      const journal = JSON.parse(readFileSync(join(source, 'meta', '_journal.json'), 'utf8')) as {
+        entries: { tag: string }[];
+      };
+      journal.entries.pop();
+      for (const { tag } of journal.entries)
+        copyFileSync(join(source, `${tag}.sql`), join(prior, `${tag}.sql`));
+      writeFileSync(join(prior, 'meta', '_journal.json'), JSON.stringify(journal));
+      const db = openDb(join(tmp.dir, 'docket.db'));
+      try {
+        migrate(drizzle(db.sqlite), { migrationsFolder: prior });
+        insertProject(db, 'DKT');
+        db.sqlite
+          .prepare(
+            "INSERT INTO shared_parts (id, project_key, key, kind, paths, created_by, created_at, updated_at) VALUES ('spt_dkt398', 'DKT', 'model:Dkt398ApiCompat', 'model', '[]', 'owner', ?, ?)",
+          )
+          .run(ts, ts);
+        migrateDb(db);
+        expect(
+          db.sqlite.prepare("SELECT append_only FROM shared_parts WHERE id = 'spt_dkt398'").get(),
+        ).toEqual({ append_only: 1 });
+      } finally {
+        db.sqlite.close();
+      }
+    } finally {
+      tmp.cleanup();
+    }
   });
 
   it('marks historical agent replies read during a populated chat cursor upgrade', () => {
@@ -60,6 +94,7 @@ describe('database client', () => {
       const journal = JSON.parse(readFileSync(join(source, 'meta', '_journal.json'), 'utf8')) as {
         entries: { tag: string }[];
       };
+      journal.entries.pop(); // DKT-463 append-only parts
       journal.entries.pop(); // DKT-432 chat settings
       journal.entries.pop(); // DKT-442 nullable local slots
       journal.entries.pop(); // DKT-443 claim fields
@@ -131,12 +166,13 @@ describe('database client', () => {
     run('ALTER TABLE chat_settings DROP COLUMN custom_agents_json');
     run('ALTER TABLE chat_settings DROP COLUMN on_usage_limit');
     run('ALTER TABLE chat_turns DROP COLUMN agent_session_id');
+    run('ALTER TABLE shared_parts DROP COLUMN append_only');
     expect(
       run(
-        'DELETE FROM __drizzle_migrations WHERE created_at IN (SELECT created_at FROM __drizzle_migrations ORDER BY created_at DESC LIMIT 5)',
+        'DELETE FROM __drizzle_migrations WHERE created_at IN (SELECT created_at FROM __drizzle_migrations ORDER BY created_at DESC LIMIT 6)',
       ).changes,
-    ).toBe(5);
-    expect(migrationStatus(t.db).applied).toBe(expectedMigrationCount() - 5);
+    ).toBe(6);
+    expect(migrationStatus(t.db).applied).toBe(expectedMigrationCount() - 6);
     migrateDb(t.db);
     expect(migrationStatus(t.db).applied).toBe(expectedMigrationCount());
     expect(

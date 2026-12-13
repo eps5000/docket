@@ -32,7 +32,7 @@ import '../screens.css';
 
 /**
  * Settings → Projects → <project> → Shared parts (UI_SPEC §6.3.6; owner
- * decision 36): the registry (key, kind, paths, single-writer, in-flight
+ * decision 36): the registry (key, kind, paths, single-writer, append-only, in-flight
  * declarations, lease), with *Add a part* and each part's *Edit* (paths,
  * single-writer, note, archive), and the conflict radar card (repository
  * folder, main branch, *Run radar now*, last run, open findings).
@@ -115,6 +115,7 @@ export function SharedPartsPage() {
                       <th scope="col">Part</th>
                       <th scope="col">Paths</th>
                       <th scope="col">Single-writer</th>
+                      <th scope="col">Append-only</th>
                       <th scope="col">In-flight declarations</th>
                       <th scope="col">
                         <span className="sr">Actions</span>
@@ -171,6 +172,9 @@ function PartRow({ part: p, onEdit }: { part: SharedPartOwnerRow; onEdit: () => 
         )}
       </td>
       <td>
+        {p.append_only ? <Chip kind="info">member required</Chip> : <span className="src">no</span>}
+      </td>
+      <td>
         {p.in_flight.length === 0 ? (
           <span className="src">none</span>
         ) : (
@@ -193,7 +197,7 @@ function PartRow({ part: p, onEdit }: { part: SharedPartOwnerRow; onEdit: () => 
   );
 }
 
-/** *Add a part* (key, paths, single-writer, note) or a part's *Edit* (and archive or restore). */
+/** *Add a part* (key, paths, flags, note) or a part's *Edit* (and archive or restore). */
 function PartDialog({
   project,
   part,
@@ -204,10 +208,14 @@ function PartDialog({
   onClose: () => void;
 }) {
   const qc = useQueryClient();
-  const ids = { key: useId(), paths: useId(), sw: useId(), note: useId() };
+  const ids = { key: useId(), paths: useId(), sw: useId(), append: useId(), note: useId() };
   const [key, setKey] = useState('');
   const [pathsText, setPathsText] = useState(part?.paths.join('\n') ?? '');
   const [single, setSingle] = useState(part?.single_writer ?? false);
+  const [appendOnly, setAppendOnly] = useState(part?.append_only ?? false);
+  const parsedKey = normaliseSharedPartKey(key);
+  const kind = part?.kind ?? (parsedKey.ok ? parsedKey.kind : null);
+  const memberCapable = kind === 'table' || kind === 'model';
   const [note, setNote] = useState(part?.note ?? '');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -239,6 +247,7 @@ function PartDialog({
                 key: k.key,
                 paths: pathList(),
                 single_writer: single,
+                append_only: memberCapable && appendOnly,
                 ...(note.trim() ? { note: note.trim() } : {}),
               },
             }),
@@ -254,6 +263,7 @@ function PartDialog({
                 expected_version: part.version,
                 paths: pathList(),
                 single_writer: single,
+                append_only: memberCapable && appendOnly,
                 note: note.trim() ? note.trim() : null,
               },
             }),
@@ -349,6 +359,17 @@ function PartDialog({
           onChange={(e) => setSingle(e.target.checked)}
         />
         Single-writer: one item at a time changes it, under a lease
+      </label>
+      <label className="row" htmlFor={ids.append} style={{ gap: 6, marginTop: 10 }}>
+        <input
+          id={ids.append}
+          type="checkbox"
+          checked={memberCapable && appendOnly}
+          disabled={!memberCapable}
+          onChange={(e) => setAppendOnly(e.target.checked)}
+        />
+        Append-only ledger (table/model only): declarations must add a named member (for example
+        model:Ledger.dkt463)
       </label>
       <label className="f" htmlFor={ids.note} style={{ marginTop: 10 }}>
         Note
