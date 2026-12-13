@@ -1,6 +1,5 @@
 // Temporary DKT-526 hosted comparison. One fresh fixture copy, server, and
 // Chromium process per layout; no Work request is made before the navigation.
-import { chromium } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import os from 'node:os';
@@ -13,6 +12,24 @@ if (!fixture || !['AB', 'BA'].includes(order)) throw Error('fixture and AB/BA or
 
 const docker = (...args) => execFileSync('docker', args, { encoding: 'utf8' }).trim();
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const cgroupRoot = process.env.DOCKET_PROBE_CGROUP_ROOT ?? '/sys/fs/cgroup';
+const optionalText = (path) => {
+  try {
+    return readFileSync(path, 'utf8').trim();
+  } catch (error) {
+    if (error.code === 'ENOENT' || error.code === 'EACCES') return null;
+    throw error;
+  }
+};
+const cpuQuota = () => {
+  const v2 = optionalText(`${cgroupRoot}/cpu.max`);
+  if (v2 !== null) return v2;
+  const quota = optionalText(`${cgroupRoot}/cpu/cpu.cfs_quota_us`);
+  const period = optionalText(`${cgroupRoot}/cpu/cpu.cfs_period_us`);
+  return quota !== null && period !== null ? `${quota} ${period}` : null;
+};
+const cpuStat = () =>
+  optionalText(`${cgroupRoot}/cpu.stat`) ?? optionalText(`${cgroupRoot}/cpu/cpu.stat`);
 const cpu = os.cpus();
 const runner = {
   job,
@@ -22,10 +39,12 @@ const runner = {
   mhz: cpu.map((core) => core.speed),
   totalMem: os.totalmem(),
   loadavg: os.loadavg(),
-  cpuMax: readFileSync('/sys/fs/cgroup/cpu.max', 'utf8').trim(),
-  cpuStat: readFileSync('/sys/fs/cgroup/cpu.stat', 'utf8').trim(),
+  cpuQuota: cpuQuota(),
+  cpuStat: cpuStat(),
 };
 console.log(`PROBE_RUNNER ${JSON.stringify(runner)}`);
+if (process.env.DOCKET_PROBE_PREFLIGHT === '1') process.exit(0);
+const { chromium } = await import('@playwright/test');
 
 async function waitForServer(name) {
   for (let i = 0; i < 120; i++) {
@@ -46,7 +65,7 @@ async function ownerWrite() {
   const { item } = await before.json();
   const response = await fetch(`${origin}/api/items/PXF-1`, {
     method: 'PATCH',
-    headers: { 'content-type': 'application/json', origin },
+    headers: { 'content-type': 'application/json', origin, 'x-docket-csrf': '' },
     body: JSON.stringify({ expected_version: item.version, title: `${item.title} (probe write)` }),
   });
   if (!response.ok) throw Error(`Owner write: ${response.status} ${await response.text()}`);
@@ -184,7 +203,7 @@ async function measure(variant, layout, postWrite, serial) {
       pageJsMs: pageMetrics,
       traceMainEventNames: [...new Set(matching.map((event) => event.name))],
       cpuMhz: os.cpus().map((core) => core.speed),
-      cpuStat: readFileSync('/sys/fs/cgroup/cpu.stat', 'utf8').trim(),
+      cpuStat: cpuStat(),
     };
     console.log(`PROBE_RESULT ${JSON.stringify(result)}`);
     if (response.status() !== 200 || timing.workStartMs < 0 || !timing.mainBundle)

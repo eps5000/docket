@@ -514,7 +514,9 @@ jobs:
           DOCKET_PROBE_FIXTURE: ${{ runner.temp }}/work-scale
           DOCKET_PROBE_ORDER: ${{ matrix.order }}
           DOCKET_PROBE_JOB: ${{ matrix.job }}
-        run: pnpm --filter @docket/web exec node e2e/perf/dkt526-paired-probe.mjs | tee "$RUNNER_TEMP/dkt526-probe-${{ matrix.job }}.log"
+        run: |
+          set -o pipefail
+          pnpm --filter @docket/web exec node e2e/perf/dkt526-paired-probe.mjs | tee "$RUNNER_TEMP/dkt526-probe-${{ matrix.job }}.log"
 
       - uses: actions/upload-artifact@v5
         if: always()
