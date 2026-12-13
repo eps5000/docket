@@ -224,7 +224,13 @@ export const API_COMPATIBILITY_HISTORY: readonly {
   },
   {
     version: 1,
-    digest: '051570eaf073dbd35559caa51110aa88b39929b42118797b4213bd9b44d305df',
+    digest: '4b9efb59d104cd5523ca297b18844bdc37591abc468c9375c60d517c14167178',
+    compatible_reason:
+      'DKT-487 combines DKT-477 on main with optional epic headline, latest answer, wait reason and planning document link fields on owner reads. Empty readers omit every new field for now, so existing responses and agent tools retain their shape.',
+  },
+  {
+    version: 1,
+    digest: 'e3c1f462f61015a5eb344844c05dfa46efa8daf6f583d177fc3c7725d4b0c5f3',
     compatible_reason:
       'DKT-486 adds bounded owner message bodies to the host chat claim response. Existing host and owner request shapes retain their meaning; older runners ignore the additive field.',
   },

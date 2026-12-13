@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { createPortal } from 'react-dom';
 import type { UpdaterStatusResponse } from '@docket/shared';
 import { Link } from 'react-router';
 import { Button, Chip, Icon } from '../components/kit';
@@ -42,26 +43,51 @@ function indicatorMessage(d: UpdaterStatusResponse, state: IndicatorState): stri
   }
 }
 
-function VersionPopup({ d, onClose }: { d: UpdaterStatusResponse; onClose: () => void }) {
+function VersionPopup({
+  d,
+  onClose,
+  anchor,
+}: {
+  d: UpdaterStatusResponse;
+  onClose: () => void;
+  anchor: RefObject<HTMLButtonElement | null>;
+}) {
   const popup = useRef<HTMLDivElement>(null);
   const state = updaterState(d);
   const blocker = updateBlocker(d);
   useFocusTrap(popup, { onEscape: onClose });
 
+  useLayoutEffect(() => {
+    const place = () => {
+      if (!popup.current || !anchor.current) return;
+      const rect = anchor.current.getBoundingClientRect();
+      popup.current.style.left = `${Math.max(12, Math.min(rect.right + 12, innerWidth - popup.current.offsetWidth - 12))}px`;
+      popup.current.style.bottom = `${Math.max(12, innerHeight - rect.bottom)}px`;
+    };
+    place();
+    window.addEventListener('resize', place);
+    document.addEventListener('scroll', place, true);
+    return () => {
+      window.removeEventListener('resize', place);
+      document.removeEventListener('scroll', place, true);
+    };
+  }, [anchor]);
+
   useEffect(() => {
     const outside = (event: MouseEvent) => {
-      if (!popup.current?.parentElement?.contains(event.target as Node)) onClose();
+      const target = event.target as Node;
+      if (!popup.current?.contains(target) && !anchor.current?.contains(target)) onClose();
     };
     document.addEventListener('mousedown', outside);
     return () => document.removeEventListener('mousedown', outside);
-  }, [onClose]);
+  }, [anchor, onClose]);
 
   const openDialog = (kind: 'confirm' | 'progress') => {
     onClose();
     setUpdateDialog(kind);
   };
 
-  return (
+  const node = (
     <div
       ref={popup}
       className="version-popup"
@@ -69,6 +95,7 @@ function VersionPopup({ d, onClose }: { d: UpdaterStatusResponse; onClose: () =>
       aria-label="Docket installation and updates"
       data-version-popup=""
       tabIndex={-1}
+      style={{ position: 'fixed' }}
     >
       <div className="version-popup-head">
         <strong>Installation and updates</strong>
@@ -172,10 +199,12 @@ function VersionPopup({ d, onClose }: { d: UpdaterStatusResponse; onClose: () =>
       )}
     </div>
   );
+  return typeof document === 'undefined' ? node : createPortal(node, document.body);
 }
 
 /** Always visible below Health, including when no update is available. */
 export function VersionIndicator({ enabled }: { enabled: boolean }) {
+  const button = useRef<HTMLButtonElement>(null);
   const boot = useBootstrap();
   const noProjects = boot.isSuccess && boot.data.projects.length === 0;
   const query = useUpdater(enabled && !noProjects);
@@ -187,6 +216,7 @@ export function VersionIndicator({ enabled }: { enabled: boolean }) {
   return (
     <div className="version-wrap" data-version-indicator="" data-state={state}>
       <button
+        ref={button}
         type="button"
         className={`version-indicator version-${state}`}
         aria-haspopup={data ? 'dialog' : undefined}
@@ -207,7 +237,7 @@ export function VersionIndicator({ enabled }: { enabled: boolean }) {
         </span>
         {data && state !== 'current' && <span className="version-dot" aria-hidden="true" />}
       </button>
-      {open && data && <VersionPopup d={data} onClose={() => setOpen(false)} />}
+      {open && data && <VersionPopup d={data} onClose={() => setOpen(false)} anchor={button} />}
     </div>
   );
 }

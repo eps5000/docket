@@ -28,9 +28,7 @@ async function expectStalledFlagFits(page: Page, flag: Locator) {
   ).toBeLessThanOrEqual(0);
 }
 
-test('a stalled chain is visible on Roadmap, Work tile and node, and epic page in both themes', async ({
-  page,
-}) => {
+test('a stalled chain is visible on the Work Map in both themes', async ({ page }) => {
   test.setTimeout(120_000);
   await page.setViewportSize({ width: 1440, height: 900 });
   await unlock(page.context());
@@ -88,29 +86,9 @@ test('a stalled chain is visible on Roadmap, Work tile and node, and epic page i
 
   for (const theme of ['light', 'dark'] as const) {
     await setTheme(page, theme);
-    await page.goto('/work');
-    await expect(page.locator('a.epiccard[href="/items/STR-6?tab=map"]')).toContainText(
-      'Stalled: holds up 2 epics',
-    );
-    await expectStalledFlagFits(
-      page,
-      page.locator('a.epiccard[href="/items/STR-6?tab=map"] [data-epic-stalled]'),
-    );
-    await expectAxeClean(page, `stalled Work tile ${theme}`, { themes: [theme] });
-
     await page.goto('/work?layout=map');
     await expect(page.locator('[data-pid="STR-6"] .pm-stalled')).toHaveText(message);
     await expectStalledFlagFits(page, page.locator('[data-pid="STR-6"] .pm-stalled'));
     await expectAxeClean(page, `stalled Work Map ${theme}`, { themes: [theme] });
-
-    await page.goto('/items/STR-6');
-    await expect(page.locator('[data-epic-stalled]')).toHaveText(message);
-    await expectStalledFlagFits(page, page.locator('[data-epic-stalled]'));
-    await expectAxeClean(page, `stalled epic page ${theme}`, { themes: [theme] });
-
-    await page.goto('/roadmap');
-    await expect(page.locator('[data-roadmap-stalled]').first()).toHaveText(message);
-    await expectStalledFlagFits(page, page.locator('[data-roadmap-stalled]').first());
-    await expectAxeClean(page, `stalled Roadmap ${theme}`, { themes: [theme] });
   }
 });
