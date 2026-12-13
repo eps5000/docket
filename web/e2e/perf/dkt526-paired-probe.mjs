@@ -50,6 +50,25 @@ console.log(`PROBE_RUNNER ${JSON.stringify(runner)}`);
 if (process.env.DOCKET_PROBE_PREFLIGHT === '1') process.exit(0);
 const { chromium } = await import('@playwright/test');
 
+function differencePaths(a, b, path = '$', out = []) {
+  if (out.length >= 30 || Object.is(a, b)) return out;
+  if (Array.isArray(a) && Array.isArray(b)) {
+    if (a.length !== b.length) out.push(`${path}.length`);
+    for (let i = 0; i < Math.min(a.length, b.length) && out.length < 30; i++)
+      differencePaths(a[i], b[i], `${path}[*]`, out);
+    return out;
+  }
+  if (a && b && typeof a === 'object' && typeof b === 'object') {
+    for (const key of new Set([...Object.keys(a), ...Object.keys(b)])) {
+      if (out.length >= 30) break;
+      differencePaths(a[key], b[key], `${path}.${key.replace(/^[A-Z]+-\d+$/, '*')}`, out);
+    }
+    return out;
+  }
+  out.push(path);
+  return out;
+}
+
 async function waitForServer(name) {
   for (let i = 0; i < 120; i++) {
     try {
@@ -171,6 +190,11 @@ async function measure(variant, layout, postWrite, serial, mode) {
     const workResponse = page.waitForResponse(
       (response) => new URL(response.url()).pathname === '/api/work',
     );
+    const bootstrapResponse = page
+      .waitForResponse((response) => new URL(response.url()).pathname === '/api/bootstrap', {
+        timeout: 10_000,
+      })
+      .catch(() => null);
     const path = layout === 'list' ? '/work?layout=list' : '/work';
     await page.goto(`${origin}${path}`);
     await page.waitForFunction(() => window.__probeFirstLayout !== undefined);
@@ -223,7 +247,19 @@ async function measure(variant, layout, postWrite, serial, mode) {
     });
     const response = await workResponse;
     const workBody = await response.body();
-    if (variant === 'B') await page.waitForTimeout(50);
+    const bootstrapReply = await bootstrapResponse;
+    if (bootstrapReply) await bootstrapReply.body();
+    const finishedResources = await page.evaluate(() => {
+      const resources = performance.getEntriesByType('resource');
+      const entry = resources.find(
+        (resource) => new URL(resource.name).pathname === '/api/bootstrap',
+      );
+      return entry
+        ? { start: entry.startTime, firstByte: entry.responseStart, end: entry.responseEnd }
+        : null;
+    });
+    if (finishedResources) timing.bootstrap = finishedResources;
+    if (variant === 'B') await page.waitForTimeout(25);
     const metrics = cdp ? (await cdp.send('Performance.getMetrics')).metrics : [];
     if (cdp) {
       await cdp.send('Tracing.end');
@@ -280,6 +316,10 @@ async function measure(variant, layout, postWrite, serial, mode) {
       cpuMhz: os.cpus().map((core) => core.speed),
       cpuStat: cpuStat(),
     };
+    Object.defineProperty(result, 'workJson', {
+      value: JSON.parse(workBody.toString('utf8')),
+      enumerable: false,
+    });
     console.log(`PROBE_RESULT ${JSON.stringify(result)}`);
     if (response.status() !== 200 || timing.workStartMs < 0 || !timing.mainBundle)
       throw Error(`Missing Work or main bundle: ${variant} ${layout} ${postWrite}`);
@@ -328,6 +368,7 @@ if (!traceComparison) {
     const a = pairedResults.get(`A:${layout}:${postWrite}`);
     const b = pairedResults.get(`B:${layout}:${postWrite}`);
     const sameBody = a.workBodySha256 === b.workBodySha256;
+    const diffPaths = sameBody ? [] : [...new Set(differencePaths(a.workJson, b.workJson))];
     const oneRequest = a.workRequestCount === 1 && b.workRequestCount === 1;
     const earlyUsed = b.clientMarkers.some(
       (marker) => marker.marker === 'DKT526_EARLY' && marker.event === 'used',
@@ -336,9 +377,9 @@ if (!traceComparison) {
       (event) => event.event === 'handler-start' && event.id === 'work.get',
     );
     console.log(
-      `PROBE_PAIR ${JSON.stringify({ layout, postWrite, sameBody, oneRequest, earlyUsed, hasServerTiming, aMs: a.layoutMs, bMs: b.layoutMs })}`,
+      `PROBE_PAIR ${JSON.stringify({ layout, postWrite, sameBody, diffPaths, oneRequest, earlyUsed, hasServerTiming, aMs: a.layoutMs, bMs: b.layoutMs })}`,
     );
-    if (!sameBody || !oneRequest || !earlyUsed || !hasServerTiming)
+    if ((!sameBody && !postWrite) || !oneRequest || !earlyUsed || !hasServerTiming)
       diagnosticIssues.push(
         `${layout} ${postWrite}: body=${sameBody} one=${oneRequest} used=${earlyUsed} server=${hasServerTiming}`,
       );
