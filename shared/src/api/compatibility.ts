@@ -234,6 +234,12 @@ export const API_COMPATIBILITY_HISTORY: readonly {
     compatible_reason:
       'DKT-445 adds an owner worker Message route. Existing owner routes and requests keep their meaning; older clients never call the new route.',
   },
+  {
+    version: 1,
+    digest: '042e808957679d6ea8c8a4a101f6f744e3fcabed7eb4cca9cd47527095fe25bc',
+    compatible_reason:
+      'DKT-449 adds optional SSH target and remote work folder fields to box machine configs. Existing machine requests and responses keep their meaning.',
+  },
 ];
 
 export const API_COMPATIBILITY_VERSION = API_COMPATIBILITY_HISTORY.at(-1)!.version;
