@@ -561,7 +561,10 @@ describe('scale (T143, SC-013): 20 projects, 5,000 items, 100,000 events', () =>
         );
         prepare.mockRestore();
         expect(allTicketSummaries, `${layout} all-ticket summary query`).toHaveLength(0);
-        expect(scopedCrossLinkScans.length, `${layout} repeated all-scope cross-link scan`).toBeLessThanOrEqual(2);
+        expect(
+          scopedCrossLinkScans.length,
+          `${layout} repeated all-scope cross-link scan`,
+        ).toBeLessThanOrEqual(2);
       } finally {
         await fresh.cleanup();
       }

@@ -104,6 +104,7 @@ import {
 import {
   compareIds,
   crossEpicTicketLinks,
+  crossEpicTicketLinksForAll,
   crossEpicTicketLinksForTicket,
   crossEpicTicketLinksForTickets,
   cycleText,
@@ -726,6 +727,7 @@ function runCounts(s: Scoped, runs: ReturnType<typeof scopeRuns>) {
 
 interface ProblemsInput {
   s: Scoped;
+  allScope: boolean;
   runs: ReturnType<typeof scopeRuns>;
   /** Items with a deferred human review item, and how many. */
   deferredCounts: Map<string, number>;
@@ -1205,6 +1207,7 @@ const STAMP: Intl.DateTimeFormatOptions = {
 
 function problemsOf({
   s,
+  allScope,
   runs,
   deferredCounts,
   backupError,
@@ -1473,7 +1476,10 @@ function problemsOf({
 
   // DKT-239: seek only links touching scoped items through the two endpoint indexes.
   // One problem appears on both tickets through `related` without a global link walk.
-  for (const link of crossEpicTicketLinksForTickets(s.db, [...items.keys()])) {
+  const crossing = allScope
+    ? crossEpicTicketLinksForAll(s.db)
+    : crossEpicTicketLinksForTickets(s.db, [...items.keys()]);
+  for (const link of crossing) {
     const fromInScope = items.has(link.from);
     const toInScope = items.has(link.to);
     if (!fromInScope && !toInScope) continue;
@@ -2044,6 +2050,7 @@ export function createViewsService(
     const shared = needsYouShared(r.db, scope, r.now, deps.config.overlapGraceMs);
     const own = problemsOf({
       s,
+      allScope: scope === 'all',
       runs,
       deferredCounts: deferred.counts,
       backupError: backupError(r),
