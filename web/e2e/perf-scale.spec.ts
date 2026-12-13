@@ -126,7 +126,9 @@ test.describe('owner views at scale (T143)', () => {
       timing: {
         navigation: number;
         workStart: number;
+        workFirstByte: number;
         workEnd: number;
+        workBytes: number;
         scripts: number;
         scriptCount: number;
         fontEnd: number;
@@ -155,7 +157,9 @@ test.describe('owner views at scale (T143)', () => {
             ms,
             navigation: navigation.responseEnd,
             workStart: work?.startTime ?? -1,
+            workFirstByte: work?.responseStart ?? -1,
             workEnd: work?.responseEnd ?? -1,
+            workBytes: work?.decodedBodySize ?? -1,
             scripts: Math.max(0, ...scripts.map((entry) => entry.responseEnd)),
             scriptCount: scripts.length,
             fontEnd: Math.max(0, ...fonts.map((entry) => entry.responseEnd)),
