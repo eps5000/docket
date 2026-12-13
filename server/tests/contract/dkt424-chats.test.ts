@@ -75,6 +75,26 @@ const advisorId = async () => {
 };
 
 describe('DKT-424 chat store and owner API', () => {
+  it('carries the turn trigger on agent messages in initial and paged reads', async () => {
+    await start();
+    const id = await advisorId();
+    const sent = await request('POST', `/api/chats/${id}/messages`, { body: 'Please help' });
+    expect(sent.status).toBe(200);
+    const db = h!.server.runtime.db.sqlite;
+    db.prepare(
+      "INSERT INTO chat_messages (id,chat_id,author,turn_id,kind,body,created_at) VALUES ('cm_reply',?,'agent',?,'text','Reply',?)",
+    ).run(id, sent.data.turn.id, '2026-12-12T01:00:01Z');
+    for (const path of [`/api/projects/RCP/chats/advisor`, `/api/chats/${id}/messages`]) {
+      const read = await request('GET', path);
+      expect(read.status).toBe(200);
+      const reply = read.data.messages.find((message) => message.id === 'cm_reply') as
+        ({ turn_trigger_json?: string } & ChatTestBody['messages'][number]) | undefined;
+      expect(JSON.parse(reply?.turn_trigger_json ?? 'null')).toEqual([
+        { type: 'owner_message', message_id: sent.data.message.id },
+      ]);
+    }
+  });
+
   it('adds empty tables to populated databases and removes chat data on project deletion', async () => {
     const s = await start();
     const db = s.runtime.db.sqlite;
