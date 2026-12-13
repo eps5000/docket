@@ -656,9 +656,9 @@ export function createRunner(options) {
           }
           break;
         }
+        chargeAttemptCost();
         const reset = usageLimit(error, clock.now());
         if (reset) {
-          chargeAttemptCost();
           usage = null;
           limitedAgents.set(agentName, reset);
           if (entry) {
