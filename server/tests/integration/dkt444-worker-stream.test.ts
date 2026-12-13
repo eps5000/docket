@@ -99,6 +99,13 @@ it('worker bridge keeps a live Docket stream while its session claims a lead', a
       orchestrator: { name: 'docket', dispatch_id: 'dp_worker', session_id: bridge.sessionId },
     });
     expect(claimed.run_id).toMatch(/^run_/);
+    for (const name of [
+      'heartbeat', 'park_run', 'finish_run', 'release_lead', 'recover_run_session', 'get_context',
+    ]) {
+      await expect(bridge.call(name, { run_id: 'run_unknown' })).rejects.toThrow(
+        `Docket ${name} refused`,
+      );
+    }
     expect(
       (
         await proxyTool('park_run', {
@@ -198,24 +205,23 @@ it('worker bridge rebinds after a Docket restart before reopening its stream', a
       brief: 'Worker brief',
       orchestrator: { name: 'docket', dispatch_id: 'dp_restart', session_id: original },
     });
+    const sibling = await bridge.call('claim_lead', {
+      id: 'RCP-466',
+      agent_label: 'rcp-466-implementer',
+      brief: 'Sibling worker brief',
+      orchestrator: { name: 'docket', dispatch_id: 'dp_sibling', session_id: original },
+    });
     (http as HttpServer).closeAllConnections();
     await new Promise<void>((done) => http.close(() => done()));
     await server.runtime.close();
     server = createTestServer({ env, dataDir: initialServer.dataDir, log: () => {} });
     http = serve({ fetch: server.app.fetch, hostname: '127.0.0.1', port });
     expect(await bridge.call('heartbeat', { run_id: claimed.run_id })).toBeTruthy();
+    expect(await bridge.call('heartbeat', { run_id: sibling.run_id })).toBeTruthy();
     expect(bridge.sessionId).not.toBe(original);
-    const next = await bridge.call('claim_lead', {
-      id: 'RCP-466',
-      agent_label: 'rcp-466-implementer',
-      brief: 'Next worker brief',
-      orchestrator: {
-        name: 'docket',
-        dispatch_id: 'dp_after_restart',
-        session_id: bridge.sessionId,
-      },
-    });
-    expect(next.run_id).toMatch(/^run_/);
+    await expect(bridge.call('heartbeat', { run_id: 'run_unknown' })).rejects.toThrow(
+      'Docket heartbeat refused',
+    );
   } finally {
     child.stdin.end();
     if (child.exitCode === null) await once(child, 'exit');
