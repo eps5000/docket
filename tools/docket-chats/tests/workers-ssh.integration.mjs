@@ -382,9 +382,19 @@ test('remote bridge uses the keyed gateway and removes the private run credentia
   await bridge.close();
   t.diagnostic('parked bridge closed');
   assert.equal(await bridge.hasCredential('run_ssh_test'), true);
+  const broken = createSshAdapter({
+    sshConfigPath: host.config,
+    home: host.root,
+    bridgePath: join(host.root, 'missing-bridge.cjs'),
+    baseUrl: `http://127.0.0.1:${docket.address().port}`,
+  });
+  t.after(() => broken.close());
+  await assert.rejects(broken.openBridge({ dispatch, machine, worktree: cwd }));
+  assert.equal(await bridge.hasCredential('run_ssh_test'), true, 'a failed wake keeps the credential');
   const wakeBridge = await adapter.openBridge({ dispatch, machine, worktree: cwd });
   t.diagnostic('wake bridge opened');
   t.after(() => wakeBridge.close());
+  assert.equal(wakeBridge.remoteProxyPort, bridge.remoteProxyPort, 'wake keeps the bridge URL');
   const wakeAgent = await adapter.start({
     agentConfig: {
       name: 'fake',
