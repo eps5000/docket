@@ -19,7 +19,7 @@
 import { cpSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { performance } from 'node:perf_hooks';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { Actor } from '../../src/domain/write.js';
 import { startHarness, type ContractHarness } from '../contract/harness.js';
 import { ORIGIN, createTestServer, parseSetCookies } from '../integration/harness.js';
@@ -511,6 +511,7 @@ describe('scale (T143, SC-013): 20 projects, 5,000 items, 100,000 events', () =>
           .map(([name, value]) => `${name}=${value.value}`)
           .join('; ');
         const path = `/api/work?scope=all&level=epics&filter_target=epics&quick=active&layout=${layout}`;
+        const prepare = vi.spyOn(fresh.runtime.db.sqlite, 'prepare');
         const started = performance.now();
         const first = await fresh.request(path, { headers: { cookie: freshCookie } });
         const firstMs = performance.now() - started;
@@ -550,6 +551,13 @@ describe('scale (T143, SC-013): 20 projects, 5,000 items, 100,000 events', () =>
         // includes bootstrap, API scheduling, transfer and React layout.
         expect(firstMs, `${layout} settled first response`).toBeLessThan(OWNER_BUDGET_MS);
         expect(changedMs, `${layout} settled post-write response`).toBeLessThan(OWNER_BUDGET_MS);
+        const allTicketSummaries = prepare.mock.calls.filter(
+          ([query]) =>
+            query.includes('FROM item_labels il JOIN labels l') &&
+            (query.match(/\?/g)?.length ?? 0) > 1_000,
+        );
+        prepare.mockRestore();
+        expect(allTicketSummaries, `${layout} all-ticket summary query`).toHaveLength(0);
       } finally {
         await fresh.cleanup();
       }
