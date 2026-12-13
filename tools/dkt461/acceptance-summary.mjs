@@ -35,4 +35,10 @@ if (mode === 'micro') {
     const after = values(fix, field);
     console.log(`${field}: ${base} [${before.join(', ')}]; ${fix} [${after.join(', ')}]`);
   }
+  if (base === '649428ac') {
+    const before = median(values(base, 'p999_load'));
+    const after = median(values(fix, 'p999_load'));
+    console.log(`p999 ratio: ${(100 * after / before).toFixed(1)}%`);
+    if (after > before * 1.1) process.exitCode = 1;
+  }
 }
