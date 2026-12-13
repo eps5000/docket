@@ -11,9 +11,9 @@ param(
   [string]$TaskName = 'Docket Chats'
 )
 
-$script:TopFiles = @('docket-chats.mjs', 'agents.json', 'check-ssh.mjs', 'launch.ps1', 'launch.sh', 'manage.ps1', 'README.md')
+$script:TopFiles = @('docket-chats.mjs', 'agents.json', 'providers.json', 'check-ssh.mjs', 'launch.ps1', 'launch.sh', 'manage.ps1', 'README.md')
 $script:LibFiles = @('acp-client.mjs', 'agent-checks.mjs', 'bridge.mjs', 'config.mjs', 'docket.mjs', 'fallback.mjs', 'mcp-stdio.cjs', 'node-requirement.mjs', 'permissions.mjs', 'runner.mjs', 'worktree.mjs')
-$script:WorkerFiles = @('dispatch-loop.mjs', 'machines.mjs', 'state.mjs', 'ssh.mjs', 'gateway.mjs', 'remote-agent.cjs', 'remote-proxy.cjs', 'remote-bridge.cjs')
+$script:WorkerFiles = @('dispatch-loop.mjs', 'machines.mjs', 'boxes.mjs', 'state.mjs', 'ssh.mjs', 'gateway.mjs', 'remote-agent.cjs', 'remote-proxy.cjs', 'remote-bridge.cjs')
 $script:VendorFiles = @('acp-sdk.mjs', 'LICENSE', 'README.md')
 
 function Get-Paths {

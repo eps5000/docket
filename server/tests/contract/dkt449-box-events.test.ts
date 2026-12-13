@@ -91,7 +91,7 @@ describe('DKT-449 box host contract', () => {
         await post('/agent/boxes/events', {
           dispatch_id: 'dp_box',
           lease_token: lease,
-          box_name: 'docket-dp_box',
+          box_name: 'docket-dp--box',
           provider: 'fake',
           event: 'created',
         })
@@ -121,15 +121,15 @@ describe('DKT-449 box host contract', () => {
         observed_at,
         ...(box_hours === undefined ? {} : { box_hours }),
       });
-    expect((await event('docket-dp_box', 'created', '2026-12-13T10:00:00.000Z')).status).toBe(200);
+    expect((await event('docket-dp--box', 'created', '2026-12-13T10:00:00.000Z')).status).toBe(200);
     expect((await event('other-box', 'deleted', '2026-12-13T10:30:00.000Z')).status).toBe(403);
-    expect((await event('docket-dp_box', 'deleted', '2026-12-13T10:30:00.000Z', 0.5)).status).toBe(
+    expect((await event('docket-dp--box', 'deleted', '2026-12-13T10:30:00.000Z', 0.5)).status).toBe(
       200,
     );
-    expect((await event('docket-dp_box', 'created', '2026-12-13T10:40:00.000Z')).status).toBe(200);
-    expect((await event('docket-dp_box', 'deleted', '2026-12-13T10:55:00.000Z', 0.25)).status).toBe(
-      200,
-    );
+    expect((await event('docket-dp--box', 'created', '2026-12-13T10:40:00.000Z')).status).toBe(200);
+    expect(
+      (await event('docket-dp--box', 'deleted', '2026-12-13T10:55:00.000Z', 0.25)).status,
+    ).toBe(200);
     const row = server.runtime.db.sqlite
       .prepare('SELECT box_hours,cost_usd,box_state FROM dispatches WHERE id = ?')
       .get('dp_box');
@@ -179,29 +179,65 @@ describe('DKT-449 box host contract', () => {
   });
 
   it('reserves a free slot on wake and releases it when wake returns to parked', async () => {
-    server.runtime.db.sqlite.prepare("UPDATE worker_machines SET slots = 1 WHERE id = 'wm_box'").run();
+    server.runtime.db.sqlite
+      .prepare("UPDATE worker_machines SET slots = 1 WHERE id = 'wm_box'")
+      .run();
     const lease = await claim();
-    server.runtime.db.sqlite.prepare("UPDATE dispatches SET state = 'parked', box_name = 'docket-dp--box', box_state = 'deleted' WHERE id = 'dp_box'").run();
+    server.runtime.db.sqlite
+      .prepare(
+        "UPDATE dispatches SET state = 'parked', box_name = 'docket-dp--box', box_state = 'deleted' WHERE id = 'dp_box'",
+      )
+      .run();
     insertItem(server.runtime.db, { id: 'RCP-2', status: 'ready' });
-    server.runtime.db.sqlite.prepare(
-      "INSERT INTO dispatches (id,project_key,item_id,role,machine_id,agent,state,reason,requested_by,created_at) VALUES ('dp_second','RCP','RCP-2','implementer','wm_box','codex','queued','Ready','docket',?)",
-    ).run(server.clock.now().toISOString());
-    const other = (await post('/agent/dispatches/dp_second/claim', { runner_id: 'other' })).body as { lease_token: string };
-    expect((await post('/agent/dispatches/dp_box/state', { state: 'starting' }, lease)).status).toBe(409);
-    expect((await post('/agent/dispatches/dp_second/requeue', { reason: 'No box' }, other.lease_token)).status).toBe(200);
-    expect((await post('/agent/dispatches/dp_box/state', { state: 'starting' }, lease)).status).toBe(200);
-    expect(server.runtime.db.sqlite.prepare("SELECT box_state FROM dispatches WHERE id = 'dp_box'").get()).toMatchObject({ box_state: 'reserved' });
-    expect((await post('/agent/dispatches/dp_box/state', { state: 'parked' }, lease)).status).toBe(200);
-    expect(server.runtime.db.sqlite.prepare("SELECT box_state FROM dispatches WHERE id = 'dp_box'").get()).toMatchObject({ box_state: 'deleted' });
+    server.runtime.db.sqlite
+      .prepare(
+        "INSERT INTO dispatches (id,project_key,item_id,role,machine_id,agent,state,reason,requested_by,created_at) VALUES ('dp_second','RCP','RCP-2','implementer','wm_box','codex','queued','Ready','docket',?)",
+      )
+      .run(server.clock.now().toISOString());
+    const other = (await post('/agent/dispatches/dp_second/claim', { runner_id: 'other' }))
+      .body as { lease_token: string };
+    expect(
+      (await post('/agent/dispatches/dp_box/state', { state: 'starting' }, lease)).status,
+    ).toBe(409);
+    expect(
+      (await post('/agent/dispatches/dp_second/requeue', { reason: 'No box' }, other.lease_token))
+        .status,
+    ).toBe(200);
+    expect(
+      (await post('/agent/dispatches/dp_box/state', { state: 'starting' }, lease)).status,
+    ).toBe(200);
+    expect(
+      server.runtime.db.sqlite
+        .prepare("SELECT box_state FROM dispatches WHERE id = 'dp_box'")
+        .get(),
+    ).toMatchObject({ box_state: 'reserved' });
+    expect((await post('/agent/dispatches/dp_box/state', { state: 'parked' }, lease)).status).toBe(
+      200,
+    );
+    expect(
+      server.runtime.db.sqlite
+        .prepare("SELECT box_state FROM dispatches WHERE id = 'dp_box'")
+        .get(),
+    ).toMatchObject({ box_state: 'deleted' });
   });
 
   it('counts retained boxes after their dispatch ended against the provider cap', async () => {
-    server.runtime.db.sqlite.prepare("UPDATE worker_machines SET slots = 1 WHERE id = 'wm_box'").run();
-    server.runtime.db.sqlite.prepare("UPDATE dispatches SET state = 'ended', box_name = 'docket-dp--box', box_state = 'setup' WHERE id = 'dp_box'").run();
+    server.runtime.db.sqlite
+      .prepare("UPDATE worker_machines SET slots = 1 WHERE id = 'wm_box'")
+      .run();
+    server.runtime.db.sqlite
+      .prepare(
+        "UPDATE dispatches SET state = 'ended', box_name = 'docket-dp--box', box_state = 'setup' WHERE id = 'dp_box'",
+      )
+      .run();
     insertItem(server.runtime.db, { id: 'RCP-2', status: 'ready' });
-    server.runtime.db.sqlite.prepare(
-      "INSERT INTO dispatches (id,project_key,item_id,role,machine_id,agent,state,reason,requested_by,created_at) VALUES ('dp_second','RCP','RCP-2','implementer','wm_box','codex','queued','Ready','docket',?)",
-    ).run(server.clock.now().toISOString());
-    expect((await post('/agent/dispatches/dp_second/claim', { runner_id: 'other' })).status).toBe(409);
+    server.runtime.db.sqlite
+      .prepare(
+        "INSERT INTO dispatches (id,project_key,item_id,role,machine_id,agent,state,reason,requested_by,created_at) VALUES ('dp_second','RCP','RCP-2','implementer','wm_box','codex','queued','Ready','docket',?)",
+      )
+      .run(server.clock.now().toISOString());
+    expect((await post('/agent/dispatches/dp_second/claim', { runner_id: 'other' })).status).toBe(
+      409,
+    );
   });
 });

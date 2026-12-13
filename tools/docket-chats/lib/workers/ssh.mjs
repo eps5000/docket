@@ -218,11 +218,15 @@ export function createSshAdapter(config) {
         machine,
         `
         const fs=require('node:fs');const path=require('node:path');const dir=path.join(payload.folder,'resume');
-        const files={};if(fs.existsSync(dir))for(const name of fs.readdirSync(dir)){
-          if(!/^run_[A-Za-z0-9_]+\\.json$/.test(name))throw Error('unexpected credential file');
-          const file=path.join(dir,name);const stat=fs.lstatSync(file);
-          if(!stat.isFile()||stat.isSymbolicLink()||stat.size>16384)throw Error('unsafe credential file');
-          files[name]=fs.readFileSync(file).toString('base64');
+        const files={};if(fs.existsSync(dir))for(const bucket of fs.readdirSync(dir)){
+          if(!/^[a-f0-9]{24}$/.test(bucket))throw Error('unexpected credential folder');
+          const sub=path.join(dir,bucket);if(!fs.lstatSync(sub).isDirectory()||fs.lstatSync(sub).isSymbolicLink())throw Error('unsafe credential folder');
+          for(const name of fs.readdirSync(sub)){
+            if(!/^run_[A-Za-z0-9_-]+\\.json$/.test(name))throw Error('unexpected credential file');
+            const file=path.join(sub,name);const stat=fs.lstatSync(file);
+            if(!stat.isFile()||stat.isSymbolicLink()||stat.size>16384||files[name])throw Error('unsafe credential file');
+            files[name]=fs.readFileSync(file).toString('base64');
+          }
         }
         process.stdout.write(JSON.stringify(files));
       `,
@@ -235,7 +239,7 @@ export function createSshAdapter(config) {
         !files ||
         Object.entries(files).some(
           ([name, bytes]) =>
-            !/^run_[A-Za-z0-9_]+\.json$/.test(name) ||
+            !/^run_[A-Za-z0-9_-]+\.json$/.test(name) ||
             typeof bytes !== 'string' ||
             bytes.length > 22000,
         )
@@ -245,13 +249,21 @@ export function createSshAdapter(config) {
         config,
         machine,
         `
-        const fs=require('node:fs');const path=require('node:path');const root=fs.realpathSync(payload.folder);
-        const dir=path.join(root,'resume');if(fs.existsSync(dir)&&fs.lstatSync(dir).isSymbolicLink())throw Error('unsafe resume folder');
-        fs.mkdirSync(dir,{mode:0o700});fs.chmodSync(dir,0o700);
+        const fs=require('node:fs');const path=require('node:path');const crypto=require('node:crypto');const root=fs.realpathSync(payload.folder);
+        const bridge=JSON.parse(fs.readFileSync(path.join(root,'bridge.json'),'utf8'));
+        if(!Number.isInteger(bridge.proxyPort)||bridge.proxyPort<1||bridge.proxyPort>65535||
+          !/^[a-f0-9]{64}$/.test(bridge.proxyKey))throw Error('unsafe bridge URL');
+        const url='http://127.0.0.1:'+bridge.proxyPort+'/'+bridge.proxyKey;
+        const base=path.join(root,'resume');if(fs.existsSync(base)&&fs.lstatSync(base).isSymbolicLink())throw Error('unsafe resume folder');
+        const dir=path.join(base,crypto.createHash('sha256').update(url).digest('hex').slice(0,24));
+        fs.mkdirSync(dir,{recursive:true,mode:0o700});fs.chmodSync(dir,0o700);
         for(const [name,bytes] of Object.entries(payload.files)){
-          if(!/^run_[A-Za-z0-9_]+\\.json$/.test(name))throw Error('unsafe credential name');
+          if(!/^run_[A-Za-z0-9_-]+\\.json$/.test(name))throw Error('unsafe credential name');
+          const record=JSON.parse(Buffer.from(bytes,'base64').toString('utf8'));
+          if(record.run_id!==name.slice(0,-5)||!/^http:\\/\\/127\\.0\\.0\\.1:[0-9]{1,5}\\/[a-f0-9]{64}$/.test(record.url))throw Error('unsafe saved credential');
+          record.url=url;
           const file=path.join(dir,name);if(fs.existsSync(file)&&fs.lstatSync(file).isSymbolicLink())throw Error('unsafe credential file');
-          fs.writeFileSync(file,Buffer.from(bytes,'base64'),{mode:0o600});fs.chmodSync(file,0o600);
+          fs.writeFileSync(file,JSON.stringify(record),{mode:0o600});fs.chmodSync(file,0o600);
         }
         process.stdout.write('ok');
       `,
@@ -273,7 +285,11 @@ export function createSshAdapter(config) {
         if(path.dirname(cwd)!==root)throw Error('unsafe worktree');
         const git=(args)=>cp.execFileSync('git',['-C',cwd,...args],{encoding:'utf8',timeout:30000}).trim();
         const clean=!git(['status','--porcelain']);let pushed=false;
-        try{pushed=git(['rev-list','--count','@{u}..HEAD'])==='0';}catch{}
+        try{
+          const branch=git(['branch','--show-current']);const head=git(['rev-parse','HEAD']);
+          const remote=git(['ls-remote','--heads','origin',branch]).split(/\\s+/)[0];
+          pushed=!!branch&&remote===head;
+        }catch{}
         process.stdout.write(JSON.stringify({clean,pushed}));
       `,
         { root, cwd: checkout },

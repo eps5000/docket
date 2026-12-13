@@ -146,11 +146,12 @@ test('SSH machine reports Node, git and ACP readiness, starts a worker at latest
   for (const args of [
     ['git', '-C', cwd, 'config', 'user.name', 'SSH Test'],
     ['git', '-C', cwd, 'config', 'user.email', 'ssh@example.invalid'],
-    ['sh', '-c', `printf pushed > ${cwd}/pushed.txt`],
+    ['touch', `${cwd}/pushed.txt`],
     ['git', '-C', cwd, 'add', '.'],
-    ['git', '-C', cwd, 'commit', '-m', 'pushed without upstream'],
+    ['git', '-C', cwd, 'commit', '-m', 'pushed-without-upstream'],
     ['git', '-C', cwd, 'push', 'origin', 'HEAD:refs/heads/eps5000/dkt-448-ssh-gateway'],
-  ]) await exec('ssh', ['-F', host.config, '-T', 'docket-test', ...args]);
+  ])
+    await exec('ssh', ['-F', host.config, '-T', 'docket-test', ...args]);
   assert.deepEqual(await adapter.branchState({ machine, cwd }), { clean: true, pushed: true });
   assert.equal(
     (
@@ -343,6 +344,23 @@ test('remote bridge uses the keyed gateway and removes the private run credentia
   assert.equal(await bridge.hasCredential('run_ssh_test'), true);
   const snapshot = await adapter.snapshotResume({ dispatch, machine });
   assert.ok(snapshot['run_ssh_test.json'], 'nested run credential was not snapshotted');
+  const credential = JSON.parse(Buffer.from(snapshot['run_ssh_test.json'], 'base64').toString());
+  credential.url = `http://127.0.0.1:9999/${'b'.repeat(64)}`;
+  snapshot['run_ssh_test.json'] = Buffer.from(JSON.stringify(credential)).toString('base64');
+  await exec('ssh', [
+    '-F',
+    host.config,
+    '-T',
+    'docket-test',
+    'find',
+    '/workspace/workers/.docket-runner/dp_bridge_test/resume',
+    '-name',
+    'run_ssh_test.json',
+    '-delete',
+  ]);
+  assert.equal(await bridge.hasCredential('run_ssh_test'), false);
+  await adapter.restoreResume({ dispatch, machine, files: snapshot });
+  assert.equal(await bridge.hasCredential('run_ssh_test'), true);
   for (const tool of ['heartbeat', 'park_run', 'recover_run_session']) {
     t.diagnostic(`control tool ${tool}`);
     await bridge.call(tool, { run_id: 'run_ssh_test' });

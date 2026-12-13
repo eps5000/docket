@@ -21,7 +21,12 @@ export class BoxRequeueError extends Error {
 
 function boxName(dispatch) {
   if (!safeDispatch.test(dispatch?.id || '')) throw new Error('Invalid box dispatch ID');
-  return `docket-${dispatch.id}`;
+  // Reversible ASCII encoding: '_' becomes '--' and uppercase becomes '-lowercase'.
+  const name = `docket-${[...dispatch.id]
+    .map((part) => (part === '_' ? '--' : /[A-Z]/.test(part) ? `-${part.toLowerCase()}` : part))
+    .join('')}`;
+  if (name.length > 63) throw new Error('Box dispatch name is too long');
+  return name;
 }
 
 function provider(machine) {
@@ -35,6 +40,11 @@ function provider(machine) {
     )
       throw new Error(`Invalid box ${key} command`);
     validateAgentCommand({ name: 'box', command: c[key][0], args: c[key].slice(1) });
+    if (
+      ['create', 'reach', 'delete'].includes(key) &&
+      !c[key].some((part) => part.includes('{name}'))
+    )
+      throw new Error(`Box ${key} command needs a name placeholder`);
   }
   if (
     c.setup &&
@@ -61,11 +71,39 @@ async function runCommand(argv, timeout = 120_000) {
 }
 
 function providerFailure(error) {
-  const text = `${error?.message || ''} ${error?.stderr || ''}`;
+  const text = `${error?.stderr || ''} ${error?.message || ''}`;
   if (/quota|capacity|too many|limit reached/i.test(text)) return 'capacity';
-  if (/timeout|timed out|HCS_E_CONNECTION_TIMEOUT/i.test(text) || error?.code === 'ETIMEDOUT')
+  if (
+    error?.code === 'ETIMEDOUT' ||
+    error?.killed ||
+    error?.signal === 'SIGTERM' ||
+    /HCS_E_CONNECTION_TIMEOUT|timed out/i.test(error?.stderr || '')
+  )
     return 'timeout';
   return 'other';
+}
+
+function listedNames(output) {
+  output = String(output || '');
+  const names = new Set();
+  let value;
+  try {
+    value = JSON.parse(output);
+  } catch {
+    /* Providers may return plain names or a table. */
+  }
+  if (value !== undefined) {
+    const visit = (part) => {
+      if (typeof part === 'string' && /^docket-[a-z0-9-]{1,56}$/.test(part)) names.add(part);
+      else if (Array.isArray(part)) part.forEach(visit);
+      else if (part && typeof part === 'object') Object.values(part).forEach(visit);
+    };
+    visit(value);
+  } else {
+    for (const match of output.matchAll(/(?:^|\s)(docket-[a-z0-9-]{1,56})(?=\s|$)/g))
+      names.add(match[1]);
+  }
+  return names;
 }
 
 function missingBox(error) {
@@ -157,25 +195,68 @@ export function createBoxAdapter(config) {
     await event(entry, 'deleted');
     live.delete(entry.dispatch.id);
   }
+  async function cleanupPartial(entry) {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        await command(expand(provider(entry.machine).delete, entry.name));
+        return;
+      } catch (error) {
+        if (missingBox(error)) return;
+        if (attempt === 2) {
+          await event(entry, 'failed');
+          throw new Error('Partial box cleanup failed; box retained for cleanup', { cause: error });
+        }
+        await sleep(1000 * (attempt + 1));
+      }
+    }
+  }
   return {
     async prepare({ dispatch, machine, workspace, lease }) {
       if (!lease) throw new Error('Box dispatch lease unavailable');
       const c = provider(machine);
       const name = boxName(dispatch);
-      const entry = { dispatch, machine, lease, name, sshMachine: sshMachine(machine, name) };
-      let made = false;
+      const old = live.get(dispatch.id);
+      if (old && old.name !== name) throw new Error('Box dispatch name changed');
+      const entry = old || {
+        dispatch,
+        machine,
+        lease,
+        name,
+        sshMachine: sshMachine(machine, name),
+      };
+      entry.dispatch = dispatch;
+      entry.lease = lease;
+      let existing;
+      try {
+        existing = listedNames(await command(c.list));
+      } catch {
+        throw new BoxRequeueError('Box provider inventory is unavailable');
+      }
+      const reuse = existing.has(name);
+      if (old && !reuse) throw new BoxRequeueError('Kept box is missing from provider inventory');
+      if (reuse && !old && !['created', 'reachable', 'setup'].includes(dispatch.box_state))
+        throw new BoxRequeueError('Existing box requires ownership review');
+      if (!reuse && existing.size >= machine.slots)
+        throw new BoxRequeueError('Box provider is at its slot cap');
+      let made = reuse;
+      if (reuse) entry.startedAt ??= Date.parse(dispatch.box_observed_at || '') || clock.now();
+      entry.setupDone ??= dispatch.box_state === 'setup';
       for (let attempt = 0; attempt < 3 && !made; attempt++) {
         try {
           await command(expand(c.create, name));
           entry.startedAt = clock.now();
           made = true;
         } catch (error) {
+          // A stale provider inventory must never turn a duplicate refusal into
+          // deletion of a worker's existing unpushed work.
+          if (
+            /already exists|duplicate name|name is taken/i.test(
+              `${error?.stderr || ''} ${error?.message || ''}`,
+            )
+          )
+            throw error;
           // Create may have made a partial box before the CLI timed out.
-          try {
-            await command(expand(c.delete, name));
-          } catch (cleanupError) {
-            if (!missingBox(cleanupError)) throw cleanupError;
-          }
+          await cleanupPartial(entry);
           const kind = providerFailure(error);
           if (kind === 'capacity') throw new BoxRequeueError('Box provider is at capacity');
           if (kind !== 'timeout') throw error;
@@ -185,7 +266,7 @@ export function createBoxAdapter(config) {
       }
       live.set(dispatch.id, entry);
       try {
-        await event(entry, 'created');
+        if (!reuse) await event(entry, 'created');
         let reached = false;
         for (let attempt = 0; attempt < 30; attempt++) {
           try {
@@ -198,13 +279,15 @@ export function createBoxAdapter(config) {
         }
         if (!reached) throw new Error('Box did not become reachable');
         await event(entry, 'reachable');
-        if (c.setup) await command(expand(c.setup, name));
-        await event(entry, 'setup');
+        if (!entry.setupDone) {
+          if (c.setup) await command(expand(c.setup, name));
+          await event(entry, 'setup');
+          entry.setupDone = true;
+        }
         const cwd = await ssh.prepare({ dispatch, workspace, machine: entry.sshMachine });
-        await restoreResume(entry);
         return cwd;
       } catch (error) {
-        await deleteBox(entry);
+        if (!reuse) await deleteBox(entry);
         throw error;
       }
     },
@@ -212,6 +295,7 @@ export function createBoxAdapter(config) {
       const entry = live.get(ctx.dispatch.id);
       if (!entry) throw new Error('Box not created');
       entry.bridge = await ssh.openBridge({ ...ctx, machine: entry.sshMachine });
+      await restoreResume(entry);
       return entry.bridge;
     },
     async start(ctx) {

@@ -313,7 +313,7 @@ describe('DKT-443 host dispatch API', () => {
       dispatch_id: 'dp_test',
       lease_token: lease,
       event: 'created',
-      box_name: 'docket-dp_test',
+      box_name: 'docket-dp--test',
       provider: 'fake',
     };
     expect(
@@ -337,7 +337,7 @@ describe('DKT-443 host dispatch API', () => {
       server.runtime.db.sqlite
         .prepare("SELECT box_name, box_state FROM dispatches WHERE id = 'dp_test'")
         .get(),
-    ).toEqual({ box_name: 'docket-dp_test', box_state: 'deleted' });
+    ).toEqual({ box_name: 'docket-dp--test', box_state: 'deleted' });
   });
 
   it('keeps a queued dispatch unclaimable while its project is held', async () => {
@@ -534,7 +534,7 @@ describe('DKT-443 host dispatch API', () => {
       dispatch_id: 'dp_test',
       lease_token: token,
       event: 'failed',
-      box_name: 'docket-dp_test',
+      box_name: 'docket-dp--test',
       provider: 'fake',
     });
     expect(failed.status).toBe(200);
@@ -543,6 +543,6 @@ describe('DKT-443 host dispatch API', () => {
       server.runtime.db.sqlite
         .prepare("SELECT box_name,box_state FROM dispatches WHERE id='dp_test'")
         .get(),
-    ).toEqual({ box_name: 'docket-dp_test', box_state: 'failed' });
+    ).toEqual({ box_name: 'docket-dp--test', box_state: 'failed' });
   });
 });

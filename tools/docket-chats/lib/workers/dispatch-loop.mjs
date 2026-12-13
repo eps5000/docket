@@ -611,7 +611,10 @@ export function createDispatchLoop(options) {
     entry.wakePending = true;
     entry.starting = true;
     awakened.add(entry.id);
-    const starting = launch(entry);
+    const starting = (async () => {
+      await reportState(entry, 'starting', 'Waking parked worker');
+      await launch(entry);
+    })();
     starts.add(starting);
     try {
       await starting;

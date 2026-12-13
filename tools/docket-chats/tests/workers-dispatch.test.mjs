@@ -618,6 +618,11 @@ test('wake resumes the parked run with one new session and no second claim', asy
   await h.loop.heartbeat();
   await h.loop.waitForTurns();
   assert.equal(h.machineCalls.filter((call) => call.method === 'start').length, 2);
+  const states = h.calls
+    .filter((call) => call.path.endsWith('/state'))
+    .map((call) => call.body.state);
+  assert.ok(states.includes('starting'), 'parked wake must reserve its slot before creating a box');
+  assert.ok(states.lastIndexOf('starting') < states.lastIndexOf('working'));
   assert.equal(h.bridgeCalls.filter((call) => call.name === 'claim_lead').length, 1);
   const events = (await readFile(h.events, 'utf8')).trim().split('\n').map(JSON.parse);
   const prompts = events.filter((event) => event.event === 'prompt');
