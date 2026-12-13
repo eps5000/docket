@@ -3552,7 +3552,7 @@
   },
   {
     "name": "add_note",
-    "description": "Note an item. to: producer routes to digest. readiness: pass/gaps (tickets on an epic). scope: independent pass/fail with scope_reasons on a mid-build ticket.",
+    "description": "Note an item. to: producer wakes epic chat; worker queues message. readiness: pass/gaps (epic tickets). scope: pass/fail with scope_reasons on mid-build ticket.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -3565,7 +3565,10 @@
         },
         "to": {
           "type": "string",
-          "const": "producer"
+          "enum": [
+            "producer",
+            "worker"
+          ]
         },
         "readiness": {
           "type": "string",

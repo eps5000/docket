@@ -9,20 +9,40 @@ import { runOwnerMutation, showErrorToast } from '../../lib/undo';
 /** The owner sees the effects before sending Ready, In progress or Review work back to Planning. */
 export function BackToPlanning({ data }: { data: ItemDetailResponse }) {
   const { item } = data;
-  const queryClient = useQueryClient();
   const [confirm, setConfirm] = useState(false);
-  const [busy, setBusy] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
-  const keep = useRef<HTMLButtonElement>(null);
-  useEffect(() => {
-    if (confirm) keep.current?.focus();
-  }, [confirm]);
   if (!['ready', 'progress', 'review'].includes(item.status)) return null;
 
   const close = () => {
     setConfirm(false);
     trigger.current?.focus();
   };
+  return (
+    <>
+      <Button ref={trigger} size="sm" onClick={() => setConfirm(true)}>
+        Back to Planning
+      </Button>
+      {confirm && <BackToPlanningConfirm data={data} onDone={close} />}
+    </>
+  );
+}
+
+/** Shared confirmation; the ticket button and epic menu keep one mutation path. */
+export function BackToPlanningConfirm({
+  data,
+  onDone,
+}: {
+  data: ItemDetailResponse;
+  onDone: () => void;
+}) {
+  const { item } = data;
+  const queryClient = useQueryClient();
+  const [busy, setBusy] = useState(false);
+  const keep = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    keep.current?.focus();
+  }, []);
+
   const submit = async () => {
     setBusy(true);
     try {
@@ -39,7 +59,7 @@ export function BackToPlanning({ data }: { data: ItemDetailResponse }) {
       );
       if (result) {
         await queryClient.invalidateQueries({ queryKey: queryKeys.all });
-        close();
+        onDone();
       }
     } catch (error) {
       showErrorToast(error, 'Couldn’t move it. Try again.');
@@ -49,68 +69,59 @@ export function BackToPlanning({ data }: { data: ItemDetailResponse }) {
   };
   const packet = item.packets?.some((p) => p.state === 'open') ?? false;
   return (
-    <>
-      <Button ref={trigger} size="sm" disabled={busy} onClick={() => setConfirm(true)}>
-        Back to Planning
-      </Button>
-      {confirm && (
-        <div
-          className="cancelconf"
-          role="group"
-          aria-label={`Move ${item.id} back to Planning`}
-          data-back-to-planning=""
-          onKeyDown={(event) => {
-            if (event.key === 'Escape') {
-              event.preventDefault();
-              close();
-            }
-          }}
-        >
-          <div className="card pad cancelbox">
-            <b>Move {item.id} back to Planning?</b>
-            <ul>
-              <li>
-                The item moves from{' '}
-                {item.status === 'progress'
-                  ? 'In progress'
-                  : item.status === 'review'
-                    ? 'Review'
-                    : 'Ready'}{' '}
-                to Planning.
-              </li>
-              {item.lead && (
-                <li>
-                  {item.lead.label ?? item.lead.client}’s claim ends; its worktree record stays on
-                  the run.
-                </li>
-              )}
-              <li>Any live planner or verifier runs on this item also end.</li>
-              {packet && (
-                <li>The open review packet is withdrawn; its checks return to pending.</li>
-              )}
-              {item.type === 'Epic' && (
-                <li>
-                  Its {data.children.length} children keep their statuses. No child can start again
-                  until this epic is Ready.
-                </li>
-              )}
-              <li>Ready acceptance and known gap approval will need a fresh review.</li>
-              <li>
-                Undo restores the previous status and packet, but ended runs stay ended. Agents must
-                claim again.
-              </li>
-            </ul>
-            <div className="row">
-              <Button ref={keep} size="sm" disabled={busy} onClick={close}>
-                Keep item
-              </Button>
-              <Button size="sm" variant="primary" disabled={busy} onClick={() => void submit()}>
-                Move to Planning
-              </Button>
-            </div>
-          </div>
+    <div
+      className="cancelconf"
+      role="group"
+      aria-label={`Move ${item.id} back to Planning`}
+      data-back-to-planning=""
+      onKeyDown={(event) => {
+        if (event.key === 'Escape') {
+          event.preventDefault();
+          onDone();
+        }
+      }}
+    >
+      <div className="card pad cancelbox">
+        <b>Move {item.id} back to Planning?</b>
+        <ul>
+          <li>
+            The item moves from{' '}
+            {item.status === 'progress'
+              ? 'In progress'
+              : item.status === 'review'
+                ? 'Review'
+                : 'Ready'}{' '}
+            to Planning.
+          </li>
+          {item.lead && (
+            <li>
+              {item.lead.label ?? item.lead.client}’s claim ends; its worktree record stays on the
+              run.
+            </li>
+          )}
+          <li>Any live planner or verifier runs on this item also end.</li>
+          {packet && <li>The open review packet is withdrawn; its checks return to pending.</li>}
+          {item.type === 'Epic' && (
+            <li>
+              Its {data.children.length} children keep their statuses. No child can start again
+              until this epic is Ready.
+            </li>
+          )}
+          <li>Ready acceptance and known gap approval will need a fresh review.</li>
+          <li>
+            Undo restores the previous status and packet, but ended runs stay ended. Agents must
+            claim again.
+          </li>
+        </ul>
+        <div className="row">
+          <Button ref={keep} size="sm" disabled={busy} onClick={onDone}>
+            Keep item
+          </Button>
+          <Button size="sm" variant="primary" disabled={busy} onClick={() => void submit()}>
+            Move to Planning
+          </Button>
         </div>
-      )}
-    </>
+      </div>
+    </div>
   );
 }

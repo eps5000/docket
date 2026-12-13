@@ -262,6 +262,15 @@ describe('DKT-443 host dispatch API', () => {
     expect(
       (await call('GET', '/agent/dispatches/dp_test/messages', undefined, lease)).data.messages,
     ).toEqual([]);
+    server.runtime.db.sqlite
+      .prepare(
+        "INSERT INTO worker_messages (id, dispatch_id, `from`, body, state, created_at) VALUES ('wm_legacy','dp_test','producer','Earlier prompt','queued',?)",
+      )
+      .run(server.clock.now().toISOString());
+    expect(
+      (await call('GET', '/agent/dispatches/dp_test/messages?ack=wm_legacy', undefined, lease)).data
+        .messages,
+    ).toEqual([]);
     expect(
       server.runtime.db.sqlite
         .prepare("SELECT state FROM worker_messages WHERE id = 'msg_one'")

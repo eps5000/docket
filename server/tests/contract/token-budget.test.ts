@@ -161,6 +161,9 @@ const size = (list: readonly Tool[]) => tokens(JSON.stringify(list));
 /** DKT-396: recovery inputs and explicit claim/start opt-in plus shorter copy
  * measure text 12,706 -> 12,715 (+9), structured 17,121 -> 17,130 (+9).
  * Existing 12,719 / 17,133 caps retain 4 / 3 tokens; no raise. */
+/** DKT-445: add_note.to worker and concise copy measure text 12,715 -> 12,718
+ * (+3), structured 17,130 -> 17,133 (+3), from the before/after tools-list
+ * snapshots with ceil(JSON.stringify(list).length / 4). No cap raise. */
 
 let h: ContractHarness;
 let text: Tool[];
