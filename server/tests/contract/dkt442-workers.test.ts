@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { insertItem, insertProject } from '../helpers.js';
 import { createTestServer, type TestServer } from '../integration/harness.js';
-import { runDispatcherPass } from '../../src/domain/dispatcher.js';
+import { dispatchState, readWorkers, runDispatcherPass } from '../../src/domain/dispatcher.js';
+import { workerMachinesService } from '../../src/domain/worker-machines.js';
 
 let s: TestServer;
 beforeEach(() => {
@@ -33,6 +34,67 @@ const machineRows = () =>
     .all();
 
 describe('DKT-442 pass and Workers read', () => {
+  it('shows a repair reason for malformed capacity facts without throwing', () => {
+    insertItem(s.runtime.db, { id: 'RCP-2', status: 'ready' });
+    s.runtime.db.sqlite.prepare("UPDATE items SET epic_id = 'RCP-1' WHERE id = 'RCP-2'").run();
+    s.runtime.db.sqlite
+      .prepare(
+        "INSERT INTO capacity_facts (id,kind,key,value_json,observed_at) VALUES ('cf_bad','github','github','{',?)",
+      )
+      .run(s.clock.now().toISOString());
+    expect(runDispatcherPass(s.runtime.write, s.runtime.config).waits).toContainEqual(
+      expect.objectContaining({
+        item_id: 'RCP-2',
+        reason: expect.stringMatching(/capacity.*repair/i),
+      }),
+    );
+  });
+  it('counts a manual ticket lead alongside a reviewer dispatch', () => {
+    insertItem(s.runtime.db, { id: 'RCP-2', status: 'progress' });
+    s.runtime.db.sqlite.prepare("UPDATE items SET epic_id = 'RCP-1' WHERE id = 'RCP-2'").run();
+    s.runtime.db.sqlite
+      .prepare(
+        "INSERT INTO runs (id,item_id,client,label,is_lead,state,last_signal_at,last_signal_kind,created_at,updated_at) VALUES ('run_manual','RCP-2','codex','implementer',1,'open','2026-01-01T00:00:00Z','session','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z')",
+      )
+      .run();
+    s.runtime.db.sqlite
+      .prepare(
+        "INSERT INTO dispatches (id,project_key,item_id,role,agent,state,reason,requested_by,created_at) VALUES ('dp_review','RCP','RCP-2','reviewer','codex','queued','Queued','producer',?)",
+      )
+      .run(s.clock.now().toISOString());
+    const active = dispatchState(
+      s.runtime.db,
+      s.runtime.config,
+      s.clock.now().toISOString(),
+    ).active;
+    expect(
+      active
+        .filter((r) => r.item_id === 'RCP-2')
+        .map((r) => r.role)
+        .sort(),
+    ).toEqual(['implementer', 'reviewer']);
+  });
+
+  it('keeps malformed fallback and machine facts readable and gives a repair wait reason', () => {
+    insertItem(s.runtime.db, { id: 'RCP-2', status: 'ready' });
+    s.runtime.db.sqlite.prepare("UPDATE items SET epic_id = 'RCP-1' WHERE id = 'RCP-2'").run();
+    s.runtime.db.sqlite
+      .prepare(
+        "INSERT INTO worker_machines (id,name,kind,sort,state,facts_json) VALUES ('wm_bad','This PC','local',0,'working','{')",
+      )
+      .run();
+    s.runtime.db.sqlite
+      .prepare("UPDATE chat_settings SET fallback_json = '{' WHERE project_key = 'RCP'")
+      .run();
+    expect(() => runDispatcherPass(s.runtime.write, s.runtime.config)).not.toThrow();
+    const now = s.clock.now().toISOString();
+    expect(readWorkers(s.runtime.db, s.runtime.config, now, 'RCP').waiting).toContainEqual(
+      expect.objectContaining({ item_id: 'RCP-2', reason: expect.stringMatching(/repair/i) }),
+    );
+    const read = { db: s.runtime.db, actor: { kind: 'owner' as const }, now };
+    expect(() => workerMachinesService.settings(read, 'RCP')).not.toThrow();
+    expect(() => workerMachinesService.machines(read, 'RCP')).not.toThrow();
+  });
   it('keeps dispatching other tickets when worker settings or capacity facts JSON is malformed', () => {
     insertProject(s.runtime.db, 'DKT');
     insertItem(s.runtime.db, { id: 'DKT-1', status: 'ready' });
