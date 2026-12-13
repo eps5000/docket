@@ -31,6 +31,7 @@ const RULE_GROUPS = [
 export const HEADLINE_ORDER = RULE_GROUPS.map((group) => group[0]);
 const STATE_ORDER = RULE_GROUPS.flat() as readonly State[];
 const SELF_STUCK: ReadonlySet<State> = new Set(['quiet', 'alone', 'lastcheck']);
+const OWNER_STATES: ReadonlySet<State> = new Set(RULE_GROUPS[2]);
 const loggedFallbacks = new Set<string>();
 
 export interface EpicHeadlineFacts {
@@ -49,10 +50,36 @@ export interface EpicHeadlineFacts {
 
 function replaceValues(copy: string, replacements?: Readonly<Record<string, string>>): string {
   if (!replacements) return copy;
-  return Object.entries(replacements).reduce(
-    (text, [example, actual]) => text.replaceAll(example, actual),
-    copy,
-  );
+  const keys = Object.keys(replacements)
+    .filter(Boolean)
+    .sort((a, b) => b.length - a.length);
+  let result = '';
+  // Match against the original copy only; a replacement may itself contain another example key.
+  for (let cursor = 0; cursor < copy.length;) {
+    const key = keys.find((candidate) => copy.startsWith(candidate, cursor));
+    if (key) {
+      result += replacements[key];
+      cursor += key.length;
+    } else {
+      result += copy[cursor];
+      cursor += 1;
+    }
+  }
+  return result;
+}
+
+function fallbackState(status: string): State {
+  switch (status.toLowerCase()) {
+    case 'done':
+      return 'done';
+    case 'canceled':
+      return 'canceled';
+    case 'inbox':
+    case 'ready':
+      return 'ready';
+    default:
+      return 'waits';
+  }
 }
 
 function makeHeadline(state: State, facts: EpicHeadlineFacts): EpicHeadline {
@@ -84,6 +111,8 @@ export function classifyEpic(
   log: (message: string) => void = console.warn,
 ): EpicHeadline {
   const candidates = new Set(facts.signals);
+  if (facts.ownerAsk && ![...OWNER_STATES].some((state) => candidates.has(state)))
+    candidates.add('many');
   for (const state of STATE_ORDER) {
     if (!candidates.has(state)) continue;
     if (SELF_STUCK.has(state) && (facts.activeAgent || facts.ownerAsk || facts.ordinaryWait))
@@ -91,7 +120,6 @@ export function classifyEpic(
     return makeHeadline(state, facts);
   }
 
-  if (facts.ownerAsk) return makeHeadline('many', facts);
   if (facts.ordinaryWait) return makeHeadline('waits', facts);
   if (facts.activeAgent) return makeHeadline('building', facts);
 
@@ -101,7 +129,7 @@ export function classifyEpic(
     log(`Unhandled epic headline state for status ${status || '(empty)'}`);
   }
   return {
-    ...makeHeadline('idea', facts),
+    ...makeHeadline(fallbackState(status), facts),
     text: status,
     detail: EPIC_HEADLINE_WORDS.building.detail,
   };

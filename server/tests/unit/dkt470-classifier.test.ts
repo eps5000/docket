@@ -309,6 +309,7 @@ describe('DKT-497 approved epic headline rules', () => {
 
   it('puts an independently true owner ask ahead of a failed release', () => {
     expect(classifyEpic({ signals: ['failed'], ownerAsk: true }).verdict).toBe('needs_you');
+    expect(classifyEpic({ signals: ['planq', 'failed'], ownerAsk: true }).state).toBe('planq');
     expect(classifyEpic({ signals: ['failed'], ownerAsk: false }).state).toBe('failed');
   });
 

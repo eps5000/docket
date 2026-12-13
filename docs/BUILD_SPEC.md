@@ -1860,7 +1860,7 @@ An epic's headline is computed from its current records by `classifyEpic`, never
 | 9 | `planning`, `tickets`, `unshaped`, `building`, `checks`, `bugs`, `fixing`, `golive`, `probs`, `later` | Agents on it | Agents on it |
 | 10 | `idea`, `ready`, `hand` | Not started | Not started |
 
-An epic is stuck in itself only with no active agent, current owner ask or ordinary wait. A failed release, an impossible link or a stuck upstream epic can still make it stuck. When Docket has told the coordinator, the second line gives the elapsed time. If no row matches, use the stored status and show “Nothing for you right now.” only when nothing is open for the owner; log the unhandled status once so it can get a rule. Details uses the same word table for wait reasons: no agent, canceled, waits for this epic, or building with the done and total counts.
+An epic is stuck in itself only with no active agent, current owner ask or ordinary wait. A current owner ask counts for row 3 even if its specific state key is absent. A failed release, an impossible link or a stuck upstream epic can still make it stuck. When Docket has told the coordinator, the second line gives the elapsed time. If no row matches, use the stored status and show “Nothing for you right now.” only when nothing is open for the owner; log the unhandled status once so it can get a rule. The fallback verdict is Done for closed status, Not started for Inbox or Ready, and Waiting for any other unknown status. Details uses the same word table for wait reasons: no agent, canceled, waits for this epic, or building with the done and total counts.
 
 ## 6. MCP tool contract
 
