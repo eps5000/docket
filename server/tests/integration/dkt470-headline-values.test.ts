@@ -55,7 +55,193 @@ function link(from: string, to: string, suffix: string): void {
     .run(`lnk_${suffix}`, from, to, now, now);
 }
 
+function packet(item: string, suffix: string): void {
+  const now = d.clock.now().toISOString();
+  d.sql.prepare("INSERT INTO packets (id,item_id,round,content_hash,created_by,state,created_at,updated_at) VALUES (?,?,1,'fixture','fixture','open',?,?)")
+    .run(`pkt_${suffix}`, item, now, now);
+  d.sql.prepare("INSERT INTO hr_items (id,item_id,position,text,state,added_by,created_at,updated_at) VALUES (?,?,0,'Try the feature','ready','owner',?,?)")
+    .run(`hr_${suffix}`, item, now, now);
+}
+
+function releaseQuestion(item: string, suffix: string, other?: string): string {
+  const now = d.clock.now().toISOString();
+  const id = `q_${suffix}`;
+  d.sql.prepare('UPDATE items SET owner_steps = ? WHERE id = ?').run(
+    JSON.stringify([{ kind: 'release_review', target: 'production', text: 'Release it.', source: 'declared' }]), item,
+  );
+  d.sql.prepare('INSERT INTO questions (id,item_id,text,asked_by,form,created_at,updated_at) VALUES (?,?,?,?,?,?,?)').run(
+    id, item, `Release ${item}${other ? ` and ${other}` : ''} now?`, 'fixture',
+    JSON.stringify({ options: [
+      { label: 'Release now', recommended: true },
+      { label: 'Not yet', recommended: false },
+    ] }), now, now,
+  );
+  return id;
+}
+
 describe('DKT-538 record-specific headline values', () => {
+  it('keeps an open epic review inside its own batch member and waiting chain', () => {
+    const reviewed = epic('Review holder');
+    const unrelated = epic('Unrelated');
+    const waiting = epic('Waiting');
+    packet(reviewed, 'epic_batch');
+    link(reviewed, waiting, 'review_batch');
+    const batch = epicHeadlines(d.read(), [reviewed, unrelated, waiting], { config: d.server.runtime.config });
+    expect(batch.get(reviewed)?.state).toBe('review');
+    expect(batch.get(unrelated)?.state).not.toBe('review');
+    expect(batch.get(waiting)).toMatchObject({ state: 'gf215', at_epic: reviewed });
+  });
+
+  it('opens the ticket review that owns the packet', () => {
+    const id = epic('Ticket review');
+    const child = ticket(id);
+    packet(child, 'ticket_review');
+    expect(headline(id)).toMatchObject({ state: 'review', action: { href: `/review/${child}` } });
+  });
+
+  it('does not call an intentionally canceled Release ticket a failed promotion', () => {
+    const id = epic('Self release');
+    const release = 'AC-9900';
+    const now = d.clock.now().toISOString();
+    d.sql.prepare("INSERT INTO items (id,project_key,type,title,description_md,outcome_md,status,priority,imported,version,epic_id,created_at,updated_at) VALUES (?,'AC','Release','Old release ticket','','','canceled',2,0,1,?,?,?)")
+      .run(release, id, now, now);
+    expect(headline(id).state).not.toBe('failed');
+  });
+
+  it('shows Update with a parked lead, while an open release question stays goahead', () => {
+    const id = epic('Owner update');
+    forceStatus(d, ticket(id), 'done');
+    forceStatus(d, id, 'progress');
+    const run = d.write(d.agent('codex', { label: 'fixture-lead' }), (w, s) =>
+      s.runs.claim(w, { id, agent_label: 'fixture-lead' }),
+    ).run_id;
+    d.sql.prepare("UPDATE runs SET state = 'parked' WHERE id = ?").run(run);
+    expect(headline(id).state).toBe('accepted');
+    releaseQuestion(id, 'owner_update');
+    expect(headline(id).state).toBe('goahead');
+  });
+
+  it.each([
+    ['Release now', true, true],
+    ['Not yet', true, false],
+    ['A different answer', false, false],
+    ['Release now', false, false],
+  ] as const)('does not claim a release from answer %s with all holders=%s', (answer, choice, held) => {
+    const source = epic('Release source');
+    const other = epic('Other release source');
+    const waiting = epic('Release waiter');
+    forceStatus(d, ticket(source), 'done');
+    forceStatus(d, ticket(other), 'done');
+    ticket(waiting);
+    forceStatus(d, source, 'progress');
+    forceStatus(d, other, 'progress');
+    link(source, waiting, 'answer_release');
+    link(other, waiting, 'answer_other');
+    releaseQuestion(other, 'release_answer_other');
+    d.sql.prepare("DELETE FROM questions WHERE id = 'q_release_answer_other'").run();
+    const qid = releaseQuestion(source, 'release_answer', other);
+    const now = d.clock.now().toISOString();
+    d.sql.prepare('UPDATE questions SET answer = ?, answer_choice = ?, answered_at = ? WHERE id = ?').run(
+      answer, choice ? JSON.stringify({ option: answer, recommended: answer === 'Release now', note: null }) : null, now, qid,
+    );
+    if (held) for (const id of [source, other]) d.write(d.agent('codex', { label: `fixture-release-${id}` }), (w, s) =>
+      s.runs.claim(w, { id, agent_label: `fixture-release-${id}` }),
+    );
+    expect(headline(waiting).state).toBe(held ? 'gf215b' : 'waits');
+  });
+
+  it('does not turn three answer options into more planning questions', () => {
+    const id = epic('Choose a plan');
+    forceStatus(d, id, 'planning');
+    const now = d.clock.now().toISOString();
+    d.sql.prepare('INSERT INTO questions (id,item_id,text,asked_by,form,created_at,updated_at) VALUES (?,?,?,?,?,?,?)').run(
+      'q_plan_options', id, 'Which plan?', 'fixture',
+      JSON.stringify({ options: [{ label: 'One' }, { label: 'Two' }, { label: 'Three' }] }), now, now,
+    );
+    expect(headline(id)).toMatchObject({ state: 'planq', detail: '“Which plan?”' });
+  });
+
+  it('omits the ticket-question second line until another ticket has a holder', () => {
+    const id = epic('Question with idle siblings');
+    const asked = ticket(id);
+    const other = ticket(id);
+    const now = d.clock.now().toISOString();
+    d.sql.prepare('INSERT INTO questions (id,item_id,text,asked_by,created_at,updated_at) VALUES (?,?,?,?,?,?)').run(
+      'q_ticket_line', asked, 'Which path?', 'fixture', now, now,
+    );
+    expect(headline(id)).toMatchObject({ state: 'tq', detail: '' });
+    d.write(d.agent('codex', { label: 'fixture-other' }), (w, s) =>
+      s.runs.claim(w, { id: other, agent_label: 'fixture-other' }),
+    );
+    expect(headline(id).detail).toBe('Other tickets carry on meanwhile.');
+  });
+
+  it('promises a later human review only while one remains declared', () => {
+    const id = epic('Checks without review');
+    forceStatus(d, ticket(id), 'done');
+    forceStatus(d, id, 'progress');
+    d.write(d.agent('codex', { label: 'fixture-checker' }), (w, s) =>
+      s.runs.claim(w, { id, agent_label: 'fixture-checker' }),
+    );
+    expect(headline(id)).toMatchObject({ state: 'checks', detail: '' });
+    const now = d.clock.now().toISOString();
+    d.sql.prepare("INSERT INTO hr_items (id,item_id,position,text,state,added_by,created_at,updated_at) VALUES ('hr_future',?,0,'Try it','declared','owner',?,?)")
+      .run(id, now, now);
+    expect(headline(id).detail).toBe("You'll be asked to try it next.");
+    d.sql.prepare("UPDATE hr_items SET state = 'deferred' WHERE id = 'hr_future'").run();
+    expect(headline(id).detail).toBe('');
+  });
+
+  it('dates quiet from the latest stale run', () => {
+    const id = epic('Two silent runs');
+    const first = ticket(id);
+    const second = ticket(id);
+    forceStatus(d, id, 'progress');
+    const one = d.write(d.agent('codex', { label: 'fixture-one' }), (w, s) =>
+      s.runs.claim(w, { id: first, agent_label: 'fixture-one' }),
+    ).run_id;
+    const two = d.write(d.agent('codex', { label: 'fixture-two' }), (w, s) =>
+      s.runs.claim(w, { id: second, agent_label: 'fixture-two' }),
+    ).run_id;
+    const old = new Date(d.clock.now().getTime() - 5 * 24 * 60 * 60_000).toISOString();
+    const recent = new Date(d.clock.now().getTime() - 2 * 60 * 60_000).toISOString();
+    d.sql.prepare("UPDATE runs SET state='interrupted', last_signal_at=?, lease_expires_at=? WHERE id=?").run(old, old, one);
+    d.sql.prepare("UPDATE runs SET state='interrupted', last_signal_at=?, lease_expires_at=? WHERE id=?").run(recent, recent, two);
+    d.sql.prepare("UPDATE runs SET state='finished' WHERE item_id=?").run(id);
+    expect(headline(id)).toMatchObject({ state: 'quiet', text: 'The agent on this stopped responding 2 hours ago.' });
+  });
+
+  it('names the other epic at either side of a loop, and treats a dependent as outside it', () => {
+    const a = epic('Loop alpha');
+    const b = epic('Loop beta');
+    const c = epic('Outside the loop');
+    link(a, b, 'loop_ab');
+    link(b, a, 'loop_ba');
+    link(a, c, 'loop_c');
+    const batch = epicHeadlines(d.read(), [a, b, c], { config: d.server.runtime.config });
+    expect(batch.get(a)?.text).toBe(`Can't start: ${b} and this epic each wait for the other.`);
+    expect(batch.get(b)?.text).toBe(`Can't start: ${a} and this epic each wait for the other.`);
+    expect(batch.get(c)).toMatchObject({ text: `Can't start: it needs ${a}.`, detail: batch.get(a)?.text });
+  });
+
+  it('attributes a cancellation reason only to an owner event', () => {
+    const agentCanceled = epic('Agent cancellation');
+    const ownerCanceled = epic('Owner cancellation');
+    for (const [id, actor] of [[agentCanceled, 'agent'], [ownerCanceled, 'owner']] as const) {
+      forceStatus(d, id, 'canceled');
+      const now = d.clock.now().toISOString();
+      d.sql.prepare("INSERT INTO events (at,actor_kind,project_key,item_id,type,summary,data,mutation_id) VALUES (?,?, 'AC',?,'item.status_changed','canceled',?,?)")
+        .run(now, actor, id, JSON.stringify({ status: { new: 'canceled' }, reason: 'A recorded reason' }), `mut_${id}`);
+    }
+    expect(headline(agentCanceled).detail).toBe('');
+    expect(headline(ownerCanceled).detail).toBe('Your reason: “A recorded reason”');
+  });
+
+  it('does not claim zero tickets finished on an empty Done epic', () => {
+    const id = epic('Empty finished epic');
+    forceStatus(d, id, 'done');
+    expect(headline(id)).toMatchObject({ state: 'done', detail: '' });
+  });
   it('takes a release sentence from the end of a three-epic chain', () => {
     const last = epic('Production gate');
     const middle = epic('Middle dependency');
@@ -206,6 +392,25 @@ describe('DKT-538 record-specific headline values', () => {
     expect(result.verdict).toBe('needs_you');
     expect(result.text).toBe('1 thing needs you.');
     expect(result.action?.href).toBe(result.owner_rows[0]?.action.href);
+  });
+
+  it('explains the first owner row only when it holds up work', () => {
+    const id = epic('Urgent owner choice');
+    const first = ticket(id);
+    const second = ticket(id);
+    const dependent = ticket(epic('Dependent work'));
+    const rows = [first, second].map((item_id, index): EpicRollupRow => ({
+      kind: 'owner_step', item_id, item_title: 'A task', text: `Choose route ${index}.`,
+      action_label: 'View ticket', action_href: `/items/${item_id}`, when: 'now',
+    }));
+    const rollup: EpicRollup = {
+      rows,
+      counts: { question: 0, packet: 0, owner_step: 2, known_gap: 0, problem: 0, outside_blocker: 0, partial_exit: 0 },
+    };
+    const read = () => epicHeadlines(d.read(), [id], { config: d.server.runtime.config, existing: new Map([[id, { rollup }]]) }).get(id)!;
+    expect(read().detail).toBe('');
+    link(first, dependent, 'owner_urgency');
+    expect(read().detail).toBe('The first one holds up the most work.');
   });
 
   it('sends action destinations for an idea and a paused project', () => {
