@@ -98,6 +98,7 @@ export function DecisionsPanel({
   emptyText = 'No decisions recorded. Agents record conventions and choices here; yours are authoritative.',
   alwaysOpen = false,
   revealInactive = false,
+  more,
 }: {
   place: DecisionsPlace;
   /** Active and inactive records, owner first then newest. */
@@ -109,6 +110,8 @@ export function DecisionsPanel({
   alwaysOpen?: boolean;
   /** Start with withdrawn and superseded shown (a link to one that no longer applies). */
   revealInactive?: boolean;
+  /** Label-page cursor paging; the loaded rows are not the full count while more is available. */
+  more?: { hasNext: boolean; loading: boolean; onLoad: () => void };
 }) {
   const qc = useQueryClient();
   const [form, setForm] = useState<FormState | null>(null);
@@ -241,7 +244,7 @@ export function DecisionsPanel({
       sectionKey="decisions"
       alwaysOpen={alwaysOpen}
       title="Decisions"
-      summary={`${active.length} in scope · ${byAgents} by agents`}
+      summary={`${active.length} ${more?.hasNext ? 'shown' : 'in scope'} · ${byAgents} by agents`}
       extraHead={
         <>
           <Button
@@ -376,6 +379,13 @@ export function DecisionsPanel({
         </div>
       )}
       {showInactive && rows(inactive)}
+      {more?.hasNext && (
+        <div className="row" style={{ marginTop: 8 }}>
+          <Button variant="ghost" size="sm" disabled={more.loading} onClick={more.onLoad}>
+            {more.loading ? 'Loading decisions…' : 'Load more decisions'}
+          </Button>
+        </div>
+      )}
     </Section>
   );
 }

@@ -34,10 +34,12 @@ const decisions: DecisionRecord[] = Array.from({ length: 30 }, (_, index) => ({
 
 let decisionCursors: (string | null)[];
 let pageDecisions: DecisionRecord[];
+let extraPage: boolean;
 
 beforeEach(() => {
   decisionCursors = [];
   pageDecisions = decisions;
+  extraPage = false;
   sessionStorage.clear();
   localStorage.clear();
   vi.stubGlobal(
@@ -58,9 +60,14 @@ beforeEach(() => {
         expect(request.searchParams.get('scope_id')).toBe('launch');
         const cursor = request.searchParams.get('cursor');
         decisionCursors.push(cursor);
+        if (cursor === 'page_3')
+          return json({
+            items: [{ ...decisions[0]!, id: 'dec_31', title: 'Decision 31' }],
+            next_cursor: null,
+          });
         return json(
           cursor === 'page_2'
-            ? { items: pageDecisions.slice(25), next_cursor: null }
+            ? { items: pageDecisions.slice(25), next_cursor: extraPage ? 'page_3' : null }
             : { items: pageDecisions.slice(0, 25), next_cursor: 'page_2' },
         );
       }
@@ -94,14 +101,21 @@ describe('label page decisions', () => {
     expect(await screen.findByText('Decision 25')).toBeTruthy();
     expect(decisionCursors).toEqual([null]);
     expect(screen.queryByText('Decision 30')).toBeNull();
+    expect(
+      screen.getByRole('region', { name: 'Decisions' }).querySelector('.sechead')?.textContent,
+    ).toContain('25 shown');
 
     await user.click(screen.getByRole('button', { name: 'Load more decisions' }));
     expect(await screen.findByText('Decision 30')).toBeTruthy();
     expect(decisionCursors).toEqual([null, 'page_2']);
+    expect(
+      screen.getByRole('region', { name: 'Decisions' }).querySelector('.sechead')?.textContent,
+    ).toContain('30 in scope');
     expect(screen.queryByRole('button', { name: 'Load more decisions' })).toBeNull();
   });
 
   it('follows a deep link to the 30th decision and focuses it', async () => {
+    extraPage = true;
     renderAt('/labels/RCP/launch?decision=dec_30');
     await waitFor(() => {
       const target = document.querySelector<HTMLElement>('[data-decision="dec_30"]');
@@ -110,6 +124,7 @@ describe('label page decisions', () => {
       expect(target!.classList.contains('focused')).toBe(true);
     });
     expect(decisionCursors).toEqual([null, 'page_2']);
+    expect(screen.queryByText('Decision 31')).toBeNull();
   });
 
   it('reveals an inactive linked decision on a later page', async () => {
@@ -125,8 +140,9 @@ describe('label page decisions', () => {
   });
 
   it('stops at the end while resolving an unknown linked decision', async () => {
+    extraPage = true;
     renderAt('/labels/RCP/launch?decision=dec_unknown');
-    await waitFor(() => expect(decisionCursors).toEqual([null, 'page_2']));
+    await waitFor(() => expect(decisionCursors).toEqual([null, 'page_2', 'page_3']));
     expect(screen.queryByText('Decision 30')).toBeTruthy();
   });
 });

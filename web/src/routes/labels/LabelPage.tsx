@@ -1,6 +1,6 @@
-import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useMemo, useState } from 'react';
-import { Link, useParams } from 'react-router';
+import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useEffect, useMemo, useState } from 'react';
+import { Link, useParams, useSearchParams } from 'react-router';
 import type { LabelPageResponse, LinkEdge } from '@docket/shared';
 import {
   Button,
@@ -105,19 +105,64 @@ export function LabelPage() {
 
 /** Decisions: the label's own records (UI_SPEC §6.5, §6.3.5). */
 function LabelDecisions({ project, name }: { project: string; name: string }) {
+  const [params] = useSearchParams();
+  const focus = params.get('decision');
   const q = { project, scope_kind: 'label' as const, scope_id: name, include_inactive: true };
-  const query = useQuery({
+  const query = useInfiniteQuery({
     queryKey: queryKeys.decisions(q),
-    queryFn: () => apiClient['decisions.list']({ query: q }),
+    queryFn: ({ pageParam }) => apiClient['decisions.list']({ query: { ...q, cursor: pageParam } }),
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (page) => page.next_cursor ?? undefined,
   });
+  const { data, hasNextPage, isFetchingNextPage, fetchNextPage } = query;
+  const records = data?.pages.flatMap((page) => page.items);
+  const target = records?.find((record) => record.id === focus);
+
+  // Each read is one API page. A link walks only until its record is found or pages end.
+  useEffect(() => {
+    if (focus && data && !target && hasNextPage && !isFetchingNextPage) void fetchNextPage();
+  }, [focus, data, target, hasNextPage, isFetchingNextPage, fetchNextPage]);
+
+  useEffect(() => {
+    if (!target) return;
+    let element: HTMLElement | undefined;
+    const frame = requestAnimationFrame(() => {
+      element = Array.from(document.querySelectorAll<HTMLElement>('[data-decision]')).find(
+        (row) => row.dataset.decision === target.id,
+      );
+      if (!element) return;
+      element.tabIndex = -1;
+      element.classList.add('focused');
+      element.scrollIntoView?.({ block: 'center' });
+      element.focus({ preventScroll: true });
+    });
+    return () => {
+      cancelAnimationFrame(frame);
+      element?.classList.remove('focused');
+    };
+  }, [target]);
+
   if (query.isError) return <ErrorState error={query.error} onRetry={() => void query.refetch()} />;
-  if (!query.data)
+  if (!records)
     return (
       <div className="card pad">
         <Skeleton lines={2} label="Loading decisions" />
       </div>
     );
-  return <DecisionsPanel place={{ kind: 'label', project, name }} records={query.data.items} />;
+  return (
+    <DecisionsPanel
+      key={target && target.status !== 'active' ? target.id : 'label-decisions'}
+      place={{ kind: 'label', project, name }}
+      records={records}
+      alwaysOpen={!!focus}
+      revealInactive={target !== undefined && target.status !== 'active'}
+      more={{
+        hasNext: !!hasNextPage,
+        loading: isFetchingNextPage,
+        onLoad: () => void fetchNextPage(),
+      }}
+    />
+  );
 }
 
 /** The label page has no links of its own; one stable array keeps the map from re-measuring. */
