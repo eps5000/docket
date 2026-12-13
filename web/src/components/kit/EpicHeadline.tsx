@@ -7,10 +7,10 @@ import './epic-headline.css';
 type OwnerRow = HeadlineData['owner_rows'][number];
 
 /** DKT-490 supplies these optional item-page entries; older servers send only counts. */
-export type EpicHeadlineWithEntries = HeadlineData & {
+export type EpicHeadlineWithEntries = Omit<HeadlineData, 'entries'> & {
   entries?: {
     later: OwnerRow[];
-    problems: OwnerRow[];
+    problems: { target: string; title: string; text: string }[];
     waiting_epics: { target: string; title: string }[];
   };
 };
@@ -18,6 +18,10 @@ export type EpicHeadlineWithEntries = HeadlineData & {
 export interface EpicHeadlineProps {
   size: 'page' | 'tile' | 'row';
   headline: EpicHeadlineWithEntries | EpicListHeadline;
+  /** The current epic ID keeps its own count entries as plain text. */
+  epicId?: string;
+  /** Work List stacks the sentence; Roadmap places it beside the verdict. */
+  layout?: 'inline';
   /** DKT-492's planning links, supplied by the epic page when present. */
   documents?: ReactNode;
 }
@@ -34,8 +38,15 @@ const verdictStyle: Record<
   done: { icon: 'check', tone: 'ok' },
 };
 
-function Verdict({ headline }: { headline: EpicListHeadline }) {
+function Verdict({ headline, compact = false }: { headline: EpicListHeadline; compact?: boolean }) {
   const style = verdictStyle[headline.verdict];
+  if (compact)
+    return (
+      <span className={`epic-headline-verdict epic-headline-verdict-${style.tone}`}>
+        <Icon name={style.icon} small />
+        {headline.verdict_word}
+      </span>
+    );
   return (
     <Chip kind={style.tone} icon={style.icon} className="epic-headline-verdict">
       {headline.verdict_word}
@@ -49,12 +60,12 @@ function OwnerRows({ rows }: { rows: OwnerRow[] }) {
   return (
     <div className="epic-headline-owner-list">
       <ul aria-label="Needs you">
-        {(all ? rows : rows.slice(0, 3)).map((row) => (
+        {(all ? rows : rows.slice(0, 3)).map((row, index) => (
           <li key={`${row.target}:${row.action.href}`} data-testid="epic-owner-row">
             <span className="epic-headline-owner-text">
               <span className="mono muted">{row.target}</span> {row.text}
             </span>
-            <a className="btn sm" href={row.action.href}>
+            <a className={`btn sm${index === 0 ? ' primary' : ''}`} href={row.action.href}>
               {row.action.label}
             </a>
           </li>
@@ -88,7 +99,7 @@ function countLabel(kind: CountKind, count: number) {
   }
 }
 
-function Counts({ headline }: { headline: EpicHeadlineWithEntries }) {
+function Counts({ headline, epicId }: { headline: EpicHeadlineWithEntries; epicId?: string }) {
   const [open, setOpen] = useState<CountKind | null>(null);
   const id = useId();
   return (
@@ -107,7 +118,7 @@ function Counts({ headline }: { headline: EpicHeadlineWithEntries }) {
         const expanded = open === kind;
         const panelId = `${id}-${kind}`;
         return (
-          <div className="epic-headline-count" key={kind}>
+          <div className="epic-headline-count" key={kind} data-open={expanded}>
             <button
               className="epic-headline-count-button"
               type="button"
@@ -125,17 +136,26 @@ function Counts({ headline }: { headline: EpicHeadlineWithEntries }) {
                       entries as NonNullable<EpicHeadlineWithEntries['entries']>['waiting_epics']
                     ).map((entry) => (
                       <li key={entry.target}>
-                        <a href={`/items/${encodeURIComponent(entry.target)}`}>
-                          <span className="mono">{entry.target}</span> {entry.title}
-                        </a>
+                        <CountTarget target={entry.target} epicId={epicId} /> {entry.title}
                       </li>
                     ))}
+                  </ul>
+                ) : kind === 'problems' ? (
+                  <ul>
+                    {(entries as NonNullable<EpicHeadlineWithEntries['entries']>['problems']).map(
+                      (entry) => (
+                        <li key={entry.target}>
+                          <CountTarget target={entry.target} epicId={epicId} />{' '}
+                          <strong>{entry.title}</strong> {entry.text}
+                        </li>
+                      ),
+                    )}
                   </ul>
                 ) : (
                   <ul>
                     {(entries as OwnerRow[]).map((entry) => (
                       <li key={`${entry.target}:${entry.action.href}`}>
-                        <a href={entry.action.href}>{entry.text}</a>
+                        <CountTarget target={entry.target} epicId={epicId} /> {entry.text}
                       </li>
                     ))}
                   </ul>
@@ -149,8 +169,17 @@ function Counts({ headline }: { headline: EpicHeadlineWithEntries }) {
   );
 }
 
+function CountTarget({ target, epicId }: { target: string; epicId?: string }) {
+  if (target === epicId) return <span className="mono muted">{target}</span>;
+  return (
+    <a className="mono epic-headline-count-target" href={`/items/${encodeURIComponent(target)}`}>
+      {target}
+    </a>
+  );
+}
+
 /** One server-owned headline, shown at the three sizes in the approved prototype. */
-export function EpicHeadline({ size, headline, documents }: EpicHeadlineProps) {
+export function EpicHeadline({ size, headline, documents, epicId, layout }: EpicHeadlineProps) {
   const previousSentence = useRef(headline.text);
   const [announcement, setAnnouncement] = useState('');
   useEffect(() => {
@@ -162,8 +191,12 @@ export function EpicHeadline({ size, headline, documents }: EpicHeadlineProps) {
 
   if (size !== 'page') {
     return (
-      <div className={`epic-headline epic-headline-${size}`} data-epic-headline data-size={size}>
-        <Verdict headline={headline} />
+      <div
+        className={`epic-headline epic-headline-${size}${size === 'row' && layout === 'inline' ? ' epic-headline-row-inline' : ''}`}
+        data-epic-headline
+        data-size={size}
+      >
+        <Verdict headline={headline} compact />
         <span
           className="epic-headline-sentence"
           data-epic-sentence
@@ -179,27 +212,29 @@ export function EpicHeadline({ size, headline, documents }: EpicHeadlineProps) {
   const full = headline as EpicHeadlineWithEntries;
   return (
     <div className="epic-headline epic-headline-page" data-epic-headline data-size="page">
-      <section className="epic-headline-strip" aria-label="Where this epic stands">
+      <section
+        className="epic-headline-strip"
+        data-verdict={headline.verdict}
+        aria-label="Where this epic stands"
+      >
         <Verdict headline={headline} />
         <div className="epic-headline-copy">
           <div className="epic-headline-sentence" data-epic-sentence>
             {headline.text}
           </div>
           {full.detail && <div className="epic-headline-detail">{full.detail}</div>}
+          {documents && <div className="epic-headline-documents">{documents}</div>}
         </div>
-        {(full.action || documents) && (
+        {full.action && (
           <div className="epic-headline-actions">
-            {full.action && (
-              <a className={`btn${full.action.primary ? ' primary' : ''}`} href={full.action.href}>
-                {full.action.label}
-              </a>
-            )}
-            {documents}
+            <a className={`btn${full.action.primary ? ' primary' : ''}`} href={full.action.href}>
+              {full.action.label}
+            </a>
           </div>
         )}
       </section>
       <OwnerRows rows={full.owner_rows ?? []} />
-      {full.counts && <Counts headline={full} />}
+      {full.counts && <Counts headline={full} epicId={epicId} />}
       <span className="sr" role="status" aria-live="polite" aria-atomic="true">
         {announcement}
       </span>

@@ -4,13 +4,28 @@
 }
 .tl .epic-headline-strip {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   gap: 12px;
-  padding: 12px 14px;
-  border: 1px solid var(--line);
+  padding: 10px 12px;
+  border: 1px solid var(--line-2);
+  border-left: 4px solid var(--ctl);
   border-radius: 10px;
   background: var(--panel);
   min-width: 0;
+}
+.tl .epic-headline-strip[data-verdict='needs_you'] {
+  border-color: var(--warn);
+  background: var(--warn-soft);
+}
+.tl .epic-headline-strip[data-verdict='stuck'] {
+  border-color: var(--bad);
+  background: var(--bad-soft);
+}
+.tl .epic-headline-strip[data-verdict='agents_on_it'] {
+  border-left-color: var(--info);
+}
+.tl .epic-headline-strip[data-verdict='done'] {
+  border-left-color: var(--ok);
 }
 .tl .epic-headline-verdict {
   flex: none;
@@ -25,13 +40,21 @@
   overflow-wrap: anywhere;
 }
 .tl .epic-headline-page .epic-headline-sentence {
-  font-size: 15px;
+  font-size: 14px;
   font-weight: 650;
   line-height: 1.35;
 }
 .tl .epic-headline-detail {
+  color: var(--ink-2);
+  margin-top: 1px;
+}
+.tl .epic-headline-documents {
   color: var(--ink-3);
-  margin-top: 3px;
+  margin-top: 4px;
+  font-size: 12px;
+}
+.tl .epic-headline-documents a {
+  color: var(--brand);
 }
 .tl .epic-headline-actions {
   display: flex;
@@ -49,12 +72,20 @@
   padding: 0;
   margin: 0;
 }
+.tl .epic-headline-owner-list ul {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel);
+  overflow: hidden;
+}
 .tl .epic-headline-owner-list li {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 6px 0;
-  border-bottom: 1px solid var(--line);
+  padding: 5px 12px;
+}
+.tl .epic-headline-owner-list li + li {
+  border-top: 1px solid var(--line);
 }
 .tl .epic-headline-owner-text {
   flex: 1;
@@ -70,47 +101,73 @@
 .tl .epic-headline-counts {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px 16px;
-  margin-top: 8px;
-  color: var(--ink-3);
-  font-size: 12px;
+  gap: 2px 20px;
+  margin-top: 6px;
+  color: var(--ink-2);
+  font-size: 12.5px;
+}
+.tl .epic-headline-count[data-open='true'] {
+  flex-basis: 100%;
 }
 .tl .epic-headline-count-button {
   display: inline-flex;
   align-items: center;
   gap: 4px;
   min-height: 28px;
-  padding: 2px 0;
+  padding: 4px 0;
   border: 0;
   background: none;
   color: var(--ink-2);
-  text-decoration: underline;
-  text-underline-offset: 2px;
+  cursor: pointer;
 }
 .tl .epic-headline-count-button[aria-expanded='true'] .ic {
   transform: rotate(180deg);
 }
 .tl .epic-headline-count-panel {
-  padding: 4px 0 6px;
+  padding: 0 0 4px 16px;
   color: var(--ink-2);
 }
 .tl .epic-headline-count-panel li {
   margin: 3px 0;
   overflow-wrap: anywhere;
 }
-.tl .epic-headline-count-panel a {
+.tl .epic-headline-count-target {
+  color: var(--ink-3);
   text-decoration: underline;
   text-underline-offset: 2px;
 }
 .tl .epic-headline-tile,
 .tl .epic-headline-row {
   display: flex;
+  flex-direction: column;
   align-items: flex-start;
   gap: 8px;
   min-width: 0;
 }
-.tl .epic-headline-tile {
-  flex-direction: column;
+.tl .epic-headline-verdict:not(.chip) {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 650;
+  white-space: nowrap;
+  color: var(--ink-2);
+}
+.tl .epic-headline-verdict-warn:not(.chip) {
+  color: var(--warn);
+}
+.tl .epic-headline-verdict-bad:not(.chip) {
+  color: var(--bad);
+}
+.tl .epic-headline-verdict-info:not(.chip) {
+  color: var(--info);
+}
+.tl .epic-headline-verdict-ok:not(.chip) {
+  color: var(--ok);
+}
+.tl .epic-headline-row-inline {
+  flex-direction: row;
+  align-items: center;
 }
 .tl .epic-headline-tile .epic-headline-sentence {
   display: -webkit-box;
@@ -125,9 +182,6 @@
   -webkit-line-clamp: unset;
   line-clamp: unset;
   overflow: visible;
-}
-.tl .epic-headline-row .epic-headline-verdict {
-  margin-top: 1px;
 }
 @media (max-width: 680px) {
   .tl .epic-headline-strip {
@@ -160,7 +214,7 @@
 }
 .tl .epic-headline-demo-small {
   display: grid;
-  grid-template-columns: 280px minmax(0, 1fr);
+  grid-template-columns: 160px minmax(0, 1fr);
   gap: 16px;
   margin-top: 16px;
 }

@@ -1,5 +1,4 @@
 /** DKT-491: the developer kit walks every schema state in the approved layout. */
-import { EPIC_HEADLINE_STATES } from '../../shared/src/epic-headline';
 import { EPIC_HEADLINE_WORDS } from '../../server/src/domain/headline-words';
 import { expect, expectAxeClean, test } from './fixtures/index';
 
@@ -13,17 +12,18 @@ test('every headline state fits at 1440x900 with exact words and clean axe in li
   await page.goto(`http://127.0.0.1:${process.env.DOCKET_KIT_PORT ?? 5179}/dev/kit`);
   const stateSelect = page.getByLabel('State', { exact: true });
   const themeSelect = page.getByLabel('Theme', { exact: true });
-  await expect(stateSelect.locator('option')).toHaveCount(EPIC_HEADLINE_STATES.length);
+  const states = Object.keys(EPIC_HEADLINE_WORDS) as (keyof typeof EPIC_HEADLINE_WORDS)[];
+  await expect(stateSelect.locator('option')).toHaveCount(states.length);
   const verdictShots = new Set(['gf215', 'nobody', 'waits', 'building', 'idea', 'done']);
 
   for (const theme of ['light', 'dark'] as const) {
     await themeSelect.selectOption(theme);
-    for (const state of EPIC_HEADLINE_STATES) {
+    for (const state of states) {
       await stateSelect.selectOption(state);
       const demo = page.locator(`[data-headline-state="${state}"]`);
       const pageHeadline = demo.locator('[data-size="page"]');
       const tile = demo.locator('[data-size="tile"]');
-      const row = demo.locator('[data-size="row"]');
+      const row = demo.locator('[data-size="row"]').first();
       await expect(pageHeadline).toBeVisible();
       await expect(tile).toBeVisible();
       await expect(row).toBeVisible();
@@ -136,13 +136,13 @@ test('prototype strip, count, slot, and compact layout use the kit tokens', asyn
     const normalized = (color: string) => {
       const hex = /^#([0-9a-f]{6})$/i.exec(color);
       if (!hex) return color.replace(/\s/g, '').toLowerCase();
-      return `rgb(${[0, 2, 4].map((at) => parseInt(hex[1].slice(at, at + 2), 16)).join(',')})`;
+      return `rgb(${[0, 2, 4].map((at) => parseInt(hex[1]!.slice(at, at + 2), 16)).join(',')})`;
     };
     expect(styles.leftWidth, state).toBe('4px');
-    expect(normalized(styles.left), state).toBe(normalized(styles.tokenValues[token]));
+    expect(normalized(styles.left), state).toBe(normalized(styles.tokenValues[token]!));
     if (soft) {
-      expect(normalized(styles.top), state).toBe(normalized(styles.tokenValues[token]));
-      expect(normalized(styles.background), state).toBe(normalized(styles.tokenValues[soft]));
+      expect(normalized(styles.top), state).toBe(normalized(styles.tokenValues[token]!));
+      expect(normalized(styles.background), state).toBe(normalized(styles.tokenValues[soft]!));
     }
     await expect(demo.locator('[data-size="tile"] .chip')).toHaveCount(0);
     await expect(demo.locator('[data-size="row"] .chip')).toHaveCount(0);
@@ -156,12 +156,10 @@ test('prototype strip, count, slot, and compact layout use the kit tokens', asyn
   await stateSelect.selectOption('many');
   const many = page.locator('[data-headline-state="many"]');
   await many.getByRole('button', { name: '2 problems agents are handling' }).click();
-  const widths = await many
-    .locator('.epic-headline-count[aria-expanded="true"]')
-    .evaluate((count) => ({
-      count: count.getBoundingClientRect().width,
-      parent: count.parentElement!.getBoundingClientRect().width,
-    }));
+  const widths = await many.locator('.epic-headline-count[data-open="true"]').evaluate((count) => ({
+    count: count.getBoundingClientRect().width,
+    parent: count.parentElement!.getBoundingClientRect().width,
+  }));
   expect(widths.count).toBeGreaterThanOrEqual(widths.parent - 1);
   await expect(many.locator('.epic-headline-count-panel strong').first()).toHaveText(
     'Two branches change the same files.',

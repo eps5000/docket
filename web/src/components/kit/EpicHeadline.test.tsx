@@ -192,14 +192,14 @@ describe('EpicHeadline (DKT-491)', () => {
     expect(container.querySelector('.epic-headline-copy a')?.textContent).toBe('Prototype');
     expect(container.querySelector('.epic-headline-actions a')?.textContent).toBe('Review');
     const ownerActions = [...container.querySelectorAll('.epic-headline-owner-list li .btn')];
-    expect(ownerActions[0].classList.contains('primary')).toBe(true);
-    expect(ownerActions[1].classList.contains('primary')).toBe(false);
+    expect(ownerActions[0]!.classList.contains('primary')).toBe(true);
+    expect(ownerActions[1]!.classList.contains('primary')).toBe(false);
   });
 
   it('opens a full-width count with plain entries, a linked target, and a bold problem title', () => {
     const { container } = render(<EpicHeadline size="page" headline={base} epicId="DKT-470" />);
     fireEvent.click(screen.getByRole('button', { name: '2 problems agents are handling' }));
-    const openCount = container.querySelector('.epic-headline-count[aria-expanded="true"]');
+    const openCount = container.querySelector('.epic-headline-count[data-open="true"]');
     expect(openCount).toBeTruthy();
     expect(openCount?.querySelector('a')?.textContent).toBe('DKT-436');
     expect(openCount?.querySelector('a')?.getAttribute('href')).toBe('/items/DKT-436');

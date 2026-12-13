@@ -252,7 +252,7 @@ export const HEADLINE_EXAMPLES = Object.fromEntries(
         text: copy.text,
         detail: copy.detail,
         action: copy.action
-          ? { label: copy.action, href: '/items/DKT-470', primary: true }
+          ? { label: copy.action, href: '/items/DKT-470', primary: state !== 'nobody' }
           : undefined,
         owner_rows: [],
         counts: { later: 0, problems: 0, waiting_epics: 0 },
@@ -277,16 +277,16 @@ const laterRow = exampleRow(
   'Review',
 );
 const problemRows = [
-  exampleRow(
-    'DKT-436',
-    'Two branches change the same files. Agents merge GF-302 first, then update the other one.',
-    'Review',
-  ),
-  exampleRow(
-    'DKT-437',
-    'A ticket has waited longer than usual. The coordinator is checking it.',
-    'Review',
-  ),
+  {
+    target: 'DKT-436',
+    title: 'Two branches change the same files.',
+    text: 'The coordinator is checking it.',
+  },
+  {
+    target: 'DKT-437',
+    title: 'A ticket has waited longer than usual.',
+    text: 'The coordinator is checking it.',
+  },
 ];
 const manyRows = [
   exampleRow('DKT-432', 'Try the chat page: 2 things to check, about 10 minutes', 'Open review'),
@@ -329,6 +329,17 @@ function HeadlineStates() {
   const [state, setState] = useState<EpicHeadlineState>('gf215');
   const [theme, setTheme] = useState<'light' | 'dark'>('light');
   const headline = HEADLINE_EXAMPLES[state];
+  const listHeadline =
+    state === 'gf215'
+      ? { ...headline, verdict: 'waiting' as const, verdict_word: 'Waiting' }
+      : headline;
+  const documents =
+    state === 'planq' || state === 'approve' ? (
+      <>
+        Open first: <a href="/documents/prototype">Prototype</a> ·{' '}
+        <a href="/documents/spec">Spec</a> · <a href="/documents/findings">Findings</a>
+      </>
+    ) : undefined;
   const exampleStatus =
     state === 'idea'
       ? 'inbox'
@@ -389,11 +400,12 @@ function HeadlineStates() {
             <span className="src">1 of 15 tickets done</span>
             <span className="src">P2</span>
           </div>
-          <EpicHeadline size="page" headline={headline} />
+          <EpicHeadline size="page" headline={headline} epicId="GF-215" documents={documents} />
         </div>
         <div className="epic-headline-demo-small">
-          <EpicHeadline size="tile" headline={headline} />
-          <EpicHeadline size="row" headline={headline} />
+          <EpicHeadline size="tile" headline={listHeadline} />
+          <EpicHeadline size="row" headline={listHeadline} />
+          <EpicHeadline size="row" layout="inline" headline={listHeadline} />
         </div>
       </div>
       <div className="tl epic-headline-demo" data-theme={theme} data-headline-state="legacy-counts">
