@@ -32,13 +32,17 @@ async function harness(t, options = {}) {
   let now = 0;
   let leaseExpired = false;
   let failSession = false;
+  let failNextSession = false;
   let failPrepare = false;
   let failTeardown = false;
-  let failEnd = false;
+  let failEnd = Boolean(options.pendingEndReplay);
   const goneIds = new Set();
   let loseClaimResponse = false;
   let failParkReport = false;
   let failBrief = false;
+  let requeueLostClaim = false;
+  let claimResponseGates = [];
+  const allAgents = [];
   let lastAgent;
   let updateFn;
   let unblockStart;
@@ -74,8 +78,11 @@ async function harness(t, options = {}) {
       if (goneIds.has(path.split('/')[3])) return new Response('{}', { status: 409 });
       if (loseClaimResponse) {
         loseClaimResponse = false;
+        if (requeueLostClaim) pending = true;
         throw new Error('claim response lost');
       }
+      if (path.split('/')[3] === 'dp_test' && claimResponseGates.length)
+        await claimResponseGates.shift();
       return reply({
         dispatch,
         lease_token: token,
@@ -107,6 +114,10 @@ async function harness(t, options = {}) {
     }
     if (path.endsWith('/session')) {
       if (failSession) return new Response('{}', { status: 409 });
+      if (failNextSession) {
+        failNextSession = false;
+        return new Response('{}', { status: 503 });
+      }
       return reply({ session: { id: 'ws_test' } });
     }
     if (path.endsWith('/state') || path.endsWith('/end')) {
@@ -154,6 +165,7 @@ async function harness(t, options = {}) {
       if (wakeGate) await wakeGate;
       updateFn = onUpdate;
       lastAgent = await startAgent(agentConfig, cwd, onUpdate, permissionPolicy);
+      allAgents.push(lastAgent);
       return lastAgent;
     },
     async teardown({ agent, ...rest }) {
@@ -206,9 +218,22 @@ async function harness(t, options = {}) {
     clock: { now: () => now },
     log: (line) => logs.push(line),
   };
+  if (options.pendingEndReplay) {
+    await mkdir(join(root, 'workers'));
+    await writeFile(join(root, 'workers', 'state.json'), JSON.stringify({
+      version: 1, runner_id: 'runner-test', claims: [{
+        id: 'dp_pending', dispatch: { ...dispatch, id: 'dp_pending' }, lease: token,
+        status: 'ending', pendingEnd: {
+          idempotency_key: 'pending-end', outcome: 'ended', reason: 'Run finished',
+          observed_at: new Date(0).toISOString(),
+        },
+      }],
+    }));
+  }
   let loop = createDispatchLoop(config);
   t.after(async () => {
     await loop.close();
+    await Promise.all(allAgents.map((agent) => agent.close().catch(() => {})));
     await rm(root, { recursive: true, force: true });
   });
   return {
@@ -237,6 +262,7 @@ async function harness(t, options = {}) {
     failSession: () => {
       failSession = true;
     },
+    failNextSession: () => { failNextSession = true; },
     failPrepare: () => {
       failPrepare = true;
     },
@@ -251,6 +277,15 @@ async function harness(t, options = {}) {
     },
     loseClaimResponse: () => {
       loseClaimResponse = true;
+    },
+    loseAndRequeueClaim: () => {
+      loseClaimResponse = true;
+      requeueLostClaim = true;
+    },
+    pauseClaimResponses(count) {
+      const releases = [];
+      claimResponseGates = Array.from({ length: count }, () => new Promise((resolve) => releases.push(resolve)));
+      return releases;
     },
     failParkReport: () => {
       failParkReport = true;
@@ -282,6 +317,9 @@ async function harness(t, options = {}) {
     },
     wake: () => {
       instructions.push({ action: 'wake', dispatch_id: 'dp_test', run_id: 'run_test' });
+    },
+    stop: () => {
+      instructions.push({ action: 'stop', dispatch_id: 'dp_test' });
     },
     advance: (ms) => {
       now += ms;
@@ -320,6 +358,26 @@ test('machine adapter bridge supplies the worker session and claim', async (t) =
   assert.ok(h.machineCalls.some((call) => call.method === 'openBridge'));
   assert.ok(h.bridgeCalls.some((call) => call.name === 'claim_lead'));
   assert.ok(h.machineCalls.some((call) => call.method === 'teardown'));
+});
+
+test('local adapter exposes the bridge contract with a late session ID', async () => {
+  let ready = false;
+  const machine = createMachines({
+    bridge: { async open() { return {
+      mcpServer: { name: 'docket', command: 'fake', args: [], env: [] },
+      get sessionId() { assert.equal(ready, true); return 'late-local'; },
+      async ready() { ready = true; },
+      async call() { return { ok: true }; },
+      async close() {},
+      extra: true,
+    }; } },
+  }).local;
+  const bridge = await machine.openBridge({ dispatch: { item_id: 'DKT-1', project_key: 'DKT' } });
+  assert.deepEqual(Object.keys(bridge).sort(), ['mcpServer', 'sessionId', 'ready', 'call', 'close'].sort());
+  await bridge.ready();
+  assert.equal(bridge.sessionId, 'late-local');
+  assert.deepEqual(await bridge.call('heartbeat', { run_id: 'run_test' }), { ok: true });
+  await bridge.close();
 });
 
 test('adapter bridge contract waits for late session ID and uses only its public members', async (t) => {
@@ -508,6 +566,36 @@ test('a transient wake failure leaves the parked dispatch and run for retry', as
   assert.equal(h.machineCalls.filter((call) => call.method === 'start').length, 2);
 });
 
+test('a failed session report after wake retries locally without another instruction', async (t) => {
+  const h = await harness(t);
+  await h.loop.dispatchOnce();
+  h.setRunState('parked');
+  await h.loop.heartbeat();
+  h.failNextSession();
+  h.wake();
+  h.setRunState('open');
+  await h.loop.heartbeat();
+  assert.equal(h.calls.filter((call) => call.path.endsWith('/end')).length, 0);
+  await h.loop.heartbeat();
+  assert.equal(h.machineCalls.filter((call) => call.method === 'start').length, 3);
+  assert.equal(h.bridgeCalls.filter((call) => call.name === 'claim_lead').length, 1);
+});
+
+test('a stop instruction cancels a pending local wake retry', async (t) => {
+  const h = await harness(t);
+  await h.loop.dispatchOnce();
+  h.setRunState('parked');
+  await h.loop.heartbeat();
+  h.failNextSession();
+  h.wake();
+  h.setRunState('open');
+  await h.loop.heartbeat();
+  h.stop();
+  await h.loop.heartbeat();
+  await h.loop.heartbeat();
+  assert.equal(h.machineCalls.filter((call) => call.method === 'start').length, 2);
+});
+
 test('claim intent survives a lost response and replays with the original key', async (t) => {
   const h = await harness(t);
   h.loseClaimResponse();
@@ -516,6 +604,48 @@ test('claim intent survives a lost response and replays with the original key', 
   assert.equal(h.loop.activeCount(), 1);
   const claims = h.calls.filter((call) => call.path.endsWith('/claim')).map((call) => call.body);
   assert.deepEqual(claims[1], claims[0]);
+});
+
+test('lost host claim response retries in-process with its original key', async (t) => {
+  const h = await harness(t);
+  h.loseAndRequeueClaim();
+  await assert.rejects(h.loop.dispatchOnce(), /claim response lost/);
+  assert.equal(await h.loop.dispatchOnce(), false);
+  assert.equal(h.loop.activeCount(), 1);
+  const claims = h.calls.filter((call) => call.path.endsWith('/claim')).map((call) => call.body);
+  assert.deepEqual(claims[1], claims[0]);
+  assert.equal(h.machineCalls.filter((call) => call.method === 'start').length, 1);
+});
+
+test('overlapping heartbeat does not replay an in-flight host claim into two agents', async (t) => {
+  const h = await harness(t, { pendingEndReplay: true });
+  const release = h.pauseClaimResponses(2);
+  const first = h.loop.dispatchOnce();
+  while (h.calls.filter((call) => call.path === '/agent/dispatches/dp_test/claim').length < 1)
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  const beat = h.loop.heartbeat();
+  let beatDone = false;
+  void beat.finally(() => { beatDone = true; });
+  for (let i = 0; i < 400 && !beatDone && h.calls.filter((call) => call.path === '/agent/dispatches/dp_test/claim').length < 2; i++)
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  release[0]();
+  await first;
+  if (h.calls.filter((call) => call.path === '/agent/dispatches/dp_test/claim').length > 1)
+    release[1]();
+  await beat;
+  assert.equal(h.calls.filter((call) => call.path === '/agent/dispatches/dp_test/claim').length, 1);
+  assert.equal(h.machineCalls.filter((call) => call.method === 'start').length, 1);
+  assert.equal(h.bridgeCalls.filter((call) => call.name === 'claim_lead').length, 1);
+});
+
+test('replay ends a run finished while away with its observed outcome', async (t) => {
+  const h = await harness(t);
+  await h.loop.dispatchOnce();
+  h.setRunState('finished');
+  await h.restart();
+  const ended = h.calls.find((call) => call.path.endsWith('/end'));
+  assert.equal(ended.body.outcome, 'ended');
+  assert.equal(ended.body.reason, 'Run finished');
 });
 
 test('invalid custody disables only workers while chat polling continues', async (t) => {
