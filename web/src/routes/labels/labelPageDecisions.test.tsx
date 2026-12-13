@@ -1,0 +1,112 @@
+// @vitest-environment jsdom
+import { QueryClientProvider } from '@tanstack/react-query';
+import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import type { DecisionRecord } from '@docket/shared';
+import { createMemoryRouter, RouterProvider } from 'react-router';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createAppQueryClient } from '../../app/queryClient';
+import { ShellStateProvider } from '../../app/ShellState';
+import { LabelPage } from './LabelPage';
+
+const json = (body: unknown) =>
+  new Response(JSON.stringify(body), {
+    status: 200,
+    headers: { 'content-type': 'application/json' },
+  });
+
+const decisions: DecisionRecord[] = Array.from({ length: 30 }, (_, index) => ({
+  id: `dec_${index + 1}`,
+  project: 'RCP',
+  scope: { kind: 'label', id: 'launch' },
+  title: `Decision ${index + 1}`,
+  decision_md: `Text for decision ${index + 1}.`,
+  rationale_md: null,
+  authority: 'agent',
+  author: 'codex',
+  status: 'active',
+  supersedes_id: null,
+  superseded_by_id: null,
+  created_at: '2026-12-12T10:00:00.000Z',
+  confirmed_at: null,
+  version: 1,
+}));
+
+let decisionCursors: (string | null)[];
+
+beforeEach(() => {
+  decisionCursors = [];
+  sessionStorage.clear();
+  localStorage.clear();
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string) => {
+      const request = new URL(String(url), 'http://localhost');
+      if (request.pathname === '/api/labels/RCP/launch') {
+        return json({
+          label: { project: 'RCP', name: 'launch', brief_md: null, brief_by: null, brief_at: null },
+          counts: { total: 0, done: 0, planning: 0 },
+          by_epic: [],
+          decisions: [],
+        });
+      }
+      if (request.pathname === '/api/decisions') {
+        expect(request.searchParams.get('project')).toBe('RCP');
+        expect(request.searchParams.get('scope_kind')).toBe('label');
+        expect(request.searchParams.get('scope_id')).toBe('launch');
+        const cursor = request.searchParams.get('cursor');
+        decisionCursors.push(cursor);
+        return json(
+          cursor === 'page_2'
+            ? { items: decisions.slice(25), next_cursor: null }
+            : { items: decisions.slice(0, 25), next_cursor: 'page_2' },
+        );
+      }
+      throw new Error(`Unexpected request: ${request.pathname}`);
+    }),
+  );
+});
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+function renderAt(path: string) {
+  const router = createMemoryRouter([{ path: '/labels/:project/:name', element: <LabelPage /> }], {
+    initialEntries: [path],
+  });
+  render(
+    <QueryClientProvider client={createAppQueryClient()}>
+      <ShellStateProvider>
+        <RouterProvider router={router} />
+      </ShellStateProvider>
+    </QueryClientProvider>,
+  );
+}
+
+describe('label page decisions', () => {
+  it('loads one bounded page first, then makes every decision reachable through paging', async () => {
+    const user = userEvent.setup();
+    renderAt('/labels/RCP/launch');
+    expect(await screen.findByText('Decision 25')).toBeTruthy();
+    expect(decisionCursors).toEqual([null]);
+    expect(screen.queryByText('Decision 30')).toBeNull();
+
+    await user.click(screen.getByRole('button', { name: 'Load more decisions' }));
+    expect(await screen.findByText('Decision 30')).toBeTruthy();
+    expect(decisionCursors).toEqual([null, 'page_2']);
+    expect(screen.queryByRole('button', { name: 'Load more decisions' })).toBeNull();
+  });
+
+  it('follows a deep link to the 30th decision and focuses it', async () => {
+    renderAt('/labels/RCP/launch?decision=dec_30');
+    await waitFor(() => {
+      const target = document.querySelector<HTMLElement>('[data-decision="dec_30"]');
+      expect(target).toBeTruthy();
+      expect(document.activeElement).toBe(target);
+      expect(target!.classList.contains('focused')).toBe(true);
+    });
+    expect(decisionCursors).toEqual([null, 'page_2']);
+  });
+});
