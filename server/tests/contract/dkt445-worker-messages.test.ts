@@ -82,6 +82,12 @@ it('MCP producer note queues for an open dispatch, refuses a missing dispatch, a
   expect(missing.isError).toBe(true);
   expect(missing.content[0]).toMatchObject({ text: expect.stringMatching(/dispatch|worker/i) });
   dispatch(db, now);
+  const outsider = await h.call(
+    'add_note',
+    { id: 'RCP-2', text: 'I am not the producer.', to: 'worker' },
+    h.b,
+  );
+  expect(outsider.isError).toBe(true);
   expect(
     (
       await h.call('add_note', {
@@ -140,13 +146,20 @@ it('owner Message route enforces CSRF, rejects ended workers and secrets, record
     message_id: expect.stringMatching(/^msg_/),
     state: 'queued',
   });
+  const replay = await send('Hello', { origin: ORIGIN, cookie, 'x-docket-csrf': csrf });
+  expect(replay.status).toBe(200);
+  expect(
+    server.runtime.db.sqlite.prepare('SELECT count(*) AS n FROM worker_messages').get(),
+  ).toEqual({ n: 1 });
   expect((await send('api_key=sk-abcdefghijklmnopqrstuvwxyz1234567890')).status).toBe(400);
   server.runtime.db.sqlite
     .prepare("UPDATE dispatches SET state = 'ended' WHERE id = 'dp_test'")
     .run();
   const ended = await send('Later');
   expect(ended.status).toBe(409);
-  expect(((await ended.json()) as { error: { message: string } }).error.message).toMatch(/ended|open/i);
+  expect(((await ended.json()) as { error: { message: string } }).error.message).toMatch(
+    /ended|open/i,
+  );
   const event = server.runtime.db.sqlite
     .prepare("SELECT data FROM events WHERE type = 'worker.updated' ORDER BY seq DESC LIMIT 1")
     .get() as { data: string };
@@ -194,7 +207,11 @@ it('host heartbeat emits one wake for resume_ready and one for a parked queued m
         item_id: 'RCP-2',
         project_key: 'RCP',
         summary: 'The blocker cleared',
-        data: { run_id: 'run_worker' },
+        data: {
+          run_id: 'run_worker',
+          dispatch_id: 'dp_test',
+          instruction: 'Continue run run_worker',
+        },
       }),
   );
   expect(beat().instructions).toEqual([

@@ -174,6 +174,79 @@ function workspace(r: ReadContext, row: Dispatch) {
 }
 
 export const dispatchesService = {
+  ownerMessage(w: WriteContext, dispatchId: string, text: string, expectedVersion?: number) {
+    const row = dispatch(read(w), dispatchId);
+    const result = this.queueMessage(w, row.item_id, text, 'owner', dispatchId, expectedVersion);
+    w.event({
+      type: 'note.added',
+      summary: text,
+      item_id: row.item_id,
+      project_key: row.project_key,
+      data: { text, to: 'worker', message_id: result.message_id, state: 'queued' },
+    });
+    return result;
+  },
+  queueMessage(
+    w: WriteContext,
+    itemId: string,
+    text: string,
+    from: 'owner' | 'producer',
+    dispatchId?: string,
+    expectedVersion?: number,
+  ) {
+    const target = w.db.sqlite
+      .prepare(
+        `SELECT d.* FROM dispatches d WHERE d.item_id = ? AND (? IS NULL OR d.id = ?)
+         AND d.state NOT IN ('queued','ending','ended','lost')
+         AND d.end_outcome IS NULL ORDER BY d.created_at DESC,d.id DESC LIMIT 1`,
+      )
+      .get(itemId, dispatchId ?? null, dispatchId ?? null) as Dispatch | undefined;
+    if (!target || !target.run_id)
+      throw new ToolError('conflict', 'This ticket has no open worker dispatch to message.');
+    if (expectedVersion !== undefined && target.version !== expectedVersion)
+      throw new ToolError('conflict', 'This worker changed since you read it. Read it and retry.');
+    if (from === 'producer') {
+      const item = w.db.sqlite.prepare('SELECT epic_id FROM items WHERE id = ?').get(itemId) as
+        { epic_id: string | null } | undefined;
+      const lead = w.actor.run_id
+        ? (w.db.sqlite
+            .prepare('SELECT item_id,session_id,is_lead,state FROM runs WHERE id = ?')
+            .get(w.actor.run_id) as
+            | { item_id: string; session_id: string | null; is_lead: number; state: string }
+            | undefined)
+        : undefined;
+      if (
+        !item?.epic_id ||
+        !lead ||
+        lead.item_id !== item.epic_id ||
+        lead.session_id !== w.actor.session_id ||
+        lead.is_lead !== 1 ||
+        !['open', 'needs_input', 'parked'].includes(lead.state)
+      )
+        throw new ToolError(
+          'forbidden',
+          'Only this ticket’s epic producer can message its worker.',
+        );
+    }
+    const id = newId('msg');
+    w.insert('worker_messages', {
+      id,
+      dispatch_id: target.id,
+      from,
+      body: text,
+      state: 'queued',
+      created_at: w.now,
+    });
+    w.event({
+      type: 'worker.updated',
+      summary: `${from === 'owner' ? 'Owner' : 'Producer'} queued a worker message`,
+      item_id: itemId,
+      project_key: target.project_key,
+      objects: [{ kind: 'dispatch', id: target.id }],
+      data: { dispatch: { id: target.id, message_id: id, message_state: 'queued' } },
+    });
+    return { message_id: id, dispatch_id: target.id, state: 'queued' as const };
+  },
   wait(r: ReadContext) {
     const row = r.db.sqlite
       .prepare(
@@ -459,6 +532,7 @@ export const dispatchesService = {
       machineChanged(w, row, project.project_key);
       return { id: observation.id, accepted: true };
     });
+    const instructions: { action: 'wake'; dispatch_id: string; reason: string }[] = [];
     const workers = input.workers.map((observation) => {
       try {
         // A refused worker must not leave its row half updated while other
@@ -532,7 +606,7 @@ export const dispatchesService = {
                 )
                 .get(before.id, IDLE_PROMPT);
               if (!prior) {
-                const messageId = newId('wm');
+                const messageId = newId('msg');
                 w.insert('worker_messages', {
                   id: messageId,
                   dispatch_id: before.id,
@@ -568,6 +642,50 @@ export const dispatchesService = {
               }
             }
           }
+          if (before.state === 'parked' && before.run_id) {
+            const parked = w.db.sqlite
+              .prepare('SELECT state FROM runs WHERE id = ?')
+              .get(before.run_id) as { state: string } | undefined;
+            if (parked?.state === 'parked') {
+              const ready = w.db.sqlite
+                .prepare(
+                  `SELECT seq,summary FROM events WHERE type = 'run.resume_ready'
+                   AND item_id = ? AND json_extract(data,'$.dispatch_id') = ?
+                   AND NOT EXISTS (
+                     SELECT 1 FROM events receipt WHERE receipt.type = 'worker.updated'
+                       AND json_extract(receipt.data,'$.wake_instruction.source') = 'resume:' || events.seq
+                   )
+                   ORDER BY seq DESC LIMIT 1`,
+                )
+                .get(before.item_id, before.id) as { seq: number; summary: string } | undefined;
+              const message = w.db.sqlite
+                .prepare(
+                  `SELECT id FROM worker_messages WHERE dispatch_id = ? AND state = 'queued'
+                   AND "from" <> 'docket' AND NOT EXISTS (
+                     SELECT 1 FROM events receipt WHERE receipt.type = 'worker.updated'
+                       AND json_extract(receipt.data,'$.wake_instruction.source') = 'message:' || worker_messages.id
+                   ) ORDER BY created_at,id LIMIT 1`,
+                )
+                .get(before.id) as { id: string } | undefined;
+              const sources = [
+                ready && `resume:${ready.seq}`,
+                message && `message:${message.id}`,
+              ].filter((value): value is string => Boolean(value));
+              if (sources.length > 0) {
+                const reason = message ? 'Queued message for parked worker' : 'Run resume_ready';
+                instructions.push({ action: 'wake', dispatch_id: before.id, reason });
+                for (const source of sources)
+                  w.event({
+                    type: 'worker.updated',
+                    summary: `Docket instructed the runner to wake ${before.item_id}: ${reason}`,
+                    item_id: before.item_id,
+                    project_key: before.project_key,
+                    objects: [{ kind: 'dispatch', id: before.id }],
+                    data: { wake_instruction: { dispatch_id: before.id, source, reason } },
+                  });
+              }
+            }
+          }
           return { dispatch_id: before.id, accepted: true, lease_until: until };
         })();
       } catch (error) {
@@ -575,7 +693,7 @@ export const dispatchesService = {
         return { dispatch_id: observation.dispatch_id, accepted: false, code: error.code };
       }
     });
-    return { accepted: true, observed_at: w.now, machines, workers, instructions: [] as object[] };
+    return { accepted: true, observed_at: w.now, machines, workers, instructions };
   },
   messages(r: ReadContext, id: string, token: string) {
     claimed(r, id, token);

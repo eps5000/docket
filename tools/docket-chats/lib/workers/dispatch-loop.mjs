@@ -94,6 +94,58 @@ export function createDispatchLoop(options) {
     }
     return response.json();
   }
+  async function queuedMessages(entry) {
+    const result = await request(path(entry.id, 'messages'), undefined, entry.lease);
+    return result.messages || [];
+  }
+  async function acknowledgeMessages(entry, messages) {
+    if (messages.length === 0) return;
+    const ids = messages.map((message) => message.id).join(',');
+    await request(`${path(entry.id, 'messages')}?ack=${ids}`, undefined, entry.lease);
+  }
+  async function deliverQueued(entry) {
+    if (!entry.agent || entry.starting || entry.pendingEnd || entry.delivering) return;
+    entry.delivering = true;
+    try {
+      for (const message of await queuedMessages(entry)) {
+        if (!entry.agent || entry.pendingEnd) break;
+        let failed = false;
+        entry.turnRunning = true;
+        entry.prompt = entry.agent
+          .prompt({
+            sessionId: entry.acpSessionId,
+            prompt: [{ type: 'text', text: message.body }],
+          })
+          .then(() => acknowledgeMessages(entry, [message]))
+          .catch(() => {
+            failed = true;
+            log('worker message delivery pending');
+          })
+          .finally(() => {
+            entry.turnRunning = false;
+          });
+        await entry.prompt;
+        if (failed) break;
+      }
+    } finally {
+      entry.delivering = false;
+    }
+  }
+  function scheduleMessages(entry) {
+    if (!entry.agent || entry.starting || entry.pendingEnd) return;
+    if (entry.turnRunning) {
+      if (entry.deliveryScheduled) return;
+      entry.deliveryScheduled = true;
+      void entry.prompt
+        .finally(() => {
+          entry.deliveryScheduled = false;
+          return deliverQueued(entry);
+        })
+        .catch(() => log('worker message delivery pending'));
+      return;
+    }
+    return deliverQueued(entry);
+  }
   const path = (id, operation) => `/agent/dispatches/${encodeURIComponent(id)}/${operation}`;
   const key = () => randomUUID();
   async function reportState(entry, state, reason) {
@@ -292,12 +344,17 @@ export function createDispatchLoop(options) {
       entry.lease,
     );
     await reportState(entry, 'working', 'Agent started');
+    const pending = resuming ? await queuedMessages(entry) : [];
     const prompt = resuming
       ? `Continue run ${entry.runId}; heartbeat first; read get_context { id: '${entry.dispatch.item_id}' }. ${brief}`
       : brief;
+    const nextPrompt = pending.length
+      ? `${prompt}\n\nMessages awaiting you:\n${pending.map((message) => message.body).join('\n\n')}`
+      : prompt;
     entry.turnRunning = true;
     entry.prompt = agent
-      .prompt({ sessionId: entry.acpSessionId, prompt: [{ type: 'text', text: prompt }] })
+      .prompt({ sessionId: entry.acpSessionId, prompt: [{ type: 'text', text: nextPrompt }] })
+      .then(() => acknowledgeMessages(entry, pending))
       .catch(() => {
         log('worker turn failed');
       })
@@ -589,6 +646,7 @@ export function createDispatchLoop(options) {
             entry.mcpSessionId = entry.bridge.sessionId;
             persist(entry);
           }
+          await scheduleMessages(entry);
         }
       } catch {
         log('worker observation failed');

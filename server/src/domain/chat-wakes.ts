@@ -43,6 +43,7 @@ const wakeTypes = new Set([
   'run.resume_ready',
   'run.check_in_overdue',
   'worker.updated',
+  'producer_note.added',
 ]);
 
 function eligibleType(w: WriteContext, input: EventInput): boolean {

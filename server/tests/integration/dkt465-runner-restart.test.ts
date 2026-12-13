@@ -43,6 +43,7 @@ it('real disposable Docket keeps a worker through restart and wakes its parked r
   const tmp = tempDir('dkt465-runner-');
   const script = join(tmp.dir, 'docket-mcp.cjs');
   const events = join(tmp.dir, 'agent-events.jsonl');
+  const gate = join(tmp.dir, 'agent-turn-gate');
   writeFileSync(script, mcpClientScript());
   const bridgeModule = await import(
     pathToFileURL(resolve('..', 'tools', 'docket-chats', 'lib', 'bridge.mjs')).href
@@ -140,7 +141,7 @@ it('real disposable Docket keeps a worker through restart and wakes its parked r
         name: 'fake',
         command: process.execPath,
         args: [resolve('..', 'tools', 'docket-chats', 'tests', 'fake-agent.mjs')],
-        env: { FAKE_AGENT_EVENTS: events },
+        env: { FAKE_AGENT_EVENTS: events, FAKE_ACP_GATE: gate },
       },
     ],
     bridgePath: script,
@@ -151,7 +152,6 @@ it('real disposable Docket keeps a worker through restart and wakes its parked r
   const runner = runnerModule.createDispatchLoop(config);
   try {
     expect(await runner.dispatchOnce()).toBe(true);
-    await runner.waitForTurns();
     const runId = (
       server.runtime.db.sqlite
         .prepare("SELECT run_id FROM dispatches WHERE id = 'dp_test'")
@@ -163,6 +163,15 @@ it('real disposable Docket keeps a worker through restart and wakes its parked r
         "INSERT INTO worker_messages (id,dispatch_id,`from`,body,state,created_at) VALUES ('msg_live','dp_test','producer','Check the live case','queued',?)",
       )
       .run(server.clock.now().toISOString());
+    await runner.heartbeat();
+    expect(readFileSync(events, 'utf8')).not.toContain('Check the live case');
+    expect(
+      server.runtime.db.sqlite
+        .prepare("SELECT state FROM worker_messages WHERE id = 'msg_live'")
+        .get(),
+    ).toEqual({ state: 'queued' });
+    writeFileSync(gate, 'go');
+    await runner.waitForTurns();
     await runner.heartbeat();
     await runner.waitForTurns();
     expect(readFileSync(events, 'utf8')).toContain('Check the live case');
@@ -195,11 +204,16 @@ it('real disposable Docket keeps a worker through restart and wakes its parked r
       .split('\n')
       .map((line) => JSON.parse(line))
       .filter((event) => event.event === 'prompt');
-    expect(prompts).toHaveLength(3);
-    expect(JSON.stringify(prompts[2].prompt)).toContain(
+    const resumed = prompts.filter((entry) =>
+      JSON.stringify(entry.prompt).includes(
+        `Continue run ${runId}; heartbeat first; read get_context`,
+      ),
+    );
+    expect(resumed).toHaveLength(1);
+    expect(JSON.stringify(resumed[0].prompt)).toContain(
       `Continue run ${runId}; heartbeat first; read get_context`,
     );
-    expect(JSON.stringify(prompts[2].prompt)).toContain('Check the parked case');
+    expect(JSON.stringify(resumed[0].prompt)).toContain('Check the parked case');
     expect(
       server.runtime.db.sqlite
         .prepare("SELECT state FROM worker_messages WHERE id = 'msg_parked'")
