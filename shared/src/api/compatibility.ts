@@ -236,7 +236,13 @@ export const API_COMPATIBILITY_HISTORY: readonly {
   },
   {
     version: 1,
-    digest: '042e808957679d6ea8c8a4a101f6f744e3fcabed7eb4cca9cd47527095fe25bc',
+    digest: 'aa3c8533508e81d7f023da70babe5ffdde7eee1debd8d0e32eb73dfc563c20a4',
+    compatible_reason:
+      'DKT-486 adds bounded owner message bodies to the host chat claim response. Existing host and owner request shapes retain their meaning; older runners ignore the additive field.',
+  },
+  {
+    version: 1,
+    digest: '41312fcbda7f04296e9aadd2cbc4d4170f193c635c488c9d79a96837f20f0bff',
     compatible_reason:
       'DKT-449 adds optional SSH target and remote work folder fields to box machine configs. Existing machine requests and responses keep their meaning.',
   },

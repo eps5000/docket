@@ -504,7 +504,7 @@ describe('every owner action still works from Overview', () => {
     expect(needsYou.querySelector('[data-project-decision-group]')).toBeNull();
   });
 
-  it('a packet opens its review, and a question takes an answer inline', async () => {
+  it('a packet opens its review, and a question opens the answer window', async () => {
     const user = userEvent.setup();
     renderAt();
     const needsYou = await section();
@@ -512,7 +512,8 @@ describe('every owner action still works from Overview', () => {
       '/review/RCP-1',
     );
     await user.click(within(needsYou).getByRole('button', { name: 'Answer codex on RCP-2' }));
-    expect(within(needsYou).getByLabelText('Your answer to codex')).toBeTruthy();
+    const answerWindow = within(screen.getByRole('dialog', { name: 'Which way?' }));
+    expect(answerWindow.getByRole('textbox', { name: 'Your answer' })).toBeTruthy();
   });
 });
 
