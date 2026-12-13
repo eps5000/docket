@@ -8,6 +8,7 @@ const { createServer } = require('node:http');
 const { randomBytes, timingSafeEqual } = require('node:crypto');
 const bridgePath = process.env.DOCKET_CHATS_BRIDGE_PATH;
 const sessionFile = process.env.DOCKET_CHATS_SESSION_FILE;
+const workerMode = process.env.DOCKET_CHATS_WORKER === '1';
 if (!bridgePath || !sessionFile) process.exit(2);
 const client = require(bridgePath)({
   url: process.env.DOCKET_URL,
@@ -18,7 +19,7 @@ let sessionId = null;
 let docketStreamAbort = null;
 let docketStream = null;
 async function holdDocketStream() {
-  if (!process.env.DOCKET_URL) return;
+  if (!workerMode || !process.env.DOCKET_URL) return;
   docketStreamAbort = new AbortController();
   docketStream = await fetch(process.env.DOCKET_URL.replace(/\/+$/, '') + '/mcp', {
     method: 'GET',
@@ -65,8 +66,7 @@ const writeSession = () =>
     JSON.stringify({
       session_id: sessionId,
       run_ids: [...runIds],
-      control_port: controlPort,
-      control_token: controlToken,
+      ...(workerMode ? { control_port: controlPort, control_token: controlToken } : {}),
     }),
     {
       mode: 0o600,
@@ -100,10 +100,12 @@ async function handle(message) {
       sessionId = who.structuredContent?.session_id;
       if (!sessionId) throw new Error('Bridge session unavailable');
       await holdDocketStream();
-      await new Promise((resolve, reject) =>
-        control.listen(0, '127.0.0.1', resolve).once('error', reject),
-      );
-      controlPort = control.address().port;
+      if (workerMode) {
+        await new Promise((resolve, reject) =>
+          control.listen(0, '127.0.0.1', resolve).once('error', reject),
+        );
+        controlPort = control.address().port;
+      }
       writeSession();
       reply(message.id, {
         protocolVersion: '2025-03-26',
@@ -144,6 +146,6 @@ const timer = setInterval(() => {
 input.on('close', () => {
   clearInterval(timer);
   docketStreamAbort?.abort();
-  control.close();
+  if (workerMode) control.close();
   void client.close();
 });

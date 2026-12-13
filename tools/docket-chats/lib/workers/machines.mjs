@@ -14,17 +14,19 @@ export function workerPermission(params, cwd, worktree) {
   const call = params?.toolCall;
   if (
     call?.kind === 'execute' &&
+    call.rawInput?.cwd !== undefined &&
+    !allowsPermission(
+      'full',
+      { toolCall: { kind: 'execute', locations: [{ path: call.rawInput.cwd }] } },
+      cwd,
+    )
+  )
+    return false;
+  if (
+    call?.kind === 'execute' &&
     (call.locations == null || (Array.isArray(call.locations) && !call.locations.length))
   ) {
-    const rawCwd = call.rawInput?.cwd;
-    return (
-      rawCwd === undefined ||
-      allowsPermission(
-        'full',
-        { toolCall: { kind: 'execute', locations: [{ path: rawCwd }] } },
-        cwd,
-      )
-    );
+    return true;
   }
   return allowsPermission('full', params, cwd);
 }

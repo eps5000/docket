@@ -25,6 +25,7 @@ export function createBridge({ bridgePath, home, baseUrl = 'http://127.0.0.1:742
           { name: 'DOCKET_CHATS_BRIDGE_PATH', value: script },
           { name: 'DOCKET_CHATS_SESSION_FILE', value: sessionFile },
           { name: 'DOCKET_URL', value: baseUrl },
+          { name: 'DOCKET_CHATS_WORKER', value: turn.scope === 'worker' ? '1' : '0' },
           {
             name: 'DOCKET_CLIENT',
             value: turn.scope === 'advisor' ? `advisor-${turn.project_key}` : 'docket-worker',

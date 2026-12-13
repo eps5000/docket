@@ -45,6 +45,7 @@ test('stdio MCP proxy uses the installed bridge and exposes its session ID', asy
       ...process.env,
       DOCKET_CHATS_BRIDGE_PATH: bridgePath,
       DOCKET_CHATS_SESSION_FILE: sessionFile,
+      DOCKET_CHATS_WORKER: '1',
       DOCKET_CHATS_TEST_HEARTBEAT_MS: '20',
       NODE_ENV: 'test',
       FAKE_BRIDGE_CALLS: callsFile,
