@@ -168,8 +168,12 @@
   overflow-x: auto;
 }
 .tl .chat-message .md table {
-  width: max-content;
+  width: auto;
   min-width: 100%;
+}
+.tl .chat-message .md th,
+.tl .chat-message .md td {
+  min-width: 9em;
 }
 .tl .chat-message-line {
   display: grid;

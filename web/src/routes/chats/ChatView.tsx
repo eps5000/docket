@@ -555,14 +555,14 @@ export function ChatThread({ read, readOnly = false }: { read: ChatRead; readOnl
     chat.scope === 'advisor' ? 'advisor' : chat.role === 'producer' ? 'producer' : 'planner';
   const workingAgents = status?.runner?.agents ?? [];
   const defaultAgent = status?.default_agent;
+  const working = (state: string) => ['configured', 'ready', 'auth_unknown'].includes(state);
   const selectedAgent =
     chosenAgent ??
-    chat.agent ??
-    defaultAgent ??
     (chat.status === 'empty'
-      ? workingAgents.find((agent) => ['configured', 'ready', 'auth_unknown'].includes(agent.state))
-          ?.name
-      : null) ??
+      ? workingAgents.some((agent) => agent.name === defaultAgent && working(agent.state))
+        ? defaultAgent
+        : workingAgents.find((agent) => working(agent.state))?.name
+      : (chat.agent ?? defaultAgent)) ??
     '';
 
   const refreshConflict = useCallback(
