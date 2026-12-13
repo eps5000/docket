@@ -276,6 +276,8 @@ Workflow (owner decision 8): `inbox → planning → ready → progress → revi
   | `merged` | done, **and** either a `pr` artifact with state `merged` (agent-reported) or a primary `github_pr_links` PR whose `github_prs.state` is `merged` (synced from the optional GitHub connection, §5.35). A related PR alone does not clear it. |
   | `verified` | done, **and** every human review item on it is approved (none deferred) |
 
+  **Sequenced overlap exception (DKT-409).** A `merged` wait created by a Docket- or owner-sequenced shared-part overlap, including an internal wait with no link row, is a merge-order fence. Before the blocker is Done, it clears only when a primary GitHub-synced PR is linked to the blocker, is merged into the repository's default branch, and has a resulting main commit SHA. The GitHub source and repository must be fresh and connected. An agent-reported artifact alone, stale or disabled sync, a non-default branch, or an unresolved Mergify draft merge cannot clear it early. Any other explicitly linked open PR keeps the overlap held; a canceled blocker never clears. Once the blocker is Done, a merged artifact or primary synced merged PR can clear the overlap as before, provided no other linked PR is open. Ordinary `merged` links keep the Done-plus-merge rule above. This changes derived facts, not the workflow definition version.
+
   - Until then the predecessor is **unresolved**.
   - `link_items` with `verified` on a blocker that has no human review items returns `validation`: "Declare human review on X, or use done."
   - **A verified blocker that closes with deferred items stays unresolved.** Problems shows "RCP-22 needs RCP-12 verified, but 1 check was deferred" with *Open* (Dependencies tab).
@@ -736,7 +738,7 @@ For any overlap, Docket asks in order: **(1)** can they safely run at the same t
 | Outcome | When | What happens |
 |---|---|---|
 | **Run in parallel** | A file-only overlap, or add-only changes to **different members** | The claim succeeds. State `compatible`, `decided_by: docket` |
-| **Sequence** | The same member; a change or removal touching a part the other uses; a bare part overlapping a semantic part; anything unclear (an `other:` part) | A `merged` blocker, first claimed goes first; the claim returns `seam_conflict`. State `sequenced`, `decided_by: docket` |
+| **Sequence** | The same member; a change or removal touching a part the other uses; a bare part overlapping a semantic part; anything unclear (an `other:` part) | A `merged` overlap fence under §5.2, first claimed goes first; the claim returns `seam_conflict`. State `sequenced`, `decided_by: docket` |
 | **Owner** | Sequencing would create a blocker cycle; `disputed`; the setting asks; or a sequence still unresolved after `DOCKET_OVERLAP_GRACE_HOURS` (24) | A Needs you card with the evidence and a recommendation. **Unclear never goes to the owner by itself** |
 
 **DKT-347 document overlap correction.** Registered `doc:` parts and legacy `file:` aliases for append-mostly Markdown specs under `docs/` or changelogs are compatible overlaps, recorded with the existing `file_only` reason and no automatic `merged` blocker. Both declarations must map only to those Markdown paths. Ordinary file-only overlaps retain their parallel policy; semantic code parts still sequence under the table above. A link already recorded for a document pair stays in place when the pair is reclassified; this change does not migrate or delete prior links. The conflict radar still checks actual line collisions independently.
