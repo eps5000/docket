@@ -284,7 +284,9 @@ export function projectWakeEvent(w: WriteContext, input: EventInput, cursor: num
     input.type === 'producer_note.added' &&
     w.actor.session_id &&
     w.db.sqlite
-      .prepare('SELECT 1 FROM runs WHERE item_id = ? AND is_lead = 1 AND session_id = ?')
+      .prepare(
+        "SELECT 1 FROM runs WHERE item_id = ? AND is_lead = 1 AND state IN ('open','needs_input','parked') AND session_id = ?",
+      )
       .get(epic.id, w.actor.session_id)
   )
     return;

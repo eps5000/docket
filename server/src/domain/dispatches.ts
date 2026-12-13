@@ -8,6 +8,7 @@ import { sanitizeAgentText } from './chats.js';
 import { projectGit } from './project-git.js';
 import { suggestedBranch } from './git-naming.js';
 import { parkInfo } from './recovery-model.js';
+import { projectPause } from './project-pause.js';
 import type { RunRow } from './model.js';
 
 const LEASE_MS = 10 * 60_000;
@@ -665,8 +666,16 @@ export const dispatchesService = {
                   parked_reason: string | null;
                 })
               | undefined;
-            if (parked?.state === 'parked') {
-              const readyNow = parkInfo(w.db, parked, w.now).resume_ready;
+            if (parked?.state === 'parked' && !projectPause(w.db, before.project_key)) {
+              const held = !!w.db.sqlite
+                .prepare(
+                  `SELECT 1 FROM worker_settings s
+                   LEFT JOIN items i ON i.id = ?
+                   LEFT JOIN worker_epic_holds h ON h.item_id = i.epic_id
+                   WHERE s.project_key = ? AND (s.held = 1 OR COALESCE(h.held,0) = 1)`,
+                )
+                .get(before.item_id, before.project_key);
+              const readyNow = !held && parkInfo(w.db, parked, w.now).resume_ready;
               const resumeSource = `resume:${before.run_id}:${parked.parked_at ?? parked.updated_at}`;
               const ready = w.db.sqlite
                 .prepare(
@@ -687,21 +696,24 @@ export const dispatchesService = {
                   before.id,
                   resumeSource,
                 ) as { seq: number; summary: string } | undefined;
-              const message = w.db.sqlite
+              const messages = w.db.sqlite
                 .prepare(
-                  `SELECT id FROM worker_messages WHERE dispatch_id = ? AND state = 'queued'
+                  `SELECT id,"from" AS sender FROM worker_messages WHERE dispatch_id = ? AND state = 'queued'
                    AND "from" <> 'docket' AND NOT EXISTS (
                      SELECT 1 FROM events receipt WHERE receipt.type = 'worker.updated'
                        AND json_extract(receipt.data,'$.wake_instruction.source') = 'message:' || worker_messages.id
-                   ) ORDER BY created_at,id LIMIT 1`,
+                   ) ORDER BY created_at,id`,
                 )
-                .get(before.id) as { id: string } | undefined;
+                .all(before.id) as { id: string; sender: string }[];
+              const messageWakes = messages.some((message) => !held || message.sender === 'owner');
               const sources = [
                 readyNow && ready && resumeSource,
-                message && `message:${message.id}`,
+                ...(messageWakes ? messages.map((message) => `message:${message.id}`) : []),
               ].filter((value): value is string => Boolean(value));
               if (sources.length > 0) {
-                const reason = message ? 'Queued message for parked worker' : 'Run resume_ready';
+                const reason = messageWakes
+                  ? 'Queued message for parked worker'
+                  : 'Run resume_ready';
                 instructions.push({ action: 'wake', dispatch_id: before.id, reason });
                 for (const source of sources)
                   w.event({

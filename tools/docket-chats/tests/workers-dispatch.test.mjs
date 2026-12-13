@@ -699,20 +699,21 @@ test('a wake response is kept when replay has not recovered the saved dispatch y
   );
 });
 
-test('a definitive heartbeat rejection does not poison future lease renewals', async (t) => {
-  const h = await harness(t);
-  assert.equal(await h.loop.dispatchOnce(), true);
-  await h.loop.waitForTurns();
-  h.setRunState('parked');
-  await h.loop.heartbeat();
-  h.failNextHeartbeatStatus(413);
-  await assert.rejects(h.loop.heartbeat(), /413/);
-  const rejected = h.calls.filter((call) => call.path === '/agent/workers/heartbeat').at(-1).body;
-  await h.restart();
-  await h.loop.heartbeat();
-  const retried = h.calls.filter((call) => call.path === '/agent/workers/heartbeat').at(-1).body;
-  assert.notEqual(retried.idempotency_key, rejected.idempotency_key);
-});
+for (const status of [400, 413])
+  test(`a ${status} heartbeat rejection does not poison future lease renewals`, async (t) => {
+    const h = await harness(t);
+    assert.equal(await h.loop.dispatchOnce(), true);
+    await h.loop.waitForTurns();
+    h.setRunState('parked');
+    await h.loop.heartbeat();
+    h.failNextHeartbeatStatus(status);
+    await assert.rejects(h.loop.heartbeat(), new RegExp(String(status)));
+    const rejected = h.calls.filter((call) => call.path === '/agent/workers/heartbeat').at(-1).body;
+    await h.restart();
+    await h.loop.heartbeat();
+    const retried = h.calls.filter((call) => call.path === '/agent/workers/heartbeat').at(-1).body;
+    assert.notEqual(retried.idempotency_key, rejected.idempotency_key);
+  });
 
 test('a dead agent leaves a new queued message unprompted and unacknowledged', async (t) => {
   const h = await harness(t);

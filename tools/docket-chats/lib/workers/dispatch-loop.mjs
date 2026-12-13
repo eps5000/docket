@@ -85,6 +85,7 @@ export function createDispatchLoop(options) {
     });
     if (!response.ok) {
       const failure = new Error(`Worker host request refused (${response.status})`);
+      failure.status = response.status;
       failure.code =
         response.status === 409
           ? 'conflict'
@@ -114,11 +115,18 @@ export function createDispatchLoop(options) {
     persist(entry);
   }
   async function deliverQueued(entry) {
-    if (!entry.agent || entry.starting || entry.pendingEnd || entry.delivering) return;
+    if (
+      !entry.agent ||
+      !entry.agent.alive() ||
+      entry.starting ||
+      entry.pendingEnd ||
+      entry.delivering
+    )
+      return;
     entry.delivering = true;
     try {
       for (const message of await queuedMessages(entry)) {
-        if (!entry.agent || entry.pendingEnd) break;
+        if (!entry.agent || !entry.agent.alive() || entry.pendingEnd) break;
         if ((entry.messageReceipts || []).includes(message.id)) {
           try {
             await acknowledgeMessages(entry, [message]);
@@ -381,14 +389,16 @@ export function createDispatchLoop(options) {
     const nextPrompt = newMessages.length
       ? `${prompt}\n\nMessages awaiting you:\n${newMessages.map((message) => message.body).join('\n\n')}`
       : prompt;
+    if (!agent.alive()) throw new Error('Worker agent exited before its prompt');
     markMessagesPrompted(entry, newMessages);
     entry.turnRunning = true;
     entry.prompt = agent
       .prompt({ sessionId: entry.acpSessionId, prompt: [{ type: 'text', text: nextPrompt }] })
-      .then(() => acknowledgeMessages(entry, pending))
       .catch(() => {
         log('worker turn failed');
       })
+      .then(() => acknowledgeMessages(entry, pending))
+      .catch(() => log('worker message acknowledgment pending'))
       .finally(() => {
         entry.turnRunning = false;
       });
@@ -621,7 +631,14 @@ export function createDispatchLoop(options) {
     if (pendingHeartbeat) requests.unshift(pendingHeartbeat);
     for (const body of requests) {
       if (body !== pendingHeartbeat) state.setPendingHeartbeat(body);
-      const report = await request('/agent/workers/heartbeat', body);
+      let report;
+      try {
+        report = await request('/agent/workers/heartbeat', body);
+      } catch (error) {
+        if (error.status >= 400 && error.status < 500 && ![408, 429].includes(error.status))
+          state.clearPendingHeartbeat();
+        throw error;
+      }
       for (const instruction of report.instructions || []) {
         const entry = active.get(instruction.dispatch_id);
         if (instruction.action === 'stop' && entry) {
@@ -641,6 +658,9 @@ export function createDispatchLoop(options) {
           !entry.pendingEnd
         ) {
           await wake(entry, awakened);
+        } else if (instruction.action === 'wake' && !entry) {
+          const saved = state.claims().find((claim) => claim.id === instruction.dispatch_id);
+          if (saved?.runId && !saved.pendingEnd) state.put({ ...saved, wakePending: true });
         }
       }
       state.clearPendingHeartbeat();

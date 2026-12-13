@@ -492,6 +492,11 @@ it('holds and a project pause defer resume_ready without consuming its wake rece
       "INSERT INTO decision_records (id,project_key,scope_kind,title,decision_md,authority,author,status,pauses_project,created_at,updated_at) VALUES ('dec_pause','RCP','project','Pause','paused','owner','owner','active',1,?,?)",
     )
     .run(now, now);
+  db.sqlite
+    .prepare(
+      "INSERT INTO worker_messages (id,dispatch_id,`from`,body,state,created_at) VALUES ('msg_paused','dp_test','owner','Owner message','queued',?)",
+    )
+    .run(now);
   expect(beat().instructions).toEqual([]);
   db.sqlite
     .prepare("UPDATE decision_records SET status = 'withdrawn' WHERE id = 'dec_pause'")
@@ -507,12 +512,11 @@ it('an owner message wakes through a hold and receipts every queued message toge
   setup(db, now);
   dispatch(db, now);
   db.sqlite.prepare("UPDATE worker_settings SET held = 1 WHERE project_key = 'RCP'").run();
-  for (const id of ['msg_one', 'msg_two', 'msg_three'])
-    db.sqlite
-      .prepare(
-        "INSERT INTO worker_messages (id,dispatch_id,`from`,body,state,created_at) VALUES (?,'dp_test','owner','Continue','queued',?)",
-      )
-      .run(id, now);
+  db.sqlite
+    .prepare(
+      "INSERT INTO worker_messages (id,dispatch_id,`from`,body,state,created_at) VALUES ('msg_producer','dp_test','producer','Producer message','queued',?)",
+    )
+    .run(now);
   const beat = () =>
     server.runtime.write.run(
       {
@@ -534,6 +538,13 @@ it('an owner message wakes through a hold and receipts every queued message toge
           ],
         }),
     ).result as { instructions: unknown[] };
+  expect(beat().instructions).toEqual([]);
+  for (const id of ['msg_one', 'msg_two', 'msg_three'])
+    db.sqlite
+      .prepare(
+        "INSERT INTO worker_messages (id,dispatch_id,`from`,body,state,created_at) VALUES (?,'dp_test','owner','Continue','queued',?)",
+      )
+      .run(id, now);
   expect(beat().instructions).toHaveLength(1);
   expect(beat().instructions).toEqual([]);
   const receipts = db.sqlite
@@ -541,5 +552,5 @@ it('an owner message wakes through a hold and receipts every queued message toge
       "SELECT count(*) AS n FROM events WHERE type='worker.updated' AND json_extract(data,'$.wake_instruction.source') LIKE 'message:%'",
     )
     .get();
-  expect(receipts).toEqual({ n: 3 });
+  expect(receipts).toEqual({ n: 4 });
 });
