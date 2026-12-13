@@ -300,7 +300,7 @@ describe('epic Release tab', () => {
       'Integrated journeyDone',
     );
     expect(screen.getByText(/after your review/)).toBeTruthy();
-    expect(screen.getByText(/planning miss · Missed in the plan/)).toBeTruthy();
+    expect(document.querySelector('[data-section="epic-release-midflight"]')).toBeNull();
     expect(screen.getByText('Verify target: docket-dev at abc123')).toBeTruthy();
     expect(screen.getByRole('link', { name: 'Open packet' }).getAttribute('href')).toBe(
       '/review/TST-1',
