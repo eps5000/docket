@@ -7,6 +7,7 @@ anchors:
   - item.shared-changes
   - settings.shared-parts
   - settings.overlap-handling
+  - problems.append_only_bare
 related:
   - problems-and-what-to-do
   - blockers-and-dependencies
@@ -18,6 +19,8 @@ When several agents work at once, two items can collide on the same table, model
 ## Shared parts
 
 Each project keeps a registry of shared parts under **Settings → Projects → Shared parts**. A part has a key such as `model:Token`, `table:decks`, `endpoint:POST /decks/{id}/export` or `file:src/Data/Migrations/Snapshot.cs`, and optional path patterns that map changed files to it. Agents register parts as they go; only you mark a part **single-writer** or archive it.
+
+You can also mark a part **append-only** when each ticket adds its own ledger entry. A declaration must then name the member, such as `model:Dkt398ApiCompat.dkt463`; the bare `model:Dkt398ApiCompat` key is refused. Existing Ready, In progress or Review tickets that declared the bare key show a problem with the member key to use. Edit their Shared changes declaration to resolve it.
 
 ## Declaring before Ready
 

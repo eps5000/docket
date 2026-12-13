@@ -162,6 +162,7 @@ interface PartRow {
   kind: SharedPartKind;
   paths: string;
   single_writer: number;
+  append_only: number;
   note: string | null;
   created_by: string;
   archived_at: string | null;
@@ -300,6 +301,7 @@ function agentPart(db: Db, row: PartRow, now: string): SharedPartRow {
     kind: row.kind,
     paths: parseList(row.paths),
     single_writer: !!row.single_writer,
+    append_only: !!row.append_only,
     note: row.note,
     created_by: row.created_by,
     archived: row.archived_at !== null,
@@ -526,7 +528,13 @@ interface DeclareInput {
 function insertPart(
   w: WriteContext,
   project: string,
-  part: { key: string; paths?: string[]; note?: string | null; single_writer?: boolean },
+  part: {
+    key: string;
+    paths?: string[];
+    note?: string | null;
+    single_writer?: boolean;
+    append_only?: boolean;
+  },
   createdBy: string,
 ): { id: string; inverse: InverseOp } {
   if (isGlobalTarget(part.key)) {
@@ -550,6 +558,7 @@ function insertPart(
     kind: kindOf(part.key),
     paths: part.paths ?? [],
     single_writer: part.single_writer ?? false,
+    append_only: part.append_only ?? false,
     note: part.note ?? null,
     created_by: createdBy,
     archived_at: null,
@@ -615,12 +624,16 @@ function declare(
   const archived: string[] = [];
   // Decision 39: `model:Token.expiresAt` is member `expiresAt` of the registered `model:Token`.
   const members = new Map<string, string | null>();
+  const bareLedgers: string[] = [];
   for (const c of changes) {
     const split = splitPartMember(c.part, (key) => !!partByKey(db, project, key));
     const part = split ? partByKey(db, project, split.part) : undefined;
     if (!split || !part) missing.push(c.part);
     else if (part.archived_at) archived.push(c.part);
-    else members.set(c.part, split.member);
+    else {
+      if (part.append_only && split.member === null) bareLedgers.push(c.part);
+      members.set(c.part, split.member);
+    }
   }
   if (missing.length > 0 || archived.length > 0) {
     const parts = [
@@ -631,6 +644,14 @@ function declare(
       'validation',
       `A part you named ${parts.join('; and one ')}. Name parts from list_shared_parts ${project}, or register a new one with new_parts.`,
       { details: { parts: [...missing, ...archived] } },
+    );
+  }
+  if (bareLedgers.length > 0) {
+    const key = bareLedgers[0]!;
+    throw new ToolError(
+      'validation',
+      `${key} is an append-only ledger and needs a member. Declare ${key}.<ticket> (for example ${key}.${item.id.toLowerCase().replace('-', '')}) instead.`,
+      { details: { parts: bareLedgers } },
     );
   }
 
@@ -2404,6 +2425,10 @@ export function createSharedChangesService(deps: ServiceDeps): SharedChangesServ
       if (input.single_writer !== undefined && input.single_writer !== !!before.single_writer) {
         set.single_writer = input.single_writer;
         changed.push(input.single_writer ? 'marked single-writer' : 'no longer single-writer');
+      }
+      if (input.append_only !== undefined && input.append_only !== !!before.append_only) {
+        set.append_only = input.append_only;
+        changed.push(input.append_only ? 'marked append-only' : 'no longer append-only');
       }
       if (input.note !== undefined && input.note !== before.note) {
         set.note = input.note;

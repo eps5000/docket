@@ -240,6 +240,12 @@ export const API_COMPATIBILITY_HISTORY: readonly {
     compatible_reason:
       'DKT-486 adds bounded owner message bodies to the host chat claim response. Existing host and owner request shapes retain their meaning; older runners ignore the additive field.',
   },
+  {
+    version: 1,
+    digest: 'f95cd432b7dd7781bf308fbc9211d303b9293f65fe6e664d4a5d116b022746a1',
+    compatible_reason:
+      'DKT-463 adds an append-only flag to shared-part reads and optional owner create/update inputs. Existing clients ignore the flag; the server now refuses bare declarations only for parts the owner marks append-only.',
+  },
 ];
 
 export const API_COMPATIBILITY_VERSION = API_COMPATIBILITY_HISTORY.at(-1)!.version;

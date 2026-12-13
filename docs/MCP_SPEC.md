@@ -572,7 +572,7 @@ type EventType =
 
 // Decision 36 (§5.15; BUILD_SPEC §5.21).
 type SharedPartKind = 'table'|'model'|'endpoint'|'file'|'other';
-type SharedPart = { key: string; kind: SharedPartKind; paths: string[]; single_writer: boolean; note: string|null;
+type SharedPart = { key: string; kind: SharedPartKind; paths: string[]; single_writer: boolean; append_only: boolean; note: string|null;
   created_by: string; archived: boolean };            // created_by: 'owner' or the agent, e.g. 'claude · orca-w3'
 type InFlightChange = { id: string; title: string; status: Status; change: 'add'|'change'|'remove'; note: string|null };
 type DeclaredChange = { part: string; kind: SharedPartKind; change: 'add'|'change'|'remove'; note: string|null };
@@ -1227,6 +1227,8 @@ The Gameflow onboarding (305 matches, 44 enrichments, 39 documents) didn't fit s
 - **Errors** (the whole call): `validation` when `operations` is empty, has more than 100 entries, or names a tool that isn't listed. Everything else is per operation.
 
 ### 5.15 Shared changes (decision 36)
+
+**Append-only ledgers (DKT-463):** a registry part marked `append_only` requires a member in each declaration. `declare_shared_changes` and the owner's `PUT /api/items/:id/shared` both refuse the bare key and suggest `<part>.<ticket>` (for example `model:Dkt398ApiCompat.dkt463`). Existing in-flight bare declarations appear as `append_only_bare` Problems with that correction. The owner sets the flag on the shared-part create or update route; Docket marks `model:Dkt398ApiCompat` in the migration. Reads are bounded and the workflow definition does not change.
 
 Parallel items declare the shared parts they will change (tables, models, endpoints, shared files), so Docket can stop overlapping work at the claim, hand out leases on single-writer parts, flag undeclared changes at hand-off, and warn when two branches are heading for a merge conflict (BUILD_SPEC §5.21; FR-158–FR-164). Contracts shipped in B38 (T182), in MCP_SPEC, `mcp-copy.ts` and the snapshot together:
 - the four descriptions below;
