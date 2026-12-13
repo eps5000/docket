@@ -1602,18 +1602,21 @@ export function computedKnockOns(
     registryCache?.set(item.project_key, registered);
   }
   const declared = declaredKeys(db, item.id);
-  // A changed budget declaration is the ticket's deterministic signal that its
-  // existing cap may rise. Require the decision record before Ready rather than
-  // relying on a PR diff that this server-side check does not have.
+  // A changed budget may raise its cap. Only an exact, agent-asserted marker at
+  // the start of that row's note says it did not; the PR reviewer checks the
+  // assertion against the budget constant. An unmarked row remains conservative.
+  const capUnchanged = /^cap unchanged(?:$|[^\p{L}\p{N}_])/iu;
   const raisedCaps = [
     ...new Set(
       (
         db.sqlite
           .prepare(
-            "SELECT part_key, member FROM item_shared_changes WHERE item_id = ? AND change = 'change' AND part_key LIKE 'budget:%'",
+            "SELECT part_key, member, note FROM item_shared_changes WHERE item_id = ? AND change = 'change' AND part_key LIKE 'budget:%'",
           )
-          .all(item.id) as { part_key: string; member: string | null }[]
-      ).map(baseOf),
+          .all(item.id) as { part_key: string; member: string | null; note: string | null }[]
+      )
+        .filter(({ note }) => !note || !capUnchanged.test(note.trimStart()))
+        .map(baseOf),
     ),
   ];
   const byKey = new Map(registered.map((target) => [target.key, target]));
