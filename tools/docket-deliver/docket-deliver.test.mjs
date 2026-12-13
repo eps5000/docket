@@ -1114,7 +1114,8 @@ test('live Mergify waiting and bisection checks remain in the queue', () => {
     status: 'in_progress',
     conclusion: null,
     output: {
-      title: 'Waiting for the failed checks of #901, #904 to be resolved (no batch starts until then)',
+      title:
+        'Waiting for the failed checks of #901, #904 to be resolved (no batch starts until then)',
       summary:
         '### ⏳ Waiting for the failed checks of #901, #904 to be resolved · estimated merge 06:14 UTC\n\n**So far**\n\n- ✅ **Entered the queue** Sun 13 Dec, 05:19 · rule `default`\n- ⏹️ **Testing stopped** · draft #916\n- ⏳ **Waiting for the failed checks of #901, #904 to be resolved** · Their checks failed, and the queue starts no batch until it finds the pull request that failed them or requeues those pull requests.',
     },
@@ -1150,6 +1151,12 @@ test('live Mergify dequeue check reports that the PR left the queue', () => {
     },
   };
   assert.equal(queueStateFromChecks([dequeued]), 'dequeued');
+  assert.equal(
+    queueStateFromChecks([
+      { ...dequeued, output: { ...dequeued.output, title: 'Queue state updated' } },
+    ]),
+    'dequeued',
+  );
 });
 
 test('the latest exact-head check run decides, including skipped and failed runs', () => {

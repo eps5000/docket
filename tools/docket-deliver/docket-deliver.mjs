@@ -448,12 +448,21 @@ export function queueStateFromChecks(checkRuns) {
     try {
       const state = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8')).state;
       if (['queued', 'waiting', 'merged', 'dequeued'].includes(state)) return state;
+      if (['checking', 'waiting_for_bisection'].includes(state)) return 'queued';
     } catch {
       /* Unrecognized Mergify metadata is an unknown state. */
     }
   }
-  if (/dequeue|removed|failed/i.test(check.output?.title ?? '')) return 'dequeued';
-  if (/merged via merge queue/i.test(check.output?.title ?? '')) return 'merged';
+  const heading = /^### [^\n]+/m.exec(summary)?.[0] ?? '';
+  if (/\b(?:Left the queue|Dequeued|Removed from the queue)\b/i.test(heading)) return 'dequeued';
+  if (check.conclusion === 'success' || /\bMerged into\b/i.test(heading)) return 'merged';
+  if (
+    ['in_progress', 'queued'].includes(check.status) &&
+    /\bWaiting for the failed checks\b/i.test(heading)
+  )
+    return 'waiting';
+  if (['in_progress', 'queued'].includes(check.status) && /\*\*Entered the queue\*\*/.test(summary))
+    return 'queued';
   return 'unknown';
 }
 
