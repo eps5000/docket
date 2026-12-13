@@ -127,7 +127,7 @@ export function decisionChatSources(db: Db, records: DecisionRecord[]) {
       .filter(
         (record) =>
           record.provenance === 'relayed' &&
-          /^chat:cm_[A-Za-z0-9]+$/.test(record.relayed_from ?? ''),
+          /^(?:chat:)?cm_[A-Za-z0-9]+$/.test(record.relayed_from ?? ''),
       )
       .map((record) => [record.id, record]),
   );
@@ -169,7 +169,8 @@ export function decisionChatSources(db: Db, records: DecisionRecord[]) {
       !record ||
       record.created_at !== event.at ||
       record.project !== event.project_key ||
-      record.relayed_from !== `chat:${data.chat_message}` ||
+      (record.relayed_from !== `chat:${data.chat_message}` &&
+        record.relayed_from !== data.chat_message) ||
       typeof data.chat_id !== 'string' ||
       typeof data.chat_turn !== 'string'
     )
@@ -437,7 +438,7 @@ export function createDecisionsService(_deps: ServiceDeps): DecisionsService {
         );
       }
       const turn = provenance === 'relayed' ? runningChatTurn(w.db, w.actor, w.now) : null;
-      const sourceId = /^chat:(cm_[A-Za-z0-9]+)$/.exec(relayedFrom ?? '')?.[1];
+      const sourceId = /^(?:chat:)?(cm_[A-Za-z0-9]+)$/.exec(relayedFrom ?? '')?.[1];
       const ownerWordsViaChat = !!(turn && sourceId && ownerMessageInChat(w.db, turn, sourceId));
       const scopeId = checkScope(w.db, input.project, input.scope);
       const buildingTicket = input.building_ticket_id

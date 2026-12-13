@@ -83,7 +83,7 @@ it.each(['planning', 'progress'] as const)(
   },
 );
 
-it('keeps pause, Orca lead, no chat, and hourly cap gates for Planning', () => {
+it('keeps Orca lead and no chat gates for Planning', () => {
   const db = setup();
   db.prepare("UPDATE runs SET session_id = 'orca' WHERE id = 'run_lead'").run();
   event('question.answered', 'RCP-2');
@@ -93,6 +93,30 @@ it('keeps pause, Orca lead, no chat, and hourly cap gates for Planning', () => {
   db.prepare("DELETE FROM chats WHERE id = 'ch_e_RCP-1'").run();
   event('question.answered', 'RCP-2');
   expect(wakes()).toHaveLength(0);
+});
+
+it('keeps pause and hourly cap gates for a hosted Planning lead', () => {
+  const db = setup();
+  const at = server!.clock.now().toISOString();
+  db.prepare(
+    "INSERT INTO chat_settings (project_key,wakes_per_hour,created_at,updated_at) VALUES ('RCP',1,?,?)",
+  ).run(at, at);
+  db.prepare(
+    "INSERT INTO decision_records (id,project_key,scope_kind,title,decision_md,authority,author,status,pauses_project,created_at,updated_at) VALUES ('dec_pause','RCP','project','Pause','paused','owner','owner','active',1,?,?)",
+  ).run(at, at);
+  event('question.answered', 'RCP-2');
+  expect(wakes()).toHaveLength(0);
+  db.prepare("UPDATE decision_records SET status='withdrawn' WHERE id='dec_pause'").run();
+  event('question.answered', 'RCP-2');
+  server!.clock.advance(60_000);
+  expect(flushDueWakes(server!.runtime.write)).toBe(1);
+  db.prepare("UPDATE chat_turns SET state='done' WHERE state='queued'").run();
+  event('question.answered', 'RCP-2');
+  server!.clock.advance(60_000);
+  expect(flushDueWakes(server!.runtime.write)).toBe(0);
+  expect(
+    db.prepare("SELECT count(*) AS n FROM chat_turns WHERE trigger_json LIKE '%wake%'").get(),
+  ).toEqual({ n: 1 });
 });
 
 it.each([false, true])('attributes %s-prefixed current owner message to the owner', (prefixed) => {
@@ -140,6 +164,24 @@ it.each([false, true])('attributes %s-prefixed current owner message to the owne
       "SELECT data FROM events WHERE type='decision.published' ORDER BY seq DESC LIMIT 1",
     )[0]!;
     expect(JSON.parse(last.data).owner_words_via_chat).toBeUndefined();
+    addProject(d, 'OTH');
+    const foreign = d.write(OWNER_ACTOR, (w, s) =>
+      s.chats.send(w, 'ch_a_OTH', 'A different chat.', 0),
+    );
+    d.write(d.agent('codex'), (w, s) =>
+      s.decisions.publish(w, {
+        project: 'TST',
+        scope: { kind: 'project' },
+        title: 'Wrong chat',
+        decision: 'No owner authority.',
+        provenance: 'relayed',
+        relayed_from: prefixed ? `chat:${foreign.message.id}` : foreign.message.id,
+      }),
+    );
+    const foreignEvent = d.rows<{ data: string }>(
+      "SELECT data FROM events WHERE type='decision.published' ORDER BY seq DESC LIMIT 1",
+    )[0]!;
+    expect(JSON.parse(foreignEvent.data).owner_words_via_chat).toBeUndefined();
   } finally {
     d.cleanup();
   }
