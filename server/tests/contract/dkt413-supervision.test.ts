@@ -279,6 +279,26 @@ describe('DKT-413 worker supervision', () => {
     expect(row().state).toBe('working');
   });
 
+  it('does not count a session ping as a Docket write', () => {
+    worker('dp_first', { process: 'alive' });
+    server.clock.advance(29 * 60_000);
+    sql()
+      .prepare("UPDATE runs SET last_signal_at = ?, last_signal_kind = 'session' WHERE id = 'run_worker'")
+      .run(now());
+    server.clock.advance(2 * 60_000);
+    pass();
+    expect(row().state).toBe('stalled');
+  });
+
+  it('does not flag an exited process as merely stalled while lost grace is open', () => {
+    worker('dp_first', { process: 'alive' });
+    server.clock.advance(30 * 60_000);
+    heartbeat('exited', 'running');
+    pass();
+    expect(row().state).toBe('working');
+    expect(run().state).toBe('open');
+  });
+
   it('flags 30 minutes without output or Docket write once and gives one idle-turn prompt', () => {
     worker('dp_first', { process: 'alive' });
     hostedProducer();
