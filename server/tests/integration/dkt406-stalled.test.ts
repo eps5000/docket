@@ -107,6 +107,53 @@ function statusTransition(id: string, oldStatus: string, newStatus: string) {
 }
 
 describe('DKT-406 stalled chains', () => {
+  it('does not stall an unheld blocker with a current owner step or a child owner question (DKT-473)', () => {
+    const first = item('Owner-held blocker', 'Epic');
+    const child = item('Child ticket', 'Task', first);
+    blocks(first, item('Waiting epic', 'Epic'));
+    const now = d.clock.now().toISOString();
+    const ownerStep = {
+      kind: 'release_review',
+      target: 'production_smoke',
+      text: 'Accept the production release.',
+      source: 'declared',
+    };
+    d.sql
+      .prepare('UPDATE items SET owner_steps = ? WHERE id = ?')
+      .run(JSON.stringify([ownerStep]), first);
+    const flags = (currentOwnerStep?: typeof ownerStep) =>
+      stalledEpics(
+        d.server.runtime.db,
+        d.server.runtime.config,
+        now,
+        [first],
+        undefined,
+        new Map([
+          [
+            first,
+            {
+              phase: 'release',
+              next_owner: 'producer',
+              next_action: 'Production smoke',
+              owner_step: currentOwnerStep,
+            } as never,
+          ],
+        ]),
+      ).get(first) ?? null;
+
+    expect(flags(ownerStep)).toBeNull();
+    d.sql
+      .prepare(
+        'INSERT INTO questions (id,item_id,text,asked_by,created_at,updated_at) VALUES (?,?,?,?,?,?)',
+      )
+      .run('q_child_owner_step', child, 'Release now?', 'fixture', now, now);
+    expect(flags()).toBeNull();
+    d.sql
+      .prepare('UPDATE questions SET withdrawn_at = ? WHERE id = ?')
+      .run(now, 'q_child_owner_step');
+    expect(flags()).toMatch(/^Stalled: holds up 1 epic; /);
+  });
+
   it.each(['direct', 'derived'] as const)(
     'flags only the unblocked end of a %s three-epic chain',
     (edge) => {

@@ -705,7 +705,7 @@ describe('undeclared shared files at hand-off', () => {
     expect((await needsYou(api)).undeclared_holds).toEqual([]);
   });
 
-  it('a part that must be sequenced joins the declaration with a blocker, and doesn’t hold', async () => {
+  it('files first reported at Done join the declaration without a new pending overlap', async () => {
     const api = await start();
     expect(
       (
@@ -722,7 +722,8 @@ describe('undeclared shared files at hand-off', () => {
     expectOk(await claim(id));
     expectOk(await close(id, ['db/decks/schema.sql']));
     expect((await needsYou(api)).undeclared_holds).toEqual([]);
-    expect(blockers(id)).toEqual([`${other}:merged`]);
+    // DKT-468: the close reports delivered files, not a new pending edit.
+    expect(blockers(id)).toEqual([]);
   });
 
   it('with Ask on every overlap it holds, as before', async () => {

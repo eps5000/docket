@@ -71,7 +71,11 @@ import {
   planWaitCheck,
   storeWaitBookkeeping,
 } from '../domain/wait.js';
-import { classifyLegacyOverlaps, expirePartLeases } from '../domain/shared-changes.js';
+import {
+  classifyLegacyOverlaps,
+  clearHistoricalEpicChanges,
+  expirePartLeases,
+} from '../domain/shared-changes.js';
 import { checkProjectWorktrees } from '../domain/worktree-check.js';
 import { applyCheckInAlerts, planCheckInAlerts } from '../domain/check-ins.js';
 import { SYSTEM_ACTOR } from '../domain/write.js';
@@ -528,12 +532,16 @@ export function radarRunOnce(
 
 /**
  * Decision 39, once at startup: open overlap questions from before it get the
- * new rule, so the owner isn't left answering what Docket now handles. A pair
- * the owner decided is untouched. Writes nothing when there are none.
+ * new rule. DKT-468 first removes historical packet changes Docket attached to
+ * epics and resolves their automatic overlaps. Owner-decided pairs stay put.
  */
 export function classifyLegacyOverlapsOnce(runtime: Runtime): number {
-  return runtime.write.run({ actor: SYSTEM_ACTOR, operation: 'overlaps.classify', args: {} }, (w) =>
-    classifyLegacyOverlaps(w, runtime.services.links),
+  return runtime.write.run(
+    { actor: SYSTEM_ACTOR, operation: 'overlaps.classify', args: {} },
+    (w) => {
+      clearHistoricalEpicChanges(w, runtime.services.links);
+      return classifyLegacyOverlaps(w, runtime.services.links);
+    },
   ).result;
 }
 
