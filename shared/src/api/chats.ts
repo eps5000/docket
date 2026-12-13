@@ -41,6 +41,8 @@ export const chatMessageSchema = z.object({
   turn_cost_usd: z.number().nonnegative().nullable().optional(),
   turn_agent: optionalText.optional(),
   turn_model: optionalText.optional(),
+  /** Additive metadata on reads; older servers omit it. */
+  turn_trigger_json: optionalText.optional(),
   turn_started_at: optionalText.optional(),
   turn_ended_at: optionalText.optional(),
 });

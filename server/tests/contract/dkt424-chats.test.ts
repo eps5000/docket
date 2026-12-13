@@ -93,6 +93,33 @@ describe('DKT-424 chat store and owner API', () => {
         { type: 'owner_message', message_id: sent.data.message.id },
       ]);
     }
+    const event = db
+      .prepare(
+        "INSERT INTO events (at,actor_kind,project_key,item_id,type,summary,mutation_id) VALUES (?,'system','RCP','RCP-1','run.ended','Run finished','wake-test')",
+      )
+      .run('2026-12-12T01:00:02Z');
+    db.prepare('UPDATE chat_turns SET trigger_json = ? WHERE id = ?').run(
+      JSON.stringify([
+        {
+          type: 'wake',
+          events: [
+            {
+              type: 'run.ended',
+              event_cursor: Number(event.lastInsertRowid),
+              reason: 'Run finished',
+            },
+          ],
+        },
+      ]),
+      sent.data.turn.id,
+    );
+    const wake = await request('GET', `/api/chats/${id}/messages`);
+    const reply = wake.data.messages.find((message) => message.id === 'cm_reply') as
+      ({ turn_trigger_json?: string } & ChatTestBody['messages'][number]) | undefined;
+    expect(JSON.parse(reply?.turn_trigger_json ?? 'null')[0].events[0]).toMatchObject({
+      type: 'run.ended',
+      item_id: 'RCP-1',
+    });
   });
 
   it('adds empty tables to populated databases and removes chat data on project deletion', async () => {

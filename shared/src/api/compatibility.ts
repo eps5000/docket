@@ -204,6 +204,12 @@ export const API_COMPATIBILITY_HISTORY: readonly {
     compatible_reason:
       'DKT-432 adds a weekly chat cost read, optional turn and chat cost fields, and optional custom agent and usage-limit settings writes. Custom commands reject shell launchers and single- or double-dash credential flags. Existing clients keep their prior settings and chat fields; older runners ignore the additive heartbeat result.',
   },
+  {
+    version: 1,
+    digest: 'd95968a89b7b94a3695bc00106819f98c5873fafe6546ced92e17012f64bca23',
+    compatible_reason:
+      'DKT-475 adds an optional turn trigger to chat message reads. Older clients ignore the new field; existing requests and fields retain their meaning.',
+  },
 ];
 
 export const API_COMPATIBILITY_VERSION = API_COMPATIBILITY_HISTORY.at(-1)!.version;

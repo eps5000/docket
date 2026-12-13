@@ -57,6 +57,7 @@ export interface ChatMessage {
   turn_cost_usd?: number | null;
   turn_agent?: string | null;
   turn_model?: string | null;
+  turn_trigger_json?: string | null;
   turn_started_at?: string | null;
   turn_ended_at?: string | null;
 }
@@ -238,7 +239,7 @@ function unread(r: ReadContext, row: ChatRow) {
 }
 
 const MESSAGE_COLUMNS = `m.*, t.usage_json AS turn_usage_json, t.cost_usd AS turn_cost_usd,
-  t.agent AS turn_agent, t.model AS turn_model,
+  t.agent AS turn_agent, t.model AS turn_model, t.trigger_json AS turn_trigger_json,
   t.started_at AS turn_started_at, t.ended_at AS turn_ended_at`;
 const chatMessagesFirstPageSql = `SELECT ${MESSAGE_COLUMNS} FROM chat_messages m
     LEFT JOIN chat_turns t ON t.id = m.turn_id WHERE m.chat_id = ?
@@ -262,7 +263,44 @@ function page(r: ReadContext, id: string, before?: string, cardsAfter = 0) {
       ? r.db.sqlite.prepare(chatMessagesCursorSql).all(id, cursor.created_at, cursor.id, PAGE + 1)
       : r.db.sqlite.prepare(chatMessagesFirstPageSql).all(id, PAGE + 1)
   ) as ChatMessage[];
-  const messages = rows.slice(0, PAGE);
+  const eventItems = new Map<number, string | null>();
+  const eventItem = (cursor: number): string | null => {
+    if (!eventItems.has(cursor)) {
+      const event = r.db.sqlite.prepare('SELECT item_id FROM events WHERE seq = ?').get(cursor) as
+        { item_id: string | null } | undefined;
+      eventItems.set(cursor, event?.item_id ?? null);
+    }
+    return eventItems.get(cursor) ?? null;
+  };
+  const messages = rows.slice(0, PAGE).map((message) => {
+    if (!message.turn_trigger_json) return message;
+    // Historical wake triggers have event cursors but not item IDs. Resolve
+    // them from the same durable events so each reason can name its item.
+    let triggers: unknown;
+    try {
+      triggers = JSON.parse(message.turn_trigger_json);
+    } catch {
+      return message;
+    }
+    if (!Array.isArray(triggers)) return message;
+    const enriched = triggers.map((trigger: unknown) => {
+      if (!trigger || typeof trigger !== 'object' || !('events' in trigger)) return trigger;
+      const wake = trigger as { events?: unknown };
+      if (!Array.isArray(wake.events)) return trigger;
+      return {
+        ...trigger,
+        events: wake.events.map((event: unknown) => {
+          if (!event || typeof event !== 'object' || !('event_cursor' in event)) return event;
+          const source = event as { event_cursor?: unknown; item_id?: unknown };
+          if (typeof source.item_id === 'string' || !Number.isSafeInteger(source.event_cursor))
+            return event;
+          const itemId = eventItem(source.event_cursor as number);
+          return itemId ? { ...event, item_id: itemId } : event;
+        }),
+      };
+    });
+    return { ...message, turn_trigger_json: JSON.stringify(enriched) };
+  });
   return {
     messages,
     ...cardsForChat(r, id, cardsAfter),
