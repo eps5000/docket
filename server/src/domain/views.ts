@@ -1843,6 +1843,7 @@ export function createViewsService(
         }
       >;
       priorStates?: Map<Scope, Map<string, WorkflowState>>;
+      priorOnsets?: Map<Scope, Map<string, string>>;
       unrelatedNoteProject?: string;
     }
   >();
@@ -2042,7 +2043,7 @@ export function createViewsService(
             item.status !== 'canceled',
         )
         .map((item) => item.id);
-      const compute = (onsets: Map<string, string>) =>
+      const compute = (onsets: Map<string, string>, knownOnsets?: ReadonlyMap<string, string>) =>
         stalledEpics(
           r.db,
           deps.config,
@@ -2051,6 +2052,7 @@ export function createViewsService(
           epicEdges(r.db, scope === 'all' ? {} : { project: scope }, { index: s.index }),
           knownStates,
           onsets,
+          knownOnsets,
         );
       if (cacheStalls) {
         const seq =
@@ -2088,6 +2090,9 @@ export function createViewsService(
                   priorStates: new Map(
                     [...(cached?.scopes ?? [])].map(([key, entry]) => [key, entry.states]),
                   ),
+                  priorOnsets: new Map(
+                    [...(cached?.scopes ?? [])].map(([key, entry]) => [key, entry.onsets]),
+                  ),
                 }
               : {}),
           };
@@ -2100,7 +2105,15 @@ export function createViewsService(
               knownStates.set(id, state);
           }
           const onsets = new Map<string, string>();
-          scopedStalls = { stalled: compute(onsets), onsets, states: new Map(knownStates) };
+          const knownOnsets =
+            scope !== 'all' && scope !== cached.unrelatedNoteProject
+              ? cached.priorOnsets?.get(scope)
+              : undefined;
+          scopedStalls = {
+            stalled: compute(onsets, knownOnsets),
+            onsets,
+            states: new Map(knownStates),
+          };
           cached.scopes.set(scope, scopedStalls);
         } else {
           for (const [id, state] of scopedStalls.states) knownStates.set(id, state);
