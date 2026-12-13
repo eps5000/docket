@@ -10,10 +10,14 @@ beforeEach(() => {
   insertProject(server.runtime.db, 'RCP');
   insertItem(server.runtime.db, { id: 'RCP-1', status: 'ready', title: 'Build the thing' });
   server.runtime.db.sqlite
-    .prepare("INSERT INTO worker_machines (id, name, kind, slots, sort) VALUES ('wm_local','This PC','local',2,0)")
+    .prepare(
+      "INSERT INTO worker_machines (id, name, kind, slots, sort) VALUES ('wm_local','This PC','local',2,0)",
+    )
     .run();
   server.runtime.db.sqlite
-    .prepare("INSERT INTO dispatches (id, project_key, item_id, role, machine_id, agent, state, reason, requested_by, created_at) VALUES ('dp_brief','RCP','RCP-1','implementer','wm_local','codex','queued','Ready','docket',?)")
+    .prepare(
+      "INSERT INTO dispatches (id, project_key, item_id, role, machine_id, agent, state, reason, requested_by, created_at) VALUES ('dp_brief','RCP','RCP-1','implementer','wm_local','codex','queued','Ready','docket',?)",
+    )
     .run(server.clock.now().toISOString());
 });
 afterEach(async () => server.cleanup());
@@ -42,13 +46,16 @@ async function claim() {
     body: JSON.stringify({ runner_id: 'runner-one', idempotency_key: 'claim-one' }),
   });
   expect(response.status).toBe(200);
-  return (await response.json() as { lease_token: string }).lease_token;
+  return ((await response.json()) as { lease_token: string }).lease_token;
 }
 
 describe('DKT-444 host brief route', () => {
   it('gives the claiming runner a Docket-composed brief for its workspace', async () => {
     const lease = await claim();
-    const result = await request('/agent/dispatches/dp_brief/brief?workspace_path=%2Fwork%2FRCP-1', lease);
+    const result = await request(
+      '/agent/dispatches/dp_brief/brief?workspace_path=%2Fwork%2FRCP-1&branch=eps5000%2Frcp-1-build',
+      lease,
+    );
     expect(result.status).toBe(200);
     expect(result.body.brief).toContain('Implementer brief for RCP-1');
     expect(result.body.brief).toContain('Workspace: /work/RCP-1');
@@ -59,10 +66,13 @@ describe('DKT-444 host brief route', () => {
 
   it('refuses another runner, no host capability, and an ended dispatch', async () => {
     const lease = await claim();
-    const path = '/agent/dispatches/dp_brief/brief?workspace_path=%2Fwork%2FRCP-1';
+    const path =
+      '/agent/dispatches/dp_brief/brief?workspace_path=%2Fwork%2FRCP-1&branch=eps5000%2Frcp-1-build';
     expect((await request(path, 'a'.repeat(64))).status).toBe(403);
     expect((await request(path, lease, '')).status).toBe(403);
-    server.runtime.db.sqlite.prepare("UPDATE dispatches SET state = 'ended' WHERE id = 'dp_brief'").run();
+    server.runtime.db.sqlite
+      .prepare("UPDATE dispatches SET state = 'ended' WHERE id = 'dp_brief'")
+      .run();
     expect((await request(path, lease)).status).toBe(409);
   });
 });
