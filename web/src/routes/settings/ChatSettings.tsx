@@ -215,7 +215,7 @@ function ProjectChatSettings({ projectKey }: { projectKey: string }) {
                       )}
                       {[...agents.values()].map((agent) => {
                         const ready =
-                          live && (agent.state === 'ready' || agent.state === 'configured');
+                          live && ['ready', 'configured', 'auth_unknown'].includes(agent.state);
                         const index = draft.fallback.indexOf(agent.name);
                         return (
                           <tr key={agent.name}>
@@ -223,6 +223,9 @@ function ProjectChatSettings({ projectKey }: { projectKey: string }) {
                               {agent.name}
                               {agent.state === 'pending' && (
                                 <span className="src"> · Waiting for runner check</span>
+                              )}
+                              {agent.state === 'unavailable' && agent.reason && (
+                                <span className="src"> · {agent.reason}</span>
                               )}
                             </th>
                             <td>

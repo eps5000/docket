@@ -212,7 +212,13 @@ export const API_COMPATIBILITY_HISTORY: readonly {
   },
   {
     version: 1,
-    digest: '1b54481d98a94f0d952eb6cec7f13cd650a7967e85f52948067865f2e79687f8',
+    digest: '57bdd98c2016470494d28380de31724af0071d31e2b44cf59c3c3817240ef426',
+    compatible_reason:
+      'DKT-485 adds an optional bounded startup reason to chat runner agents. Older runners omit it and older clients ignore it; existing chat settings and selection fields retain their meaning.',
+  },
+  {
+    version: 1,
+    digest: 'c7991cf9f43410c6edfe13ded3099321a6d857e2d93ce7c3e5d41fe9fa2ba6f8',
     compatible_reason:
       'DKT-445 adds an owner worker Message route. Existing owner routes and requests keep their meaning; older clients never call the new route.',
   },
