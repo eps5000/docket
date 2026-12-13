@@ -217,7 +217,7 @@ export class WaitReader {
     readonly now: string,
     index?: BlockIndex,
   ) {
-    this.index = index ?? new BlockIndex(db);
+    this.index = index ?? new BlockIndex(db, undefined, now);
   }
 
   /** The item's lead, while its claim is live. A parked lead counts. */
@@ -766,11 +766,23 @@ export interface WaitChange {
 }
 
 /** What the current key of a ready run is: the items and when the last one cleared. */
-function resumeKey(db: Db, run: RunRow, index: BlockIndex, waiting: WaitingOn): string | null {
+function resumeKey(
+  db: Db,
+  run: RunRow,
+  index: BlockIndex,
+  waiting: WaitingOn,
+  now: string,
+): string | null {
   const items = [...(waiting.items ?? [])].sort();
-  if (items.length > 0 && items.every((id) => index.cleared(waitLink(index, run.item_id, id)))) {
+  if (
+    items.length > 0 &&
+    items.every((id) => index.waitingFor(waitLink(index, run.item_id, id), now) === null)
+  ) {
     const last = items
-      .map((id) => clearedAt(db, id, index.rule(waitLink(index, run.item_id, id))) ?? '')
+      .map((id) => {
+        const link = waitLink(index, run.item_id, id);
+        return clearedAt(db, id, index.rule(link), index, link, now) ?? '';
+      })
       .sort()
       .pop();
     return `${items.join(',')}@${last}`;
@@ -818,7 +830,7 @@ export function planWaitCheck(db: Db, now: string): WaitChange[] {
       for (const [key, f] of Object.entries(stored.flags)) if (!flags[key]) cleared.push(f);
       if (parkInfo(db, run, now, reader.index).resume_ready) {
         const waiting = parseJson<WaitingOn>(run.waiting_on) ?? {};
-        const base = resumeKey(db, run, reader.index, waiting);
+        const base = resumeKey(db, run, reader.index, waiting, now);
         // Decision 53: a run that sat through a pause gets its one event when the pause lifts.
         const lifted = liftedAt(run.project_key);
         const key =

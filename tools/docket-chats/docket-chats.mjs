@@ -12,6 +12,9 @@ if (!configPath) {
 const config = validateConfig(JSON.parse(await readFile(resolve(configPath), 'utf8')));
 if (process.env.DOCKET_CHATS_URL) config.baseUrl = process.env.DOCKET_CHATS_URL;
 const runner = createRunner(config);
+const workers = config.workerMode
+  ? (await import('./lib/workers/dispatch-loop.mjs')).createDispatchLoop(config)
+  : null;
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 const heartbeat = () => {
   void runner.heartbeatHostedRuns().catch(() => {});
@@ -20,6 +23,26 @@ const heartbeat = () => {
 heartbeat();
 const heartbeatTimer = setInterval(heartbeat, 60_000);
 let stopped = false;
+const workerHeartbeatTimer = workers
+  ? setInterval(() => {
+      void workers.heartbeat().catch((error) => {
+        process.stderr.write(`docket-workers: ${error.code || 'heartbeat_error'}\n`);
+      });
+    }, 30_000)
+  : null;
+const workerTask = workers
+  ? (async () => {
+      while (!stopped) {
+        try {
+          const worked = await workers.dispatchOnce();
+          if (!worked) await sleep(1000);
+        } catch (error) {
+          process.stderr.write(`docket-workers: ${error.code || 'dispatch_error'}\n`);
+          await sleep(5000);
+        }
+      }
+    })()
+  : null;
 process.once('SIGINT', () => {
   stopped = true;
 });
@@ -36,4 +59,7 @@ while (!stopped) {
   }
 }
 clearInterval(heartbeatTimer);
+if (workerHeartbeatTimer) clearInterval(workerHeartbeatTimer);
+await workerTask;
+await workers?.close();
 await runner.close();

@@ -19,6 +19,7 @@ import {
 import { epicStartedAt, unclassifiedOf } from '../midflight.js';
 import {
   BlockIndex,
+  overlapSequenceWaitingFor,
   OPEN_STORED_SQL,
   activeLead,
   checkRows,
@@ -49,22 +50,32 @@ interface ReportedPr {
   label: string;
   state: string | null;
   attributed: boolean;
+  created_at: string;
 }
 interface ObservedPr {
   repo: string;
   number: number;
   state: string;
   kind: 'primary' | 'related';
+  updated_at: string;
+  merged_sha: string | null;
+  merged_at: string | null;
+  base_branch: string | null;
+  default_branch: string | null;
+  project_repo: number;
 }
-interface PrInputs {
+export interface PrInputs {
   pr_observations: string;
   reported_prs: string;
 }
-interface WorkflowPrFacts {
+export interface WorkflowPrFacts {
   open: boolean;
   merged: boolean;
   openIdentity?: string;
   source: PrFactSource;
+  overlapOpen: boolean;
+  overlapMergedAt: string | null;
+  overlapDoneMerge: boolean;
 }
 
 // Run-bound reports can prove a merge. Unattributed explicit links also count
@@ -72,11 +83,15 @@ interface WorkflowPrFacts {
 // Row order breaks timestamp ties because reports may arrive in the same millisecond.
 const PR_INPUT_COLUMNS = `
   (SELECT json_group_array(json_object('state', p.state, 'repo', p.repo,
-     'number', p.number, 'kind', l.kind))
+     'number', p.number, 'kind', l.kind, 'updated_at', p.updated_at,
+     'merged_sha', p.merged_sha, 'merged_at', p.merged_at,
+     'base_branch', p.base_branch, 'default_branch', p.default_branch,
+     'project_repo', EXISTS (SELECT 1 FROM project_git g
+       WHERE g.project_key = i.project_key AND lower(g.github_repo) = lower(p.repo))))
    FROM github_pr_links l JOIN github_prs p ON p.id = l.pr_id
    WHERE l.item_id = i.id) AS pr_observations,
   (SELECT json_group_array(json_object('id', id, 'url', url, 'label', label,
-     'state', state, 'attributed', attributed) ORDER BY created_at DESC, ordinal DESC)
+     'state', state, 'attributed', attributed, 'created_at', created_at) ORDER BY created_at DESC, ordinal DESC)
    FROM (
      SELECT a.id, a.url, a.label, lower(a.state) AS state, a.created_at, a.rowid AS ordinal, 1 AS attributed
      FROM artifacts a INDEXED BY artifacts_reported_pr
@@ -123,6 +138,7 @@ function resolvePrFacts(
 
   type PrState = { state: string; identity?: string; mergeEvidence: boolean; synced: boolean };
   const latest = new Map<string, PrState>();
+  const latestReport = new Map<string, { state: string; created_at: string }>();
   const explicitLinks = new Set<string>();
   for (const report of reports) {
     const { number, url, state, id, attributed } = report;
@@ -130,6 +146,8 @@ function resolvePrFacts(
     const identity = url ?? (number === undefined ? undefined : `#${number}`);
     const key = url ?? (urls?.size === 1 ? [...urls][0]! : (identity ?? id));
     explicitLinks.add(key);
+    if (!latestReport.has(key) && state)
+      latestReport.set(key, { state, created_at: report.created_at });
     if ((state === 'open' || state === 'merged' || state === 'closed') && !latest.has(key))
       latest.set(key, { state, identity, mergeEvidence: !!attributed, synced: false });
   }
@@ -142,10 +160,43 @@ function resolvePrFacts(
   }
   const prs = [...latest.values()];
   const open = prs.filter((pr) => pr.state === 'open');
+  const linkedOpen = observations.some((pr) => {
+    if (pr.state !== 'open') return false;
+    const key = prUrlKey(pr.repo, pr.number);
+    if (pr.kind !== 'primary' && !explicitLinks.has(key)) return false;
+    if (!freshRepos.has(pr.repo)) freshRepos.set(pr.repo, githubPrFactsUsable(db, now, pr.repo));
+    if (freshRepos.get(pr.repo)) return true;
+    const report = latestReport.get(key);
+    return !(
+      report &&
+      (report.state === 'merged' || report.state === 'closed') &&
+      report.created_at > pr.updated_at
+    );
+  });
+  const overlapMergedAt =
+    observations
+      .filter(
+        (pr) =>
+          pr.kind === 'primary' &&
+          pr.state === 'merged' &&
+          pr.project_repo &&
+          pr.merged_sha &&
+          pr.base_branch &&
+          pr.base_branch === pr.default_branch &&
+          freshRepos.get(pr.repo),
+      )
+      .map((pr) => pr.merged_at ?? pr.updated_at)
+      .sort()
+      .at(-1) ?? null;
   return {
     open: open.length > 0,
     merged: prs.some((pr) => pr.state === 'merged' && pr.mergeEvidence),
     openIdentity: open.find((pr) => pr.identity)?.identity,
+    overlapOpen: open.length > 0 || linkedOpen,
+    overlapMergedAt,
+    overlapDoneMerge:
+      reports.some((pr) => pr.state === 'merged') ||
+      observations.some((pr) => pr.kind === 'primary' && pr.state === 'merged'),
     source:
       open.length > 0
         ? open.some((pr) => pr.synced)
@@ -164,6 +215,28 @@ export function workflowPrFacts(db: Db, itemId: string, now: string): WorkflowPr
     .prepare(`SELECT ${PR_INPUT_COLUMNS} FROM items i WHERE i.id = ?`)
     .get(itemId) as PrInputs;
   return resolvePrFacts(db, now, inputs);
+}
+
+/** One PR read for all overlap blockers. */
+export function overlapPrInputsBatch(db: Db, blockerIds: readonly string[]): Map<string, PrInputs> {
+  const out = new Map<string, PrInputs>();
+  if (!blockerIds.length) return out;
+  for (const row of db.sqlite
+    .prepare(
+      `SELECT i.id, ${PR_INPUT_COLUMNS} FROM items i WHERE i.id IN (SELECT value FROM json_each(?))`,
+    )
+    .all(JSON.stringify(blockerIds)) as (PrInputs & { id: string })[])
+    out.set(row.id, row);
+  return out;
+}
+
+export function overlapPrFactsFromInputs(
+  db: Db,
+  inputs: PrInputs,
+  now: string,
+  freshRepos: Map<string, boolean>,
+): WorkflowPrFacts {
+  return resolvePrFacts(db, now, inputs, freshRepos);
 }
 
 /** An owner review Bug is already an approved finding on its epic. */
@@ -221,6 +294,9 @@ export function pageTicketFacts(
       (SELECT r.waiting_on FROM runs r WHERE r.item_id = i.id AND r.is_lead = 1 AND r.state IN ${OPEN_STORED_SQL} LIMIT 1) AS lead_waiting_on,
       (SELECT count(*) FROM questions q WHERE q.item_id = i.id AND q.answered_at IS NULL AND q.withdrawn_at IS NULL) AS owner_waits,
       EXISTS (SELECT 1 FROM links l WHERE l.to_id = i.id AND l.type = 'blocks') AS has_link,
+      EXISTS (SELECT 1 FROM part_overlaps o WHERE o.state = 'sequenced' AND o.link_id IS NULL
+        AND json_extract(o.evidence, '$.internal_wait') = 1
+        AND (o.item_a = i.id OR o.item_b = i.id)) AS has_internal_wait,
       ${PR_INPUT_COLUMNS},
       EXISTS (SELECT 1 FROM hr_items h WHERE h.item_id = i.id) AS has_hr,
       EXISTS (SELECT 1 FROM agent_checks c WHERE c.item_id = i.id) AS has_checks,
@@ -258,6 +334,7 @@ export function pageTicketFacts(
     lead_waiting_on: string | null;
     owner_waits: number;
     has_link: number;
+    has_internal_wait: number;
     pr_observations: string;
     reported_prs: string;
     has_hr: number;
@@ -347,11 +424,14 @@ export function pageTicketFacts(
     }
   }
   const blockerByItem = new Map<string, string>();
-  if (rows.some((row) => row.has_link)) {
-    const links = db.sqlite
-      .prepare(
-        `SELECT l.to_id, l.from_id, l.satisfied_when, target.status AS target_status,
+  const links = (
+    rows.some((row) => row.has_link)
+      ? db.sqlite
+          .prepare(
+            `SELECT l.id, l.to_id, l.from_id, l.satisfied_when, target.status AS target_status,
           blocker.status AS blocker_status, project.default_satisfied_when AS default_rule,
+          EXISTS (SELECT 1 FROM part_overlaps o
+            WHERE o.state = 'sequenced' AND o.link_id = l.id) AS overlap_sequence,
           EXISTS (SELECT 1 FROM artifacts a WHERE a.item_id = l.from_id AND a.kind = 'pr' AND lower(a.state) = 'merged') AS artifact_merged,
           EXISTS (SELECT 1 FROM github_pr_links pl JOIN github_prs pr ON pr.id = pl.pr_id
             WHERE pl.item_id = l.from_id AND pl.kind = 'primary' AND pr.state = 'merged') AS github_merged,
@@ -363,29 +443,80 @@ export function pageTicketFacts(
          LEFT JOIN projects project ON project.key = target.project_key
          WHERE l.type = 'blocks' AND l.to_id IN (SELECT value FROM json_each(?))
          ORDER BY l.to_id, l.from_id, l.id`,
-      )
-      .all(JSON.stringify(ids)) as {
-      to_id: string;
-      from_id: string;
-      satisfied_when: string | null;
-      target_status: string;
-      blocker_status: string | null;
-      default_rule: string | null;
-      artifact_merged: number;
-      github_merged: number;
-      review_total: number;
-      review_approved: number;
-    }[];
-    for (const link of links) {
-      if (!(OPEN_STATUSES as readonly string[]).includes(link.target_status)) continue;
-      const rule = link.satisfied_when ?? link.default_rule ?? 'done';
-      const unresolved =
-        link.blocker_status !== 'done' ||
-        (rule === 'merged' && !link.artifact_merged && !link.github_merged) ||
-        (rule === 'verified' &&
-          (link.review_total === 0 || link.review_approved < link.review_total));
-      if (unresolved && !blockerByItem.has(link.to_id)) blockerByItem.set(link.to_id, link.from_id);
-    }
+          )
+          .all(JSON.stringify(ids))
+      : []
+  ) as {
+    id: string;
+    to_id: string;
+    from_id: string;
+    satisfied_when: string | null;
+    target_status: string;
+    blocker_status: string | null;
+    default_rule: string | null;
+    overlap_sequence: number;
+    artifact_merged: number;
+    github_merged: number;
+    review_total: number;
+    review_approved: number;
+  }[];
+  // Cross-project overlaps without a legal link still impose an internal
+  // sequence. Keep page facts aligned with the scoped BlockIndex path.
+  const openTargets = new Set(
+    rows
+      .filter((row) => (OPEN_STATUSES as readonly string[]).includes(row.status))
+      .map((row) => row.id),
+  );
+  const internalWaits = (
+    rows.some((row) => row.has_internal_wait)
+      ? db.sqlite
+          .prepare(
+            `SELECT o.claimed_first AS from_id,
+         CASE WHEN o.claimed_first = o.item_a THEN o.item_b ELSE o.item_a END AS to_id,
+         blocker.status AS blocker_status
+       FROM part_overlaps o JOIN items blocker ON blocker.id = o.claimed_first
+       WHERE o.state = 'sequenced' AND o.link_id IS NULL
+         AND json_extract(o.evidence, '$.internal_wait') = 1
+         AND (o.item_a IN (SELECT value FROM json_each(?))
+           OR o.item_b IN (SELECT value FROM json_each(?)))`,
+          )
+          .all(JSON.stringify(ids), JSON.stringify(ids))
+      : []
+  ) as {
+    from_id: string;
+    to_id: string;
+    blocker_status: ItemRow['status'];
+  }[];
+  const overlapIds = [
+    ...new Set([
+      ...links.filter((link) => link.overlap_sequence).map((link) => link.from_id),
+      ...internalWaits.map((wait) => wait.from_id),
+    ]),
+  ];
+  const overlapInputs = overlapPrInputsBatch(db, overlapIds);
+  const overlapFreshRepos = new Map<string, boolean>();
+  const overlapFacts = new Map<string, WorkflowPrFacts>();
+  for (const [id, inputs] of overlapInputs)
+    overlapFacts.set(id, overlapPrFactsFromInputs(db, inputs, now, overlapFreshRepos));
+  for (const link of links) {
+    if (!(OPEN_STATUSES as readonly string[]).includes(link.target_status)) continue;
+    const rule = link.satisfied_when ?? link.default_rule ?? 'done';
+    const unresolved =
+      rule === 'merged' && link.overlap_sequence
+        ? overlapSequenceWaitingFor(
+            link.blocker_status as ItemRow['status'],
+            overlapFacts.get(link.from_id),
+          ) !== null
+        : link.blocker_status !== 'done' ||
+          (rule === 'merged' && !link.artifact_merged && !link.github_merged) ||
+          (rule === 'verified' &&
+            (link.review_total === 0 || link.review_approved < link.review_total));
+    if (unresolved && !blockerByItem.has(link.to_id)) blockerByItem.set(link.to_id, link.from_id);
+  }
+  for (const wait of internalWaits) {
+    if (!openTargets.has(wait.to_id) || blockerByItem.has(wait.to_id)) continue;
+    if (overlapSequenceWaitingFor(wait.blocker_status, overlapFacts.get(wait.from_id)) !== null)
+      blockerByItem.set(wait.to_id, wait.from_id);
   }
   const latestPackets = new Map<string, { id: string; state: 'open' | 'decided' | 'withdrawn' }>();
   const scopeResults = new Map<
@@ -624,7 +755,7 @@ export function computeFacts(db: Db, itemId: string, now: string, opts: FactOpti
   if (item.type === 'Release') {
     const parent = item.epic_id ? computeFacts(db, item.epic_id, now, opts) : null;
     facts.legacy_release_ticket = true;
-    facts.blocker_open = new BlockIndex(db, itemId).state(itemId).blocked;
+    facts.blocker_open = new BlockIndex(db, itemId, now).state(itemId, now).blocked;
     facts.release_ticket_progress = item.status === 'progress';
     facts.release_ticket_review = item.status === 'review';
     if (parent) {
@@ -636,7 +767,7 @@ export function computeFacts(db: Db, itemId: string, now: string, opts: FactOpti
     return facts;
   }
   if (item.type !== 'Epic') {
-    facts.blocker_open = new BlockIndex(db, itemId).state(itemId).blocked;
+    facts.blocker_open = new BlockIndex(db, itemId, now).state(itemId, now).blocked;
     facts.ticket_inbox = item.status === 'inbox';
     facts.standalone_ready = !item.epic_id && item.status === 'ready';
     const regression = bugRegressionOf(db, itemId);

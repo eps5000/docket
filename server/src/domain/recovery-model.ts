@@ -421,7 +421,7 @@ export function parkInfo(
     parked_reason?: string | null;
   },
   now: string,
-  index: BlockIndex = new BlockIndex(db),
+  index: BlockIndex = new BlockIndex(db, undefined, now),
 ): ParkInfo {
   if (run.state !== 'parked') return { resume_ready: false, ready_since: null };
   const hold = decisionHold(db, run);
@@ -435,11 +435,11 @@ export function parkInfo(
     let last = parkedAt;
     for (const id of items) {
       const link = waitLink(index, run.item_id, id);
-      if (!index.cleared(link)) {
+      if (index.waitingFor(link, now) !== null) {
         all = false;
         break;
       }
-      const at = clearedAt(db, id, index.rule(link));
+      const at = clearedAt(db, id, index.rule(link), index, link, now);
       if (at && at > last) last = at;
     }
     if (all) times.push(last);
@@ -465,13 +465,24 @@ export function clearedSince(
   return (waiting.items ?? []).filter((id) => {
     const link = waitLink(index, run.item_id, id);
     if (!index.cleared(link)) return false;
-    const at = clearedAt(db, id, index.rule(link));
+    const at = clearedAt(db, id, index.rule(link), index, link);
     return !!at && ms(at) > ms(since);
   });
 }
 
 /** When a cleared item cleared: closed, then merged or verified when the rule asks for it. */
-export function clearedAt(db: Db, id: string, rule: 'done' | 'merged' | 'verified'): string | null {
+export function clearedAt(
+  db: Db,
+  id: string,
+  rule: 'done' | 'merged' | 'verified',
+  index?: BlockIndex,
+  link?: ReturnType<typeof waitLink>,
+  now?: string,
+): string | null {
+  if (rule === 'merged' && index && link) {
+    const mergeAt = index.overlapMergedAt(link, now);
+    if (mergeAt) return mergeAt;
+  }
   const row = db.sqlite.prepare('SELECT closed_at, updated_at FROM items WHERE id = ?').get(id) as
     { closed_at: string | null; updated_at: string } | undefined;
   if (!row) return null;

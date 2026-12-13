@@ -194,7 +194,13 @@ export const API_COMPATIBILITY_HISTORY: readonly {
   },
   {
     version: 1,
-    digest: 'a601bf6e305cdff5c4d2d7ca2fe93b9bf8dbe15815ad6f1d20cb5d569f3e3387',
+    digest: '3a18c4fd9ad15f5ac6ca41cf227a6865d48a1fa6120cdcefc663001a18b2e392',
+    compatible_reason:
+      'DKT-444 adds a read-only host worker brief route. Existing owner, MCP and host requests retain their meaning; older runners do not call the new route.',
+  },
+  {
+    version: 1,
+    digest: '46d19a165252260ddbca51ad95aebf2a760e38d869e24062fd5cfaac84d32fde',
     compatible_reason:
       'DKT-432 adds a weekly chat cost read, optional turn and chat cost fields, and optional custom agent and usage-limit settings writes. Custom commands reject shell launchers and single- or double-dash credential flags. Existing clients keep their prior settings and chat fields; older runners ignore the additive heartbeat result.',
   },

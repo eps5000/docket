@@ -461,10 +461,18 @@ export function overlapsFor(
       peers.set(other.id, other);
   }
   const out: ClassifiedOverlap[] = [];
+  let sequenceIndex: BlockIndex | undefined;
   for (const other of peers.values()) {
     const live = liveOverlapRow(db, itemId, other.id);
     if (live?.decided_by === 'owner') continue;
-    if (internalSequence(live) && live?.claimed_first === itemId) continue;
+    if (internalSequence(live)) {
+      if (live?.claimed_first === itemId) continue;
+      sequenceIndex ??= new BlockIndex(db, itemId, now);
+      const wait = (sequenceIndex.blockers.get(itemId) ?? []).find(
+        (link) => link.id === `part-overlap:${live?.id}` && link.from_id === other.id,
+      );
+      if (wait && sequenceIndex.cleared(wait)) continue;
+    }
     const ours = live?.decided_by === 'docket' && live.state === 'sequenced';
     if (sequenced(db, itemId, other.id) && !(docketLinks && ours)) continue;
     const c = classifyPair(itemId, mine, other.id, policyChanges(db, other.id), mode);
@@ -866,6 +874,9 @@ function partsText(keys: string[]): string {
     : `${shown.slice(0, -1).join(', ')} and ${shown[shown.length - 1]!}`;
 }
 
+const sequenceWaitText = (first: string, other: string) =>
+  `${other} waits until ${first} has a linked PR confirmed merged to main and no other linked PR is open`;
+
 /** The registered parts an item declares, by key (a member counts as its part). */
 export function declaredKeys(db: Db, itemId: string): string[] {
   const rows = db.sqlite
@@ -1075,7 +1086,7 @@ function applyOutcome(
         outcome === 'parallel'
           ? `Docket runs ${first} and ${other} in parallel on ${partsText(parts)}: ${because}`
           : outcome === 'sequence'
-            ? `Docket runs ${first} then ${other} on ${partsText(parts)}: ${because}. ${other} waits until ${first} is merged`
+            ? `Docket runs ${first} then ${other} on ${partsText(parts)}: ${because}. ${sequenceWaitText(first, other)}`
             : reason !== 'setting'
               ? `${both}: you've been asked, because ${because}`
               : why === 'claim'
@@ -1602,18 +1613,21 @@ export function computedKnockOns(
     registryCache?.set(item.project_key, registered);
   }
   const declared = declaredKeys(db, item.id);
-  // A changed budget declaration is the ticket's deterministic signal that its
-  // existing cap may rise. Require the decision record before Ready rather than
-  // relying on a PR diff that this server-side check does not have.
+  // A changed budget may raise its cap. Only an exact, agent-asserted marker at
+  // the start of that row's note says it did not; the PR reviewer checks the
+  // assertion against the budget constant. An unmarked row remains conservative.
+  const capUnchanged = /^cap unchanged(?:$|[^\p{L}\p{N}_])/iu;
   const raisedCaps = [
     ...new Set(
       (
         db.sqlite
           .prepare(
-            "SELECT part_key, member FROM item_shared_changes WHERE item_id = ? AND change = 'change' AND part_key LIKE 'budget:%'",
+            "SELECT part_key, member, note FROM item_shared_changes WHERE item_id = ? AND change = 'change' AND part_key LIKE 'budget:%'",
           )
-          .all(item.id) as { part_key: string; member: string | null }[]
-      ).map(baseOf),
+          .all(item.id) as { part_key: string; member: string | null; note: string | null }[]
+      )
+        .filter(({ note }) => !note || !capUnchanged.test(note.trimStart()))
+        .map(baseOf),
     ),
   ];
   const byKey = new Map(registered.map((target) => [target.key, target]));
@@ -2479,7 +2493,7 @@ export function createSharedChangesService(deps: ServiceDeps): SharedChangesServ
             ...(row.evidence ? JSON.parse(row.evidence as string) : {}),
             internal_wait: true,
           };
-        summary = `You chose to run ${first} and ${other} one after the other: ${other} waits until ${first} is merged`;
+        summary = `You chose to run ${first} and ${other} one after the other: ${sequenceWaitText(first, other)}`;
       } else {
         set.state = 'compatible';
         set.note = input.note ?? null;
@@ -2558,7 +2572,7 @@ export function createSharedChangesService(deps: ServiceDeps): SharedChangesServ
       });
       const summary =
         input.decision === 'order'
-          ? `You overruled Docket: ${other} waits until ${first} is merged`
+          ? `You overruled Docket: ${sequenceWaitText(first, other)}`
           : `You overruled Docket: ${first} and ${other} run in parallel`;
       [first, other].forEach((id, i) => {
         w.event({
