@@ -2,13 +2,12 @@
  * B70 (owner decision 54): Pick next epic on the real stress project, and on
  * made-up rows for the states the seed doesn't have, by mouse and keyboard,
  * with axe in both themes at 1440 x 900 and 1024 px, plus the PR's screenshots
- * (DOCKET_E2E_SCREENSHOTS).
+ * (DOCKET_E2E_SCREENSHOTS). Work tile checks live in dkt470-tile-checks.spec.ts.
  */
 import { join } from 'node:path';
 import type { Page } from '@playwright/test';
-import type { EpicPick, PickEpicResponse } from '@docket/shared';
+import type { EpicPick, PickEpicResponse, WorkResponse } from '@docket/shared';
 import { mockGet } from './fixtures/api-mocks';
-import { expectIndicatorTile, expectNoDepsTile } from './dkt470-tile-checks.spec';
 import { expect, expectAxeClean, setTheme, test, unlock, useSeededContainer } from './fixtures';
 
 useSeededContainer();
@@ -182,11 +181,16 @@ test('no epic qualifies, and no epics at all', async ({ page }) => {
   await expect(root(page).getByText(/No open epic has open tickets yet/)).toBeVisible();
 });
 
-test('epic tiles omit no-dependency copy while the epic page keeps the full indicator', async ({
-  page,
-}) => {
-  const epicId = await expectNoDepsTile(page);
-  await page.goto(`/items/${epicId}`);
+test('the epic page keeps the full no-dependency indicator', async ({ page }) => {
+  await page.goto('/work');
+  const work = (await page.evaluate(
+    async () =>
+      (await (await fetch('/api/work?scope=STR&layout=board&quick=active')).json()) as unknown,
+  )) as WorkResponse;
+  const epic = work.epics.find((e) => e.waits_on !== undefined);
+  expect(epic, 'the stress project has an open epic with open tickets').toBeTruthy();
+  expect(epic!.waits_on).toHaveLength(0);
+  await page.goto(`/items/${epic!.id}`);
   await expect(page.locator('.epicdeps-line')).toContainText('No outside dependencies');
 });
 
@@ -220,9 +224,5 @@ for (const size of SIZES) {
         await page.screenshot({ path: join(out, `b70-groups-${size.name}-${theme}.png`) });
       }
     }
-  });
-
-  test(`epic tiles: axe at ${size.name}`, async ({ page }) => {
-    await expectIndicatorTile(page, size);
   });
 }

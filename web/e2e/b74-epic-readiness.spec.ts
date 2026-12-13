@@ -1,14 +1,13 @@
 /**
  * B74 (owner decision 58): an epic starts only when its tickets are ready, on
  * the seeded projects with synthetic tickets an agent creates over MCP. Pick
- * next epic, the epic card and the epic page say "Not ready to start" with the
+ * next epic and the epic page say "Not ready to start" with the
  * tickets; the epic's start is refused with epic_not_ready until they're shaped;
  * known gaps are approved through the question form and on the item page; and
  * axe passes in both themes at 1440 x 900 and 1024 px, plus the PR's
- * screenshots (DOCKET_E2E_SCREENSHOTS).
+ * screenshots (DOCKET_E2E_SCREENSHOTS). The tile check lives in dkt470-tile-checks.spec.ts.
  */
 import { join } from 'node:path';
-import { expectReadinessTile } from './dkt470-tile-checks.spec';
 import type { Page } from '@playwright/test';
 import {
   connectAgent,
@@ -169,7 +168,7 @@ test('the sample refuses Design work under its Planning pantry epic', async () =
   expect(move.text).toContain('Write the outcome, acceptance and shared declaration');
 });
 
-test('an epic with unshaped tickets is Not ready to start everywhere, while its producer may claim it', async ({
+test('an epic with unshaped tickets is Not ready to start on Pick and the item page', async ({
   ownerPage: page,
 }) => {
   const { epic, foundation, later, shaped, idea } = await seedEpic();
@@ -197,9 +196,6 @@ test('an epic with unshaped tickets is Not ready to start everywhere, while its 
     await shots(page, `epic-${vp.name}`);
     await expectAxeClean(page, `epic page ${vp.name}`, { include: '[data-section="header"]' });
   }
-
-  // The card on Work says it in words; the seeded In progress epic is started unshaped.
-  await expectReadinessTile(page, epic, shots);
 
   // A producer holds it for coordination; the start still names what must be shaped.
   const lead = await ok('claim_lead', { id: epic, agent_label: 'e2e-producer' });
