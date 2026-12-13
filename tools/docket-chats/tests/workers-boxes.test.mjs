@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -215,6 +215,58 @@ test('a saved credential retries restore on a reused box after the first wake fa
   await assert.rejects(readFile(join(home, 'workers', 'box-resume', 'dp_test.json')), {
     code: 'ENOENT',
   });
+});
+
+test('setup repeats after a restart until success is saved for that box', async (t) => {
+  const home = await mkdtemp(join(tmpdir(), 'docket-box-setup-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const f = fixture({ home });
+  const ctx = { dispatch, machine, workspace: {}, lease: 'lease' };
+  await f.adapter.prepare(ctx);
+  const factFile = join(home, 'workers', 'box-state', 'dp_test.json');
+  await mkdir(join(home, 'workers', 'box-state'), { recursive: true });
+  await writeFile(
+    factFile,
+    JSON.stringify({ name: 'docket-dp--test', startedAt: 0, setupDone: false, agentStarted: false }),
+  );
+  const restart = () =>
+    createBoxAdapter({
+      home,
+      sshAdapter: { prepare: async () => '/workspaces/workers/dp_test' },
+      command: f.command,
+      report: async () => {},
+    });
+  await restart().prepare({ ...ctx, dispatch: { ...dispatch, box_state: 'reachable' } });
+  assert.equal(f.commands.filter((argv) => argv[1] === 'setup').length, 2);
+  await restart().prepare({ ...ctx, dispatch: { ...dispatch, box_state: 'setup' } });
+  assert.equal(f.commands.filter((argv) => argv[1] === 'setup').length, 2);
+});
+
+test('definitive setup failure deletes and requeues a proven new unstarted box', async (t) => {
+  const home = await mkdtemp(join(tmpdir(), 'docket-box-unstarted-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const boxes = new Set();
+  const actions = [];
+  const adapter = createBoxAdapter({
+    home,
+    sshAdapter: { prepare: async () => '/workspaces/workers/dp_test' },
+    command: async (argv) => {
+      const [, action, name] = argv;
+      actions.push(action);
+      if (action === 'list') return JSON.stringify([...boxes]);
+      if (action === 'create') boxes.add(name);
+      if (action === 'setup') throw new Error('setup refused');
+      if (action === 'delete') boxes.delete(name);
+      return '';
+    },
+    sleep: async () => {},
+    report: async () => {},
+  });
+  await assert.rejects(adapter.prepare({ dispatch, machine, workspace: {}, lease: 'lease' }), {
+    code: 'box_requeue',
+  });
+  assert.equal(boxes.size, 0);
+  assert.ok(actions.includes('delete'));
 });
 
 test('a failed deletion report is retried and a listed missing box frees its slot', async () => {
