@@ -57,6 +57,7 @@ export function createDispatchLoop(options) {
       runId: entry.runId,
       mcpSessionId: entry.mcpSessionId || null,
       status: entry.status,
+      wakePending: Boolean(entry.wakePending),
       pendingEnd: entry.pendingEnd || null,
     });
   }
@@ -306,6 +307,7 @@ export function createDispatchLoop(options) {
     log('worker started');
     entry.starting = false;
     entry.status = 'working';
+    entry.wakePending = false;
     persist(entry);
   }
   async function dispatchOnce() {
@@ -329,6 +331,7 @@ export function createDispatchLoop(options) {
     } catch (error) {
       claiming.delete(dispatch.id);
       if (error.code === 'conflict') state.delete(dispatch.id);
+      else replayed = false;
       throw error;
     }
     if (active.has(dispatch.id)) {
@@ -337,6 +340,7 @@ export function createDispatchLoop(options) {
     }
     if (!claim.lease_token || !claim.machine || !claim.workspace) {
       claiming.delete(dispatch.id);
+      replayed = false;
       throw new Error('Docket dispatch claim is incomplete');
     }
     const entry = {
@@ -384,6 +388,10 @@ export function createDispatchLoop(options) {
       let complete = true;
       for (const saved of state.claims()) {
         if (active.has(saved.id)) continue;
+        if (claiming.has(saved.id)) {
+          complete = false;
+          continue;
+        }
         try {
           if (saved.pendingEnd) {
             await endRequest(saved);
@@ -397,6 +405,11 @@ export function createDispatchLoop(options) {
             if (error.code !== 'conflict') throw error;
             state.delete(saved.id);
             log('worker replay claim settled');
+            continue;
+          }
+          if (active.has(saved.id)) continue;
+          if (claiming.has(saved.id)) {
+            complete = false;
             continue;
           }
           const entry = {
@@ -414,8 +427,9 @@ export function createDispatchLoop(options) {
             lastOutputAt: null,
           };
           if (!entry.lease || !entry.adapter) throw new Error('Worker claim replay is incomplete');
+          let observed = null;
           if (entry.status !== 'claiming' && entry.runId && !entry.pendingEnd) {
-            const observed = await runState(entry);
+            observed = await runState(entry);
             if (observed === 'parked') entry.status = 'parked';
           }
           active.set(entry.id, entry);
@@ -435,8 +449,8 @@ export function createDispatchLoop(options) {
             try {
               await end(
                 entry,
-                entry.pendingEnd?.outcome || 'failed',
-                entry.pendingEnd?.reason || 'Runner restarted',
+                observed === 'finished' ? 'ended' : 'failed',
+                terminal.has(observed) ? `Run ${observed}` : 'Runner restarted',
               );
             } catch {
               log('worker replay end pending');
@@ -457,6 +471,27 @@ export function createDispatchLoop(options) {
     const item = await callMcp('get_item', { id: entry.dispatch.item_id, fields: ['runs'] });
     const run = item?.item?.runs?.find((value) => (value.run_id || value.id) === entry.runId);
     return run?.run_state || run?.state || null;
+  }
+  async function wake(entry, awakened) {
+    if (entry.tearingDown) await entry.tearingDown;
+    if (entry.agent || entry.starting || entry.pendingEnd) return;
+    entry.starting = true;
+    awakened.add(entry.id);
+    const starting = launch(entry);
+    starts.add(starting);
+    try {
+      await starting;
+    } catch {
+      await teardown(entry, 'wake retry').catch(() => {});
+      entry.status = 'parked';
+      entry.wakePending = true;
+      persist(entry);
+      await reportState(entry, 'parked', 'Wake retry pending').catch(() => {});
+      log('worker wake failed');
+    } finally {
+      entry.starting = false;
+      starts.delete(starting);
+    }
   }
   async function heartbeatInner() {
     if (closed) return;
@@ -495,12 +530,13 @@ export function createDispatchLoop(options) {
       });
       for (const instruction of report.instructions || []) {
         const entry = active.get(instruction.dispatch_id);
-        if (instruction.action === 'stop' && entry?.agent) {
+        if (instruction.action === 'stop' && entry) {
           try {
-            await reportState(entry, 'parked', 'Stopped by owner');
+            if (entry.agent) await reportState(entry, 'parked', 'Stopped by owner');
           } finally {
-            await teardown(entry, 'stopped');
+            if (entry.agent) await teardown(entry, 'stopped');
             entry.status = 'parked';
+            entry.wakePending = false;
             persist(entry);
           }
         } else if (
@@ -510,25 +546,19 @@ export function createDispatchLoop(options) {
           !entry.starting &&
           !entry.pendingEnd
         ) {
-          if (entry.tearingDown) await entry.tearingDown;
-          if (entry.agent || entry.starting) continue;
-          entry.starting = true;
-          awakened.add(entry.id);
-          const starting = launch(entry);
-          starts.add(starting);
-          try {
-            await starting;
-          } catch {
-            await teardown(entry, 'wake retry').catch(() => {});
-            entry.status = 'parked';
-            persist(entry);
-            await reportState(entry, 'parked', 'Wake retry pending').catch(() => {});
-            log('worker wake failed');
-          } finally {
-            entry.starting = false;
-            starts.delete(starting);
-          }
+          await wake(entry, awakened);
         }
+      }
+    }
+    for (const entry of [...active.values()]) {
+      if (!entry.wakePending || awakened.has(entry.id) || entry.agent || entry.starting) continue;
+      try {
+        const observed = await runState(entry);
+        if (terminal.has(observed))
+          await end(entry, observed === 'finished' ? 'ended' : 'failed', `Run ${observed}`);
+        else await wake(entry, awakened);
+      } catch {
+        log('worker wake retry pending');
       }
     }
     for (const entry of [...active.values()]) {

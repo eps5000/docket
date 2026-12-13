@@ -220,15 +220,27 @@ async function harness(t, options = {}) {
   };
   if (options.pendingEndReplay) {
     await mkdir(join(root, 'workers'));
-    await writeFile(join(root, 'workers', 'state.json'), JSON.stringify({
-      version: 1, runner_id: 'runner-test', claims: [{
-        id: 'dp_pending', dispatch: { ...dispatch, id: 'dp_pending' }, lease: token,
-        status: 'ending', pendingEnd: {
-          idempotency_key: 'pending-end', outcome: 'ended', reason: 'Run finished',
-          observed_at: new Date(0).toISOString(),
-        },
-      }],
-    }));
+    await writeFile(
+      join(root, 'workers', 'state.json'),
+      JSON.stringify({
+        version: 1,
+        runner_id: 'runner-test',
+        claims: [
+          {
+            id: 'dp_pending',
+            dispatch: { ...dispatch, id: 'dp_pending' },
+            lease: token,
+            status: 'ending',
+            pendingEnd: {
+              idempotency_key: 'pending-end',
+              outcome: 'ended',
+              reason: 'Run finished',
+              observed_at: new Date(0).toISOString(),
+            },
+          },
+        ],
+      }),
+    );
   }
   let loop = createDispatchLoop(config);
   t.after(async () => {
@@ -262,7 +274,9 @@ async function harness(t, options = {}) {
     failSession: () => {
       failSession = true;
     },
-    failNextSession: () => { failNextSession = true; },
+    failNextSession: () => {
+      failNextSession = true;
+    },
     failPrepare: () => {
       failPrepare = true;
     },
@@ -284,7 +298,10 @@ async function harness(t, options = {}) {
     },
     pauseClaimResponses(count) {
       const releases = [];
-      claimResponseGates = Array.from({ length: count }, () => new Promise((resolve) => releases.push(resolve)));
+      claimResponseGates = Array.from(
+        { length: count },
+        () => new Promise((resolve) => releases.push(resolve)),
+      );
       return releases;
     },
     failParkReport: () => {
@@ -363,17 +380,31 @@ test('machine adapter bridge supplies the worker session and claim', async (t) =
 test('local adapter exposes the bridge contract with a late session ID', async () => {
   let ready = false;
   const machine = createMachines({
-    bridge: { async open() { return {
-      mcpServer: { name: 'docket', command: 'fake', args: [], env: [] },
-      get sessionId() { assert.equal(ready, true); return 'late-local'; },
-      async ready() { ready = true; },
-      async call() { return { ok: true }; },
-      async close() {},
-      extra: true,
-    }; } },
+    bridge: {
+      async open() {
+        return {
+          mcpServer: { name: 'docket', command: 'fake', args: [], env: [] },
+          get sessionId() {
+            assert.equal(ready, true);
+            return 'late-local';
+          },
+          async ready() {
+            ready = true;
+          },
+          async call() {
+            return { ok: true };
+          },
+          async close() {},
+          extra: true,
+        };
+      },
+    },
   }).local;
   const bridge = await machine.openBridge({ dispatch: { item_id: 'DKT-1', project_key: 'DKT' } });
-  assert.deepEqual(Object.keys(bridge).sort(), ['mcpServer', 'sessionId', 'ready', 'call', 'close'].sort());
+  assert.deepEqual(
+    Object.keys(bridge).sort(),
+    ['mcpServer', 'sessionId', 'ready', 'call', 'close'].sort(),
+  );
   await bridge.ready();
   assert.equal(bridge.sessionId, 'late-local');
   assert.deepEqual(await bridge.call('heartbeat', { run_id: 'run_test' }), { ok: true });
@@ -581,6 +612,22 @@ test('a failed session report after wake retries locally without another instruc
   assert.equal(h.bridgeCalls.filter((call) => call.name === 'claim_lead').length, 1);
 });
 
+test('pending wake retry survives a runner restart', async (t) => {
+  const h = await harness(t);
+  await h.loop.dispatchOnce();
+  h.setRunState('parked');
+  await h.loop.heartbeat();
+  h.failNextSession();
+  h.wake();
+  h.setRunState('open');
+  await h.loop.heartbeat();
+  await h.restart();
+  await h.loop.heartbeat();
+  assert.equal(h.calls.filter((call) => call.path.endsWith('/end')).length, 0);
+  assert.equal(h.machineCalls.filter((call) => call.method === 'start').length, 3);
+  assert.equal(h.bridgeCalls.filter((call) => call.name === 'claim_lead').length, 1);
+});
+
 test('a stop instruction cancels a pending local wake retry', async (t) => {
   const h = await harness(t);
   await h.loop.dispatchOnce();
@@ -625,8 +672,16 @@ test('overlapping heartbeat does not replay an in-flight host claim into two age
     await new Promise((resolve) => setTimeout(resolve, 5));
   const beat = h.loop.heartbeat();
   let beatDone = false;
-  void beat.finally(() => { beatDone = true; });
-  for (let i = 0; i < 400 && !beatDone && h.calls.filter((call) => call.path === '/agent/dispatches/dp_test/claim').length < 2; i++)
+  void beat.finally(() => {
+    beatDone = true;
+  });
+  for (
+    let i = 0;
+    i < 400 &&
+    !beatDone &&
+    h.calls.filter((call) => call.path === '/agent/dispatches/dp_test/claim').length < 2;
+    i++
+  )
     await new Promise((resolve) => setTimeout(resolve, 5));
   release[0]();
   await first;

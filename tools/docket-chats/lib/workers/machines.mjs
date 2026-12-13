@@ -45,7 +45,8 @@ function repositoryMatches(expected, remote) {
 
 /**
  * A machine adapter has only prepare({dispatch,workspace,machine}) -> cwd,
- * openBridge({dispatch,machine,worktree,runHome}) -> {mcpServer,call,close},
+ * openBridge({dispatch,machine,worktree,runHome}) ->
+ *   {mcpServer,sessionId,call,close,ready?},
  * start({agentConfig,cwd,dispatch,workspace,machine,onUpdate,permissionPolicy}) -> ACP agent,
  * and teardown({agent,bridge,dispatch,workspace,machine,cwd,reason}).
  * The dispatch loop owns Docket state and timing;
@@ -54,12 +55,21 @@ function repositoryMatches(expected, remote) {
 export function createMachines(config) {
   return {
     local: {
-      openBridge({ dispatch }) {
-        return (config.bridge || createBridge(config)).open({
+      async openBridge({ dispatch }) {
+        const bridge = await (config.bridge || createBridge(config)).open({
           scope: 'worker',
           item_id: dispatch.item_id,
           project_key: dispatch.project_key,
         });
+        return {
+          mcpServer: bridge.mcpServer,
+          get sessionId() {
+            return bridge.sessionId;
+          },
+          ready: () => bridge.ready?.(),
+          call: (name, args) => bridge.call(name, args),
+          close: () => bridge.close(),
+        };
       },
       async prepare({ dispatch, workspace }) {
         const remote = (
