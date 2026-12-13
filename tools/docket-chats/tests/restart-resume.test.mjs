@@ -110,6 +110,7 @@ test('idle close and restart ignore session/load replay and send current owner w
           env: {
             FAKE_AGENT_EVENTS: eventsPath,
             FAKE_ACP_REPLAY_ON_LOAD: '1',
+            FAKE_ACP_LATE_REPLAY_ON_LOAD: '1',
             FAKE_ACP_COST_FILE: join(root, 'cumulative-cost'),
           },
         },
@@ -157,10 +158,16 @@ test('idle close and restart ignore session/load replay and send current owner w
   assert.equal(await runner.runOnce(), true);
   await runner.close();
 
-  const prompts = (await readFile(eventsPath, 'utf8'))
-    .trim()
-    .split('\n')
-    .map(JSON.parse)
+  const events = (await readFile(eventsPath, 'utf8')).trim().split('\n').map(JSON.parse);
+  assert.ok(
+    events.findIndex((event) => event.event === 'late-replay') >
+      events.findIndex(
+        (event) =>
+          event.event === 'prompt' &&
+          /NEW OWNER WORDS AFTER IDLE/.test(JSON.stringify(event.prompt)),
+      ),
+  );
+  const prompts = events
     .filter((event) => event.event === 'prompt')
     .map((event) => event.prompt[0].text);
   assert.equal(prompts.length, 4);
@@ -172,10 +179,20 @@ test('idle close and restart ignore session/load replay and send current owner w
   assert.equal(prompts[3].split('FRESH SESSION OWNER WORDS').length - 1, 1);
   assert.match(prompts[3], /A ticket finished/);
   for (const id of ['ct_idle', 'ct_resume'])
-    assert.ok(
+    assert.deepEqual(
       outputs
         .filter((item) => item.id === id)
-        .every((item) => !item.text.includes('PREVIOUS REPLY REPLAYED')),
+        .map((item) => item.text)
+        .filter((text) => text.includes('REPLAYED')),
+      [],
+    );
+  for (const id of ['ct_idle', 'ct_resume'])
+    assert.match(
+      outputs
+        .filter((item) => item.id === id)
+        .map((item) => item.text)
+        .join(''),
+      /Hello [\s\S]*world/,
     );
   for (const id of ['ct_idle', 'ct_resume'])
     assert.ok(Math.abs(finishes.find((item) => item.id === id).cost_usd - 0.02) < 1e-9);

@@ -210,6 +210,12 @@ export const API_COMPATIBILITY_HISTORY: readonly {
     compatible_reason:
       'DKT-475 adds optional queued role and first agent reply metadata beside the turn trigger. Older clients ignore the fields and older turns fall back to the current chat role.',
   },
+  {
+    version: 1,
+    digest: '13f6ccfcc957ac552b39ee5766cd479ffe16d17db6f63feda3b5dbc39950e597',
+    compatible_reason:
+      'DKT-486 adds bounded owner message bodies to the host chat claim response. Existing host and owner request shapes retain their meaning; older runners ignore the additive field.',
+  },
 ];
 
 export const API_COMPATIBILITY_VERSION = API_COMPATIBILITY_HISTORY.at(-1)!.version;

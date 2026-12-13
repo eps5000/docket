@@ -1,6 +1,11 @@
 /** Turn execution state shared by the host adapter and owner chat routes. */
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
-import { ToolError, safeAcpCommand, type ChatHostClaimResume } from '@docket/shared';
+import {
+  ToolError,
+  chatHostClaimResponse,
+  safeAcpCommand,
+  type ChatHostClaimResume,
+} from '@docket/shared';
 import type { ReadContext } from './contracts.js';
 import {
   registerChatSession,
@@ -495,7 +500,7 @@ export const chatTurnsService = {
       )
       .all(id) as { id: string; body: string }[];
     const resume: ChatHostClaimResume = { output_sequence: after.output_sequence };
-    return {
+    return chatHostClaimResponse.parse({
       id,
       chat_id: old.chat_id,
       project_key: parent.project_key,
@@ -512,7 +517,7 @@ export const chatTurnsService = {
       lease_token: leaseToken,
       ...resume,
       access: settings.access === 'full' ? 'full' : 'read',
-    };
+    });
   },
   session(
     w: WriteContext,

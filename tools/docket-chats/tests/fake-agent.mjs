@@ -51,6 +51,7 @@ app.onRequest(methods.agent.session.load, async ({ params, client }) => {
       sessionId: params.sessionId,
       update: {
         sessionUpdate: 'agent_message_chunk',
+        messageId: 'historical-answer',
         content: { type: 'text', text: 'PREVIOUS REPLY REPLAYED' },
       },
     });
@@ -64,10 +65,25 @@ app.onRequest(methods.agent.session.load, async ({ params, client }) => {
       },
     });
   }
+  if (process.env.FAKE_ACP_LATE_REPLAY_ON_LOAD === '1') {
+    setTimeout(async () => {
+      record({ event: 'late-replay' });
+      await client.notify(methods.client.session.update, {
+        sessionId: params.sessionId,
+        update: {
+          sessionUpdate: 'agent_message_chunk',
+          messageId: 'historical-answer',
+          content: { type: 'text', text: 'LATE PREVIOUS REPLY REPLAYED' },
+        },
+      });
+    }, 125);
+  }
   return {};
 });
 app.onRequest(methods.agent.session.prompt, async ({ params, client }) => {
   record({ event: 'prompt', prompt: params.prompt });
+  if (process.env.FAKE_ACP_LATE_REPLAY_ON_LOAD === '1' && loaded)
+    await new Promise((done) => setTimeout(done, 180));
   if (mode === 'limit') {
     const marker = process.env.FAKE_ACP_LIMIT_ONCE_FILE;
     if (!marker || !existsSync(marker)) {
@@ -103,6 +119,7 @@ app.onRequest(methods.agent.session.prompt, async ({ params, client }) => {
     sessionId: params.sessionId,
     update: {
       sessionUpdate: 'agent_message_chunk',
+      messageId: 'current-answer',
       content: { type: 'text', text: mode === 'long' ? '🙂'.repeat(9000) : 'Hello ' },
     },
   });
@@ -117,7 +134,11 @@ app.onRequest(methods.agent.session.prompt, async ({ params, client }) => {
   });
   await client.notify(methods.client.session.update, {
     sessionId: params.sessionId,
-    update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'world' } },
+    update: {
+      sessionUpdate: 'agent_message_chunk',
+      messageId: 'current-answer',
+      content: { type: 'text', text: 'world' },
+    },
   });
   await client.notify(methods.client.session.update, {
     sessionId: params.sessionId,

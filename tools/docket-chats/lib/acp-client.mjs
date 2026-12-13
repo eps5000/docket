@@ -23,11 +23,12 @@ export function resolveAgentCommand(
 
 function plainUpdate(update) {
   if (update.sessionUpdate === 'agent_message_chunk' && update.content?.type === 'text')
-    return { text: update.content.text };
+    return { text: update.content.text, messageId: update.messageId };
   if (update.sessionUpdate === 'tool_call')
     return {
       text: `\nused tool ${String(update.name || 'tool').replace(/[\r\n]/g, ' ')}\n`,
       kind: 'line',
+      toolCallId: update.toolCallId,
     };
   if (update.sessionUpdate === 'usage_update') return { usage: { cost: update.cost ?? null } };
   return null;

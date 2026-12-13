@@ -13,6 +13,7 @@ const IDLE_MS = 15 * 60_000;
 const HEARTBEAT_MS = 10 * 60_000;
 const REFRESH_MS = 24 * 60 * 60_000;
 const MAX_OWNER_PROMPT_BYTES = 64 * 1024;
+const LOAD_REPLAY_QUIET_MS = 100;
 const MANUAL_SWITCH_LINE =
   'Agent could not complete the turn. Manual switch to another agent is available.\n';
 const defaultClock = {
@@ -291,6 +292,15 @@ export function createRunner(options) {
         entry.policy.access = turn.access === 'full' ? 'full' : 'read';
         // session/load may replay earlier replies and usage; no turn owns those updates.
         entry.updates.current = null;
+        const replayMessageIds = new Set();
+        const replayToolIds = new Set();
+        let replayActivity = null;
+        const dropReplay = (id, update) => {
+          if (id !== sessionId) return;
+          if (update.messageId) replayMessageIds.add(update.messageId);
+          if (update.toolCallId) replayToolIds.add(update.toolCallId);
+          replayActivity?.();
+        };
         const mcpServers = [entry.bridge.mcpServer];
         const savedSession = sessionState[turn.chat_id];
         let sessionModes = entry.modes || savedSession?.modes || null;
@@ -303,11 +313,24 @@ export function createRunner(options) {
           clock.now() - savedSession.createdAt < REFRESH_MS;
         if (previous && entry.agent.capabilities.loadSession) {
           sessionId = turn.agent_session_id;
+          entry.updates.current = dropReplay;
           try {
             const loaded = await entry.agent.loadSession({ sessionId, cwd, mcpServers });
             if (loaded.modes) sessionModes = loaded.modes;
+            // Some ACP agents deliver load notifications after the response. Drain a
+            // quiet interval, then fence any later replay by its message/tool ID.
+            await new Promise((resolve) => {
+              let timer;
+              replayActivity = () => {
+                clearTimeout(timer);
+                timer = setTimeout(resolve, LOAD_REPLAY_QUIET_MS);
+              };
+              replayActivity();
+            });
+            replayActivity = null;
           } catch {
             sessionId = null;
+            entry.updates.current = null;
           }
         }
         let seed = null;
@@ -382,7 +405,12 @@ export function createRunner(options) {
           prompt: [{ type: 'text', text: [promptText, ownerText].filter(Boolean).join('\n\n') }],
         });
         entry.updates.current = (id, update) => {
-          if (id === sessionId) enqueue(update);
+          if (
+            id === sessionId &&
+            (!update.messageId || !replayMessageIds.has(update.messageId)) &&
+            (!update.toolCallId || !replayToolIds.has(update.toolCallId))
+          )
+            enqueue(update);
         };
         let result;
         try {
