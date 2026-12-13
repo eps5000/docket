@@ -287,7 +287,7 @@ export async function planRunActivity(
 ): Promise<ActivityFinding[]> {
   const candidates = activityCandidates(db, config, now);
   if (candidates.length === 0) return [];
-  const index = new BlockIndex(db);
+  const index = new BlockIndex(db, undefined, now);
   const facts = new Map<string, { repo: boolean; main: string; facts: HostGitFacts | null }>();
   const factsOf = (key: string) => {
     if (!facts.has(key)) {
