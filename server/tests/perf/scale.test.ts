@@ -292,9 +292,10 @@ describe('scale (T143, SC-013): 20 projects, 5,000 items, 100,000 events', () =>
     expect(crossProjectEpicLinks.n).toBeGreaterThan(0);
   });
 
-  it('answers the first Work board and list request on a fresh server within 100 ms', async () => {
+  it('owner views answer in under 1 s: first and post-write Work responses stay under 100 ms', async () => {
     const cold: Record<string, number> = {};
     const warm: Record<string, number> = {};
+    const changed: Record<string, number> = {};
     for (const layout of ['board', 'list'] as const) {
       const fresh = createTestServer({
         dataDir: h.server.dataDir,
@@ -321,17 +322,30 @@ describe('scale (T143, SC-013): 20 projects, 5,000 items, 100,000 events', () =>
         const hotMs = performance.now() - hotStarted;
         expect(hot.status).toBe(200);
         await hot.text();
+        fresh.runtime.db.sqlite
+          .prepare(
+            "UPDATE items SET title = title || ' changed' WHERE id = (SELECT id FROM items LIMIT 1)",
+          )
+          .run();
+        const changedStarted = performance.now();
+        const afterWrite = await fresh.request(path, { headers: { cookie: freshCookie } });
+        const changedMs = performance.now() - changedStarted;
+        expect(afterWrite.status).toBe(200);
+        expect(afterWrite.headers.get('etag')).not.toBe(response.headers.get('etag'));
+        await afterWrite.text();
         console.log(
-          `Work ${layout} fresh-server first ${coldMs.toFixed(1)} ms, next ${hotMs.toFixed(1)} ms`,
+          `Work ${layout} fresh-server first ${coldMs.toFixed(1)} ms, post-write ${changedMs.toFixed(1)} ms, hot ${hotMs.toFixed(1)} ms`,
         );
         cold[layout] = coldMs;
         warm[layout] = hotMs;
+        changed[layout] = changedMs;
       } finally {
         await fresh.cleanup();
       }
     }
     for (const layout of ['board', 'list'] as const) {
       expect(cold[layout], `${layout} first response`).toBeLessThan(COLD_WORK_BUDGET_MS);
+      expect(changed[layout], `${layout} post-write response`).toBeLessThan(COLD_WORK_BUDGET_MS);
       expect(warm[layout], `${layout} next response`).toBeLessThan(COLD_WORK_BUDGET_MS);
     }
   }, 600_000);
