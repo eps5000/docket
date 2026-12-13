@@ -318,12 +318,16 @@ async function harness(t, options = {}) {
     },
     pauseNextWait() {
       let release;
-      waitGate = new Promise((resolve) => { release = resolve; });
+      waitGate = new Promise((resolve) => {
+        release = resolve;
+      });
       return release;
     },
     pauseNextEnd() {
       let release;
-      endGate = new Promise((resolve) => { release = resolve; });
+      endGate = new Promise((resolve) => {
+        release = resolve;
+      });
       return release;
     },
     failParkReport: () => {

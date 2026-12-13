@@ -461,7 +461,7 @@ export function createDispatchLoop(options) {
           log('worker replay pending');
         }
       }
-      replayed = complete;
+      replayed = complete && state.claims().every((claim) => active.has(claim.id));
     })().finally(() => {
       replaying = null;
     });
@@ -475,6 +475,7 @@ export function createDispatchLoop(options) {
   async function wake(entry, awakened) {
     if (entry.tearingDown) await entry.tearingDown;
     if (entry.agent || entry.starting || entry.pendingEnd) return;
+    entry.wakePending = true;
     entry.starting = true;
     awakened.add(entry.id);
     const starting = launch(entry);
