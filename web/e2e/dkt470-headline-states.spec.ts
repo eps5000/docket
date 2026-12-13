@@ -1,15 +1,33 @@
 /** DKT-491: the developer kit walks every schema state in the approved layout. */
 import { EPIC_HEADLINE_WORDS } from '../../server/src/domain/headline-words';
+import { createServer, type ViteDevServer } from 'vite';
 import { expect, expectAxeClean, test } from './fixtures/index';
 
 test.use({ hasTouch: true });
 test.setTimeout(300_000);
 
+let kitServer: ViteDevServer | undefined;
+let kitURL: string;
+test.beforeAll(async () => {
+  if (process.env.DOCKET_E2E_KIT !== '0') {
+    kitURL = `http://127.0.0.1:${process.env.DOCKET_KIT_PORT ?? 5179}`;
+    return;
+  }
+  kitServer = await createServer({ server: { host: '127.0.0.1', port: 0, strictPort: true } });
+  await kitServer.listen();
+  const address = kitServer.httpServer?.address();
+  if (!address || typeof address === 'string') throw new Error('Kit server has no port');
+  kitURL = `http://127.0.0.1:${address.port}`;
+});
+test.afterAll(async () => {
+  await kitServer?.close();
+});
+
 test('every headline state fits at 1440x900 with exact words and clean axe in light and dark', async ({
   page,
 }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto(`http://127.0.0.1:${process.env.DOCKET_KIT_PORT ?? 5179}/dev/kit`);
+  await page.goto(`${kitURL}/dev/kit`);
   const stateSelect = page.getByLabel('State', { exact: true });
   const themeSelect = page.getByLabel('Theme', { exact: true });
   const states = Object.keys(EPIC_HEADLINE_WORDS) as (keyof typeof EPIC_HEADLINE_WORDS)[];
@@ -76,7 +94,7 @@ test('every headline state fits at 1440x900 with exact words and clean axe in li
 test('count panels open with keyboard and touch; older servers show plain counts', async ({
   page,
 }) => {
-  await page.goto(`http://127.0.0.1:${process.env.DOCKET_KIT_PORT ?? 5179}/dev/kit`);
+  await page.goto(`${kitURL}/dev/kit`);
   await page.getByLabel('State', { exact: true }).selectOption('many');
   const demo = page.locator('[data-headline-state="many"]');
   const later = demo.getByRole('button', { name: '1 thing for you later' });
@@ -105,7 +123,7 @@ test('count panels open with keyboard and touch; older servers show plain counts
 
 test('prototype strip, count, slot, and compact layout use the kit tokens', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto(`http://127.0.0.1:${process.env.DOCKET_KIT_PORT ?? 5179}/dev/kit`);
+  await page.goto(`${kitURL}/dev/kit`);
   const stateSelect = page.getByLabel('State', { exact: true });
   for (const [state, token, soft] of [
     ['gf215', '--warn', '--warn-soft'],
