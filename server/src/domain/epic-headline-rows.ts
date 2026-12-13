@@ -4,12 +4,14 @@ import { epicEdges } from './epic-edges.js';
 import type { BlockIndex } from './model.js';
 
 type OwnerRow = EpicHeadline['owner_rows'][number];
+type PacketSummary = { judgments: readonly string[]; to_verify: number; estimate: string | null };
 
 export interface EpicHeadlineRowFacts {
   epicId: string;
   rollup: EpicRollup;
   problems: readonly Problem[];
   waitingEpics: readonly string[];
+  packetByItem?: ReadonlyMap<string, PacketSummary>;
   /** Number of open items each ticket holds up. Ties use kind, then item ID. */
   urgencyByItem?: ReadonlyMap<string, number>;
 }
@@ -30,13 +32,28 @@ const ownerKindOrder: Record<string, number> = {
   owner_step: 3,
 };
 
-function ownerRow(row: EpicRollupRow, tickets = 1): OwnerRow {
-  const text =
-    tickets === 1 ? row.text : `${row.text.replace(/[.!?]+$/, '')}, for ${tickets} tickets.`;
+function packetText(row: EpicRollupRow, packet: PacketSummary | undefined): string {
+  if (!packet) return row.text;
+  const judgment = packet.judgments[0]?.trim().replace(/[.!?]+$/, '');
+  if (!judgment) return row.text;
+  if (/\bthings? to check\b/i.test(judgment)) return judgment;
+  const count = packet.to_verify;
+  if (count === 0) return judgment;
+  const estimate = packet.estimate?.trim();
+  const minutes = estimate?.match(/^(\d+)\s*min(?:utes?)?\.?$/i);
+  const time = minutes ? `${minutes[1]} ${minutes[1] === '1' ? 'minute' : 'minutes'}` : estimate;
+  return `${judgment}: ${count} ${count === 1 ? 'thing' : 'things'} to check${time ? `, about ${time}` : ''}`;
+}
+
+function ownerRow(row: EpicRollupRow, tickets = 1, packet?: PacketSummary): OwnerRow {
+  const base = row.kind === 'packet' ? packetText(row, packet) : row.text;
+  const text = tickets === 1 ? base : `${base.replace(/[.!?]+$/, '')}, for ${tickets} tickets.`;
+  const label =
+    row.kind === 'packet' ? 'Open review' : row.kind === 'known_gap' ? 'Review' : row.action_label;
   return {
     target: row.item_id,
     text,
-    action: { label: row.action_label, href: row.action_href },
+    action: { label, href: row.action_href },
     tickets,
   };
 }
@@ -97,7 +114,9 @@ export function buildEpicHeadlineRows(facts: EpicHeadlineRowFacts): EpicHeadline
       ),
   );
   const waitingEpics = [...new Set(facts.waitingEpics)].sort();
-  const owner_rows = nowGroups.map(({ source, tickets }) => ownerRow(source, tickets.size));
+  const owner_rows = nowGroups.map(({ source, tickets }) =>
+    ownerRow(source, tickets.size, facts.packetByItem?.get(source.item_id)),
+  );
   const entries = {
     later: laterGroups.map(({ source, tickets }) => ownerRow(source, tickets.size)),
     problems: problemEntries,
@@ -121,6 +140,7 @@ export function epicHeadlineRows(
   rollup: EpicRollup,
   problems: readonly Problem[],
   index: BlockIndex,
+  packetByItem?: ReadonlyMap<string, PacketSummary>,
 ): Pick<EpicHeadline, 'owner_rows' | 'counts'> {
   const waitingEpics = epicEdges(context.db, { epic: epicId }, { index })
     .filter((edge) => edge.from === epicId && !edge.cleared)
@@ -134,6 +154,7 @@ export function epicHeadlineRows(
     problems,
     waitingEpics,
     urgencyByItem,
+    packetByItem,
   });
   return { owner_rows, counts };
 }

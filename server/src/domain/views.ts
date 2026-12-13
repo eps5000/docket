@@ -3303,7 +3303,7 @@ export function createViewsService(
         : undefined;
       const headlineRows =
         row.type === 'Epic' && rollupScope && rollup
-          ? epicHeadlineRows(r, row.id, rollup, rollupScope.all, rollupScope.s.index)
+          ? epicHeadlineRows(r, row.id, rollup, rollupScope.all, rollupScope.s.index, childPackets)
           : undefined;
       return {
         item,
