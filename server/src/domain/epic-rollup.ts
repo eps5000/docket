@@ -132,9 +132,11 @@ export function stalledEpics(
   for (const [id, downstream] of holds) {
     const state = knownStates.get(id) ?? states.get(id);
     if (!state || live.has(id) || asked.has(id)) continue;
-    // Start planning is an intentional owner choice. A missing owner ask in
-    // Release is a gap; DKT-402's computed production ask normally covers it.
-    if (state.next_owner === 'owner' && (state.phase !== 'release' || state.owner_step)) continue;
+    // A current owner step is an ask even when the workflow's next agent is
+    // the producer (for example, release acceptance before production smoke).
+    // Start planning is also an intentional owner choice. A release step with
+    // no owner ask is still a gap; DKT-402 normally supplies that ask.
+    if (state.owner_step || (state.next_owner === 'owner' && state.phase !== 'release')) continue;
     const count = downstream.size;
     const prefix = `Stalled: holds up ${count} ${count === 1 ? 'epic' : 'epics'}`;
     result.set(

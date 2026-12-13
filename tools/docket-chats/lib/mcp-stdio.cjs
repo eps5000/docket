@@ -18,9 +18,12 @@ const runIds = new Set();
 let sessionId = null;
 let docketStreamAbort = null;
 let docketStream = null;
+let docketStreamLive = false;
+let streamClosed = Promise.resolve();
 async function holdDocketStream() {
   if (!workerMode || !process.env.DOCKET_URL) return;
-  docketStreamAbort = new AbortController();
+  const controller = new AbortController();
+  docketStreamAbort = controller;
   docketStream = await fetch(process.env.DOCKET_URL.replace(/\/+$/, '') + '/mcp', {
     method: 'GET',
     headers: {
@@ -28,9 +31,60 @@ async function holdDocketStream() {
       'mcp-session-id': sessionId,
       ...(process.env.DOCKET_TOKEN ? { authorization: `Bearer ${process.env.DOCKET_TOKEN}` } : {}),
     },
-    signal: docketStreamAbort.signal,
+    signal: controller.signal,
   });
   if (!docketStream.ok || !docketStream.body) throw new Error('Docket session stream unavailable');
+  docketStreamLive = true;
+  streamClosed = (async () => {
+    const reader = docketStream.body.getReader();
+    try {
+      while (!controller.signal.aborted && !(await reader.read()).done) {
+        /* keep stream observed */
+      }
+    } catch {
+      /* A disconnected stream is revalidated before the next run-bound call. */
+    } finally {
+      if (docketStreamAbort === controller) docketStreamLive = false;
+    }
+  })();
+}
+async function ensureRunSession(runId) {
+  if (!workerMode || !process.env.DOCKET_URL || !runId) return;
+  if (!fs.existsSync(client.credentialPath(runId))) {
+    runIds.delete(runId);
+    return; // Let Docket give the authoritative unknown/ended-run response.
+  }
+  const who = await client.call('whoami', {});
+  const current = who.structuredContent?.session_id;
+  if (!current) throw new Error('Docket worker session unavailable');
+  if (runIds.has(runId) && docketStreamLive && current === sessionId) return;
+  docketStreamAbort?.abort();
+  await streamClosed;
+  docketStreamLive = false;
+  // Rebind every held run before opening the durable stream. A recovery
+  // stream and the durable stream cannot coexist on one Docket session.
+  const held = [...new Set([...runIds, runId])];
+  let force = current === sessionId;
+  for (const heldRun of held) {
+    if (!fs.existsSync(client.credentialPath(heldRun))) {
+      runIds.delete(heldRun);
+      continue;
+    }
+    try {
+      await client.rebind(heldRun, force);
+    } catch (error) {
+      if (error.code !== 'rebind_refused') throw error;
+      runIds.delete(heldRun);
+      continue;
+    }
+    force = false;
+  }
+  const rebound = await client.call('whoami', {});
+  sessionId = rebound.structuredContent?.session_id;
+  if (!sessionId) throw new Error('Docket worker session unavailable');
+  await holdDocketStream();
+  runIds.add(runId);
+  writeSession();
 }
 const controlToken = randomBytes(32).toString('base64url');
 let controlPort = null;
@@ -53,7 +107,18 @@ const control = createServer(async (request, response) => {
   }
   try {
     const { name, args } = JSON.parse(body);
-    if (!['claim_lead', 'heartbeat', 'release_lead'].includes(name)) throw new Error('Refused');
+    if (
+      ![
+        'claim_lead',
+        'heartbeat',
+        'park_run',
+        'finish_run',
+        'release_lead',
+        'recover_run_session',
+        'get_context',
+      ].includes(name)
+    )
+      throw new Error('Refused');
     const result = await callTool(name, args || {});
     response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(result));
   } catch {
@@ -76,7 +141,8 @@ const reply = (id, result, error) =>
   process.stdout.write(
     JSON.stringify({ jsonrpc: '2.0', id, ...(error ? { error } : { result }) }) + '\n',
   );
-async function callTool(name, args) {
+async function callToolNow(name, args) {
+  if (args?.run_id) await ensureRunSession(args.run_id);
   const result = await client.call(name, args);
   if (!result.isError && ['claim_lead', 'start_run'].includes(name)) {
     const runId = result.structuredContent?.run_id;
@@ -90,6 +156,12 @@ async function callTool(name, args) {
     writeSession();
   }
   return result;
+}
+let toolChain = Promise.resolve();
+function callTool(name, args) {
+  const next = toolChain.then(() => callToolNow(name, args));
+  toolChain = next.catch(() => {});
+  return next;
 }
 async function handle(message) {
   if (message.method === 'notifications/initialized') return;
@@ -141,7 +213,7 @@ const heartbeatMs =
     ? Number(process.env.DOCKET_CHATS_TEST_HEARTBEAT_MS)
     : 600_000;
 const timer = setInterval(() => {
-  for (const runId of runIds) void client.call('heartbeat', { run_id: runId }).catch(() => {});
+  for (const runId of runIds) void callTool('heartbeat', { run_id: runId }).catch(() => {});
 }, heartbeatMs);
 input.on('close', () => {
   clearInterval(timer);

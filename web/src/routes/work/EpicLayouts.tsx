@@ -45,10 +45,16 @@ export function NoEpicGroups({ groups }: { groups: readonly NoEpic[] }) {
   );
 }
 
-export function EpicBoard({ epics }: { epics: readonly EpicCardData[] }) {
+export function EpicBoard({
+  epics,
+  busy = false,
+}: {
+  epics: readonly EpicCardData[];
+  busy?: boolean;
+}) {
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   return (
-    <div className="board epic-board" data-layout="board">
+    <div className="board epic-board" data-layout="board" aria-busy={busy}>
       {columns.map((status) => {
         const cards = epics.filter((epic) => epic.status === status);
         const cap = 2;

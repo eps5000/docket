@@ -57,6 +57,9 @@ export interface ChatMessage {
   turn_cost_usd?: number | null;
   turn_agent?: string | null;
   turn_model?: string | null;
+  turn_role?: string | null;
+  turn_trigger_json?: string | null;
+  turn_first_agent_message_id?: string | null;
   turn_started_at?: string | null;
   turn_ended_at?: string | null;
 }
@@ -238,7 +241,7 @@ function unread(r: ReadContext, row: ChatRow) {
 }
 
 const MESSAGE_COLUMNS = `m.*, t.usage_json AS turn_usage_json, t.cost_usd AS turn_cost_usd,
-  t.agent AS turn_agent, t.model AS turn_model,
+  t.agent AS turn_agent, t.model AS turn_model, t.trigger_json AS turn_trigger_json,
   t.started_at AS turn_started_at, t.ended_at AS turn_ended_at`;
 const chatMessagesFirstPageSql = `SELECT ${MESSAGE_COLUMNS} FROM chat_messages m
     LEFT JOIN chat_turns t ON t.id = m.turn_id WHERE m.chat_id = ?
@@ -262,7 +265,112 @@ function page(r: ReadContext, id: string, before?: string, cardsAfter = 0) {
       ? r.db.sqlite.prepare(chatMessagesCursorSql).all(id, cursor.created_at, cursor.id, PAGE + 1)
       : r.db.sqlite.prepare(chatMessagesFirstPageSql).all(id, PAGE + 1)
   ) as ChatMessage[];
-  const messages = rows.slice(0, PAGE);
+  const pageRows = rows.slice(0, PAGE);
+  const turnIds = [
+    ...new Set(
+      pageRows.filter((row) => row.author === 'agent' && row.turn_id).map((row) => row.turn_id!),
+    ),
+  ];
+  const firstAgent = new Map<string, string>();
+  if (turnIds.length) {
+    const placeholders = turnIds.map(() => '?').join(',');
+    const first = r.db.sqlite
+      .prepare(
+        `SELECT turn_id,id FROM (
+        SELECT turn_id,id,ROW_NUMBER() OVER (PARTITION BY turn_id ORDER BY created_at,id) AS position
+        FROM chat_messages WHERE author = 'agent' AND turn_id IN (${placeholders})
+      ) WHERE position = 1`,
+      )
+      .all(...turnIds) as { turn_id: string; id: string }[];
+    for (const row of first) firstAgent.set(row.turn_id, row.id);
+  }
+  const parsed = new Map<string, unknown>();
+  const cursors = new Set<number>();
+  for (const message of pageRows) {
+    const json = message.turn_trigger_json;
+    if (!json || parsed.has(json)) continue;
+    // Historical wake triggers have event cursors but not item IDs. Resolve
+    // them from the same durable events so each reason can name its item.
+    let triggers: unknown;
+    try {
+      triggers = JSON.parse(json);
+    } catch {
+      parsed.set(json, null);
+      continue;
+    }
+    parsed.set(json, triggers);
+    if (!Array.isArray(triggers)) continue;
+    for (const trigger of triggers) {
+      if (
+        !trigger ||
+        typeof trigger !== 'object' ||
+        !('events' in trigger) ||
+        !Array.isArray(trigger.events)
+      )
+        continue;
+      for (const event of trigger.events) {
+        if (
+          event &&
+          typeof event === 'object' &&
+          'event_cursor' in event &&
+          Number.isSafeInteger(event.event_cursor) &&
+          !('item_id' in event)
+        )
+          cursors.add(event.event_cursor as number);
+      }
+    }
+  }
+  const eventItems = new Map<number, string>();
+  if (cursors.size) {
+    const ids = [...cursors];
+    const events = r.db.sqlite
+      .prepare(`SELECT seq,item_id FROM events WHERE seq IN (${ids.map(() => '?').join(',')})`)
+      .all(...ids) as { seq: number; item_id: string | null }[];
+    for (const event of events) if (event.item_id) eventItems.set(event.seq, event.item_id);
+  }
+  const messages = pageRows.map((message) => {
+    const triggers = message.turn_trigger_json ? parsed.get(message.turn_trigger_json) : null;
+    const role =
+      Array.isArray(triggers) &&
+      triggers[0] &&
+      typeof triggers[0] === 'object' &&
+      'chat_role' in triggers[0] &&
+      typeof triggers[0].chat_role === 'string'
+        ? triggers[0].chat_role
+        : null;
+    if (!Array.isArray(triggers))
+      return {
+        ...message,
+        turn_role: role,
+        turn_first_agent_message_id: message.turn_id
+          ? (firstAgent.get(message.turn_id) ?? null)
+          : null,
+      };
+    const enriched = triggers.map((trigger: unknown) => {
+      if (!trigger || typeof trigger !== 'object' || !('events' in trigger)) return trigger;
+      const wake = trigger as { events?: unknown };
+      if (!Array.isArray(wake.events)) return trigger;
+      return {
+        ...trigger,
+        events: wake.events.map((event: unknown) => {
+          if (!event || typeof event !== 'object' || !('event_cursor' in event)) return event;
+          const source = event as { event_cursor?: unknown; item_id?: unknown };
+          if (typeof source.item_id === 'string' || !Number.isSafeInteger(source.event_cursor))
+            return event;
+          const itemId = eventItems.get(source.event_cursor as number);
+          return itemId ? { ...event, item_id: itemId } : event;
+        }),
+      };
+    });
+    return {
+      ...message,
+      turn_role: role,
+      turn_first_agent_message_id: message.turn_id
+        ? (firstAgent.get(message.turn_id) ?? null)
+        : null,
+      turn_trigger_json: JSON.stringify(enriched),
+    };
+  });
   return {
     messages,
     ...cardsForChat(r, id, cardsAfter),
@@ -451,14 +559,24 @@ export const chatsService = {
     let turn: ChatTurn;
     if (queued) {
       const triggers = JSON.parse(queued.trigger_json) as unknown[];
-      triggers.push({ type: 'owner_message', message_id: messageId });
+      const first = triggers[0];
+      const turnRole =
+        first &&
+        typeof first === 'object' &&
+        'chat_role' in first &&
+        typeof first.chat_role === 'string'
+          ? first.chat_role
+          : current.role;
+      triggers.push({ type: 'owner_message', message_id: messageId, chat_role: turnRole });
       w.update('chat_turns', queued.id, { trigger_json: JSON.stringify(triggers) });
       turn = { ...queued, trigger_json: JSON.stringify(triggers), version: queued.version + 1 };
     } else {
       turn = {
         id: newId('ct'),
         chat_id: id,
-        trigger_json: JSON.stringify([{ type: 'owner_message', message_id: messageId }]),
+        trigger_json: JSON.stringify([
+          { type: 'owner_message', message_id: messageId, chat_role: current.role },
+        ]),
         agent,
         model,
         state: 'queued',

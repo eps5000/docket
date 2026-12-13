@@ -171,8 +171,8 @@ function ProjectChatSettings({ projectKey }: { projectKey: string }) {
                   {!live && (
                     <div className="chat-settings-install">
                       <p>
-                        Chats need the Docket runner on this PC. From a Docket checkout, install it
-                        with one command:
+                        Chats need the Docket runner on this PC. From a Docket checkout, install and
+                        start it with one command:
                       </p>
                       <pre className="code" tabIndex={0}>
                         {CHAT_RUNNER_INSTALL}

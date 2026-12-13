@@ -74,7 +74,11 @@ for (const header of ['long', 'short'] as const) {
       author: 'agent',
       kind: 'text',
       body: `Message ${index + 1}: ${'A stored answer in the epic chat. '.repeat(8)}`,
-      turn_id: null,
+      turn_id: 'ct_1',
+      turn_agent: 'Codex',
+      turn_model: 'gpt-6',
+      turn_trigger_json: JSON.stringify([{ type: 'planning_request' }]),
+      turn_first_agent_message_id: 'cm_0',
       ref_json: null,
       created_at: new Date(Date.UTC(2026, 11, 12, 1, index)).toISOString(),
     }));
@@ -90,6 +94,8 @@ for (const header of ['long', 'short'] as const) {
     const composer = page.getByRole('textbox', { name: 'Message the planner' });
     await expect(log).toBeVisible();
     await expect(composer).toBeVisible();
+    await expect(log.getByText('Start planning')).toHaveCount(1);
+    await expect(log.getByText('Codex · gpt-6')).toHaveCount(messages.length);
     await expect(page.getByRole('region', { name: 'Across its tickets' })).toHaveCount(
       header === 'long' ? 1 : 0,
     );
