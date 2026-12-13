@@ -2,6 +2,7 @@
 // Chromium process per layout; no Work request is made before the navigation.
 /* global window, location, document, MutationObserver */
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import os from 'node:os';
 
@@ -140,6 +141,20 @@ async function measure(variant, layout, postWrite, serial, mode) {
       new MutationObserver(ready).observe(document, { childList: true, subtree: true });
     });
     const page = await context.newPage();
+    const clientMarkers = [];
+    let workRequestCount = 0;
+    page.on('request', (request) => {
+      if (new URL(request.url()).pathname === '/api/work') workRequestCount++;
+    });
+    page.on('console', (message) => {
+      const match = message.text().match(/^(DKT526_(?:EARLY|RESOURCE)) (\{.*\})$/);
+      if (!match) return;
+      try {
+        clientMarkers.push({ marker: match[1], ...JSON.parse(match[2]) });
+      } catch {
+        // The diagnostic marker is best effort; browser timing still records the request.
+      }
+    });
     const trace = [];
     let cdp;
     let complete;
@@ -162,16 +177,33 @@ async function measure(variant, layout, postWrite, serial, mode) {
     const timing = await page.evaluate(() => {
       const entries = performance.getEntriesByType('resource');
       const work = entries.find((entry) => new URL(entry.name).pathname === '/api/work');
+      const bootstrap = entries.find((entry) => new URL(entry.name).pathname === '/api/bootstrap');
+      const needsYou = entries.find((entry) => new URL(entry.name).pathname === '/api/needs-you');
       const scripts = entries.filter((entry) => entry.initiatorType === 'script');
       const main = [...scripts].sort((a, b) => b.decodedBodySize - a.decodedBodySize)[0];
       const navigation = performance.getEntriesByType('navigation')[0];
       return {
+        timeOriginMs: performance.timeOrigin,
         layoutMs: window.__probeFirstLayout,
         navigationMs: navigation?.responseEnd ?? -1,
         workStartMs: work?.startTime ?? -1,
         workTtfbMs: work?.responseStart ?? -1,
         workEndMs: work?.responseEnd ?? -1,
         workDecodedBytes: work?.decodedBodySize ?? -1,
+        bootstrap: bootstrap
+          ? {
+              start: bootstrap.startTime,
+              firstByte: bootstrap.responseStart,
+              end: bootstrap.responseEnd,
+            }
+          : null,
+        needsYou: needsYou
+          ? {
+              start: needsYou.startTime,
+              firstByte: needsYou.responseStart,
+              end: needsYou.responseEnd,
+            }
+          : null,
         mainBundle: main
           ? {
               url: new URL(main.name).pathname,
@@ -191,6 +223,7 @@ async function measure(variant, layout, postWrite, serial, mode) {
     });
     const response = await workResponse;
     const workBody = await response.body();
+    if (variant === 'B') await page.waitForTimeout(50);
     const metrics = cdp ? (await cdp.send('Performance.getMetrics')).metrics : [];
     if (cdp) {
       await cdp.send('Tracing.end');
@@ -212,6 +245,18 @@ async function measure(variant, layout, postWrite, serial, mode) {
         )
         .map((metric) => [metric.name, Math.round(metric.value * 1000)]),
     );
+    const serverEvents = docker('logs', name)
+      .split(/\r?\n/)
+      .flatMap((line) => {
+        const marker = line.indexOf('DKT526_SERVER ');
+        if (marker < 0) return [];
+        try {
+          const data = JSON.parse(line.slice(marker + 'DKT526_SERVER '.length));
+          return [{ ...data, atFromNavigationMs: data.at - timing.timeOriginMs }];
+        } catch {
+          return [];
+        }
+      });
     const result = {
       variant,
       mode,
@@ -224,7 +269,11 @@ async function measure(variant, layout, postWrite, serial, mode) {
       browserAfterWorkMs: timing.layoutMs - timing.workEndMs,
       workTransferMs: timing.workEndMs - timing.workTtfbMs,
       workStatus: response.status(),
+      workRequestCount,
       workBodyBytes: workBody.length,
+      workBodySha256: createHash('sha256').update(workBody).digest('hex'),
+      clientMarkers,
+      serverEvents,
       bundleTraceMs: traceTimings,
       pageJsMs: pageMetrics,
       traceMainEventNames: [...new Set(matching.map((event) => event.name))],
@@ -249,9 +298,11 @@ async function measure(variant, layout, postWrite, serial, mode) {
 
 let serial = 0;
 const untracedMisses = [];
+const pairedResults = new Map();
+const diagnosticIssues = [];
 for (const slot of order) {
   const variant = traceComparison ? 'B' : slot;
-  const mode = traceComparison ? slot : 'T';
+  const mode = traceComparison ? slot : 'U';
   for (const [layout, postWrite] of [
     ['board', false],
     ['list', false],
@@ -260,11 +311,39 @@ for (const slot of order) {
   ]) {
     serial++;
     const result = await measure(variant, layout, postWrite, serial, mode);
-    if (mode === 'U' && result.layoutMs >= 1_000)
+    pairedResults.set(`${variant}:${layout}:${postWrite}`, result);
+    if (traceComparison && mode === 'U' && result.layoutMs >= 1_000)
       untracedMisses.push(
         `${layout}${postWrite ? ' post-write' : ' first'} ${Math.round(result.layoutMs)} ms`,
       );
   }
 }
+if (!traceComparison) {
+  for (const [layout, postWrite] of [
+    ['board', false],
+    ['list', false],
+    ['board', true],
+    ['list', true],
+  ]) {
+    const a = pairedResults.get(`A:${layout}:${postWrite}`);
+    const b = pairedResults.get(`B:${layout}:${postWrite}`);
+    const sameBody = a.workBodySha256 === b.workBodySha256;
+    const oneRequest = a.workRequestCount === 1 && b.workRequestCount === 1;
+    const earlyUsed = b.clientMarkers.some(
+      (marker) => marker.marker === 'DKT526_EARLY' && marker.event === 'used',
+    );
+    const hasServerTiming = b.serverEvents.some(
+      (event) => event.event === 'handler-start' && event.id === 'work.get',
+    );
+    console.log(
+      `PROBE_PAIR ${JSON.stringify({ layout, postWrite, sameBody, oneRequest, earlyUsed, hasServerTiming, aMs: a.layoutMs, bMs: b.layoutMs })}`,
+    );
+    if (!sameBody || !oneRequest || !earlyUsed || !hasServerTiming)
+      diagnosticIssues.push(
+        `${layout} ${postWrite}: body=${sameBody} one=${oneRequest} used=${earlyUsed} server=${hasServerTiming}`,
+      );
+  }
+}
 if (untracedMisses.length)
   throw Error(`Untraced first-attempt 1000 ms gate missed: ${untracedMisses.join(', ')}`);
+if (diagnosticIssues.length) throw Error(`Diagnostic mismatch: ${diagnosticIssues.join(', ')}`);
