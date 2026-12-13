@@ -144,3 +144,33 @@ it('rejects two entries classifying the same source in one commit', () => {
     'Duplicate compatibility classification for api/a.ts',
   );
 });
+
+it('rejects a later entry for an unchanged source but accepts another change to it', () => {
+  const { repo, base } = fixture();
+  git(repo, 'checkout', '-qb', 'repeat', base);
+  const source = 'shared/src/api/a.ts';
+  write(repo, source, 'export const a = 1;\n');
+  write(
+    repo,
+    'shared/src/api/compatibility/first.json',
+    JSON.stringify({ version: 1, compatible_reason: 'first', sources: ['api/a.ts'] }),
+  );
+  git(repo, 'add', '.');
+  git(repo, 'commit', '-qm', 'first change');
+
+  write(
+    repo,
+    'shared/src/api/compatibility/second.json',
+    JSON.stringify({ version: 1, compatible_reason: 'second', sources: ['api/a.ts'] }),
+  );
+  git(repo, 'add', '.');
+  git(repo, 'commit', '-qm', 'entry without change');
+  expect(verifyCompatibilityChanges(repo, base)).toContain(
+    'shared/src/api/compatibility/second.json classifies unchanged api/a.ts',
+  );
+
+  write(repo, source, 'export const a = 2;\n');
+  git(repo, 'add', '.');
+  git(repo, 'commit', '--amend', '--no-edit', '-q');
+  expect(verifyCompatibilityChanges(repo, base)).toEqual([]);
+});
