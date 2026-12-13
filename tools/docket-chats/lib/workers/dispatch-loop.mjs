@@ -125,7 +125,12 @@ export function createDispatchLoop(options) {
       return;
     entry.delivering = true;
     try {
-      for (const message of await queuedMessages(entry)) {
+      const messages = await queuedMessages(entry);
+      if (entry.wakePending) {
+        entry.wakePending = false;
+        persist(entry);
+      }
+      for (const message of messages) {
         if (!entry.agent || !entry.agent.alive() || entry.pendingEnd) break;
         if ((entry.messageReceipts || []).includes(message.id)) {
           try {
@@ -374,9 +379,11 @@ export function createDispatchLoop(options) {
       entry.lease,
     );
     await reportState(entry, 'working', 'Agent started');
+    let messageReadFailed = false;
     const pending = resuming
       ? await queuedMessages(entry).catch(() => {
           log('worker message read pending');
+          messageReadFailed = true;
           return [];
         })
       : [];
@@ -405,7 +412,7 @@ export function createDispatchLoop(options) {
     log('worker started');
     entry.starting = false;
     entry.status = 'working';
-    entry.wakePending = false;
+    entry.wakePending = messageReadFailed;
     persist(entry);
   }
   async function dispatchOnce() {
@@ -531,6 +538,9 @@ export function createDispatchLoop(options) {
             observed = await runState(entry);
             if (observed === 'parked') entry.status = 'parked';
           }
+          // A heartbeat may have saved a wake while this claim was in flight.
+          entry.wakePending =
+            state.claims().find((claim) => claim.id === entry.id)?.wakePending ?? entry.wakePending;
           active.set(entry.id, entry);
           persist(entry);
           if (entry.status === 'claiming') {
@@ -635,8 +645,7 @@ export function createDispatchLoop(options) {
       try {
         report = await request('/agent/workers/heartbeat', body);
       } catch (error) {
-        if (error.status >= 400 && error.status < 500 && ![408, 429].includes(error.status))
-          state.clearPendingHeartbeat();
+        if ([400, 413].includes(error.status)) state.clearPendingHeartbeat();
         throw error;
       }
       for (const instruction of report.instructions || []) {

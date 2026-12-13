@@ -708,6 +708,34 @@ test('a failed message read keeps the wake pending when the worker parks again',
   );
 });
 
+test('a successful later message read clears the wake before another park', async (t) => {
+  const h = await harness(t);
+  await h.loop.dispatchOnce();
+  await h.loop.waitForTurns();
+  h.setRunState('parked');
+  await h.loop.heartbeat();
+  h.queueMessage('msg_once', 'Deliver the wake message once');
+  h.failNextMessageRead();
+  h.wake();
+  await h.loop.heartbeat();
+  await h.loop.waitForTurns();
+  h.setRunState('open');
+  await h.loop.heartbeat();
+  await h.loop.waitForTurns();
+  assert.equal(h.messages[0].state, 'delivered');
+  h.setRunState('parked');
+  await h.loop.heartbeat();
+  await h.loop.heartbeat();
+  assert.equal(h.machineCalls.filter((call) => call.method === 'start').length, 2);
+  const prompts = (await readFile(h.events, 'utf8')).trim().split('\n').map(JSON.parse);
+  assert.equal(
+    prompts.filter((event) =>
+      JSON.stringify(event.prompt || []).includes('Deliver the wake message once'),
+    ).length,
+    1,
+  );
+});
+
 test('a lost heartbeat response replays its wake instruction on the same request key', async (t) => {
   const h = await harness(t);
   assert.equal(await h.loop.dispatchOnce(), true);
