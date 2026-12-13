@@ -29,7 +29,8 @@ export const KNOCK_ON_RULES = [
     id: 'K4',
     trigger: 'budget:<key> with raised cap',
     required: 'docs/decisions decision file',
-    reason: 'A raised cap needs the old/new measure and a ticket-keyed decision file.',
+    reason:
+      'A possible cap raise needs a ticket-keyed decision file; use cap unchanged at the start of the budget change note only when the measured cap did not change.',
   },
   {
     id: 'K5',
