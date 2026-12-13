@@ -52,9 +52,20 @@ export function createDocket({
     }
     if (response.status === 404) throw new DocketError('not_found', 404);
     if (!response.ok) {
-      if (path.endsWith('/output') && response.status === 409) {
+      if (response.status === 409 || response.status === 403) {
         const refused = await response.json().catch(() => null);
         if (
+          (response.status === 409 &&
+            refused?.error?.code === 'conflict' &&
+            refused.error.message === 'This turn has no current lease; claim a queued turn.') ||
+          (response.status === 403 &&
+            refused?.error?.code === 'forbidden' &&
+            refused.error.message === 'This runner does not hold the turn lease.')
+        )
+          throw new DocketError('lease_lost', response.status);
+        if (
+          path.endsWith('/output') &&
+          response.status === 409 &&
           refused?.error?.code === 'conflict' &&
           refused.error.message === 'Wait at least 500 ms between output posts.'
         )

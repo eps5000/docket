@@ -18,7 +18,12 @@ const record = (event) =>
 const mode = process.env.FAKE_ACP_MODE || 'ok';
 let session = 'fake-session';
 let loaded = false;
+let cancelled = false;
 const app = agent({ name: 'fake-agent' });
+app.onNotification(methods.agent.session.cancel, () => {
+  cancelled = true;
+  record({ event: 'cancel' });
+});
 app.onRequest(methods.agent.initialize, async () => {
   record({
     event: 'initialize',
@@ -165,6 +170,7 @@ app.onRequest(methods.agent.session.resume, async ({ params }) => {
   return { sessionId: params.sessionId };
 });
 app.onRequest(methods.agent.session.prompt, async ({ params, client }) => {
+  cancelled = false;
   record({ event: 'prompt', prompt: params.prompt });
   if (process.env.FAKE_ACP_LATE_REPLAY_ON_LOAD === '1' && loaded)
     await new Promise((done) => setTimeout(done, 180));
@@ -211,17 +217,25 @@ app.onRequest(methods.agent.session.prompt, async ({ params, client }) => {
     }
   }
   if (process.env.FAKE_ACP_GATE) {
-    while (!existsSync(process.env.FAKE_ACP_GATE)) {
+    while (!cancelled && !existsSync(process.env.FAKE_ACP_GATE)) {
       await new Promise((done) => setTimeout(done, 10));
     }
   }
+  if (cancelled) return { stopReason: 'cancelled' };
   if (mode === 'auth') throw RequestError.authRequired();
   await client.notify(methods.client.session.update, {
     sessionId: params.sessionId,
     update: {
       sessionUpdate: 'agent_message_chunk',
       messageId: 'current-answer',
-      content: { type: 'text', text: mode === 'long' ? '🙂'.repeat(9000) : 'Hello ' },
+      content: {
+        type: 'text',
+        text: process.env.FAKE_ACP_OUTPUT_BYTES
+          ? 'x'.repeat(Number(process.env.FAKE_ACP_OUTPUT_BYTES))
+          : mode === 'long'
+            ? '🙂'.repeat(9000)
+            : 'Hello ',
+      },
     },
   });
   await client.notify(methods.client.session.update, {

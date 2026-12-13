@@ -6,14 +6,16 @@ import { allowsPermission, readOnlyMode } from './permissions.mjs';
 import { createBridge } from './bridge.mjs';
 import { earliestReset, nextAgent, usageLimit } from './fallback.mjs';
 import { validateAgentCommand } from './config.mjs';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 const IDLE_MS = 15 * 60_000;
 const HEARTBEAT_MS = 10 * 60_000;
 const REFRESH_MS = 24 * 60 * 60_000;
-const LEASE_RENEW_MS = 2 * 60_000;
+const LEASE_RENEW_MS = 15_000;
 const PROMPT_STALL_MS = 30 * 60_000;
+const TURN_LEASE_MS = 10 * 60_000;
+const MAX_TURN_OUTPUT_BYTES = 1024 * 1024;
 const MAX_OWNER_PROMPT_BYTES = 64 * 1024;
 const MANUAL_SWITCH_LINE =
   'Agent could not complete the turn. Manual switch to another agent is available.\n';
@@ -73,12 +75,38 @@ export function createRunner(options) {
   let checkedAt = -Infinity;
   let checkingAgents = null;
   const log = options.log || (() => {});
+  const removeTemp = options.removeTemp || rmSync;
   const stateFile = options.home && join(options.home, 'state.json');
   const agentTempRoot = options.home && join(options.home, 'agent-temp');
+  let runnerTempRoot = null;
   if (agentTempRoot) {
     // The runner owns only this child of its private home, never the shared host Temp.
-    rmSync(agentTempRoot, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
     mkdirSync(agentTempRoot, { recursive: true, mode: 0o700 });
+    for (const child of readdirSync(agentTempRoot, { withFileTypes: true })) {
+      const match = child.isDirectory() && /^(\d+)-[\w-]+$/.exec(child.name);
+      if (!match) continue;
+      const pid = Number(match[1]);
+      if (!Number.isSafeInteger(pid) || pid <= 0) continue;
+      let alive = true;
+      try {
+        process.kill(pid, 0);
+      } catch (error) {
+        alive = error.code !== 'ESRCH';
+      }
+      if (!alive) {
+        try {
+          removeTemp(join(agentTempRoot, child.name), {
+            recursive: true,
+            force: true,
+            maxRetries: 2,
+            retryDelay: 100,
+          });
+        } catch {
+          // A locked abandoned folder can be retried on a later start.
+        }
+      }
+    }
+    runnerTempRoot = mkdtempSync(join(agentTempRoot, `${process.pid}-`));
   }
   let sessionState = {};
   if (stateFile) {
@@ -94,17 +122,15 @@ export function createRunner(options) {
     writeFileSync(stateFile, JSON.stringify(sessionState), { mode: 0o600 });
   };
 
-  async function retry(operation, maxAttempts = Infinity) {
-    for (let attempt = 1; ; attempt++) {
+  async function retry(operation) {
+    const started = clock.now();
+    for (;;) {
       try {
         return await operation();
       } catch (error) {
-        if (
-          attempt >= maxAttempts ||
-          !(error instanceof DocketError) ||
-          !['unreachable', 'unavailable'].includes(error.code)
-        )
+        if (!(error instanceof DocketError) || !['unreachable', 'unavailable'].includes(error.code))
           throw error;
+        if (clock.now() - started >= TURN_LEASE_MS) throw new DocketError('retry_exhausted');
         await clock.sleep(1000);
       }
     }
@@ -210,19 +236,60 @@ export function createRunner(options) {
     let lastPost = -Infinity;
     let outputChain = Promise.resolve();
     let outputFailure = null;
+    let outputBytes = 0;
+    let outputOmitted = false;
+    let turnError = null;
+    let abandoned = false;
+    let abortPrompt;
+    let promptRequest;
     let usage = null;
     let sessionId = null;
+    function noteError(category) {
+      turnError ??= category;
+    }
+    function abandon(error) {
+      abandoned = true;
+      noteError(error.code === 'lease_lost' ? 'lease_lost' : 'retry_exhausted');
+      abortPrompt?.(error);
+    }
     function enqueue(value) {
       if (outputFailure) return;
       if (value.usage) usage = value.usage;
-      if (value.text) pending.push(value);
+      if (value.text && !outputOmitted) {
+        const available = MAX_TURN_OUTPUT_BYTES - outputBytes;
+        let text = value.text;
+        if (Buffer.byteLength(text, 'utf8') > available) {
+          const chars = [];
+          let bytes = 0;
+          for (const char of text) {
+            const size = Buffer.byteLength(char, 'utf8');
+            if (bytes + size > available) break;
+            chars.push(char);
+            bytes += size;
+          }
+          text = chars.join('');
+          outputOmitted = true;
+        }
+        outputBytes += Buffer.byteLength(text, 'utf8');
+        if (text) pending.push({ ...value, text });
+        if (outputOmitted)
+          pending.push({ kind: 'line', text: 'Some agent output was left out.\n' });
+      }
       if (pending.length)
         outputChain = outputChain.then(flush).catch((error) => {
           outputFailure = error;
           pending = [];
-          log(
-            `turn ${turn.id}: ${error instanceof DocketError && error.code === 'rejected' ? 'output_rejected' : 'output_failed'}`,
-          );
+          if (
+            error instanceof DocketError &&
+            ['lease_lost', 'retry_exhausted'].includes(error.code)
+          )
+            abandon(error);
+          else
+            noteError(
+              error instanceof DocketError && error.code === 'rejected'
+                ? 'output_rejected'
+                : 'output_failed',
+            );
         });
     }
     async function flush() {
@@ -258,7 +325,7 @@ export function createRunner(options) {
         let acknowledged;
         for (let attempt = 0; ; attempt++) {
           try {
-            acknowledged = await retry(() => docket.output(turn.id, body), 5);
+            acknowledged = await retry(() => docket.output(turn.id, body));
             break;
           } catch (error) {
             if (!(error instanceof DocketError) || error.code !== 'output_too_soon' || attempt >= 3)
@@ -295,7 +362,8 @@ export function createRunner(options) {
       for (const key of customAgents.keys())
         if (key.startsWith(`${turn.project_key}:`)) customAgents.delete(key);
       for (const [key, agent] of nextProjectAgents) customAgents.set(key, agent);
-    } catch {
+    } catch (error) {
+      if (error instanceof DocketError && error.code === 'retry_exhausted') abandon(error);
       outcome = 'failed';
       reason = 'Project chat settings could not be read';
     }
@@ -322,7 +390,7 @@ export function createRunner(options) {
           const bridge = await bridgeFactory.open(turn);
           const updates = { current: null };
           const policy = { access: turn.access === 'full' ? 'full' : 'read' };
-          const tempDir = agentTempRoot ? mkdtempSync(join(agentTempRoot, 'agent-')) : null;
+          const tempDir = runnerTempRoot ? mkdtempSync(join(runnerTempRoot, 'agent-')) : null;
           let agent;
           try {
             agent = await startAgent(
@@ -469,27 +537,41 @@ export function createRunner(options) {
             enqueue(update);
           }
         };
-        let renewing = Promise.resolve();
+        let renewing = null;
         const renewTimer = setInterval(() => {
-          renewing = renewing
-            .then(() => docket.session(turn.id, sessionBody))
-            .catch(() => {
-              log(`turn ${turn.id}: lease_renew_failed`);
+          if (renewing || abandoned) return;
+          renewing = retry(() => docket.session(turn.id, sessionBody))
+            .catch((error) => {
+              if (
+                error instanceof DocketError &&
+                ['lease_lost', 'retry_exhausted'].includes(error.code)
+              )
+                abandon(error);
+              else noteError('lease_renew_failed');
+            })
+            .finally(() => {
+              renewing = null;
             });
         }, options.leaseRenewMs ?? LEASE_RENEW_MS);
         renewTimer.unref?.();
         stall();
         let result;
         try {
-          const promptRequest = entry.agent.prompt({
+          const aborted = new Promise((_, reject) => {
+            abortPrompt = reject;
+          });
+          aborted.catch(() => {});
+          if (abandoned) throw new DocketError('lease_lost');
+          promptRequest = entry.agent.prompt({
             sessionId,
             prompt: [{ type: 'text', text: [promptText, ownerText].filter(Boolean).join('\n\n') }],
           });
-          result = await Promise.race([promptRequest, stalled]);
+          result = await Promise.race([promptRequest, stalled, aborted]);
         } finally {
           clearTimeout(stallTimer);
           clearInterval(renewTimer);
-          await renewing;
+          if (renewing) await renewing;
+          abortPrompt = null;
           entry.updates.current = null;
         }
         const turnTokens = turnTokenCounts(result);
@@ -523,6 +605,25 @@ export function createRunner(options) {
           });
         }
       } catch (error) {
+        if (error instanceof DocketError && ['lease_lost', 'retry_exhausted'].includes(error.code))
+          abandon(error);
+        if (abandoned) {
+          outcome = 'interrupted';
+          reason = 'Runner lost the chat turn lease';
+          if (entry) {
+            entry.updates.current = null;
+            if (promptRequest && sessionId) {
+              await entry.agent.cancel(sessionId).catch(() => {});
+              await Promise.race([
+                promptRequest.catch(() => {}),
+                new Promise((done) => setTimeout(done, 3_000)),
+              ]);
+            }
+            await closeEntry(turn.chat_id, entry);
+            entry = null;
+          }
+          break;
+        }
         const reset = usageLimit(error, clock.now());
         if (reset) {
           limitedAgents.set(agentName, reset);
@@ -574,7 +675,7 @@ export function createRunner(options) {
             kind: 'line',
             text: MANUAL_SWITCH_LINE,
           });
-        log(`turn ${turn.id}: ${promptStalled ? 'prompt_stalled' : outcome}`);
+        noteError(promptStalled ? 'prompt_stalled' : outcome);
         if (entry && (promptStalled || !entry.agent.alive())) {
           await closeEntry(turn.chat_id, entry);
           entry = null;
@@ -588,19 +689,35 @@ export function createRunner(options) {
       enqueue({ kind: 'line', text: `Waiting for usage reset at ${limited.reset_at}.\n` });
     }
     await outputChain;
+    if (abandoned) {
+      if (entry) await closeEntry(turn.chat_id, entry);
+      log(`turn ${turn.id}: ${turnError} interrupted`);
+      return true;
+    }
     if (outputFailure) {
       outcome = 'failed';
       reason = 'Docket refused streamed output';
     }
-    await retry(() =>
-      docket.finish(turn.id, {
-        outcome,
-        ...(limited && { agent: limited.agent, reset_at: limited.reset_at }),
-        ...(reason && { reason }),
-        usage,
-        cost_usd: usage?.cost_usd ?? null,
-      }),
-    );
+    try {
+      await retry(() =>
+        docket.finish(turn.id, {
+          outcome,
+          ...(limited && { agent: limited.agent, reset_at: limited.reset_at }),
+          ...(reason && { reason }),
+          usage,
+          cost_usd: usage?.cost_usd ?? null,
+        }),
+      );
+    } catch (error) {
+      if (
+        !(error instanceof DocketError) ||
+        !['lease_lost', 'retry_exhausted'].includes(error.code)
+      )
+        throw error;
+      abandon(error);
+      if (entry) await closeEntry(turn.chat_id, entry);
+    }
+    if (turnError) log(`turn ${turn.id}: ${turnError} ${abandoned ? 'interrupted' : outcome}`);
     if (entry) entry.updates.current = null;
     return true;
   }
@@ -645,6 +762,12 @@ export function createRunner(options) {
     async close() {
       await Promise.allSettled([...running]);
       for (const [id, entry] of active) await closeEntry(id, entry);
+      if (runnerTempRoot)
+        try {
+          rmSync(runnerTempRoot, { recursive: true, force: true, maxRetries: 2, retryDelay: 100 });
+        } catch {
+          log('agent_temp_cleanup_failed');
+        }
     },
   };
 }

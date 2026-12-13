@@ -237,6 +237,9 @@ export async function startAgent(config, cwd, onUpdate, permissionPolicy = () =>
     async prompt(params) {
       return connection.agent.request(methods.agent.session.prompt, params);
     },
+    async cancel(sessionId) {
+      return connection.agent.notify(methods.agent.session.cancel, { sessionId });
+    },
     async close() {
       await closeAgentProcess(connection, child);
     },
