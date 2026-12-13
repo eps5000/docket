@@ -21,6 +21,7 @@ test('the update popup covers the Completed per hour panel at 1440x900', async (
   await page.locator('[data-version-indicator] button').click();
   const popup = page.getByRole('dialog', { name: 'Docket installation and updates' });
   await expect(popup).toBeVisible();
+  await chart.scrollIntoViewIfNeeded();
 
   for (const theme of ['light', 'dark'] as const) {
     await setTheme(page, theme);
