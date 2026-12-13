@@ -92,3 +92,42 @@ test('project Advisor persists across pages, saves dated memory, and opens a lin
   await advisor.click();
   await expect(panel).toBeVisible();
 });
+
+test('Advisor and epic chats label their own composer and agent picker', async ({
+  agent,
+  ownerPage: page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const created = await agent.call('create_item', {
+    project: 'RCP',
+    type: 'Epic',
+    title: 'Two chat labels',
+    status: 'inbox',
+  });
+  expect(created.isError, created.text).toBe(false);
+  const id = (created.structured.item as { id: string }).id;
+  await page.goto(`/items/${id}?tab=planning`);
+  await page.getByRole('button', { name: 'Start planning' }).click();
+  await expect(page.getByRole('tab', { name: 'Chat' })).toHaveAttribute('aria-selected', 'true');
+  await page.getByRole('button', { name: 'Advisor' }).click();
+  await expect(page.locator('.chat-view .chat-composer textarea')).toHaveCount(2);
+  await expect(page.locator('.chat-view .chat-agent-picker select')).toHaveCount(2);
+  const targets = await page.locator('.chat-view').evaluateAll((views) =>
+    views.map((view) => ({
+      composerId: view.querySelector<HTMLTextAreaElement>('.chat-composer textarea')?.id ?? '',
+      composerLabel: view.querySelector<HTMLLabelElement>('.chat-composer label')?.htmlFor ?? '',
+      agentId: view.querySelector<HTMLSelectElement>('.chat-agent-picker select')?.id ?? '',
+      agentLabel: view.querySelector<HTMLLabelElement>('.chat-agent-picker label')?.htmlFor ?? '',
+    })),
+  );
+  expect(targets).toHaveLength(2);
+  for (const target of targets) {
+    expect(target.composerId).toBeTruthy();
+    expect(target.composerLabel).toBe(target.composerId);
+    expect(target.agentId).toBeTruthy();
+    expect(target.agentLabel).toBe(target.agentId);
+  }
+  expect(new Set(targets.map((target) => target.composerId)).size).toBe(2);
+  expect(new Set(targets.map((target) => target.agentId)).size).toBe(2);
+  await expectAxeClean(page, 'Advisor and epic chats together');
+});
