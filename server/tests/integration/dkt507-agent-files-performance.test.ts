@@ -17,15 +17,13 @@ describe('DKT-507 Agent files first request at canonical project scale', () => {
     );
     const keys = Array.from({ length: 20 }, (_, i) => `Q${String.fromCharCode(65 + i)}X`);
     for (const key of keys) insertProject.run(`prj_${key}`, key, key, key, now, now);
-    server.runtime.write.run(
-      { actor: SYSTEM_ACTOR, operation: 'test_bundle', args: {} },
-      (w) =>
-        server.runtime.services.agentFiles.syncBundled(w, {
-          files: Array.from({ length: 32 }, (_, i) => ({
-            key: `skill:perf-${i}`,
-            content: `# Skill ${i}\n${'Guide. '.repeat(100)}`,
-          })),
-        }),
+    server.runtime.write.run({ actor: SYSTEM_ACTOR, operation: 'test_bundle', args: {} }, (w) =>
+      server.runtime.services.agentFiles.syncBundled(w, {
+        files: Array.from({ length: 32 }, (_, i) => ({
+          key: `skill:perf-${i}`,
+          content: `# Skill ${i}\n${'Guide. '.repeat(100)}`,
+        })),
+      }),
     );
     for (const project of keys) {
       server.runtime.write.run(
@@ -72,6 +70,14 @@ describe('DKT-507 Agent files first request at canonical project scale', () => {
 
     const steady = performance.now();
     expect((await server.request('/api/agent-files')).status).toBe(200);
-    expect(performance.now() - steady).toBeLessThan(1_000);
+    const steadyMs = performance.now() - steady;
+    expect(steadyMs).toBeLessThan(1_000);
+    const scoped = performance.now();
+    expect((await server.request('/api/agent-files?project=QAX')).status).toBe(200);
+    const scopedMs = performance.now() - scoped;
+    if (process.env.DKT507_PROFILE)
+      console.info(
+        `DKT-507 API ms: first=${elapsed.toFixed(1)} steady=${steadyMs.toFixed(1)} scoped=${scopedMs.toFixed(1)}`,
+      );
   });
 });
