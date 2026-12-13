@@ -296,8 +296,97 @@ describe('the agent bar (B20)', () => {
     unmount();
 
     wrap(<ActivityTab kind="epic" data={data} />);
-    expect(screen.getByText('Lead and runs')).toBeTruthy();
+    expect(screen.queryByText('Lead and runs')).toBeNull();
     expect(screen.getByRole('button', { name: 'Release lead claim…' })).toBeTruthy();
+  });
+
+  it('shows every current epic lead fact once and keeps other live runs', () => {
+    const lead = run({
+      run_state: 'stale',
+      started_at: ago(50),
+      lease_expires_at: new Date(Date.now() + 15 * 60_000).toISOString(),
+      summary: 'Building the epic',
+      error: 'The agent stopped responding',
+      resources: [
+        {
+          id: 'rsc_1',
+          kind: 'port',
+          label: 'Preview server',
+          locator: { port: 7777 },
+          started_at: ago(20),
+          released_at: null,
+          release_note: null,
+        },
+      ],
+    });
+    const planner = run({ run_id: 'run_2', is_lead: false, label: 'planner', summary: 'Planning' });
+    const data = {
+      ...detail({ type: 'Epic', runs: [lead, planner] }),
+      run_instructions: [
+        {
+          run_id: 'run_1',
+          install_id: null,
+          files: [
+            {
+              key: 'a',
+              name: 'docket-worker',
+              source: 'default',
+              version_no: 2,
+              edited_locally: false,
+              drift_id: null,
+            },
+            {
+              key: 'b',
+              name: 'review-guide',
+              source: 'default',
+              version_no: 1,
+              edited_locally: false,
+              drift_id: null,
+            },
+          ],
+        },
+      ],
+      activity: [
+        {
+          cursor: '1',
+          type: 'claim.rejected',
+          at: ago(1),
+          actor: 'another agent',
+          actor_kind: 'agent',
+          item_id: 'RCP-17',
+          project: 'RCP',
+          summary: 'claim rejected',
+        },
+      ],
+    } as ItemDetailResponse;
+    wrap(<ActivityTab kind="epic" data={data} />);
+    const panel = bar();
+    expect(panel.textContent).toContain('Building the epic');
+    expect(panel.textContent).toContain('The agent stopped responding');
+    expect(panel.textContent).toContain('Preview server');
+    expect(panel.textContent).toContain('rcp-17-week-reload');
+    expect(panel.textContent).toContain('started');
+    expect(panel.textContent).toContain('lease expires on its own');
+    expect(panel.textContent).toContain('review-guide · default v1');
+    expect(screen.getAllByText(/another agent tried to claim lead/)).toHaveLength(1);
+    expect(screen.getAllByRole('button', { name: 'Release lead claim…' })).toHaveLength(1);
+    expect(screen.getAllByRole('group', { name: 'Where the work lives' })).toHaveLength(2);
+    expect(document.querySelectorAll('[data-run="run_1"]')).toHaveLength(0);
+    expect(document.querySelectorAll('[data-run="run_2"]')).toHaveLength(1);
+    expect(screen.getByText('Other runs')).toBeTruthy();
+    expect(screen.getByText('Other runs').closest('button')?.textContent).toContain('1 run');
+  });
+
+  it('keeps earlier epic leads in Lead and runs when nobody leads now', () => {
+    wrap(
+      <ActivityTab
+        kind="epic"
+        data={detail({ type: 'Epic', leadOf: null, runs: [run({ run_state: 'failed' })] })}
+      />,
+    );
+    expect(screen.getByText('Lead and runs')).toBeTruthy();
+    expect(document.querySelectorAll('[data-run="run_1"]')).toHaveLength(1);
+    expect(screen.getByRole('group', { name: 'Where the work lives' })).toBeTruthy();
   });
 
   it.each(['planning', 'ready'])(

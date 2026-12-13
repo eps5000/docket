@@ -32,6 +32,7 @@ import { ApiError, queryKeys } from '../../lib/api';
 import { paths } from '../../lib/paths';
 import { runOwnerMutation, showErrorToast } from '../../lib/undo';
 import { CancelMenu } from './CancelItem';
+import { EpicMenu } from './EpicMenu';
 import { InlineTextEdit } from './InlineEdit';
 import { ReadyRefusal, refusedMissing } from './ReadyRefusal';
 import { TypeControl } from './TypeControl';
@@ -261,7 +262,7 @@ export function ItemHeader({ id, data }: { id: string; data?: ItemDetailResponse
               {workflow.flags.problems} problem{workflow.flags.problems === 1 ? '' : 's'}
             </Chip>
           )}
-          {workflow?.flags.pinned && (
+          {!epic && workflow?.flags.pinned && (
             <>
               <Chip kind="info">Pinned</Chip>
               <Button
@@ -279,7 +280,7 @@ export function ItemHeader({ id, data }: { id: string; data?: ItemDetailResponse
             </>
           )}
           {workflow?.flags.disagrees && <Chip kind="warn">Disagrees</Chip>}
-          <QuietLeadClock quiet={data?.card_activity?.quiet_lead} />
+          {!epic && <QuietLeadClock quiet={data?.card_activity?.quiet_lead} />}
           {item.needs_shaping && (
             <Chip kind="info" className="shapechip">
               {needsShapingText(item.needs_shaping)}
@@ -311,12 +312,15 @@ export function ItemHeader({ id, data }: { id: string; data?: ItemDetailResponse
               ))}
             </select>
           </span>
-          {item.status === 'inbox' && (
+          {epic && item.lead && (
+            <Link to={`${paths.item(item.id, 'activity')}#agent-panel`}>Agents on it</Link>
+          )}
+          {!epic && item.status === 'inbox' && (
             <Button size="sm" disabled={busy} onClick={() => void move('planning')}>
               Move to Planning
             </Button>
           )}
-          {item.status === 'planning' && (
+          {!epic && item.status === 'planning' && (
             <>
               <Button
                 size="sm"
@@ -334,13 +338,17 @@ export function ItemHeader({ id, data }: { id: string; data?: ItemDetailResponse
               </span>
             </>
           )}
-          {data && <BackToPlanning data={data} />}
+          {epic && item.status === 'planning' && (
+            <span className="src">This epic is still a brief.</span>
+          )}
+          {!epic && data && <BackToPlanning data={data} />}
           {item.type === 'Bug' && open && data?.owner_done?.available && (
             <Button size="sm" disabled={busy} onClick={() => setDoneOpen(true)}>
               Mark Done
             </Button>
           )}
-          {item.status === 'done' &&
+          {!epic &&
+            item.status === 'done' &&
             (item.archived ? (
               <>
                 <Chip kind="neutral">Archived</Chip>
@@ -358,7 +366,25 @@ export function ItemHeader({ id, data }: { id: string; data?: ItemDetailResponse
                 Archive
               </Button>
             ))}
-          {open && data && <CancelMenu data={data} />}
+          {epic && item.status === 'done' && item.archived && <Chip kind="neutral">Archived</Chip>}
+          {epic && data ? (
+            <EpicMenu
+              data={data}
+              busy={busy}
+              gapsToApprove={gapsToApprove}
+              onMove={(status) => void move(status)}
+              onArchive={() => void archive()}
+              onUnarchive={() => void unarchive()}
+              onClearPin={() =>
+                void act(
+                  () => apiClient['items.clearStatusPin']({ params: { id: item.id } }),
+                  `Cleared ${item.id}'s status pin.`,
+                )
+              }
+            />
+          ) : (
+            open && data && <CancelMenu data={data} />
+          )}
         </div>
         {doneOpen && data?.owner_done?.available && (
           <Dialog
