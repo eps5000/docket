@@ -283,7 +283,7 @@ export function agentWorkersRoutes(app: Hono, runtime: Runtime): void {
       if (!parsed.success)
         throw validationError(`${c.req.method} ${c.req.path}`, messageQuery, parsed.error);
       const ack = parsed.data.ack?.split(',').filter(Boolean) ?? [];
-      if (ack.length > 50 || ack.some((value) => !/^msg_[A-Za-z0-9_]+$/.test(value)))
+      if (ack.length > 50 || ack.some((value) => !/^(?:msg|wm)_[A-Za-z0-9_]+$/.test(value)))
         throw new ToolError('validation', 'Acknowledge at most 50 message IDs.');
       return ack.length
         ? write(runtime, 'agent.dispatches.messages.ack', { id: dispatchId, ack }, (w) =>

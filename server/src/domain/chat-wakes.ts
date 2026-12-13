@@ -43,6 +43,7 @@ const wakeTypes = new Set([
   'run.resume_ready',
   'run.check_in_overdue',
   'worker.updated',
+  'producer_note.added',
 ]);
 
 function eligibleType(w: WriteContext, input: EventInput): boolean {
@@ -279,6 +280,16 @@ export function projectWakeEvent(w: WriteContext, input: EventInput, cursor: num
   if (input.project_key && !projectHasHostedChat(w, input.project_key, state)) return;
   const epic = epicFor(w, input.item_id);
   if (!epic || (input.project_key && input.project_key !== epic.project)) return;
+  if (
+    input.type === 'producer_note.added' &&
+    w.actor.session_id &&
+    w.db.sqlite
+      .prepare(
+        "SELECT 1 FROM runs WHERE item_id = ? AND is_lead = 1 AND state IN ('open','needs_input','parked') AND session_id = ?",
+      )
+      .get(epic.id, w.actor.session_id)
+  )
+    return;
   if (
     epic.id === input.item_id &&
     ['run.ended', 'run.parked', 'run.finished_partly'].includes(input.type)
