@@ -1,0 +1,171 @@
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { addProject, declareNone, forceStatus, startDomain, type Domain } from '../us1-helpers.js';
+
+let d: Domain;
+beforeEach(() => {
+  d = startDomain({ seed: false });
+  addProject(d, 'GF');
+});
+afterEach(() => d.cleanup());
+
+function epic(title: string, project = 'GF', number?: number): string {
+  if (number) d.sql.prepare('UPDATE projects SET next_seq = ? WHERE key = ?').run(number, project);
+  const id = d.write(d.agent('codex', { label: 'fixture-producer' }), (w, s) =>
+    s.items.create(w, {
+      project,
+      type: 'Epic',
+      title,
+      priority: 2,
+      status: 'planning',
+      acceptance: ['The fixture is complete'],
+    }),
+  ).id;
+  declareNone(d, id);
+  forceStatus(d, id, 'ready');
+  return id;
+}
+
+function ticket(parent: string, project = 'GF'): string {
+  const id = d.write(d.agent('codex', { label: 'fixture-implementer' }), (w, s) =>
+    s.items.create(w, {
+      project,
+      type: 'Task',
+      title: 'Build the epic',
+      priority: 2,
+      status: 'planning',
+      epic: parent,
+      acceptance: ['The fixture is complete'],
+    }),
+  ).id;
+  declareNone(d, id);
+  forceStatus(d, id, 'ready');
+  return id;
+}
+
+function blocks(from: string, to: string): void {
+  const now = d.clock.now().toISOString();
+  d.sql
+    .prepare(
+      `INSERT INTO links (id,from_id,to_id,type,created_by,created_at,updated_at)
+       VALUES (?,?,?,'blocks','fixture',?,?)`,
+    )
+    .run(`lnk_${from}_${to}`, from, to, now, now);
+}
+
+function question(id: string, text: string): string {
+  const now = d.clock.now().toISOString();
+  const qid = `q_${id}`;
+  d.sql
+    .prepare(
+      'INSERT INTO questions (id,item_id,text,asked_by,created_at,updated_at) VALUES (?,?,?,?,?,?)',
+    )
+    .run(qid, id, text, 'fixture-producer', now, now);
+  return qid;
+}
+
+function releaseStep(id: string): void {
+  d.sql
+    .prepare('UPDATE items SET owner_steps = ? WHERE id = ?')
+    .run(
+      JSON.stringify([
+        {
+          kind: 'release_review',
+          target: 'production',
+          text: 'Release to production.',
+          source: 'declared',
+        },
+      ]),
+      id,
+    );
+}
+
+const headline = (id: string) => d.services.views.itemDetail(d.read(), { id }).headline;
+
+describe('DKT-490 epic headline from live records', () => {
+  it('follows GF-215 to the one question releasing two finished epics, then changes on the next read', () => {
+    const waiting = epic('Assets and tokens', 'GF', 215);
+    ticket(waiting);
+    const first = epic('Visual foundations', 'GF', 538);
+    const second = epic('Shell components', 'GF', 539);
+    blocks(first, waiting);
+    blocks(second, waiting);
+    releaseStep(first);
+    releaseStep(second);
+    const qid = question(first, 'Release GF-538 and GF-539 to production?');
+
+    const before = headline(waiting);
+    expect(before).toMatchObject({
+      verdict: 'needs_you',
+      verdict_word: 'Needs you',
+      state: 'gf215',
+      text: "Can't start until you release two finished epics.",
+      detail:
+        'GF-538 and GF-539 are built and need your go-ahead for production. One answer covers both.',
+      at_epic: first,
+      action: { label: 'Answer on GF-538', href: `/items/${first}`, primary: true },
+    });
+    const now = d.clock.now().toISOString();
+    d.sql
+      .prepare('UPDATE questions SET answer = ?, answered_at = ? WHERE id = ?')
+      .run('Release both', now, qid);
+    const after = headline(waiting);
+    expect(after?.verdict).toBe('waiting');
+    expect(after?.action).toBeUndefined();
+    expect(headline(first)?.verdict).not.toBe('needs_you');
+  });
+
+  it('terminates at a canceled epic, across projects, and at a loop', () => {
+    const source = epic('The source');
+    ticket(source);
+    const middle = epic('The middle');
+    const canceled = epic('Canceled holder');
+    blocks(canceled, middle);
+    blocks(middle, source);
+    forceStatus(d, canceled, 'canceled');
+    expect(headline(source)).toMatchObject({
+      verdict: 'stuck',
+      state: 'cancelled',
+      at_epic: canceled,
+    });
+
+    addProject(d, 'OTHER');
+    const foreign = epic('Foreign holder', 'OTHER');
+    const cross = epic('Cross-project waiter');
+    ticket(cross);
+    blocks(foreign, cross);
+    question(foreign, 'Choose the release?');
+    expect(headline(cross)).toMatchObject({ verdict: 'needs_you', at_epic: foreign });
+    expect(headline(cross)?.text).toContain(foreign);
+
+    const loopA = epic('Loop A');
+    const loopB = epic('Loop B');
+    ticket(loopA);
+    ticket(loopB);
+    blocks(loopA, loopB);
+    blocks(loopB, loopA);
+    expect(headline(loopA)).toMatchObject({ verdict: 'stuck', state: 'loop' });
+  });
+
+  it('keeps the reason for each blocker and sends one entry for every count', () => {
+    const waiting = epic('Waiting on two');
+    ticket(waiting);
+    const canceled = epic('Canceled holder');
+    const moving = epic('Moving holder');
+    blocks(canceled, waiting);
+    blocks(moving, waiting);
+    forceStatus(d, canceled, 'canceled');
+    forceStatus(d, moving, 'progress');
+    const detail = d.services.views.itemDetail(d.read(), { id: waiting });
+    expect(detail.epic_waits).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ epic: canceled, reason: 'Canceled.' }),
+        expect.objectContaining({ epic: moving, reason: expect.stringContaining('Being built:') }),
+      ]),
+    );
+    expect(detail.headline?.counts.later).toBe(detail.headline?.entries?.later.length);
+    expect(detail.headline?.counts.problems).toBe(detail.headline?.entries?.problems.length);
+    expect(detail.headline?.counts.waiting_epics).toBe(
+      detail.headline?.entries?.waiting_epics.length,
+    );
+  });
+});
