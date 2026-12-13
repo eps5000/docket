@@ -47,6 +47,7 @@ import { writeDefaultHandling } from '../../src/domain/overlap-policy.js';
 import { readContext } from '../../src/domain/contracts.js';
 import { OWNER_ACTOR } from '../../src/domain/write.js';
 import { hasDeclared } from '../../src/domain/shared-changes.js';
+import { seedFreshGithubSource } from './fresh-github-source.js';
 
 let h: ContractHarness | undefined;
 afterEach(async () => {
@@ -795,7 +796,7 @@ describe('overlaps at the claim (FR-160)', () => {
     expect((shared.body.overlaps as S[])[0]).toMatchObject({ state: 'open' });
   });
 
-  it('Run one after the other adds a merged blocks link from the item claimed first; the other is startable once it merges', async () => {
+  it('overlap sequence clears on a linked main merge before Done', async () => {
     const api = await overlapping();
     expectToolError(await h!.call('claim_lead', { id: 'RCP-17' }, h!.b), 'seam_conflict');
     const id = (sql().prepare('SELECT id FROM part_overlaps').get() as { id: string }).id;
@@ -826,7 +827,6 @@ describe('overlaps at the claim (FR-160)', () => {
     // RCP-17 is blocked by RCP-14 until it is merged.
     const blocked = expectValidation(await h!.call('claim_lead', { id: 'RCP-17' }, h!.b));
     expect(blocked.message).toContain('RCP-17 is blocked by RCP-14');
-    sql().prepare("UPDATE items SET status = 'done' WHERE id = 'RCP-14'").run();
     expect(
       items(await h!.call('search_items', { project: 'RCP', filter: 'ready_to_start' })),
     ).not.toContain('RCP-17');
@@ -841,7 +841,30 @@ describe('overlaps at the claim (FR-160)', () => {
     );
     expect(
       items(await h!.call('search_items', { project: 'RCP', filter: 'ready_to_start' })),
+    ).not.toContain('RCP-17');
+    seedFreshGithubSource(h!.server.runtime.db, CONTRACT_NOW.toISOString());
+    sql()
+      .prepare(
+        `INSERT INTO github_prs (id, repo, number, title, head_branch, state, draft, ci,
+           merged_sha, base_branch, default_branch, merged_at, opened_at, remote_updated_at,
+           created_at, updated_at)
+         VALUES ('example/repo#60', 'example/repo', 60, 'Overlap holder', 'holder', 'merged', 0,
+           'passed', ?, 'main', 'main', ?, ?, ?, ?, ?)`,
+      )
+      .run('a'.repeat(40), ...Array(5).fill(CONTRACT_NOW.toISOString()));
+    sql()
+      .prepare(
+        `INSERT INTO github_pr_links (id, pr_id, item_id, kind, created_at, updated_at)
+         VALUES ('example/repo#60|RCP-14', 'example/repo#60', 'RCP-14', 'primary', ?, ?)`,
+      )
+      .run(CONTRACT_NOW.toISOString(), CONTRACT_NOW.toISOString());
+    expect(
+      items(await h!.call('search_items', { project: 'RCP', filter: 'ready_to_start' })),
     ).toContain('RCP-17');
+    expect(
+      (sql().prepare("SELECT status FROM items WHERE id = 'RCP-14'").get() as { status: string })
+        .status,
+    ).toBe('progress');
     expectOk(await h!.call('claim_lead', { id: 'RCP-17' }, h!.b));
   });
 
