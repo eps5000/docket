@@ -391,8 +391,9 @@ describe('DKT-413 worker supervision', () => {
 
   it('a late alive heartbeat cannot erase a terminal end report or hold its lead', () => {
     worker('dp_first', { process: 'alive' });
-    server.runtime.write.run({ actor: SYSTEM_ACTOR, operation: 'test.terminal-end', args: {} }, (w) =>
-      dispatchesService.end(w, 'dp_first', token, { outcome: 'failed', reason: 'Exited' }),
+    server.runtime.write.run(
+      { actor: SYSTEM_ACTOR, operation: 'test.terminal-end', args: {} },
+      (w) => dispatchesService.end(w, 'dp_first', token, { outcome: 'failed', reason: 'Exited' }),
     );
     const endedObservation = row().state_observed_at;
     server.clock.advance(30_000);
@@ -410,13 +411,19 @@ describe('DKT-413 worker supervision', () => {
     'a post-end run signal %i ms later gets a finite grace without another dead report',
     (delay) => {
       worker('dp_first', { process: 'alive' });
-      server.runtime.write.run({ actor: SYSTEM_ACTOR, operation: 'test.terminal-end', args: {} }, (w) =>
-        dispatchesService.end(w, 'dp_first', token, { outcome: 'failed', reason: 'Exited' }),
+      server.runtime.write.run(
+        { actor: SYSTEM_ACTOR, operation: 'test.terminal-end', args: {} },
+        (w) => dispatchesService.end(w, 'dp_first', token, { outcome: 'failed', reason: 'Exited' }),
       );
       server.clock.advance(delay);
-      server.runtime.services.runs.recordSignal(readContext(server.runtime.db, SYSTEM_ACTOR, now()), {
-        run_id: 'run_worker', kind: 'session', session_id: null,
-      });
+      server.runtime.services.runs.recordSignal(
+        readContext(server.runtime.db, SYSTEM_ACTOR, now()),
+        {
+          run_id: 'run_worker',
+          kind: 'session',
+          session_id: null,
+        },
+      );
       server.clock.advance(121_000);
       pass();
       expect(run().state).toBe('interrupted');
@@ -466,6 +473,15 @@ describe('DKT-413 worker supervision', () => {
         "UPDATE runs SET last_signal_at = ?, last_signal_kind = 'session' WHERE id = 'run_worker'",
       )
       .run(now());
+    server.clock.advance(2 * 60_000);
+    pass();
+    expect(row().state).toBe('stalled');
+  });
+
+  it('repeated live heartbeats do not hide 30 minutes without output or Docket activity', () => {
+    worker('dp_first', { process: 'alive' });
+    server.clock.advance(29 * 60_000);
+    heartbeat('alive', 'running');
     server.clock.advance(2 * 60_000);
     pass();
     expect(row().state).toBe('stalled');
@@ -533,8 +549,9 @@ describe('DKT-413 worker supervision', () => {
     'restarts the working silence clock after %s resumes',
     (pausedState) => {
       worker('dp_first', { process: 'alive' });
-      server.runtime.write.run({ actor: SYSTEM_ACTOR, operation: 'test.pause-worker', args: {} }, (w) =>
-        dispatchesService.state(w, 'dp_first', token, pausedState),
+      server.runtime.write.run(
+        { actor: SYSTEM_ACTOR, operation: 'test.pause-worker', args: {} },
+        (w) => dispatchesService.state(w, 'dp_first', token, pausedState),
       );
       if (pausedState === 'parked')
         sql().prepare("UPDATE runs SET state = 'parked' WHERE id = 'run_worker'").run();
@@ -542,12 +559,18 @@ describe('DKT-413 worker supervision', () => {
       heartbeat('alive', pausedState === 'parked' ? 'parked' : 'running');
       if (pausedState === 'parked')
         sql().prepare("UPDATE runs SET state = 'open' WHERE id = 'run_worker'").run();
-      server.runtime.write.run({ actor: SYSTEM_ACTOR, operation: 'test.resume-worker', args: {} }, (w) =>
-        dispatchesService.state(w, 'dp_first', token, 'working'),
+      server.runtime.write.run(
+        { actor: SYSTEM_ACTOR, operation: 'test.resume-worker', args: {} },
+        (w) => dispatchesService.state(w, 'dp_first', token, 'working'),
       );
       pass();
       expect(row().state).toBe('working');
-      expect(events('worker.updated').filter((event) => event.summary.includes('stalled'))).toHaveLength(0);
+      expect(
+        events('worker.updated').filter((event) => event.summary.includes('stalled')),
+      ).toHaveLength(0);
+      server.clock.advance(30 * 60_000);
+      pass();
+      expect(row().state).toBe('stalled');
     },
   );
 

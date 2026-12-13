@@ -12,10 +12,10 @@ type Worker = {
   item_id: string;
   run_id: string | null;
   state: string;
-  reason: string;
   turn_state: string | null;
   process_state: string | null;
   state_observed_at: string | null;
+  end_outcome: string | null;
   last_output_at: string | null;
   last_write_at: string | null;
   created_at: string;
@@ -58,10 +58,10 @@ export function superviseWorkers(
 } {
   const rows = w.db.sqlite
     .prepare(
-      `SELECT d.id,d.project_key,d.item_id,d.run_id,d.state,d.reason,d.turn_state,
-              d.process_state,d.state_observed_at,
+      `SELECT d.id,d.project_key,d.item_id,d.run_id,d.state,d.turn_state,
+              d.process_state,d.state_observed_at,d.end_outcome,
               d.last_output_at,d.last_write_at,d.created_at,d.restarts,
-              (SELECT MIN(s.started_at) FROM worker_sessions s WHERE s.dispatch_id = d.id)
+              (SELECT MAX(s.started_at) FROM worker_sessions s WHERE s.dispatch_id = d.id)
                 AS activity_started_at,
               r.state AS run_state,r.workspace AS run_workspace,
               r.last_signal_at AS run_last_signal_at,
@@ -73,22 +73,29 @@ export function superviseWorkers(
   const lost: string[] = [];
   const stalled: string[] = [];
   for (const worker of rows) {
+    const terminalGraceAt =
+      worker.end_outcome !== null &&
+      worker.run_last_signal_at &&
+      (!worker.state_observed_at || worker.run_last_signal_at > worker.state_observed_at)
+        ? worker.run_last_signal_at
+        : worker.state_observed_at;
     if (
       (worker.process_state === 'exited' || worker.process_state === 'unreachable') &&
-      age(w.now, worker.state_observed_at) >= LOST_GRACE_MS
+      age(w.now, terminalGraceAt) >= LOST_GRACE_MS
     ) {
       // Park deliberately closes a worker process without releasing its run.
       if (worker.state === 'parked' || worker.run_state === 'parked') continue;
       // A later Docket signal is live evidence. The runner must resolve its
       // old dead observation before any release can follow.
       if (
+        worker.end_outcome === null &&
         worker.run_state &&
         ['open', 'needs_input'].includes(worker.run_state) &&
         worker.run_last_signal_at &&
         worker.run_last_signal_at >= worker.state_observed_at!
       )
         continue;
-      const evidence = `${worker.process_state} reported at ${worker.state_observed_at}; no later live worker signal for 2 minutes`;
+      const evidence = `${worker.process_state} reported at ${worker.state_observed_at}; grace after latest evidence ${terminalGraceAt}`;
       let release = !worker.run_id;
       if (worker.run_id) {
         const item = w.db.sqlite
@@ -143,7 +150,14 @@ export function superviseWorkers(
         ? Date.parse(worker.run_last_signal_at)
         : 0,
     );
-    if (worker.state === 'working' && Date.parse(w.now) - lastActivity >= STALL_MS) {
+    const workingSince =
+      worker.state === 'working' && worker.state_observed_at
+        ? Date.parse(worker.state_observed_at)
+        : 0;
+    if (
+      worker.state === 'working' &&
+      Date.parse(w.now) - Math.max(lastActivity, workingSince) >= STALL_MS
+    ) {
       w.update('dispatches', worker.id, {
         state: 'stalled',
         reason: 'No output or Docket write for 30 minutes',

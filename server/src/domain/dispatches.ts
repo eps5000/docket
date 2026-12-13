@@ -467,6 +467,10 @@ export const dispatchesService = {
           const before = claimed(read(w), observation.dispatch_id, observation.lease_token, true);
           if (before.runner_id !== input.runner_id)
             throw new ToolError('forbidden', 'This runner does not hold the dispatch.');
+          // /end is terminal evidence. A late host heartbeat cannot revive its
+          // process observation, restart loss grace, or renew its claim.
+          if (before.end_outcome !== null)
+            return { dispatch_id: before.id, accepted: true, lease_until: before.lease_until };
           const until = new Date(Date.parse(w.now) + LEASE_MS).toISOString();
           const hostWrite = observation.last_write_at
             ? laterOrNow(observation.last_write_at, w.now)
@@ -481,8 +485,10 @@ export const dispatchesService = {
             process_state: observation.process_state,
             turn_state: observation.turn_state,
             state_observed_at:
-              observation.process_state === 'alive' ||
               before.process_state !== observation.process_state ||
+              (before.state === 'stalled' &&
+                before.turn_state === 'idle' &&
+                observation.turn_state === 'running') ||
               ((observation.process_state === 'exited' ||
                 observation.process_state === 'unreachable') &&
                 before.run_id &&
