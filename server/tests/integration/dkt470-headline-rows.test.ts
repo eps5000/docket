@@ -92,6 +92,12 @@ describe('DKT-498 epic owner rows', () => {
       '/items/TST-1',
       '/items/TST-4?tab=details',
     ]);
+    expect(result.owner_rows.map((x) => x.action.label)).toEqual([
+      'Open review',
+      'Answer',
+      'Answer',
+      'Review',
+    ]);
     expect(result.counts.later).toBe(1);
     expect(result.owner_rows.every((x) => !x.text.includes('Install later'))).toBe(true);
     expect(
@@ -102,6 +108,33 @@ describe('DKT-498 epic owner rows', () => {
         waitingEpics: [],
       }).owner_rows.some((x) => x.target === 'TST-2'),
     ).toBe(false);
+  });
+
+  it('uses the review request and estimate in the prototype row wording', () => {
+    const result = buildEpicHeadlineRows({
+      epicId: 'TST-100',
+      rollup: rollup([row('packet', 'TST-3', 'Review packet ready · round 1')]),
+      problems: [],
+      waitingEpics: [],
+      packetByItem: new Map([
+        [
+          'TST-3',
+          {
+            judgments: ['Try the chat page.', 'Check keyboard navigation.'],
+            to_verify: 2,
+            estimate: '10 min',
+          },
+        ],
+      ]),
+    });
+    expect(result.owner_rows).toEqual([
+      {
+        target: 'TST-3',
+        text: 'Try the chat page: 2 things to check, about 10 minutes',
+        action: { label: 'Open review', href: '/review/TST-3' },
+        tickets: 1,
+      },
+    ]);
   });
 
   it('counts only distinct live problems and waiting epics, with no zero entries', () => {
