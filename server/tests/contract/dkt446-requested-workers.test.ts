@@ -4,6 +4,7 @@ import { expectOk, startHarness, type ContractHarness } from './harness.js';
 import { readWorkers } from '../../src/domain/dispatcher.js';
 import { dispatchesService } from '../../src/domain/dispatches.js';
 import { endChildrenForPlanningReset } from '../../src/domain/runs.js';
+import { endChildrenForParent } from '../../src/domain/run-children.js';
 
 let h: ContractHarness | undefined;
 afterEach(async () => {
@@ -79,6 +80,22 @@ describe('DKT-446 producer requested workers', () => {
         });
       },
     );
+    expect(rows(db)[0]?.state).toBe('ended');
+  });
+
+  it('closes a requested child dispatch when its parent lead ends', async () => {
+    const { db, parent } = await setup();
+    const child = expectOk(
+      await h!.call('start_run', { id: 'RCP-1', parent_run_id: parent, dispatch: 'verifier' }),
+    ).structured.run_id as string;
+    h!.server.runtime.write.run(
+      { actor: { kind: 'owner', client: null, label: null }, operation: 'test.parent-end', args: {} },
+      (w) => {
+        w.update('runs', parent, { state: 'interrupted', end_reason: 'released' });
+        endChildrenForParent(w, parent);
+      },
+    );
+    expect(db.sqlite.prepare('SELECT state FROM runs WHERE id = ?').get(child)).toEqual({ state: 'interrupted' });
     expect(rows(db)[0]?.state).toBe('ended');
   });
 
