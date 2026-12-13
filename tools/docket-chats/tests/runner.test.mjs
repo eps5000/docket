@@ -342,21 +342,21 @@ test('reused ACP agent restores its normal mode when access changes from read to
   await h.runner.runOnce();
   await h.runner.runOnce();
   const events = (await readFile(h.events, 'utf8')).trim().split('\n').map(JSON.parse);
-  assert.equal(events.filter((event) => event.event === 'load').length, 1);
+  assert.equal(events.filter((event) => event.event === 'resume').length, 1);
   assert.deepEqual(
     events.filter((event) => event.event === 'mode').map((event) => event.modeId),
     ['read-only', 'agent'],
   );
 });
 
-test('claimed turns use ACP new/load, stream bounded posts, usage, and idle close', async (t) => {
+test('claimed turns use ACP new/resume, stream bounded posts, usage, and idle close', async (t) => {
   const h = await harness(t);
   await h.runner.runOnce();
   await h.runner.runOnce();
   const events = (await readFile(h.events, 'utf8')).trim().split('\n').map(JSON.parse);
   assert.equal(events.filter((e) => e.event === 'initialize').length, 1);
   assert.equal(events.filter((e) => e.event === 'new').length, 1);
-  assert.equal(events.filter((e) => e.event === 'load').length, 1);
+  assert.equal(events.filter((e) => e.event === 'resume').length, 1);
   assert.equal(events.find((e) => e.event === 'new').mcpServers[0].name, 'docket');
   assert.equal(events.find((e) => e.event === 'initialize').cwd, h.root);
   const outputs = h.posts.filter((p) => p.path?.endsWith('/output'));

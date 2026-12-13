@@ -18,7 +18,10 @@ app.onRequest(methods.agent.initialize, async () => {
   record({ event: 'initialize', cwd: process.cwd(), pid: process.pid });
   return {
     protocolVersion: 1,
-    agentCapabilities: { loadSession: true },
+    agentCapabilities: {
+      loadSession: true,
+      ...(process.env.FAKE_ACP_NO_RESUME === '1' ? {} : { sessionCapabilities: { resume: {} } }),
+    },
     agentInfo: { name: 'fake-agent', version: 'test-1' },
     authMethods: [],
   };
@@ -46,6 +49,18 @@ app.onRequest(methods.agent.session.setMode, async ({ params }) => {
 app.onRequest(methods.agent.session.load, async ({ params, client }) => {
   record({ event: 'load', sessionId: params.sessionId });
   loaded = true;
+  if (process.env.FAKE_ACP_CONTINUOUS_LOAD_REPLAY === '1') {
+    const timer = setInterval(() => {
+      client.notify(methods.client.session.update, {
+        sessionId: params.sessionId,
+        update: {
+          sessionUpdate: 'agent_message_chunk',
+          content: { type: 'text', text: 'CONTINUOUS HISTORY' },
+        },
+      });
+    }, 10);
+    timer.unref();
+  }
   if (process.env.FAKE_ACP_REPLAY_ON_LOAD === '1') {
     await client.notify(methods.client.session.update, {
       sessionId: params.sessionId,
@@ -79,6 +94,11 @@ app.onRequest(methods.agent.session.load, async ({ params, client }) => {
     }, 125);
   }
   return {};
+});
+app.onRequest(methods.agent.session.resume, async ({ params }) => {
+  record({ event: 'resume', sessionId: params.sessionId });
+  loaded = true;
+  return { sessionId: params.sessionId };
 });
 app.onRequest(methods.agent.session.prompt, async ({ params, client }) => {
   record({ event: 'prompt', prompt: params.prompt });

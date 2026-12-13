@@ -23,12 +23,11 @@ export function resolveAgentCommand(
 
 function plainUpdate(update) {
   if (update.sessionUpdate === 'agent_message_chunk' && update.content?.type === 'text')
-    return { text: update.content.text, messageId: update.messageId };
+    return { text: update.content.text };
   if (update.sessionUpdate === 'tool_call')
     return {
       text: `\nused tool ${String(update.name || 'tool').replace(/[\r\n]/g, ' ')}\n`,
       kind: 'line',
-      toolCallId: update.toolCallId,
     };
   if (update.sessionUpdate === 'usage_update') return { usage: { cost: update.cost ?? null } };
   return null;
@@ -172,6 +171,12 @@ export async function startAgent(config, cwd, onUpdate, permissionPolicy = () =>
     },
     async loadSession(params) {
       return connection.agent.request(methods.agent.session.load, params, {
+        cancellationSignal: AbortSignal.timeout(30_000),
+        stopWaitingOnCancel: true,
+      });
+    },
+    async resumeSession(params) {
+      return connection.agent.request(methods.agent.session.resume, params, {
         cancellationSignal: AbortSignal.timeout(30_000),
         stopWaitingOnCancel: true,
       });
