@@ -103,34 +103,43 @@ function retainLatest(previous: ChatRead | undefined, next: ChatRead): ChatRead 
 }
 
 const StoredMessageContext = createContext(new Map<string, Message>());
-const ToolGroupsContext = createContext(new Map<string, Message[]>());
+type LineBlock = { kind: 'tools'; lines: string[] } | { kind: 'text'; text: string };
+const LineBlocksContext = createContext(new Map<string, LineBlock[]>());
 
-function isToolLine(message: Message): boolean {
-  return message.kind === 'line' && message.body.startsWith('used tool ');
+function isToolLine(line: string): boolean {
+  return line.startsWith('used tool ') || line === 'used a tool';
 }
 
-/** Collapse only adjacent tool lines in the same turn; the stored messages stay intact. */
-function groupToolLines(messages: Message[]): {
-  visible: Message[];
-  groups: Map<string, Message[]>;
-} {
-  const visible: Message[] = [];
-  const groups = new Map<string, Message[]>();
+/** Split runner-written line messages for display without changing stored messages. */
+function groupToolLines(messages: Message[]): Map<string, LineBlock[]> {
+  const blocks = new Map<string, LineBlock[]>();
+  let prior: { turn: string | null; block: Extract<LineBlock, { kind: 'tools' }> } | null = null;
   for (const message of messages) {
-    const previous = visible.at(-1);
-    if (
-      isToolLine(message) &&
-      previous &&
-      isToolLine(previous) &&
-      previous.turn_id === message.turn_id
-    ) {
-      groups.get(previous.id)!.push(message);
-    } else {
-      visible.push(message);
-      if (isToolLine(message)) groups.set(message.id, [message]);
+    if (message.kind !== 'line') {
+      prior = null;
+      continue;
+    }
+    const own: LineBlock[] = [];
+    blocks.set(message.id, own);
+    for (const line of message.body
+      .split(/\r?\n/)
+      .map((part) => part.trim())
+      .filter(Boolean)) {
+      if (isToolLine(line)) {
+        if (prior && prior.turn === message.turn_id && message.turn_id) {
+          prior.block.lines.push(line);
+        } else {
+          const block: Extract<LineBlock, { kind: 'tools' }> = { kind: 'tools', lines: [line] };
+          own.push(block);
+          prior = { turn: message.turn_id, block };
+        }
+      } else {
+        own.push({ kind: 'text', text: line });
+        prior = null;
+      }
     }
   }
-  return { visible, groups };
+  return blocks;
 }
 const RecordCardsContext = createContext<{
   byMessage: Map<string, ChatCard[]>;
@@ -175,7 +184,8 @@ function ChatMessageRow() {
   const id = useAuiState((state) => state.message.id);
   const role = useAuiState((state) => state.message.role);
   const stored = useContext(StoredMessageContext).get(id);
-  const toolGroup = useContext(ToolGroupsContext).get(id);
+  const lineBlocks = useContext(LineBlocksContext);
+  const blocks = lineBlocks.get(id);
   const records = useContext(RecordCardsContext);
   const chatRole =
     stored?.turn_role && ['advisor', 'planner', 'producer'].includes(stored.turn_role)
@@ -197,43 +207,50 @@ function ChatMessageRow() {
     stored.turn_id &&
     stored.id === stored.turn_first_agent_message_id;
   const trigger = firstAgentMessage ? turnTrigger(stored.turn_trigger_json) : null;
-  const finalAgentMessage =
-    stored?.author === 'agent' &&
-    stored.kind === 'text' &&
-    stored.turn_id &&
-    stored.turn_ended_at &&
-    !records?.messages.some(
-      (other) =>
-        other.id !== stored.id &&
-        other.author === 'agent' &&
-        other.kind === 'text' &&
-        other.turn_id === stored.turn_id &&
-        (other.created_at > stored.created_at ||
-          (other.created_at === stored.created_at && other.id > stored.id)),
-    );
+  const turnMessages = records?.messages.filter(
+    (other) => other.author === 'agent' && other.turn_id && other.turn_id === stored?.turn_id,
+  );
+  const footerTarget =
+    turnMessages?.filter((other) => other.kind === 'text').at(-1) ??
+    turnMessages
+      ?.filter((other) => other.kind === 'line' && lineBlocks.get(other.id)?.length)
+      .at(-1);
+  const footerSource = [...(turnMessages ?? [])].reverse().find((other) => other.turn_ended_at);
+  const finalAgentMessage = stored?.id === footerTarget?.id && !!footerSource;
   let usage: {
     used?: number;
     input_tokens?: number;
     output_tokens?: number;
     cost_usd?: number | null;
   } | null = null;
-  if (finalAgentMessage && stored?.turn_usage_json) {
+  if (finalAgentMessage && footerSource?.turn_usage_json) {
     try {
-      usage = JSON.parse(stored.turn_usage_json) as typeof usage;
+      usage = JSON.parse(footerSource.turn_usage_json) as typeof usage;
     } catch {
       /* Stored older turns may have no usage. */
     }
   }
   const duration =
-    stored?.turn_started_at && stored.turn_ended_at
+    footerSource?.turn_started_at && footerSource.turn_ended_at
       ? Math.max(
           0,
           Math.round(
-            (Date.parse(stored.turn_ended_at) - Date.parse(stored.turn_started_at)) / 1000,
+            (Date.parse(footerSource.turn_ended_at) - Date.parse(footerSource.turn_started_at)) /
+              1000,
           ),
         )
       : null;
-  if (toolGroup || stored?.kind === 'line') {
+  const footer = finalAgentMessage && (
+    <p className="chat-turn-footer">
+      {footerSource?.turn_agent ?? 'Agent'}
+      {footerSource?.turn_model ? ` · ${footerSource.turn_model}` : ''}
+      {' · '}
+      {formatTurnUsage(usage, footerSource?.turn_cost_usd)}
+      {duration != null && Number.isFinite(duration) ? ` · ${duration} s` : ''}
+    </p>
+  );
+  if (stored?.kind === 'line') {
+    if (!blocks?.length) return null;
     return (
       <MessagePrimitive.Root
         id={`chat-message-${id}`}
@@ -241,18 +258,21 @@ function ChatMessageRow() {
         data-message-id={id}
       >
         {trigger && <span className="chat-message-trigger">{trigger}</span>}
-        {toolGroup ? (
-          <details className="chat-tool-group">
-            <summary>{`Used ${toolGroup.length} ${toolGroup.length === 1 ? 'tool' : 'tools'}`}</summary>
-            <ul>
-              {toolGroup.map((line) => (
-                <li key={line.id}>{line.body}</li>
-              ))}
-            </ul>
-          </details>
-        ) : (
-          <span>{stored?.body}</span>
+        {blocks.map((block, index) =>
+          block.kind === 'tools' ? (
+            <details className="chat-tool-group" key={index}>
+              <summary>{`Used ${block.lines.length} ${block.lines.length === 1 ? 'tool' : 'tools'}`}</summary>
+              <ul>
+                {block.lines.map((line, lineIndex) => (
+                  <li key={lineIndex}>{line}</li>
+                ))}
+              </ul>
+            </details>
+          ) : (
+            <span key={index}>{block.text}</span>
+          ),
         )}
+        {footer}
       </MessagePrimitive.Root>
     );
   }
@@ -281,15 +301,7 @@ function ChatMessageRow() {
       ) : (
         <MessagePrimitive.Parts />
       )}
-      {finalAgentMessage && (
-        <p className="chat-turn-footer">
-          {stored?.turn_agent ?? 'Agent'}
-          {stored?.turn_model ? ` · ${stored.turn_model}` : ''}
-          {' · '}
-          {formatTurnUsage(usage, stored?.turn_cost_usd)}
-          {duration != null && Number.isFinite(duration) ? ` · ${duration} s` : ''}
-        </p>
-      )}
+      {footer}
       {records && (
         <ChatCards
           cards={records.byMessage.get(id) ?? []}
@@ -372,6 +384,7 @@ export function ChatThread({ read, readOnly = false }: { read: ChatRead; readOnl
   const [older, setOlder] = useState<Message[]>([]);
   const [extraCards, setExtraCards] = useState<ChatCard[]>([]);
   const [cardCursor, setCardCursor] = useState<number | null | undefined>();
+  const [loadedCardPages, setLoadedCardPages] = useState(0);
   const [loadingCards, setLoadingCards] = useState(false);
   const reconciledCardRead = useRef<ChatRead | null>(null);
   const [cursor, setCursor] = useState<string | null | undefined>();
@@ -428,6 +441,7 @@ export function ChatThread({ read, readOnly = false }: { read: ChatRead; readOnl
     // DKT-424 orders by created_at DESC, id DESC; the transcript is ascending.
     return [...byId.values()].sort(compareMessages);
   }, [older, read.messages]);
+  const lineBlocks = useMemo(() => groupToolLines(messages), [messages]);
   const cards = useMemo(() => {
     const byRecord = new Map<string, ChatCard>();
     for (const card of [...extraCards, ...(read.cards ?? [])])
@@ -446,15 +460,19 @@ export function ChatThread({ read, readOnly = false }: { read: ChatRead; readOnl
             message.author === 'agent' &&
             message.kind === 'text',
         );
+      const visible = (message: Message) =>
+        message.kind !== 'line' || Boolean(lineBlocks.get(message.id)?.length);
       const attachment =
         agentMessage ??
-        messages.find((message) => message.id === card.source_message_id) ??
-        [...messages].reverse().find((message) => message.turn_id === card.turn_id);
+        messages.find((message) => message.id === card.source_message_id && visible(message)) ??
+        [...messages]
+          .reverse()
+          .find((message) => message.turn_id === card.turn_id && visible(message));
       if (attachment) byMessage.set(attachment.id, [...(byMessage.get(attachment.id) ?? []), card]);
       else orphan.push(card);
     }
     return { byMessage, orphan };
-  }, [cards, messages]);
+  }, [cards, lineBlocks, messages]);
   useEffect(() => {
     if (!status?.unread_count || !status.latest_agent_message_id) return;
     // The status read can race ahead of the transcript read. Only a reply
@@ -533,23 +551,18 @@ export function ChatThread({ read, readOnly = false }: { read: ChatRead; readOnl
     () => new Map(messages.map((message) => [message.id, message])),
     [messages],
   );
-  const toolLines = useMemo(() => groupToolLines(messages), [messages]);
   const role =
     chat.scope === 'advisor' ? 'advisor' : chat.role === 'producer' ? 'producer' : 'planner';
   const workingAgents = status?.runner?.agents ?? [];
   const defaultAgent = status?.default_agent;
   const selectedAgent =
     chosenAgent ??
-    (chat.agent ||
-      (workingAgents.some(
-        (agent) =>
-          agent.name === defaultAgent &&
-          ['configured', 'ready', 'auth_unknown'].includes(agent.state),
-      )
-        ? defaultAgent
-        : workingAgents.find((agent) =>
-            ['configured', 'ready', 'auth_unknown'].includes(agent.state),
-          )?.name)) ??
+    chat.agent ??
+    defaultAgent ??
+    (chat.status === 'empty'
+      ? workingAgents.find((agent) => ['configured', 'ready', 'auth_unknown'].includes(agent.state))
+          ?.name
+      : null) ??
     '';
 
   const refreshConflict = useCallback(
@@ -701,7 +714,8 @@ export function ChatThread({ read, readOnly = false }: { read: ChatRead; readOnl
       });
       setExtraCards((current) => [...current, ...page.cards]);
       setCardCursor(page.cards_next_after);
-      if (page.cards_next_after === null) reconciledCardRead.current = read;
+      setLoadedCardPages((count) => count + 1);
+      reconciledCardRead.current = read;
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Could not load more records.');
     } finally {
@@ -709,27 +723,58 @@ export function ChatThread({ read, readOnly = false }: { read: ChatRead; readOnl
     }
   };
   useEffect(() => {
-    if (cardCursor !== null || loadingCards || reconciledCardRead.current === read) return;
+    if (!loadedCardPages || reconciledCardRead.current === read) return;
     reconciledCardRead.current = read;
-    const newest = cards.at(-1)?.event_seq ?? 0;
     setLoadingCards(true);
-    void apiClient['chats.messages']({
-      params: { id: chat.id },
-      query: { cards_after: newest },
-    })
-      .then((page) => {
-        setExtraCards((current) => [...current, ...page.cards]);
-        setCardCursor(page.cards_next_after);
-      })
+    let cancelled = false;
+    const refresh = async () => {
+      const refreshed: ChatCard[] = [];
+      let after = read.cards_next_after;
+      for (let pageIndex = 0; pageIndex < loadedCardPages && after; pageIndex++) {
+        const page = await apiClient['chats.messages']({
+          params: { id: chat.id },
+          query: { cards_after: after },
+        });
+        refreshed.push(...page.cards);
+        after = page.cards_next_after;
+      }
+      if (cardCursor === null && read.cards_next_after) {
+        // The loaded pages can change in place, while new records can arrive
+        // beyond the last one already shown.
+        const newest = cards.at(-1)?.event_seq ?? 0;
+        const page = await apiClient['chats.messages']({
+          params: { id: chat.id },
+          query: { cards_after: newest },
+        });
+        refreshed.push(...page.cards);
+        after = page.cards_next_after;
+      }
+      if (!cancelled) {
+        setExtraCards((current) => {
+          if (!read.cards_next_after) return [];
+          const byRecord = new Map<string, ChatCard>();
+          for (const card of [...current, ...refreshed])
+            byRecord.set(`${card.turn_id}:${card.kind}:${card.record_id}`, card);
+          return [...byRecord.values()];
+        });
+        setCardCursor(after);
+      }
+    };
+    void refresh()
       .catch((cause: unknown) => {
-        setError(cause instanceof Error ? cause.message : 'Could not load more records.');
-        setCardCursor(newest);
+        if (!cancelled)
+          setError(cause instanceof Error ? cause.message : 'Could not refresh records.');
       })
-      .finally(() => setLoadingCards(false));
-  }, [cardCursor, cards, chat.id, loadingCards, read]);
+      .finally(() => {
+        if (!cancelled) setLoadingCards(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [cardCursor, cards, chat.id, loadedCardPages, read]);
 
   const runtime = useExternalStoreRuntime<Message>({
-    messages: toolLines.visible,
+    messages,
     convertMessage,
     isRunning: running,
     isDisabled: closed,
@@ -779,9 +824,26 @@ export function ChatThread({ read, readOnly = false }: { read: ChatRead; readOnl
     setPending(true);
     setError(null);
     try {
+      let version = currentVersion;
+      if (!chat.agent && selectedAgent) {
+        const selected = await apiClient['chats.selectAgent']({
+          params: { id: chat.id },
+          body: {
+            agent: selectedAgent,
+            expected_version: version,
+            idempotency_key: crypto.randomUUID(),
+          },
+        });
+        version = selected.chat.version;
+        client.setQueryData<ChatRead>(queryKeys.chat(chat.id), (current) =>
+          current && current.chat.version <= selected.chat.version
+            ? { ...current, chat: selected.chat }
+            : current,
+        );
+      }
       await apiClient['chats.retry']({
         params: { id: chat.id, turn },
-        body: { expected_version: currentVersion, idempotency_key: crypto.randomUUID() },
+        body: { expected_version: version, idempotency_key: crypto.randomUUID() },
       });
       await Promise.all([
         client.invalidateQueries({ queryKey: queryKeys.chat(chat.id) }),
@@ -801,7 +863,7 @@ export function ChatThread({ read, readOnly = false }: { read: ChatRead; readOnl
   return (
     <AssistantRuntimeProvider runtime={runtime}>
       <StoredMessageContext.Provider value={messageById}>
-        <ToolGroupsContext.Provider value={toolLines.groups}>
+        <LineBlocksContext.Provider value={lineBlocks}>
           <RecordCardsContext.Provider value={{ ...recordPlacement, messages, chat, target }}>
             <section
               ref={viewRef}
@@ -895,7 +957,7 @@ export function ChatThread({ read, readOnly = false }: { read: ChatRead; readOnl
               </ThreadPrimitive.Root>
             </section>
           </RecordCardsContext.Provider>
-        </ToolGroupsContext.Provider>
+        </LineBlocksContext.Provider>
       </StoredMessageContext.Provider>
     </AssistantRuntimeProvider>
   );

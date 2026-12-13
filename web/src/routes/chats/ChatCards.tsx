@@ -89,8 +89,11 @@ function ChatCardRow({
         {state && (
           <span className="chat-record-state">
             {state}
-            {card.state === 'answered' && card.answer ? `: ${card.answer}` : ''}
+            {card.state === 'answered' && card.answer ? ':' : ''}
           </span>
+        )}
+        {card.state === 'answered' && card.answer && (
+          <span className="chat-record-answer">{card.answer}</span>
         )}
         <Link to={card.href} className="chat-record-title">
           {card.title}

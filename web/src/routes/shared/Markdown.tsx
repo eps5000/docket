@@ -43,12 +43,14 @@ export function Markdown({
   chat?: boolean;
 }) {
   const html = useMemo(() => renderMarkdown(text, chat), [text, chat]);
+  const scrollableTable = chat && html.includes('<table>');
   return (
     <div
       className="md"
       data-markdown=""
-      aria-label={label}
-      role={label ? 'region' : undefined}
+      aria-label={label ?? (scrollableTable ? 'Reply table' : undefined)}
+      role={label || scrollableTable ? 'region' : undefined}
+      tabIndex={scrollableTable ? 0 : undefined}
       dangerouslySetInnerHTML={{ __html: html }}
     />
   );

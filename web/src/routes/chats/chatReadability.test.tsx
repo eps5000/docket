@@ -119,7 +119,13 @@ const tool = (title?: string) => plainUpdate({ sessionUpdate: 'tool_call', title
 it('groups actual runner calls across messages and within a message while preserving other lines', async () => {
   show([
     message('cm_1', 'agent', 'line', tool('Read file'), 1),
-    message('cm_2', 'agent', 'line', `${tool('Get context')}${tool()}\nSwitching to Codex while Claude is usage limited\n${tool('Heartbeat')}`, 2),
+    message(
+      'cm_2',
+      'agent',
+      'line',
+      `${tool('Get context')}${tool()}\nSwitching to Codex while Claude is usage limited\n${tool('Heartbeat')}`,
+      2,
+    ),
     message('cm_3', 'agent', 'text', 'Done.', 3),
   ]);
   await screen.findByText('Done.');
@@ -130,18 +136,33 @@ it('groups actual runner calls across messages and within a message while preser
 
 it('shows the real default on a started chat even when it is signed out, or no selection without a default', async () => {
   api.status.mockResolvedValue({
-    chat, unread_count: 0, latest_agent_message_id: null, default_agent: 'Codex',
-    runner: { version: 'test', last_seen_at: new Date().toISOString(), agents: [
-      { name: 'Claude', state: 'ready' }, { name: 'Codex', state: 'signed_out' },
-    ] },
+    chat,
+    unread_count: 0,
+    latest_agent_message_id: null,
+    default_agent: 'Codex',
+    runner: {
+      version: 'test',
+      last_seen_at: new Date().toISOString(),
+      agents: [
+        { name: 'Claude', state: 'ready' },
+        { name: 'Codex', state: 'signed_out' },
+      ],
+    },
   });
   show([message('cm_1', 'agent', 'text', 'Started.', 1)]);
   const picker = await screen.findByRole<HTMLSelectElement>('combobox', { name: 'Runs on' });
   await waitFor(() => expect(picker.value).toBe('Codex'));
   cleanup();
   api.status.mockResolvedValue({
-    chat, unread_count: 0, latest_agent_message_id: null, default_agent: null,
-    runner: { version: 'test', last_seen_at: new Date().toISOString(), agents: [{ name: 'Claude', state: 'ready' }] },
+    chat,
+    unread_count: 0,
+    latest_agent_message_id: null,
+    default_agent: null,
+    runner: {
+      version: 'test',
+      last_seen_at: new Date().toISOString(),
+      agents: [{ name: 'Claude', state: 'ready' }],
+    },
   });
   show([message('cm_1', 'agent', 'text', 'Started.', 1)]);
   const emptyPicker = await screen.findByRole<HTMLSelectElement>('combobox', { name: 'Runs on' });
@@ -151,40 +172,105 @@ it('shows the real default on a started chat even when it is signed out, or no s
 it('sets an unset agent before retrying a signed-out turn', async () => {
   const failed = { ...chat, status: 'failed', retry_turn_id: 'ct_1' };
   api.status.mockResolvedValue({
-    chat: failed, unread_count: 0, latest_agent_message_id: null, default_agent: 'Claude',
-    runner: { version: 'test', last_seen_at: new Date().toISOString(), agents: [{ name: 'Claude', state: 'ready' }] },
+    chat: failed,
+    unread_count: 0,
+    latest_agent_message_id: null,
+    default_agent: 'Claude',
+    runner: {
+      version: 'test',
+      last_seen_at: new Date().toISOString(),
+      agents: [{ name: 'Claude', state: 'ready' }],
+    },
   });
   api.selectAgent.mockResolvedValue({ chat: { ...failed, agent: 'Claude', version: 3 } });
   api.retry.mockResolvedValue({ chat: { ...failed, agent: 'Claude', version: 4 } });
-  api.read.mockResolvedValue({ chat: failed, messages: [], cards: [], cards_next_after: null, next_before: null });
-  render(<MemoryRouter><QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><ChatView epicId="TST-1" epicStatus="planning" /></QueryClientProvider></MemoryRouter>);
+  api.read.mockResolvedValue({
+    chat: failed,
+    messages: [],
+    cards: [],
+    cards_next_after: null,
+    next_before: null,
+  });
+  render(
+    <MemoryRouter>
+      <QueryClientProvider
+        client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+      >
+        <ChatView epicId="TST-1" epicStatus="planning" />
+      </QueryClientProvider>
+    </MemoryRouter>,
+  );
   fireEvent.click(await screen.findByRole('button', { name: /retry/i }));
   await waitFor(() => expect(api.retry).toHaveBeenCalled());
-  expect(api.selectAgent).toHaveBeenCalledWith(expect.objectContaining({ body: expect.objectContaining({ agent: 'Claude', expected_version: 2 }) }));
-  expect(api.retry).toHaveBeenCalledWith(expect.objectContaining({ body: expect.objectContaining({ expected_version: 3 }) }));
+  expect(api.selectAgent).toHaveBeenCalledWith(
+    expect.objectContaining({
+      body: expect.objectContaining({ agent: 'Claude', expected_version: 2 }),
+    }),
+  );
+  expect(api.retry).toHaveBeenCalledWith(
+    expect.objectContaining({ body: expect.objectContaining({ expected_version: 3 }) }),
+  );
 });
 
 it('shows usage after a finished turn containing only runner lines', async () => {
-  show([{ ...message('cm_1', 'agent', 'line', tool('Read file'), 1), turn_agent: 'Codex', turn_ended_at: '2026-12-12T01:00:09Z', turn_cost_usd: 0.5 } as never]);
-  await screen.findByText(/Used 1 tool/i);
+  show([
+    message('cm_1', 'agent', 'line', tool('Read file'), 1),
+    {
+      ...message('cm_2', 'agent', 'line', tool('Get context'), 2),
+      turn_agent: 'Codex',
+      turn_ended_at: '2026-12-12T01:00:09Z',
+      turn_cost_usd: 0.5,
+    } as never,
+  ]);
+  await screen.findByText(/Used 2 tools/i);
   expect(document.body.textContent).toContain('$0.50');
   expect(document.body.textContent).toContain('Codex');
 });
 
 it('refreshes card pages already loaded when the chat read changes', async () => {
-  const card = (state: string) => ({ kind: 'question', record_id: 'q_late', event_seq: 60, title: 'Late question', href: '/items/TST-1', source_message_id: null, turn_id: 'ct_1', state });
+  const card = (state: string) => ({
+    kind: 'question',
+    record_id: 'q_late',
+    event_seq: 60,
+    title: 'Late question',
+    href: '/items/TST-1',
+    source_message_id: null,
+    turn_id: 'ct_1',
+    state,
+  });
   let state = 'open';
-  api.messages.mockImplementation(async () => ({ messages: [], cards: [card(state)], cards_next_after: null, next_before: null }));
-  const base = { chat, messages: [message('cm_1', 'agent', 'text', 'Done.', 1)], cards: [], cards_next_after: 50, next_before: null };
+  api.messages.mockImplementation(async ({ query }: { query: { cards_after: number } }) => ({
+    messages: [],
+    cards: query.cards_after < 60 ? [card(state)] : [],
+    cards_next_after: null,
+    next_before: null,
+  }));
+  const base = {
+    chat,
+    messages: [message('cm_1', 'agent', 'text', 'Done.', 1)],
+    cards: [],
+    cards_next_after: 50,
+    next_before: null,
+  };
   api.read.mockResolvedValue(base);
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  render(<MemoryRouter><QueryClientProvider client={client}><ChatView epicId="TST-1" epicStatus="planning" /></QueryClientProvider></MemoryRouter>);
+  render(
+    <MemoryRouter>
+      <QueryClientProvider client={client}>
+        <ChatView epicId="TST-1" epicStatus="planning" />
+      </QueryClientProvider>
+    </MemoryRouter>,
+  );
   fireEvent.click(await screen.findByRole('button', { name: 'Show more records' }));
-  await waitFor(() => expect(document.querySelector('[data-record-id="q_late"]')?.textContent).toContain('Open'));
+  await waitFor(() =>
+    expect(document.querySelector('[data-record-id="q_late"]')?.textContent).toContain('Open'),
+  );
   state = 'answered';
   api.read.mockResolvedValue({ ...base, chat: { ...chat, version: 3 } });
   await client.invalidateQueries();
-  await waitFor(() => expect(document.querySelector('[data-record-id="q_late"]')?.textContent).toContain('Answered'));
+  await waitFor(() =>
+    expect(document.querySelector('[data-record-id="q_late"]')?.textContent).toContain('Answered'),
+  );
 });
 
 it('formats only agent replies and groups consecutive stored tool lines without swallowing other lines', async () => {

@@ -152,10 +152,24 @@
 }
 .tl .chat-message .md pre {
   max-width: 100%;
-  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
   padding: 8px;
   border-radius: 7px;
   background: var(--panel);
+}
+.tl .chat-message .md pre code,
+.tl .chat-message .md :not(pre) > code {
+  white-space: inherit;
+  overflow-wrap: anywhere;
+}
+.tl .chat-message .md:has(table) {
+  max-width: 100%;
+  overflow-x: auto;
+}
+.tl .chat-message .md table {
+  width: max-content;
+  min-width: 100%;
 }
 .tl .chat-message-line {
   display: grid;
@@ -232,6 +246,18 @@
 .tl .chat-record-state {
   color: var(--ink-2);
   font-size: 12px;
+}
+.tl .chat-record-answer {
+  display: -webkit-box;
+  min-width: 0;
+  max-width: 100%;
+  flex: 1 1 100%;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  color: var(--ink-2);
+  font-size: 12px;
+  overflow-wrap: anywhere;
 }
 .tl .chat-record-title {
   min-width: 0;
