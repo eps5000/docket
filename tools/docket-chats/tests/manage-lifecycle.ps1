@@ -35,4 +35,15 @@ foreach ($action in @('Install', 'Install', 'Remove')) {
 }
 if ($script:registerCount -ne 2 -or $script:fakeTask) { throw 'Scheduler lifecycle did not register twice and remove once.' }
 if (Test-Path -LiteralPath (Join-Path $env:LOCALAPPDATA 'docket-chats')) { throw 'Installed app remains after Remove.' }
+Remove-Item -LiteralPath $configPath
+$script:Config = $null
+$Action = 'Install'
+$result = @(Invoke-Manage)
+if ($result[-1] -ne 0) { throw "Default install failed: $($result -join ' ')" }
+$defaultConfig = Join-Path $env:LOCALAPPDATA 'docket-chats/config.json'
+if (-not (Test-Path -LiteralPath $defaultConfig)) { throw 'Default config was not created.' }
+$configBefore = Get-Content -LiteralPath $defaultConfig -Raw
+$result = @(Invoke-Manage)
+if ($result[-1] -ne 0) { throw "Repeat default install failed: $($result -join ' ')" }
+if ((Get-Content -LiteralPath $defaultConfig -Raw) -ne $configBefore) { throw 'Existing default config changed.' }
 Write-Output 'PROVEN: install, repeat install, remove with fake task scheduler.'
