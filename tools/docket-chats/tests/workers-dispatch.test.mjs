@@ -939,7 +939,21 @@ test('a pending read does not wake for a docket-authored message', async (t) => 
   await h.loop.heartbeat();
   await h.loop.heartbeat();
   assert.equal(h.machineCalls.filter((call) => call.method === 'start').length, 2);
+});
+
+test('a pending read may retry a producer message when no hold is known', async (t) => {
+  const h = await harness(t);
+  await h.loop.dispatchOnce();
+  await h.loop.waitForTurns();
+  h.setRunState('parked');
+  await h.loop.heartbeat();
+  h.failNextMessageRead();
+  h.wake();
+  await h.loop.heartbeat();
+  await h.loop.waitForTurns();
   h.queueMessage('msg_producer', 'Producer request', 'producer');
+  h.setRunState('parked');
+  await h.loop.heartbeat();
   await h.loop.heartbeat();
   await h.loop.waitForTurns();
   assert.equal(h.machineCalls.filter((call) => call.method === 'start').length, 3);

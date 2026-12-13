@@ -728,7 +728,10 @@ export function createDispatchLoop(options) {
       if (awakened.has(entry.id) || entry.agent || entry.starting) continue;
       if (entry.messageReadPending && !entry.wakePending) {
         try {
-          rememberWakeMessages(entry, await queuedMessages(entry));
+          const messages = (await queuedMessages(entry)).filter(
+            (message) => message.from !== 'docket',
+          );
+          rememberWakeMessages(entry, messages);
         } catch {
           log('worker message read pending');
           continue;
