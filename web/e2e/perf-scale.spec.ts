@@ -86,7 +86,7 @@ test.describe('owner views at scale (T143)', () => {
     },
   ];
 
-  test('Work board and list cold first layout stays under 1 s at canonical scale', async ({
+  test('Work board and list first and post-write layout stays under 1 s at canonical scale', async ({
     browser,
   }) => {
     test.setTimeout(480_000);
@@ -109,13 +109,16 @@ test.describe('owner views at scale (T143)', () => {
     await warm.goto('/');
     await expect(warm.getByRole('heading', { name: /^For you now/ })).toBeVisible();
     await warm.close();
-    for (const { name, path } of [
-      { name: 'board', path: '/work' },
-      { name: 'list', path: '/work?layout=list' },
-    ]) {
-      const samples: number[] = [];
-      for (let round = 0; round < 7; round++) {
-        const page = await context.newPage();
+    const first = new Map<string, number>();
+    const measure = async (
+      path: string,
+    ): Promise<{
+      ms: number;
+      work: { epics: { id: string; title: string }[] };
+      timing: { navigation: number; workStart: number; workEnd: number; scripts: number };
+    }> => {
+      const page = await context.newPage();
+      try {
         const response = page.waitForResponse((r) => new URL(r.url()).pathname === '/api/work');
         await page.goto(path);
         await page.waitForFunction(
@@ -123,26 +126,87 @@ test.describe('owner views at scale (T143)', () => {
             (window as typeof window & { __workFirstLayout?: number }).__workFirstLayout !==
             undefined,
         );
-        samples.push(
-          await page.evaluate(
-            () => (window as typeof window & { __workFirstLayout: number }).__workFirstLayout,
-          ),
-        );
+        const timing = await page.evaluate(() => {
+          const ms = (window as typeof window & { __workFirstLayout: number }).__workFirstLayout;
+          const resources = performance.getEntriesByType('resource') as PerformanceResourceTiming[];
+          const work = resources.find((entry) => new URL(entry.name).pathname === '/api/work');
+          const scripts = resources.filter((entry) => entry.initiatorType === 'script');
+          const navigation = performance.getEntriesByType(
+            'navigation',
+          )[0] as PerformanceNavigationTiming;
+          return {
+            ms,
+            navigation: navigation.responseEnd,
+            workStart: work?.startTime ?? -1,
+            workEnd: work?.responseEnd ?? -1,
+            scripts: Math.max(0, ...scripts.map((entry) => entry.responseEnd)),
+          };
+        });
         const reply = await response;
         const url = new URL(reply.url());
         expect(url.searchParams.get('level')).toBe('epics');
         expect(url.searchParams.has('first')).toBe(false);
-        const work = await reply.json();
+        const work = (await reply.json()) as {
+          items: unknown[];
+          epics: { id: string; title: string }[];
+        };
         expect(work.items).toEqual([]);
         expect(work.epics.length).toBeGreaterThan(0);
-        await expectAxeClean(page, `canonical epic ${name}`);
+        await expectAxeClean(page, `canonical epic ${url.searchParams.get('layout') ?? 'board'}`);
+        return { ms: timing.ms, work, timing };
+      } finally {
         await page.close();
       }
+    };
+    for (const { name, path } of [
+      { name: 'board', path: '/work' },
+      { name: 'list', path: '/work?layout=list' },
+    ]) {
+      const samples: number[] = [];
+      for (let round = 0; round < 7; round++) {
+        const result = await measure(path);
+        samples.push(result.ms);
+        if (round === 0) console.log(`Work ${name} first timing: ${JSON.stringify(result.timing)}`);
+      }
+      first.set(name, samples[0]!);
       const median = [...samples].sort((a, b) => a - b)[Math.floor(samples.length / 2)]!;
       console.log(
-        `Work ${name} canonical cold first layout: ${samples.map(Math.round).join(', ')} ms`,
+        `Work ${name} canonical cold first layout: ${samples.map(Math.round).join(', ')} ms; first margin ${Math.round(BUDGET_MS - samples[0]!)} ms; median margin ${Math.round(BUDGET_MS - median)} ms`,
       );
       expect(median, `${name} cold first layout`).toBeLessThan(BUDGET_MS);
+    }
+    // One real owner write invalidates the whole-response Work cache. The next
+    // visit to each layout must display the changed epic without a warm-up read.
+    const before = await context.request.get('/api/items/PXF-1');
+    expect(before.status(), await before.text()).toBe(200);
+    const epic = (await before.json()) as { item: { version: number; title: string } };
+    const title = `${epic.item.title} (Work perf write)`;
+    const origin = new URL(
+      context.pages()[0]?.url() ?? process.env.DOCKET_BASE_URL ?? 'http://127.0.0.1:7420',
+    ).origin;
+    const csrf =
+      (await context.cookies()).find((cookie) => cookie.name.startsWith('docket_csrf'))?.value ??
+      '';
+    const write = await context.request.patch('/api/items/PXF-1', {
+      data: { expected_version: epic.item.version, title },
+      headers: { 'x-docket-csrf': csrf, origin },
+    });
+    expect(write.status(), await write.text()).toBe(200);
+    const postWrite = new Map<string, number>();
+    for (const { name, path } of [
+      { name: 'board', path: '/work' },
+      { name: 'list', path: '/work?layout=list' },
+    ]) {
+      const result = await measure(path);
+      postWrite.set(name, result.ms);
+      expect(result.work.epics.find((e) => e.id === 'PXF-1')?.title).toBe(title);
+      console.log(
+        `Work ${name} first post-write layout: ${Math.round(result.ms)} ms; margin ${Math.round(BUDGET_MS - result.ms)} ms; timing ${JSON.stringify(result.timing)}`,
+      );
+    }
+    for (const name of ['board', 'list']) {
+      expect(first.get(name), `${name} first layout`).toBeLessThan(BUDGET_MS);
+      expect(postWrite.get(name), `${name} first post-write layout`).toBeLessThan(BUDGET_MS);
     }
     await context.close();
   });
