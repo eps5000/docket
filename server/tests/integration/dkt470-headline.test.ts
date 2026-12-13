@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { epicHeadlineSchema } from '@docket/shared';
 import { addProject, declareNone, forceStatus, startDomain, type Domain } from '../us1-helpers.js';
 
 let d: Domain;
@@ -64,36 +65,42 @@ function question(id: string, text: string): string {
 }
 
 function releaseStep(id: string): void {
-  d.sql
-    .prepare('UPDATE items SET owner_steps = ? WHERE id = ?')
-    .run(
-      JSON.stringify([
-        {
-          kind: 'release_review',
-          target: 'production',
-          text: 'Release to production.',
-          source: 'declared',
-        },
-      ]),
-      id,
-    );
+  d.sql.prepare('UPDATE items SET owner_steps = ? WHERE id = ?').run(
+    JSON.stringify([
+      {
+        kind: 'release_review',
+        target: 'production',
+        text: 'Release to production.',
+        source: 'declared',
+      },
+    ]),
+    id,
+  );
 }
 
 const headline = (id: string) => d.services.views.itemDetail(d.read(), { id }).headline;
 
 describe('DKT-490 epic headline from live records', () => {
   it('follows GF-215 to the one question releasing two finished epics, then changes on the next read', () => {
-    const waiting = epic('Assets and tokens', 'GF', 215);
+    const waiting = epic('Token sets: design, quantity and print tokens', 'GF', 215);
     ticket(waiting);
     const first = epic('Visual foundations', 'GF', 538);
-    const second = epic('Shell components', 'GF', 539);
+    const second = epic('Documents groundwork', 'GF', 539);
+    forceStatus(d, first, 'progress');
+    forceStatus(d, second, 'progress');
+    forceStatus(d, ticket(first), 'done');
+    forceStatus(d, ticket(second), 'done');
     blocks(first, waiting);
     blocks(second, waiting);
     releaseStep(first);
     releaseStep(second);
-    const qid = question(first, 'Release GF-538 and GF-539 to production?');
+    const qid = question(
+      first,
+      'Release Gameflow GF-538 (Visual foundations) and GF-539 (Documents groundwork) to production?',
+    );
 
     const before = headline(waiting);
+    expect(headline(first)).toMatchObject({ verdict: 'needs_you', state: 'goahead' });
     expect(before).toMatchObject({
       verdict: 'needs_you',
       verdict_word: 'Needs you',
@@ -109,9 +116,13 @@ describe('DKT-490 epic headline from live records', () => {
       .prepare('UPDATE questions SET answer = ?, answered_at = ? WHERE id = ?')
       .run('Release both', now, qid);
     const after = headline(waiting);
-    expect(after?.verdict).toBe('waiting');
+    expect(after).toMatchObject({
+      verdict: 'waiting',
+      state: 'gf215b',
+      text: 'Starts after GF-538 and GF-539 are live.',
+    });
     expect(after?.action).toBeUndefined();
-    expect(headline(first)?.verdict).not.toBe('needs_you');
+    expect(headline(first)).toMatchObject({ verdict: 'agents_on_it', state: 'building' });
   });
 
   it('terminates at a canceled epic, across projects, and at a loop', () => {
@@ -135,7 +146,7 @@ describe('DKT-490 epic headline from live records', () => {
     blocks(foreign, cross);
     question(foreign, 'Choose the release?');
     expect(headline(cross)).toMatchObject({ verdict: 'needs_you', at_epic: foreign });
-    expect(headline(cross)?.text).toContain(foreign);
+    expect(headline(cross)?.text).toContain(`${foreign} Foreign holder (OTHER)`);
 
     const loopA = epic('Loop A');
     const loopB = epic('Loop B');
@@ -146,16 +157,50 @@ describe('DKT-490 epic headline from live records', () => {
     expect(headline(loopA)).toMatchObject({ verdict: 'stuck', state: 'loop' });
   });
 
+  it('keeps an answer due on this epic ahead of an answer farther up its chain', () => {
+    const blocker = epic('Blocking epic');
+    const waiting = epic('Own question first');
+    ticket(waiting);
+    blocks(blocker, waiting);
+    question(blocker, 'Release the blocker?');
+    forceStatus(d, waiting, 'planning');
+    question(waiting, 'Choose this epic’s plan?');
+    expect(headline(waiting)).toMatchObject({ verdict: 'needs_you', state: 'planq' });
+    expect(headline(waiting)?.action?.href).toBe(`/items/${waiting}`);
+  });
+
   it('keeps the reason for each blocker and sends one entry for every count', () => {
     const waiting = epic('Waiting on two');
     ticket(waiting);
     const canceled = epic('Canceled holder');
     const moving = epic('Moving holder');
+    const later = ticket(moving);
+    d.sql.prepare('UPDATE items SET owner_steps = ? WHERE id = ?').run(
+      JSON.stringify([
+        {
+          kind: 'owner_decision',
+          target: 'next-choice',
+          text: 'Choose the next route.',
+          source: 'declared',
+        },
+      ]),
+      later,
+    );
     blocks(canceled, waiting);
     blocks(moving, waiting);
     forceStatus(d, canceled, 'canceled');
     forceStatus(d, moving, 'progress');
+    const failedRun = d.write(d.agent('codex', { label: 'fixture-worker' }), (w, s) =>
+      s.runs.claim(w, { id: later, agent_label: 'fixture-worker' }),
+    ).run_id;
+    forceStatus(d, later, 'progress');
+    d.sql
+      .prepare(
+        "UPDATE runs SET state = 'failed', error = ?, summary = ?, lease_expires_at = NULL WHERE id = ?",
+      )
+      .run('Fixture worker stopped', 'Fixture worker stopped', failedRun);
     const detail = d.services.views.itemDetail(d.read(), { id: waiting });
+    expect(detail.headline).toMatchObject({ verdict: 'stuck', state: 'cancelled' });
     expect(detail.epic_waits).toEqual(
       expect.arrayContaining([
         expect.objectContaining({ epic: canceled, reason: 'Canceled.' }),
@@ -167,5 +212,21 @@ describe('DKT-490 epic headline from live records', () => {
     expect(detail.headline?.counts.waiting_epics).toBe(
       detail.headline?.entries?.waiting_epics.length,
     );
+    const holder = headline(moving);
+    expect(holder?.counts.later).toBe(1);
+    expect(holder?.entries?.later).toEqual([
+      expect.objectContaining({ target: later, text: 'Choose the next route.' }),
+    ]);
+    expect(holder?.entries?.waiting_epics).toEqual([{ target: waiting, title: 'Waiting on two' }]);
+    expect(holder?.counts.problems).toBeGreaterThan(0);
+    expect(holder?.entries?.problems).toHaveLength(holder!.counts.problems);
+    expect(holder?.entries?.problems[0]).toMatchObject({
+      item_id: later,
+      action_href: expect.stringContaining(later),
+    });
+    expect(epicHeadlineSchema.parse(holder)).toEqual(holder);
+    const beforeEntries = { ...holder! };
+    delete beforeEntries.entries;
+    expect(epicHeadlineSchema.parse(beforeEntries)).toEqual(beforeEntries);
   });
 });

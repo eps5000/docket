@@ -298,6 +298,21 @@ export const epicHeadlineSchema = epicListHeadlineSchema.extend({
     problems: z.number().int().nonnegative(),
     waiting_epics: z.number().int().nonnegative(),
   }),
+  /** The epic page can open every count without a second read. Lists omit these entries. */
+  entries: z
+    .strictObject({
+      later: z.array(
+        z.strictObject({
+          target: z.string(),
+          text: z.string(),
+          action: z.strictObject({ label: z.string(), href: z.string() }),
+          tickets: z.number().int().nonnegative(),
+        }),
+      ),
+      problems: z.array(z.lazy(() => epicRollupRowSchema)),
+      waiting_epics: z.array(z.strictObject({ target: z.string(), title: z.string() })),
+    })
+    .optional(),
 });
 export type EpicHeadline = z.infer<typeof epicHeadlineSchema>;
 

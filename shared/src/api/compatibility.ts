@@ -228,6 +228,12 @@ export const API_COMPATIBILITY_HISTORY: readonly {
     compatible_reason:
       'DKT-487 combines DKT-477 on main with optional epic headline, latest answer, wait reason and planning document link fields on owner reads. Empty readers omit every new field for now, so existing responses and agent tools retain their shape.',
   },
+  {
+    version: 1,
+    digest: '4473e4e73fa1d18bad31d27108b8338adcfded067e7252c97d36e899e46215b0',
+    compatible_reason:
+      'DKT-490 adds optional entries behind the epic page headline counts. Older clients ignore them, and a response from before the change still parses without them. Work, Roadmap and agent tool contracts keep their existing shape.',
+  },
 ];
 
 export const API_COMPATIBILITY_VERSION = API_COMPATIBILITY_HISTORY.at(-1)!.version;
