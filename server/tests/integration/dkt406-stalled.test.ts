@@ -118,7 +118,9 @@ describe('DKT-406 stalled chains', () => {
       text: 'Accept the production release.',
       source: 'declared',
     };
-    d.sql.prepare('UPDATE items SET owner_steps = ? WHERE id = ?').run(JSON.stringify([ownerStep]), first);
+    d.sql
+      .prepare('UPDATE items SET owner_steps = ? WHERE id = ?')
+      .run(JSON.stringify([ownerStep]), first);
     const flags = (currentOwnerStep?: typeof ownerStep) =>
       stalledEpics(
         d.server.runtime.db,
@@ -141,10 +143,14 @@ describe('DKT-406 stalled chains', () => {
 
     expect(flags(ownerStep)).toBeNull();
     d.sql
-      .prepare('INSERT INTO questions (id,item_id,text,asked_by,created_at,updated_at) VALUES (?,?,?,?,?,?)')
+      .prepare(
+        'INSERT INTO questions (id,item_id,text,asked_by,created_at,updated_at) VALUES (?,?,?,?,?,?)',
+      )
       .run('q_child_owner_step', child, 'Release now?', 'fixture', now, now);
     expect(flags()).toBeNull();
-    d.sql.prepare('UPDATE questions SET withdrawn_at = ? WHERE id = ?').run(now, 'q_child_owner_step');
+    d.sql
+      .prepare('UPDATE questions SET withdrawn_at = ? WHERE id = ?')
+      .run(now, 'q_child_owner_step');
     expect(flags()).toMatch(/^Stalled: holds up 1 epic; /);
   });
 
