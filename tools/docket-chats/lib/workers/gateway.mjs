@@ -15,6 +15,13 @@ const hopHeaders = new Set([
 ]);
 
 function allowed(request) {
+  if (
+    typeof request.url !== 'string' ||
+    !request.url.startsWith('/') ||
+    request.url.startsWith('//') ||
+    request.url.includes('#')
+  )
+    return false;
   let url;
   try {
     url = new URL(request.url, 'http://127.0.0.1');

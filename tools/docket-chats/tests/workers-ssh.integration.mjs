@@ -238,6 +238,18 @@ test('remote bridge uses the keyed gateway and removes the private run credentia
         host.config,
         '-T',
         'docket-test',
+        `node -e "fetch('http://127.0.0.1:${bridge.remoteForwardPort}/api/workers').then(r=>console.log(r.status))"`,
+      ])
+    ).stdout.trim(),
+    '403',
+  );
+  assert.equal(
+    (
+      await exec('ssh', [
+        '-F',
+        host.config,
+        '-T',
+        'docket-test',
         `node -e "fetch('http://127.0.0.1:${bridge.remoteProxyPort}/mcp').then(r=>console.log(r.status))"`,
       ])
     ).stdout.trim(),
@@ -267,12 +279,24 @@ test('remote bridge uses the keyed gateway and removes the private run credentia
   t.after(() => agent.close());
   const session = await agent.newSession({ cwd, mcpServers: [bridge.mcpServer] });
   await bridge.ready();
+  assert.equal(bridge.sessionId, 'remote-test-session');
   assert.equal(
     (await bridge.call('claim_lead', { id: 'DKT-448', agent_label: 'dkt-448-implementer' })).run_id,
     'run_ssh_test',
   );
   assert.ok(requests.some((request) => request.path === '/mcp'));
   assert.equal(await bridge.hasCredential('run_ssh_test'), true);
+  for (const tool of [
+    'heartbeat',
+    'park_run',
+    'recover_run_session',
+  ]) {
+    t.diagnostic(`control tool ${tool}`);
+    await bridge.call(tool, { run_id: 'run_ssh_test' });
+    assert.ok(
+      requests.some((request) => request.tool === tool && request.session === bridge.sessionId),
+    );
+  }
   await agent.prompt({
     sessionId: session.sessionId,
     prompt: [{ type: 'text', text: 'finish ticket' }],
