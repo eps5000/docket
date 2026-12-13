@@ -153,6 +153,7 @@ describe('fixed knock-on catalog', () => {
 
   it('K3 and K4 apply workflow mapping and cap-raise decision files', () => {
     expect(KNOCK_ON_RULES.find((rule) => rule.id === 'K4')?.reason).toContain('decision file');
+    expect(KNOCK_ON_RULES.find((rule) => rule.id === 'K4')?.reason).toContain('cap unchanged');
     const result = evaluateKnockOns({
       declared: ['workflow:DKT', 'budget:tool-list'],
       raisedCaps: ['budget:tool-list'],

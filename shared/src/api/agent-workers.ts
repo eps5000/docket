@@ -8,5 +8,6 @@ export const HOST_DISPATCH_ROUTES = [
   { method: 'POST', path: '/agent/dispatches/:id/end' },
   { method: 'POST', path: '/agent/workers/heartbeat' },
   { method: 'GET', path: '/agent/dispatches/:id/messages' },
+  { method: 'GET', path: '/agent/dispatches/:id/brief' },
   { method: 'POST', path: '/agent/boxes/events' },
 ] as const;

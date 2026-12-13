@@ -13,6 +13,7 @@ import { standaloneLeadRelease } from './api/standalone-lead-release.js';
 import { agentUpdate, agentUpdateScript } from './api/agent-update.js';
 import { agentChatsRoutes } from './api/agent-chats.js';
 import { agentWorkersRoutes } from './api/agent-workers.js';
+import { agentWorkerBriefRoutes } from './api/agent-worker-briefs.js';
 import { installRoutes } from './api/routes/install.js';
 import { uploadRoutes } from './api/routes/upload.js';
 import { migrationStatus } from './db/client.js';
@@ -154,6 +155,7 @@ export function createApp(runtime: Runtime, { webRoot }: AppOptions): Hono {
   app.post('/agent/standalone-lead-release', (c) => standaloneLeadRelease(runtime, c));
   agentChatsRoutes(app, runtime);
   agentWorkersRoutes(app, runtime);
+  agentWorkerBriefRoutes(app, runtime);
   // Decision 56: a project takes its own update, behind the same guards.
   app.get('/agent/update/:script', (c) => agentUpdateScript(c));
   app.post('/agent/update', (c) => agentUpdate(runtime, c));
