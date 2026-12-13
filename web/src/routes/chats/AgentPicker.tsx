@@ -1,6 +1,6 @@
 import { useId } from 'react';
 
-type Agent = { name: string; state: string };
+type Agent = { name: string; state: string; sign_in?: string };
 
 export function AgentPicker({
   agents,
@@ -31,12 +31,25 @@ export function AgentPicker({
         onChange={(event) => onChange(event.target.value)}
       >
         <option value="">Choose an agent</option>
-        {working.map((agent) => (
-          <option key={agent.name} value={agent.name}>
+        {agents.map((agent) => (
+          <option key={agent.name} value={agent.name} disabled={!working.includes(agent)}>
             {agent.name}
+            {agent.state === 'signed_out' ? ' · signed out' : ''}
           </option>
         ))}
       </select>
+      {agents
+        .filter((agent) => agent.state === 'signed_out')
+        .map((agent) => (
+          <span key={agent.name} className="src">
+            {agent.name} is signed out.{' '}
+            {agent.sign_in ? (
+              <code>{agent.sign_in}</code>
+            ) : (
+              'Sign in with this agent using its own CLI.'
+            )}
+          </span>
+        ))}
       {!working.length && <span>No working agent. Add one in Settings &gt; Chats.</span>}
     </div>
   );

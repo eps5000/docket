@@ -7,8 +7,14 @@ import { chatHostClaimResponse } from '@docket/shared';
 
 const KEY = 'host_test_capability_1234567890123456';
 type TestData = {
-  turn: { id: string; state: string };
-  chat: { id: string; status: string; wait_reason: string; version: number };
+  turn: { id: string; state: string; agent: string };
+  chat: {
+    id: string;
+    status: string;
+    wait_reason: string;
+    retry_turn_id?: string | null;
+    version: number;
+  };
   messages: { author: string; kind: string; body: string }[];
   ack: number;
   state: string;
@@ -598,6 +604,58 @@ describe('DKT-426 host turn queue', () => {
         })
       ).status,
     ).toBe(409);
+  });
+
+  it('offers a signed-out turn for retry on another working agent', async () => {
+    await start();
+    const first = (await send()).data.turn.id;
+    await call('POST', `/agent/chats/turns/${first}/claim`, {});
+    await call('POST', `/agent/chats/turns/${first}/finish`, {
+      outcome: 'signed_out',
+      reason: 'codex is signed out. Run codex login in PowerShell.',
+    });
+    const status = await call('GET', '/api/chats/ch_a_RCP/status');
+    expect(status.data.chat.wait_reason).toContain('codex login');
+    expect(status.data.chat.retry_turn_id).toBe(first);
+    await call('POST', '/agent/chats/runner-heartbeat', {
+      version: 'test',
+      agents: [
+        { name: 'codex', state: 'signed_out' },
+        { name: 'other', state: 'ready' },
+      ],
+    });
+    const changed = await call('PUT', '/api/chats/ch_a_RCP/agent', {
+      agent: 'other',
+      expected_version: status.data.chat.version,
+      idempotency_key: 'other-agent',
+    });
+    expect(changed.status).toBe(200);
+    const retry = await call('POST', `/api/chats/ch_a_RCP/turns/${first}/retry`, {
+      expected_version: changed.data.chat.version,
+      idempotency_key: 'signed-out-retry',
+    });
+    expect(retry.status).toBe(200);
+    expect(retry.data.turn.agent).toBe('other');
+  });
+
+  it('masks a tool title in line output before storing it', async () => {
+    await start();
+    const first = (await send()).data.turn.id;
+    await call('POST', `/agent/chats/turns/${first}/claim`, {});
+    const secret = 'sk-' + 'a'.repeat(25);
+    expect(
+      (
+        await call('POST', `/agent/chats/turns/${first}/output`, {
+          sequence: 1,
+          kind: 'line',
+          text: `used tool ${secret}`,
+        })
+      ).status,
+    ).toBe(200);
+    const messages = (await call('GET', '/api/chats/ch_a_RCP/messages')).data.messages;
+    const line = messages.find((message) => message.kind === 'line')!;
+    expect(line.body).not.toContain(secret);
+    expect(line.body).toContain('[masked');
   });
 
   it('stores project settings, runner agents and usage-limit wait state; project deletion cascades', async () => {

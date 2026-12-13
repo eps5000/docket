@@ -1014,7 +1014,12 @@ it('lists working agents and changes an existing chat through a guarded owner ro
   show();
   const picker = await screen.findByRole<HTMLSelectElement>('combobox', { name: 'Runs on' });
   expect(Array.from(picker.options, (option) => option.textContent)).toContain('codex');
-  expect(Array.from(picker.options, (option) => option.textContent)).not.toContain('claude');
+  expect(Array.from(picker.options, (option) => option.textContent)).toContain(
+    'claude · signed out',
+  );
+  expect(Array.from(picker.options).find((option) => option.value === 'claude')?.disabled).toBe(
+    true,
+  );
   fireEvent.change(picker, { target: { value: 'codex' } });
   await waitFor(() =>
     expect(api.agent).toHaveBeenCalledWith(

@@ -3,7 +3,12 @@ import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { readPresets, checkAgents, nodeRequirementReason } from '../lib/agent-checks.mjs';
+import {
+  readPresets,
+  withPresetSignIn,
+  checkAgents,
+  nodeRequirementReason,
+} from '../lib/agent-checks.mjs';
 import { createRunner } from '../lib/runner.mjs';
 import { resolveAgentCommand } from '../lib/acp-client.mjs';
 import { existsSync } from 'node:fs';
@@ -101,6 +106,16 @@ test('a missing command reports unavailable without leaking command text', async
   );
   assert.doesNotMatch(JSON.stringify(states), /missing-private-command/);
   assert.equal(states[0].reason, 'Agent command was not found');
+});
+
+test('an exact older installed preset gains its step without changing custom commands', async () => {
+  const presets = await readPresets();
+  const older = presets.map(({ sign_in: _step, ...agent }) => agent);
+  const custom = { name: 'Codex', command: 'my-agent', args: ['--acp'] };
+  const merged = withPresetSignIn([...older, custom], presets);
+  assert.equal(merged[0].sign_in, presets[0].sign_in);
+  assert.equal(merged[1].sign_in, presets[1].sign_in);
+  assert.equal(merged[2].sign_in, undefined);
 });
 
 test('a failed initialize reports a bounded, private startup reason in the heartbeat', async () => {

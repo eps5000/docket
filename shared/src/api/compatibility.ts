@@ -252,6 +252,12 @@ export const API_COMPATIBILITY_HISTORY: readonly {
     compatible_reason:
       'DKT-490 adds optional entries behind the epic page headline counts. Older clients ignore them, and a response from before the change still parses without them. Work, Roadmap and agent tool contracts keep their existing shape.',
   },
+  {
+    version: 1,
+    digest: 'e7b5a09f73fe71af1d76e0cf5f62ebc9a9ab22961b2882f627c09330a579a823',
+    compatible_reason:
+      'DKT-533 combines DKT-490 on main with optional runner sign-in guidance and a failed-turn retry ID to chat reads. Older runners omit the guidance and older clients ignore both fields; existing chat mutations retain their shapes.',
+  },
 ];
 
 export const API_COMPATIBILITY_VERSION = API_COMPATIBILITY_HISTORY.at(-1)!.version;

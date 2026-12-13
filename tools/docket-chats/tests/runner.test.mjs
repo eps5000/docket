@@ -8,7 +8,7 @@ import { once } from 'node:events';
 import { randomUUID } from 'node:crypto';
 import { createRunner } from '../lib/runner.mjs';
 import { validateConfig } from '../lib/config.mjs';
-import { startAgent } from '../lib/acp-client.mjs';
+import { startAgent, plainUpdate } from '../lib/acp-client.mjs';
 
 const fixture = resolve('tools/docket-chats/tests/fake-agent.mjs');
 async function harness(
@@ -197,6 +197,7 @@ async function harness(
       : [
           {
             name: 'fixture',
+            ...(fallbackOptions.sign_in && { sign_in: fallbackOptions.sign_in }),
             command: process.execPath,
             args: [fixture],
             env: {
@@ -446,10 +447,35 @@ test('startup, auth and crash errors have plain outcomes and no message logging'
         mode === 'auth' ? 'signed_out' : mode === 'crash' ? 'interrupted' : 'failed',
       );
       assert.ok(typeof finish.reason === 'string' && !finish.reason.includes('private'));
-      if (mode === 'auth') assert.equal(finish.reason, 'Agent sign-in is required');
+      if (mode === 'auth')
+        assert.equal(
+          finish.reason,
+          'fixture is signed out. Sign in with this agent using its own CLI.',
+        );
       assert.ok(!h.posts.some((p) => p.log?.includes('private owner message')));
     });
   }
+});
+
+test('a signed-out preset supplies its own step and an absent step stays generic', async (t) => {
+  const h = await harness(t, 'auth', null, 'full', [], 'full', {
+    sign_in: 'Run fixture login in PowerShell.',
+  });
+  await h.runner.runOnce();
+  const finish = h.posts.find((post) => post.path?.endsWith('/finish')).body;
+  assert.equal(finish.reason, 'fixture is signed out. Run fixture login in PowerShell.');
+  assert.ok(
+    h.posts.some((post) => post.body?.kind === 'line' && post.body.text.includes('Manual switch')),
+  );
+});
+
+test('ACP tool titles are one bounded line and a missing title has a plain fallback', () => {
+  assert.equal(
+    plainUpdate({ sessionUpdate: 'tool_call', title: 'Read\nfile', name: 'wrong' }).text,
+    '\nused tool Read file\n',
+  );
+  assert.equal(plainUpdate({ sessionUpdate: 'tool_call', name: 'wrong' }).text, '\nused a tool\n');
+  assert.ok(plainUpdate({ sessionUpdate: 'tool_call', title: 'x'.repeat(300) }).text.length <= 132);
 });
 
 test('Docket output outage reconnects without stopping ACP or double finishing', async (t) => {

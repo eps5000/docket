@@ -38,11 +38,19 @@
   margin: 0;
   color: var(--ink-2);
 }
+.tl .chat-status-failed {
+  flex-basis: 100%;
+}
 .tl .chat-agent-picker {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 8px;
   margin-left: auto;
+}
+.tl .chat-agent-picker > .src {
+  flex-basis: 100%;
+  overflow-wrap: anywhere;
 }
 .tl .chat-agent-picker label {
   white-space: nowrap;

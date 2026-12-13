@@ -702,6 +702,31 @@ export function ChatThread({ read, readOnly = false }: { read: ChatRead; readOnl
       setPending(false);
     }
   };
+  const retrySignedOut = async () => {
+    const turn = status?.chat.retry_turn_id;
+    if (!turn || pending) return;
+    setPending(true);
+    setError(null);
+    try {
+      await apiClient['chats.retry']({
+        params: { id: chat.id, turn },
+        body: { expected_version: currentVersion, idempotency_key: crypto.randomUUID() },
+      });
+      await Promise.all([
+        client.invalidateQueries({ queryKey: queryKeys.chat(chat.id) }),
+        client.invalidateQueries({ queryKey: queryKeys.chatStatus(chat.id) }),
+      ]);
+    } catch (cause) {
+      const conflict = await refreshConflict(cause);
+      setError(
+        conflict
+          ? 'Chat changed. Review the latest turn, then retry.'
+          : 'Could not retry the reply. Try again.',
+      );
+    } finally {
+      setPending(false);
+    }
+  };
   return (
     <AssistantRuntimeProvider runtime={runtime}>
       <StoredMessageContext.Provider value={messageById}>
@@ -718,7 +743,20 @@ export function ChatThread({ read, readOnly = false }: { read: ChatRead; readOnl
               </span>
               {status && (
                 <>
-                  <ChatStatus chat={status.chat} role={role} runnerRunning={!!status.runner} />
+                  <ChatStatus
+                    chat={status.chat}
+                    role={role}
+                    runnerRunning={!!status.runner}
+                    onRetry={() => void retrySignedOut()}
+                    retryDisabled={
+                      pending ||
+                      !workingAgents.some(
+                        (agent) =>
+                          agent.name === selectedAgent &&
+                          ['ready', 'configured', 'auth_unknown'].includes(agent.state),
+                      )
+                    }
+                  />
                   <AgentPicker
                     agents={workingAgents}
                     value={selectedAgent}
