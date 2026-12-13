@@ -567,7 +567,12 @@ test('a cleared advisor session receives the memory-only fact in its fresh promp
 
 test('agent command arguments reject credential flags with separate or inline values', () => {
   for (const args of [
+    ['-api-key', 'fixture-secret'],
+    ['-API-KEY=fixture-secret'],
     ['--api-key', 'fixture-secret'],
+    ['--API-Key=fixture-secret'],
+    ['-token', 'fixture-secret'],
+    ['-password=fixture-secret'],
     ['--token', 'fixture-secret'],
     ['--client-secret', 'fixture-secret'],
     ['--password=fixture-secret'],

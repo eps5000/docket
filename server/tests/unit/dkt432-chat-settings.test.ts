@@ -42,17 +42,26 @@ it('saves a custom ACP agent and usage-limit policy through the versioned owner 
     (w) => chatTurnsService.heartbeat(w, 'test', []),
   ).result;
   expect(heartbeat.project_agents).toEqual([{ project_key: 'RCP', agents: body.custom_agents }]);
-  const unsafe = await server.request('/api/projects/RCP/chat-settings', {
-    method: 'PUT',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({
-      ...body,
-      expected_version: 1,
-      idempotency_key: 'settings-custom-2',
-      custom_agents: [{ name: 'Unsafe', command: 'agent', args: ['--token=private'] }],
-    }),
-  });
-  expect(unsafe.status).toBe(400);
+  for (const [index, args] of [
+    ['-api-key', 'fixture-value'],
+    ['-API-KEY=fixture-value'],
+    ['--api-key', 'fixture-value'],
+    ['--API-Key=fixture-value'],
+    ['-token', 'fixture-value'],
+    ['--token=fixture-value'],
+  ].entries()) {
+    const unsafe = await server.request('/api/projects/RCP/chat-settings', {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        ...body,
+        expected_version: 1,
+        idempotency_key: `settings-credential-${index}`,
+        custom_agents: [{ name: 'Unsafe', command: 'agent', args }],
+      }),
+    });
+    expect(unsafe.status).toBe(400);
+  }
 });
 
 it('rejects shell launchers and removed custom agents despite a stale runner heartbeat', async () => {
