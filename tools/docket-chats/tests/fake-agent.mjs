@@ -12,6 +12,7 @@ const record = (event) =>
   );
 const mode = process.env.FAKE_ACP_MODE || 'ok';
 let session = 'fake-session';
+let loaded = false;
 const app = agent({ name: 'fake-agent' });
 app.onRequest(methods.agent.initialize, async () => {
   record({ event: 'initialize', cwd: process.cwd(), pid: process.pid });
@@ -42,8 +43,27 @@ app.onRequest(methods.agent.session.setMode, async ({ params }) => {
   record({ event: 'mode', modeId: params.modeId });
   return {};
 });
-app.onRequest(methods.agent.session.load, async ({ params }) => {
+app.onRequest(methods.agent.session.load, async ({ params, client }) => {
   record({ event: 'load', sessionId: params.sessionId });
+  loaded = true;
+  if (process.env.FAKE_ACP_REPLAY_ON_LOAD === '1') {
+    await client.notify(methods.client.session.update, {
+      sessionId: params.sessionId,
+      update: {
+        sessionUpdate: 'agent_message_chunk',
+        content: { type: 'text', text: 'PREVIOUS REPLY REPLAYED' },
+      },
+    });
+    await client.notify(methods.client.session.update, {
+      sessionId: params.sessionId,
+      update: {
+        sessionUpdate: 'usage_update',
+        used: 20,
+        size: 100,
+        cost: { amount: 0.02, currency: 'USD' },
+      },
+    });
+  }
   return {};
 });
 app.onRequest(methods.agent.session.prompt, async ({ params, client }) => {
@@ -105,7 +125,10 @@ app.onRequest(methods.agent.session.prompt, async ({ params, client }) => {
       sessionUpdate: 'usage_update',
       used: 20,
       size: 100,
-      cost: { amount: 0.02, currency: 'USD' },
+      cost: {
+        amount: loaded && process.env.FAKE_ACP_REPLAY_ON_LOAD === '1' ? 0.04 : 0.02,
+        currency: 'USD',
+      },
     },
   });
   if (mode === 'crash') process.exit(8);
