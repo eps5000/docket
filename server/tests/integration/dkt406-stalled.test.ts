@@ -56,6 +56,11 @@ async function seededStall(edge: 'direct' | 'derived') {
       "DELETE FROM links WHERE type = 'blocks' AND from_id IN (SELECT id FROM items WHERE id = 'RCP-1' OR epic_id = 'RCP-1')",
     )
     .run();
+  d.sql
+    .prepare(
+      "DELETE FROM links WHERE type = 'blocks' AND to_id IN (SELECT id FROM items WHERE id = 'RCP-1' OR epic_id = 'RCP-1')",
+    )
+    .run();
   const members = "item_id IN (SELECT id FROM items WHERE id = 'RCP-1' OR epic_id = 'RCP-1')";
   d.sql.prepare(`UPDATE runs SET state = 'finished' WHERE ${members}`).run();
   d.sql.prepare(`UPDATE packets SET state = 'withdrawn' WHERE ${members}`).run();
@@ -105,17 +110,19 @@ describe('DKT-406 stalled chains', () => {
   it.each(['direct', 'derived'] as const)(
     'flags only the unblocked end of a %s three-epic chain',
     (edge) => {
-      const [first, middle, last] = ['First', 'Middle', 'Last'].map((name) =>
-        item(`${name} epic`, 'Epic'),
-      );
+      const first = item('First epic', 'Epic');
+      const middle = item('Middle epic', 'Epic');
+      const last = item('Last epic', 'Epic');
+      let firstTicket: string | undefined;
       if (edge === 'direct') {
         blocks(first, middle);
         blocks(middle, last);
       } else {
-        const [firstTicket, middleTicket, lastTicket] = [first, middle, last].map((epic, index) =>
-          item(`Chain ticket ${index}`, 'Task', epic),
-        );
-        blocks(firstTicket, middleTicket);
+        const sourceTicket = item('Chain ticket 1', 'Task', first);
+        const middleTicket = item('Chain ticket 2', 'Task', middle);
+        const lastTicket = item('Chain ticket 3', 'Task', last);
+        firstTicket = sourceTicket;
+        blocks(sourceTicket, middleTicket);
         blocks(middleTicket, lastTicket);
       }
       const states = new Map(
@@ -124,16 +131,17 @@ describe('DKT-406 stalled chains', () => {
           { phase: 'build', next_owner: 'implementer', next_action: 'Resume work' } as never,
         ]),
       );
-      const flags = () =>
+      const flags = (ids = [first, middle, last]) =>
         stalledEpics(
           d.server.runtime.db,
           d.server.runtime.config,
           d.clock.now().toISOString(),
-          [first, middle, last],
+          ids,
           undefined,
           states,
         );
       expect([...flags().keys()]).toEqual([first]);
+      expect([...flags([middle]).keys()]).toEqual([]); // Roadmap can request only B.
 
       const now = d.clock.now().toISOString();
       d.sql
@@ -154,7 +162,8 @@ describe('DKT-406 stalled chains', () => {
 
       d.sql.prepare("UPDATE runs SET state = 'finished' WHERE id = 'run_chain_holder'").run();
       forceStatus(d, first, 'done');
-      expect([...flags().keys()]).toEqual([]);
+      if (firstTicket) forceStatus(d, firstTicket, 'done');
+      expect([...flags().keys()]).toEqual([middle]);
     },
   );
 
@@ -421,18 +430,7 @@ describe('DKT-406 stalled chains', () => {
   });
 
   it('keeps a stalled chain out of legacy problem arrays while retaining the handled signal', async () => {
-    await d.cleanup();
-    d = startDomain({ seed: true });
-    const first = 'RCP-1';
-    const second = 'DOC-10';
-    blocks(first, second);
-    d.sql.prepare('UPDATE items SET producer = ? WHERE id = ?').run('fixture-producer', first);
-    const members = "item_id IN (SELECT id FROM items WHERE id = 'RCP-1' OR epic_id = 'RCP-1')";
-    d.sql.prepare(`UPDATE runs SET state = 'finished' WHERE ${members}`).run();
-    d.sql.prepare(`UPDATE packets SET state = 'withdrawn' WHERE ${members}`).run();
-    d.sql
-      .prepare(`UPDATE questions SET withdrawn_at = ? WHERE ${members} AND answered_at IS NULL`)
-      .run(d.clock.now().toISOString());
+    const first = await seededStall('direct');
 
     const workResponse = await d.server.request('/api/work?scope=RCP&level=epics');
     expect(workResponse.status).toBe(200);
