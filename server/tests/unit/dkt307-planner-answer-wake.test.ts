@@ -1,10 +1,11 @@
 import { afterEach, expect, it } from 'vitest';
 import { createTestServer, type TestServer } from '../integration/harness.js';
-import { insertItem, insertProject } from '../helpers.js';
+import { askForm, insertItem, insertProject } from '../helpers.js';
 import { flushDueWakes } from '../../src/domain/chat-wakes.js';
 import { OWNER_ACTOR } from '../../src/domain/write.js';
 import { addProject, startDomain } from '../us1-helpers.js';
 import { registerChatSession } from '../../src/domain/write.js';
+import { decisionChatSources } from '../../src/domain/decisions.js';
 
 let server: TestServer | undefined;
 afterEach(async () => {
@@ -80,13 +81,78 @@ function wakes() {
     .all() as { event_type: string }[];
 }
 
-it.each(['plain question', 'Confirm outcomes', 'Request changes', 'Approve planning set'])(
-  'wakes a parked Planning lead after %s through the owner answer event',
-  (_form) => {
+function askAndAnswer(
+  form: 'plain question' | 'Confirm outcomes' | 'Request changes' | 'Approve planning set',
+) {
+  const lead = {
+    kind: 'agent' as const,
+    client: 'codex',
+    label: 'lead',
+    session_id: 'mcp_hosted',
+    run_id: 'run_lead',
+  };
+  const choice = form === 'Request changes' ? 'Request changes' : form;
+  const planning = form !== 'plain question';
+  const approval = form === 'Approve planning set';
+  let documents: { name: string; document_version_id: string }[] = [];
+  if (approval) {
+    askAndAnswer('Confirm outcomes');
+    const db = server!.runtime.db.sqlite;
+    db.prepare('DELETE FROM chat_wakes').run();
+    db.prepare('UPDATE questions SET read_by_agent_at = ? WHERE answered_at IS NOT NULL').run(
+      server!.clock.now().toISOString(),
+    );
+    documents = ['spec.md', 'plan.md'].map((name) => {
+      const saved = server!.runtime.write.run(
+        { actor: lead, operation: 'put_document', args: { name } },
+        (w) =>
+          server!.runtime.services.documents.put(w, {
+            item_id: 'RCP-1',
+            name,
+            kind: 'planning',
+            content_text: `# ${name}\nApproved plan.`,
+          } as never),
+      ).result;
+      return { name, document_version_id: saved.document_version_id };
+    });
+  }
+  const base = askForm('Do you approve this planning record?');
+  const accept = approval ? 'Approve planning set' : 'Confirm outcomes';
+  const question = server!.runtime.write.run(
+    { actor: lead, operation: 'ask_owner', args: { form } },
+    (w) =>
+      server!.runtime.services.messages.askOwner(w, {
+        id: 'RCP-1',
+        run_id: 'run_lead',
+        ...base,
+        ...(planning
+          ? {
+              options: [
+                { ...base.options[0], label: accept },
+                { ...base.options[1], label: 'Request changes' },
+              ],
+              form: approval
+                ? { kind: 'approve_planning_set', documents }
+                : { kind: 'confirm_outcomes', outcomes: 'Deliver the plan.' },
+            }
+          : {}),
+      } as never),
+  ).result.question_id!;
+  server!.runtime.write.run({ actor: OWNER_ACTOR, operation: 'answer', args: { question } }, (w) =>
+    server!.runtime.services.messages.answer(w, {
+      id: 'RCP-1',
+      question_id: question,
+      ...(planning ? { option: choice } : { option: 'Per serving' }),
+    }),
+  );
+}
+
+it.each(['plain question', 'Confirm outcomes', 'Request changes', 'Approve planning set'] as const)(
+  'wakes a parked Planning lead after the real %s answer path',
+  (form) => {
     const db = setup();
-    event('question.answered', 'RCP-1');
-    event('question.answered', 'RCP-2');
-    expect(wakes()).toHaveLength(2);
+    askAndAnswer(form);
+    expect(wakes()).toHaveLength(1);
     server!.clock.advance(59_999);
     expect(flushDueWakes(server!.runtime.write)).toBe(0);
     server!.clock.advance(1);
@@ -180,7 +246,10 @@ it.each([false, true])('attributes %s-prefixed current owner message to the owne
       chat_message: sent.message.id,
       owner_words_via_chat: true,
     });
-    expect(record.relayed_from).toBe(source);
+    expect(record.relayed_from).toBe(`chat:${sent.message.id}`);
+    expect(decisionChatSources(d.server.runtime.db, [record]).get(record.id)).toMatchObject({
+      chat_provenance: { kind: 'owner_words_via_chat', message_id: sent.message.id },
+    });
     const missing = d.write(d.agent('codex'), (w, s) =>
       s.decisions.publish(w, {
         project: 'TST',
@@ -192,6 +261,7 @@ it.each([false, true])('attributes %s-prefixed current owner message to the owne
       }),
     );
     expect(missing.provenance).toBe('relayed');
+    expect(missing.relayed_from).toBe(prefixed ? 'chat:cm_missing' : 'cm_missing');
     const last = d.rows<{ data: string }>(
       "SELECT data FROM events WHERE type='decision.published' ORDER BY seq DESC LIMIT 1",
     )[0]!;
@@ -200,7 +270,7 @@ it.each([false, true])('attributes %s-prefixed current owner message to the owne
     const foreign = d.write(OWNER_ACTOR, (w, s) =>
       s.chats.send(w, 'ch_a_OTH', 'A different chat.', 0),
     );
-    d.write(d.agent('codex'), (w, s) =>
+    const foreignRecord = d.write(d.agent('codex'), (w, s) =>
       s.decisions.publish(w, {
         project: 'TST',
         scope: { kind: 'project' },
@@ -209,6 +279,9 @@ it.each([false, true])('attributes %s-prefixed current owner message to the owne
         provenance: 'relayed',
         relayed_from: prefixed ? `chat:${foreign.message.id}` : foreign.message.id,
       }),
+    );
+    expect(foreignRecord.relayed_from).toBe(
+      prefixed ? `chat:${foreign.message.id}` : foreign.message.id,
     );
     const foreignEvent = d.rows<{ data: string }>(
       "SELECT data FROM events WHERE type='decision.published' ORDER BY seq DESC LIMIT 1",

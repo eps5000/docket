@@ -127,7 +127,7 @@ export function decisionChatSources(db: Db, records: DecisionRecord[]) {
       .filter(
         (record) =>
           record.provenance === 'relayed' &&
-          /^(?:chat:)?cm_[A-Za-z0-9]+$/.test(record.relayed_from ?? ''),
+          /^chat:cm_[A-Za-z0-9]+$/.test(record.relayed_from ?? ''),
       )
       .map((record) => [record.id, record]),
   );
@@ -169,8 +169,7 @@ export function decisionChatSources(db: Db, records: DecisionRecord[]) {
       !record ||
       record.created_at !== event.at ||
       record.project !== event.project_key ||
-      (record.relayed_from !== `chat:${data.chat_message}` &&
-        record.relayed_from !== data.chat_message) ||
+      record.relayed_from !== `chat:${data.chat_message}` ||
       typeof data.chat_id !== 'string' ||
       typeof data.chat_turn !== 'string'
     )
@@ -509,7 +508,12 @@ export function createDecisionsService(_deps: ServiceDeps): DecisionsService {
           build_kind: buildingTicket ? (input.build_kind ?? 'code') : null,
           confirmed_at: null,
           provenance: agent ? provenance : null,
-          relayed_from: provenance === 'relayed' ? relayedFrom : null,
+          relayed_from:
+            provenance === 'relayed'
+              ? ownerWordsViaChat
+                ? `chat:${sourceId}`
+                : relayedFrom
+              : null,
           acknowledged_at: null,
           review_grouped: 0,
           pauses_project: opts?.pausesProject || old?.pauses_project === 1 ? 1 : 0,
