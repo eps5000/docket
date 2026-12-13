@@ -75,7 +75,7 @@ function releaseStep(id: string): void {
     JSON.stringify([
       {
         kind: 'release_review',
-        target: 'production',
+        target: 'production_smoke',
         text: 'Release to production.',
         source: 'declared',
       },

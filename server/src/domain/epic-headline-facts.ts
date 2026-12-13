@@ -12,7 +12,7 @@ import { releaseDetails } from './release.js';
 import { openPackets, type Scoped } from './views.js';
 import { pageWorkflowStates } from './workflow/page-states.js';
 
-interface QuestionFact {
+export interface QuestionFact {
   id: string;
   item_id: string;
   epic_id: string;
@@ -24,6 +24,23 @@ interface QuestionFact {
   form: string | null;
   answer_choice: string | null;
   created_at: string;
+}
+
+/** A declared release step can coexist with unrelated owner questions. */
+export function isReleaseQuestion(question: Pick<QuestionFact, 'text' | 'form'>): boolean {
+  if (/^\s*release\b/i.test(question.text)) return true;
+  try {
+    const form = JSON.parse(question.form ?? '{}') as {
+      options?: { label?: string; recommended?: boolean }[];
+    };
+    return (
+      form.options?.some(
+        (option) => option.recommended && /^\s*release\b/i.test(option.label ?? ''),
+      ) ?? false
+    );
+  } catch {
+    return false;
+  }
 }
 
 interface RunFact {
@@ -237,7 +254,8 @@ export function readHeadlineFacts(
             q.read_by_agent_at, q.run_id, q.successor_reviewed_at, q.form, q.answer_choice, q.created_at,
             i.owner_steps
      FROM questions q JOIN items i ON i.id = q.item_id
-     WHERE i.type = 'Epic' AND q.answered_at IS NULL AND q.withdrawn_at IS NULL`,
+     WHERE i.type = 'Epic' AND q.withdrawn_at IS NULL
+     ORDER BY q.created_at DESC, q.id DESC`,
     )
     .all() as (QuestionFact & { owner_steps: string | null })[];
   const unfinishedSources = new Set(
@@ -262,7 +280,7 @@ export function readHeadlineFacts(
     } catch {
       /* invalid old steps cannot prove a release question */
     }
-    if (!release) continue;
+    if (!release || !isReleaseQuestion(question)) continue;
     for (const target of new Set(question.text.match(/[A-Za-z][A-Za-z0-9]*-\d+/g) ?? [])) {
       if (target === question.epic_id || !all.has(target)) continue;
       const list = relatedByEpic.get(target) ?? [];

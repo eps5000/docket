@@ -347,6 +347,7 @@ export interface EpicHeadlineValues {
   needsOther: boolean;
   stuckOther: boolean;
   hasAgent: boolean;
+  promoting: boolean;
 }
 
 const count = (n: number, noun: string) => `${n} ${noun}${n === 1 ? '' : 's'}`;
@@ -621,13 +622,14 @@ export function epicHeadlineWords(state: EpicHeadlineState, v: EpicHeadlineValue
       );
     case 'planning':
     case 'tickets':
-    case 'golive':
     case 'idea':
       return base(
         prototype.text,
         prototype.detail,
         'action' in prototype ? prototype.action : undefined,
       );
+    case 'golive':
+      return base(prototype.text, v.promoting ? prototype.detail : '');
     case 'checks':
       return base(prototype.text, v.futureReview ? prototype.detail : '');
   }

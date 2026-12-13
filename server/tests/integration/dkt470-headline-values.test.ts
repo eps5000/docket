@@ -72,14 +72,17 @@ function packet(item: string, suffix: string): void {
 function releaseQuestion(item: string, suffix: string, other?: string): string {
   const now = d.clock.now().toISOString();
   const id = `q_${suffix}`;
-  d.sql
-    .prepare('UPDATE items SET owner_steps = ? WHERE id = ?')
-    .run(
-      JSON.stringify([
-        { kind: 'release_review', target: 'production', text: 'Release it.', source: 'declared' },
-      ]),
-      item,
-    );
+  d.sql.prepare('UPDATE items SET owner_steps = ? WHERE id = ?').run(
+    JSON.stringify([
+      {
+        kind: 'release_review',
+        target: 'production_smoke',
+        text: 'Release it.',
+        source: 'declared',
+      },
+    ]),
+    item,
+  );
   d.sql
     .prepare(
       'INSERT INTO questions (id,item_id,text,asked_by,form,created_at,updated_at) VALUES (?,?,?,?,?,?,?)',
@@ -220,7 +223,7 @@ describe('DKT-538 record-specific headline values', () => {
     ['Not yet', true, false, 'lastcheck', 'waits'],
     ['A different answer', false, true, 'checks', 'waits'],
   ] as const)(
-    'settles the release answer %s for both covered epics with held=%s',
+    'settles release answer %s selected=%s held=%s for both covered epics',
     (answer, selected, held, releaseState, waitState) => {
       const source = epic('First release');
       const covered = epic('Second release');
@@ -288,7 +291,7 @@ describe('DKT-538 record-specific headline values', () => {
       .run(
         'q_new_release_followup',
         source,
-        'Which release window?',
+        `Should ${source} and ${covered} wait for a final walkthrough?`,
         'fixture',
         new Date(d.clock.now().getTime() + 1000).toISOString(),
         now,
@@ -698,17 +701,6 @@ describe('DKT-538 record-specific headline values', () => {
     forceStatus(d, child, 'done');
     forceStatus(d, id, 'progress');
     d.sql.prepare("UPDATE runs SET state = 'finished' WHERE item_id = ?").run(id);
-    d.sql.prepare('UPDATE items SET owner_steps = ? WHERE id = ?').run(
-      JSON.stringify([
-        {
-          kind: 'release_review',
-          target: 'production',
-          text: 'Check production.',
-          source: 'declared',
-        },
-      ]),
-      id,
-    );
     const result = headline(id);
     expect(result.state).toBe('accepted');
     expect(result.text).toBe('Built and checked. Update production to put it live.');

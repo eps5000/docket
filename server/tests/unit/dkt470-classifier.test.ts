@@ -55,9 +55,19 @@ function liveValues(changes: Partial<EpicHeadlineValues> = {}): EpicHeadlineValu
     needsOther: false,
     stuckOther: false,
     hasAgent: false,
+    promoting: true,
     ...changes,
   };
 }
+
+it('mentions production checks during promoting, not just after the release answer', () => {
+  expect(
+    classifyEpic({ signals: ['golive'], values: liveValues({ promoting: false }) }).detail,
+  ).toBe('');
+  expect(
+    classifyEpic({ signals: ['golive'], values: liveValues({ promoting: true }) }).detail,
+  ).toBe('Docket is checking that production works.');
+});
 
 it('uses actual days and the pinned document order in live words', () => {
   const quiet = classifyEpic({

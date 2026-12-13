@@ -5,6 +5,7 @@ import { epicEdges } from './epic-edges.js';
 import { epicWaits } from './epic-picks.js';
 import { planningRequestOf } from './epic-planning.js';
 import {
+  isReleaseQuestion,
   readHeadlineFacts,
   type HeadlineFact,
   type HeadlineReadOptions,
@@ -73,6 +74,7 @@ function chainValues(
     needsOther: false,
     stuckOther: false,
     hasAgent: false,
+    promoting: false,
     ...overrides,
   };
 }
@@ -81,6 +83,23 @@ function releaseStep(fact: HeadlineFact): boolean {
   try {
     const steps = JSON.parse(fact.item.owner_steps ?? '[]') as { kind?: string }[];
     return steps.some((step) => step.kind === 'release_review');
+  } catch {
+    return false;
+  }
+}
+
+function recommendedReleaseAnswer(question: HeadlineFact['questions'][number]): boolean {
+  try {
+    const choice = JSON.parse(question.answer_choice ?? 'null') as { option?: string } | null;
+    const form = JSON.parse(question.form ?? '{}') as {
+      options?: { label?: string; recommended?: boolean }[];
+    };
+    return (
+      !!choice?.option &&
+      !!form.options?.some(
+        (option) => option.label === choice.option && option.recommended === true,
+      )
+    );
   } catch {
     return false;
   }
@@ -145,11 +164,29 @@ function localHeadline(
   }
   const approval = form.form?.kind === 'approve_planning_set';
   const releaseQuestion =
-    !!question && releaseStep(fact) && tickets.every((ticket) => ticket.status === 'done');
+    !!question &&
+    releaseStep(fact) &&
+    isReleaseQuestion(question) &&
+    tickets.every((ticket) => ticket.status === 'done');
   const relatedQuestion = tickets.every((ticket) => ticket.status === 'done')
-    ? fact.relatedReleaseQuestions[0]
+    ? fact.relatedReleaseQuestions.find((candidate) => !candidate.answered_at)
     : undefined;
   const coveringQuestion = releaseQuestion ? question : relatedQuestion;
+  const releaseAnswer =
+    releaseStep(fact) && tickets.every((ticket) => ticket.status === 'done')
+      ? [
+          ...fact.questions.filter(
+            (candidate) =>
+              candidate.item_id === item.id &&
+              candidate.answered_at &&
+              isReleaseQuestion(candidate),
+          ),
+          ...fact.relatedReleaseQuestions.filter((candidate) => candidate.answered_at),
+        ].sort((a, b) => b.created_at.localeCompare(a.created_at))[0]
+      : undefined;
+  const releaseApproved = !!releaseAnswer && recommendedReleaseAnswer(releaseAnswer);
+  const epicHeld = activeRuns.some((run) => run.item_id === item.id);
+  const releaseDeploying = releaseApproved && epicHeld && !question && !relatedQuestion;
   const noticeAt =
     fact.problems.find((problem) => problem.kind === 'stalled_chain' && problem.item_id === item.id)
       ?.observed_at ?? null;
@@ -231,6 +268,7 @@ function localHeadline(
     needsOther: false,
     stuckOther: false,
     hasAgent: active,
+    promoting: state?.substatus === 'promoting',
   };
   const signals: string[] = [];
   if (item.status === 'done') signals.push('done');
@@ -252,6 +290,7 @@ function localHeadline(
   if (fact.unshaped && item.status !== 'inbox' && active && !started) signals.push('unshaped');
   if (pausedOn) signals.push('paused');
   if (
+    !releaseAnswer &&
     holdingRuns.length &&
     staleRuns.length === holdingRuns.length &&
     Date.parse(fact.now) - Date.parse(staleRuns[0]!.last_signal_at) < 24 * 60 * 60_000
@@ -296,13 +335,13 @@ function localHeadline(
       if (packet) signals.push(packet.stale ? 'stale' : 'review');
       break;
     case 'release_checks':
-      if (active) signals.push('checks');
+      if (active && !releaseDeploying) signals.push('checks');
       break;
     case 'fixing_findings':
       if (active) signals.push('fixing');
       break;
     case 'promoting':
-      if (active) signals.push('golive');
+      if (active && (!releaseAnswer || releaseDeploying)) signals.push('golive');
       break;
     case 'promote_failed':
       signals.push('failed');
@@ -310,31 +349,31 @@ function localHeadline(
   }
   if (
     item.status === 'progress' &&
-    fact.children.some(
-      (child) =>
-        child.type !== 'Epic' &&
-        child.type !== 'Release' &&
-        !child.archived_at &&
-        child.status === 'done',
-    ) &&
-    fact.children
-      .filter((child) => child.type !== 'Epic' && child.type !== 'Release' && !child.archived_at)
-      .every((child) => child.status === 'done') &&
+    tickets.every((ticket) => ticket.status === 'done') &&
     state?.substatus === 'release_checks' &&
     state.pending_steps?.some((step) => step.kind === 'production_smoke') &&
+    state.owner_step?.kind === 'owner_decision' &&
     state.owner_step?.target === 'production_smoke' &&
+    state.owner_step?.source === 'workflow' &&
+    !releaseStep(fact) &&
     !question &&
     !relatedQuestion
   )
     signals.push('accepted');
+  if (releaseAnswer && !question && !relatedQuestion) {
+    if (epicHeld) signals.push(releaseApproved ? 'golive' : 'checks');
+    else signals.push('lastcheck');
+  }
   if (
     fact.release.open_bugs.length &&
     active &&
+    !releaseDeploying &&
     tickets.filter((ticket) => ticket.type !== 'Bug').every((ticket) => ticket.status === 'done')
   )
     signals.push('bugs');
   if (
     active &&
+    !releaseDeploying &&
     tickets.length > 0 &&
     tickets.every((ticket) => ticket.status === 'done') &&
     !fact.release.open_bugs.length
@@ -396,7 +435,7 @@ function sharedReleaseQuestion(
   answered: boolean,
 ): { holder: string; question: HeadlineFact['questions'][number] } | null {
   if (
-    blockers.length < 2 ||
+    blockers.length === 0 ||
     !blockers.every((id) => {
       const fact = facts.get(id)!;
       return (
@@ -417,6 +456,7 @@ function sharedReleaseQuestion(
       ?.questions.find(
         (q) =>
           Boolean(q.answered_at) === answered &&
+          isReleaseQuestion(q) &&
           blockers.every((id) =>
             (q.text.match(/[A-Za-z][A-Za-z0-9]*-\d+/g) ?? ([] as string[])).includes(id),
           ),
@@ -431,24 +471,13 @@ function releaseWasApproved(
   blockers: readonly string[],
   facts: ReadonlyMap<string, HeadlineFact>,
 ): boolean {
-  try {
-    const choice = JSON.parse(question.answer_choice ?? 'null') as { option?: string } | null;
-    const form = JSON.parse(question.form ?? '{}') as {
-      options?: { label?: string; recommended?: boolean }[];
-    };
-    if (
-      !choice?.option ||
-      !form.options?.some((option) => option.label === choice.option && option.recommended === true)
-    )
-      return false;
-  } catch {
-    return false;
-  }
+  if (!recommendedReleaseAnswer(question)) return false;
   return blockers.every((id) => {
     const fact = facts.get(id);
     return (
       fact?.runs.some(
         (run) =>
+          run.item_id === id &&
           ['open', 'needs_input', 'parked'].includes(run.state) &&
           !['done', 'canceled'].includes(run.item_status) &&
           (run.lease_expires_at === null || run.lease_expires_at > fact.now),
@@ -544,7 +573,7 @@ export function epicHeadlines(
         const stuck = resolved.find(({ headline }) => headline.verdict === 'stuck');
         const answered = sharedReleaseQuestion(upstream, facts, true);
         const approved = answered && releaseWasApproved(answered.question, upstream, facts);
-        if (one || (!answered && asked)) {
+        if (one || asked) {
           const holder = one?.holder ?? asked!.headline.at_epic ?? asked!.id;
           const group = one ? upstream : [holder];
           const terminal = resolve(holder);
@@ -568,7 +597,7 @@ export function epicHeadlines(
               needsOther: !release,
             }),
           });
-        } else if (canceled || stuck) {
+        } else if (canceled || (!answered && stuck)) {
           const holder =
             canceled?.id ??
             (stuck?.headline.state === 'loop' ? stuck.id : (stuck!.headline.at_epic ?? stuck!.id));
@@ -595,7 +624,7 @@ export function epicHeadlines(
                   )?.observed_at ?? null,
             }),
           });
-        } else if (approved) {
+        } else if (approved && upstream.length > 1) {
           result = classifyEpic({
             signals: ['gf215b'],
             atEpic: upstream[0],
