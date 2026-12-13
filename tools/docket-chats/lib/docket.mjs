@@ -51,8 +51,17 @@ export function createDocket({
       throw new DocketError('unreachable');
     }
     if (response.status === 404) throw new DocketError('not_found', 404);
-    if (!response.ok)
+    if (!response.ok) {
+      if (path.endsWith('/output') && response.status === 409) {
+        const refused = await response.json().catch(() => null);
+        if (
+          refused?.error?.code === 'conflict' &&
+          refused.error.message === 'Wait at least 500 ms between output posts.'
+        )
+          throw new DocketError('output_too_soon', 409);
+      }
       throw new DocketError(response.status >= 500 ? 'unavailable' : 'rejected', response.status);
+    }
     try {
       return await response.json();
     } catch {
@@ -66,7 +75,8 @@ export function createDocket({
     return token;
   };
   return {
-    wait: () => request('/agent/chats/turns/wait'),
+    wait: (after) =>
+      request(`/agent/chats/turns/wait${after ? `?after=${encodeURIComponent(after)}` : ''}`),
     async claim(id) {
       const result = await request(turnPath(id, 'claim'), {
         idempotency_key: `${runnerId}:claim:${id}`,

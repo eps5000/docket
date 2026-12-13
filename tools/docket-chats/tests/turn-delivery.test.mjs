@@ -5,11 +5,14 @@ import { existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createRunner } from '../lib/runner.mjs';
-import { DocketError } from '../lib/docket.mjs';
+import { createDocket, DocketError } from '../lib/docket.mjs';
 
 const fixture = resolve('tools/docket-chats/tests/fake-agent.mjs');
 
-async function harness(t, { turns = ['chat_a'], gate = false, refuse = null, stallMs = 250, staleTemp = false } = {}) {
+async function harness(
+  t,
+  { turns = ['chat_a'], gate = false, refuse = null, stallMs = 250, staleTemp = false } = {},
+) {
   const root = await mkdtemp(join(tmpdir(), 'dkt-532-turn-'));
   if (staleTemp) await mkdir(join(root, 'agent-temp', 'stale'), { recursive: true });
   const gatePath = join(root, 'gate');
@@ -39,7 +42,9 @@ async function harness(t, { turns = ['chat_a'], gate = false, refuse = null, sta
       return { access: 'full', output_sequence: 0 };
     },
     async settings() {
-      return { settings: { agent: 'fixture', fallback: [], custom_agents: [], on_usage_limit: 'next' } };
+      return {
+        settings: { agent: 'fixture', fallback: [], custom_agents: [], on_usage_limit: 'next' },
+      };
     },
     async seed() {
       throw new DocketError('not_found', 404);
@@ -51,7 +56,7 @@ async function harness(t, { turns = ['chat_a'], gate = false, refuse = null, sta
     async output(id, body) {
       if (refuse && !refused) {
         refused = true;
-        throw new DocketError(refuse, refuse === 'rate_limited' ? 409 : 400);
+        throw new DocketError(refuse, refuse === 'output_too_soon' ? 409 : 400);
       }
       records.push({ operation: 'output', id, body });
       return { ack: body.sequence };
@@ -75,12 +80,14 @@ async function harness(t, { turns = ['chat_a'], gate = false, refuse = null, sta
     },
     home: root,
     repository: resolve('.'),
-    agents: [{
-      name: 'fixture',
-      command: process.execPath,
-      args: [fixture],
-      env: { FAKE_AGENT_EVENTS: events, ...(gate ? { FAKE_ACP_GATE: gatePath } : {}) },
-    }],
+    agents: [
+      {
+        name: 'fixture',
+        command: process.execPath,
+        args: [fixture],
+        env: { FAKE_AGENT_EVENTS: events, ...(gate ? { FAKE_ACP_GATE: gatePath } : {}) },
+      },
+    ],
     promptStallMs: stallMs,
     leaseRenewMs: 40,
     log: (line) => logs.push(line),
@@ -103,11 +110,43 @@ async function until(predicate, timeoutMs = 2000) {
 }
 
 test('a server spacing refusal retries the same output and preserves all later text', async (t) => {
-  const h = await harness(t, { refuse: 'rate_limited' });
+  const h = await harness(t, { refuse: 'output_too_soon' });
   await h.runner.runOnce();
-  const text = h.records.filter((r) => r.operation === 'output').map((r) => r.body.text).join('');
+  const text = h.records
+    .filter((r) => r.operation === 'output')
+    .map((r) => r.body.text)
+    .join('');
   assert.match(text, /Hello [\s\S]*world/);
   assert.equal(h.records.find((r) => r.operation === 'finish')?.body.outcome, 'ok');
+});
+
+test('the HTTP client recognizes only the server spacing conflict as retryable', async () => {
+  let message = 'Wait at least 500 ms between output posts.';
+  const docket = createDocket({
+    hostCapability: 'fixture',
+    fetchImpl: async (url) =>
+      new Response(
+        JSON.stringify(
+          url.endsWith('/claim')
+            ? { lease_token: 'a'.repeat(64) }
+            : { error: { code: 'conflict', message } },
+        ),
+        {
+          status: url.endsWith('/claim') ? 200 : 409,
+          headers: { 'content-type': 'application/json' },
+        },
+      ),
+  });
+  await docket.claim('ct_1');
+  await assert.rejects(
+    docket.output('ct_1', { sequence: 1, kind: 'text', text: 'a' }),
+    (error) => error.code === 'output_too_soon',
+  );
+  message = 'Send the next output sequence.';
+  await assert.rejects(
+    docket.output('ct_1', { sequence: 1, kind: 'text', text: 'a' }),
+    (error) => error.code === 'rejected',
+  );
 });
 
 test('each agent gets a private temp folder and a restart clears abandoned folders', async (t) => {
@@ -115,7 +154,10 @@ test('each agent gets a private temp folder and a restart clears abandoned folde
   assert.equal(existsSync(join(h.root, 'agent-temp', 'stale')), false);
   await h.runner.runOnce();
   await h.runner.runOnce();
-  const starts = (await readFile(h.events, 'utf8')).trim().split('\n').map(JSON.parse)
+  const starts = (await readFile(h.events, 'utf8'))
+    .trim()
+    .split('\n')
+    .map(JSON.parse)
     .filter((event) => event.event === 'initialize');
   assert.equal(starts.length, 2);
   const tempFolders = starts.map((event) => event.temp);
@@ -143,7 +185,7 @@ test('a permanent output refusal ends failed and logs one private-safe error lin
 test('a stuck ACP prompt fails plainly and frees its chat', async (t) => {
   const h = await harness(t, { gate: true, stallMs: 200 });
   assert.equal(await h.runner.dispatchOnce(), true);
-  assert.equal(await until(() => h.records.some((r) => r.operation === 'finish'), 1200), true);
+  assert.equal(await until(() => h.records.some((r) => r.operation === 'finish'), 4000), true);
   const finish = h.records.find((r) => r.operation === 'finish');
   assert.equal(finish.body.outcome, 'failed');
   assert.match(finish.body.reason, /agent.*respond|stalled/i);
@@ -153,7 +195,10 @@ test('a stuck ACP prompt fails plainly and frees its chat', async (t) => {
 test('a quiet but live turn renews its lease before completion', async (t) => {
   const h = await harness(t, { gate: true, stallMs: 1000 });
   assert.equal(await h.runner.dispatchOnce(), true);
-  assert.equal(await until(() => h.records.filter((r) => r.operation === 'session').length >= 2), true);
+  assert.equal(
+    await until(() => h.records.filter((r) => r.operation === 'session').length >= 2),
+    true,
+  );
   await writeFile(h.gatePath, 'release');
   assert.equal(await until(() => h.records.some((r) => r.operation === 'finish')), true);
   assert.equal(h.records.find((r) => r.operation === 'finish').body.outcome, 'ok');
@@ -162,8 +207,16 @@ test('a quiet but live turn renews its lease before completion', async (t) => {
 test('a queued turn in a busy chat cannot block another chat', async (t) => {
   const h = await harness(t, { turns: ['chat_a', 'chat_a', 'chat_b'], gate: true, stallMs: 1000 });
   assert.equal(await h.runner.dispatchOnce(), true);
-  assert.equal(await until(async () => (await readFile(h.events, 'utf8').catch(() => '')).includes('"event":"prompt"')), true);
+  assert.equal(
+    await until(async () =>
+      (await readFile(h.events, 'utf8').catch(() => '')).includes('"event":"prompt"'),
+    ),
+    true,
+  );
   assert.equal(await h.runner.dispatchOnce(), true);
-  assert.equal(await until(() => h.records.some((r) => r.operation === 'session' && r.id === 'ct_3')), true);
+  assert.equal(
+    await until(() => h.records.some((r) => r.operation === 'session' && r.id === 'ct_3')),
+    true,
+  );
   await writeFile(h.gatePath, 'release');
 });

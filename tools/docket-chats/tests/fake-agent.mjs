@@ -20,7 +20,14 @@ let session = 'fake-session';
 let loaded = false;
 const app = agent({ name: 'fake-agent' });
 app.onRequest(methods.agent.initialize, async () => {
-  record({ event: 'initialize', cwd: process.cwd(), pid: process.pid, temp: process.env.TEMP, tmp: process.env.TMP, tmpdir: process.env.TMPDIR });
+  record({
+    event: 'initialize',
+    cwd: process.cwd(),
+    pid: process.pid,
+    temp: process.env.TEMP,
+    tmp: process.env.TMP,
+    tmpdir: process.env.TMPDIR,
+  });
   return {
     protocolVersion: 1,
     agentCapabilities: {

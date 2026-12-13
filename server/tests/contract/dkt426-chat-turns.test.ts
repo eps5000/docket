@@ -81,6 +81,15 @@ async function send(chat = 'ch_a_RCP', body = 'hello') {
 }
 
 describe('DKT-426 host turn queue', () => {
+  it('offers the next queued chat after a busy turn cursor', async () => {
+    await start();
+    insertProject(server.runtime.db, 'ALT');
+    const first = (await send('ch_a_RCP', 'first')).data.turn.id;
+    const second = (await send('ch_a_ALT', 'second')).data.turn.id;
+    expect((await call('GET', '/agent/chats/turns/wait')).data.turn.id).toBe(first);
+    expect((await call('GET', `/agent/chats/turns/wait?after=${first}`)).data.turn.id).toBe(second);
+  });
+
   it('replays an identical session registration after a lost response without changing versions or audit', async () => {
     await start();
     const id = (await send()).data.turn.id;

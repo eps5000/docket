@@ -2,6 +2,8 @@ import { afterEach, expect, it } from 'vitest';
 import { createTestServer, type TestServer } from '../integration/harness.js';
 import { insertProject } from '../helpers.js';
 import { chatTurnsService, queueTurn } from '../../src/domain/chat-turns.js';
+import { chatsService } from '../../src/domain/chats.js';
+import { readContext } from '../../src/domain/contracts.js';
 import { SYSTEM_ACTOR, type WriteContext } from '../../src/domain/write.js';
 import { sweepOnce } from '../../src/jobs/sweeper.js';
 
@@ -49,10 +51,37 @@ it('expires a stopped runner turn on the server sweep without any runner call', 
     queueTurn(w, 'ch_a_RCP', { type: 'owner_message' }, { agent: 'codex' }),
   );
   write((w) => chatTurnsService.claim(w, turn.id));
+  const status = () =>
+    chatsService.status(
+      readContext(server.runtime.db, SYSTEM_ACTOR, server.runtime.clock()),
+      'ch_a_RCP',
+    ).chat.status;
+  expect(status()).toBe('running');
+  expect(status()).toBe('running'); // A page reload re-reads the same stored state.
   server.clock.advance(10 * 60_000 + 1);
   sweepOnce(server.runtime);
-  expect(server.runtime.db.sqlite.prepare('SELECT state, wait_reason FROM chat_turns WHERE id = ?').get(turn.id))
-    .toEqual({ state: 'interrupted', wait_reason: 'Runner lease expired' });
+  expect(
+    server.runtime.db.sqlite
+      .prepare('SELECT state, wait_reason FROM chat_turns WHERE id = ?')
+      .get(turn.id),
+  ).toEqual({ state: 'interrupted', wait_reason: 'Runner lease expired' });
+  expect(status()).toBe('interrupted');
+});
+
+it('a restarted runner cannot claim a queued follow-up until the old lease expires', () => {
+  server = createTestServer();
+  insertProject(server.runtime.db, 'RCP');
+  const write = <T>(fn: (w: WriteContext) => T): T =>
+    server.runtime.write.run({ actor: SYSTEM_ACTOR, operation: 'test.chat-turn', args: {} }, fn)
+      .result;
+  const first = write((w) => queueTurn(w, 'ch_a_RCP', {}, { agent: 'codex' }));
+  write((w) => chatTurnsService.claim(w, first.id));
+  const queued = write((w) => queueTurn(w, 'ch_a_RCP', {}, { agent: 'codex' }));
+  const read = () => readContext(server.runtime.db, SYSTEM_ACTOR, server.runtime.clock());
+  expect(chatTurnsService.wait(read()).turn).toBeNull();
+  server.clock.advance(10 * 60_000 + 1);
+  sweepOnce(server.runtime);
+  expect(chatTurnsService.wait(read()).turn?.id).toBe(queued.id);
 });
 
 it('renews a quiet live turn when its runner repeats session registration', () => {
@@ -71,6 +100,7 @@ it('renews a quiet live turn when its runner repeats session registration', () =
   write((w) => chatTurnsService.session(w, turn.id, session, claimed.lease_token));
   server.clock.advance(2 * 60_000);
   sweepOnce(server.runtime);
-  expect(server.runtime.db.sqlite.prepare('SELECT state FROM chat_turns WHERE id = ?').get(turn.id))
-    .toEqual({ state: 'running' });
+  expect(
+    server.runtime.db.sqlite.prepare('SELECT state FROM chat_turns WHERE id = ?').get(turn.id),
+  ).toEqual({ state: 'running' });
 });
