@@ -420,6 +420,143 @@ test('one push, replay, queue, exact batch suite and resulting main', async () =
   assert.deepEqual(await advance(request, port, ledger), done);
 });
 
+test('closed #922 rebuilt as #923 follows the unchanged reviewed PR head', async () => {
+  const reviewedHead = 'ef06b986'.padEnd(40, '0');
+  const firstBatchHead = '7c5d0d31'.padEnd(40, '0');
+  const rebuiltBatchHead = '960575f9'.padEnd(40, '0');
+  const mergedMain = '453fbc8b'.padEnd(40, '0');
+  const replay = { ...request, task: 'DKT-475', pr: 911, head: reviewedHead };
+  let prState = 'OPEN';
+  let candidates = [
+    {
+      number: 922,
+      title: 'merge queue: checking #911 on main (old)',
+      author: { login: 'app/mergify' },
+      headRefName: 'mergify/merge-queue/old',
+      headRefOid: firstBatchHead,
+      baseRefName: 'main',
+      state: 'OPEN',
+    },
+  ];
+  const { port, calls } = fake({
+    local: async () => ({
+      repo: replay.repo,
+      branch: replay.branch,
+      head: reviewedHead,
+      clean: true,
+    }),
+    remote: async () => reviewedHead,
+    pull: async () => ({
+      number: 911,
+      head: reviewedHead,
+      branch: replay.branch,
+      base: 'main',
+      state: prState,
+      draft: false,
+      mergeCommit: rebuiltBatchHead,
+    }),
+    batch: async (since) => selectBatch(candidates, 911, since),
+    queueState: async () => 'queued',
+    main: async () => ({ sha: mergedMain, tree: D }),
+    commit: async (sha) => ({ sha, tree: D }),
+  });
+  const ledger = { queued: true, queuedAt: new Date(Date.now() - 60_000).toISOString() };
+  assert.equal((await advance(replay, port, ledger)).reason, 'awaiting_merge');
+  assert.equal(ledger.batchNumber, 922);
+  candidates = [
+    { ...candidates[0], state: 'CLOSED' },
+    {
+      ...candidates[0],
+      number: 923,
+      headRefName: 'mergify/merge-queue/rebuilt',
+      headRefOid: rebuiltBatchHead,
+    },
+  ];
+  assert.equal((await advance(replay, port, ledger)).reason, 'awaiting_merge');
+  assert.equal(ledger.batchNumber, 923);
+  assert.equal(ledger.batchHead, rebuiltBatchHead);
+  prState = 'MERGED';
+  candidates[1] = {
+    ...candidates[1],
+    state: 'MERGED',
+    mergeCommit: { oid: mergedMain },
+    mergedAt: MERGED_AT,
+  };
+  const result = await advance(replay, port, ledger);
+  assert.equal(result.state, 'done');
+  assert.equal(result.evidence.batch.number, 923);
+  assert.deepEqual(calls, []);
+});
+
+test('a changed reviewed PR head still holds during a batch rebuild', async () => {
+  const ledger = { queued: true, batchHead: B, batchNumber: 922 };
+  const { port, calls } = fake({
+    remote: async () => A,
+    pull: async () => ({
+      number: 42,
+      head: C,
+      branch: 'work',
+      base: 'main',
+      state: 'OPEN',
+      draft: false,
+    }),
+    batch: async () => ({ number: 923, head: D, state: 'OPEN', included: [42], base: 'main' }),
+  });
+  const result = await advance(request, port, ledger);
+  assert.equal(result.state, 'held');
+  assert.equal(result.reason, 'pr_identity_changed');
+  assert.equal(ledger.batchNumber, 922);
+  assert.deepEqual(calls, []);
+});
+
+test('already merged PR without a ledger comment can prove its batch and resulting main', async () => {
+  const { port, calls } = fake({
+    remote: async () => A,
+    pull: async () => ({
+      number: 42,
+      head: A,
+      branch: 'work',
+      base: 'main',
+      state: 'MERGED',
+      draft: false,
+      mergeCommit: B,
+    }),
+    batch: async (queuedAt) => {
+      assert.equal(queuedAt, undefined);
+      return {
+        number: 901,
+        head: B,
+        base: 'main',
+        state: 'MERGED',
+        included: [42],
+        mergeCommit: C,
+        mergedAt: MERGED_AT,
+      };
+    },
+  });
+  const result = await advance(request, port, {});
+  assert.equal(result.state, 'done');
+  assert.equal(result.evidence.batch.number, 901);
+  assert.deepEqual(calls, []);
+});
+
+test('an untracked merge without exact batch proof still holds without enqueueing', async () => {
+  const { port, calls } = fake({
+    remote: async () => A,
+    pull: async () => ({
+      number: 42,
+      head: A,
+      branch: 'work',
+      base: 'main',
+      state: 'MERGED',
+      draft: false,
+      mergeCommit: B,
+    }),
+  });
+  assert.equal((await advance(request, port, {})).reason, 'untracked_merge');
+  assert.deepEqual(calls, []);
+});
+
 test('changed local or remote head holds before push', async () => {
   const local = fake({
     local: async () => ({ repo: request.repo, branch: 'work', head: B, clean: true }),
