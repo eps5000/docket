@@ -7,7 +7,7 @@ import { apiClient } from '../../app/queryClient';
 import { queryKeys } from '../../lib/api';
 import { formatAgo, isoTitle, plural } from '../../lib/format';
 import { paths } from '../../lib/paths';
-import { runOwnerMutation, showToast } from '../../lib/undo';
+import { runOwnerMutation, showErrorToast } from '../../lib/undo';
 import { DiffView } from './DiffView';
 import { possessive, versionsOf } from './model';
 
@@ -199,7 +199,7 @@ export function ProposalCard({ p, projectName }: { p: Proposal; projectName: str
       );
       return r !== null;
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Couldn’t save the decision. Try again.');
+      showErrorToast(err, 'Couldn’t save the decision. Try again.');
       return false;
     } finally {
       setBusy(false);

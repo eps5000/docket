@@ -25,7 +25,7 @@ import { HelpLink } from '../../../help/HelpLink';
 import { queryKeys } from '../../../lib/api';
 import { formatClock, isoTitle } from '../../../lib/format';
 import { paths } from '../../../lib/paths';
-import { runOwnerMutation, showToast } from '../../../lib/undo';
+import { runOwnerMutation, showErrorToast } from '../../../lib/undo';
 import { errorText } from '../../agent-files/install-common';
 import {
   ChangeChip,
@@ -258,7 +258,7 @@ function OverlapOutcomeRow({
       );
       await qc.invalidateQueries({ queryKey: queryKeys.all });
     } catch (err) {
-      showToast(errorText(err));
+      showErrorToast(err);
     } finally {
       setBusy(false);
     }
@@ -419,7 +419,7 @@ function BranchItem({
       if (out) onRemoved();
       await qc.invalidateQueries({ queryKey: queryKeys.itemShared(itemId) });
     } catch (err) {
-      showToast(errorText(err));
+      showErrorToast(err);
     } finally {
       setBusy(false);
     }
@@ -553,7 +553,7 @@ function LeaseRow({
       });
       await qc.invalidateQueries({ queryKey: queryKeys.itemShared(itemId) });
     } catch (err) {
-      showToast(errorText(err));
+      showErrorToast(err);
     } finally {
       setBusy(false);
     }

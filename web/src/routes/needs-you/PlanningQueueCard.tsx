@@ -6,7 +6,7 @@ import { Button, Card, CardHeader, EmptyState } from '../../components/kit';
 import { apiClient } from '../../app/queryClient';
 import { queryKeys } from '../../lib/api';
 import { paths } from '../../lib/paths';
-import { runOwnerMutation, showToast } from '../../lib/undo';
+import { runOwnerMutation, showErrorToast } from '../../lib/undo';
 import { LOWER_CARD_ROWS } from './DeferredCard';
 
 /**
@@ -29,7 +29,7 @@ export function PlanningQueueCard({ items }: { items: readonly ItemSummary[] }) 
       );
       if (res) await queryClient.invalidateQueries({ queryKey: queryKeys.all });
     } catch (err) {
-      showToast(err instanceof Error && err.message ? err.message : 'That didn’t work. Try again.');
+      showErrorToast(err, 'That didn’t work. Try again.');
     } finally {
       setBusy(null);
     }

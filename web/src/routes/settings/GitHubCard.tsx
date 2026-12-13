@@ -12,7 +12,7 @@ import { apiClient } from '../../app/queryClient';
 import { HelpLink } from '../../help/HelpLink';
 import { queryKeys } from '../../lib/api';
 import { formatAgo, isoTitle } from '../../lib/format';
-import { runOwnerMutation, showToast } from '../../lib/undo';
+import { runOwnerMutation, showToast, showErrorToast } from '../../lib/undo';
 import { errorText } from '../agent-files/install-common';
 
 /** What each connection state says. Always words, never colour alone. */
@@ -142,7 +142,7 @@ function GitHubBody({
       });
       await qc.invalidateQueries({ queryKey: queryKeys.github() });
     } catch (err) {
-      showToast(errorText(err));
+      showErrorToast(err);
     } finally {
       setPending(null);
     }

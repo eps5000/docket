@@ -25,7 +25,7 @@ import { HelpLink } from '../../help/HelpLink';
 import { queryKeys } from '../../lib/api';
 import { formatDay, formatStamp, isoTitle } from '../../lib/format';
 import { paths } from '../../lib/paths';
-import { runOwnerMutation, showToast } from '../../lib/undo';
+import { runOwnerMutation, showErrorToast } from '../../lib/undo';
 import { Markdown } from '../shared/Markdown';
 import { DiffView } from './DiffView';
 import WORKFLOW_STARTER from '../../../../docs/templates/WORKFLOW-starter.md?raw';
@@ -189,7 +189,7 @@ function WorkflowBody({ wf, projectName }: { wf: Workflow; projectName: string }
       setNote('');
       return true;
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Couldn’t save the notes. Try again.');
+      showErrorToast(err, 'Couldn’t save the notes. Try again.');
       return false;
     }
   };

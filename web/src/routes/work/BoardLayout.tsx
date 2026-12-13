@@ -23,7 +23,7 @@ import { queryKeys } from '../../lib/api';
 import { plural } from '../../lib/format';
 import { paths } from '../../lib/paths';
 import { useRenderLimit } from '../../lib/progressive';
-import { runOwnerMutation, showToast } from '../../lib/undo';
+import { runOwnerMutation, showErrorToast } from '../../lib/undo';
 
 export const BOARD_COLUMNS: readonly { status: Status; note?: string }[] = [
   { status: 'inbox' },
@@ -214,7 +214,7 @@ function useArchive() {
       const res = await runOwnerMutation(fn, { success });
       if (res) await queryClient.invalidateQueries({ queryKey: queryKeys.all });
     } catch (err) {
-      showToast(err instanceof Error && err.message ? err.message : 'That didn’t work. Try again.');
+      showErrorToast(err, 'That didn’t work. Try again.');
     } finally {
       setBusy(false);
     }

@@ -10,7 +10,7 @@ import { Button, Callout, Dialog, DialogCancel } from '../../components/kit';
 import { apiClient } from '../../app/queryClient';
 import { queryKeys } from '../../lib/api';
 import { plural } from '../../lib/format';
-import { runOwnerMutation, showToast } from '../../lib/undo';
+import { runOwnerMutation, showErrorToast } from '../../lib/undo';
 
 type Choice = 'keep' | 'move' | 'copy';
 /** Decision 67: a split creates a ticket of one of these types, never an Epic or a Release. */
@@ -198,9 +198,7 @@ export function SplitDialog({ data, onClose }: { data: ItemDetailResponse; onClo
       if (res) await queryClient.invalidateQueries({ queryKey: queryKeys.all });
       onClose();
     } catch (err) {
-      showToast(
-        err instanceof Error && err.message ? err.message : 'Couldn’t split it. Try again.',
-      );
+      showErrorToast(err, 'Couldn’t split it. Try again.');
       setBusy(false);
     }
   };

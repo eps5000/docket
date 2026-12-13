@@ -70,6 +70,7 @@ export {
 export { DecisionRow } from './DecisionRow';
 export { Toast, ToastRegion, TOAST_MS, TOAST_UNDO_MS } from './Toast';
 export type { ToastData } from './Toast';
+export { ErrorCopyButton } from './ErrorCopyButton';
 export { Dialog, DialogCancel } from './Dialog';
 export type { DialogProps } from './Dialog';
 export { CommandPalette } from './CommandPalette';

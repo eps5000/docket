@@ -1,7 +1,7 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { useCallback } from 'react';
 import { queryKeys } from '../../lib/api';
-import { runOwnerMutation, showToast } from '../../lib/undo';
+import { runOwnerMutation, showErrorToast } from '../../lib/undo';
 
 type Mutation = { mutation_id: string; warnings?: string[] };
 
@@ -21,9 +21,7 @@ export function useSteer(itemId: string) {
       try {
         return await runOwnerMutation(fn, { success, refetch: [queryKeys.item(itemId)] });
       } catch (err) {
-        showToast(err instanceof Error && err.message ? err.message : 'Couldn’t save. Try again.', {
-          tone: 'error',
-        });
+        showErrorToast(err, 'Couldn’t save. Try again.');
         return null;
       } finally {
         await Promise.all([

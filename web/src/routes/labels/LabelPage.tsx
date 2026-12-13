@@ -16,7 +16,7 @@ import { useBreadcrumb } from '../../app/ShellState';
 import { queryKeys } from '../../lib/api';
 import { formatDay, isoTitle, plural } from '../../lib/format';
 import { paths } from '../../lib/paths';
-import { runOwnerMutation, showToast } from '../../lib/undo';
+import { runOwnerMutation, showErrorToast } from '../../lib/undo';
 import { Markdown } from '../shared/Markdown';
 import { ProgressMapShell } from '../shared/ProgressMapShell';
 import { DecisionsPanel } from '../shared/DecisionsPanel';
@@ -53,11 +53,7 @@ export function LabelPage() {
       );
       if (res) await queryClient.invalidateQueries({ queryKey: queryKeys.all });
     } catch (err) {
-      showToast(
-        err instanceof Error && err.message
-          ? err.message
-          : `Couldn’t move ${n} to Ready. Try again.`,
-      );
+      showErrorToast(err, `Couldn’t move ${n} to Ready. Try again.`);
     } finally {
       setMoving(false);
     }
