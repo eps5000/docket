@@ -371,26 +371,33 @@ test('remote bridge uses the keyed gateway and removes the private run credentia
   await agent.close();
   await adapter.teardown({ agent, dispatch, machine, cwd, reason: 'parked' });
   await bridge.close();
+  t.diagnostic('parked bridge closed');
   assert.equal(await bridge.hasCredential('run_ssh_test'), true);
   const wakeBridge = await adapter.openBridge({ dispatch, machine, worktree: cwd });
+  t.diagnostic('wake bridge opened');
   t.after(() => wakeBridge.close());
   const wakeAgent = await adapter.start({
     agentConfig: {
       name: 'fake',
       command: 'node',
       args: ['/repo/tools/docket-chats/tests/fake-agent.mjs'],
+      env: { FAKE_ACP_CONNECT_MCP: '1' },
     },
     cwd,
     dispatch,
     machine,
     onUpdate: () => {},
   });
+  t.diagnostic('wake agent started');
   t.after(() => wakeAgent.close());
   await wakeAgent.newSession({ cwd, mcpServers: [wakeBridge.mcpServer] });
   await wakeBridge.ready();
+  t.diagnostic('wake bridge ready');
   await wakeBridge.call('heartbeat', { run_id: 'run_ssh_test' });
+  t.diagnostic('wake heartbeat sent');
   assert.equal(await wakeBridge.hasCredential('run_ssh_test'), true);
   await adapter.teardown({ agent: wakeAgent, dispatch, machine, cwd, reason: 'ended' });
+  t.diagnostic('terminal teardown complete');
   await wakeBridge.close();
   assert.equal(await bridge.hasCredential('run_ssh_test'), false);
 });

@@ -43,6 +43,14 @@ function sshArgs(config, machine, command, reverse) {
     '-o',
     'BatchMode=yes',
     '-o',
+    'ServerAliveInterval=3',
+    '-o',
+    'ServerAliveCountMax=2',
+    '-o',
+    'ControlMaster=no',
+    '-o',
+    'ControlPath=none',
+    '-o',
     'ConnectTimeout=10',
     ...(config.sshConfigPath ? ['-F', config.sshConfigPath] : []),
     ...(reverse ? ['-o', 'ExitOnForwardFailure=yes', '-R', reverse] : []),
@@ -194,6 +202,7 @@ async function checkPermission(config, machine, cwd, params) {
 
 export function createSshAdapter(config) {
   const gateway = createGateway({ baseUrl: config.baseUrl || 'http://127.0.0.1:7420' });
+  const bridgeStates = new Map();
   return {
     async check({ machine, agents = [] }) {
       const versions = await remoteJson(
@@ -313,6 +322,12 @@ export function createSshAdapter(config) {
     async openBridge({ dispatch, machine }) {
       const { path: remotePath } = placement(machine);
       const folder = privateDir(machine, dispatch);
+      await remoteCommand(
+        config,
+        machine,
+        `const fs=require('node:fs');fs.rmSync(payload.file,{force:true});process.stdout.write('ok');`,
+        { file: remotePath.join(folder, 'session.json') },
+      );
       const gate = await gateway.open({ dispatchId: dispatch.id });
       let tunnel;
       try {
@@ -370,11 +385,28 @@ export function createSshAdapter(config) {
           }),
         ]);
         if (!Number.isInteger(ready.port)) throw new Error('Remote gateway port unavailable');
+        const publicBind = await remoteJson(
+          config,
+          machine,
+          `
+          const os=require('node:os');const net=require('node:net');
+          const addresses=Object.values(os.networkInterfaces()).flat().filter(x=>x&&!x.internal).map(x=>x.address);
+          const reaches=(host)=>new Promise(resolve=>{const socket=net.connect({host,port:payload.port});
+            socket.setTimeout(500);socket.once('connect',()=>{socket.destroy();resolve(true)});
+            socket.once('error',()=>resolve(false));socket.once('timeout',()=>{socket.destroy();resolve(false)});});
+          process.stdout.write(JSON.stringify(!addresses.length||(await Promise.all(addresses.map(reaches))).some(Boolean)));
+        `,
+          { port: forwardPort },
+        );
+        if (publicBind) throw new Error('SSH public reverse bind refused');
         await installFiles(config, machine, dispatch, {
           'bridge.json': JSON.stringify({ proxyPort: ready.port, proxyKey }),
         });
         let sessionId = null;
         let closed = false;
+        let closing = null;
+        const state = { preserve: false };
+        bridgeStates.set(dispatch.id, state);
         const sessionFile = remotePath.join(folder, 'session.json');
         const mcpServer = {
           name: 'docket',
@@ -444,18 +476,29 @@ export function createSshAdapter(config) {
           },
           async close() {
             if (closed) return;
-            closed = true;
-            await gate.close();
-            tunnel.stdin.end();
-            tunnel.kill();
-            if (tunnel.exitCode === null) await Promise.race([once(tunnel, 'exit'), pause(2000)]);
-            await removePrivate(config, machine, dispatch);
+            if (closing) return closing;
+            closing = (async () => {
+              await gate.close();
+              tunnel.stdin.end();
+              if (tunnel.exitCode === null && tunnel.signalCode === null)
+                await Promise.race([once(tunnel, 'exit'), pause(1500)]);
+              if (tunnel.exitCode === null && tunnel.signalCode === null) tunnel.kill();
+              if (!state.preserve) await removePrivate(config, machine, dispatch);
+              closed = true;
+              bridgeStates.delete(dispatch.id);
+            })();
+            try {
+              await closing;
+            } finally {
+              closing = null;
+            }
           },
         };
         return bridge;
       } catch (error) {
         tunnel?.kill();
         await gate.close();
+        bridgeStates.delete(dispatch.id);
         await removePrivate(config, machine, dispatch).catch(() => {});
         throw error;
       }
@@ -490,8 +533,15 @@ export function createSshAdapter(config) {
         (params) => checkPermission(config, machine, cwd, params),
       );
     },
-    async teardown({ agent }) {
-      await agent?.close();
+    async teardown({ agent, dispatch, machine, reason }) {
+      const preserve = ['parked', 'stopped', 'closing', 'wake retry'].includes(reason);
+      const state = bridgeStates.get(dispatch.id);
+      if (state) state.preserve = preserve;
+      try {
+        await agent?.close();
+      } finally {
+        if (!preserve) await removePrivate(config, machine, dispatch);
+      }
     },
     close: () => gateway.close(),
   };
