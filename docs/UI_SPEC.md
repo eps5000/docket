@@ -787,6 +787,7 @@ Decision records (BUILD_SPEC §5.14) appear where they apply:
 
 **Each section:**
 - **Header:** "Decisions", with the summary "n in scope · n by agents". *+ Record a decision* sits in the section header.
+- **Label paging (DKT-457):** the label page reads one bounded page first and offers the kit *Load more decisions* button while another page exists. Its header says "n shown" until all pages are loaded, then "n in scope"; an empty active page says "No active decisions shown yet", and an inactive count says "n shown" while paging. A `?decision=<id>` link reads later pages only until that record is found or the cursor ends, reveals an inactive record, scrolls to it and focuses it. The linked section opens even when Decisions was previously collapsed. A failed later page keeps loaded records and shows Retry; automatic link paging stops until Retry succeeds, and repeated Retry clicks while loading do nothing. Load more keeps focus while loading. After the final page, focus goes to the first visible new record, or to the inactive toggle when the new records are hidden; a successful Retry with more pages returns focus to Load more.
 - **`DecisionRow`:**
   - the title in bold;
   - the decision text (2 lines, then *Show all* / *Show less*, shown only when the text is longer), and the rationale under *Show reasoning* / *Hide reasoning* (collapsed; shown as "Why: …");
@@ -888,7 +889,7 @@ Not in the sidebar. It opens from *Open packet* (Needs you, the ticket banner, t
   - Brief card (or "No brief. Add one if this label is an initiative with shared decisions."), with "written by owner · Nov 2";
   - Progress across epics: a `ProgressMap` with "Without this label";
   - By epic: a group per epic (or "No epic") with done counts, and rows of type + ID + title + status + human review chip;
-  - Decisions: the label's records (§6.3.5).
+  - Decisions: the label's records (§6.3.5), with bounded *Load more decisions* paging; a chat-card link carries `?decision=<id>` to reveal and focus its record.
 
 ### 6.6 Agents (`/agents`)
 h1's adjacent *Resource register* link opens `/resources`. The register is global because a resource may outlive a project's current scope; the route sits beside Agents after DKT-151's epic Release UI landed, rather than inside an epic tab.

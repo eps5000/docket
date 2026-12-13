@@ -250,7 +250,7 @@ describe('DKT-429 chat record tagging and provenance', () => {
     expect(href(project.id)).toBe(`/projects/TST/decisions?decision=${project.id}`);
     expect(href(epicDecision.id)).toBe(`/items/${epic.id}?tab=details`);
     expect(href(itemDecision.id)).toBe(`/items/${item.id}?tab=details`);
-    expect(href(labelDecision.id)).toBe('/labels/TST/chat-ui');
+    expect(href(labelDecision.id)).toBe(`/labels/TST/chat-ui?decision=${labelDecision.id}`);
   });
 
   it('shows cards for a running event-triggered turn before its first output', () => {
