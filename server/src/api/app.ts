@@ -98,14 +98,6 @@ export function createApiApp(deps: ApiDeps): Hono<ApiEnv> {
     c.json(errorBody('not_found', `No API route ${c.req.method} ${c.req.path}.`), 404),
   );
 
-  // Speculative browser loads can bypass a prototype frame's CSP. Never serve API data to them.
-  api.use('*', async (c, next) => {
-    const purpose = c.req.header('sec-purpose') ?? '';
-    if (/(?:^|[\s;,])(?:prefetch|prerender)(?:$|[\s;,])/i.test(purpose))
-      return c.json(errorBody('forbidden', 'Speculative API requests are not allowed.'), 403);
-    return next();
-  });
-
   // Guards first: the owner session (protected mode; except unlock), then CSRF on browser mutations.
   const trust = { protectedMode: deps.protectedMode, hostReceiptKey: deps.hostReceiptKey };
   api.use('*', requireSession(deps.sessions, trust));

@@ -11,7 +11,7 @@ import { Markdown } from '../shared/Markdown';
  * - text, log, JSON, YAML, CSV: monospaced, JSON pretty-printed;
  * - PNG, JPEG, GIF, WebP and SVG: an `<img>` (an SVG is never inlined);
  * - MP4 and WebM: `<video controls>`;
- * - PDF: the browser's viewer in a sandboxed iframe;
+ * - PDF: the browser's viewer in an unsandboxed blob iframe with forced PDF MIME;
  * - HTML: fetched as text and rendered in a sandboxed srcdoc iframe;
  * - anything else: download only.
  * Bytes come from `GET /api/documents/:versionId/content`.

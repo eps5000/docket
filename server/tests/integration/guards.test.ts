@@ -92,7 +92,7 @@ describe('Origin allowlist', () => {
   });
 });
 
-describe('speculative API requests', () => {
+describe('speculative requests', () => {
   it.each(['prefetch', 'prerender', 'prefetch;prerender', 'PREFETCH'])(
     'refuses Sec-Purpose: %s before reading API data',
     async (purpose) => {
@@ -101,10 +101,23 @@ describe('speculative API requests', () => {
       });
       expect(res.status).toBe(403);
       expect(await res.json()).toEqual({
-        error: { code: 'forbidden', message: 'Speculative API requests are not allowed.' },
+        error: { code: 'forbidden', message: 'Speculative requests are not allowed.' },
       });
     },
   );
+
+  it.each([
+    ['/agent/changes/wait', 'prefetch'],
+    ['/agent/changes/wait', 'prerender'],
+    ['/mcp', 'prefetch'],
+    ['/mcp', 'prerender'],
+  ])('refuses %s with Sec-Purpose: %s before agent handling', async (path, purpose) => {
+    const res = await s.request(path, { headers: { 'sec-purpose': purpose } });
+    expect(res.status).toBe(403);
+    expect(await res.json()).toEqual({
+      error: { code: 'forbidden', message: 'Speculative requests are not allowed.' },
+    });
+  });
 
   it('still serves an ordinary API read', async () => {
     expect((await s.request('/api/roadmap?limit=1')).status).toBe(200);
