@@ -134,6 +134,7 @@ describe('the service stubs', () => {
     ],
     chatTurns: [
       'settings',
+      'weeklyCost',
       'saveSettings',
       'heartbeat',
       'expire',

@@ -1,0 +1,108 @@
+.tl .chat-settings {
+  display: grid;
+  gap: 10px;
+}
+.tl .chat-settings > .card {
+  min-width: 0;
+}
+.tl .chat-settings-project {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.tl .chat-settings select,
+.tl .chat-settings input {
+  background: var(--panel);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 6px 8px;
+  max-width: 100%;
+}
+.tl .chat-settings h2 {
+  margin: 0 0 8px;
+}
+.tl .chat-settings h3 {
+  margin: 12px 0 4px;
+}
+.tl .chat-settings-runner {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  align-items: baseline;
+}
+.tl .chat-settings-install {
+  flex-basis: 100%;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 6px 8px;
+  align-items: center;
+}
+.tl .chat-settings-install p {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+.tl .chat-settings-install pre {
+  margin: 0;
+  overflow-x: auto;
+}
+.tl .chat-settings-table-wrap {
+  max-width: 100%;
+  overflow-x: auto;
+}
+.tl .chat-settings-table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+}
+.tl .chat-settings-table th,
+.tl .chat-settings-table td {
+  border-bottom: 1px solid var(--line);
+  padding: 8px;
+  vertical-align: middle;
+}
+.tl .chat-settings-table td:last-child {
+  min-width: 200px;
+}
+.tl .chat-settings-field,
+.tl .chat-settings-controls label,
+.tl .chat-settings-add label {
+  display: grid;
+  gap: 5px;
+}
+.tl .chat-settings-field {
+  margin-top: 8px;
+  max-width: 320px;
+}
+.tl .chat-settings-add {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  margin: 10px 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) auto;
+  gap: 8px;
+  align-items: end;
+}
+.tl .chat-settings-add label {
+  min-width: 0;
+}
+.tl .chat-settings-add > .src,
+.tl .chat-settings-add > [role='alert'] {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+.tl .chat-settings-controls {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+  margin: 10px 0;
+}
+.tl .chat-settings-custom {
+  padding-left: 20px;
+}
+@media (max-width: 850px) {
+  .tl .chat-settings-controls,
+  .tl .chat-settings-add {
+    grid-template-columns: 1fr;
+  }
+}

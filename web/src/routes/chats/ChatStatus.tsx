@@ -50,7 +50,7 @@ export function ChatStatus({
           <span>
             Chats need the Docket runner on this PC. Your messages are kept and run when it starts.
           </span>
-          <Link to="/settings">How to start it</Link>
+          <Link to="/settings#chats">How to start it</Link>
         </div>
       )}
     </>

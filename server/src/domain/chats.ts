@@ -53,6 +53,12 @@ export interface ChatMessage {
   body: string;
   ref_json: string | null;
   created_at: string;
+  turn_usage_json?: string | null;
+  turn_cost_usd?: number | null;
+  turn_agent?: string | null;
+  turn_model?: string | null;
+  turn_started_at?: string | null;
+  turn_ended_at?: string | null;
 }
 export interface ChatTurn {
   id: string;
@@ -64,6 +70,7 @@ export interface ChatTurn {
   wait_reason: string | null;
   lease_until: string | null;
   mcp_session_id: string | null;
+  agent_session_id: string | null;
   usage_json: string | null;
   cost_usd: number | null;
   started_at: string | null;
@@ -133,39 +140,73 @@ function chat(r: ReadContext, id: string): ChatRow {
   );
 }
 
-function readableChat(r: ReadContext, id: string): ChatRow & { wait_reason: string | null } {
+function readableChat(
+  r: ReadContext,
+  id: string,
+): ChatRow & { wait_reason: string | null; cost_usd: number | null } {
   const current = chat(r, id);
   const role = current.item_id ? epicChatPhase(r.db, current.item_id).role : current.role;
-  if (current.status !== 'waiting') return { ...current, role, wait_reason: null };
+  const total = r.db.sqlite
+    .prepare('SELECT SUM(cost_usd) AS cost_usd FROM chat_turns WHERE chat_id = ?')
+    .get(id) as { cost_usd: number | null };
+  if (current.status !== 'waiting')
+    return { ...current, role, wait_reason: null, cost_usd: total.cost_usd };
   const waiting = r.db.sqlite
     .prepare(
       "SELECT wait_reason FROM chat_turns WHERE chat_id = ? AND state = 'waiting' ORDER BY rowid DESC LIMIT 1",
     )
     .get(id) as { wait_reason: string | null } | undefined;
-  return { ...current, role, wait_reason: waiting?.wait_reason ?? null };
+  return { ...current, role, wait_reason: waiting?.wait_reason ?? null, cost_usd: total.cost_usd };
 }
 
 type RunnerRow = { runner_version: string; agents_json: string; last_seen_at: string };
-type RunnerAgent = { name: string; state: string; version?: string | null };
+type RunnerAgent = { name: string; state: string; version?: string | null; project_key?: string };
 const RUNNER_LIVE_MS = 150_000; // The host reports once a minute.
-function liveRunner(
+/** A heartbeat is advisory until it is live and still matches this project's settings. */
+export function workingChatAgents(
   r: ReadContext,
-): { version: string; agents: RunnerAgent[]; last_seen_at: string } | null {
+  projectKey: string,
+  proposedCustomAgents?: readonly { name: string }[],
+): {
+  runner: { version: string; agents: RunnerAgent[]; last_seen_at: string } | null;
+  live: boolean;
+  working: Set<string>;
+} {
   const row = r.db.sqlite
     .prepare(
       "SELECT runner_version, agents_json, last_seen_at FROM chat_runners WHERE id = 'primary'",
     )
     .get() as RunnerRow | undefined;
-  if (
-    !row ||
-    !Number.isFinite(Date.parse(row.last_seen_at)) ||
-    Date.parse(r.now) - Date.parse(row.last_seen_at) > RUNNER_LIVE_MS
-  )
-    return null;
+  if (!row) return { runner: null, live: false, working: new Set() };
+  const configured = r.db.sqlite
+    .prepare('SELECT custom_agents_json FROM chat_settings WHERE project_key = ?')
+    .get(projectKey) as { custom_agents_json: string } | undefined;
+  const customNames = new Set(
+    (
+      proposedCustomAgents ??
+      (JSON.parse(configured?.custom_agents_json ?? '[]') as { name: string }[])
+    ).map((agent) => agent.name),
+  );
+  const agents = (JSON.parse(row.agents_json) as RunnerAgent[]).filter(
+    (agent) =>
+      !agent.project_key || (agent.project_key === projectKey && customNames.has(agent.name)),
+  );
+  const age = Date.parse(r.now) - Date.parse(row.last_seen_at);
+  const live = Number.isFinite(age) && age >= 0 && age <= RUNNER_LIVE_MS;
   return {
-    version: row.runner_version,
-    agents: JSON.parse(row.agents_json) as RunnerAgent[],
-    last_seen_at: row.last_seen_at,
+    live,
+    working: new Set(
+      live
+        ? agents
+            .filter((agent) => agent.state === 'configured' || agent.state === 'ready')
+            .map((agent) => agent.name)
+        : [],
+    ),
+    runner: {
+      version: row.runner_version,
+      agents,
+      last_seen_at: row.last_seen_at,
+    },
   };
 }
 
@@ -196,11 +237,16 @@ function unread(r: ReadContext, row: ChatRow) {
   return { unread_count: count.n, latest_agent_message_id: latest?.id ?? null };
 }
 
-const chatMessagesFirstPageSql = `SELECT * FROM chat_messages WHERE chat_id = ?
-    ORDER BY created_at DESC, id DESC LIMIT ?`;
-export const chatMessagesCursorSql = `SELECT * FROM chat_messages WHERE chat_id = ?
-    AND (created_at, id) < (?, ?)
-    ORDER BY created_at DESC, id DESC LIMIT ?`;
+const MESSAGE_COLUMNS = `m.*, t.usage_json AS turn_usage_json, t.cost_usd AS turn_cost_usd,
+  t.agent AS turn_agent, t.model AS turn_model,
+  t.started_at AS turn_started_at, t.ended_at AS turn_ended_at`;
+const chatMessagesFirstPageSql = `SELECT ${MESSAGE_COLUMNS} FROM chat_messages m
+    LEFT JOIN chat_turns t ON t.id = m.turn_id WHERE m.chat_id = ?
+    ORDER BY m.created_at DESC, m.id DESC LIMIT ?`;
+export const chatMessagesCursorSql = `SELECT ${MESSAGE_COLUMNS} FROM chat_messages m
+    LEFT JOIN chat_turns t ON t.id = m.turn_id WHERE m.chat_id = ?
+    AND (m.created_at, m.id) < (?, ?)
+    ORDER BY m.created_at DESC, m.id DESC LIMIT ?`;
 
 function page(r: ReadContext, id: string, before?: string, cardsAfter = 0) {
   chat(r, id);
@@ -278,13 +324,14 @@ function requireOwner(w: WriteContext): void {
 export const chatsService = {
   status(r: ReadContext, id: string) {
     const current = readableChat(r, id);
+    const agentState = workingChatAgents(r, current.project_key);
     const defaultRow = r.db.sqlite
       .prepare('SELECT agent FROM chat_settings WHERE project_key = ?')
       .get(current.project_key) as { agent: string | null } | undefined;
     return {
       chat: current,
       ...unread(r, current),
-      runner: liveRunner(r),
+      runner: agentState.live ? agentState.runner : null,
       default_agent: defaultRow?.agent ?? null,
     };
   },
@@ -298,11 +345,7 @@ export const chatsService = {
         'conflict',
         'Send the first message to start this chat, then change its agent.',
       );
-    if (
-      !liveRunner(r)?.agents.some(
-        (entry) => entry.name === agent && ['configured', 'ready'].includes(entry.state),
-      )
-    )
+    if (!workingChatAgents(r, current.project_key).working.has(agent))
       throw new ToolError('validation', 'Choose a working agent reported by the host runner.');
     if (current.agent !== agent) {
       const queued = w.db.sqlite
@@ -384,15 +427,7 @@ export const chatsService = {
       .prepare('SELECT agent, model FROM chat_settings WHERE project_key = ?')
       .get(current.project_key) as { agent: string | null; model: string | null } | undefined;
     if (selected?.agent) {
-      const runner = w.db.sqlite
-        .prepare("SELECT agents_json FROM chat_runners WHERE id = 'primary'")
-        .get() as { agents_json: string } | undefined;
-      const working =
-        runner &&
-        (JSON.parse(runner.agents_json) as { name: string; state: string }[]).some(
-          (entry) => entry.name === selected.agent && ['configured', 'ready'].includes(entry.state),
-        );
-      if (!working)
+      if (!workingChatAgents(r, current.project_key).working.has(selected.agent))
         throw new ToolError(
           'validation',
           'Choose an agent reported as working by the host runner.',
@@ -430,6 +465,7 @@ export const chatsService = {
         wait_reason: null,
         lease_until: null,
         mcp_session_id: null,
+        agent_session_id: null,
         usage_json: null,
         cost_usd: null,
         started_at: null,

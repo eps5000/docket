@@ -70,6 +70,7 @@ const B2_ROUTES: readonly RouteId[] = [
   'chats.stop',
   'chats.retry',
   'chats.settings',
+  'chats.weeklyCost',
   'chats.saveSettings',
   'projects.productionDefer',
   'session.unlock',
@@ -392,6 +393,7 @@ const VALID: Record<RouteId, Req> = {
     body: { expected_version: 0, idempotency_key: 'route-matrix-retry' },
   },
   'chats.settings': { params: { key: 'RCP' } },
+  'chats.weeklyCost': { params: { key: 'RCP' } },
   'chats.saveSettings': {
     params: { key: 'RCP' },
     body: {

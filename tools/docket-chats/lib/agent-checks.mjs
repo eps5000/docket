@@ -25,6 +25,7 @@ export async function checkAgents(agents, cwd) {
         }
         return {
           name: config.name,
+          ...(config.project_key ? { project_key: config.project_key } : {}),
           state: signedIn === true ? 'ready' : signedIn === false ? 'signed_out' : 'auth_unknown',
           starts: true,
           signed_in: signedIn,
@@ -34,6 +35,7 @@ export async function checkAgents(agents, cwd) {
       } catch {
         return {
           name: config.name,
+          ...(config.project_key ? { project_key: config.project_key } : {}),
           state: 'unavailable',
           starts: false,
           signed_in: false,

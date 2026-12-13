@@ -23,6 +23,7 @@ async function harness(
   const root = await mkdtemp(join(tmpdir(), 'docket-chats-test-'));
   const events = join(root, 'agent-events.jsonl');
   const posts = [];
+  const heartbeatReports = [];
   const turns = [
     {
       id: 'ct_1',
@@ -149,9 +150,14 @@ async function harness(
         settings: {
           agent: fallbackOptions.primary || 'fixture',
           fallback: fallbackOptions.fallback || [],
+          on_usage_limit: fallbackOptions.onUsageLimit || 'next',
+          custom_agents: fallbackOptions.settingsCustomAgents || [],
         },
       });
-    if (path === '/agent/chats/runner-heartbeat') return reply(200, { ok: true });
+    if (path === '/agent/chats/runner-heartbeat') {
+      heartbeatReports.push(body);
+      return reply(200, { ok: true, project_agents: fallbackOptions.projectAgents || [] });
+    }
     return reply(404, { code: 'not_found' });
   });
   server.listen(0, '127.0.0.1');
@@ -228,6 +234,7 @@ async function harness(
     root,
     runner,
     posts,
+    heartbeatReports,
     claimKeys,
     events,
     clock,
@@ -365,6 +372,7 @@ test('claimed turns use ACP new/load, stream bounded posts, usage, and idle clos
   assert.equal(h.posts.filter((p) => p.path?.endsWith('/finish')).length, 2);
   assert.equal(h.posts.find((p) => p.path?.endsWith('/finish')).body.outcome, 'ok');
   assert.ok(h.posts.find((p) => p.path?.endsWith('/finish')).body.usage);
+  assert.equal(h.posts.find((p) => p.path?.endsWith('/finish')).body.usage.used, undefined);
   assert.deepEqual(
     h.posts.filter((p) => p.path?.endsWith('/finish')).map((p) => p.body.usage.cost_usd),
     [0.02, 0],
@@ -372,6 +380,37 @@ test('claimed turns use ACP new/load, stream bounded posts, usage, and idle clos
   h.clock.time += 900_001;
   await h.runner.closeIdle();
   assert.equal(h.runner.activeAgents(), 0);
+});
+
+test('prompt result reports turn tokens while context occupancy does not', async (t) => {
+  const h = await harness(t, 'turn-usage');
+  await h.runner.runOnce();
+  const usage = h.posts.find((p) => p.path?.endsWith('/finish')).body.usage;
+  assert.equal(usage.input_tokens, 7);
+  assert.equal(usage.output_tokens, 3);
+  assert.equal(usage.used, undefined);
+  assert.equal(usage.cost_usd, 0.02);
+});
+
+test('removed custom agents cannot run from the prior turn map or heartbeat', async (t) => {
+  const custom = { name: 'Mine', command: process.execPath, args: [fixture] };
+  const settings = {
+    primary: 'Mine',
+    settingsCustomAgents: [custom],
+    projectAgents: [{ project_key: 'DKT', agents: [custom] }],
+  };
+  const h = await harness(t, 'ok', null, 'full', [], 'full', settings);
+  await h.runner.runOnce();
+  assert.equal(h.posts.find((p) => p.path?.endsWith('/finish')).body.outcome, 'ok');
+  settings.settingsCustomAgents = [];
+  settings.projectAgents = [];
+  await h.runner.runOnce();
+  assert.equal(h.posts.filter((p) => p.path?.endsWith('/finish')).at(-1).body.outcome, 'failed');
+  await h.runner.heartbeatRunner();
+  assert.equal(
+    h.heartbeatReports.at(-1).agents.some((agent) => agent.name === 'Mine'),
+    false,
+  );
 });
 
 test('long multibyte output is posted in 32 KiB UTF-8 chunks', async (t) => {
@@ -528,7 +567,12 @@ test('a cleared advisor session receives the memory-only fact in its fresh promp
 
 test('agent command arguments reject credential flags with separate or inline values', () => {
   for (const args of [
+    ['-api-key', 'fixture-secret'],
+    ['-API-KEY=fixture-secret'],
     ['--api-key', 'fixture-secret'],
+    ['--API-Key=fixture-secret'],
+    ['-token', 'fixture-secret'],
+    ['-password=fixture-secret'],
     ['--token', 'fixture-secret'],
     ['--client-secret', 'fixture-secret'],
     ['--password=fixture-secret'],
@@ -555,6 +599,49 @@ test('agent command arguments reject credential flags with separate or inline va
       home: '.',
     }),
   );
+});
+
+test('worker mode validates its fields and refuses credential flags', () => {
+  const config = {
+    agents: [{ name: 'fixture', command: 'agent', args: ['--model', 'test'] }],
+    repository: '.',
+    chatsFolder: '.',
+    bridgePath: '.',
+    home: '.',
+    workerMode: true,
+    workersFolder: '.',
+    workerBranchOwner: 'fixture',
+  };
+  assert.doesNotThrow(() => validateConfig(config));
+  assert.throws(() => validateConfig({ ...config, workersFolder: '' }), /Worker mode/);
+  for (const flag of ['-api-key=fixture-secret', '--api-key=fixture-secret']) {
+    assert.throws(() => validateConfig({ ...config, workerBranchOwner: flag }), /credentials/);
+  }
+});
+
+test('runner refuses shell interpreters and their command flags', () => {
+  for (const [command, args] of [
+    ['powershell.exe', ['-Command', 'echo']],
+    ['PwSh', ['-EncodedCommand', 'Zg==']],
+    ['CMD.EXE', ['/c', 'echo']],
+    ['bash', ['-lc', 'echo']],
+    ['sh', ['-c', 'echo']],
+    ['zsh', ['-c', 'echo']],
+    ['wsl.exe', ['--exec', 'sh']],
+    ['env', ['bash', '-c', 'echo']],
+  ]) {
+    assert.throws(
+      () =>
+        validateConfig({
+          agents: [{ name: 'unsafe', command, args }],
+          repository: '.',
+          chatsFolder: '.',
+          bridgePath: '.',
+          home: '.',
+        }),
+      /shell/i,
+    );
+  }
 });
 
 test('recorded Claude and Codex ACP quota errors wait with a reset; unknown errors offer manual switch', async (t) => {
@@ -710,6 +797,45 @@ test('a third ACP agent added by command participates in ordered fallback', asyn
     ['A', 'B', 'C'],
   );
   assert.equal(h.posts.find((p) => p.path?.endsWith('/finish')).body.outcome, 'ok');
+});
+
+test('runner validates project agents from heartbeat and reports their project-scoped state', async (t) => {
+  const h = await harness(t, 'ok', null, 'full', [], 'full', {
+    projectAgents: [
+      {
+        project_key: 'DKT',
+        agents: [
+          { name: 'Other', command: 'missing-acp-command-dkt432', args: [] },
+          { name: 'Unsafe', command: 'agent', args: ['--token=private'] },
+        ],
+      },
+    ],
+  });
+  await h.runner.heartbeatRunner();
+  const reported = h.heartbeatReports.at(-1).agents;
+  assert.equal(reported.find((agent) => agent.name === 'Other')?.project_key, 'DKT');
+  assert.equal(reported.find((agent) => agent.name === 'Other')?.starts, false);
+  assert.equal(
+    reported.some((agent) => agent.name === 'Unsafe'),
+    false,
+  );
+});
+
+test('wait policy holds a limited turn even when a fallback agent is configured', async (t) => {
+  const h = await harness(t, 'ok', null, 'full', [], 'full', {
+    primary: 'A',
+    fallback: ['B'],
+    onUsageLimit: 'wait',
+    agentModes: { A: { mode: 'limit', fixture: 'claude' }, B: { mode: 'ok' } },
+  });
+  h.clock.time = Date.parse('2030-01-01T00:00:00.000Z');
+  await h.runner.runOnce();
+  const events = (await readFile(h.events, 'utf8')).trim().split('\n').map(JSON.parse);
+  assert.deepEqual(
+    events.filter((event) => event.event === 'prompt').map((event) => event.agent),
+    ['A'],
+  );
+  assert.equal(h.posts.find((post) => post.path?.endsWith('/finish')).body.outcome, 'usage_limit');
 });
 
 test('signal-exited ACP child is dead and close resolves after its exit event', async (t) => {

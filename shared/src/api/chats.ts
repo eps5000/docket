@@ -23,6 +23,7 @@ export const chatSchema = z.object({
   status: z.string(),
   wait_reason: optionalText.optional(),
   totals_json: z.string(),
+  cost_usd: z.number().nonnegative().nullable().optional(),
   version: z.number().int().min(0),
   created_at: z.string(),
   updated_at: z.string(),
@@ -36,6 +37,12 @@ export const chatMessageSchema = z.object({
   body: z.string(),
   ref_json: optionalText,
   created_at: z.string(),
+  turn_usage_json: optionalText.optional(),
+  turn_cost_usd: z.number().nonnegative().nullable().optional(),
+  turn_agent: optionalText.optional(),
+  turn_model: optionalText.optional(),
+  turn_started_at: optionalText.optional(),
+  turn_ended_at: optionalText.optional(),
 });
 export const chatCardSchema = z.object({
   kind: z.enum(['decision', 'question', 'planning_form', 'owner_step', 'document', 'item', 'link']),
@@ -89,6 +96,9 @@ const runnerSchema = z.object({
       name: z.string(),
       state: z.string(),
       version: z.string().nullable().optional(),
+      starts: z.boolean().optional(),
+      signed_in: z.boolean().nullable().optional(),
+      project_key: projectKey.optional(),
     }),
   ),
   last_seen_at: z.string(),
@@ -104,15 +114,67 @@ export const chatSettingsSchema = z.object({
   agent: optionalText,
   model: optionalText,
   fallback: z.array(z.string().min(1).max(100)).max(10),
+  custom_agents: z.array(
+    z.object({ name: z.string(), command: z.string(), args: z.array(z.string()) }),
+  ),
+  on_usage_limit: z.enum(['next', 'wait']),
   access: z.enum(['full', 'read_docket']),
   wakes_per_hour: z.number().int().min(0).max(168),
   version: z.number().int().min(0),
+});
+const credentialFlag =
+  /^-{1,2}(?:[a-z0-9]+[-_])*(?:api[-_]?key|access[-_]?key|private[-_]?key|token|secret|password|credential)(?:$|[=:]|[-_](?:file|path|value)(?:$|[=:]))/i;
+const shellInterpreter =
+  /(?:^|[\\/\s])(?:pwsh|powershell(?:_ise)?|cmd|command|bash|sh|zsh|dash|ksh|fish|ash|busybox|wsl|cscript|wscript|mshta)(?:\.(?:exe|cmd|bat|com))?(?=$|\s)/i;
+const shellCommandFlag = /^(?:-c|-lc|-ec|-command|-encodedcommand|--command|--exec|\/c|\/k)$/i;
+export function safeAcpCommand(value: string): boolean {
+  return (
+    !/[\r\n\0]/.test(value) &&
+    !credentialFlag.test(value) &&
+    !/(?:--|\b)(?:api[-_]?key|token|secret|password|credential)\s*(?:=|:)/i.test(value) &&
+    !shellInterpreter.test(value) &&
+    !shellCommandFlag.test(value)
+  );
+}
+export const customChatAgentSchema = z.strictObject({
+  name: z.string().trim().min(1).max(100),
+  command: z
+    .string()
+    .trim()
+    .min(1)
+    .max(500)
+    .refine(
+      safeAcpCommand,
+      'Shell interpreters and credentials are not allowed in an ACP command.',
+    ),
+  args: z
+    .array(
+      z
+        .string()
+        .max(500)
+        .refine(
+          safeAcpCommand,
+          'Shell interpreters and credentials are not allowed in ACP arguments.',
+        ),
+    )
+    .max(20),
 });
 export const chatSettingsResponse = jsonResponse({
   settings: chatSettingsSchema,
   runner: runnerSchema.nullable(),
 });
 export const saveChatSettingsResponse = ownerMutationOutput({ settings: chatSettingsSchema });
+export const chatWeeklyCostResponse = jsonResponse({
+  weeks: z.array(
+    z.object({
+      week_start: z.string(),
+      advisor_usd: z.number().nullable(),
+      epic_usd: z.number().nullable(),
+      turns: z.number().int().nonnegative(),
+      estimated_usd: z.number().nullable(),
+    }),
+  ),
+});
 export const advisorMemoryResponse = jsonResponse({
   content_md: z.string(),
   version_no: z.number().int().nonnegative(),
@@ -263,6 +325,15 @@ export const chatsRoutes = {
     body: null,
     response: json(chatSettingsResponse),
   }),
+  'chats.weeklyCost': route({
+    method: 'GET',
+    path: '/api/projects/:key/chats/cost',
+    group: 'chats',
+    params: input({ key: projectKey }),
+    query: noInput,
+    body: null,
+    response: json(chatWeeklyCostResponse),
+  }),
   'chats.saveSettings': route({
     method: 'PUT',
     path: '/api/projects/:key/chat-settings',
@@ -273,6 +344,8 @@ export const chatsRoutes = {
       agent: optionalText,
       model: optionalText,
       fallback: z.array(z.string().min(1).max(100)).max(10),
+      custom_agents: z.array(customChatAgentSchema).max(10).optional(),
+      on_usage_limit: z.enum(['next', 'wait']).optional(),
       access: z.enum(['full', 'read_docket']),
       wakes_per_hour: z.number().int().min(0).max(168),
       expected_version: expectedVersion,

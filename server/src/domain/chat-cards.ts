@@ -27,7 +27,7 @@ const decisionHref = (decision: DecisionMeta) => {
   if ((decision.scope_kind === 'epic' || decision.scope_kind === 'item') && scope)
     return `${itemHref(scope)}?tab=details`;
   if (decision.scope_kind === 'label' && scope)
-    return `/labels/${encodeURIComponent(decision.project_key)}/${encodeURIComponent(scope)}`;
+    return `/labels/${encodeURIComponent(decision.project_key)}/${encodeURIComponent(scope)}?decision=${encodeURIComponent(decision.id)}`;
   return `/projects/${encodeURIComponent(decision.project_key)}/decisions?decision=${encodeURIComponent(decision.id)}`;
 };
 

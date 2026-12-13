@@ -3,6 +3,7 @@ import { Readable, Writable } from 'node:stream';
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 
 const record = (event) =>
+  process.env.FAKE_AGENT_EVENTS &&
   appendFileSync(
     process.env.FAKE_AGENT_EVENTS,
     JSON.stringify(
@@ -110,7 +111,9 @@ app.onRequest(methods.agent.session.prompt, async ({ params, client }) => {
   if (mode === 'crash') process.exit(8);
   if (mode === 'signal') process.kill(process.pid, 'SIGTERM');
   if (mode === 'stop-error') return { stopReason: 'error' };
-  return { stopReason: 'end_turn' };
+  return mode === 'turn-usage'
+    ? { stopReason: 'end_turn', _meta: { usage: { input_tokens: 7, output_tokens: 3 } } }
+    : { stopReason: 'end_turn' };
 });
 const stream = ndJsonStream(Writable.toWeb(process.stdout), Readable.toWeb(process.stdin));
 await app.connect(stream).closed;
