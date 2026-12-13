@@ -248,7 +248,13 @@ export const API_COMPATIBILITY_HISTORY: readonly {
   },
   {
     version: 1,
-    digest: '8e3839124e80a3e75c6dd6ab5ea32bfafaa576787579e92751cf718ae395617b',
+    digest: 'c601f1fad38660ab5e89ffb16030327019e95cd038eb2b8e3715837463008495',
+    compatible_reason:
+      'DKT-490 adds optional entries behind the epic page headline counts. Older clients ignore them, and a response from before the change still parses without them. Work, Roadmap and agent tool contracts keep their existing shape.',
+  },
+  {
+    version: 1,
+    digest: '8c3f16aaab6075d619da45ec427e3f60588ce49fdcd515bf4b18bf04f055fb8a',
     compatible_reason:
       'DKT-507 adds optional customization metadata to the Agent files list response. Older clients ignore it; newer clients can still render a response from an older server without it.',
   },
