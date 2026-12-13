@@ -138,6 +138,56 @@ it('does not wake the producer chat for its own note to producer', async () => {
   ).toEqual({ n: 0 });
 });
 
+it('a former producer session can wake the current producer with a ticket note', async () => {
+  h = await startHarness({ seed: false });
+  const db = h.server.runtime.db;
+  const now = h.server.clock.now().toISOString();
+  const oldSession = (await h.call('whoami')).structuredContent as { session_id: string };
+  const newSession = 'mcp_new_producer';
+  setup(db, now, oldSession.session_id);
+  db.sqlite.prepare("UPDATE runs SET state = 'finished' WHERE id = 'run_producer'").run();
+  db.sqlite
+    .prepare(
+      "INSERT INTO runs (id,item_id,client,label,session_id,is_lead,state,last_signal_at,last_signal_kind,created_at,updated_at) VALUES ('run_new_producer','RCP-1','claude','new producer',?,1,'open',?,'session',?,?)",
+    )
+    .run(newSession, now, now, now);
+  db.sqlite
+    .prepare(
+      "INSERT INTO chat_turns (id,chat_id,trigger_json,agent,state,mcp_session_id) VALUES ('ct_new_producer','ch_e_RCP-1','[]','claude','done',?)",
+    )
+    .run(newSession);
+  h.server.runtime.write.run(
+    {
+      actor: { kind: 'system', client: null, label: null },
+      operation: 'test.new-producer',
+      args: {},
+    },
+    (w) =>
+      w.event({
+        type: 'run.status_updated',
+        item_id: 'RCP-1',
+        project_key: 'RCP',
+        summary: 'New producer active',
+      }),
+  );
+  expect(
+    db.sqlite
+      .prepare(
+        "SELECT count(*) AS n FROM chats c JOIN items e ON e.id=c.item_id AND e.status='progress' JOIN runs r ON r.item_id=e.id AND r.is_lead=1 AND r.state IN ('open','needs_input','parked') AND r.session_id IS NOT NULL JOIN chat_turns t ON t.chat_id=c.id AND t.mcp_session_id=r.session_id WHERE c.item_id='RCP-1' AND c.scope='epic'",
+      )
+      .get(),
+  ).toEqual({ n: 1 });
+  const note = await h.call('add_note', {
+    id: 'RCP-2',
+    text: 'Reply from former lead',
+    to: 'producer',
+  });
+  expect(note.isError).not.toBe(true);
+  expect(
+    db.sqlite.prepare("SELECT count(*) AS n FROM chat_wakes WHERE chat_id='ch_e_RCP-1'").get(),
+  ).toEqual({ n: 1 });
+});
+
 it('does not queue a duplicate receipt note to the worker and explains an unclaimed dispatch', async () => {
   h = await startHarness({ seed: false });
   const db = h.server.runtime.db;
@@ -377,4 +427,119 @@ it('ignores a resume_ready event from an earlier park and a still blocked run', 
     .prepare("UPDATE runs SET waiting_on = ? WHERE id = 'run_worker'")
     .run(JSON.stringify({ until: new Date(Date.parse(now) - 60_000).toISOString() }));
   expect(beat().instructions).toHaveLength(1);
+});
+
+it('holds and a project pause defer resume_ready without consuming its wake receipt', async () => {
+  server = createTestServer();
+  const db = server.runtime.db;
+  const now = server.clock.now().toISOString();
+  setup(db, now);
+  dispatch(db, now);
+  db.sqlite
+    .prepare("UPDATE runs SET parked_at = ?, waiting_on = ? WHERE id = 'run_worker'")
+    .run(
+      new Date(Date.parse(now) - 120_000).toISOString(),
+      JSON.stringify({ until: new Date(Date.parse(now) - 60_000).toISOString() }),
+    );
+  server.runtime.write.run(
+    {
+      actor: { kind: 'system', client: null, label: null },
+      operation: 'test.held-ready',
+      args: {},
+    },
+    (w) =>
+      w.event({
+        type: 'run.resume_ready',
+        item_id: 'RCP-2',
+        project_key: 'RCP',
+        summary: 'Ready',
+        data: { run_id: 'run_worker', dispatch_id: 'dp_test' },
+      }),
+  );
+  const beat = () =>
+    server.runtime.write.run(
+      {
+        actor: { kind: 'system', client: null, label: null },
+        operation: 'test.held-heartbeat',
+        args: {},
+      },
+      (w) =>
+        dispatchesService.heartbeat(w, {
+          runner_id: 'runner',
+          machines: [],
+          workers: [
+            {
+              dispatch_id: 'dp_test',
+              lease_token: lease,
+              process_state: 'exited',
+              turn_state: 'parked',
+            },
+          ],
+        }),
+    ).result as { instructions: unknown[] };
+  db.sqlite.prepare("UPDATE worker_settings SET held = 1 WHERE project_key = 'RCP'").run();
+  expect(beat().instructions).toEqual([]);
+  db.sqlite.prepare("UPDATE worker_settings SET held = 0 WHERE project_key = 'RCP'").run();
+  db.sqlite
+    .prepare(
+      "INSERT INTO worker_epic_holds (item_id,held,created_at,updated_at) VALUES ('RCP-1',1,?,?)",
+    )
+    .run(now, now);
+  expect(beat().instructions).toEqual([]);
+  db.sqlite.prepare("UPDATE worker_epic_holds SET held = 0 WHERE item_id = 'RCP-1'").run();
+  db.sqlite
+    .prepare(
+      "INSERT INTO decision_records (id,project_key,scope_kind,title,decision_md,authority,author,status,pauses_project,created_at,updated_at) VALUES ('dec_pause','RCP','project','Pause','paused','owner','owner','active',1,?,?)",
+    )
+    .run(now, now);
+  expect(beat().instructions).toEqual([]);
+  db.sqlite
+    .prepare("UPDATE decision_records SET status = 'withdrawn' WHERE id = 'dec_pause'")
+    .run();
+  expect(beat().instructions).toHaveLength(1);
+  expect(beat().instructions).toEqual([]);
+});
+
+it('an owner message wakes through a hold and receipts every queued message together', async () => {
+  server = createTestServer();
+  const db = server.runtime.db;
+  const now = server.clock.now().toISOString();
+  setup(db, now);
+  dispatch(db, now);
+  db.sqlite.prepare("UPDATE worker_settings SET held = 1 WHERE project_key = 'RCP'").run();
+  for (const id of ['msg_one', 'msg_two', 'msg_three'])
+    db.sqlite
+      .prepare(
+        "INSERT INTO worker_messages (id,dispatch_id,`from`,body,state,created_at) VALUES (?,'dp_test','owner','Continue','queued',?)",
+      )
+      .run(id, now);
+  const beat = () =>
+    server.runtime.write.run(
+      {
+        actor: { kind: 'system', client: null, label: null },
+        operation: 'test.message-batch',
+        args: {},
+      },
+      (w) =>
+        dispatchesService.heartbeat(w, {
+          runner_id: 'runner',
+          machines: [],
+          workers: [
+            {
+              dispatch_id: 'dp_test',
+              lease_token: lease,
+              process_state: 'exited',
+              turn_state: 'parked',
+            },
+          ],
+        }),
+    ).result as { instructions: unknown[] };
+  expect(beat().instructions).toHaveLength(1);
+  expect(beat().instructions).toEqual([]);
+  const receipts = db.sqlite
+    .prepare(
+      "SELECT count(*) AS n FROM events WHERE type='worker.updated' AND json_extract(data,'$.wake_instruction.source') LIKE 'message:%'",
+    )
+    .get();
+  expect(receipts).toEqual({ n: 3 });
 });
