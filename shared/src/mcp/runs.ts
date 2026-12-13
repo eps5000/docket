@@ -290,6 +290,11 @@ export const startRunInput = mutationInput({
   /** DKT-396: preserve legacy session behavior unless the client opts in. */
   resume_capability: z.literal(true).optional(),
   parent_run_id: runIdField,
+  dispatch: z.enum(['verifier', 'reviewer', 'planner', 'investigator']).optional(),
+  head_sha: z
+    .string()
+    .regex(/^[a-f0-9]{40}$/)
+    .optional(),
   agent_label: agentLabel.optional(),
   /** DKT-372: verify a stale lead's unknown worktree before takeover. */
   triage: z.boolean().optional(),

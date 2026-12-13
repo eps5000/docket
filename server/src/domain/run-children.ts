@@ -17,6 +17,75 @@ type Child = {
 const TERMINAL_STATES = new Set(['finished', 'failed', 'interrupted']);
 const ACTIVE_STATES = "('open', 'needs_input', 'parked')";
 
+/** A requested worker's queued slot belongs to its precreated child run. */
+export function endQueuedDispatchForRun(w: WriteContext, runId: string, reason: string): void {
+  const rows = w.db.sqlite
+    .prepare(
+      "SELECT d.id, d.item_id, d.project_key FROM dispatches d WHERE d.run_id = ? AND d.state = 'queued' AND d.requested_by = 'producer'",
+    )
+    .all(runId) as { id: string; item_id: string; project_key: string }[];
+  for (const row of rows) {
+    w.update('dispatches', row.id, {
+      state: 'ended',
+      ended_at: w.now,
+      end_reason: reason,
+      reason: `Run ended: ${reason}`,
+    });
+    w.event({
+      type: 'worker.updated',
+      summary: 'Requested worker dispatch ended with its run',
+      item_id: row.item_id,
+      project_key: row.project_key,
+      objects: [{ kind: 'dispatch', id: row.id }],
+      data: { dispatch: { id: row.id, item_id: row.item_id, state: 'ended' } },
+      ...(w.actor.kind === 'owner'
+        ? {
+            inverse: [{ op: 'update' as const, table: 'items' as const, id: row.item_id, set: {} }],
+          }
+        : {}),
+    });
+  }
+}
+
+/** A closed item cannot retain an unled child or an old queued request. */
+export function endRequestedChildrenForItem(
+  w: WriteContext,
+  item: { id: string; project_key: string },
+  reason: string,
+): void {
+  const children = w.db.sqlite
+    .prepare(
+      `SELECT DISTINCT r.id, r.label, r.state FROM runs r JOIN dispatches d ON d.run_id = r.id
+       WHERE r.item_id = ? AND r.is_lead = 0 AND r.state IN ${ACTIVE_STATES}
+         AND d.requested_by = 'producer' AND d.state = 'queued' ORDER BY r.created_at, r.id`,
+    )
+    .all(item.id) as { id: string; label: string | null; state: string }[];
+  for (const child of children) {
+    w.update('runs', child.id, {
+      state: 'interrupted',
+      end_reason: reason,
+      summary: `Ended: ${item.id} closed`,
+    });
+    w.event({
+      type: 'run.ended',
+      summary: `Child run ${child.label ?? child.id} interrupted: ${item.id} closed`,
+      item_id: item.id,
+      project_key: item.project_key,
+      data: { run_id: child.id, end_reason: reason, is_lead: false, from: child.state },
+      objects: [{ kind: 'run', id: child.id }],
+      ...(w.actor.kind === 'owner'
+        ? { inverse: [{ op: 'update' as const, table: 'items' as const, id: item.id, set: {} }] }
+        : {}),
+    });
+  }
+  const orphans = w.db.sqlite
+    .prepare(
+      "SELECT run_id FROM dispatches WHERE item_id = ? AND requested_by = 'producer' AND state = 'queued' AND run_id IS NOT NULL",
+    )
+    .all(item.id) as { run_id: string }[];
+  for (const orphan of orphans) endQueuedDispatchForRun(w, orphan.run_id, reason);
+}
+
 export function endChildrenForParent(
   w: WriteContext,
   parentRunId: string,
