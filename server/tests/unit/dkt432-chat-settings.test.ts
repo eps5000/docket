@@ -102,6 +102,122 @@ it('rejects shell launchers and removed custom agents despite a stale runner hea
   expect((await save(1, { fallback: ['Mine'], custom_agents: [] })).status).toBe(400);
 });
 
+it('rejects another project agent and a stopped runner on the first message', async () => {
+  server = createTestServer();
+  insertProject(server.runtime.db, 'RCP');
+  insertProject(server.runtime.db, 'ALT');
+  const add = await server.request('/api/projects/ALT/chat-settings', {
+    method: 'PUT',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      agent: null,
+      model: null,
+      fallback: [],
+      custom_agents: [{ name: 'Other', command: 'other-acp', args: [] }],
+      access: 'full',
+      wakes_per_hour: 6,
+      expected_version: 0,
+      idempotency_key: 'alt-agent',
+    }),
+  });
+  expect(add.status).toBe(200);
+  server.runtime.write.run(
+    { actor: SYSTEM_ACTOR, operation: 'test.chat-heartbeat', args: {} },
+    (w) =>
+      chatTurnsService.heartbeat(w, 'test', [
+        { name: 'Other', project_key: 'ALT', state: 'ready' },
+        { name: 'codex', state: 'ready' },
+      ]),
+  );
+  const send = (agent: string, key: string) =>
+    server.request('/api/chats/ch_a_RCP/messages', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ body: 'Start', agent, expected_version: 0, idempotency_key: key }),
+    });
+  expect((await send('Other', 'cross-project')).status).toBe(400);
+  server.clock.advance(150_001);
+  expect((await send('codex', 'stopped-runner')).status).toBe(400);
+});
+
+it('removes a custom agent from chat status and selection before the next heartbeat', async () => {
+  server = createTestServer();
+  insertProject(server.runtime.db, 'RCP');
+  const settings = (custom_agents: unknown[], version: number) =>
+    server.request('/api/projects/RCP/chat-settings', {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        agent: null,
+        model: null,
+        fallback: [],
+        custom_agents,
+        access: 'full',
+        wakes_per_hour: 6,
+        expected_version: version,
+        idempotency_key: `custom-${version}`,
+      }),
+    });
+  expect((await settings([{ name: 'Mine', command: 'my-acp', args: [] }], 0)).status).toBe(200);
+  server.runtime.write.run(
+    { actor: SYSTEM_ACTOR, operation: 'test.chat-heartbeat', args: {} },
+    (w) =>
+      chatTurnsService.heartbeat(w, 'test', [{ name: 'Mine', project_key: 'RCP', state: 'ready' }]),
+  );
+  const send = await server.request('/api/chats/ch_a_RCP/messages', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ body: 'Start', expected_version: 0, idempotency_key: 'start' }),
+  });
+  expect(send.status).toBe(200);
+  const chatVersion = ((await send.json()) as { chat: { version: number } }).chat.version;
+  const status = async () => {
+    const response = await server.request('/api/chats/ch_a_RCP/status');
+    return (await response.json()) as { runner: { agents: { name: string }[] } | null };
+  };
+  expect((await status()).runner?.agents.map((agent) => agent.name)).toContain('Mine');
+  expect((await settings([], 1)).status).toBe(200);
+  expect((await status()).runner?.agents.map((agent) => agent.name)).not.toContain('Mine');
+  const select = await server.request('/api/chats/ch_a_RCP/agent', {
+    method: 'PUT',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      agent: 'Mine',
+      expected_version: chatVersion,
+      idempotency_key: 'select-removed',
+    }),
+  });
+  expect(select.status).toBe(400);
+});
+
+it('accepts a working default at 150 seconds and refuses it when the heartbeat expires', async () => {
+  server = createTestServer();
+  insertProject(server.runtime.db, 'RCP');
+  server.runtime.write.run(
+    { actor: SYSTEM_ACTOR, operation: 'test.chat-heartbeat', args: {} },
+    (w) => chatTurnsService.heartbeat(w, 'test', [{ name: 'codex', state: 'ready' }]),
+  );
+  const save = (version: number) =>
+    server.request('/api/projects/RCP/chat-settings', {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        agent: 'codex',
+        model: null,
+        fallback: [],
+        custom_agents: [],
+        access: 'full',
+        wakes_per_hour: 6,
+        expected_version: version,
+        idempotency_key: `live-${version}`,
+      }),
+    });
+  server.clock.advance(150_000);
+  expect((await save(0)).status).toBe(200);
+  server.clock.advance(1);
+  expect((await save(1)).status).toBe(400);
+});
+
 it('sums weekly chat costs by project and kind, without inventing an unreported price', () => {
   server = createTestServer();
   insertProject(server.runtime.db, 'RCP');
