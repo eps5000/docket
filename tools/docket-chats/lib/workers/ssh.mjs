@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
-import { dirname, join } from 'node:path';
+import { dirname, join, posix, win32 } from 'node:path';
 import { once } from 'node:events';
 import { startAgent } from '../acp-client.mjs';
 import { createGateway } from './gateway.mjs';
@@ -17,20 +17,22 @@ const pause = (ms) => new Promise((done) => setTimeout(done, ms));
 function placement(machine) {
   const target = machine?.config?.target;
   const workDir = machine?.config?.work_dir;
+  const path = /^[A-Za-z]:[\\/]/.test(workDir || '') ? win32 : posix;
   if (
     !safeAlias.test(target || '') ||
-    !workDir?.startsWith('/') ||
-    workDir === '/' ||
-    workDir.includes('..') ||
-    /[\r\n\0]/.test(workDir)
+    typeof workDir !== 'string' ||
+    !path.isAbsolute(workDir) ||
+    path.parse(workDir).root === workDir ||
+    workDir.split(/[\\/]/).includes('..') ||
+    /[\r\n\0"]/.test(workDir)
   )
     throw new Error('SSH machine needs a safe config alias and absolute work_dir');
-  return { target, workDir: workDir.replace(/\/+$/, '') };
+  return { target, workDir: workDir.replace(/[\\/]+$/, ''), path };
 }
 
-function quote(value) {
-  if (typeof value !== 'string' || /[\r\n\0]/.test(value)) throw new Error('Invalid SSH argument');
-  return `'${value.replace(/'/g, `'\\''`)}'`;
+function remoteNodeCommand(script, configPath) {
+  const encoded = Buffer.from(JSON.stringify({ script, configPath })).toString('base64');
+  return `node -e "const p=JSON.parse(Buffer.from(process.argv[1],'base64'));process.argv[2]=p.configPath;require(p.script)" ${encoded}`;
 }
 
 function sshArgs(config, machine, command, reverse) {
@@ -82,9 +84,9 @@ async function remoteJson(config, machine, source, payload, timeout) {
 }
 
 function privateDir(machine, dispatch) {
-  const { workDir } = placement(machine);
+  const { workDir, path } = placement(machine);
   if (!safeId.test(dispatch?.id || '')) throw new Error('Invalid SSH dispatch');
-  return `${workDir}/.docket-runner/${dispatch.id}`;
+  return path.join(workDir, '.docket-runner', dispatch.id);
 }
 
 async function installFiles(config, machine, dispatch, files) {
@@ -93,15 +95,16 @@ async function installFiles(config, machine, dispatch, files) {
     config,
     machine,
     `
-    const fs=require('node:fs');const path=require('node:path').posix;
-    let current='/';for(const segment of payload.folder.split('/').filter(Boolean)){
+    const fs=require('node:fs');const path=require('node:path');
+    let current=path.parse(payload.folder).root;
+    for(const segment of path.relative(current,payload.folder).split(/[\\/]/).filter(Boolean)){
       current=path.join(current,segment);
       if(fs.existsSync(current)&&fs.lstatSync(current).isSymbolicLink())throw Error('symlink');
     }
     fs.mkdirSync(payload.folder,{recursive:true,mode:0o700});
     fs.chmodSync(payload.folder,0o700);
     for(const [name,content] of Object.entries(payload.files)){
-      const file=payload.folder+'/'+name;
+      const file=path.join(payload.folder,name);
       if(fs.existsSync(file)&&fs.lstatSync(file).isSymbolicLink())throw Error('symlink');
       fs.writeFileSync(file,content,{mode:0o600});fs.chmodSync(file,0o600);
     }
@@ -113,6 +116,7 @@ async function installFiles(config, machine, dispatch, files) {
 }
 
 async function checkPermission(config, machine, cwd, params) {
+  const { path: remotePath } = placement(machine);
   const call = params?.toolCall;
   if (
     !call ||
@@ -134,7 +138,10 @@ async function checkPermission(config, machine, cwd, params) {
   if (!paths.length) return call.kind === 'execute';
   if (
     paths.some(
-      (path) => typeof path !== 'string' || !path.startsWith('/') || path.split('/').includes('..'),
+      (path) =>
+        typeof path !== 'string' ||
+        !remotePath.isAbsolute(path) ||
+        path.split(/[\\/]/).includes('..'),
     )
   )
     return false;
@@ -144,10 +151,10 @@ async function checkPermission(config, machine, cwd, params) {
         config,
         machine,
         `
-      const fs=require('node:fs');const path=require('node:path').posix;
+      const fs=require('node:fs');const path=require('node:path');
       const root=path.resolve(payload.cwd);
-      const inside=(target)=>{const full=path.resolve(target);if(full!==root&&!full.startsWith(root+'/'))return false;
-        let current='/';for(const part of full.slice(1).split('/').filter(Boolean)){
+      const inside=(target)=>{const full=path.resolve(target);if(full!==root&&!full.startsWith(root+path.sep))return false;
+        let current=path.parse(full).root;for(const part of path.relative(current,full).split(/[\\/]/).filter(Boolean)){
           current=path.join(current,part);try{if(fs.lstatSync(current).isSymbolicLink())return false;}
           catch(e){if(e.code==='ENOENT')break;return false;}}
         return true;};
@@ -196,7 +203,10 @@ export function createSshAdapter(config) {
               args: sshArgs(
                 config,
                 machine,
-                `node ${quote(folder + '/remote-agent.cjs')} ${quote(folder + '/agent.json')}`,
+                remoteNodeCommand(
+                  placement(machine).path.join(folder, 'remote-agent.cjs'),
+                  placement(machine).path.join(folder, 'agent.json'),
+                ),
               ),
             },
             config.repository || config.home || process.cwd(),
@@ -220,7 +230,7 @@ export function createSshAdapter(config) {
       return { ...versions, agents: states };
     },
     async prepare({ dispatch, workspace, machine }) {
-      const { workDir } = placement(machine);
+      const { workDir, path: remotePath } = placement(machine);
       const branch = workspace?.branch_hint?.replace('<owner>', config.workerBranchOwner || '');
       if (
         !safeRef.test(workspace?.base_ref || '') ||
@@ -233,7 +243,7 @@ export function createSshAdapter(config) {
         /[\r\n\0]/.test(workspace.repository)
       )
         throw new Error('SSH worker repository or branch is invalid');
-      const cwd = `${workDir}/${dispatch.id}`;
+      const cwd = remotePath.join(workDir, dispatch.id);
       await remoteCommand(
         config,
         machine,
@@ -248,7 +258,11 @@ export function createSshAdapter(config) {
         git(['-C',payload.cwd,'fetch','origin',payload.base]);
         const current=git(['-C',payload.cwd,'branch','--show-current']);
         if(!fresh&&current&&current!==payload.branch)throw Error('branch mismatch');
-        if(fresh){git(['-C',payload.cwd,'switch','-c',payload.branch,'origin/'+payload.base]);}
+        if(fresh){
+          const pushed=git(['-C',payload.cwd,'ls-remote','--heads','origin',payload.branch]);
+          if(pushed)git(['-C',payload.cwd,'fetch','origin',payload.branch]);
+          git(['-C',payload.cwd,'switch','-c',payload.branch,'origin/'+(pushed?payload.branch:payload.base)]);
+        }
         else if(!current){
           const existing=git(['-C',payload.cwd,'branch','--list',payload.branch]);
           git(['-C',payload.cwd,'switch',...(existing?[]:['-c']),payload.branch,...(existing?[]:['origin/'+payload.base])]);
@@ -271,7 +285,7 @@ export function createSshAdapter(config) {
       return cwd;
     },
     async openBridge({ dispatch, machine }) {
-      const { target } = placement(machine);
+      const { path: remotePath } = placement(machine);
       const folder = privateDir(machine, dispatch);
       const gate = await gateway.open({ dispatchId: dispatch.id });
       let tunnel;
@@ -291,6 +305,7 @@ export function createSshAdapter(config) {
         const proxyKey = randomUUID().replace(/-/g, '') + randomUUID().replace(/-/g, '');
         await installFiles(config, machine, dispatch, {
           'remote-proxy.cjs': await readFile(join(here, 'remote-proxy.cjs'), 'utf8'),
+          'remote-bridge.cjs': await readFile(join(here, 'remote-bridge.cjs'), 'utf8'),
           'mcp-stdio.cjs': await readFile(join(here, '../mcp-stdio.cjs'), 'utf8'),
           'docket-mcp.cjs': await readFile(config.bridgePath, 'utf8'),
           'proxy.json': JSON.stringify({ forwardPort, key: gate.key, proxyKey }),
@@ -300,7 +315,10 @@ export function createSshAdapter(config) {
           sshArgs(
             config,
             machine,
-            `node ${quote(folder + '/remote-proxy.cjs')} ${quote(folder + '/proxy.json')}`,
+            remoteNodeCommand(
+              remotePath.join(folder, 'remote-proxy.cjs'),
+              remotePath.join(folder, 'proxy.json'),
+            ),
             `127.0.0.1:${forwardPort}:127.0.0.1:${gate.address.port}`,
           ),
           { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true },
@@ -326,21 +344,17 @@ export function createSshAdapter(config) {
           }),
         ]);
         if (!Number.isInteger(ready.port)) throw new Error('Remote gateway port unavailable');
+        await installFiles(config, machine, dispatch, {
+          'bridge.json': JSON.stringify({ proxyPort: ready.port, proxyKey }),
+        });
         let sessionId = null;
         let closed = false;
-        const sessionFile = folder + '/session.json';
+        const sessionFile = remotePath.join(folder, 'session.json');
         const mcpServer = {
           name: 'docket',
           command: 'node',
-          args: [folder + '/mcp-stdio.cjs'],
-          env: [
-            { name: 'DOCKET_CHATS_BRIDGE_PATH', value: folder + '/docket-mcp.cjs' },
-            { name: 'DOCKET_CHATS_SESSION_FILE', value: sessionFile },
-            { name: 'DOCKET_CHATS_WORKER', value: '1' },
-            { name: 'DOCKET_CLIENT', value: 'docket-worker' },
-            { name: 'DOCKET_URL', value: `http://127.0.0.1:${ready.port}/${proxyKey}` },
-            { name: 'DOCKET_RESUME_DIR', value: folder + '/resume' },
-          ],
+          args: [remotePath.join(folder, 'remote-bridge.cjs')],
+          env: [],
         };
         const bridge = {
           mcpServer,
@@ -399,7 +413,7 @@ export function createSshAdapter(config) {
                 const child=path.join(p,name);if(fs.statSync(child).isDirectory())visit(child);else if(name===payload.run+'.json')found=true;}};
               visit(payload.folder);process.stdout.write(JSON.stringify(found));
             `,
-              { folder: folder + '/resume', run: runId },
+              { folder: remotePath.join(folder, 'resume'), run: runId },
             );
           },
           async close() {
@@ -455,7 +469,10 @@ export function createSshAdapter(config) {
           args: sshArgs(
             config,
             machine,
-            `node ${quote(folder + '/remote-agent.cjs')} ${quote(folder + '/agent.json')}`,
+            remoteNodeCommand(
+              placement(machine).path.join(folder, 'remote-agent.cjs'),
+              placement(machine).path.join(folder, 'agent.json'),
+            ),
           ),
         },
         config.repository || config.home || process.cwd(),

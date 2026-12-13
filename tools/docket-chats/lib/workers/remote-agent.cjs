@@ -9,10 +9,35 @@ const child = spawn(spec.command, spec.args, {
   env: { ...process.env, ...spec.env },
   stdio: ['pipe', 'pipe', 'ignore'],
   shell: false,
+  detached: process.platform !== 'win32',
 });
 process.stdin.pipe(child.stdin);
 child.stdout.pipe(process.stdout);
-process.stdin.on('end', () => child.kill('SIGTERM'));
+let stopping = false;
+function stop() {
+  if (stopping || !child.pid) return;
+  stopping = true;
+  if (process.platform === 'win32') {
+    spawn('taskkill.exe', ['/PID', String(child.pid), '/T', '/F'], { stdio: 'ignore' });
+  } else {
+    try {
+      process.kill(-child.pid, 'SIGTERM');
+    } catch {
+      child.kill('SIGTERM');
+    }
+    const timer = setTimeout(() => {
+      try {
+        process.kill(-child.pid, 'SIGKILL');
+      } catch {
+        child.kill('SIGKILL');
+      }
+    }, 2000);
+    timer.unref();
+  }
+}
+process.stdin.on('end', stop);
+process.on('SIGTERM', stop);
+process.on('SIGHUP', stop);
 child.on('error', () => {
   process.exitCode = 1;
 });

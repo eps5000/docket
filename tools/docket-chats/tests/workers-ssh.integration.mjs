@@ -293,6 +293,17 @@ test('remote bridge uses the keyed gateway and removes the private run credentia
     ).stdout.trim(),
     'remote worker finished',
   );
+  const takeover = await adapter.prepare({
+    dispatch: { ...dispatch, id: 'dp_takeover_test' },
+    workspace,
+    machine,
+  });
+  assert.equal(
+    (
+      await exec('ssh', ['-F', host.config, '-T', 'docket-test', 'cat', `${takeover}/agent.txt`])
+    ).stdout.trim(),
+    'remote worker finished',
+  );
   assert.equal(await bridge.hasCredential('run_ssh_test'), false);
   await bridge.call('claim_lead', { id: 'DKT-448', agent_label: 'dkt-448-implementer' });
   assert.equal(await bridge.hasCredential('run_ssh_test'), true);
