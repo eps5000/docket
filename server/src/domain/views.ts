@@ -2040,7 +2040,7 @@ export function createViewsService(
             item.status !== 'canceled',
         )
         .map((item) => item.id);
-      const compute = (onsets: Map<string, string>) =>
+      const compute = (onsets: Map<string, string>, leaseDeadline?: { at?: string }) =>
         stalledEpics(
           r.db,
           deps.config,
@@ -2049,6 +2049,7 @@ export function createViewsService(
           epicEdges(r.db, scope === 'all' ? {} : { project: scope }, { index: s.index }),
           knownStates,
           onsets,
+          leaseDeadline,
         );
       if (cacheStalls) {
         const seq =
@@ -2090,12 +2091,17 @@ export function createViewsService(
         let scopedStalls = cached.scopes.get(scope);
         if (!scopedStalls) {
           const onsets = new Map<string, string>();
+          const leaseDeadline: { at?: string } = {};
           scopedStalls = {
-            stalled: compute(onsets),
+            stalled: compute(onsets, leaseDeadline),
             onsets,
             states: new Map(knownStates),
           };
           cached.scopes.set(scope, scopedStalls);
+          // A held candidate can become stalled on its run's lease deadline
+          // without any committed event. Expire even a cached empty set then.
+          if (leaseDeadline.at)
+            cached.expiresAt = Math.min(cached.expiresAt, Date.parse(leaseDeadline.at));
         } else {
           for (const [id, state] of scopedStalls.states) knownStates.set(id, state);
         }

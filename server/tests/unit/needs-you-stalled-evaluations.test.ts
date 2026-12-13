@@ -177,4 +177,19 @@ describe('DKT-478 Needs you stalled evaluations', () => {
     d.clock.advance(60_000);
     expect(readStall()).toBeDefined();
   });
+
+  it('expires the cached no-stall result at a near run lease deadline', () => {
+    seedStall();
+    const now = d.clock.now().toISOString();
+    d.sql
+      .prepare(
+        `INSERT INTO runs (id,item_id,client,is_lead,state,last_signal_at,last_signal_kind,
+           lease_expires_at,created_at,updated_at)
+         VALUES ('run_stalled_near_lease',?,'fixture',1,'open',?,'report',?,?,?)`,
+      )
+      .run(first, now, new Date(d.clock.now().getTime() + 5_000).toISOString(), now, now);
+    expect(readStall()).toBeUndefined();
+    d.clock.advance(5_001);
+    expect(readStall()).toBeDefined();
+  });
 });
