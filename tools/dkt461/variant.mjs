@@ -6,7 +6,8 @@ const edit = (file, pairs) => {
   const path = join(root, 'server/dist/domain', file);
   let s = readFileSync(path, 'utf8');
   for (const [from, to] of pairs) {
-    if (s.split(from).length !== 2) throw new Error(`${name}: expected one match in ${file}: ${from}`);
+    if (s.split(from).length !== 2)
+      throw new Error(`${name}: expected one match in ${file}: ${from}`);
     s = s.replace(from, () => to);
   }
   writeFileSync(path, s);
@@ -53,9 +54,15 @@ function stalledEpicsNow(`,
   ]);
 };
 const variants = {
-  nostall: () => edit('views.js', [['problemSet(r, scope, undefined, true)', 'problemSet(r, scope, undefined, false)']]),
+  nostall: () =>
+    edit('views.js', [
+      ['problemSet(r, scope, undefined, true)', 'problemSet(r, scope, undefined, false)'],
+    ]),
   memo,
   cache,
-  both: () => { memo(); cache(); },
+  both: () => {
+    memo();
+    cache();
+  },
 };
 variants[name]();
