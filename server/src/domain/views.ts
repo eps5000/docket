@@ -2591,6 +2591,7 @@ export function createViewsService(
       // Decision 57: an open blocker is Queued, Blocked or Held, by the one classification.
       const kinds = waitKindsOf(r.db, s.now, s.index, deps.config);
       kinds.reader.primeLeads([...s.items.keys()]);
+      kinds.primeWorkFacts();
       // Decision 48: Ready, split into what can start and what waits, and on what.
       const ready = readyStates(
         r.db,
