@@ -5,6 +5,7 @@
  */
 import { execFileSync, spawn } from 'node:child_process';
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
@@ -273,6 +274,20 @@ try {
   } else if (args.micro) {
     await pause(3000);
     console.log(JSON.stringify({ label: args.label, ...(await micro(Number(args.micro))) }));
+    if (args.eventtail) {
+      const require = createRequire(join(build, 'server/package.json'));
+      const Database = require('better-sqlite3');
+      const sqlite = new Database(join(data, 'docket.db'), { readonly: true, fileMustExist: true });
+      console.log(
+        JSON.stringify({
+          label: args.label,
+          event_tail: sqlite
+            .prepare('SELECT seq, type, project_key FROM events ORDER BY seq DESC LIMIT 24')
+            .all(),
+        }),
+      );
+      sqlite.close();
+    }
   } else {
     if (process.platform !== 'win32') server.kill('SIGUSR2');
     let on = true;
