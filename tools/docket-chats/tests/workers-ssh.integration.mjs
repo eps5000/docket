@@ -368,6 +368,15 @@ test('remote bridge uses the keyed gateway and removes the private run credentia
   assert.equal(await bridge.hasCredential('run_ssh_test'), false);
   await bridge.call('claim_lead', { id: 'DKT-448', agent_label: 'dkt-448-implementer' });
   assert.equal(await bridge.hasCredential('run_ssh_test'), true);
+  await exec('ssh', [
+    '-F',
+    host.config,
+    '-T',
+    'docket-test',
+    `node -e "const fs=require('fs');const p='/workspace/workers/.docket-runner/dp_bridge_test/session.json';const s=JSON.parse(fs.readFileSync(p));s.session_id='remote-rebound';fs.writeFileSync(p,JSON.stringify(s))"`,
+  ]);
+  await bridge.call('get_context', { id: 'DKT-448' });
+  assert.equal(bridge.sessionId, 'remote-rebound');
   await agent.close();
   await adapter.teardown({ agent, dispatch, machine, cwd, reason: 'parked' });
   await bridge.close();

@@ -128,6 +128,7 @@ async function installFiles(config, machine, dispatch, files) {
     machine,
     `
     const fs=require('node:fs');const path=require('node:path');
+    if(process.platform==='win32')throw Error('Remote Windows ACLs are unavailable');
     let current=path.parse(payload.folder).root;
     for(const segment of path.relative(current,payload.folder).split(/[\\/]/).filter(Boolean)){
       current=path.join(current,segment);
@@ -443,7 +444,7 @@ export function createSshAdapter(config) {
             throw new Error('Remote MCP bridge did not start');
           },
           async call(name, args) {
-            const result = await remoteJson(
+            const reply = await remoteJson(
               config,
               machine,
               `
@@ -453,10 +454,14 @@ export function createSshAdapter(config) {
                 method:'POST',headers:{authorization:'Bearer '+session.control_token,'content-type':'application/json'},
                 body:JSON.stringify({name:payload.name,args:payload.args})});
               if(!response.ok)throw Error('control refused');
-              process.stdout.write(JSON.stringify(await response.json()));
+              const result=await response.json();
+              const latest=JSON.parse(fs.readFileSync(payload.file,'utf8'));
+              process.stdout.write(JSON.stringify({result,sessionId:latest.session_id}));
             `,
               { file: sessionFile, name, args },
             );
+            if (reply.sessionId) sessionId = reply.sessionId;
+            const result = reply.result;
             if (result.isError || result.structuredContent?.code)
               throw new Error(`Remote Docket ${name} refused`);
             return result.structuredContent;
