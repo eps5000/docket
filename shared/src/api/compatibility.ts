@@ -224,7 +224,25 @@ export const API_COMPATIBILITY_HISTORY: readonly {
   },
   {
     version: 1,
-    digest: '553a8feb99196606776e3640cb95b849bf4100ed10235398c1c4ff9c6e90b2ca',
+    digest: '4b9efb59d104cd5523ca297b18844bdc37591abc468c9375c60d517c14167178',
+    compatible_reason:
+      'DKT-487 combines DKT-477 on main with optional epic headline, latest answer, wait reason and planning document link fields on owner reads. Empty readers omit every new field for now, so existing responses and agent tools retain their shape.',
+  },
+  {
+    version: 1,
+    digest: 'ee077572c287172b37905c532a90dfd18c46e77815f83f9141293c3a4a036c33',
+    compatible_reason:
+      'DKT-445 adds an owner worker Message route. Existing owner routes and requests keep their meaning; older clients never call the new route.',
+  },
+  {
+    version: 1,
+    digest: 'aa3c8533508e81d7f023da70babe5ffdde7eee1debd8d0e32eb73dfc563c20a4',
+    compatible_reason:
+      'DKT-486 adds bounded owner message bodies to the host chat claim response. Existing host and owner request shapes retain their meaning; older runners ignore the additive field.',
+  },
+  {
+    version: 1,
+    digest: 'b2055d03b15562491e2c736e52b4a432639dc2564339292291ad78fa42acab2e',
     compatible_reason:
       'DKT-507 adds optional customization metadata to the Agent files list response. Older clients ignore it; newer clients can still render a response from an older server without it.',
   },

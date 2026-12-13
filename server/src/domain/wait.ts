@@ -33,7 +33,7 @@ import type { Db } from '../db/client.js';
 import { agingFrom, decisionHold, heldByOwner } from './decision-hold.js';
 import { BlockIndex, actorName, leaseExpired, ms, type RunRow } from './model.js';
 import { auditFreshAt, PARKED_AUDIT_FRESH_MS } from './orca-audit-freshness.js';
-import { pauseLiftedAt, projectPause } from './project-pause.js';
+import { pauseLiftedAt, projectPause, projectPauses } from './project-pause.js';
 import { clearedAt, parkInfo, parseJson, waitLink } from './recovery-model.js';
 import { ACTIVITY_EVENTS, projectCoordinators } from './run-activity.js';
 import { workEventSql } from './activity.js';
@@ -243,6 +243,76 @@ export class WaitReader {
       )
       .all(JSON.stringify(ids)) as RunRow[]) {
       if (!leaseExpired(row, this.now)) this.leads.set(row.item_id, row);
+    }
+  }
+
+  /** Prime the blocker facts for a Work page with a fixed number of indexed reads. */
+  primeWorkFacts(ids: readonly string[]): void {
+    if (ids.length === 0) return;
+    const wanted = new Set(ids);
+    const sql = this.db.sqlite;
+    const events = new Map(
+      (
+        sql
+          .prepare(
+            `SELECT item_id, max(at) AS at FROM events
+           WHERE item_id IN (SELECT value FROM json_each(?))
+             AND type IN (SELECT value FROM json_each(?)) AND ${workEventSql('events')}
+           GROUP BY item_id`,
+          )
+          .all(JSON.stringify(ids), JSON.stringify(realActivity())) as {
+          item_id: string;
+          at: string;
+        }[]
+      ).map((row) => [row.item_id, row.at]),
+    );
+    for (const row of sql
+      .prepare('SELECT id, created_at FROM items WHERE id IN (SELECT value FROM json_each(?))')
+      .all(JSON.stringify(ids)) as { id: string; created_at: string }[]) {
+      const eventAt = events.get(row.id);
+      this.activity.set(row.id, eventAt && eventAt > row.created_at ? eventAt : row.created_at);
+      this.owner.set(row.id, null);
+    }
+    const paused = projectPauses(this.db);
+    for (const id of ids) {
+      const project = this.index.project(id);
+      if (project && paused.has(project)) this.owner.set(id, 'a paused project to resume');
+    }
+    const fill = (query: string, action: string) => {
+      for (const row of sql.prepare(query).all() as { item_id: string }[]) {
+        if (wanted.has(row.item_id) && this.owner.get(row.item_id) === null)
+          this.owner.set(row.item_id, action);
+      }
+    };
+    fill(
+      'SELECT item_id FROM questions WHERE answered_at IS NULL AND withdrawn_at IS NULL',
+      'an open question to answer',
+    );
+    fill("SELECT item_id FROM packets WHERE state = 'open'", 'a review packet to decide');
+    fill("SELECT item_id FROM resolutions WHERE state = 'open'", 'a proposed resolution to decide');
+    for (const row of sql
+      .prepare(
+        `SELECT r.item_id, p.file_key FROM agent_file_proposals p JOIN runs r ON r.id = p.run_id
+         WHERE p.state = 'pending' ORDER BY p.created_at, p.id`,
+      )
+      .all() as { item_id: string; file_key: string }[]) {
+      if (wanted.has(row.item_id) && this.owner.get(row.item_id) === null)
+        this.owner.set(
+          row.item_id,
+          row.file_key === WORKFLOW_KEY
+            ? 'a Workflow notes proposal to approve'
+            : 'an agent-file proposal to approve',
+        );
+    }
+    fill("SELECT item_id FROM design_reviews WHERE state = 'open'", 'a design review to decide');
+    fill("SELECT item_id FROM undeclared_holds WHERE state = 'open'", 'a held hand-off to decide');
+    for (const row of sql
+      .prepare("SELECT item_a, item_b FROM part_overlaps WHERE state = 'open'")
+      .all() as { item_a: string; item_b: string }[]) {
+      for (const id of [row.item_a, row.item_b]) {
+        if (wanted.has(id) && this.owner.get(id) === null)
+          this.owner.set(id, 'an overlap question to answer');
+      }
     }
   }
 

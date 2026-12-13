@@ -1,6 +1,11 @@
 import { agent, methods, ndJsonStream, RequestError } from '../vendor/acp-sdk.mjs';
 import { Readable, Writable } from 'node:stream';
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { spawn } from 'node:child_process';
+import { createInterface } from 'node:readline';
+import { execFileSync } from 'node:child_process';
+
+let bridgeCall;
 
 const record = (event) =>
   process.env.FAKE_AGENT_EVENTS &&
@@ -12,12 +17,16 @@ const record = (event) =>
   );
 const mode = process.env.FAKE_ACP_MODE || 'ok';
 let session = 'fake-session';
+let loaded = false;
 const app = agent({ name: 'fake-agent' });
 app.onRequest(methods.agent.initialize, async () => {
   record({ event: 'initialize', cwd: process.cwd(), pid: process.pid });
   return {
     protocolVersion: 1,
-    agentCapabilities: { loadSession: true },
+    agentCapabilities: {
+      loadSession: true,
+      ...(process.env.FAKE_ACP_NO_RESUME === '1' ? {} : { sessionCapabilities: { resume: {} } }),
+    },
     agentInfo: { name: 'fake-agent', version: 'test-1' },
     authMethods: [],
   };
@@ -27,6 +36,58 @@ app.onRequest(methods.agent.auth.status, async () => ({
 }));
 app.onRequest(methods.agent.session.new, async ({ params }) => {
   record({ event: 'new', mcpServers: params.mcpServers, cwd: params.cwd });
+  if (process.env.FAKE_ACP_CONNECT_MCP === '1') {
+    const spec = params.mcpServers.find((entry) => entry.name === 'docket');
+    const env = Object.fromEntries(spec.env.map(({ name, value }) => [name, value]));
+    const bridge = spawn(spec.command, spec.args, {
+      cwd: params.cwd,
+      env: { ...process.env, ...env },
+      stdio: ['pipe', 'pipe', 'ignore'],
+    });
+    const lines = createInterface({ input: bridge.stdout });
+    let nextId = 1;
+    const pending = new Map();
+    const initialized = new Promise((resolve, reject) => {
+      const timer = setTimeout(
+        () => reject(new Error('Fake MCP bridge did not initialize')),
+        10_000,
+      );
+      lines.on('line', (line) => {
+        const message = JSON.parse(line);
+        if (message.id === 1) {
+          clearTimeout(timer);
+          resolve(message);
+        }
+        pending.get(message.id)?.(message);
+        pending.delete(message.id);
+      });
+      bridge.once('exit', () => reject(new Error('Fake MCP bridge exited')));
+    });
+    bridge.stdin.write(
+      JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {} }) + '\n',
+    );
+    const reply = await initialized;
+    if (!reply.result) throw new Error('Fake MCP bridge refused initialize');
+    bridgeCall = (name, args) =>
+      new Promise((resolve, reject) => {
+        const id = ++nextId;
+        const timer = setTimeout(() => reject(new Error('Fake MCP tool did not answer')), 10_000);
+        pending.set(id, (message) => {
+          clearTimeout(timer);
+          if (message.error || message.result?.isError) reject(new Error('Fake MCP tool refused'));
+          else resolve(message.result?.structuredContent);
+        });
+        bridge.stdin.write(
+          JSON.stringify({
+            jsonrpc: '2.0',
+            id,
+            method: 'tools/call',
+            params: { name, arguments: args },
+          }) + '\n',
+        );
+      });
+    process.once('exit', () => bridge.kill());
+  }
   return {
     sessionId: session,
     modes: {
@@ -42,12 +103,81 @@ app.onRequest(methods.agent.session.setMode, async ({ params }) => {
   record({ event: 'mode', modeId: params.modeId });
   return {};
 });
-app.onRequest(methods.agent.session.load, async ({ params }) => {
+app.onRequest(methods.agent.session.load, async ({ params, client }) => {
   record({ event: 'load', sessionId: params.sessionId });
+  loaded = true;
+  if (process.env.FAKE_ACP_CONTINUOUS_LOAD_REPLAY === '1') {
+    const timer = setInterval(() => {
+      client.notify(methods.client.session.update, {
+        sessionId: params.sessionId,
+        update: {
+          sessionUpdate: 'agent_message_chunk',
+          content: { type: 'text', text: 'CONTINUOUS HISTORY' },
+        },
+      });
+    }, 10);
+    timer.unref();
+  }
+  if (process.env.FAKE_ACP_REPLAY_ON_LOAD === '1') {
+    await client.notify(methods.client.session.update, {
+      sessionId: params.sessionId,
+      update: {
+        sessionUpdate: 'agent_message_chunk',
+        messageId: 'historical-answer',
+        content: { type: 'text', text: 'PREVIOUS REPLY REPLAYED' },
+      },
+    });
+    await client.notify(methods.client.session.update, {
+      sessionId: params.sessionId,
+      update: {
+        sessionUpdate: 'usage_update',
+        used: 20,
+        size: 100,
+        cost: { amount: 0.02, currency: 'USD' },
+      },
+    });
+  }
+  if (process.env.FAKE_ACP_LATE_REPLAY_ON_LOAD === '1') {
+    setTimeout(async () => {
+      record({ event: 'late-replay' });
+      await client.notify(methods.client.session.update, {
+        sessionId: params.sessionId,
+        update: {
+          sessionUpdate: 'agent_message_chunk',
+          messageId: 'historical-answer',
+          content: { type: 'text', text: 'LATE PREVIOUS REPLY REPLAYED' },
+        },
+      });
+    }, 125);
+  }
   return {};
+});
+app.onRequest(methods.agent.session.resume, async ({ params }) => {
+  record({ event: 'resume', sessionId: params.sessionId });
+  loaded = true;
+  return { sessionId: params.sessionId };
 });
 app.onRequest(methods.agent.session.prompt, async ({ params, client }) => {
   record({ event: 'prompt', prompt: params.prompt });
+  if (process.env.FAKE_ACP_LATE_REPLAY_ON_LOAD === '1' && loaded)
+    await new Promise((done) => setTimeout(done, 180));
+  if (process.env.FAKE_ACP_WORKER_JOURNEY === '1') {
+    const runId = process.env.FAKE_ACP_RUN_ID;
+    const context = await bridgeCall('get_context', { id: 'DKT-448', run_id: runId });
+    record({ event: 'context', item: context?.context?.item?.id });
+    writeFileSync('agent.txt', 'remote worker finished', { flag: 'w' });
+    execFileSync('git', ['config', 'user.name', 'SSH Worker Test']);
+    execFileSync('git', ['config', 'user.email', 'worker@example.invalid']);
+    execFileSync('git', ['add', 'agent.txt']);
+    execFileSync('git', ['commit', '-m', 'remote worker']);
+    execFileSync('git', ['push', '-u', 'origin', 'HEAD']);
+    await bridgeCall('finish_run', {
+      run_id: runId,
+      result: 'finished',
+      summary: 'remote worker finished',
+    });
+    record({ event: 'finished' });
+  }
   if (mode === 'limit') {
     const marker = process.env.FAKE_ACP_LIMIT_ONCE_FILE;
     if (!marker || !existsSync(marker)) {
@@ -83,6 +213,7 @@ app.onRequest(methods.agent.session.prompt, async ({ params, client }) => {
     sessionId: params.sessionId,
     update: {
       sessionUpdate: 'agent_message_chunk',
+      messageId: 'current-answer',
       content: { type: 'text', text: mode === 'long' ? '🙂'.repeat(9000) : 'Hello ' },
     },
   });
@@ -97,7 +228,11 @@ app.onRequest(methods.agent.session.prompt, async ({ params, client }) => {
   });
   await client.notify(methods.client.session.update, {
     sessionId: params.sessionId,
-    update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'world' } },
+    update: {
+      sessionUpdate: 'agent_message_chunk',
+      messageId: 'current-answer',
+      content: { type: 'text', text: 'world' },
+    },
   });
   await client.notify(methods.client.session.update, {
     sessionId: params.sessionId,
@@ -105,7 +240,19 @@ app.onRequest(methods.agent.session.prompt, async ({ params, client }) => {
       sessionUpdate: 'usage_update',
       used: 20,
       size: 100,
-      cost: { amount: 0.02, currency: 'USD' },
+      cost: {
+        amount: process.env.FAKE_ACP_COST_FILE
+          ? (() => {
+              const path = process.env.FAKE_ACP_COST_FILE;
+              const next = (existsSync(path) ? Number(readFileSync(path, 'utf8')) : 0) + 0.02;
+              writeFileSync(path, String(next));
+              return next;
+            })()
+          : loaded && process.env.FAKE_ACP_REPLAY_ON_LOAD === '1'
+            ? 0.04
+            : 0.02,
+        currency: 'USD',
+      },
     },
   });
   if (mode === 'crash') process.exit(8);

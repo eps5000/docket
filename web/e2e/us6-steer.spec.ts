@@ -151,13 +151,20 @@ test.describe('questions', () => {
     const banner = page.locator('[data-banner="question"]');
     await expect(banner).toContainText('codex asked at');
     await expect(banner).toContainText('Should nutrition values be documented per serving');
-    await expect(banner).toContainText('The run stays paused until codex reads it.');
-    await banner.getByRole('button', { name: 'Send answer' }).click();
-    await expect(toast(page, 'Write an answer first.')).toBeVisible();
-    await banner.getByLabel('Your answer').fill('Per serving; put 100 g in a footnote.');
+    await banner.getByRole('button', { name: /Answer codex/ }).click();
+    const answerWindow = page.getByRole('dialog', {
+      name: /Should nutrition values be documented per serving/,
+    });
+    await expect(answerWindow.getByText(/codex asked at/)).toBeVisible();
+    await answerWindow.getByRole('button', { name: 'Send answer' }).click();
+    await expect(toast(page, 'Write your answer first.')).toBeVisible();
+    await answerWindow
+      .getByRole('textbox', { name: 'Your answer' })
+      .fill('Per serving; put 100 g in a footnote.');
     await shoot(page, 'question-banner', banner);
     await expectAxeClean(page, 'question banner', { include: '[data-banner="question"]' });
-    await banner.getByRole('button', { name: 'Send answer' }).click();
+    await expectAxeClean(page, 'plain question answer window', { include: '[role="dialog"]' });
+    await answerWindow.getByRole('button', { name: 'Send answer' }).click();
     const answered = page.locator('.callout.answered');
     await expect(answered).toContainText(
       'You answered: “Per serving; put 100 g in a footnote.”. Answer not yet delivered.',

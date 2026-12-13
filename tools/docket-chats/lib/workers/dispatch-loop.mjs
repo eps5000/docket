@@ -57,6 +57,7 @@ export function createDispatchLoop(options) {
       runId: entry.runId,
       mcpSessionId: entry.mcpSessionId || null,
       status: entry.status,
+      messageReceipts: entry.messageReceipts || [],
       wakePending: Boolean(entry.wakePending),
       pendingEnd: entry.pendingEnd || null,
     });
@@ -84,6 +85,7 @@ export function createDispatchLoop(options) {
     });
     if (!response.ok) {
       const failure = new Error(`Worker host request refused (${response.status})`);
+      failure.status = response.status;
       failure.code =
         response.status === 409
           ? 'conflict'
@@ -93,6 +95,86 @@ export function createDispatchLoop(options) {
       throw failure;
     }
     return response.json();
+  }
+  async function queuedMessages(entry) {
+    const result = await request(path(entry.id, 'messages'), undefined, entry.lease);
+    return result.messages || [];
+  }
+  async function acknowledgeMessages(entry, messages) {
+    if (messages.length === 0) return;
+    const ids = messages.map((message) => message.id).join(',');
+    await request(`${path(entry.id, 'messages')}?ack=${ids}`, undefined, entry.lease);
+    const delivered = new Set(messages.map((message) => message.id));
+    entry.messageReceipts = (entry.messageReceipts || []).filter((id) => !delivered.has(id));
+    persist(entry);
+  }
+  function markMessagesPrompted(entry, messages) {
+    const ids = new Set(entry.messageReceipts || []);
+    for (const message of messages) ids.add(message.id);
+    entry.messageReceipts = [...ids];
+    persist(entry);
+  }
+  async function deliverQueued(entry) {
+    if (
+      !entry.agent ||
+      !entry.agent.alive() ||
+      entry.starting ||
+      entry.pendingEnd ||
+      entry.delivering
+    )
+      return;
+    entry.delivering = true;
+    try {
+      for (const message of await queuedMessages(entry)) {
+        if (!entry.agent || !entry.agent.alive() || entry.pendingEnd) break;
+        if ((entry.messageReceipts || []).includes(message.id)) {
+          try {
+            await acknowledgeMessages(entry, [message]);
+          } catch {
+            log('worker message acknowledgment pending');
+            break;
+          }
+          continue;
+        }
+        markMessagesPrompted(entry, [message]);
+        let failed = false;
+        entry.turnRunning = true;
+        entry.prompt = entry.agent
+          .prompt({
+            sessionId: entry.acpSessionId,
+            prompt: [{ type: 'text', text: message.body }],
+          })
+          .catch(() => {
+            failed = true;
+            log('worker message delivery pending');
+          })
+          .finally(() => {
+            entry.turnRunning = false;
+          });
+        await entry.prompt;
+        try {
+          await acknowledgeMessages(entry, [message]);
+        } catch {
+          log('worker message acknowledgment pending');
+          break;
+        }
+        if (failed) break;
+      }
+    } finally {
+      entry.delivering = false;
+    }
+  }
+  function scheduleMessages(entry) {
+    if (!entry.agent || entry.starting || entry.pendingEnd || entry.deliveryScheduled) return;
+    entry.deliveryScheduled = true;
+    const after = entry.turnRunning ? entry.prompt.catch(() => {}) : Promise.resolve();
+    entry.deliveryTask = after
+      .then(() => deliverQueued(entry))
+      .catch(() => log('worker message delivery pending'))
+      .finally(() => {
+        entry.deliveryScheduled = false;
+        entry.deliveryTask = null;
+      });
   }
   const path = (id, operation) => `/agent/dispatches/${encodeURIComponent(id)}/${operation}`;
   const key = () => randomUUID();
@@ -292,15 +374,31 @@ export function createDispatchLoop(options) {
       entry.lease,
     );
     await reportState(entry, 'working', 'Agent started');
+    const pending = resuming
+      ? await queuedMessages(entry).catch(() => {
+          log('worker message read pending');
+          return [];
+        })
+      : [];
+    const newMessages = pending.filter(
+      (message) => !(entry.messageReceipts || []).includes(message.id),
+    );
     const prompt = resuming
       ? `Continue run ${entry.runId}; heartbeat first; read get_context { id: '${entry.dispatch.item_id}' }. ${brief}`
       : brief;
+    const nextPrompt = newMessages.length
+      ? `${prompt}\n\nMessages awaiting you:\n${newMessages.map((message) => message.body).join('\n\n')}`
+      : prompt;
+    if (!agent.alive()) throw new Error('Worker agent exited before its prompt');
+    markMessagesPrompted(entry, newMessages);
     entry.turnRunning = true;
     entry.prompt = agent
-      .prompt({ sessionId: entry.acpSessionId, prompt: [{ type: 'text', text: prompt }] })
+      .prompt({ sessionId: entry.acpSessionId, prompt: [{ type: 'text', text: nextPrompt }] })
       .catch(() => {
         log('worker turn failed');
       })
+      .then(() => acknowledgeMessages(entry, pending))
+      .catch(() => log('worker message acknowledgment pending'))
       .finally(() => {
         entry.turnRunning = false;
       });
@@ -360,6 +458,7 @@ export function createDispatchLoop(options) {
       lastOutput: '',
       lastOutputAt: null,
       status: 'starting',
+      messageReceipts: [],
     };
     persist(entry);
     active.set(entry.id, entry);
@@ -522,13 +621,24 @@ export function createDispatchLoop(options) {
         )
       : [[]];
     const awakened = new Set();
-    for (const batch of batches) {
-      const report = await request('/agent/workers/heartbeat', {
-        idempotency_key: key(),
-        runner_id: runnerId,
-        machines: [...machinesSeen.values()],
-        workers: batch,
-      });
+    const requests = batches.map((batch) => ({
+      idempotency_key: key(),
+      runner_id: runnerId,
+      machines: [...machinesSeen.values()],
+      workers: batch,
+    }));
+    const pendingHeartbeat = state.pendingHeartbeat();
+    if (pendingHeartbeat) requests.unshift(pendingHeartbeat);
+    for (const body of requests) {
+      if (body !== pendingHeartbeat) state.setPendingHeartbeat(body);
+      let report;
+      try {
+        report = await request('/agent/workers/heartbeat', body);
+      } catch (error) {
+        if (error.status >= 400 && error.status < 500 && ![408, 429].includes(error.status))
+          state.clearPendingHeartbeat();
+        throw error;
+      }
       for (const instruction of report.instructions || []) {
         const entry = active.get(instruction.dispatch_id);
         if (instruction.action === 'stop' && entry) {
@@ -548,8 +658,12 @@ export function createDispatchLoop(options) {
           !entry.pendingEnd
         ) {
           await wake(entry, awakened);
+        } else if (instruction.action === 'wake' && !entry) {
+          const saved = state.claims().find((claim) => claim.id === instruction.dispatch_id);
+          if (saved?.runId && !saved.pendingEnd) state.put({ ...saved, wakePending: true });
         }
       }
+      state.clearPendingHeartbeat();
     }
     for (const entry of [...active.values()]) {
       if (!entry.wakePending || awakened.has(entry.id) || entry.agent || entry.starting) continue;
@@ -589,6 +703,7 @@ export function createDispatchLoop(options) {
             entry.mcpSessionId = entry.bridge.sessionId;
             persist(entry);
           }
+          scheduleMessages(entry);
         }
       } catch {
         log('worker observation failed');
@@ -608,7 +723,9 @@ export function createDispatchLoop(options) {
     replay,
     activeCount: () => active.size,
     async waitForTurns() {
-      await Promise.all([...active.values()].map((entry) => entry.prompt).filter(Boolean));
+      await Promise.all(
+        [...active.values()].map((entry) => entry.deliveryTask || entry.prompt).filter(Boolean),
+      );
     },
     async close() {
       closed = true;

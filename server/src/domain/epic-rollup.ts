@@ -46,6 +46,7 @@ export function stalledEpics(
   edges: readonly EpicEdge[] = epicEdges(db),
   knownStates: ReturnType<typeof pageWorkflowStates> = new Map(),
   observedAt?: Map<string, string>,
+  leaseDeadline?: { at?: string },
 ): Map<string, string> {
   const result = new Map<string, string>();
   if (!epicIds.length) return result;
@@ -86,20 +87,25 @@ export function stalledEpics(
   }
   if (!holds.size) return result;
   const ids = JSON.stringify([...holds.keys()]);
-  const live = new Set(
-    (
-      db.sqlite
-        .prepare(
-          `SELECT DISTINCT COALESCE(i.epic_id, i.id) AS epic_id
+  const liveRows = db.sqlite
+    .prepare(
+      `SELECT COALESCE(i.epic_id, i.id) AS epic_id, r.lease_expires_at
       FROM runs r JOIN items i ON i.id = r.item_id
       WHERE r.state IN ${OPEN_STORED_SQL}
         AND (r.lease_expires_at > ? OR (i.epic_id IS NOT NULL AND r.lease_expires_at IS NULL))
         AND (i.id IN (SELECT value FROM json_each(?))
           OR i.epic_id IN (SELECT value FROM json_each(?)))`,
-        )
-        .all(now, ids, ids) as { epic_id: string }[]
-    ).map((row) => row.epic_id),
-  );
+    )
+    .all(now, ids, ids) as { epic_id: string; lease_expires_at: string | null }[];
+  const live = new Set(liveRows.map((row) => row.epic_id));
+  for (const row of liveRows) {
+    if (
+      leaseDeadline &&
+      row.lease_expires_at &&
+      (!leaseDeadline.at || row.lease_expires_at < leaseDeadline.at)
+    )
+      leaseDeadline.at = row.lease_expires_at;
+  }
   const asked = new Set(
     (
       db.sqlite
@@ -121,6 +127,7 @@ export function stalledEpics(
     (id) => !live.has(id) && !asked.has(id) && !knownStates.has(id),
   );
   const states = missing.length ? pageWorkflowStates(db, missing, now, config) : new Map();
+  for (const [id, state] of states) knownStates.set(id, state);
   const pauses = projectPauses(db);
   const projects = new Map(
     (
@@ -130,7 +137,7 @@ export function stalledEpics(
     ).map((row) => [row.id, row.project_key]),
   );
   for (const [id, downstream] of holds) {
-    const state = knownStates.get(id) ?? states.get(id);
+    const state = knownStates.get(id);
     if (!state || live.has(id) || asked.has(id)) continue;
     // A current owner step is an ask even when the workflow's next agent is
     // the producer (for example, release acceptance before production smoke).

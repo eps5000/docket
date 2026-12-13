@@ -5,12 +5,16 @@ import {
   QUESTION_FORM,
   TEXT_LIMITS,
   type GrantProposalFields,
+  type PlanningDocumentLink,
   type QuestionForm,
 } from '@docket/shared';
 import { Button, Dialog, DialogCancel } from '../../components/kit';
 import { apiClient } from '../../app/queryClient';
 import { showToast } from '../../lib/undo';
 import { paths } from '../../lib/paths';
+import { formatClock, isoTitle } from '../../lib/format';
+import { HelpLink } from '../../help/HelpLink';
+import { PlanningDocumentLinks } from './PlanningDocumentLinks';
 import { useSteer } from './steer';
 import './question-answer.css';
 
@@ -61,11 +65,11 @@ function isGrantDraft(value: unknown): value is GrantProposalFields {
 
 function restoreDraft(
   questionId: string,
-  form: QuestionForm,
+  form: QuestionForm | null,
 ): { draft: Draft; grant: GrantProposalFields | undefined } {
-  const fallback = {
-    draft: { picked: recommendedOption(form).label, note: '', other: '' },
-    grant: form.proposed_grant?.grant,
+  const fallback: { draft: Draft; grant: GrantProposalFields | undefined } = {
+    draft: { picked: form ? recommendedOption(form).label : OTHER, note: '', other: '' },
+    grant: form?.proposed_grant?.grant,
   };
   try {
     const saved: unknown = JSON.parse(sessionStorage.getItem(draftKey(questionId)) ?? 'null');
@@ -74,12 +78,12 @@ function restoreDraft(
     if (typeof note !== 'string' || typeof other !== 'string') return fallback;
     if (
       picked !== null &&
-      (typeof picked !== 'string' || !form.options.some((option) => option.label === picked))
+      (typeof picked !== 'string' || !form?.options.some((option) => option.label === picked))
     )
       return fallback;
     return {
       draft: { picked: picked === null ? OTHER : (picked as string), note, other },
-      grant: form.proposed_grant && isGrantDraft(saved.grant) ? saved.grant : fallback.grant,
+      grant: form?.proposed_grant && isGrantDraft(saved.grant) ? saved.grant : fallback.grant,
     };
   } catch {
     return fallback;
@@ -99,13 +103,20 @@ export function QuestionAnswer({
   questionId,
   question,
   form,
+  agent,
+  askedAt,
+  documents,
+  linkEvidence,
   buttonLabel,
 }: {
   itemId: string;
   questionId: string;
   question: string;
-  form: QuestionForm;
+  form: QuestionForm | null;
   agent: string;
+  askedAt?: string;
+  documents?: readonly PlanningDocumentLink[];
+  linkEvidence?: readonly string[];
   /** The button's accessible name; it must contain "Answer". */
   buttonLabel: string;
 }) {
@@ -146,6 +157,10 @@ export function QuestionAnswer({
           questionId={questionId}
           question={question}
           form={form}
+          agent={agent}
+          askedAt={askedAt}
+          documents={documents}
+          linkEvidence={linkEvidence}
           draft={draft}
           onDraft={setDraft}
           grant={grant}
@@ -200,6 +215,10 @@ function QuestionDialog({
   questionId,
   question,
   form,
+  agent,
+  askedAt,
+  documents,
+  linkEvidence,
   draft,
   onDraft,
   grant,
@@ -211,7 +230,11 @@ function QuestionDialog({
   itemId: string;
   questionId: string;
   question: string;
-  form: QuestionForm;
+  form: QuestionForm | null;
+  agent: string;
+  askedAt?: string;
+  documents?: readonly PlanningDocumentLink[];
+  linkEvidence?: readonly string[];
   draft: Draft;
   onDraft: (d: Draft) => void;
   grant: GrantProposalFields | undefined;
@@ -231,7 +254,7 @@ function QuestionDialog({
   const grantDetailsId = useId();
   const steer = useSteer(itemId);
   const isOther = draft.picked === OTHER;
-  const approving = !!form.proposed_grant && draft.picked === form.proposed_grant.approve_option;
+  const approving = !!form?.proposed_grant && draft.picked === form.proposed_grant.approve_option;
   const grantWarningLines = approving && grant ? grantWarnings(grant, itemId, openedAt) : [];
 
   const send = async () => {
@@ -248,14 +271,15 @@ function QuestionDialog({
       showToast('Review the grant fields and enter valid exact values before approving.');
       return;
     }
-    const body = isOther
-      ? { question_id: questionId, text: other }
-      : {
-          question_id: questionId,
-          option: draft.picked as string,
-          ...(note ? { note } : {}),
-          ...(approving && grant ? { grant } : {}),
-        };
+    const body =
+      !form || isOther
+        ? { question_id: questionId, text: other }
+        : {
+            question_id: questionId,
+            option: draft.picked as string,
+            ...(note ? { note } : {}),
+            ...(approving && grant ? { grant } : {}),
+          };
     setBusy(true);
     const res = await steer(
       () => apiClient['items.answer']({ params: { id: itemId }, body }),
@@ -281,7 +305,7 @@ function QuestionDialog({
       title={question}
       className="q-dialog"
       onClose={onClose}
-      initialFocus={() => checkedRef.current}
+      initialFocus={() => checkedRef.current ?? otherRef.current}
       footer={
         <>
           <span className="src q-foot">
@@ -295,15 +319,39 @@ function QuestionDialog({
       }
     >
       <form id={formId} onSubmit={onSubmit}>
-        <h3 className="q-head">Background</h3>
-        <p className="q-text">{form.context}</p>
-        {form.form?.kind === 'confirm_outcomes' && (
+        <p className="q-text">
+          {agent} asked
+          {askedAt && (
+            <>
+              {' '}
+              at{' '}
+              <time dateTime={askedAt} title={isoTitle(askedAt)}>
+                {formatClock(askedAt)}
+              </time>
+            </>
+          )}
+          .
+        </p>
+        <PlanningDocumentLinks itemId={itemId} documents={documents} />
+        {linkEvidence?.map((evidence) => (
+          <p className="q-text" key={evidence}>
+            Link check: {evidence}
+          </p>
+        ))}
+        <HelpLink anchor="item.question" />
+        {form && (
+          <>
+            <h3 className="q-head">Background</h3>
+            <p className="q-text">{form.context}</p>
+          </>
+        )}
+        {form?.form?.kind === 'confirm_outcomes' && (
           <>
             <h3 className="q-head">Outcomes to confirm</h3>
             <p className="q-text">{form.form.outcomes}</p>
           </>
         )}
-        {form.form?.kind === 'approve_planning_set' && (
+        {form?.form?.kind === 'approve_planning_set' && (
           <>
             <h3 className="q-head">Planning set</h3>
             <ul className="q-text">
@@ -351,7 +399,7 @@ function QuestionDialog({
           </>
         )}
         {/* Decision 58: the gaps Docket asks you to approve, one per line. */}
-        {form.ready_with_gaps && (
+        {form?.ready_with_gaps && (
           <>
             <h3 className="q-head">Known gaps</h3>
             <ol className="q-text q-gaps" data-q-gaps="">
@@ -361,67 +409,73 @@ function QuestionDialog({
             </ol>
           </>
         )}
-        <h3 className="q-head">Why this matters</h3>
-        <p className="q-text">{form.why_it_matters}</p>
-        {form.gap?.kind === 'action' && (
+        {form && (
+          <>
+            <h3 className="q-head">Why this matters</h3>
+            <p className="q-text">{form.why_it_matters}</p>
+          </>
+        )}
+        {form?.gap?.kind === 'action' && (
           <p className="q-text" data-question-boundary="action">
             Uncovered field: {form.gap.uncovered_field}. Boundary: {form.gap.operation} on{' '}
             {form.gap.target} in {form.gap.environment} as {form.gap.role}.
           </p>
         )}
-        {form.gap?.kind === 'non_action' && (
+        {form?.gap?.kind === 'non_action' && (
           <p className="q-text" data-question-boundary="non-action">
             Uncovered choice: {form.gap.choice}. Boundary: {form.gap.boundary}.
           </p>
         )}
 
-        <fieldset className="q-options">
-          <legend className="q-head">Your choice</legend>
-          {form.options.map((o) => {
-            const checked = draft.picked === o.label;
-            return (
-              <label key={o.label} className={checked ? 'q-option on' : 'q-option'}>
-                <input
-                  ref={checked ? checkedRef : undefined}
-                  type="radio"
-                  name={groupName}
-                  checked={checked}
-                  onChange={() => onDraft({ ...draft, picked: o.label })}
-                />
-                <span className="q-option-body">
-                  <span className="q-option-title">
-                    <b>{o.label}</b>
-                    {o.recommended && <span className="q-rec-tag">Recommended</span>}
-                  </span>
-                  <span className="q-option-line">{o.description}</span>
-                  <span className="q-option-line">
-                    <b>If you choose this:</b> {o.consequences}
-                  </span>
-                  {o.recommended && (
-                    <span className="q-option-line">
-                      <b>Why it’s recommended:</b> {form.recommendation_reason}
+        {form && (
+          <fieldset className="q-options">
+            <legend className="q-head">Your choice</legend>
+            {form.options.map((o) => {
+              const checked = draft.picked === o.label;
+              return (
+                <label key={o.label} className={checked ? 'q-option on' : 'q-option'}>
+                  <input
+                    ref={checked ? checkedRef : undefined}
+                    type="radio"
+                    name={groupName}
+                    checked={checked}
+                    onChange={() => onDraft({ ...draft, picked: o.label })}
+                  />
+                  <span className="q-option-body">
+                    <span className="q-option-title">
+                      <b>{o.label}</b>
+                      {o.recommended && <span className="q-rec-tag">Recommended</span>}
                     </span>
-                  )}
+                    <span className="q-option-line">{o.description}</span>
+                    <span className="q-option-line">
+                      <b>If you choose this:</b> {o.consequences}
+                    </span>
+                    {o.recommended && (
+                      <span className="q-option-line">
+                        <b>Why it’s recommended:</b> {form.recommendation_reason}
+                      </span>
+                    )}
+                  </span>
+                </label>
+              );
+            })}
+            <label className={isOther ? 'q-option on' : 'q-option'}>
+              <input
+                ref={isOther ? checkedRef : undefined}
+                type="radio"
+                name={groupName}
+                checked={isOther}
+                onChange={() => onDraft({ ...draft, picked: OTHER })}
+              />
+              <span className="q-option-body">
+                <span className="q-option-title">
+                  <b>Something else</b>
                 </span>
-              </label>
-            );
-          })}
-          <label className={isOther ? 'q-option on' : 'q-option'}>
-            <input
-              ref={isOther ? checkedRef : undefined}
-              type="radio"
-              name={groupName}
-              checked={isOther}
-              onChange={() => onDraft({ ...draft, picked: OTHER })}
-            />
-            <span className="q-option-body">
-              <span className="q-option-title">
-                <b>Something else</b>
+                <span className="q-option-line">Write your own answer instead.</span>
               </span>
-              <span className="q-option-line">Write your own answer instead.</span>
-            </span>
-          </label>
-        </fieldset>
+            </label>
+          </fieldset>
+        )}
 
         {approving && grant && (
           <div className="q-grant-intro">
@@ -483,7 +537,7 @@ function QuestionDialog({
           </>
         )}
 
-        {form.details && (
+        {form?.details && (
           <details className="q-details">
             <summary>Technical details</summary>
             <div className="q-text mono">{form.details}</div>

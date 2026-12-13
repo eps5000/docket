@@ -4,8 +4,8 @@
  *
  * - **Added mid-flight:** a bug and a story added to an epic whose work has
  *   begun land in Inbox; the producer's digest lists them as untriaged;
- *   closing the epic is refused, listing them; the epic card, the epic page
- *   and the Map tab mark them.
+ *   closing the epic is refused, listing them; the epic page and Map tab mark
+ *   them. The card check lives in dkt470-tile-checks.spec.ts.
  * - **Idle:** a ticket left In progress with no run. Three idle days can't
  *   pass in a test, so Needs you's response gains that ticket's idle problem
  *   (the server's own row and words are covered in b79-midflight.test.ts);
@@ -93,7 +93,7 @@ const ready = async (type: string, title: string, extra: Record<string, unknown>
 const statusOf = async (id: string) =>
   ((await ok(producer, 'get_item', { id, view: 'summary' })).item as { status: string }).status;
 
-test('a bug and a story added mid-flight are untriaged in the digest, marked everywhere, and hold the epic open', async ({
+test('a bug and a story added mid-flight are untriaged in the digest, marked on the epic and Map, and hold it open', async ({
   ownerPage: page,
 }) => {
   const epic = await create('Epic', 'Synthetic offline sync', { status: 'planning' });
@@ -170,20 +170,6 @@ test('a bug and a story added mid-flight are untriaged in the digest, marked eve
 
   for (const vp of SIZES) {
     await page.setViewportSize({ width: vp.width, height: vp.height });
-    // The epic card: only the untriaged count, with ticket names in its tooltip.
-    await page.goto('/work');
-    await page
-      .getByRole('region', { name: 'In progress' })
-      .getByRole('button', { name: /^Show all/ })
-      .click();
-    const card = page.locator(`a.epiccard[href="/items/${epic}?tab=map"]`);
-    await expect(card.locator('[data-epic-signal="untriaged"]')).toContainText('2 untriaged');
-    await expect(card).not.toContainText('Added since it started');
-    await shots(page, `card-${vp.name}`);
-    await expectAxeClean(page, `epic card ${vp.name}`, {
-      include: `a.epiccard[href="/items/${epic}?tab=map"]`,
-    });
-
     // The epic page: each ticket linked, saying untriaged.
     await page.goto(`/items/${epic}`);
     const line = page.locator('.epicmid-line');

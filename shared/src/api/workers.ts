@@ -85,8 +85,28 @@ const holdResponse = ownerMutationOutput({
   held: z.boolean(),
   affected_waiting_count: z.number().int().min(0),
 });
+const messageBody = input({
+  text: z.string().trim().min(1).max(4000),
+  expected_version: expectedVersion.optional(),
+  idempotency_key: idempotencyKey,
+});
 
 export const workersRoutes = {
+  'workers.message': route({
+    method: 'POST',
+    path: '/api/dispatches/:id/messages',
+    group: 'workers',
+    params: input({ id: z.string().regex(/^dp_[A-Za-z0-9_]+$/) }),
+    query: noInput,
+    body: messageBody,
+    response: json(
+      ownerMutationOutput({
+        message_id: z.string().regex(/^msg_[A-Za-z0-9_]+$/),
+        dispatch_id: z.string().regex(/^dp_[A-Za-z0-9_]+$/),
+        state: z.literal('queued'),
+      }),
+    ),
+  }),
   'workers.list': route({
     method: 'GET',
     path: '/api/workers',

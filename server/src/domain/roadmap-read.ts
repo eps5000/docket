@@ -27,6 +27,7 @@ import type { Config } from '../config.js';
 import type { Db } from '../db/client.js';
 import type { ReadContext } from './contracts.js';
 import { epicEdges } from './epic-edges.js';
+import { epicHeadlines, listHeadline } from './epic-headline-read.js';
 import { stalledEpics } from './epic-rollup.js';
 import { BlockIndex, OPEN_STORED_SQL } from './model.js';
 import { projectPauses } from './project-pause.js';
@@ -260,6 +261,10 @@ function rowsOf(
   index: BlockIndex,
   pauses: ReadonlyMap<string, unknown>,
 ): RoadmapRow[] {
+  const headlines = epicHeadlines(
+    r,
+    epics.map((epic) => epic.id),
+  );
   const states = statesOf(r, config, epics);
   const stalled = config
     ? stalledEpics(
@@ -335,6 +340,7 @@ function rowsOf(
     }));
     return {
       id: e.id,
+      ...(headlines.has(e.id) ? { headline: listHeadline(headlines.get(e.id)!) } : {}),
       project: e.project_key,
       title: e.title,
       rank: e.rank,
