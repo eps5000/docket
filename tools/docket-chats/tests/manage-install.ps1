@@ -57,9 +57,28 @@ if ((Get-Content -LiteralPath $installedReadme -Raw) -eq 'stale') { throw 'Reins
 Assert-Events @('stop', 'register', 'start')
 
 $script:events.Clear()
-$script:task.Actions = @([pscustomobject]@{ WorkingDirectory = 'C:\unrelated'; Arguments = '-File "C:\unrelated\launch.ps1"' })
+$ownedAction = $script:task.Actions[0]
+$script:task.Actions = @([pscustomobject]@{
+  Execute = 'C:\unrelated.exe'
+  WorkingDirectory = $ownedAction.WorkingDirectory
+  Arguments = $ownedAction.Arguments
+})
 $sentinel = Get-Content -LiteralPath $installedReadme -Raw
 $originalError = [Console]::Error
+$capturedError = [IO.StringWriter]::new()
+[Console]::SetError($capturedError)
+$result = @(Invoke-Manage)
+[Console]::SetError($originalError)
+if ($result[-1] -ne 1 -or $script:events.Count -ne 0 -or (Get-Content -LiteralPath $installedReadme -Raw) -ne $sentinel) {
+  throw 'Different-executable task was stopped or changed.'
+}
+if ($capturedError.ToString().Trim() -ne 'FAILED: A task with this name is not this runner; nothing was changed.') {
+  throw 'Different-executable task refusal was not one plain result line.'
+}
+$script:task.Actions = @($ownedAction)
+
+$script:events.Clear()
+$script:task.Actions = @([pscustomobject]@{ WorkingDirectory = 'C:\unrelated'; Arguments = '-File "C:\unrelated\launch.ps1"' })
 $capturedError = [IO.StringWriter]::new()
 [Console]::SetError($capturedError)
 $result = @(Invoke-Manage)
