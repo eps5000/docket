@@ -23,8 +23,8 @@ import {
 } from '../shared/problems';
 
 /**
- * The problem banner (owner decision 37; UI_SPEC §6.3): at the top of every
- * tab while the item has an open problem, until it is resolved. Each says
+ * The problem cards (owner decision 37; UI_SPEC §6.3): above the tabs for a
+ * ticket, or under Status details for an epic. Each says
  * what's wrong, what fixes it and who acts, with a warning icon, any proposed
  * resolution, and the same actions as the Problems card. Several stack, with
  * a count. `?problem=<id>` (the Problems card's *Open*) focuses that one.
@@ -38,7 +38,13 @@ import {
  * Open overlap and undeclared-changes questions on the item are problems
  * too: their cards, with their decisions, stack here as well.
  */
-export function ProblemBanners({ data }: { data: ItemDetailResponse }) {
+export function ProblemBanners({
+  data,
+  inDetails = false,
+}: {
+  data: ItemDetailResponse;
+  inDetails?: boolean;
+}) {
   const id = data.item.id;
   const [params] = useSearchParams();
   const focus = params.get('problem');
@@ -73,6 +79,9 @@ export function ProblemBanners({ data }: { data: ItemDetailResponse }) {
     );
     if (!el) return;
     focused.current = focus;
+    // Shared-question cards also carry a problem id but are ordinary divs.
+    // Make the named card programmatically focusable for its deep link.
+    if (!el.hasAttribute('tabindex')) el.tabIndex = -1;
     el.focus();
     el.scrollIntoView?.({ block: 'nearest' });
   }, [focus, total, showAcked]);
@@ -82,6 +91,7 @@ export function ProblemBanners({ data }: { data: ItemDetailResponse }) {
     <section
       ref={root}
       className="prob-banners"
+      style={inDetails ? { marginBottom: 0 } : undefined}
       aria-label={`Problems with ${id}`}
       data-banner="problems"
     >
