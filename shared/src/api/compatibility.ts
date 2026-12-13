@@ -234,6 +234,12 @@ export const API_COMPATIBILITY_HISTORY: readonly {
     compatible_reason:
       'DKT-445 adds an owner worker Message route. Existing owner routes and requests keep their meaning; older clients never call the new route.',
   },
+  {
+    version: 1,
+    digest: 'aa3c8533508e81d7f023da70babe5ffdde7eee1debd8d0e32eb73dfc563c20a4',
+    compatible_reason:
+      'DKT-486 adds bounded owner message bodies to the host chat claim response. Existing host and owner request shapes retain their meaning; older runners ignore the additive field.',
+  },
 ];
 
 export const API_COMPATIBILITY_VERSION = API_COMPATIBILITY_HISTORY.at(-1)!.version;

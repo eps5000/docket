@@ -228,6 +228,12 @@ export async function startAgent(config, cwd, onUpdate, permissionPolicy = () =>
         stopWaitingOnCancel: true,
       });
     },
+    async resumeSession(params) {
+      return connection.agent.request(methods.agent.session.resume, params, {
+        cancellationSignal: AbortSignal.timeout(30_000),
+        stopWaitingOnCancel: true,
+      });
+    },
     async prompt(params) {
       return connection.agent.request(methods.agent.session.prompt, params);
     },
