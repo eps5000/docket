@@ -119,7 +119,7 @@ it('shows reported turn tokens and estimated cost, with the chat total in the he
     messages: [
       {
         ...message('cm_cost', 'agent', 'Costed reply'),
-        turn_usage_json: JSON.stringify({ used: 150 }),
+        turn_usage_json: JSON.stringify({ input_tokens: 120, output_tokens: 30 }),
         turn_cost_usd: 0.02,
         turn_agent: 'Codex',
         turn_model: 'gpt-5',
@@ -161,7 +161,7 @@ it('labels missing turn and chat cost as not reported', async () => {
   show();
   await screen.findByText('Unpriced reply');
   expect(screen.getByText(/Chat total: cost not reported/)).toBeTruthy();
-  expect(screen.getByText(/Agent · cost not reported/)).toBeTruthy();
+  expect(screen.getByText(/Agent · tokens not reported · cost not reported/)).toBeTruthy();
 });
 
 it('shows every record card in the turn with its record and source-message links', async () => {
