@@ -3,6 +3,7 @@ import { createTestServer, parseSetCookies, type TestServer } from '../integrati
 import { insertProject } from '../helpers.js';
 import { queueTurn } from '../../src/domain/chat-turns.js';
 import { SYSTEM_ACTOR } from '../../src/domain/write.js';
+import { chatHostClaimResponse } from '@docket/shared';
 
 const KEY = 'host_test_capability_1234567890123456';
 type TestData = {
@@ -15,6 +16,7 @@ type TestData = {
   lease_until: string;
   lease_token: string;
   output_sequence: number;
+  owner_messages: { id: string; body: string }[];
   access: string;
   agent: string;
   settings: object;
@@ -388,6 +390,30 @@ describe('DKT-426 host turn queue', () => {
     ]);
     expect((await call('GET', '/agent/chats/turns/wait')).data.turn).toBeNull();
   });
+  it('returns each queued owner message body with the claimed turn', async () => {
+    await start();
+    const first = await send('ch_a_RCP', 'first owner words');
+    const second = await send('ch_a_RCP', 'second owner words');
+    expect(second.data.turn.id).toBe(first.data.turn.id);
+    const claim = await call('POST', `/agent/chats/turns/${first.data.turn.id}/claim`, {});
+    expect(chatHostClaimResponse.safeParse(claim.data).success).toBe(true);
+    expect(claim.data.owner_messages.map((message) => message.body)).toEqual([
+      'first owner words',
+      'second owner words',
+    ]);
+    expect(
+      chatHostClaimResponse.safeParse({
+        ...claim.data,
+        owner_messages: Array(31).fill(claim.data.owner_messages[0]),
+      }).success,
+    ).toBe(false);
+    expect(
+      chatHostClaimResponse.safeParse({
+        ...claim.data,
+        owner_messages: [{ ...claim.data.owner_messages[0], body: 'x'.repeat(32769) }],
+      }).success,
+    ).toBe(false);
+  });
   it('waits, claims, appends ordered output to one agent message, registers session and finishes with usage', async () => {
     await start();
     const queued = await send();
@@ -401,6 +427,7 @@ describe('DKT-426 host turn queue', () => {
       chat_id: 'ch_a_RCP',
       scope: 'advisor',
       project_key: 'RCP',
+      owner_messages: [{ body: 'hello' }],
     });
     expect(claim.data.lease_until).toBeTruthy();
     expect(

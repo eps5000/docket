@@ -68,7 +68,10 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function setup(f: QuestionForm = form) {
+function setup(
+  f: QuestionForm = form,
+  context: { askedAt?: string; linkEvidence?: string[] } = {},
+) {
   render(
     <QueryClientProvider client={createAppQueryClient()}>
       <QuestionAnswer
@@ -77,6 +80,7 @@ function setup(f: QuestionForm = form) {
         question="Should recipe cards show nutrition per serving or per 100 g?"
         form={f}
         agent="codex"
+        {...context}
         buttonLabel="Answer codex on RCP-17"
       />
     </QueryClientProvider>,
@@ -90,6 +94,49 @@ const open = async (user: ReturnType<typeof userEvent.setup>) => {
 };
 
 describe('the answer dialog', () => {
+  it('shows the whole question, asker, time, recommendation, link check and help', async () => {
+    const user = setup(form, {
+      askedAt: '2026-12-02T10:00:00.000Z',
+      linkEvidence: ['RCP-12 blocks RCP-17'],
+    });
+    const dialog = within(await open(user));
+    expect(
+      dialog.getByText('Should recipe cards show nutrition per serving or per 100 g?'),
+    ).toBeTruthy();
+    expect(dialog.getByText(/codex asked/)).toBeTruthy();
+    expect(
+      dialog
+        .getByText(/codex asked/)
+        .querySelector('time')
+        ?.getAttribute('dateTime'),
+    ).toBe('2026-12-02T10:00:00.000Z');
+    expect(dialog.getByText(/Most people want/)).toBeTruthy();
+    expect(dialog.getByText('Link check: RCP-12 blocks RCP-17')).toBeTruthy();
+    expect(dialog.getByRole('button', { name: /Help/ })).toBeTruthy();
+  });
+  it('opens a plain-text question with its context and sends the typed answer', async () => {
+    render(
+      <QueryClientProvider client={createAppQueryClient()}>
+        <QuestionAnswer
+          itemId="RCP-17"
+          questionId="q_1"
+          question="What should change?"
+          form={null}
+          agent="codex"
+          askedAt="2026-12-02T10:00:00.000Z"
+          buttonLabel="Answer codex on RCP-17"
+        />
+      </QueryClientProvider>,
+    );
+    const user = userEvent.setup();
+    const dialog = within(await open(user));
+    expect(dialog.getByText(/codex asked/)).toBeTruthy();
+    await user.type(dialog.getByRole('textbox', { name: 'Your answer' }), 'Change the order.');
+    await user.click(dialog.getByRole('button', { name: 'Send answer' }));
+    await waitFor(() =>
+      expect(bodies[0]).toMatchObject({ question_id: 'q_1', text: 'Change the order.' }),
+    );
+  });
   it('restores an edited epic-scoped grant and note after a page reload', async () => {
     const grant = {
       project: 'RCP',

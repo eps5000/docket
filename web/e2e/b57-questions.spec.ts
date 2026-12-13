@@ -268,11 +268,15 @@ test('Something else: needs text, then goes as a free-text answer', async ({ own
   ).toBeNull();
 });
 
-test('an older question keeps its inline answer box', async ({ ownerPage: page }) => {
+test('an older question opens the answer window with a text box', async ({ ownerPage: page }) => {
   await page.goto('/items/DOC-4');
   const banner = page.locator('[data-banner="question"]');
   await expect(banner).toContainText('Should nutrition values be documented per serving');
-  await expect(banner.getByLabel('Your answer')).toBeVisible();
   await expect(banner.locator('.q-rec')).toHaveCount(0);
-  await expect(banner.getByRole('button', { name: 'Send answer' })).toBeVisible();
+  await banner.getByRole('button', { name: /Answer codex/ }).click();
+  const dialog = page.getByRole('dialog', {
+    name: /Should nutrition values be documented per serving/,
+  });
+  await expect(dialog.getByRole('textbox', { name: 'Your answer' })).toBeVisible();
+  await expect(dialog.getByRole('button', { name: 'Send answer' })).toBeVisible();
 });

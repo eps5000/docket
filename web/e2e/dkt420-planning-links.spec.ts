@@ -88,11 +88,37 @@ test('planning approval opens rendered spec while keeping the draft answer', asy
   expect(asked.isError, asked.text).toBe(false);
 
   await page.goto(`/items/${epic}?tab=planning`);
+  const firstLinks = page.locator('[data-banner="question"]').getByText('Open first:');
+  await expect(firstLinks).toBeVisible();
+  await expect(
+    page.locator('[data-banner="question"]').getByRole('link', { name: 'Prototype' }),
+  ).toBeVisible();
+  await expectAxeClean(page, 'planning question on epic', { include: '[data-banner="question"]' });
+  await page.goto('/');
+  const needsRow = page.locator(`[data-row="question"][data-item="${epic}"]`);
+  await expect(needsRow.getByText('Open first:')).toBeVisible();
+  await expectAxeClean(page, 'planning question in Needs you', {
+    include: '[data-row="question"]',
+  });
+  const [needsPrototype] = await Promise.all([
+    page.waitForEvent('popup'),
+    needsRow.getByRole('link', { name: 'Prototype' }).click(),
+  ]);
+  await expect(
+    needsPrototype
+      .frameLocator('iframe[title="prototype.html preview"]')
+      .getByRole('heading', { name: 'Planning prototype' }),
+  ).toBeVisible();
+  await needsPrototype.close();
+  await page.goto(`/items/${epic}?tab=planning`);
   await page
     .locator('[data-banner="question"]')
     .getByRole('button', { name: /Answer/ })
     .click();
   const approval = page.getByRole('dialog', { name: 'Approve this planning set?' });
+  await expect(approval.getByText('Open first:')).toBeVisible();
+  await expect(approval.getByRole('link', { name: 'Prototype', exact: true })).toBeVisible();
+  await expectAxeClean(page, 'planning question answer window', { include: '[role="dialog"]' });
   const draft = approval.getByRole('textbox', { name: 'Add a note (optional)' });
   await draft.fill('Keep the API example in the final spec.');
   const specLink = approval.getByRole('link', { name: 'spec.md' });
