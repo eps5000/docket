@@ -2177,6 +2177,7 @@ const RENDERERS: { [N in ToolName]: Renderer<N> } = {
         `- ${join([
           p.key,
           p.single_writer ? 'single-writer' : null,
+          p.append_only ? 'append-only; name a member' : null,
           p.lease ? `lease ${p.lease.item_id} until ${formatTime(p.lease.held_until, now)}` : null,
           p.archived ? 'archived' : null,
           p.paths.length > 0 ? `paths ${truncate(p.paths.join(', '))}` : null,

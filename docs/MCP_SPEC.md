@@ -572,7 +572,7 @@ type EventType =
 
 // Decision 36 (§5.15; BUILD_SPEC §5.21).
 type SharedPartKind = 'table'|'model'|'endpoint'|'file'|'other';
-type SharedPart = { key: string; kind: SharedPartKind; paths: string[]; single_writer: boolean; note: string|null;
+type SharedPart = { key: string; kind: SharedPartKind; paths: string[]; single_writer: boolean; append_only: boolean; note: string|null;
   created_by: string; archived: boolean };            // created_by: 'owner' or the agent, e.g. 'claude · orca-w3'
 type InFlightChange = { id: string; title: string; status: Status; change: 'add'|'change'|'remove'; note: string|null };
 type DeclaredChange = { part: string; kind: SharedPartKind; change: 'add'|'change'|'remove'; note: string|null };
@@ -1228,6 +1228,8 @@ The Gameflow onboarding (305 matches, 44 enrichments, 39 documents) didn't fit s
 
 ### 5.15 Shared changes (decision 36)
 
+**Append-only ledgers (DKT-463):** only `table:` and `model:` parts can be marked `append_only`, because those kinds support named members. A marked part requires a member and an `add` operation in each declaration. `declare_shared_changes` and the owner's `PUT /api/items/:id/shared` both refuse the bare key and suggest `<part>.<ticket>` (for example `model:Dkt398ApiCompat.dkt463`), and refuse change/remove operations. Distinct added members remain parallel. Existing in-flight bare declarations appear as `append_only_bare` Problems with that correction. The owner sets the flag on the shared-part create or update route; Docket marks `model:Dkt398ApiCompat` in the migration. Reads are bounded and the workflow definition does not change.
+
 Parallel items declare the shared parts they will change (tables, models, endpoints, shared files), so Docket can stop overlapping work at the claim, hand out leases on single-writer parts, flag undeclared changes at hand-off, and warn when two branches are heading for a merge conflict (BUILD_SPEC §5.21; FR-158–FR-164). Contracts shipped in B38 (T182), in MCP_SPEC, `mcp-copy.ts` and the snapshot together:
 - the four descriptions below;
 - the descriptions of `claim_lead` (§5.4), `set_status` (§5.3) and `submit_packet` (§5.7);
@@ -1273,7 +1275,7 @@ B38 implemented the registry, `declare_shared_changes` and `list_shared_parts`. 
 - **`set_status` to `done` with undeclared parts** is refused with `not_declared` (`details.undeclared`, `details.files`), raises the same owner question as a held packet (*Add to the declaration* or *Send back*), and leaves the item where it was. Reusing `not_declared` keeps three new codes (coordinator).
 
 #### `declare_shared_changes`
-**Description:** "Declare this item's shared parts (add, change or remove) using typed keys, or none: true. Required before Ready; each call replaces it. design_impact pauses for the owner. Details: docket-worker reference shared-parts."
+**Description:** "Replace shared declaration with typed parts or none: true. Append-only parts need a member and add. Required before Ready; design_impact pauses for owner. Details: docket-worker reference shared-parts."
 - **Input:** `id`, and either `changes?: [{ part, change: 'add'|'change'|'remove', note?, design_impact?, design_note?, disputed? }]` (1–50; `note` and `design_note` ≤ 500; B46) or `none?: true`; with `changes`, optionally `new_parts?: [{ key, kind?, paths?, note? }]` (1–20; `paths` ≤ 20 globs of ≤ 300; `note` ≤ 1,000); `branch?` (≤ 200, B40) or `branches?: string[]` (0–10, each ≤ 200, B41), not both, plus `run_id?` and `idempotency_key?`.
 - **Output:** `{ declaration: Declaration, registered: string[], overlaps: [{ with: { id, title, status }, parts: string[], outcome?, reason? }], design_hold?: DesignHold }` (§4). `design_hold` (decision 39) is present while the owner's review of a change to an approved design pauses this item. `registered` lists the keys `new_parts` added to the registry.
 - **Rules:**

@@ -40,6 +40,7 @@ export const HELP_ANCHORS = {
   'problems.backup_missed': 'Problems row: the nightly backup failed or is overdue',
   'problems.agent_files_drift': 'Problems row: agent files changed outside Docket',
   'problems.radar_conflict': 'Problems row: heading for a merge conflict (decision 36)',
+  'problems.append_only_bare': 'Problems row: append-only ledger declared without a member',
   'problems.idle_ticket': 'Problems row: In progress, but nobody is on it (decision 62)',
   'problems.workflow_missing': 'Problems row: no Workflow notes, so owner-only defaults apply',
   'problems.workflow_switch_unreadable': "Problems row: a Switches line Docket can't read",
