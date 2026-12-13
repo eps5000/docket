@@ -1,0 +1,589 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { execFile } from 'node:child_process';
+import { spawn } from 'node:child_process';
+import { promisify } from 'node:util';
+import { createServer } from 'node:http';
+import { once } from 'node:events';
+import { createDispatchLoop } from '../lib/workers/dispatch-loop.mjs';
+import { createMachines } from '../lib/workers/machines.mjs';
+import * as workerMachines from '../lib/workers/machines.mjs';
+import { startAgent } from '../lib/acp-client.mjs';
+import { validateConfig } from '../lib/config.mjs';
+
+const fakeAgent = resolve('tools/docket-chats/tests/fake-agent.mjs');
+const token = 'a'.repeat(64);
+const exec = promisify(execFile);
+
+async function harness(t, options = {}) {
+  const root = await mkdtemp(join(tmpdir(), 'docket-workers-'));
+  const events = join(root, 'events.jsonl');
+  const calls = [];
+  const mcpCalls = [];
+  const bridgeCalls = [];
+  const logs = [];
+  const machineCalls = [];
+  let runState = 'open';
+  let pending = true;
+  let instructions = [];
+  let now = 0;
+  let leaseExpired = false;
+  let failSession = false;
+  let failPrepare = false;
+  let failTeardown = false;
+  let lastAgent;
+  let updateFn;
+  let unblockStart;
+  const startGate = options.pauseStart
+    ? new Promise((resolve) => {
+        unblockStart = resolve;
+      })
+    : null;
+  const dispatch = {
+    id: 'dp_test',
+    item_id: 'DKT-1',
+    project_key: 'DKT',
+    role: 'implementer',
+    agent: 'fake',
+    model: null,
+    machine_id: 'wm_local',
+    run_id: null,
+  };
+  const fetchImpl = async (url, init = {}) => {
+    const path = new URL(url).pathname;
+    const body = init.body ? JSON.parse(init.body) : null;
+    calls.push({ path, body, headers: init.headers });
+    assert.equal(init.headers['x-docket-host-capability'], 'private-host-capability');
+    const reply = (value) => new Response(JSON.stringify(value), { status: 200 });
+    if (path === '/agent/dispatches/wait') {
+      if (!pending) return reply({ dispatch: null });
+      pending = false;
+      return reply({ dispatch });
+    }
+    if (path.endsWith('/claim'))
+      return reply({
+        dispatch,
+        lease_token: token,
+        machine: { id: 'wm_local', kind: 'local', config: {} },
+        workspace: {
+          repository: root,
+          base_ref: 'origin/main',
+          branch_hint: 'eps5000/dkt-1-build-the-thing',
+          branch_rule: 'eps5000/<ticket>-<slug>',
+        },
+      });
+    if (path.endsWith('/brief')) {
+      assert.equal(init.headers['x-docket-dispatch-lease'], token);
+      return reply({ brief: 'Docket composed brief with private instructions' });
+    }
+    if (path === '/agent/workers/heartbeat') {
+      leaseExpired = false;
+      if (body.workers.length) assert.equal(body.workers[0].lease_token, token);
+      return reply({
+        accepted: true,
+        workers: [{ dispatch_id: 'dp_test', accepted: true }],
+        instructions: instructions.splice(0),
+      });
+    }
+    if (path.endsWith('/session')) {
+      if (failSession) return new Response('{}', { status: 409 });
+      return reply({ session: { id: 'ws_test' } });
+    }
+    if (path.endsWith('/state') || path.endsWith('/end')) {
+      if (leaseExpired) return new Response('{}', { status: 409 });
+      return reply({
+        dispatch: { ...dispatch, state: path.endsWith('/end') ? 'ended' : body.state },
+      });
+    }
+    if (path.endsWith('/output')) return reply({ acknowledged_sequence: body.sequence });
+    throw new Error(`Unknown fake route ${path}`);
+  };
+  const mcp = {
+    async call(name, args) {
+      mcpCalls.push({ name, args });
+      if (name === 'whoami') return { structuredContent: { session_id: 'mcp-coordinator' } };
+      if (name === 'claim_lead') return { structuredContent: { run_id: 'run_test' } };
+      if (name === 'get_item')
+        return {
+          structuredContent: { item: { runs: [{ run_id: 'run_test', run_state: runState }] } },
+        };
+      if (name === 'heartbeat') return { structuredContent: { run_state: 'live' } };
+      throw new Error(`Unknown fake MCP call ${name}`);
+    },
+    async close() {},
+  };
+  const adapter = {
+    async prepare(args) {
+      machineCalls.push({ method: 'prepare', args });
+      if (failPrepare) throw new Error('prepare failed');
+      return root;
+    },
+    async start({ agentConfig, cwd, onUpdate, permissionPolicy, ...rest }) {
+      machineCalls.push({ method: 'start', args: rest });
+      if (startGate) await startGate;
+      updateFn = onUpdate;
+      lastAgent = await startAgent(agentConfig, cwd, onUpdate, permissionPolicy);
+      return lastAgent;
+    },
+    async teardown({ agent, ...rest }) {
+      machineCalls.push({ method: 'teardown', args: rest, hadAgent: Boolean(agent) });
+      await agent?.close();
+      if (failTeardown) throw new Error('teardown failed');
+    },
+  };
+  const loop = createDispatchLoop({
+    baseUrl: 'http://127.0.0.1:7420',
+    hostCapability: 'private-host-capability',
+    runnerId: 'runner-test',
+    agents: [
+      {
+        name: 'fake',
+        command: process.execPath,
+        args: [fakeAgent],
+        env: { FAKE_AGENT_EVENTS: events },
+      },
+    ],
+    repository: root,
+    workersFolder: root,
+    home: root,
+    bridgePath: 'fake-bridge',
+    fetchImpl,
+    mcp,
+    machines: { local: adapter },
+    bridge: {
+      async open() {
+        return {
+          mcpServer: { name: 'docket', command: process.execPath, args: ['fake-bridge'], env: [] },
+          sessionId: 'mcp-worker',
+          async ready() {
+            return 'mcp-worker';
+          },
+          async call(name, args) {
+            bridgeCalls.push({ name, args });
+            if (name === 'claim_lead') return { run_id: 'run_test' };
+            if (name === 'heartbeat') return { run_state: 'live' };
+            if (name === 'release_lead') return { released: true };
+            throw new Error(`Unknown bridge call ${name}`);
+          },
+          async heartbeat(runId) {
+            return this.call('heartbeat', { run_id: runId });
+          },
+          async close() {},
+        };
+      },
+    },
+    clock: { now: () => now },
+    log: (line) => logs.push(line),
+  });
+  t.after(async () => {
+    await loop.close();
+    await rm(root, { recursive: true, force: true });
+  });
+  return {
+    root,
+    events,
+    calls,
+    mcpCalls,
+    bridgeCalls,
+    logs,
+    machineCalls,
+    loop,
+    dispatch,
+    expireLease: () => {
+      leaseExpired = true;
+    },
+    failSession: () => {
+      failSession = true;
+    },
+    failPrepare: () => {
+      failPrepare = true;
+    },
+    failTeardown: () => {
+      failTeardown = true;
+    },
+    emitOutput: (text) => updateFn?.('fake-session', { text }),
+    lastAgent: () => lastAgent,
+    unblockStart: () => unblockStart?.(),
+    setRunState: (value) => {
+      runState = value;
+    },
+    wake: () => {
+      instructions.push({ action: 'wake', dispatch_id: 'dp_test', run_id: 'run_test' });
+    },
+    advance: (ms) => {
+      now += ms;
+    },
+  };
+}
+
+test('claim prepares local workspace, starts fake ACP agent, claims with composed brief and prompts it first', async (t) => {
+  const h = await harness(t);
+  assert.equal(await h.loop.dispatchOnce(), true);
+  await h.loop.waitForTurns();
+  assert.deepEqual(
+    h.machineCalls.slice(0, 2).map((entry) => entry.method),
+    ['prepare', 'start'],
+  );
+  const claim = h.bridgeCalls.find((entry) => entry.name === 'claim_lead');
+  assert.equal(claim.args.brief, 'Docket composed brief with private instructions');
+  assert.deepEqual(claim.args.orchestrator, {
+    name: 'docket',
+    dispatch_id: 'dp_test',
+    session_id: 'mcp-worker',
+  });
+  const events = (await readFile(h.events, 'utf8')).trim().split('\n').map(JSON.parse);
+  assert.match(
+    JSON.stringify(events.find((entry) => entry.event === 'prompt').prompt),
+    /Docket composed brief/,
+  );
+  assert.ok(h.calls.some((entry) => entry.path.endsWith('/session')));
+});
+
+test('30-second heartbeat reports life and last output; ended run closes agent and ends dispatch', async (t) => {
+  const h = await harness(t);
+  await h.loop.dispatchOnce();
+  await h.loop.waitForTurns();
+  h.advance(30_000);
+  await h.loop.heartbeat();
+  const beat = h.calls.find((entry) => entry.path === '/agent/workers/heartbeat');
+  assert.equal(beat.body.workers[0].process_state, 'alive');
+  assert.ok(beat.body.workers[0].last_output.includes('Hello'));
+  h.setRunState('ended');
+  h.advance(30_000);
+  await h.loop.heartbeat();
+  assert.ok(h.calls.some((entry) => entry.path.endsWith('/end')));
+  assert.ok(h.machineCalls.some((entry) => entry.method === 'teardown'));
+});
+
+test('park closes the agent without ending its dispatch', async (t) => {
+  const h = await harness(t);
+  await h.loop.dispatchOnce();
+  h.setRunState('parked');
+  await h.loop.heartbeat();
+  assert.ok(h.machineCalls.some((entry) => entry.method === 'teardown'));
+  assert.equal(h.calls.filter((entry) => entry.path.endsWith('/end')).length, 0);
+});
+
+test('runner log has no prompt, message text or capability', async (t) => {
+  const h = await harness(t);
+  await h.loop.dispatchOnce();
+  await h.loop.heartbeat();
+  assert.doesNotMatch(h.logs.join('\n'), /private instructions|private-host-capability|Hello/);
+});
+
+test('the worker bridge owns the lead and renews its run lease while alive', async (t) => {
+  const h = await harness(t);
+  await h.loop.dispatchOnce();
+  h.advance(30_000);
+  await h.loop.heartbeat();
+  assert.equal(h.mcpCalls.filter((call) => call.name === 'claim_lead').length, 0);
+  assert.ok(
+    h.bridgeCalls.some((call) => call.name === 'heartbeat' && call.args.run_id === 'run_test'),
+  );
+});
+
+test('an expired dispatch lease is renewed before ending a finished run', async (t) => {
+  const h = await harness(t);
+  await h.loop.dispatchOnce();
+  h.setRunState('finished');
+  h.expireLease();
+  await h.loop.heartbeat();
+  const paths = h.calls.map((call) => call.path);
+  assert.ok(
+    paths.lastIndexOf('/agent/workers/heartbeat') <
+      paths.lastIndexOf('/agent/dispatches/dp_test/end'),
+  );
+});
+
+test('a failed start releases the claimed lead and ends the dispatch', async (t) => {
+  const h = await harness(t);
+  h.failSession();
+  await assert.rejects(h.loop.dispatchOnce());
+  assert.ok(h.bridgeCalls.some((call) => call.name === 'release_lead'));
+  assert.ok(h.calls.some((call) => call.path.endsWith('/end')));
+  assert.ok(h.machineCalls.some((call) => call.method === 'teardown'));
+});
+
+test('worker reports stay bounded and run inspection reads only runs', async (t) => {
+  const h = await harness(t);
+  await h.loop.dispatchOnce();
+  await h.loop.waitForTurns();
+  h.emitOutput('private-output'.repeat(5000));
+  await h.loop.heartbeat();
+  const read = h.mcpCalls.find((call) => call.name === 'get_item');
+  assert.deepEqual(read.args.fields, ['runs']);
+  const beat = h.calls.find((call) => call.path === '/agent/workers/heartbeat');
+  assert.ok(Buffer.byteLength(JSON.stringify(beat.body)) < 32 * 1024);
+});
+
+test('machine adapters receive placement, dispatch and teardown reason', async (t) => {
+  const h = await harness(t);
+  await h.loop.dispatchOnce();
+  assert.equal(h.machineCalls[0].args.machine.id, 'wm_local');
+  assert.equal(h.machineCalls[1].args.dispatch.id, 'dp_test');
+  h.setRunState('parked');
+  await h.loop.heartbeat();
+  const teardown = h.machineCalls.find((call) => call.method === 'teardown');
+  assert.equal(teardown.args.reason, 'parked');
+  assert.equal(teardown.args.dispatch.id, 'dp_test');
+});
+
+test('a verifier uses its role label when claiming', async (t) => {
+  const h = await harness(t);
+  h.dispatch.role = 'verifier';
+  await h.loop.dispatchOnce();
+  assert.equal(
+    h.bridgeCalls.find((call) => call.name === 'claim_lead').args.agent_label,
+    'dkt-1-verifier',
+  );
+});
+
+test('worker execute permission allows no locations in its cwd but refuses paths outside', async (t) => {
+  const h = await harness(t);
+  assert.equal(
+    workerMachines.workerPermission({ toolCall: { kind: 'execute' } }, h.root, h.root),
+    true,
+  );
+  assert.equal(
+    workerMachines.workerPermission(
+      { toolCall: { kind: 'execute', locations: null } },
+      h.root,
+      h.root,
+    ),
+    true,
+  );
+  assert.equal(
+    workerMachines.workerPermission(
+      { toolCall: { kind: 'execute', rawInput: { cwd: join(tmpdir(), 'outside') } } },
+      h.root,
+      h.root,
+    ),
+    false,
+  );
+  assert.equal(
+    workerMachines.workerPermission(
+      {
+        toolCall: {
+          kind: 'execute',
+          rawInput: { cwd: join(tmpdir(), 'outside') },
+          locations: [{ path: h.root }],
+        },
+      },
+      h.root,
+      h.root,
+    ),
+    false,
+  );
+  assert.equal(
+    workerMachines.workerPermission(
+      { toolCall: { kind: 'execute', locations: [] } },
+      h.root,
+      h.root,
+    ),
+    true,
+  );
+  assert.equal(
+    workerMachines.workerPermission(
+      { toolCall: { kind: 'execute', locations: [{ path: join(tmpdir(), 'outside') }] } },
+      h.root,
+      h.root,
+    ),
+    false,
+  );
+});
+
+test('ending after park calls adapter teardown again for parked machine resources', async (t) => {
+  const h = await harness(t);
+  await h.loop.dispatchOnce();
+  h.setRunState('parked');
+  await h.loop.heartbeat();
+  h.setRunState('finished');
+  await h.loop.heartbeat();
+  assert.equal(h.machineCalls.filter((call) => call.method === 'teardown').length, 2);
+});
+
+test('closing during a worker start waits for and tears down that agent', async (t) => {
+  const h = await harness(t, { pauseStart: true });
+  const starting = h.loop.dispatchOnce();
+  while (!h.machineCalls.some((call) => call.method === 'start'))
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  const closing = h.loop.close();
+  h.unblockStart();
+  await Promise.allSettled([starting, closing]);
+  assert.equal(
+    h.machineCalls.filter((call) => call.method === 'teardown' && call.hadAgent).length,
+    1,
+  );
+  assert.equal(h.lastAgent()?.alive(), false);
+});
+
+test('adapter cleanup still runs after prepare fails and dispatch still ends after teardown fails', async (t) => {
+  const h = await harness(t);
+  h.failPrepare();
+  h.failTeardown();
+  await assert.rejects(h.loop.dispatchOnce());
+  assert.ok(h.machineCalls.some((call) => call.method === 'teardown'));
+  assert.ok(h.calls.some((call) => call.path.endsWith('/end')));
+});
+
+test('worker config enables a separate workers folder', () => {
+  const config = validateConfig({
+    agents: [],
+    repository: '.',
+    chatsFolder: '.',
+    workersFolder: './workers',
+    workerBranchOwner: 'eps5000',
+    bridgePath: '.',
+    home: '.',
+    workerMode: true,
+  });
+  assert.equal(config.workerMode, true);
+  assert.equal(config.workersFolder, './workers');
+  assert.throws(
+    () =>
+      validateConfig({
+        agents: [],
+        repository: '.',
+        chatsFolder: '.',
+        bridgePath: '.',
+        home: '.',
+        workerMode: true,
+      }),
+    /workersFolder/,
+  );
+});
+
+test('local adapter prepares a branch from fetched latest main and preserves it on resume', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'docket-worker-git-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const origin = join(root, 'origin.git');
+  const repository = join(root, 'repo');
+  const workersFolder = join(root, 'workers');
+  await exec('git', ['init', '--bare', origin]);
+  await exec('git', ['init', '-b', 'main', repository]);
+  await exec('git', ['config', 'user.email', 'test@example.invalid'], { cwd: repository });
+  await exec('git', ['config', 'user.name', 'Test'], { cwd: repository });
+  await exec('git', ['remote', 'add', 'origin', origin], { cwd: repository });
+  await writeFile(join(repository, 'marker.txt'), 'first');
+  await exec('git', ['add', '.'], { cwd: repository });
+  await exec('git', ['commit', '-m', 'first'], { cwd: repository });
+  await exec('git', ['push', '-u', 'origin', 'main'], { cwd: repository });
+  await writeFile(join(repository, 'marker.txt'), 'latest');
+  await exec('git', ['commit', '-am', 'latest'], { cwd: repository });
+  await exec('git', ['push'], { cwd: repository });
+  const machine = createMachines({ repository, workersFolder, workerBranchOwner: 'eps5000' }).local;
+  const args = {
+    dispatch: { item_id: 'DKT-1' },
+    workspace: { repository: origin, base_ref: 'origin/main', branch_hint: '<owner>/dkt-1-build' },
+  };
+  const cwd = await machine.prepare(args);
+  assert.equal(await readFile(join(cwd, 'marker.txt'), 'utf8'), 'latest');
+  assert.equal(
+    (await exec('git', ['branch', '--show-current'], { cwd })).stdout.trim(),
+    'eps5000/dkt-1-build',
+  );
+  await writeFile(join(repository, 'marker.txt'), 'newest');
+  await exec('git', ['commit', '-am', 'newest'], { cwd: repository });
+  await exec('git', ['push'], { cwd: repository });
+  await exec('git', ['switch', '--detach'], { cwd });
+  assert.equal(await machine.prepare(args), cwd);
+  assert.equal(await readFile(join(cwd, 'marker.txt'), 'utf8'), 'newest');
+  assert.equal(
+    (await exec('git', ['branch', '--show-current'], { cwd })).stdout.trim(),
+    'eps5000/dkt-1-build',
+  );
+});
+
+test('local adapter refuses a dispatch for a different repository', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'docket-worker-repo-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const machine = createMachines({
+    repository: root,
+    workersFolder: join(root, 'workers'),
+    workerBranchOwner: 'eps5000',
+  }).local;
+  await assert.rejects(
+    machine.prepare({
+      dispatch: { item_id: 'DKT-1' },
+      workspace: {
+        repository: 'other/project',
+        base_ref: 'origin/main',
+        branch_hint: 'eps5000/dkt-1',
+      },
+    }),
+    /repository/i,
+  );
+});
+
+test('docket-chats starts worker polling beside chat polling when worker mode is configured', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'docket-worker-entry-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const seen = new Set();
+  let both;
+  const observed = new Promise((resolve) => {
+    both = resolve;
+  });
+  const server = createServer((req, res) => {
+    seen.add(req.url);
+    if (seen.has('/agent/chats/turns/wait') && seen.has('/agent/dispatches/wait')) both();
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(
+      JSON.stringify(
+        req.url === '/agent/chats/turns/wait'
+          ? { turn: null }
+          : req.url === '/agent/dispatches/wait'
+            ? { dispatch: null }
+            : { ok: true },
+      ),
+    );
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => server.close());
+  const bridgePath = join(root, 'bridge.cjs');
+  const hostKey = join(root, 'host.key');
+  await writeFile(hostKey, 'fake-host-key-for-local-runner-test');
+  await writeFile(bridgePath, 'module.exports = () => ({ close: async () => {} });\n');
+  const configPath = join(root, 'config.json');
+  await writeFile(
+    configPath,
+    JSON.stringify({
+      agents: [],
+      repository: root,
+      chatsFolder: join(root, 'chats'),
+      workersFolder: join(root, 'workers'),
+      workerBranchOwner: 'eps5000',
+      workerMode: true,
+      bridgePath,
+      home: root,
+    }),
+  );
+  const child = spawn(
+    process.execPath,
+    [resolve('tools/docket-chats/docket-chats.mjs'), configPath],
+    {
+      env: {
+        ...process.env,
+        DOCKET_CHATS_URL: `http://127.0.0.1:${server.address().port}`,
+        DOCKET_SYNC_HOST_KEY_FILE: hostKey,
+      },
+      stdio: 'ignore',
+    },
+  );
+  try {
+    await Promise.race([
+      observed,
+      new Promise((_, reject) =>
+        setTimeout(() => reject(new Error('Both runner loops did not start')), 5000),
+      ),
+    ]);
+    assert.ok(seen.has('/agent/chats/turns/wait'));
+    assert.ok(seen.has('/agent/dispatches/wait'));
+  } finally {
+    child.kill('SIGTERM');
+    await once(child, 'exit');
+  }
+});
