@@ -4,6 +4,7 @@ import { chmod, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
+import { pathToFileURL } from 'node:url';
 
 const root = 'tools/docket-chats';
 test('Linux CI runs the fake ACP suite including the POSIX launcher test', async () => {
@@ -53,11 +54,22 @@ test('Windows manager copies the complete installed runtime into an isolated fol
   for (const file of [
     'app/docket-chats.mjs',
     'app/lib/agent-checks.mjs',
+    'app/lib/node-requirement.mjs',
     'app/lib/fallback.mjs',
     'app/lib/permissions.mjs',
+    'app/lib/workers/state.mjs',
     'app/vendor/acp-sdk.mjs',
   ])
     assert.ok((await stat(join(temp, 'docket-chats', file))).isFile(), file);
+  await import(
+    pathToFileURL(join(temp, 'docket-chats', 'app', 'lib', 'workers', 'dispatch-loop.mjs')).href
+  );
+});
+
+test('Windows manager lists every worker module needed by the installed runner', async () => {
+  const manage = await readFile(join(root, 'manage.ps1'), 'utf8');
+  const workerFiles = manage.match(/\$script:WorkerFiles = @\(([^)]*)\)/)?.[1] || '';
+  assert.match(workerFiles, /'state\.mjs'/);
 });
 
 test('Windows manager registers, re-registers and removes with a fake task scheduler', async (t) => {

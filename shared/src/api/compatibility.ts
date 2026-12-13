@@ -210,6 +210,24 @@ export const API_COMPATIBILITY_HISTORY: readonly {
     compatible_reason:
       'DKT-475 adds optional queued role and first agent reply metadata beside the turn trigger. Older clients ignore the fields and older turns fall back to the current chat role.',
   },
+  {
+    version: 1,
+    digest: '57bdd98c2016470494d28380de31724af0071d31e2b44cf59c3c3817240ef426',
+    compatible_reason:
+      'DKT-485 adds an optional bounded startup reason to chat runner agents. Older runners omit it and older clients ignore it; existing chat settings and selection fields retain their meaning.',
+  },
+  {
+    version: 1,
+    digest: '188652958df72b2bc090c05a2f64652e36c9cb5559e4411d2bc2b9079cc52015',
+    compatible_reason:
+      'DKT-477 adds a read-only document version metadata route for standalone previews. Existing content URLs and responses keep their meaning; older clients do not call the new route.',
+  },
+  {
+    version: 1,
+    digest: '4b9efb59d104cd5523ca297b18844bdc37591abc468c9375c60d517c14167178',
+    compatible_reason:
+      'DKT-487 combines DKT-477 on main with optional epic headline, latest answer, wait reason and planning document link fields on owner reads. Empty readers omit every new field for now, so existing responses and agent tools retain their shape.',
+  },
 ];
 
 export const API_COMPATIBILITY_VERSION = API_COMPATIBILITY_HISTORY.at(-1)!.version;

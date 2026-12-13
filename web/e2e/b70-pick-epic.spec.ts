@@ -2,7 +2,7 @@
  * B70 (owner decision 54): Pick next epic on the real stress project, and on
  * made-up rows for the states the seed doesn't have, by mouse and keyboard,
  * with axe in both themes at 1440 x 900 and 1024 px, plus the PR's screenshots
- * (DOCKET_E2E_SCREENSHOTS).
+ * (DOCKET_E2E_SCREENSHOTS). Work tile checks live in dkt470-tile-checks.spec.ts.
  */
 import { join } from 'node:path';
 import type { Page } from '@playwright/test';
@@ -181,11 +181,8 @@ test('no epic qualifies, and no epics at all', async ({ page }) => {
   await expect(root(page).getByText(/No open epic has open tickets yet/)).toBeVisible();
 });
 
-test('epic tiles omit no-dependency copy while the epic page keeps the full indicator', async ({
-  page,
-}) => {
+test('the epic page keeps the full no-dependency indicator', async ({ page }) => {
   await page.goto('/work');
-  await expect(page.locator('a.epiccard').first()).toBeVisible();
   const work = (await page.evaluate(
     async () =>
       (await (await fetch('/api/work?scope=STR&layout=board&quick=active')).json()) as unknown,
@@ -193,9 +190,6 @@ test('epic tiles omit no-dependency copy while the epic page keeps the full indi
   const epic = work.epics.find((e) => e.waits_on !== undefined);
   expect(epic, 'the stress project has an open epic with open tickets').toBeTruthy();
   expect(epic!.waits_on).toHaveLength(0);
-  const card = page.locator(`a.epiccard[href="/items/${epic!.id}?tab=map"]`);
-  await expect(card.locator('[data-epic-signal="deps"]')).toHaveCount(0);
-
   await page.goto(`/items/${epic!.id}`);
   await expect(page.locator('.epicdeps-line')).toContainText('No outside dependencies');
 });
@@ -228,22 +222,6 @@ for (const size of SIZES) {
       for (const theme of ['light', 'dark'] as const) {
         await setTheme(page, theme);
         await page.screenshot({ path: join(out, `b70-groups-${size.name}-${theme}.png`) });
-      }
-    }
-  });
-
-  test(`epic tiles: axe at ${size.name}`, async ({ page }) => {
-    await page.setViewportSize({ width: size.width, height: size.height });
-    await page.goto('/work');
-    await expect(page.locator('a.epiccard').first()).toBeVisible();
-    await expect(page.locator('a.epiccard [data-epic-signal="deps"]')).toHaveCount(0);
-    await expectAxeClean(page, `Work with the epic indicator at ${size.name}`, {
-      include: '[data-card="epics"]',
-    });
-    if (out) {
-      for (const theme of ['light', 'dark'] as const) {
-        await setTheme(page, theme);
-        await page.screenshot({ path: join(out, `b70-indicator-${size.name}-${theme}.png`) });
       }
     }
   });

@@ -58,6 +58,8 @@ import {
   epicEdgeSchema,
   epicRollupSchema,
   epicWaitSchema,
+  epicHeadlineSchema,
+  planningDocumentLinkSchema,
   forecastSchema,
   healthSchema,
   labelSchema,
@@ -144,6 +146,7 @@ export const forYouRowSchema = z.discriminatedUnion('kind', [
     asked_at: z.string(),
     /** Decision 47: the answer dialog's content. Null on a question asked before it. */
     form: questionFormSchema.nullable().optional(),
+    documents: z.array(planningDocumentLinkSchema).optional(),
     /** A current owner decision or valid standing delegation already covers it. */
     settled_by: z.enum(['decision', 'delegation']).optional(),
   }),
@@ -623,6 +626,8 @@ export type RunInstructions = z.infer<typeof runInstructionsSchema>;
 
 export const itemDetailResponse = jsonResponse({
   item: itemSchema,
+  /** Computed for epics; absent until the headline reader is enabled. */
+  headline: epicHeadlineSchema.optional(),
   /** DKT-401: present on epics; tickets keep their existing detail and epic link. */
   rollup: epicRollupSchema.optional(),
   /** DKT-331: server-checked owner Done affordance for a no-packet Bug. */
@@ -693,8 +698,15 @@ export const itemDetailResponse = jsonResponse({
     })
     .nullable()
     .optional(),
+  /** The owner's latest answer, kept separate from strict relay-status facts. */
+  latest_answer: z
+    .strictObject({ question_id: z.string(), question: z.string(), answer: z.string() })
+    .nullable()
+    .optional(),
   /** Decision 47: the open question's answer dialog content; null on an older question. */
   question_form: questionFormSchema.nullable().optional(),
+  /** Exact planning-document versions linked from an open epic question. */
+  documents: z.array(planningDocumentLinkSchema).optional(),
   notes_unread: z.number().int(),
   label_briefs: z.array(z.object({ name: z.string(), brief_md: z.string() })),
   links: z.array(linkEdgeSchema),
@@ -719,7 +731,7 @@ export const itemDetailResponse = jsonResponse({
   /** Decision 45 (B54; optional): parked runs this item would unblock. */
   waiting_runs: z.object({ total: z.number().int(), rows: z.array(waitingRunSchema) }).optional(),
   /** Decision 54 (optional): an open epic's outside dependencies; empty means none. */
-  epic_waits: z.array(epicWaitSchema).optional(),
+  epic_waits: z.array(epicWaitSchema.extend({ reason: z.string().optional() })).optional(),
   /** Decision 57 (optional): Queued, Blocked or Held while it has an open blocker; else absent. */
   item_wait: itemWaitSchema.optional(),
   /** Decision 58 (optional): an epic's Inbox or Planning tickets, before or after it started. */

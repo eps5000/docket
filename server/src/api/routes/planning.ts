@@ -100,6 +100,10 @@ export function planningRoutes<E extends Env>(api: Hono<E>, deps: RouteDeps): vo
     return { mutation_id, moved: result };
   });
 
+  defineRoute(api, 'documents.get', deps, ({ services, read, params }) =>
+    services.documents.metadata(read, { version_id: params.versionId }),
+  );
+
   /**
    * Streams the stored bytes with `Content-Disposition` and `nosniff`
    * (BUILD_SPEC §5.10). Everything but a PDF (which needs the browser's

@@ -725,6 +725,7 @@ export function routeNeedsYou(
      WHERE q.run_id IS NULL AND q.asking_session_id IS NOT NULL
        AND q.answered_at IS NOT NULL AND q.read_by_agent_at IS NULL
        AND q.withdrawn_at IS NULL AND i.archived_at IS NULL
+       AND i.status NOT IN ('done', 'canceled')
        ${focus ? 'AND q.item_id IN (SELECT value FROM json_each(?))' : ''}`,
     )
     .all(...(focus ? [JSON.stringify(focus.itemIds)] : [])) as {

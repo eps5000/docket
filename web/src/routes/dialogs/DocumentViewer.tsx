@@ -11,7 +11,7 @@ import { Markdown } from '../shared/Markdown';
  * - text, log, JSON, YAML, CSV: monospaced, JSON pretty-printed;
  * - PNG, JPEG, GIF, WebP and SVG: an `<img>` (an SVG is never inlined);
  * - MP4 and WebM: `<video controls>`;
- * - PDF: the browser's viewer in a sandboxed iframe;
+ * - PDF: the browser's viewer in an unsandboxed blob iframe with forced PDF MIME;
  * - HTML: fetched as text and rendered in a sandboxed srcdoc iframe;
  * - anything else: download only.
  * Bytes come from `GET /api/documents/:versionId/content`.
@@ -69,6 +69,15 @@ export function previewOf(mime: string): Preview {
 export const contentUrl = (versionId: string) =>
   `/api/documents/${encodeURIComponent(versionId)}/content`;
 
+/** srcdoc inherits the parent page's frame policy; this policy narrows the prototype itself. */
+const HTML_PREVIEW_CSP =
+  "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'; frame-src 'none'; child-src 'none'; worker-src 'none'";
+
+function isolatedHtml(text: string): string {
+  // First in the document, before any document-supplied script can run.
+  return `<meta http-equiv="Content-Security-Policy" content="${HTML_PREVIEW_CSP}">${text}`;
+}
+
 function TextPreview({ url, kind, name }: { url: string; kind: Preview; name: string }) {
   const [state, setState] = useState<{ text?: string; error?: unknown }>({});
   useEffect(() => {
@@ -90,7 +99,14 @@ function TextPreview({ url, kind, name }: { url: string; kind: Preview; name: st
   if (state.text === undefined) return <Skeleton lines={4} label={`Loading ${name}`} />;
   if (kind === 'markdown') return <Markdown text={state.text} label={`${name} preview`} />;
   if (kind === 'html')
-    return <iframe srcDoc={state.text} title={`${name} preview`} sandbox="" className="dochtml" />;
+    return (
+      <iframe
+        srcDoc={isolatedHtml(state.text)}
+        title={`${name} preview`}
+        sandbox="allow-scripts"
+        className="dochtml"
+      />
+    );
   let text = state.text;
   if (kind === 'json') {
     try {
@@ -104,6 +120,36 @@ function TextPreview({ url, kind, name }: { url: string; kind: Preview; name: st
       {text}
     </pre>
   );
+}
+
+/** A blob URL lets the parent CSP disallow navigation of prototype frames to Docket's API. */
+function PdfPreview({ url, name }: { url: string; name: string }) {
+  const [state, setState] = useState<{ source?: string; blobUrl?: string; error?: unknown }>({});
+  useEffect(() => {
+    let live = true;
+    let blobUrl: string | undefined;
+    const controller = new AbortController();
+    fetch(url, { credentials: 'same-origin', signal: controller.signal })
+      .then(async (response) => {
+        if (!response.ok) throw new Error(`Couldn’t load ${name} (HTTP ${response.status}).`);
+        return response.arrayBuffer();
+      })
+      .then((bytes) => {
+        if (!live) return;
+        // A document named .pdf may contain active HTML/SVG. Force the browser's PDF MIME.
+        blobUrl = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }));
+        setState({ source: url, blobUrl });
+      })
+      .catch((error: unknown) => live && setState({ source: url, error }));
+    return () => {
+      live = false;
+      controller.abort();
+      if (blobUrl) URL.revokeObjectURL(blobUrl);
+    };
+  }, [url, name]);
+  if (state.source !== url) return <Skeleton lines={4} label={`Loading ${name}`} />;
+  if (state.error) return <ErrorState error={state.error} />;
+  return <iframe src={state.blobUrl} title={`${name} preview`} className="docpdf" />;
 }
 
 export interface DocumentViewDoc {
@@ -136,7 +182,7 @@ export function DocumentPreview({ doc }: { doc: DocumentViewDoc }) {
       ) : kind === 'video' ? (
         <video src={url} controls className="docvideo" aria-label={doc.name} />
       ) : kind === 'pdf' ? (
-        <iframe src={url} title={`${doc.name} preview`} sandbox="" className="docpdf" />
+        <PdfPreview url={url} name={doc.name} />
       ) : (
         <EmptyState
           text={

@@ -22,14 +22,17 @@ import { performance } from 'node:perf_hooks';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { Actor } from '../../src/domain/write.js';
 import { startHarness, type ContractHarness } from '../contract/harness.js';
-import { ORIGIN, parseSetCookies } from '../integration/harness.js';
+import { ORIGIN, createTestServer, parseSetCookies } from '../integration/harness.js';
 import { runDispatcherPass } from '../../src/domain/dispatcher.js';
 import { reconcileWorkflowBatch } from '../../src/jobs/workflow-reconcile.js';
+import { needsYouCount, ownerNeedsYouCount } from '@docket/shared';
+import { OWNER_ACTOR } from '../../src/domain/write.js';
 
 const PROJECTS = 20;
 const ITEMS = 5_000;
 const EVENTS = 100_000;
 const OWNER_BUDGET_MS = 1_000;
+const COLD_WORK_BUDGET_MS = 480;
 const AGENT_P95_MS = 500;
 const RUNS_PER_CALL = 30;
 
@@ -332,6 +335,81 @@ describe('scale (T143, SC-013): 20 projects, 5,000 items, 100,000 events', () =>
       .get() as { n: number };
     expect(crossProjectEpicLinks.n).toBeGreaterThan(0);
   });
+
+  it('owner views answer in under 1 s: first and post-write Work responses stay under 480 ms', async () => {
+    const cold: Record<string, number> = {};
+    const warm: Record<string, number> = {};
+    const changed: Record<string, number> = {};
+    for (const layout of ['board', 'list'] as const) {
+      const fresh = createTestServer({
+        dataDir: h.server.dataDir,
+        clock: h.server.clock,
+        log: () => {},
+      });
+      try {
+        const unlock = await fresh.request('/api/session/unlock', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', origin: ORIGIN },
+          body: JSON.stringify({ key: fresh.runtime.secrets.ownerKey() }),
+        });
+        const freshCookie = Object.entries(parseSetCookies(unlock))
+          .map(([name, value]) => `${name}=${value.value}`)
+          .join('; ');
+        const path = `/api/work?scope=all&level=epics&filter_target=epics&quick=active&layout=${layout}`;
+        const started = performance.now();
+        const response = await fresh.request(path, { headers: { cookie: freshCookie } });
+        const coldMs = performance.now() - started;
+        expect(response.status).toBe(200);
+        await response.text();
+        const hotStarted = performance.now();
+        const hot = await fresh.request(path, { headers: { cookie: freshCookie } });
+        const hotMs = performance.now() - hotStarted;
+        expect(hot.status).toBe(200);
+        await hot.text();
+        const epic = fresh.runtime.db.sqlite
+          .prepare("SELECT title FROM items WHERE id = 'PXF-1'")
+          .get() as { title: string };
+        const changedTitle = `${epic.title} changed`;
+        fresh.runtime.db.sqlite
+          .prepare("UPDATE items SET title = ? WHERE id = 'PXF-1'")
+          .run(changedTitle);
+        const changedStarted = performance.now();
+        const afterWrite = await fresh.request(path, { headers: { cookie: freshCookie } });
+        const changedMs = performance.now() - changedStarted;
+        expect(afterWrite.status).toBe(200);
+        expect(afterWrite.headers.get('etag')).not.toBe(response.headers.get('etag'));
+        const changedBody = (await afterWrite.json()) as {
+          epics: { id: string; title: string }[];
+        };
+        expect(changedBody.epics.find((row) => row.id === 'PXF-1')?.title).toBe(changedTitle);
+        const read = {
+          db: fresh.runtime.db,
+          actor: OWNER_ACTOR,
+          now: fresh.clock.now().toISOString(),
+        };
+        const boot = fresh.runtime.services.views.bootstrap(read);
+        const needs = fresh.runtime.services.views.needsYou(read, { scope: 'all' });
+        expect(boot.counts.for_you).toBe(needsYouCount(needs) - needs.problems.length);
+        expect(boot.counts.problems).toBe(needs.problems.length);
+        expect(boot.counts.planning).toBe(needs.planning_queue.length);
+        expect(boot.counts.runs).toEqual(needs.agent_counts);
+        expect(ownerNeedsYouCount(needs)).toBe(needs.owner_actions?.length);
+        console.log(
+          `Work ${layout} fresh-server first ${coldMs.toFixed(1)} ms, post-write ${changedMs.toFixed(1)} ms, hot ${hotMs.toFixed(1)} ms`,
+        );
+        cold[layout] = coldMs;
+        warm[layout] = hotMs;
+        changed[layout] = changedMs;
+      } finally {
+        await fresh.cleanup();
+      }
+    }
+    for (const layout of ['board', 'list'] as const) {
+      expect(cold[layout], `${layout} first response`).toBeLessThan(COLD_WORK_BUDGET_MS);
+      expect(changed[layout], `${layout} post-write response`).toBeLessThan(COLD_WORK_BUDGET_MS);
+      expect(warm[layout], `${layout} next response`).toBeLessThan(COLD_WORK_BUDGET_MS);
+    }
+  }, 600_000);
 
   const someEpic = () =>
     (
