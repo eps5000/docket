@@ -459,6 +459,30 @@ describe('scale (T143, SC-013): 20 projects, 5,000 items, 100,000 events', () =>
     expect(ready.n).toBeGreaterThan(4_000);
     const { write, config } = h.server.runtime;
     runDispatcherPass(write, config); // warm the snapshot and create the one local row
+    // DKT-443's 24-hour host replay window can retain about 2,880 rows per
+    // worker. Four busy workers must not slow the supervision/dispatch pass.
+    const nowIso = h.server.clock.now().toISOString();
+    const expires = new Date(Date.parse(nowIso) + 24 * 60 * 60_000).toISOString();
+    const insertReplay = sql().prepare(
+      `INSERT INTO idempotency
+       (id,key,client,request_hash,response,expires_at,created_at,updated_at)
+       VALUES (?,?,?,?,?,?,?,?)`,
+    );
+    sql().transaction(() => {
+      for (let worker = 0; worker < 4; worker++)
+        for (let seq = 0; seq < 2_880; seq++)
+          insertReplay.run(
+            `idem_perf_${worker}_${seq}`,
+            `host-${worker}-${seq}`,
+            'system',
+            'fixture',
+            '{}',
+            expires,
+            nowIso,
+            nowIso,
+          );
+    })();
+    expect(count('idempotency')).toBeGreaterThanOrEqual(11_520);
     const started = performance.now();
     runDispatcherPass(write, config);
     expect(performance.now() - started).toBeLessThan(100);

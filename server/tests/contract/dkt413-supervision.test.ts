@@ -196,6 +196,30 @@ describe('DKT-413 worker supervision', () => {
     expect(events('claim.released')).toHaveLength(0);
   });
 
+  it('a live report cancels a dead observation before grace expires', () => {
+    worker('dp_first', { process: 'alive' });
+    heartbeat('exited', 'running');
+    server.clock.advance(60_000);
+    heartbeat('alive', 'running');
+    server.clock.advance(121_000);
+    pass();
+    expect(row().state).toBe('working');
+    expect(run().state).toBe('open');
+    expect(events('claim.released')).toHaveLength(0);
+  });
+
+  it('a later run signal keeps a dead observation from releasing the lead', () => {
+    worker('dp_first', { process: 'alive' });
+    heartbeat('exited', 'running');
+    server.clock.advance(60_000);
+    sql().prepare("UPDATE runs SET last_signal_at = ? WHERE id = 'run_worker'").run(now());
+    server.clock.advance(61_000);
+    pass();
+    expect(row().state).toBe('working');
+    expect(run().state).toBe('open');
+    expect(events('claim.released')).toHaveLength(0);
+  });
+
   it('stops after two takeovers, wakes the producer once and shows the wait reason', async () => {
     worker('dp_first', { process: 'exited', restarts: 2 });
     hostedProducer();
@@ -241,6 +265,23 @@ describe('DKT-413 worker supervision', () => {
     expect(queued).toMatchObject({ restarts: 2, reason: expect.stringContaining(branch) });
   });
 
+  it('does not reuse an old loss after a later dispatch has ended', () => {
+    worker('dp_first', { process: 'exited' });
+    server.clock.advance(121_000);
+    pass();
+    const takeover = sql()
+      .prepare("SELECT id FROM dispatches WHERE item_id = 'RCP-2' AND state = 'queued'")
+      .get() as { id: string };
+    sql().prepare("UPDATE dispatches SET state = 'ended' WHERE id = ?").run(takeover.id);
+    pass();
+    const latest = sql()
+      .prepare(
+        "SELECT restarts,brief_document_version_id FROM dispatches WHERE item_id = 'RCP-2' ORDER BY rowid DESC LIMIT 1",
+      )
+      .get();
+    expect(latest).toEqual({ restarts: 0, brief_document_version_id: null });
+  });
+
   it('keeps a failed end report in grace, then releases the still-open lead', () => {
     worker('dp_first', { process: 'alive' });
     const result = server.runtime.write.run(
@@ -283,11 +324,31 @@ describe('DKT-413 worker supervision', () => {
     worker('dp_first', { process: 'alive' });
     server.clock.advance(29 * 60_000);
     sql()
-      .prepare("UPDATE runs SET last_signal_at = ?, last_signal_kind = 'session' WHERE id = 'run_worker'")
+      .prepare(
+        "UPDATE runs SET last_signal_at = ?, last_signal_kind = 'session' WHERE id = 'run_worker'",
+      )
       .run(now());
     server.clock.advance(2 * 60_000);
     pass();
     expect(row().state).toBe('stalled');
+  });
+
+  it('starts the silence clock when a queued worker starts its session', () => {
+    worker('dp_first', { process: 'alive' });
+    const old = new Date(Date.parse(now()) - 31 * 60_000).toISOString();
+    sql()
+      .prepare(
+        "UPDATE dispatches SET created_at = ?, last_output_at = NULL, last_write_at = NULL WHERE id = 'dp_first'",
+      )
+      .run(old);
+    sql().prepare("UPDATE runs SET last_signal_at = ? WHERE id = 'run_worker'").run(old);
+    sql()
+      .prepare(
+        "INSERT INTO worker_sessions (id,dispatch_id,agent,started_at) VALUES ('ws_worker','dp_first','codex',?)",
+      )
+      .run(now());
+    pass();
+    expect(row().state).toBe('working');
   });
 
   it('does not flag an exited process as merely stalled while lost grace is open', () => {

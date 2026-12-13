@@ -15,6 +15,7 @@
  * `endLeadForOwner`, which US7's owner cancel reuses with `canceled`.
  */
 import { createHash } from 'node:crypto';
+import type { Config } from '../config.js';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import {
@@ -144,7 +145,7 @@ import {
 export function endLeadForOwner(
   w: WriteContext,
   item: { id: string; project_key: string },
-  endReason: 'owner_released' | 'canceled',
+  endReason: 'owner_released' | 'canceled' | 'released',
   opts: { handoffEpic?: boolean; reason?: string } = {},
 ): RunRow | undefined {
   const lead = activeLead(w.db, item.id);
@@ -154,20 +155,24 @@ export function endLeadForOwner(
     end_reason: endReason,
     // Decision 61: the run's line says how it ended.
     summary:
-      endReason === 'owner_released'
-        ? 'Ended: the owner released the lead claim'
-        : `Ended: ${item.id} was canceled`,
+      endReason === 'released'
+        ? `Ended: lost worker released (${opts.reason ?? 'runner evidence'})`
+        : endReason === 'owner_released'
+          ? 'Ended: the owner released the lead claim'
+          : `Ended: ${item.id} was canceled`,
   });
   const holder = actorName({ kind: 'agent', client: lead.client, label: lead.label });
   const touchItem: InverseOp = { op: 'update', table: 'items', id: item.id, set: {} };
   w.event({
     type: 'claim.released',
     summary:
-      endReason === 'owner_released'
-        ? opts.handoffEpic
-          ? `You handed ${item.id} from ${holder} to its next producer; the epic keeps its status and plan${opts.reason ? ` (${opts.reason})` : ''}`
-          : `You released ${holder}’s lead claim on ${item.id}; its run is interrupted and the plan kept`
-        : `${holder}’s lead run on ${item.id} was interrupted: you canceled the item`,
+      endReason === 'released'
+        ? `${holder}’s lead claim on ${item.id} was released: ${opts.reason ?? 'runner evidence'}`
+        : endReason === 'owner_released'
+          ? opts.handoffEpic
+            ? `You handed ${item.id} from ${holder} to its next producer; the epic keeps its status and plan${opts.reason ? ` (${opts.reason})` : ''}`
+            : `You released ${holder}’s lead claim on ${item.id}; its run is interrupted and the plan kept`
+          : `${holder}’s lead run on ${item.id} was interrupted: you canceled the item`,
     item_id: item.id,
     project_key: item.project_key,
     data: {
@@ -182,6 +187,41 @@ export function endLeadForOwner(
   });
   endChildrenForParent(w, lead.id);
   return lead;
+}
+
+/** DKT-413: use the same lead-end and status projection as owner release, but
+ * attribute a proven lost worker to the runner's evidence, never the owner. */
+export function releaseLostWorkerLead(
+  w: WriteContext,
+  item: { id: string; project_key: string; status: string },
+  runId: string,
+  evidence: string,
+  config: Config,
+): boolean {
+  if (w.actor.kind !== 'system')
+    throw new ToolError('forbidden', 'Only Docket can release a lost worker.');
+  const holder = activeLead(w.db, item.id);
+  if (!holder || holder.id !== runId) return false;
+  const lead = endLeadForOwner(w, item, 'released', { reason: evidence });
+  if (!lead) return false;
+  if (item.status === 'progress') {
+    const inverse = releaseStatusProjection(w, item.id, {
+      status_pin: null,
+      status_pin_at: null,
+      status_pin_by: null,
+    });
+    const statusSeq = w.event({
+      type: 'item.status_changed',
+      summary: `${item.id} moved from progress to ready: lost worker released (${evidence})`,
+      item_id: item.id,
+      project_key: item.project_key,
+      data: { status: { old: 'progress', new: 'ready' }, run_id: lead.id },
+      inverse: [inverse],
+    });
+    if (config.engineWrites.includes('build'))
+      applyTransitions(w, [item.id], { event_seq: statusSeq }, w.now, config);
+  }
+  return true;
 }
 
 /** A Back to Planning reset fences every unfinished child on the item. */
