@@ -104,3 +104,46 @@ it('renews a quiet live turn when its runner repeats session registration', () =
     server.runtime.db.sqlite.prepare('SELECT state FROM chat_turns WHERE id = ?').get(turn.id),
   ).toEqual({ state: 'running' });
 });
+
+it('a fallback session attributes the completed turn and its message to the answering agent', () => {
+  server = createTestServer();
+  insertProject(server.runtime.db, 'RCP');
+  const write = <T>(fn: (w: WriteContext) => T): T =>
+    server.runtime.write.run({ actor: SYSTEM_ACTOR, operation: 'test.chat-turn', args: {} }, fn)
+      .result;
+  const turn = write((w) => queueTurn(w, 'ch_a_RCP', {}, { agent: 'Primary' }));
+  const claimed = write((w) => chatTurnsService.claim(w, turn.id));
+  write((w) =>
+    chatTurnsService.session(
+      w,
+      turn.id,
+      {
+        mcp_session_id: 'mcp_backup',
+        agent_session_id: 'agent_backup',
+        agent: 'Backup',
+      },
+      claimed.lease_token,
+    ),
+  );
+  write((w) =>
+    chatTurnsService.output(
+      w,
+      turn.id,
+      {
+        sequence: 1,
+        text: 'Backup answered',
+        kind: 'text',
+      },
+      claimed.lease_token,
+    ),
+  );
+  write((w) =>
+    chatTurnsService.finish(w, turn.id, { outcome: 'ok', agent: 'Backup' }, claimed.lease_token),
+  );
+  const r = readContext(server.runtime.db, SYSTEM_ACTOR, server.runtime.clock());
+  const message = chatsService.messages(r, 'ch_a_RCP').messages.find((m) => m.author === 'agent');
+  expect(message?.turn_agent).toBe('Backup');
+  expect(
+    server.runtime.db.sqlite.prepare('SELECT agent FROM chat_turns WHERE id = ?').get(turn.id),
+  ).toEqual({ agent: 'Backup' });
+});

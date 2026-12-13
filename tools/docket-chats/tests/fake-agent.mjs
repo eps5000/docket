@@ -285,7 +285,14 @@ app.onRequest(methods.agent.session.prompt, async ({ params, client }) => {
   if (mode === 'signal') process.kill(process.pid, 'SIGTERM');
   if (mode === 'stop-error') return { stopReason: 'error' };
   return mode === 'turn-usage'
-    ? { stopReason: 'end_turn', _meta: { usage: { input_tokens: 7, output_tokens: 3 } } }
+    ? {
+        stopReason: 'end_turn',
+        _meta: {
+          usage: process.env.FAKE_ACP_TURN_USAGE
+            ? JSON.parse(process.env.FAKE_ACP_TURN_USAGE)
+            : { input_tokens: 7, output_tokens: 3 },
+        },
+      }
     : { stopReason: 'end_turn' };
 });
 const stream = ndJsonStream(Writable.toWeb(process.stdout), Readable.toWeb(process.stdin));
