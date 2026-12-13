@@ -14,9 +14,10 @@ import { insertItem, insertProject } from '../helpers.js';
 import { createTestServer } from './harness.js';
 
 const exec = promisify(execFile);
-const sealedContractRun =
-  Boolean(process.env.DOCKET_EGRESS_LOG) &&
-  process.env.NODE_OPTIONS?.includes('/docker/no-egress/egress-audit.mjs');
+const sealedContractRun = Boolean(
+  process.env.DOCKET_EGRESS_LOG &&
+  process.env.NODE_OPTIONS?.includes('/docker/no-egress/egress-audit.mjs'),
+);
 
 it.skipIf(sealedContractRun)(
   'SSH worker wakes a parked run against real Docket with its saved credential',
