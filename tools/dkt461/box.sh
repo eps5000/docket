@@ -6,9 +6,14 @@ ROUNDS=$1; SECS=$2; PAR=$3; PROF=$4; shift 4
 B=/workspaces/bench; mkdir -p $B
 node --version; nproc; free -g | sed -n 2p
 for c in "$@"; do (
-  mkdir -p $B/$c; git archive $c | tar -x -C $B/$c; cd $B/$c
+  mkdir -p $B/$c; git archive ${c%%+*} | tar -x -C $B/$c; cd $B/$c
   pnpm install --frozen-lockfile --prefer-offline >install.log 2>&1 || { tail -5 install.log; exit 1; }
   pnpm --filter @docket/shared build >build.log 2>&1 && pnpm --filter @docket/server build >>build.log 2>&1 || { tail -20 build.log; exit 1; }
+  # "<sha>+nostall": the same build with DKT-406's stalled-epic pass left out of Needs you.
+  if [[ $c == *+nostall ]]; then
+    grep -q 'problemSet(r, scope, undefined, true)' server/dist/domain/views.js || { echo "no stall call in $c"; exit 1; }
+    sed -i 's/problemSet(r, scope, undefined, true)/problemSet(r, scope, undefined, false)/' server/dist/domain/views.js
+  fi
   echo "built $c"
 ) & while [ $(jobs -rp | wc -l) -ge 4 ]; do wait -n; done; done; wait
 node tools/dkt461/seed.mjs $B/$1 $B/seed
