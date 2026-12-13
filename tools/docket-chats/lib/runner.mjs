@@ -6,7 +6,7 @@ import { allowsPermission, readOnlyMode } from './permissions.mjs';
 import { createBridge } from './bridge.mjs';
 import { earliestReset, nextAgent, usageLimit } from './fallback.mjs';
 import { validateAgentCommand } from './config.mjs';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 const IDLE_MS = 15 * 60_000;
@@ -72,6 +72,12 @@ export function createRunner(options) {
   let checkingAgents = null;
   const log = options.log || (() => {});
   const stateFile = options.home && join(options.home, 'state.json');
+  const agentTempRoot = options.home && join(options.home, 'agent-temp');
+  if (agentTempRoot) {
+    // The runner owns only this child of its private home, never the shared host Temp.
+    rmSync(agentTempRoot, { recursive: true, force: true });
+    mkdirSync(agentTempRoot, { recursive: true, mode: 0o700 });
+  }
   let sessionState = {};
   if (stateFile) {
     try {
@@ -99,8 +105,15 @@ export function createRunner(options) {
   }
   async function closeEntry(chatId, entry) {
     active.delete(chatId);
-    await entry.agent.close();
-    await entry.bridge?.close();
+    try {
+      await entry.agent.close();
+    } finally {
+      try {
+        await entry.bridge?.close();
+      } finally {
+        if (entry.tempDir) rmSync(entry.tempDir, { recursive: true, force: true });
+      }
+    }
   }
   async function closeIdle() {
     for (const [chatId, entry] of active) {
@@ -270,12 +283,22 @@ export function createRunner(options) {
           const bridge = await bridgeFactory.open(turn);
           const updates = { current: null };
           const policy = { access: turn.access === 'full' ? 'full' : 'read' };
-          const agent = await startAgent(
-            config,
-            cwd,
-            (id, update) => updates.current?.(id, update),
-            (params, worktreeRoot) => allowsPermission(policy.access, params, worktreeRoot),
-          );
+          const tempDir = agentTempRoot ? mkdtempSync(join(agentTempRoot, 'agent-')) : null;
+          let agent;
+          try {
+            agent = await startAgent(
+              tempDir
+                ? { ...config, env: { ...config.env, TEMP: tempDir, TMP: tempDir, TMPDIR: tempDir } }
+                : config,
+              cwd,
+              (id, update) => updates.current?.(id, update),
+              (params, worktreeRoot) => allowsPermission(policy.access, params, worktreeRoot),
+            );
+          } catch (error) {
+            if (tempDir) rmSync(tempDir, { recursive: true, force: true });
+            await bridge.close();
+            throw error;
+          }
           entry = {
             name: agentName,
             agent,
@@ -285,6 +308,7 @@ export function createRunner(options) {
             startedAt: clock.now(),
             lastUsed: clock.now(),
             cwd,
+            tempDir,
           };
           active.set(turn.chat_id, entry);
         }
