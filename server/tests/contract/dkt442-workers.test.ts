@@ -33,6 +33,35 @@ const machineRows = () =>
     .all();
 
 describe('DKT-442 pass and Workers read', () => {
+  it('keeps dispatching other tickets when worker settings or capacity facts JSON is malformed', () => {
+    insertItem(s.runtime.db, { id: 'RCP-2', status: 'ready' });
+    s.runtime.db.sqlite.prepare("UPDATE items SET epic_id = 'RCP-1' WHERE id = 'RCP-2'").run();
+    s.runtime.db.sqlite
+      .prepare(
+        "INSERT INTO capacity_facts (id,kind,key,value_json,observed_at) VALUES ('cf_bad','github','github','{',?)",
+      )
+      .run(s.clock.now().toISOString());
+    s.runtime.db.sqlite
+      .prepare("UPDATE worker_settings SET role_agents_json = '{' WHERE project_key = 'RCP'")
+      .run();
+    expect(() => pass()).not.toThrow();
+    expect(
+      s.runtime.db.sqlite
+        .prepare("SELECT count(*) AS n FROM dispatches WHERE item_id = 'RCP-2'")
+        .get(),
+    ).toEqual({ n: 0 });
+    s.runtime.db.sqlite
+      .prepare(
+        'UPDATE worker_settings SET role_agents_json = \'{"implementer":"codex"}\' WHERE project_key = \'RCP\'',
+      )
+      .run();
+    expect(() => pass()).not.toThrow();
+    expect(
+      s.runtime.db.sqlite
+        .prepare("SELECT count(*) AS n FROM dispatches WHERE item_id = 'RCP-2'")
+        .get(),
+    ).toEqual({ n: 1 });
+  });
   it('queues a newly Ready ticket within one pass and repeats without a duplicate', () => {
     insertItem(s.runtime.db, { id: 'RCP-2', status: 'ready' });
     s.runtime.db.sqlite.prepare("UPDATE items SET epic_id = 'RCP-1' WHERE id = 'RCP-2'").run();
