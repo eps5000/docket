@@ -281,6 +281,14 @@ export function projectWakeEvent(w: WriteContext, input: EventInput, cursor: num
   const epic = epicFor(w, input.item_id);
   if (!epic || (input.project_key && input.project_key !== epic.project)) return;
   if (
+    input.type === 'producer_note.added' &&
+    w.actor.session_id &&
+    w.db.sqlite
+      .prepare('SELECT 1 FROM runs WHERE item_id = ? AND is_lead = 1 AND session_id = ?')
+      .get(epic.id, w.actor.session_id)
+  )
+    return;
+  if (
     epic.id === input.item_id &&
     ['run.ended', 'run.parked', 'run.finished_partly'].includes(input.type)
   )

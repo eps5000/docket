@@ -261,7 +261,7 @@ export function createEvidenceService(deps: ServiceDeps): EvidenceService {
       if (input.to === 'worker') {
         if (input.readiness || input.tickets || input.scope || input.scope_reasons)
           throw new ToolError('validation', 'Send a worker message as a plain note.');
-        dispatchesService.queueMessage(w, item.id, input.text, 'producer');
+        dispatchesService.assertProducerMessage(w, item.id);
       }
       const receipt =
         input.readiness || input.tickets !== undefined || input.scope
@@ -278,6 +278,7 @@ export function createEvidenceService(deps: ServiceDeps): EvidenceService {
           .get(item.id, key) as StoredEvent | undefined;
         if (existing) return eventRow(existing);
       }
+      if (input.to === 'worker') dispatchesService.queueMessage(w, item.id, input.text, 'producer');
       // DKT-60 FR-305: a readiness result, one row per ticket checked (readiness.ts).
       const readiness = readinessTargets(w, item, input);
       const scope = scopeTarget(w, item, input);

@@ -606,6 +606,30 @@ test('failed acknowledgment retries without prompting a queued message twice', a
   assert.equal(h.messages[0].state, 'delivered');
 });
 
+test('a parked worker replays its local message receipt without a duplicate prompt', async (t) => {
+  const h = await harness(t);
+  assert.equal(await h.loop.dispatchOnce(), true);
+  await h.loop.waitForTurns();
+  h.queueMessage('msg_park_receipt', 'Prompted before parking');
+  h.failNextMessageAck();
+  await h.loop.heartbeat();
+  await h.loop.waitForTurns();
+  h.setRunState('parked');
+  await h.loop.heartbeat();
+  await h.restart();
+  h.wake();
+  await h.loop.heartbeat();
+  await h.loop.waitForTurns();
+  const prompts = (await readFile(h.events, 'utf8')).trim().split('\n').map(JSON.parse);
+  assert.equal(
+    prompts.filter((event) =>
+      JSON.stringify(event.prompt || []).includes('Prompted before parking'),
+    ).length,
+    1,
+  );
+  assert.equal(h.messages[0].state, 'delivered');
+});
+
 test('a failed queued-message read cannot stop a parked worker wake', async (t) => {
   const h = await harness(t);
   assert.equal(await h.loop.dispatchOnce(), true);
@@ -632,6 +656,7 @@ test('a lost heartbeat response replays its wake instruction on the same request
   h.wake();
   h.loseNextBeatResponse();
   await assert.rejects(h.loop.heartbeat(), /response lost/);
+  await h.restart();
   await h.loop.heartbeat();
   await h.loop.waitForTurns();
   const prompts = (await readFile(h.events, 'utf8')).trim().split('\n').map(JSON.parse);

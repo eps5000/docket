@@ -40,6 +40,7 @@ import type { createTaskBudgetStopService } from './task-budget-stop.js';
 import type { chatsService } from './chats.js';
 import type { chatTurnsService } from './chat-turns.js';
 import type { workerMachinesService } from './worker-machines.js';
+import type { dispatchesService } from './dispatches.js';
 import {
   ToolError,
   type ActivityPhase,
@@ -1356,6 +1357,7 @@ export interface Services {
   workerMachines: typeof workerMachinesService & {
     workers(r: ReadContext, project?: string): RouteResult<'workers.list'>;
   };
+  dispatches: typeof dispatchesService;
   known: ReturnType<typeof createKnownService>;
   items: ItemsService;
   runs: RunsService;
