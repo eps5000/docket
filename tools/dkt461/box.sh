@@ -3,7 +3,7 @@
 # box.sh <rounds> <seconds> <parallel> <prof 0|1> <sha...>   (the first sha is the base that seeds)
 set -euo pipefail
 ROUNDS=$1; SECS=$2; PAR=$3; PROF=$4; shift 4
-HERE=$(pwd); B=/workspaces/bench; mkdir -p $B
+B=/workspaces/bench; mkdir -p $B
 node --version; nproc; free -g | sed -n 2p
 for c in "$@"; do (
   mkdir -p $B/$c; git archive $c | tar -x -C $B/$c; cd $B/$c
@@ -19,7 +19,7 @@ shas=("$@"); n=${#shas[@]}; job=0
 for r in $(seq 1 $ROUNDS); do for i in $(seq 0 $((n-1))); do
   c=${shas[$(( (i + (r-1)*2) % n ))]}; slot=$((job % PAR)); job=$((job+1))
   (
-    extra=""; [ "$PROF" = 1 ] && extra="--prof=$B/prof-$c-$r"
+    extra=""; [ -n "${MICRO:-}" ] && extra="--micro=$MICRO"; [ "$PROF" = 1 ] && extra="--prof=$B/prof-$c-$r"
     node tools/dkt461/replay.mjs --build=$B/$c --data=$B/seeded --label=$c --seconds=$SECS --port=$((17500+slot)) --cpu=$((slot*2)),$((slot*2+1)) $extra | sed "s/^/R$r S$slot /"
     if [ "$PROF" = 1 ]; then echo "#### profile $c r$r"; node tools/dkt461/prof.mjs $B/prof-$c-$r 8000; fi
   ) &

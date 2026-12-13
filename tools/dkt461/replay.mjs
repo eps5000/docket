@@ -68,11 +68,14 @@ let session = null;
 let rpcId = 0;
 const token = () => readFileSync(join(data, 'secrets/agent-token'), 'utf8').trim();
 async function getContext(id) {
+  return callTool('get_context', { id, budget: 'small' });
+}
+async function callTool(name, toolArgs) {
   const headers = { 'content-type': 'application/json', accept: 'application/json, text/event-stream', authorization: `Bearer ${token()}` };
   if (session) headers['mcp-session-id'] = session;
   const method = session ? 'tools/call' : 'initialize';
   const params = session
-    ? { name: 'get_context', arguments: { id, budget: 'small' } }
+    ? { name, arguments: toolArgs }
     : { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 'dkt461-load', version: '1' } };
   const t0 = performance.now();
   try {
@@ -81,8 +84,8 @@ async function getContext(id) {
     });
     session = r.headers.get('mcp-session-id') ?? session;
     const body = await r.text();
-    if (!session || !r.ok || body.includes('"error"')) return { ok: false, ms: performance.now() - t0 };
-    if (method === 'initialize') return getContext(id);
+    if (!session || !r.ok || /"error"|"isError":true/.test(body)) return { ok: false, ms: performance.now() - t0 };
+    if (method === 'initialize') return callTool(name, toolArgs);
     return { ok: true, ms: performance.now() - t0 };
   } catch {
     return { ok: false, ms: performance.now() - t0 };
@@ -113,6 +116,32 @@ async function burst() {
   return { at, ms: Math.round(performance.now() - t0), path, failed: results.flatMap((r, i) => (r.ok ? [] : [`${names[i]}:${r.status ?? ''}`])) };
 }
 
+/** Sequential timings of each call in the burst, plus a write, so one endpoint's cost shows without queueing. */
+async function micro(reps) {
+  const sync = () => timed('/api/sync/github', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ records, run: { ok: true, interval_ms: 90000 } }) });
+  let k = 0;
+  const calls = {
+    needs: () => timed('/api/needs-you?scope=GF'),
+    needs_all: () => timed('/api/needs-you?scope=all'),
+    work: () => timed('/api/work?scope=GF&layout=board'),
+    overview: () => timed('/api/overview?scope=GF'),
+    bootstrap: () => timed('/api/bootstrap'),
+    context: () => getContext('GF-1'),
+    sync,
+    note: () => callTool('add_note', { id: 'DKT-60', text: `Synthetic note ${++k}` }),
+  };
+  const out = {};
+  for (let r = -3; r < reps; r++)
+    for (const [name, call] of Object.entries(calls)) {
+      const res = await call();
+      if (!res.ok) (out[`${name}_fail`] ??= []).push(1);
+      if (r >= 0) (out[name] ??= []).push(res.ms);
+      await pause(5);
+    }
+  const r1 = (v) => Math.round(v * 10) / 10;
+  return Object.fromEntries(Object.entries(out).map(([n, v]) => [n, n.endsWith('_fail') ? v.length : [r1(pct(v, 0.5)), r1(pct(v, 0.95))]]));
+}
+
 const nodeArgs = [`--require=${preload}`];
 if (args.prof) {
   mkdirSync(args.prof, { recursive: true });
@@ -134,6 +163,10 @@ try {
     await pause(200);
   }
   const healthyAt = Date.now();
+  if (args.micro) {
+    await pause(3000);
+    console.log(JSON.stringify({ label: args.label, ...(await micro(Number(args.micro))) }));
+  } else {
   if (process.platform !== 'win32') server.kill('SIGUSR2');
   let on = true;
   const health = [];
@@ -168,6 +201,7 @@ try {
     health_max: r1(Math.max(...health.map((h) => h.ms))), health_fail: health.filter((h) => !h.ok).length,
     bursts: bursts.map((b) => ({ s: Math.round((b.at - healthyAt) / 1000), ms: b.ms, path: b.path, failed: b.failed })),
   }));
+  }
 } finally {
   server.kill('SIGTERM');
   await Promise.race([new Promise((r) => server.once('exit', r)), pause(15000)]);

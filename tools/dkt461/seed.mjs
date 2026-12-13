@@ -333,6 +333,9 @@ db.transaction(() => {
   events.sort((x, y) => (x[0] < y[0] ? -1 : x[0] > y[0] ? 1 : 0));
   events.forEach((e, i) => insertEvent.run(...e, `mut_dkt461_${i}`));
 })();
+// Production has the Orca audit marker, so first boot must not take its one-off pre-cutover backup.
+const cut = insertEvent.run(iso(now - 30_000), 'system', null, null, null, null, null, 'sync.ingested', 'Audit cutover', JSON.stringify({ source: 'orca-audit', action: 'cutover' }), 'mut_dkt461_cut');
+insert('settings', { key: 'orca_audit_lifecycle_v1', value: { cutover_seq: Number(cut.lastInsertRowid), cutover_at: iso(now - 30_000), pruned_through_seq: 0, last_compacted_at: null }, ...stamps(now - 30_000) });
 const count = (t) => db.prepare(`SELECT count(*) n FROM ${t}`).get().n;
 const summary = Object.fromEntries(
   ['items', 'links', 'runs', 'events', 'github_prs', 'commits', 'work_steps', 'run_resources', 'item_shared_changes'].map((t) => [t, count(t)]),
