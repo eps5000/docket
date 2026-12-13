@@ -131,7 +131,9 @@ test.describe('Agent files (US13)', () => {
     await page.goto('/settings');
     await expect(page.getByRole('heading', { level: 1, name: 'Settings' })).toBeVisible();
     await expect(page.getByRole('tab', { name: 'Agent setup' })).toHaveCount(0);
-    await expect(page.getByRole('tablist', { name: 'Settings sections' })).toHaveCount(0);
+    const settingsTabs = page.getByRole('tablist', { name: 'Settings sections' });
+    await expect(settingsTabs).toBeVisible();
+    await expect(settingsTabs.getByRole('tab', { name: 'Chats' })).toBeVisible();
     await shoot(page, '1-settings-no-agent-tab', page.locator('.settings'));
 
     // The old route redirects to Agent files (no project: All projects).

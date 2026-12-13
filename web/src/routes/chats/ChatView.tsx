@@ -29,6 +29,7 @@ import { AgentPicker } from './AgentPicker';
 import { ChatStatus } from './ChatStatus';
 import { ChatCards, type ChatCard } from './ChatCards';
 import { useRunnerExpiry } from './useRunnerExpiry';
+import { formatChatCost, formatTurnUsage } from './chatCost';
 import './chats.css';
 
 type ChatRead = Awaited<ReturnType<(typeof apiClient)['chats.epic']>>;
@@ -115,6 +116,40 @@ function ChatMessageRow() {
   const records = useContext(RecordCardsContext);
   const author = stored?.author === 'docket' ? 'Docket' : role === 'user' ? 'You' : 'Docket agent';
   const when = stored?.created_at ? new Date(stored.created_at) : null;
+  const finalAgentMessage =
+    stored?.author === 'agent' &&
+    stored.turn_id &&
+    stored.turn_ended_at &&
+    !records?.messages.some(
+      (other) =>
+        other.id !== stored.id &&
+        other.author === 'agent' &&
+        other.turn_id === stored.turn_id &&
+        (other.created_at > stored.created_at ||
+          (other.created_at === stored.created_at && other.id > stored.id)),
+    );
+  let usage: {
+    used?: number;
+    input_tokens?: number;
+    output_tokens?: number;
+    cost_usd?: number | null;
+  } | null = null;
+  if (finalAgentMessage && stored?.turn_usage_json) {
+    try {
+      usage = JSON.parse(stored.turn_usage_json) as typeof usage;
+    } catch {
+      /* Stored older turns may have no usage. */
+    }
+  }
+  const duration =
+    stored?.turn_started_at && stored.turn_ended_at
+      ? Math.max(
+          0,
+          Math.round(
+            (Date.parse(stored.turn_ended_at) - Date.parse(stored.turn_started_at)) / 1000,
+          ),
+        )
+      : null;
   return (
     <MessagePrimitive.Root
       id={`chat-message-${id}`}
@@ -128,6 +163,15 @@ function ChatMessageRow() {
         </time>
       )}
       <MessagePrimitive.Parts />
+      {finalAgentMessage && (
+        <p className="chat-turn-footer">
+          {stored?.turn_agent ?? 'Agent'}
+          {stored?.turn_model ? ` · ${stored.turn_model}` : ''}
+          {' · '}
+          {formatTurnUsage(usage, stored?.turn_cost_usd)}
+          {duration != null && Number.isFinite(duration) ? ` · ${duration} s` : ''}
+        </p>
+      )}
       {records && (
         <ChatCards
           cards={records.byMessage.get(id) ?? []}
@@ -613,6 +657,9 @@ export function ChatThread({ read, readOnly = false }: { read: ChatRead; readOnl
           >
             <header className="chat-heading">
               <h2>Chat with the {role}</h2>
+              <span className="chat-total" title="Estimated from reported agent usage">
+                Chat total: {formatChatCost(status?.chat.cost_usd ?? chat.cost_usd)}
+              </span>
               {status && (
                 <>
                   <ChatStatus chat={status.chat} role={role} runnerRunning={!!status.runner} />

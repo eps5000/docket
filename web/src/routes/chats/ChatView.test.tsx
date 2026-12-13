@@ -113,6 +113,57 @@ const card = (
   event_seq: eventSeq,
 });
 
+it('shows reported turn tokens and estimated cost, with the chat total in the header', async () => {
+  api.read.mockResolvedValue({
+    chat: { ...chat, status: 'idle', cost_usd: 0.75 },
+    messages: [
+      {
+        ...message('cm_cost', 'agent', 'Costed reply'),
+        turn_usage_json: JSON.stringify({ input_tokens: 120, output_tokens: 30 }),
+        turn_cost_usd: 0.02,
+        turn_agent: 'Codex',
+        turn_model: 'gpt-5',
+        turn_started_at: '2026-12-12T01:00:00Z',
+        turn_ended_at: '2026-12-12T01:00:10Z',
+      },
+    ],
+    cards: [],
+    cards_next_after: null,
+    next_before: null,
+  });
+  api.status.mockResolvedValue({
+    chat: { ...chat, status: 'idle', cost_usd: 0.75 },
+    unread_count: 0,
+    runner: null,
+    default_agent: null,
+  });
+  show();
+  await screen.findByText('Costed reply');
+  expect(screen.getByText(/Chat total: est\. \$0\.75/)).toBeTruthy();
+  expect(screen.getByText(/150 tokens · est\. \$0\.02/)).toBeTruthy();
+});
+
+it('labels missing turn and chat cost as not reported', async () => {
+  api.read.mockResolvedValue({
+    chat: { ...chat, status: 'idle', cost_usd: null },
+    messages: [
+      {
+        ...message('cm_uncosted', 'agent', 'Unpriced reply'),
+        turn_usage_json: null,
+        turn_cost_usd: null,
+        turn_ended_at: '2026-12-12T01:00:10Z',
+      },
+    ],
+    cards: [],
+    cards_next_after: null,
+    next_before: null,
+  });
+  show();
+  await screen.findByText('Unpriced reply');
+  expect(screen.getByText(/Chat total: cost not reported/)).toBeTruthy();
+  expect(screen.getByText(/Agent · tokens not reported · cost not reported/)).toBeTruthy();
+});
+
 it('shows every record card in the turn with its record and source-message links', async () => {
   const cards = [
     { ...card('decision', 'dec_1', 1), href: '/projects/TST/decisions?decision=dec_1' },

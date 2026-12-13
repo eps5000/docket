@@ -51,6 +51,36 @@ function Copy-Known($paths) {
   foreach ($file in $script:LibFiles) { Copy-Item -LiteralPath (Join-Path $PSScriptRoot "lib/$file") -Destination $paths.Lib -Force -ErrorAction Stop }
   foreach ($file in $script:VendorFiles) { Copy-Item -LiteralPath (Join-Path $PSScriptRoot "vendor/$file") -Destination $paths.Vendor -Force -ErrorAction Stop }
 }
+function Use-DefaultConfig($paths) {
+  $configPath = Join-Path $paths.Root 'config.json'
+  $bridgePath = Join-Path $paths.Root 'docket-mcp.cjs'
+  Assert-Plain $paths.Root $true
+  Assert-Plain $configPath $false
+  Assert-Plain $bridgePath $false
+  New-Item -ItemType Directory -Path $paths.Root -Force | Out-Null
+  $sourcePath = Join-Path $PSScriptRoot '../../server/src/domain/mcp-client-script.ts'
+  if (-not (Test-Path -LiteralPath $sourcePath -PathType Leaf)) { throw 'The Docket MCP bridge source is missing from this checkout.' }
+  $source = [IO.File]::ReadAllText([IO.Path]::GetFullPath($sourcePath))
+  $marker = 'String.raw' + [char]96
+  $begin = $source.IndexOf($marker, [StringComparison]::Ordinal)
+  $end = $source.LastIndexOf(([string][char]96) + ';', [StringComparison]::Ordinal)
+  if ($begin -lt 0 -or $end -le ($begin + $marker.Length)) { throw 'The Docket MCP bridge source cannot be read.' }
+  $bridge = $source.Substring($begin + $marker.Length, $end - $begin - $marker.Length)
+  [IO.File]::WriteAllText($bridgePath, $bridge, (New-Object Text.UTF8Encoding($false)))
+  if (-not (Test-Path -LiteralPath $configPath -PathType Leaf)) {
+    $repo = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
+    $presets = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'agents.json') -Raw | ConvertFrom-Json
+    $settings = @{
+      agents = @($presets)
+      repository = $repo
+      chatsFolder = (Join-Path $paths.Root 'chats')
+      bridgePath = $bridgePath
+      home = (Join-Path $paths.Root 'home')
+    }
+    [IO.File]::WriteAllText($configPath, ($settings | ConvertTo-Json -Depth 8), (New-Object Text.UTF8Encoding($false)))
+  }
+  return $configPath
+}
 function Invoke-Manage {
   try {
     $paths = Get-Paths
@@ -62,7 +92,9 @@ function Invoke-Manage {
       return 0
     }
     if ($Action -eq 'Install') {
-      if (-not $Config -or -not (Test-Path -LiteralPath $Config -PathType Leaf)) { throw 'Install needs an existing -Config file.' }
+      $defaultConfig = -not $Config
+      if ($defaultConfig) { $Config = Join-Path $paths.Root 'config.json' }
+      elseif (-not (Test-Path -LiteralPath $Config -PathType Leaf)) { throw 'Install needs an existing -Config file.' }
       if ($DocketUrl -notmatch '^http://(127\.0\.0\.1|\[::1\])(:\d+)?/?$') { throw 'Docket URL must be loopback HTTP.' }
       if (-not $HostKeyFile) { $HostKeyFile = Join-Path (Join-Path $env:LOCALAPPDATA 'docket-sync') 'host-capability' }
       if (-not (Test-Path -LiteralPath $HostKeyFile -PathType Leaf)) { throw 'Host key file is missing.' }
@@ -91,6 +123,7 @@ function Invoke-Manage {
       if ($existing.Count -eq 1 -and $existing[0].State -in @('Running','Queued')) {
         throw 'Stop the runner before reinstalling; nothing was changed.'
       }
+      if ($defaultConfig) { $Config = Use-DefaultConfig $paths }
       Copy-Known $paths
       $action = New-ScheduledTaskAction -Execute $taskSpec.execute -Argument $taskSpec.arguments -WorkingDirectory $paths.App
       $user = "$env:USERDOMAIN\$env:USERNAME"
@@ -125,7 +158,10 @@ function Invoke-Manage {
         }
       }
       foreach ($dir in @($paths.Lib, $paths.Vendor, $paths.App, $paths.Root)) {
-        if (Test-Path -LiteralPath $dir) { [IO.Directory]::Delete($dir, $false) }
+        if (Test-Path -LiteralPath $dir) {
+          if ($dir -eq $paths.Root -and (Test-Path -LiteralPath (Join-Path $paths.Root 'config.json'))) { continue }
+          [IO.Directory]::Delete($dir, $false)
+        }
       }
       Write-Output 'PROVEN: task and known runner files removed.'
       return 0

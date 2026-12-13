@@ -41,7 +41,7 @@ describe('database client', () => {
   });
 
   it('applies every migration, and migrating again is a no-op', () => {
-    expect(expectedMigrationCount()).toBe(73); // DKT-442 nullable local slots after DKT-443 claims
+    expect(expectedMigrationCount()).toBe(74); // DKT-432 chat settings after DKT-442 local slots
     expect(migrationStatus(t.db)).toEqual({
       current: true,
       applied: expectedMigrationCount(),
@@ -60,6 +60,7 @@ describe('database client', () => {
       const journal = JSON.parse(readFileSync(join(source, 'meta', '_journal.json'), 'utf8')) as {
         entries: { tag: string }[];
       };
+      journal.entries.pop(); // DKT-432 chat settings
       journal.entries.pop(); // DKT-442 nullable local slots
       journal.entries.pop(); // DKT-443 claim fields
       journal.entries.pop(); // DKT-434 read cursor
@@ -127,12 +128,15 @@ describe('database client', () => {
     ])
       run(`ALTER TABLE dispatches DROP COLUMN ${column}`);
     run('ALTER TABLE worker_sessions DROP COLUMN mcp_session_id');
+    run('ALTER TABLE chat_settings DROP COLUMN custom_agents_json');
+    run('ALTER TABLE chat_settings DROP COLUMN on_usage_limit');
+    run('ALTER TABLE chat_turns DROP COLUMN agent_session_id');
     expect(
       run(
-        'DELETE FROM __drizzle_migrations WHERE created_at IN (SELECT created_at FROM __drizzle_migrations ORDER BY created_at DESC LIMIT 4)',
+        'DELETE FROM __drizzle_migrations WHERE created_at IN (SELECT created_at FROM __drizzle_migrations ORDER BY created_at DESC LIMIT 5)',
       ).changes,
-    ).toBe(4);
-    expect(migrationStatus(t.db).applied).toBe(expectedMigrationCount() - 4);
+    ).toBe(5);
+    expect(migrationStatus(t.db).applied).toBe(expectedMigrationCount() - 5);
     migrateDb(t.db);
     expect(migrationStatus(t.db).applied).toBe(expectedMigrationCount());
     expect(

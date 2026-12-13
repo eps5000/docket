@@ -1,7 +1,8 @@
 import { useQuery } from '@tanstack/react-query';
 import { useEffect } from 'react';
-import { Link, useLocation } from 'react-router';
-import { useBreadcrumb } from '../../app/ShellState';
+import { Link, useLocation, useNavigate } from 'react-router';
+import { useBreadcrumb, useShell } from '../../app/ShellState';
+import { ViewTabs } from '../../components/kit';
 import { apiClient } from '../../app/queryClient';
 import { queryKeys } from '../../lib/api';
 import { paths } from '../../lib/paths';
@@ -10,6 +11,7 @@ import { OverlapHandlingCard } from './OverlapHandlingCard';
 import { ProjectsSection } from './ProjectsSection';
 import { PushFolderCard } from './PushFolderCard';
 import { ThisBrowserCard } from './ThisBrowserCard';
+import { ChatSettings } from './ChatSettings';
 import '../screens.css';
 import '../agent-files/agent-files.css';
 
@@ -21,6 +23,9 @@ import '../agent-files/agent-files.css';
  */
 export function Settings() {
   const { hash } = useLocation();
+  const navigate = useNavigate();
+  const { scope } = useShell();
+  const tab = hash === '#chats' ? 'chats' : 'general';
   useBreadcrumb({ crumbs: [{ kind: 'current', text: 'Settings' }], serviceWide: true });
   const query = useQuery({
     queryKey: queryKeys.settings(),
@@ -32,18 +37,35 @@ export function Settings() {
   return (
     <div className="settings">
       <h1>Settings</h1>
-      <ProjectsSection query={query} />
-      <OverlapHandlingCard />
-      <ConnectionsSection query={query} />
-      <section id="push-folder" aria-labelledby="set-push" className="settings-sec">
-        <h2 id="set-push">One-click install</h2>
-        <p className="src aflede">
-          Lets <Link to={paths.agentFiles()}>Agent files</Link> write the skills and the AGENTS.md
-          block straight into your repos. Without it, Install gives you a command to paste.
-        </p>
-        <PushFolderCard />
-      </section>
-      <ThisBrowserCard />
+      <ViewTabs
+        label="Settings sections"
+        tabs={[
+          { key: 'general', label: 'General' },
+          { key: 'chats', label: 'Chats' },
+        ]}
+        active={tab}
+        onChange={(next) => void navigate(next === 'chats' ? '#chats' : '#general')}
+      >
+        {tab === 'chats' ? (
+          <ChatSettings key={scope} projects={query.data?.projects ?? []} scope={scope} />
+        ) : (
+          <>
+            <ProjectsSection query={query} />
+            <OverlapHandlingCard />
+            <ConnectionsSection query={query} />
+            <section id="push-folder" aria-labelledby="set-push" className="settings-sec">
+              <h2 id="set-push">One-click install</h2>
+              <p className="src aflede">
+                Lets <Link to={paths.agentFiles()}>Agent files</Link> write the skills and the
+                AGENTS.md block straight into your repos. Without it, Install gives you a command to
+                paste.
+              </p>
+              <PushFolderCard />
+            </section>
+            <ThisBrowserCard />
+          </>
+        )}
+      </ViewTabs>
     </div>
   );
 }

@@ -70,6 +70,9 @@ export function chatsRoutes<E extends Env>(api: Hono<E>, deps: RouteDeps): void 
   defineRoute(api, 'chats.settings', deps, ({ read, params, services }) =>
     services.chatTurns.settings(read, params.key),
   );
+  defineRoute(api, 'chats.weeklyCost', deps, ({ read, params, services }) =>
+    services.chatTurns.weeklyCost(read, params.key),
+  );
   defineRoute(api, 'chats.saveSettings', deps, ({ mutate, params, body, services }) => {
     const { result, mutation_id } = mutate(
       (w) => services.chatTurns.saveSettings(w, params.key, body, body.expected_version),

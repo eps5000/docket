@@ -20,6 +20,14 @@
 .tl .chat-heading h2 {
   margin: 0;
 }
+.tl .chat-total,
+.tl .chat-turn-footer {
+  color: var(--ink-3);
+  font-size: 12px;
+}
+.tl .chat-turn-footer {
+  margin: 8px 0 0;
+}
 .tl .chat-heading {
   display: flex;
   flex-wrap: wrap;
