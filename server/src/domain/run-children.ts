@@ -38,6 +38,11 @@ export function endQueuedDispatchForRun(w: WriteContext, runId: string, reason: 
       project_key: row.project_key,
       objects: [{ kind: 'dispatch', id: row.id }],
       data: { dispatch: { id: row.id, item_id: row.item_id, state: 'ended' } },
+      ...(w.actor.kind === 'owner'
+        ? {
+            inverse: [{ op: 'update' as const, table: 'items' as const, id: row.item_id, set: {} }],
+          }
+        : {}),
     });
   }
 }
@@ -50,7 +55,9 @@ export function endRequestedChildrenForItem(
 ): void {
   const children = w.db.sqlite
     .prepare(
-      `SELECT id, label, state FROM runs WHERE item_id = ? AND is_lead = 0 AND state IN ${ACTIVE_STATES} ORDER BY created_at, id`,
+      `SELECT DISTINCT r.id, r.label, r.state FROM runs r JOIN dispatches d ON d.run_id = r.id
+       WHERE r.item_id = ? AND r.is_lead = 0 AND r.state IN ${ACTIVE_STATES}
+         AND d.requested_by = 'producer' AND d.state = 'queued' ORDER BY r.created_at, r.id`,
     )
     .all(item.id) as { id: string; label: string | null; state: string }[];
   for (const child of children) {
@@ -66,6 +73,9 @@ export function endRequestedChildrenForItem(
       project_key: item.project_key,
       data: { run_id: child.id, end_reason: reason, is_lead: false, from: child.state },
       objects: [{ kind: 'run', id: child.id }],
+      ...(w.actor.kind === 'owner'
+        ? { inverse: [{ op: 'update' as const, table: 'items' as const, id: item.id, set: {} }] }
+        : {}),
     });
   }
   const orphans = w.db.sqlite

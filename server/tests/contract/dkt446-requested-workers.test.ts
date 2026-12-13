@@ -129,12 +129,18 @@ describe('DKT-446 producer requested workers', () => {
     const version = (
       db.sqlite.prepare("SELECT version FROM items WHERE id = 'RCP-2'").get() as { version: number }
     ).version;
-    h!.server.runtime.write.run({ actor, operation: 'test.cancel', args: {} }, (w) =>
-      h!.server.runtime.services.archive.cancel(w, {
-        id: 'RCP-2',
-        expected_version: version,
-        reason: 'No longer needed.',
-      }),
+    const canceled = h!.server.runtime.write.run(
+      { actor, operation: 'test.cancel', args: {} },
+      (w) =>
+        h!.server.runtime.services.archive.cancel(w, {
+          id: 'RCP-2',
+          expected_version: version,
+          reason: 'No longer needed.',
+        }),
+    );
+    expect(rows(db)[2]?.state).toBe('ended');
+    h!.server.runtime.write.run({ actor, operation: 'test.undo-cancel', args: {} }, (w) =>
+      h!.server.runtime.services.undo.undo(w, { mutation_id: canceled.mutation_id }),
     );
     expect(rows(db)[2]?.state).toBe('ended');
     // A legacy orphan on a Done item still clears when that item is archived.
