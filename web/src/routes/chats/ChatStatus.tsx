@@ -1,8 +1,10 @@
 import { Link } from 'react-router';
+import { Button } from '../../components/kit';
 
 type Status = {
   status: string;
   wait_reason?: string | null;
+  retry_turn_id?: string | null;
 };
 
 function waitText(reason: string | null | undefined): string {
@@ -24,10 +26,14 @@ export function ChatStatus({
   chat,
   role,
   runnerRunning,
+  onRetry,
+  retryDisabled = false,
 }: {
   chat: Status;
   role: string;
   runnerRunning: boolean;
+  onRetry?: () => void;
+  retryDisabled?: boolean;
 }) {
   const status =
     chat.status === 'running'
@@ -36,14 +42,27 @@ export function ChatStatus({
         ? waitText(chat.wait_reason)
         : chat.status === 'interrupted'
           ? 'Interrupted. Retry the reply.'
-          : chat.status === 'queued'
-            ? 'Waiting to reply'
-            : 'Idle';
+          : chat.status === 'failed'
+            ? chat.wait_reason || 'Agent could not complete the turn.'
+            : chat.status === 'queued'
+              ? 'Waiting to reply'
+              : 'Idle';
   return (
     <>
-      <p className="chat-status" aria-live="polite">
+      <p
+        className={`chat-status${chat.status === 'failed' ? ' chat-status-failed' : ''}`}
+        aria-live="polite"
+      >
         {status}
       </p>
+      {chat.status === 'failed' && chat.retry_turn_id && onRetry && (
+        <Button size="sm" disabled={retryDisabled} onClick={onRetry}>
+          Retry with selected agent
+        </Button>
+      )}
+      {chat.status === 'failed' && chat.retry_turn_id && onRetry && (
+        <span className="src">Choose another working agent, then retry.</span>
+      )}
       {!runnerRunning && (
         <div className="chat-runner-banner" role="status">
           <strong>Runner not running</strong>

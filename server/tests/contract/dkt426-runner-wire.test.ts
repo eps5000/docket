@@ -122,7 +122,7 @@ it('carries read_docket from the real claim into ACP read mode and preserves too
     const agentMessages = messages.filter((m) => m.author === 'agent').reverse();
     expect(agentMessages.map((m) => m.kind)).toEqual(['text', 'line', 'text']);
     expect(agentMessages[0]?.body).toContain('Hello');
-    expect(agentMessages[1]?.body).toContain('used tool read_file');
+    expect(agentMessages[1]?.body).toContain('used tool Read file');
     expect(agentMessages[2]?.body).toContain('world');
   } finally {
     await runner.close();
