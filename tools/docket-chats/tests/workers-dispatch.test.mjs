@@ -343,6 +343,9 @@ test('a verifier uses its role label when claiming', async (t) => {
 
 test('worker execute permission allows no locations in its cwd but refuses paths outside', async (t) => {
   const h = await harness(t);
+  assert.equal(workerMachines.workerPermission({ toolCall: { kind: 'execute' } }, h.root, h.root), true);
+  assert.equal(workerMachines.workerPermission({ toolCall: { kind: 'execute', locations: null } }, h.root, h.root), true);
+  assert.equal(workerMachines.workerPermission({ toolCall: { kind: 'execute', rawInput: { cwd: join(tmpdir(), 'outside') } } }, h.root, h.root), false);
   assert.equal(
     workerMachines.workerPermission(
       { toolCall: { kind: 'execute', locations: [] } },
@@ -359,6 +362,16 @@ test('worker execute permission allows no locations in its cwd but refuses paths
     ),
     false,
   );
+});
+
+test('ending after park calls adapter teardown again for parked machine resources', async (t) => {
+  const h = await harness(t);
+  await h.loop.dispatchOnce();
+  h.setRunState('parked');
+  await h.loop.heartbeat();
+  h.setRunState('finished');
+  await h.loop.heartbeat();
+  assert.equal(h.machineCalls.filter((call) => call.method === 'teardown').length, 2);
 });
 
 test('closing during a worker start waits for and tears down that agent', async (t) => {
@@ -492,6 +505,8 @@ test('docket-chats starts worker polling beside chat polling when worker mode is
   await once(server, 'listening');
   t.after(() => server.close());
   const bridgePath = join(root, 'bridge.cjs');
+  const hostKey = join(root, 'host.key');
+  await writeFile(hostKey, 'fake-host-key-for-local-runner-test');
   await writeFile(bridgePath, 'module.exports = () => ({ close: async () => {} });\n');
   const configPath = join(root, 'config.json');
   await writeFile(
@@ -511,7 +526,7 @@ test('docket-chats starts worker polling beside chat polling when worker mode is
     process.execPath,
     [resolve('tools/docket-chats/docket-chats.mjs'), configPath],
     {
-      env: { ...process.env, DOCKET_CHATS_URL: `http://127.0.0.1:${server.address().port}` },
+      env: { ...process.env, DOCKET_CHATS_URL: `http://127.0.0.1:${server.address().port}`, DOCKET_SYNC_HOST_KEY_FILE: hostKey },
       stdio: 'ignore',
     },
   );
