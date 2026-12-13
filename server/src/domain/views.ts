@@ -2880,7 +2880,9 @@ export function createViewsService(
         r.db,
         s.index,
         epicRows.map((e) => e.id),
-        s.items.values(),
+        // Project-scoped rows omit external blocker epics and their open tickets.
+        // Keep the global graph for that scope; all-project Work reuses its rows.
+        input.scope === 'all' ? s.items.values() : undefined,
       );
       // Decision 58: Not ready to start, or Started with N unshaped tickets.
       const unshaped = unshapedByEpic(
