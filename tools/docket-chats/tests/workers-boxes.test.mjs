@@ -153,6 +153,21 @@ test('park keeps a dirty or unpushed box and tells the worker; clean pushed bran
   }
 });
 
+test('terminal teardown retains an unpushed box and its remote worktree', async () => {
+  const f = fixture();
+  const ctx = { dispatch, machine, workspace: {}, lease: 'lease' };
+  await f.adapter.prepare(ctx);
+  await f.adapter.openBridge(ctx);
+  f.setPushed(false);
+  await f.adapter.teardown({ ...ctx, reason: 'ended', cwd: '/workspaces/workers/dp_test' });
+  assert.equal(f.boxes.has('docket-dp_test'), true);
+  assert.deepEqual(
+    f.sshCalls.find((x) => x[0] === 'teardown'),
+    ['teardown', 'parked'],
+  );
+  assert.equal(f.events.at(-1).event, 'setup');
+});
+
 test('a clean parked box saves its run credential for the next box', async (t) => {
   const home = await mkdtemp(join(tmpdir(), 'docket-box-resume-'));
   t.after(() => rm(home, { recursive: true, force: true }));
@@ -251,7 +266,11 @@ test('fake provider commands create and delete only their local Docker container
     },
   };
   const adapter = createBoxAdapter({
-    sshAdapter: { prepare: async () => '/workspaces/workers/' + run.id, teardown: async () => {} },
+    sshAdapter: {
+      prepare: async () => '/workspaces/workers/' + run.id,
+      branchState: async () => ({ clean: true, pushed: true }),
+      teardown: async () => {},
+    },
     report: async () => {},
   });
   await adapter.prepare({

@@ -225,14 +225,14 @@ export function createBoxAdapter(config) {
       const parked = ['parked', 'stopped'].includes(ctx.reason);
       const preserve = ['closing', 'wake retry'].includes(ctx.reason);
       let safe = true;
-      if (parked) {
+      if (!preserve) {
         try {
           const branch = await ssh.branchState({ machine: entry.sshMachine, cwd: ctx.cwd });
           safe = branch.clean && branch.pushed;
         } catch {
           safe = false;
         }
-        if (safe && config.home) {
+        if (safe && parked && config.home) {
           try {
             await saveResume(entry);
           } catch {
@@ -243,8 +243,10 @@ export function createBoxAdapter(config) {
           await entry.bridge
             ?.call('add_note', {
               id: entry.dispatch.item_id,
-              to: 'worker',
-              text: 'Push the branch before the parked box can be deleted.',
+              to: parked ? 'worker' : 'producer',
+              text: parked
+                ? 'Push the branch before the parked box can be deleted.'
+                : 'Box retained because its branch is dirty or unpushed; inspect before cleanup.',
             })
             .catch(() => {});
         }
@@ -252,10 +254,10 @@ export function createBoxAdapter(config) {
       await ssh.teardown({
         ...ctx,
         machine: entry.sshMachine,
-        reason: parked && safe ? 'ended' : ctx.reason,
+        reason: !safe ? 'parked' : parked ? 'ended' : ctx.reason,
       });
       if (!preserve && safe) await deleteBox(entry);
-      if (!parked && !preserve && resumeFile(entry.dispatch))
+      if (!parked && !preserve && safe && resumeFile(entry.dispatch))
         await rm(resumeFile(entry.dispatch), { force: true });
     },
   };

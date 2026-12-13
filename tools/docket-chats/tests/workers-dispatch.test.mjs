@@ -10,6 +10,7 @@ import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { createDispatchLoop } from '../lib/workers/dispatch-loop.mjs';
 import { createMachines } from '../lib/workers/machines.mjs';
+import { BoxRequeueError } from '../lib/workers/boxes.mjs';
 import * as workerMachines from '../lib/workers/machines.mjs';
 import { startAgent } from '../lib/acp-client.mjs';
 import { validateConfig } from '../lib/config.mjs';
@@ -379,10 +380,7 @@ async function harness(t, options = {}) {
 }
 
 test('box adapter receives the dispatch lease and typed capacity failure requeues without ending', async (t) => {
-  const error = Object.assign(new Error('Provider is full'), {
-    code: 'box_requeue',
-    reason: 'Box provider is at capacity',
-  });
+  const error = new BoxRequeueError('Box provider is at capacity');
   const h = await harness(t, { prepareError: error });
   assert.equal(await h.loop.dispatchOnce(), false);
   assert.equal(h.machineCalls[0].args.lease, token);
