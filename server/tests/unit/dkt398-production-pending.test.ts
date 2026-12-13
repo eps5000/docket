@@ -122,21 +122,39 @@ it('lists only Done Docket work merged after the running PR and fails closed on 
     const commit = 'aaaaaaa'.repeat(6).slice(0, 40);
     writeFileSync(manifest, JSON.stringify({ version: '0.5.0', commit }));
     const releaseCommit = readAppCommit(pathToFileURL(manifest));
+    sql
+      .prepare(
+        "INSERT INTO github_prs (id, repo, number, title, head_branch, state, draft, merged_sha, base_branch, default_branch, merged_at, ci, opened_at, remote_updated_at, created_at, updated_at) VALUES ('same-prefix', 'eps5000/docket', 4, 'Same short prefix', 'main', 'merged', 0, ?, 'main', 'main', '2026-12-01T11:00:00Z', 'passed', '2026-12-01T11:00:00Z', '2026-12-01T11:00:00Z', '2026-12-01T11:00:00Z', '2026-12-01T11:00:00Z')",
+      )
+      .run(`aaaaaaa${'e'.repeat(33)}`);
+    sql
+      .prepare(
+        "INSERT INTO github_prs (id, repo, number, title, head_branch, state, draft, merged_sha, base_branch, default_branch, merged_at, ci, opened_at, remote_updated_at, created_at, updated_at) VALUES ('same-commit', 'eps5000/docket', 5, 'Same merge commit', 'main', 'merged', 0, ?, 'main', 'main', '2026-12-01T10:30:00Z', 'passed', '2026-12-01T10:30:00Z', '2026-12-01T10:30:00Z', '2026-12-01T10:30:00Z', '2026-12-01T10:30:00Z')",
+      )
+      .run(commit);
     expect(runningDocketRevision(d.server.runtime.db, '0.5.0', releaseCommit)).toMatchObject({
       revision: commit,
-      merged_at: '2026-12-01T10:00:00Z',
+      merged_at: '2026-12-01T10:30:00Z',
       reason: null,
     });
     expect(
-      productionPending(d.server.runtime.db, 'DKT', '0.5.0', '2026-12-03T00:00:00Z', releaseCommit)
-        .waiting.map((x) => x.id),
+      productionPending(
+        d.server.runtime.db,
+        'DKT',
+        '0.5.0',
+        '2026-12-03T00:00:00Z',
+        releaseCommit,
+      ).waiting.map((x) => x.id),
     ).toEqual(['DKT-3']);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
   expect(productionPending(d.server.runtime.db, 'all', '1.2.3').waiting).toEqual([]);
   expect(productionPending(d.server.runtime.db, 'all', '1.2.3').unknown_reason).toMatch(
-    /revision/i,
+    /no \+g SHA.*release manifest commit/i,
+  );
+  expect(runningDocketRevision(d.server.runtime.db, '0.5.0', 'd'.repeat(40)).reason).toMatch(
+    /cannot determine.*ancestry/i,
   );
   expect(productionPending(d.server.runtime.db, 'all', '1.2.3+gddddddd').waiting).toEqual([]);
   expect(productionPending(d.server.runtime.db, 'all', '1.2.3+gddddddd').unknown_reason).toMatch(
