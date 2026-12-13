@@ -1,7 +1,7 @@
 import { createDocket, DocketError } from './docket.mjs';
 import { createWorktree } from './worktree.mjs';
 import { startAgent } from './acp-client.mjs';
-import { checkAgents } from './agent-checks.mjs';
+import { checkAgents, signInStep } from './agent-checks.mjs';
 import { allowsPermission, readOnlyMode } from './permissions.mjs';
 import { createBridge } from './bridge.mjs';
 import { earliestReset, nextAgent, usageLimit } from './fallback.mjs';
@@ -666,11 +666,11 @@ export function createRunner(options) {
         reason = promptStalled
           ? 'Agent stopped responding; the turn ended'
           : outcome === 'signed_out'
-            ? 'Agent sign-in is required'
+            ? `${agentName} is signed out. ${signInStep(customAgents.get(`${turn.project_key}:${agentName}`) || agents.get(agentName)) || 'Sign in with this agent using its own CLI.'}`
             : outcome === 'interrupted'
               ? 'Agent process ended during the turn'
               : 'Agent turn could not start or complete';
-        if (outcome === 'failed')
+        if (outcome === 'failed' || outcome === 'signed_out')
           enqueue({
             kind: 'line',
             text: MANUAL_SWITCH_LINE,

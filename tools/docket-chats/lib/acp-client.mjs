@@ -22,12 +22,12 @@ export function resolveAgentCommand(
   return { command: config.command, args: config.args || [] };
 }
 
-function plainUpdate(update) {
+export function plainUpdate(update) {
   if (update.sessionUpdate === 'agent_message_chunk' && update.content?.type === 'text')
     return { text: update.content.text };
   if (update.sessionUpdate === 'tool_call')
     return {
-      text: `\nused tool ${String(update.name || 'tool').replace(/[\r\n]/g, ' ')}\n`,
+      text: `\n${typeof update.title === 'string' && update.title.trim() ? `used tool ${update.title.replace(/\s+/g, ' ').trim().slice(0, 120)}` : 'used a tool'}\n`,
       kind: 'line',
     };
   if (update.sessionUpdate === 'usage_update') return { usage: { cost: update.cost ?? null } };

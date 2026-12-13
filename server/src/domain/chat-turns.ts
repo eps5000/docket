@@ -664,11 +664,30 @@ export const chatTurnsService = {
     const parent = chat(w, chatId);
     if (parent.version !== expectedVersion)
       throw new ToolError('conflict', 'This chat changed since you read it.');
+    if (parent.item_id) {
+      const phase = epicChatPhase(w.db, parent.item_id);
+      if (phase.readOnly) throw new ToolError('conflict', phase.reason!);
+    }
     const old = turn(w, id);
     if (old.chat_id !== chatId)
       throw new ToolError('not_found', 'No turn with that ID in this chat.');
-    if (old.state !== 'interrupted' || old.retry_count >= 1)
-      throw new ToolError('conflict', 'Only an interrupted turn can be retried once.');
+    if (
+      (old.state !== 'interrupted' && !(old.state === 'failed' && old.outcome === 'signed_out')) ||
+      old.retry_count >= 1
+    )
+      throw new ToolError(
+        'conflict',
+        'Only an interrupted or signed-out turn can be retried once.',
+      );
+    if (
+      old.outcome === 'signed_out' &&
+      (!parent.agent ||
+        !workingChatAgents(
+          { db: w.db, actor: w.actor, now: w.now },
+          parent.project_key,
+        ).working.has(parent.agent))
+    )
+      throw new ToolError('validation', 'Choose a working agent before retrying this turn.');
     const queued = w.db.sqlite
       .prepare("SELECT 1 FROM chat_turns WHERE chat_id = ? AND state = 'queued'")
       .get(chatId);
@@ -679,8 +698,8 @@ export const chatTurnsService = {
       id: nextId,
       chat_id: chatId,
       trigger_json: old.trigger_json,
-      agent: old.agent,
-      model: old.model,
+      agent: old.outcome === 'signed_out' ? parent.agent : old.agent,
+      model: old.outcome === 'signed_out' ? parent.model : old.model,
       state: 'queued',
       wait_reason: null,
       lease_until: null,
@@ -700,7 +719,7 @@ export const chatTurnsService = {
     });
     w.update('chats', chatId, { status: 'queued' });
     const after = turn(w, nextId);
-    event(w, parent, old, after, 'Owner retried interrupted chat turn');
+    event(w, parent, old, after, 'Owner retried chat turn');
     return { turn: after };
   },
 };
