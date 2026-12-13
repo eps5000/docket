@@ -1,5 +1,5 @@
 import { useQueryClient } from '@tanstack/react-query';
-import { lazy, Suspense, useCallback, useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 import { Outlet, useLocation, useNavigate } from 'react-router';
 import { Button, ToastRegion } from '../components/kit';
 import { needsBuildReload, queryKeys, type StreamChange } from '../lib/api';
@@ -10,6 +10,7 @@ import { toasts, useToasts } from '../lib/undo';
 import { ProjectDialogsHost } from '../routes/dialogs/ProjectDialogsHost';
 import { QuickCaptureHost } from '../routes/dialogs/QuickCapture';
 import { Header } from './Header';
+import { AdvisorPanel } from '../routes/chats/AdvisorPanel';
 import { PaletteHost } from './PaletteHost';
 import { apiClient, isLocked, setOnLocked } from './queryClient';
 import { useShell } from './ShellState';
@@ -20,10 +21,6 @@ import { UpdateDialogsHost } from './UpdateDialogsHost';
 import { useBootstrap, useNeedsYouCount } from './useBootstrap';
 import { useLiveStream } from './useLiveStream';
 import './shell.css';
-
-const AdvisorPanel = lazy(async () => ({
-  default: (await import('../routes/chats/AdvisorPanel')).AdvisorPanel,
-}));
 
 /** `/items/RCP-14` → `RCP-14`. */
 export function itemIdFromPath(pathname: string): string | null {
@@ -190,14 +187,12 @@ export function AppShell() {
           </main>
         </div>
         {advisorOpen && scope !== 'all' && (
-          <Suspense fallback={null}>
-            <AdvisorPanel
-              key={scope}
-              projectKey={scope}
-              focusMessageId={focusMessageId}
-              onClose={() => setAdvisorOpen(false)}
-            />
-          </Suspense>
+          <AdvisorPanel
+            key={scope}
+            projectKey={scope}
+            focusMessageId={focusMessageId}
+            onClose={() => setAdvisorOpen(false)}
+          />
         )}
       </div>
       <PaletteHost />
