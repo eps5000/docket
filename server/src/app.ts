@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { serveStatic } from '@hono/node-server/serve-static';
 import { Hono } from 'hono';
 import { createApiApp, errorResponse } from './api/app.js';
-import { allowedOriginsFor, bearerAuth, hostGuard, originGuard } from './api/guards.js';
+import { allowedOriginsFor, bearerAuth, errorBody, hostGuard, originGuard } from './api/guards.js';
 import { ensureLocalCsrfCookie, sessionCookieValue } from './api/session.js';
 import { changesWait } from './api/agent-wait.js';
 import { hostPromoteAuthorized, promoteConfig, promoteResult } from './api/agent-promote.js';
@@ -90,6 +90,22 @@ export function createApp(runtime: Runtime, { webRoot }: AppOptions): Hono {
   // probe, which the container healthcheck calls on its internal port.
   app.use('*', hostGuard(config.allowedHosts, { exempt: (path) => path === '/healthz' }));
   app.use('*', originGuard(allowedOriginsFor(config.allowedHosts)));
+
+  // Prototype prerender hints can bypass the frame CSP. Refuse speculative
+  // loads before the owner API, agent routes, or MCP can serve any data.
+  app.use('*', async (c, next) => {
+    const path = c.req.path;
+    const protectedPath =
+      path === '/api' ||
+      path.startsWith('/api/') ||
+      path === '/agent' ||
+      path.startsWith('/agent/') ||
+      path === '/mcp';
+    const purpose = c.req.header('sec-purpose') ?? '';
+    if (protectedPath && /(?:^|[\s;,])(?:prefetch|prerender)(?:$|[\s;,])/i.test(purpose))
+      return c.json(errorBody('forbidden', 'Speculative requests are not allowed.'), 403);
+    return next();
+  });
 
   // Liveness: the process is up and answering. Used by the compose healthcheck.
   app.get('/healthz', (c) => c.text('ok'));
