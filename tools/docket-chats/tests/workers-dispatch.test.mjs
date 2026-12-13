@@ -37,6 +37,7 @@ async function harness(t, options = {}) {
   const logs = [];
   const machineCalls = [];
   let runState = 'open';
+  let resumeHeartbeatState = 'live';
   let pending = true;
   let instructions = [];
   let now = 0;
@@ -52,7 +53,7 @@ async function harness(t, options = {}) {
   let failBrief = false;
   let failNextMessageRead = false;
   let failNextMessageAck = false;
-  let messageReadGate = null;
+  const messageReadGates = [];
   let messageAckGate = null;
   let loseNextBeatResponse = false;
   let lostBeat = null;
@@ -145,10 +146,8 @@ async function harness(t, options = {}) {
       } else if (failNextMessageRead) {
         failNextMessageRead = false;
         return new Response('{}', { status: 503 });
-      } else if (messageReadGate) {
-        const gate = messageReadGate;
-        messageReadGate = null;
-        await gate;
+      } else if (messageReadGates.length) {
+        await messageReadGates.shift();
       }
       return reply({ messages: messages.filter((message) => message.state === 'queued') });
     }
@@ -285,7 +284,7 @@ async function harness(t, options = {}) {
           async call(name, args) {
             bridgeCalls.push({ name, args });
             if (name === 'claim_lead') return { run_id: 'run_test' };
-            if (name === 'heartbeat') return { run_state: 'live' };
+            if (name === 'heartbeat') return { run_state: resumeHeartbeatState };
             if (name === 'release_lead') return { released: true };
             throw new Error(`Unknown bridge call ${name}`);
           },
@@ -415,9 +414,11 @@ async function harness(t, options = {}) {
     },
     pauseNextMessageRead() {
       let release;
-      messageReadGate = new Promise((resolve) => {
-        release = resolve;
-      });
+      messageReadGates.push(
+        new Promise((resolve) => {
+          release = resolve;
+        }),
+      );
       return release;
     },
     pauseNextMessageAck() {
@@ -440,7 +441,7 @@ async function harness(t, options = {}) {
     failNextHeartbeatStatus: (status) => {
       failNextHeartbeatStatus = status;
     },
-    queueMessage: (id, body) => messages.push({ id, body, state: 'queued' }),
+    queueMessage: (id, body, from = 'owner') => messages.push({ id, body, from, state: 'queued' }),
     emitOutput: (text) => updateFn?.('fake-session', { text }),
     lastAgent: () => lastAgent,
     unblockStart: () => unblockStart?.(),
@@ -462,6 +463,9 @@ async function harness(t, options = {}) {
     },
     setRunState: (value) => {
       runState = value;
+    },
+    setResumeHeartbeatState: (value) => {
+      resumeHeartbeatState = value;
     },
     wake: () => {
       instructions.push({ action: 'wake', dispatch_id: 'dp_test', run_id: 'run_test' });
@@ -847,6 +851,97 @@ test('a park between two queued messages preserves the second without repeating 
     h.messages.map((message) => message.state),
     ['delivered', 'delivered'],
   );
+  assert.equal(h.machineCalls.filter((call) => call.method === 'start').length, 3);
+});
+
+test('an old delivery read cannot prompt a replacement agent', async (t) => {
+  const h = await harness(t);
+  await h.loop.dispatchOnce();
+  await h.loop.waitForTurns();
+  h.queueMessage('msg_switch', 'Only the replacement resume may include this');
+  const releaseOldRead = h.pauseNextMessageRead();
+  await h.loop.heartbeat();
+  await waitFor(
+    () => h.calls.filter((call) => call.path === '/agent/dispatches/dp_test/messages').length >= 1,
+    'old agent message read',
+  );
+  h.setRunState('parked');
+  await h.loop.heartbeat();
+  const releaseNewRead = h.pauseNextMessageRead();
+  h.wake();
+  h.setRunState('open');
+  const waking = h.loop.heartbeat();
+  await waitFor(
+    () => h.calls.filter((call) => call.path === '/agent/dispatches/dp_test/messages').length >= 2,
+    'replacement agent message read',
+  );
+  releaseOldRead();
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  releaseNewRead();
+  await waking;
+  await h.loop.waitForTurns();
+  const prompts = (await readFile(h.events, 'utf8')).trim().split('\n').map(JSON.parse);
+  const messagePrompts = prompts.filter((event) =>
+    JSON.stringify(event.prompt || []).includes('Only the replacement resume may include this'),
+  );
+  assert.equal(messagePrompts.length, 1);
+  assert.match(JSON.stringify(messagePrompts[0].prompt), /Continue run/);
+  assert.equal(h.messages[0].state, 'delivered');
+});
+
+test('a retained wake waits through a paused run before reading messages', async (t) => {
+  const h = await harness(t);
+  await h.loop.dispatchOnce();
+  await h.loop.waitForTurns();
+  h.setRunState('parked');
+  await h.loop.heartbeat();
+  h.queueMessage('msg_paused', 'Read after the pause lifts');
+  h.setResumeHeartbeatState('parked');
+  h.wake();
+  await h.loop.heartbeat();
+  assert.equal(
+    h.calls.filter((call) => call.path === '/agent/dispatches/dp_test/messages').length,
+    0,
+  );
+  const saved = JSON.parse(await readFile(join(h.root, 'workers', 'state.json'), 'utf8'));
+  assert.equal(saved.claims[0].wakePending, true);
+  h.advance(30_000);
+  await h.loop.heartbeat();
+  assert.equal(h.machineCalls.filter((call) => call.method === 'start').length, 2);
+  h.setResumeHeartbeatState('live');
+  h.setRunState('open');
+  h.advance(30_000);
+  await h.loop.heartbeat();
+  await h.loop.waitForTurns();
+  const prompts = (await readFile(h.events, 'utf8')).trim().split('\n').map(JSON.parse);
+  assert.equal(
+    prompts.filter((event) =>
+      JSON.stringify(event.prompt || []).includes('Read after the pause lifts'),
+    ).length,
+    1,
+  );
+  assert.equal(h.messages[0].state, 'delivered');
+  assert.equal(h.machineCalls.filter((call) => call.method === 'start').length, 3);
+});
+
+test('a pending read does not wake for a docket-authored message', async (t) => {
+  const h = await harness(t);
+  await h.loop.dispatchOnce();
+  await h.loop.waitForTurns();
+  h.setRunState('parked');
+  await h.loop.heartbeat();
+  h.failNextMessageRead();
+  h.wake();
+  await h.loop.heartbeat();
+  await h.loop.waitForTurns();
+  h.queueMessage('msg_docket', 'Docket system note', 'docket');
+  h.setRunState('parked');
+  await h.loop.heartbeat();
+  await h.loop.heartbeat();
+  assert.equal(h.machineCalls.filter((call) => call.method === 'start').length, 2);
+  h.queueMessage('msg_producer', 'Producer request', 'producer');
+  await h.loop.heartbeat();
+  await h.loop.waitForTurns();
   assert.equal(h.machineCalls.filter((call) => call.method === 'start').length, 3);
 });
 
