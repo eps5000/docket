@@ -126,3 +126,21 @@ it('does not let one entry cover an unrelated concurrent edit to the same source
     'No compatibility entry classifies api/a.ts',
   );
 });
+
+it('rejects two entries classifying the same source in one commit', () => {
+  const { repo, base } = fixture();
+  git(repo, 'checkout', '-qb', 'duplicate', base);
+  write(repo, 'shared/src/api/a.ts', 'export const a = 4;\n');
+  for (const name of ['first', 'second']) {
+    write(
+      repo,
+      `shared/src/api/compatibility/${name}.json`,
+      JSON.stringify({ version: 1, compatible_reason: name, sources: ['api/a.ts'] }),
+    );
+  }
+  git(repo, 'add', '.');
+  git(repo, 'commit', '-qm', 'duplicate classification');
+  expect(verifyCompatibilityChanges(repo, base)).toContain(
+    'Duplicate compatibility classification for api/a.ts',
+  );
+});
