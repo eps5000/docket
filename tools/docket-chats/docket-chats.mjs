@@ -12,9 +12,12 @@ if (!configPath) {
 const config = validateConfig(JSON.parse(await readFile(resolve(configPath), 'utf8')));
 if (process.env.DOCKET_CHATS_URL) config.baseUrl = process.env.DOCKET_CHATS_URL;
 const runner = createRunner(config);
-const workers = config.workerMode
+const workerLoop = config.workerMode
   ? (await import('./lib/workers/dispatch-loop.mjs')).createDispatchLoop(config)
   : null;
+if (workerLoop?.disabledReason)
+  process.stderr.write(`docket-workers: ${workerLoop.disabledReason}; workers disabled\n`);
+const workers = workerLoop?.disabledReason ? null : workerLoop;
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 const heartbeat = () => {
   void runner.heartbeatHostedRuns().catch(() => {});

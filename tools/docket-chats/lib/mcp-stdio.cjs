@@ -50,6 +50,10 @@ async function holdDocketStream() {
 }
 async function ensureRunSession(runId) {
   if (!workerMode || !process.env.DOCKET_URL || !runId) return;
+  if (!fs.existsSync(client.credentialPath(runId))) {
+    runIds.delete(runId);
+    return; // Let Docket give the authoritative unknown/ended-run response.
+  }
   const who = await client.call('whoami', {});
   const current = who.structuredContent?.session_id;
   if (!current) throw new Error('Docket worker session unavailable');
@@ -57,7 +61,24 @@ async function ensureRunSession(runId) {
   docketStreamAbort?.abort();
   await streamClosed;
   docketStreamLive = false;
-  await client.rebind(runId, runIds.has(runId) && current === sessionId);
+  // Rebind every held run before opening the durable stream. A recovery
+  // stream and the durable stream cannot coexist on one Docket session.
+  const held = [...new Set([...runIds, runId])];
+  let force = current === sessionId;
+  for (const heldRun of held) {
+    if (!fs.existsSync(client.credentialPath(heldRun))) {
+      runIds.delete(heldRun);
+      continue;
+    }
+    try {
+      await client.rebind(heldRun, force);
+    } catch (error) {
+      if (error.code !== 'rebind_refused') throw error;
+      runIds.delete(heldRun);
+      continue;
+    }
+    force = false;
+  }
   const rebound = await client.call('whoami', {});
   sessionId = rebound.structuredContent?.session_id;
   if (!sessionId) throw new Error('Docket worker session unavailable');
@@ -86,7 +107,18 @@ const control = createServer(async (request, response) => {
   }
   try {
     const { name, args } = JSON.parse(body);
-    if (!['claim_lead', 'heartbeat', 'release_lead'].includes(name)) throw new Error('Refused');
+    if (
+      ![
+        'claim_lead',
+        'heartbeat',
+        'park_run',
+        'finish_run',
+        'release_lead',
+        'recover_run_session',
+        'get_context',
+      ].includes(name)
+    )
+      throw new Error('Refused');
     const result = await callTool(name, args || {});
     response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(result));
   } catch {
@@ -181,7 +213,7 @@ const heartbeatMs =
     ? Number(process.env.DOCKET_CHATS_TEST_HEARTBEAT_MS)
     : 600_000;
 const timer = setInterval(() => {
-  for (const runId of runIds) void client.call('heartbeat', { run_id: runId }).catch(() => {});
+  for (const runId of runIds) void callTool('heartbeat', { run_id: runId }).catch(() => {});
 }, heartbeatMs);
 input.on('close', () => {
   clearInterval(timer);

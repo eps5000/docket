@@ -16,7 +16,21 @@ export function createDispatchLoop(options) {
   const root = (options.baseUrl || 'http://127.0.0.1:7420').replace(/\/+$/, '');
   if (!/^http:\/\/(127\.0\.0\.1|\[::1\])(?::\d+)?$/.test(root))
     throw new Error('Worker mode requires a loopback Docket URL');
-  const state = createWorkerState(options.home, options.runnerId);
+  let state;
+  try {
+    state = createWorkerState(options.home, options.runnerId);
+  } catch {
+    // A damaged custody record must never be replaced or crash chat polling.
+    return {
+      disabledReason: 'custody_state_invalid',
+      dispatchOnce: async () => false,
+      heartbeat: async () => {},
+      replay: async () => {},
+      activeCount: () => 0,
+      waitForTurns: async () => {},
+      close: async () => {},
+    };
+  }
   const runnerId = state.runnerId;
   const clock = options.clock || clockDefault;
   const fetchImpl = options.fetchImpl || fetch;
@@ -161,7 +175,7 @@ export function createDispatchLoop(options) {
       log('worker teardown failed');
     }
     try {
-      await request(path(entry.id, 'end'), entry.pendingEnd, entry.lease);
+      await endRequest(entry);
       state.delete(entry.id);
       active.delete(entry.id);
       log('worker ended');
@@ -170,6 +184,29 @@ export function createDispatchLoop(options) {
       throw error;
     }
   }
+  async function endRequest(entry) {
+    try {
+      return await request(path(entry.id, 'end'), entry.pendingEnd, entry.lease);
+    } catch (error) {
+      if (error.code !== 'conflict') throw error;
+      try {
+        const claim = await claimDispatch(entry.id);
+        if (!claim.lease_token) throw new Error('Worker claim replay is incomplete');
+        entry.lease = claim.lease_token;
+        persist(entry);
+      } catch (claimError) {
+        if (claimError.code !== 'conflict') throw claimError;
+        // Docket no longer owns this dispatch. Its end is already settled.
+        return;
+      }
+      return request(path(entry.id, 'end'), entry.pendingEnd, entry.lease);
+    }
+  }
+  const claimDispatch = (id) =>
+    request(path(id, 'claim'), {
+      runner_id: runnerId,
+      idempotency_key: `${runnerId}:${id}`,
+    });
   function observe(entry, session, update) {
     if (session !== entry.acpSessionId) return;
     if (update.text) {
@@ -276,17 +313,22 @@ export function createDispatchLoop(options) {
     await replay();
     const available = await request('/agent/dispatches/wait');
     const dispatch = available.dispatch;
-    if (!dispatch || active.has(dispatch.id) || claiming.has(dispatch.id)) return false;
+    if (
+      !dispatch ||
+      active.has(dispatch.id) ||
+      claiming.has(dispatch.id) ||
+      state.claims().some((claim) => claim.id === dispatch.id)
+    )
+      return false;
     if (!safeId.test(dispatch.id)) throw new Error('Docket returned an invalid dispatch ID');
     claiming.add(dispatch.id);
+    state.put({ id: dispatch.id, dispatch, status: 'claiming', runId: dispatch.run_id || null });
     let claim;
     try {
-      claim = await request(path(dispatch.id, 'claim'), {
-        runner_id: runnerId,
-        idempotency_key: `${runnerId}:${dispatch.id}`,
-      });
+      claim = await claimDispatch(dispatch.id);
     } catch (error) {
       claiming.delete(dispatch.id);
+      if (error.code === 'conflict') state.delete(dispatch.id);
       throw error;
     }
     if (active.has(dispatch.id)) {
@@ -339,51 +381,73 @@ export function createDispatchLoop(options) {
     if (replayed || closed) return;
     if (replaying) return replaying;
     replaying = (async () => {
+      let complete = true;
       for (const saved of state.claims()) {
         if (active.has(saved.id)) continue;
-        if (saved.pendingEnd) {
-          try {
-            await request(path(saved.id, 'end'), saved.pendingEnd, saved.lease);
+        try {
+          if (saved.pendingEnd) {
+            await endRequest(saved);
             state.delete(saved.id);
             continue;
-          } catch {
-            log('worker replay end pending');
           }
-        }
-        const claim = await request(path(saved.id, 'claim'), {
-          runner_id: runnerId,
-          idempotency_key: `${runnerId}:${saved.id}`,
-        });
-        const entry = {
-          ...saved,
-          dispatch: claim.dispatch || saved.dispatch,
-          lease: claim.lease_token,
-          machine: claim.machine || saved.machine,
-          workspace: claim.workspace || saved.workspace,
-          agent: null,
-          bridge: null,
-          adapter: machines[(claim.machine || saved.machine).kind],
-          starting: false,
-          turnRunning: false,
-          lastOutput: '',
-          lastOutputAt: null,
-        };
-        if (!entry.lease || !entry.adapter) throw new Error('Worker claim replay is incomplete');
-        active.set(entry.id, entry);
-        persist(entry);
-        if (entry.pendingEnd || entry.status !== 'parked') {
+          let claim;
           try {
-            await end(
-              entry,
-              entry.pendingEnd?.outcome || 'failed',
-              entry.pendingEnd?.reason || 'Runner restarted',
-            );
-          } catch {
-            log('worker replay end pending');
+            claim = await claimDispatch(saved.id);
+          } catch (error) {
+            if (error.code !== 'conflict') throw error;
+            state.delete(saved.id);
+            log('worker replay claim settled');
+            continue;
           }
+          const entry = {
+            ...saved,
+            dispatch: claim.dispatch || saved.dispatch,
+            lease: claim.lease_token,
+            machine: claim.machine || saved.machine,
+            workspace: claim.workspace || saved.workspace,
+            agent: null,
+            bridge: null,
+            adapter: machines[(claim.machine || saved.machine).kind],
+            starting: false,
+            turnRunning: false,
+            lastOutput: '',
+            lastOutputAt: null,
+          };
+          if (!entry.lease || !entry.adapter) throw new Error('Worker claim replay is incomplete');
+          if (entry.status !== 'claiming' && entry.runId && !entry.pendingEnd) {
+            const observed = await runState(entry);
+            if (observed === 'parked') entry.status = 'parked';
+          }
+          active.set(entry.id, entry);
+          persist(entry);
+          if (entry.status === 'claiming') {
+            const starting = launch(entry);
+            starts.add(starting);
+            try {
+              await starting;
+            } catch {
+              await end(entry, 'failed', 'Worker could not start').catch(() => {});
+            } finally {
+              entry.starting = false;
+              starts.delete(starting);
+            }
+          } else if (entry.status !== 'parked') {
+            try {
+              await end(
+                entry,
+                entry.pendingEnd?.outcome || 'failed',
+                entry.pendingEnd?.reason || 'Runner restarted',
+              );
+            } catch {
+              log('worker replay end pending');
+            }
+          }
+        } catch {
+          complete = false;
+          log('worker replay pending');
         }
       }
-      replayed = true;
+      replayed = complete;
     })().finally(() => {
       replaying = null;
     });
@@ -455,7 +519,10 @@ export function createDispatchLoop(options) {
           try {
             await starting;
           } catch {
-            await end(entry, 'failed', 'Worker could not wake').catch(() => {});
+            await teardown(entry, 'wake retry').catch(() => {});
+            entry.status = 'parked';
+            persist(entry);
+            await reportState(entry, 'parked', 'Wake retry pending').catch(() => {});
             log('worker wake failed');
           } finally {
             entry.starting = false;
@@ -477,11 +544,13 @@ export function createDispatchLoop(options) {
         else if (state === 'parked' && entry.agent) {
           try {
             await reportState(entry, 'parked', 'Run parked');
+          } catch {
+            log('worker parked state pending');
           } finally {
             await teardown(entry, 'parked');
+            entry.status = 'parked';
+            persist(entry);
           }
-          entry.status = 'parked';
-          persist(entry);
           log('worker parked');
         } else if (entry.agent) {
           await entry.bridge.call('heartbeat', { run_id: entry.runId });

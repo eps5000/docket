@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { execFile } from 'node:child_process';
@@ -35,7 +35,7 @@ async function harness(t, options = {}) {
   let failPrepare = false;
   let failTeardown = false;
   let failEnd = false;
-  let gone = false;
+  const goneIds = new Set();
   let loseClaimResponse = false;
   let failParkReport = false;
   let failBrief = false;
@@ -71,7 +71,7 @@ async function harness(t, options = {}) {
       return reply({ dispatch });
     }
     if (path.endsWith('/claim')) {
-      if (gone) return new Response('{}', { status: 409 });
+      if (goneIds.has(path.split('/')[3])) return new Response('{}', { status: 409 });
       if (loseClaimResponse) {
         loseClaimResponse = false;
         throw new Error('claim response lost');
@@ -110,7 +110,7 @@ async function harness(t, options = {}) {
       return reply({ session: { id: 'ws_test' } });
     }
     if (path.endsWith('/state') || path.endsWith('/end')) {
-      if (gone) return new Response('{}', { status: 409 });
+      if (goneIds.has(path.split('/')[3])) return new Response('{}', { status: 409 });
       if (path.endsWith('/state') && body.state === 'parked' && failParkReport) {
         failParkReport = false;
         return new Response('{}', { status: 503 });
@@ -246,10 +246,18 @@ async function harness(t, options = {}) {
     failEnd: (value) => {
       failEnd = value;
     },
-    gone: () => { gone = true; },
-    loseClaimResponse: () => { loseClaimResponse = true; },
-    failParkReport: () => { failParkReport = true; },
-    failBrief: () => { failBrief = true; },
+    gone: (id = 'dp_test') => {
+      goneIds.add(id);
+    },
+    loseClaimResponse: () => {
+      loseClaimResponse = true;
+    },
+    failParkReport: () => {
+      failParkReport = true;
+    },
+    failBrief: () => {
+      failBrief = true;
+    },
     emitOutput: (text) => updateFn?.('fake-session', { text }),
     lastAgent: () => lastAgent,
     unblockStart: () => unblockStart?.(),
@@ -324,17 +332,24 @@ test('adapter bridge contract waits for late session ID and uses only its public
       assert.equal(ready, true);
       return 'late-session';
     },
-    async ready() { ready = true; },
+    async ready() {
+      ready = true;
+    },
     async call(name, args) {
       h.bridgeCalls.push({ name, args });
       if (name === 'claim_lead') return { run_id: 'run_test' };
       if (name === 'heartbeat') return { run_state: 'live' };
       throw new Error(`unexpected bridge call ${name}`);
     },
-    async close() { closed = true; },
+    async close() {
+      closed = true;
+    },
   });
   await h.loop.dispatchOnce();
-  assert.equal(h.bridgeCalls.find((call) => call.name === 'claim_lead').args.orchestrator.session_id, 'late-session');
+  assert.equal(
+    h.bridgeCalls.find((call) => call.name === 'claim_lead').args.orchestrator.session_id,
+    'late-session',
+  );
   h.setRunState('parked');
   await h.loop.heartbeat();
   assert.equal(closed, true);
@@ -433,6 +448,27 @@ test('replay forgets a dispatch Docket already ended and continues heartbeats', 
   assert.deepEqual(saved.claims, []);
 });
 
+test('a stale replay entry does not block another parked worker', async (t) => {
+  const h = await harness(t);
+  await h.loop.dispatchOnce();
+  h.setRunState('parked');
+  await h.loop.heartbeat();
+  const file = join(h.root, 'workers', 'state.json');
+  const saved = JSON.parse(await readFile(file, 'utf8'));
+  saved.claims.push({
+    ...saved.claims[0],
+    id: 'dp_stale',
+    dispatch: { ...saved.claims[0].dispatch, id: 'dp_stale' },
+  });
+  await writeFile(file, JSON.stringify(saved));
+  h.gone('dp_stale');
+  await h.restart();
+  assert.equal(h.loop.activeCount(), 1);
+  h.wake();
+  await h.loop.heartbeat();
+  assert.equal(h.machineCalls.filter((call) => call.method === 'start').length, 2);
+});
+
 test('replay reads Docket run state before ending a session that parked while runner was away', async (t) => {
   const h = await harness(t);
   await h.loop.dispatchOnce();
@@ -485,13 +521,68 @@ test('claim intent survives a lost response and replays with the original key', 
 test('invalid custody disables only workers while chat polling continues', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'docket-invalid-custody-'));
   t.after(() => rm(root, { recursive: true, force: true }));
-  await import('node:fs/promises').then(({ mkdir }) => mkdir(join(root, 'workers')));
+  await mkdir(join(root, 'workers'));
   await writeFile(join(root, 'workers', 'state.json'), '');
-  const h = await harness(t);
-  // The worker loop itself must fail closed without crashing its caller.
-  assert.doesNotThrow(() => createDispatchLoop({
-    ...h.config, home: root,
-  }));
+  const hostKey = join(root, 'host.key');
+  const bridgePath = join(root, 'bridge.cjs');
+  const configPath = join(root, 'config.json');
+  await writeFile(hostKey, 'fake-host-key');
+  await writeFile(bridgePath, 'module.exports = () => ({ close: async () => {} });\n');
+  await writeFile(
+    configPath,
+    JSON.stringify({
+      agents: [],
+      repository: root,
+      chatsFolder: join(root, 'chats'),
+      workersFolder: join(root, 'workers'),
+      workerBranchOwner: 'eps5000',
+      workerMode: true,
+      bridgePath,
+      home: root,
+    }),
+  );
+  const seen = [];
+  let observed;
+  const chatPolled = new Promise((resolve) => {
+    observed = resolve;
+  });
+  const server = createServer((req, res) => {
+    seen.push(req.url);
+    if (req.url === '/agent/chats/turns/wait') observed();
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ turn: null, dispatch: null }));
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => server.close());
+  const child = spawn(
+    process.execPath,
+    [resolve('tools/docket-chats/docket-chats.mjs'), configPath],
+    {
+      env: {
+        ...process.env,
+        DOCKET_CHATS_URL: `http://127.0.0.1:${server.address().port}`,
+        DOCKET_SYNC_HOST_KEY_FILE: hostKey,
+      },
+      stdio: ['ignore', 'ignore', 'pipe'],
+    },
+  );
+  let stderr = '';
+  child.stderr.on('data', (bytes) => {
+    stderr += bytes.toString();
+  });
+  try {
+    await Promise.race([
+      chatPolled,
+      new Promise((_, reject) => setTimeout(() => reject(new Error('chat did not poll')), 5000)),
+    ]);
+    assert.match(stderr, /custody_state_invalid; workers disabled/);
+    assert.equal(seen.includes('/agent/dispatches/wait'), false);
+    assert.equal(await readFile(join(root, 'workers', 'state.json'), 'utf8'), '');
+  } finally {
+    child.kill('SIGTERM');
+    await once(child, 'exit');
+  }
 });
 
 test('overlapping heartbeats and a wake during closing start one agent', async (t) => {

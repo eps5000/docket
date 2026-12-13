@@ -100,12 +100,20 @@ it('worker bridge keeps a live Docket stream while its session claims a lead', a
     });
     expect(claimed.run_id).toMatch(/^run_/);
     for (const name of [
-      'heartbeat', 'park_run', 'finish_run', 'release_lead', 'recover_run_session', 'get_context',
+      'heartbeat',
+      'park_run',
+      'finish_run',
+      'release_lead',
+      'recover_run_session',
+      'get_context',
     ]) {
       await expect(bridge.call(name, { run_id: 'run_unknown' })).rejects.toThrow(
         `Docket ${name} refused`,
       );
     }
+    await expect(bridge.call('get_item', { id: 'RCP-444' })).rejects.toThrow(
+      'Worker bridge call unavailable',
+    );
     expect(
       (
         await proxyTool('park_run', {
@@ -193,6 +201,33 @@ it('worker bridge rebinds after a Docket restart before reopening its stream', a
     stdio: ['pipe', 'pipe', 'ignore'],
   });
   const initialServer = server;
+  let output = '';
+  let sequence = 1;
+  const pending = new Map<number, (reply: ProxyReply) => void>();
+  child.stdout.on('data', (chunk: Buffer) => {
+    output += chunk.toString();
+    while (output.includes('\n')) {
+      const index = output.indexOf('\n');
+      const reply = JSON.parse(output.slice(0, index)) as ProxyReply;
+      output = output.slice(index + 1);
+      pending.get(reply.id)?.(reply);
+      pending.delete(reply.id);
+    }
+  });
+  const proxyTool = (name: string, args: object) =>
+    new Promise<ProxyReply>((done, reject) => {
+      const id = ++sequence;
+      pending.set(id, done);
+      child.stdin.write(
+        JSON.stringify({
+          jsonrpc: '2.0',
+          id,
+          method: 'tools/call',
+          params: { name, arguments: args },
+        }) + '\n',
+      );
+      setTimeout(() => reject(new Error('Worker child bridge did not reply')), 5000).unref();
+    });
   try {
     child.stdin.write(
       JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {} }) + '\n',
@@ -205,20 +240,32 @@ it('worker bridge rebinds after a Docket restart before reopening its stream', a
       brief: 'Worker brief',
       orchestrator: { name: 'docket', dispatch_id: 'dp_restart', session_id: original },
     });
-    const sibling = await bridge.call('claim_lead', {
-      id: 'RCP-466',
-      agent_label: 'rcp-466-implementer',
-      brief: 'Sibling worker brief',
-      orchestrator: { name: 'docket', dispatch_id: 'dp_sibling', session_id: original },
+    const childRun = await proxyTool('start_run', {
+      id: 'RCP-465',
+      parent_run_id: claimed.run_id,
+      agent_label: 'rcp-465-child',
     });
+    expect(childRun.result?.isError).not.toBe(true);
+    const childRunId = childRun.result?.structuredContent?.run_id;
+    expect(childRunId).toMatch(/^run_/);
     (http as HttpServer).closeAllConnections();
     await new Promise<void>((done) => http.close(() => done()));
     await server.runtime.close();
     server = createTestServer({ env, dataDir: initialServer.dataDir, log: () => {} });
     http = serve({ fetch: server.app.fetch, hostname: '127.0.0.1', port });
     expect(await bridge.call('heartbeat', { run_id: claimed.run_id })).toBeTruthy();
-    expect(await bridge.call('heartbeat', { run_id: sibling.run_id })).toBeTruthy();
+    expect(await bridge.call('heartbeat', { run_id: childRunId })).toBeTruthy();
     expect(bridge.sessionId).not.toBe(original);
+    expect(
+      await bridge.call('finish_run', {
+        run_id: childRunId,
+        result: 'finished',
+        summary: 'Child done',
+      }),
+    ).toBeTruthy();
+    await expect(bridge.call('heartbeat', { run_id: childRunId })).rejects.toThrow(
+      'Docket heartbeat refused',
+    );
     await expect(bridge.call('heartbeat', { run_id: 'run_unknown' })).rejects.toThrow(
       'Docket heartbeat refused',
     );
