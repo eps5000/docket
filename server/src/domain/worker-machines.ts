@@ -33,6 +33,17 @@ type SettingsRow = {
   version: number;
 };
 
+function objectJson(value: string): Record<string, unknown> {
+  try {
+    const parsed: unknown = JSON.parse(value);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : {};
+  } catch {
+    return {};
+  }
+}
+
 function owner(w: WriteContext): void {
   if (w.actor.kind !== 'owner')
     throw new ToolError('forbidden', 'Only the owner can change worker settings or machines.');
@@ -49,13 +60,13 @@ function machineView(row: MachineRow) {
     project_key: row.project_key,
     name: row.name,
     kind: row.kind,
-    config: JSON.parse(row.config_json) as MachineInput['config'],
+    config: objectJson(row.config_json) as MachineInput['config'],
     slots: row.slots,
     sort: row.sort,
     hourly_price_usd: row.hourly_price_usd,
     weekly_cap_usd: row.weekly_cap_usd,
     state: row.state,
-    facts: JSON.parse(row.facts_json) as Record<string, unknown>,
+    facts: objectJson(row.facts_json),
     last_seen: row.last_seen,
     version: row.version,
   };
@@ -79,9 +90,9 @@ function settingsView(row: SettingsRow) {
     project_key: row.project_key,
     started_by: row.started_by,
     total_workers: row.total_workers,
-    role_agents: JSON.parse(row.role_agents_json) as Record<string, string>,
+    role_agents: objectJson(row.role_agents_json) as Record<string, string>,
     own_starts: row.own_starts,
-    remote_sign_in: JSON.parse(row.remote_sign_in_json) as Record<
+    remote_sign_in: objectJson(row.remote_sign_in_json) as Record<
       string,
       'copy_from_this_pc' | 'signed_in_on_machine'
     >,
@@ -292,9 +303,9 @@ export const workerMachinesService = {
     const count = (
       w.db.sqlite
         .prepare(
-          "SELECT count(*) AS n FROM dispatches d JOIN items i ON i.id = d.item_id WHERE i.epic_id = ? AND d.state = 'queued'",
+          "SELECT count(*) AS n FROM dispatches d JOIN items i ON i.id = d.item_id WHERE (i.epic_id = ? OR (i.id = ? AND i.type = 'Epic')) AND d.state = 'queued'",
         )
-        .get(id) as { n: number }
+        .get(id, id) as { n: number }
     ).n;
     changed(
       w,

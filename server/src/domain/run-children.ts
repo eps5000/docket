@@ -17,6 +17,31 @@ type Child = {
 const TERMINAL_STATES = new Set(['finished', 'failed', 'interrupted']);
 const ACTIVE_STATES = "('open', 'needs_input', 'parked')";
 
+/** A requested worker's queued slot belongs to its precreated child run. */
+export function endQueuedDispatchForRun(w: WriteContext, runId: string, reason: string): void {
+  const rows = w.db.sqlite
+    .prepare(
+      "SELECT d.id, d.item_id, d.project_key FROM dispatches d WHERE d.run_id = ? AND d.state = 'queued' AND d.requested_by = 'producer'",
+    )
+    .all(runId) as { id: string; item_id: string; project_key: string }[];
+  for (const row of rows) {
+    w.update('dispatches', row.id, {
+      state: 'ended',
+      ended_at: w.now,
+      end_reason: reason,
+      reason: `Run ended: ${reason}`,
+    });
+    w.event({
+      type: 'worker.updated',
+      summary: 'Requested worker dispatch ended with its run',
+      item_id: row.item_id,
+      project_key: row.project_key,
+      objects: [{ kind: 'dispatch', id: row.id }],
+      data: { dispatch: { id: row.id, item_id: row.item_id, state: 'ended' } },
+    });
+  }
+}
+
 export function endChildrenForParent(
   w: WriteContext,
   parentRunId: string,
@@ -44,6 +69,7 @@ export function endChildrenForParent(
       end_reason: childEndReason,
       summary: `Ended: parent run ${parent.id} ended (${parent.end_reason ?? 'reason unknown'})`,
     });
+    endQueuedDispatchForRun(w, child.id, childEndReason);
     w.event({
       type: 'run.ended',
       summary: `Child run ${child.label ?? child.id} interrupted because parent run ${parent.id} ended${repair ? ' (startup repair)' : ''}`,

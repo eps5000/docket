@@ -80,6 +80,27 @@ describe('DKT-446 producer requested workers', () => {
     expect(result.content[0]).toMatchObject({ text: expect.stringMatching(/lead|epic|own/i) });
   });
 
+  it('allows an item lead to request a worker on its own ticket', async () => {
+    const { db } = await setup();
+    insertItem(db, { id: 'RCP-2', status: 'ready' });
+    db.sqlite.prepare("UPDATE items SET epic_id = 'RCP-1' WHERE id = 'RCP-2'").run();
+    const lead = expectOk(
+      await h!.call('claim_lead', { id: 'RCP-2', agent_label: 'implementer' }, h!.b),
+    ).structured.run_id as string;
+    const child = expectOk(
+      await h!.call(
+        'start_run',
+        {
+          id: 'RCP-2',
+          parent_run_id: lead,
+          dispatch: 'verifier',
+        },
+        h!.b,
+      ),
+    ).structured.run_id as string;
+    expect(rows(db)).toContainEqual(expect.objectContaining({ role: 'verifier', run_id: child }));
+  });
+
   it('ends queued requested dispatches when their child or parent run ends', async () => {
     const { db, parent } = await setup();
     const child = expectOk(
@@ -104,13 +125,22 @@ describe('DKT-446 producer requested workers', () => {
     );
     const read = {
       db,
-      actor: { kind: 'owner' as const },
+      actor: { kind: 'owner' as const, client: null, label: null },
       now: h!.server.clock.now().toISOString(),
     };
     expect(dispatchesService.wait(read).dispatch).toBeNull();
     expect(readWorkers(db, h!.server.runtime.config, read.now, 'RCP').waiting).toContainEqual(
       expect.objectContaining({ item_id: 'RCP-1', reason: expect.stringMatching(/DKT-531/) }),
     );
+    const dispatchId = db.sqlite
+      .prepare("SELECT id FROM dispatches WHERE item_id = 'RCP-1'")
+      .get() as { id: string };
+    expect(() =>
+      h!.server.runtime.write.run(
+        { actor: read.actor, operation: 'test.claim-requested-dispatch', args: {} },
+        (w) => dispatchesService.claim(w, dispatchId.id, 'runner', 'request', 'host-secret'),
+      ),
+    ).toThrow(/DKT-531/);
   });
 
   it('groups an epic worker under its epic and applies the epic cap and hold', async () => {
@@ -127,6 +157,14 @@ describe('DKT-446 producer requested workers', () => {
     expect(view.groups.find((g) => g.epic_id === 'RCP-1')?.rows).toContainEqual(
       expect.objectContaining({ role: 'verifier', run_id: first }),
     );
+    h!.server.runtime.config.epicRunCap = 1;
+    const epicCap = await h!.call('start_run', {
+      id: 'RCP-1',
+      parent_run_id: parent,
+      dispatch: 'planner',
+    });
+    expect(epicCap.content[0]).toMatchObject({ text: expect.stringMatching(/free slot/i) });
+    h!.server.runtime.config.epicRunCap = 4;
     db.sqlite
       .prepare("UPDATE worker_settings SET total_workers = 1 WHERE project_key = 'RCP'")
       .run();
@@ -141,7 +179,7 @@ describe('DKT-446 producer requested workers', () => {
       .prepare("UPDATE worker_settings SET total_workers = NULL WHERE project_key = 'RCP'")
       .run();
     db.sqlite.prepare("INSERT INTO worker_epic_holds (item_id,held) VALUES ('RCP-1',1)").run();
-    const read = { db, actor: { kind: 'owner' as const }, now };
+    const read = { db, actor: { kind: 'owner' as const, client: null, label: null }, now };
     expect(dispatchesService.wait(read).dispatch).toBeNull();
   });
 

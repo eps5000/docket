@@ -91,11 +91,38 @@ describe('DKT-442 pass and Workers read', () => {
     expect(readWorkers(s.runtime.db, s.runtime.config, now, 'RCP').waiting).toContainEqual(
       expect.objectContaining({ item_id: 'RCP-2', reason: expect.stringMatching(/repair/i) }),
     );
-    const read = { db: s.runtime.db, actor: { kind: 'owner' as const }, now };
+    const read = {
+      db: s.runtime.db,
+      actor: { kind: 'owner' as const, client: null, label: null },
+      now,
+    };
     expect(() => workerMachinesService.settings(read, 'RCP')).not.toThrow();
     expect(() => workerMachinesService.machines(read, 'RCP')).not.toThrow();
+    s.runtime.db.sqlite
+      .prepare(
+        "UPDATE worker_settings SET role_agents_json = '{', remote_sign_in_json = '{' WHERE project_key = 'RCP'",
+      )
+      .run();
+    const current = workerMachinesService.settings(read, 'RCP').settings;
+    expect(current.role_agents).toEqual({});
+    const repaired = s.runtime.write.run(
+      { actor: read.actor, operation: 'test.repair-worker-settings', args: {} },
+      (w) =>
+        workerMachinesService.saveSettings(w, 'RCP', {
+          started_by: 'docket',
+          total_workers: null,
+          role_agents: { implementer: 'codex' },
+          own_starts: 'within_caps',
+          remote_sign_in: {},
+          memory_threshold_mb: null,
+          held: false,
+          expected_version: current.version,
+          idempotency_key: 'repair-settings',
+        }),
+    ).result;
+    expect(repaired.settings.role_agents).toEqual({ implementer: 'codex' });
   });
-  it('keeps dispatching other tickets when worker settings or capacity facts JSON is malformed', () => {
+  it('isolates malformed settings and resumes after capacity repair without a failed pass', () => {
     insertProject(s.runtime.db, 'DKT');
     insertItem(s.runtime.db, { id: 'DKT-1', status: 'ready' });
     insertItem(s.runtime.db, { id: 'DKT-2', status: 'ready' });
@@ -131,11 +158,11 @@ describe('DKT-442 pass and Workers read', () => {
         .prepare("SELECT count(*) AS n FROM dispatches WHERE item_id = 'RCP-2'")
         .get(),
     ).toEqual({ n: 0 });
-    expect(
-      s.runtime.db.sqlite
-        .prepare("SELECT count(*) AS n FROM dispatches WHERE item_id = 'DKT-2'")
-        .get(),
-    ).toEqual({ n: 1 });
+    expect(pass().waits).toContainEqual(
+      expect.objectContaining({ item_id: 'DKT-2', reason: 'Capacity facts need repair' }),
+    );
+    s.runtime.db.sqlite.prepare("DELETE FROM capacity_facts WHERE id = 'cf_bad'").run();
+    expect(pass().starts).toContainEqual(expect.objectContaining({ item_id: 'DKT-2' }));
     s.runtime.db.sqlite
       .prepare(
         'UPDATE worker_settings SET role_agents_json = \'{"implementer":"codex"}\' WHERE project_key = \'RCP\'',

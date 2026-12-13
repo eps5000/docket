@@ -92,7 +92,12 @@ import { pickUpPlanningRequest } from './epic-planning.js';
 import { ownerActionForWait, personWaitNextStep } from './person-wait.js';
 import { WaitReader } from './wait.js';
 import { assertDesignCleared } from './design-review.js';
-import { checkProducerClaim, setProducerGraceMs } from './epic-producer.js';
+import {
+  checkProducerClaim,
+  epicProducer,
+  normaliseLabel,
+  setProducerGraceMs,
+} from './epic-producer.js';
 import {
   assertStaleTriageAllowed,
   isClaimantRecordedProducer,
@@ -102,7 +107,7 @@ import {
 import { settleClaim } from './shared-changes.js';
 import type { InverseOp, WriteContext } from './write.js';
 import { claimBranchHint } from './project-git.js';
-import { endChildrenForParent } from './run-children.js';
+import { endChildrenForParent, endQueuedDispatchForRun } from './run-children.js';
 import { runAdmission } from './run-admission.js';
 import { matchesRunResumeDigest, runResumeDigest } from '../run-resume.js';
 import { renderTaskHandoff, taskHandoffOf } from './task-handoff.js';
@@ -301,6 +306,7 @@ export function createRunsService(deps: ServiceDeps): RunsService {
     extra: { summary?: string; error?: string; producer_hold_until?: string } = {},
   ): void {
     w.update('runs', run.id, { state, end_reason: endReason, ...extra });
+    endQueuedDispatchForRun(w, run.id, endReason);
   }
 
   /** Move an item, appending `item.status_changed`. */
@@ -1713,7 +1719,8 @@ export function createRunsService(deps: ServiceDeps): RunsService {
     startRun(w, input, resumeToken?: string) {
       assertCallerRun(w.db, w.actor, w.now);
       const item = requireItem(w.db, input.id);
-      if (item.type !== 'Epic') assertTicketStartAllowed(w.db, item, deps.config, w.now);
+      if (item.type !== 'Epic' && !input.dispatch)
+        assertTicketStartAllowed(w.db, item, deps.config, w.now);
       const parent = getRun(w.db, input.parent_run_id);
       const triage = input.triage === true;
       if (input.dispatch && triage)
@@ -1746,9 +1753,19 @@ export function createRunsService(deps: ServiceDeps): RunsService {
           !deps.liveSession(parent.session_id)?.stream_open;
         assertStaleTriageAllowed(w, item, parent, deps.config.takeoverAfterMs, sessionGone);
       }
+      const epicProducerName =
+        input.dispatch && item.epic_id ? epicProducer(w.db, item.epic_id)?.name : undefined;
+      const epicLeadRequest =
+        !!input.dispatch &&
+        !!parent &&
+        !!item.epic_id &&
+        parent.item_id === item.epic_id &&
+        !!parent.label &&
+        !!epicProducerName &&
+        normaliseLabel(parent.label) === normaliseLabel(epicProducerName);
       if (
         !parent ||
-        parent.item_id !== item.id ||
+        (parent.item_id !== item.id && !epicLeadRequest) ||
         parent.is_lead !== 1 ||
         !isRunOpen(parent.state) ||
         (leaseExpired(parent, w.now) && !triage)
@@ -1764,7 +1781,7 @@ export function createRunsService(deps: ServiceDeps): RunsService {
         if (
           parent.session_id !== w.actor.session_id ||
           !parent.session_id ||
-          activeLead(w.db, item.id)?.id !== parent.id
+          activeLead(w.db, parent.item_id)?.id !== parent.id
         )
           throw new ToolError(
             'forbidden',
@@ -1781,6 +1798,16 @@ export function createRunsService(deps: ServiceDeps): RunsService {
           throw new ToolError(
             'validation',
             'Docket composes the requested worker brief. Omit brief fields.',
+          );
+        const duplicate = w.db.sqlite
+          .prepare(
+            "SELECT id FROM dispatches WHERE item_id = ? AND role = ? AND state NOT IN ('ended','lost') ORDER BY created_at LIMIT 1",
+          )
+          .get(item.id, input.dispatch) as { id: string } | undefined;
+        if (duplicate)
+          throw new ToolError(
+            'conflict',
+            `${input.dispatch} worker already has open dispatch ${duplicate.id} on ${item.id}.`,
           );
         const state = dispatchState(w.db, deps.config, w.now);
         state.tickets = [
@@ -1825,13 +1852,55 @@ export function createRunsService(deps: ServiceDeps): RunsService {
             ...(input.head_sha ? { head_sha: input.head_sha } : {}),
           }
         : undefined;
+      const pr =
+        requested && input.dispatch === 'reviewer'
+          ? (w.db.sqlite
+              .prepare(
+                "SELECT url FROM artifacts WHERE item_id = ? AND kind = 'pr' AND state = 'open' ORDER BY created_at DESC, id DESC LIMIT 1",
+              )
+              .get(item.id) as { url: string } | undefined)
+          : undefined;
+      const implementer =
+        requested && input.dispatch === 'reviewer'
+          ? (w.db.sqlite
+              .prepare(
+                "SELECT id FROM dispatches WHERE item_id = ? AND role = 'implementer' AND state NOT IN ('ended','lost') ORDER BY created_at DESC, id DESC LIMIT 1",
+              )
+              .get(item.id) as { id: string } | undefined)
+          : undefined;
+      const planningEpic = item.type === 'Epic' ? item.id : item.epic_id;
+      const ticketsToShape =
+        requested && input.dispatch === 'planner' && planningEpic
+          ? (
+              w.db.sqlite
+                .prepare(
+                  "SELECT id FROM items WHERE epic_id = ? AND status IN ('inbox','planning') AND archived_at IS NULL ORDER BY created_at,id",
+                )
+                .all(planningEpic) as { id: string }[]
+            ).map((r) => r.id)
+          : [];
+      const planningDocuments =
+        requested && input.dispatch === 'planner'
+          ? (
+              w.db.sqlite
+                .prepare(
+                  "SELECT name FROM documents WHERE item_id = ? AND kind = 'planning' ORDER BY name",
+                )
+                .all(planningEpic ?? item.id) as { name: string }[]
+            ).map((r) => r.name)
+          : [];
       const brief = requested
         ? composeWorkerBrief({
             role: input.dispatch!,
             item: { id: item.id, title: item.title, type: item.type },
             workspace: workerWorkspace!,
             agent_label: input.agent_label ?? `${item.id.toLowerCase()}-${input.dispatch}`,
-            ...(input.dispatch === 'reviewer' ? { head_sha: input.head_sha! } : {}),
+            ...(input.dispatch === 'reviewer'
+              ? { head_sha: input.head_sha!, pr: pr?.url, implementer_dispatch_id: implementer?.id }
+              : {}),
+            ...(input.dispatch === 'planner'
+              ? { tickets_to_shape: ticketsToShape, planning_documents: planningDocuments }
+              : {}),
           } as Parameters<typeof composeWorkerBrief>[0])
         : undefined;
       const recovery = recoveryColumns(
@@ -1885,9 +1954,9 @@ export function createRunsService(deps: ServiceDeps): RunsService {
           agent: requested.agent,
           model: null,
           state: 'queued',
-          reason: requested.reason,
+          reason: 'Awaiting DKT-531 runner run adoption',
           brief_document_version_id: columns.brief_document_version_id,
-          requested_by: parent.label ?? parent.id,
+          requested_by: 'producer',
           restarts: 0,
           created_at: w.now,
           ended_at: null,
