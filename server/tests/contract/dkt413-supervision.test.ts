@@ -389,6 +389,41 @@ describe('DKT-413 worker supervision', () => {
     ).toEqual({ n: 0 });
   });
 
+  it('a late alive heartbeat cannot erase a terminal end report or hold its lead', () => {
+    worker('dp_first', { process: 'alive' });
+    server.runtime.write.run({ actor: SYSTEM_ACTOR, operation: 'test.terminal-end', args: {} }, (w) =>
+      dispatchesService.end(w, 'dp_first', token, { outcome: 'failed', reason: 'Exited' }),
+    );
+    const endedObservation = row().state_observed_at;
+    server.clock.advance(30_000);
+    heartbeat('alive', 'idle');
+    expect(row().state).toBe('ending');
+    expect(row().process_state).toBe('exited');
+    expect(row().state_observed_at).toBe(endedObservation);
+    server.clock.advance(91_000);
+    pass();
+    expect(run().state).toBe('interrupted');
+    expect(row().state).toBe('lost');
+  });
+
+  it.each([0, 30_000])(
+    'a post-end run signal %i ms later gets a finite grace without another dead report',
+    (delay) => {
+      worker('dp_first', { process: 'alive' });
+      server.runtime.write.run({ actor: SYSTEM_ACTOR, operation: 'test.terminal-end', args: {} }, (w) =>
+        dispatchesService.end(w, 'dp_first', token, { outcome: 'failed', reason: 'Exited' }),
+      );
+      server.clock.advance(delay);
+      server.runtime.services.runs.recordSignal(readContext(server.runtime.db, SYSTEM_ACTOR, now()), {
+        run_id: 'run_worker', kind: 'session', session_id: null,
+      });
+      server.clock.advance(121_000);
+      pass();
+      expect(run().state).toBe('interrupted');
+      expect(row().state).toBe('lost');
+    },
+  );
+
   it('times lost grace from receipt, not a backdated state observation', () => {
     worker('dp_first', { process: 'alive' });
     heartbeat('exited', 'running');
@@ -493,6 +528,28 @@ describe('DKT-413 worker supervision', () => {
     pass();
     expect(row().state).toBe('working');
   });
+
+  it.each(['parked', 'waiting'] as const)(
+    'restarts the working silence clock after %s resumes',
+    (pausedState) => {
+      worker('dp_first', { process: 'alive' });
+      server.runtime.write.run({ actor: SYSTEM_ACTOR, operation: 'test.pause-worker', args: {} }, (w) =>
+        dispatchesService.state(w, 'dp_first', token, pausedState),
+      );
+      if (pausedState === 'parked')
+        sql().prepare("UPDATE runs SET state = 'parked' WHERE id = 'run_worker'").run();
+      server.clock.advance(31 * 60_000);
+      heartbeat('alive', pausedState === 'parked' ? 'parked' : 'running');
+      if (pausedState === 'parked')
+        sql().prepare("UPDATE runs SET state = 'open' WHERE id = 'run_worker'").run();
+      server.runtime.write.run({ actor: SYSTEM_ACTOR, operation: 'test.resume-worker', args: {} }, (w) =>
+        dispatchesService.state(w, 'dp_first', token, 'working'),
+      );
+      pass();
+      expect(row().state).toBe('working');
+      expect(events('worker.updated').filter((event) => event.summary.includes('stalled'))).toHaveLength(0);
+    },
+  );
 
   it('does not flag an exited process as merely stalled while lost grace is open', () => {
     worker('dp_first', { process: 'alive' });
