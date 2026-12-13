@@ -260,27 +260,39 @@ app.onRequest(methods.agent.session.prompt, async ({ params, client }) => {
       content: { type: 'text', text: 'world' },
     },
   });
+  if (mode === 'no-usage') return { stopReason: 'end_turn' };
   await client.notify(methods.client.session.update, {
     sessionId: params.sessionId,
     update: {
       sessionUpdate: 'usage_update',
       used: 20,
       size: 100,
-      cost: {
-        amount: process.env.FAKE_ACP_COST_FILE
-          ? (() => {
-              const path = process.env.FAKE_ACP_COST_FILE;
-              const next = (existsSync(path) ? Number(readFileSync(path, 'utf8')) : 0) + 0.02;
-              writeFileSync(path, String(next));
-              return next;
-            })()
-          : loaded && process.env.FAKE_ACP_REPLAY_ON_LOAD === '1'
-            ? 0.04
-            : 0.02,
-        currency: 'USD',
-      },
+      ...(mode === 'no-cost'
+        ? {}
+        : {
+            cost: {
+              amount: process.env.FAKE_ACP_COST_FILE
+                ? process.env.FAKE_ACP_AMOUNT_FILE
+                  ? Number(readFileSync(process.env.FAKE_ACP_AMOUNT_FILE, 'utf8'))
+                  : (() => {
+                      const path = process.env.FAKE_ACP_COST_FILE;
+                      const next =
+                        (existsSync(path) ? Number(readFileSync(path, 'utf8')) : 0) + 0.02;
+                      writeFileSync(path, String(next));
+                      return next;
+                    })()
+                : loaded && process.env.FAKE_ACP_REPLAY_ON_LOAD === '1'
+                  ? 0.04
+                  : 0.02,
+              currency: 'USD',
+            },
+          }),
     },
   });
+  if (mode === 'cost-limit') {
+    const fixture = JSON.parse(readFileSync(process.env.FAKE_ACP_LIMIT_FIXTURE, 'utf8'));
+    throw new RequestError(fixture.code, fixture.message, fixture.data);
+  }
   if (mode === 'crash') process.exit(8);
   if (mode === 'signal') process.kill(process.pid, 'SIGTERM');
   if (mode === 'stop-error') return { stopReason: 'error' };

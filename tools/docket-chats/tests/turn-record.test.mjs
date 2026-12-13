@@ -7,10 +7,11 @@ import { createRunner } from '../lib/runner.mjs';
 
 const fixture = resolve('tools/docket-chats/tests/fake-agent.mjs');
 
-async function harness(t, agentModes = { Primary: 'ok' }, fallback = []) {
+async function harness(t, agentModes = { Primary: 'ok' }, fallback = [], options = {}) {
   const root = await mkdtemp(join(tmpdir(), 'docket-turn-record-'));
   const events = join(root, 'events.jsonl');
   const costFile = join(root, 'cost');
+  const amountFile = (name) => join(root, `${name}-amount`);
   const turns = [];
   const sessions = [];
   const finishes = [];
@@ -78,12 +79,14 @@ async function harness(t, agentModes = { Primary: 'ok' }, fallback = []) {
         name,
         command: process.execPath,
         args: [fixture],
+        ...(options.resetCostAgents?.includes(name) && { cost_resets_on_process_start: true }),
         env: {
           FAKE_AGENT_EVENTS: events,
           FAKE_AGENT_NAME: name,
           FAKE_ACP_MODE: mode,
           FAKE_ACP_COST_FILE: costFile,
-          ...(mode === 'limit' && {
+          ...(options.amountMode && { FAKE_ACP_AMOUNT_FILE: amountFile(name) }),
+          ...(['limit', 'cost-limit'].includes(mode) && {
             FAKE_ACP_LIMIT_FIXTURE: resolve('tools/docket-chats/tests/fixtures/limits/claude.json'),
           }),
           ...(mode === 'turn-usage' && {
@@ -112,7 +115,19 @@ async function harness(t, agentModes = { Primary: 'ok' }, fallback = []) {
       },
     });
   t.after(() => rm(root, { recursive: true, force: true }));
-  return { root, events, costFile, clock, addTurn, makeRunner, sessions, finishes, outputs, logs };
+  return {
+    root,
+    events,
+    costFile,
+    amountFile,
+    clock,
+    addTurn,
+    makeRunner,
+    sessions,
+    finishes,
+    outputs,
+    logs,
+  };
 }
 
 test('a restarted agent cost counter starts a new baseline, without changing earlier turns', async (t) => {
@@ -198,3 +213,49 @@ test('a failed turn logs the stage that failed once', async (t) => {
   assert.equal(h.logs.length, 1);
   assert.match(h.logs[0], /agent_start/);
 });
+
+test('a marked agent starts its cost total at zero after a process restart', async (t) => {
+  const h = await harness(t, { Primary: 'ok' }, [], {
+    amountMode: true,
+    resetCostAgents: ['Primary'],
+  });
+  await writeFile(h.amountFile('Primary'), '0.02');
+  h.addTurn('ct_1');
+  let runner = h.makeRunner();
+  await runner.runOnce();
+  await runner.close();
+  await writeFile(h.amountFile('Primary'), '0.30');
+  h.addTurn('ct_2');
+  runner = h.makeRunner();
+  await runner.runOnce();
+  await runner.close();
+  assert.deepEqual(
+    h.finishes.map((finish) => finish.cost_usd),
+    [0.02, 0.3],
+  );
+});
+
+for (const [backupMode, backupCost] of [
+  ['no-usage', 0],
+  ['no-cost', 0],
+  ['ok', 0.2],
+]) {
+  test(`a limited attempt's cost is retained when fallback reports ${backupMode}`, async (t) => {
+    const modes = { Primary: 'ok', Backup: backupMode };
+    const h = await harness(t, modes, ['Backup'], { amountMode: true });
+    await writeFile(h.amountFile('Primary'), '3.00');
+    await writeFile(h.amountFile('Backup'), String(backupCost));
+    h.addTurn('ct_1');
+    let runner = h.makeRunner();
+    await runner.runOnce();
+    await runner.close();
+    modes.Primary = 'cost-limit';
+    await writeFile(h.amountFile('Primary'), '3.10');
+    h.addTurn('ct_2');
+    runner = h.makeRunner();
+    await runner.runOnce();
+    await runner.close();
+    assert.equal(h.finishes[1].outcome, 'ok');
+    assert.ok(Math.abs(h.finishes[1].cost_usd - (0.1 + backupCost)) < 1e-9);
+  });
+}
