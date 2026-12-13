@@ -1794,7 +1794,8 @@ export const CROSS_PROJECT_OWNER_CANDIDATES_SQL = `WITH candidates(item_id) AS (
 )
 SELECT i.* FROM candidates c JOIN items i ON i.id = c.item_id
   JOIN projects p ON p.key = i.project_key
-  WHERE i.project_key <> ? AND i.archived_at IS NULL AND p.deleted_at IS NULL`;
+  WHERE i.project_key <> ? AND i.status NOT IN ('done', 'canceled')
+    AND i.archived_at IS NULL AND p.deleted_at IS NULL`;
 
 export function createViewsService(
   deps: ServiceDeps,
@@ -1874,7 +1875,11 @@ export function createViewsService(
 
   function attention(s: Pick<Scoped, 'db' | 'items'>) {
     const ids = [...s.items.keys()];
-    return { packets: openPackets(s.db, ids), questions: openQuestions(s.db, ids) };
+    const openIds = ids.filter((id) => {
+      const item = s.items.get(id)!;
+      return item.status !== 'done' && item.status !== 'canceled' && item.archived_at === null;
+    });
+    return { packets: openPackets(s.db, ids), questions: openQuestions(s.db, openIds) };
   }
 
   function forYouRows(

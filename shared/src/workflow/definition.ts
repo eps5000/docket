@@ -79,7 +79,7 @@ const planningExited = any(
  */
 export const DOCKET_DEFAULT: WorkflowDefinition = {
   id: 'docket-default',
-  version: 19,
+  version: 20,
   switches: { review_env: 'merge', promote_command: null, smoke_command: null },
   epic: [
     {
@@ -376,12 +376,15 @@ export const DOCKET_DEFAULT: WorkflowDefinition = {
       substatus: 'delivered',
       status: 'done',
       phase: 'closed',
-      when: all(
-        'reached_review_env',
-        'agent_checks_evidenced',
-        'no_undecided_human_review',
-        not('open_current_packet'),
-        any(not('checkpoint_named'), 'checkpoint_decided'),
+      when: any(
+        'item_done',
+        all(
+          'reached_review_env',
+          'agent_checks_evidenced',
+          'no_undecided_human_review',
+          not('open_current_packet'),
+          any(not('checkpoint_named'), 'checkpoint_decided'),
+        ),
       ),
       next_owner: null,
       next_action: null,
@@ -551,12 +554,15 @@ export const DOCKET_DEFAULT: WorkflowDefinition = {
       substatus: 'delivered',
       status: 'done',
       phase: 'closed',
-      when: all(
-        'reached_review_env',
-        'agent_checks_evidenced',
-        'no_undecided_human_review',
-        not('open_current_packet'),
-        any(not('checkpoint_named'), 'checkpoint_decided'),
+      when: any(
+        'item_done',
+        all(
+          'reached_review_env',
+          'agent_checks_evidenced',
+          'no_undecided_human_review',
+          not('open_current_packet'),
+          any(not('checkpoint_named'), 'checkpoint_decided'),
+        ),
       ),
       next_owner: null,
       next_action: null,
