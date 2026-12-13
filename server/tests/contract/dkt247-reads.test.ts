@@ -476,6 +476,7 @@ describe('DKT-247 workflow state reads', () => {
         facts: {
           ...original.facts,
           item_canceled: false,
+          item_done: false,
           lead_active: false,
           run_parked: false,
           owner_question_open: false,
@@ -530,10 +531,10 @@ describe('DKT-247 workflow state reads', () => {
     expect(spy).toHaveBeenCalledTimes(1);
     spy.mockRestore();
     expect(item.workflow_state).toMatchObject({
-      definition: { id: 'docket-default', version: 19 },
+      definition: { id: 'docket-default', version: 20 },
     });
     expect(context.workflow_state).toMatchObject({
-      definition: { id: 'docket-default', version: 19 },
+      definition: { id: 'docket-default', version: 20 },
     });
   });
 

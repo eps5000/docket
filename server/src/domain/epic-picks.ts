@@ -43,7 +43,7 @@ interface Node {
   priority: number;
   epic_id: string | null;
   archived_at: string | null;
-  type_info: string | null;
+  type_info?: string | null;
 }
 
 const isOpen = (status: Status) => (OPEN_STATUSES as readonly string[]).includes(status);
@@ -60,19 +60,31 @@ export class EpicGraph {
 
   constructor(
     db: Db,
-    readonly index: BlockIndex,
+    public index: BlockIndex,
+    source?: Iterable<Node>,
   ) {
-    for (const n of db.sqlite
-      .prepare(
-        `SELECT i.id, i.project_key, i.type, i.title, i.status, i.priority, i.epic_id, i.archived_at, i.type_info
+    const nodes =
+      source ??
+      (db.sqlite
+        .prepare(
+          `SELECT i.id, i.project_key, i.type, i.title, i.status, i.priority, i.epic_id, i.archived_at, i.type_info
          FROM items i JOIN projects p ON p.key = i.project_key WHERE p.deleted_at IS NULL`,
-      )
-      .all() as Node[]) {
+        )
+        .all() as Node[]);
+    for (const n of nodes) {
       this.nodes.set(n.id, n);
       if (n.type === 'Epic' || !n.epic_id) continue;
       if (n.status !== 'canceled') push(this.members, n.epic_id, n.id);
       if (isOpen(n.status) && n.archived_at === null) push(this.openTickets, n.epic_id, n.id);
     }
+  }
+
+  /** Reuse revision-stable nodes while recomputing time-sensitive blocker chains. */
+  forRead(index: BlockIndex): this {
+    this.index = index;
+    this.memo.clear();
+    this.waitedOnBy = null;
+    return this;
   }
 
   /** The epic's open, non-archived tickets. */
@@ -192,14 +204,32 @@ function push<K, V>(map: Map<K, V[]>, key: K, value: V): void {
  * What each of these epics waits on, for the indicator on epic cards and the
  * epic page. Only open epics with open tickets have an entry.
  */
+const globalEpicGraphCache = new WeakMap<
+  Db,
+  { changes: number; dataVersion: number; graph: EpicGraph }
+>();
+
+function globalEpicGraph(db: Db, index: BlockIndex): EpicGraph {
+  const changes = (db.sqlite.prepare('SELECT total_changes() AS n').get() as { n: number }).n;
+  const dataVersion = db.sqlite.pragma('data_version', { simple: true }) as number;
+  const cached = globalEpicGraphCache.get(db);
+  if (cached?.changes === changes && cached.dataVersion === dataVersion) {
+    return cached.graph.forRead(index);
+  }
+  const graph = new EpicGraph(db, index);
+  globalEpicGraphCache.set(db, { changes, dataVersion, graph });
+  return graph;
+}
+
 export function epicWaits(
   db: Db,
   index: BlockIndex,
   epics: readonly string[],
+  nodes?: Iterable<Node>,
 ): Map<string, EpicWait[]> {
   const out = new Map<string, EpicWait[]>();
   if (epics.length === 0) return out;
-  const graph = new EpicGraph(db, index);
+  const graph = nodes ? new EpicGraph(db, index, nodes) : globalEpicGraph(db, index);
   for (const id of epics) {
     const n = graph.nodes.get(id);
     if (!n || !isOpen(n.status) || graph.tickets(id).length === 0) continue;

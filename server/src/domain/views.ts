@@ -173,7 +173,6 @@ import { postmortemOf } from './postmortem.js';
 import { ticketActuals } from './ticket-actuals.js';
 import { epicPlanningOf } from './epic-planning.js';
 import { explainIdle, idleDay, idleTickets } from './idle.js';
-import { reportedBranches } from './radar.js';
 import { producersByItem, storedActivity, storedStatusUpdate } from './run-activity.js';
 import { WaitReader, openWaitFlags, verifiedLiveDispatch, waitCoordinator } from './wait.js';
 import { UNDO_WINDOW_MS } from './undo.js';
@@ -1203,6 +1202,25 @@ function problemsOf({
   const push = (p: Problem) => list.push({ p, holds: holds(p.item_id) });
   const title = (id: string) => items.get(id)?.title ?? null;
   const sql = s.db.sqlite;
+  const activeBranches = (item: ItemRow): number => {
+    const raw = (item as ItemRow & { branches?: string | null }).branches;
+    if (!raw) return 0;
+    try {
+      const parsed: unknown = JSON.parse(raw);
+      return Array.isArray(parsed)
+        ? parsed.filter(
+            (branch) =>
+              branch &&
+              typeof branch === 'object' &&
+              typeof branch.name === 'string' &&
+              typeof branch.at === 'string' &&
+              !branch.removed,
+          ).length
+        : 0;
+    } catch {
+      return 0;
+    }
+  };
 
   const githubTrouble = githubSyncTrouble(s.db, now, s.inScope);
   if (githubTrouble) {
@@ -1279,7 +1297,11 @@ function problemsOf({
   }
   // Decision 41: a run silent only because Docket restarted is its agent's, within the grace.
   const restart = staleRuns.length
-    ? (sql.prepare("SELECT max(at) AS at FROM events WHERE type = 'service.restarted'").get() as {
+    ? (sql
+        .prepare(
+          "SELECT max(at) AS at FROM events INDEXED BY events_item_type_seq WHERE item_id IS NULL AND type = 'service.restarted'",
+        )
+        .get() as {
         at: string | null;
       })
     : null;
@@ -1495,7 +1517,7 @@ function problemsOf({
         explanation: explainIdle({
           item: item.id,
           since: t.since,
-          branches: reportedBranches(s.db, item.id).length,
+          branches: activeBranches(item),
         }),
       });
     }
@@ -1798,7 +1820,8 @@ export const CROSS_PROJECT_OWNER_CANDIDATES_SQL = `WITH candidates(item_id) AS (
 )
 SELECT i.* FROM candidates c JOIN items i ON i.id = c.item_id
   JOIN projects p ON p.key = i.project_key
-  WHERE i.project_key <> ? AND i.archived_at IS NULL AND p.deleted_at IS NULL`;
+  WHERE i.project_key <> ? AND i.status NOT IN ('done', 'canceled')
+    AND i.archived_at IS NULL AND p.deleted_at IS NULL`;
 
 export function createViewsService(
   deps: ServiceDeps,
@@ -1878,7 +1901,11 @@ export function createViewsService(
 
   function attention(s: Pick<Scoped, 'db' | 'items'>) {
     const ids = [...s.items.keys()];
-    return { packets: openPackets(s.db, ids), questions: openQuestions(s.db, ids) };
+    const openIds = ids.filter((id) => {
+      const item = s.items.get(id)!;
+      return item.status !== 'done' && item.status !== 'canceled' && item.archived_at === null;
+    });
+    return { packets: openPackets(s.db, ids), questions: openQuestions(s.db, openIds) };
   }
 
   function forYouRows(
@@ -2133,7 +2160,12 @@ export function createViewsService(
   /** Agent problems agents are still handling: in their grace period, with a lead (decision 37). */
   const handledByAgents = (p: Problem) => p.explanation?.who === 'agent' && !p.reached_you;
 
-  function needsYou(r: ReadContext, scope: Scope, workflowStates = true): NeedsYouResponse {
+  function needsYou(
+    r: ReadContext,
+    scope: Scope,
+    workflowStates = true,
+    advisory = true,
+  ): NeedsYouResponse {
     const { s, runs, deferred, shared, all } = problemSet(r, scope, undefined, true);
     const outside =
       scope === 'all'
@@ -2267,11 +2299,9 @@ export function createViewsService(
     const states = workflowStates ? new Map([...planningStates, ...otherStates]) : new Map();
     // DKT-301: the one advisory suggestion for this scope, from the S2 selector. It is
     // read after routing and added last, so it can never enter an owner action or a count.
-    const next_to_start = readRoadmap(
-      r,
-      { project: scope, limit: 1, candidate_limit: 1 },
-      deps.config,
-    ).next_to_start;
+    const next_to_start = advisory
+      ? readRoadmap(r, { project: scope, limit: 1, candidate_limit: 1 }, deps.config).next_to_start
+      : undefined;
     const production = productionPending(r.db, scope, APP_VERSION, r.now);
     const productionActions: NonNullable<NeedsYouResponse['owner_actions']> =
       production.projects.map((group) => ({
@@ -2322,7 +2352,7 @@ export function createViewsService(
       problems: view.problems.filter((problem) => problem.kind !== 'stalled_chain'),
       agent_problems: view.agent_problems?.filter((problem) => problem.kind !== 'stalled_chain'),
       acknowledged: view.acknowledged?.filter((problem) => problem.kind !== 'stalled_chain'),
-      next_to_start,
+      ...(advisory ? { next_to_start } : {}),
       owner_actions: [
         ...(routed.owner_actions ?? []).map((row) => ({
           ...row,
@@ -2448,7 +2478,10 @@ export function createViewsService(
         brief_by: l.brief_by,
         brief_at: l.brief_at,
       }));
-      const view = needsYou(r, 'all');
+      // Counts come from the same owner routing as Needs You. Its advisory
+      // roadmap suggestion and page-only workflow decorations do not affect
+      // the badge, so bootstrap skips them on the first page load.
+      const view = needsYou(r, 'all', false, false);
       return {
         server_version: APP_VERSION,
         web_bundle_id: readWebBundleId(),
@@ -2600,6 +2633,7 @@ export function createViewsService(
       // Decision 57: an open blocker is Queued, Blocked or Held, by the one classification.
       const kinds = waitKindsOf(r.db, s.now, s.index, deps.config);
       kinds.reader.primeLeads([...s.items.keys()]);
+      kinds.primeWorkFacts();
       // Decision 48: Ready, split into what can start and what waits, and on what.
       const ready = readyStates(
         r.db,
@@ -2860,6 +2894,9 @@ export function createViewsService(
         r.db,
         s.index,
         epicRows.map((e) => e.id),
+        // Project-scoped rows omit external blocker epics and their open tickets.
+        // Keep the global graph for that scope; all-project Work reuses its rows.
+        input.scope === 'all' ? s.items.values() : undefined,
       );
       const headlines = epicHeadlines(
         r,
