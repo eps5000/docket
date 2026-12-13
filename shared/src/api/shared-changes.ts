@@ -296,6 +296,7 @@ export const createSharedPartBody = input({
   kind: sharedPartKindSchema.optional(),
   paths: sharedPartPaths.optional(),
   single_writer: z.boolean().optional(),
+  append_only: z.boolean().optional(),
   note: text(LIMITS.shared_part_note).optional(),
 }).superRefine((v, ctx) => {
   if (v.kind !== undefined && !v.key.startsWith(`${v.kind}:`)) {
@@ -308,11 +309,12 @@ export type SharedPartResult = z.infer<typeof sharedPartResult>;
 // ---- PATCH /api/shared-parts/:id ----
 
 export const sharedPartParams = input({ id: objectId });
-const PART_PATCH_FIELDS = ['paths', 'single_writer', 'note', 'archived'] as const;
+const PART_PATCH_FIELDS = ['paths', 'single_writer', 'append_only', 'note', 'archived'] as const;
 export const patchSharedPartBody = input({
   expected_version: expectedVersion,
   paths: sharedPartPaths.optional(),
   single_writer: z.boolean().optional(),
+  append_only: z.boolean().optional(),
   /** `null` clears it. */
   note: text(LIMITS.shared_part_note).nullable().optional(),
   /** True archives the part (the owner's remove); false restores it. */

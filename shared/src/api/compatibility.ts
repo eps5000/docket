@@ -242,7 +242,13 @@ export const API_COMPATIBILITY_HISTORY: readonly {
   },
   {
     version: 1,
-    digest: 'b2055d03b15562491e2c736e52b4a432639dc2564339292291ad78fa42acab2e',
+    digest: '99b3e449f1684d68c99dcdbb0a08d26fa6e7d5dd85ae0a83b585d97b26831376',
+    compatible_reason:
+      'DKT-463 adds an append-only flag to shared-part reads and optional owner create/update inputs, combined with DKT-445 and DKT-486 on main. Existing clients ignore the flag; the server refuses bare or non-add declarations only for parts the owner marks append-only.',
+  },
+  {
+    version: 1,
+    digest: '8e3839124e80a3e75c6dd6ab5ea32bfafaa576787579e92751cf718ae395617b',
     compatible_reason:
       'DKT-507 adds optional customization metadata to the Agent files list response. Older clients ignore it; newer clients can still render a response from an older server without it.',
   },

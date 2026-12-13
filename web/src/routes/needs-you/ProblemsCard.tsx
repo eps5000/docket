@@ -233,6 +233,12 @@ export const PROBLEM_ROWS: Record<
     tone: 'warn',
     actions: [],
   },
+  append_only_bare: {
+    help: 'problems.append_only_bare',
+    icon: 'warning',
+    tone: 'warn',
+    actions: [{ label: 'Open', kind: 'link', to: onBanner('details'), banner: true }],
+  },
   // Decision 62: In progress, but nobody has worked on it for days. *Decide…* (IdleActions)
   // moves it, cancels it or clears its branches; *Open* lands on its banner.
   idle_ticket: {
