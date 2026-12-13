@@ -1,6 +1,8 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import type { EpicRollup, EpicRollupRow, Problem } from '@docket/shared';
-import { buildEpicHeadlineRows } from '../../src/domain/epic-headline-rows.js';
+import { buildEpicHeadlineRows, epicHeadlineRows } from '../../src/domain/epic-headline-rows.js';
+import { BlockIndex } from '../../src/domain/model.js';
+import { addProject, declareNone, forceStatus, startDomain, type Domain } from '../us1-helpers.js';
 
 const kinds = [
   'question',
@@ -114,7 +116,7 @@ describe('DKT-498 epic owner rows', () => {
       { id: 'p1', item_id: 'TST-1', reason: source.rows[0]!.text, acknowledged: false },
       { id: 'p2', item_id: 'TST-2', reason: source.rows[1]!.text, acknowledged: false },
       { id: 'p3', item_id: 'TST-2', reason: 'Already handled', acknowledged: true },
-    ] as Problem[];
+    ] as unknown as Problem[];
     const result = buildEpicHeadlineRows({
       epicId: 'TST-100',
       rollup: source,
@@ -132,5 +134,84 @@ describe('DKT-498 epic owner rows', () => {
     });
     expect(empty.counts).toEqual({ later: 0, problems: 0, waiting_epics: 0 });
     expect(empty.entries).toEqual({ later: [], problems: [], waiting_epics: [] });
+  });
+});
+
+describe('DKT-498 epic page adapter', () => {
+  let d: Domain | undefined;
+  afterEach(async () => {
+    await d?.cleanup();
+  });
+
+  it('uses live roll-up facts without changing roll-up, problems, or Needs you', () => {
+    d = startDomain({ seed: false });
+    addProject(d, 'TST');
+    const actor = d.agent('codex', { label: 'fixture-producer' });
+    const epic = d.write(actor, (w, s) =>
+      s.items.create(w, {
+        project: 'TST',
+        type: 'Epic',
+        title: 'Owner overview',
+        priority: 2,
+        status: 'planning',
+        acceptance: ['The fixture is complete'],
+      }),
+    ).id;
+    declareNone(d, epic);
+    forceStatus(d, epic, 'ready');
+    const child = d.write(actor, (w, s) =>
+      s.items.create(w, {
+        project: 'TST',
+        type: 'Task',
+        title: 'Choose the route',
+        priority: 2,
+        status: 'planning',
+        acceptance: ['The fixture is complete'],
+        epic,
+      }),
+    ).id;
+    declareNone(d, child);
+    forceStatus(d, child, 'ready');
+    const now = d.clock.now().toISOString();
+    d.sql
+      .prepare(
+        'INSERT INTO questions (id,item_id,text,asked_by,created_at,updated_at) VALUES (?,?,?,?,?,?)',
+      )
+      .run('q_headline_rows', child, 'Which route?', 'codex', now, now);
+
+    const needsBefore = d.services.views.needsYou(d.read(), { scope: 'TST' });
+    const detail = d.services.views.itemDetail(d.read(), { id: epic });
+    expect(detail.rollup?.rows).toEqual([
+      expect.objectContaining({
+        kind: 'question',
+        item_id: child,
+        text: 'Which route?',
+        action_label: 'Answer',
+        action_href: `/items/${child}`,
+      }),
+    ]);
+    expect(detail.rollup?.counts.question).toBe(1);
+    expect(detail.problems).toEqual([]);
+    const rows = epicHeadlineRows(
+      d.read(),
+      epic,
+      detail.rollup!,
+      [],
+      new BlockIndex(d.server.runtime.db),
+    );
+    expect(rows.owner_rows).toEqual([
+      {
+        target: child,
+        text: 'Which route?',
+        action: { label: 'Answer', href: `/items/${child}` },
+        tickets: 1,
+      },
+    ]);
+    expect(d.services.views.itemDetail(d.read(), { id: epic }).rollup).toEqual(detail.rollup);
+    expect(d.services.views.itemDetail(d.read(), { id: epic }).problems).toEqual(detail.problems);
+    const needsAfter = d.services.views.needsYou(d.read(), { scope: 'TST' });
+    expect(needsAfter.for_you_now).toEqual(needsBefore.for_you_now);
+    expect(needsAfter.owner_actions).toEqual(needsBefore.owner_actions);
+    expect(needsAfter.for_you_now.length).toBe(needsBefore.for_you_now.length);
   });
 });

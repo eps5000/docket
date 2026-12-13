@@ -3267,7 +3267,6 @@ export function createViewsService(
       const waitReasons =
         row.type === 'Epic' ? epicWaitReasons(r, [row.id]).get(row.id) : undefined;
       const headline = row.type === 'Epic' ? epicHeadlines(r, [row.id]).get(row.id) : undefined;
-      const headlineRows = row.type === 'Epic' ? epicHeadlineRows(r, row.id) : undefined;
       const answer = row.type === 'Epic' ? latestAnswer(r.db, row.id) : undefined;
       const questionDocuments =
         row.type === 'Epic' && question && !question.answered_at
@@ -3296,26 +3295,22 @@ export function createViewsService(
         r.now,
         deps.config,
       );
+      const rollup = rollupScope
+        ? rollupFor(
+            epicRollups(rollupScope.s, deps.config, rollupScope.all, row.id, pageStates, childRows),
+            row.id,
+          )
+        : undefined;
+      const headlineRows =
+        row.type === 'Epic' && rollupScope && rollup
+          ? epicHeadlineRows(r, row.id, rollup, rollupScope.all, rollupScope.s.index)
+          : undefined;
       return {
         item,
         ...(headline ? { headline: { ...headline, ...headlineRows } } : {}),
         ...(answer ? { latest_answer: answer } : {}),
         ...(questionDocuments ? { documents: [...questionDocuments] } : {}),
-        ...(rollupScope
-          ? {
-              rollup: rollupFor(
-                epicRollups(
-                  rollupScope.s,
-                  deps.config,
-                  rollupScope.all,
-                  row.id,
-                  pageStates,
-                  childRows,
-                ),
-                row.id,
-              ),
-            }
-          : {}),
+        ...(rollup ? { rollup } : {}),
         owner_done,
         children: children.map((child) => ({
           ...child,
