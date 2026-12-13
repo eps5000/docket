@@ -163,7 +163,13 @@ function readableChat(
 }
 
 type RunnerRow = { runner_version: string; agents_json: string; last_seen_at: string };
-type RunnerAgent = { name: string; state: string; version?: string | null; project_key?: string };
+type RunnerAgent = {
+  name: string;
+  state: string;
+  version?: string | null;
+  reason?: string;
+  project_key?: string;
+};
 const RUNNER_LIVE_MS = 150_000; // The host reports once a minute.
 /** A heartbeat is advisory until it is live and still matches this project's settings. */
 export function workingChatAgents(
@@ -201,7 +207,7 @@ export function workingChatAgents(
     working: new Set(
       live
         ? agents
-            .filter((agent) => agent.state === 'configured' || agent.state === 'ready')
+            .filter((agent) => ['configured', 'ready', 'auth_unknown'].includes(agent.state))
             .map((agent) => agent.name)
         : [],
     ),

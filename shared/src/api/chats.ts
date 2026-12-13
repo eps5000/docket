@@ -120,6 +120,7 @@ const runnerSchema = z.object({
     z.object({
       name: z.string(),
       state: z.string(),
+      reason: z.string().max(160).optional(),
       version: z.string().nullable().optional(),
       starts: z.boolean().optional(),
       signed_in: z.boolean().nullable().optional(),

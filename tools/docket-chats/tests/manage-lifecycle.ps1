@@ -59,4 +59,19 @@ $configBefore = Get-Content -LiteralPath $defaultConfig -Raw
 $result = @(Invoke-Manage)
 if ($result[-1] -ne 0) { throw "Repeat default install failed: $($result -join ' ')" }
 if ((Get-Content -LiteralPath $defaultConfig -Raw) -ne $configBefore) { throw 'Existing default config changed.' }
+$legacy = Get-Content -LiteralPath $defaultConfig -Raw | ConvertFrom-Json
+$legacy.agents[1] = [pscustomobject]@{ name='Codex'; command='npx'; args=@('-y', '@agentclientprotocol/codex-acp@2.14.0') }
+[IO.File]::WriteAllText($defaultConfig, ($legacy | ConvertTo-Json -Depth 8), (New-Object Text.UTF8Encoding($false)))
+$result = @(Invoke-Manage)
+if ($result[-1] -ne 0) { throw "Legacy preset install failed: $($result -join ' ')" }
+$migrated = Get-Content -LiteralPath $defaultConfig -Raw | ConvertFrom-Json
+if ($migrated.agents[1].args[1] -ne '@agentclientprotocol/codex-acp@2.12.0') { throw 'Shipped Codex preset was not migrated.' }
+if ($migrated.agents[1].tested_node_min -ne '22.12.0') { throw 'Migrated Codex preset lacks its tested Node minimum.' }
+if ($result[0] -notmatch 'Codex.*2\.14\.0.*2\.12\.0') { throw 'Install did not report the Codex preset migration.' }
+$migrated.agents[1] = [pscustomobject]@{ name='Codex'; command='npx'; args=@('-y', '@agentclientprotocol/codex-acp@2.14.0', '--owner-choice') }
+[IO.File]::WriteAllText($defaultConfig, ($migrated | ConvertTo-Json -Depth 8), (New-Object Text.UTF8Encoding($false)))
+$customBefore = Get-Content -LiteralPath $defaultConfig -Raw
+$result = @(Invoke-Manage)
+if ($result[-1] -ne 0) { throw "Custom preset install failed: $($result -join ' ')" }
+if ((Get-Content -LiteralPath $defaultConfig -Raw) -ne $customBefore) { throw 'Owner-customized Codex entry changed.' }
 Write-Output 'PROVEN: install, repeat install, remove with fake task scheduler.'

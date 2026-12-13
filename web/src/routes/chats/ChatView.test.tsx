@@ -1004,7 +1004,7 @@ it('lists working agents and changes an existing chat through a guarded owner ro
       version: 'test',
       last_seen_at: new Date().toISOString(),
       agents: [
-        { name: 'codex', state: 'configured' },
+        { name: 'codex', state: 'auth_unknown' },
         { name: 'claude', state: 'signed_out' },
       ],
     },

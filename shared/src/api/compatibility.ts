@@ -212,7 +212,13 @@ export const API_COMPATIBILITY_HISTORY: readonly {
   },
   {
     version: 1,
-    digest: '13f6ccfcc957ac552b39ee5766cd479ffe16d17db6f63feda3b5dbc39950e597',
+    digest: '57bdd98c2016470494d28380de31724af0071d31e2b44cf59c3c3817240ef426',
+    compatible_reason:
+      'DKT-485 adds an optional bounded startup reason to chat runner agents. Older runners omit it and older clients ignore it; existing chat settings and selection fields retain their meaning.',
+  },
+  {
+    version: 1,
+    digest: '46fe53585bc4e546719b5ce63e3e4ed67bfc42fef265d6003b310a029f7fb3c6',
     compatible_reason:
       'DKT-486 adds bounded owner message bodies to the host chat claim response. Existing host and owner request shapes retain their meaning; older runners ignore the additive field.',
   },

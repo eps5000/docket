@@ -446,6 +446,7 @@ test('startup, auth and crash errors have plain outcomes and no message logging'
         mode === 'auth' ? 'signed_out' : mode === 'crash' ? 'interrupted' : 'failed',
       );
       assert.ok(typeof finish.reason === 'string' && !finish.reason.includes('private'));
+      if (mode === 'auth') assert.equal(finish.reason, 'Agent sign-in is required');
       assert.ok(!h.posts.some((p) => p.log?.includes('private owner message')));
     });
   }
