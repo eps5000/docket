@@ -9,6 +9,7 @@ import { projectGit } from './project-git.js';
 import { suggestedBranch } from './git-naming.js';
 
 const LEASE_MS = 10 * 60_000;
+const IDLE_PROMPT = 'Your turn ended. Finish the run, park it with what you wait for, or continue.';
 type Dispatch = {
   id: string;
   project_key: string;
@@ -20,6 +21,7 @@ type Dispatch = {
   agent: string | null;
   model: string | null;
   state: string;
+  restarts: number;
   reason: string;
   brief_document_version_id: string | null;
   runner_id: string | null;
@@ -75,6 +77,7 @@ function view(row: Dispatch) {
     model: row.model,
     brief_document_version_id: row.brief_document_version_id,
     state: row.state,
+    restarts: row.restarts,
     reason: row.reason,
     version: row.version,
     lease_until: row.lease_until,
@@ -141,10 +144,31 @@ function workspace(r: ReadContext, row: Dispatch) {
     .prepare('SELECT main_branch FROM projects WHERE key = ?')
     .get(row.project_key) as { main_branch: string };
   const git = projectGit(r.db, row.project_key);
+  let branchHint = suggestedBranch(row.item_id, item.title);
+  if (row.restarts > 0) {
+    const prior = r.db.sqlite
+      .prepare(
+        `SELECT run.workspace FROM dispatches previous
+         JOIN runs run ON run.id = previous.run_id
+         WHERE previous.item_id = ? AND previous.role = ? AND previous.state = 'lost'
+           AND previous.restarts = ?
+         ORDER BY previous.ended_at DESC,previous.id DESC LIMIT 1`,
+      )
+      .get(row.item_id, row.role, row.restarts - 1) as { workspace: string | null } | undefined;
+    let saved: { branch?: string } | null = null;
+    try {
+      saved = prior?.workspace ? (JSON.parse(prior.workspace) as { branch?: string }) : null;
+    } catch {
+      // A damaged workspace cannot authorize a new branch for a takeover.
+    }
+    if (!saved?.branch)
+      throw new ToolError('conflict', 'The lost worker has no verified branch to resume.');
+    branchHint = saved.branch;
+  }
   return {
     repository: git.github_repo,
     base_ref: `origin/${project.main_branch}`,
-    branch_hint: suggestedBranch(row.item_id, item.title),
+    branch_hint: branchHint,
     branch_rule: git.branch_rule,
   };
 }
@@ -238,7 +262,7 @@ export const dispatchesService = {
     token: string,
     next: string,
     reason?: string,
-    observedAt?: string,
+    _observedAt?: string,
   ) {
     const before = active(w, id, token);
     const allowed: Record<string, string[]> = {
@@ -255,7 +279,9 @@ export const dispatchesService = {
     w.update('dispatches', id, {
       state: next,
       reason: reason ?? before.reason,
-      state_observed_at: laterOrNow(observedAt, w.now),
+      // Loss grace starts when the server receives the state report. A host
+      // timestamp can describe an older observation but cannot age the proof.
+      state_observed_at: w.now,
     });
     const after = dispatch(read(w), id);
     changed(w, before, after, 'Runner reported worker state');
@@ -363,6 +389,11 @@ export const dispatchesService = {
   ) {
     const before = active(w, id, token);
     const endedAt = laterOrNow(input.observed_at, w.now);
+    const run = before.run_id
+      ? (w.db.sqlite.prepare('SELECT state FROM runs WHERE id = ?').get(before.run_id) as
+          { state: string } | undefined)
+      : undefined;
+    const needsGrace = run && ['open', 'needs_input'].includes(run.state);
     const session = w.db.sqlite
       .prepare(
         'SELECT id FROM worker_sessions WHERE dispatch_id = ? AND ended_at IS NULL ORDER BY started_at DESC LIMIT 1',
@@ -375,19 +406,21 @@ export const dispatchesService = {
         usage_json: input.usage ? JSON.stringify(input.usage) : null,
       });
     w.update('dispatches', id, {
-      state: 'ended',
+      state: needsGrace ? 'ending' : 'ended',
       end_reason: w.maskAgentText(input.reason),
       end_outcome: input.outcome,
-      ended_at: endedAt,
+      ended_at: needsGrace ? null : endedAt,
       cost_usd: input.cost_usd ?? null,
-      lease_until: endedAt,
+      lease_until: needsGrace ? before.lease_until : endedAt,
+      process_state: needsGrace ? 'exited' : before.process_state,
+      state_observed_at: needsGrace ? w.now : before.state_observed_at,
     });
     const after = dispatch(read(w), id);
     changed(w, before, after, 'Runner ended dispatch');
     return {
       dispatch: view(after),
       cleanup_state: after.box_name && after.box_state !== 'deleted' ? 'pending' : 'none',
-      restarts: 0,
+      restarts: before.restarts,
     };
   },
   heartbeat(
@@ -428,27 +461,115 @@ export const dispatchesService = {
     });
     const workers = input.workers.map((observation) => {
       try {
-        const before = claimed(read(w), observation.dispatch_id, observation.lease_token, true);
-        if (before.runner_id !== input.runner_id)
-          throw new ToolError('forbidden', 'This runner does not hold the dispatch.');
-        const until = new Date(Date.parse(w.now) + LEASE_MS).toISOString();
-        w.update('dispatches', before.id, {
-          process_state: observation.process_state,
-          turn_state: observation.turn_state,
-          last_output:
-            observation.last_output === undefined
-              ? before.last_output
-              : sanitizeAgentText(observation.last_output, (value) => w.maskAgentText(value)),
-          last_output_at: observation.last_output_at
-            ? laterOrNow(observation.last_output_at, w.now)
-            : before.last_output_at,
-          last_write_at: observation.last_write_at
+        // A refused worker must not leave its row half updated while other
+        // workers in the same heartbeat remain accepted.
+        return w.db.sqlite.transaction(() => {
+          const before = claimed(read(w), observation.dispatch_id, observation.lease_token, true);
+          if (before.runner_id !== input.runner_id)
+            throw new ToolError('forbidden', 'This runner does not hold the dispatch.');
+          // /end is terminal evidence. A late host heartbeat cannot revive its
+          // process observation, restart loss grace, or renew its claim.
+          if (before.end_outcome !== null)
+            return { dispatch_id: before.id, accepted: true, lease_until: before.lease_until };
+          const until = new Date(Date.parse(w.now) + LEASE_MS).toISOString();
+          const hostWrite = observation.last_write_at
             ? laterOrNow(observation.last_write_at, w.now)
-            : before.last_write_at,
-          lease_until: until,
-        });
-        changed(w, before, dispatch(read(w), before.id), 'Runner reported worker heartbeat');
-        return { dispatch_id: before.id, accepted: true, lease_until: until };
+            : null;
+          w.update('dispatches', before.id, {
+            state:
+              before.state === 'stalled' &&
+              before.turn_state === 'idle' &&
+              observation.turn_state === 'running'
+                ? 'working'
+                : before.state,
+            process_state: observation.process_state,
+            turn_state: observation.turn_state,
+            state_observed_at:
+              before.process_state !== observation.process_state ||
+              (before.state === 'stalled' &&
+                before.turn_state === 'idle' &&
+                observation.turn_state === 'running') ||
+              ((observation.process_state === 'exited' ||
+                observation.process_state === 'unreachable') &&
+                before.run_id &&
+                !!w.db.sqlite
+                  .prepare('SELECT 1 FROM runs WHERE id = ? AND last_signal_at >= ?')
+                  .get(before.run_id, before.state_observed_at)) ||
+              !before.state_observed_at
+                ? w.now
+                : before.state_observed_at,
+            last_output:
+              observation.last_output === undefined
+                ? before.last_output
+                : sanitizeAgentText(observation.last_output, (value) => w.maskAgentText(value)),
+            last_output_at: observation.last_output_at
+              ? laterOrNow(observation.last_output_at, w.now)
+              : observation.last_output === undefined
+                ? before.last_output_at
+                : w.now,
+            last_write_at:
+              hostWrite && (!before.last_write_at || hostWrite > before.last_write_at)
+                ? hostWrite
+                : before.last_write_at,
+            lease_until: until,
+          });
+          changed(w, before, dispatch(read(w), before.id), 'Runner reported worker heartbeat');
+          if (
+            observation.process_state === 'alive' &&
+            observation.turn_state === 'idle' &&
+            before.turn_state !== 'idle' &&
+            before.state !== 'parked' &&
+            before.state !== 'ending' &&
+            before.run_id
+          ) {
+            const run = w.db.sqlite
+              .prepare('SELECT state FROM runs WHERE id = ?')
+              .get(before.run_id) as { state: string } | undefined;
+            if (run && ['open', 'needs_input'].includes(run.state)) {
+              const prior = w.db.sqlite
+                .prepare(
+                  "SELECT 1 FROM worker_messages WHERE dispatch_id = ? AND `from` = 'docket' AND body = ? LIMIT 1",
+                )
+                .get(before.id, IDLE_PROMPT);
+              if (!prior) {
+                const messageId = newId('wm');
+                w.insert('worker_messages', {
+                  id: messageId,
+                  dispatch_id: before.id,
+                  from: 'docket',
+                  body: IDLE_PROMPT,
+                  state: 'queued',
+                  created_at: w.now,
+                });
+                w.event({
+                  type: 'worker.updated',
+                  summary: 'Docket prompted the worker after its turn ended without finish or park',
+                  item_id: before.item_id,
+                  project_key: before.project_key,
+                  objects: [{ kind: 'dispatch', id: before.id }],
+                  data: { dispatch: { id: before.id, idle_prompt: messageId } },
+                });
+              } else if (before.state !== 'stalled') {
+                w.update('dispatches', before.id, {
+                  state: 'stalled',
+                  reason: 'Turn ended again without finish or park',
+                });
+                w.event({
+                  type: 'worker.updated',
+                  summary: `Worker stalled on ${before.item_id}: a second turn ended without finish or park`,
+                  item_id: before.item_id,
+                  project_key: before.project_key,
+                  objects: [{ kind: 'dispatch', id: before.id }],
+                  data: {
+                    dispatch: { id: before.id, state: 'stalled' },
+                    wake_reason: 'worker_stalled',
+                  },
+                });
+              }
+            }
+          }
+          return { dispatch_id: before.id, accepted: true, lease_until: until };
+        })();
       } catch (error) {
         if (!(error instanceof ToolError)) throw error;
         return { dispatch_id: observation.dispatch_id, accepted: false, code: error.code };

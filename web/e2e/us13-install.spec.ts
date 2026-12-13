@@ -45,6 +45,7 @@ import {
   useSeededContainer,
 } from './fixtures/index';
 import { CONTAINER } from './fixtures/container';
+import { repoInstallFileCount, workerReferenceNames } from './fixtures/shipped-agent-files';
 
 useSeededContainer();
 
@@ -233,14 +234,9 @@ test.describe('Install and check (US13)', () => {
       'docket-review-packet',
       'docket-worker',
     ]);
-    expect(sh(`ls ${REPO}/.claude/skills/docket-worker/references`).trim().split('\n')).toEqual([
-      'asking.md',
-      'exit-reports.md',
-      'shared-parts.md',
-      'status-moves.md',
-      'ticket-types.md',
-      'waiting.md',
-    ]);
+    expect(sh(`ls ${REPO}/.claude/skills/docket-worker/references`).trim().split('\n')).toEqual(
+      workerReferenceNames,
+    );
     await d.getByRole('button', { name: 'Done' }).click();
     await expect(d).toBeHidden();
   });
@@ -254,9 +250,7 @@ test.describe('Install and check (US13)', () => {
     await expect(row).toHaveAttribute('data-method', 'push');
     await expect(row).toContainText('Claude Code');
     await expect(row).toContainText('Recipe App’s repo');
-    // The repo-shipped MCP bridge adds one file to the installed bundle; DKT-399 adds three
-    // docket-coordinator references.
-    await expect(row).toContainText('48 files');
+    await expect(row).toContainText(`${repoInstallFileCount} files`);
     await row.getByRole('button', { name: 'Versions sent' }).click();
     await expect(row.locator('[data-sent="skill:docket-worker"]')).toContainText(
       'Docket’s version v1',

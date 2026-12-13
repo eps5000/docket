@@ -36,6 +36,7 @@ import {
   useSeededContainer,
 } from './fixtures/index';
 import { CONTAINER } from './fixtures/container';
+import { defaultAgentFileRows } from './fixtures/shipped-agent-files';
 
 useSeededContainer();
 
@@ -150,9 +151,8 @@ test.describe('Agent files (US13)', () => {
     await expect(page.getByRole('button', { name: /user-wide/i })).toHaveCount(0);
 
     const table = page.getByRole('table', { name: 'Default agent files' });
-    // Seven skills, their 34 references (including DKT-82's six planning files and DKT-399's three
-    // coordinator files), the AGENTS.md block and the onboarding guide (B30), plus the header row.
-    await expect(table.getByRole('row')).toHaveCount(44);
+    // Every shipped default, including new references, plus the header row.
+    await expect(table.getByRole('row')).toHaveCount(defaultAgentFileRows);
     await expect(fileRow(page, 'skill:docket-planner--third-party-notices')).toBeVisible();
     // A reference is listed right after its skill, named by its path.
     const ref = fileRow(page, 'skill:docket-worker--exit-reports');
