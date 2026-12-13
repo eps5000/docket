@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
+import { connect } from 'node:net';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -74,4 +75,21 @@ test('remote proxy exits and drops its key when SSH stdio closes', async (t) => 
   ]);
   assert.equal(result, 'exited');
   await assert.rejects(fetch(`http://127.0.0.1:${port}/private/mcp`));
+});
+
+test('malformed Trailer header cannot crash the remote proxy', async (t) => {
+  const { child, port } = await proxy(t, (_request, response) => response.writeHead(200).end());
+  await new Promise((resolve) => {
+    const socket = connect(port, '127.0.0.1');
+    socket.on('connect', () =>
+      socket.write(
+        'GET /private/mcp HTTP/1.1\r\nHost: 127.0.0.1\r\nTrailer: X-Extra\r\nContent-Length: 0\r\nConnection: close\r\n\r\n',
+      ),
+    );
+    socket.on('error', resolve);
+    socket.on('close', resolve);
+  });
+  await new Promise((done) => setTimeout(done, 100));
+  assert.equal(child.exitCode, null, 'a malformed request must not kill the proxy');
+  assert.equal((await fetch(`http://127.0.0.1:${port}/private/mcp`)).status, 200);
 });
