@@ -139,12 +139,26 @@ afterEach(async () => server.cleanup());
 describe('DKT-413 worker supervision', () => {
   it('keeps a live box start past two minutes but ends one still unreachable after forty minutes', () => {
     worker('dp_first', { state: 'starting' });
+    sql()
+      .prepare(
+        "INSERT INTO worker_machines (id,name,kind,state,sort) VALUES ('wm_box','Box','box','ready',1)",
+      )
+      .run();
+    sql().prepare("UPDATE dispatches SET machine_id = 'wm_box' WHERE id = 'dp_first'").run();
     sql().prepare("UPDATE dispatches SET run_id = NULL WHERE id = 'dp_first'").run();
     heartbeat('unreachable', 'parked');
     server.clock.advance(121_000);
     pass();
     expect(row().state).toBe('starting');
     server.clock.advance(40 * 60_000);
+    pass();
+    expect(row().state).toBe('lost');
+  });
+  it('review 12: a local start that is unreachable is lost after two minutes', () => {
+    worker('dp_first', { state: 'starting' });
+    sql().prepare("UPDATE dispatches SET run_id = NULL WHERE id = 'dp_first'").run();
+    heartbeat('unreachable', 'parked');
+    server.clock.advance(121_000);
     pass();
     expect(row().state).toBe('lost');
   });

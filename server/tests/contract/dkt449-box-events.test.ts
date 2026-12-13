@@ -380,4 +380,102 @@ describe('DKT-449 box host contract', () => {
       409,
     );
   });
+
+  it('review 10: deleted boxes cannot bypass the cap through a direct report or parked-to-working state', async () => {
+    server.runtime.db.sqlite
+      .prepare("UPDATE worker_machines SET slots = 1 WHERE id = 'wm_box'")
+      .run();
+    const first = await claim();
+    expect((await reportDeleted(first)).status).toBe(200);
+    expect((await post('/agent/dispatches/dp_box/state', { state: 'parked' }, first)).status).toBe(
+      200,
+    );
+    server.runtime.db.sqlite
+      .prepare(
+        "INSERT INTO worker_machines (id,name,kind,config_json,slots,sort,hourly_price_usd) VALUES ('wm_box2','Box 2','box',?,1,1,0.24)",
+      )
+      .run(
+        JSON.stringify({
+          provider: 'fake',
+          create: ['fake'],
+          reach: ['fake'],
+          list: ['fake'],
+          delete: ['fake'],
+        }),
+      );
+    insertItem(server.runtime.db, { id: 'RCP-2', status: 'ready' });
+    server.runtime.db.sqlite
+      .prepare(
+        "INSERT INTO dispatches (id,project_key,item_id,role,machine_id,agent,state,reason,requested_by,created_at) VALUES ('dp_second','RCP','RCP-2','implementer','wm_box2','codex','queued','Ready','docket',?)",
+      )
+      .run(server.clock.now().toISOString());
+    expect((await post('/agent/dispatches/dp_second/claim', { runner_id: 'other' })).status).toBe(
+      200,
+    );
+    expect((await post('/agent/dispatches/dp_box/state', { state: 'working' }, first)).status).toBe(
+      409,
+    );
+    for (const event of ['created', 'reachable', 'setup', 'failed']) {
+      const response = await post('/agent/boxes/events', {
+        dispatch_id: 'dp_box',
+        lease_token: first,
+        box_name: 'docket-dp--box',
+        provider: 'fake',
+        event,
+      });
+      expect(response.status, event).toBe(409);
+      server.runtime.db.sqlite
+        .prepare("UPDATE dispatches SET box_state = 'deleted' WHERE id = 'dp_box'")
+        .run();
+    }
+  });
+
+  it('review 11: wake clears the old observed time before an absent reserved box is deleted', async () => {
+    const lease = await claim();
+    expect(
+      (
+        await post('/agent/boxes/events', {
+          dispatch_id: 'dp_box',
+          lease_token: lease,
+          box_name: 'docket-dp--box',
+          provider: 'fake',
+          event: 'created',
+          observed_at: '2026-12-13T10:00:00.000Z',
+        })
+      ).status,
+    ).toBe(200);
+    expect((await reportDeleted(lease, 'dp_box', 1)).status).toBe(200);
+    expect((await post('/agent/dispatches/dp_box/state', { state: 'parked' }, lease)).status).toBe(
+      200,
+    );
+    expect(
+      (await post('/agent/dispatches/dp_box/state', { state: 'starting' }, lease)).status,
+    ).toBe(200);
+    expect(
+      server.runtime.db.sqlite
+        .prepare("SELECT box_observed_at FROM dispatches WHERE id = 'dp_box'")
+        .get(),
+    ).toMatchObject({ box_observed_at: null });
+    server.clock.current = new Date('2026-12-13T18:00:00.000Z');
+    server.runtime.db.sqlite
+      .prepare("UPDATE dispatches SET lease_until = '2026-12-13T19:00:00.000Z' WHERE id = 'dp_box'")
+      .run();
+    expect(
+      (
+        await post('/agent/boxes/events', {
+          dispatch_id: 'dp_box',
+          lease_token: lease,
+          box_name: 'docket-dp--box',
+          provider: 'fake',
+          event: 'deleted',
+          observed_at: '2026-12-13T18:00:00.000Z',
+        })
+      ).status,
+    ).toBe(200);
+    expect(
+      server.runtime.db.sqlite
+        .prepare("SELECT box_hours,cost_usd FROM dispatches WHERE id = 'dp_box'")
+        .get(),
+    ).toMatchObject({ box_hours: 1, cost_usd: 0.24 });
+  });
 });
