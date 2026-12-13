@@ -18,6 +18,14 @@ const fakeAgent = resolve('tools/docket-chats/tests/fake-agent.mjs');
 const token = 'a'.repeat(64);
 const exec = promisify(execFile);
 
+async function waitFor(predicate, label) {
+  const deadline = Date.now() + 5000;
+  while (!predicate()) {
+    if (Date.now() >= deadline) throw new Error(`Timed out waiting for ${label}`);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+}
+
 async function harness(t, options = {}) {
   const root = await mkdtemp(join(tmpdir(), 'docket-workers-'));
   const events = join(root, 'events.jsonl');
@@ -44,6 +52,8 @@ async function harness(t, options = {}) {
   let failBrief = false;
   let failNextMessageRead = false;
   let failNextMessageAck = false;
+  let messageReadGate = null;
+  let messageAckGate = null;
   let loseNextBeatResponse = false;
   let lostBeat = null;
   let heartbeatResponseGate = null;
@@ -121,6 +131,11 @@ async function harness(t, options = {}) {
     }
     if (path === '/agent/dispatches/dp_test/messages') {
       if (new URL(url).searchParams.has('ack')) {
+        if (messageAckGate) {
+          const gate = messageAckGate;
+          messageAckGate = null;
+          await gate;
+        }
         if (failNextMessageAck) {
           failNextMessageAck = false;
           return new Response('{}', { status: 503 });
@@ -130,6 +145,10 @@ async function harness(t, options = {}) {
       } else if (failNextMessageRead) {
         failNextMessageRead = false;
         return new Response('{}', { status: 503 });
+      } else if (messageReadGate) {
+        const gate = messageReadGate;
+        messageReadGate = null;
+        await gate;
       }
       return reply({ messages: messages.filter((message) => message.state === 'queued') });
     }
@@ -393,6 +412,20 @@ async function harness(t, options = {}) {
     },
     failNextMessageAck: () => {
       failNextMessageAck = true;
+    },
+    pauseNextMessageRead() {
+      let release;
+      messageReadGate = new Promise((resolve) => {
+        release = resolve;
+      });
+      return release;
+    },
+    pauseNextMessageAck() {
+      let release;
+      messageAckGate = new Promise((resolve) => {
+        release = resolve;
+      });
+      return release;
     },
     loseNextBeatResponse: () => {
       loseNextBeatResponse = true;
@@ -736,6 +769,94 @@ test('a successful later message read clears the wake before another park', asyn
   );
 });
 
+test('a paused message read preserves both messages when the run parks during the read', async (t) => {
+  const h = await harness(t);
+  await h.loop.dispatchOnce();
+  await h.loop.waitForTurns();
+  h.setRunState('parked');
+  await h.loop.heartbeat();
+  h.queueMessage('msg_first', 'First saved wake message');
+  h.queueMessage('msg_second', 'Second saved wake message');
+  h.failNextMessageRead();
+  h.wake();
+  await h.loop.heartbeat();
+  await h.loop.waitForTurns();
+  h.setRunState('open');
+  const releaseRead = h.pauseNextMessageRead();
+  await h.loop.heartbeat();
+  await waitFor(
+    () =>
+      h.calls.filter((call) => call.path === '/agent/dispatches/dp_test/messages' && !call.body)
+        .length >= 2,
+    'second message read',
+  );
+  h.setRunState('parked');
+  await h.loop.heartbeat();
+  releaseRead();
+  await h.loop.waitForTurns();
+  h.setRunState('open');
+  await h.loop.heartbeat();
+  await h.loop.waitForTurns();
+  const prompts = (await readFile(h.events, 'utf8')).trim().split('\n').map(JSON.parse);
+  for (const body of ['First saved wake message', 'Second saved wake message'])
+    assert.equal(
+      prompts.filter((event) => JSON.stringify(event.prompt || []).includes(body)).length,
+      1,
+    );
+  assert.equal(h.machineCalls.filter((call) => call.method === 'start').length, 3);
+});
+
+test('a park between two queued messages preserves the second without repeating the first', async (t) => {
+  const h = await harness(t);
+  await h.loop.dispatchOnce();
+  await h.loop.waitForTurns();
+  h.setRunState('parked');
+  await h.loop.heartbeat();
+  h.queueMessage('msg_first', 'First split wake message');
+  h.queueMessage('msg_second', 'Second split wake message');
+  h.failNextMessageRead();
+  h.wake();
+  await h.loop.heartbeat();
+  await h.loop.waitForTurns();
+  h.setRunState('open');
+  const releaseAck = h.pauseNextMessageAck();
+  await h.loop.heartbeat();
+  await waitFor(
+    () => h.calls.filter((call) => call.path === '/agent/dispatches/dp_test/messages').length >= 3,
+    'first message acknowledgment',
+  );
+  h.setRunState('parked');
+  await h.loop.heartbeat();
+  releaseAck();
+  await h.loop.waitForTurns();
+  h.setRunState('open');
+  await h.loop.heartbeat();
+  await h.loop.waitForTurns();
+  const prompts = (await readFile(h.events, 'utf8')).trim().split('\n').map(JSON.parse);
+  for (const body of ['First split wake message', 'Second split wake message'])
+    assert.equal(
+      prompts.filter((event) => JSON.stringify(event.prompt || []).includes(body)).length,
+      1,
+    );
+  assert.equal(h.machineCalls.filter((call) => call.method === 'start').length, 3);
+});
+
+test('a failed read on a resume-only wake does not restart a parked worker again', async (t) => {
+  const h = await harness(t);
+  await h.loop.dispatchOnce();
+  await h.loop.waitForTurns();
+  h.setRunState('parked');
+  await h.loop.heartbeat();
+  h.failNextMessageRead();
+  h.wake();
+  await h.loop.heartbeat();
+  await h.loop.waitForTurns();
+  h.setRunState('parked');
+  await h.loop.heartbeat();
+  await h.loop.heartbeat();
+  assert.equal(h.machineCalls.filter((call) => call.method === 'start').length, 2);
+});
+
 test('a lost heartbeat response replays its wake instruction on the same request key', async (t) => {
   const h = await harness(t);
   assert.equal(await h.loop.dispatchOnce(), true);
@@ -791,12 +912,16 @@ test('an in-flight replay preserves a wake saved while its claim was pending', a
   h.loseClaimResponse();
   const releaseResponse = h.pauseNextHeartbeatResponse();
   const waking = h.loop.heartbeat();
-  while (h.calls.filter((call) => call.path === '/agent/workers/heartbeat').length < 3)
-    await new Promise((resolve) => setTimeout(resolve, 5));
+  await waitFor(
+    () => h.calls.filter((call) => call.path === '/agent/workers/heartbeat').length >= 3,
+    'heartbeat replay',
+  );
   const [releaseClaim] = h.pauseClaimResponses(1);
   const replaying = h.loop.replay();
-  while (h.calls.filter((call) => call.path.endsWith('/claim')).length < 4)
-    await new Promise((resolve) => setTimeout(resolve, 5));
+  await waitFor(
+    () => h.calls.filter((call) => call.path.endsWith('/claim')).length >= 4,
+    'claim replay',
+  );
   releaseResponse();
   await waking;
   let saved = JSON.parse(await readFile(join(h.root, 'workers', 'state.json'), 'utf8'));
@@ -1038,8 +1163,10 @@ test('the first wake saves retry intent before bridge rebind', async (t) => {
   h.pauseNextStart();
   h.wake();
   const waking = h.loop.heartbeat();
-  while (h.machineCalls.filter((call) => call.method === 'start').length < 2)
-    await new Promise((resolve) => setTimeout(resolve, 5));
+  await waitFor(
+    () => h.machineCalls.filter((call) => call.method === 'start').length >= 2,
+    'wake start',
+  );
   const saved = JSON.parse(await readFile(join(h.root, 'workers', 'state.json'), 'utf8'));
   h.unblockNextStart();
   await waking;
@@ -1089,13 +1216,17 @@ test('a failed claim during replay remains retryable after replay completes', as
   const releaseWait = h.pauseNextWait();
   h.loseAndRequeueClaim();
   const first = h.loop.dispatchOnce();
-  while (!h.calls.some((call) => call.path === '/agent/dispatches/wait'))
-    await new Promise((resolve) => setTimeout(resolve, 5));
+  await waitFor(
+    () => h.calls.some((call) => call.path === '/agent/dispatches/wait'),
+    'dispatch wait',
+  );
   h.failEnd(false);
   const releaseEnd = h.pauseNextEnd();
   const beat = h.loop.heartbeat();
-  while (h.calls.filter((call) => call.path === '/agent/dispatches/dp_pending/end').length < 2)
-    await new Promise((resolve) => setTimeout(resolve, 5));
+  await waitFor(
+    () => h.calls.filter((call) => call.path === '/agent/dispatches/dp_pending/end').length >= 2,
+    'pending end',
+  );
   releaseWait();
   await assert.rejects(first, /claim response lost/);
   releaseEnd();
@@ -1109,8 +1240,10 @@ test('overlapping heartbeat does not replay an in-flight host claim into two age
   const h = await harness(t, { pendingEndReplay: true });
   const release = h.pauseClaimResponses(2);
   const first = h.loop.dispatchOnce();
-  while (h.calls.filter((call) => call.path === '/agent/dispatches/dp_test/claim').length < 1)
-    await new Promise((resolve) => setTimeout(resolve, 5));
+  await waitFor(
+    () => h.calls.filter((call) => call.path === '/agent/dispatches/dp_test/claim').length >= 1,
+    'dispatch claim',
+  );
   const beat = h.loop.heartbeat();
   let beatDone = false;
   void beat.finally(() => {
@@ -1217,8 +1350,7 @@ test('overlapping heartbeats and a wake during closing start one agent', async (
   h.setRunState('parked');
   h.pauseNextTeardown();
   const closing = h.loop.heartbeat();
-  while (!h.machineCalls.some((call) => call.method === 'teardown'))
-    await new Promise((resolve) => setTimeout(resolve, 5));
+  await waitFor(() => h.machineCalls.some((call) => call.method === 'teardown'), 'worker teardown');
   h.wake();
   const first = h.loop.heartbeat();
   h.unblockNextTeardown();
@@ -1368,8 +1500,7 @@ test('ending after park calls adapter teardown again for parked machine resource
 test('closing during a worker start waits for and tears down that agent', async (t) => {
   const h = await harness(t, { pauseStart: true });
   const starting = h.loop.dispatchOnce();
-  while (!h.machineCalls.some((call) => call.method === 'start'))
-    await new Promise((resolve) => setTimeout(resolve, 5));
+  await waitFor(() => h.machineCalls.some((call) => call.method === 'start'), 'worker start');
   const closing = h.loop.close();
   h.unblockStart();
   await Promise.allSettled([starting, closing]);
