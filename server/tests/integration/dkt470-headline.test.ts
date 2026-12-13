@@ -149,7 +149,7 @@ describe('DKT-490 epic headline from live records', () => {
       text: `Starts after ${first} and ${second} are live.`,
     });
     expect(after?.action).toBeUndefined();
-    expect(headline(first)).toMatchObject({ verdict: 'needs_you', state: 'accepted' });
+    expect(headline(first)).toMatchObject({ verdict: 'agents_on_it', state: 'golive', detail: '' });
   });
 
   it('terminates at a canceled epic, across projects, and at a loop', () => {

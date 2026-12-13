@@ -148,6 +148,30 @@ describe('DKT-538 record-specific headline values', () => {
     expect(headline(id).state).toBe('goahead');
   });
 
+  it('keeps a workflow production Update due with canceled bugs and a quiet lead', () => {
+    const id = epic('Owner Update with canceled findings');
+    forceStatus(d, ticket(id), 'done');
+    const now = d.clock.now().toISOString();
+    for (let n = 0; n < 3; n++)
+      d.sql
+        .prepare(
+          "INSERT INTO items (id,project_key,type,title,description_md,outcome_md,status,priority,imported,version,epic_id,created_at,updated_at) VALUES (?,'AC','Bug','Canceled finding','','','canceled',2,0,1,?,?,?)",
+        )
+        .run(`AC-99${n}`, id, now, now);
+    forceStatus(d, id, 'progress');
+    const run = d.write(d.agent('codex', { label: 'fixture-lead' }), (w, s) =>
+      s.runs.claim(w, { id, agent_label: 'fixture-lead' }),
+    ).run_id;
+    const stale = new Date(d.clock.now().getTime() - 60 * 60_000).toISOString();
+    d.sql
+      .prepare('UPDATE runs SET last_signal_at = ?, lease_expires_at = ? WHERE id = ?')
+      .run(stale, stale, run);
+    expect(headline(id)).toMatchObject({
+      state: 'accepted',
+      text: 'Built and checked. Update production to put it live.',
+    });
+  });
+
   it.each([
     ['Release now', true, true],
     ['Not yet', true, false],
@@ -188,6 +212,93 @@ describe('DKT-538 record-specific headline values', () => {
       expect(headline(waiting).state).toBe(held ? 'gf215b' : 'waits');
     },
   );
+
+  it.each([
+    ['Release now', true, true, 'golive', 'waits'],
+    ['Release now', true, false, 'lastcheck', 'waits'],
+    ['Not yet', true, true, 'checks', 'waits'],
+    ['Not yet', true, false, 'lastcheck', 'waits'],
+    ['A different answer', false, true, 'checks', 'waits'],
+  ] as const)(
+    'settles the release answer %s for both covered epics with held=%s',
+    (answer, selected, held, releaseState, waitState) => {
+      const source = epic('First release');
+      const covered = epic('Second release');
+      const waiting = epic('Single waiter');
+      for (const id of [source, covered]) {
+        forceStatus(d, ticket(id), 'done');
+        forceStatus(d, id, 'progress');
+      }
+      ticket(waiting);
+      link(source, waiting, 'single_release_wait');
+      releaseQuestion(covered, 'covered_step');
+      d.sql.prepare("DELETE FROM questions WHERE id = 'q_covered_step'").run();
+      const qid = releaseQuestion(source, 'release_both', covered);
+      const now = d.clock.now().toISOString();
+      d.sql
+        .prepare('UPDATE questions SET answer = ?, answer_choice = ?, answered_at = ? WHERE id = ?')
+        .run(
+          answer,
+          selected
+            ? JSON.stringify({ option: answer, recommended: answer === 'Release now', note: null })
+            : null,
+          now,
+          qid,
+        );
+      if (held)
+        for (const id of [source, covered])
+          d.write(d.agent('codex', { label: `release-${id}` }), (w, s) =>
+            s.runs.claim(w, { id, agent_label: `release-${id}` }),
+          );
+      for (const id of [source, covered]) {
+        expect(headline(id).state).toBe(releaseState);
+        if (releaseState === 'golive') expect(headline(id).detail).toBe('');
+      }
+      expect(headline(waiting)).toMatchObject({ state: waitState, detail: headline(source).text });
+    },
+  );
+
+  it('routes a later question after a declined release to the waiting epic', () => {
+    const source = epic('Release with follow-up');
+    const covered = epic('Other release');
+    const waiting = epic('Needs the answer');
+    for (const id of [source, covered]) {
+      forceStatus(d, ticket(id), 'done');
+      forceStatus(d, id, 'progress');
+      link(id, waiting, `later_${id}`);
+    }
+    ticket(waiting);
+    releaseQuestion(covered, 'later_covered');
+    d.sql.prepare("DELETE FROM questions WHERE id = 'q_later_covered'").run();
+    const prior = releaseQuestion(source, 'later_release', covered);
+    const now = d.clock.now().toISOString();
+    d.sql
+      .prepare('UPDATE questions SET answer = ?, answer_choice = ?, answered_at = ? WHERE id = ?')
+      .run(
+        'Not yet',
+        JSON.stringify({ option: 'Not yet', recommended: false, note: null }),
+        now,
+        prior,
+      );
+    expect(headline(waiting).state).toBe('waits');
+    d.sql
+      .prepare(
+        'INSERT INTO questions (id,item_id,text,asked_by,created_at,updated_at) VALUES (?,?,?,?,?,?)',
+      )
+      .run(
+        'q_new_release_followup',
+        source,
+        'Which release window?',
+        'fixture',
+        new Date(d.clock.now().getTime() + 1000).toISOString(),
+        now,
+      );
+    expect(headline(waiting)).toMatchObject({
+      state: 'gf215',
+      text: `Can't start: ${source} needs you first.`,
+      detail: headline(source).text,
+    });
+  });
 
   it('does not turn three answer options into more planning questions', () => {
     const id = epic('Choose a plan');
