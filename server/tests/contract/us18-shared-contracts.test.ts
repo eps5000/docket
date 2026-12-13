@@ -21,7 +21,7 @@ import { spawnSync } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { radarRunOnce } from '../../src/jobs/sweeper.js';
+import { radarRunOnce, waitCheckOnce } from '../../src/jobs/sweeper.js';
 import {
   git,
   hashGitDir,
@@ -47,6 +47,10 @@ import { writeDefaultHandling } from '../../src/domain/overlap-policy.js';
 import { readContext } from '../../src/domain/contracts.js';
 import { OWNER_ACTOR } from '../../src/domain/write.js';
 import { hasDeclared } from '../../src/domain/shared-changes.js';
+import { computeFacts, pageTicketFacts } from '../../src/domain/workflow/facts.js';
+import { seedFreshGithubSource } from './fresh-github-source.js';
+import { parkInfo } from '../../src/domain/recovery-model.js';
+import { getRun } from '../../src/domain/model.js';
 
 let h: ContractHarness | undefined;
 afterEach(async () => {
@@ -795,7 +799,7 @@ describe('overlaps at the claim (FR-160)', () => {
     expect((shared.body.overlaps as S[])[0]).toMatchObject({ state: 'open' });
   });
 
-  it('Run one after the other adds a merged blocks link from the item claimed first; the other is startable once it merges', async () => {
+  it('overlap sequence clears on a linked main merge before Done', async () => {
     const api = await overlapping();
     expectToolError(await h!.call('claim_lead', { id: 'RCP-17' }, h!.b), 'seam_conflict');
     const id = (sql().prepare('SELECT id FROM part_overlaps').get() as { id: string }).id;
@@ -814,8 +818,8 @@ describe('overlaps at the claim (FR-160)', () => {
       satisfied_when: 'merged',
     });
     expect(events('overlap.decided').map((e) => e.summary)).toEqual([
-      'You chose to run RCP-14 and RCP-17 one after the other: RCP-17 waits until RCP-14 is merged',
-      'You chose to run RCP-14 and RCP-17 one after the other: RCP-17 waits until RCP-14 is merged',
+      'You chose to run RCP-14 and RCP-17 one after the other: RCP-17 waits until RCP-14 has a linked PR confirmed merged to main and no other linked PR is open',
+      'You chose to run RCP-14 and RCP-17 one after the other: RCP-17 waits until RCP-14 has a linked PR confirmed merged to main and no other linked PR is open',
     ]);
     // Deciding twice is a conflict; the card is gone.
     expect(
@@ -826,7 +830,9 @@ describe('overlaps at the claim (FR-160)', () => {
     // RCP-17 is blocked by RCP-14 until it is merged.
     const blocked = expectValidation(await h!.call('claim_lead', { id: 'RCP-17' }, h!.b));
     expect(blocked.message).toContain('RCP-17 is blocked by RCP-14');
-    sql().prepare("UPDATE items SET status = 'done' WHERE id = 'RCP-14'").run();
+    expect(expectOk(await h!.call('get_context', { id: 'RCP-17' })).text).toContain(
+      'RCP-14 Generate shopping list from week plan · progress · waiting for merge',
+    );
     expect(
       items(await h!.call('search_items', { project: 'RCP', filter: 'ready_to_start' })),
     ).not.toContain('RCP-17');
@@ -841,8 +847,183 @@ describe('overlaps at the claim (FR-160)', () => {
     );
     expect(
       items(await h!.call('search_items', { project: 'RCP', filter: 'ready_to_start' })),
+    ).not.toContain('RCP-17');
+    seedFreshGithubSource(h!.server.runtime.db, new Date().toISOString());
+    sql()
+      .prepare(
+        `INSERT INTO github_prs (id, repo, number, title, head_branch, state, draft, ci,
+           merged_sha, base_branch, default_branch, merged_at, opened_at, remote_updated_at,
+           created_at, updated_at)
+         VALUES ('example/repo#60', 'example/repo', 60, 'Overlap holder', 'holder', 'merged', 0,
+           'passed', ?, 'main', 'main', ?, ?, ?, ?, ?)`,
+      )
+      .run('a'.repeat(40), ...Array(5).fill(CONTRACT_NOW.toISOString()));
+    sql()
+      .prepare(
+        `INSERT INTO github_pr_links (id, pr_id, item_id, kind, created_at, updated_at)
+         VALUES ('example/repo#60|RCP-14', 'example/repo#60', 'RCP-14', 'primary', ?, ?)`,
+      )
+      .run(CONTRACT_NOW.toISOString(), CONTRACT_NOW.toISOString());
+    const startable = async () =>
+      items(await h!.call('search_items', { project: 'RCP', filter: 'ready_to_start' }));
+    const singleBlocked = () =>
+      computeFacts(h!.server.runtime.db, 'RCP-17', CONTRACT_NOW.toISOString()).blocker_open;
+    const batchBlocked = () =>
+      pageTicketFacts(
+        h!.server.runtime.db,
+        ['RCP-17'],
+        true,
+        undefined,
+        CONTRACT_NOW.toISOString(),
+      ).get('RCP-17')!.facts.blocker_open;
+    expect(singleBlocked()).toBe(false);
+    expect(batchBlocked()).toBe(false);
+    expect(await startable()).toContain('RCP-17');
+    // The extra PR could still change the shared part, even though #60 reached main.
+    expectOk(
+      await h!.call('link_artifact', {
+        id: 'RCP-14',
+        kind: 'pr',
+        label: 'PR #61',
+        url: 'https://example.test/pr/61',
+        state: 'open',
+      }),
+    );
+    expect(singleBlocked()).toBe(true);
+    expect(batchBlocked()).toBe(true);
+    expect(await startable()).not.toContain('RCP-17');
+    expectOk(
+      await h!.call('link_artifact', {
+        id: 'RCP-14',
+        kind: 'pr',
+        label: 'PR #61',
+        url: 'https://example.test/pr/61',
+        state: 'closed',
+      }),
+    );
+    expect(singleBlocked()).toBe(false);
+    expect(batchBlocked()).toBe(false);
+    sql()
+      .prepare(
+        `INSERT INTO github_prs (id, repo, number, title, head_branch, state, draft, ci,
+           opened_at, remote_updated_at, created_at, updated_at)
+         VALUES ('example/repo#62', 'example/repo', 62, 'Other linked PR', 'other', 'open', 0,
+           'pending', ?, ?, ?, ?)`,
+      )
+      .run(...Array(4).fill(CONTRACT_NOW.toISOString()));
+    sql()
+      .prepare(
+        `INSERT INTO github_pr_links (id, pr_id, item_id, kind, created_at, updated_at)
+         VALUES ('example/repo#62|RCP-14', 'example/repo#62', 'RCP-14', 'related', ?, ?)`,
+      )
+      .run(CONTRACT_NOW.toISOString(), CONTRACT_NOW.toISOString());
+    // A related-only sync row merely mentions the blocker and is not its PR.
+    expect(singleBlocked()).toBe(false);
+    expect(batchBlocked()).toBe(false);
+    expectOk(
+      await h!.call('link_artifact', {
+        id: 'RCP-14',
+        kind: 'pr',
+        label: 'PR #62',
+        url: 'https://github.com/example/repo/pull/62',
+        state: 'open',
+      }),
+    );
+    expect(singleBlocked()).toBe(true);
+    expect(batchBlocked()).toBe(true);
+    sql().prepare("UPDATE github_prs SET state = 'closed' WHERE id = 'example/repo#62'").run();
+    expect(singleBlocked()).toBe(false);
+    expect(batchBlocked()).toBe(false);
+    sql().prepare("UPDATE github_prs SET base_branch = 'other' WHERE id = 'example/repo#60'").run();
+    expect(await startable()).not.toContain('RCP-17');
+    sql()
+      .prepare(
+        "UPDATE github_prs SET base_branch = 'main', merged_sha = NULL WHERE id = 'example/repo#60'",
+      )
+      .run();
+    expect(await startable()).not.toContain('RCP-17');
+    sql()
+      .prepare("UPDATE github_prs SET merged_sha = ? WHERE id = 'example/repo#60'")
+      .run('a'.repeat(40));
+    sql()
+      .prepare(
+        "UPDATE sync_sources SET last_report_at = '2025-01-01T00:00:00Z' WHERE name = 'github'",
+      )
+      .run();
+    expect(await startable()).not.toContain('RCP-17');
+    sql()
+      .prepare("UPDATE settings SET value = '{\"enabled\":false}' WHERE key = 'github_connection'")
+      .run();
+    expect(await startable()).not.toContain('RCP-17');
+    seedFreshGithubSource(h!.server.runtime.db, new Date().toISOString());
+    sql().prepare("UPDATE items SET status = 'canceled' WHERE id = 'RCP-14'").run();
+    expect(await startable()).not.toContain('RCP-17');
+    sql().prepare("UPDATE items SET status = 'progress' WHERE id = 'RCP-14'").run();
+    // The cross-project synthetic wait has the same clearing rule as a stored link.
+    sql().prepare('DELETE FROM links WHERE id = ?').run(overlap.link_id);
+    sql()
+      .prepare(
+        'UPDATE part_overlaps SET link_id = NULL, evidence = \'{"internal_wait":true}\' WHERE id = ?',
+      )
+      .run(id);
+    expect(singleBlocked()).toBe(false);
+    expect(batchBlocked()).toBe(false);
+    expect(
+      items(await h!.call('search_items', { project: 'RCP', filter: 'ready_to_start' })),
     ).toContain('RCP-17');
-    expectOk(await h!.call('claim_lead', { id: 'RCP-17' }, h!.b));
+    expect(
+      (sql().prepare("SELECT status FROM items WHERE id = 'RCP-14'").get() as { status: string })
+        .status,
+    ).toBe('progress');
+    const claimed = expectOk(await h!.call('claim_lead', { id: 'RCP-17' }, h!.b));
+    const runId = claimed.structured.run_id as string;
+    const parkedAt = new Date(CONTRACT_NOW.getTime() - 1000).toISOString();
+    sql()
+      .prepare("UPDATE runs SET state = 'parked', waiting_on = ?, parked_at = ? WHERE id = ?")
+      .run(JSON.stringify({ items: ['RCP-14'] }), parkedAt, runId);
+    const readySince = () =>
+      parkInfo(
+        h!.server.runtime.db,
+        getRun(h!.server.runtime.db, runId)!,
+        h!.server.runtime.clock().toISOString(),
+      ).ready_since;
+    expect(readySince()).toBe(CONTRACT_NOW.toISOString());
+    expect(waitCheckOnce(h!.server.runtime).resumable).toContain('RCP-17');
+    for (let n = 0; n < 3; n++) {
+      h!.server.clock.advance(1000);
+      sql()
+        .prepare("UPDATE items SET updated_at = ? WHERE id = 'RCP-14'")
+        .run(h!.server.runtime.clock().toISOString());
+      expect(readySince()).toBe(CONTRACT_NOW.toISOString());
+      expect(waitCheckOnce(h!.server.runtime).resumable).toEqual([]);
+    }
+    expect(events('run.resume_ready', 'RCP-17')).toHaveLength(1);
+    const secondOpened = h!.server.runtime.clock().toISOString();
+    sql()
+      .prepare(
+        `INSERT INTO github_prs (id, repo, number, title, head_branch, state, draft, ci,
+           base_branch, default_branch, opened_at, remote_updated_at, created_at, updated_at)
+         VALUES ('example/repo#63', 'example/repo', 63, 'Later blocker PR', 'later', 'open', 0,
+           'pending', 'main', 'main', ?, ?, ?, ?)`,
+      )
+      .run(...Array(4).fill(secondOpened));
+    sql()
+      .prepare(
+        `INSERT INTO github_pr_links (id, pr_id, item_id, kind, created_at, updated_at)
+         VALUES ('example/repo#63|RCP-14', 'example/repo#63', 'RCP-14', 'primary', ?, ?)`,
+      )
+      .run(secondOpened, secondOpened);
+    expect(waitCheckOnce(h!.server.runtime).resumable).toEqual([]);
+    h!.server.clock.advance(1000);
+    const secondMerged = h!.server.runtime.clock().toISOString();
+    sql()
+      .prepare(
+        "UPDATE github_prs SET state = 'merged', merged_sha = ?, merged_at = ?, updated_at = ? WHERE id = 'example/repo#63'",
+      )
+      .run('b'.repeat(40), secondMerged, secondMerged);
+    expect(readySince()).toBe(secondMerged);
+    expect(waitCheckOnce(h!.server.runtime).resumable).toContain('RCP-17');
+    expect(events('run.resume_ready', 'RCP-17')).toHaveLength(2);
   });
 
   it("They're compatible records the pair; its note is posted to both items as an owner note; the claim then succeeds", async () => {

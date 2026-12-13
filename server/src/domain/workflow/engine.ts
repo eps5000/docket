@@ -251,7 +251,8 @@ export function evaluate(
       }
     } else if (state.substatus === 'waiting_on_dependency') {
       const blockerId =
-        opts.snapshot?.blocker_id ?? new BlockIndex(db, itemId).state(itemId).blocked_by[0];
+        opts.snapshot?.blocker_id ??
+        new BlockIndex(db, itemId, now).state(itemId, now).blocked_by[0];
       if (blockerId) {
         if (opts.owner_cache?.has(blockerId)) dynamic_owner = opts.owner_cache.get(blockerId)!;
         else {

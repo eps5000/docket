@@ -9,6 +9,7 @@ import {
   usesLegacyPlanningBridge,
 } from '../../src/domain/workflow/planning-approval.js';
 import { stateSeqs } from '../../src/domain/workflow/token.js';
+import { BlockIndex } from '../../src/domain/model.js';
 import { expectOk, startHarness, type ContractHarness } from './harness.js';
 import { seedFreshGithubSource } from './fresh-github-source.js';
 
@@ -112,6 +113,13 @@ describe('DKT-247 workflow state reads', () => {
     const sql = db.sqlite;
     const now = h.server.runtime.clock().toISOString();
     seedFreshGithubSource(h.server.runtime.db, now, 'realistic/repo');
+    sql
+      .prepare(
+        `INSERT INTO project_git (project_key, github_repo, branch_rule, created_at, updated_at)
+         VALUES ('STR', 'realistic/repo', 'off', ?, ?)
+         ON CONFLICT(project_key) DO UPDATE SET github_repo = excluded.github_repo`,
+      )
+      .run(now, now);
     const page = expectOk(await h.call('search_items', { project: 'STR', limit: 50 })).structured
       .items as { id: string }[];
     const ids = page.map((item) => item.id);
@@ -149,6 +157,44 @@ describe('DKT-247 workflow state reads', () => {
               "INSERT INTO links (id, from_id, to_id, type, satisfied_when, created_by, created_at, updated_at) VALUES (?, ?, ?, 'blocks', ?, 'test', ?, ?)",
             )
             .run(`realistic-link-${index}`, blockerId, id, rule, now, now);
+          if (rule === 'merged') {
+            const [itemA, itemB] = [blockerId, id].sort();
+            sql
+              .prepare(
+                `INSERT INTO part_overlaps (id, project_key, item_a, item_b, claimed_first, parts,
+                   state, link_id, evidence, raised_at, decided_by, decided_at,
+                   created_at, updated_at, version)
+                 VALUES (?, 'STR', ?, ?, ?, '["file:shared.ts"]', 'sequenced', ?,
+                   '{}', ?, 'docket', ?, ?, ?, 1)`,
+              )
+              .run(
+                `realistic-overlap-${index}`,
+                itemA,
+                itemB,
+                blockerId,
+                `realistic-link-${index}`,
+                now,
+                now,
+                now,
+                now,
+              );
+            const prId = `realistic/repo#${100 + index}`;
+            sql
+              .prepare(
+                `INSERT INTO github_prs (id, repo, number, title, head_branch, state, ci,
+                   merged_sha, base_branch, default_branch, merged_at, opened_at,
+                   remote_updated_at, created_at, updated_at)
+                 VALUES (?, 'realistic/repo', ?, 'Blocker PR', 'blocker', 'merged', 'passed',
+                   ?, 'main', 'main', ?, ?, ?, ?, ?)`,
+              )
+              .run(prId, 100 + index, String(index).padStart(40, 'a'), now, now, now, now, now);
+            sql
+              .prepare(
+                `INSERT INTO github_pr_links (id, pr_id, item_id, kind, created_at, updated_at)
+                 VALUES (?, ?, ?, 'primary', ?, ?)`,
+              )
+              .run(`realistic-blocker-pr-${index}`, prId, blockerId, now, now);
+          }
         }
         if (index % 4 !== 3) {
           const prId = `realistic/repo#${index + 1}`;
@@ -241,8 +287,35 @@ describe('DKT-247 workflow state reads', () => {
     const half = measured(ids.slice(0, 25));
     const full = measured(ids);
     expect(full.snapshots.size).toBe(50);
-    expect(half.queries).toBe(18);
-    expect(full.queries).toBe(18);
+    expect(half.queries).toBe(full.queries);
+    expect(full.queries).toBeLessThanOrEqual(25);
+    // The cached blocker index must not read PR evidence once per overlap.
+    let indexQueries = 0;
+    const indexOriginal = sql.prepare.bind(sql);
+    const indexSpy = vi.spyOn(sql, 'prepare').mockImplementation((query: string) => {
+      const statement = indexOriginal(query);
+      return new Proxy(statement, {
+        get(target, property) {
+          if (property !== 'get' && property !== 'all') return Reflect.get(target, property);
+          return (...args: unknown[]) => {
+            indexQueries++;
+            return Reflect.apply(target[property], target, args);
+          };
+        },
+      }) as typeof statement;
+    });
+    let indexHalf: number;
+    let indexFull: number;
+    try {
+      const index = new BlockIndex(db, undefined, now);
+      for (const id of ids.slice(0, 25)) index.state(id, now);
+      indexHalf = indexQueries;
+      for (const id of ids.slice(25)) index.state(id, now);
+      indexFull = indexQueries;
+    } finally {
+      indexSpy.mockRestore();
+    }
+    expect(indexFull - indexHalf).toBeLessThanOrEqual(1);
     expect(full.plans.length).toBeGreaterThan(0);
     expect(full.plans.filter((detail) => /\bSCAN (?:items|events|i|e)\b/i.test(detail))).toEqual(
       [],

@@ -5,6 +5,7 @@ import { insertProject } from '../helpers.js';
 import { ORIGIN, ownerReady, parseSetCookies } from '../integration/harness.js';
 import { AGENT_KEY, AGENT_PATH } from '../fixtures/knock-on-files.js';
 import { expectOk, startHarness, textOf, type ContractHarness } from './harness.js';
+import { seedFreshGithubSource } from './fresh-github-source.js';
 
 let h: ContractHarness;
 const AGENT_BUDGET = 'budget:skill:docket-worker--shared-parts';
@@ -491,6 +492,46 @@ describe('DKT-309 global sequence and review files', () => {
     expect(
       sql().prepare("SELECT state, reason FROM part_overlaps WHERE state <> 'resolved'").get(),
     ).toMatchObject({ state: 'sequenced' });
+  });
+
+  it('a Docket cross-project internal sequence permits claim after its linked main merge', async () => {
+    insertProject(h.server.runtime.db, 'ALT');
+    const first = await item('First global merge');
+    const second = await item('Second global merge', 'ALT');
+    const key = 'budget:tool-list';
+    const paths = ['server/tests/contract/token-budget.test.ts'];
+    await declare(first, [{ part: key, change: 'change' }], [{ key, paths }]);
+    await declare(second, [{ part: key, change: 'change' }], [{ key, paths }]);
+    ownerReady(h.server.runtime, first, second);
+    expectOk(await h.call('claim_lead', { id: first }, h.a));
+    h.server.clock.advance(1000);
+    expect((await h.call('claim_lead', { id: second }, h.b)).isError).toBe(true);
+    const overlap = sql()
+      .prepare(
+        "SELECT state, decided_by, link_id, evidence FROM part_overlaps WHERE state = 'sequenced'",
+      )
+      .get() as { state: string; decided_by: string; link_id: string | null; evidence: string };
+    expect(overlap).toMatchObject({ state: 'sequenced', decided_by: 'docket', link_id: null });
+    expect(JSON.parse(overlap.evidence)).toMatchObject({ internal_wait: true });
+    const now = h.server.runtime.clock().toISOString();
+    seedFreshGithubSource(h.server.runtime.db, now);
+    sql()
+      .prepare(
+        `INSERT INTO github_prs (id, repo, number, title, head_branch, state, draft, ci,
+           merged_sha, base_branch, default_branch, merged_at, opened_at, remote_updated_at,
+           created_at, updated_at)
+         VALUES ('example/repo#409', 'example/repo', 409, 'Global merge', 'global', 'merged', 0,
+           'passed', ?, 'main', 'main', ?, ?, ?, ?, ?)`,
+      )
+      .run('a'.repeat(40), now, now, now, now, now);
+    sql()
+      .prepare(
+        `INSERT INTO github_pr_links (id, pr_id, item_id, kind, created_at, updated_at)
+         VALUES ('global-merge-link', 'example/repo#409', ?, 'primary', ?, ?)`,
+      )
+      .run(first, now, now);
+    expect(new BlockIndex(h.server.runtime.db, second, now).state(second, now).blocked).toBe(false);
+    expectOk(await h.call('claim_lead', { id: second }, h.b));
   });
 
   it('unlinking a same-epic Docket sequence does not recreate a hidden wait', async () => {
