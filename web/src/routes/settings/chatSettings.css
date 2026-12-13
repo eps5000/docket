@@ -64,6 +64,12 @@
 .tl .chat-settings-table td:last-child {
   min-width: 200px;
 }
+.tl .chat-settings-sign-in {
+  display: block;
+  margin-top: 4px;
+  font-weight: 400;
+  text-transform: none;
+}
 .tl .chat-settings-field,
 .tl .chat-settings-controls label,
 .tl .chat-settings-add label {

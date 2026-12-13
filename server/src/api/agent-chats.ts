@@ -60,7 +60,7 @@ const heartbeat = z.strictObject({
         last_seen_at: z.iso.datetime().optional(),
         version: z.string().max(100).nullable().optional(),
         start: z.string().max(100).optional(),
-        sign_in: z.string().max(100).optional(),
+        sign_in: z.string().max(160).optional(),
         project_key: z
           .string()
           .regex(/^[A-Z]{2,5}$/)
@@ -139,6 +139,7 @@ export function agentChatsRoutes(app: Hono, runtime: Runtime): void {
       write(runtime, 'agent.chats.expire', {}, (w) => runtime.services.chatTurns.expire(w));
       return runtime.services.chatTurns.wait(
         readContext(runtime.db, SYSTEM_ACTOR, runtime.clock().toISOString()),
+        c.req.query('after') ? id.parse(c.req.query('after')) : undefined,
       );
     }),
   );

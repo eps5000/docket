@@ -227,6 +227,13 @@ function ProjectChatSettings({ projectKey }: { projectKey: string }) {
                               {agent.state === 'unavailable' && agent.reason && (
                                 <span className="src"> · {agent.reason}</span>
                               )}
+                              {agent.state === 'signed_out' && (
+                                <span className="src chat-settings-sign-in">
+                                  {' '}
+                                  Signed out.{' '}
+                                  {agent.sign_in || 'Sign in with this agent using its own CLI.'}
+                                </span>
+                              )}
                             </th>
                             <td>
                               {agent.starts === false

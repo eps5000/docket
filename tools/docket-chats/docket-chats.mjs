@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { createRunner } from './lib/runner.mjs';
 import { validateConfig } from './lib/config.mjs';
+import { readPresets, withPresetSignIn } from './lib/agent-checks.mjs';
 
 const configPath = process.argv[2];
 if (!configPath) {
@@ -10,8 +11,12 @@ if (!configPath) {
   process.exit(2);
 }
 const config = validateConfig(JSON.parse(await readFile(resolve(configPath), 'utf8')));
+config.agents = withPresetSignIn(config.agents, await readPresets());
 if (process.env.DOCKET_CHATS_URL) config.baseUrl = process.env.DOCKET_CHATS_URL;
-const runner = createRunner(config);
+const runner = createRunner({
+  ...config,
+  log: (line) => process.stderr.write(`docket-chats: ${line}\n`),
+});
 const workerLoop = config.workerMode
   ? (await import('./lib/workers/dispatch-loop.mjs')).createDispatchLoop(config)
   : null;

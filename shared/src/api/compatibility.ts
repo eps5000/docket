@@ -254,7 +254,13 @@ export const API_COMPATIBILITY_HISTORY: readonly {
   },
   {
     version: 1,
-    digest: '8c3f16aaab6075d619da45ec427e3f60588ce49fdcd515bf4b18bf04f055fb8a',
+    digest: 'e7b5a09f73fe71af1d76e0cf5f62ebc9a9ab22961b2882f627c09330a579a823',
+    compatible_reason:
+      'DKT-533 combines DKT-490 on main with optional runner sign-in guidance and a failed-turn retry ID to chat reads. Older runners omit the guidance and older clients ignore both fields; existing chat mutations retain their shapes.',
+  },
+  {
+    version: 1,
+    digest: 'ab81f8949c6faaef95d8080abedfd42452914fbfc83c894845532cfd789a9a3f',
     compatible_reason:
       'DKT-507 adds optional customization metadata to the Agent files list response. Older clients ignore it; newer clients can still render a response from an older server without it.',
   },
