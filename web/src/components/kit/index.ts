@@ -79,4 +79,6 @@ export { InlineEditor, EditableText, showCounter } from './InlineEditor';
 export type { InlineEditorProps } from './InlineEditor';
 export { Icon, TypeGlyph } from './icons';
 export type { IconName } from './icons';
+export { EpicHeadline } from './EpicHeadline';
+export type { EpicHeadlineProps, EpicHeadlineWithEntries } from './EpicHeadline';
 export { useFocusTrap, focusableIn } from './focus';

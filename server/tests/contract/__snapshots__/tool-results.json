@@ -21089,6 +21089,9 @@
             "single_writer": {
               "type": "boolean"
             },
+            "append_only": {
+              "type": "boolean"
+            },
             "note": {
               "type": [
                 "string",
@@ -21181,6 +21184,7 @@
             "kind",
             "paths",
             "single_writer",
+            "append_only",
             "note",
             "created_by",
             "archived",

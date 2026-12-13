@@ -168,8 +168,20 @@ export function ItemPage() {
   // The item page carries every link of a cycle the item is in (BUILD_SPEC §5.2).
   const inCycle = kind === 'ticket' && !!data && cyclesIn(data.links).some((c) => c.includes(id));
   const remembered = tabs.tabs.find((t) => t.id === id)?.view;
-  const tab = resolveTab(kind, params.get('tab'), remembered, item?.workflow_state?.phase);
+  const tab =
+    kind === 'epic' && params.has('problem')
+      ? 'details'
+      : resolveTab(kind, params.get('tab'), remembered, item?.workflow_state?.phase);
   const priorPhase = useRef<{ id: string; phase: string } | null>(null);
+
+  // Problem links from Needs you may name another tab. On an epic the card's
+  // home is Status details, so keep the URL and selected tab together.
+  useEffect(() => {
+    if (kind !== 'epic' || !params.has('problem') || params.get('tab') === 'details') return;
+    const next = new URLSearchParams(params);
+    next.set('tab', 'details');
+    setParams(next, { replace: true });
+  }, [kind, params, setParams]);
 
   // Start planning begins the planner's conversation on this same epic page.
   useEffect(() => {
@@ -216,6 +228,7 @@ export function ItemPage() {
   const setTab = (t: ItemTab) => {
     const next = new URLSearchParams(params);
     next.set('tab', t);
+    if (kind === 'epic' && t !== 'details') next.delete('problem');
     // An open step dialog (`?step=`, B35) belongs to the Checklist tab.
     next.delete('step');
     setParams(next, { replace: true });

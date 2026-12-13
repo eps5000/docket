@@ -159,20 +159,29 @@ test('an agent problem with no lead reaches you; Open lands on the banner; Remin
   await settle(page);
   await expectAxeClean(page, 'Needs you, problems with the three lines');
 
-  // Open the item: the banner, focused.
+  // Open the epic: its problem is focused in Status details.
   await mine.getByRole('link', { name: 'Open the item' }).click();
   await expect(page).toHaveURL(new RegExp(`/items/RCP-1\\?tab=details&problem=${problemId}`));
   const banner = page.locator(`[data-banner="problems"] [data-problem-id="${problemId}"]`);
+  await expect(page.locator('[data-section="status-details"]')).toContainText(
+    'Out of date with main',
+  );
+  await expect(page.locator('[data-section="status-details"] [data-problem-id]')).toHaveCount(1);
   await expect(banner).toBeFocused();
   await expect(banner.getByRole('img', { name: 'Problem' })).toBeVisible();
   await expect(banner).toContainText('Out of date with main');
   await settle(page);
   await expectAxeClean(page, 'the item’s problem banner');
 
-  // It stays on every tab.
+  // The epic's card has one home in Details.
   await page
     .getByRole('tablist')
     .getByRole('tab', { name: /^Activity/ })
+    .click();
+  await expect(banner).toHaveCount(0);
+  await page
+    .getByRole('tablist')
+    .getByRole('tab', { name: /^Details/ })
     .click();
   await expect(banner).toBeVisible();
 
@@ -180,9 +189,17 @@ test('an agent problem with no lead reaches you; Open lands on the banner; Remin
   await banner.getByRole('button', { name: 'Remind the agent' }).click();
   const reminded = toast(page, 'Reminded RCP-1’s agent.');
   await expect(reminded).toBeVisible();
+  await page
+    .getByRole('tablist')
+    .getByRole('tab', { name: /^Activity/ })
+    .click();
   await expect(page.getByRole('tabpanel')).toContainText("Reminder from Docket's Problems");
   await reminded.getByRole('button', { name: 'Undo' }).click();
   await expect(toast(page, 'Undone.')).toBeVisible();
+  await page
+    .getByRole('tablist')
+    .getByRole('tab', { name: /^Details/ })
+    .click();
 
   // Not an active branch: the finding clears at once; Undo brings it back.
   await banner.getByRole('button', { name: 'Not an active branch: rcp-1-old' }).click();

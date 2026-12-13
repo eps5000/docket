@@ -702,6 +702,31 @@ export function ChatThread({ read, readOnly = false }: { read: ChatRead; readOnl
       setPending(false);
     }
   };
+  const retrySignedOut = async () => {
+    const turn = status?.chat.retry_turn_id;
+    if (!turn || pending) return;
+    setPending(true);
+    setError(null);
+    try {
+      await apiClient['chats.retry']({
+        params: { id: chat.id, turn },
+        body: { expected_version: currentVersion, idempotency_key: crypto.randomUUID() },
+      });
+      await Promise.all([
+        client.invalidateQueries({ queryKey: queryKeys.chat(chat.id) }),
+        client.invalidateQueries({ queryKey: queryKeys.chatStatus(chat.id) }),
+      ]);
+    } catch (cause) {
+      const conflict = await refreshConflict(cause);
+      setError(
+        conflict
+          ? 'Chat changed. Review the latest turn, then retry.'
+          : 'Could not retry the reply. Try again.',
+      );
+    } finally {
+      setPending(false);
+    }
+  };
   return (
     <AssistantRuntimeProvider runtime={runtime}>
       <StoredMessageContext.Provider value={messageById}>
@@ -711,19 +736,37 @@ export function ChatThread({ read, readOnly = false }: { read: ChatRead; readOnl
             className={`chat-view${chat.scope === 'epic' ? ' chat-view-epic' : ''}`}
             aria-label={chat.scope === 'advisor' ? 'Advisor chat' : 'Epic chat'}
           >
-            <header className="chat-heading">
+            <header
+              className={`chat-heading${status?.chat.status === 'failed' ? ' chat-heading-failed' : ''}`}
+            >
               <h2>Chat with the {role}</h2>
               <span className="chat-total" title="Estimated from reported agent usage">
                 Chat total: {formatChatCost(status?.chat.cost_usd ?? chat.cost_usd)}
               </span>
               {status && (
                 <>
-                  <ChatStatus chat={status.chat} role={role} runnerRunning={!!status.runner} />
+                  <ChatStatus
+                    chat={status.chat}
+                    role={role}
+                    runnerRunning={!!status.runner}
+                    onRetry={closed ? undefined : () => void retrySignedOut()}
+                    retryDisabled={
+                      pending ||
+                      !workingAgents.some(
+                        (agent) =>
+                          agent.name === selectedAgent &&
+                          ['ready', 'configured', 'auth_unknown'].includes(agent.state),
+                      )
+                    }
+                  />
                   <AgentPicker
                     agents={workingAgents}
                     value={selectedAgent}
                     empty={chat.status === 'empty'}
                     disabled={closed || pending}
+                    reportedSignOutReason={
+                      status.chat.status === 'failed' ? status.chat.wait_reason : null
+                    }
                     onChange={(agent) => void selectAgent(agent)}
                   />
                 </>

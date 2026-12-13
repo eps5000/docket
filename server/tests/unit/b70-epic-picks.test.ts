@@ -548,7 +548,7 @@ describe('the indicator', () => {
       { epic: other, title: 'Other', tickets: 1 },
     ]);
     expect(d.services.views.itemDetail(r, { id: e }).epic_waits).toEqual([
-      { epic: other, title: 'Other', tickets: 1 },
+      { epic: other, title: 'Other', tickets: 1, reason: 'Being built: 0 of 1 tickets done.' },
     ]);
     expect(d.services.views.itemDetail(r, { id: a }).epic_waits).toBeUndefined();
   });

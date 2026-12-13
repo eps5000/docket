@@ -1,6 +1,11 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { productionPending } from '../../src/domain/production-pending.js';
+import { productionPending, runningDocketRevision } from '../../src/domain/production-pending.js';
 import { evaluate } from '../../src/domain/workflow/engine.js';
+import { readAppCommit } from '../../src/version.js';
 import { addProject, startDomain, type Domain } from '../us1-helpers.js';
 
 let d: Domain;
@@ -108,15 +113,70 @@ it('lists only Done Docket work merged after the running PR and fails closed on 
     }
   }
   expect(
-    productionPending(d.server.runtime.db, 'all', '1.2.3+gaaaaaaa').waiting.map((x) => x.id),
+    productionPending(d.server.runtime.db, 'all', '1.2.3+gaaaaaaa', undefined, null).waiting.map(
+      (x) => x.id,
+    ),
   ).toEqual(['DKT-3']);
-  expect(productionPending(d.server.runtime.db, 'all', '1.2.3+gccccccc').waiting).toEqual([]);
-  expect(productionPending(d.server.runtime.db, 'all', '1.2.3').waiting).toEqual([]);
-  expect(productionPending(d.server.runtime.db, 'all', '1.2.3').unknown_reason).toMatch(
-    /revision/i,
+  expect(
+    productionPending(d.server.runtime.db, 'all', '1.2.3+gccccccc', undefined, null).waiting,
+  ).toEqual([]);
+  const dir = mkdtempSync(join(tmpdir(), 'dkt529-release-'));
+  try {
+    const manifest = join(dir, 'release.json');
+    const commit = 'aaaaaaa'.repeat(6).slice(0, 40);
+    writeFileSync(manifest, JSON.stringify({ version: '0.5.0', commit }));
+    const releaseCommit = readAppCommit(pathToFileURL(manifest));
+    sql
+      .prepare(
+        "INSERT INTO github_prs (id, repo, number, title, head_branch, state, draft, merged_sha, base_branch, default_branch, merged_at, ci, opened_at, remote_updated_at, created_at, updated_at) VALUES ('same-prefix', 'eps5000/docket', 4, 'Same short prefix', 'main', 'merged', 0, ?, 'main', 'main', '2026-12-01T11:00:00Z', 'passed', '2026-12-01T11:00:00Z', '2026-12-01T11:00:00Z', '2026-12-01T11:00:00Z', '2026-12-01T11:00:00Z')",
+      )
+      .run(`aaaaaaa${'e'.repeat(33)}`);
+    sql
+      .prepare(
+        "INSERT INTO github_prs (id, repo, number, title, head_branch, state, draft, merged_sha, base_branch, default_branch, merged_at, ci, opened_at, remote_updated_at, created_at, updated_at) VALUES ('same-commit', 'eps5000/docket', 5, 'Same merge commit', 'main', 'merged', 0, ?, 'main', 'main', '2026-12-01T10:30:00Z', 'passed', '2026-12-01T10:30:00Z', '2026-12-01T10:30:00Z', '2026-12-01T10:30:00Z', '2026-12-01T10:30:00Z')",
+      )
+      .run(commit);
+    expect(runningDocketRevision(d.server.runtime.db, '0.5.0', releaseCommit)).toMatchObject({
+      revision: commit,
+      merged_at: '2026-12-01T10:30:00Z',
+      reason: null,
+    });
+    expect(
+      productionPending(
+        d.server.runtime.db,
+        'DKT',
+        '0.5.0',
+        '2026-12-03T00:00:00Z',
+        releaseCommit,
+      ).waiting.map((x) => x.id),
+    ).toEqual(['DKT-3']);
+    const latestCommit = 'ccccccc'.repeat(6).slice(0, 40);
+    writeFileSync(manifest, JSON.stringify({ version: '0.5.1', commit: latestCommit }));
+    const updated = productionPending(
+      d.server.runtime.db,
+      'DKT',
+      '0.5.1',
+      '2026-12-03T00:00:00Z',
+      readAppCommit(pathToFileURL(manifest)),
+    );
+    expect(updated.waiting).toEqual([]);
+    expect(updated.unknown_reason).toBeNull();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+  expect(productionPending(d.server.runtime.db, 'all', '1.2.3', undefined, null).waiting).toEqual(
+    [],
   );
-  expect(productionPending(d.server.runtime.db, 'all', '1.2.3+gddddddd').waiting).toEqual([]);
-  expect(productionPending(d.server.runtime.db, 'all', '1.2.3+gddddddd').unknown_reason).toMatch(
-    /uniquely/,
+  expect(
+    productionPending(d.server.runtime.db, 'all', '1.2.3', undefined, null).unknown_reason,
+  ).toMatch(/no \+g SHA.*release manifest commit/i);
+  expect(runningDocketRevision(d.server.runtime.db, '0.5.0', 'd'.repeat(40)).reason).toMatch(
+    /cannot determine.*ancestry/i,
   );
+  expect(
+    productionPending(d.server.runtime.db, 'all', '1.2.3+gddddddd', undefined, null).waiting,
+  ).toEqual([]);
+  expect(
+    productionPending(d.server.runtime.db, 'all', '1.2.3+gddddddd', undefined, null).unknown_reason,
+  ).toMatch(/uniquely/);
 });

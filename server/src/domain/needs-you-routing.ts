@@ -80,6 +80,7 @@ export const PROBLEM_RESOLVERS = {
     'Verify the install, exact bytes and duplicate drift before proposing an owner choice.',
   ],
   radar_conflict: ['producer', 'Reconcile the branches or disown a stale branch.'],
+  append_only_bare: ['producer', 'Replace the bare ledger declaration with its ticket member.'],
   wait_no_next_step: ['coordinator', 'Name the next step or revise the wait.'],
   wait_owner_unasked: [
     'coordinator',
@@ -139,6 +140,7 @@ export const HANDLING_LIMIT_MS: Record<Problem['kind'], number> = {
   resume_unattended: 2 * HOUR,
   agent_files_drift: 24 * HOUR,
   radar_conflict: 24 * HOUR,
+  append_only_bare: 24 * HOUR,
   wait_no_next_step: 2 * HOUR,
   wait_owner_unasked: 2 * HOUR,
   wait_missing_wake: 2 * HOUR,
