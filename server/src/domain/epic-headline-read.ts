@@ -13,6 +13,7 @@ import {
   PROBLEM_HEADLINE_TITLES,
   PROBLEM_HANDLER_WORDS,
   LATER_OWNER_STEP_DETAIL,
+  EPIC_HEADLINE_WORDS,
 } from './headline-words.js';
 import { PROBLEM_RESOLVERS } from './needs-you-routing.js';
 import { BlockIndex } from './model.js';
@@ -190,9 +191,9 @@ export function epicHeadlines(
       );
       const stuck = resolved.find(({ headline }) => headline.verdict === 'stuck');
       const answered = !!sharedReleaseQuestion(upstream, facts, true);
-      if (one) {
-        const holder = one;
-        const group = upstream;
+      if (one || asked) {
+        const holder = one ?? asked!.headline.at_epic ?? asked!.id;
+        const group = one ? upstream : [holder];
         const display = group
           .map((blocker) => {
             const item = facts.get(blocker)!.item;
@@ -206,10 +207,11 @@ export function epicHeadlines(
           atEpic: holder,
           actionHref: asked?.headline.action?.href ?? itemPath(holder),
           replacements: {
-            'two finished epics': 'two finished epics',
+            'two finished epics': one ? 'two finished epics' : display,
             'GF-538 and GF-539': display,
             'GF-538': holder,
             'GF-539': group[1] ?? holder,
+            ...(one ? {} : { 'One answer covers both.': '' }),
           },
         });
       } else if (canceled || stuck) {
@@ -297,8 +299,14 @@ export function epicHeadlines(
 }
 
 export function listHeadline(headline: EpicHeadline): EpicListHeadline {
-  const { verdict, verdict_word, text, at_epic } = headline;
-  return { verdict, verdict_word, text, ...(at_epic ? { at_epic } : {}) };
+  const { verdict, text, at_epic } = headline;
+  const listVerdict = verdict === 'needs_you' && at_epic ? EPIC_HEADLINE_WORDS.waits : headline;
+  return {
+    verdict: listVerdict.verdict,
+    verdict_word: listVerdict.verdict_word,
+    text,
+    ...(at_epic ? { at_epic } : {}),
+  };
 }
 
 /** Immediate wait reasons use the same words table as the headline. */

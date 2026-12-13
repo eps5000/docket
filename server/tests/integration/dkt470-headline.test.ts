@@ -151,7 +151,7 @@ describe('DKT-490 epic headline from live records', () => {
     ticket(cross);
     blocks(foreign, cross);
     question(foreign, 'Choose the release?');
-    expect(headline(cross)).toMatchObject({ verdict: 'waiting', at_epic: foreign });
+    expect(headline(cross)).toMatchObject({ verdict: 'needs_you', at_epic: foreign });
     expect(headline(cross)?.text).toContain(`${foreign} Foreign holder (OTHER)`);
 
     const loopA = epic('Loop A');
