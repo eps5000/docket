@@ -10,7 +10,6 @@ import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { createDispatchLoop } from '../lib/workers/dispatch-loop.mjs';
 import { createMachines } from '../lib/workers/machines.mjs';
-import { BoxRequeueError, createBoxAdapter } from '../lib/workers/boxes.mjs';
 import * as workerMachines from '../lib/workers/machines.mjs';
 import { startAgent } from '../lib/acp-client.mjs';
 import { validateConfig } from '../lib/config.mjs';
@@ -29,15 +28,6 @@ async function harness(t, options = {}) {
   const bridgeCalls = [];
   const logs = [];
   const machineCalls = [];
-  const boxCommands = [];
-  const boxReports = [];
-  const boxes = new Set();
-  let failBoxReports = 0;
-  let failBoxRestore = false;
-  let failBoxSetup = false;
-  let boxUnsafe = false;
-  let boxWriteCount = 0;
-  let crashBoxWrite = options.crashBoxWrite || 0;
   let runState = 'open';
   let pending = true;
   let instructions = [];
@@ -48,7 +38,6 @@ async function harness(t, options = {}) {
   let failPrepare = false;
   let failTeardown = false;
   let failEnd = Boolean(options.pendingEndReplay);
-  let loseRequeueResponse = Boolean(options.loseRequeueResponse);
   const goneIds = new Set();
   let loseClaimResponse = false;
   let failParkReport = false;
@@ -81,7 +70,7 @@ async function harness(t, options = {}) {
     role: 'implementer',
     agent: 'fake',
     model: null,
-    machine_id: options.boxMode ? 'wm_box' : 'wm_local',
+    machine_id: 'wm_local',
     run_id: null,
   };
   const fetchImpl = async (url, init = {}) => {
@@ -112,23 +101,7 @@ async function harness(t, options = {}) {
       return reply({
         dispatch,
         lease_token: token,
-        machine: options.boxMode
-          ? {
-              id: 'wm_box',
-              kind: 'box',
-              slots: 3,
-              config: {
-                provider: 'fake',
-                create: ['fake', 'create', '{name}'],
-                reach: ['fake', 'reach', '{name}'],
-                list: ['fake', 'list'],
-                delete: ['fake', 'delete', '{name}'],
-                setup: ['fake', 'setup', '{name}'],
-                target: '{name}',
-                work_dir: '/workspaces/workers',
-              },
-            }
-          : { id: 'wm_local', kind: 'local', config: {} },
+        machine: { id: 'wm_local', kind: 'local', config: {} },
         workspace: {
           repository: root,
           base_ref: 'origin/main',
@@ -195,11 +168,7 @@ async function harness(t, options = {}) {
       }
       return reply({ session: { id: 'ws_test' } });
     }
-    if (path.endsWith('/state') || path.endsWith('/end') || path.endsWith('/requeue')) {
-      if (path.endsWith('/requeue') && loseRequeueResponse) {
-        loseRequeueResponse = false;
-        throw new Error('requeue response lost');
-      }
+    if (path.endsWith('/state') || path.endsWith('/end')) {
       if (path.endsWith('/end') && endGate) {
         const gate = endGate;
         endGate = null;
@@ -213,14 +182,7 @@ async function harness(t, options = {}) {
       if (path.endsWith('/end') && failEnd) return new Response('{}', { status: 503 });
       if (leaseExpired) return new Response('{}', { status: 409 });
       return reply({
-        dispatch: {
-          ...dispatch,
-          state: path.endsWith('/end')
-            ? 'ended'
-            : path.endsWith('/requeue')
-              ? 'queued'
-              : body.state,
-        },
+        dispatch: { ...dispatch, state: path.endsWith('/end') ? 'ended' : body.state },
       });
     }
     if (path.endsWith('/output')) return reply({ acknowledged_sequence: body.sequence });
@@ -247,7 +209,6 @@ async function harness(t, options = {}) {
     },
     async prepare(args) {
       machineCalls.push({ method: 'prepare', args });
-      if (options.prepareError) throw options.prepareError;
       if (failPrepare) throw new Error('prepare failed');
       return root;
     },
@@ -265,50 +226,8 @@ async function harness(t, options = {}) {
       if (teardownGate) await teardownGate;
       await agent?.close();
       if (failTeardown) throw new Error('teardown failed');
-      if (options.retainedReason) return { retainedReason: options.retainedReason };
-    },
-    async branchState() {
-      return { clean: !boxUnsafe, pushed: !boxUnsafe };
-    },
-    async snapshotResume() {
-      return { 'run_test.json': '{"run":"saved"}' };
-    },
-    async restoreResume() {
-      machineCalls.push({ method: 'restoreResume' });
-      if (failBoxRestore) {
-        failBoxRestore = false;
-        throw new Error('restore unavailable');
-      }
     },
   };
-  const freshBoxAdapter = () =>
-    createBoxAdapter({
-      home: root,
-      sshAdapter: adapter,
-      command: async (argv) => {
-        boxCommands.push(argv);
-        const [, action, name] = argv;
-        if (action === 'list') return JSON.stringify([...boxes]);
-        if (action === 'create') boxes.add(name);
-        if (action === 'setup' && failBoxSetup) throw new Error('provider secret detail');
-        if (action === 'delete') boxes.delete(name);
-        return '';
-      },
-      sleep: async () => {},
-      report: async (event) => {
-        boxReports.push(structuredClone(event));
-        if (event.event === 'deleted' && failBoxReports-- > 0)
-          throw new Error('report unavailable');
-      },
-      clock: { now: () => now },
-      afterSavedWrite: () => {
-        boxWriteCount++;
-        if (boxWriteCount === crashBoxWrite)
-          throw Object.assign(new Error('simulated runner crash after saved box write'), {
-            code: 'simulated_crash',
-          });
-      },
-    });
   const config = {
     baseUrl: 'http://127.0.0.1:7420',
     hostCapability: 'private-host-capability',
@@ -329,10 +248,7 @@ async function harness(t, options = {}) {
     bridgePath: 'fake-bridge',
     fetchImpl,
     mcp,
-    machines: {
-      local: adapter,
-      ...(options.boxMode ? { box: freshBoxAdapter() } : {}),
-    },
+    machines: { local: adapter },
     bridge: {
       async open() {
         return {
@@ -398,22 +314,9 @@ async function harness(t, options = {}) {
     bridgeCalls,
     logs,
     machineCalls,
-    boxCommands,
-    boxReports,
-    boxes,
     bridge: config.bridge,
     config,
     get loop() {
-      return loop;
-    },
-    get boxWriteCount() {
-      return boxWriteCount;
-    },
-    async crashRestart() {
-      crashBoxWrite = 0;
-      config.machines.box = freshBoxAdapter();
-      loop = createDispatchLoop(config);
-      await loop.replay();
       return loop;
     },
     async restart() {
@@ -437,18 +340,6 @@ async function harness(t, options = {}) {
     },
     failTeardown: () => {
       failTeardown = true;
-    },
-    failNextBoxReports: (count) => {
-      failBoxReports = count;
-    },
-    failNextBoxRestore: () => {
-      failBoxRestore = true;
-    },
-    failNextBoxSetup: () => {
-      failBoxSetup = true;
-    },
-    setBoxUnsafe: (value) => {
-      boxUnsafe = value;
     },
     failEnd: (value) => {
       failEnd = value;
@@ -537,47 +428,6 @@ async function harness(t, options = {}) {
     },
   };
 }
-
-test('box adapter receives the dispatch lease and typed capacity failure requeues without ending', async (t) => {
-  const error = new BoxRequeueError('Box provider is at capacity');
-  const h = await harness(t, { prepareError: error });
-  assert.equal(await h.loop.dispatchOnce(), false);
-  assert.equal(h.machineCalls[0].args.lease, token);
-  assert.equal(h.calls.filter((call) => call.path.endsWith('/requeue')).length, 1);
-  assert.equal(
-    h.calls.some((call) => call.path.endsWith('/end')),
-    false,
-  );
-  assert.equal(
-    h.calls.find((call) => call.path.endsWith('/requeue')).body.reason,
-    'Box provider is at capacity',
-  );
-});
-
-test('a lost requeue response retries its original request before another claim', async (t) => {
-  const h = await harness(t, {
-    prepareError: new BoxRequeueError('Box create timed out after three attempts'),
-    loseRequeueResponse: true,
-  });
-  await assert.rejects(h.loop.dispatchOnce(), /requeue response lost/);
-  await h.restart();
-  const claims = h.calls.filter((call) => call.path.endsWith('/claim'));
-  const requeues = h.calls.filter((call) => call.path.endsWith('/requeue'));
-  assert.equal(claims.length, 1);
-  assert.equal(requeues.length, 2);
-  assert.equal(requeues[0].body.idempotency_key, requeues[1].body.idempotency_key);
-  assert.equal(
-    h.calls.some((call) => call.path.endsWith('/end')),
-    false,
-  );
-});
-
-test('an ordinary adapter prepare error still ends the dispatch as failed', async (t) => {
-  const h = await harness(t, { prepareError: new Error('Unusable host') });
-  await assert.rejects(h.loop.dispatchOnce(), /Unusable host/);
-  assert.equal(h.calls.filter((call) => call.path.endsWith('/requeue')).length, 0);
-  assert.equal(h.calls.find((call) => call.path.endsWith('/end')).body.outcome, 'failed');
-});
 
 test('claim prepares local workspace, starts fake ACP agent, claims with composed brief and prompts it first', async (t) => {
   const h = await harness(t);
@@ -713,11 +563,6 @@ test('wake resumes the parked run with one new session and no second claim', asy
   await h.loop.heartbeat();
   await h.loop.waitForTurns();
   assert.equal(h.machineCalls.filter((call) => call.method === 'start').length, 2);
-  const states = h.calls
-    .filter((call) => call.path.endsWith('/state'))
-    .map((call) => call.body.state);
-  assert.ok(states.includes('starting'), 'parked wake must reserve its slot before creating a box');
-  assert.ok(states.lastIndexOf('starting') < states.lastIndexOf('working'));
   assert.equal(h.bridgeCalls.filter((call) => call.name === 'claim_lead').length, 1);
   const events = (await readFile(h.events, 'utf8')).trim().split('\n').map(JSON.parse);
   const prompts = events.filter((event) => event.event === 'prompt');
@@ -725,121 +570,6 @@ test('wake resumes the parked run with one new session and no second claim', asy
     JSON.stringify(prompts.at(-1).prompt),
     /Continue run run_test; heartbeat first; read get_context/,
   );
-});
-
-test('a slow wake launch does not block another runner heartbeat', async (t) => {
-  const h = await harness(t);
-  await h.loop.dispatchOnce();
-  h.setRunState('parked');
-  await h.loop.heartbeat();
-  h.pauseNextStart();
-  h.wake();
-  const beat = h.loop.heartbeat();
-  try {
-    assert.equal(
-      await Promise.race([
-        beat.then(() => 'renewed'),
-        new Promise((done) => setTimeout(() => done('blocked'), 500)),
-      ]),
-      'renewed',
-    );
-    await h.loop.heartbeat();
-    assert.ok(h.calls.filter((call) => call.path === '/agent/workers/heartbeat').length >= 3);
-  } finally {
-    h.unblockNextStart();
-    await beat;
-  }
-});
-
-test('park and end report the retained box reason through existing host routes', async (t) => {
-  const kept = 'Box kept: unpushed work on eps5000/dkt-449';
-  const h = await harness(t, { retainedReason: kept });
-  await h.loop.dispatchOnce();
-  h.setRunState('parked');
-  await h.loop.heartbeat();
-  assert.ok(h.calls.some((call) => call.path.endsWith('/state') && call.body.reason === kept));
-  h.setRunState('finished');
-  await h.loop.heartbeat();
-  assert.ok(h.calls.some((call) => call.path.endsWith('/end') && call.body.reason === kept));
-});
-
-test('real loop ends a new box whose credential restore fails', async (t) => {
-  const h = await harness(t, { boxMode: true });
-  await h.loop.dispatchOnce();
-  h.setRunState('parked');
-  await h.loop.heartbeat();
-  h.failNextBoxRestore();
-  h.wake();
-  await h.loop.heartbeat();
-  await h.loop.waitForTurns();
-  assert.equal(h.machineCalls.filter((call) => call.method === 'restoreResume').length, 1);
-  assert.equal(h.boxCommands.filter((argv) => argv[1] === 'create').length, 2);
-  assert.equal(h.boxes.size, 0);
-  assert.match(
-    h.calls.find((call) => call.path.endsWith('/end'))?.body.reason || '',
-    /^Restore failed on the new box:/,
-  );
-});
-
-test('real loop ends a definitive new-box setup failure with a safe step reason', async (t) => {
-  const h = await harness(t, { boxMode: true });
-  h.failNextBoxSetup();
-  await assert.rejects(h.loop.dispatchOnce(), { code: 'box_start_failed' });
-  assert.equal(h.boxes.size, 0);
-  const ended = h.calls.find((call) => call.path.endsWith('/end'));
-  assert.match(ended?.body.reason || '', /^Setup failed on the new box:/);
-  assert.doesNotMatch(ended.body.reason, /secret/);
-});
-
-test('real box adapter retries the identical deleted report at heartbeat after park', async (t) => {
-  const h = await harness(t, { boxMode: true });
-  await h.loop.dispatchOnce();
-  h.failNextBoxReports(3);
-  h.setRunState('parked');
-  await h.loop.heartbeat();
-  assert.equal(h.boxes.size, 0);
-  const first = h.boxReports.filter((event) => event.event === 'deleted')[0];
-  h.advance(10_000);
-  await h.loop.heartbeat();
-  const reports = h.boxReports.filter((event) => event.event === 'deleted');
-  assert.ok(reports.length >= 4);
-  assert.deepEqual(reports.at(-1), first);
-});
-
-test('owner stop reports a real box adapter retained reason', async (t) => {
-  const h = await harness(t, { boxMode: true });
-  await h.loop.dispatchOnce();
-  h.setBoxUnsafe(true);
-  h.stop();
-  await h.loop.heartbeat();
-  assert.equal(h.boxes.size, 1);
-  assert.ok(
-    h.calls.some(
-      (call) =>
-        call.path.endsWith('/state') &&
-        call.body.reason === 'Box kept: unpushed work on eps5000/dkt-1-build-the-thing',
-    ),
-  );
-});
-
-test('replay of a lost claim response never holds worker heartbeats on launch', async (t) => {
-  const h = await harness(t);
-  h.loseClaimResponse();
-  await assert.rejects(h.loop.dispatchOnce(), /claim response lost/);
-  h.pauseNextStart();
-  const beat = h.loop.heartbeat();
-  try {
-    assert.equal(
-      await Promise.race([
-        beat.then(() => 'renewed'),
-        new Promise((done) => setTimeout(() => done('blocked'), 500)),
-      ]),
-      'renewed',
-    );
-  } finally {
-    h.unblockNextStart();
-    await beat;
-  }
 });
 
 test('queued message turn never holds the shared heartbeat or its lease', async (t) => {
@@ -1031,7 +761,6 @@ test('runner restart replays its ID and claim, then wakes a parked dispatch', as
   await h.restart();
   h.wake();
   await h.loop.heartbeat();
-  await h.loop.waitForTurns();
   const claims = h.calls.filter((call) => call.path.endsWith('/claim')).map((call) => call.body);
   assert.deepEqual(claims.at(-1), originalClaim);
   assert.equal(h.bridgeCalls.filter((call) => call.name === 'claim_lead').length, 1);
@@ -1058,67 +787,6 @@ test('runner restart ends a formerly running session without a second agent', as
   assert.equal(h.calls.filter((call) => call.path.endsWith('/end')).length, 1);
   assert.equal(h.machineCalls.filter((call) => call.method === 'start').length, 1);
   assert.equal(h.loop.activeCount(), 0);
-});
-
-test('box lifecycle recovers from a crash after every saved write with fresh loop and adapter', async (t) => {
-  async function journey(h, crashAt = 0) {
-    let restarted = false;
-    const stages = [
-      () => h.loop.dispatchOnce(),
-      async () => {
-        h.setRunState('parked');
-        await h.loop.heartbeat();
-      },
-      async () => {
-        h.wake();
-        await h.loop.heartbeat();
-      },
-      async () => {
-        h.stop();
-        await h.loop.heartbeat();
-      },
-      async () => {
-        h.setRunState('finished');
-        await h.loop.heartbeat();
-      },
-    ];
-    for (const stage of stages) {
-      try {
-        await stage();
-      } catch (error) {
-        if (error.code !== 'simulated_crash') throw error;
-      }
-      if (crashAt && h.boxWriteCount === crashAt && !restarted) {
-        restarted = true;
-        await h.crashRestart();
-      }
-      await h.loop.heartbeat();
-    }
-    await h.loop.waitForTurns();
-    for (let attempt = 0; attempt < 5 && h.loop.activeCount(); attempt++) await h.loop.heartbeat();
-    return restarted;
-  }
-
-  const baseline = await harness(t, { boxMode: true });
-  await journey(baseline);
-  const writes = baseline.boxWriteCount;
-  assert.ok(writes >= 6, 'create, run, park, wake, stop and end must save lifecycle writes');
-  for (let crashAt = 1; crashAt <= writes; crashAt++)
-    await t.test(`saved write ${crashAt}/${writes}`, async (subtest) => {
-      const h = await harness(subtest, { boxMode: true, crashBoxWrite: crashAt });
-      assert.equal(await journey(h, crashAt), true, 'the selected write must crash the old loop');
-      assert.equal(h.boxes.size, 0, 'the provider must have no leaked box');
-      assert.equal(h.loop.activeCount(), 0, 'the dispatch must reach its end');
-      const byKey = new Map();
-      for (const report of h.boxReports) {
-        const key = report.idempotency_key;
-        if (byKey.has(key))
-          assert.deepEqual(report, byKey.get(key), 'report replay changed its body');
-        else byKey.set(key, report);
-      }
-      assert.ok(h.boxReports.some((report) => report.event === 'deleted'));
-      assert.ok(h.calls.some((call) => call.path.endsWith('/end')));
-    });
 });
 
 test('replay forgets a dispatch Docket already ended and continues heartbeats', async (t) => {
@@ -1152,7 +820,6 @@ test('a stale replay entry does not block another parked worker', async (t) => {
   assert.equal(h.loop.activeCount(), 1);
   h.wake();
   await h.loop.heartbeat();
-  await h.loop.waitForTurns();
   assert.equal(h.machineCalls.filter((call) => call.method === 'start').length, 2);
 });
 
@@ -1164,7 +831,6 @@ test('replay reads Docket run state before ending a session that parked while ru
   assert.equal(h.calls.filter((call) => call.path.endsWith('/end')).length, 0);
   h.wake();
   await h.loop.heartbeat();
-  await h.loop.waitForTurns();
   assert.equal(h.machineCalls.filter((call) => call.method === 'start').length, 2);
 });
 
@@ -1178,7 +844,6 @@ test('failed parked report is still persisted for runner restart and wake', asyn
   assert.equal(h.calls.filter((call) => call.path.endsWith('/end')).length, 0);
   h.wake();
   await h.loop.heartbeat();
-  await h.loop.waitForTurns();
   assert.equal(h.machineCalls.filter((call) => call.method === 'start').length, 2);
 });
 
@@ -1190,12 +855,10 @@ test('a transient wake failure leaves the parked dispatch and run for retry', as
   h.failBrief();
   h.wake();
   await h.loop.heartbeat();
-  await h.loop.waitForTurns();
   assert.equal(h.calls.filter((call) => call.path.endsWith('/end')).length, 0);
   assert.equal(h.bridgeCalls.filter((call) => call.name === 'release_lead').length, 0);
   h.wake();
   await h.loop.heartbeat();
-  await h.loop.waitForTurns();
   assert.equal(h.machineCalls.filter((call) => call.method === 'start').length, 2);
 });
 
@@ -1208,10 +871,8 @@ test('a failed session report after wake retries locally without another instruc
   h.wake();
   h.setRunState('open');
   await h.loop.heartbeat();
-  await h.loop.waitForTurns();
   assert.equal(h.calls.filter((call) => call.path.endsWith('/end')).length, 0);
   await h.loop.heartbeat();
-  await h.loop.waitForTurns();
   assert.equal(h.machineCalls.filter((call) => call.method === 'start').length, 3);
   assert.equal(h.bridgeCalls.filter((call) => call.name === 'claim_lead').length, 1);
 });
@@ -1225,10 +886,8 @@ test('pending wake retry survives a runner restart', async (t) => {
   h.wake();
   h.setRunState('open');
   await h.loop.heartbeat();
-  await h.loop.waitForTurns();
   await h.restart();
   await h.loop.heartbeat();
-  await h.loop.waitForTurns();
   assert.equal(h.calls.filter((call) => call.path.endsWith('/end')).length, 0);
   assert.equal(h.machineCalls.filter((call) => call.method === 'start').length, 3);
   assert.equal(h.bridgeCalls.filter((call) => call.name === 'claim_lead').length, 1);
@@ -1247,7 +906,6 @@ test('the first wake saves retry intent before bridge rebind', async (t) => {
   const saved = JSON.parse(await readFile(join(h.root, 'workers', 'state.json'), 'utf8'));
   h.unblockNextStart();
   await waking;
-  await h.loop.waitForTurns();
   assert.equal(saved.claims[0].wakePending, true);
   const finished = JSON.parse(await readFile(join(h.root, 'workers', 'state.json'), 'utf8'));
   assert.equal(finished.claims[0].wakePending, false);
@@ -1429,7 +1087,6 @@ test('overlapping heartbeats and a wake during closing start one agent', async (
   h.unblockNextTeardown();
   await Promise.all([closing, first]);
   await Promise.all([h.loop.heartbeat(), h.loop.heartbeat()]);
-  await h.loop.waitForTurns();
   assert.equal(h.machineCalls.filter((call) => call.method === 'start').length, 2);
 });
 

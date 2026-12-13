@@ -143,47 +143,6 @@ test('SSH machine reports Node, git and ACP readiness, starts a worker at latest
   const cwd = await adapter.prepare({ dispatch, workspace, machine });
   t.diagnostic('remote worktree prepared');
   assert.equal(cwd, '/workspace/workers/dp_ssh_test');
-  assert.deepEqual(await adapter.branchState({ machine, cwd }), { clean: true, pushed: true });
-  await writeFile(join(checkout, 'later.txt'), 'main advanced');
-  await exec('git', ['-C', checkout, 'add', '.']);
-  await exec('git', ['-C', checkout, 'commit', '-m', 'later-main']);
-  await exec('git', ['-C', checkout, 'push', 'origin', 'main']);
-  assert.deepEqual(await adapter.branchState({ machine, cwd }), { clean: true, pushed: true });
-  for (const args of [
-    ['git', '-C', cwd, 'config', 'user.name', 'SSH Test'],
-    ['git', '-C', cwd, 'config', 'user.email', 'ssh@example.invalid'],
-    ['touch', `${cwd}/pushed.txt`],
-    ['git', '-C', cwd, 'add', '.'],
-    ['git', '-C', cwd, 'commit', '-m', 'pushed-without-upstream'],
-    ['git', '-C', cwd, 'push', 'origin', 'HEAD:refs/heads/eps5000/dkt-448-ssh-gateway'],
-  ])
-    await exec('ssh', ['-F', host.config, '-T', 'docket-test', ...args]);
-  assert.deepEqual(await adapter.branchState({ machine, cwd }), { clean: true, pushed: true });
-  for (const args of [
-    ['git', '-C', cwd, 'checkout', '-b', 'local-only'],
-    ['touch', `${cwd}/local-only.txt`],
-    ['git', '-C', cwd, 'add', '.'],
-    ['git', '-C', cwd, 'commit', '-m', 'not-on-origin'],
-    ['git', '-C', cwd, 'checkout', 'eps5000/dkt-448-ssh-gateway'],
-  ])
-    await exec('ssh', ['-F', host.config, '-T', 'docket-test', ...args]);
-  assert.deepEqual(await adapter.branchState({ machine, cwd }), { clean: true, pushed: false });
-  await exec('ssh', [
-    '-F',
-    host.config,
-    '-T',
-    'docket-test',
-    'git',
-    '-C',
-    cwd,
-    'branch',
-    '-D',
-    'local-only',
-  ]);
-  await exec('ssh', ['-F', host.config, '-T', 'docket-test', 'touch', `${cwd}/stashed.txt`]);
-  await exec('ssh', ['-F', host.config, '-T', 'docket-test', 'git', '-C', cwd, 'stash', '-u']);
-  assert.deepEqual(await adapter.branchState({ machine, cwd }), { clean: false, pushed: true });
-  await exec('ssh', ['-F', host.config, '-T', 'docket-test', 'git', '-C', cwd, 'stash', 'drop']);
   assert.equal(
     (
       await exec('ssh', ['-F', host.config, '-T', 'docket-test', 'cat', `${cwd}/marker.txt`])
@@ -373,25 +332,6 @@ test('remote bridge uses the keyed gateway and removes the private run credentia
   );
   assert.ok(requests.some((request) => request.path === '/mcp'));
   assert.equal(await bridge.hasCredential('run_ssh_test'), true);
-  const snapshot = await adapter.snapshotResume({ dispatch, machine });
-  assert.ok(snapshot['run_ssh_test.json'], 'nested run credential was not snapshotted');
-  const credential = JSON.parse(Buffer.from(snapshot['run_ssh_test.json'], 'base64').toString());
-  credential.url = `http://127.0.0.1:9999/${'b'.repeat(64)}`;
-  snapshot['run_ssh_test.json'] = Buffer.from(JSON.stringify(credential)).toString('base64');
-  await exec('ssh', [
-    '-F',
-    host.config,
-    '-T',
-    'docket-test',
-    'find',
-    '/workspace/workers/.docket-runner/dp_bridge_test/resume',
-    '-name',
-    'run_ssh_test.json',
-    '-delete',
-  ]);
-  assert.equal(await bridge.hasCredential('run_ssh_test'), false);
-  await adapter.restoreResume({ dispatch, machine, files: snapshot });
-  assert.equal(await bridge.hasCredential('run_ssh_test'), true);
   for (const tool of ['heartbeat', 'park_run', 'recover_run_session']) {
     t.diagnostic(`control tool ${tool}`);
     await bridge.call(tool, { run_id: 'run_ssh_test' });
@@ -540,7 +480,7 @@ test('failed close retries cleanup and terminal teardown after restart removes t
   const port = Number(published.match(/:(\d+)$/)?.[1]);
   await writeFile(
     host.config,
-    (await readFile(host.config, 'utf8')).replace(/ {2}Port \d+/, `  Port ${port}`),
+    (await readFile(host.config, 'utf8')).replace(/  Port \d+/, `  Port ${port}`),
   );
   for (let attempt = 0; attempt < 30; attempt++) {
     try {

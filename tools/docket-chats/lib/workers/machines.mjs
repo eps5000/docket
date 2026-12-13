@@ -6,7 +6,6 @@ import { startAgent } from '../acp-client.mjs';
 import { allowsPermission } from '../permissions.mjs';
 import { createBridge } from '../bridge.mjs';
 import { createSshAdapter } from './ssh.mjs';
-import { createBoxAdapter } from './boxes.mjs';
 
 const exec = promisify(execFile);
 const safeBranch = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$/;
@@ -55,7 +54,6 @@ function repositoryMatches(expected, remote) {
  * later SSH/box/credential adapters change placement without changing it.
  */
 export function createMachines(config) {
-  const ssh = createSshAdapter(config);
   return {
     local: {
       async openBridge({ dispatch }) {
@@ -152,7 +150,6 @@ export function createMachines(config) {
         await agent?.close();
       },
     },
-    ssh,
-    box: createBoxAdapter({ ...config, sshAdapter: ssh }),
+    ssh: createSshAdapter(config),
   };
 }

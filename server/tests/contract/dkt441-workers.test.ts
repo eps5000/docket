@@ -65,8 +65,6 @@ describe('DKT-441 owner worker routes', () => {
         reach: ['devbox', 'ssh'],
         list: ['devbox', 'list'],
         delete: ['devbox', 'delete'],
-        target: '{name}.devbox.namespace',
-        work_dir: '/workspaces/workers',
       },
       slots: 1,
       sort: 2,
