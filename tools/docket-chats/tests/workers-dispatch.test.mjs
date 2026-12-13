@@ -10,6 +10,7 @@ import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { createDispatchLoop } from '../lib/workers/dispatch-loop.mjs';
 import { createMachines } from '../lib/workers/machines.mjs';
+import * as workerMachines from '../lib/workers/machines.mjs';
 import { startAgent } from '../lib/acp-client.mjs';
 import { validateConfig } from '../lib/config.mjs';
 
@@ -17,17 +18,26 @@ const fakeAgent = resolve('tools/docket-chats/tests/fake-agent.mjs');
 const token = 'a'.repeat(64);
 const exec = promisify(execFile);
 
-async function harness(t) {
+async function harness(t, options = {}) {
   const root = await mkdtemp(join(tmpdir(), 'docket-workers-'));
   const events = join(root, 'events.jsonl');
   const calls = [];
   const mcpCalls = [];
+  const bridgeCalls = [];
   const logs = [];
   const machineCalls = [];
   let runState = 'open';
   let pending = true;
   let instructions = [];
   let now = 0;
+  let leaseExpired = false;
+  let failSession = false;
+  let failPrepare = false;
+  let failTeardown = false;
+  let lastAgent;
+  let updateFn;
+  let unblockStart;
+  const startGate = options.pauseStart ? new Promise((resolve) => { unblockStart = resolve; }) : null;
   const dispatch = {
     id: 'dp_test',
     item_id: 'DKT-1',
@@ -66,6 +76,7 @@ async function harness(t) {
       return reply({ brief: 'Docket composed brief with private instructions' });
     }
     if (path === '/agent/workers/heartbeat') {
+      leaseExpired = false;
       if (body.workers.length) assert.equal(body.workers[0].lease_token, token);
       return reply({
         accepted: true,
@@ -73,9 +84,14 @@ async function harness(t) {
         instructions: instructions.splice(0),
       });
     }
-    if (path.endsWith('/session')) return reply({ session: { id: 'ws_test' } });
-    if (path.endsWith('/state')) return reply({ dispatch: { ...dispatch, state: body.state } });
-    if (path.endsWith('/end')) return reply({ dispatch: { ...dispatch, state: 'ended' } });
+    if (path.endsWith('/session')) {
+      if (failSession) return new Response('{}', { status: 409 });
+      return reply({ session: { id: 'ws_test' } });
+    }
+    if (path.endsWith('/state') || path.endsWith('/end')) {
+      if (leaseExpired) return new Response('{}', { status: 409 });
+      return reply({ dispatch: { ...dispatch, state: path.endsWith('/end') ? 'ended' : body.state } });
+    }
     if (path.endsWith('/output')) return reply({ acknowledged_sequence: body.sequence });
     throw new Error(`Unknown fake route ${path}`);
   };
@@ -94,17 +110,22 @@ async function harness(t) {
     async close() {},
   };
   const adapter = {
-    async prepare() {
-      machineCalls.push('prepare');
+    async prepare(args) {
+      machineCalls.push({ method: 'prepare', args });
+      if (failPrepare) throw new Error('prepare failed');
       return root;
     },
-    async start({ agentConfig, cwd, onUpdate, permissionPolicy }) {
-      machineCalls.push('start');
-      return startAgent(agentConfig, cwd, onUpdate, permissionPolicy);
+    async start({ agentConfig, cwd, onUpdate, permissionPolicy, ...rest }) {
+      machineCalls.push({ method: 'start', args: rest });
+      if (startGate) await startGate;
+      updateFn = onUpdate;
+      lastAgent = await startAgent(agentConfig, cwd, onUpdate, permissionPolicy);
+      return lastAgent;
     },
-    async teardown({ agent }) {
-      machineCalls.push('teardown');
+    async teardown({ agent, ...rest }) {
+      machineCalls.push({ method: 'teardown', args: rest });
       await agent?.close();
+      if (failTeardown) throw new Error('teardown failed');
     },
   };
   const loop = createDispatchLoop({
@@ -134,6 +155,13 @@ async function harness(t) {
           async ready() {
             return 'mcp-worker';
           },
+          async call(name, args) {
+            bridgeCalls.push({ name, args });
+            if (name === 'claim_lead') return { run_id: 'run_test' };
+            if (name === 'heartbeat') return { run_state: 'live' };
+            if (name === 'release_lead') return { released: true };
+            throw new Error(`Unknown bridge call ${name}`);
+          },
           async close() {},
         };
       },
@@ -150,9 +178,18 @@ async function harness(t) {
     events,
     calls,
     mcpCalls,
+    bridgeCalls,
     logs,
     machineCalls,
     loop,
+    dispatch,
+    expireLease: () => { leaseExpired = true; },
+    failSession: () => { failSession = true; },
+    failPrepare: () => { failPrepare = true; },
+    failTeardown: () => { failTeardown = true; },
+    emitOutput: (text) => updateFn?.('fake-session', { text }),
+    lastAgent: () => lastAgent,
+    unblockStart: () => unblockStart?.(),
     setRunState: (value) => {
       runState = value;
     },
@@ -169,13 +206,13 @@ test('claim prepares local workspace, starts fake ACP agent, claims with compose
   const h = await harness(t);
   assert.equal(await h.loop.dispatchOnce(), true);
   await h.loop.waitForTurns();
-  assert.deepEqual(h.machineCalls.slice(0, 2), ['prepare', 'start']);
-  const claim = h.mcpCalls.find((entry) => entry.name === 'claim_lead');
+  assert.deepEqual(h.machineCalls.slice(0, 2).map((entry) => entry.method), ['prepare', 'start']);
+  const claim = h.bridgeCalls.find((entry) => entry.name === 'claim_lead');
   assert.equal(claim.args.brief, 'Docket composed brief with private instructions');
   assert.deepEqual(claim.args.orchestrator, {
     name: 'docket',
     dispatch_id: 'dp_test',
-    session_id: 'mcp-coordinator',
+    session_id: 'mcp-worker',
   });
   const events = (await readFile(h.events, 'utf8')).trim().split('\n').map(JSON.parse);
   assert.match(
@@ -198,7 +235,7 @@ test('30-second heartbeat reports life and last output; ended run closes agent a
   h.advance(30_000);
   await h.loop.heartbeat();
   assert.ok(h.calls.some((entry) => entry.path.endsWith('/end')));
-  assert.ok(h.machineCalls.includes('teardown'));
+  assert.ok(h.machineCalls.some((entry) => entry.method === 'teardown'));
 });
 
 test('park closes process but keeps claim; wake starts same run and sends resume instruction', async (t) => {
@@ -207,7 +244,7 @@ test('park closes process but keeps claim; wake starts same run and sends resume
   h.setRunState('parked');
   h.advance(30_000);
   await h.loop.heartbeat();
-  assert.ok(h.machineCalls.includes('teardown'));
+  assert.ok(h.machineCalls.some((entry) => entry.method === 'teardown'));
   assert.equal(h.calls.filter((entry) => entry.path.endsWith('/end')).length, 0);
   h.wake();
   h.advance(30_000);
@@ -220,7 +257,7 @@ test('park closes process but keeps claim; wake starts same run and sends resume
     .filter((entry) => entry.event === 'prompt');
   assert.equal(prompts.length, 2);
   assert.match(JSON.stringify(prompts[1].prompt), /heartbeat first.*get_context/i);
-  assert.equal(h.mcpCalls.filter((entry) => entry.name === 'claim_lead').length, 1);
+  assert.equal(h.bridgeCalls.filter((entry) => entry.name === 'claim_lead').length, 1);
 });
 
 test('runner log has no prompt, message text or capability', async (t) => {
@@ -228,6 +265,91 @@ test('runner log has no prompt, message text or capability', async (t) => {
   await h.loop.dispatchOnce();
   await h.loop.heartbeat();
   assert.doesNotMatch(h.logs.join('\n'), /private instructions|private-host-capability|Hello/);
+});
+
+test('the worker bridge owns the lead and renews its run lease while alive', async (t) => {
+  const h = await harness(t);
+  await h.loop.dispatchOnce();
+  h.advance(30_000);
+  await h.loop.heartbeat();
+  assert.equal(h.mcpCalls.filter((call) => call.name === 'claim_lead').length, 0);
+  assert.ok(h.bridgeCalls.some((call) => call.name === 'heartbeat' && call.args.run_id === 'run_test'));
+});
+
+test('an expired dispatch lease is renewed before ending a finished run', async (t) => {
+  const h = await harness(t);
+  await h.loop.dispatchOnce();
+  h.setRunState('finished');
+  h.expireLease();
+  await h.loop.heartbeat();
+  const paths = h.calls.map((call) => call.path);
+  assert.ok(paths.lastIndexOf('/agent/workers/heartbeat') < paths.lastIndexOf('/agent/dispatches/dp_test/end'));
+});
+
+test('a failed start releases the claimed lead and ends the dispatch', async (t) => {
+  const h = await harness(t);
+  h.failSession();
+  await assert.rejects(h.loop.dispatchOnce());
+  assert.ok(h.bridgeCalls.some((call) => call.name === 'release_lead'));
+  assert.ok(h.calls.some((call) => call.path.endsWith('/end')));
+  assert.ok(h.machineCalls.some((call) => call.method === 'teardown'));
+});
+
+test('worker reports stay bounded and run inspection reads only runs', async (t) => {
+  const h = await harness(t);
+  await h.loop.dispatchOnce();
+  await h.loop.waitForTurns();
+  h.emitOutput('private-output'.repeat(5000));
+  await h.loop.heartbeat();
+  const read = h.mcpCalls.find((call) => call.name === 'get_item');
+  assert.deepEqual(read.args.fields, ['runs']);
+  const beat = h.calls.find((call) => call.path === '/agent/workers/heartbeat');
+  assert.ok(Buffer.byteLength(JSON.stringify(beat.body)) < 32 * 1024);
+});
+
+test('machine adapters receive placement, dispatch and teardown reason', async (t) => {
+  const h = await harness(t);
+  await h.loop.dispatchOnce();
+  assert.equal(h.machineCalls[0].args.machine.id, 'wm_local');
+  assert.equal(h.machineCalls[1].args.dispatch.id, 'dp_test');
+  h.setRunState('parked');
+  await h.loop.heartbeat();
+  const teardown = h.machineCalls.find((call) => call.method === 'teardown');
+  assert.equal(teardown.args.reason, 'parked');
+  assert.equal(teardown.args.dispatch.id, 'dp_test');
+});
+
+test('a verifier uses its role label when claiming', async (t) => {
+  const h = await harness(t);
+  h.dispatch.role = 'verifier';
+  await h.loop.dispatchOnce();
+  assert.equal(h.bridgeCalls.find((call) => call.name === 'claim_lead').args.agent_label, 'dkt-1-verifier');
+});
+
+test('worker execute permission allows no locations in its cwd but refuses paths outside', async (t) => {
+  const h = await harness(t);
+  assert.equal(workerMachines.workerPermission({ toolCall: { kind: 'execute', locations: [] } }, h.root, h.root), true);
+  assert.equal(workerMachines.workerPermission({ toolCall: { kind: 'execute', locations: [{ path: join(tmpdir(), 'outside') }] } }, h.root, h.root), false);
+});
+
+test('closing during a worker start waits for and tears down that agent', async (t) => {
+  const h = await harness(t, { pauseStart: true });
+  const starting = h.loop.dispatchOnce();
+  while (!h.machineCalls.some((call) => call.method === 'start')) await new Promise((resolve) => setTimeout(resolve, 5));
+  const closing = h.loop.close();
+  h.unblockStart();
+  await Promise.allSettled([starting, closing]);
+  assert.equal(h.machineCalls.filter((call) => call.method === 'teardown').length, 1);
+  assert.equal(h.lastAgent()?.alive(), false);
+});
+
+test('adapter cleanup still runs after prepare fails and dispatch still ends after teardown fails', async (t) => {
+  const h = await harness(t);
+  h.failPrepare();
+  h.failTeardown();
+  await assert.rejects(h.loop.dispatchOnce());
+  assert.ok(h.machineCalls.some((call) => call.method === 'teardown'));
+  assert.ok(h.calls.some((call) => call.path.endsWith('/end')));
 });
 
 test('worker config enables a separate workers folder', () => {
@@ -278,7 +400,7 @@ test('local adapter prepares a branch from fetched latest main and preserves it 
   const machine = createMachines({ repository, workersFolder, workerBranchOwner: 'eps5000' }).local;
   const args = {
     dispatch: { item_id: 'DKT-1' },
-    workspace: { branch_hint: '<owner>/dkt-1-build' },
+    workspace: { repository: origin, base_ref: 'origin/main', branch_hint: '<owner>/dkt-1-build' },
   };
   const cwd = await machine.prepare(args);
   assert.equal(await readFile(join(cwd, 'marker.txt'), 'utf8'), 'latest');
@@ -286,7 +408,18 @@ test('local adapter prepares a branch from fetched latest main and preserves it 
     (await exec('git', ['branch', '--show-current'], { cwd })).stdout.trim(),
     'eps5000/dkt-1-build',
   );
+  await writeFile(join(repository, 'marker.txt'), 'newest');
+  await exec('git', ['commit', '-am', 'newest'], { cwd: repository });
+  await exec('git', ['push'], { cwd: repository });
   assert.equal(await machine.prepare(args), cwd);
+  assert.equal(await readFile(join(cwd, 'marker.txt'), 'utf8'), 'newest');
+});
+
+test('local adapter refuses a dispatch for a different repository', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'docket-worker-repo-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const machine = createMachines({ repository: root, workersFolder: join(root, 'workers'), workerBranchOwner: 'eps5000' }).local;
+  await assert.rejects(machine.prepare({ dispatch: { item_id: 'DKT-1' }, workspace: { repository: 'other/project', base_ref: 'origin/main', branch_hint: 'eps5000/dkt-1' } }), /repository/i);
 });
 
 test('docket-chats starts worker polling beside chat polling when worker mode is configured', async (t) => {
