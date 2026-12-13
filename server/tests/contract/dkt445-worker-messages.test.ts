@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { afterEach, expect, it } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import { insertItem, insertProject } from '../helpers.js';
 import { dispatchesService } from '../../src/domain/dispatches.js';
 import { startHarness, type ContractHarness } from './harness.js';
@@ -124,6 +124,20 @@ it('MCP producer note queues for an open dispatch, refuses a missing dispatch, a
   ]);
 });
 
+it('does not wake the producer chat for its own note to producer', async () => {
+  h = await startHarness({ seed: false });
+  const db = h.server.runtime.db;
+  const now = h.server.clock.now().toISOString();
+  const identity = (await h.call('whoami')).structuredContent as { session_id: string };
+  setup(db, now, identity.session_id);
+  expect(
+    (await h.call('add_note', { id: 'RCP-2', text: 'My own reminder', to: 'producer' })).isError,
+  ).not.toBe(true);
+  expect(
+    db.sqlite.prepare("SELECT count(*) AS n FROM chat_wakes WHERE chat_id='ch_e_RCP-1'").get(),
+  ).toEqual({ n: 0 });
+});
+
 it('owner Message route enforces CSRF, rejects ended workers and secrets, records via and emits worker.updated', async () => {
   server = createTestServer();
   const now = server.clock.now().toISOString();
@@ -172,12 +186,35 @@ it('owner Message route enforces CSRF, rejects ended workers and secrets, record
   }
 });
 
+it('owner Message route uses the injectable dispatches service contract', async () => {
+  const ownerMessage = vi
+    .fn()
+    .mockReturnValue({ message_id: 'msg_override', dispatch_id: 'dp_test', state: 'queued' });
+  server = createTestServer({ services: { dispatches: { ownerMessage } } });
+  const browser = await server.request('/api/workers', { headers: { origin: ORIGIN } });
+  const cookie = browser.headers.get('set-cookie') ?? '';
+  const csrf = /docket_csrf=([^;]+)/.exec(cookie)?.[1] ?? '';
+  const response = await server.request('/api/dispatches/dp_test/messages', {
+    method: 'POST',
+    headers: { origin: ORIGIN, cookie, 'x-docket-csrf': csrf, 'content-type': 'application/json' },
+    body: JSON.stringify({ text: 'Message through service', idempotency_key: 'service-route' }),
+  });
+  expect(response.status).toBe(200);
+  expect(ownerMessage).toHaveBeenCalledOnce();
+});
+
 it('host heartbeat emits one wake for resume_ready and one for a parked queued message', async () => {
   server = createTestServer();
   const db = server.runtime.db;
   const now = server.clock.now().toISOString();
   setup(db, now);
   dispatch(db, now);
+  db.sqlite
+    .prepare("UPDATE runs SET waiting_on = ?, parked_at = ? WHERE id = 'run_worker'")
+    .run(
+      JSON.stringify({ until: new Date(Date.parse(now) - 60_000).toISOString() }),
+      new Date(Date.parse(now) - 120_000).toISOString(),
+    );
   const beat = () =>
     server.runtime.write.run(
       {
@@ -234,5 +271,44 @@ it('host heartbeat emits one wake for resume_ready and one for a parked queued m
       reason: expect.stringContaining('message'),
     }),
   ]);
+  expect(beat().instructions).toEqual([]);
+});
+
+it('ignores a resume_ready event from an earlier park and a still blocked run', async () => {
+  server = createTestServer();
+  const db = server.runtime.db;
+  const now = server.clock.now().toISOString();
+  setup(db, now);
+  dispatch(db, now);
+  db.sqlite
+    .prepare("UPDATE runs SET parked_at = ?, waiting_on = ? WHERE id = 'run_worker'")
+    .run(now, JSON.stringify({ until: new Date(Date.parse(now) - 60_000).toISOString() }));
+  const old = new Date(Date.parse(now) - 60_000).toISOString();
+  db.sqlite
+    .prepare(
+      "INSERT INTO events (at,actor_kind,type,item_id,project_key,summary,data,mutation_id) VALUES (?,'system','run.resume_ready','RCP-2','RCP','Ready',?,'old-ready')",
+    )
+    .run(old, JSON.stringify({ run_id: 'run_worker', dispatch_id: 'dp_test' }));
+  const beat = () =>
+    server.runtime.write.run(
+      {
+        actor: { kind: 'system', client: null, label: null },
+        operation: 'test.old-ready',
+        args: {},
+      },
+      (w) =>
+        dispatchesService.heartbeat(w, {
+          runner_id: 'runner',
+          machines: [],
+          workers: [
+            {
+              dispatch_id: 'dp_test',
+              lease_token: lease,
+              process_state: 'exited',
+              turn_state: 'parked',
+            },
+          ],
+        }),
+    ).result as { instructions: unknown[] };
   expect(beat().instructions).toEqual([]);
 });

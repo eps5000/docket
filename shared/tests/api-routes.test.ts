@@ -82,6 +82,7 @@ const EXPECTED = [
   'PUT /api/projects/:key/worker-settings',
   'PUT /api/projects/:key/hold',
   'PUT /api/items/:id/hold',
+  'POST /api/dispatches/:id/messages',
   'POST /api/session/unlock',
   'POST /api/session/lock',
   'POST /api/session/rotate-key',

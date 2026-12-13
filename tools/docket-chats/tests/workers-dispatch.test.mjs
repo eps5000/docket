@@ -21,7 +21,9 @@ const exec = promisify(execFile);
 async function harness(t, options = {}) {
   const root = await mkdtemp(join(tmpdir(), 'docket-workers-'));
   const events = join(root, 'events.jsonl');
+  const turnGate = join(root, 'turn-gate');
   const calls = [];
+  const messages = [];
   const mcpCalls = [];
   const bridgeCalls = [];
   const logs = [];
@@ -40,6 +42,10 @@ async function harness(t, options = {}) {
   let loseClaimResponse = false;
   let failParkReport = false;
   let failBrief = false;
+  let failNextMessageRead = false;
+  let failNextMessageAck = false;
+  let loseNextBeatResponse = false;
+  let lostBeat = null;
   let requeueLostClaim = false;
   let claimResponseGates = [];
   let waitGate = null;
@@ -110,14 +116,41 @@ async function harness(t, options = {}) {
       assert.equal(init.headers['x-docket-dispatch-lease'], token);
       return reply({ brief: 'Docket composed brief with private instructions' });
     }
+    if (path === '/agent/dispatches/dp_test/messages') {
+      if (new URL(url).searchParams.has('ack')) {
+        if (failNextMessageAck) {
+          failNextMessageAck = false;
+          return new Response('{}', { status: 503 });
+        }
+        const ids = new URL(url).searchParams.get('ack').split(',');
+        for (const message of messages) if (ids.includes(message.id)) message.state = 'delivered';
+      } else if (failNextMessageRead) {
+        failNextMessageRead = false;
+        return new Response('{}', { status: 503 });
+      }
+      return reply({ messages: messages.filter((message) => message.state === 'queued') });
+    }
     if (path === '/agent/workers/heartbeat') {
       leaseExpired = false;
       if (body.workers.length) assert.equal(body.workers[0].lease_token, token);
-      return reply({
+      if (lostBeat) {
+        if (body.idempotency_key !== lostBeat.key || JSON.stringify(body) !== lostBeat.body)
+          return reply({ accepted: true, workers: [], instructions: [] });
+        const answer = lostBeat.answer;
+        lostBeat = null;
+        return reply(answer);
+      }
+      const answer = {
         accepted: true,
         workers: [{ dispatch_id: 'dp_test', accepted: true }],
         instructions: instructions.splice(0),
-      });
+      };
+      if (loseNextBeatResponse) {
+        loseNextBeatResponse = false;
+        lostBeat = { key: body.idempotency_key, body: JSON.stringify(body), answer };
+        throw new Error('heartbeat response lost');
+      }
+      return reply(answer);
     }
     if (path.endsWith('/session')) {
       if (failSession) return new Response('{}', { status: 409 });
@@ -195,7 +228,10 @@ async function harness(t, options = {}) {
         name: 'fake',
         command: process.execPath,
         args: [fakeAgent],
-        env: { FAKE_AGENT_EVENTS: events },
+        env: {
+          FAKE_AGENT_EVENTS: events,
+          ...(options.turnGate ? { FAKE_ACP_GATE: turnGate } : {}),
+        },
       },
     ],
     repository: root,
@@ -263,6 +299,8 @@ async function harness(t, options = {}) {
   return {
     root,
     events,
+    turnGate,
+    messages,
     calls,
     mcpCalls,
     bridgeCalls,
@@ -336,6 +374,16 @@ async function harness(t, options = {}) {
     failBrief: () => {
       failBrief = true;
     },
+    failNextMessageRead: () => {
+      failNextMessageRead = true;
+    },
+    failNextMessageAck: () => {
+      failNextMessageAck = true;
+    },
+    loseNextBeatResponse: () => {
+      loseNextBeatResponse = true;
+    },
+    queueMessage: (id, body) => messages.push({ id, body, state: 'queued' }),
     emitOutput: (text) => updateFn?.('fake-session', { text }),
     lastAgent: () => lastAgent,
     unblockStart: () => unblockStart?.(),
@@ -510,6 +558,86 @@ test('wake resumes the parked run with one new session and no second claim', asy
   assert.match(
     JSON.stringify(prompts.at(-1).prompt),
     /Continue run run_test; heartbeat first; read get_context/,
+  );
+});
+
+test('queued message turn never holds the shared heartbeat or its lease', async (t) => {
+  const h = await harness(t, { turnGate: true });
+  await writeFile(h.turnGate, 'go');
+  assert.equal(await h.loop.dispatchOnce(), true);
+  await h.loop.waitForTurns();
+  await rm(h.turnGate);
+  h.queueMessage('msg_next', 'Next worker instruction');
+  const beat = h.loop.heartbeat();
+  try {
+    assert.equal(
+      await Promise.race([
+        beat.then(() => 'heartbeat returned'),
+        new Promise((done) => setTimeout(() => done('heartbeat blocked'), 500)),
+      ]),
+      'heartbeat returned',
+    );
+    await h.loop.heartbeat();
+    assert.equal(h.messages[0].state, 'queued');
+  } finally {
+    await writeFile(h.turnGate, 'go');
+    await beat;
+  }
+  await h.loop.waitForTurns();
+  assert.equal(h.messages[0].state, 'delivered');
+});
+
+test('failed acknowledgment retries without prompting a queued message twice', async (t) => {
+  const h = await harness(t);
+  assert.equal(await h.loop.dispatchOnce(), true);
+  await h.loop.waitForTurns();
+  h.queueMessage('msg_once', 'Do this once');
+  h.failNextMessageAck();
+  await h.loop.heartbeat();
+  await h.loop.waitForTurns();
+  assert.equal(h.messages[0].state, 'queued');
+  await h.loop.heartbeat();
+  await h.loop.waitForTurns();
+  const prompts = (await readFile(h.events, 'utf8')).trim().split('\n').map(JSON.parse);
+  assert.equal(
+    prompts.filter((event) => JSON.stringify(event.prompt || []).includes('Do this once')).length,
+    1,
+  );
+  assert.equal(h.messages[0].state, 'delivered');
+});
+
+test('a failed queued-message read cannot stop a parked worker wake', async (t) => {
+  const h = await harness(t);
+  assert.equal(await h.loop.dispatchOnce(), true);
+  await h.loop.waitForTurns();
+  h.setRunState('parked');
+  await h.loop.heartbeat();
+  h.failNextMessageRead();
+  h.wake();
+  await h.loop.heartbeat();
+  await h.loop.waitForTurns();
+  const prompts = (await readFile(h.events, 'utf8')).trim().split('\n').map(JSON.parse);
+  assert.equal(
+    prompts.filter((event) => JSON.stringify(event.prompt || []).includes('Continue run')).length,
+    1,
+  );
+});
+
+test('a lost heartbeat response replays its wake instruction on the same request key', async (t) => {
+  const h = await harness(t);
+  assert.equal(await h.loop.dispatchOnce(), true);
+  await h.loop.waitForTurns();
+  h.setRunState('parked');
+  await h.loop.heartbeat();
+  h.wake();
+  h.loseNextBeatResponse();
+  await assert.rejects(h.loop.heartbeat(), /response lost/);
+  await h.loop.heartbeat();
+  await h.loop.waitForTurns();
+  const prompts = (await readFile(h.events, 'utf8')).trim().split('\n').map(JSON.parse);
+  assert.equal(
+    prompts.filter((event) => JSON.stringify(event.prompt || []).includes('Continue run')).length,
+    1,
   );
 });
 
