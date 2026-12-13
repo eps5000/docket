@@ -691,9 +691,9 @@ export function createPacketsService(deps: ServiceDeps): PacketsService {
           data: { status: { old: 'progress', new: 'review' }, packet_id: packetId },
         });
       }
-      // Decisions 36 and 39 (FR-162, FR-181): undeclared parts get the three questions. Safe
-      // ones join the declaration; one that needs the owner holds the packet: it is created,
-      // but its review gate stays closed until they decide. A hand-off ends the item's leases.
+      // Decisions 36 and 39 (FR-162, FR-181): a ticket's undeclared parts get the three
+      // questions. An epic's changed_files are evidence of its completed Build tickets,
+      // never pending changes by the epic (DKT-468). A hand-off ends the item's leases.
       const held = settleUndeclared(w, deps.services().links, item, input.changed_files ?? []);
       if (held.parts.length > 0) {
         w.update('packets', packetId, { held_undeclared: held.parts });

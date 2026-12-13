@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ownerReady } from '../integration/harness.js';
 import { classifyLegacyOverlapsOnce } from '../../src/jobs/sweeper.js';
 import { expectOk, expectToolError, startHarness, type ContractHarness } from './harness.js';
@@ -8,6 +8,7 @@ beforeEach(async () => {
   h = await startHarness({ env: { DOCKET_ENGINE_WRITES: 'planning,build,release' } });
 });
 afterEach(async () => {
+  vi.restoreAllMocks();
   await h.close();
 });
 
@@ -154,20 +155,51 @@ describe('DKT-468 historical files do not hold pending work', () => {
         }),
       );
       const [withLink, withoutLink, ownerDecided] = tickets;
+      // Recreate the pre-fix database shape so repair remains exercised after
+      // new packets stop writing it. One sequenced link was removed by hand.
+      sql().prepare('DELETE FROM part_overlaps WHERE item_a = ? OR item_b = ?').run(epic, epic);
+      sql().prepare('DELETE FROM links WHERE from_id = ? OR to_id = ?').run(epic, epic);
+      sql()
+        .prepare("DELETE FROM item_shared_changes WHERE item_id = ? AND declared_by = 'docket'")
+        .run(epic);
+      const at = h.server.clock.now().toISOString();
+      for (const [n, suffix] of parts.entries()) {
+        const ticket = tickets[n]!;
+        sql()
+          .prepare(
+            "INSERT INTO item_shared_changes (id, item_id, part_key, change, declared_by, declared_at, created_at, updated_at) VALUES (?, ?, ?, 'change', 'docket', ?, ?, ?)",
+          )
+          .run(`isc_stored_${suffix}`, epic, `model:Stored${suffix}`, at, at, at);
+        const linkId = n === 1 ? null : `lnk_stored_${suffix}`;
+        if (linkId)
+          sql()
+            .prepare(
+              "INSERT INTO links (id, from_id, to_id, type, satisfied_when, created_by, created_at, updated_at) VALUES (?, ?, ?, 'blocks', 'merged', 'docket', ?, ?)",
+            )
+            .run(linkId, epic, ticket, at, at);
+        const [a, b] = epic < ticket ? [epic, ticket] : [ticket, epic];
+        sql()
+          .prepare(
+            "INSERT INTO part_overlaps (id, project_key, item_a, item_b, claimed_first, parts, state, link_id, raised_at, decided_by, decided_at, outcome, reason, evidence, created_at, updated_at) VALUES (?, 'RCP', ?, ?, ?, ?, 'sequenced', ?, ?, ?, ?, 'sequence', 'bare_part', '{}', ?, ?)",
+          )
+          .run(
+            `pov_stored_${suffix}`,
+            a,
+            b,
+            epic,
+            JSON.stringify([`model:Stored${suffix}`]),
+            linkId,
+            at,
+            n === 2 ? 'owner' : 'docket',
+            at,
+            at,
+            at,
+          );
+      }
       const linked = overlap(epic, withLink!) as { state: string; link_id: string | null };
       const handRemoved = overlap(epic, withoutLink!) as { state: string; link_id: string | null };
       expect(linked).toMatchObject({ state: 'sequenced', link_id: expect.any(String) });
-      expect(handRemoved).toMatchObject({ state: 'sequenced', link_id: expect.any(String) });
-      // DKT-398 had rows still sequenced after the lead removed their links by hand.
-      sql().prepare('DELETE FROM links WHERE id = ?').run(handRemoved.link_id);
-      sql()
-        .prepare('UPDATE part_overlaps SET link_id = NULL WHERE link_id = ?')
-        .run(handRemoved.link_id);
-      sql()
-        .prepare(
-          "UPDATE part_overlaps SET decided_by = 'owner' WHERE (item_a = ? AND item_b = ?) OR (item_a = ? AND item_b = ?)",
-        )
-        .run(epic, ownerDecided, ownerDecided, epic);
+      expect(handRemoved).toMatchObject({ state: 'sequenced', link_id: null });
       sql()
         .prepare(
           "INSERT INTO item_shared_changes (id, item_id, part_key, change, declared_by, declared_at, created_at, updated_at) VALUES (?, ?, ?, 'change', 'owner', ?, ?, ?)",
@@ -202,6 +234,7 @@ describe('DKT-468 historical files do not hold pending work', () => {
       expect(overlap(epic, withoutLink!)).toBeUndefined();
       expect(blockers(withLink!)).toEqual([]);
       expect(overlap(epic, ownerDecided!)).toMatchObject({ state: 'sequenced' });
+      expect(blockers(ownerDecided!)).toEqual([{ from_id: epic }]);
     },
   );
 
@@ -240,6 +273,62 @@ describe('DKT-468 historical files do not hold pending work', () => {
     ready(second);
     expectToolError(await h.call('claim_lead', { id: second }, h.b), 'seam_conflict');
     expect(blockers(second)).toEqual([{ from_id: first }]);
+  });
+
+  it('does not create a new overlap from files reported by a ticket as it closes Done', async () => {
+    await h.close();
+    h = await startHarness({ env: { DOCKET_ENGINE_WRITES: 'release' } });
+    const closing = await create('Implementation', 'Already delivered');
+    ready(closing);
+    expectOk(await h.call('claim_lead', { id: closing }));
+    sql().prepare("UPDATE items SET status = 'progress' WHERE id = ?").run(closing);
+    h.server.clock.advance(1_000);
+    const pending = await create('Implementation', 'Pending editor');
+    expectOk(
+      await h.call('declare_shared_changes', {
+        id: pending,
+        changes: [{ part: 'model:CloseHistory', change: 'change' }],
+        new_parts: [{ key: 'model:CloseHistory', paths: ['src/close-history.ts'] }],
+      }),
+    );
+    ready(pending);
+    expectOk(await h.call('claim_lead', { id: pending }, h.b));
+    sql().prepare("UPDATE items SET status = 'progress' WHERE id = ?").run(pending);
+
+    expectOk(
+      await h.call('set_status', {
+        id: closing,
+        status: 'done',
+        changed_files: ['src/close-history.ts'],
+      }),
+    );
+    expect(sql().prepare('SELECT status FROM items WHERE id = ?').get(closing)).toEqual({
+      status: 'done',
+    });
+    expect(overlap(closing, pending)).toBeUndefined();
+    expect(blockers(pending)).toEqual([]);
+    expect(blockers(closing)).toEqual([]);
+  });
+
+  it('repairs more than one bounded batch of stored epic changes', async () => {
+    const epic = await create('Epic', 'Many historical packet files');
+    const at = h.server.clock.now().toISOString();
+    const insert = sql().prepare(
+      "INSERT INTO item_shared_changes (id, item_id, part_key, change, declared_by, declared_at, created_at, updated_at) VALUES (?, ?, ?, 'change', 'docket', ?, ?, ?)",
+    );
+    for (let n = 0; n < 129; n++)
+      insert.run(`isc_batch_${n}`, epic, `model:Historical${n}`, at, at, at);
+
+    const prepare = vi.spyOn(sql(), 'prepare');
+    classifyLegacyOverlapsOnce(h.server.runtime);
+    const batchReads = prepare.mock.calls
+      .map(([query]) => String(query))
+      .filter((query) => query.includes('FROM item_shared_changes c JOIN items i'));
+    expect(batchReads).toHaveLength(1); // the prepared bounded query is reused for every batch
+    expect(batchReads.every((query) => /ORDER BY c\.id LIMIT 128/.test(query))).toBe(true);
+    expect(
+      sql().prepare('SELECT count(*) AS n FROM item_shared_changes WHERE item_id = ?').get(epic),
+    ).toEqual({ n: 0 });
   });
 
   it('still sequences two claimed tickets with pending edits to the same model', async () => {
