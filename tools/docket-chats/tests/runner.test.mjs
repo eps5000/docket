@@ -601,6 +601,24 @@ test('agent command arguments reject credential flags with separate or inline va
   );
 });
 
+test('worker mode validates its fields and refuses credential flags', () => {
+  const config = {
+    agents: [{ name: 'fixture', command: 'agent', args: ['--model', 'test'] }],
+    repository: '.',
+    chatsFolder: '.',
+    bridgePath: '.',
+    home: '.',
+    workerMode: true,
+    workersFolder: '.',
+    workerBranchOwner: 'fixture',
+  };
+  assert.doesNotThrow(() => validateConfig(config));
+  assert.throws(() => validateConfig({ ...config, workersFolder: '' }), /Worker mode/);
+  for (const flag of ['-api-key=fixture-secret', '--api-key=fixture-secret']) {
+    assert.throws(() => validateConfig({ ...config, workerBranchOwner: flag }), /credentials/);
+  }
+});
+
 test('runner refuses shell interpreters and their command flags', () => {
   for (const [command, args] of [
     ['powershell.exe', ['-Command', 'echo']],
