@@ -54,6 +54,7 @@ interface Epic {
   held: boolean;
   unknown: RoadmapRow['unknown'];
   headline?: RoadmapRow['headline'];
+  stalled?: string;
 }
 
 interface State {
@@ -149,6 +150,7 @@ function row(id: string): RoadmapRow {
     held: e.held,
     unknown: e.unknown,
     headline: e.headline,
+    stalled: e.stalled,
   };
 }
 
@@ -422,6 +424,7 @@ describe('Roadmap read (A1, P1, P4)', () => {
           text: `${label} decision ${index + 2} belongs to GF-1.`,
           at_epic: 'DKT-1',
         };
+        state.epics['GF-1']!.stalled = 'Stalled: old duplicate status';
         renderAt('/roadmap?project=all');
         await loaded(['DKT-1', 'GF-1', 'DKT-2', 'GF-2']);
         const target = rowEl('GF-1');
