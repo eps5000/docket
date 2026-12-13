@@ -917,6 +917,18 @@ describe('overlaps at the claim (FR-160)', () => {
          VALUES ('example/repo#62|RCP-14', 'example/repo#62', 'RCP-14', 'related', ?, ?)`,
       )
       .run(CONTRACT_NOW.toISOString(), CONTRACT_NOW.toISOString());
+    // A related-only sync row merely mentions the blocker and is not its PR.
+    expect(singleBlocked()).toBe(false);
+    expect(batchBlocked()).toBe(false);
+    expectOk(
+      await h!.call('link_artifact', {
+        id: 'RCP-14',
+        kind: 'pr',
+        label: 'PR #62',
+        url: 'https://github.com/example/repo/pull/62',
+        state: 'open',
+      }),
+    );
     expect(singleBlocked()).toBe(true);
     expect(batchBlocked()).toBe(true);
     sql().prepare("UPDATE github_prs SET state = 'closed' WHERE id = 'example/repo#62'").run();
@@ -986,6 +998,32 @@ describe('overlaps at the claim (FR-160)', () => {
       expect(waitCheckOnce(h!.server.runtime).resumable).toEqual([]);
     }
     expect(events('run.resume_ready', 'RCP-17')).toHaveLength(1);
+    const secondOpened = h!.server.runtime.clock().toISOString();
+    sql()
+      .prepare(
+        `INSERT INTO github_prs (id, repo, number, title, head_branch, state, draft, ci,
+           base_branch, default_branch, opened_at, remote_updated_at, created_at, updated_at)
+         VALUES ('example/repo#63', 'example/repo', 63, 'Later blocker PR', 'later', 'open', 0,
+           'pending', 'main', 'main', ?, ?, ?, ?)`,
+      )
+      .run(...Array(4).fill(secondOpened));
+    sql()
+      .prepare(
+        `INSERT INTO github_pr_links (id, pr_id, item_id, kind, created_at, updated_at)
+         VALUES ('example/repo#63|RCP-14', 'example/repo#63', 'RCP-14', 'primary', ?, ?)`,
+      )
+      .run(secondOpened, secondOpened);
+    expect(waitCheckOnce(h!.server.runtime).resumable).toEqual([]);
+    h!.server.clock.advance(1000);
+    const secondMerged = h!.server.runtime.clock().toISOString();
+    sql()
+      .prepare(
+        "UPDATE github_prs SET state = 'merged', merged_sha = ?, merged_at = ?, updated_at = ? WHERE id = 'example/repo#63'",
+      )
+      .run('b'.repeat(40), secondMerged, secondMerged);
+    expect(readySince()).toBe(secondMerged);
+    expect(waitCheckOnce(h!.server.runtime).resumable).toContain('RCP-17');
+    expect(events('run.resume_ready', 'RCP-17')).toHaveLength(2);
   });
 
   it("They're compatible records the pair; its note is posted to both items as an owner note; the claim then succeeds", async () => {

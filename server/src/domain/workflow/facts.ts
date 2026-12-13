@@ -163,6 +163,7 @@ function resolvePrFacts(
   const linkedOpen = observations.some((pr) => {
     if (pr.state !== 'open') return false;
     const key = prUrlKey(pr.repo, pr.number);
+    if (pr.kind !== 'primary' && !explicitLinks.has(key)) return false;
     if (!freshRepos.has(pr.repo)) freshRepos.set(pr.repo, githubPrFactsUsable(db, now, pr.repo));
     if (freshRepos.get(pr.repo)) return true;
     const report = latestReport.get(key);
@@ -185,7 +186,8 @@ function resolvePrFacts(
           freshRepos.get(pr.repo),
       )
       .map((pr) => pr.merged_at ?? pr.updated_at)
-      .sort()[0] ?? null;
+      .sort()
+      .at(-1) ?? null;
   return {
     open: open.length > 0,
     merged: prs.some((pr) => pr.state === 'merged' && pr.mergeEvidence),
