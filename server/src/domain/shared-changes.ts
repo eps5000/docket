@@ -233,6 +233,7 @@ function inFlightFor(
        WHERE (i.project_key = @project OR @global = 1)
          AND (c.part_key = @key OR (c.member IS NOT NULL AND c.part_key = @key || '.' || c.member))
          AND i.status IN ${statusSql(statuses)}
+         AND NOT (i.type = 'Epic' AND c.declared_by = 'docket')
          AND i.archived_at IS NULL AND i.id <> @except
        ORDER BY length(i.id), i.id, c.part_key`,
     )
@@ -259,7 +260,10 @@ function policyChanges(db: Db, itemId: string): PolicyChange[] {
   const item = requireItem(db, itemId);
   return (
     db.sqlite
-      .prepare('SELECT * FROM item_shared_changes WHERE item_id = ? ORDER BY part_key')
+      .prepare(
+        `SELECT * FROM item_shared_changes WHERE item_id = ?
+         ${item.type === 'Epic' ? "AND declared_by <> 'docket'" : ''} ORDER BY part_key`,
+      )
       .all(itemId) as ChangeRow[]
   ).map((r) => ({
     part: r.part_key,
@@ -1163,11 +1167,17 @@ export function syncOverlaps(
  * Docket) the two no longer declare a common part. A sequence Docket added
  * for such a pair is removed. A resolved pair can be raised again later.
  */
-export function resolveOverlaps(w: WriteContext, itemId: string, links?: OverlapLinks): void {
+export function resolveOverlaps(
+  w: WriteContext,
+  itemId: string,
+  links?: OverlapLinks,
+  preserveOwnerDecision = false,
+): void {
   const rows = w.db.sqlite
     .prepare(`SELECT * FROM part_overlaps WHERE (item_a = ? OR item_b = ?) AND state <> 'resolved'`)
     .all(itemId, itemId) as Record<string, unknown>[];
   for (const row of rows) {
+    if (preserveOwnerDecision && row.decided_by === 'owner') continue;
     const a = itemRef(w.db, row.item_a as string);
     const b = itemRef(w.db, row.item_b as string);
     const first = row.claimed_first as string;
@@ -1332,6 +1342,87 @@ export function classifyLegacyOverlaps(w: WriteContext, links: OverlapLinks): nu
     });
   }
   return rows.length;
+}
+
+/**
+ * DKT-468: one-time startup repair for packet files that earlier releases put
+ * into epic declarations. Read at most 128 rows per query, and retain explicit
+ * epic changes and owner-decided overlap pairs. The packet itself stays intact.
+ */
+export function clearHistoricalEpicChanges(w: WriteContext, links: OverlapLinks): number {
+  const batch = w.db.sqlite.prepare(
+    `SELECT c.id, c.item_id, c.part_key, i.project_key
+     FROM item_shared_changes c JOIN items i ON i.id = c.item_id
+     WHERE i.type = 'Epic' AND c.declared_by = 'docket'
+     ORDER BY c.id LIMIT 128`,
+  );
+  let removed = 0;
+  for (;;) {
+    const rows = batch.all() as {
+      id: string;
+      item_id: string;
+      part_key: string;
+      project_key: string;
+    }[];
+    if (rows.length === 0) break;
+    const epics = new Map<string, { project: string; parts: string[]; inverse: InverseOp[] }>();
+    for (const row of rows) {
+      let epic = epics.get(row.item_id);
+      if (!epic) {
+        epic = { project: row.project_key, parts: [], inverse: [] };
+        epics.set(row.item_id, epic);
+      }
+      epic.parts.push(row.part_key);
+      epic.inverse.push(w.remove('item_shared_changes', row.id));
+      removed++;
+    }
+    for (const [id, epic] of epics) {
+      w.event({
+        type: 'shared.declared',
+        summary: `Docket removed ${epic.parts.length} historical packet changes from ${id}`,
+        item_id: id,
+        project_key: epic.project,
+        data: { automatic: true, historical: true, removed: epic.parts },
+        inverse: epic.inverse,
+      });
+      resolveOverlaps(w, id, links, true);
+    }
+  }
+  // Ask modes could also have kept an epic's packet behind an undeclared-files
+  // question. Clear the false question and reopen that packet for review; no
+  // owner answer should be able to turn delivered history into a declaration.
+  const holdBatch = w.db.sqlite.prepare(
+    `SELECT h.id, h.item_id, h.packet_id, i.project_key
+     FROM undeclared_holds h JOIN items i ON i.id = h.item_id
+     WHERE i.type = 'Epic' AND h.via = 'submit_packet' AND h.state = 'open'
+     ORDER BY h.id LIMIT 128`,
+  );
+  for (;;) {
+    const holds = holdBatch.all() as {
+      id: string;
+      item_id: string;
+      packet_id: string | null;
+      project_key: string;
+    }[];
+    if (holds.length === 0) break;
+    for (const hold of holds) {
+      const inverse = [w.remove('undeclared_holds', hold.id)];
+      if (hold.packet_id) {
+        const packet = w.get('packets', hold.packet_id);
+        if (packet?.held_undeclared != null)
+          inverse.push(w.update('packets', hold.packet_id, { held_undeclared: null }));
+      }
+      w.event({
+        type: 'undeclared.decided',
+        summary: `Docket cleared a historical packet hold on ${hold.item_id}`,
+        item_id: hold.item_id,
+        project_key: hold.project_key,
+        data: { hold_id: hold.id, packet_id: hold.packet_id, decision: 'historical' },
+        inverse,
+      });
+    }
+  }
+  return removed;
 }
 
 /**
@@ -1696,9 +1787,13 @@ export function undeclaredChanges(
 export function settleUndeclared(
   w: WriteContext,
   links: OverlapLinks,
-  item: { id: string; project_key: string },
+  item: { id: string; project_key: string; type?: string },
   files: string[],
+  closing = false,
 ): { parts: string[]; files: string[] } {
+  // An epic's packet lists code already delivered by its Build tickets. It is review
+  // evidence, not a new pending edit or an undeclared change by the epic.
+  if (item.type === 'Epic') return { parts: [], files: [] };
   const found = undeclaredChanges(w.db, item, files);
   if (found.parts.length === 0) return found;
   const mode = overlapHandling(w.db, item.project_key);
@@ -1781,7 +1876,9 @@ export function settleUndeclared(
       },
       inverse,
     });
-    syncOverlaps(w, links, item.id, 'handoff');
+    // Files first reported at Done are delivered history. If closing is refused,
+    // the write rolls back; if it succeeds, no new pending overlap was created.
+    if (!closing) syncOverlaps(w, links, item.id, 'handoff');
   }
   if (held.length === 0) return { parts: [], files: [] };
   const hits = partsForFiles(w.db, item.project_key, files);
@@ -2139,6 +2236,7 @@ function contextShared(r: ReadContext, id: string): ContextShared {
         `SELECT i.id, i.title, i.status, c.change, c.note, c.part_key AS part, c.member
          FROM item_shared_changes c JOIN items i ON i.id = c.item_id
          WHERE i.project_key = ? AND i.status IN ${statusSql(IN_FLIGHT_STATUSES)}
+           AND NOT (i.type = 'Epic' AND c.declared_by = 'docket')
            AND i.archived_at IS NULL AND i.id <> ?
          ORDER BY c.declared_at DESC, length(i.id), i.id, c.part_key`,
       )

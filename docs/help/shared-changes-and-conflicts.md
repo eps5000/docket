@@ -89,7 +89,9 @@ A single-writer part, such as a migrations snapshot, can only be changed by one 
 
 ## Held hand-offs
 
-When an agent hands off (a packet, or closing as done), it lists the files it changed. If any belong to a shared part the item didn't declare, Docket asks the same three questions. A safe one is added to the declaration, recorded as Docket, and the hand-off goes on. One that has to wait gets a blocker. Only one that needs you holds the hand-off, and Needs you says, for example, "GF-312 changed shared parts it didn't declare: table decks". **Add to the declaration** accepts the change: a held packet opens for review, and a refused close can be retried. **Send back** returns the item to the agent with your note. A packet with no file list from an item with declarations says "Changed files not reported".
+When an agent hands off a ticket for review, it lists the files it changed. If any belong to a shared part the ticket didn't declare, Docket asks the same three questions. A safe one is added to the declaration, recorded as Docket, and the hand-off goes on. One that has to wait gets a blocker until the pending ticket work is merged. Only one that needs you holds the hand-off, and Needs you says, for example, "GF-312 changed shared parts it didn't declare: table decks". **Add to the declaration** accepts the change: a held packet opens for review. **Send back** returns the ticket to the agent with your note. A ticket packet with no file list from an item with declarations says "Changed files not reported".
+
+When a ticket closes as Done, its file list records delivered history and creates no new overlap blocker. An undeclared part may still need your answer before the close; **Add to the declaration** lets the agent retry it. An epic's release packet lists files delivered by its tickets, so those files add no epic declaration, undeclared hold or overlap blocker in any Overlap handling mode. Docket clears older epic packet holds and automatic blockers caused by those files.
 
 ## The conflict radar
 

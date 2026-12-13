@@ -1379,7 +1379,7 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
         // ones join the declaration; one that needs the owner holds the close, and the
         // refusal raises the question in a write of its own.
         if (input.changed_files?.length) {
-          const held = settleUndeclared(w, deps.services().links, item, input.changed_files);
+          const held = settleUndeclared(w, deps.services().links, item, input.changed_files, true);
           if (held.parts.length > 0) throw new HoldRefusal(item, held.parts, held.files);
         }
         if (item.type === 'Epic') {
