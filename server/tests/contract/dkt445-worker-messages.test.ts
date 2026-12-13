@@ -150,6 +150,8 @@ it('does not queue a duplicate receipt note to the worker and explains an unclai
     h.call('add_note', { id: 'RCP-2', text, to: 'worker', run_id: 'run_producer' });
   expect((await send()).isError).not.toBe(true);
   expect((await send()).isError).not.toBe(true);
+  const outsider = await h.call('add_note', { id: 'RCP-2', text, to: 'worker' }, h.b);
+  expect(outsider.isError).toBe(true);
   expect(
     db.sqlite
       .prepare("SELECT count(*) AS n FROM worker_messages WHERE dispatch_id='dp_test'")
