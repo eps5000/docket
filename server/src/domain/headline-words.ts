@@ -395,8 +395,8 @@ export function epicHeadlineWords(state: EpicHeadlineState, v: EpicHeadlineValue
         v.totalTickets === 0
           ? ''
           : v.doneTickets === 1
-          ? '1 ticket finished.'
-          : `All ${count(v.doneTickets, 'ticket')} finished.`,
+            ? '1 ticket finished.'
+            : `All ${count(v.doneTickets, 'ticket')} finished.`,
       );
     case 'canceled':
       return base(

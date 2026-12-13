@@ -102,7 +102,7 @@ function localHeadline(
   const packet = fact.packetByItem?.get(item.id) ?? [...(fact.packetByItem?.values() ?? [])][0];
   const packetItemId = fact.packetByItem?.has(item.id)
     ? item.id
-    : [...(fact.packetByItem?.keys() ?? [])][0] ?? item.id;
+    : ([...(fact.packetByItem?.keys() ?? [])][0] ?? item.id);
   const tickets = fact.children.filter(
     (child) => child.type !== 'Release' && child.status !== 'canceled' && !child.archived_at,
   );
@@ -201,15 +201,21 @@ function localHeadline(
     question: question?.text ?? null,
     planningDocuments: form.form?.documents?.map((document) => document.name) ?? [],
     moreChoices: Math.max(0, (form.options?.length ?? 0) - 1),
-    otherTicketsHeld: activeRuns.some((run) =>
-      run.item_id !== item.id && !ticketQuestions.some((q) => q.item_id === run.item_id)),
+    otherTicketsHeld: activeRuns.some(
+      (run) => run.item_id !== item.id && !ticketQuestions.some((q) => q.item_id === run.item_id),
+    ),
     futureReview: fact.futureReview,
     firstOwnerBlocks,
     answerAt: answered?.answered_at ?? null,
     otherAgents: Math.max(0, activeRuns.length - 1),
     askedAt: planningRequestOf(item)?.at ?? null,
     noticeAt,
-    quietAt: staleRuns.length ? staleRuns.map((run) => run.last_signal_at).sort().at(-1)! : null,
+    quietAt: staleRuns.length
+      ? staleRuns
+          .map((run) => run.last_signal_at)
+          .sort()
+          .at(-1)!
+      : null,
     pausedOn,
     productionAt: null,
     acceptedInReview: fact.acceptedInReview,
@@ -304,14 +310,21 @@ function localHeadline(
   }
   if (
     item.status === 'progress' &&
-    fact.children.some((child) => child.type !== 'Epic' && child.type !== 'Release' &&
-      !child.archived_at && child.status === 'done') &&
-    fact.children.filter((child) => child.type !== 'Epic' && child.type !== 'Release' &&
-      !child.archived_at).every((child) => child.status === 'done') &&
+    fact.children.some(
+      (child) =>
+        child.type !== 'Epic' &&
+        child.type !== 'Release' &&
+        !child.archived_at &&
+        child.status === 'done',
+    ) &&
+    fact.children
+      .filter((child) => child.type !== 'Epic' && child.type !== 'Release' && !child.archived_at)
+      .every((child) => child.status === 'done') &&
     state?.substatus === 'release_checks' &&
     state.pending_steps?.some((step) => step.kind === 'production_smoke') &&
     state.owner_step?.target === 'production_smoke' &&
-    !question && !relatedQuestion
+    !question &&
+    !relatedQuestion
   )
     signals.push('accepted');
   if (
@@ -423,17 +436,24 @@ function releaseWasApproved(
     const form = JSON.parse(question.form ?? '{}') as {
       options?: { label?: string; recommended?: boolean }[];
     };
-    if (!choice?.option || !form.options?.some((option) =>
-      option.label === choice.option && option.recommended === true)) return false;
+    if (
+      !choice?.option ||
+      !form.options?.some((option) => option.label === choice.option && option.recommended === true)
+    )
+      return false;
   } catch {
     return false;
   }
   return blockers.every((id) => {
     const fact = facts.get(id);
-    return fact?.runs.some((run) =>
-      ['open', 'needs_input', 'parked'].includes(run.state) &&
-      !['done', 'canceled'].includes(run.item_status) &&
-      (run.lease_expires_at === null || run.lease_expires_at > fact.now)) ?? false;
+    return (
+      fact?.runs.some(
+        (run) =>
+          ['open', 'needs_input', 'parked'].includes(run.state) &&
+          !['done', 'canceled'].includes(run.item_status) &&
+          (run.lease_expires_at === null || run.lease_expires_at > fact.now),
+      ) ?? false
+    );
   });
 }
 
@@ -515,87 +535,88 @@ export function epicHeadlines(
           values: chainValues(fact, { target: cycleBlocker }),
         });
       } else {
-      const resolved = upstream.map((blocker) => ({ id: blocker, headline: resolve(blocker) }));
-      const one = sharedReleaseQuestion(upstream, facts, false);
-      const asked = resolved.find(({ headline }) => headline.verdict === 'needs_you');
-      const canceled = resolved.find(
-        ({ id: blocker }) => facts.get(blocker)?.item.status === 'canceled',
-      );
-      const stuck = resolved.find(({ headline }) => headline.verdict === 'stuck');
-      const answered = sharedReleaseQuestion(upstream, facts, true);
-      const approved = answered && releaseWasApproved(answered.question, upstream, facts);
-      if (one || (!answered && asked)) {
-        const holder = one?.holder ?? asked!.headline.at_epic ?? asked!.id;
-        const group = one ? upstream : [holder];
-        const terminal = resolve(holder);
-        const release = one !== null || terminal.state === 'goahead';
-        result = classifyEpic({
-          signals: ['gf215'],
-          atEpic: holder,
-          actionHref: asked?.headline.action?.href ?? itemPath(holder),
-          values: chainValues(fact, {
-            target: holder,
-            targets: group,
-            targetTitle:
-              facts.get(holder)?.item.project_key === fact.item.project_key
-                ? null
-                : (facts.get(holder)?.item.title ?? null),
-            targetProject:
-              facts.get(holder)?.item.project_key === fact.item.project_key
-                ? null
-                : (facts.get(holder)?.item.project_key ?? null),
-            targetSentence: terminal.text,
-            needsOther: !release,
-          }),
-        });
-      } else if (canceled || stuck) {
-        const holder = canceled?.id ?? (stuck?.headline.state === 'loop'
-          ? stuck.id : stuck!.headline.at_epic ?? stuck!.id);
-        const terminal = resolve(holder);
-        const target = facts.get(holder)!;
-        const kind = canceled || stuck?.headline.state === 'cancelled' ? 'cancelled' : 'nobody';
-        result = classifyEpic({
-          signals: [kind],
-          atEpic: holder,
-          actionHref: kind === 'nobody' ? itemPath(holder) : undefined,
-          values: chainValues(fact, {
-            target: holder,
-            targetTitle:
-              target.item.project_key === fact.item.project_key ? null : target.item.title,
-            targetProject:
-              target.item.project_key === fact.item.project_key ? null : target.item.project_key,
-            targetSentence: terminal.text,
-            stuckOther: kind === 'nobody' && terminal.state !== 'alone',
-            noticeAt:
-              facts
-                .get(holder)
-                ?.problems.find(
-                  (problem) => problem.kind === 'stalled_chain' && problem.item_id === holder,
-                )?.observed_at ?? null,
-          }),
-        });
-      } else if (approved) {
-        result = classifyEpic({
-          signals: ['gf215b'],
-          atEpic: upstream[0],
-          values: chainValues(fact, { targets: upstream }),
-        });
-      } else {
-        const holder = resolved[0]!.headline.at_epic ?? resolved[0]!.id;
-        const target = facts.get(holder)!;
-        result = classifyEpic({
-          signals: ['waits'],
-          ordinaryWait: true,
-          atEpic: holder,
-          values: chainValues(fact, {
-            target: holder,
-            targetTitle: target.item.title,
-            targetProject:
-              target.item.project_key === fact.item.project_key ? null : target.item.project_key,
-            targetSentence: resolve(holder).text,
-          }),
-        });
-      }
+        const resolved = upstream.map((blocker) => ({ id: blocker, headline: resolve(blocker) }));
+        const one = sharedReleaseQuestion(upstream, facts, false);
+        const asked = resolved.find(({ headline }) => headline.verdict === 'needs_you');
+        const canceled = resolved.find(
+          ({ id: blocker }) => facts.get(blocker)?.item.status === 'canceled',
+        );
+        const stuck = resolved.find(({ headline }) => headline.verdict === 'stuck');
+        const answered = sharedReleaseQuestion(upstream, facts, true);
+        const approved = answered && releaseWasApproved(answered.question, upstream, facts);
+        if (one || (!answered && asked)) {
+          const holder = one?.holder ?? asked!.headline.at_epic ?? asked!.id;
+          const group = one ? upstream : [holder];
+          const terminal = resolve(holder);
+          const release = one !== null || terminal.state === 'goahead';
+          result = classifyEpic({
+            signals: ['gf215'],
+            atEpic: holder,
+            actionHref: asked?.headline.action?.href ?? itemPath(holder),
+            values: chainValues(fact, {
+              target: holder,
+              targets: group,
+              targetTitle:
+                facts.get(holder)?.item.project_key === fact.item.project_key
+                  ? null
+                  : (facts.get(holder)?.item.title ?? null),
+              targetProject:
+                facts.get(holder)?.item.project_key === fact.item.project_key
+                  ? null
+                  : (facts.get(holder)?.item.project_key ?? null),
+              targetSentence: terminal.text,
+              needsOther: !release,
+            }),
+          });
+        } else if (canceled || stuck) {
+          const holder =
+            canceled?.id ??
+            (stuck?.headline.state === 'loop' ? stuck.id : (stuck!.headline.at_epic ?? stuck!.id));
+          const terminal = resolve(holder);
+          const target = facts.get(holder)!;
+          const kind = canceled || stuck?.headline.state === 'cancelled' ? 'cancelled' : 'nobody';
+          result = classifyEpic({
+            signals: [kind],
+            atEpic: holder,
+            actionHref: kind === 'nobody' ? itemPath(holder) : undefined,
+            values: chainValues(fact, {
+              target: holder,
+              targetTitle:
+                target.item.project_key === fact.item.project_key ? null : target.item.title,
+              targetProject:
+                target.item.project_key === fact.item.project_key ? null : target.item.project_key,
+              targetSentence: terminal.text,
+              stuckOther: kind === 'nobody' && terminal.state !== 'alone',
+              noticeAt:
+                facts
+                  .get(holder)
+                  ?.problems.find(
+                    (problem) => problem.kind === 'stalled_chain' && problem.item_id === holder,
+                  )?.observed_at ?? null,
+            }),
+          });
+        } else if (approved) {
+          result = classifyEpic({
+            signals: ['gf215b'],
+            atEpic: upstream[0],
+            values: chainValues(fact, { targets: upstream }),
+          });
+        } else {
+          const holder = resolved[0]!.headline.at_epic ?? resolved[0]!.id;
+          const target = facts.get(holder)!;
+          result = classifyEpic({
+            signals: ['waits'],
+            ordinaryWait: true,
+            atEpic: holder,
+            values: chainValues(fact, {
+              target: holder,
+              targetTitle: target.item.title,
+              targetProject:
+                target.item.project_key === fact.item.project_key ? null : target.item.project_key,
+              targetSentence: resolve(holder).text,
+            }),
+          });
+        }
       }
     }
     result = {

@@ -331,11 +331,16 @@ export function readHeadlineFacts(
     ).map((row) => row.epic_id),
   );
   const futureReview = new Set(
-    (db.sqlite.prepare(`SELECT DISTINCT COALESCE(i.epic_id, i.id) AS epic_id
+    (
+      db.sqlite
+        .prepare(
+          `SELECT DISTINCT COALESCE(i.epic_id, i.id) AS epic_id
       FROM hr_items h JOIN items i ON i.id = h.item_id
       WHERE (i.id IN (SELECT value FROM json_each(?)) OR i.epic_id IN (SELECT value FROM json_each(?)))
-        AND h.state = 'declared'`).all(wanted, wanted) as { epic_id: string }[])
-      .map((row) => row.epic_id),
+        AND h.state = 'declared'`,
+        )
+        .all(wanted, wanted) as { epic_id: string }[]
+    ).map((row) => row.epic_id),
   );
   const facts = new Map<string, HeadlineFact>();
   for (const id of ids) {
@@ -356,11 +361,10 @@ export function readHeadlineFacts(
       unshaped: existing?.unshaped ?? unshaped.get(id)?.length ?? 0,
       midflight: existing?.midflight ?? midflight.get(id)?.added.length ?? 0,
       packetByItem: new Map(
-        [id, ...(children.get(id) ?? []).map((child) => child.id)]
-          .flatMap((itemId) => {
-            const packet = packets.get(itemId) ?? existing?.packetByItem?.get(itemId);
-            return packet ? [[itemId, packet] as const] : [];
-          }),
+        [id, ...(children.get(id) ?? []).map((child) => child.id)].flatMap((itemId) => {
+          const packet = packets.get(itemId) ?? existing?.packetByItem?.get(itemId);
+          return packet ? [[itemId, packet] as const] : [];
+        }),
       ),
       pause:
         existing?.pause === null ? undefined : (existing?.pause ?? pauses.get(item.project_key)),
@@ -369,7 +373,8 @@ export function readHeadlineFacts(
       runs: runsByEpic.get(id) ?? [],
       staleAfterMs: options.config.staleAfterMs,
       canceledAt: canceled.get(id)?.at ?? null,
-      canceledReason: canceled.get(id)?.actor_kind === 'owner' ? canceled.get(id)?.reason ?? null : null,
+      canceledReason:
+        canceled.get(id)?.actor_kind === 'owner' ? (canceled.get(id)?.reason ?? null) : null,
       releaseStepsLeft: releaseStepsLeft.get(id) ?? 0,
       acceptedInReview: acceptedInReview.has(id),
       futureReview: futureReview.has(id),

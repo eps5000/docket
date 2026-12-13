@@ -105,7 +105,10 @@ describe('DKT-490 epic headline from live records', () => {
       `Release ${first} (Visual foundations) and ${second} (Documents groundwork) to production?`,
     );
     d.sql.prepare('UPDATE questions SET form = ? WHERE id = ?').run(
-      JSON.stringify({ options: [{ label: 'Release both', recommended: true }, { label: 'Not yet' }] }), qid,
+      JSON.stringify({
+        options: [{ label: 'Release both', recommended: true }, { label: 'Not yet' }],
+      }),
+      qid,
     );
 
     const before = headline(waiting);
@@ -121,15 +124,19 @@ describe('DKT-490 epic headline from live records', () => {
       verdict_word: 'Needs you',
       state: 'gf215',
       text: "Can't start until you release two finished epics.",
-      detail:
-        `${first} and ${second} are built and need your go-ahead for production. One answer covers both.`,
+      detail: `${first} and ${second} are built and need your go-ahead for production. One answer covers both.`,
       at_epic: first,
       action: { label: `Answer on ${first}`, href: `/items/${first}`, primary: true },
     });
     const now = d.clock.now().toISOString();
     d.sql
       .prepare('UPDATE questions SET answer = ?, answer_choice = ?, answered_at = ? WHERE id = ?')
-      .run('Release both', JSON.stringify({ option: 'Release both', recommended: true, note: null }), now, qid);
+      .run(
+        'Release both',
+        JSON.stringify({ option: 'Release both', recommended: true, note: null }),
+        now,
+        qid,
+      );
     for (const id of [first, second]) {
       d.write(d.agent('codex', { label: `release-${id}` }), (w, s) =>
         s.runs.claim(w, { id, agent_label: `release-${id}` }),
