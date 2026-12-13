@@ -30,6 +30,7 @@ import { ChatStatus } from './ChatStatus';
 import { ChatCards, type ChatCard } from './ChatCards';
 import { useRunnerExpiry } from './useRunnerExpiry';
 import { formatChatCost, formatTurnUsage } from './chatCost';
+import { Markdown } from '../shared/Markdown';
 import './chats.css';
 
 type ChatRead = Awaited<ReturnType<(typeof apiClient)['chats.epic']>>;
@@ -102,6 +103,35 @@ function retainLatest(previous: ChatRead | undefined, next: ChatRead): ChatRead 
 }
 
 const StoredMessageContext = createContext(new Map<string, Message>());
+const ToolGroupsContext = createContext(new Map<string, Message[]>());
+
+function isToolLine(message: Message): boolean {
+  return message.kind === 'line' && message.body.startsWith('used tool ');
+}
+
+/** Collapse only adjacent tool lines in the same turn; the stored messages stay intact. */
+function groupToolLines(messages: Message[]): {
+  visible: Message[];
+  groups: Map<string, Message[]>;
+} {
+  const visible: Message[] = [];
+  const groups = new Map<string, Message[]>();
+  for (const message of messages) {
+    const previous = visible.at(-1);
+    if (
+      isToolLine(message) &&
+      previous &&
+      isToolLine(previous) &&
+      previous.turn_id === message.turn_id
+    ) {
+      groups.get(previous.id)!.push(message);
+    } else {
+      visible.push(message);
+      if (isToolLine(message)) groups.set(message.id, [message]);
+    }
+  }
+  return { visible, groups };
+}
 const RecordCardsContext = createContext<{
   byMessage: Map<string, ChatCard[]>;
   messages: Message[];
@@ -145,6 +175,7 @@ function ChatMessageRow() {
   const id = useAuiState((state) => state.message.id);
   const role = useAuiState((state) => state.message.role);
   const stored = useContext(StoredMessageContext).get(id);
+  const toolGroup = useContext(ToolGroupsContext).get(id);
   const records = useContext(RecordCardsContext);
   const chatRole =
     stored?.turn_role && ['advisor', 'planner', 'producer'].includes(stored.turn_role)
@@ -168,12 +199,14 @@ function ChatMessageRow() {
   const trigger = firstAgentMessage ? turnTrigger(stored.turn_trigger_json) : null;
   const finalAgentMessage =
     stored?.author === 'agent' &&
+    stored.kind === 'text' &&
     stored.turn_id &&
     stored.turn_ended_at &&
     !records?.messages.some(
       (other) =>
         other.id !== stored.id &&
         other.author === 'agent' &&
+        other.kind === 'text' &&
         other.turn_id === stored.turn_id &&
         (other.created_at > stored.created_at ||
           (other.created_at === stored.created_at && other.id > stored.id)),
@@ -200,6 +233,29 @@ function ChatMessageRow() {
           ),
         )
       : null;
+  if (toolGroup || stored?.kind === 'line') {
+    return (
+      <MessagePrimitive.Root
+        id={`chat-message-${id}`}
+        className="chat-message chat-message-line"
+        data-message-id={id}
+      >
+        {trigger && <span className="chat-message-trigger">{trigger}</span>}
+        {toolGroup ? (
+          <details className="chat-tool-group">
+            <summary>{`Used ${toolGroup.length} ${toolGroup.length === 1 ? 'tool' : 'tools'}`}</summary>
+            <ul>
+              {toolGroup.map((line) => (
+                <li key={line.id}>{line.body}</li>
+              ))}
+            </ul>
+          </details>
+        ) : (
+          <span>{stored?.body}</span>
+        )}
+      </MessagePrimitive.Root>
+    );
+  }
   return (
     <MessagePrimitive.Root
       id={`chat-message-${id}`}
@@ -218,7 +274,13 @@ function ChatMessageRow() {
         </time>
       )}
       {trigger && <p className="chat-message-trigger">{trigger}</p>}
-      <MessagePrimitive.Parts />
+      {stored?.author === 'agent' ? (
+        <Markdown text={stored.body} chat />
+      ) : stored ? (
+        <span className="chat-owner-text">{stored.body}</span>
+      ) : (
+        <MessagePrimitive.Parts />
+      )}
       {finalAgentMessage && (
         <p className="chat-turn-footer">
           {stored?.turn_agent ?? 'Agent'}
@@ -368,7 +430,7 @@ export function ChatThread({ read, readOnly = false }: { read: ChatRead; readOnl
   }, [older, read.messages]);
   const cards = useMemo(() => {
     const byRecord = new Map<string, ChatCard>();
-    for (const card of [...(read.cards ?? []), ...extraCards])
+    for (const card of [...extraCards, ...(read.cards ?? [])])
       byRecord.set(`${card.turn_id}:${card.kind}:${card.record_id}`, card);
     return [...byRecord.values()].sort((a, b) => a.event_seq - b.event_seq);
   }, [extraCards, read.cards]);
@@ -378,7 +440,12 @@ export function ChatThread({ read, readOnly = false }: { read: ChatRead; readOnl
     for (const card of cards) {
       const agentMessage = [...messages]
         .reverse()
-        .find((message) => message.turn_id === card.turn_id && message.author === 'agent');
+        .find(
+          (message) =>
+            message.turn_id === card.turn_id &&
+            message.author === 'agent' &&
+            message.kind === 'text',
+        );
       const attachment =
         agentMessage ??
         messages.find((message) => message.id === card.source_message_id) ??
@@ -466,19 +533,23 @@ export function ChatThread({ read, readOnly = false }: { read: ChatRead; readOnl
     () => new Map(messages.map((message) => [message.id, message])),
     [messages],
   );
+  const toolLines = useMemo(() => groupToolLines(messages), [messages]);
   const role =
     chat.scope === 'advisor' ? 'advisor' : chat.role === 'producer' ? 'producer' : 'planner';
   const workingAgents = status?.runner?.agents ?? [];
   const defaultAgent = status?.default_agent;
   const selectedAgent =
     chosenAgent ??
-    (chat.status === 'empty'
-      ? workingAgents.some(
-          (agent) => agent.name === defaultAgent && ['configured', 'ready'].includes(agent.state),
-        )
+    (chat.agent ||
+      (workingAgents.some(
+        (agent) =>
+          agent.name === defaultAgent &&
+          ['configured', 'ready', 'auth_unknown'].includes(agent.state),
+      )
         ? defaultAgent
-        : workingAgents.find((agent) => ['configured', 'ready'].includes(agent.state))?.name
-      : chat.agent) ??
+        : workingAgents.find((agent) =>
+            ['configured', 'ready', 'auth_unknown'].includes(agent.state),
+          )?.name)) ??
     '';
 
   const refreshConflict = useCallback(
@@ -658,7 +729,7 @@ export function ChatThread({ read, readOnly = false }: { read: ChatRead; readOnl
   }, [cardCursor, cards, chat.id, loadingCards, read]);
 
   const runtime = useExternalStoreRuntime<Message>({
-    messages,
+    messages: toolLines.visible,
     convertMessage,
     isRunning: running,
     isDisabled: closed,
@@ -730,99 +801,101 @@ export function ChatThread({ read, readOnly = false }: { read: ChatRead; readOnl
   return (
     <AssistantRuntimeProvider runtime={runtime}>
       <StoredMessageContext.Provider value={messageById}>
-        <RecordCardsContext.Provider value={{ ...recordPlacement, messages, chat, target }}>
-          <section
-            ref={viewRef}
-            className={`chat-view${chat.scope === 'epic' ? ' chat-view-epic' : ''}`}
-            aria-label={chat.scope === 'advisor' ? 'Advisor chat' : 'Epic chat'}
-          >
-            <header
-              className={`chat-heading${status?.chat.status === 'failed' ? ' chat-heading-failed' : ''}`}
+        <ToolGroupsContext.Provider value={toolLines.groups}>
+          <RecordCardsContext.Provider value={{ ...recordPlacement, messages, chat, target }}>
+            <section
+              ref={viewRef}
+              className={`chat-view${chat.scope === 'epic' ? ' chat-view-epic' : ''}`}
+              aria-label={chat.scope === 'advisor' ? 'Advisor chat' : 'Epic chat'}
             >
-              <h2>Chat with the {role}</h2>
-              <span className="chat-total" title="Estimated from reported agent usage">
-                Chat total: {formatChatCost(status?.chat.cost_usd ?? chat.cost_usd)}
-              </span>
-              {status && (
-                <>
-                  <ChatStatus
-                    chat={status.chat}
-                    role={role}
-                    runnerRunning={!!status.runner}
-                    onRetry={closed ? undefined : () => void retrySignedOut()}
-                    retryDisabled={
-                      pending ||
-                      !workingAgents.some(
-                        (agent) =>
-                          agent.name === selectedAgent &&
-                          ['ready', 'configured', 'auth_unknown'].includes(agent.state),
-                      )
-                    }
-                  />
-                  <AgentPicker
-                    agents={workingAgents}
-                    value={selectedAgent}
-                    empty={chat.status === 'empty'}
-                    disabled={closed || pending}
-                    reportedSignOutReason={
-                      status.chat.status === 'failed' ? status.chat.wait_reason : null
-                    }
-                    onChange={(agent) => void selectAgent(agent)}
-                  />
-                </>
-              )}
-            </header>
-            <ThreadPrimitive.Root className="chat-thread">
-              <ThreadPrimitive.Viewport
-                className="chat-log"
-                role="region"
-                aria-label="Chat messages"
-                tabIndex={0}
-                aria-live="polite"
+              <header
+                className={`chat-heading${status?.chat.status === 'failed' ? ' chat-heading-failed' : ''}`}
               >
-                <ThreadPrimitive.LoadEarlier className="btn">
-                  Show earlier messages
-                </ThreadPrimitive.LoadEarlier>
-                {messages.length === 0 && (
-                  <p className="chat-empty">Start a chat with the {role}.</p>
+                <h2>Chat with the {role}</h2>
+                <span className="chat-total" title="Estimated from reported agent usage">
+                  Chat total: {formatChatCost(status?.chat.cost_usd ?? chat.cost_usd)}
+                </span>
+                {status && (
+                  <>
+                    <ChatStatus
+                      chat={status.chat}
+                      role={role}
+                      runnerRunning={!!status.runner}
+                      onRetry={closed ? undefined : () => void retrySignedOut()}
+                      retryDisabled={
+                        pending ||
+                        !workingAgents.some(
+                          (agent) =>
+                            agent.name === selectedAgent &&
+                            ['ready', 'configured', 'auth_unknown'].includes(agent.state),
+                        )
+                      }
+                    />
+                    <AgentPicker
+                      agents={workingAgents}
+                      value={selectedAgent}
+                      empty={chat.status === 'empty'}
+                      disabled={closed || pending}
+                      reportedSignOutReason={
+                        status.chat.status === 'failed' ? status.chat.wait_reason : null
+                      }
+                      onChange={(agent) => void selectAgent(agent)}
+                    />
+                  </>
                 )}
-                {before && recordPlacement.orphan.length > 0 && (
-                  <section className="chat-earlier-records" aria-label="Earlier records">
-                    <h3>Earlier records</h3>
+              </header>
+              <ThreadPrimitive.Root className="chat-thread">
+                <ThreadPrimitive.Viewport
+                  className="chat-log"
+                  role="region"
+                  aria-label="Chat messages"
+                  tabIndex={0}
+                  aria-live="polite"
+                >
+                  <ThreadPrimitive.LoadEarlier className="btn">
+                    Show earlier messages
+                  </ThreadPrimitive.LoadEarlier>
+                  {messages.length === 0 && (
+                    <p className="chat-empty">Start a chat with the {role}.</p>
+                  )}
+                  {before && recordPlacement.orphan.length > 0 && (
+                    <section className="chat-earlier-records" aria-label="Earlier records">
+                      <h3>Earlier records</h3>
+                      <ChatCards cards={recordPlacement.orphan} messages={messages} chat={chat} />
+                    </section>
+                  )}
+                  <ThreadPrimitive.Messages
+                    components={{ UserMessage: ChatMessageRow, AssistantMessage: ChatMessageRow }}
+                  />
+                  {!before && (
                     <ChatCards cards={recordPlacement.orphan} messages={messages} chat={chat} />
-                  </section>
+                  )}
+                  {moreCards && (
+                    <Button size="sm" disabled={loadingCards} onClick={() => void loadMoreCards()}>
+                      Show more records
+                    </Button>
+                  )}
+                </ThreadPrimitive.Viewport>
+                {error && (
+                  <p className="chat-error" role="alert">
+                    {error}
+                  </p>
                 )}
-                <ThreadPrimitive.Messages
-                  components={{ UserMessage: ChatMessageRow, AssistantMessage: ChatMessageRow }}
-                />
-                {!before && (
-                  <ChatCards cards={recordPlacement.orphan} messages={messages} chat={chat} />
+                {closed ? (
+                  <p className="chat-closed">This epic’s chat is read only.</p>
+                ) : (
+                  <ChatComposer
+                    role={role}
+                    running={stoppable}
+                    pending={pending}
+                    send={send}
+                    stop={stop}
+                  />
                 )}
-                {moreCards && (
-                  <Button size="sm" disabled={loadingCards} onClick={() => void loadMoreCards()}>
-                    Show more records
-                  </Button>
-                )}
-              </ThreadPrimitive.Viewport>
-              {error && (
-                <p className="chat-error" role="alert">
-                  {error}
-                </p>
-              )}
-              {closed ? (
-                <p className="chat-closed">This epic’s chat is read only.</p>
-              ) : (
-                <ChatComposer
-                  role={role}
-                  running={stoppable}
-                  pending={pending}
-                  send={send}
-                  stop={stop}
-                />
-              )}
-            </ThreadPrimitive.Root>
-          </section>
-        </RecordCardsContext.Provider>
+              </ThreadPrimitive.Root>
+            </section>
+          </RecordCardsContext.Provider>
+        </ToolGroupsContext.Provider>
       </StoredMessageContext.Provider>
     </AssistantRuntimeProvider>
   );

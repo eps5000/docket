@@ -1751,6 +1751,8 @@ This section records the owner-approved DKT-307 `spec.md` v5, `plan.md` v3 and `
 
 For a signed-out outcome, the runner supplies the agent name and its optional preset sign-in step as a bounded plain reason. A custom agent with no step gets a general sign-in line. The owner may select another currently working agent and retry the failed turn once; a retry uses that selected agent. The runner never executes the displayed step. Tool-use lines take the ACP `tool_call.title`, collapse it to one bounded line, and use “used a tool” when the title is absent. Stored output uses the ordinary agent-text masking path.
 
+**Readability projection (DKT-544).** Chat card reads optionally carry the current question state (open, answered or withdrawn) and answer choice, or the current decision state (active, withdrawn or superseded). They are derived from the linked records on every read, including older turns; no chat message is rewritten. The web view groups adjacent `line` messages beginning `used tool ` within one turn, while keeping other lines separate. Agent text uses the safe document Markdown renderer with remote images disabled; owner text is displayed exactly as stored. The picker uses the project default reported by the chat status read when a chat has no explicit agent.
+
 | Route | Request and result contract |
 |---|---|
 | `GET /api/projects/:key/chats/advisor` | Project key selects the one advisor chat. Result supplies chat identity, scope, role, selected agent/model, status, totals and the latest messages, or an empty-chat state before its first message. |

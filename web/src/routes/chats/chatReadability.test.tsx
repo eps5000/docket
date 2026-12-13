@@ -108,14 +108,14 @@ afterEach(() => {
 
 it('formats only agent replies and groups consecutive stored tool lines without swallowing other lines', async () => {
   show([
-    message('cm_1', 'owner', 'Keep **these stars**', 0),
+    message('cm_1', 'owner', 'text', 'Keep **these stars**', 0),
     message('cm_2', 'agent', 'line', 'used tool mcp.docket.get_item', 1),
     message('cm_3', 'agent', 'line', 'used tool mcp.docket.get_context', 2),
     message(
       'cm_4',
       'agent',
       'text',
-      'Got **DKT-544**. [Open](https://example.com). <img src="https://bad.example/x">',
+      'Got **DKT-544**. [Open](https://example.com).\n\n- List item\n\n```ts\nconst n = 1;\n```\n\n![remote](https://bad.example/x) <img src="https://bad.example/y">',
       3,
     ),
     message('cm_5', 'agent', 'line', 'Switching to Codex while Claude is usage limited', 4),
@@ -125,6 +125,8 @@ it('formats only agent replies and groups consecutive stored tool lines without 
   expect(strong.tagName).toBe('STRONG');
   expect(screen.getByText('Keep **these stars**').textContent).toBe('Keep **these stars**');
   expect(document.querySelector('img')).toBeNull();
+  expect(screen.getByText('List item').closest('li')).toBeTruthy();
+  expect(screen.getByText('const n = 1;').closest('code')).toBeTruthy();
   expect(screen.getByRole('link', { name: 'Open' }).getAttribute('rel')).toContain('noopener');
   expect(screen.getByText('Switching to Codex while Claude is usage limited')).toBeTruthy();
   const groups = screen.getAllByText(/used 2 tools|used 1 tool/i);
@@ -143,10 +145,6 @@ it('shows the project default in the picker while the chat has no explicit agent
 });
 
 it('names the recorded state and selected answer on cards after their action disappears', async () => {
-  api.item.mockResolvedValue({
-    latest_answer: { question_id: 'q_1', question: 'Choose?', answer: 'Chose: Yes' },
-    activity: [],
-  });
   api.decisions.mockResolvedValue({
     items: [
       { id: 'dec_1', status: 'withdrawn' },
@@ -165,13 +163,21 @@ it('names the recorded state and selected answer on cards after their action dis
   });
   show(
     [message('cm_1', 'agent', 'text', 'Recorded.', 0)],
-    [card('question', 'q_1', 1), card('decision', 'dec_1', 2), card('decision', 'dec_2', 3)],
+    [
+      { ...card('question', 'q_1', 1), state: 'answered', answer: 'Yes' },
+      { ...card('planning_form', 'q_2', 2), state: 'open' },
+      { ...card('question', 'q_3', 3), state: 'withdrawn' },
+      { ...card('decision', 'dec_1', 4), state: 'withdrawn' },
+      { ...card('decision', 'dec_2', 5), state: 'superseded' },
+    ],
   );
   await screen.findByText('Recorded.');
   await waitFor(() =>
     expect(document.querySelector('[data-record-id="q_1"]')?.textContent).toContain('Answered'),
   );
   expect(document.querySelector('[data-record-id="q_1"]')?.textContent).toContain('Yes');
+  expect(document.querySelector('[data-record-id="q_2"]')?.textContent).toContain('Open');
+  expect(document.querySelector('[data-record-id="q_3"]')?.textContent).toContain('Withdrawn');
   expect(document.querySelector('[data-record-id="dec_1"]')?.textContent).toContain('Undone');
   expect(document.querySelector('[data-record-id="dec_2"]')?.textContent).toContain('Replaced');
 });

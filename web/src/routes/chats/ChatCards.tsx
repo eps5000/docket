@@ -64,6 +64,20 @@ function ChatCardRow({
       : `/projects/${encodeURIComponent(chat.project_key)}/decisions?advisor=open&message=${encodeURIComponent(card.source_message_id)}`
     : null;
   const sourceTime = source?.created_at ? new Date(source.created_at) : null;
+  const state =
+    card.state === 'superseded'
+      ? 'Replaced'
+      : card.state === 'withdrawn'
+        ? card.kind === 'decision'
+          ? 'Undone'
+          : 'Withdrawn'
+        : card.state === 'answered'
+          ? 'Answered'
+          : card.state === 'open'
+            ? 'Open'
+            : card.state === 'active'
+              ? 'Active'
+              : null;
   return (
     <article
       className="chat-record-card"
@@ -72,6 +86,12 @@ function ChatCardRow({
     >
       <div className="chat-record-main">
         <span className="chat-record-label">{labels[card.kind]}</span>
+        {state && (
+          <span className="chat-record-state">
+            {state}
+            {card.state === 'answered' && card.answer ? `: ${card.answer}` : ''}
+          </span>
+        )}
         <Link to={card.href} className="chat-record-title">
           {card.title}
         </Link>

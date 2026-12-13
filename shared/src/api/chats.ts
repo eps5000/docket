@@ -78,6 +78,9 @@ export const chatCardSchema = z.object({
   source_message_id: messageId.nullable(),
   turn_id: z.string().startsWith('ct_'),
   event_seq: z.number().int().positive(),
+  /** Live record state, so historical cards remain legible after their action disappears. */
+  state: z.enum(['open', 'answered', 'withdrawn', 'active', 'superseded']).optional(),
+  answer: z.string().nullable().optional(),
 });
 export const chatTurnSchema = z.object({
   id: z.string(),
