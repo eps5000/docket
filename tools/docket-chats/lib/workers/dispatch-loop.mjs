@@ -223,6 +223,12 @@ export function createDispatchLoop(options) {
           cwd: entry.cwd,
           branch: entry.branch,
         });
+      } catch (error) {
+        if (['box_report_pending', 'box_delete_pending'].includes(error.code)) {
+          entry.pendingBoxReport = error.boxReport;
+          persist(entry);
+        }
+        throw error;
       } finally {
         await bridge?.close();
       }
@@ -259,21 +265,18 @@ export function createDispatchLoop(options) {
       log('worker ending state pending');
     }
     try {
+      if (entry.pendingBoxReport) await retryBoxReport(entry);
       const result = await teardown(entry, outcome);
       if (result?.retainedReason) {
         entry.retainedReason = result.retainedReason;
         entry.pendingEnd.reason = result.retainedReason;
         persist(entry);
       } else entry.retainedReason = null;
-      entry.pendingBoxReport = null;
+      if (!entry.pendingBoxReport) entry.pendingBoxReport = null;
       persist(entry);
     } catch (error) {
       log('worker teardown failed');
-      if (error.code === 'box_report_pending') {
-        entry.pendingBoxReport = error.boxReport;
-        persist(entry);
-        throw error;
-      }
+      if (entry.machine.kind === 'box') throw error;
     }
     try {
       await endRequest(entry);
@@ -322,6 +325,26 @@ export function createDispatchLoop(options) {
       runner_id: runnerId,
       idempotency_key: `${runnerId}:${id}`,
     });
+  function recordBoxFailure(entry, error) {
+    if (error.boxReport) {
+      entry.pendingBoxReport = error.boxReport;
+      persist(entry);
+    }
+  }
+  async function retryBoxReport(entry) {
+    if (!entry.pendingBoxReport) return;
+    const claim = await claimDispatch(entry.id);
+    entry.lease = claim.lease_token;
+    persist(entry);
+    await machines.box.retryDeletedReport({
+      dispatch: entry.dispatch,
+      machine: entry.machine,
+      lease: entry.lease,
+      boxReport: entry.pendingBoxReport,
+    });
+    entry.pendingBoxReport = null;
+    persist(entry);
+  }
   function observe(entry, session, update) {
     if (session !== entry.acpSessionId) return;
     if (update.text) {
@@ -505,8 +528,14 @@ export function createDispatchLoop(options) {
         await requeue(entry, error.reason);
         return false;
       }
+      recordBoxFailure(entry, error);
       try {
-        await end(entry, 'failed', 'Worker could not start');
+        await end(
+          entry,
+          'failed',
+          error.startReason ||
+            (error.code === 'box_kept' ? error.message : 'Worker could not start'),
+        );
       } catch {
         log('worker end failed');
       }
@@ -531,12 +560,7 @@ export function createDispatchLoop(options) {
         try {
           if (saved.pendingEnd) {
             if (saved.pendingBoxReport) {
-              await machines.box.retryDeletedReport({
-                dispatch: saved.dispatch,
-                machine: saved.machine,
-                lease: saved.lease,
-                boxReport: saved.pendingBoxReport,
-              });
+              await retryBoxReport(saved);
             }
             await endRequest(saved);
             state.delete(saved.id);
@@ -597,15 +621,24 @@ export function createDispatchLoop(options) {
           if (entry.status === 'claiming') {
             const starting = launch(entry);
             starts.add(starting);
-            try {
-              await starting;
-            } catch (error) {
-              if (error instanceof BoxRequeueError) await requeue(entry, error.reason);
-              else await end(entry, 'failed', 'Worker could not start').catch(() => {});
-            } finally {
-              entry.starting = false;
-              starts.delete(starting);
-            }
+            void starting
+              .catch(async (error) => {
+                if (error instanceof BoxRequeueError) await requeue(entry, error.reason);
+                else {
+                  recordBoxFailure(entry, error);
+                  await end(
+                    entry,
+                    'failed',
+                    error.startReason ||
+                      (error.code === 'box_kept' ? error.message : 'Worker could not start'),
+                  ).catch(() => {});
+                }
+              })
+              .catch(() => log('worker replay start settlement pending'))
+              .finally(() => {
+                entry.starting = false;
+                starts.delete(starting);
+              });
           } else if (entry.status !== 'parked') {
             try {
               await end(
@@ -648,13 +681,22 @@ export function createDispatchLoop(options) {
         }
         await reportState(entry, 'starting', 'Waking parked worker');
         await launch(entry);
-      } catch {
-        await teardown(entry, 'wake retry').catch(() => {});
-        entry.status = 'parked';
-        entry.wakePending = true;
-        persist(entry);
-        await reportState(entry, 'parked', 'Wake retry pending').catch(() => {});
-        log('worker wake failed');
+      } catch (error) {
+        recordBoxFailure(entry, error);
+        if (error.startReason) {
+          await end(entry, 'failed', error.startReason).catch(() => {});
+        } else {
+          await teardown(entry, 'wake retry').catch(() => {});
+          entry.status = 'parked';
+          entry.wakePending = true;
+          persist(entry);
+          await reportState(
+            entry,
+            'parked',
+            error.code === 'box_kept' ? error.message : 'Wake retry pending',
+          ).catch(() => {});
+          log('worker wake failed');
+        }
       } finally {
         entry.starting = false;
       }
@@ -669,15 +711,29 @@ export function createDispatchLoop(options) {
   async function heartbeatInner() {
     if (closed) return;
     await replay();
-    const workers = [...active.values()].map((entry) => ({
-      dispatch_id: entry.id,
-      lease_token: entry.lease,
-      process_state: entry.agent?.alive() ? 'alive' : entry.starting ? 'unreachable' : 'exited',
-      turn_state: entry.agent ? (entry.turnRunning ? 'running' : 'idle') : 'parked',
-      ...(entry.lastOutput
-        ? { last_output: entry.lastOutput, last_output_at: entry.lastOutputAt }
-        : {}),
-    }));
+    const unavailable = new Set();
+    for (const entry of active.values()) {
+      if (!entry.pendingBoxReport) continue;
+      try {
+        const claim = await claimDispatch(entry.id);
+        entry.lease = claim.lease_token;
+        persist(entry);
+      } catch {
+        unavailable.add(entry.id);
+        log('worker box report claim pending');
+      }
+    }
+    const workers = [...active.values()]
+      .filter((entry) => !unavailable.has(entry.id))
+      .map((entry) => ({
+        dispatch_id: entry.id,
+        lease_token: entry.lease,
+        process_state: entry.agent?.alive() ? 'alive' : entry.starting ? 'unreachable' : 'exited',
+        turn_state: entry.agent ? (entry.turnRunning ? 'running' : 'idle') : 'parked',
+        ...(entry.lastOutput
+          ? { last_output: entry.lastOutput, last_output_at: entry.lastOutputAt }
+          : {}),
+      }));
     const machinesSeen = new Map(
       [...active.values()].map((entry) => [
         entry.machine.id,
@@ -715,13 +771,34 @@ export function createDispatchLoop(options) {
       for (const instruction of report.instructions || []) {
         const entry = active.get(instruction.dispatch_id);
         if (instruction.action === 'stop' && entry) {
+          let result = null;
+          let stopError = null;
           try {
-            if (entry.agent) await reportState(entry, 'parked', 'Stopped by owner');
-          } finally {
-            if (entry.agent) await teardown(entry, 'stopped');
-            entry.status = 'parked';
-            entry.wakePending = false;
+            if (entry.agent) result = await teardown(entry, 'stopped');
+          } catch (error) {
+            stopError = error;
+            log('worker stop teardown pending');
+          }
+          entry.status = 'parked';
+          entry.wakePending = false;
+          const reason =
+            result?.retainedReason ||
+            (stopError?.code === 'box_delete_pending'
+              ? 'Box kept: deletion pending'
+              : stopError
+                ? 'Box deletion report pending'
+                : 'Stopped by owner');
+          if (result?.retainedReason || stopError) {
+            entry.retainedReason = reason;
+            entry.pendingRetainedReport = true;
+          }
+          persist(entry);
+          try {
+            await reportState(entry, 'parked', reason);
+            entry.pendingRetainedReport = false;
             persist(entry);
+          } catch {
+            log('worker stopped state pending');
           }
         } else if (
           instruction.action === 'wake' &&
@@ -750,6 +827,13 @@ export function createDispatchLoop(options) {
       }
     }
     for (const entry of [...active.values()]) {
+      if (entry.pendingBoxReport) {
+        try {
+          await retryBoxReport(entry);
+        } catch {
+          log('worker box report pending');
+        }
+      }
       if (entry.pendingRetainedReport && !entry.starting) {
         try {
           await reportState(entry, 'parked', entry.retainedReason);

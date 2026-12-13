@@ -393,6 +393,8 @@ export const dispatchesService = {
       claim_request_hash: null,
       lease_token_hash: null,
       lease_until: null,
+      process_state: null,
+      state_observed_at: null,
     });
     const after = dispatch(read(w), id);
     changed(w, before, after, 'Runner returned dispatch to queue');

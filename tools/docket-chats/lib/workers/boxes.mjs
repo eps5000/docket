@@ -84,24 +84,26 @@ function providerFailure(error) {
 }
 
 function listedNames(output) {
-  output = String(output || '');
+  output = String(output || '').trim();
+  if (!output) throw new Error('Box inventory is empty');
   const names = new Set();
   let value;
   try {
     value = JSON.parse(output);
   } catch {
-    /* Providers may return plain names or a table. */
+    throw new Error('Box inventory is unreadable');
   }
   if (value !== undefined) {
+    if (!Array.isArray(value) && (!value || typeof value !== 'object'))
+      throw new Error('Box inventory is invalid');
+    if (!Array.isArray(value) && !Object.values(value).some(Array.isArray))
+      throw new Error('Box inventory has no box list');
     const visit = (part) => {
       if (typeof part === 'string' && /^docket-[a-z0-9-]{1,56}$/.test(part)) names.add(part);
       else if (Array.isArray(part)) part.forEach(visit);
       else if (part && typeof part === 'object') Object.values(part).forEach(visit);
     };
     visit(value);
-  } else {
-    for (const match of output.matchAll(/(?:^|\s)(docket-[a-z0-9-]{1,56})(?=\s|$)/g))
-      names.add(match[1]);
   }
   return names;
 }
@@ -148,6 +150,44 @@ export function createBoxAdapter(config) {
   const clock = config.clock || { now: () => Date.now() };
   const report = config.report || ((event) => hostReporter(config, event));
   const live = new Map();
+  const factFile = (dispatch) =>
+    config.home && join(config.home, 'workers', 'box-state', `${dispatch.id}.json`);
+  async function saveFact(entry) {
+    if (!factFile(entry.dispatch)) return;
+    const file = factFile(entry.dispatch);
+    await mkdir(join(config.home, 'workers', 'box-state'), { recursive: true, mode: 0o700 });
+    const temporary = `${file}.${randomUUID()}.tmp`;
+    await writeFile(
+      temporary,
+      JSON.stringify({
+        name: entry.name,
+        startedAt: entry.startedAt,
+        setupDone: entry.setupDone,
+        agentStarted: entry.agentStarted,
+        restorePending: entry.restorePending,
+      }),
+      { mode: 0o600, flag: 'wx' },
+    );
+    await rename(temporary, file);
+  }
+  async function loadFact(dispatch, name) {
+    const file = factFile(dispatch);
+    if (!file) return null;
+    try {
+      const fact = JSON.parse(await readFile(file, 'utf8'));
+      if (
+        fact.name !== name ||
+        !Number.isFinite(fact.startedAt) ||
+        typeof fact.setupDone !== 'boolean' ||
+        typeof fact.agentStarted !== 'boolean'
+      )
+        throw new Error('Box facts are invalid');
+      return fact;
+    } catch (error) {
+      if (error.code === 'ENOENT') return null;
+      throw error;
+    }
+  }
   const resumeFile = (dispatch) =>
     config.home && join(config.home, 'workers', 'box-resume', `${dispatch.id}.json`);
   async function saveResume(entry) {
@@ -162,14 +202,18 @@ export function createBoxAdapter(config) {
     await rename(temporary, file);
   }
   async function restoreResume(entry) {
-    if (!entry.createdHere) return;
+    if (!entry.restorePending) return;
     const file = resumeFile(entry.dispatch);
     if (!file) return;
     let bytes;
     try {
       bytes = await readFile(file, 'utf8');
     } catch (error) {
-      if (error.code === 'ENOENT') return;
+      if (error.code === 'ENOENT') {
+        entry.restorePending = false;
+        await saveFact(entry);
+        return;
+      }
       throw error;
     }
     if (!ssh.restoreResume) throw new Error('Box run credential cannot be restored');
@@ -179,9 +223,11 @@ export function createBoxAdapter(config) {
       files: JSON.parse(bytes),
     });
     await rm(file);
+    entry.restorePending = false;
+    await saveFact(entry);
   }
-  const event = (entry, kind) =>
-    report({
+  const event = (entry, kind) => {
+    const body = (kind === 'deleted' && entry.deletedReportBody) || {
       dispatch_id: entry.dispatch.id,
       lease_token: entry.lease,
       box_name: entry.name,
@@ -192,13 +238,27 @@ export function createBoxAdapter(config) {
       ...(kind === 'deleted'
         ? { box_hours: Math.max(0, clock.now() - entry.startedAt) / 3_600_000 }
         : {}),
+    };
+    if (kind === 'deleted') entry.deletedReportBody = body;
+    return report(body);
+  };
+  const pendingDelete = (entry, error) =>
+    Object.assign(new Error('Box deletion pending', { cause: error }), {
+      code: 'box_delete_pending',
+      boxReport: {
+        name: entry.name,
+        startedAt: entry.startedAt,
+        reportKey: entry.deletedReportKey,
+        body: entry.deletedReportBody,
+        safeDelete: true,
+      },
     });
   async function deleteBox(entry) {
     if (!entry.deleted) {
       try {
-        await command(expand(provider(entry.machine).delete, entry.name));
+        await command(expand(provider(entry.machine).delete, entry.name), 30_000);
       } catch (error) {
-        if (!missingBox(error)) throw error;
+        if (!missingBox(error)) throw pendingDelete(entry, error);
       }
       entry.deleted = true;
     }
@@ -206,6 +266,7 @@ export function createBoxAdapter(config) {
       try {
         await event(entry, 'deleted');
         live.delete(entry.dispatch.id);
+        if (factFile(entry.dispatch)) await rm(factFile(entry.dispatch), { force: true });
         return;
       } catch (error) {
         if (attempt === 2)
@@ -215,6 +276,8 @@ export function createBoxAdapter(config) {
               name: entry.name,
               startedAt: entry.startedAt,
               reportKey: entry.deletedReportKey,
+              body: entry.deletedReportBody,
+              safeDelete: true,
             },
           });
         await sleep(1000 * (attempt + 1));
@@ -224,7 +287,7 @@ export function createBoxAdapter(config) {
   async function cleanupPartial(entry) {
     for (let attempt = 0; attempt < 3; attempt++) {
       try {
-        await command(expand(provider(entry.machine).delete, entry.name));
+        await command(expand(provider(entry.machine).delete, entry.name), 30_000);
         return;
       } catch (error) {
         if (missingBox(error)) return;
@@ -246,7 +309,7 @@ export function createBoxAdapter(config) {
       } catch {
         throw new BoxRequeueError('Box provider inventory is unavailable');
       }
-      if (existing.has(boxReport.name))
+      if (existing.has(boxReport.name) && !boxReport.safeDelete)
         throw new Error('Deleted box still appears in provider inventory');
       await deleteBox({
         dispatch,
@@ -255,7 +318,8 @@ export function createBoxAdapter(config) {
         name: boxReport.name,
         startedAt: boxReport.startedAt,
         deletedReportKey: boxReport.reportKey,
-        deleted: true,
+        deletedReportBody: boxReport.body,
+        deleted: !existing.has(boxReport.name),
       });
     },
     async prepare({ dispatch, machine, workspace, lease }) {
@@ -287,19 +351,55 @@ export function createBoxAdapter(config) {
         await deleteBox(old);
         entry = { dispatch, machine, lease, name, sshMachine: sshMachine(machine, name) };
       }
+      if (
+        !old &&
+        !reuse &&
+        ['created', 'reachable', 'setup', 'failed'].includes(dispatch.box_state)
+      ) {
+        await deleteBox({
+          dispatch,
+          machine,
+          lease,
+          name,
+          startedAt: Date.parse(dispatch.box_observed_at || '') || clock.now(),
+          deleted: true,
+        });
+      }
       if (reuse && !old && !['created', 'reachable', 'setup'].includes(dispatch.box_state))
         throw new BoxRequeueError('Existing box requires ownership review');
       if (!reuse && existing.size >= machine.slots)
         throw new BoxRequeueError('Box provider is at its slot cap');
       let made = reuse;
       if (reuse) entry.startedAt ??= Date.parse(dispatch.box_observed_at || '') || clock.now();
-      entry.createdHere = !reuse;
-      entry.setupDone = reuse;
+      if (reuse && !old) {
+        let fact;
+        try {
+          fact = await loadFact(dispatch, name);
+        } catch {
+          throw Object.assign(new Error('Box kept: lifecycle facts are unavailable'), {
+            code: 'box_kept',
+          });
+        }
+        if (!fact)
+          throw Object.assign(new Error('Box kept: lifecycle facts are unavailable'), {
+            code: 'box_kept',
+          });
+        entry.startedAt = fact?.startedAt ?? entry.startedAt;
+        entry.setupDone = fact?.setupDone ?? dispatch.box_state === 'setup';
+        entry.agentStarted = fact?.agentStarted;
+        entry.restorePending = fact?.restorePending ?? false;
+      }
+      if (!reuse) {
+        entry.setupDone = false;
+        entry.agentStarted = false;
+        entry.restorePending = Boolean(resumeFile(dispatch));
+      }
       for (let attempt = 0; attempt < 3 && !made; attempt++) {
         try {
           await command(expand(c.create, name));
           entry.startedAt = clock.now();
           made = true;
+          await saveFact(entry);
         } catch (error) {
           // A stale provider inventory must never turn a duplicate refusal into
           // deletion of a worker's existing unpushed work.
@@ -310,6 +410,11 @@ export function createBoxAdapter(config) {
           )
             throw error;
           // Create may have made a partial box before the CLI timed out.
+          if (
+            dispatch.box_name ||
+            ['created', 'reachable', 'setup', 'failed'].includes(dispatch.box_state)
+          )
+            throw error;
           await cleanupPartial(entry);
           const kind = providerFailure(error);
           if (kind === 'capacity') throw new BoxRequeueError('Box provider is at capacity');
@@ -319,6 +424,7 @@ export function createBoxAdapter(config) {
         }
       }
       live.set(dispatch.id, entry);
+      let step = 'Reach';
       try {
         if (!reuse) await event(entry, 'created');
         let reached = false;
@@ -333,15 +439,27 @@ export function createBoxAdapter(config) {
         }
         if (!reached) throw new Error('Box did not become reachable');
         await event(entry, 'reachable');
+        step = 'Setup';
         if (!entry.setupDone) {
           if (c.setup) await command(expand(c.setup, name));
-          await event(entry, 'setup');
           entry.setupDone = true;
+          await saveFact(entry);
         }
+        if (!reuse || dispatch.box_state !== 'setup') await event(entry, 'setup');
+        step = 'Preparation';
         const cwd = await ssh.prepare({ dispatch, workspace, machine: entry.sshMachine });
         return cwd;
       } catch (error) {
-        if (!reuse) await deleteBox(entry);
+        if (entry.agentStarted === false && made) {
+          const startReason = `${step} failed on the new box: provider step did not succeed`;
+          try {
+            await deleteBox(entry);
+          } catch (deleteError) {
+            deleteError.startReason = startReason;
+            throw deleteError;
+          }
+          throw Object.assign(new Error(startReason), { code: 'box_start_failed', startReason });
+        }
         throw error;
       }
     },
@@ -349,12 +467,30 @@ export function createBoxAdapter(config) {
       const entry = live.get(ctx.dispatch.id);
       if (!entry) throw new Error('Box not created');
       entry.bridge = await ssh.openBridge({ ...ctx, machine: entry.sshMachine });
-      await restoreResume(entry);
+      try {
+        await restoreResume(entry);
+      } catch (error) {
+        await entry.bridge?.close().catch(() => {});
+        if (entry.agentStarted === false) {
+          const startReason =
+            'Restore failed on the new box: saved credential could not be restored';
+          try {
+            await deleteBox(entry);
+          } catch (deleteError) {
+            deleteError.startReason = startReason;
+            throw deleteError;
+          }
+          throw Object.assign(new Error(startReason), { code: 'box_start_failed', startReason });
+        }
+        throw error;
+      }
       return entry.bridge;
     },
     async start(ctx) {
       const entry = live.get(ctx.dispatch.id);
       if (!entry) throw new Error('Box not created');
+      entry.agentStarted = true;
+      await saveFact(entry);
       return ssh.start({ ...ctx, machine: entry.sshMachine });
     },
     async teardown(ctx) {
@@ -367,6 +503,7 @@ export function createBoxAdapter(config) {
       const parked = ['parked', 'stopped'].includes(ctx.reason);
       const preserve = ['closing', 'wake retry'].includes(ctx.reason);
       let safe = true;
+      await ctx.agent?.close();
       if (!preserve) {
         try {
           const branch = await ssh.branchState({ machine: entry.sshMachine, cwd: ctx.cwd });
@@ -384,6 +521,7 @@ export function createBoxAdapter(config) {
       }
       await ssh.teardown({
         ...ctx,
+        agent: null,
         machine: entry.sshMachine,
         reason: !safe ? 'parked' : parked ? 'ended' : ctx.reason,
       });

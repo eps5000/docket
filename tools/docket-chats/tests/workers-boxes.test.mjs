@@ -85,7 +85,7 @@ function fixture(options = {}) {
     if (action === 'create') boxes.add(name);
     if (action === 'reach' && !reachable) throw new Error('not ready');
     if (action === 'delete') boxes.delete(name);
-    if (action === 'list') return [...boxes].join('\n');
+    if (action === 'list') return JSON.stringify([...boxes]);
     return '';
   };
   const adapter = createBoxAdapter({
@@ -199,7 +199,7 @@ test('a clean parked box saves its run credential for the next box', async (t) =
   await f.adapter.teardown({ ...ctx, reason: 'ended' });
 });
 
-test('a saved credential retries restore on a reused box after the first wake fails', async (t) => {
+test('a failed restore keeps the credential and fails a new unstarted box', async (t) => {
   const home = await mkdtemp(join(tmpdir(), 'docket-box-restore-'));
   t.after(() => rm(home, { recursive: true, force: true }));
   const f = fixture({ home, restoreFailsOnce: true });
@@ -208,7 +208,8 @@ test('a saved credential retries restore on a reused box after the first wake fa
   await f.adapter.openBridge(ctx);
   await f.adapter.teardown({ ...ctx, reason: 'parked', cwd: '/workspaces/workers/dp_test' });
   await f.adapter.prepare(ctx);
-  await assert.rejects(f.adapter.openBridge(ctx), /restore unavailable/);
+  await assert.rejects(f.adapter.openBridge(ctx), { code: 'box_start_failed' });
+  assert.equal(f.boxes.size, 0);
   await f.adapter.prepare({ ...ctx, dispatch: { ...dispatch, box_state: 'setup' } });
   await f.adapter.openBridge(ctx);
   assert.equal(f.resumed.length, 1);
@@ -227,7 +228,12 @@ test('setup repeats after a restart until success is saved for that box', async 
   await mkdir(join(home, 'workers', 'box-state'), { recursive: true });
   await writeFile(
     factFile,
-    JSON.stringify({ name: 'docket-dp--test', startedAt: 0, setupDone: false, agentStarted: false }),
+    JSON.stringify({
+      name: 'docket-dp--test',
+      startedAt: 0,
+      setupDone: false,
+      agentStarted: false,
+    }),
   );
   const restart = () =>
     createBoxAdapter({
@@ -242,7 +248,7 @@ test('setup repeats after a restart until success is saved for that box', async 
   assert.equal(f.commands.filter((argv) => argv[1] === 'setup').length, 2);
 });
 
-test('definitive setup failure deletes and requeues a proven new unstarted box', async (t) => {
+test('definitive setup failure deletes a proven new unstarted box and yields a step reason', async (t) => {
   const home = await mkdtemp(join(tmpdir(), 'docket-box-unstarted-'));
   t.after(() => rm(home, { recursive: true, force: true }));
   const boxes = new Set();
@@ -262,9 +268,11 @@ test('definitive setup failure deletes and requeues a proven new unstarted box',
     sleep: async () => {},
     report: async () => {},
   });
-  await assert.rejects(adapter.prepare({ dispatch, machine, workspace: {}, lease: 'lease' }), {
-    code: 'box_requeue',
-  });
+  await assert.rejects(
+    adapter.prepare({ dispatch, machine, workspace: {}, lease: 'lease' }),
+    (error) =>
+      error.code === 'box_start_failed' && /^Setup failed on the new box:/.test(error.startReason),
+  );
   assert.equal(boxes.size, 0);
   assert.ok(actions.includes('delete'));
 });
@@ -341,6 +349,7 @@ test('a deletion report survives a runner restart and requires a successful miss
   const f = fixture();
   const ctx = { dispatch, machine, workspace: {}, lease: 'lease' };
   let report;
+  let firstBody;
   const first = createBoxAdapter({
     sshAdapter: {
       prepare: async () => '/workspaces/workers/dp_test',
@@ -350,7 +359,10 @@ test('a deletion report survives a runner restart and requires a successful miss
     command: async (argv) => (argv[1] === 'reach' ? '' : f.command(argv)),
     sleep: async () => {},
     report: async (event) => {
-      if (event.event === 'deleted') throw new Error('offline');
+      if (event.event === 'deleted') {
+        firstBody ??= structuredClone(event);
+        throw new Error('offline');
+      }
     },
   });
   await first.prepare(ctx);
@@ -368,6 +380,8 @@ test('a deletion report survives a runner restart and requires a successful miss
   });
   await restarted.retryDeletedReport({ dispatch, machine, lease: 'lease', boxReport: report });
   assert.equal(f.events.at(-1).event, 'deleted');
+  assert.deepEqual(report.body, firstBody);
+  assert.deepEqual(f.events.at(-1), firstBody);
   assert.equal(f.commands.filter((argv) => argv[1] === 'delete').length, 1);
 });
 
@@ -386,7 +400,7 @@ test('a clean teardown closes the bridge before deleting its box', async () => {
     },
     command: async (argv) => {
       if (argv[1] === 'delete') order.push('delete');
-      return argv[1] === 'list' ? '' : '';
+      return argv[1] === 'list' ? '[]' : '';
     },
     report: async () => {},
   });
@@ -426,7 +440,7 @@ test('a duplicate create refusal never deletes an existing unpushed box', async 
     report: async () => {},
     command: async (argv) => {
       actions.push(argv[1]);
-      if (argv[1] === 'list') return ''; // An eventually consistent inventory can lag.
+      if (argv[1] === 'list') return '[]'; // An eventually consistent inventory can lag.
       if (argv[1] === 'create') throw new Error('devbox already exists');
     },
   });
@@ -453,30 +467,39 @@ test('empty or cut-off provider inventory never proves absence', async () => {
 });
 
 test('an unfamiliar provider refusal never deletes a recorded box name', async () => {
-  const actions = [];
-  const adapter = createBoxAdapter({
-    sshAdapter: {},
-    command: async (argv) => {
-      actions.push(argv[1]);
-      if (argv[1] === 'list') return '[]';
-      if (argv[1] === 'create') throw new Error('E42');
-    },
-    report: async () => {},
-  });
-  await assert.rejects(
-    adapter.prepare({ dispatch: { ...dispatch, box_state: 'setup' }, machine, lease: 'lease' }),
-    /E42/,
-  );
-  assert.deepEqual(actions, ['list', 'create']);
+  for (const box_state of ['setup', 'deleted']) {
+    const actions = [];
+    const adapter = createBoxAdapter({
+      sshAdapter: {},
+      command: async (argv) => {
+        actions.push(argv[1]);
+        if (argv[1] === 'list') return '[]';
+        if (argv[1] === 'create') throw new Error('E42');
+      },
+      report: async () => {},
+    });
+    await assert.rejects(
+      adapter.prepare({
+        dispatch: { ...dispatch, box_state, box_name: 'docket-dp--test' },
+        machine,
+        lease: 'lease',
+      }),
+      /E42/,
+    );
+    assert.deepEqual(actions, ['list', 'create']);
+  }
 });
 
-test('a restarted runner reattaches to a listed kept box without creating it again', async () => {
-  const f = fixture();
+test('a restarted runner reattaches to a listed kept box without creating it again', async (t) => {
+  const home = await mkdtemp(join(tmpdir(), 'docket-box-kept-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const f = fixture({ home });
   const ctx = { dispatch, machine, lease: 'lease', workspace: {} };
   await f.adapter.prepare(ctx);
   f.setClean(false);
   await f.adapter.teardown({ ...ctx, reason: 'parked', cwd: '/workspaces/workers/dp_test' });
   const restarted = createBoxAdapter({
+    home,
     sshAdapter: { prepare: async () => '/workspaces/workers/dp_test' },
     command: f.command,
     report: async (event) => f.events.push(event),
@@ -491,11 +514,34 @@ test('a restarted runner reattaches to a listed kept box without creating it aga
   assert.equal(f.commands.filter((argv) => argv[1] === 'delete').length, 0);
 });
 
-test('a listed reused box never repeats setup even when the saved event is behind', async () => {
+test('a restarted runner keeps a listed box when its saved facts are missing', async () => {
   const f = fixture();
   const ctx = { dispatch, machine, lease: 'lease', workspace: {} };
   await f.adapter.prepare(ctx);
   const restarted = createBoxAdapter({
+    sshAdapter: { prepare: async () => '/workspaces/workers/dp_test' },
+    command: f.command,
+    report: async () => {},
+  });
+  await assert.rejects(
+    restarted.prepare({
+      ...ctx,
+      dispatch: { ...dispatch, box_state: 'setup' },
+    }),
+    { code: 'box_kept' },
+  );
+  assert.equal(f.boxes.size, 1);
+  assert.equal(f.commands.filter((argv) => argv[1] === 'delete').length, 0);
+});
+
+test('a listed reused box never repeats saved successful setup when the event is behind', async (t) => {
+  const home = await mkdtemp(join(tmpdir(), 'docket-box-setup-saved-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const f = fixture({ home });
+  const ctx = { dispatch, machine, lease: 'lease', workspace: {} };
+  await f.adapter.prepare(ctx);
+  const restarted = createBoxAdapter({
+    home,
     sshAdapter: { prepare: async () => '/workspaces/workers/dp_test' },
     command: f.command,
     report: async (event) => f.events.push(event),
@@ -544,7 +590,7 @@ test('execFile timeout code retries even without timeout text; argv timeout flag
           );
         }
         if (argv[1] === 'delete') throw new Error('devbox not found');
-        if (argv[1] === 'list') return '';
+        if (argv[1] === 'list') return '[]';
       },
     });
     await assert.rejects(
@@ -563,7 +609,7 @@ test('failed partial-create cleanup retries deletion before another create', asy
     sleep: async () => {},
     report: async () => {},
     command: async (argv) => {
-      if (argv[1] === 'list') return '';
+      if (argv[1] === 'list') return '[]';
       if (argv[1] === 'create') {
         creates++;
         throw Object.assign(new Error('provider timed out'), { code: 'ETIMEDOUT' });
@@ -589,7 +635,7 @@ test('persistent partial-create cleanup failure records the owned box for later 
     sleep: async () => {},
     report: async (event) => events.push(event),
     command: async (argv) => {
-      if (argv[1] === 'list') return '';
+      if (argv[1] === 'list') return '[]';
       if (argv[1] === 'create') {
         creates++;
         throw Object.assign(new Error('provider timed out'), { code: 'ETIMEDOUT' });
@@ -643,6 +689,7 @@ test('a timed-out create cleans every partial box and requeues after bounded att
     sleep: async () => {},
     report: async () => {},
     command: async (argv) => {
+      if (argv[1] === 'list') return '[]';
       if (argv[1] === 'create') {
         attempts++;
         f.boxes.add(argv[2]);
@@ -671,6 +718,7 @@ test('capacity refusal requeues when the attempted box never existed', async () 
     sshAdapter: {},
     command: async (argv) => {
       actions.push(argv[1]);
+      if (argv[1] === 'list') return '[]';
       if (argv[1] === 'create') throw new Error('Provider capacity reached');
       if (argv[1] === 'delete') throw new Error('devbox not found');
     },
@@ -727,7 +775,7 @@ test('fake provider commands create and delete only their local Docker container
     },
     report: async () => {},
     command: async (argv) =>
-      argv[1] === 'list' ? '' : (await exec(argv[0], argv.slice(1))).stdout.trim(),
+      argv[1] === 'list' ? '[]' : (await exec(argv[0], argv.slice(1))).stdout.trim(),
   });
   await adapter.prepare({
     dispatch: run,

@@ -284,11 +284,16 @@ export function createSshAdapter(config) {
         const root=fs.realpathSync(payload.root);const cwd=fs.realpathSync(payload.cwd);
         if(path.dirname(cwd)!==root)throw Error('unsafe worktree');
         const git=(args)=>cp.execFileSync('git',['-C',cwd,...args],{encoding:'utf8',timeout:30000}).trim();
-        const clean=!git(['status','--porcelain']);let pushed=false;
+        const clean=!git(['status','--porcelain'])&&!git(['stash','list']);let pushed=false;
         try{
-          const branch=git(['branch','--show-current']);const head=git(['rev-parse','HEAD']);
-          const remote=git(['ls-remote','--heads','origin']);
-          pushed=!!branch&&remote.split('\\n').some(line=>line.split(/\\s+/)[0]===head);
+          git(['fetch','--prune','origin']);
+          const local=[git(['rev-parse','HEAD']),...git(['for-each-ref','--format=%(objectname)','refs/heads']).split('\\n').filter(Boolean)];
+          const remote=git(['for-each-ref','--format=%(refname) %(objectname)','refs/remotes/origin'])
+            .split('\\n').filter(line=>line&&!line.startsWith('refs/remotes/origin/HEAD '))
+            .map(line=>line.split(' ')[1]);
+          pushed=!!remote.length&&local.every(tip=>remote.some(ref=>{
+            try{git(['merge-base','--is-ancestor',tip,ref]);return true;}catch{return false;}
+          }));
         }catch{}
         process.stdout.write(JSON.stringify({clean,pushed}));
       `,

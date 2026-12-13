@@ -34,6 +34,7 @@ async function harness(t, options = {}) {
   const boxes = new Set();
   let failBoxReports = 0;
   let failBoxRestore = false;
+  let failBoxSetup = false;
   let boxUnsafe = false;
   let runState = 'open';
   let pending = true;
@@ -310,6 +311,7 @@ async function harness(t, options = {}) {
                 const [, action, name] = argv;
                 if (action === 'list') return JSON.stringify([...boxes]);
                 if (action === 'create') boxes.add(name);
+                if (action === 'setup' && failBoxSetup) throw new Error('provider secret detail');
                 if (action === 'delete') boxes.delete(name);
                 return '';
               },
@@ -424,6 +426,9 @@ async function harness(t, options = {}) {
     },
     failNextBoxRestore: () => {
       failBoxRestore = true;
+    },
+    failNextBoxSetup: () => {
+      failBoxSetup = true;
     },
     setBoxUnsafe: (value) => {
       boxUnsafe = value;
@@ -741,7 +746,7 @@ test('park and end report the retained box reason through existing host routes',
   assert.ok(h.calls.some((call) => call.path.endsWith('/end') && call.body.reason === kept));
 });
 
-test('real box adapter retries a saved credential after a failed wake in the loop', async (t) => {
+test('real loop ends a new box whose credential restore fails', async (t) => {
   const h = await harness(t, { boxMode: true });
   await h.loop.dispatchOnce();
   h.setRunState('parked');
@@ -750,11 +755,23 @@ test('real box adapter retries a saved credential after a failed wake in the loo
   h.wake();
   await h.loop.heartbeat();
   await h.loop.waitForTurns();
-  h.wake();
-  await h.loop.heartbeat();
-  await h.loop.waitForTurns();
-  assert.equal(h.machineCalls.filter((call) => call.method === 'restoreResume').length, 2);
+  assert.equal(h.machineCalls.filter((call) => call.method === 'restoreResume').length, 1);
   assert.equal(h.boxCommands.filter((argv) => argv[1] === 'create').length, 2);
+  assert.equal(h.boxes.size, 0);
+  assert.match(
+    h.calls.find((call) => call.path.endsWith('/end'))?.body.reason || '',
+    /^Restore failed on the new box:/,
+  );
+});
+
+test('real loop ends a definitive new-box setup failure with a safe step reason', async (t) => {
+  const h = await harness(t, { boxMode: true });
+  h.failNextBoxSetup();
+  await assert.rejects(h.loop.dispatchOnce(), { code: 'box_start_failed' });
+  assert.equal(h.boxes.size, 0);
+  const ended = h.calls.find((call) => call.path.endsWith('/end'));
+  assert.match(ended?.body.reason || '', /^Setup failed on the new box:/);
+  assert.doesNotMatch(ended.body.reason, /secret/);
 });
 
 test('real box adapter retries the identical deleted report at heartbeat after park', async (t) => {

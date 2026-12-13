@@ -182,7 +182,7 @@ test('SSH machine reports Node, git and ACP readiness, starts a worker at latest
   ]);
   await exec('ssh', ['-F', host.config, '-T', 'docket-test', 'touch', `${cwd}/stashed.txt`]);
   await exec('ssh', ['-F', host.config, '-T', 'docket-test', 'git', '-C', cwd, 'stash', '-u']);
-  assert.deepEqual(await adapter.branchState({ machine, cwd }), { clean: true, pushed: false });
+  assert.deepEqual(await adapter.branchState({ machine, cwd }), { clean: false, pushed: true });
   await exec('ssh', ['-F', host.config, '-T', 'docket-test', 'git', '-C', cwd, 'stash', 'drop']);
   assert.equal(
     (
@@ -540,7 +540,7 @@ test('failed close retries cleanup and terminal teardown after restart removes t
   const port = Number(published.match(/:(\d+)$/)?.[1]);
   await writeFile(
     host.config,
-    (await readFile(host.config, 'utf8')).replace(/  Port \d+/, `  Port ${port}`),
+    (await readFile(host.config, 'utf8')).replace(/ {2}Port \d+/, `  Port ${port}`),
   );
   for (let attempt = 0; attempt < 30; attempt++) {
     try {
