@@ -46,6 +46,7 @@ async function harness(t, options = {}) {
   let failNextMessageAck = false;
   let loseNextBeatResponse = false;
   let lostBeat = null;
+  let heartbeatResponseGate = null;
   let failNextHeartbeatStatus = null;
   const rejectedHeartbeatKeys = new Map();
   let requeueLostClaim = false;
@@ -146,6 +147,11 @@ async function harness(t, options = {}) {
           return reply({ accepted: true, workers: [], instructions: [] });
         const answer = lostBeat.answer;
         lostBeat = null;
+        if (heartbeatResponseGate) {
+          const gate = heartbeatResponseGate;
+          heartbeatResponseGate = null;
+          await gate;
+        }
         return reply(answer);
       }
       const answer = {
@@ -390,6 +396,13 @@ async function harness(t, options = {}) {
     },
     loseNextBeatResponse: () => {
       loseNextBeatResponse = true;
+    },
+    pauseNextHeartbeatResponse() {
+      let release;
+      heartbeatResponseGate = new Promise((resolve) => {
+        release = resolve;
+      });
+      return release;
     },
     failNextHeartbeatStatus: (status) => {
       failNextHeartbeatStatus = status;
@@ -658,6 +671,43 @@ test('a failed queued-message read cannot stop a parked worker wake', async (t) 
   );
 });
 
+test('a failed message read keeps the wake pending when the worker parks again', async (t) => {
+  const h = await harness(t);
+  await h.loop.dispatchOnce();
+  await h.loop.waitForTurns();
+  h.setRunState('parked');
+  await h.loop.heartbeat();
+  h.queueMessage('msg_retry', 'Message that must survive a failed read');
+  h.failNextMessageRead();
+  h.wake();
+  await h.loop.heartbeat();
+  await h.loop.waitForTurns();
+  h.setRunState('parked');
+  await h.loop.heartbeat();
+  const saved = JSON.parse(await readFile(join(h.root, 'workers', 'state.json'), 'utf8'));
+  assert.equal(saved.claims[0].wakePending, true);
+  h.setRunState('open');
+  await h.loop.heartbeat();
+  await h.loop.waitForTurns();
+  const prompts = (await readFile(h.events, 'utf8')).trim().split('\n').map(JSON.parse);
+  assert.equal(
+    prompts.filter((event) =>
+      JSON.stringify(event.prompt || []).includes('Message that must survive'),
+    ).length,
+    1,
+  );
+  assert.equal(h.messages[0].state, 'delivered');
+  await h.loop.heartbeat();
+  await h.loop.waitForTurns();
+  const after = (await readFile(h.events, 'utf8')).trim().split('\n').map(JSON.parse);
+  assert.equal(
+    after.filter((event) =>
+      JSON.stringify(event.prompt || []).includes('Message that must survive'),
+    ).length,
+    1,
+  );
+});
+
 test('a lost heartbeat response replays its wake instruction on the same request key', async (t) => {
   const h = await harness(t);
   assert.equal(await h.loop.dispatchOnce(), true);
@@ -698,6 +748,65 @@ test('a wake response is kept when replay has not recovered the saved dispatch y
     1,
   );
 });
+
+test('an in-flight replay preserves a wake saved while its claim was pending', async (t) => {
+  const h = await harness(t);
+  await h.loop.dispatchOnce();
+  await h.loop.waitForTurns();
+  h.setRunState('parked');
+  await h.loop.heartbeat();
+  h.wake();
+  h.loseNextBeatResponse();
+  await assert.rejects(h.loop.heartbeat(), /response lost/);
+  h.loseClaimResponse();
+  await h.restart();
+  h.loseClaimResponse();
+  const releaseResponse = h.pauseNextHeartbeatResponse();
+  const waking = h.loop.heartbeat();
+  while (h.calls.filter((call) => call.path === '/agent/workers/heartbeat').length < 3)
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  const [releaseClaim] = h.pauseClaimResponses(1);
+  const replaying = h.loop.replay();
+  while (h.calls.filter((call) => call.path.endsWith('/claim')).length < 4)
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  releaseResponse();
+  await waking;
+  let saved = JSON.parse(await readFile(join(h.root, 'workers', 'state.json'), 'utf8'));
+  assert.equal(saved.claims[0].wakePending, true);
+  releaseClaim();
+  await replaying;
+  saved = JSON.parse(await readFile(join(h.root, 'workers', 'state.json'), 'utf8'));
+  assert.equal(saved.claims[0].wakePending, true);
+  await h.loop.heartbeat();
+  await h.loop.waitForTurns();
+  const prompts = (await readFile(h.events, 'utf8')).trim().split('\n').map(JSON.parse);
+  assert.equal(
+    prompts.filter((event) => JSON.stringify(event.prompt || []).includes('Continue run')).length,
+    1,
+  );
+});
+
+for (const status of [401, 403, 404, 409])
+  test(`a lost wake response survives a ${status} heartbeat refusal`, async (t) => {
+    const h = await harness(t);
+    await h.loop.dispatchOnce();
+    await h.loop.waitForTurns();
+    h.setRunState('parked');
+    await h.loop.heartbeat();
+    h.wake();
+    h.loseNextBeatResponse();
+    await assert.rejects(h.loop.heartbeat(), /response lost/);
+    const lost = h.calls.filter((call) => call.path === '/agent/workers/heartbeat').at(-1).body;
+    h.failNextHeartbeatStatus(status);
+    await assert.rejects(h.loop.heartbeat(), new RegExp(String(status)));
+    const refused = h.calls.filter((call) => call.path === '/agent/workers/heartbeat').at(-1).body;
+    assert.equal(refused.idempotency_key, lost.idempotency_key);
+    const saved = JSON.parse(await readFile(join(h.root, 'workers', 'state.json'), 'utf8'));
+    assert.equal(saved.pending_heartbeat.idempotency_key, lost.idempotency_key);
+    await assert.rejects(h.loop.heartbeat(), new RegExp(String(status)));
+    const retry = h.calls.filter((call) => call.path === '/agent/workers/heartbeat').at(-1).body;
+    assert.equal(retry.idempotency_key, lost.idempotency_key);
+  });
 
 for (const status of [400, 413])
   test(`a ${status} heartbeat rejection does not poison future lease renewals`, async (t) => {
