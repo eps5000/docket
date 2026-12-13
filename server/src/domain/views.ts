@@ -2615,7 +2615,9 @@ export function createViewsService(
 
     roadmap(r, input) {
       requireRoadmapProject(r.db, input.project);
-      return readRoadmap(r, input, deps.config);
+      return readRoadmap(r, input, deps.config, {
+        problemsForMissing: (scope) => problemSet(r, 'all', scope, true).all,
+      });
     },
 
     needsYou(r, input, options) {

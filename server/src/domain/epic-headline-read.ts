@@ -13,6 +13,7 @@ import {
   PROBLEM_HEADLINE_TITLES,
   PROBLEM_HANDLER_WORDS,
   LATER_OWNER_STEP_DETAIL,
+  EPIC_HEADLINE_WORDS,
 } from './headline-words.js';
 import { PROBLEM_RESOLVERS } from './needs-you-routing.js';
 import { BlockIndex } from './model.js';
@@ -234,15 +235,16 @@ export function epicHeadlines(
           replacements: { 'GF-538 and GF-539': upstream.join(' and ') },
         });
       } else {
-        const holder = resolved[0]!.id;
+        const holder = resolved[0]!.headline.at_epic ?? resolved[0]!.id;
         const target = facts.get(holder)!;
         const done = target.children.filter((child) => child.status === 'done').length;
+        const display = `${holder} ${target.item.title}${target.item.project_key === fact.item.project_key ? '' : ` (${target.item.project_key})`}`;
         result = classifyEpic({
           signals: ['waits'],
           ordinaryWait: true,
           atEpic: holder,
           replacements: {
-            'GF-233 Assets': `${holder} ${target.item.title}`,
+            'GF-233 Assets': display,
             'GF-233': holder,
             '6 of 10': `${done} of ${target.children.length}`,
           },
@@ -297,8 +299,14 @@ export function epicHeadlines(
 }
 
 export function listHeadline(headline: EpicHeadline): EpicListHeadline {
-  const { verdict, verdict_word, text, at_epic } = headline;
-  return { verdict, verdict_word, text, ...(at_epic ? { at_epic } : {}) };
+  const { verdict, text, at_epic } = headline;
+  const listVerdict = verdict === 'needs_you' && at_epic ? EPIC_HEADLINE_WORDS.waits : headline;
+  return {
+    verdict: listVerdict.verdict,
+    verdict_word: listVerdict.verdict_word,
+    text,
+    ...(at_epic ? { at_epic } : {}),
+  };
 }
 
 /** Immediate wait reasons use the same words table as the headline. */
