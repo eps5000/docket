@@ -88,6 +88,12 @@ describe('DKT-446 producer requested workers', () => {
       const result = await h!.call('start_run', args);
       expect(result.isError).toBe(true);
     }
+    const otherSession = await h!.call(
+      'start_run',
+      { id: 'RCP-1', parent_run_id: parent, dispatch: 'verifier' },
+      h!.b,
+    );
+    expect(otherSession.isError).toBe(true);
     expect(rows(db)).toHaveLength(0);
     expect(db.sqlite.prepare('SELECT count(*) AS n FROM runs WHERE is_lead = 0').get()).toEqual({
       n: 0,
@@ -119,6 +125,12 @@ describe('DKT-446 producer requested workers', () => {
         .isError,
     ).toBe(true);
     db.sqlite.prepare("UPDATE worker_settings SET held = 0 WHERE project_key = 'RCP'").run();
+    db.sqlite.prepare("INSERT INTO worker_epic_holds (item_id,held) VALUES ('RCP-1',1)").run();
+    expect(
+      (await h!.call('start_run', { id: 'RCP-1', parent_run_id: parent, dispatch: 'verifier' }))
+        .isError,
+    ).toBe(true);
+    db.sqlite.prepare("UPDATE worker_epic_holds SET held = 0 WHERE item_id = 'RCP-1'").run();
     db.sqlite.prepare("UPDATE worker_machines SET slots = 1 WHERE id = 'wm_test'").run();
     insertItem(db, { id: 'RCP-2', status: 'progress' });
     db.sqlite.prepare("UPDATE items SET epic_id = 'RCP-1' WHERE id = 'RCP-2'").run();
@@ -127,6 +139,16 @@ describe('DKT-446 producer requested workers', () => {
         "INSERT INTO dispatches (id,project_key,item_id,role,machine_id,agent,state,reason,requested_by,created_at) VALUES ('dp_busy','RCP','RCP-2','implementer','wm_test','codex','working','Busy','docket',?)",
       )
       .run(h!.server.clock.now().toISOString());
+    db.sqlite
+      .prepare("UPDATE worker_settings SET total_workers = 1 WHERE project_key = 'RCP'")
+      .run();
+    expect(
+      (await h!.call('start_run', { id: 'RCP-1', parent_run_id: parent, dispatch: 'verifier' }))
+        .isError,
+    ).toBe(true);
+    db.sqlite
+      .prepare("UPDATE worker_settings SET total_workers = NULL WHERE project_key = 'RCP'")
+      .run();
     expect(
       (await h!.call('start_run', { id: 'RCP-1', parent_run_id: parent, dispatch: 'verifier' }))
         .isError,

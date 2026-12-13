@@ -34,6 +34,23 @@ const machineRows = () =>
 
 describe('DKT-442 pass and Workers read', () => {
   it('keeps dispatching other tickets when worker settings or capacity facts JSON is malformed', () => {
+    insertProject(s.runtime.db, 'DKT');
+    insertItem(s.runtime.db, { id: 'DKT-1', status: 'ready' });
+    insertItem(s.runtime.db, { id: 'DKT-2', status: 'ready' });
+    s.runtime.db.sqlite
+      .prepare("UPDATE items SET type = 'Epic', producer = 'producer' WHERE id = 'DKT-1'")
+      .run();
+    s.runtime.db.sqlite
+      .prepare(
+        "INSERT INTO runs (id,item_id,client,label,is_lead,state,last_signal_at,last_signal_kind,created_at,updated_at) VALUES ('run_dkt_epic','DKT-1','codex','producer',1,'open','2026-01-01T00:00:00Z','session','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z')",
+      )
+      .run();
+    s.runtime.db.sqlite.prepare("UPDATE items SET epic_id = 'DKT-1' WHERE id = 'DKT-2'").run();
+    s.runtime.db.sqlite
+      .prepare(
+        "UPDATE worker_settings SET started_by = 'docket', role_agents_json = '{\"implementer\":\"codex\"}' WHERE project_key = 'DKT'",
+      )
+      .run();
     insertItem(s.runtime.db, { id: 'RCP-2', status: 'ready' });
     s.runtime.db.sqlite.prepare("UPDATE items SET epic_id = 'RCP-1' WHERE id = 'RCP-2'").run();
     s.runtime.db.sqlite
@@ -44,12 +61,19 @@ describe('DKT-442 pass and Workers read', () => {
     s.runtime.db.sqlite
       .prepare("UPDATE worker_settings SET role_agents_json = '{' WHERE project_key = 'RCP'")
       .run();
-    expect(() => pass()).not.toThrow();
+    expect(pass().waits).toContainEqual(
+      expect.objectContaining({ item_id: 'RCP-2', reason: 'Worker settings need repair' }),
+    );
     expect(
       s.runtime.db.sqlite
         .prepare("SELECT count(*) AS n FROM dispatches WHERE item_id = 'RCP-2'")
         .get(),
     ).toEqual({ n: 0 });
+    expect(
+      s.runtime.db.sqlite
+        .prepare("SELECT count(*) AS n FROM dispatches WHERE item_id = 'DKT-2'")
+        .get(),
+    ).toEqual({ n: 1 });
     s.runtime.db.sqlite
       .prepare(
         'UPDATE worker_settings SET role_agents_json = \'{"implementer":"codex"}\' WHERE project_key = \'RCP\'',

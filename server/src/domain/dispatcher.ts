@@ -26,6 +26,7 @@ export interface DispatchState {
     held: boolean;
     paused: boolean;
     role_agents: Record<string, string>;
+    invalid_settings?: boolean;
     fallback?: string[];
     epic_run_cap?: number;
     memory_threshold_mb: number | null;
@@ -93,6 +94,17 @@ const validLimit = (fact: DispatchState['facts'][number], now: string) =>
   !fact.reset_at || fact.reset_at > now;
 const resetWords = (value: string | null) =>
   value ? ` until ${new Date(value).toISOString().slice(11, 16)} UTC` : '';
+
+function jsonObject(value: string): Record<string, unknown> | null {
+  try {
+    const parsed: unknown = JSON.parse(value);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : null;
+  } catch {
+    return null;
+  }
+}
 
 /** Every candidate receives one start or one reason, in stable dispatch order. */
 export function planDispatch(state: DispatchState): DispatchPlan {
@@ -167,6 +179,7 @@ export function planDispatch(state: DispatchState): DispatchPlan {
     const e = epics.get(t.epic ?? '');
     let reason: string | null = null;
     if (!p || p.started_by === 'orca') reason = 'Orca starts workers for this project';
+    else if (p.invalid_settings) reason = 'Worker settings need repair';
     else if (p.paused) reason = 'Project paused';
     else if (p.held) reason = 'Project held';
     else if (e?.paused) reason = 'Epic paused';
@@ -318,18 +331,25 @@ export function dispatchState(db: Db, config: Config, now: string): DispatchStat
       }[]
     ).map((r) => [r.project_key, JSON.parse(r.fallback_json) as string[]]),
   );
-  const projects = settings.map((r) => ({
-    key: r.project_key,
-    started_by: r.started_by,
-    total_workers: r.total_workers,
-    held: !!r.held,
-    paused: paused.has(r.project_key),
-    role_agents: JSON.parse(r.role_agents_json) as Record<string, string>,
-    fallback: chats.get(r.project_key) ?? [],
-    epic_run_cap: resolveSwitches(db, r.project_key, { epicRunCap: config.epicRunCap }).epic_run_cap
-      .value,
-    memory_threshold_mb: r.memory_threshold_mb,
-  }));
+  const projects = settings.flatMap((r) => {
+    const agents = jsonObject(r.role_agents_json);
+    const valid = !!agents && Object.values(agents).every((v) => typeof v === 'string');
+    return [
+      {
+        key: r.project_key,
+        started_by: r.started_by,
+        total_workers: r.total_workers,
+        held: !!r.held,
+        paused: paused.has(r.project_key),
+        role_agents: valid ? (agents as Record<string, string>) : {},
+        invalid_settings: !valid,
+        fallback: chats.get(r.project_key) ?? [],
+        epic_run_cap: resolveSwitches(db, r.project_key, { epicRunCap: config.epicRunCap })
+          .epic_run_cap.value,
+        memory_threshold_mb: r.memory_threshold_mb,
+      },
+    ];
+  });
   const epics = (
     sql
       .prepare(
@@ -412,12 +432,18 @@ export function dispatchState(db: Db, config: Config, now: string): DispatchStat
       value_json: string;
       reset_at: string | null;
     }[]
-  ).map((r) => ({
-    kind: r.kind,
-    key: r.key,
-    remaining: (JSON.parse(r.value_json) as { remaining?: number }).remaining,
-    reset_at: r.reset_at,
-  }));
+  ).flatMap((r) => {
+    const value = jsonObject(r.value_json);
+    if (!value) return [];
+    return [
+      {
+        kind: r.kind,
+        key: r.key,
+        remaining: typeof value.remaining === 'number' ? value.remaining : undefined,
+        reset_at: r.reset_at,
+      },
+    ];
+  });
   return {
     now,
     host_limit: config.runAdmission,

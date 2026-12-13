@@ -68,7 +68,7 @@ export const TOOL_DESCRIPTIONS: Record<ToolName, string> = {
   release_lead:
     'Release lead; return item to Ready. Producers may take_over. Details: docket-worker exit-reports.',
   start_run:
-    'Start child run; triage:true allows a clean report on stale work. Details: docket-worker.',
+    'Start child run; dispatch requests a worker, reviewer needs head_sha; triage:true allows a clean report on stale work. Details: docket-worker.',
   recover_run_session: 'Rebind an open run with private proof.',
   heartbeat:
     'Signal step, workspace, resources or phase; check_in_minutes marks a wait but not live work. Details: docket-worker waiting.',
