@@ -76,7 +76,7 @@ describe('DKT-449 box host contract', () => {
       lease_token_hash: null,
     });
     expect((await post('/agent/dispatches/dp_box/state', { state: 'working' }, lease)).status).toBe(
-      403,
+      409,
     );
     expect((await post('/agent/dispatches/dp_box/claim', { runner_id: 'runner-2' })).status).toBe(
       200,
@@ -86,6 +86,18 @@ describe('DKT-449 box host contract', () => {
   it('refuses expired and ended requeue attempts', async () => {
     const lease = await claim();
     const route = '/agent/dispatches/dp_box/requeue';
+    expect(
+      (
+        await post('/agent/boxes/events', {
+          dispatch_id: 'dp_box',
+          lease_token: lease,
+          box_name: 'docket-dp_box',
+          provider: 'fake',
+          event: 'created',
+        })
+      ).status,
+    ).toBe(200);
+    expect((await post(route, { reason: 'Box already exists' }, lease)).status).toBe(409);
     server.runtime.db.sqlite
       .prepare("UPDATE dispatches SET lease_until = '2020-01-01T00:00:00Z' WHERE id = 'dp_box'")
       .run();
@@ -114,10 +126,21 @@ describe('DKT-449 box host contract', () => {
     expect((await event('docket-dp_box', 'deleted', '2026-12-13T10:30:00.000Z', 0.5)).status).toBe(
       200,
     );
+    expect((await event('docket-dp_box', 'created', '2026-12-13T10:40:00.000Z')).status).toBe(200);
+    expect((await event('docket-dp_box', 'deleted', '2026-12-13T10:55:00.000Z', 0.25)).status).toBe(
+      200,
+    );
     const row = server.runtime.db.sqlite
       .prepare('SELECT box_hours,cost_usd,box_state FROM dispatches WHERE id = ?')
       .get('dp_box');
-    expect(row).toMatchObject({ box_hours: 0.5, cost_usd: 0.12, box_state: 'deleted' });
+    expect(row).toMatchObject({ box_hours: 0.75, cost_usd: 0.18, box_state: 'deleted' });
+    expect(
+      (await post('/agent/dispatches/dp_box/end', { outcome: 'ended', reason: 'Done' }, lease))
+        .status,
+    ).toBe(200);
+    expect(
+      server.runtime.db.sqlite.prepare("SELECT cost_usd FROM dispatches WHERE id = 'dp_box'").get(),
+    ).toMatchObject({ cost_usd: 0.18 });
   });
 
   it('returns the configured hard slots and hourly price to the runner', async () => {

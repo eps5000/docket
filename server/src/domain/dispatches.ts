@@ -44,6 +44,9 @@ type Dispatch = {
   end_outcome: string | null;
   ended_at: string | null;
   box_state: string | null;
+  box_observed_at: string | null;
+  box_hours: number | null;
+  cost_usd: number | null;
 };
 type Machine = {
   id: string;
@@ -52,6 +55,9 @@ type Machine = {
   config_json: string;
   state: string;
   version: number;
+  slots: number | null;
+  hourly_price_usd: number | null;
+  weekly_cap_usd: number | null;
 };
 
 const hash = (value: string) => createHash('sha256').update(value).digest('hex');
@@ -316,6 +322,23 @@ export const dispatchesService = {
       .get(before.item_id, before.project_key);
     if (held) throw new ToolError('conflict', 'Worker starts are held for this project or epic.');
     const selected = this.machineConfig(read(w), before.machine_id);
+    const box = machine(read(w), before.machine_id);
+    if (box?.kind === 'box') {
+      const provider = (JSON.parse(box.config_json) as { provider?: string }).provider;
+      const capacity = w.db.sqlite
+        .prepare(
+          `SELECT min(m.slots) AS slots, count(d.id) AS used FROM worker_machines m
+           LEFT JOIN dispatches d ON d.machine_id = m.id
+             AND d.state NOT IN ('queued','ended','lost') AND coalesce(d.box_state,'') <> 'deleted'
+           WHERE m.kind = 'box' AND json_extract(m.config_json,'$.provider') = ?`,
+        )
+        .get(provider) as { slots: number | null; used: number };
+      if (!capacity.slots || capacity.used >= capacity.slots)
+        throw new ToolError(
+          'conflict',
+          'Box provider is at its slot cap; dispatch remains queued.',
+        );
+    }
     w.update('dispatches', id, {
       state: 'starting',
       runner_id: runner,
@@ -340,8 +363,27 @@ export const dispatchesService = {
         name: row.name,
         kind: row.kind,
         config: JSON.parse(row.config_json) as Record<string, unknown>,
+        slots: row.slots,
+        hourly_price_usd: row.hourly_price_usd,
+        weekly_cap_usd: row.weekly_cap_usd,
       }
     );
+  },
+  requeue(w: WriteContext, id: string, token: string, reason: string) {
+    const before = active(w, id, token);
+    if (before.state !== 'starting' || before.run_id || before.box_name)
+      throw new ToolError('conflict', 'Only an unstarted dispatch can return to the queue.');
+    w.update('dispatches', id, {
+      state: 'queued',
+      reason: w.maskAgentText(reason),
+      runner_id: null,
+      claim_request_hash: null,
+      lease_token_hash: null,
+      lease_until: null,
+    });
+    const after = dispatch(read(w), id);
+    changed(w, before, after, 'Runner returned dispatch to queue');
+    return { dispatch: view(after) };
   },
   state(
     w: WriteContext,
@@ -497,7 +539,11 @@ export const dispatchesService = {
       end_reason: w.maskAgentText(input.reason),
       end_outcome: input.outcome,
       ended_at: needsGrace ? null : endedAt,
-      cost_usd: input.cost_usd ?? null,
+      cost_usd:
+        input.cost_usd == null && before.box_hours == null
+          ? null
+          : (input.cost_usd ?? 0) +
+            (before.box_hours ?? 0) * (machine(read(w), before.machine_id)?.hourly_price_usd ?? 0),
       lease_until: needsGrace ? before.lease_until : endedAt,
       process_state: needsGrace ? 'exited' : before.process_state,
       state_observed_at: needsGrace ? w.now : before.state_observed_at,
@@ -765,7 +811,13 @@ export const dispatchesService = {
     w: WriteContext,
     id: string,
     token: string,
-    input: { event: string; box_name: string; provider: string; observed_at?: string },
+    input: {
+      event: string;
+      box_name: string;
+      provider: string;
+      observed_at?: string;
+      box_hours?: number;
+    },
   ) {
     const before = dispatch(read(w), id);
     if (
@@ -791,18 +843,35 @@ export const dispatchesService = {
       (JSON.parse(selected.config_json) as { provider?: string }).provider !== input.provider
     )
       throw new ToolError('conflict', 'This dispatch has no matching box provider.');
+    const observedAt = laterOrNow(input.observed_at, w.now);
     if ((input.event === 'created' || input.event === 'failed') && !before.box_name)
       w.update('dispatches', id, {
         box_name: input.box_name,
         box_state: input.event,
-        box_observed_at: laterOrNow(input.observed_at, w.now),
+        box_observed_at: observedAt,
       });
     else if (!before.box_name)
       throw new ToolError('conflict', 'Report box creation before later events.');
-    else
+    else if (input.event === 'created') {
+      if (before.box_state !== 'deleted')
+        throw new ToolError('conflict', 'The previous box has not been deleted.');
+      w.update('dispatches', id, { box_state: 'created', box_observed_at: observedAt });
+    } else if (input.event === 'deleted') {
+      if (before.box_state === 'deleted')
+        throw new ToolError('conflict', 'This box deletion was already reported.');
+      const hours =
+        input.box_hours ??
+        Math.max(0, Date.parse(observedAt) - Date.parse(before.box_observed_at || observedAt)) /
+          3_600_000;
+      const price = selected.hourly_price_usd ?? 0;
+      w.update('dispatches', id, {
+        box_state: 'deleted',
+        box_hours: (before.box_hours ?? 0) + hours,
+        cost_usd: (before.cost_usd ?? 0) + hours * price,
+      });
+    } else
       w.update('dispatches', id, {
         box_state: input.event,
-        box_observed_at: laterOrNow(input.observed_at, w.now),
       });
     const after = dispatch(read(w), id);
     changed(w, before, after, `Runner reported box ${input.event}`);
@@ -811,7 +880,7 @@ export const dispatchesService = {
         dispatch_id: id,
         name: input.box_name,
         state: input.event,
-        observed_at: laterOrNow(input.observed_at, w.now),
+        observed_at: observedAt,
       },
       cleanup_state: input.event === 'deleted' ? 'complete' : 'pending',
     };

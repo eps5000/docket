@@ -15,6 +15,10 @@ const id = z.string().regex(/^dp_[A-Za-z0-9_]+$/);
 const replayKey = z.string().min(1).max(100);
 const time = z.iso.datetime();
 const claim = z.strictObject({ idempotency_key: replayKey, runner_id: z.string().min(1).max(100) });
+const requeue = z.strictObject({
+  idempotency_key: replayKey,
+  reason: z.string().trim().min(1).max(300),
+});
 const state = z.strictObject({
   idempotency_key: replayKey,
   state: z.enum(['starting', 'working', 'waiting', 'parked', 'stalled', 'ending']),
@@ -83,6 +87,12 @@ const box = z.strictObject({
   box_name: z.string().min(1).max(200),
   provider: z.string().min(1).max(100),
   observed_at: time.optional(),
+  box_hours: z
+    .number()
+    .finite()
+    .nonnegative()
+    .max(24 * 365)
+    .optional(),
 });
 const messageQuery = z.strictObject({ ack: z.string().max(4000).optional() });
 const waitQuery = z.strictObject({});
@@ -173,6 +183,20 @@ export function agentWorkersRoutes(app: Hono, runtime: Runtime): void {
             input.idempotency_key,
             runtime.config.hostReceiptKey!,
           ),
+      );
+    }),
+  );
+  app.post('/agent/dispatches/:id/requeue', (c) =>
+    handle(runtime, c, async () => {
+      const dispatchId = id.parse(c.req.param('id'));
+      const input = await body(c, requeue);
+      const token = lease(c);
+      return write(
+        runtime,
+        'agent.dispatches.requeue',
+        { id: dispatchId, lease_proof: proof(token), payload_hash: proof(JSON.stringify(input)) },
+        (w) => dispatchesService.requeue(w, dispatchId, token, input.reason),
+        input.idempotency_key,
       );
     }),
   );

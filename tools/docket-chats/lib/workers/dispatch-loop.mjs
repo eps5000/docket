@@ -4,6 +4,7 @@ import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
 import { hostCapabilityPath } from '../docket.mjs';
 import { createMachines, workerPermission } from './machines.mjs';
+import { BoxRequeueError } from './boxes.mjs';
 import { createWorkerState } from './state.mjs';
 
 const terminal = new Set(['finished', 'failed', 'interrupted', 'ended']);
@@ -60,6 +61,7 @@ export function createDispatchLoop(options) {
       messageReceipts: entry.messageReceipts || [],
       wakePending: Boolean(entry.wakePending),
       pendingEnd: entry.pendingEnd || null,
+      pendingRequeue: entry.pendingRequeue || null,
     });
   }
 
@@ -285,6 +287,20 @@ export function createDispatchLoop(options) {
       return request(path(entry.id, 'end'), entry.pendingEnd, entry.lease);
     }
   }
+  async function requeue(entry, reason) {
+    entry.pendingRequeue ||= { idempotency_key: key(), reason };
+    persist(entry);
+    try {
+      await request(path(entry.id, 'requeue'), entry.pendingRequeue, entry.lease);
+      state.delete(entry.id);
+      active.delete(entry.id);
+      log('worker returned to queue');
+    } catch (error) {
+      active.delete(entry.id);
+      replayed = false;
+      throw error;
+    }
+  }
   const claimDispatch = (id) =>
     request(path(id, 'claim'), {
       runner_id: runnerId,
@@ -310,6 +326,7 @@ export function createDispatchLoop(options) {
       dispatch: entry.dispatch,
       workspace: entry.workspace,
       machine: entry.machine,
+      lease: entry.lease,
     });
     entry.cwd = cwd;
     entry.branch = entry.workspace.branch_hint?.replace('<owner>', options.workerBranchOwner || '');
@@ -468,6 +485,10 @@ export function createDispatchLoop(options) {
     try {
       await starting;
     } catch (error) {
+      if (error instanceof BoxRequeueError) {
+        await requeue(entry, error.reason);
+        return false;
+      }
       try {
         await end(entry, 'failed', 'Worker could not start');
       } catch {
@@ -495,6 +516,18 @@ export function createDispatchLoop(options) {
           if (saved.pendingEnd) {
             await endRequest(saved);
             state.delete(saved.id);
+            continue;
+          }
+          if (saved.pendingRequeue) {
+            try {
+              await requeue(saved, saved.pendingRequeue.reason);
+            } catch (error) {
+              if (error.code !== 'conflict') throw error;
+              const claim = await claimDispatch(saved.id);
+              if (!claim.lease_token) throw new Error('Worker claim replay is incomplete');
+              saved.lease = claim.lease_token;
+              await requeue(saved, saved.pendingRequeue.reason);
+            }
             continue;
           }
           let claim;
@@ -538,8 +571,9 @@ export function createDispatchLoop(options) {
             starts.add(starting);
             try {
               await starting;
-            } catch {
-              await end(entry, 'failed', 'Worker could not start').catch(() => {});
+            } catch (error) {
+              if (error instanceof BoxRequeueError) await requeue(entry, error.reason);
+              else await end(entry, 'failed', 'Worker could not start').catch(() => {});
             } finally {
               entry.starting = false;
               starts.delete(starting);

@@ -39,6 +39,7 @@ async function harness(t, options = {}) {
   let failPrepare = false;
   let failTeardown = false;
   let failEnd = Boolean(options.pendingEndReplay);
+  let loseRequeueResponse = Boolean(options.loseRequeueResponse);
   const goneIds = new Set();
   let loseClaimResponse = false;
   let failParkReport = false;
@@ -170,6 +171,10 @@ async function harness(t, options = {}) {
       return reply({ session: { id: 'ws_test' } });
     }
     if (path.endsWith('/state') || path.endsWith('/end') || path.endsWith('/requeue')) {
+      if (path.endsWith('/requeue') && loseRequeueResponse) {
+        loseRequeueResponse = false;
+        throw new Error('requeue response lost');
+      }
       if (path.endsWith('/end') && endGate) {
         const gate = endGate;
         endGate = null;
@@ -451,6 +456,24 @@ test('box adapter receives the dispatch lease and typed capacity failure requeue
   assert.equal(
     h.calls.find((call) => call.path.endsWith('/requeue')).body.reason,
     'Box provider is at capacity',
+  );
+});
+
+test('a lost requeue response retries its original request before another claim', async (t) => {
+  const h = await harness(t, {
+    prepareError: new BoxRequeueError('Box create timed out after three attempts'),
+    loseRequeueResponse: true,
+  });
+  await assert.rejects(h.loop.dispatchOnce(), /requeue response lost/);
+  await h.restart();
+  const claims = h.calls.filter((call) => call.path.endsWith('/claim'));
+  const requeues = h.calls.filter((call) => call.path.endsWith('/requeue'));
+  assert.equal(claims.length, 1);
+  assert.equal(requeues.length, 2);
+  assert.equal(requeues[0].body.idempotency_key, requeues[1].body.idempotency_key);
+  assert.equal(
+    h.calls.some((call) => call.path.endsWith('/end')),
+    false,
   );
 });
 
