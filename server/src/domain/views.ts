@@ -26,6 +26,10 @@
 import { openPartialExit, storedExit } from './exit-reports.js';
 import { epicRollups, groupOf, rollupFor, stalledEpics } from './epic-rollup.js';
 import { epicEdges } from './epic-edges.js';
+import { epicHeadlines, epicWaitReasons, listHeadline } from './epic-headline-read.js';
+import { epicHeadlineRows } from './epic-headline-rows.js';
+import { latestAnswer } from './latest-answer.js';
+import { planningDocumentLinks } from './planning-document-links.js';
 import {
   auditFreshAt,
   ENDED_RESOURCE_AUDIT_FRESH_MS,
@@ -1882,6 +1886,10 @@ export function createViewsService(
     s: Pick<Scoped, 'db' | 'items'>,
     att: ReturnType<typeof attention>,
   ): ForYouRow[] {
+    const documentLinks = planningDocumentLinks(
+      r.db,
+      [...att.questions.values()].map((q) => ({ itemId: q.item_id, questionId: q.id })),
+    );
     const packets: ForYouRow[] = [...att.packets.values()]
       .sort((a, b) => a.created_at.localeCompare(b.created_at))
       .map((p) => ({
@@ -1941,6 +1949,7 @@ export function createViewsService(
           text: q.text,
           asked_at: q.created_at,
           form,
+          ...(documentLinks.has(q.id) ? { documents: [...documentLinks.get(q.id)!] } : {}),
           ...(byDecision
             ? { settled_by: 'decision' as const }
             : byGrant
@@ -2852,6 +2861,10 @@ export function createViewsService(
         s.index,
         epicRows.map((e) => e.id),
       );
+      const headlines = epicHeadlines(
+        r,
+        epicRows.map((e) => e.id),
+      );
       // Decision 58: Not ready to start, or Started with N unshaped tickets.
       const unshaped = unshapedByEpic(
         r.db,
@@ -2872,6 +2885,7 @@ export function createViewsService(
         for (const k of kids) by_status[k.status] = (by_status[k.status] ?? 0) + 1;
         return {
           ...e,
+          ...(headlines.has(e.id) ? { headline: listHeadline(headlines.get(e.id)!) } : {}),
           ...(currentMatches ? { matched: currentMatches.matched.get(e.id)! } : {}),
           workflow_state: workflowStates.get(e.id),
           children: {
@@ -3176,10 +3190,15 @@ export function createViewsService(
 
       const question = sql
         .prepare(
-          'SELECT answered_at, read_by_agent_at, form FROM questions WHERE item_id = ? AND withdrawn_at IS NULL ORDER BY created_at DESC, id DESC LIMIT 1',
+          'SELECT id, answered_at, read_by_agent_at, form FROM questions WHERE item_id = ? AND withdrawn_at IS NULL ORDER BY created_at DESC, id DESC LIMIT 1',
         )
         .get(row.id) as
-        | { answered_at: string | null; read_by_agent_at: string | null; form: string | null }
+        | {
+            id: string;
+            answered_at: string | null;
+            read_by_agent_at: string | null;
+            form: string | null;
+          }
         | undefined;
       const answeredQuestion = sql
         .prepare(
@@ -3245,6 +3264,17 @@ export function createViewsService(
 
       const epicWait =
         row.type === 'Epic' ? epicWaits(r.db, index, [row.id]).get(row.id) : undefined;
+      const waitReasons =
+        row.type === 'Epic' ? epicWaitReasons(r, [row.id]).get(row.id) : undefined;
+      const headline = row.type === 'Epic' ? epicHeadlines(r, [row.id]).get(row.id) : undefined;
+      const headlineRows = row.type === 'Epic' ? epicHeadlineRows(r, row.id) : undefined;
+      const answer = row.type === 'Epic' ? latestAnswer(r.db, row.id) : undefined;
+      const questionDocuments =
+        row.type === 'Epic' && question && !question.answered_at
+          ? planningDocumentLinks(r.db, [{ itemId: row.id, questionId: question.id }]).get(
+              question.id,
+            )
+          : undefined;
       const epicReady = epicReadiness(r.db, row);
       const epicAdded = epicMidflight(r.db, row);
       // DKT-60 FR-405: the epic's postmortem, or null once it started and before it's written.
@@ -3268,6 +3298,9 @@ export function createViewsService(
       );
       return {
         item,
+        ...(headline ? { headline: { ...headline, ...headlineRows } } : {}),
+        ...(answer ? { latest_answer: answer } : {}),
+        ...(questionDocuments ? { documents: [...questionDocuments] } : {}),
         ...(rollupScope
           ? {
               rollup: rollupFor(
@@ -3312,7 +3345,14 @@ export function createViewsService(
         resolutions: openResolutions(r.db, new Set([row.id])).filter((x) => x.problem_id === null),
         // Decision 45: what its parked lead waits for, and the parked runs it would free.
         ...waitOf(r, row.id, index),
-        ...(epicWait ? { epic_waits: epicWait } : {}),
+        ...(epicWait
+          ? {
+              epic_waits: epicWait.map((wait) => {
+                const reason = waitReasons?.get(wait.epic);
+                return reason === undefined ? wait : { ...wait, reason };
+              }),
+            }
+          : {}),
         ...(itemWait ? { item_wait: itemWait } : {}),
         ...(epicReady ? { epic_readiness: epicReady } : {}),
         ...(row.type === 'Epic'

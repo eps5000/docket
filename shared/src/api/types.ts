@@ -20,6 +20,8 @@ import { itemWaitSchema } from '../wait-kind.js';
 import { epicReadinessSchema } from '../epic-readiness.js';
 import { epicReleaseSchema } from '../release.js';
 import { epicMidflightSchema } from '../midflight.js';
+import { EPIC_HEADLINE_STATES, EPIC_VERDICTS } from '../epic-headline.js';
+export { EPIC_HEADLINE_STATES, EPIC_VERDICTS } from '../epic-headline.js';
 
 /** Decision 53: the owner's pause on a project, read from its active pause decision. */
 export const projectPauseSchema = z.object({
@@ -269,8 +271,47 @@ export const epicWaitSchema = z.object({
 });
 export type EpicWait = z.infer<typeof epicWaitSchema>;
 
+/** A short list headline. The verdict word is supplied by the server's one words table. */
+export const epicListHeadlineSchema = z.strictObject({
+  verdict: z.enum(EPIC_VERDICTS),
+  verdict_word: z.string().min(1),
+  text: z.string(),
+  at_epic: z.string().optional(),
+});
+export type EpicListHeadline = z.infer<typeof epicListHeadlineSchema>;
+
+/** The epic page adds the state, second line, owner actions and counts. */
+export const epicHeadlineSchema = epicListHeadlineSchema.extend({
+  state: z.enum(EPIC_HEADLINE_STATES),
+  detail: z.string().optional(),
+  action: z.strictObject({ label: z.string(), href: z.string(), primary: z.boolean() }).optional(),
+  owner_rows: z.array(
+    z.strictObject({
+      target: z.string(),
+      text: z.string(),
+      action: z.strictObject({ label: z.string(), href: z.string() }),
+      tickets: z.number().int().nonnegative(),
+    }),
+  ),
+  counts: z.strictObject({
+    later: z.number().int().nonnegative(),
+    problems: z.number().int().nonnegative(),
+    waiting_epics: z.number().int().nonnegative(),
+  }),
+});
+export type EpicHeadline = z.infer<typeof epicHeadlineSchema>;
+
+/** Planning-document links belong to an open question, never to an agent's input. */
+export const planningDocumentLinkSchema = z.strictObject({
+  name: z.string(),
+  document_version_id: z.string(),
+  role: z.enum(['prototype', 'spec', 'plan', 'other']),
+});
+export type PlanningDocumentLink = z.infer<typeof planningDocumentLinkSchema>;
+
 /** An epic on the Epics row and the epic page header. */
 export const epicCardSchema = itemSummarySchema.extend({
+  headline: epicListHeadlineSchema.optional(),
   /** DKT-403: computed open-ticket oversight on epic-level Work reads. */
   rollup: z.lazy(() => epicRollupSchema).optional(),
   /** DKT-378: matching child tickets under a non-default epic filter. */

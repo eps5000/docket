@@ -4,6 +4,7 @@
  * adds a bug in the chain. Synthetic data only.
  */
 import { join } from 'node:path';
+import { expectReleaseTile } from './dkt470-tile-checks.spec';
 import type { Page } from '@playwright/test';
 import {
   connectAgent,
@@ -99,10 +100,7 @@ test('the epic names the bugs, and canceling one requires a reason', async ({ pa
 });
 
 test('Work, Pick next epic and the digest count both open bugs', async ({ page }) => {
-  await page.goto('/work');
-  await expect(
-    page.locator('a.epiccard[href="/items/RCP-1?tab=map"] [data-epic-signal="release"]'),
-  ).toContainText('Release waits on 2 bugs');
+  await expectReleaseTile(page);
   await page.goto('/projects/RCP/next-epic');
   await expect(page.locator('[data-pick-row="RCP-1"] [data-pick-release]')).toBeVisible();
   const digest = await ok('get_digest', { project: 'RCP' });

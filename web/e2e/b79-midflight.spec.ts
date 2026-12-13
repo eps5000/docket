@@ -17,6 +17,7 @@
  * screenshots (DOCKET_E2E_SCREENSHOTS).
  */
 import { join } from 'node:path';
+import { expectMidflightTile } from './dkt470-tile-checks.spec';
 import type { Page, Route } from '@playwright/test';
 import type { NeedsYouResponse, Problem } from '@docket/shared';
 import {
@@ -171,18 +172,7 @@ test('a bug and a story added mid-flight are untriaged in the digest, marked eve
   for (const vp of SIZES) {
     await page.setViewportSize({ width: vp.width, height: vp.height });
     // The epic card: only the untriaged count, with ticket names in its tooltip.
-    await page.goto('/work');
-    await page
-      .getByRole('region', { name: 'In progress' })
-      .getByRole('button', { name: /^Show all/ })
-      .click();
-    const card = page.locator(`a.epiccard[href="/items/${epic}?tab=map"]`);
-    await expect(card.locator('[data-epic-signal="untriaged"]')).toContainText('2 untriaged');
-    await expect(card).not.toContainText('Added since it started');
-    await shots(page, `card-${vp.name}`);
-    await expectAxeClean(page, `epic card ${vp.name}`, {
-      include: `a.epiccard[href="/items/${epic}?tab=map"]`,
-    });
+    await expectMidflightTile(page, epic, vp.name, shots);
 
     // The epic page: each ticket linked, saying untriaged.
     await page.goto(`/items/${epic}`);

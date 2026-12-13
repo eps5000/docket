@@ -6,8 +6,9 @@
  */
 import { join } from 'node:path';
 import type { Page } from '@playwright/test';
-import type { EpicPick, PickEpicResponse, WorkResponse } from '@docket/shared';
+import type { EpicPick, PickEpicResponse } from '@docket/shared';
 import { mockGet } from './fixtures/api-mocks';
+import { expectIndicatorTile, expectNoDepsTile } from './dkt470-tile-checks.spec';
 import { expect, expectAxeClean, setTheme, test, unlock, useSeededContainer } from './fixtures';
 
 useSeededContainer();
@@ -184,19 +185,8 @@ test('no epic qualifies, and no epics at all', async ({ page }) => {
 test('epic tiles omit no-dependency copy while the epic page keeps the full indicator', async ({
   page,
 }) => {
-  await page.goto('/work');
-  await expect(page.locator('a.epiccard').first()).toBeVisible();
-  const work = (await page.evaluate(
-    async () =>
-      (await (await fetch('/api/work?scope=STR&layout=board&quick=active')).json()) as unknown,
-  )) as WorkResponse;
-  const epic = work.epics.find((e) => e.waits_on !== undefined);
-  expect(epic, 'the stress project has an open epic with open tickets').toBeTruthy();
-  expect(epic!.waits_on).toHaveLength(0);
-  const card = page.locator(`a.epiccard[href="/items/${epic!.id}?tab=map"]`);
-  await expect(card.locator('[data-epic-signal="deps"]')).toHaveCount(0);
-
-  await page.goto(`/items/${epic!.id}`);
+  const epicId = await expectNoDepsTile(page);
+  await page.goto(`/items/${epicId}`);
   await expect(page.locator('.epicdeps-line')).toContainText('No outside dependencies');
 });
 
@@ -233,18 +223,6 @@ for (const size of SIZES) {
   });
 
   test(`epic tiles: axe at ${size.name}`, async ({ page }) => {
-    await page.setViewportSize({ width: size.width, height: size.height });
-    await page.goto('/work');
-    await expect(page.locator('a.epiccard').first()).toBeVisible();
-    await expect(page.locator('a.epiccard [data-epic-signal="deps"]')).toHaveCount(0);
-    await expectAxeClean(page, `Work with the epic indicator at ${size.name}`, {
-      include: '[data-card="epics"]',
-    });
-    if (out) {
-      for (const theme of ['light', 'dark'] as const) {
-        await setTheme(page, theme);
-        await page.screenshot({ path: join(out, `b70-indicator-${size.name}-${theme}.png`) });
-      }
-    }
+    await expectIndicatorTile(page, size);
   });
 }

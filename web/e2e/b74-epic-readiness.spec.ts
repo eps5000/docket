@@ -8,6 +8,7 @@
  * screenshots (DOCKET_E2E_SCREENSHOTS).
  */
 import { join } from 'node:path';
+import { expectReadinessTile } from './dkt470-tile-checks.spec';
 import type { Page } from '@playwright/test';
 import {
   connectAgent,
@@ -198,18 +199,7 @@ test('an epic with unshaped tickets is Not ready to start everywhere, while its 
   }
 
   // The card on Work says it in words; the seeded In progress epic is started unshaped.
-  await page.setViewportSize({ width: 1440, height: 900 });
-  await page.context().addInitScript(() => sessionStorage.setItem('docket.scope', 'RCP'));
-  await page.goto('/work');
-  const card = page.locator(`a.epiccard[href="/items/${epic}?tab=map"]`);
-  await expect(card.locator('[data-epic-signal="readiness"]')).toContainText(
-    'Not ready: 3 unshaped',
-  );
-  await expect(page.locator('a.epiccard[href="/items/RCP-1?tab=map"]')).not.toContainText(
-    'Started with',
-  );
-  await shots(page, 'cards-1440');
-  await expectAxeClean(page, 'epic cards', { include: '.epiccard' });
+  await expectReadinessTile(page, epic, shots);
 
   // A producer holds it for coordination; the start still names what must be shaped.
   const lead = await ok('claim_lead', { id: epic, agent_label: 'e2e-producer' });

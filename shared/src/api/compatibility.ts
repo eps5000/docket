@@ -216,6 +216,12 @@ export const API_COMPATIBILITY_HISTORY: readonly {
     compatible_reason:
       'DKT-485 adds an optional bounded startup reason to chat runner agents. Older runners omit it and older clients ignore it; existing chat settings and selection fields retain their meaning.',
   },
+  {
+    version: 1,
+    digest: '3fc55805d43a12a227c1f1675aebb442bf197416d71725e15187d436fb836214',
+    compatible_reason:
+      'DKT-487 adds optional epic headline, latest answer, wait reason and planning document link fields to owner reads. Empty readers omit every new field for now, so existing responses and agent tools retain their shape.',
+  },
 ];
 
 export const API_COMPATIBILITY_VERSION = API_COMPATIBILITY_HISTORY.at(-1)!.version;
