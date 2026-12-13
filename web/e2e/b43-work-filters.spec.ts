@@ -34,7 +34,11 @@ const chipCount = async (page: Page, name: string) =>
   Number.parseInt((await chip(page, name).locator('b').textContent()) ?? '', 10);
 
 async function expandEpicColumns(page: Page) {
-  const collapsed = page.locator('[data-layout="board"] button').filter({ hasText: /^Show all/ });
+  const board = page.locator('[data-layout="board"]');
+  // Work keeps the previous query's board visible while the new filter loads.
+  // Its Show all controls can disappear when the filtered response replaces it.
+  await expect(board).toHaveAttribute('aria-busy', 'false');
+  const collapsed = board.getByRole('button', { name: /^Show all/ });
   while (await collapsed.count()) await collapsed.first().click();
 }
 const filtersButton = (page: Page) => page.getByRole('button', { name: /^Filters/ });

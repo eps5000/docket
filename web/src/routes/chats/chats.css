@@ -109,6 +109,15 @@
   color: var(--ink-3);
   font-size: 12px;
 }
+.tl .chat-message-agent {
+  margin-left: 8px;
+  color: var(--ink-2);
+  font-size: 12px;
+}
+.tl .chat-message-trigger {
+  color: var(--ink-2);
+  font-size: 12px;
+}
 .tl .chat-message p {
   margin: 5px 0 0;
   white-space: pre-wrap;
