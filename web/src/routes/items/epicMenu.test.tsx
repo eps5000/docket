@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ItemDetailResponse } from '@docket/shared';
@@ -14,6 +14,7 @@ const api = vi.hoisted(() => ({
   archive: vi.fn(),
   unarchive: vi.fn(),
   clearPin: vi.fn(),
+  cancel: vi.fn(),
 }));
 vi.mock('../../app/queryClient', async (original) => {
   const actual = await original<typeof QueryClientModule>();
@@ -25,6 +26,7 @@ vi.mock('../../app/queryClient', async (original) => {
       'items.archive': api.archive,
       'items.unarchive': api.unarchive,
       'items.clearStatusPin': api.clearPin,
+      'items.cancel': api.cancel,
     },
   };
 });
@@ -35,6 +37,7 @@ afterEach(() => {
   api.archive.mockReset();
   api.unarchive.mockReset();
   api.clearPin.mockReset();
+  api.cancel.mockReset();
   toasts.reset();
 });
 
@@ -170,6 +173,52 @@ describe('epic actions move into one menu', () => {
     expect(within(confirm).getByRole('button', { name: 'Keep item' })).toBe(document.activeElement);
     fireEvent.click(within(confirm).getByRole('button', { name: 'Keep item' }));
     expect(screen.queryByRole('group', { name: 'Cancel TST-9' })).toBeNull();
+    expect(trigger).toBe(document.activeElement);
+  });
+
+  it('returns focus to the menu after Back to Planning finishes', async () => {
+    api.patch.mockResolvedValue({ mutation_id: 'mut_back' });
+    showHeader(detail('ready'));
+    const trigger = screen.getByRole('button', { name: 'More actions' });
+    fireEvent.click(trigger);
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Back to Planning' }));
+    fireEvent.click(
+      within(screen.getByRole('group', { name: 'Move TST-9 back to Planning' })).getByRole(
+        'button',
+        { name: 'Move to Planning' },
+      ),
+    );
+    await waitFor(() => {
+      expect(screen.queryByRole('group', { name: 'Move TST-9 back to Planning' })).toBeNull();
+      expect(trigger).toBe(document.activeElement);
+    });
+  });
+
+  it('returns focus to the menu before refresh after Cancel finishes', async () => {
+    api.cancel.mockResolvedValue({ mutation_id: 'mut_cancel' });
+    const client = new QueryClient();
+    const focusAtRefresh: Element[] = [];
+    const invalidate = vi.spyOn(client, 'invalidateQueries').mockImplementation(async () => {
+      if (document.activeElement) focusAtRefresh.push(document.activeElement);
+    });
+    const data = detail('progress');
+    render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter>
+          <ItemHeader id={data.item.id} data={data} />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    const trigger = screen.getByRole('button', { name: 'More actions' });
+    fireEvent.click(trigger);
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Cancel item…' }));
+    fireEvent.click(
+      within(screen.getByRole('group', { name: 'Cancel TST-9' })).getByRole('button', {
+        name: 'Cancel item',
+      }),
+    );
+    await waitFor(() => expect(invalidate).toHaveBeenCalled());
+    expect(focusAtRefresh[0]).toBe(trigger);
     expect(trigger).toBe(document.activeElement);
   });
 
