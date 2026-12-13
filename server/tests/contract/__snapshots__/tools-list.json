@@ -5704,7 +5704,7 @@
   },
   {
     "name": "declare_shared_changes",
-    "description": "Declare this item's shared parts (add, change or remove) using typed keys, or none: true. Required before Ready; each call replaces it. design_impact pauses for the owner. Details: docket-worker reference shared-parts.",
+    "description": "Replace shared declaration with typed parts or none: true. Append-only parts need a member and add. Required before Ready; design_impact pauses for owner. Details: docket-worker reference shared-parts.",
     "inputSchema": {
       "type": "object",
       "properties": {

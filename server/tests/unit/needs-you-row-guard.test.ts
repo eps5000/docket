@@ -51,6 +51,7 @@ const handledFixtures = {
   resume_unattended: true,
   agent_files_drift: true,
   radar_conflict: true,
+  append_only_bare: true,
   wait_no_next_step: true,
   wait_owner_unasked: true,
   wait_missing_wake: true,
