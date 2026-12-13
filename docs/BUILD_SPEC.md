@@ -398,6 +398,7 @@ H10.
 - An agent reads a textual planning document through `get_item` with `document_name` and optional `document_offset`, in UTF-8 chunks of at most 8,192 bytes. The read is scoped to that item and latest document version; `next_offset` tells the agent how to continue.
 - **Limits:** 25 MB through MCP (base64 inside JSON-RPC). Up to 500 MB through `POST /agent-upload` (bearer, multipart), which returns a `document_version_id` to reference from tools.
 - Bytes are streamed to disk, `sha256` is recorded, and nothing is ever overwritten.
+- `GET /api/documents/:versionId` reads the stored name, MIME and size for a version without fetching its bytes; an unknown version returns `not_found`. The standalone `/documents/:versionId/view` page uses these fields to choose the preview, independent of any `?name=` hint.
 - **Preview formats** (rendered by the UI):
   - Markdown: rendered and sanitized;
   - text, log, json, yaml, csv: monospaced, JSON pretty-printed;
@@ -1969,7 +1970,7 @@ Every `/api` route requires the owner session (§3), except its documented host-
 | `GET /api/install-state?project&path` → `{project, target_kind, clients: [{client, state, install, outdated, drift_ids, markers}], defaults}` | Each client's install state (decision 34; §5.17b): `not_installed`, `up_to_date`, `update_available` or `changed`, from the latest install and open drift; `markers` and the dialog's `defaults` from the repo folder when it's inside the push folder. Read-only |
 | `GET /api/install-overview` → `{rows: [{project, client, state, install, outdated, drift_ids, worktree}]}` · `POST /api/installs/:id/uninstall` → `{install_id, command, script, files, expires_at}` · `POST /api/installs/:id/mark-removed` → `{mutation_id, install}` (undoable) · `GET /uninstall/:token` (the step, single use) · `POST /uninstall/:token/report` `{removed, kept, gone}` | Decision 50, §5.36. The two `/uninstall` routes use the token as their credential, like `/install/:token`. |
 | `GET /api/search?q` | Command palette (items, labels, views). Items include archived ones, each with `archived: boolean` for the palette's *Archived* tag (UI_SPEC §4). B35: a one-word query that appears as a whole token in a current-plan work step's `source` (a Jira sub-task key: "GAMEFLOW-227" matches "GAMEFLOW-227" and "Jira GAMEFLOW-227", not "GAMEFLOW-2270") also finds the parent item, with `matched: "step_source"` and `step: {id, text, source}`. Order: an exact item ID or `jira_key` match, then step-source hits, then full-text matches. The MCP `search_items` tool doesn't share this code and is unchanged. |
-| `GET /api/documents/:versionId/content` | Document viewer, attachments |
+| `GET /api/documents/:versionId` · `GET /api/documents/:versionId/content` | Version metadata for the standalone view; document bytes for previews and attachments |
 | `GET /api/items/:id/activity?cursor&limit` | Older Activity rows in descending event-sequence order; omit cursor for newest, then pass the last row's cursor. Limit defaults to 100 (maximum 200). `next_cursor` is null when exhausted. The item detail keeps its first 200 rows. |
 | `POST /api/import/jira/dry-run` · `GET /api/import/jira/:id` · `POST /api/import/jira/:id/commit` · `DELETE /api/import/jira/:id` | Jira import (§9) |
 | `POST /api/mutations/:id/undo` | Undo toast |

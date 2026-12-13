@@ -218,7 +218,13 @@ export const API_COMPATIBILITY_HISTORY: readonly {
   },
   {
     version: 1,
-    digest: '46fe53585bc4e546719b5ce63e3e4ed67bfc42fef265d6003b310a029f7fb3c6',
+    digest: '188652958df72b2bc090c05a2f64652e36c9cb5559e4411d2bc2b9079cc52015',
+    compatible_reason:
+      'DKT-477 adds a read-only document version metadata route for standalone previews. Existing content URLs and responses keep their meaning; older clients do not call the new route.',
+  },
+  {
+    version: 1,
+    digest: '051570eaf073dbd35559caa51110aa88b39929b42118797b4213bd9b44d305df',
     compatible_reason:
       'DKT-486 adds bounded owner message bodies to the host chat claim response. Existing host and owner request shapes retain their meaning; older runners ignore the additive field.',
   },

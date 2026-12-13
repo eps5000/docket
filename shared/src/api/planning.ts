@@ -185,9 +185,15 @@ export const labelPageResponse = jsonResponse({
 export type LabelPageResponse = z.infer<typeof labelPageResponse>;
 export const moveToReadyResponse = ownerMutationOutput({ moved: z.array(z.string()) });
 
-// ---- Document content ----
+// ---- Document metadata and content ----
 
 export const documentParams = input({ versionId: objectId });
+export const documentMetadataResponse = jsonResponse({
+  document_version_id: z.string(),
+  name: z.string(),
+  mime: z.string(),
+  size: z.number().int().nonnegative(),
+});
 
 export const planningRoutes = {
   'items.create': route({
@@ -300,6 +306,16 @@ export const planningRoutes = {
     body: noInput,
     response: json(moveToReadyResponse),
     undoable: true,
+  }),
+  /** Resolve a version's stored name and MIME before choosing a preview. */
+  'documents.get': route({
+    method: 'GET',
+    path: '/api/documents/:versionId',
+    group: 'planning',
+    params: documentParams,
+    query: noInput,
+    body: null,
+    response: json(documentMetadataResponse),
   }),
   /** Preview or download; `Content-Disposition` and `nosniff` (BUILD_SPEC §5.10). */
   'documents.content': route({
