@@ -58,6 +58,17 @@ async function claim() {
   return (response.body as { lease_token: string }).lease_token;
 }
 
+async function reportDeleted(lease: string, id = 'dp_box', hours = 0) {
+  return post('/agent/boxes/events', {
+    dispatch_id: id,
+    lease_token: lease,
+    box_name: `docket-${id.replaceAll('_', '--')}`,
+    provider: 'fake',
+    event: 'deleted',
+    box_hours: hours,
+  });
+}
+
 describe('DKT-449 box host contract', () => {
   it('reserves the named box in the claim transaction and only a deleted report frees it', async () => {
     const lease = await claim();
@@ -179,6 +190,8 @@ describe('DKT-449 box host contract', () => {
     expect(
       (await post(route, { reason: 'Box provider is at capacity' }, 'f'.repeat(64))).status,
     ).toBe(403);
+    expect((await post(route, { reason: 'Box provider is at capacity' }, lease)).status).toBe(409);
+    expect((await reportDeleted(lease)).status).toBe(200);
     expect((await post(route, { reason: 'Box provider is at capacity' }, lease)).status).toBe(200);
     const row = server.runtime.db.sqlite
       .prepare(
@@ -288,6 +301,7 @@ describe('DKT-449 box host contract', () => {
     expect(
       server.runtime.db.sqlite.prepare("SELECT state FROM dispatches WHERE id = 'dp_second'").get(),
     ).toMatchObject({ state: 'queued' });
+    expect((await reportDeleted(lease)).status).toBe(200);
     expect(
       (await post('/agent/dispatches/dp_box/requeue', { reason: 'Capacity' }, lease)).status,
     ).toBe(200);
@@ -296,7 +310,7 @@ describe('DKT-449 box host contract', () => {
     );
   });
 
-  it('reserves a free slot on wake and releases it when wake returns to parked', async () => {
+  it('reserves a free slot on wake and retains it until a deleted report', async () => {
     server.runtime.db.sqlite
       .prepare("UPDATE worker_machines SET slots = 1 WHERE id = 'wm_box'")
       .run();
@@ -317,6 +331,7 @@ describe('DKT-449 box host contract', () => {
     expect(
       (await post('/agent/dispatches/dp_box/state', { state: 'starting' }, lease)).status,
     ).toBe(409);
+    expect((await reportDeleted(other.lease_token, 'dp_second')).status).toBe(200);
     expect(
       (await post('/agent/dispatches/dp_second/requeue', { reason: 'No box' }, other.lease_token))
         .status,
@@ -336,7 +351,14 @@ describe('DKT-449 box host contract', () => {
       server.runtime.db.sqlite
         .prepare("SELECT box_state FROM dispatches WHERE id = 'dp_box'")
         .get(),
-    ).toMatchObject({ box_state: 'deleted' });
+    ).toMatchObject({ box_state: 'reserved' });
+    expect((await post('/agent/dispatches/dp_second/claim', { runner_id: 'other' })).status).toBe(
+      409,
+    );
+    expect((await reportDeleted(lease)).status).toBe(200);
+    expect((await post('/agent/dispatches/dp_second/claim', { runner_id: 'other' })).status).toBe(
+      200,
+    );
   });
 
   it('counts retained boxes after their dispatch ended against the provider cap', async () => {

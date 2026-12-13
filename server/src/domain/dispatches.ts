@@ -361,6 +361,7 @@ export const dispatchesService = {
       claim_request_hash: requestHash,
       lease_token_hash: hash(token),
       lease_until: new Date(Date.parse(w.now) + LEASE_MS).toISOString(),
+      ...(box?.kind === 'box' ? { box_name: boxName(id), box_state: 'reserved' } : {}),
     });
     const after = dispatch(read(w), id);
     changed(w, before, after, 'Runner claimed dispatch');
@@ -387,7 +388,12 @@ export const dispatchesService = {
   },
   requeue(w: WriteContext, id: string, token: string, reason: string) {
     const before = active(w, id, token);
-    if (before.state !== 'starting' || before.run_id || before.box_name)
+    const box = machine(read(w), before.machine_id);
+    if (
+      before.state !== 'starting' ||
+      before.run_id ||
+      (box?.kind === 'box' ? before.box_state !== 'deleted' : !!before.box_name)
+    )
       throw new ToolError('conflict', 'Only an unstarted dispatch can return to the queue.');
     w.update('dispatches', id, {
       state: 'queued',
@@ -398,6 +404,7 @@ export const dispatchesService = {
       lease_until: null,
       process_state: null,
       state_observed_at: null,
+      ...(box?.kind === 'box' ? { box_name: null, box_state: null, box_observed_at: null } : {}),
     });
     const after = dispatch(read(w), id);
     changed(w, before, after, 'Runner returned dispatch to queue');
@@ -450,9 +457,7 @@ export const dispatchesService = {
       next === 'starting' &&
       before.box_state === 'deleted'
         ? { box_state: 'reserved' }
-        : selected?.kind === 'box' && next === 'parked' && before.box_state === 'reserved'
-          ? { box_state: 'deleted' }
-          : {}),
+        : {}),
       // Loss grace starts when the server receives the state report. A host
       // timestamp can describe an older observation but cannot age the proof.
       state_observed_at: w.now,
@@ -871,9 +876,10 @@ export const dispatchesService = {
         Buffer.from(before.lease_token_hash, 'hex'),
         Buffer.from(hash(token), 'hex'),
       ) ||
-      (before.state === 'ended'
-        ? !before.ended_at || Date.parse(w.now) - Date.parse(before.ended_at) > 24 * 60 * 60_000
-        : !before.lease_until || before.lease_until <= w.now)
+      (input.event !== 'deleted' &&
+        (['ended', 'lost', 'queued'].includes(before.state) ||
+          !before.lease_until ||
+          before.lease_until <= w.now))
     )
       throw new ToolError('forbidden', 'This runner does not hold the box report lease.');
     if (input.box_name !== boxName(id) || (before.box_name && before.box_name !== input.box_name))

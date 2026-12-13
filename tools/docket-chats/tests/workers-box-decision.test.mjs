@@ -111,3 +111,48 @@ test('a parked safe box can be deleted, while a wake during deletion stays pendi
   assert.equal(wakeDecision.record.wakePending, true);
   assert.notEqual(wakeDecision.action?.kind, 'launch');
 });
+
+test('unknown create waits for complete absence across thirty minutes and a deleted acknowledgement', () => {
+  const started = {
+    ...record('creating', false, 'unknown', 'unknown'),
+    createStarted: true,
+    createOutcomeUnknown: true,
+    createEndedAt: 1_000_000,
+    presence: 'unknown',
+    deletedBody: { event: 'deleted', box_hours: 0 },
+  };
+  const first = decideBox(started, { type: 'list', presence: 'absent', now: 1_000_000 });
+  assert.equal(first.record.phase, 'creating');
+  assert.notEqual(first.action?.kind, 'create');
+  const waiting = decideBox(first.record, { type: 'pulse', now: 1_060_000 });
+  assert.equal(waiting.action?.kind, 'list');
+  const final = decideBox(waiting.record, {
+    type: 'list',
+    presence: 'absent',
+    now: 1_000_000 + 30 * 60_000,
+  });
+  assert.equal(final.record.phase, 'settling');
+  assert.equal(final.action?.kind, 'report');
+  assert.equal(final.record.slotReleased, false);
+  const accepted = decideBox(final.record, { type: 'report', status: 'accepted' });
+  assert.equal(accepted.record.slotReleased, true);
+});
+
+test('unknown SSH contact retries with pauses then keeps the box without SSH polling', () => {
+  let r = { ...record('stopping', true, 'unknown', 'unknown'), action: { kind: 'stop' } };
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    const failed = decideBox(r, { type: 'result', outcome: 'unknown', now: 1000 * attempt });
+    r = failed.record;
+    if (attempt < 3) {
+      assert.equal(failed.action, undefined);
+      assert.equal(decideBox(r, { type: 'pulse', now: r.nextDueAt - 1 }).action, undefined);
+      const retry = decideBox(r, { type: 'pulse', now: r.nextDueAt });
+      assert.equal(retry.action?.kind, 'stop');
+      r = retry.record;
+    }
+  }
+  assert.equal(r.phase, 'kept');
+  const pulse = decideBox(r, { type: 'pulse', now: 1_000_000 });
+  assert.equal(pulse.action?.kind, 'list');
+  assert.notEqual(pulse.action?.kind, 'stop');
+});
