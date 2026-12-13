@@ -1,6 +1,9 @@
 import type { EpicHeadline, EpicListHeadline } from '@docket/shared';
+import { loadConfig } from '../config.js';
 import type { ReadContext } from './contracts.js';
 import { epicEdges } from './epic-edges.js';
+import { epicWaits } from './epic-picks.js';
+import { planningRequestOf } from './epic-planning.js';
 import {
   readHeadlineFacts,
   type HeadlineFact,
@@ -10,6 +13,7 @@ import { buildEpicHeadlineRows } from './epic-headline-rows.js';
 import { classifyEpic } from './epic-headline.js';
 import {
   epicWaitReason,
+  type EpicHeadlineValues,
   PROBLEM_HEADLINE_TITLES,
   PROBLEM_HANDLER_WORDS,
   LATER_OWNER_STEP_DETAIL,
@@ -18,7 +22,53 @@ import { PROBLEM_RESOLVERS } from './needs-you-routing.js';
 import { BlockIndex } from './model.js';
 
 const itemPath = (id: string) => `/items/${encodeURIComponent(id)}`;
-const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
+
+function chainValues(
+  fact: HeadlineFact,
+  overrides: Partial<EpicHeadlineValues>,
+): EpicHeadlineValues {
+  return {
+    now: fact.now,
+    closedAt: null,
+    live: false,
+    canceledReason: null,
+    projectName: null,
+    projectNote: null,
+    target: null,
+    targetTitle: null,
+    targetSentence: null,
+    targets: [],
+    doneTickets: 0,
+    totalTickets: 0,
+    activeTickets: 0,
+    unshapedTickets: 0,
+    ticketQuestions: 0,
+    openPoints: 0,
+    ownerThings: 0,
+    waitingEpics: 0,
+    openBugs: 0,
+    findings: null,
+    checkCount: null,
+    reviewMinutes: null,
+    reviewEnvironment: null,
+    question: null,
+    planningDocuments: [],
+    moreChoices: 0,
+    answerAt: null,
+    otherAgents: 0,
+    askedAt: null,
+    noticeAt: null,
+    quietAt: null,
+    pausedOn: null,
+    productionAt: null,
+    releaseAlso: [],
+    allBugsHeld: false,
+    hasWait: true,
+    needsOther: false,
+    hasAgent: false,
+    ...overrides,
+  };
+}
 
 function releaseStep(fact: HeadlineFact): boolean {
   try {
@@ -29,71 +79,196 @@ function releaseStep(fact: HeadlineFact): boolean {
   }
 }
 
-function localHeadline(fact: HeadlineFact, waitingCount: number): EpicHeadline {
+function localHeadline(fact: HeadlineFact, waitingCount: number, hasWait: boolean): EpicHeadline {
   const { item, workflowState: state, rollup } = fact;
-  const question = fact.questions.find((q) => !q.answered_at);
-  const ticketQuestions = fact.questions.filter((q) => !q.answered_at && q.item_id !== item.id);
-  const packet = [...(fact.packetByItem?.values() ?? [])][0];
-  const activeTickets = fact.children.filter((child) =>
-    ['progress', 'review'].includes(child.status),
-  ).length;
-  const signals: string[] = [];
-  const replacements: Record<string, string> = {
-    '3 tickets in progress': `${plural(activeTickets, 'ticket')} in progress`,
-    '1 ticket in progress': `${plural(activeTickets, 'ticket')} in progress`,
-    '7 tickets are planned': `${plural(fact.children.length, 'ticket')} are planned`,
-    '1 ticket still needs': `${plural(fact.unshaped, 'ticket')} still needs`,
-    '2 things to check': `${plural(packet?.to_verify ?? 0, 'thing')} to check`,
-    '2 open points': plural(rollup.counts.known_gap, 'open point'),
-    '2 bugs': plural(fact.release.open_bugs.length, 'bug'),
-    '1 epic waits': `${plural(waitingCount, 'epic')} waits`,
-    'Two tickets need': `${plural(ticketQuestions.length, 'ticket')} need`,
+  const questions = fact.questions.filter((q) => !q.answered_at);
+  const question = questions.find((q) => q.item_id === item.id);
+  const ticketQuestions = questions.filter((q) => q.item_id !== item.id);
+  const answered = fact.questions.find((q) => !!q.answered_at && !q.read_by_agent_at);
+  const packet = fact.packetByItem?.get(item.id) ?? [...(fact.packetByItem?.values() ?? [])][0];
+  const tickets = fact.children.filter(
+    (child) => child.type !== 'Release' && child.status !== 'canceled' && !child.archived_at,
+  );
+  const activeRuns = fact.runs.filter(
+    (run) =>
+      ['open', 'needs_input', 'parked'].includes(run.state) &&
+      !['done', 'canceled'].includes(run.item_status) &&
+      (run.lease_expires_at === null || run.lease_expires_at > fact.now),
+  );
+  const active = activeRuns.length > 0;
+  const started =
+    ['progress', 'review'].includes(item.status) ||
+    tickets.some((ticket) => ['progress', 'review', 'done'].includes(ticket.status));
+  const knownGaps = rollup.counts.known_gap;
+  const ownerKinds = new Set(
+    rollup.rows
+      .filter(
+        (row) =>
+          row.when !== 'coming' &&
+          ['question', 'packet', 'known_gap', 'owner_step'].includes(row.kind),
+      )
+      .map((row) => row.kind),
+  );
+  if (question) ownerKinds.add('question');
+  const ownerThings =
+    rollup.rows.filter((row) => row.when !== 'coming' && ownerKinds.has(row.kind)).length +
+    (question && !rollup.rows.some((row) => row.kind === 'question' && row.item_id === item.id)
+      ? 1
+      : 0);
+  let form: { form?: { kind?: string; documents?: { name: string }[] }; options?: unknown[] } = {};
+  try {
+    form = question?.form ? JSON.parse(question.form) : {};
+  } catch {
+    /* old question without a form */
+  }
+  const approval = form.form?.kind === 'approve_planning_set';
+  const releaseQuestion =
+    !!question && releaseStep(fact) && tickets.every((ticket) => ticket.status === 'done');
+  const relatedQuestion = tickets.every((ticket) => ticket.status === 'done')
+    ? fact.relatedReleaseQuestions[0]
+    : undefined;
+  const coveringQuestion = releaseQuestion ? question : relatedQuestion;
+  const noticeAt =
+    fact.problems.find((problem) => problem.kind === 'stalled_chain' && problem.item_id === item.id)
+      ?.observed_at ?? null;
+  const staleRuns = activeRuns.filter(
+    (run) =>
+      run.state !== 'parked' &&
+      Date.parse(fact.now) - Date.parse(run.last_signal_at) >= fact.staleAfterMs,
+  );
+  let pausedOn: string | null = null;
+  if (activeRuns.length && activeRuns.every((run) => run.state === 'parked')) {
+    const targets = activeRuns.map((run) => {
+      try {
+        return (JSON.parse(run.waiting_on ?? '{}') as { items?: string[] }).items?.[0] ?? null;
+      } catch {
+        return null;
+      }
+    });
+    if (targets[0] && targets.every((target) => target === targets[0])) pausedOn = targets[0];
+  }
+  const values: EpicHeadlineValues = {
+    now: fact.now,
+    closedAt: item.closed_at ?? fact.canceledAt,
+    live: false,
+    canceledReason: fact.canceledReason,
+    projectName: fact.projectName,
+    projectNote: fact.pause?.reason ?? null,
+    target: null,
+    targetTitle: null,
+    targetSentence: null,
+    targets: [],
+    doneTickets: tickets.filter((ticket) => ticket.status === 'done').length,
+    totalTickets: tickets.length,
+    activeTickets: tickets.filter((ticket) => ['progress', 'review'].includes(ticket.status))
+      .length,
+    unshapedTickets: fact.unshaped,
+    ticketQuestions: new Set(ticketQuestions.map((q) => q.item_id)).size,
+    openPoints: knownGaps,
+    ownerThings,
+    waitingEpics: waitingCount,
+    openBugs: fact.release.open_bugs.length,
+    findings: null,
+    checkCount: packet?.to_verify ?? null,
+    reviewMinutes:
+      packet?.estimate && /^\d+\s*min/i.test(packet.estimate)
+        ? Number.parseInt(packet.estimate, 10)
+        : null,
+    reviewEnvironment: null,
+    question: question?.text ?? null,
+    planningDocuments: form.form?.documents?.map((document) => document.name) ?? [],
+    moreChoices: Math.max(0, (form.options?.length ?? 0) - 1),
+    answerAt: answered?.answered_at ?? null,
+    otherAgents: Math.max(0, activeRuns.length - 1),
+    askedAt: planningRequestOf(item)?.at ?? null,
+    noticeAt,
+    quietAt: staleRuns.length ? staleRuns.map((run) => run.last_signal_at).sort()[0]! : null,
+    pausedOn,
+    productionAt: null,
+    releaseAlso: coveringQuestion
+      ? [...new Set(coveringQuestion.text.match(/[A-Za-z][A-Za-z0-9]*-\d+/g) ?? [])].filter(
+          (id) => id !== item.id,
+        )
+      : [],
+    allBugsHeld: fact.release.open_bugs.every((bug) =>
+      activeRuns.some((run) => run.item_id === bug.id),
+    ),
+    hasWait,
+    needsOther: false,
+    hasAgent: active,
   };
+  const signals: string[] = [];
   if (item.status === 'done') signals.push('done');
   if (item.status === 'canceled') signals.push('canceled');
-  if (fact.pause) {
-    signals.push('projpause');
-    replacements.Gameflow = item.project_key;
-    replacements['Finish the CI cleanup first.'] = fact.pause.reason;
-  }
-  if (question?.item_id === item.id) {
-    signals.push(releaseStep(fact) ? 'goahead' : item.status === 'planning' ? 'planq' : 'tq');
-    replacements['Which header layout should agents build?'] = question.text;
-  } else if (ticketQuestions.length) signals.push('tq');
-  if (rollup.counts.known_gap) signals.push('gaps');
-  if (rollup.counts.packet) signals.push('review');
+  if (fact.pause) signals.push('projpause');
+  if (
+    answered?.run_id &&
+    !activeRuns.some((run) => run.id === answered.run_id) &&
+    activeRuns.length > 0
+  )
+    signals.push('pick');
+  if (ownerKinds.size > 1 && ownerThings >= 2) signals.push('many');
+  if (question)
+    signals.push(releaseQuestion ? 'goahead' : approval ? 'approve' : !started ? 'planq' : 'tq');
+  else if (ticketQuestions.length) signals.push('tq');
+  if (relatedQuestion) signals.push('goahead');
+  if (knownGaps) signals.push(started ? 'tq' : 'gaps');
+  if (packet) signals.push(packet.stale ? 'stale' : 'review');
   if (fact.release.status === 'canceled' && item.status !== 'canceled') signals.push('failed');
-  if (fact.unshaped) signals.push('unshaped');
-  if (fact.stalled) signals.push(waitingCount ? 'alone' : 'nobody');
+  if (fact.unshaped && item.status !== 'inbox' && active) signals.push('unshaped');
+  if (pausedOn) signals.push('paused');
+  if (activeRuns.length && staleRuns.length === activeRuns.length) signals.push('quiet');
+  if (
+    !active &&
+    !question &&
+    !packet &&
+    !hasWait &&
+    !fact.pause &&
+    item.status !== 'inbox' &&
+    item.status !== 'ready'
+  ) {
+    if (
+      tickets.every((ticket) => ticket.status === 'done') &&
+      (fact.releaseStepsLeft > 0 || releaseStep(fact))
+    )
+      signals.push('lastcheck');
+    else if (
+      ['progress', 'review'].includes(item.status) ||
+      Date.parse(fact.now) - Date.parse(item.updated_at) >= 4 * 60 * 60_000
+    )
+      signals.push('alone');
+  }
   switch (state?.substatus) {
     case 'idea':
-      signals.push('idea');
+      if (item.status === 'inbox') signals.push('idea');
       break;
     case 'requested':
-      signals.push('asked');
+      if (!active && item.status === 'planning') signals.push('asked');
       break;
     case 'shaping':
+      if (active) signals.push('planning');
+      break;
     case 'breakdown':
     case 'verify':
-      signals.push('planning');
+      if (active) signals.push('tickets');
       break;
     case 'awaiting_approval':
-      signals.push('approve');
+      if (question && approval) signals.push('approve');
       break;
     case 'approved':
-      signals.push('tickets');
+      if (active) signals.push('tickets');
       break;
     case 'owner_review':
-      signals.push('review');
+      if (packet) signals.push(packet.stale ? 'stale' : 'review');
       break;
     case 'release_checks':
-      signals.push('checks');
+      if (active) signals.push('checks');
       break;
     case 'fixing_findings':
-      signals.push('fixing');
+      if (active) signals.push('fixing');
       break;
     case 'promoting':
-      signals.push('golive');
+      if (active) signals.push('golive');
       break;
     case 'promote_failed':
       signals.push('failed');
@@ -102,20 +277,31 @@ function localHeadline(fact: HeadlineFact, waitingCount: number): EpicHeadline {
       signals.push('accepted');
       break;
   }
-  if (['progress', 'review'].includes(item.status)) signals.push('building');
-  if (item.status === 'ready') signals.push('ready');
-  if (item.status === 'planning') signals.push('idea');
+  if (
+    fact.release.open_bugs.length &&
+    active &&
+    tickets.filter((ticket) => ticket.type !== 'Bug').every((ticket) => ticket.status === 'done')
+  )
+    signals.push('bugs');
+  if (['progress', 'review'].includes(item.status) && active) signals.push('building');
+  if (item.status === 'ready') signals.push(item.status_pin === 'ready' ? 'hand' : 'ready');
+  if (item.status === 'planning') signals.push(active ? 'planning' : 'asked');
+  if (item.status === 'inbox') signals.push('idea');
   return classifyEpic({
     signals,
     status: item.status,
-    activeAgent: fact.activeAgent,
-    ownerAsk: !!question || rollup.counts.known_gap > 0 || rollup.counts.packet > 0,
+    activeAgent: active,
+    ownerAsk:
+      !!question || !!relatedQuestion || !!ticketQuestions.length || knownGaps > 0 || !!packet,
     actionHref: question
       ? itemPath(question.item_id)
-      : signals.includes('review')
-        ? `/review/${encodeURIComponent(item.id)}`
-        : undefined,
-    replacements,
+      : relatedQuestion
+        ? itemPath(relatedQuestion.item_id)
+        : signals.includes('review')
+          ? `/review/${encodeURIComponent(item.id)}`
+          : undefined,
+    ...(relatedQuestion ? { atEpic: relatedQuestion.item_id } : {}),
+    values,
   });
 }
 
@@ -124,7 +310,22 @@ function sharedReleaseQuestion(
   facts: ReadonlyMap<string, HeadlineFact>,
   answered: boolean,
 ): string | null {
-  if (blockers.length < 2 || !blockers.every((id) => releaseStep(facts.get(id)!))) return null;
+  if (
+    blockers.length < 2 ||
+    !blockers.every((id) => {
+      const fact = facts.get(id)!;
+      return (
+        releaseStep(fact) &&
+        fact.children
+          .filter(
+            (child) =>
+              child.type !== 'Release' && child.status !== 'canceled' && !child.archived_at,
+          )
+          .every((child) => child.status === 'done')
+      );
+    })
+  )
+    return null;
   for (const holder of blockers) {
     const question = facts
       .get(holder)
@@ -171,15 +372,19 @@ export function epicHeadlines(
     const cached = memo.get(id);
     if (cached) return cached;
     if (resolving.has(id))
-      return classifyEpic({ signals: ['loop'], atEpic: id, replacements: { 'GF-233': id } });
+      return classifyEpic({
+        signals: ['loop'],
+        values: chainValues(facts.get(id)!, { target: id }),
+      });
     resolving.add(id);
     const fact = facts.get(id)!;
-    const own = localHeadline(fact, dependents.get(id)?.length ?? 0);
     const upstream = blockers.get(id) ?? [];
+    const own = localHeadline(fact, dependents.get(id)?.length ?? 0, upstream.length > 0);
     let result = own;
     if (
       upstream.length &&
       own.verdict !== 'needs_you' &&
+      !(fact.activeAgent && ['progress', 'review'].includes(fact.item.status)) &&
       !['done', 'canceled', 'projpause'].includes(own.state)
     ) {
       const resolved = upstream.map((blocker) => ({ id: blocker, headline: resolve(blocker) }));
@@ -193,25 +398,17 @@ export function epicHeadlines(
       if (one || asked) {
         const holder = one ?? asked!.headline.at_epic ?? asked!.id;
         const group = one ? upstream : [holder];
-        const display = group
-          .map((blocker) => {
-            const item = facts.get(blocker)!.item;
-            return item.project_key === fact.item.project_key
-              ? blocker
-              : `${blocker} ${item.title} (${item.project_key})`;
-          })
-          .join(' and ');
+        const release = one !== null || asked?.headline.state === 'goahead';
         result = classifyEpic({
           signals: ['gf215'],
           atEpic: holder,
           actionHref: asked?.headline.action?.href ?? itemPath(holder),
-          replacements: {
-            'two finished epics': one ? 'two finished epics' : display,
-            'GF-538 and GF-539': display,
-            'GF-538': holder,
-            'GF-539': group[1] ?? holder,
-            ...(one ? {} : { 'One answer covers both.': '' }),
-          },
+          values: chainValues(fact, {
+            target: holder,
+            targets: group,
+            targetSentence: asked?.headline.text ?? null,
+            needsOther: !release,
+          }),
         });
       } else if (canceled || stuck) {
         const holder = canceled?.id ?? stuck!.headline.at_epic ?? stuck!.id;
@@ -225,27 +422,34 @@ export function epicHeadlines(
           signals: [kind],
           atEpic: holder,
           actionHref: kind === 'nobody' ? itemPath(holder) : undefined,
-          replacements: { 'GF-102': holder, 'GF-230': holder, 'GF-233': holder },
+          values: chainValues(fact, {
+            target: holder,
+            noticeAt:
+              facts
+                .get(holder)
+                ?.problems.find(
+                  (problem) => problem.kind === 'stalled_chain' && problem.item_id === holder,
+                )?.observed_at ?? null,
+          }),
         });
       } else if (answered) {
         result = classifyEpic({
           signals: ['gf215b'],
           atEpic: upstream[0],
-          replacements: { 'GF-538 and GF-539': upstream.join(' and ') },
+          values: chainValues(fact, { targets: upstream }),
         });
       } else {
         const holder = resolved[0]!.id;
         const target = facts.get(holder)!;
-        const done = target.children.filter((child) => child.status === 'done').length;
         result = classifyEpic({
           signals: ['waits'],
           ordinaryWait: true,
           atEpic: holder,
-          replacements: {
-            'GF-233 Assets': `${holder} ${target.item.title}`,
-            'GF-233': holder,
-            '6 of 10': `${done} of ${target.children.length}`,
-          },
+          values: chainValues(fact, {
+            target: holder,
+            targetTitle: target.item.title,
+            targetSentence: resolved[0]!.headline.text,
+          }),
         });
       }
     }
@@ -301,41 +505,46 @@ export function listHeadline(headline: EpicHeadline): EpicListHeadline {
   return { verdict, verdict_word, text, ...(at_epic ? { at_epic } : {}) };
 }
 
-/** Immediate wait reasons use the same words table as the headline. */
+/** Each wait carries the headline of the epic that owns the work, including ticket links. */
 export function epicWaitReasons(
   context: ReadContext,
   epicIds: readonly string[],
 ): ReadonlyMap<string, ReadonlyMap<string | null, string>> {
   if (!epicIds.length) return new Map();
-  const edges = epicEdges(context.db, {}, { index: new BlockIndex(context.db) });
-  const wanted = new Set(epicIds);
-  const blockers = edges.filter((edge) => !edge.cleared && wanted.has(edge.to));
-  const ids = [...new Set(blockers.map((edge) => edge.from))];
+  const index = new BlockIndex(context.db);
+  const waits = epicWaits(context.db, index, epicIds);
+  const ids = [
+    ...new Set(
+      [...waits.values()].flatMap((entries) =>
+        entries.map((entry) => entry.epic).filter((id): id is string => !!id),
+      ),
+    ),
+  ];
   if (!ids.length) return new Map();
-  const rows = context.db.sqlite
-    .prepare(
-      `SELECT e.id, e.status, count(t.id) AS total,
-            sum(CASE WHEN t.status = 'done' THEN 1 ELSE 0 END) AS done
-     FROM items e LEFT JOIN items t ON t.epic_id = e.id AND t.archived_at IS NULL
-     WHERE e.id IN (SELECT value FROM json_each(?)) GROUP BY e.id`,
-    )
-    .all(JSON.stringify(ids)) as { id: string; status: string; total: number; done: number }[];
-  const byId = new Map(rows.map((row) => [row.id, row]));
+  const byId = new Map(
+    (
+      context.db.sqlite
+        .prepare('SELECT id, status FROM items WHERE id IN (SELECT value FROM json_each(?))')
+        .all(JSON.stringify(ids)) as { id: string; status: string }[]
+    ).map((row) => [row.id, row]),
+  );
+  const edges = epicEdges(context.db, {}, { index });
+  const headlines = epicHeadlines(context, ids, { config: loadConfig(), edges, index });
   const out = new Map<string, Map<string | null, string>>();
-  for (const edge of blockers) {
-    const row = byId.get(edge.from);
-    if (!row) continue;
-    const kind =
-      row.status === 'canceled'
-        ? 'cancelled'
-        : blockers.some((other) => other.from === edge.to && other.to === edge.from)
-          ? 'loop'
-          : ['progress', 'review'].includes(row.status)
-            ? 'building'
-            : 'nobody';
-    const reasons = out.get(edge.to) ?? new Map();
-    reasons.set(edge.from, epicWaitReason(kind, { done: row.done, total: row.total }));
-    out.set(edge.to, reasons);
+  for (const [epic, entries] of waits) {
+    const reasons = new Map<string | null, string>();
+    for (const entry of entries) {
+      if (!entry.epic) continue;
+      const row = byId.get(entry.epic);
+      const reason =
+        row?.status === 'canceled'
+          ? epicWaitReason('cancelled')
+          : edges.some((edge) => !edge.cleared && edge.from === epic && edge.to === entry.epic)
+            ? epicWaitReason('loop')
+            : headlines.get(entry.epic)?.text;
+      if (reason) reasons.set(entry.epic, reason);
+    }
+    out.set(epic, reasons);
   }
   return out;
 }

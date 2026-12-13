@@ -68,4 +68,6 @@ it('reads a set of epics with a query count independent of the epic count', () =
   expect(small.headlines.size).toBe(2);
   expect(large.headlines.size).toBe(12);
   expect(large.queries).toBe(small.queries);
+  // DKT-538 adds four batched fact reads to the 29-query baseline; none scale with epic count.
+  expect(large.queries).toBeLessThanOrEqual(33);
 });

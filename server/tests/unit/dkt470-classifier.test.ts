@@ -3,7 +3,55 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { EPIC_HEADLINE_STATES } from '@docket/shared';
 import { classifyEpic, HEADLINE_ORDER } from '../../src/domain/epic-headline.js';
-import { EPIC_HEADLINE_WORDS, epicWaitReason } from '../../src/domain/headline-words.js';
+import {
+  EPIC_HEADLINE_WORDS,
+  epicWaitReason,
+  type EpicHeadlineValues,
+} from '../../src/domain/headline-words.js';
+
+function liveValues(changes: Partial<EpicHeadlineValues> = {}): EpicHeadlineValues {
+  return {
+    now: '2026-12-13T20:00:00Z',
+    closedAt: null,
+    live: false,
+    canceledReason: null,
+    projectName: null,
+    projectNote: null,
+    target: null,
+    targetTitle: null,
+    targetSentence: null,
+    targets: [],
+    doneTickets: 0,
+    totalTickets: 0,
+    activeTickets: 0,
+    unshapedTickets: 0,
+    ticketQuestions: 0,
+    openPoints: 0,
+    ownerThings: 0,
+    waitingEpics: 0,
+    openBugs: 0,
+    findings: null,
+    checkCount: null,
+    reviewMinutes: null,
+    reviewEnvironment: null,
+    question: null,
+    planningDocuments: [],
+    moreChoices: 0,
+    answerAt: null,
+    otherAgents: 0,
+    askedAt: null,
+    noticeAt: null,
+    quietAt: null,
+    pausedOn: null,
+    productionAt: null,
+    releaseAlso: [],
+    allBugsHeld: false,
+    hasWait: false,
+    needsOther: false,
+    hasAgent: false,
+    ...changes,
+  };
+}
 
 // The approved prototype-epic-header.html v3 is the independent wording oracle.
 // Each row is verdict | sentence | second line | button, copied from its strip.
@@ -213,6 +261,135 @@ const verdictKey = {
   Closed: 'done',
 } as const;
 
+const recordCases = [
+  liveValues({
+    target: 'AC-12',
+    targetTitle: 'Sound library',
+    targetSentence: 'An agent is working out the plan.',
+    targets: ['AC-12', 'AC-13'],
+    closedAt: '2026-10-04T12:00:00Z',
+    canceledReason: 'Changed scope',
+    projectName: 'Acorn',
+    projectNote: 'Finish the draft',
+    doneTickets: 2,
+    totalTickets: 2,
+    activeTickets: 2,
+    unshapedTickets: 2,
+    ticketQuestions: 2,
+    openPoints: 2,
+    ownerThings: 2,
+    waitingEpics: 2,
+    openBugs: 2,
+    findings: 2,
+    checkCount: 2,
+    reviewMinutes: 12,
+    reviewEnvironment: 'review box',
+    question: 'Which layout?',
+    planningDocuments: ['prototype-layout.html', 'spec.md', 'plan.md'],
+    moreChoices: 2,
+    answerAt: '2026-10-04T12:00:00Z',
+    otherAgents: 2,
+    askedAt: '2026-12-13T19:37:00Z',
+    noticeAt: '2026-12-13T18:00:00Z',
+    quietAt: '2026-12-13T18:00:00Z',
+    pausedOn: 'AC-27',
+    productionAt: '2026-10-04T12:00:00Z',
+    releaseAlso: ['AC-13'],
+  }),
+  liveValues({
+    target: 'XY-73',
+    targetTitle: 'Board view',
+    targetSentence: 'Planning needs your answer.',
+    targets: ['XY-73', 'XY-74'],
+    closedAt: '2026-09-08T12:00:00Z',
+    canceledReason: 'No longer needed',
+    projectName: 'Xylophone',
+    projectNote: 'Finish the import',
+    doneTickets: 5,
+    totalTickets: 6,
+    activeTickets: 5,
+    unshapedTickets: 5,
+    ticketQuestions: 5,
+    openPoints: 5,
+    ownerThings: 5,
+    waitingEpics: 5,
+    openBugs: 5,
+    findings: 5,
+    checkCount: 5,
+    reviewMinutes: 31,
+    reviewEnvironment: 'candidate box',
+    question: 'Which color?',
+    planningDocuments: ['map.md', 'plan.md'],
+    moreChoices: 5,
+    answerAt: '2026-09-08T12:00:00Z',
+    otherAgents: 5,
+    askedAt: '2026-12-13T15:00:00Z',
+    noticeAt: '2026-12-13T15:00:00Z',
+    quietAt: '2026-12-13T15:00:00Z',
+    pausedOn: 'XY-91',
+    productionAt: '2026-09-08T12:00:00Z',
+    releaseAlso: ['XY-74'],
+  }),
+] as const;
+
+const varyingStates = new Set([
+  'gf215',
+  'gf215b',
+  'asked',
+  'approve',
+  'planq',
+  'gaps',
+  'ready',
+  'unshaped',
+  'waits',
+  'nobody',
+  'cancelled',
+  'loop',
+  'building',
+  'paused',
+  'tq',
+  'quiet',
+  'alone',
+  'bugs',
+  'review',
+  'fixing',
+  'accepted',
+  'goahead',
+  'lastcheck',
+  'done',
+  'canceled',
+  'projpause',
+  'many',
+  'probs',
+  'later',
+  'pick',
+]);
+
+describe('DKT-538 two real-record value sets for every state', () => {
+  it.each(EPIC_HEADLINE_STATES)('%s never uses a prototype example value', (state) => {
+    const outputs = recordCases.map((values) =>
+      classifyEpic({
+        signals: [state],
+        values,
+        actionHref: `/items/${values.target}`,
+      }),
+    );
+    for (const output of outputs) {
+      expect(output.state).toBe(state);
+      expect(`${output.text} ${output.detail} ${output.action?.label ?? ''}`).not.toMatch(
+        /GF-538|GF-539|GF-230|GF-233|Dec 11|Dec 3|18 epics|4 hours|7 tickets|3 more choices/,
+      );
+    }
+    if (varyingStates.has(state)) {
+      expect([outputs[0]!.text, outputs[0]!.detail, outputs[0]!.action?.label]).not.toEqual([
+        outputs[1]!.text,
+        outputs[1]!.detail,
+        outputs[1]!.action?.label,
+      ]);
+    }
+  });
+});
+
 describe('DKT-497 approved epic headline rules', () => {
   it('has exactly one prototype row for every record state', () => {
     expect(Object.keys(prototype)).toEqual([...EPIC_HEADLINE_STATES]);
@@ -254,7 +431,7 @@ describe('DKT-497 approved epic headline rules', () => {
     expect(groups.flat().sort()).toEqual([...EPIC_HEADLINE_STATES].sort());
   });
 
-  it.each(['quiet', 'alone', 'lastcheck'])(
+  it.each(['alone', 'lastcheck'])(
     '%s is stuck only without an active agent, owner ask or ordinary wait',
     (state) => {
       expect(classifyEpic({ signals: [state] }).verdict).toBe('stuck');
@@ -263,6 +440,11 @@ describe('DKT-497 approved epic headline rules', () => {
       expect(classifyEpic({ signals: [state], ordinaryWait: true }).verdict).not.toBe('stuck');
     },
   );
+
+  it('a stale holder is stuck even while its lease still holds the epic', () => {
+    expect(classifyEpic({ signals: ['quiet'], activeAgent: true }).state).toBe('quiet');
+    expect(classifyEpic({ signals: ['quiet'], ownerAsk: true }).state).not.toBe('quiet');
+  });
 
   it.each(['nobody', 'cancelled', 'loop', 'failed'])(
     '%s is stuck because a dependency or release cannot clear',
@@ -285,10 +467,7 @@ describe('DKT-497 approved epic headline rules', () => {
     const result = classifyEpic({
       signals: ['nobody'],
       actionHref: '/items/DKT-9',
-      replacements: {
-        'GF-230': 'DKT-9',
-        '4 hours': '2 hours',
-      },
+      values: liveValues({ target: 'DKT-9', noticeAt: '2026-12-13T18:00:00Z' }),
     });
     expect(result.text).toContain('DKT-9');
     expect(result.text).not.toContain('GF-230');
@@ -296,15 +475,15 @@ describe('DKT-497 approved epic headline rules', () => {
     expect(result.action).toEqual({ label: 'Open DKT-9', href: '/items/DKT-9', primary: false });
   });
 
-  it('replaces each original name once even when replacement names overlap', () => {
+  it('uses each target record once even when their names overlap', () => {
     const result = classifyEpic({
       signals: ['gf215'],
-      replacements: { 'GF-538': 'GF-539', 'GF-539': 'GF-540' },
+      values: liveValues({ target: 'AC-12', targets: ['AC-12', 'AC-120'] }),
       actionHref: '/items/GF-539',
     });
-    expect(result.detail).toContain('GF-539 and GF-540 are built');
-    expect(result.detail).not.toContain('GF-540 and GF-540');
-    expect(result.action?.label).toBe('Answer on GF-539');
+    expect(result.detail).toContain('AC-12 and AC-120 are built');
+    expect(result.detail).not.toContain('AC-120 and AC-120');
+    expect(result.action?.label).toBe('Answer on AC-12');
   });
 
   it('puts an independently true owner ask ahead of a failed release', () => {

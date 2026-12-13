@@ -107,6 +107,12 @@ describe('DKT-490 epic headline from live records', () => {
 
     const before = headline(waiting);
     expect(headline(first)).toMatchObject({ verdict: 'needs_you', state: 'goahead' });
+    expect(headline(second)).toMatchObject({
+      verdict: 'needs_you',
+      state: 'goahead',
+      at_epic: first,
+      action: { href: `/items/${first}` },
+    });
     expect(before).toMatchObject({
       verdict: 'needs_you',
       verdict_word: 'Needs you',
@@ -121,6 +127,11 @@ describe('DKT-490 epic headline from live records', () => {
     d.sql
       .prepare('UPDATE questions SET answer = ?, answered_at = ? WHERE id = ?')
       .run('Release both', now, qid);
+    for (const id of [first, second]) {
+      d.write(d.agent('codex', { label: `release-${id}` }), (w, s) =>
+        s.runs.claim(w, { id, agent_label: `release-${id}` }),
+      );
+    }
     const after = headline(waiting);
     expect(after).toMatchObject({
       verdict: 'waiting',
@@ -152,7 +163,7 @@ describe('DKT-490 epic headline from live records', () => {
     blocks(foreign, cross);
     question(foreign, 'Choose the release?');
     expect(headline(cross)).toMatchObject({ verdict: 'needs_you', at_epic: foreign });
-    expect(headline(cross)?.text).toContain(`${foreign} Foreign holder (OTHER)`);
+    expect(headline(cross)?.text).toContain(`${foreign} needs you first`);
 
     const loopA = epic('Loop A');
     const loopB = epic('Loop B');
@@ -212,6 +223,9 @@ describe('DKT-490 epic headline from live records', () => {
         expect.objectContaining({ epic: canceled, reason: 'Canceled.' }),
         expect.objectContaining({ epic: moving, reason: expect.stringContaining('Being built:') }),
       ]),
+    );
+    expect((detail.epic_waits ?? []).find((wait) => wait.epic === moving)?.reason).toBe(
+      headline(moving)!.text,
     );
     expect(detail.headline?.counts.later).toBe(detail.headline?.entries?.later.length);
     expect(detail.headline?.counts.problems).toBe(detail.headline?.entries?.problems.length);
