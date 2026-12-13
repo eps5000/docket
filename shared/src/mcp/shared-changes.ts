@@ -298,6 +298,8 @@ export const sharedPartSchema = z.object({
   paths: z.array(z.string()),
   /** Only one item at a time may change it, under a lease (take_lease). */
   single_writer: z.boolean(),
+  /** A ledger whose declarations must name one member, such as a ticket key. */
+  append_only: z.boolean(),
   note: z.string().nullable(),
   /** `owner`, or the agent that registered it (`claude · orca-w3`). */
   created_by: z.string(),

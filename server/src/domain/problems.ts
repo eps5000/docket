@@ -586,6 +586,15 @@ export const explain = {
     };
   },
 
+  append_only_bare(f: { item: string; part: string }): ProblemExplanation {
+    return {
+      what: `${f.item} declared the append-only ledger ${f.part} without a member, so unrelated work may be sequenced behind it.`,
+      fix: `Replace the bare declaration with a member such as ${f.part}.<ticket> (for example ${f.part}.${f.item.toLowerCase().replace('-', '')}).`,
+      who: 'agent',
+      who_text: `The lead of ${f.item}`,
+    };
+  },
+
   /**
    * A radar finding: a branch out of date with the main branch, or two items'
    * branches that change the same lines (owner decision 37: one root cause,
@@ -616,6 +625,35 @@ export const explain = {
     };
   },
 };
+
+/** Existing declarations predate the member rule; inspect only active rows in scope. */
+export function appendOnlyBareProblems(db: Db, scope: string): Problem[] {
+  const rows = db.sqlite
+    .prepare(
+      `SELECT i.id, i.title, i.updated_at, p.key
+     FROM shared_parts p JOIN item_shared_changes c INDEXED BY item_shared_changes_part
+       ON c.part_key = p.key
+     JOIN items i ON i.id = c.item_id AND i.project_key = p.project_key
+     WHERE p.append_only = 1 AND p.archived_at IS NULL AND c.member IS NULL
+       AND i.status IN ('ready', 'progress', 'review') AND i.archived_at IS NULL
+       AND (? = 'all' OR i.project_key = ?)
+     ORDER BY i.updated_at DESC, i.id LIMIT 100`,
+    )
+    .all(scope, scope) as { id: string; title: string; updated_at: string; key: string }[];
+  return rows.map((row) => ({
+    kind: 'append_only_bare',
+    id: `append_only_bare:${row.id}:${row.key}`,
+    item_id: row.id,
+    title: row.title,
+    reason: `${row.id} declared ${row.key} without a member`,
+    related: [],
+    link_id: null,
+    run_id: null,
+    resource_ids: [],
+    observed_at: row.updated_at,
+    explanation: explain.append_only_bare({ item: row.id, part: row.key }),
+  }));
+}
 
 // ---- Facts an acknowledgement covers ----
 

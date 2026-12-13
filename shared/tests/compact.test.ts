@@ -1015,6 +1015,7 @@ const SAMPLES: Record<ToolName, { result: unknown; args?: Record<string, unknown
           kind: 'model',
           paths: ['src/Gameflow.Domain/Token.cs'],
           single_writer: false,
+          append_only: true,
           note: null,
           created_by: 'owner',
           archived: false,
@@ -1034,6 +1035,7 @@ const SAMPLES: Record<ToolName, { result: unknown; args?: Record<string, unknown
           kind: 'file',
           paths: ['src/Gameflow.Api/Data/Migrations/GameflowDbContextModelSnapshot.cs'],
           single_writer: true,
+          append_only: false,
           note: 'One migration at a time',
           created_by: 'owner',
           archived: false,
@@ -1448,7 +1450,7 @@ describe('shared changes (MCP_SPEC §5.15; decision 36)', () => {
     expect(sample('list_shared_parts').split('\n')).toEqual([
       'Shared parts in GF: 2',
       'Declarations shown: in flight (Ready, In progress or Review); Planning declarations are on their tickets.',
-      '- model:Token · paths src/Gameflow.Domain/Token.cs',
+      '- model:Token · append-only; name a member · paths src/Gameflow.Domain/Token.cs',
       '    GF-240 Token refresh · progress · change · Adds expiry',
       '- file:src/Gameflow.Api/Data/Migrations/GameflowDbContextModelSnapshot.cs · single-writer · lease GF-240 until 12:40Z · paths src/Gameflow.Api/Data/Migrations/GameflowDbContextModelSnapshot.cs · One migration at a time',
     ]);
