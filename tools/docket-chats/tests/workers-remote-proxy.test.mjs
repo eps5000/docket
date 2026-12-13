@@ -79,15 +79,25 @@ test('remote proxy exits and drops its key when SSH stdio closes', async (t) => 
 
 test('malformed Trailer header cannot crash the remote proxy', async (t) => {
   const { child, port } = await proxy(t, (_request, response) => response.writeHead(200).end());
-  await new Promise((resolve) => {
+  await new Promise((resolve, reject) => {
     const socket = connect(port, '127.0.0.1');
+    const timer = setTimeout(() => {
+      socket.destroy();
+      reject(new Error('proxy did not answer the malformed request'));
+    }, 2_000);
+    const done = () => {
+      clearTimeout(timer);
+      socket.destroy();
+      resolve();
+    };
     socket.on('connect', () =>
       socket.write(
         'GET /private/mcp HTTP/1.1\r\nHost: 127.0.0.1\r\nTrailer: X-Extra\r\nContent-Length: 0\r\nConnection: close\r\n\r\n',
       ),
     );
-    socket.on('error', resolve);
-    socket.on('close', resolve);
+    socket.on('data', done);
+    socket.on('error', done);
+    socket.on('close', done);
   });
   await new Promise((done) => setTimeout(done, 100));
   assert.equal(child.exitCode, null, 'a malformed request must not kill the proxy');

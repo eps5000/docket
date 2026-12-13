@@ -145,22 +145,27 @@ export function createGateway({ baseUrl }) {
         agent: false,
       },
       (response) => {
-        const responseHeaders = Object.fromEntries(
-          Object.entries(response.headers).filter(([name]) => !hopHeaders.has(name)),
-        );
-        responseHeaders.connection = 'close';
-        outgoing.writeHead(response.statusCode, responseHeaders);
-        outgoing.flushHeaders();
-        response.on('close', () => {
-          if (!response.complete) outgoing.destroy();
-        });
-        response.pipe(outgoing);
+        try {
+          if (!Number.isInteger(response.statusCode) || response.statusCode < 100)
+            throw new Error('Invalid upstream status');
+          const responseHeaders = Object.fromEntries(
+            Object.entries(response.headers).filter(([name]) => !hopHeaders.has(name)),
+          );
+          responseHeaders.connection = 'close';
+          outgoing.writeHead(response.statusCode, responseHeaders);
+          outgoing.flushHeaders();
+          response.on('close', () => {
+            if (!response.complete) outgoing.destroy();
+          });
+          response.on('error', () => outgoing.destroy());
+          response.pipe(outgoing);
+        } catch {
+          response.destroy();
+          refuse(socket, outgoing, 502);
+        }
       },
     );
-    forwarded.on('error', () => {
-      if (!outgoing.headersSent) outgoing.writeHead(502);
-      outgoing.destroy();
-    });
+    forwarded.on('error', () => refuse(socket, outgoing, 502));
     incoming.on('aborted', () => forwarded.destroy());
     outgoing.on('close', () => forwarded.destroy());
     forwarded.end(body);

@@ -4,6 +4,16 @@ const fs = require('node:fs');
 const { createServer, request: httpRequest } = require('node:http');
 
 const spec = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
+const hopHeaders = new Set([
+  'connection',
+  'keep-alive',
+  'proxy-authenticate',
+  'proxy-authorization',
+  'te',
+  'trailer',
+  'transfer-encoding',
+  'upgrade',
+]);
 const server = createServer((incoming, outgoing) => {
   const prefix = '/' + spec.proxyKey;
   if (typeof incoming.url !== 'string' || !incoming.url.startsWith(prefix + '/')) {
@@ -12,11 +22,11 @@ const server = createServer((incoming, outgoing) => {
     return;
   }
   const path = incoming.url.slice(prefix.length);
-  const headers = {
-    ...incoming.headers,
-    host: `127.0.0.1:${spec.forwardPort}`,
-    'x-docket-gateway-key': spec.key,
-  };
+  const headers = Object.fromEntries(
+    Object.entries(incoming.headers).filter(([name]) => name !== 'host' && !hopHeaders.has(name)),
+  );
+  headers.host = `127.0.0.1:${spec.forwardPort}`;
+  headers['x-docket-gateway-key'] = spec.key;
   const forwarded = httpRequest(
     { host: '127.0.0.1', port: spec.forwardPort, path, method: incoming.method, headers },
     (response) => {
