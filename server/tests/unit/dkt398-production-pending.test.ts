@@ -113,9 +113,13 @@ it('lists only Done Docket work merged after the running PR and fails closed on 
     }
   }
   expect(
-    productionPending(d.server.runtime.db, 'all', '1.2.3+gaaaaaaa').waiting.map((x) => x.id),
+    productionPending(d.server.runtime.db, 'all', '1.2.3+gaaaaaaa', undefined, null).waiting.map(
+      (x) => x.id,
+    ),
   ).toEqual(['DKT-3']);
-  expect(productionPending(d.server.runtime.db, 'all', '1.2.3+gccccccc').waiting).toEqual([]);
+  expect(
+    productionPending(d.server.runtime.db, 'all', '1.2.3+gccccccc', undefined, null).waiting,
+  ).toEqual([]);
   const dir = mkdtempSync(join(tmpdir(), 'dkt529-release-'));
   try {
     const manifest = join(dir, 'release.json');
@@ -146,18 +150,33 @@ it('lists only Done Docket work merged after the running PR and fails closed on 
         releaseCommit,
       ).waiting.map((x) => x.id),
     ).toEqual(['DKT-3']);
+    const latestCommit = 'ccccccc'.repeat(6).slice(0, 40);
+    writeFileSync(manifest, JSON.stringify({ version: '0.5.1', commit: latestCommit }));
+    const updated = productionPending(
+      d.server.runtime.db,
+      'DKT',
+      '0.5.1',
+      '2026-12-03T00:00:00Z',
+      readAppCommit(pathToFileURL(manifest)),
+    );
+    expect(updated.waiting).toEqual([]);
+    expect(updated.unknown_reason).toBeNull();
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
-  expect(productionPending(d.server.runtime.db, 'all', '1.2.3').waiting).toEqual([]);
-  expect(productionPending(d.server.runtime.db, 'all', '1.2.3').unknown_reason).toMatch(
-    /no \+g SHA.*release manifest commit/i,
+  expect(productionPending(d.server.runtime.db, 'all', '1.2.3', undefined, null).waiting).toEqual(
+    [],
   );
+  expect(
+    productionPending(d.server.runtime.db, 'all', '1.2.3', undefined, null).unknown_reason,
+  ).toMatch(/no \+g SHA.*release manifest commit/i);
   expect(runningDocketRevision(d.server.runtime.db, '0.5.0', 'd'.repeat(40)).reason).toMatch(
     /cannot determine.*ancestry/i,
   );
-  expect(productionPending(d.server.runtime.db, 'all', '1.2.3+gddddddd').waiting).toEqual([]);
-  expect(productionPending(d.server.runtime.db, 'all', '1.2.3+gddddddd').unknown_reason).toMatch(
-    /uniquely/,
-  );
+  expect(
+    productionPending(d.server.runtime.db, 'all', '1.2.3+gddddddd', undefined, null).waiting,
+  ).toEqual([]);
+  expect(
+    productionPending(d.server.runtime.db, 'all', '1.2.3+gddddddd', undefined, null).unknown_reason,
+  ).toMatch(/uniquely/);
 });

@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
-import { readAppVersion } from '../../src/version.js';
+import { readAppManifest, readAppVersion } from '../../src/version.js';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 const SCRIPT = join(ROOT, 'scripts', 'release-manifest.mjs');
@@ -283,6 +283,7 @@ describe('APP_VERSION (FR-014)', () => {
     const release = file('release.json', JSON.stringify({ version: '0.1.0-rc.1', commit: SHA }));
     const pkg = file('package.json', JSON.stringify({ version: '0.0.0' }));
     const missing = pathToFileURL(join(dir, 'none.json'));
+    expect(readAppManifest(release)).toEqual({ version: '0.1.0-rc.1', commit: SHA });
     expect(readAppVersion([release, pkg])).toBe('0.1.0-rc.1');
     expect(readAppVersion([missing, pkg])).toBe('0.0.0');
     expect(readAppVersion([file('bad.json', '{'), pkg])).toBe('0.0.0');
