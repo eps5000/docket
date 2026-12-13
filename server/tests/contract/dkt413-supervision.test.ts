@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { ToolError } from '@docket/shared';
 import { readContext } from '../../src/domain/contracts.js';
 import { dispatchesService } from '../../src/domain/dispatches.js';
-import { runDispatcherPass } from '../../src/domain/dispatcher.js';
+import { readWorkers, runDispatcherPass } from '../../src/domain/dispatcher.js';
 import { SYSTEM_ACTOR } from '../../src/domain/write.js';
 import { insertItem, insertProject } from '../helpers.js';
 import { createTestServer, type TestServer } from '../integration/harness.js';
@@ -160,6 +160,11 @@ describe('DKT-413 worker supervision', () => {
       expect(next.restarts).toBe(1);
       expect(next.reason).toContain(branch);
       expect(next.brief_document_version_id).toMatch(/^dv_/);
+      expect(
+        readWorkers(server.runtime.db, server.runtime.config, now(), 'RCP').machines.find(
+          (machine) => machine.id === 'wm_local',
+        )?.used_slots,
+      ).toBe(1); // The queued takeover occupies the slot; the lost worker does not.
       const brief = sql()
         .prepare('SELECT path FROM document_versions WHERE id = ?')
         .get(next.brief_document_version_id) as { path: string };

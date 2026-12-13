@@ -19,6 +19,7 @@ import { reconcileExistingProjects } from '../domain/reconciliation.js';
 import { proposeSwitchesBlocks } from '../domain/switches-proposal.js';
 import { DOCKET_ACTOR } from '../domain/release-migration.js';
 import { SYSTEM_ACTOR } from '../domain/write.js';
+import { withdrawClosedQuestions } from '../domain/closed-questions.js';
 import type { Runtime } from '../runtime.js';
 import { clearStaging } from './backup.js';
 
@@ -30,6 +31,7 @@ export async function startupHousekeeping(
   switches: string[];
   reconciliations: string[];
   orphanChildren: string[];
+  closedQuestions: string[];
 }> {
   const staged = clearStaging(runtime.config.paths.docs);
   const removed = await runtime.services.projects.removeDeletedDocs(
@@ -47,5 +49,14 @@ export async function startupHousekeeping(
     { actor: DOCKET_ACTOR, operation: 'orphan_child_repair', args: {}, idempotencyKey: null },
     (w) => repairOrphanedChildren(w),
   );
-  return { staged, removed, switches, reconciliations, orphanChildren };
+  const closedQuestions: string[] = [];
+  for (;;) {
+    const { result: withdrawn } = runtime.write.run(
+      { actor: DOCKET_ACTOR, operation: 'closed_question_cleanup', args: {}, idempotencyKey: null },
+      (w) => withdrawClosedQuestions(w),
+    );
+    closedQuestions.push(...withdrawn);
+    if (withdrawn.length < 100) break;
+  }
+  return { staged, removed, switches, reconciliations, orphanChildren, closedQuestions };
 }

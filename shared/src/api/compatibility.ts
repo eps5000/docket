@@ -218,7 +218,19 @@ export const API_COMPATIBILITY_HISTORY: readonly {
   },
   {
     version: 1,
-    digest: 'c7991cf9f43410c6edfe13ded3099321a6d857e2d93ce7c3e5d41fe9fa2ba6f8',
+    digest: '188652958df72b2bc090c05a2f64652e36c9cb5559e4411d2bc2b9079cc52015',
+    compatible_reason:
+      'DKT-477 adds a read-only document version metadata route for standalone previews. Existing content URLs and responses keep their meaning; older clients do not call the new route.',
+  },
+  {
+    version: 1,
+    digest: '4b9efb59d104cd5523ca297b18844bdc37591abc468c9375c60d517c14167178',
+    compatible_reason:
+      'DKT-487 combines DKT-477 on main with optional epic headline, latest answer, wait reason and planning document link fields on owner reads. Empty readers omit every new field for now, so existing responses and agent tools retain their shape.',
+  },
+  {
+    version: 1,
+    digest: 'ee077572c287172b37905c532a90dfd18c46e77815f83f9141293c3a4a036c33',
     compatible_reason:
       'DKT-445 adds an owner worker Message route. Existing owner routes and requests keep their meaning; older clients never call the new route.',
   },

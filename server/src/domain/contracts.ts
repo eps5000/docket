@@ -290,6 +290,14 @@ export interface DocumentContent {
   disposition: 'inline' | 'attachment';
 }
 
+/** Stored version fields used to choose a safe preview without reading its bytes. */
+export interface DocumentMetadata {
+  document_version_id: string;
+  name: string;
+  mime: string;
+  size: number;
+}
+
 export type UploadFields = RouteBody<'agentUpload.post'>;
 
 export interface BlockState {
@@ -1218,6 +1226,7 @@ export interface DocumentsService {
     input: { fields: UploadFields; staged: StagedFile },
   ): Out<'put_document'>;
   content(r: ReadContext, input: { version_id: string }): DocumentContent;
+  metadata(r: ReadContext, input: { version_id: string }): DocumentMetadata;
 }
 
 /** Archive (§5.8) and cancel (§5.1; owner decision 23). */

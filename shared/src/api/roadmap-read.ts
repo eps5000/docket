@@ -12,6 +12,7 @@
  * silently skipping or repeating rows.
  */
 import { z } from 'zod';
+import { epicListHeadlineSchema } from './types.js';
 import { SATISFIED_WHEN, STATUSES } from '../enums.js';
 import { projectKey } from '../mcp/common.js';
 import { input, queryInt } from './common.js';
@@ -72,6 +73,7 @@ export const roadmapProgress = z.object({
 });
 
 export const roadmapRowSchema = z.object({
+  headline: epicListHeadlineSchema.optional(),
   id: z.string(),
   project: z.string(),
   title: z.string(),

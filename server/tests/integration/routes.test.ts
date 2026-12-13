@@ -182,6 +182,7 @@ const B2_ROUTES: readonly RouteId[] = [
   'items.cancel',
   'labels.get',
   'labels.moveToReady',
+  'documents.get',
   'documents.content',
   'agentUpload.post',
   // US10 (B15, T131): Reveal token, deleting a project and the diagnostic log
@@ -584,6 +585,7 @@ const VALID: Record<RouteId, Req> = {
   'roadmap.get': { query: { project: 'RCP', limit: '5', candidate_limit: '5' } },
   'labels.get': { params: { project: 'RCP', name: 'ui-refresh' } },
   'labels.moveToReady': { params: { project: 'RCP', name: 'ui-refresh' }, body: {} },
+  'documents.get': { params: { versionId: 'dv_1' } },
   'documents.content': { params: { versionId: 'dv_1' } },
   'burndown.get': { query: { scope: 'RCP', epic: 'RCP-1' } },
   'jira.dryRun': {
