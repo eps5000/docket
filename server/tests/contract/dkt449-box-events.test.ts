@@ -1,0 +1,129 @@
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { insertItem, insertProject } from '../helpers.js';
+import { createTestServer, type TestServer } from '../integration/harness.js';
+
+const capability = 'host_test_capability_1234567890123456';
+let server: TestServer;
+let sequence = 0;
+
+beforeEach(() => {
+  server = createTestServer({ env: { DOCKET_HOST_RECEIPT_KEY: capability } });
+  server.clock.current = new Date('2026-12-13T11:00:00.000Z');
+  insertProject(server.runtime.db, 'RCP');
+  insertItem(server.runtime.db, { id: 'RCP-1', status: 'ready' });
+  server.runtime.db.sqlite
+    .prepare(
+      "INSERT INTO worker_machines (id,name,kind,config_json,slots,sort,hourly_price_usd,weekly_cap_usd) VALUES ('wm_box','Box','box',?,3,0,0.24,20)",
+    )
+    .run(
+      JSON.stringify({
+        provider: 'fake',
+        create: ['fake'],
+        reach: ['fake'],
+        list: ['fake'],
+        delete: ['fake'],
+      }),
+    );
+  server.runtime.db.sqlite
+    .prepare(
+      "INSERT INTO dispatches (id,project_key,item_id,role,machine_id,agent,state,reason,requested_by,created_at) VALUES ('dp_box','RCP','RCP-1','implementer','wm_box','codex','queued','Ready','docket',?)",
+    )
+    .run(server.clock.now().toISOString());
+});
+afterEach(async () => server.cleanup());
+
+async function post(path: string, body: Record<string, unknown>, lease?: string) {
+  const response = await server.request(path, {
+    method: 'POST',
+    headers: {
+      'x-docket-host-capability': capability,
+      ...(lease ? { 'x-docket-dispatch-lease': lease } : {}),
+      'content-type': 'application/json',
+    },
+    body: JSON.stringify({ idempotency_key: `box-${++sequence}`, ...body }),
+  });
+  const text = await response.text();
+  let reply: unknown;
+  try {
+    reply = JSON.parse(text);
+  } catch {
+    reply = { text };
+  }
+  return { status: response.status, body: reply };
+}
+
+async function claim() {
+  const response = await post('/agent/dispatches/dp_box/claim', { runner_id: 'runner' });
+  expect(response.status).toBe(200);
+  return (response.body as { lease_token: string }).lease_token;
+}
+
+describe('DKT-449 box host contract', () => {
+  it('requeues a starting dispatch with a plain reason and invalidates its old lease', async () => {
+    const lease = await claim();
+    const route = '/agent/dispatches/dp_box/requeue';
+    expect(
+      (await post(route, { reason: 'Box provider is at capacity' }, 'f'.repeat(64))).status,
+    ).toBe(403);
+    expect((await post(route, { reason: 'Box provider is at capacity' }, lease)).status).toBe(200);
+    const row = server.runtime.db.sqlite
+      .prepare('SELECT state,reason,runner_id,lease_token_hash FROM dispatches WHERE id = ?')
+      .get('dp_box');
+    expect(row).toMatchObject({
+      state: 'queued',
+      reason: 'Box provider is at capacity',
+      runner_id: null,
+      lease_token_hash: null,
+    });
+    expect((await post('/agent/dispatches/dp_box/state', { state: 'working' }, lease)).status).toBe(
+      403,
+    );
+    expect((await post('/agent/dispatches/dp_box/claim', { runner_id: 'runner-2' })).status).toBe(
+      200,
+    );
+  });
+
+  it('refuses expired and ended requeue attempts', async () => {
+    const lease = await claim();
+    const route = '/agent/dispatches/dp_box/requeue';
+    server.runtime.db.sqlite
+      .prepare("UPDATE dispatches SET lease_until = '2020-01-01T00:00:00Z' WHERE id = 'dp_box'")
+      .run();
+    expect((await post(route, { reason: 'Box create timed out' }, lease)).status).toBe(403);
+    server.runtime.db.sqlite
+      .prepare("UPDATE dispatches SET state = 'ended' WHERE id = 'dp_box'")
+      .run();
+    expect((await post(route, { reason: 'Box create timed out' }, lease)).status).not.toBe(200);
+  });
+
+  it('records box hours from creation through confirmed deletion and rejects another box name', async () => {
+    const lease = await claim();
+    const route = '/agent/boxes/events';
+    const event = (name: string, kind: string, observed_at: string) =>
+      post(route, {
+        dispatch_id: 'dp_box',
+        lease_token: lease,
+        box_name: name,
+        provider: 'fake',
+        event: kind,
+        observed_at,
+      });
+    expect((await event('docket-dp_box', 'created', '2026-12-13T10:00:00.000Z')).status).toBe(200);
+    expect((await event('other-box', 'deleted', '2026-12-13T10:30:00.000Z')).status).toBe(403);
+    expect((await event('docket-dp_box', 'deleted', '2026-12-13T10:30:00.000Z')).status).toBe(200);
+    const row = server.runtime.db.sqlite
+      .prepare('SELECT box_hours,cost_usd,box_state FROM dispatches WHERE id = ?')
+      .get('dp_box');
+    expect(row).toMatchObject({ box_hours: 0.5, cost_usd: 0.12, box_state: 'deleted' });
+  });
+
+  it('returns the configured hard slots and hourly price to the runner', async () => {
+    const response = await post('/agent/dispatches/dp_box/claim', { runner_id: 'runner' });
+    expect(response.status).toBe(200);
+    expect((response.body as { machine: object }).machine).toMatchObject({
+      id: 'wm_box',
+      slots: 3,
+      hourly_price_usd: 0.24,
+    });
+  });
+});

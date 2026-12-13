@@ -127,7 +127,7 @@ async function harness(t, options = {}) {
       }
       return reply({ session: { id: 'ws_test' } });
     }
-    if (path.endsWith('/state') || path.endsWith('/end')) {
+    if (path.endsWith('/state') || path.endsWith('/end') || path.endsWith('/requeue')) {
       if (path.endsWith('/end') && endGate) {
         const gate = endGate;
         endGate = null;
@@ -141,7 +141,14 @@ async function harness(t, options = {}) {
       if (path.endsWith('/end') && failEnd) return new Response('{}', { status: 503 });
       if (leaseExpired) return new Response('{}', { status: 409 });
       return reply({
-        dispatch: { ...dispatch, state: path.endsWith('/end') ? 'ended' : body.state },
+        dispatch: {
+          ...dispatch,
+          state: path.endsWith('/end')
+            ? 'ended'
+            : path.endsWith('/requeue')
+              ? 'queued'
+              : body.state,
+        },
       });
     }
     if (path.endsWith('/output')) return reply({ acknowledged_sequence: body.sequence });
@@ -168,6 +175,7 @@ async function harness(t, options = {}) {
     },
     async prepare(args) {
       machineCalls.push({ method: 'prepare', args });
+      if (options.prepareError) throw options.prepareError;
       if (failPrepare) throw new Error('prepare failed');
       return root;
     },
@@ -369,6 +377,32 @@ async function harness(t, options = {}) {
     },
   };
 }
+
+test('box adapter receives the dispatch lease and typed capacity failure requeues without ending', async (t) => {
+  const error = Object.assign(new Error('Provider is full'), {
+    code: 'box_requeue',
+    reason: 'Box provider is at capacity',
+  });
+  const h = await harness(t, { prepareError: error });
+  assert.equal(await h.loop.dispatchOnce(), false);
+  assert.equal(h.machineCalls[0].args.lease, token);
+  assert.equal(h.calls.filter((call) => call.path.endsWith('/requeue')).length, 1);
+  assert.equal(
+    h.calls.some((call) => call.path.endsWith('/end')),
+    false,
+  );
+  assert.equal(
+    h.calls.find((call) => call.path.endsWith('/requeue')).body.reason,
+    'Box provider is at capacity',
+  );
+});
+
+test('an ordinary adapter prepare error still ends the dispatch as failed', async (t) => {
+  const h = await harness(t, { prepareError: new Error('Unusable host') });
+  await assert.rejects(h.loop.dispatchOnce(), /Unusable host/);
+  assert.equal(h.calls.filter((call) => call.path.endsWith('/requeue')).length, 0);
+  assert.equal(h.calls.find((call) => call.path.endsWith('/end')).body.outcome, 'failed');
+});
 
 test('claim prepares local workspace, starts fake ACP agent, claims with composed brief and prompts it first', async (t) => {
   const h = await harness(t);
