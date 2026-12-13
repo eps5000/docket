@@ -27,7 +27,8 @@ function Register-ScheduledTask {
   return $script:fakeTask
 }
 function Unregister-ScheduledTask { $script:fakeTask = $null }
-function Stop-ScheduledTask { throw 'A ready task should not need stopping.' }
+function Start-ScheduledTask { $script:fakeTask.State = 'Running' }
+function Stop-ScheduledTask { $script:fakeTask.State = 'Ready' }
 foreach ($action in @('Install', 'Install', 'Remove')) {
   $Action = $action
   $result = @(Invoke-Manage)
