@@ -18,6 +18,17 @@ function openQuestion(itemId: string, id: string): void {
     .run(id, itemId, 'Which option?', 'test', now, now);
 }
 
+function answeredRunlessQuestion(itemId: string, id: string): void {
+  const old = '2020-01-01T00:00:00.000Z';
+  d.sql
+    .prepare(
+      `INSERT INTO questions
+       (id, item_id, text, asked_by, answer, answered_at, asking_session_id, asking_client, created_at, updated_at)
+       VALUES (?, ?, 'Which option?', 'test', 'Option A', ?, 'lost_session', 'codex', ?, ?)`,
+    )
+    .run(id, itemId, old, old, old);
+}
+
 describe('DKT-505 closed questions', () => {
   it('withdraws an unanswered question when an item moves to Done, and removes the owner action', () => {
     const itemId = 'RCP-17';
@@ -121,5 +132,26 @@ describe('DKT-505 closed questions', () => {
         questionId,
       ).withdrawn_at,
     ).toEqual(expect.any(String));
+  });
+
+  it('keeps answer recovery for open items and removes it from closed items', () => {
+    const itemId = 'RCP-17';
+    const questionId = 'q_dkt505_answered';
+    answeredRunlessQuestion(itemId, questionId);
+    const handled = () =>
+      d.services.views
+        .needsYou(d.read(), { scope: 'RCP' })
+        .handled_by_others?.some((row) => row.kind === 'question' && row.item_id === itemId);
+    expect(handled()).toBe(true);
+    for (const status of ['done', 'canceled']) {
+      d.sql.prepare('UPDATE items SET status = ? WHERE id = ?').run(status, itemId);
+      expect(handled()).toBe(false);
+      expect(
+        d.row<{ answer: string; withdrawn_at: string | null }>(
+          'SELECT answer, withdrawn_at FROM questions WHERE id = ?',
+          questionId,
+        ),
+      ).toEqual({ answer: 'Option A', withdrawn_at: null });
+    }
   });
 });
