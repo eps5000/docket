@@ -1,0 +1,37 @@
+#!/usr/bin/env node
+'use strict';
+const fs = require('node:fs');
+const { createServer, request: httpRequest } = require('node:http');
+
+const spec = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
+const server = createServer((incoming, outgoing) => {
+  const prefix = '/' + spec.proxyKey;
+  if (typeof incoming.url !== 'string' || !incoming.url.startsWith(prefix + '/')) {
+    outgoing.writeHead(403).end();
+    return;
+  }
+  const path = incoming.url.slice(prefix.length);
+  const headers = {
+    ...incoming.headers,
+    host: `127.0.0.1:${spec.forwardPort}`,
+    'x-docket-gateway-key': spec.key,
+  };
+  const forwarded = httpRequest(
+    { host: '127.0.0.1', port: spec.forwardPort, path, method: incoming.method, headers },
+    (response) => {
+      outgoing.writeHead(response.statusCode, response.headers);
+      response.pipe(outgoing);
+    },
+  );
+  forwarded.on('error', () => {
+    if (!outgoing.headersSent) outgoing.writeHead(502);
+    outgoing.end();
+  });
+  incoming.on('aborted', () => forwarded.destroy());
+  outgoing.on('close', () => forwarded.destroy());
+  incoming.pipe(forwarded);
+});
+server.listen(0, '127.0.0.1', () => {
+  process.stdout.write(JSON.stringify({ port: server.address().port }) + '\n');
+});
+process.stdin.on('end', () => server.close());

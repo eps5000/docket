@@ -30,19 +30,34 @@ async function sshd(t) {
     await rm(root, { recursive: true, force: true });
   });
   await exec('docker', [
-    'run', '-d', '--name', name, '--mount', `type=bind,source=${root},target=/workspace`,
-    '--mount', `type=bind,source=${repo},target=/repo,readonly`,
-    '-e', `AUTHORIZED_KEY=${publicKey}`, '-p', '127.0.0.1::22', image,
+    'run',
+    '-d',
+    '--name',
+    name,
+    '--mount',
+    `type=bind,source=${root},target=/workspace`,
+    '--mount',
+    `type=bind,source=${repo},target=/repo,readonly`,
+    '-e',
+    `AUTHORIZED_KEY=${publicKey}`,
+    '-p',
+    '127.0.0.1::22',
+    image,
   ]);
   started = true;
   const published = (await exec('docker', ['port', name, '22/tcp'])).stdout.trim();
   const port = Number(published.match(/:(\d+)$/)?.[1]);
   assert.ok(port > 0);
   const config = join(root, 'ssh-config');
-  await writeFile(config, `Host docket-test\n  HostName 127.0.0.1\n  Port ${port}\n  User root\n  IdentityFile ${key.replace(/\\/g, '/')}\n  StrictHostKeyChecking no\n  UserKnownHostsFile ${join(root, 'known-hosts').replace(/\\/g, '/')}\n  BatchMode yes\n`);
+  await writeFile(
+    config,
+    `Host docket-test\n  HostName 127.0.0.1\n  Port ${port}\n  User root\n  IdentityFile ${key.replace(/\\/g, '/')}\n  StrictHostKeyChecking no\n  UserKnownHostsFile ${join(root, 'known-hosts').replace(/\\/g, '/')}\n  BatchMode yes\n`,
+  );
   for (let attempt = 0; attempt < 30; attempt++) {
     try {
-      await exec('ssh', ['-F', config, '-T', 'docket-test', 'node', '--version'], { timeout: 2000 });
+      await exec('ssh', ['-F', config, '-T', 'docket-test', 'node', '--version'], {
+        timeout: 2000,
+      });
       return { root, name, config };
     } catch {
       await new Promise((done) => setTimeout(done, 200));
@@ -64,66 +79,222 @@ test('SSH machine reports Node, git and ACP readiness, starts a worker at latest
   await exec('git', ['-C', checkout, 'add', '.']);
   await exec('git', ['-C', checkout, 'commit', '-m', 'latest']);
   await exec('git', ['-C', checkout, 'push', '-u', 'origin', 'main']);
-  const machine = { id: 'wm_ssh', kind: 'ssh', config: { target: 'docket-test', work_dir: '/workspace/workers' } };
-  const fakeAgent = { name: 'fake', command: 'node', args: ['/repo/tools/docket-chats/tests/fake-agent.mjs'], env: { FAKE_AGENT_EVENTS: '/workspace/agent-events.jsonl' } };
-  const adapter = createSshAdapter({ sshConfigPath: host.config, home: host.root, bridgePath: join(host.root, 'bridge.cjs'), baseUrl: 'http://127.0.0.1:7420', workerBranchOwner: 'eps5000' });
+  const machine = {
+    id: 'wm_ssh',
+    kind: 'ssh',
+    config: { target: 'docket-test', work_dir: '/workspace/workers' },
+  };
+  const fakeAgent = {
+    name: 'fake',
+    command: 'node',
+    args: ['/repo/tools/docket-chats/tests/fake-agent.mjs'],
+    env: { FAKE_AGENT_EVENTS: '/workspace/agent-events.jsonl' },
+  };
+  const adapter = createSshAdapter({
+    sshConfigPath: host.config,
+    home: host.root,
+    bridgePath: join(host.root, 'bridge.cjs'),
+    baseUrl: 'http://127.0.0.1:7420',
+    workerBranchOwner: 'eps5000',
+  });
+  t.after(() => adapter.close());
   const facts = await adapter.check({ machine, agents: [fakeAgent] });
+  t.diagnostic('machine check completed');
   assert.match(facts.node, /^v22\./);
   assert.match(facts.git, /^git version /);
   assert.equal(facts.agents.fake, 'ready');
   const dispatch = { id: 'dp_ssh_test', item_id: 'DKT-448', project_key: 'DKT' };
-  const workspace = { repository: '/workspace/origin.git', base_ref: 'origin/main', branch_hint: 'eps5000/dkt-448-ssh-gateway' };
+  const workspace = {
+    repository: '/workspace/origin.git',
+    base_ref: 'origin/main',
+    branch_hint: 'eps5000/dkt-448-ssh-gateway',
+  };
   const cwd = await adapter.prepare({ dispatch, workspace, machine });
+  t.diagnostic('remote worktree prepared');
   assert.equal(cwd, '/workspace/workers/dp_ssh_test');
-  assert.equal((await exec('ssh', ['-F', host.config, '-T', 'docket-test', 'cat', `${cwd}/marker.txt`])).stdout.trim(), 'latest main');
-  const agent = await adapter.start({ agentConfig: fakeAgent, cwd, dispatch, workspace, machine, onUpdate: () => {}, permissionPolicy: () => true });
+  assert.equal(
+    (
+      await exec('ssh', ['-F', host.config, '-T', 'docket-test', 'cat', `${cwd}/marker.txt`])
+    ).stdout.trim(),
+    'latest main',
+  );
+  const agent = await adapter.start({
+    agentConfig: fakeAgent,
+    cwd,
+    dispatch,
+    workspace,
+    machine,
+    onUpdate: () => {},
+    permissionPolicy: () => true,
+  });
   const session = await agent.newSession({ cwd, mcpServers: [] });
   await agent.prompt({ sessionId: session.sessionId, prompt: [{ type: 'text', text: 'test' }] });
   assert.equal(agent.alive(), true);
   await exec('docker', ['stop', host.name]);
-  for (let attempt = 0; attempt < 30 && agent.alive(); attempt++) await new Promise((done) => setTimeout(done, 100));
+  for (let attempt = 0; attempt < 30 && agent.alive(); attempt++)
+    await new Promise((done) => setTimeout(done, 100));
   assert.equal(agent.alive(), false);
   await adapter.teardown({ agent, dispatch, workspace, machine, cwd, reason: 'lost' });
 });
 
 test('remote bridge uses the keyed gateway and removes the private run credential at dispatch end', async (t) => {
   const host = await sshd(t);
+  const origin = join(host.root, 'origin.git');
+  const checkout = join(host.root, 'checkout');
+  await exec('git', ['init', '--bare', origin]);
+  await exec('git', ['init', '-b', 'main', checkout]);
+  await exec('git', ['-C', checkout, 'config', 'user.name', 'SSH Test']);
+  await exec('git', ['-C', checkout, 'config', 'user.email', 'ssh@example.invalid']);
+  await exec('git', ['-C', checkout, 'remote', 'add', 'origin', origin]);
+  await writeFile(join(checkout, 'marker.txt'), 'latest main');
+  await exec('git', ['-C', checkout, 'add', '.']);
+  await exec('git', ['-C', checkout, 'commit', '-m', 'latest']);
+  await exec('git', ['-C', checkout, 'push', '-u', 'origin', 'main']);
   const source = await readFile(resolve('server/src/domain/mcp-client-script.ts'), 'utf8');
-  const compiled = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ESNext } }).outputText;
-  const generated = await import(`data:text/javascript;base64,${Buffer.from(compiled).toString('base64')}`);
+  const compiled = ts.transpileModule(source, {
+    compilerOptions: { module: ts.ModuleKind.ESNext },
+  }).outputText;
+  const generated = await import(
+    `data:text/javascript;base64,${Buffer.from(compiled).toString('base64')}`
+  );
   const bridgePath = join(host.root, 'bridge.cjs');
   await writeFile(bridgePath, generated.mcpClientScript());
   const requests = [];
   const docket = createServer(async (req, res) => {
     requests.push({ path: req.url, method: req.method });
-    res.writeHead(200, { 'content-type': 'application/json', 'mcp-session-id': 'remote-test-session' });
+    res.writeHead(200, {
+      'content-type': 'application/json',
+      'mcp-session-id': 'remote-test-session',
+    });
     if (req.method === 'GET') return res.end('data: {}\n\n');
     const chunks = [];
     for await (const chunk of req) chunks.push(chunk);
     const rpc = JSON.parse(Buffer.concat(chunks).toString());
     const name = rpc.params?.name;
-    const result = rpc.method === 'initialize' ? { protocolVersion: '2025-03-26' } : name === 'whoami' ? { structuredContent: { session_id: 'remote-test-session' } } : name === 'claim_lead' ? { structuredContent: { run_id: 'run_ssh_test' }, _meta: { 'docket/run_resume_token': 'a'.repeat(43) } } : { structuredContent: { ok: true } };
+    if (name) requests.push({ tool: name, session: req.headers['mcp-session-id'] });
+    const result =
+      rpc.method === 'initialize'
+        ? { protocolVersion: '2025-03-26' }
+        : name === 'whoami'
+          ? { structuredContent: { session_id: 'remote-test-session' } }
+          : name === 'claim_lead'
+            ? {
+                structuredContent: { run_id: 'run_ssh_test' },
+                _meta: { 'docket/run_resume_token': 'a'.repeat(43) },
+              }
+            : name === 'get_context'
+              ? { structuredContent: { context: { item: { id: 'DKT-448' } } } }
+              : { structuredContent: { ok: true } };
     res.end(JSON.stringify({ jsonrpc: '2.0', id: rpc.id, result }));
   });
   docket.listen(0, '127.0.0.1');
   await once(docket, 'listening');
   t.after(() => docket.close());
-  const machine = { id: 'wm_ssh', kind: 'ssh', config: { target: 'docket-test', work_dir: '/workspace/workers' } };
-  const adapter = createSshAdapter({ sshConfigPath: host.config, home: host.root, bridgePath, baseUrl: `http://127.0.0.1:${docket.address().port}` });
+  const machine = {
+    id: 'wm_ssh',
+    kind: 'ssh',
+    config: { target: 'docket-test', work_dir: '/workspace/workers' },
+  };
+  const adapter = createSshAdapter({
+    sshConfigPath: host.config,
+    home: host.root,
+    bridgePath,
+    baseUrl: `http://127.0.0.1:${docket.address().port}`,
+  });
+  t.after(() => adapter.close());
   const dispatch = { id: 'dp_bridge_test', item_id: 'DKT-448', project_key: 'DKT' };
-  const bridge = await adapter.openBridge({ dispatch, machine, worktree: '/workspace/workers/dp_bridge_test', runHome: '/workspace/workers/dp_bridge_test/.docket-runner' });
+  const workspace = {
+    repository: '/workspace/origin.git',
+    base_ref: 'origin/main',
+    branch_hint: 'eps5000/dkt-448-ssh-gateway',
+  };
+  const cwd = await adapter.prepare({ dispatch, workspace, machine });
+  const bridge = await adapter.openBridge({
+    dispatch,
+    machine,
+    worktree: cwd,
+    runHome: '/workspace/workers/.docket-runner/dp_bridge_test',
+  });
+  t.diagnostic('remote bridge opened');
   t.after(() => bridge.close());
   assert.equal(bridge.mcpServer.name, 'docket');
   assert.equal(bridge.gatewayAddress.host, '127.0.0.1');
-  assert.equal((await exec('ssh', ['-F', host.config, '-T', 'docket-test', 'node', '-e', `fetch('http://127.0.0.1:${bridge.remoteForwardPort}/mcp').then(r=>console.log(r.status))`])).stdout.trim(), '403');
+  assert.equal(
+    (
+      await exec('ssh', [
+        '-F',
+        host.config,
+        '-T',
+        'docket-test',
+        `node -e "fetch('http://127.0.0.1:${bridge.remoteForwardPort}/mcp').then(r=>console.log(r.status))"`,
+      ])
+    ).stdout.trim(),
+    '403',
+  );
+  assert.equal(
+    (
+      await exec('ssh', [
+        '-F',
+        host.config,
+        '-T',
+        'docket-test',
+        `node -e "fetch('http://127.0.0.1:${bridge.remoteProxyPort}/mcp').then(r=>console.log(r.status))"`,
+      ])
+    ).stdout.trim(),
+    '403',
+  );
   // The fake ACP test agent starts the returned MCP entry. Its control port must
   // answer on the same bridge session, never a second Docket session.
-  const agent = await adapter.start({ agentConfig: { name: 'fake', command: 'node', args: ['/repo/tools/docket-chats/tests/fake-agent.mjs'], env: { FAKE_AGENT_EVENTS: '/workspace/agent-events.jsonl', FAKE_ACP_CONNECT_MCP: '1' } }, cwd: '/workspace/workers/dp_bridge_test', dispatch, machine, onUpdate: () => {}, permissionPolicy: () => true });
+  const agent = await adapter.start({
+    agentConfig: {
+      name: 'fake',
+      command: 'node',
+      args: ['/repo/tools/docket-chats/tests/fake-agent.mjs'],
+      env: {
+        FAKE_AGENT_EVENTS: '/workspace/agent-events.jsonl',
+        FAKE_ACP_CONNECT_MCP: '1',
+        FAKE_ACP_WORKER_JOURNEY: '1',
+        FAKE_ACP_RUN_ID: 'run_ssh_test',
+      },
+    },
+    cwd,
+    dispatch,
+    machine,
+    onUpdate: () => {},
+    permissionPolicy: () => true,
+  });
+  t.diagnostic('remote ACP initialized');
   t.after(() => agent.close());
-  await agent.newSession({ cwd: '/workspace/workers/dp_bridge_test', mcpServers: [bridge.mcpServer] });
+  const session = await agent.newSession({ cwd, mcpServers: [bridge.mcpServer] });
   await bridge.ready();
-  assert.equal((await bridge.call('claim_lead', { id: 'DKT-448', agent_label: 'dkt-448-implementer' })).run_id, 'run_ssh_test');
+  assert.equal(
+    (await bridge.call('claim_lead', { id: 'DKT-448', agent_label: 'dkt-448-implementer' })).run_id,
+    'run_ssh_test',
+  );
   assert.ok(requests.some((request) => request.path === '/mcp'));
+  assert.equal(await bridge.hasCredential('run_ssh_test'), true);
+  await agent.prompt({
+    sessionId: session.sessionId,
+    prompt: [{ type: 'text', text: 'finish ticket' }],
+  });
+  assert.ok(
+    requests.some(
+      (request) => request.tool === 'get_context' && request.session === 'remote-test-session',
+    ),
+  );
+  assert.ok(
+    requests.some(
+      (request) => request.tool === 'finish_run' && request.session === 'remote-test-session',
+    ),
+  );
+  assert.equal(
+    (
+      await exec('git', ['--git-dir', origin, 'show', 'eps5000/dkt-448-ssh-gateway:agent.txt'])
+    ).stdout.trim(),
+    'remote worker finished',
+  );
+  assert.equal(await bridge.hasCredential('run_ssh_test'), false);
+  await bridge.call('claim_lead', { id: 'DKT-448', agent_label: 'dkt-448-implementer' });
   assert.equal(await bridge.hasCredential('run_ssh_test'), true);
   await agent.close();
   await bridge.close();

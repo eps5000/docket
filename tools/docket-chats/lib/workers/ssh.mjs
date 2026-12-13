@@ -1,18 +1,475 @@
-// RED baseline: SSH placement is not available yet.
-export function createSshAdapter() {
+import { spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
+import { dirname, join } from 'node:path';
+import { once } from 'node:events';
+import { startAgent } from '../acp-client.mjs';
+import { createGateway } from './gateway.mjs';
+
+const here = dirname(fileURLToPath(import.meta.url));
+const safeAlias = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+const safeId = /^dp_[A-Za-z0-9_]+$/;
+const safeRef = /^origin\/[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$/;
+const safeBranch = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$/;
+const pause = (ms) => new Promise((done) => setTimeout(done, ms));
+
+function placement(machine) {
+  const target = machine?.config?.target;
+  const workDir = machine?.config?.work_dir;
+  if (
+    !safeAlias.test(target || '') ||
+    !workDir?.startsWith('/') ||
+    workDir === '/' ||
+    workDir.includes('..') ||
+    /[\r\n\0]/.test(workDir)
+  )
+    throw new Error('SSH machine needs a safe config alias and absolute work_dir');
+  return { target, workDir: workDir.replace(/\/+$/, '') };
+}
+
+function quote(value) {
+  if (typeof value !== 'string' || /[\r\n\0]/.test(value)) throw new Error('Invalid SSH argument');
+  return `'${value.replace(/'/g, `'\\''`)}'`;
+}
+
+function sshArgs(config, machine, command, reverse) {
+  const { target } = placement(machine);
+  return [
+    '-T',
+    '-o',
+    'BatchMode=yes',
+    '-o',
+    'ConnectTimeout=10',
+    ...(config.sshConfigPath ? ['-F', config.sshConfigPath] : []),
+    ...(reverse ? ['-o', 'ExitOnForwardFailure=yes', '-R', reverse] : []),
+    '--',
+    target,
+    command,
+  ];
+}
+
+function remoteCommand(config, machine, source, payload = {}, timeout = 30_000) {
+  const args = sshArgs(config, machine, 'node -');
+  const input = `const payload=JSON.parse(Buffer.from('${Buffer.from(JSON.stringify(payload)).toString('base64')}','base64'));\n(async()=>{${source}\n})().catch(()=>{process.exitCode=1});\n`;
+  return new Promise((resolve, reject) => {
+    const child = spawn('ssh', args, { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
+    let stdout = '';
+    const timer = setTimeout(() => child.kill(), timeout);
+    child.stdout.on('data', (chunk) => {
+      stdout += chunk;
+      if (stdout.length > 65_536) child.kill();
+    });
+    child.stderr.resume();
+    child.once('error', reject);
+    child.once('exit', (code) => {
+      clearTimeout(timer);
+      if (code === 0) resolve(stdout.trim());
+      else
+        reject(
+          Object.assign(new Error('SSH machine command failed'), {
+            code: 'ssh_unavailable',
+          }),
+        );
+    });
+    child.stdin.on('error', () => {});
+    child.stdin.end(input);
+  });
+}
+
+async function remoteJson(config, machine, source, payload, timeout) {
+  return JSON.parse(await remoteCommand(config, machine, source, payload, timeout));
+}
+
+function privateDir(machine, dispatch) {
+  const { workDir } = placement(machine);
+  if (!safeId.test(dispatch?.id || '')) throw new Error('Invalid SSH dispatch');
+  return `${workDir}/.docket-runner/${dispatch.id}`;
+}
+
+async function installFiles(config, machine, dispatch, files) {
+  const folder = privateDir(machine, dispatch);
+  await remoteCommand(
+    config,
+    machine,
+    `
+    const fs=require('node:fs');const path=require('node:path').posix;
+    let current='/';for(const segment of payload.folder.split('/').filter(Boolean)){
+      current=path.join(current,segment);
+      if(fs.existsSync(current)&&fs.lstatSync(current).isSymbolicLink())throw Error('symlink');
+    }
+    fs.mkdirSync(payload.folder,{recursive:true,mode:0o700});
+    fs.chmodSync(payload.folder,0o700);
+    for(const [name,content] of Object.entries(payload.files)){
+      const file=payload.folder+'/'+name;
+      if(fs.existsSync(file)&&fs.lstatSync(file).isSymbolicLink())throw Error('symlink');
+      fs.writeFileSync(file,content,{mode:0o600});fs.chmodSync(file,0o600);
+    }
+    process.stdout.write('ok');
+  `,
+    { folder, files },
+  );
+  return folder;
+}
+
+async function checkPermission(config, machine, cwd, params) {
+  const call = params?.toolCall;
+  if (
+    !call ||
+    ![
+      'read',
+      'search',
+      'think',
+      'edit',
+      'delete',
+      'move',
+      'execute',
+      'fetch',
+      'switch_mode',
+    ].includes(call.kind)
+  )
+    return false;
+  const paths = Array.isArray(call.locations) ? call.locations.map((x) => x.path) : [];
+  if (call.kind === 'execute' && call.rawInput?.cwd) paths.push(call.rawInput.cwd);
+  if (!paths.length) return call.kind === 'execute';
+  if (
+    paths.some(
+      (path) => typeof path !== 'string' || !path.startsWith('/') || path.split('/').includes('..'),
+    )
+  )
+    return false;
+  try {
+    return (
+      (await remoteJson(
+        config,
+        machine,
+        `
+      const fs=require('node:fs');const path=require('node:path').posix;
+      const root=path.resolve(payload.cwd);
+      const inside=(target)=>{const full=path.resolve(target);if(full!==root&&!full.startsWith(root+'/'))return false;
+        let current='/';for(const part of full.slice(1).split('/').filter(Boolean)){
+          current=path.join(current,part);try{if(fs.lstatSync(current).isSymbolicLink())return false;}
+          catch(e){if(e.code==='ENOENT')break;return false;}}
+        return true;};
+      process.stdout.write(JSON.stringify(payload.paths.every(inside)));
+    `,
+        { cwd, paths },
+      )) === true
+    );
+  } catch {
+    return false;
+  }
+}
+
+export function createSshAdapter(config) {
+  const gateway = createGateway({ baseUrl: config.baseUrl || 'http://127.0.0.1:7420' });
+  const bridges = new Map();
   return {
-    async check() {
-      throw new Error('SSH machine check is unavailable');
+    async check({ machine, agents = [] }) {
+      const versions = await remoteJson(
+        config,
+        machine,
+        `
+        const cp=require('node:child_process');
+        const run=(cmd,args)=>cp.execFileSync(cmd,args,{encoding:'utf8',timeout:10000}).trim();
+        process.stdout.write(JSON.stringify({node:run('node',['--version']),git:run('git',['--version'])}));
+      `,
+      );
+      const states = {};
+      for (const agent of agents) {
+        const probe = { id: `dp_check_${randomUUID().replace(/-/g, '')}` };
+        let started;
+        try {
+          if (!agent?.name || !agent?.command || !Array.isArray(agent.args || [])) throw Error();
+          const folder = await installFiles(config, machine, probe, {
+            'remote-agent.cjs': await readFile(join(here, 'remote-agent.cjs'), 'utf8'),
+            'agent.json': JSON.stringify({
+              command: agent.command,
+              args: agent.args || [],
+              env: agent.env || {},
+              cwd: placement(machine).workDir,
+            }),
+          });
+          started = await startAgent(
+            {
+              command: 'ssh',
+              args: sshArgs(
+                config,
+                machine,
+                `node ${quote(folder + '/remote-agent.cjs')} ${quote(folder + '/agent.json')}`,
+              ),
+            },
+            config.repository || config.home || process.cwd(),
+            () => {},
+          );
+          states[agent.name] = 'ready';
+        } catch {
+          states[agent.name] = 'unavailable';
+        } finally {
+          await started?.close().catch(() => {});
+          await remoteCommand(
+            config,
+            machine,
+            `
+            const fs=require('node:fs');fs.rmSync(payload.folder,{recursive:true,force:true});process.stdout.write('ok');
+          `,
+            { folder: privateDir(machine, probe) },
+          ).catch(() => {});
+        }
+      }
+      return { ...versions, agents: states };
     },
-    async prepare() {
-      throw new Error('SSH worktree is unavailable');
+    async prepare({ dispatch, workspace, machine }) {
+      const { workDir } = placement(machine);
+      const branch = workspace?.branch_hint?.replace('<owner>', config.workerBranchOwner || '');
+      if (
+        !safeRef.test(workspace?.base_ref || '') ||
+        workspace.base_ref.includes('..') ||
+        !safeBranch.test(branch || '') ||
+        branch.includes('..') ||
+        branch.includes('//') ||
+        !workspace?.repository ||
+        workspace.repository.startsWith('-') ||
+        /[\r\n\0]/.test(workspace.repository)
+      )
+        throw new Error('SSH worker repository or branch is invalid');
+      const cwd = `${workDir}/${dispatch.id}`;
+      await remoteCommand(
+        config,
+        machine,
+        `
+        const fs=require('node:fs');const cp=require('node:child_process');
+        const git=(args)=>cp.execFileSync('git',args,{encoding:'utf8',timeout:30000}).trim();
+        fs.mkdirSync(payload.workDir,{recursive:true,mode:0o700});
+        const fresh=!fs.existsSync(payload.cwd+'/.git');
+        if(fresh)git(['clone','--no-checkout','--',payload.repository,payload.cwd]);
+        const origin=git(['-C',payload.cwd,'remote','get-url','origin']);
+        if(origin!==payload.repository)throw Error('repository mismatch');
+        git(['-C',payload.cwd,'fetch','origin',payload.base]);
+        const current=git(['-C',payload.cwd,'branch','--show-current']);
+        if(!fresh&&current&&current!==payload.branch)throw Error('branch mismatch');
+        if(fresh){git(['-C',payload.cwd,'switch','-c',payload.branch,'origin/'+payload.base]);}
+        else if(!current){
+          const existing=git(['-C',payload.cwd,'branch','--list',payload.branch]);
+          git(['-C',payload.cwd,'switch',...(existing?[]:['-c']),payload.branch,...(existing?[]:['origin/'+payload.base])]);
+        }
+        const dirty=git(['-C',payload.cwd,'status','--porcelain']);
+        if(!dirty){try{git(['-C',payload.cwd,'merge','--ff-only','origin/'+payload.base]);}catch{}}
+        process.stdout.write(payload.cwd);
+      `,
+        {
+          workDir,
+          cwd,
+          repository: workspace.repository,
+          base: workspace.base_ref.slice(7),
+          branch,
+        },
+      );
+      await installFiles(config, machine, dispatch, {
+        'remote-agent.cjs': await readFile(join(here, 'remote-agent.cjs'), 'utf8'),
+      });
+      return cwd;
     },
-    async openBridge() {
-      throw new Error('SSH worker bridge is unavailable');
+    async openBridge({ dispatch, machine }) {
+      const { target } = placement(machine);
+      const folder = privateDir(machine, dispatch);
+      const gate = await gateway.open({ dispatchId: dispatch.id });
+      let tunnel;
+      try {
+        const forwardPort = Number(
+          await remoteCommand(
+            config,
+            machine,
+            `
+          const net=require('node:net');const server=net.createServer();
+          server.listen(0,'127.0.0.1',()=>{const port=server.address().port;server.close(()=>process.stdout.write(String(port)));});
+        `,
+          ),
+        );
+        if (!Number.isInteger(forwardPort) || forwardPort < 1)
+          throw new Error('Remote forward port unavailable');
+        const proxyKey = randomUUID().replace(/-/g, '') + randomUUID().replace(/-/g, '');
+        await installFiles(config, machine, dispatch, {
+          'remote-proxy.cjs': await readFile(join(here, 'remote-proxy.cjs'), 'utf8'),
+          'mcp-stdio.cjs': await readFile(join(here, '../mcp-stdio.cjs'), 'utf8'),
+          'docket-mcp.cjs': await readFile(config.bridgePath, 'utf8'),
+          'proxy.json': JSON.stringify({ forwardPort, key: gate.key, proxyKey }),
+        });
+        tunnel = spawn(
+          'ssh',
+          sshArgs(
+            config,
+            machine,
+            `node ${quote(folder + '/remote-proxy.cjs')} ${quote(folder + '/proxy.json')}`,
+            `127.0.0.1:${forwardPort}:127.0.0.1:${gate.address.port}`,
+          ),
+          { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true },
+        );
+        const ready = await Promise.race([
+          new Promise((resolve, reject) => {
+            let line = '';
+            tunnel.stdout.on('data', (chunk) => {
+              line += chunk;
+              if (line.includes('\n')) {
+                try {
+                  resolve(JSON.parse(line.slice(0, line.indexOf('\n'))));
+                } catch {
+                  reject(new Error('Remote gateway readiness invalid'));
+                }
+              }
+            });
+            tunnel.once('error', reject);
+            tunnel.once('exit', () => reject(new Error('SSH gateway tunnel exited')));
+          }),
+          pause(15_000).then(() => {
+            throw new Error('SSH gateway tunnel did not become ready');
+          }),
+        ]);
+        if (!Number.isInteger(ready.port)) throw new Error('Remote gateway port unavailable');
+        let sessionId = null;
+        let closed = false;
+        const sessionFile = folder + '/session.json';
+        const mcpServer = {
+          name: 'docket',
+          command: 'node',
+          args: [folder + '/mcp-stdio.cjs'],
+          env: [
+            { name: 'DOCKET_CHATS_BRIDGE_PATH', value: folder + '/docket-mcp.cjs' },
+            { name: 'DOCKET_CHATS_SESSION_FILE', value: sessionFile },
+            { name: 'DOCKET_CHATS_WORKER', value: '1' },
+            { name: 'DOCKET_CLIENT', value: 'docket-worker' },
+            { name: 'DOCKET_URL', value: `http://127.0.0.1:${ready.port}/${proxyKey}` },
+            { name: 'DOCKET_RESUME_DIR', value: folder + '/resume' },
+          ],
+        };
+        const bridge = {
+          mcpServer,
+          gatewayAddress: gate.address,
+          remoteForwardPort: forwardPort,
+          remoteProxyPort: ready.port,
+          get sessionId() {
+            return sessionId;
+          },
+          async ready() {
+            for (let attempt = 0; attempt < 50; attempt++) {
+              const state = await remoteJson(
+                config,
+                machine,
+                `
+                const fs=require('node:fs');let value={};
+                try{value=JSON.parse(fs.readFileSync(payload.file,'utf8'));}catch{}
+                process.stdout.write(JSON.stringify(value));
+              `,
+                { file: sessionFile },
+              );
+              if (state.session_id) {
+                sessionId = state.session_id;
+                return sessionId;
+              }
+              await pause(100);
+            }
+            throw new Error('Remote MCP bridge did not start');
+          },
+          async call(name, args) {
+            const result = await remoteJson(
+              config,
+              machine,
+              `
+              const fs=require('node:fs');
+              const session=JSON.parse(fs.readFileSync(payload.file,'utf8'));
+              const response=await fetch('http://127.0.0.1:'+session.control_port,{
+                method:'POST',headers:{authorization:'Bearer '+session.control_token,'content-type':'application/json'},
+                body:JSON.stringify({name:payload.name,args:payload.args})});
+              if(!response.ok)throw Error('control refused');
+              process.stdout.write(JSON.stringify(await response.json()));
+            `,
+              { file: sessionFile, name, args },
+            );
+            if (result.isError || result.structuredContent?.code)
+              throw new Error(`Remote Docket ${name} refused`);
+            return result.structuredContent;
+          },
+          async hasCredential(runId) {
+            return remoteJson(
+              config,
+              machine,
+              `
+              const fs=require('node:fs');const path=require('node:path');
+              let found=false;const visit=(p)=>{if(!fs.existsSync(p))return;for(const name of fs.readdirSync(p)){
+                const child=path.join(p,name);if(fs.statSync(child).isDirectory())visit(child);else if(name===payload.run+'.json')found=true;}};
+              visit(payload.folder);process.stdout.write(JSON.stringify(found));
+            `,
+              { folder: folder + '/resume', run: runId },
+            );
+          },
+          async close() {
+            if (closed) return;
+            closed = true;
+            bridges.delete(dispatch.id);
+            await gate.close();
+            tunnel.stdin.end();
+            tunnel.kill();
+            if (tunnel.exitCode === null) await Promise.race([once(tunnel, 'exit'), pause(2000)]);
+            await remoteCommand(
+              config,
+              machine,
+              `
+              const fs=require('node:fs');fs.rmSync(payload.folder,{recursive:true,force:true});process.stdout.write('ok');
+            `,
+              { folder },
+            );
+          },
+        };
+        bridges.set(dispatch.id, bridge);
+        return bridge;
+      } catch (error) {
+        tunnel?.kill();
+        await gate.close();
+        await remoteCommand(
+          config,
+          machine,
+          `
+          const fs=require('node:fs');fs.rmSync(payload.folder,{recursive:true,force:true});process.stdout.write('ok');
+        `,
+          { folder },
+        ).catch(() => {});
+        throw error;
+      }
     },
-    async start() {
-      throw new Error('SSH ACP agent is unavailable');
+    async start({ agentConfig, cwd, dispatch, machine, onUpdate }) {
+      const folder = privateDir(machine, dispatch);
+      if (!agentConfig?.command || !Array.isArray(agentConfig.args || []))
+        throw new Error('Invalid SSH ACP command');
+      await installFiles(config, machine, dispatch, {
+        'agent.json': JSON.stringify({
+          command: agentConfig.command,
+          args: agentConfig.args || [],
+          env: agentConfig.env || {},
+          cwd,
+        }),
+        'remote-agent.cjs': await readFile(join(here, 'remote-agent.cjs'), 'utf8'),
+      });
+      return startAgent(
+        {
+          command: 'ssh',
+          args: sshArgs(
+            config,
+            machine,
+            `node ${quote(folder + '/remote-agent.cjs')} ${quote(folder + '/agent.json')}`,
+          ),
+        },
+        config.repository || config.home || process.cwd(),
+        onUpdate,
+        (params) => checkPermission(config, machine, cwd, params),
+      );
     },
-    async teardown() {},
+    async teardown({ agent, dispatch, machine }) {
+      try {
+        await agent?.close();
+      } finally {
+        await bridges.get(dispatch.id)?.close();
+      }
+    },
+    close: () => gateway.close(),
   };
 }

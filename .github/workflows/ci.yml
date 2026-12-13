@@ -85,6 +85,9 @@ jobs:
       - name: Chat runner fake ACP and POSIX launcher tests
         run: node --test tools/docket-chats/tests/*.test.mjs
 
+      - name: SSH worker gateway with disposable sshd
+        run: node --test tools/docket-chats/tests/workers-ssh.integration.mjs
+
       - name: Lint
         run: |
           pnpm -r lint
