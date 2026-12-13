@@ -23,7 +23,6 @@
 import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 import type { Locator, Page } from '@playwright/test';
-import { CSRF_COOKIE_HINT_HEADER_NAME } from '@docket/shared';
 import { baseURL } from './container';
 import {
   connectAgent,
@@ -90,7 +89,7 @@ async function owner(page: Page, method: 'GET' | 'POST', path: string, data?: un
   // The server names its scoped CSRF cookie in the response header.
   const bootstrap = await page.request.get('/api/bootstrap');
   expect(bootstrap.ok()).toBe(true);
-  const cookieName = bootstrap.headers()[CSRF_COOKIE_HINT_HEADER_NAME.toLowerCase()];
+  const cookieName = bootstrap.headers()['x-docket-csrf-cookie'];
   expect(cookieName).toBeTruthy();
   const csrf = (await page.context().cookies()).find((c) => c.name === cookieName)?.value ?? '';
   const r = await page.request.fetch(path, {
