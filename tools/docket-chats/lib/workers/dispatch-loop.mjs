@@ -61,6 +61,8 @@ export function createDispatchLoop(options) {
       pendingWakeMessages: entry.pendingWakeMessages || [],
       messageReadPending: Boolean(entry.messageReadPending),
       wakePending: Boolean(entry.wakePending),
+      wakePauseRetries: entry.wakePauseRetries || 0,
+      wakeRetryAfter: entry.wakeRetryAfter || 0,
       pendingEnd: entry.pendingEnd || null,
     });
   }
@@ -148,11 +150,13 @@ export function createDispatchLoop(options) {
       entry.delivering
     )
       return;
+    const agent = entry.agent;
+    const sessionId = entry.acpSessionId;
     entry.delivering = true;
     try {
       const messages = rememberWakeMessages(entry, await queuedMessages(entry));
       for (const message of messages) {
-        if (!entry.agent || !entry.agent.alive() || entry.pendingEnd) break;
+        if (entry.agent !== agent || !agent.alive() || entry.pendingEnd) break;
         if ((entry.messageReceipts || []).includes(message.id)) {
           try {
             await acknowledgeMessages(entry, [message]);
@@ -165,9 +169,9 @@ export function createDispatchLoop(options) {
         markMessagesPrompted(entry, [message]);
         let failed = false;
         entry.turnRunning = true;
-        entry.prompt = entry.agent
+        entry.prompt = agent
           .prompt({
-            sessionId: entry.acpSessionId,
+            sessionId,
             prompt: [{ type: 'text', text: message.body }],
           })
           .catch(() => {
@@ -371,7 +375,14 @@ export function createDispatchLoop(options) {
     entry.acpSessionId = created.sessionId;
     await bridge.ready?.();
     if (resuming) {
-      await bridge.call('heartbeat', { run_id: entry.runId });
+      const resumed = await bridge.call('heartbeat', { run_id: entry.runId });
+      if (resumed?.run_state === 'parked') {
+        const error = new Error('Worker run remains parked');
+        error.code = 'run_parked';
+        throw error;
+      }
+      entry.wakePauseRetries = 0;
+      entry.wakeRetryAfter = 0;
     }
     if (!entry.runId) {
       const claim = await bridge.call('claim_lead', {
@@ -623,10 +634,15 @@ export function createDispatchLoop(options) {
     starts.add(starting);
     try {
       await starting;
-    } catch {
+    } catch (error) {
       await teardown(entry, 'wake retry').catch(() => {});
       entry.status = 'parked';
       entry.wakePending = true;
+      if (error.code === 'run_parked') {
+        entry.wakePauseRetries = (entry.wakePauseRetries || 0) + 1;
+        entry.wakeRetryAfter =
+          clock.now() + Math.min(60_000 * 2 ** (entry.wakePauseRetries - 1), 15 * 60_000);
+      }
       persist(entry);
       await reportState(entry, 'parked', 'Wake retry pending').catch(() => {});
       log('worker wake failed');
@@ -719,6 +735,7 @@ export function createDispatchLoop(options) {
         }
       }
       if (!entry.wakePending) continue;
+      if (clock.now() < (entry.wakeRetryAfter || 0)) continue;
       try {
         const observed = await runState(entry);
         if (terminal.has(observed))
