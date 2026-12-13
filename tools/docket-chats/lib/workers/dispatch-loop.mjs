@@ -4,11 +4,10 @@ import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
 import { createBridge } from '../bridge.mjs';
 import { hostCapabilityPath } from '../docket.mjs';
-import { allowsPermission } from '../permissions.mjs';
-import { createMachines } from './machines.mjs';
+import { createMachines, workerPermission } from './machines.mjs';
 
-const require = createRequire(import.meta.url);
 const terminal = new Set(['finished', 'failed', 'interrupted', 'ended']);
+const require = createRequire(import.meta.url);
 const safeId = /^dp_[A-Za-z0-9_]+$/;
 const clockDefault = { now: () => Date.now() };
 
@@ -27,8 +26,8 @@ export function createDispatchLoop(options) {
   const agents = new Map(options.agents.map((agent) => [agent.name, agent]));
   const active = new Map();
   const log = options.log || (() => {});
-  let coordinatorSession = null;
-  let coordinatorStream = null;
+  const starts = new Set();
+  let beating = null;
   let closed = false;
 
   async function capability() {
@@ -86,66 +85,68 @@ export function createDispatchLoop(options) {
     }
     return result.structuredContent;
   }
-  async function sessionId() {
-    if (!coordinatorSession) {
-      coordinatorSession = (await callMcp('whoami', {}))?.session_id;
-      if (!coordinatorSession) throw new Error('Docket runner MCP session unavailable');
-      if (!options.mcp) {
-        const controller = new AbortController();
-        const response = await fetchImpl(root + '/mcp', {
-          method: 'GET',
-          headers: {
-            accept: 'text/event-stream',
-            'mcp-session-id': coordinatorSession,
-            ...(process.env.DOCKET_TOKEN
-              ? { authorization: `Bearer ${process.env.DOCKET_TOKEN}` }
-              : {}),
-          },
-          signal: controller.signal,
-        });
-        if (!response.ok || !response.body) {
-          controller.abort();
-          coordinatorSession = null;
-          throw new Error('Docket runner MCP stream unavailable');
-        }
-        coordinatorStream = controller;
-      }
-    }
-    return coordinatorSession;
-  }
-  async function teardown(entry) {
-    if (!entry.agent && !entry.bridge) return;
+  async function teardown(entry, reason) {
+    if (!entry.adapter || entry.tearingDown) return;
+    entry.tearingDown = true;
     const agent = entry.agent;
     const bridge = entry.bridge;
     entry.agent = null;
     entry.bridge = null;
     entry.turnRunning = false;
-    await entry.adapter.teardown({ agent, bridge });
+    await entry.adapter.teardown({
+      agent,
+      bridge,
+      reason,
+      machine: entry.machine,
+      dispatch: entry.dispatch,
+      workspace: entry.workspace,
+      cwd: entry.cwd,
+    });
   }
   async function end(entry, outcome, reason) {
-    await reportState(entry, 'ending', reason);
-    await teardown(entry);
-    await request(
-      path(entry.id, 'end'),
-      {
-        idempotency_key: key(),
-        outcome,
-        reason,
-        observed_at: new Date(clock.now()).toISOString(),
-      },
-      entry.lease,
-    );
-    active.delete(entry.id);
-    log('worker ended');
+    try {
+      if (outcome === 'failed' && entry.runId && entry.bridge) {
+        try {
+          await entry.bridge.call('release_lead', {
+            id: entry.dispatch.item_id,
+            run_id: entry.runId,
+            reason,
+          });
+        } catch {
+          log('worker release failed');
+        }
+      }
+      try {
+        await reportState(entry, 'ending', reason);
+      } finally {
+        try {
+          await teardown(entry, outcome);
+        } finally {
+          await request(
+            path(entry.id, 'end'),
+            {
+              idempotency_key: key(),
+              outcome,
+              reason,
+              observed_at: new Date(clock.now()).toISOString(),
+            },
+            entry.lease,
+          );
+        }
+      }
+    } finally {
+      active.delete(entry.id);
+      log('worker ended');
+    }
   }
   function observe(entry, session, update) {
     if (session !== entry.acpSessionId) return;
     if (update.text) {
-      entry.lastOutput = (entry.lastOutput + update.text).slice(-32 * 1024);
+      entry.lastOutput = (entry.lastOutput + update.text).slice(-8 * 1024);
       entry.lastOutputAt = new Date(clock.now()).toISOString();
     }
   }
-  async function launch(entry, resume = false) {
+  async function launch(entry) {
     const agentConfig = agents.get(entry.dispatch.agent);
     if (!agentConfig) throw new Error('Selected worker agent is not configured');
     entry.adapter = machines[entry.machine.kind];
@@ -153,6 +154,7 @@ export function createDispatchLoop(options) {
     const cwd = await entry.adapter.prepare({
       dispatch: entry.dispatch,
       workspace: entry.workspace,
+      machine: entry.machine,
     });
     entry.cwd = cwd;
     entry.branch = entry.workspace.branch_hint?.replace('<owner>', options.workerBranchOwner || '');
@@ -172,22 +174,27 @@ export function createDispatchLoop(options) {
     const agent = await entry.adapter.start({
       agentConfig,
       cwd,
+      machine: entry.machine,
+      dispatch: entry.dispatch,
+      workspace: entry.workspace,
       onUpdate: (id, update) => observe(entry, id, update),
-      permissionPolicy: (params, rootPath) => allowsPermission('full', params, rootPath),
+      permissionPolicy: (params, rootPath) => workerPermission(params, rootPath, cwd),
     });
     entry.agent = agent;
+    if (closed) {
+      await teardown(entry, 'closing');
+      return;
+    }
     const created = await agent.newSession({ cwd, mcpServers: [bridge.mcpServer] });
     entry.acpSessionId = created.sessionId;
     await bridge.ready?.();
-    if (resume) {
-      await callMcp('heartbeat', { run_id: entry.runId });
-    } else if (!entry.runId) {
-      const claim = await callMcp('claim_lead', {
+    if (!entry.runId) {
+      const claim = await bridge.call('claim_lead', {
         id: entry.dispatch.item_id,
-        agent_label: `${entry.dispatch.item_id.toLowerCase()}-implementer`,
+        agent_label: `${entry.dispatch.item_id.toLowerCase()}-${entry.dispatch.role}`,
         branch: entry.branch,
         workspace: { path: cwd, branch: entry.branch, base_ref: entry.workspace.base_ref },
-        orchestrator: { name: 'docket', dispatch_id: entry.id, session_id: await sessionId() },
+        orchestrator: { name: 'docket', dispatch_id: entry.id, session_id: bridge.sessionId },
         brief,
       });
       entry.runId = claim?.run_id;
@@ -205,10 +212,8 @@ export function createDispatchLoop(options) {
       },
       entry.lease,
     );
-    await reportState(entry, 'working', resume ? 'Run resumed' : 'Agent started');
-    const prompt = resume
-      ? `Continue run ${entry.runId}; heartbeat first; read get_context on ${entry.dispatch.item_id}.\n\n${brief}`
-      : brief;
+    await reportState(entry, 'working', 'Agent started');
+    const prompt = brief;
     entry.turnRunning = true;
     entry.prompt = agent
       .prompt({ sessionId: entry.acpSessionId, prompt: [{ type: 'text', text: prompt }] })
@@ -218,7 +223,7 @@ export function createDispatchLoop(options) {
       .finally(() => {
         entry.turnRunning = false;
       });
-    log(resume ? 'worker resumed' : 'worker started');
+    log('worker started');
   }
   async function dispatchOnce() {
     if (closed) return false;
@@ -243,41 +248,40 @@ export function createDispatchLoop(options) {
       bridge: null,
       adapter: null,
       acpSessionId: null,
+      starting: true,
       turnRunning: false,
       lastOutput: '',
       lastOutputAt: null,
     };
     active.set(entry.id, entry);
+    const starting = launch(entry);
+    starts.add(starting);
     try {
-      await launch(entry);
+      await starting;
     } catch (error) {
-      await teardown(entry);
-      await end(entry, 'failed', 'Worker could not start');
+      try {
+        await end(entry, 'failed', 'Worker could not start');
+      } catch {
+        log('worker end failed');
+      }
       throw error;
+    } finally {
+      entry.starting = false;
+      starts.delete(starting);
     }
     return true;
   }
   async function runState(entry) {
-    const item = await callMcp('get_item', { id: entry.dispatch.item_id, view: 'full' });
+    const item = await callMcp('get_item', { id: entry.dispatch.item_id, fields: ['runs'] });
     const run = item?.item?.runs?.find((value) => (value.run_id || value.id) === entry.runId);
     return run?.run_state || run?.state || null;
   }
-  async function heartbeat() {
+  async function heartbeatInner() {
     if (closed) return;
-    for (const entry of [...active.values()]) {
-      const state = await runState(entry);
-      if (terminal.has(state)) {
-        await end(entry, state === 'finished' ? 'ended' : 'failed', `Run ${state}`);
-      } else if (state === 'parked' && entry.agent) {
-        await reportState(entry, 'parked', 'Run parked');
-        await teardown(entry);
-        log('worker parked');
-      }
-    }
     const workers = [...active.values()].map((entry) => ({
       dispatch_id: entry.id,
       lease_token: entry.lease,
-      process_state: entry.agent?.alive() ? 'alive' : 'exited',
+      process_state: entry.agent?.alive() ? 'alive' : entry.starting ? 'unreachable' : 'exited',
       turn_state: entry.agent ? (entry.turnRunning ? 'running' : 'idle') : 'parked',
       ...(entry.lastOutput
         ? { last_output: entry.lastOutput, last_output_at: entry.lastOutputAt }
@@ -293,22 +297,54 @@ export function createDispatchLoop(options) {
         },
       ]),
     );
-    const report = await request('/agent/workers/heartbeat', {
-      idempotency_key: key(),
-      runner_id: runnerId,
-      machines: [...machinesSeen.values()],
-      workers,
-    });
-    for (const instruction of report.instructions || []) {
-      const entry = active.get(instruction.dispatch_id);
-      if (!entry) continue;
-      if (instruction.action === 'wake' && !entry.agent && entry.runId === instruction.run_id) {
-        await launch(entry, true);
-      } else if (instruction.action === 'stop' && entry.agent) {
-        await reportState(entry, 'parked', 'Stopped by owner');
-        await teardown(entry);
+    const batches = workers.length
+      ? Array.from({ length: Math.ceil(workers.length / 4) }, (_, i) =>
+          workers.slice(i * 4, i * 4 + 4),
+        )
+      : [[]];
+    for (const batch of batches) {
+      const report = await request('/agent/workers/heartbeat', {
+        idempotency_key: key(),
+        runner_id: runnerId,
+        machines: [...machinesSeen.values()],
+        workers: batch,
+      });
+      for (const instruction of report.instructions || []) {
+        const entry = active.get(instruction.dispatch_id);
+        if (instruction.action === 'stop' && entry?.agent) {
+          try {
+            await reportState(entry, 'parked', 'Stopped by owner');
+          } finally {
+            await teardown(entry, 'stopped');
+          }
+        }
       }
     }
+    for (const entry of [...active.values()]) {
+      if (!entry.runId || entry.starting) continue;
+      try {
+        const state = await runState(entry);
+        if (terminal.has(state))
+          await end(entry, state === 'finished' ? 'ended' : 'failed', `Run ${state}`);
+        else if (state === 'parked' && entry.agent) {
+          try {
+            await reportState(entry, 'parked', 'Run parked');
+          } finally {
+            await teardown(entry, 'parked');
+          }
+          log('worker parked');
+        } else if (entry.agent) await entry.bridge.heartbeat(entry.runId);
+      } catch {
+        log('worker observation failed');
+      }
+    }
+  }
+  function heartbeat() {
+    if (beating) return beating;
+    beating = heartbeatInner().finally(() => {
+      beating = null;
+    });
+    return beating;
   }
   return {
     dispatchOnce,
@@ -319,8 +355,9 @@ export function createDispatchLoop(options) {
     },
     async close() {
       closed = true;
-      for (const entry of active.values()) await teardown(entry);
-      coordinatorStream?.abort();
+      await Promise.allSettled([...starts]);
+      if (beating) await beating.catch(() => {});
+      for (const entry of active.values()) await teardown(entry, 'closing');
       await mcp.close?.();
     },
   };

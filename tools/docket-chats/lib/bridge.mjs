@@ -2,7 +2,6 @@ import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, rm } from 'node:fs/promises';
 import { join, resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createRequire } from 'node:module';
 
 const proxy = resolve(dirname(fileURLToPath(import.meta.url)), 'mcp-stdio.cjs');
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
@@ -11,7 +10,6 @@ export function createBridge({ bridgePath, home, baseUrl = 'http://127.0.0.1:742
   if (!bridgePath) throw new Error('DKT-396 bridge path is required');
   const script = resolve(bridgePath);
   const sessionFolder = resolve(home, 'sessions');
-  const require = createRequire(import.meta.url);
   return {
     async open(turn) {
       await mkdir(sessionFolder, { recursive: true, mode: 0o700 });
@@ -62,13 +60,27 @@ export function createBridge({ bridgePath, home, baseUrl = 'http://127.0.0.1:742
             return [];
           }
         },
+        async call(name, args) {
+          const session = JSON.parse(await readFile(sessionFile, 'utf8'));
+          if (!session.control_port || !session.control_token)
+            throw new Error('Worker bridge control unavailable');
+          const response = await fetch(`http://127.0.0.1:${session.control_port}`, {
+            method: 'POST',
+            headers: {
+              authorization: `Bearer ${session.control_token}`,
+              'content-type': 'application/json',
+            },
+            body: JSON.stringify({ name, args }),
+            signal: AbortSignal.timeout(30_000),
+          });
+          if (!response.ok) throw new Error('Worker bridge call unavailable');
+          const result = await response.json();
+          if (result.isError || result.structuredContent?.code)
+            throw new Error(`Docket ${name} refused`);
+          return result.structuredContent;
+        },
         async heartbeat(runId) {
-          const client = require(script)({ url: baseUrl });
-          try {
-            await client.call('heartbeat', { run_id: runId });
-          } finally {
-            await client.close();
-          }
+          return this.call('heartbeat', { run_id: runId });
         },
         async close() {
           await rm(sessionFile, { force: true });

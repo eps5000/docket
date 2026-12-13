@@ -4,6 +4,8 @@
 // credentials in its installed store and never writes them into a chat folder.
 const fs = require('node:fs');
 const readline = require('node:readline');
+const { createServer } = require('node:http');
+const { randomBytes, timingSafeEqual } = require('node:crypto');
 const bridgePath = process.env.DOCKET_CHATS_BRIDGE_PATH;
 const sessionFile = process.env.DOCKET_CHATS_SESSION_FILE;
 if (!bridgePath || !sessionFile) process.exit(2);
@@ -13,14 +15,66 @@ const client = require(bridgePath)({
 });
 const runIds = new Set();
 let sessionId = null;
+const controlToken = randomBytes(32).toString('base64url');
+let controlPort = null;
+const control = createServer(async (request, response) => {
+  const supplied = request.headers.authorization?.replace(/^Bearer /, '') || '';
+  const valid =
+    supplied.length === controlToken.length &&
+    timingSafeEqual(Buffer.from(supplied), Buffer.from(controlToken));
+  if (request.method !== 'POST' || !valid) {
+    response.writeHead(403).end();
+    return;
+  }
+  let body = '';
+  for await (const chunk of request) {
+    body += chunk;
+    if (body.length > 32_768) {
+      response.writeHead(413).end();
+      return;
+    }
+  }
+  try {
+    const { name, args } = JSON.parse(body);
+    if (!['claim_lead', 'heartbeat', 'release_lead'].includes(name)) throw new Error('Refused');
+    const result = await callTool(name, args || {});
+    response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(result));
+  } catch {
+    response.writeHead(400).end();
+  }
+});
 const writeSession = () =>
-  fs.writeFileSync(sessionFile, JSON.stringify({ session_id: sessionId, run_ids: [...runIds] }), {
-    mode: 0o600,
-  });
+  fs.writeFileSync(
+    sessionFile,
+    JSON.stringify({
+      session_id: sessionId,
+      run_ids: [...runIds],
+      control_port: controlPort,
+      control_token: controlToken,
+    }),
+    {
+      mode: 0o600,
+    },
+  );
 const reply = (id, result, error) =>
   process.stdout.write(
     JSON.stringify({ jsonrpc: '2.0', id, ...(error ? { error } : { result }) }) + '\n',
   );
+async function callTool(name, args) {
+  const result = await client.call(name, args);
+  if (!result.isError && ['claim_lead', 'start_run'].includes(name)) {
+    const runId = result.structuredContent?.run_id;
+    if (runId) {
+      runIds.add(runId);
+      writeSession();
+    }
+  }
+  if (!result.isError && ['finish_run', 'release_lead'].includes(name)) {
+    runIds.delete(args?.run_id);
+    writeSession();
+  }
+  return result;
+}
 async function handle(message) {
   if (message.method === 'notifications/initialized') return;
   if (message.id === undefined) return;
@@ -29,6 +83,10 @@ async function handle(message) {
       const who = await client.call('whoami', {});
       sessionId = who.structuredContent?.session_id;
       if (!sessionId) throw new Error('Bridge session unavailable');
+      await new Promise((resolve, reject) =>
+        control.listen(0, '127.0.0.1', resolve).once('error', reject),
+      );
+      controlPort = control.address().port;
       writeSession();
       reply(message.id, {
         protocolVersion: '2025-03-26',
@@ -39,18 +97,7 @@ async function handle(message) {
       const listed = await client.list();
       reply(message.id, { tools: listed.tools || [] });
     } else if (message.method === 'tools/call') {
-      const result = await client.call(message.params?.name, message.params?.arguments || {});
-      if (!result.isError && ['claim_lead', 'start_run'].includes(message.params?.name)) {
-        const runId = result.structuredContent?.run_id;
-        if (runId) {
-          runIds.add(runId);
-          writeSession();
-        }
-      }
-      if (!result.isError && ['finish_run', 'release_lead'].includes(message.params?.name)) {
-        runIds.delete(message.params?.arguments?.run_id);
-        writeSession();
-      }
+      const result = await callTool(message.params?.name, message.params?.arguments || {});
       reply(message.id, result);
     } else reply(message.id, null, { code: -32601, message: 'Method not found' });
   } catch {
@@ -79,5 +126,6 @@ const timer = setInterval(() => {
 }, heartbeatMs);
 input.on('close', () => {
   clearInterval(timer);
+  control.close();
   void client.close();
 });

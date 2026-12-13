@@ -63,10 +63,20 @@ test('stdio MCP proxy uses the installed bridge and exposes its session ID', asy
       .run_id,
     'run_fake',
   );
-  assert.deepEqual(JSON.parse(await readFile(sessionFile, 'utf8')), {
-    session_id: 'mcp-session',
-    run_ids: ['run_fake'],
+  const control = JSON.parse(await readFile(sessionFile, 'utf8'));
+  assert.equal(control.session_id, 'mcp-session');
+  assert.deepEqual(control.run_ids, ['run_fake']);
+  assert.equal(typeof control.control_port, 'number');
+  assert.equal(
+    (await fetch(`http://127.0.0.1:${control.control_port}`, { method: 'POST' })).status,
+    403,
+  );
+  const throughBridge = await fetch(`http://127.0.0.1:${control.control_port}`, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${control.control_token}` },
+    body: JSON.stringify({ name: 'heartbeat', args: { run_id: 'run_fake' } }),
   });
+  assert.equal((await throughBridge.json()).structuredContent.ok, true);
   const rejected = await request(4, 'tools/call', {
     name: 'finish_run',
     arguments: { run_id: 'run_fake' },
