@@ -423,7 +423,7 @@ jobs:
           docker volume rm docket-work-perf || true
 
   # Temporary DKT-526 comparison. Both product images use pinned commits;
-  # the four paired jobs alternate order to separate product cost from runner cost.
+  # the four paired jobs alternate order to separate tracing cost from runner cost.
   dkt526-probe-images:
     name: DKT-526 probe image ${{ matrix.variant }}
     if: ((startsWith(github.head_ref, 'mergify/merge-queue/') && github.event.action != 'ready_for_review') || (!startsWith(github.head_ref, 'mergify/merge-queue/') && github.event.pull_request.draft != true)) && github.head_ref == 'eps5000/dkt-480-526-paired-probe'
@@ -474,13 +474,13 @@ jobs:
       matrix:
         include:
           - job: 1
-            order: AB
+            order: TU
           - job: 2
-            order: BA
+            order: UT
           - job: 3
-            order: AB
+            order: TU
           - job: 4
-            order: BA
+            order: UT
     steps:
       - uses: actions/checkout@v5
         with:

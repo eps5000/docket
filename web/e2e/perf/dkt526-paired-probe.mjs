@@ -9,7 +9,9 @@ const origin = 'http://127.0.0.1:7420';
 const fixture = process.env.DOCKET_PROBE_FIXTURE;
 const order = process.env.DOCKET_PROBE_ORDER;
 const job = process.env.DOCKET_PROBE_JOB;
-if (!fixture || !['AB', 'BA'].includes(order)) throw Error('fixture and AB/BA order required');
+if (!fixture || !['AB', 'BA', 'TU', 'UT'].includes(order))
+  throw Error('fixture and AB/BA or traced/untraced order required');
+const traceComparison = order === 'TU' || order === 'UT';
 
 const docker = (...args) => execFileSync('docker', args, { encoding: 'utf8' }).trim();
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -83,7 +85,7 @@ async function ownerWrite() {
   if (!response.ok) throw Error(`Owner write: ${response.status} ${await response.text()}`);
 }
 
-async function measure(variant, layout, postWrite, serial) {
+async function measure(variant, layout, postWrite, serial, mode) {
   const name = `dkt526-probe-${job}-${serial}`;
   const volume = name;
   const image = variant === 'A' ? 'docket:local' : 'docket:probe-b';
@@ -138,15 +140,19 @@ async function measure(variant, layout, postWrite, serial) {
       new MutationObserver(ready).observe(document, { childList: true, subtree: true });
     });
     const page = await context.newPage();
-    const cdp = await context.newCDPSession(page);
-    await cdp.send('Performance.enable');
     const trace = [];
-    cdp.on('Tracing.dataCollected', ({ value }) => trace.push(...value));
-    const complete = new Promise((resolve) => cdp.once('Tracing.tracingComplete', resolve));
-    await cdp.send('Tracing.start', {
-      categories: 'devtools.timeline,v8,blink.user_timing',
-      transferMode: 'ReportEvents',
-    });
+    let cdp;
+    let complete;
+    if (mode === 'T') {
+      cdp = await context.newCDPSession(page);
+      await cdp.send('Performance.enable');
+      cdp.on('Tracing.dataCollected', ({ value }) => trace.push(...value));
+      complete = new Promise((resolve) => cdp.once('Tracing.tracingComplete', resolve));
+      await cdp.send('Tracing.start', {
+        categories: 'devtools.timeline,v8,blink.user_timing',
+        transferMode: 'ReportEvents',
+      });
+    }
     const workResponse = page.waitForResponse(
       (response) => new URL(response.url()).pathname === '/api/work',
     );
@@ -185,9 +191,11 @@ async function measure(variant, layout, postWrite, serial) {
     });
     const response = await workResponse;
     const workBody = await response.body();
-    const metrics = (await cdp.send('Performance.getMetrics')).metrics;
-    await cdp.send('Tracing.end');
-    await complete;
+    const metrics = cdp ? (await cdp.send('Performance.getMetrics')).metrics : [];
+    if (cdp) {
+      await cdp.send('Tracing.end');
+      await complete;
+    }
     const mainName = timing.mainBundle?.url.split('/').at(-1);
     const matching = trace.filter(
       (event) => mainName && JSON.stringify(event.args ?? {}).includes(mainName),
@@ -206,6 +214,7 @@ async function measure(variant, layout, postWrite, serial) {
     );
     const result = {
       variant,
+      mode,
       layout,
       postWrite,
       ...timing,
@@ -226,6 +235,7 @@ async function measure(variant, layout, postWrite, serial) {
     if (response.status() !== 200 || timing.workStartMs < 0 || !timing.mainBundle)
       throw Error(`Missing Work or main bundle: ${variant} ${layout} ${postWrite}`);
     await context.close();
+    return result;
   } finally {
     await browser?.close();
     try {
@@ -238,7 +248,10 @@ async function measure(variant, layout, postWrite, serial) {
 }
 
 let serial = 0;
-for (const variant of order) {
+const untracedMisses = [];
+for (const slot of order) {
+  const variant = traceComparison ? 'B' : slot;
+  const mode = traceComparison ? slot : 'T';
   for (const [layout, postWrite] of [
     ['board', false],
     ['list', false],
@@ -246,6 +259,12 @@ for (const variant of order) {
     ['list', true],
   ]) {
     serial++;
-    await measure(variant, layout, postWrite, serial);
+    const result = await measure(variant, layout, postWrite, serial, mode);
+    if (mode === 'U' && result.layoutMs >= 1_000)
+      untracedMisses.push(
+        `${layout}${postWrite ? ' post-write' : ' first'} ${Math.round(result.layoutMs)} ms`,
+      );
   }
 }
+if (untracedMisses.length)
+  throw Error(`Untraced first-attempt 1000 ms gate missed: ${untracedMisses.join(', ')}`);
