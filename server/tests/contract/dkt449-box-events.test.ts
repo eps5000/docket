@@ -130,4 +130,28 @@ describe('DKT-449 box host contract', () => {
     });
   });
 
-);
+  it('refuses a second box claim at the hard slot cap and admits it after requeue', async () => {
+    server.runtime.db.sqlite
+      .prepare("UPDATE worker_machines SET slots = 1 WHERE id = 'wm_box'")
+      .run();
+    insertItem(server.runtime.db, { id: 'RCP-2', status: 'ready' });
+    server.runtime.db.sqlite
+      .prepare(
+        "INSERT INTO dispatches (id,project_key,item_id,role,machine_id,agent,state,reason,requested_by,created_at) VALUES ('dp_second','RCP','RCP-2','implementer','wm_box','codex','queued','Ready','docket',?)",
+      )
+      .run(server.clock.now().toISOString());
+    const lease = await claim();
+    expect((await post('/agent/dispatches/dp_second/claim', { runner_id: 'other' })).status).toBe(
+      409,
+    );
+    expect(
+      server.runtime.db.sqlite.prepare("SELECT state FROM dispatches WHERE id = 'dp_second'").get(),
+    ).toMatchObject({ state: 'queued' });
+    expect(
+      (await post('/agent/dispatches/dp_box/requeue', { reason: 'Capacity' }, lease)).status,
+    ).toBe(200);
+    expect((await post('/agent/dispatches/dp_second/claim', { runner_id: 'other' })).status).toBe(
+      200,
+    );
+  });
+});
