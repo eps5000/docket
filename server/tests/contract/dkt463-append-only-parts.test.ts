@@ -52,6 +52,32 @@ async function ticket(title: string) {
 }
 
 describe('DKT-463 append-only shared parts', () => {
+  it('refuses the flag on kinds that cannot name members, on owner create and update', async () => {
+    const api = await owner();
+    const key = 'file:src/ledger.ts';
+    const refusedCreate = await api('POST', '/api/projects/RCP/shared-parts', {
+      key,
+      append_only: true,
+    });
+    expect(refusedCreate.status).toBe(400);
+    expect(JSON.stringify(refusedCreate.body)).toContain('table: or model:');
+
+    const created = await api('POST', '/api/projects/RCP/shared-parts', { key });
+    expect(created.status).toBe(200);
+    const part = created.body.part as { id: string; version: number };
+    const refusedUpdate = await api('PATCH', `/api/shared-parts/${part.id}`, {
+      expected_version: part.version,
+      append_only: true,
+    });
+    expect(refusedUpdate.status).toBe(400);
+    expect(JSON.stringify(refusedUpdate.body)).toContain('table: or model:');
+    const listed = await api('GET', '/api/projects/RCP/shared-parts');
+    expect(listed.status).toBe(200);
+    expect(
+      (listed.body.parts as { key: string; append_only: boolean }[]).find((p) => p.key === key),
+    ).toMatchObject({ append_only: false });
+  });
+
   it('refuses a bare declaration through MCP and the owner route, naming a member key', async () => {
     const api = await owner();
     const created = await api('POST', '/api/projects/RCP/shared-parts', {

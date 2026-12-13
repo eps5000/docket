@@ -48,6 +48,7 @@
 import {
   IN_FLIGHT_STATUSES,
   LIMITS,
+  MEMBER_KINDS,
   ToolError,
   splitPartMember,
   type BranchSource,
@@ -215,6 +216,16 @@ function partByKey(db: Db, project: string, key: string): PartRow | undefined {
 }
 
 const kindOf = (key: string) => key.slice(0, key.indexOf(':')) as SharedPartKind;
+
+function assertAppendOnlyKind(key: string, enabled: boolean | undefined): void {
+  if (enabled && !MEMBER_KINDS.includes(kindOf(key))) {
+    throw new ToolError(
+      'validation',
+      `${key} cannot be append-only because its kind has no named members. Use a table: or model: part for an append-only ledger.`,
+      { details: { fields: { append_only: 'requires a table: or model: part' } } },
+    );
+  }
+}
 
 /**
  * The in-flight items (other than `except`) that declared a change to the
@@ -537,6 +548,7 @@ function insertPart(
   },
   createdBy: string,
 ): { id: string; inverse: InverseOp } {
+  assertAppendOnlyKind(part.key, part.append_only);
   if (isGlobalTarget(part.key)) {
     const others = w.db.sqlite
       .prepare(
@@ -2425,6 +2437,7 @@ export function createSharedChangesService(deps: ServiceDeps): SharedChangesServ
         input.expected_version,
       ) as unknown as PartRow;
       requireProject(w.db, before.project_key);
+      assertAppendOnlyKind(before.key, input.append_only);
       const set: Record<string, unknown> = {};
       const changed: string[] = [];
       if (input.paths !== undefined) {

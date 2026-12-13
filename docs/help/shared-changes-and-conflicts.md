@@ -20,7 +20,7 @@ When several agents work at once, two items can collide on the same table, model
 
 Each project keeps a registry of shared parts under **Settings → Projects → Shared parts**. A part has a key such as `model:Token`, `table:decks`, `endpoint:POST /decks/{id}/export` or `file:src/Data/Migrations/Snapshot.cs`, and optional path patterns that map changed files to it. Agents register parts as they go; only you mark a part **single-writer** or archive it.
 
-You can also mark a part **append-only** when each ticket adds its own ledger entry. A declaration must then name the member, such as `model:Dkt398ApiCompat.dkt463`; the bare `model:Dkt398ApiCompat` key is refused. Existing Ready, In progress or Review tickets that declared the bare key show a problem with the member key to use. Edit their Shared changes declaration to resolve it.
+You can also mark a table or model part **append-only** when each ticket adds its own ledger entry. Other part kinds cannot name members, so they cannot be marked append-only. A declaration must then add a named member, such as `model:Dkt398ApiCompat.dkt463`; the bare `model:Dkt398ApiCompat` key is refused. Existing Ready, In progress or Review tickets that declared the bare key show a problem with the member key to use. Edit their Shared changes declaration to resolve it.
 
 ## Declaring before Ready
 

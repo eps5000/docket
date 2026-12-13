@@ -213,6 +213,9 @@ function PartDialog({
   const [pathsText, setPathsText] = useState(part?.paths.join('\n') ?? '');
   const [single, setSingle] = useState(part?.single_writer ?? false);
   const [appendOnly, setAppendOnly] = useState(part?.append_only ?? false);
+  const parsedKey = normaliseSharedPartKey(key);
+  const kind = part?.kind ?? (parsedKey.ok ? parsedKey.kind : null);
+  const memberCapable = kind === 'table' || kind === 'model';
   const [note, setNote] = useState(part?.note ?? '');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -244,7 +247,7 @@ function PartDialog({
                 key: k.key,
                 paths: pathList(),
                 single_writer: single,
-                append_only: appendOnly,
+                append_only: memberCapable && appendOnly,
                 ...(note.trim() ? { note: note.trim() } : {}),
               },
             }),
@@ -260,7 +263,7 @@ function PartDialog({
                 expected_version: part.version,
                 paths: pathList(),
                 single_writer: single,
-                append_only: appendOnly,
+                append_only: memberCapable && appendOnly,
                 note: note.trim() ? note.trim() : null,
               },
             }),
@@ -361,10 +364,12 @@ function PartDialog({
         <input
           id={ids.append}
           type="checkbox"
-          checked={appendOnly}
+          checked={memberCapable && appendOnly}
+          disabled={!memberCapable}
           onChange={(e) => setAppendOnly(e.target.checked)}
         />
-        Append-only ledger: declarations must name a member (for example model:Ledger.dkt463)
+        Append-only ledger (table/model only): declarations must add a named member (for example
+        model:Ledger.dkt463)
       </label>
       <label className="f" htmlFor={ids.note} style={{ marginTop: 10 }}>
         Note
