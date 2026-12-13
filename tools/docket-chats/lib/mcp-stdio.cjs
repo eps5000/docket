@@ -18,9 +18,12 @@ const runIds = new Set();
 let sessionId = null;
 let docketStreamAbort = null;
 let docketStream = null;
+let docketStreamLive = false;
+let streamClosed = Promise.resolve();
 async function holdDocketStream() {
   if (!workerMode || !process.env.DOCKET_URL) return;
-  docketStreamAbort = new AbortController();
+  const controller = new AbortController();
+  docketStreamAbort = controller;
   docketStream = await fetch(process.env.DOCKET_URL.replace(/\/+$/, '') + '/mcp', {
     method: 'GET',
     headers: {
@@ -28,9 +31,39 @@ async function holdDocketStream() {
       'mcp-session-id': sessionId,
       ...(process.env.DOCKET_TOKEN ? { authorization: `Bearer ${process.env.DOCKET_TOKEN}` } : {}),
     },
-    signal: docketStreamAbort.signal,
+    signal: controller.signal,
   });
   if (!docketStream.ok || !docketStream.body) throw new Error('Docket session stream unavailable');
+  docketStreamLive = true;
+  streamClosed = (async () => {
+    const reader = docketStream.body.getReader();
+    try {
+      while (!controller.signal.aborted && !(await reader.read()).done) {
+        /* keep stream observed */
+      }
+    } catch {
+      /* A disconnected stream is revalidated before the next run-bound call. */
+    } finally {
+      if (docketStreamAbort === controller) docketStreamLive = false;
+    }
+  })();
+}
+async function ensureRunSession(runId) {
+  if (!workerMode || !process.env.DOCKET_URL || !runId) return;
+  const who = await client.call('whoami', {});
+  const current = who.structuredContent?.session_id;
+  if (!current) throw new Error('Docket worker session unavailable');
+  if (runIds.has(runId) && docketStreamLive && current === sessionId) return;
+  docketStreamAbort?.abort();
+  await streamClosed;
+  docketStreamLive = false;
+  await client.rebind(runId, runIds.has(runId) && current === sessionId);
+  const rebound = await client.call('whoami', {});
+  sessionId = rebound.structuredContent?.session_id;
+  if (!sessionId) throw new Error('Docket worker session unavailable');
+  await holdDocketStream();
+  runIds.add(runId);
+  writeSession();
 }
 const controlToken = randomBytes(32).toString('base64url');
 let controlPort = null;
@@ -76,7 +109,8 @@ const reply = (id, result, error) =>
   process.stdout.write(
     JSON.stringify({ jsonrpc: '2.0', id, ...(error ? { error } : { result }) }) + '\n',
   );
-async function callTool(name, args) {
+async function callToolNow(name, args) {
+  if (args?.run_id) await ensureRunSession(args.run_id);
   const result = await client.call(name, args);
   if (!result.isError && ['claim_lead', 'start_run'].includes(name)) {
     const runId = result.structuredContent?.run_id;
@@ -90,6 +124,12 @@ async function callTool(name, args) {
     writeSession();
   }
   return result;
+}
+let toolChain = Promise.resolve();
+function callTool(name, args) {
+  const next = toolChain.then(() => callToolNow(name, args));
+  toolChain = next.catch(() => {});
+  return next;
 }
 async function handle(message) {
   if (message.method === 'notifications/initialized') return;

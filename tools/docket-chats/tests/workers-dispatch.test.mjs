@@ -39,6 +39,7 @@ async function harness(t, options = {}) {
   let updateFn;
   let unblockStart;
   let wakeGate;
+  let teardownGate;
   const startGate = options.pauseStart
     ? new Promise((resolve) => {
         unblockStart = resolve;
@@ -138,6 +139,7 @@ async function harness(t, options = {}) {
     },
     async teardown({ agent, ...rest }) {
       machineCalls.push({ method: 'teardown', args: rest, hadAgent: Boolean(agent) });
+      if (teardownGate) await teardownGate;
       await agent?.close();
       if (failTeardown) throw new Error('teardown failed');
     },
@@ -234,6 +236,14 @@ async function harness(t, options = {}) {
         };
       });
     },
+    pauseNextTeardown() {
+      teardownGate = new Promise((resolve) => {
+        this.unblockNextTeardown = () => {
+          teardownGate = null;
+          resolve();
+        };
+      });
+    },
     setRunState: (value) => {
       runState = value;
     },
@@ -251,8 +261,8 @@ test('claim prepares local workspace, starts fake ACP agent, claims with compose
   assert.equal(await h.loop.dispatchOnce(), true);
   await h.loop.waitForTurns();
   assert.deepEqual(
-    h.machineCalls.slice(0, 2).map((entry) => entry.method),
-    ['prepare', 'start'],
+    h.machineCalls.slice(0, 3).map((entry) => entry.method),
+    ['prepare', 'openBridge', 'start'],
   );
   const claim = h.bridgeCalls.find((entry) => entry.name === 'claim_lead');
   assert.equal(claim.args.brief, 'Docket composed brief with private instructions');
@@ -350,24 +360,28 @@ test('failed end survives runner restart and is retried before its claim is forg
   assert.equal(h.calls.filter((call) => call.path.endsWith('/end')).length, 2);
 });
 
+test('runner restart ends a formerly running session without a second agent', async (t) => {
+  const h = await harness(t);
+  await h.loop.dispatchOnce();
+  await h.restart();
+  assert.equal(h.calls.filter((call) => call.path.endsWith('/end')).length, 1);
+  assert.equal(h.machineCalls.filter((call) => call.method === 'start').length, 1);
+  assert.equal(h.loop.activeCount(), 0);
+});
+
 test('overlapping heartbeats and a wake during closing start one agent', async (t) => {
   const h = await harness(t);
   await h.loop.dispatchOnce();
   h.setRunState('parked');
-  await h.loop.heartbeat();
-  h.pauseNextStart();
-  h.wake();
-  const first = h.loop.heartbeat();
-  const second = h.loop.heartbeat();
-  const deadline = Date.now() + 1500;
-  while (
-    h.machineCalls.filter((call) => call.method === 'start').length < 2 &&
-    Date.now() < deadline
-  )
+  h.pauseNextTeardown();
+  const closing = h.loop.heartbeat();
+  while (!h.machineCalls.some((call) => call.method === 'teardown'))
     await new Promise((resolve) => setTimeout(resolve, 5));
   h.wake();
-  h.unblockNextStart();
-  await Promise.all([first, second, h.loop.heartbeat()]);
+  const first = h.loop.heartbeat();
+  h.unblockNextTeardown();
+  await Promise.all([closing, first]);
+  await Promise.all([h.loop.heartbeat(), h.loop.heartbeat()]);
   assert.equal(h.machineCalls.filter((call) => call.method === 'start').length, 2);
 });
 

@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import type { Server as HttpServer } from 'node:http';
 import { once } from 'node:events';
 import { writeFileSync } from 'node:fs';
 import { createServer, type AddressInfo } from 'node:net';
@@ -197,7 +198,7 @@ it('worker bridge rebinds after a Docket restart before reopening its stream', a
       brief: 'Worker brief',
       orchestrator: { name: 'docket', dispatch_id: 'dp_restart', session_id: original },
     });
-    http.closeAllConnections();
+    (http as HttpServer).closeAllConnections();
     await new Promise<void>((done) => http.close(() => done()));
     await server.runtime.close();
     server = createTestServer({ env, dataDir: initialServer.dataDir, log: () => {} });
