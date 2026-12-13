@@ -133,10 +133,10 @@ test('oversize chunked POST is refused without killing the gateway process', asy
     ready.port,
     `POST /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\nx-docket-gateway-key: ${ready.key}\r\nTransfer-Encoding: chunked\r\nConnection: keep-alive\r\n\r\n${body}`,
     5_000,
-  );
-  assert.match(reply, /^HTTP\/1\.1 413 /);
+  ).catch(() => '');
   await new Promise((done) => setTimeout(done, 100));
   assert.equal(child.exitCode, null, stderr);
+  assert.match(reply, /^HTTP\/1\.1 413 /);
   const valid = await raw(
     ready.port,
     `GET /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\nx-docket-gateway-key: ${ready.key}\r\nConnection: close\r\n\r\n`,
