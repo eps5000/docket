@@ -24,8 +24,10 @@ import type { Actor } from '../../src/domain/write.js';
 import { startHarness, type ContractHarness } from '../contract/harness.js';
 import { ORIGIN, createTestServer, parseSetCookies } from '../integration/harness.js';
 import { runDispatcherPass } from '../../src/domain/dispatcher.js';
+import { reconcileWorkflowBatch } from '../../src/jobs/workflow-reconcile.js';
 import { needsYouCount, ownerNeedsYouCount } from '@docket/shared';
 import { OWNER_ACTOR } from '../../src/domain/write.js';
+import { TestClock } from '../helpers.js';
 
 const PROJECTS = 20;
 const ITEMS = 5_000;
@@ -223,6 +225,45 @@ function generate(): void {
       );
     }
   })();
+}
+
+/** Match the browser fixture: real reconciler moves, then keep 100,000 events. */
+function settleCanonicalFixture(): void {
+  let passes = 0;
+  let moves = 0;
+  let totalMoves = 0;
+  do {
+    let after = '';
+    moves = 0;
+    while (true) {
+      const batch = reconcileWorkflowBatch(h.server.runtime, {
+        after,
+        limit: 25,
+        reason: 'startup',
+      });
+      moves += batch.moved.length;
+      if (batch.complete) break;
+      after = batch.after;
+    }
+    totalMoves += moves;
+    passes++;
+  } while (moves > 0 && passes < 5);
+  expect(moves, 'canonical fixture reconciliation converges').toBe(0);
+  expect(totalMoves, 'settled fixture has real status moves').toBeGreaterThan(1_000);
+
+  const excess = count('events') - EVENTS;
+  if (excess > 0) {
+    sql()
+      .prepare(
+        `DELETE FROM events WHERE seq IN (
+           SELECT seq FROM events WHERE mutation_id LIKE 'mut_perf_e%'
+           ORDER BY seq DESC LIMIT ?
+         )`,
+      )
+      .run(excess);
+  }
+  expect(count('events')).toBe(EVENTS);
+  console.log(`Settled canonical fixture in ${passes} passes, ${totalMoves} status moves`);
 }
 
 async function owner(path: string): Promise<{ status: number; ms: number }> {
@@ -443,6 +484,75 @@ describe('scale (T143, SC-013): 20 projects, 5,000 items, 100,000 events', () =>
       console.log(`Work ${layout} unchanged refetch: ${unchangedBytes} bytes`);
       expect(unchanged.status, `${layout} unchanged status`).toBe(304);
       expect(unchangedBytes, `${layout} unchanged response bytes`).toBe(0);
+    }
+  }, 600_000);
+
+  it('owner views answer in under 1 s: cold Work Board/List on the reconciler-settled retained fixture', async () => {
+    // The browser fixture is retained after the complete-response test.
+    // Reconcile here, before agent and dispatch writes, so this guards the
+    // same larger response that the first-layout browser gate reads.
+    settleCanonicalFixture();
+    // The generator's fixed clock is 2026-11-14. The retained browser fixture
+    // is served at real time, which changes quiet-lead and owner-action rows.
+    const readClock = new TestClock(new Date());
+    for (const layout of ['board', 'list'] as const) {
+      const fresh = createTestServer({
+        dataDir: h.server.dataDir,
+        clock: readClock,
+        log: () => {},
+      });
+      try {
+        const unlock = await fresh.request('/api/session/unlock', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', origin: ORIGIN },
+          body: JSON.stringify({ key: fresh.runtime.secrets.ownerKey() }),
+        });
+        const freshCookie = Object.entries(parseSetCookies(unlock))
+          .map(([name, value]) => `${name}=${value.value}`)
+          .join('; ');
+        const path = `/api/work?scope=all&level=epics&filter_target=epics&quick=active&layout=${layout}`;
+        const started = performance.now();
+        const first = await fresh.request(path, { headers: { cookie: freshCookie } });
+        const firstMs = performance.now() - started;
+        expect(first.status).toBe(200);
+        const body = await first.text();
+        expect(Buffer.byteLength(body), 'settled Work response size').toBeGreaterThan(600_000);
+        expect(JSON.parse(body).items).toEqual([]);
+
+        const epic = fresh.runtime.db.sqlite
+          .prepare("SELECT title, version FROM items WHERE id = 'PXF-1'")
+          .get() as { title: string; version: number };
+        const changedTitle = `${epic.title} changed`;
+        const write = await fresh.request('/api/items/PXF-1', {
+          method: 'PATCH',
+          headers: {
+            cookie: freshCookie,
+            'content-type': 'application/json',
+            'x-docket-csrf': parseSetCookies(unlock).docket_csrf?.value ?? '',
+            origin: ORIGIN,
+          },
+          body: JSON.stringify({ expected_version: epic.version, title: changedTitle }),
+        });
+        expect(write.status, await write.text()).toBe(200);
+        const changedStarted = performance.now();
+        const afterWrite = await fresh.request(path, {
+          headers: { cookie: freshCookie, 'if-none-match': first.headers.get('etag')! },
+        });
+        const changedMs = performance.now() - changedStarted;
+        expect(afterWrite.status).toBe(200);
+        expect(afterWrite.headers.get('etag')).not.toBe(first.headers.get('etag'));
+        const changed = (await afterWrite.json()) as { epics: { id: string; title: string }[] };
+        expect(changed.epics.find((row) => row.id === 'PXF-1')?.title).toBe(changedTitle);
+        console.log(
+          `Work ${layout} settled first ${firstMs.toFixed(1)} ms, post-write ${changedMs.toFixed(1)} ms, response ${Buffer.byteLength(body)} bytes`,
+        );
+        // The hosted browser gate owns the tighter first-layout budget, which
+        // includes bootstrap, API scheduling, transfer and React layout.
+        expect(firstMs, `${layout} settled first response`).toBeLessThan(OWNER_BUDGET_MS);
+        expect(changedMs, `${layout} settled post-write response`).toBeLessThan(OWNER_BUDGET_MS);
+      } finally {
+        await fresh.cleanup();
+      }
     }
   }, 600_000);
 
