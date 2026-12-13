@@ -2166,7 +2166,8 @@ Port the prototype's scenario checks; the list below matches what the prototype 
   - overflow shows "More" pills and a drag hint; drag pans; Fit, reset and zoom steps work;
   - the person icon on cards: filled = packet ready, outlined = review later, none = no review.
 - **Work:**
-  - the Board shows compact epic tiles in six status columns, five tiles before *Show all*, and one No epic tile per project with loose tickets; every epic tile opens its Map tab;
+  - the Board shows compact epic tiles in six status columns, two tiles before *Show all*, and one No epic tile per project with loose tickets; every epic tile opens its Map tab;
+  - the keyboard Filters regression waits for the Board's `aria-busy=false` after a filter change before it counts or clicks *Show all*; the Board reports busy while its query fetches or displays the previous response as placeholder data;
   - List and Timeline show epic rows and No epic groups only; Map requests epic level and shows the epic-only dependency graph with linked No epic groups;
   - epic filter chips count epics and No epic groups, and a Label scope narrows the tiles and counts;
   - each tile describes its roll-up in the tooltip and accessible text;

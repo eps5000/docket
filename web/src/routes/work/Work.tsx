@@ -209,7 +209,7 @@ export function Work() {
                 {layout === 'board' ? (
                   <>
                     <NoEpicGroups groups={d.no_epic ?? []} />
-                    <EpicBoard epics={d.epics} />
+                    <EpicBoard epics={d.epics} busy={query.isFetching || query.isPlaceholderData} />
                   </>
                 ) : (
                   <EpicListLayout epics={d.epics} noEpic={d.no_epic} />
