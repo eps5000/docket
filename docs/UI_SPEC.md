@@ -179,6 +179,13 @@ Copy the prototype's `.tl` token block. Light and dark values below; the prototy
 | `EmptyState` | — | `text` | One muted line inside the card. No illustrations. |
 | `DecisionRow` | owner, agent; active, superseded, withdrawn, retired | `record, canAct` | §6.3.5. The authority badge must **not** look like review approval: no solid fill. |
 
+<a id="dkt470-headline-part"></a>
+### Epic headline part (DKT-491)
+
+`EpicHeadline` has page, tile and row sizes. It shows the server's `verdict_word`, sentence and optional second line; the verdict key selects only its kit icon and tone. The page strip has a 4px verdict-colored left edge; Needs you and Stuck also have a soft verdict fill and full border. The page size has at most one main action at the far right, a planning document slot below the second line in the text column, up to three owner rows in one bordered panel before *Show all*, and nonzero counts for things due later, problems agents are handling and epics waiting for this one. The first owner row has a filled action; the rest have outlined actions. The rows due now precede the later count. Counts with entries open in place by keyboard or touch, taking the full width while open. Each entry has a small linked target ID unless it names the current epic; problem titles are bold and their sentences are plain text. When an older response has counts but no entries, their labels are plain text with no opener. Empty lists and zero counts leave no empty box.
+
+Tile and row sizes use a bare icon and colored verdict word. Work Board tiles and Work List rows put the sentence below the verdict; Roadmap rows use the row's inline option. The tile sentence stops after two lines; its full text remains in the DOM and is available on hover and keyboard focus. A changed page sentence is announced once through a polite live region; a refresh with the same sentence leaves that region untouched. The `/dev/kit` states view exercises every shared state key and the three sizes at 1440×900 in light and dark. The kit part never classifies an epic or supplies owner-facing headline words.
+
 ---
 
 ## 5. Visual language (state → appearance)
