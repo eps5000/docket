@@ -23,7 +23,7 @@ export { parkedDetail } from './resumeNote';
 export { silentFor } from './leadActions';
 
 /** "Working on: …", from the step the run is on. */
-function working(data: ItemDetailResponse, run: Run): string | null {
+export function working(data: ItemDetailResponse, run: Run): string | null {
   const step = currentStep(data, run);
   return step ? `Working on: ${step.text}` : null;
 }
@@ -55,6 +55,11 @@ export function LeadAndRunsSection({ data }: { data: ItemDetailResponse }) {
   const runs = item.runs;
   const lead = item.lead;
   const conflict = claimConflict(data);
+  const currentEpicLead =
+    item.type === 'Epic' && lead ? runs.find((r) => r.run_id === lead.run_id) : null;
+  const shownRuns = currentEpicLead
+    ? runs.filter((r) => r.run_id !== currentEpicLead.run_id)
+    : runs;
   const steer = useSteer(item.id);
   const release = useReleaseLead(data);
   const [busy, setBusy] = useState(false);
@@ -80,24 +85,32 @@ export function LeadAndRunsSection({ data }: { data: ItemDetailResponse }) {
     setBusy(false);
   };
 
+  if (currentEpicLead && shownRuns.length === 0) return null;
+
   return (
     <Section
       sectionKey="runs"
-      title="Lead and runs"
-      summary={lead ? `${leadName(lead)} · ${lead.run_state.replace('_', ' ')}` : 'unclaimed'}
+      title={currentEpicLead ? 'Other runs' : 'Lead and runs'}
+      summary={
+        currentEpicLead
+          ? `${shownRuns.length} ${shownRuns.length === 1 ? 'run' : 'runs'}`
+          : lead
+            ? `${leadName(lead)} · ${lead.run_state.replace('_', ' ')}`
+            : 'unclaimed'
+      }
       extraHead={<HelpLink anchor="item.lead-and-runs" />}
     >
-      {conflict && lead && (
+      {conflict && lead && !currentEpicLead && (
         <Callout tone="warn" className="mb">
           {conflict.actor} tried to claim lead at{' '}
           <span title={isoTitle(conflict.at)}>{formatClock(conflict.at)}</span>. Rejected:{' '}
           {leadName(lead)} still holds the lease.
         </Callout>
       )}
-      {runs.length === 0 ? (
+      {shownRuns.length === 0 ? (
         <EmptyState text="Unclaimed. The next agent that asks for ready work can claim it." />
       ) : (
-        runs.map((r) => (
+        shownRuns.map((r) => (
           <div className="runrow" key={r.run_id} data-run={r.run_id}>
             <div className="row wrap">
               <RunLine

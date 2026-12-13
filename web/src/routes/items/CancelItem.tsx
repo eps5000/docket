@@ -132,7 +132,7 @@ export function CancelMenu({ data }: { data: ItemDetailResponse }) {
   );
 }
 
-function CancelConfirm({ data, onDone }: { data: ItemDetailResponse; onDone: () => void }) {
+export function CancelConfirm({ data, onDone }: { data: ItemDetailResponse; onDone: () => void }) {
   const { item } = data;
   const queryClient = useQueryClient();
   const keep = useRef<HTMLButtonElement>(null);
@@ -169,8 +169,8 @@ function CancelConfirm({ data, onDone }: { data: ItemDetailResponse; onDone: () 
           }),
         { success: `Canceled ${item.id}.`, refetch: [queryKeys.item(item.id)] },
       );
-      if (res) await queryClient.invalidateQueries({ queryKey: queryKeys.all });
       onDone();
+      if (res) await queryClient.invalidateQueries({ queryKey: queryKeys.all });
     } catch (err) {
       showErrorToast(err, 'Couldn’t cancel. Try again.');
       setBusy(false);
