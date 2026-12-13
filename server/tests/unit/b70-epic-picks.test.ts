@@ -39,10 +39,16 @@ beforeEach(() => {
 });
 afterEach(() => d.cleanup());
 
-const make = (type: 'Epic' | 'Task', title: string, epic?: string, status = 'ready') => {
+const make = (
+  type: 'Epic' | 'Task',
+  title: string,
+  epic?: string,
+  status = 'ready',
+  project = 'TST',
+) => {
   const { id } = d.write(planner, (w, s) =>
     s.items.create(w, {
-      project: 'TST',
+      project,
       type,
       title,
       priority: 2,
@@ -545,5 +551,23 @@ describe('the indicator', () => {
       { epic: other, title: 'Other', tickets: 1 },
     ]);
     expect(d.services.views.itemDetail(r, { id: a }).epic_waits).toBeUndefined();
+  });
+
+  it('keeps the external epic title and open ticket count in project-scoped Work', () => {
+    addProject(d, 'EXT');
+    const mine = epic('Mine');
+    const local = make('Task', 'Local', mine);
+    const external = make('Epic', 'External', undefined, 'ready', 'EXT');
+    make('Task', 'External one', external, 'ready', 'EXT');
+    make('Task', 'External two', external, 'ready', 'EXT');
+    blocks(external, local);
+
+    const work = d.services.views.work(d.read(OWNER), {
+      scope: 'TST',
+      layout: 'board',
+    } as Parameters<typeof d.services.views.work>[1]);
+    expect(work.epics.find((row) => row.id === mine)?.waits_on).toEqual([
+      { epic: external, title: 'External', tickets: 2 },
+    ]);
   });
 });
