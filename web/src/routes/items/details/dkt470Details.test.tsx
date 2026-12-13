@@ -10,11 +10,15 @@ import { EpicReleaseTab } from '../EpicReleaseTab';
 const getItem = vi.hoisted(() => vi.fn());
 vi.mock('../../../app/queryClient', () => ({
   apiClient: {
+    'itemShared.get': vi.fn().mockResolvedValue({ overlaps: [], holds: [], design_reviews: [] }),
     'usage.item': vi.fn().mockResolvedValue({ enabled: false }),
     'grants.list': vi.fn().mockResolvedValue({ grants: [] }),
     'grants.history': vi.fn().mockResolvedValue({ grants: [], next_cursor: null }),
     'items.get': getItem,
   },
+}));
+vi.mock('../../../app/ShellState', () => ({
+  useShell: () => ({ scope: 'all' }),
 }));
 afterEach(() => {
   cleanup();

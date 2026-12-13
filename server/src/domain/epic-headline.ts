@@ -32,6 +32,13 @@ export const HEADLINE_ORDER = RULE_GROUPS.map((group) => group[0]);
 const STATE_ORDER = RULE_GROUPS.flat() as readonly State[];
 const SELF_STUCK: ReadonlySet<State> = new Set(['quiet', 'alone', 'lastcheck']);
 const OWNER_STATES: ReadonlySet<State> = new Set(RULE_GROUPS[2]);
+const OUTLINED_ACTIONS: ReadonlySet<State> = new Set([
+  'nobody',
+  'quiet',
+  'stale',
+  'failed',
+  'projpause',
+]);
 const loggedFallbacks = new Set<string>();
 
 export interface EpicHeadlineFacts {
@@ -95,7 +102,7 @@ function makeHeadline(state: State, facts: EpicHeadlineFacts): EpicHeadline {
           action: {
             label: replaceValues(copy.action, facts.replacements),
             href: facts.actionHref,
-            primary: copy.verdict === 'needs_you',
+            primary: !OUTLINED_ACTIONS.has(state),
           },
         }
       : {}),

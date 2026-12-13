@@ -36,6 +36,7 @@ import {
   Dialog,
   DialogCancel,
   EmptyState,
+  ErrorState,
   Skeleton,
 } from '../../components/kit';
 import { QueryState } from '../../app/QueryState';
@@ -210,6 +211,8 @@ export function InstallDialog({
     queryKey: queryKeys.workflow(project),
     queryFn: () => apiClient['workflow.get']({ params: { key: project } }),
   });
+  const kitPending = files.isPending || block.isPending || workflow.isPending;
+  const kitError = files.error ?? block.error ?? workflow.error;
   const noNotes = !!workflow.data && workflow.data.content_md.trim() === '';
   // DKT-60 FR-202: *Review the kit* opens the onboarding card when one waits, else Agent files.
   const onboardingQuery = { project, state: 'ready_for_review' as const };
@@ -298,7 +301,7 @@ export function InstallDialog({
         <Button
           variant="primary"
           onClick={() => void install()}
-          disabled={busy || files.isLoading || ticked.length === 0}
+          disabled={busy || kitPending || !!kitError || ticked.length === 0}
         >
           {busy ? 'Working…' : actionLabel}
         </Button>
@@ -312,6 +315,17 @@ export function InstallDialog({
         <InstallResult result={result} target={target} path={path} />
       ) : (
         <div className="inform" data-install-dialog="" data-method={method}>
+          {kitPending && <Skeleton lines={2} label="Loading files to install" />}
+          {kitError && (
+            <ErrorState
+              error={kitError}
+              onRetry={() => {
+                void files.refetch();
+                void block.refetch();
+                void workflow.refetch();
+              }}
+            />
+          )}
           <p className="src" style={{ margin: 0 }}>
             {`Installs the skills and the AGENTS.md block ${possessive(name)} agents use (its copies where you customized a file, the defaults elsewhere), for each client you tick.`}
           </p>
@@ -1205,7 +1219,19 @@ function SentVersions({ row, projectName }: { row: InstallRow; projectName: stri
             >
               {agentFileLabel(m.key)}
             </Link>{' '}
-            <span className="src">{found ? versionLabel(found, projectName) : m.version_id}</span>
+            <span className="src">
+              {details[i]?.isPending ? (
+                'Loading version…'
+              ) : details[i]?.isError ? (
+                <Button size="sm" onClick={() => void details[i]?.refetch()}>
+                  Retry version
+                </Button>
+              ) : found ? (
+                versionLabel(found, projectName)
+              ) : (
+                m.version_id
+              )}
+            </span>
           </li>
         );
       })}

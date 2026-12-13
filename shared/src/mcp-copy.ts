@@ -68,7 +68,7 @@ export const TOOL_DESCRIPTIONS: Record<ToolName, string> = {
   release_lead:
     'Release lead; return item to Ready. Producers may take_over. Details: docket-worker exit-reports.',
   start_run:
-    'Start child run; triage:true allows a clean report on stale work. Details: docket-worker.',
+    'Start child run; dispatch requests a worker, reviewer needs head_sha; triage:true allows a clean report on stale work. Details: docket-worker.',
   recover_run_session: 'Rebind an open run with private proof.',
   heartbeat:
     'Signal step, workspace, resources or phase; check_in_minutes marks a wait but not live work. Details: docket-worker waiting.',
@@ -136,7 +136,7 @@ export const TOOL_DESCRIPTIONS: Record<ToolName, string> = {
   apply_batch:
     'Run up to 100 writes in order, each a tool and its arguments; a failure doesn\'t undo the others. "$1" is the ID operation 1 wrote. Pass idempotency_key. Details: docket-planner reference batch-writes.',
   declare_shared_changes:
-    "Declare this item's shared parts (add, change or remove) using typed keys, or none: true. Required before Ready; each call replaces it. design_impact pauses for the owner. Details: docket-worker reference shared-parts.",
+    'Replace shared declaration with typed parts or none: true. Append-only parts need a member and add. Required before Ready; design_impact pauses for owner. Details: docket-worker reference shared-parts.',
   list_shared_parts:
     "List a project's shared parts and in-flight declarations (Ready, In progress or Review). Planning declarations are on their tickets. Includes paths, single-writer status and leases. Read-only.",
   take_lease:

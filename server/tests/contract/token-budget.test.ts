@@ -125,8 +125,11 @@ export const BEFORE_TEXT = 12_990;
  * (+95). The structured cap rises by exactly 95, 17,038 → 17,133, keeping its
  * 37-token margin; the text-only cap still holds (30 left). Per tool: create_item
  * 572 → 625, update_item 705 → 745 of the unchanged 750 cap. */
-const STRUCTURED_BUDGET = 17_133;
-const TEXT_BUDGET = 12_719;
+/** DKT-446: start_run dispatch/head_sha and its short copy move tools/list
+ * 12,718 -> 12,767 text (+49), 17,133 -> 17,182 structured (+49).
+ * Caps rise to the exact measured catalogs after trimming the description. */
+const STRUCTURED_BUDGET = 17_182;
+const TEXT_BUDGET = 12_767;
 /** DKT-254 T93, after DKT-206: project_override and proposal_id plus trimmed
  * copy move text 12,600 → 12,594 and structured 17,000 → 17,001. Caps unchanged. */
 /** DKT-328: owner-only set_status override and its event type add 13 tokens to

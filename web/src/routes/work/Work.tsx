@@ -303,7 +303,9 @@ function OnboardingFilter({
   });
   const s = sessions.data?.sessions.find((x) => x.id === session);
   const who = s ? (s.started_by.split(' · ')[0] ?? s.started_by) : 'an agent';
-  const text = `Onboarding by ${who}${s && s.project ? ` (${s.project})` : ''} · ${change ?? 'created or enriched'}`;
+  const text = sessions.isPending
+    ? 'Loading onboarding filter…'
+    : `Onboarding by ${who}${s && s.project ? ` (${s.project})` : ''} · ${change ?? 'created or enriched'}`;
   return (
     <div
       className="filters"

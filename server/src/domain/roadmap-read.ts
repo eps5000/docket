@@ -28,6 +28,7 @@ import type { Db } from '../db/client.js';
 import type { ReadContext } from './contracts.js';
 import { epicEdges } from './epic-edges.js';
 import { epicHeadlines, listHeadline } from './epic-headline-read.js';
+import type { ExistingHeadlineFacts, HeadlineReadOptions } from './epic-headline-facts.js';
 import { stalledEpics } from './epic-rollup.js';
 import { BlockIndex, OPEN_STORED_SQL } from './model.js';
 import { projectPauses } from './project-pause.js';
@@ -259,12 +260,9 @@ function rowsOf(
   config: Config | undefined,
   epics: readonly EpicRow[],
   index: BlockIndex,
-  pauses: ReadonlyMap<string, unknown>,
+  pauses: ReturnType<typeof projectPauses>,
+  headlineOptions?: Pick<HeadlineReadOptions, 'problemsForMissing'>,
 ): RoadmapRow[] {
-  const headlines = epicHeadlines(
-    r,
-    epics.map((epic) => epic.id),
-  );
   const states = statesOf(r, config, epics);
   const stalled = config
     ? stalledEpics(
@@ -285,6 +283,34 @@ function rowsOf(
         states,
       )
     : new Map<string, string>();
+  const partialGraph =
+    epics.length > 0 && epics.every((epic) => epic.project_key === epics[0]!.project_key);
+  const existing = new Map<string, ExistingHeadlineFacts>(
+    epics.map((epic) => [
+      epic.id,
+      {
+        workflowState: states.get(epic.id),
+        // This list's stalled read uses project edges for a one-project page.
+        // The headline follows the full chain and must fetch its own global edges.
+        ...(!partialGraph ? { stalled: stalled.get(epic.id) ?? null } : {}),
+        pause: pauses.get(epic.project_key) ?? null,
+      },
+    ]),
+  );
+  const headlines =
+    config && headlineOptions
+      ? epicHeadlines(
+          r,
+          epics.map((epic) => epic.id),
+          {
+            config,
+            index,
+            pauses,
+            existing,
+            ...headlineOptions,
+          },
+        )
+      : new Map();
   const producers = producersOf(r.db, epics);
   const progress = progressOf(r.db, index, epics);
   const derivedByTarget = new Map<string, ReturnType<typeof epicEdges>>();
@@ -493,7 +519,12 @@ export function requireRoadmapProject(db: Db, project: string): void {
  * all at one revision. `config` is optional: the route has none, and only
  * Release-phase workflow facts use it.
  */
-export function readRoadmap(r: ReadContext, query: RoadmapQuery, config?: Config): RoadmapRead {
+export function readRoadmap(
+  r: ReadContext,
+  query: RoadmapQuery,
+  config?: Config,
+  headlineOptions?: Pick<HeadlineReadOptions, 'problemsForMissing'>,
+): RoadmapRead {
   const db = r.db;
   const revision = revisionOf(db);
   const project = query.project;
@@ -529,7 +560,7 @@ export function readRoadmap(r: ReadContext, query: RoadmapQuery, config?: Config
     project,
     ranked: {
       total,
-      rows: rowsOf(r, config, page, index, pauses),
+      rows: rowsOf(r, config, page, index, pauses, headlineOptions),
       next_cursor:
         fetched.length > query.limit && last ? encode(['r', revision, last.rank, project]) : null,
     },

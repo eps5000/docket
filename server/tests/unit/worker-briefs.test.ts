@@ -41,6 +41,18 @@ function brief(role: WorkerRole): string {
 }
 
 describe('DKT-411 worker role briefs', () => {
+  it('includes optional tickets to shape and planning documents in a planner brief', () => {
+    const text = composeWorkerBrief({
+      role: 'planner',
+      item,
+      workspace,
+      agent_label: 'rcp-planner',
+      tickets_to_shape: ['RCP-17', 'RCP-18'],
+      planning_documents: ['spec.md v3', 'plan.md v4'],
+    });
+    expect(text).toContain('Tickets to shape: RCP-17, RCP-18');
+    expect(text).toContain('Planning documents to read: spec.md v3, plan.md v4');
+  });
   it.each<WorkerRole>([
     'implementer',
     'takeover',

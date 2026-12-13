@@ -12,8 +12,9 @@ interface BriefContext {
 
 export type WorkerBriefInput = BriefContext &
   (
-    | { role: Exclude<WorkerRole, 'reviewer' | 'takeover'> }
-    | { role: 'reviewer'; head_sha: string; pr: string; implementer_dispatch_id: string }
+    | { role: Exclude<WorkerRole, 'reviewer' | 'takeover' | 'planner'> }
+    | { role: 'planner'; tickets_to_shape?: string[]; planning_documents?: string[] }
+    | { role: 'reviewer'; head_sha: string; pr?: string; implementer_dispatch_id?: string }
     | { role: 'takeover'; released_lead: string }
   );
 
@@ -80,16 +81,22 @@ export function composeWorkerBrief(input: WorkerBriefInput): string {
       break;
     case 'reviewer':
       lines.push(
-        `Review target: PR ${input.pr}; exact head SHA ${input.head_sha}. Compare that head with ${workspace.base_ref}; a later commit needs a fresh review.`,
+        `Review target: ${input.pr ? `PR ${input.pr}; ` : ''}exact head SHA ${input.head_sha}. Compare that head with ${workspace.base_ref}; a later commit needs a fresh review.`,
         'Boundary: Read-only exact-head review. Inspect the diff, tests and risks for this ticket. Do not edit code, claims, checks, status or labels.',
         'You may file a separate Inbox bug with evidence; do not change the reviewed item.',
         `Verdict: Write "Head review ${input.head_sha}: PASS" or "Head review ${input.head_sha}: CHANGES NEEDED" with numbered file:line findings and a fix for each.`,
-        `Report: Add the verdict on this item in Docket; send it to the implementer's dispatch ${input.implementer_dispatch_id} and the producer.`,
+        `Report: Add the verdict on this item in Docket; send it to ${input.implementer_dispatch_id ? `the implementer's dispatch ${input.implementer_dispatch_id} and ` : ''}the producer.`,
         'Finish: Finish this child run in the same MCP session after recording the verdict.',
       );
       break;
     case 'planner':
       lines.push(
+        ...(input.tickets_to_shape?.length
+          ? [`Tickets to shape: ${input.tickets_to_shape.join(', ')}`]
+          : []),
+        ...(input.planning_documents?.length
+          ? [`Planning documents to read: ${input.planning_documents.join(', ')}`]
+          : []),
         'Boundary: Shape the ticket in Planning from the current outcome and approved epic design. Do not implement or investigate it; move it to Ready only if the current Workflow grants that authority.',
         'Report: Record the shaped outcome, criteria, shared parts, links and gaps on this item in Docket; send the result to the producer.',
         'Finish: Finish this child run after the planning record and producer report are complete.',

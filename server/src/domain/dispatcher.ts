@@ -17,6 +17,7 @@ import { superviseWorkers, verifiedWorkerWorkspace } from './worker-supervision.
 
 export interface DispatchState {
   now: string;
+  invalid_capacity?: boolean;
   host_limit: number;
   epic_limit: number;
   projects: {
@@ -26,6 +27,8 @@ export interface DispatchState {
     held: boolean;
     paused: boolean;
     role_agents: Record<string, string>;
+    invalid_settings?: boolean;
+    invalid_fallback?: boolean;
     fallback?: string[];
     epic_run_cap?: number;
     memory_threshold_mb: number | null;
@@ -52,6 +55,7 @@ export interface DispatchState {
     state: string;
     machine_id: string | null;
     parts: string[];
+    requested_by?: string;
   }[];
   machines: {
     id: string;
@@ -62,6 +66,7 @@ export interface DispatchState {
     slots: number | null;
     state: string;
     free_memory_mb: number | null;
+    invalid_facts?: boolean;
   }[];
   facts: {
     kind: 'github' | 'agent_limit';
@@ -93,6 +98,17 @@ const validLimit = (fact: DispatchState['facts'][number], now: string) =>
   !fact.reset_at || fact.reset_at > now;
 const resetWords = (value: string | null) =>
   value ? ` until ${new Date(value).toISOString().slice(11, 16)} UTC` : '';
+
+function jsonObject(value: string): Record<string, unknown> | null {
+  try {
+    const parsed: unknown = JSON.parse(value);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : null;
+  } catch {
+    return null;
+  }
+}
 
 /** Every candidate receives one start or one reason, in stable dispatch order. */
 export function planDispatch(state: DispatchState): DispatchPlan {
@@ -128,13 +144,15 @@ export function planDispatch(state: DispatchState): DispatchPlan {
       parked.add(key);
       continue;
     }
+    // DKT-531 will start these workers; until then they are withheld, not occupying slots.
+    if (row.requested_by === 'producer' && row.state === 'queued') continue;
     if (row.role !== 'producer') {
       hostUse++;
       add(projectUse, row.project);
       add(epicUse, row.epic);
       add(machineUse, row.machine_id);
     }
-    for (const part of row.parts) {
+    for (const part of row.role === 'implementer' ? row.parts : []) {
       const key = `${row.project}\0${part}`;
       if (!occupied.has(key)) occupied.set(key, row.item_id);
     }
@@ -167,15 +185,19 @@ export function planDispatch(state: DispatchState): DispatchPlan {
     const e = epics.get(t.epic ?? '');
     let reason: string | null = null;
     if (!p || p.started_by === 'orca') reason = 'Orca starts workers for this project';
+    else if (p.invalid_settings) reason = 'Worker settings need repair';
+    else if (p.invalid_fallback) reason = 'Agent fallback settings need repair';
     else if (p.paused) reason = 'Project paused';
     else if (p.held) reason = 'Project held';
-    else if (e?.paused) reason = 'Epic paused';
+    else if (e?.paused && t.role === 'implementer') reason = 'Epic paused';
     else if (e?.held) reason = 'Epic held';
     else if (t.blocked_reason) reason = t.blocked_reason;
+    else if (state.invalid_capacity) reason = 'Capacity facts need repair';
     else if (github) reason = `Starts wait for GitHub's limit${resetWords(github.reset_at)}`;
-    const conflict = reason
-      ? null
-      : t.parts.map((part) => occupied.get(`${t.project}\0${part}`)).find(Boolean);
+    const conflict =
+      reason || t.role !== 'implementer'
+        ? null
+        : t.parts.map((part) => occupied.get(`${t.project}\0${part}`)).find(Boolean);
     if (!reason && conflict) reason = `Waits for ${conflict} (same files)`;
     if (
       !reason &&
@@ -194,6 +216,7 @@ export function planDispatch(state: DispatchState): DispatchPlan {
     if (!reason && !agent) reason = `No working agent for ${t.role}s`;
     let chosen: DispatchState['machines'][number] | undefined;
     let memory: DispatchState['machines'][number] | undefined;
+    let invalidMachine = false;
     if (!reason && p)
       for (const m of machines) {
         if (
@@ -202,6 +225,10 @@ export function planDispatch(state: DispatchState): DispatchPlan {
           m.state === 'not_working'
         )
           continue;
+        if (m.invalid_facts) {
+          invalidMachine = true;
+          continue;
+        }
         if (inUse(machineUse, m.id) >= (m.slots ?? p.total_workers ?? state.host_limit)) continue;
         if (
           p.memory_threshold_mb !== null &&
@@ -214,7 +241,11 @@ export function planDispatch(state: DispatchState): DispatchPlan {
         break;
       }
     if (!reason && !chosen)
-      reason = memory ? `Waits for free memory on ${memory.name}` : 'Waiting for a free slot';
+      reason = memory
+        ? `Waits for free memory on ${memory.name}`
+        : invalidMachine
+          ? 'Machine facts need repair'
+          : 'Waiting for a free slot';
     if (reason) {
       waits.push({ item_id: t.id, project: t.project, epic: t.epic, role: t.role, reason });
       continue;
@@ -233,7 +264,8 @@ export function planDispatch(state: DispatchState): DispatchPlan {
     add(projectUse, t.project);
     add(epicUse, t.epic);
     add(machineUse, chosen!.id);
-    for (const part of t.parts) occupied.set(`${t.project}\0${part}`, t.id);
+    if (t.role === 'implementer')
+      for (const part of t.parts) occupied.set(`${t.project}\0${part}`, t.id);
   }
   return { starts, waits };
 }
@@ -254,6 +286,7 @@ type DbActive = {
   role: string;
   state: string;
   machine_id: string | null;
+  requested_by?: string;
 };
 type DbMachine = {
   id: string;
@@ -308,6 +341,7 @@ export function dispatchState(db: Db, config: Config, now: string): DispatchStat
     total_workers: number | null;
     held: number;
     role_agents_json: string;
+    remote_sign_in_json: string;
     memory_threshold_mb: number | null;
   }[];
   const chats = new Map(
@@ -316,20 +350,42 @@ export function dispatchState(db: Db, config: Config, now: string): DispatchStat
         project_key: string;
         fallback_json: string;
       }[]
-    ).map((r) => [r.project_key, JSON.parse(r.fallback_json) as string[]]),
+    ).map((r) => {
+      let fallback: unknown;
+      try {
+        fallback = JSON.parse(r.fallback_json);
+      } catch {
+        fallback = null;
+      }
+      return [
+        r.project_key,
+        Array.isArray(fallback) && fallback.every((v) => typeof v === 'string') ? fallback : null,
+      ] as const;
+    }),
   );
-  const projects = settings.map((r) => ({
-    key: r.project_key,
-    started_by: r.started_by,
-    total_workers: r.total_workers,
-    held: !!r.held,
-    paused: paused.has(r.project_key),
-    role_agents: JSON.parse(r.role_agents_json) as Record<string, string>,
-    fallback: chats.get(r.project_key) ?? [],
-    epic_run_cap: resolveSwitches(db, r.project_key, { epicRunCap: config.epicRunCap }).epic_run_cap
-      .value,
-    memory_threshold_mb: r.memory_threshold_mb,
-  }));
+  const projects = settings.flatMap((r) => {
+    const agents = jsonObject(r.role_agents_json);
+    const valid =
+      !!agents &&
+      Object.values(agents).every((v) => typeof v === 'string') &&
+      !!jsonObject(r.remote_sign_in_json);
+    return [
+      {
+        key: r.project_key,
+        started_by: r.started_by,
+        total_workers: r.total_workers,
+        held: !!r.held,
+        paused: paused.has(r.project_key),
+        role_agents: valid ? (agents as Record<string, string>) : {},
+        invalid_settings: !valid,
+        invalid_fallback: chats.get(r.project_key) === null,
+        fallback: chats.get(r.project_key) ?? [],
+        epic_run_cap: resolveSwitches(db, r.project_key, { epicRunCap: config.epicRunCap })
+          .epic_run_cap.value,
+        memory_threshold_mb: r.memory_threshold_mb,
+      },
+    ];
+  });
   const epics = (
     sql
       .prepare(
@@ -365,7 +421,7 @@ export function dispatchState(db: Db, config: Config, now: string): DispatchStat
   const lost = lostDispatches(db);
   const active = sql
     .prepare(
-      `SELECT d.item_id, d.project_key, i.epic_id, d.role, d.state, d.machine_id FROM dispatches d JOIN items i ON i.id = d.item_id WHERE d.state NOT IN ('ended','lost')`,
+      `SELECT d.item_id, d.project_key, CASE WHEN i.type = 'Epic' THEN i.id ELSE i.epic_id END AS epic_id, d.role, d.state, d.machine_id, d.requested_by FROM dispatches d JOIN items i ON i.id = d.item_id WHERE d.state NOT IN ('ended','lost')`,
     )
     .all() as DbActive[];
   const openRuns = sql
@@ -373,7 +429,7 @@ export function dispatchState(db: Db, config: Config, now: string): DispatchStat
       `SELECT r.item_id, i.project_key, i.epic_id FROM runs r JOIN items i ON i.id = r.item_id WHERE r.is_lead = 1 AND r.state IN ('open','needs_input') AND i.type != 'Epic'`,
     )
     .all() as { item_id: string; project_key: string; epic_id: string | null }[];
-  const activeItems = new Set(active.map((r) => r.item_id));
+  const activeItems = new Set(active.filter((r) => r.role === 'implementer').map((r) => r.item_id));
   for (const r of openRuns)
     if (!activeItems.has(r.item_id))
       active.push({ ...r, role: 'implementer', state: 'working', machine_id: null });
@@ -393,7 +449,7 @@ export function dispatchState(db: Db, config: Config, now: string): DispatchStat
       )
       .all() as DbMachine[]
   ).map((r) => {
-    const facts = JSON.parse(r.facts_json) as { free_memory_mb?: number };
+    const facts = jsonObject(r.facts_json);
     return {
       id: r.id,
       name: r.name,
@@ -402,9 +458,11 @@ export function dispatchState(db: Db, config: Config, now: string): DispatchStat
       sort: r.sort,
       slots: r.slots,
       state: r.state,
-      free_memory_mb: facts.free_memory_mb ?? null,
+      free_memory_mb: typeof facts?.free_memory_mb === 'number' ? facts.free_memory_mb : null,
+      invalid_facts: !facts,
     };
   });
+  let invalid_capacity = false;
   const capacity = (
     sql.prepare('SELECT kind, key, value_json, reset_at FROM capacity_facts').all() as {
       kind: 'github' | 'agent_limit';
@@ -412,14 +470,24 @@ export function dispatchState(db: Db, config: Config, now: string): DispatchStat
       value_json: string;
       reset_at: string | null;
     }[]
-  ).map((r) => ({
-    kind: r.kind,
-    key: r.key,
-    remaining: (JSON.parse(r.value_json) as { remaining?: number }).remaining,
-    reset_at: r.reset_at,
-  }));
+  ).flatMap((r) => {
+    const value = jsonObject(r.value_json);
+    if (!value) {
+      invalid_capacity = true;
+      return [];
+    }
+    return [
+      {
+        kind: r.kind,
+        key: r.key,
+        remaining: typeof value.remaining === 'number' ? value.remaining : undefined,
+        reset_at: r.reset_at,
+      },
+    ];
+  });
   return {
     now,
+    invalid_capacity,
     host_limit: config.runAdmission,
     epic_limit: config.epicRunCap,
     projects,
@@ -450,7 +518,8 @@ export function dispatchState(db: Db, config: Config, now: string): DispatchStat
       role: r.role,
       state: r.state,
       machine_id: r.machine_id,
-      parts: parts.get(r.item_id) ?? [],
+      parts: r.role === 'implementer' ? (parts.get(r.item_id) ?? []) : [],
+      requested_by: r.requested_by,
     })),
     machines,
     facts: capacity,
@@ -646,7 +715,7 @@ export function readWorkers(db: Db, config: Config, now: string, project?: strin
     (
       sql
         .prepare(
-          `SELECT i.epic_id, coalesce(sum(d.cost_usd),0) AS amount FROM dispatches d JOIN items i ON i.id = d.item_id WHERE d.created_at >= ? AND (? IS NULL OR d.project_key = ?) GROUP BY i.epic_id`,
+          `SELECT CASE WHEN i.type = 'Epic' THEN i.id ELSE i.epic_id END AS epic_id, coalesce(sum(d.cost_usd),0) AS amount FROM dispatches d JOIN items i ON i.id = d.item_id WHERE d.created_at >= ? AND (? IS NULL OR d.project_key = ?) GROUP BY CASE WHEN i.type = 'Epic' THEN i.id ELSE i.epic_id END`,
         )
         .all(weekStart, project ?? null, project ?? null) as {
         epic_id: string | null;
@@ -735,7 +804,7 @@ export function readWorkers(db: Db, config: Config, now: string, project?: strin
   };
   const dispatches = sql
     .prepare(
-      `SELECT d.id, d.item_id, d.project_key, i.epic_id, d.role, d.run_id, d.machine_id, d.agent, d.model, d.state, d.reason,
+      `SELECT d.id, d.item_id, d.project_key, CASE WHEN i.type = 'Epic' THEN i.id ELSE i.epic_id END AS epic_id, d.role, d.run_id, d.machine_id, d.agent, d.model, d.state, d.reason, d.requested_by,
         d.created_at, d.last_output, d.last_output_at, d.last_write_at, d.restarts, d.box_hours, d.cost_usd
     FROM dispatches d JOIN items i ON i.id = d.item_id WHERE d.state NOT IN ('ended','lost') ORDER BY d.created_at, d.id`,
     )
@@ -751,6 +820,7 @@ export function readWorkers(db: Db, config: Config, now: string, project?: strin
     model: string | null;
     state: string;
     reason: string;
+    requested_by: string;
     created_at: string;
     last_output: string | null;
     last_output_at: string | null;
@@ -788,11 +858,13 @@ export function readWorkers(db: Db, config: Config, now: string, project?: strin
       epic: d.epic_id,
       role: d.role,
       reason:
-        d.reason === 'Runner not connected'
+        d.requested_by === 'producer'
           ? d.reason
-          : d.machine_id
-            ? `Queued for ${state.machines.find((m) => m.id === d.machine_id)?.name ?? 'a machine'}`
-            : 'Queued for a machine',
+          : d.reason === 'Runner not connected'
+            ? d.reason
+            : d.machine_id
+              ? `Queued for ${state.machines.find((m) => m.id === d.machine_id)?.name ?? 'a machine'}`
+              : 'Queued for a machine',
     }));
   const cost = sql
     .prepare(

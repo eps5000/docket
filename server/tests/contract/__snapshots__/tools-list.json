@@ -2008,7 +2008,7 @@
   },
   {
     "name": "start_run",
-    "description": "Start child run; triage:true allows a clean report on stale work. Details: docket-worker.",
+    "description": "Start child run; dispatch requests a worker, reviewer needs head_sha; triage:true allows a clean report on stale work. Details: docket-worker.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -2021,6 +2021,19 @@
         },
         "parent_run_id": {
           "type": "string"
+        },
+        "dispatch": {
+          "type": "string",
+          "enum": [
+            "verifier",
+            "reviewer",
+            "planner",
+            "investigator"
+          ]
+        },
+        "head_sha": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{40}$"
         },
         "agent_label": {
           "type": "string",
@@ -5704,7 +5717,7 @@
   },
   {
     "name": "declare_shared_changes",
-    "description": "Declare this item's shared parts (add, change or remove) using typed keys, or none: true. Required before Ready; each call replaces it. design_impact pauses for the owner. Details: docket-worker reference shared-parts.",
+    "description": "Replace shared declaration with typed parts or none: true. Append-only parts need a member and add. Required before Ready; design_impact pauses for owner. Details: docket-worker reference shared-parts.",
     "inputSchema": {
       "type": "object",
       "properties": {
