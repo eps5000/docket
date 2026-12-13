@@ -224,7 +224,7 @@ test('an upstream reset after stream headers does not look like a complete reply
       socket.write(
         'HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nContent-Type: text/event-stream\r\n\r\n4\r\ndata\r\n',
       );
-      setTimeout(() => socket.destroy(), 20);
+      setTimeout(() => socket.resetAndDestroy(), 20);
     }),
   );
   upstream.listen(0, '127.0.0.1');
@@ -236,15 +236,28 @@ test('an upstream reset after stream headers does not look like a complete reply
     await gateway.close();
     await new Promise((done) => upstream.close(done));
   });
-  const response = await fetch(`http://127.0.0.1:${dispatch.address.port}/mcp`, {
-    headers: { 'x-docket-gateway-key': dispatch.key },
+  const wire = await new Promise((resolve, reject) => {
+    const socket = connect(dispatch.address.port, '127.0.0.1');
+    let reply = '';
+    const timer = setTimeout(() => {
+      socket.destroy();
+      reject(new Error('gateway left the dropped stream open'));
+    }, 1500);
+    const done = () => {
+      clearTimeout(timer);
+      resolve(reply);
+    };
+    socket.on('connect', () =>
+      socket.write(
+        `GET /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\nx-docket-gateway-key: ${dispatch.key}\r\nConnection: close\r\n\r\n`,
+      ),
+    );
+    socket.on('data', (chunk) => (reply += chunk));
+    socket.on('error', done);
+    socket.on('close', done);
   });
-  assert.equal(response.status, 200);
-  const outcome = await response.text().then(
-    () => 'complete',
-    () => 'dropped',
-  );
-  assert.equal(outcome, 'dropped');
+  assert.match(wire, /^HTTP\/1\.1 200 /);
+  assert.match(wire, /\r\n4\r\ndata\r\n$/);
 });
 
 test('gateway forwards the checked canonical route', async (t) => {
