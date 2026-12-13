@@ -1843,6 +1843,25 @@ Boxes and remote worktrees are registered resources (`box`, `remote_worktree`) t
 | `GET /agent/dispatches/:id/messages` | Returns queued message IDs, author, body and order for that claimed dispatch. `?ack=<comma-separated message IDs>` acknowledges at most 50 IDs and returns the remaining queue; duplicate acknowledgements are no-ops. |
 | `POST /agent/boxes/events` | Reports box create, reach, setup, delete or failure with dispatch ID, Docket-owned box name, provider and observed time; returns registered resource and cleanup state. Unknown boxes are never made owned by this report alone. |
 
+### 5.76 Epic headline classification and owner words (DKT-497)
+
+An epic's headline is computed from its current records by `classifyEpic`, never stored or written by an agent. When several facts apply, the first row below wins. Within a row, the listed state keys have a fixed tie order. The same facts and replacement values produce the same headline. The server sends the verdict key and its word together, including on Work and Roadmap. `server/src/domain/headline-words.ts` alone supplies the verdict words, sentences, second lines, button labels and wait reasons; the reader substitutes record-specific names, numbers and dates. A button has an action only when the reader supplies its destination.
+
+| Order | Record state keys, in tie order | Rule | Verdict |
+|---|---|---|---|
+| 1 | `done`, `canceled` | Done or canceled | Done; canceled says Closed |
+| 2 | `projpause` | Project paused | Waiting |
+| 3 | `many`, `pick`, `planq`, `approve`, `gaps`, `tq`, `review`, `stale`, `accepted`, `goahead` | Something for the owner on this epic or its tickets | Needs you |
+| 4 | `gf215` | Something for the owner on an epic this one waits for | Needs you |
+| 5 | `failed`, `cancelled`, `loop` | Failed release or a link that cannot clear | Stuck |
+| 6 | `nobody` | An epic this one waits for is stuck | Stuck |
+| 7 | `quiet`, `alone`, `lastcheck` | This epic has no moving agent, owner ask or ordinary wait | Stuck |
+| 8 | `gf215b`, `asked`, `waits`, `paused` | Waiting for a moving step | Waiting |
+| 9 | `planning`, `tickets`, `unshaped`, `building`, `checks`, `bugs`, `fixing`, `golive`, `probs`, `later` | Agents on it | Agents on it |
+| 10 | `idea`, `ready`, `hand` | Not started | Not started |
+
+An epic is stuck in itself only with no active agent, current owner ask or ordinary wait. A failed release, an impossible link or a stuck upstream epic can still make it stuck. When Docket has told the coordinator, the second line gives the elapsed time. If no row matches, use the stored status and show “Nothing for you right now.” only when nothing is open for the owner; log the unhandled status once so it can get a rule. Details uses the same word table for wait reasons: no agent, canceled, waits for this epic, or building with the done and total counts.
+
 ## 6. MCP tool contract
 
 **Overview only.** [MCP_SPEC.md](MCP_SPEC.md) is authoritative for the server instructions, every tool's description text, input and output schemas, error messages and worked flows. It defines 51 tools (`get_digest` from decision 40 and `propose_resolution` from decision 37 bring it from 48; 38, plus `get_step` from decision 33, plus `get_agent_files` and `propose_agent_file_change` from decision 30, `onboard_project` and `finish_onboarding` from decision 31, `apply_batch` from decision 34, and `declare_shared_changes`, `list_shared_parts`, `take_lease` and `release_lease` from decision 36), and one prompt (`onboard`), including `unlink_items`, `update_check` and `update_human_review`, which are paired with their siblings below.
