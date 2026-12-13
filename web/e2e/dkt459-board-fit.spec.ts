@@ -34,6 +34,11 @@ test('Gameflow-shaped Board fits the first 900 px with No epic and full columns'
       },
       rollup: {
         rows: [],
+        stalled: [11, 22, 23, 24, 33].includes(index)
+          ? index === 33
+            ? 'Stalled: holds up 4 epics; waiting on the production smoke check with the merged commit and deployed version; finish release checks and the engine closes it, nobody holds or has asked for it'
+            : 'Stalled: holds up 2 epics; waiting on dispatch of a claimable Build ticket, nobody holds or has asked for it'
+          : null,
         counts: {
           question: 2,
           packet: 0,
