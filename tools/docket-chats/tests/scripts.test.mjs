@@ -53,6 +53,7 @@ test('Windows manager copies the complete installed runtime into an isolated fol
   for (const file of [
     'app/docket-chats.mjs',
     'app/lib/agent-checks.mjs',
+    'app/lib/node-requirement.mjs',
     'app/lib/fallback.mjs',
     'app/lib/permissions.mjs',
     'app/vendor/acp-sdk.mjs',

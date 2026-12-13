@@ -122,3 +122,41 @@ test('Settings Chats lists live agents and saves the complete owner configuratio
     await expectAxeClean(page, `Settings Chats live ${theme}`);
   }
 });
+
+test('Settings Chats shows an unavailable reason within 1440x900 and stays axe-clean in both themes', async ({
+  ownerPage: page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.route('**/api/projects/DOC/chat-settings', async (route) => {
+    const response = await route.fetch();
+    const body = await response.json();
+    await route.fulfill({
+      response,
+      json: {
+        ...body,
+        runner: {
+          version: '1.2.3',
+          last_seen_at: new Date().toISOString(),
+          agents: [
+            {
+              name: 'Codex',
+              state: 'unavailable',
+              starts: false,
+              signed_in: false,
+              reason: 'codex-acp 2.14.0 needs Node 22.15 or newer; found 22.12',
+            },
+          ],
+        },
+      },
+    });
+  });
+  await page.goto('/settings#chats');
+  await expect(page.getByRole('row', { name: /Codex.*needs Node 22\.15/ })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(1441);
+  for (const theme of ['light', 'dark'] as const) {
+    await page.evaluate((value) => {
+      document.body.dataset.theme = value;
+    }, theme);
+    await expectAxeClean(page, `Settings Chats unavailable ${theme}`);
+  }
+});

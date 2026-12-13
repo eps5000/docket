@@ -16,7 +16,9 @@ export function AgentPicker({
   onChange: (agent: string) => void;
 }) {
   const selectId = useId();
-  const working = agents.filter((agent) => ['ready', 'configured'].includes(agent.state));
+  const working = agents.filter((agent) =>
+    ['ready', 'configured', 'auth_unknown'].includes(agent.state),
+  );
   const label = empty ? 'Start this chat on' : 'Runs on';
   return (
     <div className="chat-agent-picker">

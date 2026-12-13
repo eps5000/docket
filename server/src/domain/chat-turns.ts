@@ -36,6 +36,7 @@ type SettingsInput = {
 type RunnerAgent = {
   name: string;
   state: string;
+  reason?: string;
   starts?: boolean;
   signed_in?: boolean | null;
   last_seen_at?: string;
