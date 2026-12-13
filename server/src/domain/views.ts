@@ -1842,9 +1842,6 @@ export function createViewsService(
           states: Map<string, WorkflowState>;
         }
       >;
-      priorStates?: Map<Scope, Map<string, WorkflowState>>;
-      priorOnsets?: Map<Scope, Map<string, string>>;
-      unrelatedNoteProject?: string;
     }
   >();
 
@@ -2043,7 +2040,7 @@ export function createViewsService(
             item.status !== 'canceled',
         )
         .map((item) => item.id);
-      const compute = (onsets: Map<string, string>, knownOnsets?: ReadonlyMap<string, string>) =>
+      const compute = (onsets: Map<string, string>) =>
         stalledEpics(
           r.db,
           deps.config,
@@ -2052,7 +2049,6 @@ export function createViewsService(
           epicEdges(r.db, scope === 'all' ? {} : { project: scope }, { index: s.index }),
           knownStates,
           onsets,
-          knownOnsets,
         );
       if (cacheStalls) {
         const seq =
@@ -2064,10 +2060,10 @@ export function createViewsService(
         const nowMs = Date.parse(r.now);
         let cached = stalledCache.get(r.db);
         if (!cached || cached.seq !== seq || nowMs >= cached.expiresAt) {
-          // A note on a different project cannot change this project's
-          // workflow states. Still recompute the stalled set for the new event;
-          // only its expensive state projection is reusable. Multiple events,
-          // clock expiry and every other mutation take the conservative path.
+          // A note cannot change another project's stalled predicate or
+          // workflow state. Keep those scoped results until their original
+          // clock deadline. Multiple events and every other mutation discard
+          // the cached results.
           const nextEvents =
             cached && nowMs < cached.expiresAt && seq > cached.seq
               ? (r.db.sqlite
@@ -2076,43 +2072,26 @@ export function createViewsService(
                   )
                   .all(cached.seq) as { project_key: string | null; type: string }[])
               : [];
-          const unrelatedNoteProject =
+          const noteProject =
             nextEvents.length === 1 && nextEvents[0]!.type === 'note.added'
               ? (nextEvents[0]!.project_key ?? undefined)
               : undefined;
+          const priorScopes = cached?.scopes;
           cached = {
             seq,
-            // Retain the original deadline across unrelated notes. Repeated
-            // notes must not keep a clock-dependent workflow state forever.
-            expiresAt: unrelatedNoteProject ? cached!.expiresAt : nowMs + 30_000,
-            scopes: new Map(),
-            ...(unrelatedNoteProject
-              ? {
-                  unrelatedNoteProject,
-                  priorStates: new Map(
-                    [...(cached?.scopes ?? [])].map(([key, entry]) => [key, entry.states]),
-                  ),
-                  priorOnsets: new Map(
-                    [...(cached?.scopes ?? [])].map(([key, entry]) => [key, entry.onsets]),
-                  ),
-                }
-              : {}),
+            // Repeated notes must not keep a clock-dependent result forever.
+            expiresAt: noteProject ? cached!.expiresAt : nowMs + 30_000,
+            scopes: noteProject
+              ? new Map([...priorScopes!].filter(([key]) => key !== 'all' && key !== noteProject))
+              : new Map(),
           };
           stalledCache.set(r.db, cached);
         }
         let scopedStalls = cached.scopes.get(scope);
         if (!scopedStalls) {
-          if (scope !== 'all' && scope !== cached.unrelatedNoteProject) {
-            for (const [id, state] of cached.priorStates?.get(scope) ?? [])
-              knownStates.set(id, state);
-          }
           const onsets = new Map<string, string>();
-          const knownOnsets =
-            scope !== 'all' && scope !== cached.unrelatedNoteProject
-              ? cached.priorOnsets?.get(scope)
-              : undefined;
           scopedStalls = {
-            stalled: compute(onsets, knownOnsets),
+            stalled: compute(onsets),
             onsets,
             states: new Map(knownStates),
           };

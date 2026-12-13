@@ -83,7 +83,7 @@ describe('DKT-478 Needs you stalled evaluations', () => {
     expect(readsOfFirst()).toBe(0);
   });
 
-  it('rechecks the stalled set but reuses workflow states after an unrelated project note', () => {
+  it('keeps the stalled set after an unrelated project note until a relevant event', () => {
     seedStall();
     expect(readStall()).toBeDefined();
     event('DKT-60', 'note.added', 'DKT');
@@ -91,6 +91,9 @@ describe('DKT-478 Needs you stalled evaluations', () => {
     expect(readStall()).toBeDefined();
     const evaluated = vi.mocked(pageStates.pageWorkflowStates).mock.calls.flatMap(([, ids]) => ids);
     expect(evaluated).not.toContain(first);
+    d.sql.prepare("DELETE FROM links WHERE id = 'lnk_stalled_evaluation'").run();
+    event(first, 'link.removed');
+    expect(readStall()).toBeUndefined();
   });
 
   it('does not extend the clock expiry through repeated unrelated notes', () => {

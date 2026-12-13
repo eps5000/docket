@@ -46,7 +46,6 @@ export function stalledEpics(
   edges: readonly EpicEdge[] = epicEdges(db),
   knownStates: ReturnType<typeof pageWorkflowStates> = new Map(),
   observedAt?: Map<string, string>,
-  knownOnsets?: ReadonlyMap<string, string>,
 ): Map<string, string> {
   const result = new Map<string, string>();
   if (!epicIds.length) return result;
@@ -151,13 +150,6 @@ export function stalledEpics(
     );
   }
   if (observedAt && result.size) {
-    // A change unrelated to this project's workflow still requires a fresh
-    // stalled predicate. If every resulting stall was already present, its
-    // onset cannot move: no relevant transition was committed.
-    if (knownOnsets && [...result.keys()].every((id) => knownOnsets.has(id))) {
-      for (const id of result.keys()) observedAt.set(id, knownOnsets.get(id)!);
-      return result;
-    }
     // A stall starts when the last condition making it unheld becomes true.
     // Use transition records rather than generic updated_at fields: edits to
     // titles, link reasons and closed runs must not move the escalation clock.
