@@ -335,6 +335,26 @@ db.transaction(() => {
   events.sort((x, y) => (x[0] < y[0] ? -1 : x[0] > y[0] ? 1 : 0));
   events.forEach((e, i) => insertEvent.run(...e, `mut_dkt461_${i}`));
 })();
+// OVERLAPS=<n>: sequenced overlaps per project, each fenced by a `blocks` link on merge (what DKT-409 reads).
+db.transaction(() => {
+  for (const key of Object.keys(SHAPE)) {
+    const rows = db
+      .prepare(
+        `SELECT l.id, l.from_id, l.to_id FROM links l JOIN items a ON a.id = l.from_id JOIN items b ON b.id = l.to_id
+         WHERE l.type = 'blocks' AND a.project_key = ? AND a.type <> 'Epic' AND b.type <> 'Epic' LIMIT ?`,
+      )
+      .all(key, Number(process.env.OVERLAPS ?? 0));
+    for (const l of rows) {
+      db.prepare("UPDATE links SET satisfied_when = 'merged' WHERE id = ?").run(l.id);
+      const [x, y] = [l.from_id, l.to_id].sort();
+      insert('part_overlaps', {
+        id: id('pov'), project_key: key, item_a: x, item_b: y, claimed_first: l.from_id,
+        parts: ['file:src/area-1.ts'], state: 'sequenced', link_id: l.id, raised_at: iso(now - DAY),
+        decided_by: 'codex', decided_at: iso(now - DAY), version: 1, ...stamps(now - DAY),
+      });
+    }
+  }
+})();
 // Production has the Orca audit marker, so first boot must not take its one-off pre-cutover backup.
 const cut = insertEvent.run(iso(now - 30_000), 'system', null, null, null, null, null, 'sync.ingested', 'Audit cutover', JSON.stringify({ source: 'orca-audit', action: 'cutover' }), 'mut_dkt461_cut');
 insert('settings', { key: 'orca_audit_lifecycle_v1', value: { cutover_seq: Number(cut.lastInsertRowid), cutover_at: iso(now - 30_000), pruned_through_seq: 0, last_compacted_at: null }, ...stamps(now - 30_000) });
