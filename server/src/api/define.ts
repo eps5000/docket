@@ -276,7 +276,25 @@ export function defineRoute<K extends RouteId, E extends Env>(
         },
       };
 
+      const probe =
+        route.method === 'GET' && ['work.get', 'bootstrap.get', 'needsYou.get'].includes(id);
+      const probeStart = performance.now();
+      if (probe)
+        console.log(
+          'DKT526_SERVER',
+          JSON.stringify({ event: 'handler-start', id, at: Date.now() }),
+        );
       let out = await handler(ctx);
+      if (probe)
+        console.log(
+          'DKT526_SERVER',
+          JSON.stringify({
+            event: 'handler-end',
+            id,
+            at: Date.now(),
+            duration: performance.now() - probeStart,
+          }),
+        );
       if (out instanceof Response) return out;
       // Write-check warnings (MCP_SPEC §3.4) ride on owner mutation results; the UI toasts them.
       if (warnings.length > 0 && out !== null && typeof out === 'object' && !Array.isArray(out)) {

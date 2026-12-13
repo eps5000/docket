@@ -86,6 +86,29 @@ export function createApp(runtime: Runtime, { webRoot }: AppOptions): Hono {
   const { config } = runtime;
   const app = new Hono();
 
+  // Throwaway DKT-526 probe: server turns and response construction for first-load reads.
+  app.use('*', async (c, next) => {
+    const path = c.req.path;
+    if (!path.startsWith('/api/') || c.req.method !== 'GET') return next();
+    const label = path.split('/').slice(0, 3).join('/');
+    const start = performance.now();
+    const arrival = Date.now();
+    console.log('DKT526_SERVER', JSON.stringify({ event: 'arrival', label, at: arrival }));
+    await next();
+    const duration = performance.now() - start;
+    c.header('server-timing', `app;dur=${duration.toFixed(1)}`);
+    console.log(
+      'DKT526_SERVER',
+      JSON.stringify({
+        event: 'response-built',
+        label,
+        at: Date.now(),
+        duration,
+        status: c.res.status,
+      }),
+    );
+  });
+
   // DNS-rebinding and cross-origin guards on everything except the liveness
   // probe, which the container healthcheck calls on its internal port.
   app.use('*', hostGuard(config.allowedHosts, { exempt: (path) => path === '/healthz' }));
