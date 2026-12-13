@@ -12,7 +12,9 @@ afterEach(async () => {
   server = undefined;
 });
 
-function setup(status: 'planning' | 'progress' = 'planning') {
+function setup(
+  status: 'planning' | 'ready' | 'progress' | 'review' | 'done' | 'canceled' = 'planning',
+) {
   server = createTestServer();
   const db = server.runtime.db.sqlite;
   insertProject(server.runtime.db, 'RCP');
@@ -35,6 +37,36 @@ function setup(status: 'planning' | 'progress' = 'planning') {
   ).run();
   return db;
 }
+
+it.each(['ready', 'review'] as const)('wakes a hosted %s epic after an owner answer', (status) => {
+  const db = setup(status);
+  event('question.answered', 'RCP-1');
+  expect(wakes()).toHaveLength(1);
+  server!.clock.advance(60_000);
+  expect(flushDueWakes(server!.runtime.write)).toBe(1);
+  expect(db.prepare("SELECT count(*) AS n FROM chat_turns WHERE state='queued'").get()).toEqual({
+    n: 1,
+  });
+});
+
+it('keeps a Planning answer wake when the epic becomes Ready before the quiet window ends', () => {
+  const db = setup();
+  event('question.answered', 'RCP-1');
+  expect(wakes()).toHaveLength(1);
+  db.prepare("UPDATE items SET status='ready' WHERE id='RCP-1'").run();
+  event('item.status_changed', 'RCP-1');
+  server!.clock.advance(60_000);
+  expect(flushDueWakes(server!.runtime.write)).toBe(1);
+  expect(db.prepare("SELECT count(*) AS n FROM chat_turns WHERE state='queued'").get()).toEqual({
+    n: 1,
+  });
+});
+
+it.each(['done', 'canceled'] as const)('does not wake a %s epic', (status) => {
+  setup(status);
+  event('question.answered', 'RCP-1');
+  expect(wakes()).toHaveLength(0);
+});
 
 function event(type: string, itemId: string, actor = OWNER_ACTOR) {
   server!.runtime.write.run({ actor, operation: `test.${type}`, args: { itemId } }, (w) =>
