@@ -422,6 +422,107 @@ jobs:
           docker rm -f docket-work-perf || true
           docker volume rm docket-work-perf || true
 
+  # Temporary DKT-526 comparison. Both product images use pinned commits;
+  # the four paired jobs alternate order to separate product cost from runner cost.
+  dkt526-probe-images:
+    name: DKT-526 probe image ${{ matrix.variant }}
+    if: ((startsWith(github.head_ref, 'mergify/merge-queue/') && github.event.action != 'ready_for_review') || (!startsWith(github.head_ref, 'mergify/merge-queue/') && github.event.pull_request.draft != true)) && github.head_ref == 'eps5000/dkt-480-526-paired-probe'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - variant: A
+            sha: cc8ed032a97b0672b7ac8fc7a4d5aa004f83eb24
+          - variant: B
+            sha: b64c34bdf772dc7c3cbc7d8f4c04dd71acf7d8aa
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ matrix.sha }}
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: docker/Dockerfile
+          tags: docket:probe-${{ matrix.variant }}
+          cache-from: type=gha
+          outputs: type=docker,dest=${{ runner.temp }}/docket-probe-${{ matrix.variant }}.tar
+
+      - name: Compress image
+        run: zstd -T0 -3 --rm "$RUNNER_TEMP/docket-probe-${{ matrix.variant }}.tar" -o "$RUNNER_TEMP/docket-probe-${{ matrix.variant }}.tar.zst"
+
+      - uses: actions/upload-artifact@v5
+        with:
+          name: docket-probe-${{ matrix.variant }}
+          path: ${{ runner.temp }}/docket-probe-${{ matrix.variant }}.tar.zst
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+
+  dkt526-paired-probe:
+    name: DKT-526 paired probe ${{ matrix.job }} ${{ matrix.order }}
+    needs: dkt526-probe-images
+    if: ((startsWith(github.head_ref, 'mergify/merge-queue/') && github.event.action != 'ready_for_review') || (!startsWith(github.head_ref, 'mergify/merge-queue/') && github.event.pull_request.draft != true)) && github.head_ref == 'eps5000/dkt-480-526-paired-probe'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - job: 1
+            order: AB
+          - job: 2
+            order: BA
+          - job: 3
+            order: AB
+          - job: 4
+            order: BA
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+
+      - uses: ./.github/actions/setup
+
+      - name: Install Chromium and system libraries
+        run: pnpm --filter @docket/web exec playwright install --with-deps chromium
+
+      - uses: actions/download-artifact@v5
+        with:
+          pattern: docket-probe-*
+          path: ${{ runner.temp }}/probe-images
+          merge-multiple: true
+
+      - name: Load pinned images
+        run: |
+          zstd -dc "$RUNNER_TEMP/probe-images/docket-probe-A.tar.zst" | docker load
+          zstd -dc "$RUNNER_TEMP/probe-images/docket-probe-B.tar.zst" | docker load
+          docker tag docket:probe-A docket:local
+          docker tag docket:probe-B docket:probe-b
+
+      - name: Generate settled canonical fixture
+        env:
+          DOCKET_PERF_KEEP: ${{ runner.temp }}/work-scale
+        run: pnpm --filter @docket/server exec vitest run --config vitest.perf.config.ts -t 'has the data set|Work complete and unchanged-refetch bytes'
+
+      - name: Measure A and B on one runner
+        env:
+          DOCKET_PROBE_FIXTURE: ${{ runner.temp }}/work-scale
+          DOCKET_PROBE_ORDER: ${{ matrix.order }}
+          DOCKET_PROBE_JOB: ${{ matrix.job }}
+        run: pnpm --filter @docket/web exec node e2e/perf/dkt526-paired-probe.mjs | tee "$RUNNER_TEMP/dkt526-probe-${{ matrix.job }}.log"
+
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with:
+          name: dkt526-probe-log-${{ matrix.job }}
+          path: ${{ runner.temp }}/dkt526-probe-${{ matrix.job }}.log
+          retention-days: 14
+
   # Aggregate checks. `always()` makes them report even when a job they need failed, was
   # cancelled or was skipped; the gate script then fails them. On a draft PR (not a queue
   # draft) they are skipped instead, like every other job.

@@ -1,0 +1,215 @@
+// Temporary DKT-526 hosted comparison. One fresh fixture copy, server, and
+// Chromium process per layout; no Work request is made before the navigation.
+import { chromium } from '@playwright/test';
+import { execFileSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import os from 'node:os';
+
+const origin = 'http://127.0.0.1:7420';
+const fixture = process.env.DOCKET_PROBE_FIXTURE;
+const order = process.env.DOCKET_PROBE_ORDER;
+const job = process.env.DOCKET_PROBE_JOB;
+if (!fixture || !['AB', 'BA'].includes(order)) throw Error('fixture and AB/BA order required');
+
+const docker = (...args) => execFileSync('docker', args, { encoding: 'utf8' }).trim();
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const cpu = os.cpus();
+const runner = {
+  job,
+  order,
+  model: cpu[0]?.model,
+  logicalCpus: cpu.length,
+  mhz: cpu.map((core) => core.speed),
+  totalMem: os.totalmem(),
+  loadavg: os.loadavg(),
+  cpuMax: readFileSync('/sys/fs/cgroup/cpu.max', 'utf8').trim(),
+  cpuStat: readFileSync('/sys/fs/cgroup/cpu.stat', 'utf8').trim(),
+};
+console.log(`PROBE_RUNNER ${JSON.stringify(runner)}`);
+
+async function waitForServer(name) {
+  for (let i = 0; i < 120; i++) {
+    try {
+      const response = await fetch(`${origin}/healthz`);
+      if (response.ok) return;
+    } catch {
+      // The fresh container is still starting.
+    }
+    await sleep(250);
+  }
+  throw Error(`Health timeout: ${name}\n${docker('logs', name)}`);
+}
+
+async function ownerWrite() {
+  const before = await fetch(`${origin}/api/items/PXF-1`);
+  if (!before.ok) throw Error(`Read before owner write: ${before.status}`);
+  const { item } = await before.json();
+  const response = await fetch(`${origin}/api/items/PXF-1`, {
+    method: 'PATCH',
+    headers: { 'content-type': 'application/json', origin },
+    body: JSON.stringify({ expected_version: item.version, title: `${item.title} (probe write)` }),
+  });
+  if (!response.ok) throw Error(`Owner write: ${response.status} ${await response.text()}`);
+}
+
+async function measure(variant, layout, postWrite, serial) {
+  const name = `dkt526-probe-${job}-${serial}`;
+  const volume = name;
+  const image = variant === 'A' ? 'docket:local' : 'docket:probe-b';
+  docker('volume', 'create', volume);
+  let browser;
+  try {
+    docker(
+      'run',
+      '--rm',
+      '--user',
+      'root',
+      '-v',
+      `${fixture}:/fixture:ro`,
+      '-v',
+      `${volume}:/data`,
+      '--entrypoint',
+      'sh',
+      image,
+      '-c',
+      'cp -a /fixture/. /data/ && chown -R 10001:10001 /data',
+    );
+    docker(
+      'run',
+      '-d',
+      '--name',
+      name,
+      '-p',
+      '127.0.0.1:7420:7420',
+      '-v',
+      `${volume}:/data`,
+      image,
+    );
+    await waitForServer(name);
+    if (postWrite) await ownerWrite();
+
+    browser = await chromium.launch({ headless: true });
+    const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    await context.addInitScript(() => {
+      localStorage.setItem('docket.notifications', 'off');
+      window.__probeLongTasks = [];
+      new PerformanceObserver((entries) => {
+        for (const entry of entries.getEntries())
+          window.__probeLongTasks.push({ at: entry.startTime, ms: entry.duration });
+      }).observe({ entryTypes: ['longtask'] });
+      const ready = () => {
+        const selector = location.search.includes('layout=list')
+          ? '[data-layout="list"] tbody tr'
+          : '.epic-board .epiccard';
+        if (document.querySelector(selector) && window.__probeFirstLayout === undefined)
+          window.__probeFirstLayout = performance.now();
+      };
+      new MutationObserver(ready).observe(document, { childList: true, subtree: true });
+    });
+    const page = await context.newPage();
+    const cdp = await context.newCDPSession(page);
+    await cdp.send('Performance.enable');
+    const trace = [];
+    cdp.on('Tracing.dataCollected', ({ value }) => trace.push(...value));
+    const complete = new Promise((resolve) => cdp.once('Tracing.tracingComplete', resolve));
+    await cdp.send('Tracing.start', {
+      categories: 'devtools.timeline,v8,blink.user_timing',
+      transferMode: 'ReportEvents',
+    });
+    const workResponse = page.waitForResponse(
+      (response) => new URL(response.url()).pathname === '/api/work',
+    );
+    const path = layout === 'list' ? '/work?layout=list' : '/work';
+    await page.goto(`${origin}${path}`);
+    await page.waitForFunction(() => window.__probeFirstLayout !== undefined);
+    const timing = await page.evaluate(() => {
+      const entries = performance.getEntriesByType('resource');
+      const work = entries.find((entry) => new URL(entry.name).pathname === '/api/work');
+      const scripts = entries.filter((entry) => entry.initiatorType === 'script');
+      const main = [...scripts].sort((a, b) => b.decodedBodySize - a.decodedBodySize)[0];
+      const navigation = performance.getEntriesByType('navigation')[0];
+      return {
+        layoutMs: window.__probeFirstLayout,
+        navigationMs: navigation?.responseEnd ?? -1,
+        workStartMs: work?.startTime ?? -1,
+        workTtfbMs: work?.responseStart ?? -1,
+        workEndMs: work?.responseEnd ?? -1,
+        workDecodedBytes: work?.decodedBodySize ?? -1,
+        mainBundle: main
+          ? {
+              url: new URL(main.name).pathname,
+              startMs: main.startTime,
+              firstByteMs: main.responseStart,
+              endMs: main.responseEnd,
+              downloadMs: main.responseEnd - main.responseStart,
+              transferBytes: main.transferSize,
+              decodedBytes: main.decodedBodySize,
+            }
+          : null,
+        scriptCount: scripts.length,
+        longTasksBeforeWork: (window.__probeLongTasks ?? []).filter(
+          (entry) => entry.at < (work?.startTime ?? 0),
+        ),
+      };
+    });
+    const response = await workResponse;
+    const workBody = await response.body();
+    const metrics = (await cdp.send('Performance.getMetrics')).metrics;
+    await cdp.send('Tracing.end');
+    await complete;
+    const mainName = timing.mainBundle?.url.split('/').at(-1);
+    const matching = trace.filter(
+      (event) => mainName && JSON.stringify(event.args ?? {}).includes(mainName),
+    );
+    const traceTimings = {};
+    for (const event of matching) {
+      if (!event.dur) continue;
+      traceTimings[event.name] = (traceTimings[event.name] ?? 0) + event.dur / 1000;
+    }
+    const pageMetrics = Object.fromEntries(
+      metrics
+        .filter((metric) =>
+          ['ScriptDuration', 'V8CompileDuration', 'TaskDuration'].includes(metric.name),
+        )
+        .map((metric) => [metric.name, Math.round(metric.value * 1000)]),
+    );
+    const result = {
+      variant,
+      layout,
+      postWrite,
+      ...timing,
+      workStatus: response.status(),
+      workBodyBytes: workBody.length,
+      bundleTraceMs: traceTimings,
+      pageJsMs: pageMetrics,
+      traceMainEventNames: [...new Set(matching.map((event) => event.name))],
+      cpuMhz: os.cpus().map((core) => core.speed),
+      cpuStat: readFileSync('/sys/fs/cgroup/cpu.stat', 'utf8').trim(),
+    };
+    console.log(`PROBE_RESULT ${JSON.stringify(result)}`);
+    if (response.status() !== 200 || timing.workStartMs < 0 || !timing.mainBundle)
+      throw Error(`Missing Work or main bundle: ${variant} ${layout} ${postWrite}`);
+    await context.close();
+  } finally {
+    await browser?.close();
+    try {
+      docker('rm', '-f', name);
+    } catch {
+      // The container may have stopped itself.
+    }
+    docker('volume', 'rm', volume);
+  }
+}
+
+let serial = 0;
+for (const variant of order) {
+  for (const [layout, postWrite] of [
+    ['board', false],
+    ['list', false],
+    ['board', true],
+    ['list', true],
+  ]) {
+    serial++;
+    await measure(variant, layout, postWrite, serial);
+  }
+}
