@@ -1,7 +1,49 @@
-import type { EPIC_HEADLINE_STATES, EPIC_VERDICTS } from '@docket/shared';
+import type { EPIC_HEADLINE_STATES, EPIC_VERDICTS, Problem } from '@docket/shared';
 
 type EpicHeadlineState = (typeof EPIC_HEADLINE_STATES)[number];
 type EpicVerdict = (typeof EPIC_VERDICTS)[number];
+
+/** Plain owner-facing words for every problem kind; a new kind must get a sentence. */
+export const PROBLEM_HEADLINE_TITLES = {
+  stale_run: 'An agent stopped responding.',
+  failed_run: 'An agent stopped before finishing.',
+  github_sync: 'Updates from the code host are delayed.',
+  merge_queue_failure: 'A change could not pass its final checks.',
+  cycle: 'Two items each wait for the other.',
+  cross_epic_link: 'A link crosses between epics without a clear route.',
+  stalled_chain: 'The next step has no active holder.',
+  date_risk: 'The planned date may slip.',
+  canceled_blocker: 'This waits for work that was canceled.',
+  deferred_verified_blocker: 'A needed check was put off.',
+  extra_backup_failed: 'An extra safety copy did not finish.',
+  backup_missed: 'The scheduled safety copy is late.',
+  orphaned_resources: 'Resources were left after work ended.',
+  unpushed_work: 'An agent has work that has not been shared.',
+  parked_too_long: 'A ticket has waited longer than usual.',
+  resume_unattended: 'An agent is ready to continue but has not returned.',
+  agent_files_drift: 'Agent instructions changed outside the approved path.',
+  radar_conflict: 'Two branches change the same files.',
+  wait_no_next_step: 'A wait has no next step.',
+  wait_owner_unasked: 'Your decision is needed but nobody has asked you yet.',
+  wait_missing_wake: 'An agent may not be told when it can continue.',
+  dispatch_custody: 'Who holds this work is unclear.',
+  dispatch_resources: 'Resources remain tied to an old assignment.',
+  idle_ticket: 'Work has been idle longer than usual.',
+  workflow_missing: 'This project is missing its working instructions.',
+  workflow_switch_unreadable: 'A project setting cannot be read.',
+  workflow_transition_stale: 'An old project change is still marked active.',
+  promote_failed: 'The latest update did not reach its destination.',
+  check_in_overdue: 'An agent missed its promised check-in.',
+  missed_pickup: 'Nobody picked up the next assignment.',
+} as const satisfies Record<Problem['kind'], string>;
+
+export const PROBLEM_HANDLER_WORDS = {
+  coordinator: 'The coordinator is checking it.',
+  producer: 'The agent leading this epic is on it.',
+  docket: 'Docket is cleaning this up.',
+} as const;
+
+export const LATER_OWNER_STEP_DETAIL = "Docket asks you when it's time.";
 
 type HeadlineWords = {
   verdict: EpicVerdict;

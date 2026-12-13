@@ -242,7 +242,7 @@ export const API_COMPATIBILITY_HISTORY: readonly {
   },
   {
     version: 1,
-    digest: '4473e4e73fa1d18bad31d27108b8338adcfded067e7252c97d36e899e46215b0',
+    digest: '5adb935b455c2e80f5462859cde7b40d8ebb109247bdd23916e4a9b356fcd9fb',
     compatible_reason:
       'DKT-490 adds optional entries behind the epic page headline counts. Older clients ignore them, and a response from before the change still parses without them. Work, Roadmap and agent tool contracts keep their existing shape.',
   },

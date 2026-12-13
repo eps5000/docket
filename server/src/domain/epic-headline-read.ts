@@ -8,7 +8,13 @@ import {
 } from './epic-headline-facts.js';
 import { buildEpicHeadlineRows } from './epic-headline-rows.js';
 import { classifyEpic } from './epic-headline.js';
-import { epicWaitReason } from './headline-words.js';
+import {
+  epicWaitReason,
+  PROBLEM_HEADLINE_TITLES,
+  PROBLEM_HANDLER_WORDS,
+  LATER_OWNER_STEP_DETAIL,
+} from './headline-words.js';
+import { PROBLEM_RESOLVERS } from './needs-you-routing.js';
 import { BlockIndex } from './model.js';
 
 const itemPath = (id: string) => `/items/${encodeURIComponent(id)}`;
@@ -260,6 +266,23 @@ export function epicHeadlines(
       counts: rows.counts,
       entries: {
         ...rows.entries,
+        later: rows.entries.later.map((row) => ({
+          ...row,
+          text: `${row.text.trim()} ${LATER_OWNER_STEP_DETAIL}`,
+        })),
+        problems: rows.entries.problems.map((row) => {
+          const problem = fact.problems.find(
+            (candidate) =>
+              candidate.item_id === row.item_id &&
+              candidate.reason === row.text &&
+              !candidate.acknowledged,
+          )!;
+          return {
+            target: row.item_id,
+            title: PROBLEM_HEADLINE_TITLES[problem.kind],
+            text: PROBLEM_HANDLER_WORDS[PROBLEM_RESOLVERS[problem.kind][0]],
+          };
+        }),
         waiting_epics: rows.entries.waiting_epics.map((target) => ({
           target,
           title: titles.get(target) ?? target,

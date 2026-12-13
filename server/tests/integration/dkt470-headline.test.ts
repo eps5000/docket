@@ -1,5 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { epicHeadlineSchema } from '@docket/shared';
+import { EPIC_HEADLINE_STATES, PROBLEM_KINDS, epicHeadlineSchema } from '@docket/shared';
+import { classifyEpic } from '../../src/domain/epic-headline.js';
+import {
+  PROBLEM_HEADLINE_TITLES,
+  PROBLEM_HANDLER_WORDS,
+  LATER_OWNER_STEP_DETAIL,
+} from '../../src/domain/headline-words.js';
 import { addProject, declareNone, forceStatus, startDomain, type Domain } from '../us1-helpers.js';
 
 let d: Domain;
@@ -215,18 +221,74 @@ describe('DKT-490 epic headline from live records', () => {
     const holder = headline(moving);
     expect(holder?.counts.later).toBe(1);
     expect(holder?.entries?.later).toEqual([
-      expect.objectContaining({ target: later, text: 'Choose the next route.' }),
+      expect.objectContaining({
+        target: later,
+        text: "Choose the next route. Docket asks you when it's time.",
+      }),
     ]);
     expect(holder?.entries?.waiting_epics).toEqual([{ target: waiting, title: 'Waiting on two' }]);
     expect(holder?.counts.problems).toBeGreaterThan(0);
     expect(holder?.entries?.problems).toHaveLength(holder!.counts.problems);
     expect(holder?.entries?.problems[0]).toMatchObject({
-      item_id: later,
-      action_href: expect.stringContaining(later),
+      target: later,
+      title: 'An agent stopped before finishing.',
+      text: 'The agent leading this epic is on it.',
     });
     expect(epicHeadlineSchema.parse(holder)).toEqual(holder);
     const beforeEntries = { ...holder! };
     delete beforeEntries.entries;
     expect(epicHeadlineSchema.parse(beforeEntries)).toEqual(beforeEntries);
+  });
+});
+
+describe('DKT-490 prototype words and actions', () => {
+  it('uses the approved filled or outlined button for every state with an action', () => {
+    const outlined = new Set(['nobody', 'quiet', 'stale', 'failed', 'projpause']);
+    const withButton = EPIC_HEADLINE_STATES.filter(
+      (state) => classifyEpic({ signals: [state], actionHref: '/items/example' }, () => {}).action,
+    );
+    expect(withButton).toEqual([
+      'gf215',
+      'idea',
+      'planq',
+      'approve',
+      'gaps',
+      'nobody',
+      'quiet',
+      'review',
+      'stale',
+      'accepted',
+      'goahead',
+      'failed',
+      'projpause',
+      'pick',
+    ]);
+    for (const state of withButton) {
+      expect(
+        classifyEpic({ signals: [state], actionHref: '/items/example' }, () => {}).action?.primary,
+      ).toBe(!outlined.has(state));
+    }
+  });
+
+  it('keeps a plain sentence for every problem and each handler', () => {
+    expect(Object.keys(PROBLEM_HEADLINE_TITLES).sort()).toEqual([...PROBLEM_KINDS].sort());
+    expect(PROBLEM_HEADLINE_TITLES.radar_conflict).toBe('Two branches change the same files.');
+    expect(PROBLEM_HEADLINE_TITLES.parked_too_long).toBe('A ticket has waited longer than usual.');
+    expect(PROBLEM_HANDLER_WORDS).toEqual({
+      coordinator: 'The coordinator is checking it.',
+      producer: 'The agent leading this epic is on it.',
+      docket: 'Docket is cleaning this up.',
+    });
+    expect(LATER_OWNER_STEP_DETAIL).toBe("Docket asks you when it's time.");
+    for (const sentence of [
+      ...Object.values(PROBLEM_HEADLINE_TITLES),
+      ...Object.values(PROBLEM_HANDLER_WORDS),
+      LATER_OWNER_STEP_DETAIL,
+    ]) {
+      expect(sentence).not.toMatch(
+        /\b(?:sha|commit|merge|queue|run|dispatch|claim|ticket id|file path)\b|[A-Z]{2,}-\d+|[\\/]/i,
+      );
+      expect(sentence).toMatch(/^[A-Z][^\n]*[.!?]$/);
+    }
   });
 });

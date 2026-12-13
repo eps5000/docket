@@ -309,7 +309,9 @@ export const epicHeadlineSchema = epicListHeadlineSchema.extend({
           tickets: z.number().int().nonnegative(),
         }),
       ),
-      problems: z.array(z.lazy(() => epicRollupRowSchema)),
+      problems: z.array(
+        z.strictObject({ target: z.string(), title: z.string(), text: z.string() }),
+      ),
       waiting_epics: z.array(z.strictObject({ target: z.string(), title: z.string() })),
     })
     .optional(),
