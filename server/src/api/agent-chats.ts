@@ -139,6 +139,7 @@ export function agentChatsRoutes(app: Hono, runtime: Runtime): void {
       write(runtime, 'agent.chats.expire', {}, (w) => runtime.services.chatTurns.expire(w));
       return runtime.services.chatTurns.wait(
         readContext(runtime.db, SYSTEM_ACTOR, runtime.clock().toISOString()),
+        c.req.query('after') ? id.parse(c.req.query('after')) : undefined,
       );
     }),
   );

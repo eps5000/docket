@@ -419,12 +419,12 @@ export const chatTurnsService = {
     }
     return expired.length;
   },
-  wait(r: ReadContext) {
+  wait(r: ReadContext, afterId?: string) {
     const row = r.db.sqlite
       .prepare(
-        "SELECT t.*, c.project_key, c.scope, c.item_id, c.role, c.agent_session_id, c.session_agent, COALESCE(t.agent,s.agent) AS chosen_agent, COALESCE(t.model,s.model) AS chosen_model FROM chat_turns t JOIN chats c ON c.id = t.chat_id LEFT JOIN items epic ON epic.id = c.item_id LEFT JOIN chat_settings s ON s.project_key = c.project_key WHERE (t.state = 'queued' OR (t.state = 'waiting' AND t.reset_at <= ?)) AND (c.scope <> 'epic' OR epic.status NOT IN ('done','canceled')) AND COALESCE(t.agent,s.agent) IS NOT NULL AND NOT EXISTS (SELECT 1 FROM chat_turns running WHERE running.chat_id = t.chat_id AND running.state = 'running') ORDER BY t.rowid LIMIT 1",
+        "SELECT t.*, c.project_key, c.scope, c.item_id, c.role, c.agent_session_id, c.session_agent, COALESCE(t.agent,s.agent) AS chosen_agent, COALESCE(t.model,s.model) AS chosen_model FROM chat_turns t JOIN chats c ON c.id = t.chat_id LEFT JOIN items epic ON epic.id = c.item_id LEFT JOIN chat_settings s ON s.project_key = c.project_key WHERE t.rowid > COALESCE((SELECT rowid FROM chat_turns WHERE id = ?), 0) AND (t.state = 'queued' OR (t.state = 'waiting' AND t.reset_at <= ?)) AND (c.scope <> 'epic' OR epic.status NOT IN ('done','canceled')) AND COALESCE(t.agent,s.agent) IS NOT NULL AND NOT EXISTS (SELECT 1 FROM chat_turns running WHERE running.chat_id = t.chat_id AND running.state = 'running') ORDER BY t.rowid LIMIT 1",
       )
-      .get(r.now) as
+      .get(afterId ?? null, r.now) as
       | (TurnRow & {
           project_key: string;
           scope: string;
@@ -533,6 +533,10 @@ export const chatTurnsService = {
       parent.agent_session_id === input.agent_session_id &&
       parent.session_agent === input.agent
     ) {
+      if (Date.parse(old.lease_until!) - Date.parse(w.now) <= LEASE_MS / 2) {
+        w.update('chat_turns', id, { lease_until: lease(w.now) });
+        event(w, parent, old, turn(w, id), 'Chat turn lease renewed');
+      }
       registerChatSession(w.db, input.mcp_session_id);
       return { registered: true };
     }

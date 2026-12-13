@@ -11,8 +11,8 @@ On Windows, the runner starts `npx` through Node's `npx-cli.js` entrypoint with 
 ```json
 {
   "agents": [
-    { "name": "Claude", "command": "npx", "args": ["-y", "@agentclientprotocol/claude-agent-acp@0.117.1"], "node_engines": ">=22", "tested_node_min": "22.12.0" },
-    { "name": "Codex", "command": "npx", "args": ["-y", "@agentclientprotocol/codex-acp@2.12.0"], "tested_node_min": "22.12.0" }
+    { "name": "Claude", "command": "npx", "args": ["-y", "@agentclientprotocol/claude-agent-acp@0.117.1"], "sign_in_args": ["--cli", "auth", "login"], "node_engines": ">=22", "tested_node_min": "22.12.0" },
+    { "name": "Codex", "command": "npx", "args": ["-y", "@agentclientprotocol/codex-acp@2.12.0"], "sign_in_args": ["cli", "login"], "tested_node_min": "22.12.0" }
   ],
   "repository": "/absolute/path/to/repository",
   "chatsFolder": "/absolute/path/to/chat-worktrees",
@@ -21,7 +21,7 @@ On Windows, the runner starts `npx` through Node's `npx-cli.js` entrypoint with 
 }
 ```
 
-To add any ACP agent, add a unique name, its ACP start `command` and optional `args` to `agents`. For example, an installed agent whose ACP mode is `--acp` can use `{ "name": "Mine", "command": "my-agent", "args": ["--acp"] }`. A preset may include an optional `sign_in` instruction: one plain-text line of at most 160 characters. Docket displays that instruction when the agent is signed out; it never runs it. Sign in using that agent's normal setup before choosing it in Docket. Never put a credential in a command, arguments, environment entry or config file. The runner checks each configured agent with ACP `initialize` and, where offered, `auth/status`; a missing auth status reports unknown instead of guessing that it is signed in.
+To add any ACP agent, add a unique name, its ACP start `command` and optional `args` to `agents`. For example, an installed agent whose ACP mode is `--acp` can use `{ "name": "Mine", "command": "my-agent", "args": ["--acp"] }`. The shipped Claude and Codex presets build their sign-in step from their pinned adapter command plus `sign_in_args`; on Windows the displayed command uses `npx.cmd` in PowerShell, while elsewhere it uses `npx` in a terminal. An exact older installed preset inherits the new step. Custom agents may use a free-text `sign_in` instruction, one plain-text line of at most 160 characters. Docket displays the step when the agent is signed out; it never runs it. Sign in using that agent's normal setup before choosing it in Docket. Never put a credential in a command, arguments, environment entry or config file. The runner checks each configured agent with ACP `initialize` and, where offered, `auth/status`; only an explicit method-not-found response with no auth methods implies ready. A timeout or other auth error reports unknown.
 
 The project chat setting chooses `full` access in the chat worktree or `read` access. Read access rejects edit and command permission requests and chooses an offered read-only agent mode. ACP permission replies are a policy signal to the agent; OS isolation is outside ACP, so run only agents you trust under your own user account.
 

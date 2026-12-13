@@ -3,7 +3,7 @@
     "name": "Claude",
     "command": "npx",
     "args": ["-y", "@agentclientprotocol/claude-agent-acp@0.117.1"],
-    "sign_in": "Run claude auth login in PowerShell.",
+    "sign_in_args": ["--cli", "auth", "login"],
     "node_engines": ">=22",
     "tested_node_min": "22.12.0"
   },
@@ -11,7 +11,7 @@
     "name": "Codex",
     "command": "npx",
     "args": ["-y", "@agentclientprotocol/codex-acp@2.12.0"],
-    "sign_in": "Run codex login in PowerShell.",
+    "sign_in_args": ["cli", "login"],
     "tested_node_min": "22.12.0"
   }
 ]
