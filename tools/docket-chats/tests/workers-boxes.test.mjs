@@ -180,7 +180,29 @@ test('a clean parked box saves its run credential for the next box', async (t) =
   await f.adapter.prepare(ctx);
   await f.adapter.openBridge(ctx);
   assert.deepEqual(f.resumed, [{ 'run.json': '{"run":"saved"}' }]);
+  await assert.rejects(readFile(join(home, 'workers', 'box-resume', 'dp_test.json')), { code: 'ENOENT' });
+  await f.adapter.openBridge(ctx);
+  assert.equal(f.resumed.length, 1);
+  assert.equal(f.commands.filter((argv) => argv[1] === 'setup').length, 2);
   await f.adapter.teardown({ ...ctx, reason: 'ended' });
+});
+
+test('a failed deletion report is retried and a listed missing box frees its slot', async () => {
+  const f = fixture();
+  let reports = 0;
+  const adapter = createBoxAdapter({ sshAdapter: {
+    prepare: async () => '/workspaces/workers/dp_test', branchState: async () => ({ clean: true, pushed: true }), teardown: async () => {},
+  }, command: async (argv) => argv[1] === 'reach' ? '' : f.command(argv), sleep: async () => {}, report: async (event) => {
+    if (event.event === 'deleted' && ++reports <= 3) throw new Error('report unavailable');
+    f.events.push(event);
+  } });
+  const ctx = { dispatch, machine, workspace: {}, lease: 'lease' };
+  await adapter.prepare(ctx);
+  await assert.rejects(adapter.teardown({ ...ctx, reason: 'ended', cwd: '/workspaces/workers/dp_test' }), /report unavailable/);
+  assert.equal(f.boxes.size, 0);
+  await adapter.prepare({ ...ctx, dispatch: { ...dispatch, box_state: 'setup' } });
+  assert.ok(f.events.some((event) => event.event === 'deleted'));
+  assert.equal(f.commands.filter((argv) => argv[1] === 'create').length, 2);
 });
 
 test('a kept dirty box is reused on wake without another create or delete', async () => {

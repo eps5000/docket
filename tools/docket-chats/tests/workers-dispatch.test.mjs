@@ -240,6 +240,7 @@ async function harness(t, options = {}) {
       if (teardownGate) await teardownGate;
       await agent?.close();
       if (failTeardown) throw new Error('teardown failed');
+      if (options.retainedReason) return { retainedReason: options.retainedReason };
     },
   };
   const config = {
@@ -630,6 +631,36 @@ test('wake resumes the parked run with one new session and no second claim', asy
     JSON.stringify(prompts.at(-1).prompt),
     /Continue run run_test; heartbeat first; read get_context/,
   );
+});
+
+test('a slow wake launch does not block another runner heartbeat', async (t) => {
+  const h = await harness(t);
+  await h.loop.dispatchOnce();
+  h.setRunState('parked');
+  await h.loop.heartbeat();
+  h.pauseNextStart();
+  h.wake();
+  const beat = h.loop.heartbeat();
+  try {
+    assert.equal(await Promise.race([beat.then(() => 'renewed'), new Promise((done) => setTimeout(() => done('blocked'), 500))]), 'renewed');
+    await h.loop.heartbeat();
+    assert.ok(h.calls.filter((call) => call.path === '/agent/workers/heartbeat').length >= 3);
+  } finally {
+    h.unblockNextStart();
+    await beat;
+  }
+});
+
+test('park and end report the retained box reason through existing host routes', async (t) => {
+  const kept = 'Box kept: unpushed work on eps5000/dkt-449';
+  const h = await harness(t, { retainedReason: kept });
+  await h.loop.dispatchOnce();
+  h.setRunState('parked');
+  await h.loop.heartbeat();
+  assert.ok(h.calls.some((call) => call.path.endsWith('/state') && call.body.reason === kept));
+  h.setRunState('finished');
+  await h.loop.heartbeat();
+  assert.ok(h.calls.some((call) => call.path.endsWith('/end') && call.body.reason === kept));
 });
 
 test('queued message turn never holds the shared heartbeat or its lease', async (t) => {

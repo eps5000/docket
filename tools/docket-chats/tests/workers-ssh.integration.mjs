@@ -143,6 +143,7 @@ test('SSH machine reports Node, git and ACP readiness, starts a worker at latest
   const cwd = await adapter.prepare({ dispatch, workspace, machine });
   t.diagnostic('remote worktree prepared');
   assert.equal(cwd, '/workspace/workers/dp_ssh_test');
+  assert.deepEqual(await adapter.branchState({ machine, cwd }), { clean: true, pushed: true });
   for (const args of [
     ['git', '-C', cwd, 'config', 'user.name', 'SSH Test'],
     ['git', '-C', cwd, 'config', 'user.email', 'ssh@example.invalid'],

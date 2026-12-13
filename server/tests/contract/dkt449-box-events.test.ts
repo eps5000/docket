@@ -59,6 +59,12 @@ async function claim() {
 }
 
 describe('DKT-449 box host contract', () => {
+  it('updates a parked dispatch reason on a repeated state report', async () => {
+    const lease = await claim();
+    expect((await post('/agent/dispatches/dp_box/state', { state: 'parked', reason: 'Run parked' }, lease)).status).toBe(200);
+    expect((await post('/agent/dispatches/dp_box/state', { state: 'parked', reason: 'Box kept: unpushed work on eps5000/dkt-449' }, lease)).status).toBe(200);
+    expect(server.runtime.db.sqlite.prepare("SELECT reason FROM dispatches WHERE id = 'dp_box'").get()).toMatchObject({ reason: 'Box kept: unpushed work on eps5000/dkt-449' });
+  });
   it('requeues a starting dispatch with a plain reason and invalidates its old lease', async () => {
     const lease = await claim();
     const route = '/agent/dispatches/dp_box/requeue';
