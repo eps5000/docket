@@ -60,7 +60,7 @@ export class EpicGraph {
 
   constructor(
     db: Db,
-    readonly index: BlockIndex,
+    public index: BlockIndex,
     source?: Iterable<Node>,
   ) {
     const nodes =
@@ -77,6 +77,14 @@ export class EpicGraph {
       if (n.status !== 'canceled') push(this.members, n.epic_id, n.id);
       if (isOpen(n.status) && n.archived_at === null) push(this.openTickets, n.epic_id, n.id);
     }
+  }
+
+  /** Reuse revision-stable nodes while recomputing time-sensitive blocker chains. */
+  forRead(index: BlockIndex): this {
+    this.index = index;
+    this.memo.clear();
+    this.waitedOnBy = null;
+    return this;
   }
 
   /** The epic's open, non-archived tickets. */
@@ -196,6 +204,23 @@ function push<K, V>(map: Map<K, V[]>, key: K, value: V): void {
  * What each of these epics waits on, for the indicator on epic cards and the
  * epic page. Only open epics with open tickets have an entry.
  */
+const globalEpicGraphCache = new WeakMap<
+  Db,
+  { changes: number; dataVersion: number; graph: EpicGraph }
+>();
+
+function globalEpicGraph(db: Db, index: BlockIndex): EpicGraph {
+  const changes = (db.sqlite.prepare('SELECT total_changes() AS n').get() as { n: number }).n;
+  const dataVersion = db.sqlite.pragma('data_version', { simple: true }) as number;
+  const cached = globalEpicGraphCache.get(db);
+  if (cached?.changes === changes && cached.dataVersion === dataVersion) {
+    return cached.graph.forRead(index);
+  }
+  const graph = new EpicGraph(db, index);
+  globalEpicGraphCache.set(db, { changes, dataVersion, graph });
+  return graph;
+}
+
 export function epicWaits(
   db: Db,
   index: BlockIndex,
@@ -204,7 +229,7 @@ export function epicWaits(
 ): Map<string, EpicWait[]> {
   const out = new Map<string, EpicWait[]>();
   if (epics.length === 0) return out;
-  const graph = new EpicGraph(db, index, nodes);
+  const graph = nodes ? new EpicGraph(db, index, nodes) : globalEpicGraph(db, index);
   for (const id of epics) {
     const n = graph.nodes.get(id);
     if (!n || !isOpen(n.status) || graph.tickets(id).length === 0) continue;
