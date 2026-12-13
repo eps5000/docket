@@ -61,25 +61,52 @@ async function claim() {
 describe('DKT-449 box host contract', () => {
   it('updates a parked dispatch reason on a repeated state report', async () => {
     const lease = await claim();
-    expect((await post('/agent/dispatches/dp_box/state', { state: 'parked', reason: 'Run parked' }, lease)).status).toBe(200);
-    expect((await post('/agent/dispatches/dp_box/state', { state: 'parked', reason: 'Box kept: unpushed work on eps5000/dkt-449' }, lease)).status).toBe(200);
-    expect(server.runtime.db.sqlite.prepare("SELECT reason FROM dispatches WHERE id = 'dp_box'").get()).toMatchObject({ reason: 'Box kept: unpushed work on eps5000/dkt-449' });
+    expect(
+      (
+        await post(
+          '/agent/dispatches/dp_box/state',
+          { state: 'parked', reason: 'Run parked' },
+          lease,
+        )
+      ).status,
+    ).toBe(200);
+    expect(
+      (
+        await post(
+          '/agent/dispatches/dp_box/state',
+          { state: 'parked', reason: 'Box kept: unpushed work on eps5000/dkt-449' },
+          lease,
+        )
+      ).status,
+    ).toBe(200);
+    expect(
+      server.runtime.db.sqlite.prepare("SELECT reason FROM dispatches WHERE id = 'dp_box'").get(),
+    ).toMatchObject({ reason: 'Box kept: unpushed work on eps5000/dkt-449' });
   });
   it('requeues a starting dispatch with a plain reason and invalidates its old lease', async () => {
     const lease = await claim();
+    server.runtime.db.sqlite
+      .prepare(
+        "UPDATE dispatches SET process_state = 'unreachable', state_observed_at = '2026-12-12T00:00:00Z' WHERE id = 'dp_box'",
+      )
+      .run();
     const route = '/agent/dispatches/dp_box/requeue';
     expect(
       (await post(route, { reason: 'Box provider is at capacity' }, 'f'.repeat(64))).status,
     ).toBe(403);
     expect((await post(route, { reason: 'Box provider is at capacity' }, lease)).status).toBe(200);
     const row = server.runtime.db.sqlite
-      .prepare('SELECT state,reason,runner_id,lease_token_hash FROM dispatches WHERE id = ?')
+      .prepare(
+        'SELECT state,reason,runner_id,lease_token_hash,process_state,state_observed_at FROM dispatches WHERE id = ?',
+      )
       .get('dp_box');
     expect(row).toMatchObject({
       state: 'queued',
       reason: 'Box provider is at capacity',
       runner_id: null,
       lease_token_hash: null,
+      process_state: null,
+      state_observed_at: null,
     });
     expect((await post('/agent/dispatches/dp_box/state', { state: 'working' }, lease)).status).toBe(
       409,

@@ -10,7 +10,7 @@ import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { createDispatchLoop } from '../lib/workers/dispatch-loop.mjs';
 import { createMachines } from '../lib/workers/machines.mjs';
-import { BoxRequeueError } from '../lib/workers/boxes.mjs';
+import { BoxRequeueError, createBoxAdapter } from '../lib/workers/boxes.mjs';
 import * as workerMachines from '../lib/workers/machines.mjs';
 import { startAgent } from '../lib/acp-client.mjs';
 import { validateConfig } from '../lib/config.mjs';
@@ -29,6 +29,12 @@ async function harness(t, options = {}) {
   const bridgeCalls = [];
   const logs = [];
   const machineCalls = [];
+  const boxCommands = [];
+  const boxReports = [];
+  const boxes = new Set();
+  let failBoxReports = 0;
+  let failBoxRestore = false;
+  let boxUnsafe = false;
   let runState = 'open';
   let pending = true;
   let instructions = [];
@@ -72,7 +78,7 @@ async function harness(t, options = {}) {
     role: 'implementer',
     agent: 'fake',
     model: null,
-    machine_id: 'wm_local',
+    machine_id: options.boxMode ? 'wm_box' : 'wm_local',
     run_id: null,
   };
   const fetchImpl = async (url, init = {}) => {
@@ -103,7 +109,23 @@ async function harness(t, options = {}) {
       return reply({
         dispatch,
         lease_token: token,
-        machine: { id: 'wm_local', kind: 'local', config: {} },
+        machine: options.boxMode
+          ? {
+              id: 'wm_box',
+              kind: 'box',
+              slots: 3,
+              config: {
+                provider: 'fake',
+                create: ['fake', 'create', '{name}'],
+                reach: ['fake', 'reach', '{name}'],
+                list: ['fake', 'list'],
+                delete: ['fake', 'delete', '{name}'],
+                setup: ['fake', 'setup', '{name}'],
+                target: '{name}',
+                work_dir: '/workspaces/workers',
+              },
+            }
+          : { id: 'wm_local', kind: 'local', config: {} },
         workspace: {
           repository: root,
           base_ref: 'origin/main',
@@ -242,6 +264,19 @@ async function harness(t, options = {}) {
       if (failTeardown) throw new Error('teardown failed');
       if (options.retainedReason) return { retainedReason: options.retainedReason };
     },
+    async branchState() {
+      return { clean: !boxUnsafe, pushed: !boxUnsafe };
+    },
+    async snapshotResume() {
+      return { 'run_test.json': '{"run":"saved"}' };
+    },
+    async restoreResume() {
+      machineCalls.push({ method: 'restoreResume' });
+      if (failBoxRestore) {
+        failBoxRestore = false;
+        throw new Error('restore unavailable');
+      }
+    },
   };
   const config = {
     baseUrl: 'http://127.0.0.1:7420',
@@ -263,7 +298,32 @@ async function harness(t, options = {}) {
     bridgePath: 'fake-bridge',
     fetchImpl,
     mcp,
-    machines: { local: adapter },
+    machines: {
+      local: adapter,
+      ...(options.boxMode
+        ? {
+            box: createBoxAdapter({
+              home: root,
+              sshAdapter: adapter,
+              command: async (argv) => {
+                boxCommands.push(argv);
+                const [, action, name] = argv;
+                if (action === 'list') return JSON.stringify([...boxes]);
+                if (action === 'create') boxes.add(name);
+                if (action === 'delete') boxes.delete(name);
+                return '';
+              },
+              sleep: async () => {},
+              report: async (event) => {
+                boxReports.push(structuredClone(event));
+                if (event.event === 'deleted' && failBoxReports-- > 0)
+                  throw new Error('report unavailable');
+              },
+              clock: { now: () => now },
+            }),
+          }
+        : {}),
+    },
     bridge: {
       async open() {
         return {
@@ -329,6 +389,9 @@ async function harness(t, options = {}) {
     bridgeCalls,
     logs,
     machineCalls,
+    boxCommands,
+    boxReports,
+    boxes,
     bridge: config.bridge,
     config,
     get loop() {
@@ -355,6 +418,15 @@ async function harness(t, options = {}) {
     },
     failTeardown: () => {
       failTeardown = true;
+    },
+    failNextBoxReports: (count) => {
+      failBoxReports = count;
+    },
+    failNextBoxRestore: () => {
+      failBoxRestore = true;
+    },
+    setBoxUnsafe: (value) => {
+      boxUnsafe = value;
     },
     failEnd: (value) => {
       failEnd = value;
@@ -667,6 +739,73 @@ test('park and end report the retained box reason through existing host routes',
   h.setRunState('finished');
   await h.loop.heartbeat();
   assert.ok(h.calls.some((call) => call.path.endsWith('/end') && call.body.reason === kept));
+});
+
+test('real box adapter retries a saved credential after a failed wake in the loop', async (t) => {
+  const h = await harness(t, { boxMode: true });
+  await h.loop.dispatchOnce();
+  h.setRunState('parked');
+  await h.loop.heartbeat();
+  h.failNextBoxRestore();
+  h.wake();
+  await h.loop.heartbeat();
+  await h.loop.waitForTurns();
+  h.wake();
+  await h.loop.heartbeat();
+  await h.loop.waitForTurns();
+  assert.equal(h.machineCalls.filter((call) => call.method === 'restoreResume').length, 2);
+  assert.equal(h.boxCommands.filter((argv) => argv[1] === 'create').length, 2);
+});
+
+test('real box adapter retries the identical deleted report at heartbeat after park', async (t) => {
+  const h = await harness(t, { boxMode: true });
+  await h.loop.dispatchOnce();
+  h.failNextBoxReports(3);
+  h.setRunState('parked');
+  await h.loop.heartbeat();
+  assert.equal(h.boxes.size, 0);
+  const first = h.boxReports.filter((event) => event.event === 'deleted')[0];
+  h.advance(10_000);
+  await h.loop.heartbeat();
+  const reports = h.boxReports.filter((event) => event.event === 'deleted');
+  assert.ok(reports.length >= 4);
+  assert.deepEqual(reports.at(-1), first);
+});
+
+test('owner stop reports a real box adapter retained reason', async (t) => {
+  const h = await harness(t, { boxMode: true });
+  await h.loop.dispatchOnce();
+  h.setBoxUnsafe(true);
+  h.stop();
+  await h.loop.heartbeat();
+  assert.equal(h.boxes.size, 1);
+  assert.ok(
+    h.calls.some(
+      (call) =>
+        call.path.endsWith('/state') &&
+        call.body.reason === 'Box kept: unpushed work on eps5000/dkt-1-build-the-thing',
+    ),
+  );
+});
+
+test('replay of a lost claim response never holds worker heartbeats on launch', async (t) => {
+  const h = await harness(t);
+  h.loseClaimResponse();
+  await assert.rejects(h.loop.dispatchOnce(), /claim response lost/);
+  h.pauseNextStart();
+  const beat = h.loop.heartbeat();
+  try {
+    assert.equal(
+      await Promise.race([
+        beat.then(() => 'renewed'),
+        new Promise((done) => setTimeout(() => done('blocked'), 500)),
+      ]),
+      'renewed',
+    );
+  } finally {
+    h.unblockNextStart();
+    await beat;
+  }
 });
 
 test('queued message turn never holds the shared heartbeat or its lease', async (t) => {

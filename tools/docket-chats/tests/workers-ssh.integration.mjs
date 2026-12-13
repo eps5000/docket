@@ -144,6 +144,11 @@ test('SSH machine reports Node, git and ACP readiness, starts a worker at latest
   t.diagnostic('remote worktree prepared');
   assert.equal(cwd, '/workspace/workers/dp_ssh_test');
   assert.deepEqual(await adapter.branchState({ machine, cwd }), { clean: true, pushed: true });
+  await writeFile(join(checkout, 'later.txt'), 'main advanced');
+  await exec('git', ['-C', checkout, 'add', '.']);
+  await exec('git', ['-C', checkout, 'commit', '-m', 'later-main']);
+  await exec('git', ['-C', checkout, 'push', 'origin', 'main']);
+  assert.deepEqual(await adapter.branchState({ machine, cwd }), { clean: true, pushed: true });
   for (const args of [
     ['git', '-C', cwd, 'config', 'user.name', 'SSH Test'],
     ['git', '-C', cwd, 'config', 'user.email', 'ssh@example.invalid'],
@@ -154,6 +159,31 @@ test('SSH machine reports Node, git and ACP readiness, starts a worker at latest
   ])
     await exec('ssh', ['-F', host.config, '-T', 'docket-test', ...args]);
   assert.deepEqual(await adapter.branchState({ machine, cwd }), { clean: true, pushed: true });
+  for (const args of [
+    ['git', '-C', cwd, 'checkout', '-b', 'local-only'],
+    ['touch', `${cwd}/local-only.txt`],
+    ['git', '-C', cwd, 'add', '.'],
+    ['git', '-C', cwd, 'commit', '-m', 'not-on-origin'],
+    ['git', '-C', cwd, 'checkout', 'eps5000/dkt-448-ssh-gateway'],
+  ])
+    await exec('ssh', ['-F', host.config, '-T', 'docket-test', ...args]);
+  assert.deepEqual(await adapter.branchState({ machine, cwd }), { clean: true, pushed: false });
+  await exec('ssh', [
+    '-F',
+    host.config,
+    '-T',
+    'docket-test',
+    'git',
+    '-C',
+    cwd,
+    'branch',
+    '-D',
+    'local-only',
+  ]);
+  await exec('ssh', ['-F', host.config, '-T', 'docket-test', 'touch', `${cwd}/stashed.txt`]);
+  await exec('ssh', ['-F', host.config, '-T', 'docket-test', 'git', '-C', cwd, 'stash', '-u']);
+  assert.deepEqual(await adapter.branchState({ machine, cwd }), { clean: true, pushed: false });
+  await exec('ssh', ['-F', host.config, '-T', 'docket-test', 'git', '-C', cwd, 'stash', 'drop']);
   assert.equal(
     (
       await exec('ssh', ['-F', host.config, '-T', 'docket-test', 'cat', `${cwd}/marker.txt`])
