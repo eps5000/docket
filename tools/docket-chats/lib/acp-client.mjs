@@ -29,8 +29,7 @@ function plainUpdate(update) {
       text: `\nused tool ${String(update.name || 'tool').replace(/[\r\n]/g, ' ')}\n`,
       kind: 'line',
     };
-  if (update.sessionUpdate === 'usage_update')
-    return { usage: { used: update.used, size: update.size, cost: update.cost ?? null } };
+  if (update.sessionUpdate === 'usage_update') return { usage: { cost: update.cost ?? null } };
   return null;
 }
 

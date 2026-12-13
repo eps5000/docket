@@ -313,11 +313,16 @@ export const chatTurnsService = {
     )
       throw new ToolError(
         'validation',
-        'Custom ACP agents must have distinct names and credential-free commands.',
+        'Custom ACP agents must have distinct names and commands without shells or credentials.',
       );
+    const savedCustomNames = new Set(customAgents.map((agent) => agent.name));
     const working = new Set(
       runner?.agents
-        .filter((a) => a.state === 'configured' || a.state === 'ready')
+        .filter(
+          (a) =>
+            (a.state === 'configured' || a.state === 'ready') &&
+            (!a.project_key || savedCustomNames.has(a.name)),
+        )
         .map((a) => a.name) ?? [],
     );
     if (

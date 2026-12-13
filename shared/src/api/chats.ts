@@ -124,11 +124,16 @@ export const chatSettingsSchema = z.object({
 });
 const credentialFlag =
   /^--(?:[a-z0-9]+[-_])*(?:api[-_]?key|access[-_]?key|private[-_]?key|token|secret|password|credential)(?:$|[=:]|[-_](?:file|path|value)(?:$|[=:]))/i;
+const shellInterpreter =
+  /(?:^|[\\/\s])(?:pwsh|powershell(?:_ise)?|cmd|command|bash|sh|zsh|dash|ksh|fish|ash|busybox|wsl|cscript|wscript|mshta)(?:\.(?:exe|cmd|bat|com))?(?=$|\s)/i;
+const shellCommandFlag = /^(?:-c|-lc|-ec|-command|-encodedcommand|--command|--exec|\/c|\/k)$/i;
 export function safeAcpCommand(value: string): boolean {
   return (
     !/[\r\n\0]/.test(value) &&
     !credentialFlag.test(value) &&
-    !/(?:--|\b)(?:api[-_]?key|token|secret|password|credential)\s*(?:=|:)/i.test(value)
+    !/(?:--|\b)(?:api[-_]?key|token|secret|password|credential)\s*(?:=|:)/i.test(value) &&
+    !shellInterpreter.test(value) &&
+    !shellCommandFlag.test(value)
   );
 }
 export const customChatAgentSchema = z.strictObject({
@@ -138,10 +143,19 @@ export const customChatAgentSchema = z.strictObject({
     .trim()
     .min(1)
     .max(500)
-    .refine(safeAcpCommand, 'Credentials are not allowed in an ACP command.'),
+    .refine(
+      safeAcpCommand,
+      'Shell interpreters and credentials are not allowed in an ACP command.',
+    ),
   args: z
     .array(
-      z.string().max(500).refine(safeAcpCommand, 'Credentials are not allowed in ACP arguments.'),
+      z
+        .string()
+        .max(500)
+        .refine(
+          safeAcpCommand,
+          'Shell interpreters and credentials are not allowed in ACP arguments.',
+        ),
     )
     .max(20),
 });

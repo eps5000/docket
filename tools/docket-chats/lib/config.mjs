@@ -1,5 +1,8 @@
 const credentialFlag =
   /^--(?:[a-z0-9]+[-_])*(?:api[-_]?key|access[-_]?key|private[-_]?key|token|secret|password|credential)(?:$|[=:]|[-_](?:file|path|value)(?:$|[=:]))/i;
+const shellInterpreter =
+  /(?:^|[\\/\s])(?:pwsh|powershell(?:_ise)?|cmd|command|bash|sh|zsh|dash|ksh|fish|ash|busybox|wsl|cscript|wscript|mshta)(?:\.(?:exe|cmd|bat|com))?(?=$|\s)/i;
+const shellCommandFlag = /^(?:-c|-lc|-ec|-command|-encodedcommand|--command|--exec|\/c|\/k)$/i;
 export function validateAgentCommand(agent) {
   if (
     !agent ||
@@ -13,6 +16,8 @@ export function validateAgentCommand(agent) {
     throw new Error('Invalid ACP agent command');
   }
   for (const value of [agent.command, ...agent.args]) {
+    if (shellInterpreter.test(value) || shellCommandFlag.test(value))
+      throw new Error('Runner config must not launch shell interpreters');
     if (
       /[\r\n\0]/.test(value) ||
       credentialFlag.test(value) ||

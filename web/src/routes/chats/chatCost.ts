@@ -12,11 +12,10 @@ export function formatChatCost(cost: number | null | undefined): string {
 
 export function formatTurnUsage(usage: Usage | null | undefined, cost = usage?.cost_usd): string {
   const tokens =
-    usage?.used ??
-    (usage?.input_tokens != null || usage?.output_tokens != null
+    usage?.input_tokens != null || usage?.output_tokens != null
       ? (usage.input_tokens ?? 0) + (usage.output_tokens ?? 0)
-      : null);
+      : null;
   return tokens == null
-    ? formatChatCost(cost)
+    ? `tokens not reported · ${formatChatCost(cost)}`
     : `${tokens.toLocaleString()} tokens · ${formatChatCost(cost)}`;
 }

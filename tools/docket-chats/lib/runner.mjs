@@ -21,6 +21,17 @@ const defaultClock = {
 const advisorBrief =
   "You are this project's Docket advisor. Read the current Docket records before answering. Record work and decisions through Docket tools.";
 
+function turnTokenCounts(result) {
+  const reported = result?._meta?.usage ?? result?.usage;
+  if (!reported || typeof reported !== 'object') return null;
+  const input = reported.input_tokens ?? reported.inputTokens;
+  const output = reported.output_tokens ?? reported.outputTokens;
+  const counts = {};
+  if (Number.isSafeInteger(input) && input >= 0) counts.input_tokens = input;
+  if (Number.isSafeInteger(output) && output >= 0) counts.output_tokens = output;
+  return Object.keys(counts).length ? counts : null;
+}
+
 export function createRunner(options) {
   const clock = options.clock || defaultClock;
   const docket = options.docket || createDocket(options);
@@ -193,13 +204,22 @@ export function createRunner(options) {
     try {
       const settings = (await retry(() => docket.settings(turn.project_key))).settings;
       fallback = settings.on_usage_limit === 'wait' ? [] : settings.fallback;
+      const nextProjectAgents = new Map();
       for (const agent of settings.custom_agents || []) {
         validateAgentCommand(agent);
-        customAgents.set(`${turn.project_key}:${agent.name}`, {
+        nextProjectAgents.set(`${turn.project_key}:${agent.name}`, {
           ...agent,
           project_key: turn.project_key,
         });
       }
+      const previousProjectAgents = [...customAgents].filter(([key]) =>
+        key.startsWith(`${turn.project_key}:`),
+      );
+      if (JSON.stringify(previousProjectAgents) !== JSON.stringify([...nextProjectAgents]))
+        checkedAt = -Infinity;
+      for (const key of customAgents.keys())
+        if (key.startsWith(`${turn.project_key}:`)) customAgents.delete(key);
+      for (const [key, agent] of nextProjectAgents) customAgents.set(key, agent);
     } catch {
       outcome = 'failed';
       reason = 'Project chat settings could not be read';
@@ -335,6 +355,8 @@ export function createRunner(options) {
           sessionId,
           prompt: [{ type: 'text', text: promptText }],
         });
+        const turnTokens = turnTokenCounts(result);
+        if (turnTokens) usage = { ...(usage ?? {}), ...turnTokens };
         if (result.stopReason === 'cancelled') {
           outcome = 'interrupted';
           reason = 'Agent turn was canceled';
