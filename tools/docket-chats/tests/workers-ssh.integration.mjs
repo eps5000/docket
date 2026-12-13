@@ -143,6 +143,15 @@ test('SSH machine reports Node, git and ACP readiness, starts a worker at latest
   const cwd = await adapter.prepare({ dispatch, workspace, machine });
   t.diagnostic('remote worktree prepared');
   assert.equal(cwd, '/workspace/workers/dp_ssh_test');
+  for (const args of [
+    ['git', '-C', cwd, 'config', 'user.name', 'SSH Test'],
+    ['git', '-C', cwd, 'config', 'user.email', 'ssh@example.invalid'],
+    ['sh', '-c', `printf pushed > ${cwd}/pushed.txt`],
+    ['git', '-C', cwd, 'add', '.'],
+    ['git', '-C', cwd, 'commit', '-m', 'pushed without upstream'],
+    ['git', '-C', cwd, 'push', 'origin', 'HEAD:refs/heads/eps5000/dkt-448-ssh-gateway'],
+  ]) await exec('ssh', ['-F', host.config, '-T', 'docket-test', ...args]);
+  assert.deepEqual(await adapter.branchState({ machine, cwd }), { clean: true, pushed: true });
   assert.equal(
     (
       await exec('ssh', ['-F', host.config, '-T', 'docket-test', 'cat', `${cwd}/marker.txt`])
@@ -332,6 +341,8 @@ test('remote bridge uses the keyed gateway and removes the private run credentia
   );
   assert.ok(requests.some((request) => request.path === '/mcp'));
   assert.equal(await bridge.hasCredential('run_ssh_test'), true);
+  const snapshot = await adapter.snapshotResume({ dispatch, machine });
+  assert.ok(snapshot['run_ssh_test.json'], 'nested run credential was not snapshotted');
   for (const tool of ['heartbeat', 'park_run', 'recover_run_session']) {
     t.diagnostic(`control tool ${tool}`);
     await bridge.call(tool, { run_id: 'run_ssh_test' });

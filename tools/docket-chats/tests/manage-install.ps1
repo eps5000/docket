@@ -47,6 +47,11 @@ $result = @(Invoke-Manage)
 if ($result[-1] -ne 0 -or $script:task.State -ne 'Running') { throw "Install left runner stopped: $($result -join ' ')" }
 if (@($result | Where-Object { $_ -is [string] }).Count -ne 1 -or $result[0] -notmatch 'running') { throw 'Install did not print one running result.' }
 Assert-Events @('register', 'start')
+foreach ($file in @('lib/workers/boxes.mjs', 'providers.json')) {
+  if (-not (Test-Path -LiteralPath (Join-Path $env:LOCALAPPDATA "docket-chats/app/$file") -PathType Leaf)) {
+    throw "Installed runner is missing $file."
+  }
+}
 
 $installedReadme = Join-Path $env:LOCALAPPDATA 'docket-chats/app/README.md'
 Set-Content -LiteralPath $installedReadme -Value 'stale'

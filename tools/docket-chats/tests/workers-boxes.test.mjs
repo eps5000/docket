@@ -182,6 +182,72 @@ test('a clean parked box saves its run credential for the next box', async (t) =
   await f.adapter.teardown({ ...ctx, reason: 'ended' });
 });
 
+test('a kept dirty box is reused on wake without another create or delete', async () => {
+  const f = fixture();
+  const ctx = { dispatch, machine, workspace: {}, lease: 'lease' };
+  await f.adapter.prepare(ctx);
+  f.setClean(false);
+  await f.adapter.teardown({ ...ctx, reason: 'parked', cwd: '/workspaces/workers/dp_test' });
+  await f.adapter.prepare(ctx);
+  assert.equal(f.commands.filter((argv) => argv[1] === 'create').length, 1);
+  assert.equal(f.boxes.size, 1);
+  assert.equal(f.events.filter((event) => event.event === 'created').length, 1);
+});
+
+test('provider reach and delete commands require the dispatch name placeholder', async () => {
+  for (const key of ['reach', 'delete']) {
+    const f = fixture();
+    const unsafe = { ...machine, config: { ...machine.config, [key]: ['fake', key, 'other-box'] } };
+    await assert.rejects(f.adapter.prepare({ dispatch, machine: unsafe, lease: 'lease' }),
+      /name placeholder/i);
+    assert.equal(f.commands.length, 0);
+  }
+});
+
+test('box names are provider-safe and distinct for dispatch IDs differing in case', async () => {
+  const names = [];
+  for (const id of ['dp_01ARZ3NDEKTSV4RRFFQ69G5FAV', 'dp_01arz3ndektsv4rrffq69g5fav']) {
+    const f = fixture();
+    const run = { ...dispatch, id };
+    await f.adapter.prepare({ dispatch: run, machine, lease: 'lease' });
+    names.push(f.commands[0][2]);
+  }
+  assert.notEqual(names[0], names[1]);
+  for (const name of names) assert.match(name, /^docket-[a-z0-9-]{1,56}$/);
+});
+
+test('execFile timeout code retries even without timeout text; argv timeout flag does not classify other errors', async () => {
+  for (const code of ['ETIMEDOUT', 'ENOSPC']) {
+    let creates = 0;
+    const adapter = createBoxAdapter({ sshAdapter: {}, sleep: async () => {}, report: async () => {},
+      command: async (argv) => {
+        if (argv[1] === 'create') {
+          creates++;
+          throw Object.assign(new Error('Command failed: devbox create --auto_stop_idle_timeout 45m'), { code });
+        }
+        if (argv[1] === 'delete') throw new Error('devbox not found');
+        if (argv[1] === 'list') return '';
+      } });
+    await assert.rejects(adapter.prepare({ dispatch, machine, lease: 'lease' }),
+      code === 'ETIMEDOUT' ? { code: 'box_requeue' } : { code: 'ENOSPC' });
+    assert.equal(creates, code === 'ETIMEDOUT' ? 3 : 1);
+  }
+});
+
+test('failed partial-create cleanup retries deletion before another create', async () => {
+  let creates = 0;
+  let deletes = 0;
+  const adapter = createBoxAdapter({ sshAdapter: {}, sleep: async () => {}, report: async () => {},
+    command: async (argv) => {
+      if (argv[1] === 'list') return '';
+      if (argv[1] === 'create') { creates++; throw Object.assign(new Error('provider timed out'), { code: 'ETIMEDOUT' }); }
+      if (argv[1] === 'delete') { deletes++; if (deletes === 1) throw new Error('temporary delete failure'); }
+    } });
+  await assert.rejects(adapter.prepare({ dispatch, machine, lease: 'lease' }), { code: 'box_requeue' });
+  assert.equal(creates, 3);
+  assert.equal(deletes, 4);
+});
+
 test('a timed-out create cleans every partial box and requeues after bounded attempts', async () => {
   const f = fixture();
   let attempts = 0;
