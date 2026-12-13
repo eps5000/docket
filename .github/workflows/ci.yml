@@ -150,11 +150,15 @@ jobs:
         run: pnpm --filter @docket/server exec vitest run --config vitest.perf.config.ts -t 'owner views answer in under 1 s'
 
   contract:
-    name: API and MCP contract
+    name: API and MCP contract (shard ${{ matrix.shard }} of 2)
     needs: plan
     if: ((startsWith(github.head_ref, 'mergify/merge-queue/') && github.event.action != 'ready_for_review') || (!startsWith(github.head_ref, 'mergify/merge-queue/') && github.event.pull_request.draft != true)) && needs.plan.outputs.mode != 'tree-match'
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
     steps:
       - uses: actions/checkout@v5
         with:
@@ -163,14 +167,15 @@ jobs:
       - uses: ./.github/actions/setup
 
       - name: Vitest (contract)
-        run: pnpm --filter @docket/server exec vitest run tests/contract
+        run: pnpm --filter @docket/server exec vitest run tests/contract --shard=${{ matrix.shard }}/2
 
       - name: Task budget stop (fake commands)
+        if: matrix.shard == 1
         run: node --test tools/docket-task-budget/stop.test.mjs tools/docket-producer-replace.test.mjs tools/docket-lead-release.test.mjs
 
-      # FR-106 (T145): the contract and integration suites again, in a container with no
-      # network at all, with every outbound attempt recorded by the egress audit. Any
-      # attempt fails the step. (The audit's own probe test runs in server-integration.)
+      # FR-106 (T145): both shards run their contract and integration files again in
+      # separate containers with no network. The egress audit fails on any outbound
+      # attempt. (Its own probe test runs in server-integration.)
       - name: Contract suite with no network (FR-106)
         run: |
           docker run --rm --network none --user "$(id -u):$(id -g)" -e HOME=/tmp \
@@ -179,7 +184,7 @@ jobs:
             -e DOCKET_EGRESS_LOG=/w/egress-contract.jsonl \
             node:22-bookworm-slim \
             node node_modules/vitest/vitest.mjs run tests/contract tests/integration \
-              --exclude tests/integration/no-egress.test.ts
+              --exclude tests/integration/no-egress.test.ts --shard=${{ matrix.shard }}/2
           if [ -s egress-contract.jsonl ]; then
             echo "Outbound connection attempts during the contract suite:"
             cat egress-contract.jsonl
