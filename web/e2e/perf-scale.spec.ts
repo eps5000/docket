@@ -86,13 +86,21 @@ test.describe('owner views at scale (T143)', () => {
     },
   ];
 
-  test('Work board and list first and post-write layout stays under 1 s at canonical scale', async ({
+  test('Work board and list cold first and post-write layout stays under 1 s at canonical scale', async ({
     browser,
   }) => {
     test.setTimeout(480_000);
     const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
     await context.addInitScript(() => {
       localStorage.setItem('docket.notifications', 'off');
+      const timingWindow = window as typeof window & {
+        __workLongTasks?: { at: number; ms: number }[];
+      };
+      timingWindow.__workLongTasks = [];
+      new PerformanceObserver((entries) => {
+        for (const entry of entries.getEntries())
+          timingWindow.__workLongTasks!.push({ at: entry.startTime, ms: entry.duration });
+      }).observe({ entryTypes: ['longtask'] });
       const check = () => {
         const w = window as typeof window & { __workFirstLayout?: number };
         const selector = location.search.includes('layout=list')
@@ -115,7 +123,15 @@ test.describe('owner views at scale (T143)', () => {
     ): Promise<{
       ms: number;
       work: { epics: { id: string; title: string }[] };
-      timing: { navigation: number; workStart: number; workEnd: number; scripts: number };
+      timing: {
+        navigation: number;
+        workStart: number;
+        workEnd: number;
+        scripts: number;
+        scriptCount: number;
+        fontEnd: number;
+        longTasks: { at: number; ms: number }[];
+      };
     }> => {
       const page = await context.newPage();
       try {
@@ -131,6 +147,7 @@ test.describe('owner views at scale (T143)', () => {
           const resources = performance.getEntriesByType('resource') as PerformanceResourceTiming[];
           const work = resources.find((entry) => new URL(entry.name).pathname === '/api/work');
           const scripts = resources.filter((entry) => entry.initiatorType === 'script');
+          const fonts = resources.filter((entry) => /\.(woff2?|ttf)(\?|$)/.test(entry.name));
           const navigation = performance.getEntriesByType(
             'navigation',
           )[0] as PerformanceNavigationTiming;
@@ -140,6 +157,12 @@ test.describe('owner views at scale (T143)', () => {
             workStart: work?.startTime ?? -1,
             workEnd: work?.responseEnd ?? -1,
             scripts: Math.max(0, ...scripts.map((entry) => entry.responseEnd)),
+            scriptCount: scripts.length,
+            fontEnd: Math.max(0, ...fonts.map((entry) => entry.responseEnd)),
+            longTasks:
+              (
+                window as typeof window & { __workLongTasks?: { at: number; ms: number }[] }
+              ).__workLongTasks?.filter((entry) => entry.at < ms) ?? [],
           };
         });
         const reply = await response;
