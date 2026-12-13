@@ -46,9 +46,10 @@ const epic = (over: Record<string, unknown> = {}) =>
     latest_question_status: { question_id: 'q1', answered_at: '2026-12-11T12:00:00Z', coordinator: null,
       relay_state: 'none', relay_attempt_count: 0, relay_acknowledged_at: null,
       delivered_at: null, read_by_agent_at: null },
+    latest_answer: { question_id: 'q1', question: 'Approve?', answer: 'Chose: Approve the plan' },
     epic_waits: [
-      { epic: 'TST-2', title: 'Foundation one', tickets: 1 },
-      { epic: 'TST-3', title: 'Foundation two', tickets: 1 },
+      { epic: 'TST-2', title: 'Foundation one', tickets: 1, reason: 'No agent is working on it.' },
+      { epic: 'TST-3', title: 'Foundation two', tickets: 1, reason: 'Canceled.' },
     ],
     epic_readiness: { state: 'not_ready', unshaped: [{ id: 'TST-4', title: 'Needs details', status: 'planning', needs_shaping: null }] },
     epic_midflight: { started_at: '2026-12-01T00:00:00Z', untriaged: 0, unclassified: 0,
@@ -81,20 +82,48 @@ describe('DKT-488 moved epic facts', () => {
       expect(links[0].getAttribute('href')).toBe(href);
     }
     expect(within(section).getByRole('link', { name: 'TST-7' }).getAttribute('href')).toBe('/review/TST-7?round=3');
-    for (const fact of ['roadmap', 'JIRA-1', 'Needs the design', 'Needs the API', 'Missed in plan', 'Blocked by design', 'round 2', '10 min']) {
+    for (const fact of ['roadmap', 'JIRA-1', 'No agent is working on it.', 'Canceled.', 'Missed in plan', 'Blocked by design', 'round 2', '10 min']) {
       expect(section.textContent).toContain(fact);
     }
+    expect(section.textContent).not.toContain('Needs the design');
     expect(within(section).getByRole('button', { name: /Acknowledge/ })).toBeTruthy();
   });
 
   it('shows the newest answer with plain next step and the withdrawal control', () => {
-    show(<DetailsTab kind="epic" data={epic()} />);
+    const data = epic();
+    data.item.open_question = null;
+    show(<DetailsTab kind="epic" data={data} />);
     const section = document.querySelector('[data-section="your-answers"]') as HTMLElement;
     expect(section).toBeTruthy();
     expect(section.textContent).toContain('Chose: Approve the plan');
     expect(section.textContent).toContain('The next agent on this epic gets your answer.');
     expect(within(section).getByRole('button', { name: 'Withdraw this answer' })).toBeTruthy();
     expect(section.textContent).not.toMatch(/relay|moot|coordinator not recorded/i);
+  });
+
+  it('shows a count when a waited-on epic has no reason yet, and uses the old answer on an older response', () => {
+    const data = epic({
+      latest_answer: undefined,
+      epic_waits: [{ epic: 'TST-2', title: 'Foundation one', tickets: 6 }],
+    });
+    show(<DetailsTab kind="epic" data={data} />);
+    const status = document.querySelector('[data-section="status-details"]') as HTMLElement;
+    expect(status.textContent).toContain('6 open tickets');
+    const answers = document.querySelector('[data-section="your-answers"]') as HTMLElement;
+    expect(answers.textContent).toContain('Chose: Approve the plan');
+  });
+
+  it('names who closed the epic, when, and a status that does not match the records', () => {
+    const data = epic({
+      item: { ...epic().item, status: 'done', workflow_state: { flags: { disagrees: true } } },
+      activity: [{ cursor: '1', type: 'item.status_changed', actor: 'codex', actor_kind: 'agent',
+        at: '2026-12-03T12:00:00Z', summary: 'Moved to Done', item_id: 'TST-1', project: 'TST' }],
+    });
+    show(<DetailsTab kind="epic" data={data} />);
+    const section = document.querySelector('[data-section="status-details"]') as HTMLElement;
+    expect(section.textContent).toContain('Closed by agent');
+    expect(section.textContent).toContain('Dec 3');
+    expect(section.textContent).toMatch(/status.*does not match/i);
   });
 
   it('puts release tickets and bugs in Release with working links', () => {
@@ -112,6 +141,7 @@ describe('DKT-488 moved epic facts', () => {
     const data = epic({
       epic_waits: [], epic_readiness: undefined, epic_midflight: undefined, from_review: null,
       open_packet: null, latest_question_status: null,
+      latest_answer: null,
       release: { id: null, title: null, status: null, left: [], open_bugs: [] },
       item: { ...epic().item, labels: [], jira_key: null, split_from: undefined, split_into: undefined,
         links: { blocks: [], blocked_by: [], relates: [] }, runs: [], open_question: null,
