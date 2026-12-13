@@ -256,7 +256,9 @@ db.transaction(() => {
         workspace: {
           host: 'host', repo: `C:/repo/${row.key}`, path: `C:/ws/${row.id.toLowerCase()}-${r}`,
           branch: `eps5000/${row.id.toLowerCase()}-work`, base_ref: 'origin/main',
-          head_sha: createHash('sha1').update(runId).digest('hex'), dirty: false, pushed: r % 5 !== 0,
+          head_sha: createHash('sha1').update(runId).digest('hex'), dirty: false,
+          // About 7 worktrees with unpushed work in production; the rest are pushed.
+          pushed_sha: rnd() < 0.01 ? null : createHash('sha1').update(runId).digest('hex'),
         },
         version: 3, created_at: iso(begin), updated_at: iso(last),
       });
