@@ -183,6 +183,7 @@ describe('DKT-538 record-specific headline values', () => {
     d.write(d.agent('codex', { label: 'fixture-checker' }), (w, s) =>
       s.runs.claim(w, { id, agent_label: 'fixture-checker' }),
     );
+    forceStatus(d, id, 'review');
     expect(headline(id)).toMatchObject({ state: 'checks', detail: '' });
     const now = d.clock.now().toISOString();
     d.sql.prepare("INSERT INTO hr_items (id,item_id,position,text,state,added_by,created_at,updated_at) VALUES ('hr_future',?,0,'Try it','declared','owner',?,?)")

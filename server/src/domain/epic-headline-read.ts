@@ -56,6 +56,9 @@ function chainValues(
     question: null,
     planningDocuments: [],
     moreChoices: 0,
+    otherTicketsHeld: false,
+    futureReview: false,
+    firstOwnerBlocks: false,
     answerAt: null,
     otherAgents: 0,
     askedAt: null,
@@ -89,6 +92,7 @@ function localHeadline(
   hasWait: boolean,
   ownerRowCount: number,
   firstOwnerAction?: string,
+  firstOwnerBlocks = false,
 ): EpicHeadline {
   const { item, workflowState: state, rollup } = fact;
   const questions = fact.questions.filter((q) => !q.answered_at);
@@ -96,6 +100,9 @@ function localHeadline(
   const ticketQuestions = questions.filter((q) => q.item_id !== item.id);
   const answered = fact.questions.find((q) => !!q.answered_at && !q.read_by_agent_at);
   const packet = fact.packetByItem?.get(item.id) ?? [...(fact.packetByItem?.values() ?? [])][0];
+  const packetItemId = fact.packetByItem?.has(item.id)
+    ? item.id
+    : [...(fact.packetByItem?.keys() ?? [])][0] ?? item.id;
   const tickets = fact.children.filter(
     (child) => child.type !== 'Release' && child.status !== 'canceled' && !child.archived_at,
   );
@@ -194,11 +201,15 @@ function localHeadline(
     question: question?.text ?? null,
     planningDocuments: form.form?.documents?.map((document) => document.name) ?? [],
     moreChoices: Math.max(0, (form.options?.length ?? 0) - 1),
+    otherTicketsHeld: activeRuns.some((run) =>
+      run.item_id !== item.id && !ticketQuestions.some((q) => q.item_id === run.item_id)),
+    futureReview: fact.futureReview,
+    firstOwnerBlocks,
     answerAt: answered?.answered_at ?? null,
     otherAgents: Math.max(0, activeRuns.length - 1),
     askedAt: planningRequestOf(item)?.at ?? null,
     noticeAt,
-    quietAt: staleRuns.length ? staleRuns.map((run) => run.last_signal_at).sort()[0]! : null,
+    quietAt: staleRuns.length ? staleRuns.map((run) => run.last_signal_at).sort().at(-1)! : null,
     pausedOn,
     productionAt: null,
     acceptedInReview: fact.acceptedInReview,
@@ -232,7 +243,6 @@ function localHeadline(
   if (relatedQuestion) signals.push('goahead');
   if (knownGaps) signals.push(started ? 'tq' : 'gaps');
   if (packet) signals.push(packet.stale ? 'stale' : 'review');
-  if (fact.release.status === 'canceled' && item.status !== 'canceled') signals.push('failed');
   if (fact.unshaped && item.status !== 'inbox' && active && !started) signals.push('unshaped');
   if (pausedOn) signals.push('paused');
   if (
@@ -292,7 +302,17 @@ function localHeadline(
       signals.push('failed');
       break;
   }
-  if (state?.owner_step?.target === 'production_smoke' && !question && !relatedQuestion && !active)
+  if (
+    item.status === 'progress' &&
+    fact.children.some((child) => child.type !== 'Epic' && child.type !== 'Release' &&
+      !child.archived_at && child.status === 'done') &&
+    fact.children.filter((child) => child.type !== 'Epic' && child.type !== 'Release' &&
+      !child.archived_at).every((child) => child.status === 'done') &&
+    state?.substatus === 'release_checks' &&
+    state.pending_steps?.some((step) => step.kind === 'production_smoke') &&
+    state.owner_step?.target === 'production_smoke' &&
+    !question && !relatedQuestion
+  )
     signals.push('accepted');
   if (
     fact.release.open_bugs.length &&
@@ -335,7 +355,7 @@ function localHeadline(
       : relatedQuestion
         ? itemPath(relatedQuestion.item_id)
         : signals.includes('review')
-          ? `/review/${encodeURIComponent(item.id)}`
+          ? `/review/${encodeURIComponent(packetItemId)}`
           : (firstOwnerAction ?? itemPath(item.id)),
     ...(relatedQuestion ? { atEpic: relatedQuestion.item_id } : {}),
     values,
@@ -344,7 +364,7 @@ function localHeadline(
     headline.state === 'idea' || headline.state === 'projpause'
       ? itemPath(item.id)
       : headline.state === 'review' || headline.state === 'stale'
-        ? `/review/${encodeURIComponent(item.id)}`
+        ? `/review/${encodeURIComponent(packetItemId)}`
         : headline.state === 'accepted'
           ? '/settings'
           : headline.state === 'failed'
@@ -361,7 +381,7 @@ function sharedReleaseQuestion(
   blockers: readonly string[],
   facts: ReadonlyMap<string, HeadlineFact>,
   answered: boolean,
-): string | null {
+): { holder: string; question: HeadlineFact['questions'][number] } | null {
   if (
     blockers.length < 2 ||
     !blockers.every((id) => {
@@ -388,9 +408,33 @@ function sharedReleaseQuestion(
             (q.text.match(/[A-Za-z][A-Za-z0-9]*-\d+/g) ?? ([] as string[])).includes(id),
           ),
       );
-    if (question) return holder;
+    if (question) return { holder, question };
   }
   return null;
+}
+
+function releaseWasApproved(
+  question: HeadlineFact['questions'][number],
+  blockers: readonly string[],
+  facts: ReadonlyMap<string, HeadlineFact>,
+): boolean {
+  try {
+    const choice = JSON.parse(question.answer_choice ?? 'null') as { option?: string } | null;
+    const form = JSON.parse(question.form ?? '{}') as {
+      options?: { label?: string; recommended?: boolean }[];
+    };
+    if (!choice?.option || !form.options?.some((option) =>
+      option.label === choice.option && option.recommended === true)) return false;
+  } catch {
+    return false;
+  }
+  return blockers.every((id) => {
+    const fact = facts.get(id);
+    return fact?.runs.some((run) =>
+      ['open', 'needs_input', 'parked'].includes(run.state) &&
+      !['done', 'canceled'].includes(run.item_status) &&
+      (run.lease_expires_at === null || run.lease_expires_at > fact.now)) ?? false;
+  });
 }
 
 /** Follow uncleared blocks edges to their holder; the visited path bounds old malformed loops. */
@@ -418,6 +462,12 @@ export function epicHeadlines(
     }
   }
   for (const values of [...blockers.values(), ...dependents.values()]) values.sort();
+  const reaches = (from: string, target: string, seen = new Set<string>()): boolean => {
+    if (from === target) return true;
+    if (seen.has(from)) return false;
+    seen.add(from);
+    return (blockers.get(from) ?? []).some((next) => reaches(next, target, seen));
+  };
   const memo = new Map<string, EpicHeadline>();
   const resolving = new Set<string>();
   const resolve = (id: string): EpicHeadline => {
@@ -448,6 +498,7 @@ export function epicHeadlines(
       upstream.length > 0,
       rows.owner_rows.length,
       rows.owner_rows[0]?.action.href,
+      rows.firstOwnerUrgency > 0,
     );
     let result = own;
     if (
@@ -456,6 +507,14 @@ export function epicHeadlines(
       !(fact.activeAgent && ['progress', 'review'].includes(fact.item.status)) &&
       !['done', 'canceled', 'projpause'].includes(own.state)
     ) {
+      const cycleBlocker = upstream.find((blocker) => reaches(blocker, id));
+      if (cycleBlocker) {
+        result = classifyEpic({
+          signals: ['loop'],
+          atEpic: cycleBlocker,
+          values: chainValues(fact, { target: cycleBlocker }),
+        });
+      } else {
       const resolved = upstream.map((blocker) => ({ id: blocker, headline: resolve(blocker) }));
       const one = sharedReleaseQuestion(upstream, facts, false);
       const asked = resolved.find(({ headline }) => headline.verdict === 'needs_you');
@@ -463,9 +522,10 @@ export function epicHeadlines(
         ({ id: blocker }) => facts.get(blocker)?.item.status === 'canceled',
       );
       const stuck = resolved.find(({ headline }) => headline.verdict === 'stuck');
-      const answered = !!sharedReleaseQuestion(upstream, facts, true);
-      if (one || asked) {
-        const holder = one ?? asked!.headline.at_epic ?? asked!.id;
+      const answered = sharedReleaseQuestion(upstream, facts, true);
+      const approved = answered && releaseWasApproved(answered.question, upstream, facts);
+      if (one || (!answered && asked)) {
+        const holder = one?.holder ?? asked!.headline.at_epic ?? asked!.id;
         const group = one ? upstream : [holder];
         const terminal = resolve(holder);
         const release = one !== null || terminal.state === 'goahead';
@@ -489,15 +549,11 @@ export function epicHeadlines(
           }),
         });
       } else if (canceled || stuck) {
-        const holder = canceled?.id ?? stuck!.headline.at_epic ?? stuck!.id;
+        const holder = canceled?.id ?? (stuck?.headline.state === 'loop'
+          ? stuck.id : stuck!.headline.at_epic ?? stuck!.id);
         const terminal = resolve(holder);
         const target = facts.get(holder)!;
-        const kind =
-          canceled || stuck?.headline.state === 'cancelled'
-            ? 'cancelled'
-            : stuck?.headline.state === 'loop'
-              ? 'loop'
-              : 'nobody';
+        const kind = canceled || stuck?.headline.state === 'cancelled' ? 'cancelled' : 'nobody';
         result = classifyEpic({
           signals: [kind],
           atEpic: holder,
@@ -518,7 +574,7 @@ export function epicHeadlines(
                 )?.observed_at ?? null,
           }),
         });
-      } else if (answered) {
+      } else if (approved) {
         result = classifyEpic({
           signals: ['gf215b'],
           atEpic: upstream[0],
@@ -539,6 +595,7 @@ export function epicHeadlines(
             targetSentence: resolve(holder).text,
           }),
         });
+      }
       }
     }
     result = {

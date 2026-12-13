@@ -17,6 +17,7 @@ export interface EpicHeadlineRowFacts {
 }
 
 export interface EpicHeadlineRowResult extends Pick<EpicHeadline, 'owner_rows' | 'counts'> {
+  firstOwnerUrgency: number;
   /** The existing roll-up and edge records backing the expandable counts. */
   entries: {
     later: OwnerRow[];
@@ -124,6 +125,9 @@ export function buildEpicHeadlineRows(facts: EpicHeadlineRowFacts): EpicHeadline
   };
   return {
     owner_rows,
+    firstOwnerUrgency: nowGroups[0]
+      ? Math.max(0, ...[...nowGroups[0].tickets].map((id) => facts.urgencyByItem?.get(id) ?? 0))
+      : 0,
     counts: {
       later: entries.later.length,
       problems: entries.problems.length,

@@ -330,6 +330,9 @@ export interface EpicHeadlineValues {
   question: string | null;
   planningDocuments: readonly string[];
   moreChoices: number;
+  otherTicketsHeld: boolean;
+  futureReview: boolean;
+  firstOwnerBlocks: boolean;
   answerAt: string | null;
   otherAgents: number;
   askedAt: string | null;
@@ -389,7 +392,9 @@ export function epicHeadlineWords(state: EpicHeadlineState, v: EpicHeadlineValue
         v.live
           ? `Done and live${when ? ` since ${when}` : ''}.`
           : `Done${when ? ` since ${when}` : ''}.`,
-        v.doneTickets === 1
+        v.totalTickets === 0
+          ? ''
+          : v.doneTickets === 1
           ? '1 ticket finished.'
           : `All ${count(v.doneTickets, 'ticket')} finished.`,
       );
@@ -422,7 +427,7 @@ export function epicHeadlineWords(state: EpicHeadlineState, v: EpicHeadlineValue
     case 'many':
       return base(
         `${count(v.ownerThings, 'thing')} ${verb(v.ownerThings, 'needs', 'need')} you.`,
-        '',
+        v.firstOwnerBlocks ? prototype.detail : '',
         'Open task',
       );
     case 'approve': {
@@ -454,9 +459,7 @@ export function epicHeadlineWords(state: EpicHeadlineState, v: EpicHeadlineValue
     case 'planq':
       return base(
         prototype.text,
-        v.question
-          ? `“${v.question.replace(/[?!.]$/, '')}?”${v.moreChoices ? ` and ${count(v.moreChoices, 'more choice')}.` : ''}`
-          : '',
+        v.question ? `“${v.question.replace(/[?!.]$/, '')}?”` : '',
         'Answer',
       );
     case 'gaps':
@@ -476,7 +479,7 @@ export function epicHeadlineWords(state: EpicHeadlineState, v: EpicHeadlineValue
             )
           : base(
               `${count(v.ticketQuestions, 'ticket')} ${verb(v.ticketQuestions, 'needs', 'need')} your answer.`,
-              prototype.detail,
+              v.otherTicketsHeld ? prototype.detail : '',
               'Answer',
             );
     case 'review':
@@ -618,7 +621,6 @@ export function epicHeadlineWords(state: EpicHeadlineState, v: EpicHeadlineValue
       );
     case 'planning':
     case 'tickets':
-    case 'checks':
     case 'golive':
     case 'idea':
       return base(
@@ -626,6 +628,8 @@ export function epicHeadlineWords(state: EpicHeadlineState, v: EpicHeadlineValue
         prototype.detail,
         'action' in prototype ? prototype.action : undefined,
       );
+    case 'checks':
+      return base(prototype.text, v.futureReview ? prototype.detail : '');
   }
 }
 

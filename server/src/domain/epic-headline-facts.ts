@@ -22,6 +22,7 @@ interface QuestionFact {
   run_id: string | null;
   successor_reviewed_at: string | null;
   form: string | null;
+  answer_choice: string | null;
   created_at: string;
 }
 
@@ -87,6 +88,7 @@ export interface HeadlineFact {
   canceledReason: string | null;
   releaseStepsLeft: number;
   acceptedInReview: boolean;
+  futureReview: boolean;
 }
 
 export interface HeadlineFactBatch {
@@ -214,7 +216,7 @@ export function readHeadlineFacts(
     .prepare(
       `SELECT q.id, q.item_id, COALESCE(i.epic_id, i.id) AS epic_id, q.text,
               q.answered_at, q.read_by_agent_at, q.run_id, q.successor_reviewed_at,
-              q.form, q.created_at
+              q.form, q.answer_choice, q.created_at
        FROM questions q JOIN items i ON i.id = q.item_id
        WHERE (i.id IN (SELECT value FROM json_each(?)) OR i.epic_id IN (SELECT value FROM json_each(?)))
          AND q.withdrawn_at IS NULL
@@ -232,7 +234,7 @@ export function readHeadlineFacts(
   const releaseQuestions = db.sqlite
     .prepare(
       `SELECT q.id, q.item_id, i.id AS epic_id, q.text, q.answered_at,
-            q.read_by_agent_at, q.run_id, q.successor_reviewed_at, q.form, q.created_at,
+            q.read_by_agent_at, q.run_id, q.successor_reviewed_at, q.form, q.answer_choice, q.created_at,
             i.owner_steps
      FROM questions q JOIN items i ON i.id = q.item_id
      WHERE i.type = 'Epic' AND q.answered_at IS NULL AND q.withdrawn_at IS NULL`,
@@ -295,17 +297,17 @@ export function readHeadlineFacts(
       db.sqlite.prepare('SELECT key, name FROM projects').all() as { key: string; name: string }[]
     ).map((project) => [project.key, project.name] as const),
   );
-  const canceled = new Map<string, { at: string; reason: string | null }>();
+  const canceled = new Map<string, { at: string; reason: string | null; actor_kind: string }>();
   const canceledIds = ids.filter((id) => items.get(id)?.status === 'canceled');
   for (const event of (canceledIds.length
     ? db.sqlite
         .prepare(
-          `SELECT item_id, at, json_extract(data, '$.reason') AS reason FROM events
+          `SELECT item_id, at, actor_kind, json_extract(data, '$.reason') AS reason FROM events
      WHERE type = 'item.status_changed' AND json_extract(data, '$.status.new') = 'canceled'
        AND item_id IN (SELECT value FROM json_each(?)) ORDER BY seq DESC`,
         )
         .all(JSON.stringify(canceledIds))
-    : []) as { item_id: string; at: string; reason: string | null }[]) {
+    : []) as { item_id: string; at: string; reason: string | null; actor_kind: string }[]) {
     if (!canceled.has(event.item_id)) canceled.set(event.item_id, event);
   }
   const releaseStepsLeft = new Map(
@@ -328,6 +330,13 @@ export function readHeadlineFacts(
         .all(wanted) as { epic_id: string }[]
     ).map((row) => row.epic_id),
   );
+  const futureReview = new Set(
+    (db.sqlite.prepare(`SELECT DISTINCT COALESCE(i.epic_id, i.id) AS epic_id
+      FROM hr_items h JOIN items i ON i.id = h.item_id
+      WHERE (i.id IN (SELECT value FROM json_each(?)) OR i.epic_id IN (SELECT value FROM json_each(?)))
+        AND h.state = 'declared'`).all(wanted, wanted) as { epic_id: string }[])
+      .map((row) => row.epic_id),
+  );
   const facts = new Map<string, HeadlineFact>();
   for (const id of ids) {
     const item = items.get(id);
@@ -346,7 +355,13 @@ export function readHeadlineFacts(
       release: existing?.release ?? releases.get(id)!,
       unshaped: existing?.unshaped ?? unshaped.get(id)?.length ?? 0,
       midflight: existing?.midflight ?? midflight.get(id)?.added.length ?? 0,
-      packetByItem: new Map([...(existing?.packetByItem ?? []), ...packets]),
+      packetByItem: new Map(
+        [id, ...(children.get(id) ?? []).map((child) => child.id)]
+          .flatMap((itemId) => {
+            const packet = packets.get(itemId) ?? existing?.packetByItem?.get(itemId);
+            return packet ? [[itemId, packet] as const] : [];
+          }),
+      ),
       pause:
         existing?.pause === null ? undefined : (existing?.pause ?? pauses.get(item.project_key)),
       now,
@@ -354,9 +369,10 @@ export function readHeadlineFacts(
       runs: runsByEpic.get(id) ?? [],
       staleAfterMs: options.config.staleAfterMs,
       canceledAt: canceled.get(id)?.at ?? null,
-      canceledReason: canceled.get(id)?.reason ?? null,
+      canceledReason: canceled.get(id)?.actor_kind === 'owner' ? canceled.get(id)?.reason ?? null : null,
       releaseStepsLeft: releaseStepsLeft.get(id) ?? 0,
       acceptedInReview: acceptedInReview.has(id),
+      futureReview: futureReview.has(id),
     });
   }
   return { facts, edges, index, titles };
