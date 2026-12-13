@@ -1,0 +1,113 @@
+// @vitest-environment jsdom
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, describe, expect, it } from 'vitest';
+import type { EpicHeadline as HeadlineData } from '@docket/shared';
+import { EpicHeadline, type EpicHeadlineWithEntries } from './EpicHeadline';
+
+afterEach(cleanup);
+
+const base: EpicHeadlineWithEntries = {
+  state: 'many',
+  verdict: 'needs_you',
+  verdict_word: 'Needs you',
+  text: '3 things need you.',
+  detail: 'The first one holds up the most work.',
+  owner_rows: [
+    { target: 'DKT-432', text: 'Try the chat page: 2 things to check, about 10 minutes', action: { label: 'Open review', href: '/review/DKT-432' }, tickets: 1 },
+    { target: 'DKT-431', text: 'Should chats be kept after an epic closes?', action: { label: 'Answer', href: '/items/DKT-431' }, tickets: 1 },
+    { target: 'DKT-434', text: 'Accept 1 open point: the length limit for long messages', action: { label: 'Review', href: '/items/DKT-434' }, tickets: 1 },
+    { target: 'DKT-435', text: 'Review the result', action: { label: 'Review', href: '/items/DKT-435' }, tickets: 1 },
+  ],
+  counts: { later: 1, problems: 2, waiting_epics: 1 },
+  entries: {
+    later: [{ target: 'DKT-430', text: 'Install the chat helper on your PC, for 6 tickets. Docket asks you when it’s time.', action: { label: 'Open', href: '/items/DKT-430' }, tickets: 6 }],
+    problems: [
+      { target: 'DKT-436', text: 'Two branches change the same files. Agents merge GF-302 first, then update the other one.', action: { label: 'Open', href: '/items/DKT-436' }, tickets: 1 },
+      { target: 'DKT-437', text: 'A ticket has waited longer than usual. The coordinator is checking it.', action: { label: 'Open', href: '/items/DKT-437' }, tickets: 1 },
+    ],
+    waiting_epics: [{ target: 'DKT-470', title: 'Epic header' }],
+  },
+};
+
+describe('EpicHeadline (DKT-491)', () => {
+  it('shows the server word and sentence in page, tile and row sizes without choosing another state', () => {
+    for (const size of ['page', 'tile', 'row'] as const) {
+      const { unmount, container } = render(<EpicHeadline size={size} headline={base} />);
+      expect(container.querySelector('[data-epic-headline]')?.getAttribute('data-size')).toBe(size);
+      expect(screen.getByText('Needs you')).toBeTruthy();
+      expect(screen.getByText('3 things need you.')).toBeTruthy();
+      unmount();
+    }
+    const altered = { ...base, verdict_word: 'Your move' };
+    render(<EpicHeadline size="row" headline={altered} />);
+    expect(screen.getByText('Your move')).toBeTruthy();
+  });
+
+  it('keeps one main action, second line and document-link slot in the page strip', () => {
+    const headline = { ...base, action: { label: 'Answer', href: '/items/DKT-431', primary: true } };
+    render(<EpicHeadline size="page" headline={headline} documents={<a href="/documents/v1">Prototype</a>} />);
+    expect(screen.getByText('The first one holds up the most work.')).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Answer' }).getAttribute('href')).toBe('/items/DKT-431');
+    expect(screen.getByRole('link', { name: 'Prototype' })).toBeTruthy();
+    expect(screen.getAllByRole('link', { name: 'Answer' })).toHaveLength(1);
+  });
+
+  it('shows three owner rows first, then Show all for the fourth; later stays in its count', () => {
+    render(<EpicHeadline size="page" headline={base} />);
+    expect(screen.getAllByTestId('epic-owner-row')).toHaveLength(3);
+    expect(screen.queryByText('Review the result')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Show all' }));
+    expect(screen.getAllByTestId('epic-owner-row')).toHaveLength(4);
+    expect(screen.getByText('Review the result')).toBeTruthy();
+    expect(screen.queryByText(/Install the chat helper/)).toBeNull();
+  });
+
+  it('opens nonzero counts in place by keyboard and click, and hides zero counts', () => {
+    const { rerender } = render(<EpicHeadline size="page" headline={base} />);
+    expect(screen.getByRole('button', { name: '1 thing for you later' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: '2 problems agents are handling' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: '1 epic waits for this' })).toBeTruthy();
+    const later = screen.getByRole('button', { name: '1 thing for you later' });
+    later.focus();
+    fireEvent.keyDown(later, { key: 'Enter' });
+    expect(screen.getByText(/Install the chat helper/)).toBeTruthy();
+    fireEvent.click(later);
+    expect(screen.queryByText(/Install the chat helper/)).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '2 problems agents are handling' }));
+    expect(screen.getByText(/Two branches change the same files/)).toBeTruthy();
+    rerender(<EpicHeadline size="page" headline={{ ...base, counts: { later: 0, problems: 0, waiting_epics: 0 } }} />);
+    expect(screen.queryByRole('button', { name: /thing for you later|problems agents|epic waits/ })).toBeNull();
+  });
+
+  it('shows legacy counts as plain text when the server omits entries', () => {
+    const headline: HeadlineData = { ...base, entries: undefined } as HeadlineData;
+    render(<EpicHeadline size="page" headline={headline} />);
+    expect(screen.getByText('1 thing for you later')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: '1 thing for you later' })).toBeNull();
+  });
+
+  it('keeps the full tile sentence available to pointer, focus and screen readers', () => {
+    const long = "Can't start until you release two finished epics.";
+    const { container } = render(<EpicHeadline size="tile" headline={{ ...base, text: long }} />);
+    const sentence = screen.getByText(long);
+    expect(sentence.getAttribute('title')).toBe(long);
+    expect(sentence.getAttribute('tabindex')).toBe('0');
+    expect(sentence.textContent).toBe(long);
+    expect(container.querySelector('[data-epic-sentence]')).toBe(sentence);
+  });
+
+  it('announces a changed sentence once and does not reannounce the same sentence', async () => {
+    const { rerender } = render(<EpicHeadline size="page" headline={base} />);
+    const live = screen.getByRole('status');
+    expect(live.textContent).toBe('');
+    const changes: string[] = [];
+    const observer = new MutationObserver(() => changes.push(live.textContent ?? ''));
+    observer.observe(live, { childList: true, characterData: true, subtree: true });
+    await act(async () => rerender(<EpicHeadline size="page" headline={{ ...base, text: 'Ready for you to try.' }} />));
+    expect(live.textContent).toBe('Ready for you to try.');
+    expect(changes).toEqual(['Ready for you to try.']);
+    await act(async () => rerender(<EpicHeadline size="page" headline={{ ...base, text: 'Ready for you to try.' }} />));
+    expect(changes).toEqual(['Ready for you to try.']);
+    observer.disconnect();
+  });
+});
