@@ -165,7 +165,9 @@ export function createGateway({ baseUrl }) {
         }
       },
     );
-    forwarded.on('error', () => refuse(socket, outgoing, 502));
+    forwarded.on('error', () =>
+      outgoing.headersSent ? outgoing.destroy() : refuse(socket, outgoing, 502),
+    );
     incoming.on('aborted', () => forwarded.destroy());
     outgoing.on('close', () => forwarded.destroy());
     forwarded.end(body);
