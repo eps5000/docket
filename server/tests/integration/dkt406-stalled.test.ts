@@ -102,6 +102,62 @@ function statusTransition(id: string, oldStatus: string, newStatus: string) {
 }
 
 describe('DKT-406 stalled chains', () => {
+  it.each(['direct', 'derived'] as const)(
+    'flags only the unblocked end of a %s three-epic chain',
+    (edge) => {
+      const [first, middle, last] = ['First', 'Middle', 'Last'].map((name) =>
+        item(`${name} epic`, 'Epic'),
+      );
+      if (edge === 'direct') {
+        blocks(first, middle);
+        blocks(middle, last);
+      } else {
+        const [firstTicket, middleTicket, lastTicket] = [first, middle, last].map((epic, index) =>
+          item(`Chain ticket ${index}`, 'Task', epic),
+        );
+        blocks(firstTicket, middleTicket);
+        blocks(middleTicket, lastTicket);
+      }
+      const states = new Map(
+        [first, middle, last].map((id) => [
+          id,
+          { phase: 'build', next_owner: 'implementer', next_action: 'Resume work' } as never,
+        ]),
+      );
+      const flags = () =>
+        stalledEpics(
+          d.server.runtime.db,
+          d.server.runtime.config,
+          d.clock.now().toISOString(),
+          [first, middle, last],
+          undefined,
+          states,
+        );
+      expect([...flags().keys()]).toEqual([first]);
+
+      const now = d.clock.now().toISOString();
+      d.sql
+        .prepare(
+          `INSERT INTO runs (id,item_id,client,is_lead,state,last_signal_at,last_signal_kind,
+             lease_expires_at,created_at,updated_at)
+           VALUES (?,?, 'fixture',1,'open',?,'report',?,?,?)`,
+        )
+        .run(
+          'run_chain_holder',
+          first,
+          now,
+          new Date(d.clock.now().getTime() + 60_000).toISOString(),
+          now,
+          now,
+        );
+      expect([...flags().keys()]).toEqual([]);
+
+      d.sql.prepare("UPDATE runs SET state = 'finished' WHERE id = 'run_chain_holder'").run();
+      forceStatus(d, first, 'done');
+      expect([...flags().keys()]).toEqual([]);
+    },
+  );
+
   it('flags an unheld direct epic blocker and clears when its next step gets a run or an ask', async () => {
     const first = await seededStall('direct');
     expect(stalled(first)).toMatch(/^Stalled: holds up 1 epic; /);
