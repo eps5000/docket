@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { createTestServer, parseSetCookies, type TestServer } from '../integration/harness.js';
-import { insertProject } from '../helpers.js';
+import { insertItem, insertProject } from '../helpers.js';
 import { queueTurn } from '../../src/domain/chat-turns.js';
 import { SYSTEM_ACTOR } from '../../src/domain/write.js';
 import { chatHostClaimResponse } from '@docket/shared';
@@ -636,6 +636,33 @@ describe('DKT-426 host turn queue', () => {
     });
     expect(retry.status).toBe(200);
     expect(retry.data.turn.agent).toBe('other');
+  });
+
+  it.each(['done', 'canceled'])('refuses a signed-out retry on a %s epic', async (epicStatus) => {
+    await start();
+    insertItem(server.runtime.db, { id: 'RCP-1', status: 'planning' });
+    server.runtime.db.sqlite.prepare("UPDATE items SET type = 'Epic' WHERE id = 'RCP-1'").run();
+    const chatId = 'ch_e_RCP-1';
+    const first = (await send(chatId)).data.turn.id;
+    await call('POST', `/agent/chats/turns/${first}/claim`, {});
+    await call('POST', `/agent/chats/turns/${first}/finish`, {
+      outcome: 'signed_out',
+      reason: 'codex is signed out. Run codex login in PowerShell.',
+    });
+    const status = await call('GET', `/api/chats/${chatId}/status`);
+    server.runtime.db.sqlite
+      .prepare('UPDATE items SET status = ? WHERE id = ?')
+      .run(epicStatus, 'RCP-1');
+    const retry = await call('POST', `/api/chats/${chatId}/turns/${first}/retry`, {
+      expected_version: status.data.chat.version,
+      idempotency_key: `closed-${epicStatus}`,
+    });
+    expect(retry.status).toBe(409);
+    expect(
+      server.runtime.db.sqlite
+        .prepare("SELECT count(*) AS count FROM chat_turns WHERE chat_id = ? AND state = 'queued'")
+        .get(chatId),
+    ).toEqual({ count: 0 });
   });
 
   it('masks a tool title in line output before storing it', async () => {

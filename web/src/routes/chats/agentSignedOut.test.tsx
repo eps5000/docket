@@ -52,6 +52,7 @@ it('shows the same signed-out reason on the Settings agent row', async () => {
   );
   const row = await screen.findByRole('row', { name: /Claude.*signed out/i });
   expect(row.textContent).toContain('Run claude auth login in PowerShell.');
+  expect(row.querySelector('code')).toBeNull();
 });
 
 it('keeps a signed-out agent visible but unavailable with its preset sign-in step', () => {
@@ -71,6 +72,7 @@ it('keeps a signed-out agent visible but unavailable with its preset sign-in ste
   expect(signedOut.disabled).toBe(true);
   expect(screen.getByText(/Claude is signed out/)).toBeTruthy();
   expect(screen.getByText(/claude auth login/)).toBeTruthy();
+  expect(screen.getByText(/claude auth login/).closest('code')).toBeNull();
   expect(screen.getByRole('option', { name: 'Codex' })).toBeTruthy();
 });
 
@@ -100,6 +102,7 @@ it('offers a retry and a general step for a custom agent', () => {
         value="Other"
         empty={false}
         disabled={false}
+        reportedSignOutReason="Mine is signed out. Sign in with this agent using its own CLI."
         onChange={() => undefined}
       />
       <ChatStatus
@@ -117,7 +120,38 @@ it('offers a retry and a general step for a custom agent', () => {
   expect(
     screen.getByRole<HTMLOptionElement>('option', { name: /Mine.*signed out/i }).disabled,
   ).toBe(true);
-  expect(screen.getAllByText(/Sign in with this agent using its own CLI/)).toHaveLength(2);
+  expect(screen.getAllByText(/Sign in with this agent using its own CLI/)).toHaveLength(1);
   fireEvent.click(screen.getByRole('button', { name: 'Retry with selected agent' }));
   expect(retry).toHaveBeenCalledOnce();
+});
+
+it('keeps other signed-out agents visible and points to sign-in when none works', () => {
+  render(
+    <AgentPicker
+      agents={[
+        { name: 'Mine', state: 'signed_out' },
+        { name: 'Other', state: 'signed_out', sign_in: 'Run other login in PowerShell.' },
+      ]}
+      value=""
+      empty={false}
+      disabled={false}
+      reportedSignOutReason="Mine is signed out. Sign in with this agent using its own CLI."
+      onChange={() => undefined}
+    />,
+  );
+  expect(screen.queryByText(/Mine is signed out/)).toBeNull();
+  expect(screen.getByText(/Other is signed out/)).toBeTruthy();
+  expect(screen.getByText(/No working agent. Sign in to one/)).toBeTruthy();
+});
+
+it('does not offer retry or its hint when retry is unavailable', () => {
+  render(
+    <ChatStatus
+      chat={{ status: 'failed', retry_turn_id: 'ct_1', wait_reason: 'Mine is signed out.' }}
+      role="producer"
+      runnerRunning={true}
+    />,
+  );
+  expect(screen.queryByRole('button', { name: 'Retry with selected agent' })).toBeNull();
+  expect(screen.queryByText(/Choose another working agent/)).toBeNull();
 });

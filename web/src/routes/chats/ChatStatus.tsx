@@ -60,7 +60,7 @@ export function ChatStatus({
           Retry with selected agent
         </Button>
       )}
-      {chat.status === 'failed' && chat.retry_turn_id && (
+      {chat.status === 'failed' && chat.retry_turn_id && onRetry && (
         <span className="src">Choose another working agent, then retry.</span>
       )}
       {!runnerRunning && (

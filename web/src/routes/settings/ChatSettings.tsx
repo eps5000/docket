@@ -231,11 +231,7 @@ function ProjectChatSettings({ projectKey }: { projectKey: string }) {
                                 <span className="src chat-settings-sign-in">
                                   {' '}
                                   Signed out.{' '}
-                                  {agent.sign_in ? (
-                                    <code>{agent.sign_in}</code>
-                                  ) : (
-                                    'Sign in with this agent using its own CLI.'
-                                  )}
+                                  {agent.sign_in || 'Sign in with this agent using its own CLI.'}
                                 </span>
                               )}
                             </th>

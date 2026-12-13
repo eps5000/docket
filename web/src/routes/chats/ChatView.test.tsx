@@ -82,7 +82,7 @@ beforeEach(() => {
   api.markRead.mockResolvedValue({ chat });
 });
 
-function show(entry = '/') {
+function show(entry = '/', epicStatus = 'planning') {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   function CurrentLocation() {
     const location = useLocation();
@@ -91,13 +91,41 @@ function show(entry = '/') {
   render(
     <MemoryRouter initialEntries={[entry]}>
       <QueryClientProvider client={client}>
-        <ChatView epicId="TST-1" epicStatus="planning" />
+        <ChatView epicId="TST-1" epicStatus={epicStatus} />
         <CurrentLocation />
       </QueryClientProvider>
     </MemoryRouter>,
   );
   return client;
 }
+
+it.each(['done', 'canceled'])('hides signed-out retry on a %s epic', async (epicStatus) => {
+  const failed = {
+    ...chat,
+    agent: 'codex',
+    status: 'failed',
+    wait_reason: 'Claude is signed out. Run claude auth login in PowerShell.',
+    retry_turn_id: 'ct_failed',
+  };
+  api.read.mockResolvedValue({ chat: failed, messages: [], next_before: null });
+  api.status.mockResolvedValue({
+    chat: failed,
+    unread_count: 0,
+    runner: {
+      version: 'test',
+      last_seen_at: new Date().toISOString(),
+      agents: [
+        { name: 'Claude', state: 'signed_out', sign_in: 'Run claude auth login in PowerShell.' },
+        { name: 'codex', state: 'ready' },
+      ],
+    },
+    default_agent: 'codex',
+  });
+  show('/', epicStatus);
+  expect(await screen.findByText(/Claude is signed out.*claude auth login/)).toBeTruthy();
+  expect(screen.queryByRole('button', { name: 'Retry with selected agent' })).toBeNull();
+  expect(screen.queryByText(/Choose another working agent/)).toBeNull();
+});
 
 const card = (
   kind: 'decision' | 'question' | 'planning_form' | 'owner_step' | 'document' | 'item' | 'link',

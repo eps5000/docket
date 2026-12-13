@@ -48,6 +48,10 @@
   gap: 8px;
   margin-left: auto;
 }
+.tl .chat-heading-failed .chat-agent-picker {
+  flex-basis: 100%;
+  margin-left: 0;
+}
 .tl .chat-agent-picker > .src {
   flex-basis: 100%;
   overflow-wrap: anywhere;

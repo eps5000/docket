@@ -736,7 +736,9 @@ export function ChatThread({ read, readOnly = false }: { read: ChatRead; readOnl
             className={`chat-view${chat.scope === 'epic' ? ' chat-view-epic' : ''}`}
             aria-label={chat.scope === 'advisor' ? 'Advisor chat' : 'Epic chat'}
           >
-            <header className="chat-heading">
+            <header
+              className={`chat-heading${status?.chat.status === 'failed' ? ' chat-heading-failed' : ''}`}
+            >
               <h2>Chat with the {role}</h2>
               <span className="chat-total" title="Estimated from reported agent usage">
                 Chat total: {formatChatCost(status?.chat.cost_usd ?? chat.cost_usd)}
@@ -747,7 +749,7 @@ export function ChatThread({ read, readOnly = false }: { read: ChatRead; readOnl
                     chat={status.chat}
                     role={role}
                     runnerRunning={!!status.runner}
-                    onRetry={() => void retrySignedOut()}
+                    onRetry={closed ? undefined : () => void retrySignedOut()}
                     retryDisabled={
                       pending ||
                       !workingAgents.some(
@@ -762,6 +764,9 @@ export function ChatThread({ read, readOnly = false }: { read: ChatRead; readOnl
                     value={selectedAgent}
                     empty={chat.status === 'empty'}
                     disabled={closed || pending}
+                    reportedSignOutReason={
+                      status.chat.status === 'failed' ? status.chat.wait_reason : null
+                    }
                     onChange={(agent) => void selectAgent(agent)}
                   />
                 </>

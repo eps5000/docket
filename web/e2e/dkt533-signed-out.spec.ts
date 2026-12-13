@@ -69,7 +69,15 @@ test('signed-out picker and Settings row fit and pass axe at 1440x900 in both th
   await expect(page.locator('.chat-status')).toContainText(
     /Claude is signed out.*claude auth login/,
   );
+  await expect(page.locator('.chat-agent-picker').getByText(/Claude is signed out/)).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Retry with selected agent' })).toBeEnabled();
+  const retryBox = await page
+    .getByRole('button', { name: 'Retry with selected agent' })
+    .boundingBox();
+  const pickerBox = await page.locator('.chat-agent-picker').boundingBox();
+  expect(retryBox).not.toBeNull();
+  expect(pickerBox).not.toBeNull();
+  expect(Math.abs(retryBox!.x - pickerBox!.x)).toBeLessThanOrEqual(2);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(1441);
   await expectAxeClean(page, 'signed-out chat picker');
   for (const theme of ['light', 'dark'] as const) {
@@ -77,7 +85,50 @@ test('signed-out picker and Settings row fit and pass axe at 1440x900 in both th
     if (shots) await page.screenshot({ path: join(shots, `dkt533-picker-${theme}.png`) });
   }
 
-  await page.route('**/api/projects/DOC/chat-settings', async (route) => {
+  const advisorChat = {
+    ...chat,
+    id: 'ch_a_RCP',
+    scope: 'advisor',
+    item_id: null,
+    role: 'advisor',
+  };
+  await page.route('**/api/projects/RCP/chats/advisor', (route) =>
+    route.fulfill({ json: { chat: advisorChat, messages: [], next_before: null } }),
+  );
+  await page.route('**/api/chats/ch_a_RCP/status', (route) =>
+    route.fulfill({
+      json: {
+        chat: advisorChat,
+        unread_count: 0,
+        latest_agent_message_id: null,
+        runner,
+        default_agent: 'Codex',
+      },
+    }),
+  );
+  await page.goto('/work');
+  await page.locator('.scopebtn').click();
+  await page.getByRole('menuitemradio', { name: 'Recipe App' }).click();
+  await page.getByRole('button', { name: /Advisor/ }).click();
+  const panel = page.getByRole('complementary', { name: /Advisor · RCP/ });
+  await expect(panel.getByRole('button', { name: 'Retry with selected agent' })).toBeVisible();
+  const advisorLayout = await panel.evaluate((element) => {
+    const button = element.querySelector<HTMLButtonElement>('.chat-heading button');
+    const picker = element.querySelector<HTMLElement>('.chat-agent-picker');
+    return {
+      panelWidth: element.clientWidth,
+      contentWidth: element.scrollWidth,
+      buttonX: button?.getBoundingClientRect().x,
+      pickerX: picker?.getBoundingClientRect().x,
+    };
+  });
+  expect(advisorLayout.contentWidth).toBeLessThanOrEqual(advisorLayout.panelWidth + 1);
+  expect(Math.abs((advisorLayout.buttonX ?? 0) - (advisorLayout.pickerX ?? 0))).toBeLessThanOrEqual(
+    2,
+  );
+  await expectAxeClean(page, 'signed-out narrow Advisor panel');
+
+  await page.route('**/api/projects/*/chat-settings', async (route) => {
     const response = await route.fetch();
     const body = await response.json();
     await route.fulfill({ response, json: { ...body, runner } });

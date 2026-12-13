@@ -660,6 +660,10 @@ export const chatTurnsService = {
     const parent = chat(w, chatId);
     if (parent.version !== expectedVersion)
       throw new ToolError('conflict', 'This chat changed since you read it.');
+    if (parent.item_id) {
+      const phase = epicChatPhase(w.db, parent.item_id);
+      if (phase.readOnly) throw new ToolError('conflict', phase.reason!);
+    }
     const old = turn(w, id);
     if (old.chat_id !== chatId)
       throw new ToolError('not_found', 'No turn with that ID in this chat.');
