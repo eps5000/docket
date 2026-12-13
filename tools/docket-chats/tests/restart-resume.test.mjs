@@ -7,7 +7,7 @@ import { createRunner } from '../lib/runner.mjs';
 
 const fixture = resolve('tools/docket-chats/tests/fake-agent.mjs');
 
-test('restart ignores session/load replay and sends the current owner words on every path', async (t) => {
+test('idle close and restart ignore session/load replay and send current owner words', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'docket-restart-resume-'));
   const eventsPath = join(root, 'events.jsonl');
   const outputs = [];
@@ -22,6 +22,18 @@ test('restart ignores session/load replay and sends the current owner words on e
       access: 'full',
       trigger: [{ type: 'owner_message', message_id: 'cm_first' }],
       owner_messages: [{ id: 'cm_first', body: 'FIRST OWNER WORDS' }],
+    },
+    {
+      id: 'ct_idle',
+      chat_id: 'chat_1',
+      project_key: 'DKT',
+      scope: 'advisor',
+      agent: 'fixture',
+      access: 'full',
+      trigger: [{ type: 'owner_message', message_id: 'cm_idle' }],
+      owner_messages: [{ id: 'cm_idle', body: 'NEW OWNER WORDS AFTER IDLE' }],
+      agent_session_id: 'fake-session',
+      session_agent: 'fixture',
     },
     {
       id: 'ct_resume',
@@ -52,6 +64,15 @@ test('restart ignores session/load replay and sends the current owner words on e
     },
   ];
   let seed = null;
+  const clock = {
+    time: 0,
+    now() {
+      return this.time;
+    },
+    async sleep(ms) {
+      this.time += ms;
+    },
+  };
   const docket = {
     async wait() {
       return { turn: turns.shift() || null };
@@ -86,10 +107,15 @@ test('restart ignores session/load replay and sends the current owner words on e
           name: 'fixture',
           command: process.execPath,
           args: [fixture],
-          env: { FAKE_AGENT_EVENTS: eventsPath, FAKE_ACP_REPLAY_ON_LOAD: '1' },
+          env: {
+            FAKE_AGENT_EVENTS: eventsPath,
+            FAKE_ACP_REPLAY_ON_LOAD: '1',
+            FAKE_ACP_COST_FILE: join(root, 'cumulative-cost'),
+          },
         },
       ],
       docket,
+      clock,
       worktree: async () => root,
       bridge: {
         async open() {
@@ -110,13 +136,23 @@ test('restart ignores session/load replay and sends the current owner words on e
 
   let runner = makeRunner();
   assert.equal(await runner.runOnce(), true);
+  clock.time += 900_001;
+  await runner.closeIdle();
+  assert.equal(runner.activeAgents(), 0);
+  assert.equal(await runner.runOnce(), true);
   await runner.close();
 
   runner = makeRunner();
   assert.equal(await runner.runOnce(), true);
   await runner.close();
 
-  seed = { brief_md: 'Stored earlier context', messages: [{ body: 'EARLIER MESSAGE' }] };
+  seed = {
+    brief_md: 'Stored earlier context',
+    messages: [
+      { id: 'cm_old', body: 'EARLIER MESSAGE' },
+      { id: 'cm_fresh', body: 'FRESH SESSION OWNER WORDS' },
+    ],
+  };
   runner = makeRunner();
   assert.equal(await runner.runOnce(), true);
   await runner.close();
@@ -127,16 +163,20 @@ test('restart ignores session/load replay and sends the current owner words on e
     .map(JSON.parse)
     .filter((event) => event.event === 'prompt')
     .map((event) => event.prompt[0].text);
-  assert.equal(prompts.length, 3);
+  assert.equal(prompts.length, 4);
   assert.match(prompts[0], /FIRST OWNER WORDS/);
-  assert.match(prompts[1], /NEW OWNER WORDS AFTER RESTART/);
-  assert.match(prompts[2], /Stored earlier context/);
-  assert.match(prompts[2], /FRESH SESSION OWNER WORDS/);
-  assert.match(prompts[2], /A ticket finished/);
-  assert.ok(
-    outputs
-      .filter((item) => item.id === 'ct_resume')
-      .every((item) => !item.text.includes('PREVIOUS REPLY REPLAYED')),
-  );
-  assert.equal(finishes.find((item) => item.id === 'ct_resume').cost_usd, 0.02);
+  assert.match(prompts[1], /NEW OWNER WORDS AFTER IDLE/);
+  assert.match(prompts[2], /NEW OWNER WORDS AFTER RESTART/);
+  assert.match(prompts[3], /Stored earlier context/);
+  assert.match(prompts[3], /FRESH SESSION OWNER WORDS/);
+  assert.equal(prompts[3].split('FRESH SESSION OWNER WORDS').length - 1, 1);
+  assert.match(prompts[3], /A ticket finished/);
+  for (const id of ['ct_idle', 'ct_resume'])
+    assert.ok(
+      outputs
+        .filter((item) => item.id === id)
+        .every((item) => !item.text.includes('PREVIOUS REPLY REPLAYED')),
+    );
+  for (const id of ['ct_idle', 'ct_resume'])
+    assert.ok(Math.abs(finishes.find((item) => item.id === id).cost_usd - 0.02) < 1e-9);
 });

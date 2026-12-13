@@ -15,6 +15,7 @@ type TestData = {
   lease_until: string;
   lease_token: string;
   output_sequence: number;
+  owner_messages: { id: string; body: string }[];
   access: string;
   agent: string;
   settings: object;
@@ -388,6 +389,17 @@ describe('DKT-426 host turn queue', () => {
     ]);
     expect((await call('GET', '/agent/chats/turns/wait')).data.turn).toBeNull();
   });
+  it('returns each queued owner message body with the claimed turn', async () => {
+    await start();
+    const first = await send('ch_a_RCP', 'first owner words');
+    const second = await send('ch_a_RCP', 'second owner words');
+    expect(second.data.turn.id).toBe(first.data.turn.id);
+    const claim = await call('POST', `/agent/chats/turns/${first.data.turn.id}/claim`, {});
+    expect(claim.data.owner_messages.map((message) => message.body)).toEqual([
+      'first owner words',
+      'second owner words',
+    ]);
+  });
   it('waits, claims, appends ordered output to one agent message, registers session and finishes with usage', async () => {
     await start();
     const queued = await send();
@@ -401,6 +413,7 @@ describe('DKT-426 host turn queue', () => {
       chat_id: 'ch_a_RCP',
       scope: 'advisor',
       project_key: 'RCP',
+      owner_messages: [{ body: 'hello' }],
     });
     expect(claim.data.lease_until).toBeTruthy();
     expect(

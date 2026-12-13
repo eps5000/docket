@@ -489,6 +489,11 @@ export const chatTurnsService = {
     w.update('chats', old.chat_id, { status: 'running' });
     const after = turn(w, id);
     event(w, parent, old, after, 'Chat turn claimed by host');
+    const ownerMessages = w.db.sqlite
+      .prepare(
+        "SELECT id, body FROM chat_messages WHERE turn_id = ? AND author = 'owner' ORDER BY rowid DESC LIMIT 30",
+      )
+      .all(id) as { id: string; body: string }[];
     const resume: ChatHostClaimResume = { output_sequence: after.output_sequence };
     return {
       id,
@@ -498,6 +503,7 @@ export const chatTurnsService = {
       item_id: parent.item_id,
       role: parent.role,
       trigger: JSON.parse(old.trigger_json),
+      owner_messages: ownerMessages.reverse(),
       agent,
       model,
       agent_session_id: parent.agent_session_id,

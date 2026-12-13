@@ -126,7 +126,16 @@ app.onRequest(methods.agent.session.prompt, async ({ params, client }) => {
       used: 20,
       size: 100,
       cost: {
-        amount: loaded && process.env.FAKE_ACP_REPLAY_ON_LOAD === '1' ? 0.04 : 0.02,
+        amount: process.env.FAKE_ACP_COST_FILE
+          ? (() => {
+              const path = process.env.FAKE_ACP_COST_FILE;
+              const next = (existsSync(path) ? Number(readFileSync(path, 'utf8')) : 0) + 0.02;
+              writeFileSync(path, String(next));
+              return next;
+            })()
+          : loaded && process.env.FAKE_ACP_REPLAY_ON_LOAD === '1'
+            ? 0.04
+            : 0.02,
         currency: 'USD',
       },
     },

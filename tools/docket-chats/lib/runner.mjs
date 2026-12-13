@@ -12,6 +12,7 @@ import { join } from 'node:path';
 const IDLE_MS = 15 * 60_000;
 const HEARTBEAT_MS = 10 * 60_000;
 const REFRESH_MS = 24 * 60 * 60_000;
+const MAX_OWNER_PROMPT_BYTES = 64 * 1024;
 const MANUAL_SWITCH_LINE =
   'Agent could not complete the turn. Manual switch to another agent is available.\n';
 const defaultClock = {
@@ -30,6 +31,28 @@ function turnTokenCounts(result) {
   if (Number.isSafeInteger(input) && input >= 0) counts.input_tokens = input;
   if (Number.isSafeInteger(output) && output >= 0) counts.output_tokens = output;
   return Object.keys(counts).length ? counts : null;
+}
+
+function ownerPrompt(messages) {
+  if (!Array.isArray(messages)) return '';
+  let remaining = MAX_OWNER_PROMPT_BYTES;
+  const kept = [];
+  for (const message of messages.slice().reverse()) {
+    if (remaining === 0) break;
+    if (typeof message?.body !== 'string') continue;
+    let body = '';
+    for (const char of message.body) {
+      const size = Buffer.byteLength(char, 'utf8');
+      if (size > remaining) break;
+      body += char;
+      remaining -= size;
+    }
+    kept.push(body);
+  }
+  const omitted =
+    messages.length > kept.length ||
+    kept.some((body, index) => body !== messages[messages.length - 1 - index]?.body);
+  return `${omitted ? '[Earlier owner message text truncated to 64 KiB]\n' : ''}${kept.reverse().join('\n\n')}`;
 }
 
 export function createRunner(options) {
@@ -266,9 +289,8 @@ export function createRunner(options) {
           active.set(turn.chat_id, entry);
         }
         entry.policy.access = turn.access === 'full' ? 'full' : 'read';
-        entry.updates.current = (id, update) => {
-          if (!sessionId || id === sessionId) enqueue(update);
-        };
+        // session/load may replay earlier replies and usage; no turn owns those updates.
+        entry.updates.current = null;
         const mcpServers = [entry.bridge.mcpServer];
         const savedSession = sessionState[turn.chat_id];
         let sessionModes = entry.modes || savedSession?.modes || null;
@@ -333,6 +355,8 @@ export function createRunner(options) {
           turn.scope === 'epic'
             ? `You are the ${turn.role} for epic ${turn.item_id}. Use Docket MCP through this turn's registered bridge session. Read get_context on ${turn.item_id} first. If you have no live run for this epic, ${turn.role === 'planner' ? `claim_lead on ${turn.item_id} when no lead is held, then start_run as its planning child with that lead's run_id as parent_run_id; if a planning lead already exists, start_run under that lead using the normal planning workflow` : `claim_lead on ${turn.item_id} as its producer when Ready`}. Keep your run_id and do not claim a second run when one is already live. If another agent holds the lead, report the conflict instead of taking it over.`
             : '';
+        const currentOwnerIds = new Set((turn.owner_messages || []).map((message) => message.id));
+        const ownerText = ownerPrompt(turn.owner_messages);
         const promptText = seed
           ? [
               epicLeadBrief,
@@ -342,7 +366,9 @@ export function createRunner(options) {
               seed.memory_marks?.length &&
                 `Current memory status: ${JSON.stringify(seed.memory_marks)}`,
               seed.digest_text,
-              ...(seed.messages || []).map((m) => m.body),
+              ...(seed.messages || [])
+                .filter((message) => !currentOwnerIds.has(message.id))
+                .map((message) => message.body),
             ]
               .filter(Boolean)
               .join('\n\n') +
@@ -351,10 +377,19 @@ export function createRunner(options) {
           : (turn.scope === 'advisor' && !previous ? advisorBrief + '\n\n' : '') +
             (epicLeadBrief ? epicLeadBrief + '\n\n' : '') +
             JSON.stringify(turn.trigger);
-        const result = await entry.agent.prompt({
+        const promptRequest = entry.agent.prompt({
           sessionId,
-          prompt: [{ type: 'text', text: promptText }],
+          prompt: [{ type: 'text', text: [promptText, ownerText].filter(Boolean).join('\n\n') }],
         });
+        entry.updates.current = (id, update) => {
+          if (id === sessionId) enqueue(update);
+        };
+        let result;
+        try {
+          result = await promptRequest;
+        } finally {
+          entry.updates.current = null;
+        }
         const turnTokens = turnTokenCounts(result);
         if (turnTokens) usage = { ...(usage ?? {}), ...turnTokens };
         if (result.stopReason === 'cancelled') {
