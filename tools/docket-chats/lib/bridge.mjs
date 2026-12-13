@@ -80,6 +80,7 @@ export function createBridge({ bridgePath, home, baseUrl = 'http://127.0.0.1:742
           const result = await response.json();
           if (result.isError || result.structuredContent?.code)
             throw new Error(`Docket ${name} refused`);
+          sessionId = JSON.parse(await readFile(sessionFile, 'utf8')).session_id || sessionId;
           return result.structuredContent;
         },
         async heartbeat(runId) {
