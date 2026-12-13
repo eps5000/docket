@@ -304,6 +304,12 @@ test('remote bridge uses the keyed gateway and removes the private run credentia
       requests.some((request) => request.tool === tool && request.session === bridge.sessionId),
     );
   }
+  await bridge.call('get_context', { id: 'DKT-448' });
+  assert.ok(
+    requests.some(
+      (request) => request.tool === 'get_context' && request.session === bridge.sessionId,
+    ),
+  );
   await agent.prompt({
     sessionId: session.sessionId,
     prompt: [{ type: 'text', text: 'finish ticket' }],
@@ -335,6 +341,13 @@ test('remote bridge uses the keyed gateway and removes the private run credentia
     ).stdout.trim(),
     'remote worker finished',
   );
+  assert.equal(await bridge.hasCredential('run_ssh_test'), false);
+  await bridge.call('claim_lead', { id: 'DKT-448', agent_label: 'dkt-448-implementer' });
+  assert.equal(await bridge.hasCredential('run_ssh_test'), true);
+  await bridge.call('finish_run', { run_id: 'run_ssh_test' });
+  assert.equal(await bridge.hasCredential('run_ssh_test'), false);
+  await bridge.call('claim_lead', { id: 'DKT-448', agent_label: 'dkt-448-implementer' });
+  await bridge.call('release_lead', { run_id: 'run_ssh_test' });
   assert.equal(await bridge.hasCredential('run_ssh_test'), false);
   await bridge.call('claim_lead', { id: 'DKT-448', agent_label: 'dkt-448-implementer' });
   assert.equal(await bridge.hasCredential('run_ssh_test'), true);
