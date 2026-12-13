@@ -2771,7 +2771,7 @@ export function createViewsService(
         (!input.filter || input.filter === 'all');
       const epicFilter = targetEpics && defaultEpicFilter ? DEFAULT_WORK_FILTER : filter;
       const withProblems = new Set<string>();
-      const problems = problemSet(r, input.scope, s, input.level === 'epics').all;
+      const problems = problemSet(r, input.scope, s, input.level === 'epics', new Map(), true).all;
       for (const p of problems) {
         // Decision 62: an acknowledged problem isn't open.
         if (p.acknowledged) continue;

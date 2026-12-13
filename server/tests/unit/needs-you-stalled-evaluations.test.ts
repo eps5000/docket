@@ -83,6 +83,15 @@ describe('DKT-478 Needs you stalled evaluations', () => {
     expect(readsOfFirst()).toBe(0);
   });
 
+  it('reuses the scoped stalled result across Work and Needs you reads', () => {
+    seedStall();
+    d.services.views.work(d.read(), { scope: 'RCP', layout: 'board', level: 'epics' } as never);
+    vi.mocked(pageStates.pageWorkflowStates).mockClear();
+    expect(readStall()).toBeDefined();
+    const evaluated = vi.mocked(pageStates.pageWorkflowStates).mock.calls.flatMap(([, ids]) => ids);
+    expect(evaluated).not.toContain(first);
+  });
+
   it('keeps the stalled set after an unrelated project note until a relevant event', () => {
     seedStall();
     expect(readStall()).toBeDefined();
