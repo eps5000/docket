@@ -12,8 +12,7 @@ import {
   type Drift,
   type InstallClient,
 } from '@docket/shared';
-import { Button, Card, Chip, EmptyState, Icon, Skeleton } from '../../components/kit';
-import { QueryState } from '../../app/QueryState';
+import { Button, Card, Chip, EmptyState, ErrorState, Icon, Skeleton } from '../../components/kit';
 import { apiClient } from '../../app/queryClient';
 import { useShell } from '../../app/ShellState';
 import { useBootstrap } from '../../app/useBootstrap';
@@ -111,7 +110,19 @@ export function AgentFiles() {
   const q = project ? { project } : {};
   const list = useQuery({
     queryKey: queryKeys.agentFiles(q),
-    queryFn: () => apiClient['agentFiles.list']({ query: q }),
+    queryFn: async ({ signal }) => {
+      const timeout = AbortSignal.timeout(8_000);
+      try {
+        return await apiClient['agentFiles.list'](
+          { query: q },
+          { signal: AbortSignal.any([signal, timeout]) },
+        );
+      } catch (error) {
+        if (timeout.aborted) throw new Error('Agent files took too long to load. Try again.');
+        throw error;
+      }
+    },
+    retry: false,
   });
   const push = usePushTarget();
   const pending = usePendingProposals(project);
@@ -136,6 +147,12 @@ export function AgentFiles() {
           </Button>
         )}
       </div>
+      {list.isPending && (
+        <Card className="aflist pad">
+          <Skeleton lines={4} label="Loading agent files" />
+        </Card>
+      )}
+      {list.isError && <ErrorState error={list.error} onRetry={() => void list.refetch()} />}
       {/* First run (B32): the defaults still show, with a pointer to the Welcome page. */}
       {boot.isSuccess && projects.length === 0 && <NoProjectsPointer />}
       <p className="src aflede">
@@ -159,47 +176,39 @@ export function AgentFiles() {
 
       {project && <WorkflowNotes project={project} projectName={projectName!} />}
 
-      <Card className="aflist">
-        <QueryState
-          query={list}
-          skeleton={
-            <div className="pad">
-              <Skeleton lines={4} label="Loading agent files" />
-            </div>
-          }
-        >
-          {(d) =>
-            d.files.length === 0 ? (
-              <EmptyState text="No agent files loaded yet. They load when Docket starts." />
-            ) : project ? (
-              <ProjectTable
-                files={d.files.filter((f) => f.kind !== 'template')}
-                project={project}
-                projectName={projectName!}
+      {list.data && !list.isError && (
+        <Card className="aflist">
+          {list.data.files.length === 0 ? (
+            <EmptyState text="No agent files loaded yet. They load when Docket starts." />
+          ) : project ? (
+            <ProjectTable
+              files={list.data.files.filter((f) => f.kind !== 'template')}
+              project={project}
+              projectName={projectName!}
+              selected={file}
+              onOpen={openFile}
+              proposals={counts}
+              drifted={drifted}
+            />
+          ) : (
+            <>
+              <DefaultsTable
+                files={list.data.files.filter((f) => f.kind !== 'template')}
+                projects={projects}
+                customizedIn={list.data.customized_in ?? {}}
                 selected={file}
                 onOpen={openFile}
                 proposals={counts}
                 drifted={drifted}
               />
-            ) : (
-              <>
-                <DefaultsTable
-                  files={d.files.filter((f) => f.kind !== 'template')}
-                  projects={projects}
-                  selected={file}
-                  onOpen={openFile}
-                  proposals={counts}
-                  drifted={drifted}
-                />
-                <TemplatesTable
-                  files={d.files.filter((f) => f.kind === 'template')}
-                  selected={file}
-                />
-              </>
-            )
-          }
-        </QueryState>
-      </Card>
+              <TemplatesTable
+                files={list.data.files.filter((f) => f.kind === 'template')}
+                selected={file}
+              />
+            </>
+          )}
+        </Card>
+      )}
 
       {file && (
         <AgentFileView
@@ -421,6 +430,7 @@ function ProjectTable({
 function DefaultsTable({
   files,
   projects,
+  customizedIn,
   selected,
   onOpen,
   proposals,
@@ -428,6 +438,7 @@ function DefaultsTable({
 }: {
   files: readonly AgentFileRow[];
   projects: readonly { key: string; short_name: string }[];
+  customizedIn: Readonly<Record<string, string[]>>;
   selected: string | null;
   onOpen: (key: string, mode?: FileViewMode) => void;
   /** Pending proposals to the default, per file. */
@@ -436,17 +447,12 @@ function DefaultsTable({
   drifted: ReadonlyMap<string, Drift>;
 }) {
   const reset = useResetDefault();
-  // Which projects have their own copy of each file: one list per project (no new route).
-  const perProject = useQueries({
-    queries: projects.map((p) => ({
-      queryKey: queryKeys.agentFiles({ project: p.key }),
-      queryFn: () => apiClient['agentFiles.list']({ query: { project: p.key } }),
-    })),
-  });
-  const customizedIn = (key: string) =>
-    projects.filter((_, i) =>
-      perProject[i]?.data?.files.some((f) => f.key === key && f.effective_layer === 'project'),
-    );
+  const projectsByKey = new Map(projects.map((p) => [p.key, p]));
+  const customizedProjects = (key: string) =>
+    (customizedIn[key] ?? []).flatMap((project) => {
+      const found = projectsByKey.get(project);
+      return found ? [found] : [];
+    });
   return (
     <div className="tablewrap">
       <table aria-label="Default agent files" className="aftable">
@@ -461,7 +467,7 @@ function DefaultsTable({
           {files.map((f) => {
             const edit = f.layers.service;
             const outdated = rowDefaultOutdated(f);
-            const ins = customizedIn(f.key);
+            const ins = customizedProjects(f.key);
             return [
               <tr
                 key={f.key}
@@ -574,6 +580,7 @@ function TemplatesTable({
             {files.map((f, i) => {
               const edit = f.layers.service;
               const label = labelOf(i, f);
+              const detail = details[i];
               return (
                 <tr
                   key={f.key}
@@ -584,7 +591,15 @@ function TemplatesTable({
                   <td>
                     <Link to={{ search: `?file=${encodeURIComponent(f.key)}` }}>{f.name}</Link>
                   </td>
-                  <td data-template-version="">{label ?? <span className="src">—</span>}</td>
+                  <td data-template-version="">
+                    {detail?.isPending ? (
+                      <Skeleton lines={1} label={`Loading ${f.name} version`} />
+                    ) : detail?.isError ? (
+                      <ErrorState error={detail.error} onRetry={() => void detail.refetch()} />
+                    ) : (
+                      (label ?? <span className="src">—</span>)
+                    )}
+                  </td>
                   <td>
                     {edit ? (
                       <span className="row" style={{ gap: 6 }}>

@@ -17,6 +17,7 @@ import {
   PROBLEM_HEADLINE_TITLES,
   PROBLEM_HANDLER_WORDS,
   LATER_OWNER_STEP_DETAIL,
+  EPIC_HEADLINE_WORDS,
 } from './headline-words.js';
 import { PROBLEM_RESOLVERS } from './needs-you-routing.js';
 import { BlockIndex } from './model.js';
@@ -439,7 +440,7 @@ export function epicHeadlines(
           values: chainValues(fact, { targets: upstream }),
         });
       } else {
-        const holder = resolved[0]!.id;
+        const holder = resolved[0]!.headline.at_epic ?? resolved[0]!.id;
         const target = facts.get(holder)!;
         result = classifyEpic({
           signals: ['waits'],
@@ -501,8 +502,14 @@ export function epicHeadlines(
 }
 
 export function listHeadline(headline: EpicHeadline): EpicListHeadline {
-  const { verdict, verdict_word, text, at_epic } = headline;
-  return { verdict, verdict_word, text, ...(at_epic ? { at_epic } : {}) };
+  const { verdict, text, at_epic } = headline;
+  const listVerdict = verdict === 'needs_you' && at_epic ? EPIC_HEADLINE_WORDS.waits : headline;
+  return {
+    verdict: listVerdict.verdict,
+    verdict_word: listVerdict.verdict_word,
+    text,
+    ...(at_epic ? { at_epic } : {}),
+  };
 }
 
 /** Each wait carries the headline of the epic that owns the work, including ticket links. */

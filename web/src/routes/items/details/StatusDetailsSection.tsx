@@ -1,10 +1,16 @@
+import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router';
 import type { ReactNode } from 'react';
 import { midflightReasonWords, type ItemDetailResponse } from '@docket/shared';
+import { useShell } from '../../../app/ShellState';
+import { apiClient } from '../../../app/queryClient';
 import { Label, Section, latestPartialExit } from '../../../components/kit';
 import { formatStamp, isoTitle } from '../../../lib/format';
 import { paths } from '../../../lib/paths';
+import { queryKeys } from '../../../lib/api';
 import { AcknowledgeSelfReady } from '../../needs-you/SelfReadyCards';
+import { OutOfScopeBanner } from '../ItemBanners';
+import { ProblemBanners } from '../ProblemBanners';
 
 type Row = { key: string; content: ReactNode };
 
@@ -12,8 +18,8 @@ function Facts({ title, rows }: { title: string; rows: Row[] }) {
   if (rows.length === 0) return null;
   return (
     <div>
-      <h4>{title}</h4>
-      <ul>
+      <h4 style={{ margin: 0 }}>{title}</h4>
+      <ul style={{ margin: 0 }}>
         {rows.map(({ key, content }) => (
           <li key={key}>
             <p>{content}</p>
@@ -24,9 +30,21 @@ function Facts({ title, rows }: { title: string; rows: Row[] }) {
   );
 }
 
-/** The epic facts that leave its header. DKT-493 adds problem cards here later. */
+/** The epic facts and actions that leave its header. */
 export function StatusDetailsSection({ data }: { data: ItemDetailResponse }) {
   const { item } = data;
+  const { scope } = useShell();
+  const shared = useQuery({
+    queryKey: queryKeys.itemShared(item.id),
+    queryFn: () => apiClient['itemShared.get']({ params: { id: item.id } }),
+  });
+  const hasProblems =
+    !!data.problems?.length ||
+    !!data.resolutions?.length ||
+    !!shared.data?.overlaps?.some((row) => row.state === 'open') ||
+    !!shared.data?.holds?.some((row) => row.state === 'open') ||
+    !!shared.data?.design_reviews?.some((row) => row.state === 'open');
+  const outsideScope = scope !== 'all' && item.project !== scope;
   const waits = data.epic_waits ?? [];
   const waiting = item.links.blocks.filter((link) => !link.cleared && link.status !== 'canceled');
   const unshaped = data.epic_readiness?.unshaped ?? [];
@@ -56,13 +74,17 @@ export function StatusDetailsSection({ data }: { data: ItemDetailResponse }) {
     !packet &&
     !closed &&
     !disagrees &&
-    !origins
+    !origins &&
+    !hasProblems &&
+    !outsideScope
   )
     return null;
 
   return (
     <Section sectionKey="status-details" title="Status details">
       <div className="stack1">
+        {hasProblems && <ProblemBanners data={data} inDetails />}
+        {outsideScope && <OutOfScopeBanner id={item.id} project={item.project} inDetails />}
         <Facts
           title="What it waits for"
           rows={waits.map((wait, index) => ({
@@ -144,8 +166,8 @@ export function StatusDetailsSection({ data }: { data: ItemDetailResponse }) {
         />
         {packet && (
           <div>
-            <h4>Review waiting</h4>
-            <p>
+            <h4 style={{ margin: 0 }}>Review waiting</h4>
+            <p style={{ margin: 0 }}>
               Round {packet.round}
               {packet.estimate && ` · about ${packet.estimate}`}
               {packet.stale &&
@@ -157,8 +179,8 @@ export function StatusDetailsSection({ data }: { data: ItemDetailResponse }) {
         )}
         {closed && (
           <div>
-            <h4>Closed</h4>
-            <p>
+            <h4 style={{ margin: 0 }}>Closed</h4>
+            <p style={{ margin: 0 }}>
               Closed by {item.closed_by}
               {closedEvent && (
                 <>
@@ -175,8 +197,8 @@ export function StatusDetailsSection({ data }: { data: ItemDetailResponse }) {
         {disagrees && <p>This status does not match what Docket has recorded.</p>}
         {origins > 0 && (
           <div>
-            <h4>Where it came from</h4>
-            <ul>
+            <h4 style={{ margin: 0 }}>Where it came from</h4>
+            <ul style={{ margin: 0 }}>
               {item.labels.map((name) => (
                 <li key={name}>
                   Label <Label project={item.project} name={name} />

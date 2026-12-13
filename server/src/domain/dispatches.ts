@@ -18,6 +18,7 @@ type Dispatch = {
   project_key: string;
   item_id: string;
   role: string;
+  requested_by: string;
   run_id: string | null;
   machine_id: string | null;
   box_name: string | null;
@@ -268,8 +269,8 @@ export const dispatchesService = {
       JOIN projects p ON p.key = d.project_key AND p.deleted_at IS NULL
       LEFT JOIN worker_settings s ON s.project_key = d.project_key
       LEFT JOIN items i ON i.id = d.item_id
-      LEFT JOIN worker_epic_holds h ON h.item_id = i.epic_id
-      WHERE d.state = 'queued' AND COALESCE(s.held,0) = 0 AND COALESCE(h.held,0) = 0
+      LEFT JOIN worker_epic_holds h ON h.item_id = CASE WHEN i.type = 'Epic' THEN i.id ELSE i.epic_id END
+      WHERE d.state = 'queued' AND d.requested_by != 'producer' AND COALESCE(s.held,0) = 0 AND COALESCE(h.held,0) = 0
       ORDER BY d.created_at, d.id LIMIT 1`,
       )
       .get() as Dispatch | undefined;
@@ -277,6 +278,8 @@ export const dispatchesService = {
   },
   claim(w: WriteContext, id: string, runner: string, request: string, hostKey: string) {
     const before = dispatch(read(w), id);
+    if (before.requested_by === 'producer')
+      throw new ToolError('conflict', 'Requested worker waits for DKT-531 runner run adoption.');
     const requestHash = hash(request);
     const token = leaseToken(hostKey, id, runner, request);
     if (before.state !== 'queued') {
@@ -310,7 +313,7 @@ export const dispatchesService = {
       .prepare(
         `SELECT 1 FROM worker_settings s
       LEFT JOIN items i ON i.id = ?
-      LEFT JOIN worker_epic_holds h ON h.item_id = i.epic_id
+      LEFT JOIN worker_epic_holds h ON h.item_id = CASE WHEN i.type = 'Epic' THEN i.id ELSE i.epic_id END
       WHERE s.project_key = ? AND (s.held = 1 OR COALESCE(h.held,0) = 1)`,
       )
       .get(before.item_id, before.project_key);

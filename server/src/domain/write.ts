@@ -36,6 +36,7 @@ import * as schema from '../db/schema.js';
 import { newId } from './ids.js';
 import { sessionForEvent } from './onboarding-tag.js';
 import { referenceWarnings } from './references.js';
+import { endQueuedDispatchForRun, endRequestedChildrenForItem } from './run-children.js';
 
 // ---- Actors and events ----
 
@@ -370,6 +371,27 @@ class Context implements WriteContext {
         .prepare(`UPDATE "${table}" SET ${assignments.join(', ')} WHERE "${meta.pk}" = ?`)
         .run(...params, id);
     }
+    if (
+      table === 'runs' &&
+      keys.includes('state') &&
+      ['finished', 'failed', 'interrupted'].includes(String(set.state)) &&
+      !['finished', 'failed', 'interrupted'].includes(String(before.state))
+    )
+      endQueuedDispatchForRun(this, id, String(set.end_reason ?? 'run_ended'));
+    if (
+      table === 'items' &&
+      ((keys.includes('status') && ['done', 'canceled'].includes(String(set.status))) ||
+        (keys.includes('archived_at') && set.archived_at != null))
+    )
+      endRequestedChildrenForItem(
+        this,
+        { id, project_key: String(before.project_key) },
+        set.status === 'canceled'
+          ? 'canceled'
+          : set.status === 'done'
+            ? 'finished'
+            : 'owner_released',
+      );
     // Every owner status-pin clear, including workflow review and Undo, passes
     // through this row write. Reconsider a held task on the next complete usage
     // pass without scanning other items or runs.

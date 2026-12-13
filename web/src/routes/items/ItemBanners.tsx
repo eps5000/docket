@@ -151,12 +151,20 @@ export function askerOf(data: ItemDetailResponse): string {
 }
 
 /** Out of scope: "RCP-21 belongs to Recipe App, outside the project you're viewing." */
-export function OutOfScopeBanner({ id, project }: { id: string; project: string }) {
+export function OutOfScopeBanner({
+  id,
+  project,
+  inDetails = false,
+}: {
+  id: string;
+  project: string;
+  inDetails?: boolean;
+}) {
   const { setScope } = useShell();
   const boot = useBootstrap();
   const name = boot.data?.projects.find((p) => p.key === project)?.short_name ?? project;
   return (
-    <Callout className="mb">
+    <Callout className={inDetails ? undefined : 'mb'}>
       <div className="row wrap">
         <span className="grow">
           {id} belongs to <b>{name}</b>, outside the project you’re viewing.
@@ -185,8 +193,8 @@ export function FromReviewBanner({
 }
 
 /**
- * The banners above the tabs, visible on every tab (UI_SPEC §6.3); the
- * problem banner first (decision 37).
+ * The banners above the tabs, visible on every tab (UI_SPEC §6.3).
+ * Epics keep their problems and project notice in Details, Status details.
  */
 export function ItemBanners({ data }: { data: ItemDetailResponse }) {
   const { scope } = useShell();
@@ -194,8 +202,8 @@ export function ItemBanners({ data }: { data: ItemDetailResponse }) {
   return (
     <>
       <PausedBanner project={item.project} />
-      <ProblemBanners data={data} />
-      {scope !== 'all' && item.project !== scope && (
+      {item.type !== 'Epic' && <ProblemBanners data={data} />}
+      {item.type !== 'Epic' && scope !== 'all' && item.project !== scope && (
         <OutOfScopeBanner id={item.id} project={item.project} />
       )}
       {data.open_packet && <PacketBanner id={item.id} packet={data.open_packet} />}

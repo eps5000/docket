@@ -190,6 +190,7 @@ export function Overview() {
           {(data) => <NeedsYouSection data={data} workspaces={workspaces} />}
         </QueryState>
       )}
+      {metrics.isPending && <Skeleton lines={4} label="Loading overview metrics" />}
       {metrics.data && <OverviewCharts metrics={metrics.data} />}
       <div className="ov-delivery-row">
         <UsageCard scope={scope} window={metrics.data?.window ?? window} />
