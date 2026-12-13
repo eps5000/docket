@@ -35,11 +35,17 @@ const decisions: DecisionRecord[] = Array.from({ length: 30 }, (_, index) => ({
 let decisionCursors: (string | null)[];
 let pageDecisions: DecisionRecord[];
 let extraPage: boolean;
+let failPage2: boolean;
+let pausePage2: boolean;
+let releasePage2: (() => void) | undefined;
 
 beforeEach(() => {
   decisionCursors = [];
   pageDecisions = decisions;
   extraPage = false;
+  failPage2 = false;
+  pausePage2 = false;
+  releasePage2 = undefined;
   sessionStorage.clear();
   localStorage.clear();
   vi.stubGlobal(
@@ -60,6 +66,18 @@ beforeEach(() => {
         expect(request.searchParams.get('scope_id')).toBe('launch');
         const cursor = request.searchParams.get('cursor');
         decisionCursors.push(cursor);
+        if (cursor === 'page_2' && pausePage2)
+          await new Promise<void>((resolve) => {
+            releasePage2 = resolve;
+          });
+        if (cursor === 'page_2' && failPage2)
+          return new Response(
+            JSON.stringify({ error: { code: 'bad_cursor', message: 'Later page failed.' } }),
+            {
+              status: 400,
+              headers: { 'content-type': 'application/json' },
+            },
+          );
         if (cursor === 'page_3')
           return json({
             items: [{ ...decisions[0]!, id: 'dec_31', title: 'Decision 31' }],
@@ -144,5 +162,70 @@ describe('label page decisions', () => {
     renderAt('/labels/RCP/launch?decision=dec_unknown');
     await waitFor(() => expect(decisionCursors).toEqual([null, 'page_2', 'page_3']));
     expect(screen.queryByText('Decision 30')).toBeTruthy();
+  });
+
+  it('stops a failed link walk until Retry, keeping the first page visible', async () => {
+    failPage2 = true;
+    const user = userEvent.setup();
+    renderAt('/labels/RCP/launch?decision=dec_30');
+    expect(await screen.findByText('Decision 25')).toBeTruthy();
+    expect(await screen.findByRole('alert')).toHaveProperty(
+      'textContent',
+      expect.stringContaining('More decisions could not load'),
+    );
+    expect(screen.getByText('Decision 25')).toBeTruthy();
+    expect(decisionCursors).toEqual([null, 'page_2']);
+
+    failPage2 = false;
+    await user.click(screen.getByRole('button', { name: 'Retry' }));
+    await waitFor(() =>
+      expect(document.activeElement).toBe(document.querySelector('[data-decision="dec_30"]')),
+    );
+    expect(decisionCursors).toEqual([null, 'page_2', 'page_2']);
+  });
+
+  it('keeps loaded records visible and offers Retry when Load more fails', async () => {
+    failPage2 = true;
+    const user = userEvent.setup();
+    renderAt('/labels/RCP/launch');
+    await screen.findByText('Decision 25');
+    await user.click(screen.getByRole('button', { name: 'Load more decisions' }));
+    expect(await screen.findByRole('alert')).toHaveProperty(
+      'textContent',
+      expect.stringContaining('More decisions could not load'),
+    );
+    expect(screen.getByText('Decision 25')).toBeTruthy();
+    expect(decisionCursors).toEqual([null, 'page_2']);
+
+    failPage2 = false;
+    await user.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(await screen.findByText('Decision 30')).toBeTruthy();
+    expect(decisionCursors).toEqual([null, 'page_2', 'page_2']);
+  });
+
+  it('keeps Load more focused while loading and focuses the first new record when it disappears', async () => {
+    pausePage2 = true;
+    const user = userEvent.setup();
+    renderAt('/labels/RCP/launch');
+    await screen.findByText('Decision 25');
+    const more = screen.getByRole('button', { name: 'Load more decisions' });
+    await user.click(more);
+    expect(document.activeElement).toBe(more);
+    expect(more.getAttribute('aria-disabled')).toBe('true');
+    releasePage2?.();
+    await waitFor(() =>
+      expect(document.activeElement).toBe(document.querySelector('[data-decision="dec_26"]')),
+    );
+    expect(screen.queryByRole('button', { name: 'Load more decisions' })).toBeNull();
+  });
+
+  it('labels partial inactive and empty active lists as shown, not complete totals', async () => {
+    pageDecisions = decisions.map((record) => ({ ...record, status: 'withdrawn' }));
+    renderAt('/labels/RCP/launch');
+    expect(await screen.findByText('No active decisions shown yet.')).toBeTruthy();
+    expect(
+      screen.getByRole('button', { name: 'Show retired, withdrawn and superseded (25 shown)' }),
+    ).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Load more decisions' })).toBeTruthy();
   });
 });

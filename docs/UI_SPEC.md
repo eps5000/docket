@@ -787,7 +787,7 @@ Decision records (BUILD_SPEC §5.14) appear where they apply:
 
 **Each section:**
 - **Header:** "Decisions", with the summary "n in scope · n by agents". *+ Record a decision* sits in the section header.
-- **Label paging (DKT-457):** the label page reads one bounded page first and offers the kit *Load more decisions* button while another page exists. Its header says "n shown" until all pages are loaded, then "n in scope". A `?decision=<id>` link reads later pages only until that record is found or the cursor ends, reveals an inactive record, scrolls to it and focuses it. The linked section opens even when Decisions was previously collapsed.
+- **Label paging (DKT-457):** the label page reads one bounded page first and offers the kit *Load more decisions* button while another page exists. Its header says "n shown" until all pages are loaded, then "n in scope"; an empty active page says "No active decisions shown yet", and an inactive count says "n shown" while paging. A `?decision=<id>` link reads later pages only until that record is found or the cursor ends, reveals an inactive record, scrolls to it and focuses it. The linked section opens even when Decisions was previously collapsed. A failed later page keeps loaded records and shows Retry; automatic link paging stops until Retry succeeds. Load more keeps focus while loading and moves it to the first new record if its button disappears.
 - **`DecisionRow`:**
   - the title in bold;
   - the decision text (2 lines, then *Show all* / *Show less*, shown only when the text is longer), and the rationale under *Show reasoning* / *Hide reasoning* (collapsed; shown as "Why: …");

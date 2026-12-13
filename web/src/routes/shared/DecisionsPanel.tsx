@@ -111,7 +111,7 @@ export function DecisionsPanel({
   /** Start with withdrawn and superseded shown (a link to one that no longer applies). */
   revealInactive?: boolean;
   /** Label-page cursor paging; the loaded rows are not the full count while more is available. */
-  more?: { hasNext: boolean; loading: boolean; onLoad: () => void };
+  more?: { hasNext: boolean; loading: boolean; failed: boolean; onLoad: () => void };
 }) {
   const qc = useQueryClient();
   const [form, setForm] = useState<FormState | null>(null);
@@ -353,7 +353,9 @@ export function DecisionsPanel({
         </div>
       )}
       {active.length === 0 && !form
-        ? alsoApply === 0 && <EmptyState text={emptyText} />
+        ? alsoApply === 0 && (
+            <EmptyState text={more?.hasNext ? 'No active decisions shown yet.' : emptyText} />
+          )
         : rows(active)}
       {alsoApply > 0 && (
         <p className="src decalso" data-also-apply={alsoApply}>
@@ -374,17 +376,31 @@ export function DecisionsPanel({
             aria-pressed={showInactive}
             onClick={() => setShowInactive(!showInactive)}
           >
-            {showInactive ? 'Hide' : 'Show'} retired, withdrawn and superseded ({inactive.length})
+            {showInactive ? 'Hide' : 'Show'} retired, withdrawn and superseded ({inactive.length}
+            {more?.hasNext ? ' shown' : ''})
           </Button>
         </div>
       )}
       {showInactive && rows(inactive)}
       {more?.hasNext && (
         <div className="row" style={{ marginTop: 8 }}>
-          <Button variant="ghost" size="sm" disabled={more.loading} onClick={more.onLoad}>
-            {more.loading ? 'Loading decisions…' : 'Load more decisions'}
+          <Button
+            variant="ghost"
+            size="sm"
+            aria-disabled={more.loading || more.failed || undefined}
+            aria-busy={more.loading || undefined}
+            onClick={() => {
+              if (!more.loading && !more.failed) more.onLoad();
+            }}
+          >
+            Load more decisions
           </Button>
         </div>
+      )}
+      {more?.failed && (
+        <Callout tone="warn" role="alert">
+          More decisions could not load. <Button onClick={more.onLoad}>Retry</Button>
+        </Callout>
       )}
     </Section>
   );

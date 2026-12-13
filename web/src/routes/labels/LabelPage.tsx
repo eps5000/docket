@@ -114,14 +114,34 @@ function LabelDecisions({ project, name }: { project: string; name: string }) {
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (page) => page.next_cursor ?? undefined,
   });
-  const { data, hasNextPage, isFetchingNextPage, fetchNextPage } = query;
+  const { data, hasNextPage, isFetchingNextPage, isFetchNextPageError, fetchNextPage } = query;
   const records = data?.pages.flatMap((page) => page.items);
   const target = records?.find((record) => record.id === focus);
 
+  const loadMore = async () => {
+    const previousCount = records?.length ?? 0;
+    const result = await fetchNextPage();
+    const pages = result.data?.pages;
+    if (!pages || pages.at(-1)?.next_cursor) return;
+    if (focus && pages.some((page) => page.items.some((record) => record.id === focus))) return;
+    const firstNew = pages.flatMap((page) => page.items)[previousCount];
+    if (!firstNew) return;
+    requestAnimationFrame(() => {
+      const row = Array.from(document.querySelectorAll<HTMLElement>('[data-decision]')).find(
+        (element) => element.dataset.decision === firstNew.id,
+      );
+      if (!row) return;
+      row.tabIndex = -1;
+      row.scrollIntoView?.({ block: 'center' });
+      row.focus({ preventScroll: true });
+    });
+  };
+
   // Each read is one API page. A link walks only until its record is found or pages end.
   useEffect(() => {
-    if (focus && data && !target && hasNextPage && !isFetchingNextPage) void fetchNextPage();
-  }, [focus, data, target, hasNextPage, isFetchingNextPage, fetchNextPage]);
+    if (focus && data && !target && hasNextPage && !isFetchingNextPage && !isFetchNextPageError)
+      void fetchNextPage();
+  }, [focus, data, target, hasNextPage, isFetchingNextPage, isFetchNextPageError, fetchNextPage]);
 
   useEffect(() => {
     if (!target) return;
@@ -142,7 +162,8 @@ function LabelDecisions({ project, name }: { project: string; name: string }) {
     };
   }, [target]);
 
-  if (query.isError) return <ErrorState error={query.error} onRetry={() => void query.refetch()} />;
+  if (query.isError && !records)
+    return <ErrorState error={query.error} onRetry={() => void query.refetch()} />;
   if (!records)
     return (
       <div className="card pad">
@@ -159,7 +180,8 @@ function LabelDecisions({ project, name }: { project: string; name: string }) {
       more={{
         hasNext: !!hasNextPage,
         loading: isFetchingNextPage,
-        onLoad: () => void fetchNextPage(),
+        failed: isFetchNextPageError,
+        onLoad: () => void loadMore(),
       }}
     />
   );

@@ -41,8 +41,10 @@ test('label decisions page through bounded reads and fit at 1440x900 in both the
   const decisionsSection = page.locator('section[data-section="decisions"]');
   await expect(decisionsSection.locator('[data-decision="dec_dkt457_25"]')).toBeVisible();
   expect(cursors).toEqual([null]);
-  await decisionsSection.getByRole('button', { name: 'Load more decisions' }).click();
+  await decisionsSection.getByRole('button', { name: 'Load more decisions' }).focus();
+  await page.keyboard.press('Enter');
   await expect(decisionsSection.locator('[data-decision="dec_dkt457_30"]')).toBeVisible();
+  await expect(decisionsSection.locator('[data-decision="dec_dkt457_26"]')).toBeFocused();
   expect(cursors).toEqual([null, 'page_2']);
   expect(
     await page.evaluate(
