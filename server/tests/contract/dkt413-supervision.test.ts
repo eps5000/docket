@@ -1,4 +1,6 @@
 import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { ToolError } from '@docket/shared';
 import { dispatchesService } from '../../src/domain/dispatches.js';
@@ -30,6 +32,12 @@ function worker(
   options: { process?: string | null; state?: string; runState?: string; restarts?: number } = {},
 ) {
   const observed = now();
+  sql()
+    .prepare(
+      `INSERT INTO runs (id,item_id,client,label,is_lead,state,last_signal_at,last_signal_kind,created_at,updated_at)
+       VALUES ('run_epic','RCP-1','codex','producer',1,'open',?,'session',?,?)`,
+    )
+    .run(now(), now(), now());
   sql()
     .prepare(
       `INSERT INTO dispatches
@@ -71,6 +79,20 @@ function heartbeat(
   ).result;
 }
 
+function hostedProducer() {
+  sql()
+    .prepare(
+      "INSERT INTO chats (id,project_key,scope,item_id,role,status,created_at,updated_at) VALUES ('ch_e_RCP-1','RCP','epic','RCP-1','producer','idle',?,?)",
+    )
+    .run(now(), now());
+  sql().prepare("UPDATE runs SET session_id = 'mcp_producer' WHERE id = 'run_epic'").run();
+  sql()
+    .prepare(
+      "INSERT INTO chat_turns (id,chat_id,trigger_json,agent,state,mcp_session_id) VALUES ('ct_producer','ch_e_RCP-1','[]','codex','done','mcp_producer')",
+    )
+    .run();
+}
+
 beforeEach(() => {
   server = createTestServer();
   insertProject(server.runtime.db, 'RCP');
@@ -96,7 +118,7 @@ beforeEach(() => {
        VALUES ('run_worker','RCP-2','codex','worker',1,'open',?,'report',?,?,?,?)`,
     )
     .run(
-      now(),
+      new Date(Date.parse(now()) - 1_000).toISOString(),
       new Date(Date.parse(now()) + 3_600_000).toISOString(),
       JSON.stringify({
         path: 'C:/work/rcp-2',
@@ -137,6 +159,17 @@ describe('DKT-413 worker supervision', () => {
       expect(next.restarts).toBe(1);
       expect(next.reason).toContain(branch);
       expect(next.brief_document_version_id).toMatch(/^dv_/);
+      const brief = sql()
+        .prepare('SELECT path FROM document_versions WHERE id = ?')
+        .get(next.brief_document_version_id) as { path: string };
+      expect(readFileSync(join(server.runtime.config.paths.docs, brief.path), 'utf8')).toContain(
+        `Check out the existing branch ${branch}`,
+      );
+      const claim = server.runtime.write.run(
+        { actor: SYSTEM_ACTOR, operation: 'test.takeover-claim', args: {} },
+        (w) => dispatchesService.claim(w, next.id as string, 'runner', 'takeover', 'host-secret'),
+      ).result;
+      expect(claim.workspace.branch_hint).toBe(branch);
       pass();
       expect(
         sql().prepare("SELECT count(*) AS n FROM dispatches WHERE item_id = 'RCP-2'").get(),
@@ -163,19 +196,92 @@ describe('DKT-413 worker supervision', () => {
     expect(events('claim.released')).toHaveLength(0);
   });
 
-  it('stops after two takeovers and records a producer problem', () => {
+  it('stops after two takeovers, wakes the producer once and shows the wait reason', async () => {
     worker('dp_first', { process: 'exited', restarts: 2 });
+    hostedProducer();
     server.clock.advance(121_000);
-    pass();
+    const result = pass();
     expect(row().state).toBe('lost');
+    expect(result.waits).toContainEqual(
+      expect.objectContaining({
+        item_id: 'RCP-2',
+        reason: 'Restarted twice; waits for its producer',
+      }),
+    );
+    const response = await server.request('/api/workers?project=RCP');
+    const view = (await response.json()) as { waiting: { item_id: string; reason: string }[] };
+    expect(view.waiting).toContainEqual(
+      expect.objectContaining({
+        item_id: 'RCP-2',
+        reason: 'Restarted twice; waits for its producer',
+      }),
+    );
     expect(
       sql().prepare("SELECT count(*) AS n FROM dispatches WHERE item_id = 'RCP-2'").get(),
     ).toEqual({ n: 1 });
-    expect(events('worker.updated').some((event) => event.summary.includes('producer'))).toBe(true);
+    expect(events('run.wait_flagged').some((event) => event.summary.includes('producer'))).toBe(
+      true,
+    );
+    expect(
+      sql().prepare("SELECT reason FROM chat_wakes WHERE chat_id = 'ch_e_RCP-1'").all(),
+    ).toEqual([{ reason: 'Worker restart limit reached for RCP-2; producer action needed' }]);
+    pass();
+    expect(events('run.wait_flagged')).toHaveLength(1);
+  });
+
+  it('allows the second takeover and no third', () => {
+    worker('dp_first', { process: 'exited', restarts: 1 });
+    server.clock.advance(121_000);
+    pass();
+    const queued = sql()
+      .prepare(
+        "SELECT restarts,reason FROM dispatches WHERE item_id = 'RCP-2' AND state = 'queued'",
+      )
+      .get();
+    expect(queued).toMatchObject({ restarts: 2, reason: expect.stringContaining(branch) });
+  });
+
+  it('keeps a failed end report in grace, then releases the still-open lead', () => {
+    worker('dp_first', { process: 'alive' });
+    const result = server.runtime.write.run(
+      { actor: SYSTEM_ACTOR, operation: 'test.failed-end', args: {} },
+      (w) =>
+        dispatchesService.end(w, 'dp_first', token, {
+          outcome: 'failed',
+          reason: 'Agent process exited unexpectedly',
+        }),
+    ).result;
+    expect(result.dispatch.state).toBe('ending');
+    server.clock.advance(119_000);
+    pass();
+    expect(run().state).toBe('open');
+    server.clock.advance(2_000);
+    pass();
+    expect(run().state).toBe('interrupted');
+    expect(row().state).toBe('lost');
+  });
+
+  it('keeps an intentionally parked claim when its process closes', () => {
+    worker('dp_first', { process: 'exited', state: 'parked', runState: 'parked' });
+    server.clock.advance(121_000);
+    pass();
+    expect(run().state).toBe('parked');
+    expect(row().state).toBe('parked');
+    expect(events('claim.released')).toHaveLength(0);
+  });
+
+  it('does not flag a worker stalled after a fresh Docket run signal', () => {
+    worker('dp_first', { process: 'alive' });
+    server.clock.advance(29 * 60_000);
+    sql().prepare("UPDATE runs SET last_signal_at = ? WHERE id = 'run_worker'").run(now());
+    server.clock.advance(2 * 60_000);
+    pass();
+    expect(row().state).toBe('working');
   });
 
   it('flags 30 minutes without output or Docket write once and gives one idle-turn prompt', () => {
     worker('dp_first', { process: 'alive' });
+    hostedProducer();
     heartbeat('alive', 'idle');
     const prompts = () =>
       sql()
@@ -189,6 +295,9 @@ describe('DKT-413 worker supervision', () => {
     server.clock.advance(30 * 60_000);
     pass();
     expect(row().state).toBe('stalled');
+    expect(
+      sql().prepare("SELECT reason FROM chat_wakes WHERE chat_id = 'ch_e_RCP-1'").all(),
+    ).toEqual([{ reason: 'worker_stalled' }]);
     expect(
       events('worker.updated').filter((event) => event.summary.includes('stalled')),
     ).toHaveLength(1);
