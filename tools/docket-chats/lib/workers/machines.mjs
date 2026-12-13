@@ -5,6 +5,7 @@ import { createWorktree } from '../worktree.mjs';
 import { startAgent } from '../acp-client.mjs';
 import { allowsPermission } from '../permissions.mjs';
 import { createBridge } from '../bridge.mjs';
+import { createSshAdapter } from './ssh.mjs';
 
 const exec = promisify(execFile);
 const safeBranch = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$/;
@@ -149,5 +150,6 @@ export function createMachines(config) {
         await agent?.close();
       },
     },
+    ssh: createSshAdapter(config),
   };
 }
