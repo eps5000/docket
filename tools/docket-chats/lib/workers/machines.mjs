@@ -4,6 +4,7 @@ import { isAbsolute, resolve } from 'node:path';
 import { createWorktree } from '../worktree.mjs';
 import { startAgent } from '../acp-client.mjs';
 import { allowsPermission } from '../permissions.mjs';
+import { createBridge } from '../bridge.mjs';
 
 const exec = promisify(execFile);
 const safeBranch = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$/;
@@ -44,6 +45,8 @@ function repositoryMatches(expected, remote) {
 
 /**
  * A machine adapter has only prepare({dispatch,workspace,machine}) -> cwd,
+ * openBridge({dispatch,machine,worktree,runHome}) ->
+ *   {mcpServer,sessionId,call,close,ready?},
  * start({agentConfig,cwd,dispatch,workspace,machine,onUpdate,permissionPolicy}) -> ACP agent,
  * and teardown({agent,bridge,dispatch,workspace,machine,cwd,reason}).
  * The dispatch loop owns Docket state and timing;
@@ -52,6 +55,22 @@ function repositoryMatches(expected, remote) {
 export function createMachines(config) {
   return {
     local: {
+      async openBridge({ dispatch }) {
+        const bridge = await (config.bridge || createBridge(config)).open({
+          scope: 'worker',
+          item_id: dispatch.item_id,
+          project_key: dispatch.project_key,
+        });
+        return {
+          mcpServer: bridge.mcpServer,
+          get sessionId() {
+            return bridge.sessionId;
+          },
+          ready: () => bridge.ready?.(),
+          call: (name, args) => bridge.call(name, args),
+          close: () => bridge.close(),
+        };
+      },
       async prepare({ dispatch, workspace }) {
         const remote = (
           await exec('git', ['remote', 'get-url', 'origin'], {
@@ -126,12 +145,8 @@ export function createMachines(config) {
       start({ agentConfig, cwd, onUpdate, permissionPolicy }) {
         return startAgent(agentConfig, cwd, onUpdate, permissionPolicy);
       },
-      async teardown({ agent, bridge }) {
-        try {
-          await agent?.close();
-        } finally {
-          await bridge?.close();
-        }
+      async teardown({ agent }) {
+        await agent?.close();
       },
     },
   };

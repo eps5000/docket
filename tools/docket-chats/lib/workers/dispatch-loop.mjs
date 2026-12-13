@@ -2,9 +2,9 @@ import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
-import { createBridge } from '../bridge.mjs';
 import { hostCapabilityPath } from '../docket.mjs';
 import { createMachines, workerPermission } from './machines.mjs';
+import { createWorkerState } from './state.mjs';
 
 const terminal = new Set(['finished', 'failed', 'interrupted', 'ended']);
 const require = createRequire(import.meta.url);
@@ -16,19 +16,51 @@ export function createDispatchLoop(options) {
   const root = (options.baseUrl || 'http://127.0.0.1:7420').replace(/\/+$/, '');
   if (!/^http:\/\/(127\.0\.0\.1|\[::1\])(?::\d+)?$/.test(root))
     throw new Error('Worker mode requires a loopback Docket URL');
-  const runnerId = options.runnerId || randomUUID();
+  let state;
+  try {
+    state = createWorkerState(options.home, options.runnerId);
+  } catch {
+    // A damaged custody record must never be replaced or crash chat polling.
+    return {
+      disabledReason: 'custody_state_invalid',
+      dispatchOnce: async () => false,
+      heartbeat: async () => {},
+      replay: async () => {},
+      activeCount: () => 0,
+      waitForTurns: async () => {},
+      close: async () => {},
+    };
+  }
+  const runnerId = state.runnerId;
   const clock = options.clock || clockDefault;
   const fetchImpl = options.fetchImpl || fetch;
   const machines = options.machines || createMachines(options);
-  const bridgeFactory = options.bridge || createBridge(options);
   const mcp =
     options.mcp || require(resolve(options.bridgePath))({ url: root, clientName: 'docket-runner' });
   const agents = new Map(options.agents.map((agent) => [agent.name, agent]));
   const active = new Map();
   const log = options.log || (() => {});
   const starts = new Set();
+  const claiming = new Set();
   let beating = null;
+  let replaying = null;
+  let replayed = false;
   let closed = false;
+
+  function persist(entry) {
+    state.put({
+      id: entry.id,
+      dispatch: entry.dispatch,
+      lease: entry.lease,
+      machine: entry.machine,
+      workspace: entry.workspace,
+      runId: entry.runId,
+      mcpSessionId: entry.mcpSessionId || null,
+      status: entry.status,
+      wakePending: Boolean(entry.wakePending),
+      pendingEnd: entry.pendingEnd || null,
+    });
+  }
 
   async function capability() {
     const key =
@@ -93,15 +125,20 @@ export function createDispatchLoop(options) {
     entry.agent = null;
     entry.bridge = null;
     entry.turnRunning = false;
-    entry.tearingDown = entry.adapter.teardown({
-      agent,
-      bridge,
-      reason,
-      machine: entry.machine,
-      dispatch: entry.dispatch,
-      workspace: entry.workspace,
-      cwd: entry.cwd,
-    });
+    entry.tearingDown = (async () => {
+      try {
+        await entry.adapter.teardown({
+          agent,
+          reason,
+          machine: entry.machine,
+          dispatch: entry.dispatch,
+          workspace: entry.workspace,
+          cwd: entry.cwd,
+        });
+      } finally {
+        await bridge?.close();
+      }
+    })();
     try {
       await entry.tearingDown;
     } finally {
@@ -109,41 +146,68 @@ export function createDispatchLoop(options) {
     }
   }
   async function end(entry, outcome, reason) {
-    try {
-      if (outcome === 'failed' && entry.runId && entry.bridge) {
-        try {
-          await entry.bridge.call('release_lead', {
-            id: entry.dispatch.item_id,
-            run_id: entry.runId,
-            reason,
-          });
-        } catch {
-          log('worker release failed');
-        }
-      }
+    entry.pendingEnd ||= {
+      idempotency_key: key(),
+      outcome,
+      reason,
+      observed_at: new Date(clock.now()).toISOString(),
+    };
+    entry.status = 'ending';
+    persist(entry);
+    if (outcome === 'failed' && entry.runId && entry.bridge) {
       try {
-        await reportState(entry, 'ending', reason);
-      } finally {
-        try {
-          await teardown(entry, outcome);
-        } finally {
-          await request(
-            path(entry.id, 'end'),
-            {
-              idempotency_key: key(),
-              outcome,
-              reason,
-              observed_at: new Date(clock.now()).toISOString(),
-            },
-            entry.lease,
-          );
-        }
+        await entry.bridge.call('release_lead', {
+          id: entry.dispatch.item_id,
+          run_id: entry.runId,
+          reason,
+        });
+      } catch {
+        log('worker release failed');
       }
-    } finally {
+    }
+    try {
+      await reportState(entry, 'ending', reason);
+    } catch {
+      log('worker ending state pending');
+    }
+    try {
+      await teardown(entry, outcome);
+    } catch {
+      log('worker teardown failed');
+    }
+    try {
+      await endRequest(entry);
+      state.delete(entry.id);
       active.delete(entry.id);
       log('worker ended');
+    } catch (error) {
+      log('worker end pending');
+      throw error;
     }
   }
+  async function endRequest(entry) {
+    try {
+      return await request(path(entry.id, 'end'), entry.pendingEnd, entry.lease);
+    } catch (error) {
+      if (error.code !== 'conflict') throw error;
+      try {
+        const claim = await claimDispatch(entry.id);
+        if (!claim.lease_token) throw new Error('Worker claim replay is incomplete');
+        entry.lease = claim.lease_token;
+        persist(entry);
+      } catch (claimError) {
+        if (claimError.code !== 'conflict') throw claimError;
+        // Docket no longer owns this dispatch. Its end is already settled.
+        return;
+      }
+      return request(path(entry.id, 'end'), entry.pendingEnd, entry.lease);
+    }
+  }
+  const claimDispatch = (id) =>
+    request(path(id, 'claim'), {
+      runner_id: runnerId,
+      idempotency_key: `${runnerId}:${id}`,
+    });
   function observe(entry, session, update) {
     if (session !== entry.acpSessionId) return;
     if (update.text) {
@@ -152,6 +216,10 @@ export function createDispatchLoop(options) {
     }
   }
   async function launch(entry) {
+    const resuming = Boolean(entry.runId && entry.mcpSessionId);
+    entry.starting = true;
+    entry.status = 'starting';
+    persist(entry);
     const agentConfig = agents.get(entry.dispatch.agent);
     if (!agentConfig) throw new Error('Selected worker agent is not configured');
     entry.adapter = machines[entry.machine.kind];
@@ -170,10 +238,11 @@ export function createDispatchLoop(options) {
     const brief = (await request(briefPath, undefined, entry.lease)).brief;
     if (typeof brief !== 'string' || !brief) throw new Error('Docket worker brief is unavailable');
     entry.brief = brief;
-    const bridge = await bridgeFactory.open({
-      scope: 'worker',
-      item_id: entry.dispatch.item_id,
-      project_key: entry.dispatch.project_key,
+    const bridge = await entry.adapter.openBridge({
+      dispatch: entry.dispatch,
+      machine: entry.machine,
+      worktree: cwd,
+      runHome: options.home,
     });
     entry.bridge = bridge;
     const agent = await entry.adapter.start({
@@ -193,6 +262,9 @@ export function createDispatchLoop(options) {
     const created = await agent.newSession({ cwd, mcpServers: [bridge.mcpServer] });
     entry.acpSessionId = created.sessionId;
     await bridge.ready?.();
+    if (resuming) {
+      await bridge.call('heartbeat', { run_id: entry.runId });
+    }
     if (!entry.runId) {
       const claim = await bridge.call('claim_lead', {
         id: entry.dispatch.item_id,
@@ -205,6 +277,8 @@ export function createDispatchLoop(options) {
       entry.runId = claim?.run_id;
       if (!entry.runId) throw new Error('Docket worker claim did not return a run');
     }
+    entry.mcpSessionId = bridge.sessionId;
+    persist(entry);
     await request(
       path(entry.id, 'session'),
       {
@@ -218,7 +292,9 @@ export function createDispatchLoop(options) {
       entry.lease,
     );
     await reportState(entry, 'working', 'Agent started');
-    const prompt = brief;
+    const prompt = resuming
+      ? `Continue run ${entry.runId}; heartbeat first; read get_context { id: '${entry.dispatch.item_id}' }. ${brief}`
+      : brief;
     entry.turnRunning = true;
     entry.prompt = agent
       .prompt({ sessionId: entry.acpSessionId, prompt: [{ type: 'text', text: prompt }] })
@@ -229,19 +305,44 @@ export function createDispatchLoop(options) {
         entry.turnRunning = false;
       });
     log('worker started');
+    entry.starting = false;
+    entry.status = 'working';
+    entry.wakePending = false;
+    persist(entry);
   }
   async function dispatchOnce() {
     if (closed) return false;
+    await replay();
     const available = await request('/agent/dispatches/wait');
     const dispatch = available.dispatch;
-    if (!dispatch || active.has(dispatch.id)) return false;
+    if (
+      !dispatch ||
+      active.has(dispatch.id) ||
+      claiming.has(dispatch.id) ||
+      state.claims().some((claim) => claim.id === dispatch.id)
+    )
+      return false;
     if (!safeId.test(dispatch.id)) throw new Error('Docket returned an invalid dispatch ID');
-    const claim = await request(path(dispatch.id, 'claim'), {
-      runner_id: runnerId,
-      idempotency_key: `${runnerId}:${dispatch.id}`,
-    });
-    if (!claim.lease_token || !claim.machine || !claim.workspace)
+    claiming.add(dispatch.id);
+    state.put({ id: dispatch.id, dispatch, status: 'claiming', runId: dispatch.run_id || null });
+    let claim;
+    try {
+      claim = await claimDispatch(dispatch.id);
+    } catch (error) {
+      claiming.delete(dispatch.id);
+      if (error.code === 'conflict') state.delete(dispatch.id);
+      else replayed = false;
+      throw error;
+    }
+    if (active.has(dispatch.id)) {
+      claiming.delete(dispatch.id);
+      return false;
+    }
+    if (!claim.lease_token || !claim.machine || !claim.workspace) {
+      claiming.delete(dispatch.id);
+      replayed = false;
       throw new Error('Docket dispatch claim is incomplete');
+    }
     const entry = {
       id: dispatch.id,
       dispatch: claim.dispatch || dispatch,
@@ -249,6 +350,7 @@ export function createDispatchLoop(options) {
       machine: claim.machine,
       workspace: claim.workspace,
       runId: claim.dispatch?.run_id || dispatch.run_id || null,
+      mcpSessionId: null,
       agent: null,
       bridge: null,
       adapter: null,
@@ -257,8 +359,11 @@ export function createDispatchLoop(options) {
       turnRunning: false,
       lastOutput: '',
       lastOutputAt: null,
+      status: 'starting',
     };
+    persist(entry);
     active.set(entry.id, entry);
+    claiming.delete(dispatch.id);
     const starting = launch(entry);
     starts.add(starting);
     try {
@@ -276,13 +381,122 @@ export function createDispatchLoop(options) {
     }
     return true;
   }
+  async function replay() {
+    if (replayed || closed) return;
+    if (replaying) return replaying;
+    replaying = (async () => {
+      let complete = true;
+      for (const saved of state.claims()) {
+        if (active.has(saved.id)) continue;
+        if (claiming.has(saved.id)) {
+          complete = false;
+          continue;
+        }
+        try {
+          if (saved.pendingEnd) {
+            await endRequest(saved);
+            state.delete(saved.id);
+            continue;
+          }
+          let claim;
+          try {
+            claim = await claimDispatch(saved.id);
+          } catch (error) {
+            if (error.code !== 'conflict') throw error;
+            state.delete(saved.id);
+            log('worker replay claim settled');
+            continue;
+          }
+          if (active.has(saved.id)) continue;
+          if (claiming.has(saved.id)) {
+            complete = false;
+            continue;
+          }
+          const entry = {
+            ...saved,
+            dispatch: claim.dispatch || saved.dispatch,
+            lease: claim.lease_token,
+            machine: claim.machine || saved.machine,
+            workspace: claim.workspace || saved.workspace,
+            agent: null,
+            bridge: null,
+            adapter: machines[(claim.machine || saved.machine).kind],
+            starting: false,
+            turnRunning: false,
+            lastOutput: '',
+            lastOutputAt: null,
+          };
+          if (!entry.lease || !entry.adapter) throw new Error('Worker claim replay is incomplete');
+          let observed = null;
+          if (entry.status !== 'claiming' && entry.runId && !entry.pendingEnd) {
+            observed = await runState(entry);
+            if (observed === 'parked') entry.status = 'parked';
+          }
+          active.set(entry.id, entry);
+          persist(entry);
+          if (entry.status === 'claiming') {
+            const starting = launch(entry);
+            starts.add(starting);
+            try {
+              await starting;
+            } catch {
+              await end(entry, 'failed', 'Worker could not start').catch(() => {});
+            } finally {
+              entry.starting = false;
+              starts.delete(starting);
+            }
+          } else if (entry.status !== 'parked') {
+            try {
+              await end(
+                entry,
+                observed === 'finished' ? 'ended' : 'failed',
+                terminal.has(observed) ? `Run ${observed}` : 'Runner restarted',
+              );
+            } catch {
+              log('worker replay end pending');
+            }
+          }
+        } catch {
+          complete = false;
+          log('worker replay pending');
+        }
+      }
+      replayed = complete && state.claims().every((claim) => active.has(claim.id));
+    })().finally(() => {
+      replaying = null;
+    });
+    return replaying;
+  }
   async function runState(entry) {
     const item = await callMcp('get_item', { id: entry.dispatch.item_id, fields: ['runs'] });
     const run = item?.item?.runs?.find((value) => (value.run_id || value.id) === entry.runId);
     return run?.run_state || run?.state || null;
   }
+  async function wake(entry, awakened) {
+    if (entry.tearingDown) await entry.tearingDown;
+    if (entry.agent || entry.starting || entry.pendingEnd) return;
+    entry.wakePending = true;
+    entry.starting = true;
+    awakened.add(entry.id);
+    const starting = launch(entry);
+    starts.add(starting);
+    try {
+      await starting;
+    } catch {
+      await teardown(entry, 'wake retry').catch(() => {});
+      entry.status = 'parked';
+      entry.wakePending = true;
+      persist(entry);
+      await reportState(entry, 'parked', 'Wake retry pending').catch(() => {});
+      log('worker wake failed');
+    } finally {
+      entry.starting = false;
+      starts.delete(starting);
+    }
+  }
   async function heartbeatInner() {
     if (closed) return;
+    await replay();
     const workers = [...active.values()].map((entry) => ({
       dispatch_id: entry.id,
       lease_token: entry.lease,
@@ -307,6 +521,7 @@ export function createDispatchLoop(options) {
           workers.slice(i * 4, i * 4 + 4),
         )
       : [[]];
+    const awakened = new Set();
     for (const batch of batches) {
       const report = await request('/agent/workers/heartbeat', {
         idempotency_key: key(),
@@ -316,17 +531,43 @@ export function createDispatchLoop(options) {
       });
       for (const instruction of report.instructions || []) {
         const entry = active.get(instruction.dispatch_id);
-        if (instruction.action === 'stop' && entry?.agent) {
+        if (instruction.action === 'stop' && entry) {
           try {
-            await reportState(entry, 'parked', 'Stopped by owner');
+            if (entry.agent) await reportState(entry, 'parked', 'Stopped by owner');
           } finally {
-            await teardown(entry, 'stopped');
+            if (entry.agent) await teardown(entry, 'stopped');
+            entry.status = 'parked';
+            entry.wakePending = false;
+            persist(entry);
           }
+        } else if (
+          instruction.action === 'wake' &&
+          entry &&
+          !entry.agent &&
+          !entry.starting &&
+          !entry.pendingEnd
+        ) {
+          await wake(entry, awakened);
         }
       }
     }
     for (const entry of [...active.values()]) {
-      if (!entry.runId || entry.starting) continue;
+      if (!entry.wakePending || awakened.has(entry.id) || entry.agent || entry.starting) continue;
+      try {
+        const observed = await runState(entry);
+        if (terminal.has(observed))
+          await end(entry, observed === 'finished' ? 'ended' : 'failed', `Run ${observed}`);
+        else await wake(entry, awakened);
+      } catch {
+        log('worker wake retry pending');
+      }
+    }
+    for (const entry of [...active.values()]) {
+      if (entry.pendingEnd) {
+        await end(entry, entry.pendingEnd.outcome, entry.pendingEnd.reason).catch(() => {});
+        continue;
+      }
+      if (!entry.runId || entry.starting || awakened.has(entry.id)) continue;
       try {
         const state = await runState(entry);
         if (terminal.has(state))
@@ -334,11 +575,21 @@ export function createDispatchLoop(options) {
         else if (state === 'parked' && entry.agent) {
           try {
             await reportState(entry, 'parked', 'Run parked');
+          } catch {
+            log('worker parked state pending');
           } finally {
             await teardown(entry, 'parked');
+            entry.status = 'parked';
+            persist(entry);
           }
           log('worker parked');
-        } else if (entry.agent) await entry.bridge.call('heartbeat', { run_id: entry.runId });
+        } else if (entry.agent) {
+          await entry.bridge.call('heartbeat', { run_id: entry.runId });
+          if (entry.bridge.sessionId !== entry.mcpSessionId) {
+            entry.mcpSessionId = entry.bridge.sessionId;
+            persist(entry);
+          }
+        }
       } catch {
         log('worker observation failed');
       }
@@ -354,6 +605,7 @@ export function createDispatchLoop(options) {
   return {
     dispatchOnce,
     heartbeat,
+    replay,
     activeCount: () => active.size,
     async waitForTurns() {
       await Promise.all([...active.values()].map((entry) => entry.prompt).filter(Boolean));
