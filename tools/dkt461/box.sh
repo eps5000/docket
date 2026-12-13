@@ -21,7 +21,7 @@ shas=("$@"); n=${#shas[@]}; job=0
 for r in $(seq 1 $ROUNDS); do for i in $(seq 0 $((n-1))); do
   c=${shas[$(( (i + (r-1)*2) % n ))]}; slot=$((job % PAR)); job=$((job+1))
   (
-    extra="${EXTRA:-}"; [ -n "${MICRO:-}" ] && extra="--micro=$MICRO"; [ "$PROF" = 1 ] && extra="--prof=$B/prof-$c-$r"
+    extra="${EXTRA:-}"; [ -n "${MICRO:-}" ] && extra="--micro=$MICRO"; [ "$PROF" = 1 ] && extra="$extra --prof=$B/prof-$c-$r"
     node tools/dkt461/replay.mjs --build=$B/$c --data=$B/seeded --label=$c --seconds=$SECS --port=$((17500+slot)) --cpu=$((slot*2)),$((slot*2+1)) $extra | sed "s/^/R$r S$slot /"
     if [ "$PROF" = 1 ]; then echo "#### profile $c r$r"; node tools/dkt461/prof.mjs $B/prof-$c-$r 8000; fi
   ) &
