@@ -117,7 +117,7 @@ test('planning approval opens rendered spec while keeping the draft answer', asy
     approval.getByRole('link', { name: 'prototype.html' }).click(),
   ]);
   const prototype = prototypePage.locator('iframe[title="prototype.html preview"]');
-  await expect(prototype).toHaveAttribute('sandbox', '');
+  await expect(prototype).toHaveAttribute('sandbox', 'allow-scripts');
   await expect(
     prototypePage.frameLocator('iframe[title="prototype.html preview"]').getByRole('heading', {
       name: 'Planning prototype',

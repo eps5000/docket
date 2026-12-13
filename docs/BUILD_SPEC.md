@@ -142,6 +142,7 @@ Environment variables, with defaults:
 ## 3. Security and identity
 
 - **Network.** Only `127.0.0.1:7420` is published. Every request's `Host` must be in `DOCKET_ALLOWED_HOSTS`, otherwise 421. Requests with an `Origin` header must have an allowed origin (the MCP spec requires this), otherwise 403. Other devices and containers are out of scope. A container-network path is documented as off by default (O02).
+- **Speculative server reads (DKT-471).** Every `/api`, `/agent` or `/mcp` request whose `Sec-Purpose` includes `prefetch` or `prerender` receives 403 before session or route handling. A sandboxed prototype can initiate such a GET despite its CSP; the server must not return data to it.
 - **Trust mode** (owner decision 32). `DOCKET_PROTECTED_MODE` (default `off`).
   - **Local trust (default):** no owner unlock and no agent token. The network and Host/Origin rules above still apply, so only processes on this machine reach Docket. An `/api` request presenting an agent bearer credential or `Mcp-Session-Id` is refused (403), including owner-only Ready moves. A request without an agent credential is treated as the owner and records `actor_kind=owner` plus `via=browser` (same-origin page with the CSRF cookie) or `via=script` (anything else, with its user agent), shown in Activity. **Known gap (DKT-21):** any local process can omit agent credentials and still act as the owner through `/api`; only protected mode fully enforces owner-only actions.
   - **Protected mode (`on`):** the owner session and the agent bearer token below are required, as before decision 32.
@@ -402,8 +403,8 @@ H10.
   - text, log, json, yaml, csv: monospaced, JSON pretty-printed;
   - png, jpg, gif, webp, and svg (served as `<img>`, never inline);
   - mp4 and webm: `<video controls>`;
-  - pdf: browser viewer in a sandboxed iframe;
-  - html planning prototypes: fetch the stored bytes as text and render them in an iframe with an empty sandbox, without script or same-origin privilege; the content endpoint still serves them as attachments;
+  - pdf: browser viewer in an unsandboxed blob iframe with MIME forced to `application/pdf`;
+  - html planning prototypes: fetch the stored bytes as text and render them through `iframe srcdoc` with exactly `sandbox="allow-scripts"`. The frame has an opaque origin, so it cannot read Docket cookies, storage or parent DOM. A frame CSP permits inline scripts, styles and embedded images while blocking ordinary fetch/XHR, forms and nested frames; the hosting page's `frame-src` and `child-src` permit only `blob:` destinations, so a prototype cannot navigate its frame to Docket's API or an outside URL. Some speculative hints and WebRTC can still initiate requests: `/api`, `/agent` and `/mcp` reject `Sec-Purpose: prefetch` or `prerender`; outside destinations remain a known gap on DKT-471. PDF previews use blob URLs forced to `application/pdf` and omit the iframe sandbox because native PDF viewers fail inside it; forcing the MIME prevents active HTML or SVG bytes disguised as `.pdf` from running in Docket's origin. Clicking a link inside a PDF can navigate the whole Docket tab to that URL. The content endpoint still serves HTML as an attachment with its own sandboxing CSP;
   - anything else: download only.
 - Responses set `Content-Disposition` and `X-Content-Type-Options: nosniff`.
 
