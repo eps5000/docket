@@ -138,6 +138,34 @@ it('does not wake the producer chat for its own note to producer', async () => {
   ).toEqual({ n: 0 });
 });
 
+it('does not queue a duplicate receipt note to the worker and explains an unclaimed dispatch', async () => {
+  h = await startHarness({ seed: false });
+  const db = h.server.runtime.db;
+  const now = h.server.clock.now().toISOString();
+  const identity = (await h.call('whoami')).structuredContent as { session_id: string };
+  setup(db, now, identity.session_id);
+  dispatch(db, now);
+  const text = `Receipt: commit ${'a'.repeat(40)}`;
+  const send = () =>
+    h.call('add_note', { id: 'RCP-2', text, to: 'worker', run_id: 'run_producer' });
+  expect((await send()).isError).not.toBe(true);
+  expect((await send()).isError).not.toBe(true);
+  expect(
+    db.sqlite
+      .prepare("SELECT count(*) AS n FROM worker_messages WHERE dispatch_id='dp_test'")
+      .get(),
+  ).toEqual({ n: 1 });
+  db.sqlite.prepare("UPDATE dispatches SET run_id = NULL WHERE id = 'dp_test'").run();
+  const refused = await h.call('add_note', {
+    id: 'RCP-2',
+    text: 'Please check',
+    to: 'worker',
+    run_id: 'run_producer',
+  });
+  expect(refused.isError).toBe(true);
+  expect(refused.content[0]).toMatchObject({ text: expect.stringMatching(/claimed run/i) });
+});
+
 it('owner Message route enforces CSRF, rejects ended workers and secrets, records via and emits worker.updated', async () => {
   server = createTestServer();
   const now = server.clock.now().toISOString();
@@ -258,6 +286,21 @@ it('host heartbeat emits one wake for resume_ready and one for a parked queued m
       reason: expect.stringContaining('resume'),
     }),
   ]);
+  server.runtime.write.run(
+    {
+      actor: { kind: 'system', client: null, label: null },
+      operation: 'test.ready-again',
+      args: {},
+    },
+    (w) =>
+      w.event({
+        type: 'run.resume_ready',
+        item_id: 'RCP-2',
+        project_key: 'RCP',
+        summary: 'Ready again',
+        data: { run_id: 'run_worker', dispatch_id: 'dp_test' },
+      }),
+  );
   expect(beat().instructions).toEqual([]);
   db.sqlite
     .prepare(
@@ -311,4 +354,25 @@ it('ignores a resume_ready event from an earlier park and a still blocked run', 
         }),
     ).result as { instructions: unknown[] };
   expect(beat().instructions).toEqual([]);
+  db.sqlite.prepare("UPDATE runs SET waiting_on = NULL WHERE id = 'run_worker'").run();
+  server.runtime.write.run(
+    {
+      actor: { kind: 'system', client: null, label: null },
+      operation: 'test.new-but-blocked',
+      args: {},
+    },
+    (w) =>
+      w.event({
+        type: 'run.resume_ready',
+        item_id: 'RCP-2',
+        project_key: 'RCP',
+        summary: 'Not actually ready',
+        data: { run_id: 'run_worker', dispatch_id: 'dp_test' },
+      }),
+  );
+  expect(beat().instructions).toEqual([]);
+  db.sqlite
+    .prepare("UPDATE runs SET waiting_on = ? WHERE id = 'run_worker'")
+    .run(JSON.stringify({ until: new Date(Date.parse(now) - 60_000).toISOString() }));
+  expect(beat().instructions).toHaveLength(1);
 });
