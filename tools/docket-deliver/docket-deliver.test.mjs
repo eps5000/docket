@@ -1100,8 +1100,56 @@ test('queue check metadata distinguishes queued from dequeued before a batch', (
     },
   });
   assert.equal(queueStateFromChecks([meta('queued')]), 'queued');
+  assert.equal(queueStateFromChecks([meta('checking')]), 'queued');
+  assert.equal(queueStateFromChecks([meta('waiting_for_bisection')]), 'queued');
   assert.equal(queueStateFromChecks([meta('dequeued')]), 'dequeued');
   assert.equal(queueStateFromChecks([meta('waiting')]), 'waiting');
+});
+
+test('live Mergify waiting and bisection checks remain in the queue', () => {
+  // PR #902, 2026-12-13: another batch failed while this PR stayed queued.
+  const waiting = {
+    id: 150944510836,
+    name: 'Mergify Merge Queue',
+    status: 'in_progress',
+    conclusion: null,
+    output: {
+      title: 'Waiting for the failed checks of #901, #904 to be resolved (no batch starts until then)',
+      summary:
+        '### ⏳ Waiting for the failed checks of #901, #904 to be resolved · estimated merge 06:14 UTC\n\n**So far**\n\n- ✅ **Entered the queue** Sun 13 Dec, 05:19 · rule `default`\n- ⏹️ **Testing stopped** · draft #916\n- ⏳ **Waiting for the failed checks of #901, #904 to be resolved** · Their checks failed, and the queue starts no batch until it finds the pull request that failed them or requeues those pull requests.',
+    },
+  };
+  // PR #904, 2026-12-13: the batch timed out and Mergify was bisecting it.
+  const bisecting = {
+    id: 150942004214,
+    name: 'Mergify Merge Queue',
+    status: 'in_progress',
+    conclusion: null,
+    output: {
+      title:
+        "Checks aborted — The checks did not pass within the automatic checks timeout of 29 minutes 44 seconds, derived from this queue's recent CI runtime",
+      summary:
+        '### ✂️ Bisecting to identify the failing pull request\n\nTested on top of #901.\n\n**So far**\n\n- ✅ **Entered the queue** Sun 13 Dec, 05:10 · rule `default`\n- ❌ **Checks timed out** 05:17 · draft #914\n- ✂️ Bisecting to identify the failing PR (round 1/1)',
+    },
+  };
+  assert.equal(queueStateFromChecks([waiting]), 'waiting');
+  assert.equal(queueStateFromChecks([bisecting]), 'queued');
+});
+
+test('live Mergify dequeue check reports that the PR left the queue', () => {
+  // PR #291, 2026-11-30: Mergify completed the check neutrally after dequeue.
+  const dequeued = {
+    id: 141557444516,
+    name: 'Mergify Merge Queue',
+    status: 'completed',
+    conclusion: 'neutral',
+    output: {
+      title: 'Dequeued — checks failed',
+      summary:
+        '### ❌ Left the queue · `build` failed\n\n14 min in the queue, 3 min of it CI.\n\n**So far**\n\n- ✅ **Entered the queue** Mon 30 Nov, 00:37 · rule `default`\n- ❌ **Checks failed** 00:37 · draft #292\n- ✂️ Bisecting to identify the failing PR (round 1/1)\n- 🚫 **Left the queue** 00:51 · `ae95880`',
+    },
+  };
+  assert.equal(queueStateFromChecks([dequeued]), 'dequeued');
 });
 
 test('the latest exact-head check run decides, including skipped and failed runs', () => {
