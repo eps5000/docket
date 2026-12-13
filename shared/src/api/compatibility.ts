@@ -194,9 +194,9 @@ export const API_COMPATIBILITY_HISTORY: readonly {
   },
   {
     version: 1,
-    digest: 'e4f710a6ab872a5a6c33e301eabf529e4b28c11680de3614925c645e75bd0800',
+    digest: 'a601bf6e305cdff5c4d2d7ca2fe93b9bf8dbe15815ad6f1d20cb5d569f3e3387',
     compatible_reason:
-      'DKT-432 adds a weekly chat cost read, optional turn and chat cost fields, and optional custom agent and usage-limit settings writes. Custom commands reject shell launchers. Existing clients keep their prior settings and chat fields; older runners ignore the additive heartbeat result.',
+      'DKT-432 adds a weekly chat cost read, optional turn and chat cost fields, and optional custom agent and usage-limit settings writes. Custom commands reject shell launchers and single- or double-dash credential flags. Existing clients keep their prior settings and chat fields; older runners ignore the additive heartbeat result.',
   },
 ];
 

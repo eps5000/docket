@@ -123,7 +123,7 @@ export const chatSettingsSchema = z.object({
   version: z.number().int().min(0),
 });
 const credentialFlag =
-  /^--(?:[a-z0-9]+[-_])*(?:api[-_]?key|access[-_]?key|private[-_]?key|token|secret|password|credential)(?:$|[=:]|[-_](?:file|path|value)(?:$|[=:]))/i;
+  /^-{1,2}(?:[a-z0-9]+[-_])*(?:api[-_]?key|access[-_]?key|private[-_]?key|token|secret|password|credential)(?:$|[=:]|[-_](?:file|path|value)(?:$|[=:]))/i;
 const shellInterpreter =
   /(?:^|[\\/\s])(?:pwsh|powershell(?:_ise)?|cmd|command|bash|sh|zsh|dash|ksh|fish|ash|busybox|wsl|cscript|wscript|mshta)(?:\.(?:exe|cmd|bat|com))?(?=$|\s)/i;
 const shellCommandFlag = /^(?:-c|-lc|-ec|-command|-encodedcommand|--command|--exec|\/c|\/k)$/i;
