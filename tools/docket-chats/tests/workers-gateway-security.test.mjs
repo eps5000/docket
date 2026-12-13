@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer, request as httpRequest } from 'node:http';
-import { connect } from 'node:net';
+import { connect, createServer as createTcpServer } from 'node:net';
 import { once } from 'node:events';
 import { performance } from 'node:perf_hooks';
 import { spawn } from 'node:child_process';
@@ -177,6 +177,74 @@ test('invalid upstream status returns 502 without killing the gateway process', 
   await new Promise((done) => setTimeout(done, 100));
   assert.equal(child.exitCode, null, stderr);
   assert.match(reply, /^HTTP\/1\.1 502 /);
+});
+
+test('extra upstream bytes cannot crash a gateway after response headers', async (t) => {
+  const script = `
+    import { createServer } from 'node:net';
+    import { once } from 'node:events';
+    import { createGateway } from ${JSON.stringify(new URL('../lib/workers/gateway.mjs', import.meta.url).href)};
+    let count = 0;
+    const upstream = createServer((socket) => socket.once('data', () => {
+      socket.end(++count === 1
+        ? 'HTTP/1.1 200 OK\\r\\nContent-Length: 1\\r\\n\\r\\nab'
+        : 'HTTP/1.1 202 Accepted\\r\\nContent-Length: 0\\r\\n\\r\\n');
+    }));
+    upstream.listen(0, '127.0.0.1');
+    await once(upstream, 'listening');
+    const gateway = createGateway({ baseUrl: 'http://127.0.0.1:' + upstream.address().port });
+    const dispatch = await gateway.open({ dispatchId: 'dp_extra_bytes' });
+    process.stdout.write(JSON.stringify({ port: dispatch.address.port, key: dispatch.key }) + '\\n');
+  `;
+  const child = spawn(process.execPath, ['--input-type=module', '-e', script], {
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  let stderr = '';
+  child.stderr.on('data', (chunk) => (stderr += chunk));
+  t.after(() => child.kill());
+  const ready = await new Promise((resolve, reject) => {
+    let stdout = '';
+    child.stdout.on('data', (chunk) => {
+      stdout += chunk;
+      if (stdout.includes('\n')) resolve(JSON.parse(stdout.slice(0, stdout.indexOf('\n'))));
+    });
+    child.once('exit', () => reject(new Error(`gateway child exited before ready: ${stderr}`)));
+  });
+  const request = `GET /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\nx-docket-gateway-key: ${ready.key}\r\nConnection: close\r\n\r\n`;
+  await raw(ready.port, request).catch(() => '');
+  await new Promise((done) => setTimeout(done, 100));
+  assert.equal(child.exitCode, null, stderr);
+  const healthy = await raw(ready.port, request);
+  assert.match(healthy, /^HTTP\/1\.1 202 /);
+});
+
+test('an upstream reset after stream headers does not look like a complete reply', async (t) => {
+  const upstream = createTcpServer((socket) =>
+    socket.once('data', () => {
+      socket.write(
+        'HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nContent-Type: text/event-stream\r\n\r\n4\r\ndata\r\n',
+      );
+      setTimeout(() => socket.destroy(), 20);
+    }),
+  );
+  upstream.listen(0, '127.0.0.1');
+  await once(upstream, 'listening');
+  const gateway = createGateway({ baseUrl: `http://127.0.0.1:${upstream.address().port}` });
+  const dispatch = await gateway.open({ dispatchId: 'dp_stream_reset' });
+  t.after(async () => {
+    await dispatch.close();
+    await gateway.close();
+    await new Promise((done) => upstream.close(done));
+  });
+  const response = await fetch(`http://127.0.0.1:${dispatch.address.port}/mcp`, {
+    headers: { 'x-docket-gateway-key': dispatch.key },
+  });
+  assert.equal(response.status, 200);
+  const outcome = await response.text().then(
+    () => 'complete',
+    () => 'dropped',
+  );
+  assert.equal(outcome, 'dropped');
 });
 
 test('gateway forwards the checked canonical route', async (t) => {
