@@ -30,9 +30,11 @@ import { dirname, join, relative, resolve, isAbsolute } from 'node:path';
 import { AGENT_UPLOAD_MAX_BYTES, LIMITS, ToolError } from '@docket/shared';
 import type {
   DocumentContent,
+  DocumentMetadata,
   DocumentsService,
   In,
   Out,
+  ReadContext,
   ServiceDeps,
   StagedFile,
   UploadFields,
@@ -165,6 +167,23 @@ export function createDocumentsService(deps: ServiceDeps): DocumentsService {
       throw new ToolError('internal', 'A document path points outside the docs directory.');
     }
     return full;
+  }
+
+  function versionRow(r: ReadContext, versionId: string) {
+    const row = r.db.sqlite
+      .prepare(
+        `SELECT v.id, v.mime, v.size, v.sha256, v.path, d.name
+         FROM document_versions v
+         JOIN documents d ON d.id = v.document_id
+         JOIN projects p ON p.key = d.project_key
+         WHERE p.deleted_at IS NULL AND (v.id = @id OR (d.id = @id AND v.version_no =
+           (SELECT max(x.version_no) FROM document_versions x WHERE x.document_id = d.id)))`,
+      )
+      .get({ id: versionId }) as
+      | { id: string; mime: string; size: number; sha256: string; path: string; name: string }
+      | undefined;
+    if (!row) throw new ToolError('not_found', `No document version ${versionId}.`);
+    return row;
   }
 
   function target(w: WriteContext, input: { item_id?: string; project?: string }): Target {
@@ -396,22 +415,13 @@ export function createDocumentsService(deps: ServiceDeps): DocumentsService {
       });
     },
 
+    metadata(r, input): DocumentMetadata {
+      const row = versionRow(r, input.version_id);
+      return { document_version_id: row.id, name: row.name, mime: row.mime, size: row.size };
+    },
+
     content(r, input): DocumentContent {
-      const row = r.db.sqlite
-        .prepare(
-          `SELECT v.id, v.mime, v.size, v.sha256, v.path, d.name
-           FROM document_versions v
-           JOIN documents d ON d.id = v.document_id
-           JOIN projects p ON p.key = d.project_key
-           WHERE p.deleted_at IS NULL AND (v.id = @id OR (d.id = @id AND v.version_no =
-             (SELECT max(x.version_no) FROM document_versions x WHERE x.document_id = d.id)))`,
-        )
-        .get({ id: input.version_id }) as
-        | { id: string; mime: string; size: number; sha256: string; path: string; name: string }
-        | undefined;
-      if (!row) {
-        throw new ToolError('not_found', `No document version ${input.version_id}.`);
-      }
+      const row = versionRow(r, input.version_id);
       const inline = previewable(row.mime);
       const base = baseMime(row.mime);
       return {
