@@ -7,10 +7,16 @@ import type { ItemDetailResponse } from '@docket/shared';
 import { DetailsTab } from '../DetailsTab';
 import { EpicReleaseTab } from '../EpicReleaseTab';
 
+const getItem = vi.hoisted(() => vi.fn());
 vi.mock('../../../app/queryClient', () => ({
-  apiClient: { 'usage.item': vi.fn().mockResolvedValue({ enabled: false }) },
+  apiClient: {
+    'usage.item': vi.fn().mockResolvedValue({ enabled: false }),
+    'grants.list': vi.fn().mockResolvedValue({ grants: [] }),
+    'grants.history': vi.fn().mockResolvedValue({ grants: [], next_cursor: null }),
+    'items.get': getItem,
+  },
 }));
-afterEach(cleanup);
+afterEach(() => { cleanup(); getItem.mockReset(); });
 
 const epic = (over: Record<string, unknown> = {}) =>
   ({
@@ -92,7 +98,8 @@ describe('DKT-488 moved epic facts', () => {
   });
 
   it('puts release tickets and bugs in Release with working links', () => {
-    show(<EpicReleaseTab data={epic({ epic_release: { on: 'epic', release: null, gates: [] }, open_packet: null })} />);
+    getItem.mockResolvedValue(epic());
+    show(<EpicReleaseTab data={epic({ epic_release: { on: 'ticket', release: 'TST-11', gates: [] }, open_packet: null })} />);
     const tab = document.querySelector('[data-section="release-tab"]') as HTMLElement;
     for (const id of ['TST-11', 'TST-12', 'TST-13']) {
       const links = within(tab).getAllByRole('link', { name: id });
