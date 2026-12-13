@@ -17,7 +17,6 @@
  */
 import { expect, test, type Page } from '@playwright/test';
 import { unlock } from './fixtures/unlock';
-import { expectAxeClean } from './fixtures';
 
 const BUDGET_MS = 1_000;
 /** The Roadmap's first meaningful render: a ranked row and the candidates lane's content. */
@@ -86,66 +85,6 @@ test.describe('owner views at scale (T143)', () => {
     },
   ];
 
-  test('Work board and list cold first layout stays under 1 s at canonical scale', async ({
-    browser,
-  }) => {
-    test.setTimeout(480_000);
-    const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
-    await context.addInitScript(() => {
-      localStorage.setItem('docket.notifications', 'off');
-      const check = () => {
-        const w = window as typeof window & { __workFirstLayout?: number };
-        const selector = location.search.includes('layout=list')
-          ? '[data-layout="list"] tbody tr'
-          : '.epic-board .epiccard';
-        if (document.querySelector(selector) && w.__workFirstLayout === undefined) {
-          w.__workFirstLayout = performance.now();
-        }
-      };
-      new MutationObserver(check).observe(document, { childList: true, subtree: true });
-    });
-    await unlock(context);
-    const warm = await context.newPage();
-    await warm.goto('/');
-    await expect(warm.getByRole('heading', { name: /^For you now/ })).toBeVisible();
-    await warm.close();
-    for (const { name, path } of [
-      { name: 'board', path: '/work' },
-      { name: 'list', path: '/work?layout=list' },
-    ]) {
-      const samples: number[] = [];
-      for (let round = 0; round < 7; round++) {
-        const page = await context.newPage();
-        const response = page.waitForResponse((r) => new URL(r.url()).pathname === '/api/work');
-        await page.goto(path);
-        await page.waitForFunction(
-          () =>
-            (window as typeof window & { __workFirstLayout?: number }).__workFirstLayout !==
-            undefined,
-        );
-        samples.push(
-          await page.evaluate(
-            () => (window as typeof window & { __workFirstLayout: number }).__workFirstLayout,
-          ),
-        );
-        const reply = await response;
-        const url = new URL(reply.url());
-        expect(url.searchParams.get('level')).toBe('epics');
-        expect(url.searchParams.has('first')).toBe(false);
-        const work = await reply.json();
-        expect(work.items).toEqual([]);
-        expect(work.epics.length).toBeGreaterThan(0);
-        await expectAxeClean(page, `canonical epic ${name}`);
-        await page.close();
-      }
-      const median = [...samples].sort((a, b) => a - b)[Math.floor(samples.length / 2)]!;
-      console.log(
-        `Work ${name} canonical cold first layout: ${samples.map(Math.round).join(', ')} ms`,
-      );
-      expect(median, `${name} cold first layout`).toBeLessThan(BUDGET_MS);
-    }
-    await context.close();
-  });
   test('every owner view is on screen in under 1 s', async ({ browser }) => {
     test.setTimeout(300_000);
     const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });

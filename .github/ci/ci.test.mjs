@@ -313,10 +313,7 @@ describe('shards', () => {
 
   it('runs the canonical Work first-layout spec in its own perf job', () => {
     const workflow = readFileSync('.github/workflows/ci.yml', 'utf8');
-    assert.match(
-      workflow,
-      /perf-browser:[\s\S]*?perf-scale\.spec\.ts -g 'Work board and list cold'/,
-    );
+    assert.match(workflow, /perf-browser:[\s\S]*?perf\/canonical-first-layout\.spec\.ts/);
     assert.ok(GATE_JOBS.e2e.includes('perf-browser'));
   });
 

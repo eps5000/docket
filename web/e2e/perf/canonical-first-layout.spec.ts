@@ -4,6 +4,9 @@ import { unlock } from '../fixtures/unlock';
 import { expectAxeClean } from '../fixtures';
 
 const BUDGET_MS = 1_000;
+const injectedWorkDelay = Number(process.env.DOCKET_PERF_INJECT_WORK_DELAY_MS ?? 0);
+if (!Number.isInteger(injectedWorkDelay) || injectedWorkDelay < 0 || injectedWorkDelay > 1_000)
+  throw new Error('DOCKET_PERF_INJECT_WORK_DELAY_MS must be an integer from 0 to 1000');
 
 // The final four ETag fields are event sequence, same-connection writes,
 // outside-connection writes and the current minute. The minute can change
@@ -47,6 +50,12 @@ test('Work board and list cold first layout stays under 1 s at canonical scale',
     const samples: number[] = [];
     for (let round = 0; round < 7; round++) {
       const page = await context.newPage();
+      if (injectedWorkDelay) {
+        await page.route('**/api/work?**', async (route) => {
+          await new Promise((resolve) => setTimeout(resolve, injectedWorkDelay));
+          await route.continue();
+        });
+      }
       const response = page.waitForResponse((r) => new URL(r.url()).pathname === '/api/work');
       await page.goto(path);
       await page.waitForFunction(
@@ -73,12 +82,14 @@ test('Work board and list cold first layout stays under 1 s at canonical scale',
     distributions.push({ name, samples });
   }
   await context.close();
-  expect(versions.size, 'canonical fixture must stay unchanged throughout timing').toBe(1);
   for (const { name, samples } of distributions) {
-    const median = [...samples].sort((a, b) => a - b)[Math.floor(samples.length / 2)]!;
     console.log(
       `Work ${name} canonical cold first layout: ${samples.map(Math.round).join(', ')} ms`,
     );
+  }
+  expect(versions.size, 'canonical fixture must stay unchanged throughout timing').toBe(1);
+  for (const { name, samples } of distributions) {
+    const median = [...samples].sort((a, b) => a - b)[Math.floor(samples.length / 2)]!;
     expect(median, `${name} cold first layout`).toBeLessThan(BUDGET_MS);
   }
 });

@@ -24,6 +24,7 @@ import type { Actor } from '../../src/domain/write.js';
 import { startHarness, type ContractHarness } from '../contract/harness.js';
 import { ORIGIN, parseSetCookies } from '../integration/harness.js';
 import { runDispatcherPass } from '../../src/domain/dispatcher.js';
+import { reconcileWorkflowBatch } from '../../src/jobs/workflow-reconcile.js';
 
 const PROJECTS = 20;
 const ITEMS = 5_000;
@@ -222,6 +223,46 @@ function generate(): void {
   })();
 }
 
+/** The generated historical statuses must not keep changing under the browser timer. */
+function settleRetainedFixture(): void {
+  let passes = 0;
+  let moves = 0;
+  let totalMoves = 0;
+  do {
+    let after = '';
+    moves = 0;
+    while (true) {
+      const batch = reconcileWorkflowBatch(h.server.runtime, {
+        after,
+        limit: 25,
+        reason: 'startup',
+      });
+      moves += batch.moved.length;
+      if (batch.complete) break;
+      after = batch.after;
+    }
+    totalMoves += moves;
+    passes++;
+  } while (moves > 0 && passes < 5);
+  expect(moves, 'canonical fixture reconciliation converges').toBe(0);
+
+  // Reconciliation appends real status events. Remove only synthetic filler
+  // events so the retained fixture still has exactly 100,000 event rows.
+  const excess = count('events') - EVENTS;
+  if (excess > 0) {
+    sql()
+      .prepare(
+        `DELETE FROM events WHERE seq IN (
+           SELECT seq FROM events WHERE mutation_id LIKE 'mut_perf_e%'
+           ORDER BY seq DESC LIMIT ?
+         )`,
+      )
+      .run(excess);
+  }
+  expect(count('events')).toBe(EVENTS);
+  console.log(`Settled retained fixture in ${passes} passes, ${totalMoves} status moves`);
+}
+
 async function owner(path: string): Promise<{ status: number; ms: number }> {
   const t0 = performance.now();
   const res = await h.server.app.request(`${ORIGIN}${path}`, {
@@ -264,6 +305,7 @@ afterAll(async () => {
   // DOCKET_PERF_KEEP=<dir>: keep the data set, to time the screens in a browser against it.
   const keep = process.env.DOCKET_PERF_KEEP;
   if (keep && h) {
+    settleRetainedFixture();
     mkdirSync(keep, { recursive: true });
     sql().prepare('VACUUM INTO ?').run(join(keep, 'docket.db'));
     const paths = h.server.runtime.config.paths;
