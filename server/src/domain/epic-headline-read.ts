@@ -190,9 +190,9 @@ export function epicHeadlines(
       );
       const stuck = resolved.find(({ headline }) => headline.verdict === 'stuck');
       const answered = !!sharedReleaseQuestion(upstream, facts, true);
-      if (one || asked) {
-        const holder = one ?? asked!.headline.at_epic ?? asked!.id;
-        const group = one ? upstream : [holder];
+      if (one) {
+        const holder = one;
+        const group = upstream;
         const display = group
           .map((blocker) => {
             const item = facts.get(blocker)!.item;
@@ -206,11 +206,10 @@ export function epicHeadlines(
           atEpic: holder,
           actionHref: asked?.headline.action?.href ?? itemPath(holder),
           replacements: {
-            'two finished epics': one ? 'two finished epics' : display,
+            'two finished epics': 'two finished epics',
             'GF-538 and GF-539': display,
             'GF-538': holder,
             'GF-539': group[1] ?? holder,
-            ...(one ? {} : { 'One answer covers both.': '' }),
           },
         });
       } else if (canceled || stuck) {
@@ -234,15 +233,16 @@ export function epicHeadlines(
           replacements: { 'GF-538 and GF-539': upstream.join(' and ') },
         });
       } else {
-        const holder = resolved[0]!.id;
+        const holder = resolved[0]!.headline.at_epic ?? resolved[0]!.id;
         const target = facts.get(holder)!;
         const done = target.children.filter((child) => child.status === 'done').length;
+        const display = `${holder} ${target.item.title}${target.item.project_key === fact.item.project_key ? '' : ` (${target.item.project_key})`}`;
         result = classifyEpic({
           signals: ['waits'],
           ordinaryWait: true,
           atEpic: holder,
           replacements: {
-            'GF-233 Assets': `${holder} ${target.item.title}`,
+            'GF-233 Assets': display,
             'GF-233': holder,
             '6 of 10': `${done} of ${target.children.length}`,
           },

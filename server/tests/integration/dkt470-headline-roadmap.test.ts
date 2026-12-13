@@ -72,5 +72,7 @@ it('gives each ranked Roadmap epic its page headline through a cross-project cha
     }
   }
   expect(headline(holder)?.verdict).toBe('needs_you');
+  expect(headline(middle)?.verdict).toBe('waiting');
+  expect(headline(waiting)?.verdict).toBe('waiting');
   expect(headline(waiting)?.at_epic).toBe(holder);
 });
