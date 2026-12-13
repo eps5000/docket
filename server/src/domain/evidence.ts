@@ -34,6 +34,7 @@ import { readinessTargets, recordReadiness, scopeTarget } from './readiness.js';
 import { applyTransitions, engineWrites } from './workflow/transitions.js';
 import { openScopeQuestion, withdrawScopeQuestionAfterPass } from './workflow/scope.js';
 import { storedWorkspace, type StoredWorkspace } from './recovery-model.js';
+import { dispatchesService } from './dispatches.js';
 import type { WriteContext } from './write.js';
 
 type ReceiptKind = 'check' | 'run' | 'commit' | 'artifact' | 'github-pr' | 'github-action';
@@ -257,6 +258,11 @@ export function createEvidenceService(deps: ServiceDeps): EvidenceService {
     addNote(w, input) {
       assertCallerRun(w.db, w.actor, w.now);
       const item = requireItem(w.db, input.id);
+      if (input.to === 'worker') {
+        if (input.readiness || input.tickets || input.scope || input.scope_reasons)
+          throw new ToolError('validation', 'Send a worker message as a plain note.');
+        dispatchesService.assertProducerMessage(w, item.id);
+      }
       const receipt =
         input.readiness || input.tickets !== undefined || input.scope
           ? null
@@ -272,6 +278,7 @@ export function createEvidenceService(deps: ServiceDeps): EvidenceService {
           .get(item.id, key) as StoredEvent | undefined;
         if (existing) return eventRow(existing);
       }
+      if (input.to === 'worker') dispatchesService.queueMessage(w, item.id, input.text, 'producer');
       // DKT-60 FR-305: a readiness result, one row per ticket checked (readiness.ts).
       const readiness = readinessTargets(w, item, input);
       const scope = scopeTarget(w, item, input);
@@ -305,7 +312,7 @@ export function createEvidenceService(deps: ServiceDeps): EvidenceService {
                 },
               }
             : {}),
-          ...(input.to === 'producer' ? { to: 'producer' } : {}),
+          ...(input.to ? { to: input.to } : {}),
           ...(input.to === 'producer' && w.actor.session_id
             ? { author_session: sessionFingerprint(w.actor.session_id) }
             : {}),

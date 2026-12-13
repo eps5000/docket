@@ -29,6 +29,7 @@ import { errorBody } from './guards.js';
 import { decisionsRoutes } from './routes/decisions.js';
 import { chatsRoutes } from './routes/chats.js';
 import { workersRoutes } from './routes/workers.js';
+import { workerActionsRoutes } from './routes/worker-actions.js';
 import { depsRoutes } from './routes/deps.js';
 import { diagnosticsRoutes } from './routes/diagnostics.js';
 import { importRoutes } from './routes/import.js';
@@ -138,6 +139,7 @@ export function createApiApp(deps: ApiDeps): Hono<ApiEnv> {
   readRoutes(api, routeDeps);
   chatsRoutes(api, routeDeps);
   workersRoutes(api, routeDeps);
+  workerActionsRoutes(api, routeDeps);
   reviewRoutes(api, routeDeps);
   depsRoutes(api, routeDeps);
   decisionsRoutes(api, routeDeps);

@@ -12,6 +12,7 @@ import { createContextService } from './context.js';
 import { chatsService } from './chats.js';
 import { chatTurnsService } from './chat-turns.js';
 import { workerMachinesService } from './worker-machines.js';
+import { dispatchesService } from './dispatches.js';
 import { readWorkers } from './dispatcher.js';
 import type { ServiceDeps, Services } from './contracts.js';
 import { createDecisionsService } from './decisions.js';
@@ -79,6 +80,7 @@ export function createServices(
         ...readWorkers(read.db, deps.config, read.now, project),
       }),
     },
+    dispatches: dispatchesService,
     known: createKnownService(full),
     items: createItemsService(full),
     runs: createRunsService(full),

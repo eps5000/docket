@@ -92,7 +92,7 @@ export const TOOL_DESCRIPTIONS: Record<ToolName, string> = {
   update_human_review:
     "Edit or remove a human review item you declared. Items in an open packet are locked; owner-added and set-at-Ready items are the owner's: use move_to_check.",
   add_note:
-    'Note an item. to: producer routes to digest. readiness: pass/gaps (tickets on an epic). scope: independent pass/fail with scope_reasons on a mid-build ticket.',
+    'Note an item. to: producer wakes epic chat; worker queues message. readiness: pass/gaps (epic tickets). scope: pass/fail with scope_reasons on mid-build ticket.',
   put_document:
     'Version an item or project document. Inline up to 25 MB; larger: POST /agent-upload.',
   link_artifact:
