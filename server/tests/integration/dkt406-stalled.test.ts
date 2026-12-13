@@ -56,6 +56,11 @@ async function seededStall(edge: 'direct' | 'derived') {
       "DELETE FROM links WHERE type = 'blocks' AND from_id IN (SELECT id FROM items WHERE id = 'RCP-1' OR epic_id = 'RCP-1')",
     )
     .run();
+  d.sql
+    .prepare(
+      "DELETE FROM links WHERE type = 'blocks' AND to_id IN (SELECT id FROM items WHERE id = 'RCP-1' OR epic_id = 'RCP-1')",
+    )
+    .run();
   const members = "item_id IN (SELECT id FROM items WHERE id = 'RCP-1' OR epic_id = 'RCP-1')";
   d.sql.prepare(`UPDATE runs SET state = 'finished' WHERE ${members}`).run();
   d.sql.prepare(`UPDATE packets SET state = 'withdrawn' WHERE ${members}`).run();
@@ -102,6 +107,66 @@ function statusTransition(id: string, oldStatus: string, newStatus: string) {
 }
 
 describe('DKT-406 stalled chains', () => {
+  it.each(['direct', 'derived'] as const)(
+    'flags only the unblocked end of a %s three-epic chain',
+    (edge) => {
+      const first = item('First epic', 'Epic');
+      const middle = item('Middle epic', 'Epic');
+      const last = item('Last epic', 'Epic');
+      let firstTicket: string | undefined;
+      if (edge === 'direct') {
+        blocks(first, middle);
+        blocks(middle, last);
+      } else {
+        const sourceTicket = item('Chain ticket 1', 'Task', first);
+        const middleTicket = item('Chain ticket 2', 'Task', middle);
+        const lastTicket = item('Chain ticket 3', 'Task', last);
+        firstTicket = sourceTicket;
+        blocks(sourceTicket, middleTicket);
+        blocks(middleTicket, lastTicket);
+      }
+      const states = new Map(
+        [first, middle, last].map((id) => [
+          id,
+          { phase: 'build', next_owner: 'implementer', next_action: 'Resume work' } as never,
+        ]),
+      );
+      const flags = (ids = [first, middle, last]) =>
+        stalledEpics(
+          d.server.runtime.db,
+          d.server.runtime.config,
+          d.clock.now().toISOString(),
+          ids,
+          undefined,
+          states,
+        );
+      expect([...flags().keys()]).toEqual([first]);
+      expect([...flags([middle]).keys()]).toEqual([]); // Roadmap can request only B.
+
+      const now = d.clock.now().toISOString();
+      d.sql
+        .prepare(
+          `INSERT INTO runs (id,item_id,client,is_lead,state,last_signal_at,last_signal_kind,
+             lease_expires_at,created_at,updated_at)
+           VALUES (?,?, 'fixture',1,'open',?,'report',?,?,?)`,
+        )
+        .run(
+          'run_chain_holder',
+          first,
+          now,
+          new Date(d.clock.now().getTime() + 60_000).toISOString(),
+          now,
+          now,
+        );
+      expect([...flags().keys()]).toEqual([]);
+
+      d.sql.prepare("UPDATE runs SET state = 'finished' WHERE id = 'run_chain_holder'").run();
+      forceStatus(d, first, 'done');
+      if (firstTicket) forceStatus(d, firstTicket, 'done');
+      expect([...flags().keys()]).toEqual([middle]);
+    },
+  );
+
   it('flags an unheld direct epic blocker and clears when its next step gets a run or an ask', async () => {
     const first = await seededStall('direct');
     expect(stalled(first)).toMatch(/^Stalled: holds up 1 epic; /);
@@ -365,18 +430,7 @@ describe('DKT-406 stalled chains', () => {
   });
 
   it('keeps a stalled chain out of legacy problem arrays while retaining the handled signal', async () => {
-    await d.cleanup();
-    d = startDomain({ seed: true });
-    const first = 'RCP-1';
-    const second = 'DOC-10';
-    blocks(first, second);
-    d.sql.prepare('UPDATE items SET producer = ? WHERE id = ?').run('fixture-producer', first);
-    const members = "item_id IN (SELECT id FROM items WHERE id = 'RCP-1' OR epic_id = 'RCP-1')";
-    d.sql.prepare(`UPDATE runs SET state = 'finished' WHERE ${members}`).run();
-    d.sql.prepare(`UPDATE packets SET state = 'withdrawn' WHERE ${members}`).run();
-    d.sql
-      .prepare(`UPDATE questions SET withdrawn_at = ? WHERE ${members} AND answered_at IS NULL`)
-      .run(d.clock.now().toISOString());
+    const first = await seededStall('direct');
 
     const workResponse = await d.server.request('/api/work?scope=RCP&level=epics');
     expect(workResponse.status).toBe(200);

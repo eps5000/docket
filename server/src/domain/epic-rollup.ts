@@ -56,7 +56,11 @@ export function stalledEpics(
     ),
   ];
   if (!targetIds.length) return result;
-  const targets = new Set(
+  // Include incoming sources even when the requested epics are a Roadmap page.
+  const blockerIds = edges
+    .filter((edge) => !edge.cleared && wanted.has(edge.to))
+    .map((edge) => edge.from);
+  const openEpics = new Set(
     (
       db.sqlite
         .prepare(
@@ -64,12 +68,18 @@ export function stalledEpics(
       AND status NOT IN ('done', 'canceled')
       AND id IN (SELECT value FROM json_each(?))`,
         )
-        .all(JSON.stringify(targetIds)) as { id: string }[]
+        .all(JSON.stringify([...new Set([...targetIds, ...blockerIds])])) as { id: string }[]
     ).map((row) => row.id),
+  );
+  const blocked = new Set(
+    edges
+      .filter((edge) => !edge.cleared && wanted.has(edge.to) && openEpics.has(edge.from))
+      .map((edge) => edge.to),
   );
   const holds = new Map<string, Set<string>>();
   for (const edge of edges) {
-    if (edge.cleared || !wanted.has(edge.from) || !targets.has(edge.to)) continue;
+    if (edge.cleared || !wanted.has(edge.from) || blocked.has(edge.from) || !openEpics.has(edge.to))
+      continue;
     const group = holds.get(edge.from) ?? new Set<string>();
     group.add(edge.to);
     holds.set(edge.from, group);
@@ -162,7 +172,7 @@ export function stalledEpics(
       own(askOwners, id, id);
     }
     for (const edge of edges) {
-      if (!result.has(edge.from) || edge.cleared || !targets.has(edge.to)) continue;
+      if (!result.has(edge.from) || edge.cleared || !openEpics.has(edge.to)) continue;
       own(statusOwners, edge.from, edge.from);
       own(statusOwners, edge.to, edge.from);
       if (edge.derived) {
