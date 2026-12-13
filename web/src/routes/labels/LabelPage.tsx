@@ -120,15 +120,19 @@ function LabelDecisions({ project, name }: { project: string; name: string }) {
 
   const loadMore = async () => {
     const previousCount = records?.length ?? 0;
+    const trigger = document.activeElement;
+    const shouldMoveFocus = () =>
+      document.activeElement === trigger || document.activeElement === document.body;
     const result = await fetchNextPage();
     if (result.isFetchNextPageError) return;
     const pages = result.data?.pages;
     if (!pages) return;
     const section = () => document.querySelector<HTMLElement>('section[data-section="decisions"]');
     if (pages.at(-1)?.next_cursor) {
-      requestAnimationFrame(() =>
-        section()?.querySelector<HTMLButtonElement>('[data-decision-load-more]')?.focus(),
-      );
+      requestAnimationFrame(() => {
+        if (shouldMoveFocus())
+          section()?.querySelector<HTMLButtonElement>('[data-decision-load-more]')?.focus();
+      });
       return;
     }
     if (focus && pages.some((page) => page.items.some((record) => record.id === focus))) return;
@@ -137,6 +141,7 @@ function LabelDecisions({ project, name }: { project: string; name: string }) {
       .slice(previousCount)
       .map((record) => record.id);
     requestAnimationFrame(() => {
+      if (!shouldMoveFocus()) return;
       const container = section();
       const visibleRows = Array.from(
         container?.querySelectorAll<HTMLElement>('[data-decision]') ?? [],

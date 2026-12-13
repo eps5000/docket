@@ -219,6 +219,26 @@ describe('label page decisions', () => {
     expect(screen.queryByRole('button', { name: 'Load more decisions' })).toBeNull();
   });
 
+  it.each([false, true])(
+    'keeps focus in a decision form when a pending page arrives (more pages: %s)',
+    async (hasExtraPage) => {
+      extraPage = hasExtraPage;
+      pausePage2 = true;
+      const user = userEvent.setup();
+      renderAt('/labels/RCP/launch');
+      await screen.findByText('Decision 25');
+      await user.click(screen.getByRole('button', { name: 'Load more decisions' }));
+      await user.click(screen.getByRole('button', { name: '+ Record a decision' }));
+      const title = screen.getByRole('textbox', { name: /Title/ });
+      await user.type(title, 'Draft title');
+      expect(document.activeElement).toBe(title);
+      releasePage2?.();
+      await screen.findByText('Decision 30');
+      expect(document.activeElement).toBe(title);
+      expect(title).toHaveProperty('value', 'Draft title');
+    },
+  );
+
   it('labels partial inactive and empty active lists as shown, not complete totals', async () => {
     pageDecisions = decisions.map((record) => ({ ...record, status: 'withdrawn' }));
     renderAt('/labels/RCP/launch');
