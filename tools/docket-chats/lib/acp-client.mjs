@@ -5,6 +5,7 @@ import { dirname, join } from 'node:path';
 import { existsSync } from 'node:fs';
 import { promisify } from 'node:util';
 import { client, methods, ndJsonStream, PROTOCOL_VERSION } from '../vendor/acp-sdk.mjs';
+import { nodeRequirementReason } from './node-requirement.mjs';
 
 const execFileAsync = promisify(execFile);
 
@@ -40,6 +41,35 @@ async function taskkillTree(pid) {
   });
 }
 
+function startupReason(config, stderr) {
+  const requirement = nodeRequirementReason(config, process.versions.node, stderr);
+  if (requirement) return requirement;
+  if (/\b(?:EBADENGINE|unsupported engine|needs? (?:a newer )?node)\b/i.test(stderr))
+    return 'needs a newer Node';
+  if (
+    /\b(?:MODULE_NOT_FOUND|ERR_MODULE_NOT_FOUND|ENOENT)\b|npm error.*(?:cache|install)/i.test(
+      stderr,
+    )
+  )
+    return 'the npx install is incomplete: clear its npm cache entry';
+  const lines = stderr
+    .replace(/\x1b\[[0-9;]*m/g, '')
+    .split(/\r?\n/)
+    .map((line) => line.trim());
+  for (const line of lines.reverse()) {
+    if (!line || /^(?:at |npm (?:error|warn|notice)|node\.js v)/i.test(line)) continue;
+    if (line.length > 160 || !/^[\p{L}\p{N} .,;:!?()'_-]+$/u.test(line)) continue;
+    if (
+      /\b(?:token|secret|password|credential|api.?key|bearer)\b|\b\d{9,}\b|[a-z0-9]{24,}/i.test(
+        line,
+      )
+    )
+      continue;
+    return line;
+  }
+  return 'Agent could not start';
+}
+
 async function waitForExit(exited, ms) {
   let timer;
   const timed = new Promise((done) => {
@@ -68,8 +98,13 @@ export async function closeAgentProcess(connection, child, options = {}) {
       await killTree(child.pid);
     } catch {
       if (child.exitCode !== null || child.signalCode !== null) return;
-      if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
-      throw new Error('Agent process tree could not be stopped');
+      try {
+        await killTree(child.pid);
+      } catch {
+        if (child.exitCode !== null || child.signalCode !== null) return;
+        child.kill('SIGKILL');
+        throw new Error('Agent process tree could not be stopped');
+      }
     }
   } else {
     try {
@@ -88,19 +123,35 @@ export async function closeAgentProcess(connection, child, options = {}) {
 }
 
 export async function startAgent(config, cwd, onUpdate, permissionPolicy = () => false) {
-  const launch = resolveAgentCommand(config);
+  const nodeReason = nodeRequirementReason(config);
+  if (nodeReason) throw Object.assign(new Error(nodeReason), { startReason: nodeReason });
+  let launch;
+  try {
+    launch = resolveAgentCommand(config);
+  } catch {
+    throw Object.assign(new Error('npx is unavailable beside Node'), {
+      startReason: 'npx is unavailable beside Node',
+    });
+  }
   const child = spawn(launch.command, launch.args, {
     cwd,
     env: { ...process.env, ...(config.env || {}) },
-    stdio: ['pipe', 'pipe', 'ignore'],
+    stdio: ['pipe', 'pipe', 'pipe'],
     windowsHide: true,
     detached: process.platform !== 'win32',
+  });
+  let stderr = '';
+  child.stderr.setEncoding('utf8');
+  child.stderr.on('data', (chunk) => {
+    stderr = (stderr + chunk).slice(-8192);
   });
   await new Promise((resolve, reject) => {
     child.once('spawn', resolve);
     child.once('error', reject);
-  }).catch(() => {
-    throw new Error('Agent could not start');
+  }).catch((error) => {
+    const reason =
+      error?.code === 'ENOENT' ? 'Agent command was not found' : 'Agent could not start';
+    throw Object.assign(new Error(reason), { startReason: reason });
   });
   const app = client({ name: 'docket-chats' });
   app.onNotification(methods.client.session.update, ({ params }) => {
@@ -137,7 +188,9 @@ export async function startAgent(config, cwd, onUpdate, permissionPolicy = () =>
     } catch {
       /* retain the initialize failure */
     }
-    throw error;
+    const failure = error instanceof Error ? error : new Error('Agent could not initialize');
+    failure.startReason = startupReason(config, stderr);
+    throw failure;
   }
   return {
     capabilities: init.agentCapabilities || {},
