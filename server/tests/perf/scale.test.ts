@@ -40,6 +40,7 @@ const RUNS_PER_CALL = 30;
 let h: ContractHarness;
 let cookie = '';
 let csrf = '';
+let canonicalFixtureSettled = false;
 const rows: {
   kind: 'owner' | 'agent';
   name: string;
@@ -249,8 +250,12 @@ function settleCanonicalFixture(): void {
     passes++;
   } while (moves > 0 && passes < 5);
   expect(moves, 'canonical fixture reconciliation converges').toBe(0);
-  expect(totalMoves, 'settled fixture has real status moves').toBeGreaterThan(1_000);
+  if (!canonicalFixtureSettled) {
+    expect(totalMoves, 'settled fixture has real status moves').toBeGreaterThan(1_000);
+  }
 
+  // Reconciliation appends real status events. Remove only synthetic filler
+  // events so the retained fixture still has exactly 100,000 event rows.
   const excess = count('events') - EVENTS;
   if (excess > 0) {
     sql()
@@ -263,6 +268,7 @@ function settleCanonicalFixture(): void {
       .run(excess);
   }
   expect(count('events')).toBe(EVENTS);
+  canonicalFixtureSettled = true;
   console.log(`Settled canonical fixture in ${passes} passes, ${totalMoves} status moves`);
 }
 
@@ -308,6 +314,7 @@ afterAll(async () => {
   // DOCKET_PERF_KEEP=<dir>: keep the data set, to time the screens in a browser against it.
   const keep = process.env.DOCKET_PERF_KEEP;
   if (keep && h) {
+    settleCanonicalFixture();
     mkdirSync(keep, { recursive: true });
     sql().prepare('VACUUM INTO ?').run(join(keep, 'docket.db'));
     const paths = h.server.runtime.config.paths;
