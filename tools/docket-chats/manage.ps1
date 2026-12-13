@@ -121,7 +121,14 @@ function Invoke-Manage {
         throw 'A task with this name is not this runner; nothing was changed.'
       }
       if ($existing.Count -eq 1 -and $existing[0].State -in @('Running','Queued')) {
-        throw 'Stop the runner before reinstalling; nothing was changed.'
+        Stop-ScheduledTask -TaskName $TaskName -TaskPath '\' -ErrorAction Stop
+        $stopped = $false
+        for ($attempt = 0; $attempt -lt 20; $attempt++) {
+          $current = @(Get-Task $TaskName)
+          if ($current.Count -eq 1 -and $current[0].State -notin @('Running','Queued')) { $stopped = $true; break }
+          Start-Sleep -Milliseconds 250
+        }
+        if (-not $stopped) { throw 'Task did not stop; check Task Scheduler and retry Install.' }
       }
       if ($defaultConfig) { $Config = Use-DefaultConfig $paths }
       Copy-Known $paths
@@ -134,7 +141,15 @@ function Invoke-Manage {
       $registered = @(Get-Task $TaskName)
       if ($registered.Count -ne 1) { throw 'Task registration could not be verified.' }
       if (-not (Test-OwnedTask $registered[0] $paths)) { throw 'Task action could not be verified.' }
-      Write-Output "PROVEN: installed $($paths.App) and registered $TaskName; not started."
+      Start-ScheduledTask -TaskName $TaskName -TaskPath '\' -ErrorAction Stop
+      $running = $false
+      for ($attempt = 0; $attempt -lt 20; $attempt++) {
+        $current = @(Get-Task $TaskName)
+        if ($current.Count -eq 1 -and $current[0].State -eq 'Running') { $running = $true; break }
+        Start-Sleep -Milliseconds 250
+      }
+      if (-not $running) { throw 'Task did not reach Running; check Task Scheduler history and run -Action Verify.' }
+      Write-Output "PROVEN: installed $($paths.App) and started $TaskName; task Running."
       return 0
     }
     if ($Action -eq 'Remove') {

@@ -58,15 +58,28 @@ Assert-Events @('stop', 'register', 'start')
 $script:events.Clear()
 $script:task.Actions = @([pscustomobject]@{ WorkingDirectory = 'C:\unrelated'; Arguments = '-File "C:\unrelated\launch.ps1"' })
 $sentinel = Get-Content -LiteralPath $installedReadme -Raw
+$originalError = [Console]::Error
+$capturedError = [IO.StringWriter]::new()
+[Console]::SetError($capturedError)
 $result = @(Invoke-Manage)
+[Console]::SetError($originalError)
 if ($result[-1] -ne 1 -or ($script:events.Count -ne 0) -or (Get-Content -LiteralPath $installedReadme -Raw) -ne $sentinel) {
   throw 'Unrelated same-name task was changed.'
+}
+if ($capturedError.ToString().Trim() -ne 'FAILED: A task with this name is not this runner; nothing was changed.') {
+  throw 'Unrelated task refusal was not one plain result line.'
 }
 
 $script:task = $null
 $script:events.Clear()
 $script:leaveReady = $true
+$capturedError = [IO.StringWriter]::new()
+[Console]::SetError($capturedError)
 $result = @(Invoke-Manage)
+[Console]::SetError($originalError)
 if ($result[-1] -ne 1 -or $script:task.State -ne 'Ready') { throw 'A start that stayed Ready did not fail.' }
+if ($capturedError.ToString().Trim() -ne 'FAILED: Task did not reach Running; check Task Scheduler history and run -Action Verify.') {
+  throw 'Start failure was not one plain actionable result line.'
+}
 Assert-Events @('register', 'start')
 Write-Output 'PROVEN: install, reinstall, ownership and start failure with fake task scheduler.'

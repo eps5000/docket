@@ -7,9 +7,13 @@ import { spawnSync } from 'node:child_process';
 
 test('Install starts and confirms the owned chat runner task', async (t) => {
   const powershell = ['powershell', 'pwsh'].find((command) => {
-    const probe = spawnSync(command, ['-NoProfile', '-Command', '$PSVersionTable.PSVersion.Major'], {
-      encoding: 'utf8',
-    });
+    const probe = spawnSync(
+      command,
+      ['-NoProfile', '-Command', '$PSVersionTable.PSVersion.Major'],
+      {
+        encoding: 'utf8',
+      },
+    );
     return !probe.error || probe.error.code !== 'ENOENT';
   });
   if (!powershell) return t.skip('PowerShell is absent');
