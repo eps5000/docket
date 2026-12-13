@@ -718,7 +718,7 @@ test('a failed message read keeps the wake pending when the worker parks again',
   h.setRunState('parked');
   await h.loop.heartbeat();
   const saved = JSON.parse(await readFile(join(h.root, 'workers', 'state.json'), 'utf8'));
-  assert.equal(saved.claims[0].wakePending, true);
+  assert.equal(saved.claims[0].messageReadPending, true);
   h.setRunState('open');
   await h.loop.heartbeat();
   await h.loop.waitForTurns();
@@ -794,6 +794,7 @@ test('a paused message read preserves both messages when the run parks during th
   await h.loop.heartbeat();
   releaseRead();
   await h.loop.waitForTurns();
+  await h.restart();
   h.setRunState('open');
   await h.loop.heartbeat();
   await h.loop.waitForTurns();
@@ -803,6 +804,10 @@ test('a paused message read preserves both messages when the run parks during th
       prompts.filter((event) => JSON.stringify(event.prompt || []).includes(body)).length,
       1,
     );
+  assert.deepEqual(
+    h.messages.map((message) => message.state),
+    ['delivered', 'delivered'],
+  );
   assert.equal(h.machineCalls.filter((call) => call.method === 'start').length, 3);
 });
 
@@ -838,6 +843,10 @@ test('a park between two queued messages preserves the second without repeating 
       prompts.filter((event) => JSON.stringify(event.prompt || []).includes(body)).length,
       1,
     );
+  assert.deepEqual(
+    h.messages.map((message) => message.state),
+    ['delivered', 'delivered'],
+  );
   assert.equal(h.machineCalls.filter((call) => call.method === 'start').length, 3);
 });
 
@@ -852,6 +861,23 @@ test('a failed read on a resume-only wake does not restart a parked worker again
   await h.loop.heartbeat();
   await h.loop.waitForTurns();
   h.setRunState('parked');
+  await h.loop.heartbeat();
+  await h.loop.heartbeat();
+  assert.equal(h.machineCalls.filter((call) => call.method === 'start').length, 2);
+});
+
+test('an owner stop cancels a pending message-read retry', async (t) => {
+  const h = await harness(t);
+  await h.loop.dispatchOnce();
+  await h.loop.waitForTurns();
+  h.setRunState('parked');
+  await h.loop.heartbeat();
+  h.queueMessage('msg_stopped', 'Do not restart after stop');
+  h.failNextMessageRead();
+  h.wake();
+  await h.loop.heartbeat();
+  await h.loop.waitForTurns();
+  h.stop();
   await h.loop.heartbeat();
   await h.loop.heartbeat();
   assert.equal(h.machineCalls.filter((call) => call.method === 'start').length, 2);

@@ -58,6 +58,8 @@ export function createDispatchLoop(options) {
       mcpSessionId: entry.mcpSessionId || null,
       status: entry.status,
       messageReceipts: entry.messageReceipts || [],
+      pendingWakeMessages: entry.pendingWakeMessages || [],
+      messageReadPending: Boolean(entry.messageReadPending),
       wakePending: Boolean(entry.wakePending),
       pendingEnd: entry.pendingEnd || null,
     });
@@ -112,7 +114,30 @@ export function createDispatchLoop(options) {
     const ids = new Set(entry.messageReceipts || []);
     for (const message of messages) ids.add(message.id);
     entry.messageReceipts = [...ids];
+    entry.pendingWakeMessages = (entry.pendingWakeMessages || []).filter(
+      (message) => !ids.has(message.id),
+    );
+    entry.wakePending = entry.pendingWakeMessages.length > 0;
     persist(entry);
+  }
+  function rememberWakeMessages(entry, fetched) {
+    if (entry.wakePending || entry.messageReadPending || entry.pendingWakeMessages?.length) {
+      const prompted = new Set(entry.messageReceipts || []);
+      const pending = new Map(
+        (entry.pendingWakeMessages || []).map((message) => [message.id, message]),
+      );
+      for (const message of fetched)
+        if (!prompted.has(message.id)) pending.set(message.id, message);
+      entry.pendingWakeMessages = [...pending.values()];
+      entry.wakePending = pending.size > 0;
+      entry.messageReadPending = false;
+      persist(entry);
+    }
+    const messages = new Map(
+      (entry.pendingWakeMessages || []).map((message) => [message.id, message]),
+    );
+    for (const message of fetched) messages.set(message.id, message);
+    return [...messages.values()];
   }
   async function deliverQueued(entry) {
     if (
@@ -125,11 +150,7 @@ export function createDispatchLoop(options) {
       return;
     entry.delivering = true;
     try {
-      const messages = await queuedMessages(entry);
-      if (entry.wakePending) {
-        entry.wakePending = false;
-        persist(entry);
-      }
+      const messages = rememberWakeMessages(entry, await queuedMessages(entry));
       for (const message of messages) {
         if (!entry.agent || !entry.agent.alive() || entry.pendingEnd) break;
         if ((entry.messageReceipts || []).includes(message.id)) {
@@ -380,13 +401,21 @@ export function createDispatchLoop(options) {
     );
     await reportState(entry, 'working', 'Agent started');
     let messageReadFailed = false;
-    const pending = resuming
+    const fetched = resuming
       ? await queuedMessages(entry).catch(() => {
           log('worker message read pending');
           messageReadFailed = true;
           return [];
         })
       : [];
+    if (messageReadFailed) {
+      entry.messageReadPending = true;
+      entry.wakePending = Boolean(entry.pendingWakeMessages?.length);
+      persist(entry);
+    }
+    const pending = messageReadFailed
+      ? entry.pendingWakeMessages || []
+      : rememberWakeMessages(entry, fetched);
     const newMessages = pending.filter(
       (message) => !(entry.messageReceipts || []).includes(message.id),
     );
@@ -412,7 +441,6 @@ export function createDispatchLoop(options) {
     log('worker started');
     entry.starting = false;
     entry.status = 'working';
-    entry.wakePending = messageReadFailed;
     persist(entry);
   }
   async function dispatchOnce() {
@@ -466,6 +494,8 @@ export function createDispatchLoop(options) {
       lastOutputAt: null,
       status: 'starting',
       messageReceipts: [],
+      pendingWakeMessages: [],
+      messageReadPending: false,
     };
     persist(entry);
     active.set(entry.id, entry);
@@ -539,8 +569,10 @@ export function createDispatchLoop(options) {
             if (observed === 'parked') entry.status = 'parked';
           }
           // A heartbeat may have saved a wake while this claim was in flight.
-          entry.wakePending =
-            state.claims().find((claim) => claim.id === entry.id)?.wakePending ?? entry.wakePending;
+          const latest = state.claims().find((claim) => claim.id === entry.id);
+          entry.wakePending = latest?.wakePending ?? entry.wakePending;
+          entry.messageReadPending = latest?.messageReadPending ?? entry.messageReadPending;
+          entry.pendingWakeMessages = latest?.pendingWakeMessages ?? entry.pendingWakeMessages;
           active.set(entry.id, entry);
           persist(entry);
           if (entry.status === 'claiming') {
@@ -657,6 +689,8 @@ export function createDispatchLoop(options) {
             if (entry.agent) await teardown(entry, 'stopped');
             entry.status = 'parked';
             entry.wakePending = false;
+            entry.messageReadPending = false;
+            entry.pendingWakeMessages = [];
             persist(entry);
           }
         } else if (
@@ -675,7 +709,16 @@ export function createDispatchLoop(options) {
       state.clearPendingHeartbeat();
     }
     for (const entry of [...active.values()]) {
-      if (!entry.wakePending || awakened.has(entry.id) || entry.agent || entry.starting) continue;
+      if (awakened.has(entry.id) || entry.agent || entry.starting) continue;
+      if (entry.messageReadPending && !entry.wakePending) {
+        try {
+          rememberWakeMessages(entry, await queuedMessages(entry));
+        } catch {
+          log('worker message read pending');
+          continue;
+        }
+      }
+      if (!entry.wakePending) continue;
       try {
         const observed = await runState(entry);
         if (terminal.has(observed))
