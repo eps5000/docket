@@ -251,6 +251,8 @@ export function createRunner(options) {
     let promptRequest;
     let usage = null;
     let sessionId = null;
+    let accumulatedCost = 0;
+    let costReported = false;
     let step = 'project_settings';
     function noteError(category) {
       turnError ??= category;
@@ -259,6 +261,19 @@ export function createRunner(options) {
       abandoned = true;
       noteError(error.code === 'lease_lost' ? 'lease_lost' : 'retry_exhausted');
       abortPrompt?.(error);
+    }
+    function chargeAttemptCost() {
+      const cost = usage?.cost;
+      if (cost?.currency !== 'USD' || !Number.isFinite(cost.amount) || cost.amount < 0) return;
+      if (!sessionState[turn.chat_id]) return;
+      const previousCost = sessionState[turn.chat_id]?.cost;
+      const rawDelta = cost.amount - (previousCost?.currency === 'USD' ? previousCost.amount : 0);
+      const delta = rawDelta < 0 ? cost.amount : rawDelta;
+      if (!Number.isFinite(delta) || delta < 0) return;
+      accumulatedCost += delta;
+      costReported = true;
+      sessionState[turn.chat_id].cost = cost;
+      saveState();
     }
     function enqueue(value) {
       if (outputFailure) return;
@@ -438,6 +453,13 @@ export function createRunner(options) {
             cwd,
             tempDir,
           };
+          if (
+            config.cost_resets_on_process_start === true &&
+            sessionState[turn.chat_id]?.agent === agentName
+          ) {
+            sessionState[turn.chat_id].cost = null;
+            saveState();
+          }
           active.set(turn.chat_id, entry);
         }
         entry.policy.access = turn.access === 'full' ? 'full' : 'read';
@@ -603,18 +625,7 @@ export function createRunner(options) {
           enqueue({ kind: 'line', text: MANUAL_SWITCH_LINE });
         }
         entry.lastUsed = clock.now();
-        const cost = usage?.cost;
-        if (cost && cost.currency === 'USD') {
-          const previousCost = sessionState[turn.chat_id]?.cost;
-          const rawDelta =
-            cost.amount - (previousCost?.currency === 'USD' ? previousCost.amount : 0);
-          const delta = rawDelta < 0 ? cost.amount : rawDelta;
-          if (Number.isFinite(delta) && delta >= 0) {
-            usage = { ...usage, cost_usd: delta };
-            sessionState[turn.chat_id].cost = cost;
-            saveState();
-          }
-        }
+        chargeAttemptCost();
         step = 'hosted_runs';
         for (const runId of (await entry.bridge.hostedRuns?.()) || []) {
           hosted.set(runId, {
@@ -647,6 +658,8 @@ export function createRunner(options) {
         }
         const reset = usageLimit(error, clock.now());
         if (reset) {
+          chargeAttemptCost();
+          usage = null;
           limitedAgents.set(agentName, reset);
           if (entry) {
             entry.updates.current = null;
@@ -710,6 +723,7 @@ export function createRunner(options) {
       enqueue({ kind: 'line', text: `Waiting for usage reset at ${limited.reset_at}.\n` });
     }
     await outputChain;
+    if (costReported) usage = { ...(usage ?? {}), cost_usd: accumulatedCost };
     if (abandoned) {
       if (entry) await closeEntry(turn.chat_id, entry);
       log(`turn ${turn.id}: ${turnError} interrupted`);
