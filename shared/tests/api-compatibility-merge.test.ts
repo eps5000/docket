@@ -91,5 +91,38 @@ it('requires a reason at the existing version and accepts a bump for an incompat
     `${entry} needs a compatible reason or version bump`,
   );
   write(repo, entry, JSON.stringify({ version: 2, sources: ['api/a.ts'] }));
+  git(repo, 'add', '.');
+  git(repo, 'commit', '--amend', '--no-edit', '-q');
   expect(verifyCompatibilityChanges(repo, base)).toEqual([]);
+});
+
+it('does not let one entry cover an unrelated concurrent edit to the same source', () => {
+  const { repo } = fixture();
+  const source = 'shared/src/api/a.ts';
+  const original = 'export const a = 0;\n\n\n\n\nexport const a2 = 0;\n';
+  write(repo, source, original);
+  git(repo, 'add', '.');
+  git(repo, 'commit', '-qm', 'two independent declarations');
+  const base = git(repo, 'rev-parse', 'HEAD');
+
+  git(repo, 'checkout', '-qb', 'classified', base);
+  write(repo, source, original.replace('a = 0', 'a = 1'));
+  write(
+    repo,
+    'shared/src/api/compatibility/classified.json',
+    JSON.stringify({ version: 1, compatible_reason: 'additive', sources: ['api/a.ts'] }),
+  );
+  git(repo, 'add', '.');
+  git(repo, 'commit', '-qm', 'classified edit');
+
+  git(repo, 'checkout', '-qb', 'unclassified-same-file', base);
+  write(repo, source, original.replace('a2 = 0', 'a2 = 1'));
+  git(repo, 'add', '.');
+  git(repo, 'commit', '-qm', 'unclassified edit');
+
+  git(repo, 'checkout', '-qb', 'merged-same-file', 'classified');
+  git(repo, 'merge', '--no-ff', '-qm', 'merge unclassified', 'unclassified-same-file');
+  expect(verifyCompatibilityChanges(repo, base)).toContain(
+    'No compatibility entry classifies api/a.ts',
+  );
 });

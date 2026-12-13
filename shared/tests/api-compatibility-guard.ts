@@ -54,34 +54,49 @@ function baseVersion(repo: string, base: string) {
 
 /** Compare this tree with its reviewed base, including committed and tracked working changes. */
 export function verifyCompatibilityChanges(repo: string, base: string): string[] {
-  const changed = git(repo, 'diff', '--name-only', base, '--').split('\n').filter(Boolean);
   const reachable = reachableSources(repo);
-  const contractChanges = changed
-    .filter((name) => name.startsWith('shared/src/'))
-    .map((name) => name.slice('shared/src/'.length))
-    .filter((name) => reachable.has(name));
-  const entryFiles = changed.filter(
-    (name) =>
-      name.startsWith('shared/src/api/compatibility/') &&
-      name.endsWith('.json') &&
-      !name.endsWith('/history.json'),
-  );
-  const version = baseVersion(repo, base);
-  const entries = entryFiles.map(
-    (name) => JSON.parse(readFileSync(join(repo, name), 'utf8')) as Entry,
-  );
   const errors: string[] = [];
-  for (const source of contractChanges) {
-    if (!entries.some((entry) => Array.isArray(entry.sources) && entry.sources.includes(source)))
-      errors.push(`No compatibility entry classifies ${source}`);
+  function check(changed: string[], version: number, read: (name: string) => string) {
+    const contractChanges = changed
+      .filter((name) => name.startsWith('shared/src/'))
+      .map((name) => name.slice('shared/src/'.length))
+      .filter((name) => reachable.has(name));
+    const entryFiles = changed.filter(
+      (name) =>
+        name.startsWith('shared/src/api/compatibility/') &&
+        name.endsWith('.json') &&
+        !name.endsWith('/history.json'),
+    );
+    const entries = entryFiles.map((name) => JSON.parse(read(name)) as Entry);
+    for (const source of contractChanges) {
+      if (!entries.some((entry) => Array.isArray(entry.sources) && entry.sources.includes(source)))
+        errors.push(`No compatibility entry classifies ${source}`);
+    }
+    for (const [index, entry] of entries.entries()) {
+      if (!Number.isInteger(entry.version) || entry.version < version)
+        errors.push(`${entryFiles[index]} has an invalid version`);
+      if (entry.version === version && !entry.compatible_reason?.trim())
+        errors.push(`${entryFiles[index]} needs a compatible reason or version bump`);
+      if (!Array.isArray(entry.sources) || entry.sources.length === 0)
+        errors.push(`${entryFiles[index]} must name the sources it classifies`);
+    }
   }
-  for (const [index, entry] of entries.entries()) {
-    if (!Number.isInteger(entry.version) || entry.version < version)
-      errors.push(`${entryFiles[index]} has an invalid version`);
-    if (entry.version === version && !entry.compatible_reason?.trim())
-      errors.push(`${entryFiles[index]} needs a compatible reason or version bump`);
-    if (!Array.isArray(entry.sources) || entry.sources.length === 0)
-      errors.push(`${entryFiles[index]} must name the sources it classifies`);
+  const commits = git(repo, 'rev-list', '--reverse', `${base}..HEAD`).split('\n').filter(Boolean);
+  for (const commit of commits) {
+    const parents = git(repo, 'rev-list', '--parents', '-n', '1', commit).split(' ');
+    if (parents.length !== 2) continue; // Branch commits classify changes; merges combine them.
+    const parent = parents[1]!;
+    check(
+      git(repo, 'diff', '--name-only', parent, commit, '--').split('\n').filter(Boolean),
+      baseVersion(repo, parent),
+      (name) => git(repo, 'show', `${commit}:${name}`),
+    );
   }
+  // Catch tracked edits before commit as well. CI checks the complete commit range above.
+  check(
+    git(repo, 'diff', '--name-only', 'HEAD', '--').split('\n').filter(Boolean),
+    baseVersion(repo, 'HEAD'),
+    (name) => readFileSync(join(repo, name), 'utf8'),
+  );
   return errors;
 }
