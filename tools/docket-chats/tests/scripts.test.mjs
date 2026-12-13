@@ -60,7 +60,9 @@ test('Windows manager copies the complete installed runtime into an isolated fol
     'app/vendor/acp-sdk.mjs',
   ])
     assert.ok((await stat(join(temp, 'docket-chats', file))).isFile(), file);
-  await import(pathToFileURL(join(temp, 'docket-chats', 'app', 'lib', 'workers', 'dispatch-loop.mjs')).href);
+  await import(
+    pathToFileURL(join(temp, 'docket-chats', 'app', 'lib', 'workers', 'dispatch-loop.mjs')).href
+  );
 });
 
 test('Windows manager lists every worker module needed by the installed runner', async () => {
