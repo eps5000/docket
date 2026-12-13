@@ -642,7 +642,13 @@ test('a slow wake launch does not block another runner heartbeat', async (t) => 
   h.wake();
   const beat = h.loop.heartbeat();
   try {
-    assert.equal(await Promise.race([beat.then(() => 'renewed'), new Promise((done) => setTimeout(() => done('blocked'), 500))]), 'renewed');
+    assert.equal(
+      await Promise.race([
+        beat.then(() => 'renewed'),
+        new Promise((done) => setTimeout(() => done('blocked'), 500)),
+      ]),
+      'renewed',
+    );
     await h.loop.heartbeat();
     assert.ok(h.calls.filter((call) => call.path === '/agent/workers/heartbeat').length >= 3);
   } finally {
@@ -852,6 +858,7 @@ test('runner restart replays its ID and claim, then wakes a parked dispatch', as
   await h.restart();
   h.wake();
   await h.loop.heartbeat();
+  await h.loop.waitForTurns();
   const claims = h.calls.filter((call) => call.path.endsWith('/claim')).map((call) => call.body);
   assert.deepEqual(claims.at(-1), originalClaim);
   assert.equal(h.bridgeCalls.filter((call) => call.name === 'claim_lead').length, 1);
@@ -911,6 +918,7 @@ test('a stale replay entry does not block another parked worker', async (t) => {
   assert.equal(h.loop.activeCount(), 1);
   h.wake();
   await h.loop.heartbeat();
+  await h.loop.waitForTurns();
   assert.equal(h.machineCalls.filter((call) => call.method === 'start').length, 2);
 });
 
@@ -922,6 +930,7 @@ test('replay reads Docket run state before ending a session that parked while ru
   assert.equal(h.calls.filter((call) => call.path.endsWith('/end')).length, 0);
   h.wake();
   await h.loop.heartbeat();
+  await h.loop.waitForTurns();
   assert.equal(h.machineCalls.filter((call) => call.method === 'start').length, 2);
 });
 
@@ -935,6 +944,7 @@ test('failed parked report is still persisted for runner restart and wake', asyn
   assert.equal(h.calls.filter((call) => call.path.endsWith('/end')).length, 0);
   h.wake();
   await h.loop.heartbeat();
+  await h.loop.waitForTurns();
   assert.equal(h.machineCalls.filter((call) => call.method === 'start').length, 2);
 });
 
@@ -946,10 +956,12 @@ test('a transient wake failure leaves the parked dispatch and run for retry', as
   h.failBrief();
   h.wake();
   await h.loop.heartbeat();
+  await h.loop.waitForTurns();
   assert.equal(h.calls.filter((call) => call.path.endsWith('/end')).length, 0);
   assert.equal(h.bridgeCalls.filter((call) => call.name === 'release_lead').length, 0);
   h.wake();
   await h.loop.heartbeat();
+  await h.loop.waitForTurns();
   assert.equal(h.machineCalls.filter((call) => call.method === 'start').length, 2);
 });
 
@@ -962,8 +974,10 @@ test('a failed session report after wake retries locally without another instruc
   h.wake();
   h.setRunState('open');
   await h.loop.heartbeat();
+  await h.loop.waitForTurns();
   assert.equal(h.calls.filter((call) => call.path.endsWith('/end')).length, 0);
   await h.loop.heartbeat();
+  await h.loop.waitForTurns();
   assert.equal(h.machineCalls.filter((call) => call.method === 'start').length, 3);
   assert.equal(h.bridgeCalls.filter((call) => call.name === 'claim_lead').length, 1);
 });
@@ -977,8 +991,10 @@ test('pending wake retry survives a runner restart', async (t) => {
   h.wake();
   h.setRunState('open');
   await h.loop.heartbeat();
+  await h.loop.waitForTurns();
   await h.restart();
   await h.loop.heartbeat();
+  await h.loop.waitForTurns();
   assert.equal(h.calls.filter((call) => call.path.endsWith('/end')).length, 0);
   assert.equal(h.machineCalls.filter((call) => call.method === 'start').length, 3);
   assert.equal(h.bridgeCalls.filter((call) => call.name === 'claim_lead').length, 1);
@@ -997,6 +1013,7 @@ test('the first wake saves retry intent before bridge rebind', async (t) => {
   const saved = JSON.parse(await readFile(join(h.root, 'workers', 'state.json'), 'utf8'));
   h.unblockNextStart();
   await waking;
+  await h.loop.waitForTurns();
   assert.equal(saved.claims[0].wakePending, true);
   const finished = JSON.parse(await readFile(join(h.root, 'workers', 'state.json'), 'utf8'));
   assert.equal(finished.claims[0].wakePending, false);
@@ -1178,6 +1195,7 @@ test('overlapping heartbeats and a wake during closing start one agent', async (
   h.unblockNextTeardown();
   await Promise.all([closing, first]);
   await Promise.all([h.loop.heartbeat(), h.loop.heartbeat()]);
+  await h.loop.waitForTurns();
   assert.equal(h.machineCalls.filter((call) => call.method === 'start').length, 2);
 });
 

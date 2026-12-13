@@ -62,6 +62,9 @@ export function createDispatchLoop(options) {
       wakePending: Boolean(entry.wakePending),
       pendingEnd: entry.pendingEnd || null,
       pendingRequeue: entry.pendingRequeue || null,
+      retainedReason: entry.retainedReason || null,
+      pendingRetainedReport: Boolean(entry.pendingRetainedReport),
+      pendingBoxReport: entry.pendingBoxReport || null,
     });
   }
 
@@ -211,20 +214,21 @@ export function createDispatchLoop(options) {
     entry.turnRunning = false;
     entry.tearingDown = (async () => {
       try {
-        await entry.adapter.teardown({
+        return await entry.adapter.teardown({
           agent,
           reason,
           machine: entry.machine,
           dispatch: entry.dispatch,
           workspace: entry.workspace,
           cwd: entry.cwd,
+          branch: entry.branch,
         });
       } finally {
         await bridge?.close();
       }
     })();
     try {
-      await entry.tearingDown;
+      return await entry.tearingDown;
     } finally {
       entry.tearingDown = null;
     }
@@ -255,9 +259,21 @@ export function createDispatchLoop(options) {
       log('worker ending state pending');
     }
     try {
-      await teardown(entry, outcome);
-    } catch {
+      const result = await teardown(entry, outcome);
+      if (result?.retainedReason) {
+        entry.retainedReason = result.retainedReason;
+        entry.pendingEnd.reason = result.retainedReason;
+        persist(entry);
+      } else entry.retainedReason = null;
+      entry.pendingBoxReport = null;
+      persist(entry);
+    } catch (error) {
       log('worker teardown failed');
+      if (error.code === 'box_report_pending') {
+        entry.pendingBoxReport = error.boxReport;
+        persist(entry);
+        throw error;
+      }
     }
     try {
       await endRequest(entry);
@@ -514,6 +530,14 @@ export function createDispatchLoop(options) {
         }
         try {
           if (saved.pendingEnd) {
+            if (saved.pendingBoxReport) {
+              await machines.box.retryDeletedReport({
+                dispatch: saved.dispatch,
+                machine: saved.machine,
+                lease: saved.lease,
+                boxReport: saved.pendingBoxReport,
+              });
+            }
             await endRequest(saved);
             state.delete(saved.id);
             continue;
@@ -557,6 +581,10 @@ export function createDispatchLoop(options) {
             turnRunning: false,
             lastOutput: '',
             lastOutputAt: null,
+            branch: saved.workspace?.branch_hint?.replace(
+              '<owner>',
+              options.workerBranchOwner || '',
+            ),
           };
           if (!entry.lease || !entry.adapter) throw new Error('Worker claim replay is incomplete');
           let observed = null;
@@ -605,30 +633,38 @@ export function createDispatchLoop(options) {
     const run = item?.item?.runs?.find((value) => (value.run_id || value.id) === entry.runId);
     return run?.run_state || run?.state || null;
   }
-  async function wake(entry, awakened) {
-    if (entry.tearingDown) await entry.tearingDown;
-    if (entry.agent || entry.starting || entry.pendingEnd) return;
+  function wake(entry, awakened) {
+    if (entry.agent || entry.starting || entry.pendingEnd) return Promise.resolve();
     entry.wakePending = true;
     entry.starting = true;
     awakened.add(entry.id);
     const starting = (async () => {
-      await reportState(entry, 'starting', 'Waking parked worker');
-      await launch(entry);
+      try {
+        if (entry.tearingDown) await entry.tearingDown;
+        if (entry.pendingRetainedReport) {
+          await reportState(entry, 'parked', entry.retainedReason);
+          entry.pendingRetainedReport = false;
+          persist(entry);
+        }
+        await reportState(entry, 'starting', 'Waking parked worker');
+        await launch(entry);
+      } catch {
+        await teardown(entry, 'wake retry').catch(() => {});
+        entry.status = 'parked';
+        entry.wakePending = true;
+        persist(entry);
+        await reportState(entry, 'parked', 'Wake retry pending').catch(() => {});
+        log('worker wake failed');
+      } finally {
+        entry.starting = false;
+      }
     })();
     starts.add(starting);
-    try {
-      await starting;
-    } catch {
-      await teardown(entry, 'wake retry').catch(() => {});
-      entry.status = 'parked';
-      entry.wakePending = true;
-      persist(entry);
-      await reportState(entry, 'parked', 'Wake retry pending').catch(() => {});
-      log('worker wake failed');
-    } finally {
-      entry.starting = false;
-      starts.delete(starting);
-    }
+    void starting.then(
+      () => starts.delete(starting),
+      () => starts.delete(starting),
+    );
+    return starting;
   }
   async function heartbeatInner() {
     if (closed) return;
@@ -694,7 +730,7 @@ export function createDispatchLoop(options) {
           !entry.starting &&
           !entry.pendingEnd
         ) {
-          await wake(entry, awakened);
+          void wake(entry, awakened);
         } else if (instruction.action === 'wake' && !entry) {
           const saved = state.claims().find((claim) => claim.id === instruction.dispatch_id);
           if (saved?.runId && !saved.pendingEnd) state.put({ ...saved, wakePending: true });
@@ -708,12 +744,21 @@ export function createDispatchLoop(options) {
         const observed = await runState(entry);
         if (terminal.has(observed))
           await end(entry, observed === 'finished' ? 'ended' : 'failed', `Run ${observed}`);
-        else await wake(entry, awakened);
+        else void wake(entry, awakened);
       } catch {
         log('worker wake retry pending');
       }
     }
     for (const entry of [...active.values()]) {
+      if (entry.pendingRetainedReport && !entry.starting) {
+        try {
+          await reportState(entry, 'parked', entry.retainedReason);
+          entry.pendingRetainedReport = false;
+          persist(entry);
+        } catch {
+          log('worker retained box reason pending');
+        }
+      }
       if (entry.pendingEnd) {
         await end(entry, entry.pendingEnd.outcome, entry.pendingEnd.reason).catch(() => {});
         continue;
@@ -729,8 +774,15 @@ export function createDispatchLoop(options) {
           } catch {
             log('worker parked state pending');
           } finally {
-            await teardown(entry, 'parked');
+            const result = await teardown(entry, 'parked');
             entry.status = 'parked';
+            if (result?.retainedReason) {
+              entry.retainedReason = result.retainedReason;
+              entry.pendingRetainedReport = true;
+              persist(entry);
+              await reportState(entry, 'parked', result.retainedReason);
+              entry.pendingRetainedReport = false;
+            } else entry.retainedReason = null;
             persist(entry);
           }
           log('worker parked');
@@ -760,6 +812,7 @@ export function createDispatchLoop(options) {
     replay,
     activeCount: () => active.size,
     async waitForTurns() {
+      await Promise.allSettled([...starts]);
       await Promise.all(
         [...active.values()].map((entry) => entry.deliveryTask || entry.prompt).filter(Boolean),
       );

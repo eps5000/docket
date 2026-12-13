@@ -137,14 +137,14 @@ beforeEach(() => {
 afterEach(async () => server.cleanup());
 
 describe('DKT-413 worker supervision', () => {
-  it('keeps a live box start past two minutes but ends one still unreachable after thirty minutes', () => {
+  it('keeps a live box start past two minutes but ends one still unreachable after forty minutes', () => {
     worker('dp_first', { state: 'starting' });
     sql().prepare("UPDATE dispatches SET run_id = NULL WHERE id = 'dp_first'").run();
     heartbeat('unreachable', 'parked');
     server.clock.advance(121_000);
     pass();
     expect(row().state).toBe('starting');
-    server.clock.advance(30 * 60_000);
+    server.clock.advance(40 * 60_000);
     pass();
     expect(row().state).toBe('lost');
   });

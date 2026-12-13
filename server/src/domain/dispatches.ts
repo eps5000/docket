@@ -415,7 +415,15 @@ export const dispatchesService = {
       stalled: ['working', 'waiting', 'parked', 'ending'],
       ending: [],
     };
-    if (before.state === next) return { dispatch: view(before) };
+    if (before.state === next) {
+      if (reason !== undefined && reason !== before.reason) {
+        w.update('dispatches', id, { reason: w.maskAgentText(reason) });
+        const after = dispatch(read(w), id);
+        changed(w, before, after, 'Runner updated worker reason');
+        return { dispatch: view(after) };
+      }
+      return { dispatch: view(before) };
+    }
     if (!allowed[before.state]?.includes(next))
       throw new ToolError('conflict', 'That worker state transition is not allowed.');
     const selected = machine(read(w), before.machine_id);

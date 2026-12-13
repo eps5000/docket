@@ -4,6 +4,9 @@ import { releaseLostWorkerLead } from './runs.js';
 import type { WriteContext } from './write.js';
 
 const LOST_GRACE_MS = 2 * 60_000;
+// Three 120 s creates can each need three 120 s partial deletes, followed by
+// thirty 15 s reach probes and setup. Bound a live start beyond that window.
+const START_GRACE_MS = 40 * 60_000;
 const STALL_MS = 30 * 60_000;
 
 type Worker = {
@@ -81,7 +84,7 @@ export function superviseWorkers(
         : worker.state_observed_at;
     if (
       (worker.process_state === 'exited' || worker.process_state === 'unreachable') &&
-      age(w.now, terminalGraceAt) >= LOST_GRACE_MS
+      age(w.now, terminalGraceAt) >= (worker.state === 'starting' ? START_GRACE_MS : LOST_GRACE_MS)
     ) {
       // Park deliberately closes a worker process without releasing its run.
       if (worker.state === 'parked' || worker.run_state === 'parked') continue;

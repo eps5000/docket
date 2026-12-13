@@ -287,8 +287,8 @@ export function createSshAdapter(config) {
         const clean=!git(['status','--porcelain']);let pushed=false;
         try{
           const branch=git(['branch','--show-current']);const head=git(['rev-parse','HEAD']);
-          const remote=git(['ls-remote','--heads','origin',branch]).split(/\\s+/)[0];
-          pushed=!!branch&&remote===head;
+          const remote=git(['ls-remote','--heads','origin']);
+          pushed=!!branch&&remote.split('\\n').some(line=>line.split(/\\s+/)[0]===head);
         }catch{}
         process.stdout.write(JSON.stringify({clean,pushed}));
       `,

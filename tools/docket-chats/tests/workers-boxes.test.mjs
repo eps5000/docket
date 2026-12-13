@@ -146,10 +146,15 @@ test('park keeps a dirty or unpushed box and tells the worker; clean pushed bran
     await f.adapter.openBridge(ctx);
     if (condition === 'dirty') f.setClean(false);
     if (condition === 'unpushed') f.setPushed(false);
-    await f.adapter.teardown({ ...ctx, reason: 'parked', cwd: '/workspaces/workers/dp_test' });
+    const result = await f.adapter.teardown({
+      ...ctx,
+      reason: 'parked',
+      cwd: '/workspaces/workers/dp_test',
+      branch: 'eps5000/test',
+    });
     assert.equal(f.boxes.has('docket-dp--test'), condition !== 'clean');
     if (condition === 'clean') assert.equal(f.events.at(-1).event, 'deleted');
-    else assert.match(f.notes.join(' '), /push/i);
+    else assert.equal(result.retainedReason, 'Box kept: unpushed work on eps5000/test');
   }
 });
 
@@ -180,7 +185,9 @@ test('a clean parked box saves its run credential for the next box', async (t) =
   await f.adapter.prepare(ctx);
   await f.adapter.openBridge(ctx);
   assert.deepEqual(f.resumed, [{ 'run.json': '{"run":"saved"}' }]);
-  await assert.rejects(readFile(join(home, 'workers', 'box-resume', 'dp_test.json')), { code: 'ENOENT' });
+  await assert.rejects(readFile(join(home, 'workers', 'box-resume', 'dp_test.json')), {
+    code: 'ENOENT',
+  });
   await f.adapter.openBridge(ctx);
   assert.equal(f.resumed.length, 1);
   assert.equal(f.commands.filter((argv) => argv[1] === 'setup').length, 2);
@@ -190,19 +197,105 @@ test('a clean parked box saves its run credential for the next box', async (t) =
 test('a failed deletion report is retried and a listed missing box frees its slot', async () => {
   const f = fixture();
   let reports = 0;
-  const adapter = createBoxAdapter({ sshAdapter: {
-    prepare: async () => '/workspaces/workers/dp_test', branchState: async () => ({ clean: true, pushed: true }), teardown: async () => {},
-  }, command: async (argv) => argv[1] === 'reach' ? '' : f.command(argv), sleep: async () => {}, report: async (event) => {
-    if (event.event === 'deleted' && ++reports <= 3) throw new Error('report unavailable');
-    f.events.push(event);
-  } });
+  const adapter = createBoxAdapter({
+    sshAdapter: {
+      prepare: async () => '/workspaces/workers/dp_test',
+      branchState: async () => ({ clean: true, pushed: true }),
+      teardown: async () => {},
+    },
+    command: async (argv) => (argv[1] === 'reach' ? '' : f.command(argv)),
+    sleep: async () => {},
+    report: async (event) => {
+      if (event.event === 'deleted' && ++reports <= 3) throw new Error('report unavailable');
+      f.events.push(event);
+    },
+  });
   const ctx = { dispatch, machine, workspace: {}, lease: 'lease' };
   await adapter.prepare(ctx);
-  await assert.rejects(adapter.teardown({ ...ctx, reason: 'ended', cwd: '/workspaces/workers/dp_test' }), /report unavailable/);
+  await assert.rejects(
+    adapter.teardown({ ...ctx, reason: 'ended', cwd: '/workspaces/workers/dp_test' }),
+    { code: 'box_report_pending' },
+  );
   assert.equal(f.boxes.size, 0);
   await adapter.prepare({ ...ctx, dispatch: { ...dispatch, box_state: 'setup' } });
   assert.ok(f.events.some((event) => event.event === 'deleted'));
   assert.equal(f.commands.filter((argv) => argv[1] === 'create').length, 2);
+});
+
+test('a successful inventory treats a vanished owned box as deleted; a failed inventory does not', async () => {
+  const f = fixture();
+  const ctx = { dispatch, machine, workspace: {}, lease: 'lease' };
+  await f.adapter.prepare(ctx);
+  f.boxes.clear();
+  await f.adapter.prepare(ctx);
+  assert.equal(f.events.filter((event) => event.event === 'deleted').length, 1);
+  assert.equal(f.commands.filter((argv) => argv[1] === 'create').length, 2);
+  const broken = createBoxAdapter({
+    sshAdapter: { prepare: async () => '/workspaces/workers/dp_test' },
+    command: async (argv) => {
+      if (argv[1] === 'list') throw new Error('provider unavailable');
+      return f.command(argv);
+    },
+    report: async (event) => f.events.push(event),
+  });
+  await assert.rejects(broken.prepare(ctx), { code: 'box_requeue' });
+  assert.equal(f.events.filter((event) => event.event === 'deleted').length, 1);
+});
+
+test('a deletion report survives a runner restart and requires a successful missing-box listing', async () => {
+  const f = fixture();
+  const ctx = { dispatch, machine, workspace: {}, lease: 'lease' };
+  let report;
+  const first = createBoxAdapter({
+    sshAdapter: {
+      prepare: async () => '/workspaces/workers/dp_test',
+      branchState: async () => ({ clean: true, pushed: true }),
+      teardown: async () => {},
+    },
+    command: async (argv) => (argv[1] === 'reach' ? '' : f.command(argv)),
+    sleep: async () => {},
+    report: async (event) => {
+      if (event.event === 'deleted') throw new Error('offline');
+    },
+  });
+  await first.prepare(ctx);
+  await assert.rejects(
+    first.teardown({ ...ctx, reason: 'ended', cwd: '/workspaces/workers/dp_test' }),
+    (error) => {
+      report = error.boxReport;
+      return error.code === 'box_report_pending';
+    },
+  );
+  const restarted = createBoxAdapter({
+    sshAdapter: {},
+    command: f.command,
+    report: async (event) => f.events.push(event),
+  });
+  await restarted.retryDeletedReport({ dispatch, machine, lease: 'lease', boxReport: report });
+  assert.equal(f.events.at(-1).event, 'deleted');
+  assert.equal(f.commands.filter((argv) => argv[1] === 'delete').length, 1);
+});
+
+test('a clean teardown closes the bridge before deleting its box', async () => {
+  const order = [];
+  const adapter = createBoxAdapter({
+    sshAdapter: {
+      prepare: async () => '/workspaces/workers/dp_test',
+      openBridge: async () => ({ close: async () => order.push('bridge close') }),
+      branchState: async () => ({ clean: true, pushed: true }),
+      teardown: async () => {},
+    },
+    command: async (argv) => {
+      if (argv[1] === 'delete') order.push('delete');
+      return argv[1] === 'list' ? '' : '';
+    },
+    report: async () => {},
+  });
+  const ctx = { dispatch, machine, workspace: {}, lease: 'lease' };
+  await adapter.prepare(ctx);
+  await adapter.openBridge(ctx);
+  await adapter.teardown({ ...ctx, reason: 'ended', cwd: '/workspaces/workers/dp_test' });
+  assert.deepEqual(order, ['bridge close', 'delete']);
 });
 
 test('a kept dirty box is reused on wake without another create or delete', async () => {
@@ -252,6 +345,19 @@ test('a restarted runner reattaches to a listed kept box without creating it aga
   assert.equal(f.commands.filter((argv) => argv[1] === 'create').length, 1);
   assert.equal(f.commands.filter((argv) => argv[1] === 'setup').length, 1);
   assert.equal(f.commands.filter((argv) => argv[1] === 'delete').length, 0);
+});
+
+test('a listed reused box never repeats setup even when the saved event is behind', async () => {
+  const f = fixture();
+  const ctx = { dispatch, machine, lease: 'lease', workspace: {} };
+  await f.adapter.prepare(ctx);
+  const restarted = createBoxAdapter({
+    sshAdapter: { prepare: async () => '/workspaces/workers/dp_test' },
+    command: f.command,
+    report: async (event) => f.events.push(event),
+  });
+  await restarted.prepare({ ...ctx, dispatch: { ...dispatch, box_state: 'created' } });
+  assert.equal(f.commands.filter((argv) => argv[1] === 'setup').length, 1);
 });
 
 test('provider reach and delete commands require the dispatch name placeholder', async () => {

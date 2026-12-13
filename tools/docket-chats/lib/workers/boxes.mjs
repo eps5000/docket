@@ -162,6 +162,7 @@ export function createBoxAdapter(config) {
     await rename(temporary, file);
   }
   async function restoreResume(entry) {
+    if (!entry.createdHere) return;
     const file = resumeFile(entry.dispatch);
     if (!file) return;
     let bytes;
@@ -177,6 +178,7 @@ export function createBoxAdapter(config) {
       machine: entry.sshMachine,
       files: JSON.parse(bytes),
     });
+    await rm(file);
   }
   const event = (entry, kind) =>
     report({
@@ -185,15 +187,39 @@ export function createBoxAdapter(config) {
       box_name: entry.name,
       provider: entry.machine.config.provider,
       event: kind,
+      ...(kind === 'deleted' ? { idempotency_key: (entry.deletedReportKey ??= randomUUID()) } : {}),
       observed_at: new Date(clock.now()).toISOString(),
       ...(kind === 'deleted'
         ? { box_hours: Math.max(0, clock.now() - entry.startedAt) / 3_600_000 }
         : {}),
     });
   async function deleteBox(entry) {
-    await command(expand(provider(entry.machine).delete, entry.name));
-    await event(entry, 'deleted');
-    live.delete(entry.dispatch.id);
+    if (!entry.deleted) {
+      try {
+        await command(expand(provider(entry.machine).delete, entry.name));
+      } catch (error) {
+        if (!missingBox(error)) throw error;
+      }
+      entry.deleted = true;
+    }
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        await event(entry, 'deleted');
+        live.delete(entry.dispatch.id);
+        return;
+      } catch (error) {
+        if (attempt === 2)
+          throw Object.assign(new Error('Box deletion report pending', { cause: error }), {
+            code: 'box_report_pending',
+            boxReport: {
+              name: entry.name,
+              startedAt: entry.startedAt,
+              reportKey: entry.deletedReportKey,
+            },
+          });
+        await sleep(1000 * (attempt + 1));
+      }
+    }
   }
   async function cleanupPartial(entry) {
     for (let attempt = 0; attempt < 3; attempt++) {
@@ -211,13 +237,34 @@ export function createBoxAdapter(config) {
     }
   }
   return {
+    async retryDeletedReport({ dispatch, machine, lease, boxReport }) {
+      if (!lease || boxReport?.name !== boxName(dispatch))
+        throw new Error('Box deletion report custody is invalid');
+      let existing;
+      try {
+        existing = listedNames(await command(provider(machine).list));
+      } catch {
+        throw new BoxRequeueError('Box provider inventory is unavailable');
+      }
+      if (existing.has(boxReport.name))
+        throw new Error('Deleted box still appears in provider inventory');
+      await deleteBox({
+        dispatch,
+        machine,
+        lease,
+        name: boxReport.name,
+        startedAt: boxReport.startedAt,
+        deletedReportKey: boxReport.reportKey,
+        deleted: true,
+      });
+    },
     async prepare({ dispatch, machine, workspace, lease }) {
       if (!lease) throw new Error('Box dispatch lease unavailable');
       const c = provider(machine);
       const name = boxName(dispatch);
       const old = live.get(dispatch.id);
       if (old && old.name !== name) throw new Error('Box dispatch name changed');
-      const entry = old || {
+      let entry = old || {
         dispatch,
         machine,
         lease,
@@ -233,14 +280,21 @@ export function createBoxAdapter(config) {
         throw new BoxRequeueError('Box provider inventory is unavailable');
       }
       const reuse = existing.has(name);
-      if (old && !reuse) throw new BoxRequeueError('Kept box is missing from provider inventory');
+      if (old && !reuse) {
+        // A successful inventory is authoritative. Finish any pending deletion
+        // report before reserving a fresh box for this dispatch.
+        old.deleted = true;
+        await deleteBox(old);
+        entry = { dispatch, machine, lease, name, sshMachine: sshMachine(machine, name) };
+      }
       if (reuse && !old && !['created', 'reachable', 'setup'].includes(dispatch.box_state))
         throw new BoxRequeueError('Existing box requires ownership review');
       if (!reuse && existing.size >= machine.slots)
         throw new BoxRequeueError('Box provider is at its slot cap');
       let made = reuse;
       if (reuse) entry.startedAt ??= Date.parse(dispatch.box_observed_at || '') || clock.now();
-      entry.setupDone ??= dispatch.box_state === 'setup';
+      entry.createdHere = !reuse;
+      entry.setupDone = reuse;
       for (let attempt = 0; attempt < 3 && !made; attempt++) {
         try {
           await command(expand(c.create, name));
@@ -306,6 +360,10 @@ export function createBoxAdapter(config) {
     async teardown(ctx) {
       const entry = live.get(ctx.dispatch.id);
       if (!entry) return;
+      if (entry.deleted) {
+        await deleteBox(entry);
+        return;
+      }
       const parked = ['parked', 'stopped'].includes(ctx.reason);
       const preserve = ['closing', 'wake retry'].includes(ctx.reason);
       let safe = true;
@@ -323,26 +381,22 @@ export function createBoxAdapter(config) {
             safe = false;
           }
         }
-        if (!safe) {
-          await entry.bridge
-            ?.call('add_note', {
-              id: entry.dispatch.item_id,
-              to: parked ? 'worker' : 'producer',
-              text: parked
-                ? 'Push the branch before the parked box can be deleted.'
-                : 'Box retained because its branch is dirty or unpushed; inspect before cleanup.',
-            })
-            .catch(() => {});
-        }
       }
       await ssh.teardown({
         ...ctx,
         machine: entry.sshMachine,
         reason: !safe ? 'parked' : parked ? 'ended' : ctx.reason,
       });
-      if (!preserve && safe) await deleteBox(entry);
+      if (!preserve && safe) {
+        await entry.bridge?.close();
+        await deleteBox(entry);
+      }
       if (!parked && !preserve && safe && resumeFile(entry.dispatch))
         await rm(resumeFile(entry.dispatch), { force: true });
+      if (!preserve && !safe)
+        return {
+          retainedReason: `Box kept: unpushed work on ${ctx.branch || ctx.workspace?.branch_hint || 'unknown branch'}`,
+        };
     },
   };
 }
