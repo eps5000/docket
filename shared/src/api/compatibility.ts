@@ -210,6 +210,12 @@ export const API_COMPATIBILITY_HISTORY: readonly {
     compatible_reason:
       'DKT-475 adds optional queued role and first agent reply metadata beside the turn trigger. Older clients ignore the fields and older turns fall back to the current chat role.',
   },
+  {
+    version: 1,
+    digest: '57bdd98c2016470494d28380de31724af0071d31e2b44cf59c3c3817240ef426',
+    compatible_reason:
+      'DKT-485 adds an optional bounded startup reason to chat runner agents. Older runners omit it and older clients ignore it; existing chat settings and selection fields retain their meaning.',
+  },
 ];
 
 export const API_COMPATIBILITY_VERSION = API_COMPATIBILITY_HISTORY.at(-1)!.version;

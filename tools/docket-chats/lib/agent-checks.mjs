@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { startAgent } from './acp-client.mjs';
+export { nodeRequirementReason } from './node-requirement.mjs';
 
 const presetsPath = fileURLToPath(new URL('../agents.json', import.meta.url));
 
@@ -17,7 +18,11 @@ export async function checkAgents(agents, cwd) {
         let signedIn = null;
         try {
           const status = await agent.authStatus();
-          signedIn = ['authenticated', 'not_required'].includes(status.state);
+          signedIn = ['authenticated', 'not_required'].includes(status.state)
+            ? true
+            : status.state === 'unauthenticated'
+              ? false
+              : null;
         } catch {
           // Older ACP agents do not implement auth/status. Empty auth methods mean
           // no sign-in is offered; otherwise keep the result explicitly unknown.
@@ -32,7 +37,7 @@ export async function checkAgents(agents, cwd) {
           version: agent.agentInfo.version || null,
           last_seen_at: new Date().toISOString(),
         };
-      } catch {
+      } catch (error) {
         return {
           name: config.name,
           ...(config.project_key ? { project_key: config.project_key } : {}),
@@ -40,6 +45,7 @@ export async function checkAgents(agents, cwd) {
           starts: false,
           signed_in: false,
           version: null,
+          reason: error.startReason || 'Agent could not start',
           last_seen_at: new Date().toISOString(),
         };
       } finally {
