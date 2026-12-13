@@ -184,10 +184,17 @@ export type ClientResult<K extends RouteId> = [RouteResult<K>] extends [never]
   ? Response
   : RouteResult<K>;
 
-export type ApiCall<K extends RouteId> = (input: RouteInput<K>) => Promise<ClientResult<K>>;
+export type ApiCall<K extends RouteId> = (
+  input: RouteInput<K>,
+  options?: { signal?: AbortSignal },
+) => Promise<ClientResult<K>>;
 
 export type ApiClient = { [K in RouteId]: ApiCall<K> } & {
-  request<K extends RouteId>(id: K, input: RouteInput<K>): Promise<ClientResult<K>>;
+  request<K extends RouteId>(
+    id: K,
+    input: RouteInput<K>,
+    options?: { signal?: AbortSignal },
+  ): Promise<ClientResult<K>>;
 };
 
 function openPageBundleId(): string | null {
@@ -223,7 +230,11 @@ export function createApiClient(opts: ApiClientOptions = {}): ApiClient {
   let bootIdentity: Pick<BootstrapResponse, 'web_bundle_id' | 'api_compatibility_version'> | null =
     null;
 
-  async function request<K extends RouteId>(id: K, input: RouteInput<K>): Promise<ClientResult<K>> {
+  async function request<K extends RouteId>(
+    id: K,
+    input: RouteInput<K>,
+    options?: { signal?: AbortSignal },
+  ): Promise<ClientResult<K>> {
     const route = API_ROUTES[id] as ApiRouteDef;
     const { params, query, body } = input as {
       params?: Record<string, unknown>;
@@ -260,6 +271,7 @@ export function createApiClient(opts: ApiClientOptions = {}): ApiClient {
       headers,
       body: payload,
       credentials: 'same-origin',
+      signal: options?.signal,
     });
 
     const serverCookieName = res.headers.get(CSRF_COOKIE_HINT_HEADER_NAME);
@@ -283,7 +295,8 @@ export function createApiClient(opts: ApiClientOptions = {}): ApiClient {
   const calls = Object.fromEntries(
     (Object.keys(API_ROUTES) as RouteId[]).map((id) => [
       id,
-      (input: RouteInput<typeof id>) => request(id, input),
+      (input: RouteInput<typeof id>, options?: { signal?: AbortSignal }) =>
+        request(id, input, options),
     ]),
   );
   return { ...calls, request } as ApiClient;

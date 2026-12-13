@@ -92,6 +92,16 @@ beforeEach(() => {
           layers: { bundled: { versions: [{ content: WORKFLOW_STARTER }] } },
         });
       }
+      if (path === '/api/agent-files/agents_block') {
+        return json(200, {
+          key: 'agents_block',
+          effective_layer: 'bundled',
+          layers: { bundled: { versions: [{ content: '# Agent instructions' }] } },
+        });
+      }
+      if (path === '/api/projects/NEW/workflow') {
+        return json(200, { project: 'NEW', content_md: '# Workflow', versions: [] });
+      }
       if (path === '/api/agent-file-proposals') {
         return json(200, {
           proposals: [
