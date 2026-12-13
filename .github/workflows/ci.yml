@@ -86,7 +86,7 @@ jobs:
         run: node --test tools/docket-chats/tests/*.test.mjs
 
       - name: SSH worker gateway with disposable sshd
-        run: node --test tools/docket-chats/tests/workers-ssh.integration.mjs
+        run: timeout 180s node --test tools/docket-chats/tests/workers-ssh.integration.mjs
 
       - name: Lint
         run: |

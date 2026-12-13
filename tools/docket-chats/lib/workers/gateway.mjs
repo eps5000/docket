@@ -43,9 +43,14 @@ function keyMatches(provided, expected) {
   return a.length === b.length && timingSafeEqual(a, b);
 }
 
-function refuse(incoming, outgoing, status) {
-  outgoing.writeHead(status, { connection: 'close' });
-  outgoing.end(() => incoming.socket.destroy());
+function refuse(socket, outgoing, status) {
+  try {
+    if (outgoing.destroyed) return socket?.destroy();
+    if (!outgoing.headersSent) outgoing.writeHead(status, { connection: 'close' });
+    outgoing.end(() => socket?.destroy());
+  } catch {
+    socket?.destroy();
+  }
 }
 
 /** Each dispatch has its own loopback listener and key. */
@@ -62,39 +67,58 @@ export function createGateway({ baseUrl }) {
   )
     throw new Error('Worker gateway needs a loopback Docket URL');
   const dispatches = new Map();
-  const handle = async (entry, incoming, outgoing) => {
+  const handle = async (entry, incoming, outgoing, socket) => {
     const supplied = incoming.headers[keyHeader];
     const path = allowed(incoming);
     if (entry.closed || !keyMatches(supplied, entry.key) || !path) {
-      refuse(incoming, outgoing, 403);
+      refuse(socket, outgoing, 403);
       return;
     }
     if (
       incoming.method !== 'POST' &&
       (incoming.headers['transfer-encoding'] || Number(incoming.headers['content-length']) > 0)
     ) {
-      refuse(incoming, outgoing, 403);
+      refuse(socket, outgoing, 403);
       return;
     }
     if (incoming.method === 'POST' && Number(incoming.headers['content-length']) > maxBodyBytes) {
-      refuse(incoming, outgoing, 413);
+      refuse(socket, outgoing, 413);
       return;
     }
     let body;
     if (incoming.method === 'POST') {
       const chunks = [];
       let size = 0;
-      try {
-        for await (const chunk of incoming) {
+      const complete = await new Promise((resolve) => {
+        const cleanup = () => {
+          incoming.off('data', onData);
+          incoming.off('end', onEnd);
+          incoming.off('error', onError);
+          incoming.off('aborted', onError);
+        };
+        const onData = (chunk) => {
           size += chunk.length;
           if (size > maxBodyBytes) {
-            refuse(incoming, outgoing, 413);
-            return;
-          }
-          chunks.push(chunk);
-        }
-      } catch {
-        refuse(incoming, outgoing, 400);
+            cleanup();
+            incoming.pause();
+            resolve(false);
+          } else chunks.push(chunk);
+        };
+        const onEnd = () => {
+          cleanup();
+          resolve(true);
+        };
+        const onError = () => {
+          cleanup();
+          resolve(null);
+        };
+        incoming.on('data', onData);
+        incoming.once('end', onEnd);
+        incoming.once('error', onError);
+        incoming.once('aborted', onError);
+      });
+      if (complete !== true) {
+        refuse(socket, outgoing, complete === false ? 413 : 400);
         return;
       }
       body = Buffer.concat(chunks);
@@ -157,7 +181,10 @@ export function createGateway({ baseUrl }) {
         key: randomBytes(32).toString('base64url'),
         closed: false,
       };
-      entry.server = createServer((incoming, outgoing) => handle(entry, incoming, outgoing));
+      entry.server = createServer((incoming, outgoing) => {
+        const socket = incoming.socket;
+        void handle(entry, incoming, outgoing, socket).catch(() => refuse(socket, outgoing, 502));
+      });
       entry.server.maxConnections = 32;
       entry.server.maxRequestsPerSocket = 1;
       entry.server.headersTimeout = 10_000;

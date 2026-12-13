@@ -25,8 +25,26 @@ async function sshd(t, options = {}) {
   await exec('docker', ['build', '-q', '-t', image, fixture], { timeout: 180_000 });
   let started = false;
   t.after(async () => {
-    if (started) await exec('docker', ['rm', '-f', name]).catch(() => {});
-    await exec('docker', ['image', 'rm', image]).catch(() => {});
+    if (started) await exec('docker', ['rm', '-f', name], { timeout: 20_000 }).catch(() => {});
+    if (process.getuid) {
+      await exec(
+        'docker',
+        [
+          'run',
+          '--rm',
+          '--mount',
+          `type=bind,source=${root},target=/workspace`,
+          '--entrypoint',
+          'chown',
+          image,
+          '-R',
+          `${process.getuid()}:${process.getgid()}`,
+          '/workspace',
+        ],
+        { timeout: 30_000 },
+      );
+    }
+    await exec('docker', ['image', 'rm', image], { timeout: 20_000 }).catch(() => {});
     await rm(root, { recursive: true, force: true });
   });
   await exec('docker', [
@@ -390,7 +408,11 @@ test('remote bridge uses the keyed gateway and removes the private run credentia
   });
   t.after(() => broken.close());
   await assert.rejects(broken.openBridge({ dispatch, machine, worktree: cwd }));
-  assert.equal(await bridge.hasCredential('run_ssh_test'), true, 'a failed wake keeps the credential');
+  assert.equal(
+    await bridge.hasCredential('run_ssh_test'),
+    true,
+    'a failed wake keeps the credential',
+  );
   const wakeBridge = await adapter.openBridge({ dispatch, machine, worktree: cwd });
   t.diagnostic('wake bridge opened');
   t.after(() => wakeBridge.close());

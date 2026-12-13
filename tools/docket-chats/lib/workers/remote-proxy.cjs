@@ -36,7 +36,7 @@ const server = createServer((incoming, outgoing) => {
   outgoing.on('close', () => forwarded.destroy());
   incoming.pipe(forwarded);
 });
-server.listen(0, '127.0.0.1', () => {
+server.listen(spec.listenPort || 0, '127.0.0.1', () => {
   process.stdout.write(JSON.stringify({ port: server.address().port }) + '\n');
 });
 process.stdin.on('end', () => {

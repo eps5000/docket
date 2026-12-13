@@ -323,6 +323,25 @@ export function createSshAdapter(config) {
     async openBridge({ dispatch, machine }) {
       const { path: remotePath } = placement(machine);
       const folder = privateDir(machine, dispatch);
+      const previous = await remoteJson(
+        config,
+        machine,
+        `
+        const fs=require('node:fs');let value=null;
+        try{value=JSON.parse(fs.readFileSync(payload.file,'utf8'));}
+        catch(error){if(error.code!=='ENOENT')throw error;}
+        process.stdout.write(JSON.stringify(value));
+      `,
+        { file: remotePath.join(folder, 'bridge.json') },
+      );
+      if (
+        previous &&
+        (!Number.isInteger(previous.proxyPort) ||
+          previous.proxyPort < 1 ||
+          previous.proxyPort > 65535 ||
+          !/^[a-f0-9]{64}$/.test(previous.proxyKey))
+      )
+        throw new Error('Saved SSH bridge URL is invalid');
       await remoteCommand(
         config,
         machine,
@@ -344,13 +363,19 @@ export function createSshAdapter(config) {
         );
         if (!Number.isInteger(forwardPort) || forwardPort < 1)
           throw new Error('Remote forward port unavailable');
-        const proxyKey = randomUUID().replace(/-/g, '') + randomUUID().replace(/-/g, '');
+        const proxyKey =
+          previous?.proxyKey || randomUUID().replace(/-/g, '') + randomUUID().replace(/-/g, '');
         await installFiles(config, machine, dispatch, {
           'remote-proxy.cjs': await readFile(join(here, 'remote-proxy.cjs'), 'utf8'),
           'remote-bridge.cjs': await readFile(join(here, 'remote-bridge.cjs'), 'utf8'),
           'mcp-stdio.cjs': await readFile(join(here, '../mcp-stdio.cjs'), 'utf8'),
           'docket-mcp.cjs': await readFile(config.bridgePath, 'utf8'),
-          'proxy.json': JSON.stringify({ forwardPort, key: gate.key, proxyKey }),
+          'proxy.json': JSON.stringify({
+            forwardPort,
+            key: gate.key,
+            proxyKey,
+            listenPort: previous?.proxyPort || 0,
+          }),
         });
         tunnel = spawn(
           'ssh',
@@ -385,7 +410,13 @@ export function createSshAdapter(config) {
             throw new Error('SSH gateway tunnel did not become ready');
           }),
         ]);
-        if (!Number.isInteger(ready.port)) throw new Error('Remote gateway port unavailable');
+        if (
+          !Number.isInteger(ready.port) ||
+          ready.port < 1 ||
+          ready.port > 65535 ||
+          (previous && ready.port !== previous.proxyPort)
+        )
+          throw new Error('Remote gateway port unavailable');
         const publicBind = await remoteJson(
           config,
           machine,
@@ -504,7 +535,23 @@ export function createSshAdapter(config) {
         tunnel?.kill();
         await gate.close();
         bridgeStates.delete(dispatch.id);
-        await removePrivate(config, machine, dispatch).catch(() => {});
+        if (previous) {
+          await remoteCommand(
+            config,
+            machine,
+            `
+            const fs=require('node:fs');const path=require('node:path');
+            const root=fs.realpathSync(payload.folder);
+            for(const name of ['proxy.json','session.json']){
+              const file=path.join(root,name);
+              if(path.dirname(file)!==root)throw Error('unsafe bridge file');
+              fs.rmSync(file,{force:true});
+            }
+            process.stdout.write('ok');
+          `,
+            { folder },
+          ).catch(() => {});
+        } else await removePrivate(config, machine, dispatch).catch(() => {});
         throw error;
       }
     },
