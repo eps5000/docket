@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { apiClient } from '../../app/queryClient';
 import { Button, ErrorState, Skeleton } from '../../components/kit';
 import { queryKeys } from '../../lib/api';
-import { handleMutationError, toastSuccess } from '../../lib/undo';
+import { handleMutationError, toastSuccess, toasts } from '../../lib/undo';
 import { ChatThread } from './ChatView';
 import './advisor.css';
 
@@ -31,7 +31,30 @@ function MemoryTab({ projectKey }: { projectKey: string }) {
     [query.data?.content_md],
   );
 
-  async function save(content: string, version: number) {
+  async function restore(content: string, version: number) {
+    try {
+      const result = await apiClient['advisorMemory.save']({
+        params: { key: projectKey },
+        body: {
+          content_md: content,
+          expected_version: version,
+          idempotency_key: crypto.randomUUID(),
+        },
+      });
+      client.setQueryData<MemoryRead>(queryKeys.advisorMemory(projectKey), result);
+      toasts.show('Memory entry restored.');
+    } catch (cause) {
+      const conflict = await handleMutationError(cause, {
+        refetch: [queryKeys.advisorMemory(projectKey)],
+      });
+      if (!conflict)
+        toasts.show(cause instanceof Error ? cause.message : 'Could not restore memory.', {
+          tone: 'error',
+        });
+    }
+  }
+
+  async function save(content: string, version: number, removedFrom?: string) {
     setSaving(true);
     setError(null);
     try {
@@ -45,7 +68,11 @@ function MemoryTab({ projectKey }: { projectKey: string }) {
       });
       client.setQueryData<MemoryRead>(queryKeys.advisorMemory(projectKey), result);
       setEditing(null);
-      toastSuccess('Memory saved.', result.mutation_id);
+      if (removedFrom !== undefined)
+        toasts.show('Memory entry removed.', {
+          onUndo: () => void restore(removedFrom, result.version_no),
+        });
+      else toastSuccess('Memory saved.', result.mutation_id);
     } catch (cause) {
       const conflict = await handleMutationError(cause, {
         refetch: [queryKeys.advisorMemory(projectKey)],
@@ -115,6 +142,7 @@ function MemoryTab({ projectKey }: { projectKey: string }) {
                     void save(
                       `${lines.filter((_, i) => i !== index).join('\n')}${lines.length > 1 ? '\n' : ''}`,
                       memory.version_no,
+                      memory.content_md,
                     )
                   }
                   disabled={saving}

@@ -674,7 +674,6 @@ const PER_ITEM: readonly QueryFamily[] = ['item', 'review', 'itemShared', 'itemG
  * count (bootstrap) and Needs you when `for_you` is true.
  */
 export function keysForChange(change: StreamChange): QueryKey[] {
-  if (change.type === 'document.added') return [queryKeys.family('item'), [ROOT, 'advisor-memory']];
   if (change.type === 'chat.updated') {
     const ids = [...new Set(change.objects.filter((o) => o.kind === 'chat').map((o) => o.id))];
     return ids.length ? ids.map((id) => queryKeys.chat(id)) : [queryKeys.family('chat')];
@@ -702,5 +701,6 @@ export function keysForChange(change: StreamChange): QueryKey[] {
       keys.push([ROOT, family]);
     }
   }
+  if (change.type === 'document.added') keys.push([ROOT, 'advisor-memory']);
   return keys;
 }
