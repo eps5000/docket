@@ -124,3 +124,42 @@ it('keeps the last runner version and seen time visible when the heartbeat is st
     screen.getByRole<HTMLInputElement>('radio', { name: 'Use Claude by default' }).disabled,
   ).toBe(true);
 });
+
+it('shows an unavailable agent startup reason on its Settings row', async () => {
+  api.settings.mockResolvedValue({
+    settings: base,
+    runner: {
+      version: '1.4',
+      last_seen_at: new Date().toISOString(),
+      agents: [
+        {
+          name: 'Codex',
+          state: 'unavailable',
+          starts: false,
+          signed_in: false,
+          reason: 'needs a newer Node',
+        },
+      ],
+    },
+  });
+  api.costs.mockResolvedValue({ weeks: [] });
+  show();
+  const row = (await screen.findByRole('row', { name: /Codex/ })) as HTMLTableRowElement;
+  expect(row.textContent).toContain('needs a newer Node');
+});
+
+it('allows an agent whose sign-in status is unknown to be selected', async () => {
+  api.settings.mockResolvedValue({
+    settings: { ...base, agent: null, fallback: [] },
+    runner: {
+      version: '1.4',
+      last_seen_at: new Date().toISOString(),
+      agents: [{ name: 'Codex', state: 'auth_unknown', starts: true, signed_in: null }],
+    },
+  });
+  api.costs.mockResolvedValue({ weeks: [] });
+  show();
+  expect(
+    (await screen.findByRole<HTMLInputElement>('radio', { name: 'Use Codex by default' })).disabled,
+  ).toBe(false);
+});

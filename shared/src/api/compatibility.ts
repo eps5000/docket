@@ -212,7 +212,13 @@ export const API_COMPATIBILITY_HISTORY: readonly {
   },
   {
     version: 1,
-    digest: 'b581a059c22ba55870a8c1d18452bf81d5fc8e5d7defa0d8f56b595a92fa4b6f',
+    digest: '57bdd98c2016470494d28380de31724af0071d31e2b44cf59c3c3817240ef426',
+    compatible_reason:
+      'DKT-485 adds an optional bounded startup reason to chat runner agents. Older runners omit it and older clients ignore it; existing chat settings and selection fields retain their meaning.',
+  },
+  {
+    version: 1,
+    digest: '188652958df72b2bc090c05a2f64652e36c9cb5559e4411d2bc2b9079cc52015',
     compatible_reason:
       'DKT-477 adds a read-only document version metadata route for standalone previews. Existing content URLs and responses keep their meaning; older clients do not call the new route.',
   },
