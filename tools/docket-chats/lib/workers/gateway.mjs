@@ -3,6 +3,7 @@ import { createServer, request as httpRequest } from 'node:http';
 import { once } from 'node:events';
 
 const keyHeader = 'x-docket-gateway-key';
+const maxBodyBytes = 1_048_576;
 const hopHeaders = new Set([
   'connection',
   'keep-alive',
@@ -21,16 +22,18 @@ function allowed(request) {
     request.url.startsWith('//') ||
     request.url.includes('#')
   )
-    return false;
+    return null;
   let url;
   try {
     url = new URL(request.url, 'http://127.0.0.1');
   } catch {
-    return false;
+    return null;
   }
   if (url.pathname === '/mcp')
-    return !url.search && ['GET', 'POST', 'DELETE'].includes(request.method);
-  return url.pathname === '/agent/changes/wait' && request.method === 'GET';
+    return !url.search && ['GET', 'POST', 'DELETE'].includes(request.method) ? url.pathname : null;
+  return url.pathname === '/agent/changes/wait' && request.method === 'GET'
+    ? url.pathname + url.search
+    : null;
 }
 
 function keyMatches(provided, expected) {
@@ -40,7 +43,12 @@ function keyMatches(provided, expected) {
   return a.length === b.length && timingSafeEqual(a, b);
 }
 
-/** A single loopback listener serves dispatches; closing a dispatch revokes only its key. */
+function refuse(incoming, outgoing, status) {
+  outgoing.writeHead(status, { connection: 'close' });
+  outgoing.end(() => incoming.socket.destroy());
+}
+
+/** Each dispatch has its own loopback listener and key. */
 export function createGateway({ baseUrl }) {
   const upstream = new URL(baseUrl);
   if (
@@ -54,41 +62,84 @@ export function createGateway({ baseUrl }) {
   )
     throw new Error('Worker gateway needs a loopback Docket URL');
   const dispatches = new Map();
-  const handle = (entry, incoming, outgoing) => {
+  const handle = async (entry, incoming, outgoing) => {
     const supplied = incoming.headers[keyHeader];
-    if (entry.closed || !keyMatches(supplied, entry.key) || !allowed(incoming)) {
-      outgoing.writeHead(403).end();
+    const path = allowed(incoming);
+    if (entry.closed || !keyMatches(supplied, entry.key) || !path) {
+      refuse(incoming, outgoing, 403);
       return;
+    }
+    if (
+      incoming.method !== 'POST' &&
+      (incoming.headers['transfer-encoding'] || Number(incoming.headers['content-length']) > 0)
+    ) {
+      refuse(incoming, outgoing, 403);
+      return;
+    }
+    if (incoming.method === 'POST' && Number(incoming.headers['content-length']) > maxBodyBytes) {
+      refuse(incoming, outgoing, 413);
+      return;
+    }
+    let body;
+    if (incoming.method === 'POST') {
+      const chunks = [];
+      let size = 0;
+      try {
+        for await (const chunk of incoming) {
+          size += chunk.length;
+          if (size > maxBodyBytes) {
+            refuse(incoming, outgoing, 413);
+            return;
+          }
+          chunks.push(chunk);
+        }
+      } catch {
+        refuse(incoming, outgoing, 400);
+        return;
+      }
+      body = Buffer.concat(chunks);
     }
     const headers = Object.fromEntries(
       Object.entries(incoming.headers).filter(
-        ([name]) => name !== keyHeader && name !== 'host' && !hopHeaders.has(name),
+        ([name]) =>
+          name !== keyHeader &&
+          name !== 'host' &&
+          name !== 'content-length' &&
+          name !== 'expect' &&
+          !hopHeaders.has(name),
       ),
     );
     headers.host = upstream.host;
+    if (body) headers['content-length'] = String(body.length);
     const forwarded = httpRequest(
       {
         hostname: upstream.hostname.replace(/^\[|\]$/g, ''),
         port: upstream.port || 80,
-        path: incoming.url,
+        path,
         method: incoming.method,
         headers,
+        agent: false,
       },
       (response) => {
         const responseHeaders = Object.fromEntries(
           Object.entries(response.headers).filter(([name]) => !hopHeaders.has(name)),
         );
+        responseHeaders.connection = 'close';
         outgoing.writeHead(response.statusCode, responseHeaders);
+        outgoing.flushHeaders();
+        response.on('close', () => {
+          if (!response.complete) outgoing.destroy();
+        });
         response.pipe(outgoing);
       },
     );
     forwarded.on('error', () => {
       if (!outgoing.headersSent) outgoing.writeHead(502);
-      outgoing.end();
+      outgoing.destroy();
     });
     incoming.on('aborted', () => forwarded.destroy());
     outgoing.on('close', () => forwarded.destroy());
-    incoming.pipe(forwarded);
+    forwarded.end(body);
   };
   const stop = async (entry) => {
     if (entry.closed) return;
@@ -107,6 +158,11 @@ export function createGateway({ baseUrl }) {
         closed: false,
       };
       entry.server = createServer((incoming, outgoing) => handle(entry, incoming, outgoing));
+      entry.server.maxConnections = 32;
+      entry.server.maxRequestsPerSocket = 1;
+      entry.server.headersTimeout = 10_000;
+      entry.server.requestTimeout = 30_000;
+      entry.server.keepAliveTimeout = 1_000;
       dispatches.set(dispatchId, entry);
       entry.server.listen(0, '127.0.0.1');
       try {

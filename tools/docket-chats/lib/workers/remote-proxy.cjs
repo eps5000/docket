@@ -7,7 +7,8 @@ const spec = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
 const server = createServer((incoming, outgoing) => {
   const prefix = '/' + spec.proxyKey;
   if (typeof incoming.url !== 'string' || !incoming.url.startsWith(prefix + '/')) {
-    outgoing.writeHead(403).end();
+    outgoing.writeHead(403, { connection: 'close' });
+    outgoing.end(() => incoming.socket.destroy());
     return;
   }
   const path = incoming.url.slice(prefix.length);
@@ -20,12 +21,16 @@ const server = createServer((incoming, outgoing) => {
     { host: '127.0.0.1', port: spec.forwardPort, path, method: incoming.method, headers },
     (response) => {
       outgoing.writeHead(response.statusCode, response.headers);
+      outgoing.flushHeaders();
+      response.on('close', () => {
+        if (!response.complete) outgoing.destroy();
+      });
       response.pipe(outgoing);
     },
   );
   forwarded.on('error', () => {
     if (!outgoing.headersSent) outgoing.writeHead(502);
-    outgoing.end();
+    outgoing.destroy();
   });
   incoming.on('aborted', () => forwarded.destroy());
   outgoing.on('close', () => forwarded.destroy());
@@ -34,4 +39,8 @@ const server = createServer((incoming, outgoing) => {
 server.listen(0, '127.0.0.1', () => {
   process.stdout.write(JSON.stringify({ port: server.address().port }) + '\n');
 });
-process.stdin.on('end', () => server.close());
+process.stdin.on('end', () => {
+  server.closeAllConnections();
+  server.close();
+});
+process.stdin.resume();
