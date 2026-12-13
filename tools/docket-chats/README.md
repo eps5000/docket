@@ -41,6 +41,8 @@ On Windows, run `powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\doc
 
 Install can be repeated with the same options while this runner's task is running or stopped; it checks the full task action, stops a running task, refreshes the files, re-registers and starts it. It refuses to overwrite an unrelated or changed task.
 
+For an existing config, Install updates only the exact formerly shipped Codex `npx -y @agentclientprotocol/codex-acp@2.14.0` entry to the current preset and names that migration in its result. Any agent entry the owner changed stays as it is.
+
 Project custom ACP agents are added in Settings > Chats. Docket saves their nonsecret commands per project; the runner receives them on heartbeat, validates them again and checks their start and sign-in states. Agent credentials stay in the agent's normal local sign-in.
 
 The production runner is installed after the owner's production Update. Agents start a separate dev runner for the epic release review; this ticket's fake-ACP tests do not run a real chat.

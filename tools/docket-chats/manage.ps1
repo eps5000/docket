@@ -94,6 +94,36 @@ function Use-DefaultConfig($paths) {
   }
   return $configPath
 }
+function Update-ShippedPreset([string]$ConfigPath) {
+  Assert-Plain $ConfigPath $false
+  $config = Get-Content -LiteralPath $ConfigPath -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+  if (-not $config -or $config.agents -isnot [array]) { return $false }
+  $presets = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'agents.json') -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+  $preset = $null
+  foreach ($entry in $presets) { if ($entry.name -ceq 'Codex') { $preset = $entry; break } }
+  if (-not $preset) { throw 'Codex preset is missing from the runner source.' }
+  $changed = $false
+  for ($i = 0; $i -lt @($config.agents).Count; $i++) {
+    $agent = $config.agents[$i]
+    if (@($agent.PSObject.Properties.Name | Sort-Object) -join ',' -cne 'args,command,name') { continue }
+    if ($agent.name -cne 'Codex' -or $agent.command -cne 'npx') { continue }
+    $argsList = @($agent.args)
+    if ($argsList.Count -ne 2 -or $argsList[0] -cne '-y' -or $argsList[1] -cne '@agentclientprotocol/codex-acp@2.14.0') { continue }
+    $config.agents[$i] = $preset
+    $changed = $true
+  }
+  if (-not $changed) { return $false }
+  $temporary = Join-Path (Split-Path -Parent $ConfigPath) ('.' + [IO.Path]::GetRandomFileName())
+  $backup = Join-Path (Split-Path -Parent $ConfigPath) ('.' + [IO.Path]::GetRandomFileName())
+  try {
+    [IO.File]::WriteAllText($temporary, ($config | ConvertTo-Json -Depth 8), (New-Object Text.UTF8Encoding($false)))
+    [IO.File]::Replace($temporary, $ConfigPath, $backup)
+  } finally {
+    if (Test-Path -LiteralPath $temporary) { Remove-Item -LiteralPath $temporary -Force }
+    if (Test-Path -LiteralPath $backup) { Remove-Item -LiteralPath $backup -Force }
+  }
+  return $true
+}
 function Invoke-Manage {
   try {
     $paths = Get-Paths
@@ -144,6 +174,7 @@ function Invoke-Manage {
         if (-not $stopped) { throw 'Task did not stop; check Task Scheduler and retry Install.' }
       }
       if ($defaultConfig) { $Config = Use-DefaultConfig $paths }
+      $presetMigrated = Update-ShippedPreset $Config
       Copy-Known $paths
       $action = New-ScheduledTaskAction -Execute $taskSpec.execute -Argument $taskSpec.arguments -WorkingDirectory $paths.App
       $user = "$env:USERDOMAIN\$env:USERNAME"
@@ -162,7 +193,8 @@ function Invoke-Manage {
         Start-Sleep -Milliseconds 250
       }
       if (-not $running) { throw 'Task did not reach Running; check Task Scheduler history and run -Action Verify.' }
-      Write-Output "PROVEN: installed $($paths.App) and started $TaskName; task Running."
+      $migration = if ($presetMigrated) { ' Codex ACP preset migrated from 2.14.0 to 2.12.0.' } else { '' }
+      Write-Output "PROVEN: installed $($paths.App) and started $TaskName; task Running.$migration"
       return 0
     }
     if ($Action -eq 'Remove') {
