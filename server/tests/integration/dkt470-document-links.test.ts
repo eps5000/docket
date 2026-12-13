@@ -116,3 +116,20 @@ it('shows at most four newest planning documents, prototype first, and no empty 
   ]);
   expect(links).toHaveLength(4);
 });
+
+it('returns no link line for an epic without planning documents or a ticket question', () => {
+  server.runtime.db.sqlite.prepare('DELETE FROM documents WHERE item_id = ?').run(epicId);
+  addQuestion('q_empty');
+  const ticket = server.runtime.db.sqlite
+    .prepare(
+      "SELECT i.id FROM items i LEFT JOIN questions q ON q.item_id = i.id WHERE i.type != 'Epic' AND q.id IS NULL LIMIT 1",
+    )
+    .get() as { id: string };
+  addQuestion('q_ticket', null, ticket.id);
+  const links = planningDocumentLinks(server.runtime.db, [
+    { itemId: epicId, questionId: 'q_empty' },
+    { itemId: ticket.id, questionId: 'q_ticket' },
+  ]);
+  expect(links.has('q_empty')).toBe(false);
+  expect(links.has('q_ticket')).toBe(false);
+});
