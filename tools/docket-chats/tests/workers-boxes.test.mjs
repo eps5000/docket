@@ -128,12 +128,12 @@ test('fake provider creates docket-named box, waits for reach, sets up SSH worke
     f.commands.map((x) => x[1]),
     ['create', 'reach', 'reach', 'setup', 'delete'],
   );
-  assert.equal(f.sshCalls.find((x) => x[0] === 'start')[1], 'docket-dp_test.fake.invalid');
+  assert.equal(f.sshCalls.find((x) => x[0] === 'start')[1], 'docket-dp--test.fake.invalid');
   assert.deepEqual(
     f.events.map((x) => x.event),
     ['created', 'reachable', 'setup', 'deleted'],
   );
-  assert.equal(f.events.at(-1).box_name, 'docket-dp_test');
+  assert.equal(f.events.at(-1).box_name, 'docket-dp--test');
   assert.ok(f.events.at(-1).box_hours >= 0.5);
   assert.equal(f.boxes.size, 0);
 });
@@ -147,7 +147,7 @@ test('park keeps a dirty or unpushed box and tells the worker; clean pushed bran
     if (condition === 'dirty') f.setClean(false);
     if (condition === 'unpushed') f.setPushed(false);
     await f.adapter.teardown({ ...ctx, reason: 'parked', cwd: '/workspaces/workers/dp_test' });
-    assert.equal(f.boxes.has('docket-dp_test'), condition !== 'clean');
+    assert.equal(f.boxes.has('docket-dp--test'), condition !== 'clean');
     if (condition === 'clean') assert.equal(f.events.at(-1).event, 'deleted');
     else assert.match(f.notes.join(' '), /push/i);
   }
@@ -160,7 +160,7 @@ test('terminal teardown retains an unpushed box and its remote worktree', async 
   await f.adapter.openBridge(ctx);
   f.setPushed(false);
   await f.adapter.teardown({ ...ctx, reason: 'ended', cwd: '/workspaces/workers/dp_test' });
-  assert.equal(f.boxes.has('docket-dp_test'), true);
+  assert.equal(f.boxes.has('docket-dp--test'), true);
   assert.deepEqual(
     f.sshCalls.find((x) => x[0] === 'teardown'),
     ['teardown', 'parked'],
@@ -178,6 +178,7 @@ test('a clean parked box saves its run credential for the next box', async (t) =
   await f.adapter.teardown({ ...ctx, reason: 'parked', cwd: '/workspaces/workers/dp_test' });
   assert.equal(f.boxes.size, 0);
   await f.adapter.prepare(ctx);
+  await f.adapter.openBridge(ctx);
   assert.deepEqual(f.resumed, [{ 'run.json': '{"run":"saved"}' }]);
   await f.adapter.teardown({ ...ctx, reason: 'ended' });
 });
@@ -192,6 +193,17 @@ test('a kept dirty box is reused on wake without another create or delete', asyn
   assert.equal(f.commands.filter((argv) => argv[1] === 'create').length, 1);
   assert.equal(f.boxes.size, 1);
   assert.equal(f.events.filter((event) => event.event === 'created').length, 1);
+});
+
+test('a duplicate create refusal never deletes an existing unpushed box', async () => {
+  const actions = [];
+  const adapter = createBoxAdapter({ sshAdapter: {}, report: async () => {}, command: async (argv) => {
+    actions.push(argv[1]);
+    if (argv[1] === 'list') return ''; // An eventually consistent inventory can lag.
+    if (argv[1] === 'create') throw new Error('devbox already exists');
+  } });
+  await assert.rejects(adapter.prepare({ dispatch, machine, lease: 'lease' }), /already exists/i);
+  assert.deepEqual(actions, ['list', 'create']);
 });
 
 test('provider reach and delete commands require the dispatch name placeholder', async () => {
@@ -260,7 +272,7 @@ test('a timed-out create cleans every partial box and requeues after bounded att
       if (argv[1] === 'create') {
         attempts++;
         f.boxes.add(argv[2]);
-        throw new Error('HCS_E_CONNECTION_TIMEOUT');
+        throw Object.assign(new Error('devbox create failed'), { stderr: 'HCS_E_CONNECTION_TIMEOUT' });
       }
       if (argv[1] === 'delete') f.boxes.delete(argv[2]);
     },
@@ -313,7 +325,7 @@ test('fake provider commands create and delete only their local Docker container
   const nonce = randomUUID().replaceAll('-', '').slice(0, 12);
   const image = `docket-box-provider-${nonce}:test`;
   const run = { ...dispatch, id: `dp_${nonce}` };
-  const name = `docket-${run.id}`;
+  const name = `docket-dp--${nonce}`;
   t.after(async () => {
     await exec('docker', ['rm', '-f', name]).catch(() => {});
     await exec('docker', ['image', 'rm', image]).catch(() => {});
