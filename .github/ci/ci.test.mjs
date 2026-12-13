@@ -311,11 +311,11 @@ describe('shards', () => {
     assert.deepEqual(loose, []);
   });
 
-  it('runs the canonical Work first-layout spec in its own perf job', () => {
+  it('runs the first/post-write and canonical seven-sample Work specs in its own perf job', () => {
     const workflow = readFileSync('.github/workflows/ci.yml', 'utf8');
     assert.match(
       workflow,
-      /perf-browser:[\s\S]*?perf-scale\.spec\.ts -g 'Work board and list cold'/,
+      /perf-browser:[\s\S]*?playwright test e2e\/perf-scale\.spec\.ts -g 'Work board and list cold first and post-write'[\s\S]*?playwright test e2e\/perf\/canonical-first-layout\.spec\.ts/,
     );
     assert.ok(GATE_JOBS.e2e.includes('perf-browser'));
   });
