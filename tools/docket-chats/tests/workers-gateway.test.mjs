@@ -3,6 +3,24 @@ import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { createGateway } from '../lib/workers/gateway.mjs';
+import { createSshAdapter } from '../lib/workers/ssh.mjs';
+
+test('SSH placement refuses a repository source outside the project name contract', async () => {
+  const adapter = createSshAdapter({ baseUrl: 'http://127.0.0.1:7420' });
+  await assert.rejects(
+    adapter.prepare({
+      dispatch: { id: 'dp_test' },
+      machine: { config: { target: 'example', work_dir: '/tmp/workers' } },
+      workspace: {
+        repository: 'ext::sh -c id',
+        base_ref: 'origin/main',
+        branch_hint: 'owner/ticket',
+      },
+    }),
+    /repository or branch is invalid/,
+  );
+  await adapter.close();
+});
 
 test('a dispatch gateway forwards only its keyed MCP and wait calls and revokes the key', async (t) => {
   const seen = [];

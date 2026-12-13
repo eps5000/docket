@@ -249,22 +249,25 @@ export function createSshAdapter(config) {
       const { workDir, path: remotePath } = placement(machine);
       const branch = workspace?.branch_hint?.replace('<owner>', config.workerBranchOwner || '');
       const repository = workspace?.repository;
+      const repositoryName =
+        typeof repository === 'string' &&
+        githubRepository.test(repository) &&
+        !repository.split('/').some((part) => part === '.' || part === '..');
+      const localRepository =
+        typeof repository === 'string' &&
+        remotePath.isAbsolute(repository) &&
+        !repository.split(/[\\/]/).includes('..');
       if (
         !safeRef.test(workspace?.base_ref || '') ||
         workspace.base_ref.includes('..') ||
         !safeBranch.test(branch || '') ||
         branch.includes('..') ||
         branch.includes('//') ||
-        !repository ||
-        repository.startsWith('-') ||
-        /[\r\n\0]/.test(repository) ||
-        (githubRepository.test(repository) &&
-          repository.split('/').some((part) => part === '.' || part === '..'))
+        (!repositoryName && !localRepository) ||
+        /[\r\n\0]/.test(repository)
       )
         throw new Error('SSH worker repository or branch is invalid');
-      const cloneUrl = githubRepository.test(repository)
-        ? `https://github.com/${repository}.git`
-        : repository;
+      const cloneUrl = repositoryName ? `https://github.com/${repository}.git` : repository;
       const cwd = remotePath.join(workDir, dispatch.id);
       await remoteCommand(
         config,
