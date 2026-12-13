@@ -2,7 +2,16 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useId, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router';
 import { AGENT_SETUP_LIMITS, type Proposal } from '@docket/shared';
-import { Button, Callout, Card, Chip, Icon, InlineEditor } from '../../components/kit';
+import {
+  Button,
+  Callout,
+  Card,
+  Chip,
+  ErrorState,
+  Icon,
+  InlineEditor,
+  Skeleton,
+} from '../../components/kit';
 import { apiClient } from '../../app/queryClient';
 import { queryKeys } from '../../lib/api';
 import { formatAgo, isoTitle, plural } from '../../lib/format';
@@ -90,6 +99,13 @@ export function ProposalsSection({
         ?.scrollIntoView({ block: 'start' });
   }, [shown, location.hash]);
 
+  if (list.isPending)
+    return (
+      <Card padded>
+        <Skeleton lines={1} label="Loading proposed agent file changes" />
+      </Card>
+    );
+  if (list.isError) return <ErrorState error={list.error} onRetry={() => void list.refetch()} />;
   if (!shown) return null;
   const name = (key: string) => projects.find((p) => p.key === key)?.short_name ?? key;
   return (
