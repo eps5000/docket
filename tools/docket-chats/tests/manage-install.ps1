@@ -4,6 +4,7 @@ param(
   [Parameter(Mandatory = $true)][string]$Node
 )
 $env:LOCALAPPDATA = Join-Path $TempRoot 'local'
+if (-not $env:WINDIR) { $env:WINDIR = $TempRoot }
 New-Item -ItemType Directory -Path $env:LOCALAPPDATA -Force | Out-Null
 $configPath = Join-Path $TempRoot 'config.json'
 $keyPath = Join-Path $TempRoot 'host-capability'
