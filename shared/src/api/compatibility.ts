@@ -246,6 +246,12 @@ export const API_COMPATIBILITY_HISTORY: readonly {
     compatible_reason:
       'DKT-463 adds an append-only flag to shared-part reads and optional owner create/update inputs, combined with DKT-445 and DKT-486 on main. Existing clients ignore the flag; the server refuses bare or non-add declarations only for parts the owner marks append-only.',
   },
+  {
+    version: 1,
+    digest: 'c601f1fad38660ab5e89ffb16030327019e95cd038eb2b8e3715837463008495',
+    compatible_reason:
+      'DKT-490 adds optional entries behind the epic page headline counts. Older clients ignore them, and a response from before the change still parses without them. Work, Roadmap and agent tool contracts keep their existing shape.',
+  },
 ];
 
 export const API_COMPATIBILITY_VERSION = API_COMPATIBILITY_HISTORY.at(-1)!.version;
