@@ -196,12 +196,12 @@ export async function startAgent(config, cwd, onUpdate, permissionPolicy = () =>
     capabilities: init.agentCapabilities || {},
     agentInfo: init.agentInfo || {},
     authMethods: init.authMethods || [],
-    async authStatus() {
+    async authStatus(timeoutMs = 5_000) {
       return connection.agent.request(
         methods.agent.auth.status,
         {},
         {
-          cancellationSignal: AbortSignal.timeout(5_000),
+          cancellationSignal: AbortSignal.timeout(timeoutMs),
           stopWaitingOnCancel: true,
         },
       );
@@ -236,6 +236,9 @@ export async function startAgent(config, cwd, onUpdate, permissionPolicy = () =>
     },
     async prompt(params) {
       return connection.agent.request(methods.agent.session.prompt, params);
+    },
+    async cancel(sessionId) {
+      return connection.agent.notify(methods.agent.session.cancel, { sessionId });
     },
     async close() {
       await closeAgentProcess(connection, child);

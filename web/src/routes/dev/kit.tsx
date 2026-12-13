@@ -6,6 +6,7 @@
 import { useState, type ReactNode } from 'react';
 import {
   HUMAN_REVIEW_STATES,
+  EPIC_HEADLINE_STATES,
   ITEM_TYPES,
   PRIORITIES,
   RUN_STATES,
@@ -31,6 +32,7 @@ import {
   DialogCancel,
   EditableText,
   EmptyState,
+  EpicHeadline,
   EpicCard,
   EpicLink,
   ErrorState,
@@ -54,7 +56,10 @@ import {
   ViewTabs,
   WorkspaceStateChip,
   type ProvenanceKind,
+  type EpicHeadlineWithEntries,
 } from '../../components/kit';
+import { EPIC_HEADLINE_WORDS } from '../../../../server/src/domain/headline-words';
+type EpicHeadlineState = (typeof EPIC_HEADLINE_STATES)[number];
 import { applyTheme, readTheme, type Theme } from '../../app/ShellState';
 import { toasts, useToasts } from '../../lib/undo';
 import { ToastRegion } from '../../components/kit';
@@ -225,6 +230,189 @@ function Row({ label, children }: { label: string; children: ReactNode }) {
       <span className="src kitlabel">{label}</span>
       <div className="row wrap">{children}</div>
     </div>
+  );
+}
+
+/** Gallery data uses the actual server word table, so a new schema state needs a word example. */
+export const HEADLINE_EXAMPLES = Object.fromEntries(
+  Object.entries(EPIC_HEADLINE_WORDS).map(([state, words]) => {
+    const copy = words as {
+      verdict: EpicHeadlineWithEntries['verdict'];
+      verdict_word: string;
+      text: string;
+      detail: string;
+      action?: string;
+    };
+    return [
+      state,
+      {
+        state,
+        verdict: copy.verdict,
+        verdict_word: copy.verdict_word,
+        text: copy.text,
+        detail: copy.detail,
+        action: copy.action
+          ? { label: copy.action, href: '/items/DKT-470', primary: state !== 'nobody' }
+          : undefined,
+        owner_rows: [],
+        counts: { later: 0, problems: 0, waiting_epics: 0 },
+      },
+    ];
+  }),
+) as unknown as Record<EpicHeadlineState, EpicHeadlineWithEntries>;
+
+const exampleRow = (
+  target: string,
+  text: string,
+  label: string,
+): EpicHeadlineWithEntries['owner_rows'][number] => ({
+  target,
+  text,
+  action: { label, href: `/items/${target}` },
+  tickets: 1,
+});
+const laterRow = exampleRow(
+  'DKT-430',
+  'Install the chat helper on your PC, for 6 tickets. Docket asks you when it’s time.',
+  'Review',
+);
+const problemRows = [
+  {
+    target: 'DKT-436',
+    title: 'Two branches change the same files.',
+    text: 'The coordinator is checking it.',
+  },
+  {
+    target: 'DKT-437',
+    title: 'A ticket has waited longer than usual.',
+    text: 'The coordinator is checking it.',
+  },
+];
+const manyRows = [
+  exampleRow('DKT-432', 'Try the chat page: 2 things to check, about 10 minutes', 'Open review'),
+  exampleRow('DKT-431', 'Should chats be kept after an epic closes?', 'Answer'),
+  exampleRow('DKT-434', 'Accept 1 open point: the length limit for long messages', 'Review'),
+];
+for (const state of ['gf215', 'gf215b'] as const) {
+  HEADLINE_EXAMPLES[state].counts.waiting_epics = 2;
+  HEADLINE_EXAMPLES[state].entries = {
+    later: [],
+    problems: [],
+    waiting_epics: [
+      { target: 'GF-217', title: 'Gameflow V1' },
+      { target: 'GF-315', title: 'Documents and print' },
+    ],
+  };
+}
+HEADLINE_EXAMPLES.many.owner_rows = manyRows;
+HEADLINE_EXAMPLES.many.counts = { later: 1, problems: 2, waiting_epics: 1 };
+HEADLINE_EXAMPLES.many.entries = {
+  later: [laterRow],
+  problems: problemRows,
+  waiting_epics: [{ target: 'DKT-470', title: 'Epic header' }],
+};
+HEADLINE_EXAMPLES.probs.counts.problems = 2;
+HEADLINE_EXAMPLES.probs.entries = { later: [], problems: problemRows, waiting_epics: [] };
+for (const state of ['later', 'paused'] as const) {
+  HEADLINE_EXAMPLES[state].counts.later = 1;
+  HEADLINE_EXAMPLES[state].entries = { later: [laterRow], problems: [], waiting_epics: [] };
+}
+HEADLINE_EXAMPLES.tq.owner_rows = manyRows.slice(0, 2);
+HEADLINE_EXAMPLES.tq.counts.waiting_epics = 1;
+HEADLINE_EXAMPLES.tq.entries = {
+  later: [],
+  problems: [],
+  waiting_epics: [{ target: 'DKT-470', title: 'Epic header' }],
+};
+
+function HeadlineStates() {
+  const [state, setState] = useState<EpicHeadlineState>('gf215');
+  const [theme, setTheme] = useState<'light' | 'dark'>('light');
+  const headline = HEADLINE_EXAMPLES[state];
+  const listHeadline =
+    state === 'gf215'
+      ? { ...headline, verdict: 'waiting' as const, verdict_word: 'Waiting' }
+      : headline;
+  const documents =
+    state === 'planq' || state === 'approve' ? (
+      <>
+        Open first: <a href="/documents/prototype">Prototype</a> ·{' '}
+        <a href="/documents/spec">Spec</a> · <a href="/documents/findings">Findings</a>
+      </>
+    ) : undefined;
+  const exampleStatus =
+    state === 'idea'
+      ? 'inbox'
+      : state === 'done'
+        ? 'done'
+        : state === 'canceled'
+          ? 'canceled'
+          : ['asked', 'planning', 'planq', 'approve', 'tickets', 'gaps'].includes(state)
+            ? 'planning'
+            : ['review', 'stale', 'accepted', 'goahead', 'failed'].includes(state)
+              ? 'review'
+              : [
+                    'gf215',
+                    'gf215b',
+                    'ready',
+                    'unshaped',
+                    'waits',
+                    'nobody',
+                    'cancelled',
+                    'loop',
+                    'hand',
+                  ].includes(state)
+                ? 'ready'
+                : 'progress';
+  return (
+    <section data-headline-states aria-label="Epic headline states">
+      <h2>Epic headline states</h2>
+      <label htmlFor="headline-state-select">State</label>{' '}
+      <select
+        id="headline-state-select"
+        value={state}
+        onChange={(event) => setState(event.target.value as EpicHeadlineState)}
+      >
+        {EPIC_HEADLINE_STATES.map((key) => (
+          <option key={key} value={key}>
+            {key}
+          </option>
+        ))}
+      </select>{' '}
+      <label htmlFor="headline-theme-select">Theme</label>{' '}
+      <select
+        id="headline-theme-select"
+        value={theme}
+        onChange={(event) => setTheme(event.target.value as 'light' | 'dark')}
+      >
+        <option value="light">Light</option>
+        <option value="dark">Dark</option>
+      </select>
+      <div className="tl epic-headline-demo" data-theme={theme} data-headline-state={state}>
+        <div className="epic-headline-example" data-example-header>
+          <div className="row wrap">
+            <span className="mono muted">GF-215</span>
+            <TypeBadge type="Epic" />
+          </div>
+          <h3>Token sets: design, quantity and print tokens</h3>
+          <div className="row wrap">
+            <StatusChip status={exampleStatus as (typeof STATUSES)[number]} />
+            <span className="src">1 of 15 tickets done</span>
+            <span className="src">P2</span>
+          </div>
+          <EpicHeadline size="page" headline={headline} epicId="GF-215" documents={documents} />
+        </div>
+        <div className="epic-headline-demo-small">
+          <EpicHeadline size="tile" headline={listHeadline} />
+          <EpicHeadline size="row" headline={listHeadline} />
+          <EpicHeadline size="row" layout="inline" headline={listHeadline} />
+        </div>
+      </div>
+      <div className="tl epic-headline-demo" data-theme={theme} data-headline-state="legacy-counts">
+        <p className="src">Older server: counts have no entries</p>
+        <EpicHeadline size="page" headline={{ ...HEADLINE_EXAMPLES.later, entries: undefined }} />
+      </div>
+    </section>
   );
 }
 
@@ -729,6 +917,7 @@ export default function KitGallery() {
           <Gallery theme="light" />
           <Gallery theme="dark" />
         </div>
+        <HeadlineStates />
       </main>
       <ToastRegion toasts={list} onDismiss={toasts.dismiss} />
     </div>

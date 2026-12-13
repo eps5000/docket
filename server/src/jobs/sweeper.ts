@@ -134,6 +134,8 @@ export function sweepOnce(runtime: Runtime): {
     const { ended } = runtime.services.runs.endSilentChildren(w);
     const { returned } = runtime.services.runs.expireProducerHolds(w);
     const { ended: part_leases } = expirePartLeases(w);
+    // Chat leases must expire even when the host runner is stopped and never calls /wait.
+    runtime.services.chatTurns.expire(w);
     return { interrupted, children: ended, returned, unparked, part_leases };
   }).result;
 }

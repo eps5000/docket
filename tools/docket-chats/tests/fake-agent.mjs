@@ -18,9 +18,21 @@ const record = (event) =>
 const mode = process.env.FAKE_ACP_MODE || 'ok';
 let session = 'fake-session';
 let loaded = false;
+let cancelled = false;
 const app = agent({ name: 'fake-agent' });
+app.onNotification(methods.agent.session.cancel, () => {
+  cancelled = true;
+  record({ event: 'cancel' });
+});
 app.onRequest(methods.agent.initialize, async () => {
-  record({ event: 'initialize', cwd: process.cwd(), pid: process.pid });
+  record({
+    event: 'initialize',
+    cwd: process.cwd(),
+    pid: process.pid,
+    temp: process.env.TEMP,
+    tmp: process.env.TMP,
+    tmpdir: process.env.TMPDIR,
+  });
   return {
     protocolVersion: 1,
     agentCapabilities: {
@@ -31,9 +43,14 @@ app.onRequest(methods.agent.initialize, async () => {
     authMethods: [],
   };
 });
-app.onRequest(methods.agent.auth.status, async () => ({
-  state: process.env.FAKE_ACP_AUTH || 'authenticated',
-}));
+app.onRequest(methods.agent.auth.status, async () => {
+  if (process.env.FAKE_ACP_AUTH_ERROR === 'timeout') return new Promise(() => {});
+  if (process.env.FAKE_ACP_AUTH_ERROR === 'other')
+    throw new RequestError(-32000, 'Auth check failed');
+  if (process.env.FAKE_ACP_AUTH_ERROR === 'method_not_found')
+    throw new RequestError(-32601, 'Method not found');
+  return { state: process.env.FAKE_ACP_AUTH || 'authenticated' };
+});
 app.onRequest(methods.agent.session.new, async ({ params }) => {
   record({ event: 'new', mcpServers: params.mcpServers, cwd: params.cwd });
   if (process.env.FAKE_ACP_CONNECT_MCP === '1') {
@@ -158,6 +175,7 @@ app.onRequest(methods.agent.session.resume, async ({ params }) => {
   return { sessionId: params.sessionId };
 });
 app.onRequest(methods.agent.session.prompt, async ({ params, client }) => {
+  cancelled = false;
   record({ event: 'prompt', prompt: params.prompt });
   if (process.env.FAKE_ACP_LATE_REPLAY_ON_LOAD === '1' && loaded)
     await new Promise((done) => setTimeout(done, 180));
@@ -204,17 +222,25 @@ app.onRequest(methods.agent.session.prompt, async ({ params, client }) => {
     }
   }
   if (process.env.FAKE_ACP_GATE) {
-    while (!existsSync(process.env.FAKE_ACP_GATE)) {
+    while (!cancelled && !existsSync(process.env.FAKE_ACP_GATE)) {
       await new Promise((done) => setTimeout(done, 10));
     }
   }
+  if (cancelled) return { stopReason: 'cancelled' };
   if (mode === 'auth') throw RequestError.authRequired();
   await client.notify(methods.client.session.update, {
     sessionId: params.sessionId,
     update: {
       sessionUpdate: 'agent_message_chunk',
       messageId: 'current-answer',
-      content: { type: 'text', text: mode === 'long' ? '🙂'.repeat(9000) : 'Hello ' },
+      content: {
+        type: 'text',
+        text: process.env.FAKE_ACP_OUTPUT_BYTES
+          ? 'x'.repeat(Number(process.env.FAKE_ACP_OUTPUT_BYTES))
+          : mode === 'long'
+            ? '🙂'.repeat(9000)
+            : 'Hello ',
+      },
     },
   });
   await client.notify(methods.client.session.update, {

@@ -13,7 +13,10 @@ if (!configPath) {
 const config = validateConfig(JSON.parse(await readFile(resolve(configPath), 'utf8')));
 config.agents = withPresetSignIn(config.agents, await readPresets());
 if (process.env.DOCKET_CHATS_URL) config.baseUrl = process.env.DOCKET_CHATS_URL;
-const runner = createRunner(config);
+const runner = createRunner({
+  ...config,
+  log: (line) => process.stderr.write(`docket-chats: ${line}\n`),
+});
 const workerLoop = config.workerMode
   ? (await import('./lib/workers/dispatch-loop.mjs')).createDispatchLoop(config)
   : null;

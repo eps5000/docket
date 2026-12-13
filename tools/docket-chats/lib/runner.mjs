@@ -6,12 +6,16 @@ import { allowsPermission, readOnlyMode } from './permissions.mjs';
 import { createBridge } from './bridge.mjs';
 import { earliestReset, nextAgent, usageLimit } from './fallback.mjs';
 import { validateAgentCommand } from './config.mjs';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 const IDLE_MS = 15 * 60_000;
 const HEARTBEAT_MS = 10 * 60_000;
 const REFRESH_MS = 24 * 60 * 60_000;
+const LEASE_RENEW_MS = 15_000;
+const PROMPT_STALL_MS = 30 * 60_000;
+const TURN_LEASE_MS = 10 * 60_000;
+const MAX_TURN_OUTPUT_BYTES = 1024 * 1024;
 const MAX_OWNER_PROMPT_BYTES = 64 * 1024;
 const MANUAL_SWITCH_LINE =
   'Agent could not complete the turn. Manual switch to another agent is available.\n';
@@ -71,7 +75,39 @@ export function createRunner(options) {
   let checkedAt = -Infinity;
   let checkingAgents = null;
   const log = options.log || (() => {});
+  const removeTemp = options.removeTemp || rmSync;
   const stateFile = options.home && join(options.home, 'state.json');
+  const agentTempRoot = options.home && join(options.home, 'agent-temp');
+  let runnerTempRoot = null;
+  if (agentTempRoot) {
+    // The runner owns only this child of its private home, never the shared host Temp.
+    mkdirSync(agentTempRoot, { recursive: true, mode: 0o700 });
+    for (const child of readdirSync(agentTempRoot, { withFileTypes: true })) {
+      const match = child.isDirectory() && /^(\d+)-[\w-]+$/.exec(child.name);
+      if (!match) continue;
+      const pid = Number(match[1]);
+      if (!Number.isSafeInteger(pid) || pid <= 0) continue;
+      let alive = true;
+      try {
+        process.kill(pid, 0);
+      } catch (error) {
+        alive = error.code !== 'ESRCH';
+      }
+      if (!alive) {
+        try {
+          removeTemp(join(agentTempRoot, child.name), {
+            recursive: true,
+            force: true,
+            maxRetries: 2,
+            retryDelay: 100,
+          });
+        } catch {
+          // A locked abandoned folder can be retried on a later start.
+        }
+      }
+    }
+    runnerTempRoot = mkdtempSync(join(agentTempRoot, `${process.pid}-`));
+  }
   let sessionState = {};
   if (stateFile) {
     try {
@@ -87,20 +123,40 @@ export function createRunner(options) {
   };
 
   async function retry(operation) {
+    const started = clock.now();
     for (;;) {
       try {
         return await operation();
       } catch (error) {
         if (!(error instanceof DocketError) || !['unreachable', 'unavailable'].includes(error.code))
           throw error;
+        if (clock.now() - started >= TURN_LEASE_MS) throw new DocketError('retry_exhausted');
         await clock.sleep(1000);
       }
     }
   }
   async function closeEntry(chatId, entry) {
     active.delete(chatId);
-    await entry.agent.close();
-    await entry.bridge?.close();
+    try {
+      await entry.agent.close();
+    } finally {
+      try {
+        await entry.bridge?.close();
+      } finally {
+        if (entry.tempDir) {
+          try {
+            rmSync(entry.tempDir, {
+              recursive: true,
+              force: true,
+              maxRetries: 10,
+              retryDelay: 100,
+            });
+          } catch {
+            log('agent_temp_cleanup_failed'); // Startup cleanup handles a locked folder later.
+          }
+        }
+      }
+    }
   }
   async function closeIdle() {
     for (const [chatId, entry] of active) {
@@ -159,11 +215,20 @@ export function createRunner(options) {
   async function claimNext() {
     await closeIdle();
     await heartbeatHostedRuns();
-    const available = await docket.wait();
-    const queued = available.turn;
-    if (!queued || busyChats.has(queued.chat_id)) return null;
-    const claimed = await retry(() => docket.claim(queued.id));
-    return { ...queued, ...claimed, access: claimed.access === 'full' ? 'full' : 'read' };
+    let after;
+    // A lease can expire while an old ACP prompt is still resolving. Skip its
+    // newly eligible chat without starving unrelated queued chats.
+    for (let checked = 0; checked <= busyChats.size; checked++) {
+      const queued = (await docket.wait(after)).turn;
+      if (!queued) return null;
+      if (busyChats.has(queued.chat_id)) {
+        after = queued.id;
+        continue;
+      }
+      const claimed = await retry(() => docket.claim(queued.id));
+      return { ...queued, ...claimed, access: claimed.access === 'full' ? 'full' : 'read' };
+    }
+    return null;
   }
   async function processTurn(turn) {
     let sequence = turn.output_sequence || 0;
@@ -171,16 +236,60 @@ export function createRunner(options) {
     let lastPost = -Infinity;
     let outputChain = Promise.resolve();
     let outputFailure = null;
+    let outputBytes = 0;
+    let outputOmitted = false;
+    let turnError = null;
+    let abandoned = false;
+    let abortPrompt;
+    let promptRequest;
     let usage = null;
     let sessionId = null;
+    function noteError(category) {
+      turnError ??= category;
+    }
+    function abandon(error) {
+      abandoned = true;
+      noteError(error.code === 'lease_lost' ? 'lease_lost' : 'retry_exhausted');
+      abortPrompt?.(error);
+    }
     function enqueue(value) {
       if (outputFailure) return;
       if (value.usage) usage = value.usage;
-      if (value.text) pending.push(value);
+      if (value.text && !outputOmitted) {
+        const available = MAX_TURN_OUTPUT_BYTES - outputBytes;
+        let text = value.text;
+        if (Buffer.byteLength(text, 'utf8') > available) {
+          const chars = [];
+          let bytes = 0;
+          for (const char of text) {
+            const size = Buffer.byteLength(char, 'utf8');
+            if (bytes + size > available) break;
+            chars.push(char);
+            bytes += size;
+          }
+          text = chars.join('');
+          outputOmitted = true;
+        }
+        outputBytes += Buffer.byteLength(text, 'utf8');
+        if (text) pending.push({ ...value, text });
+        if (outputOmitted)
+          pending.push({ kind: 'line', text: 'Some agent output was left out.\n' });
+      }
       if (pending.length)
         outputChain = outputChain.then(flush).catch((error) => {
           outputFailure = error;
           pending = [];
+          if (
+            error instanceof DocketError &&
+            ['lease_lost', 'retry_exhausted'].includes(error.code)
+          )
+            abandon(error);
+          else
+            noteError(
+              error instanceof DocketError && error.code === 'rejected'
+                ? 'output_rejected'
+                : 'output_failed',
+            );
         });
     }
     async function flush() {
@@ -213,7 +322,17 @@ export function createRunner(options) {
         const elapsed = clock.now() - lastPost;
         if (elapsed < 500) await clock.sleep(500 - elapsed);
         const body = { sequence: ++sequence, ...part };
-        const acknowledged = await retry(() => docket.output(turn.id, body));
+        let acknowledged;
+        for (let attempt = 0; ; attempt++) {
+          try {
+            acknowledged = await retry(() => docket.output(turn.id, body));
+            break;
+          } catch (error) {
+            if (!(error instanceof DocketError) || error.code !== 'output_too_soon' || attempt >= 3)
+              throw error;
+            await clock.sleep(550);
+          }
+        }
         if (acknowledged.ack !== body.sequence)
           throw new Error('Docket output acknowledgement mismatch');
         lastPost = clock.now();
@@ -243,7 +362,8 @@ export function createRunner(options) {
       for (const key of customAgents.keys())
         if (key.startsWith(`${turn.project_key}:`)) customAgents.delete(key);
       for (const [key, agent] of nextProjectAgents) customAgents.set(key, agent);
-    } catch {
+    } catch (error) {
+      if (error instanceof DocketError && error.code === 'retry_exhausted') abandon(error);
       outcome = 'failed';
       reason = 'Project chat settings could not be read';
     }
@@ -270,12 +390,31 @@ export function createRunner(options) {
           const bridge = await bridgeFactory.open(turn);
           const updates = { current: null };
           const policy = { access: turn.access === 'full' ? 'full' : 'read' };
-          const agent = await startAgent(
-            config,
-            cwd,
-            (id, update) => updates.current?.(id, update),
-            (params, worktreeRoot) => allowsPermission(policy.access, params, worktreeRoot),
-          );
+          const tempDir = runnerTempRoot ? mkdtempSync(join(runnerTempRoot, 'agent-')) : null;
+          let agent;
+          try {
+            agent = await startAgent(
+              tempDir
+                ? {
+                    ...config,
+                    env: { ...config.env, TEMP: tempDir, TMP: tempDir, TMPDIR: tempDir },
+                  }
+                : config,
+              cwd,
+              (id, update) => updates.current?.(id, update),
+              (params, worktreeRoot) => allowsPermission(policy.access, params, worktreeRoot),
+            );
+          } catch (error) {
+            if (tempDir) {
+              try {
+                rmSync(tempDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+              } catch {
+                log('agent_temp_cleanup_failed');
+              }
+            }
+            await bridge.close();
+            throw error;
+          }
           entry = {
             name: agentName,
             agent,
@@ -285,6 +424,7 @@ export function createRunner(options) {
             startedAt: clock.now(),
             lastUsed: clock.now(),
             cwd,
+            tempDir,
           };
           active.set(turn.chat_id, entry);
         }
@@ -346,13 +486,12 @@ export function createRunner(options) {
           entry.appliedModeId = modeId;
         }
         await entry.bridge.ready?.();
-        await retry(() =>
-          docket.session(turn.id, {
-            mcp_session_id: entry.bridge.sessionId,
-            agent_session_id: sessionId,
-            agent: agentName,
-          }),
-        );
+        const sessionBody = {
+          mcp_session_id: entry.bridge.sessionId,
+          agent_session_id: sessionId,
+          agent: agentName,
+        };
+        await retry(() => docket.session(turn.id, sessionBody));
         const epicLeadBrief =
           turn.scope === 'epic'
             ? `You are the ${turn.role} for epic ${turn.item_id}. Use Docket MCP through this turn's registered bridge session. Read get_context on ${turn.item_id} first. If you have no live run for this epic, ${turn.role === 'planner' ? `claim_lead on ${turn.item_id} when no lead is held, then start_run as its planning child with that lead's run_id as parent_run_id; if a planning lead already exists, start_run under that lead using the normal planning workflow` : `claim_lead on ${turn.item_id} as its producer when Ready`}. Keep your run_id and do not claim a second run when one is already live. If another agent holds the lead, report the conflict instead of taking it over.`
@@ -379,17 +518,60 @@ export function createRunner(options) {
           : (turn.scope === 'advisor' && freshSession ? advisorBrief + '\n\n' : '') +
             (epicLeadBrief ? epicLeadBrief + '\n\n' : '') +
             JSON.stringify(turn.trigger);
-        const promptRequest = entry.agent.prompt({
-          sessionId,
-          prompt: [{ type: 'text', text: [promptText, ownerText].filter(Boolean).join('\n\n') }],
+        let stallTimer;
+        let stall;
+        const stalled = new Promise((_, reject) => {
+          stall = () => {
+            clearTimeout(stallTimer);
+            stallTimer = setTimeout(
+              () =>
+                reject(Object.assign(new Error('ACP prompt stalled'), { code: 'prompt_stalled' })),
+              options.promptStallMs ?? PROMPT_STALL_MS,
+            );
+            stallTimer.unref?.();
+          };
         });
         entry.updates.current = (id, update) => {
-          if (id === sessionId) enqueue(update);
+          if (id === sessionId) {
+            stall();
+            enqueue(update);
+          }
         };
+        let renewing = null;
+        const renewTimer = setInterval(() => {
+          if (renewing || abandoned) return;
+          renewing = retry(() => docket.session(turn.id, sessionBody))
+            .catch((error) => {
+              if (
+                error instanceof DocketError &&
+                ['lease_lost', 'retry_exhausted'].includes(error.code)
+              )
+                abandon(error);
+              else noteError('lease_renew_failed');
+            })
+            .finally(() => {
+              renewing = null;
+            });
+        }, options.leaseRenewMs ?? LEASE_RENEW_MS);
+        renewTimer.unref?.();
+        stall();
         let result;
         try {
-          result = await promptRequest;
+          const aborted = new Promise((_, reject) => {
+            abortPrompt = reject;
+          });
+          aborted.catch(() => {});
+          if (abandoned) throw new DocketError('lease_lost');
+          promptRequest = entry.agent.prompt({
+            sessionId,
+            prompt: [{ type: 'text', text: [promptText, ownerText].filter(Boolean).join('\n\n') }],
+          });
+          result = await Promise.race([promptRequest, stalled, aborted]);
         } finally {
+          clearTimeout(stallTimer);
+          clearInterval(renewTimer);
+          if (renewing) await renewing;
+          abortPrompt = null;
           entry.updates.current = null;
         }
         const turnTokens = turnTokenCounts(result);
@@ -423,6 +605,25 @@ export function createRunner(options) {
           });
         }
       } catch (error) {
+        if (error instanceof DocketError && ['lease_lost', 'retry_exhausted'].includes(error.code))
+          abandon(error);
+        if (abandoned) {
+          outcome = 'interrupted';
+          reason = 'Runner lost the chat turn lease';
+          if (entry) {
+            entry.updates.current = null;
+            if (promptRequest && sessionId) {
+              await entry.agent.cancel(sessionId).catch(() => {});
+              await Promise.race([
+                promptRequest.catch(() => {}),
+                new Promise((done) => setTimeout(done, 3_000)),
+              ]);
+            }
+            await closeEntry(turn.chat_id, entry);
+            entry = null;
+          }
+          break;
+        }
         const reset = usageLimit(error, clock.now());
         if (reset) {
           limitedAgents.set(agentName, reset);
@@ -454,14 +655,17 @@ export function createRunner(options) {
           break;
         }
         const message = String(error?.message || '');
-        outcome =
-          error?.code === -32000 || /auth_required|authentication required/i.test(message)
+        const promptStalled = error?.code === 'prompt_stalled';
+        outcome = promptStalled
+          ? 'failed'
+          : error?.code === -32000 || /auth_required|authentication required/i.test(message)
             ? 'signed_out'
             : entry && !entry.agent.alive()
               ? 'interrupted'
               : 'failed';
-        reason =
-          outcome === 'signed_out'
+        reason = promptStalled
+          ? 'Agent stopped responding; the turn ended'
+          : outcome === 'signed_out'
             ? `${agentName} is signed out. ${signInStep(customAgents.get(`${turn.project_key}:${agentName}`) || agents.get(agentName)) || 'Sign in with this agent using its own CLI.'}`
             : outcome === 'interrupted'
               ? 'Agent process ended during the turn'
@@ -471,8 +675,11 @@ export function createRunner(options) {
             kind: 'line',
             text: MANUAL_SWITCH_LINE,
           });
-        log(`turn ${turn.id}: ${outcome}`);
-        if (entry && !entry.agent.alive()) await closeEntry(turn.chat_id, entry);
+        noteError(promptStalled ? 'prompt_stalled' : outcome);
+        if (entry && (promptStalled || !entry.agent.alive())) {
+          await closeEntry(turn.chat_id, entry);
+          entry = null;
+        }
       }
       break;
     }
@@ -482,19 +689,35 @@ export function createRunner(options) {
       enqueue({ kind: 'line', text: `Waiting for usage reset at ${limited.reset_at}.\n` });
     }
     await outputChain;
+    if (abandoned) {
+      if (entry) await closeEntry(turn.chat_id, entry);
+      log(`turn ${turn.id}: ${turnError} interrupted`);
+      return true;
+    }
     if (outputFailure) {
       outcome = 'failed';
       reason = 'Docket refused streamed output';
     }
-    await retry(() =>
-      docket.finish(turn.id, {
-        outcome,
-        ...(limited && { agent: limited.agent, reset_at: limited.reset_at }),
-        ...(reason && { reason }),
-        usage,
-        cost_usd: usage?.cost_usd ?? null,
-      }),
-    );
+    try {
+      await retry(() =>
+        docket.finish(turn.id, {
+          outcome,
+          ...(limited && { agent: limited.agent, reset_at: limited.reset_at }),
+          ...(reason && { reason }),
+          usage,
+          cost_usd: usage?.cost_usd ?? null,
+        }),
+      );
+    } catch (error) {
+      if (
+        !(error instanceof DocketError) ||
+        !['lease_lost', 'retry_exhausted'].includes(error.code)
+      )
+        throw error;
+      abandon(error);
+      if (entry) await closeEntry(turn.chat_id, entry);
+    }
+    if (turnError) log(`turn ${turn.id}: ${turnError} ${abandoned ? 'interrupted' : outcome}`);
     if (entry) entry.updates.current = null;
     return true;
   }
@@ -539,6 +762,12 @@ export function createRunner(options) {
     async close() {
       await Promise.allSettled([...running]);
       for (const [id, entry] of active) await closeEntry(id, entry);
+      if (runnerTempRoot)
+        try {
+          rmSync(runnerTempRoot, { recursive: true, force: true, maxRetries: 2, retryDelay: 100 });
+        } catch {
+          log('agent_temp_cleanup_failed');
+        }
     },
   };
 }
