@@ -203,8 +203,19 @@ test('remote bridge uses the keyed gateway and removes the private run credentia
   });
   t.after(() => adapter.close());
   const dispatch = { id: 'dp_bridge_test', item_id: 'DKT-448', project_key: 'DKT' };
+  await exec('ssh', [
+    '-F',
+    host.config,
+    '-T',
+    'docket-test',
+    'git',
+    'config',
+    '--global',
+    'url./workspace/origin.git.insteadOf',
+    'https://github.com/eps5000/docket.git',
+  ]);
   const workspace = {
-    repository: '/workspace/origin.git',
+    repository: 'eps5000/docket',
     base_ref: 'origin/main',
     branch_hint: 'eps5000/dkt-448-ssh-gateway',
   };
@@ -286,11 +297,7 @@ test('remote bridge uses the keyed gateway and removes the private run credentia
   );
   assert.ok(requests.some((request) => request.path === '/mcp'));
   assert.equal(await bridge.hasCredential('run_ssh_test'), true);
-  for (const tool of [
-    'heartbeat',
-    'park_run',
-    'recover_run_session',
-  ]) {
+  for (const tool of ['heartbeat', 'park_run', 'recover_run_session']) {
     t.diagnostic(`control tool ${tool}`);
     await bridge.call(tool, { run_id: 'run_ssh_test' });
     assert.ok(

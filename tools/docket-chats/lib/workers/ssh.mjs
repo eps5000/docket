@@ -12,6 +12,7 @@ const safeAlias = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 const safeId = /^dp_[A-Za-z0-9_]+$/;
 const safeRef = /^origin\/[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$/;
 const safeBranch = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$/;
+const githubRepository = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const pause = (ms) => new Promise((done) => setTimeout(done, ms));
 
 function placement(machine) {
@@ -247,17 +248,23 @@ export function createSshAdapter(config) {
     async prepare({ dispatch, workspace, machine }) {
       const { workDir, path: remotePath } = placement(machine);
       const branch = workspace?.branch_hint?.replace('<owner>', config.workerBranchOwner || '');
+      const repository = workspace?.repository;
       if (
         !safeRef.test(workspace?.base_ref || '') ||
         workspace.base_ref.includes('..') ||
         !safeBranch.test(branch || '') ||
         branch.includes('..') ||
         branch.includes('//') ||
-        !workspace?.repository ||
-        workspace.repository.startsWith('-') ||
-        /[\r\n\0]/.test(workspace.repository)
+        !repository ||
+        repository.startsWith('-') ||
+        /[\r\n\0]/.test(repository) ||
+        (githubRepository.test(repository) &&
+          repository.split('/').some((part) => part === '.' || part === '..'))
       )
         throw new Error('SSH worker repository or branch is invalid');
+      const cloneUrl = githubRepository.test(repository)
+        ? `https://github.com/${repository}.git`
+        : repository;
       const cwd = remotePath.join(workDir, dispatch.id);
       await remoteCommand(
         config,
@@ -268,7 +275,7 @@ export function createSshAdapter(config) {
         fs.mkdirSync(payload.workDir,{recursive:true,mode:0o700});
         const fresh=!fs.existsSync(payload.cwd+'/.git');
         if(fresh)git(['clone','--no-checkout','--',payload.repository,payload.cwd]);
-        const origin=git(['-C',payload.cwd,'remote','get-url','origin']);
+        const origin=git(['-C',payload.cwd,'config','--get','remote.origin.url']);
         if(origin!==payload.repository)throw Error('repository mismatch');
         git(['-C',payload.cwd,'fetch','origin',payload.base]);
         const current=git(['-C',payload.cwd,'branch','--show-current']);
@@ -289,7 +296,7 @@ export function createSshAdapter(config) {
         {
           workDir,
           cwd,
-          repository: workspace.repository,
+          repository: cloneUrl,
           base: workspace.base_ref.slice(7),
           branch,
         },
