@@ -473,7 +473,7 @@ export function routeNeedsYou(
           row.submitted_at,
         );
       }
-    } else if (row.run_id && row.form && row.form.options.length > 0 && !row.settled_by) {
+    } else if (row.form && row.form.options.length > 0 && !row.settled_by) {
       const options = row.form.options.map((x) => x.label).join(' or ');
       const evidence = decisionEvidence(row.form.details);
       const reservedKind = highRiskKind(row, view, evidence, backup);
@@ -538,7 +538,7 @@ export function routeNeedsYou(
         (o) => o.label.toLowerCase() === 'authorize',
       )?.description;
       const triageReport =
-        triage && resourceEvidence && triageProblem
+        row.run_id && triage && resourceEvidence && triageProblem
           ? (db.sqlite
               .prepare(
                 "SELECT e.seq, e.summary, e.at FROM events e WHERE e.seq = ? AND e.type = 'producer_note.added' AND e.run_id = ? AND e.item_id = ? AND e.at >= ? AND e.at <= ?",
@@ -552,6 +552,7 @@ export function routeNeedsYou(
               ) as { seq: number; summary: string; at: string } | undefined)
           : undefined;
       const triageReady =
+        !!row.run_id &&
         triage?.state === 'triage' &&
         triage.observed_at === resourceEvidence?.observed_at &&
         currentTriage &&
@@ -569,12 +570,13 @@ export function routeNeedsYou(
             (p) => p.id === backupEvidence.problem_id && p.kind === 'backup_missed',
           )
         : undefined;
-      const askingRun = backupEvidence
-        ? (db.sqlite
-            .prepare('SELECT orchestrator, session_id FROM runs WHERE id = ?')
-            .get(row.run_id) as
-            { orchestrator: string | null; session_id: string | null } | undefined)
-        : undefined;
+      const askingRun =
+        row.run_id && backupEvidence
+          ? (db.sqlite
+              .prepare('SELECT orchestrator, session_id FROM runs WHERE id = ?')
+              .get(row.run_id) as
+              { orchestrator: string | null; session_id: string | null } | undefined)
+          : undefined;
       let coordinator: { name?: string; session_client?: string; session_id?: string } | null =
         null;
       try {
@@ -587,6 +589,7 @@ export function routeNeedsYou(
         /* Unrecorded authority stays with the coordinator. */
       }
       const recovery =
+        row.run_id &&
         backupEvidence &&
         backup?.error &&
         backup.last_success_at === backupEvidence.last_good &&
@@ -613,6 +616,7 @@ export function routeNeedsYou(
               | undefined)
           : undefined;
       const recoveryReady = !!(
+        row.run_id &&
         coordinator?.name &&
         coordinator.session_client &&
         coordinator.session_id &&

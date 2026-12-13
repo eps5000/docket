@@ -155,6 +155,18 @@ describe('DKT-181 evidence-gated owner actions', () => {
     expect(routed.owner_actions?.[0]?.action_text).toBe(
       'Decide DKT-2/ctx_123: triage found worker present, process unknown, worktree present, folder present; risk worktree_dirty. Keep it, authorize remove the verified worktree, or return it for further investigation.',
     );
+    q.run_id = null;
+    const runless = routeNeedsYou(view, triageDb, 'all', NOW);
+    expect(runless.owner_actions).toEqual([]);
+    expect(runless.handled_by_others).toContainEqual(
+      expect.objectContaining({
+        kind: 'resource_triage',
+        resolver: 'coordinator',
+        reason: expect.stringContaining('recorded triage or diagnosis'),
+        next_step: expect.any(String),
+      }),
+    );
+    q.run_id = 'run_live';
     completedReport = false;
     const unfinished = routeNeedsYou(view, triageDb, 'all', NOW);
     expect(unfinished.owner_actions).toEqual([]);
@@ -335,6 +347,18 @@ describe('DKT-181 evidence-gated owner actions', () => {
     expect(routed.owner_actions?.[0]?.action_text).toBe(
       'Decide recovery for volume backup: last good 2026-12-01T09:00:00Z; failed action nightly copy. Choose Restore or Retain, or request further triage.',
     );
+    q.run_id = null;
+    const runless = routeNeedsYou(view, recoveryDb, 'all', NOW, backup);
+    expect(runless.owner_actions).toEqual([]);
+    expect(runless.handled_by_others).toContainEqual(
+      expect.objectContaining({
+        kind: 'backup_recovery',
+        resolver: 'coordinator',
+        reason: expect.stringContaining('recorded triage or diagnosis'),
+        next_step: expect.any(String),
+      }),
+    );
+    q.run_id = 'run_live';
     diagnosed = false;
     expect(routeNeedsYou(view, recoveryDb, 'all', NOW, backup).owner_actions).toEqual([]);
     diagnosed = true;
