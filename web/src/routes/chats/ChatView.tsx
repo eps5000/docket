@@ -14,6 +14,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useId,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -152,6 +153,7 @@ function ChatComposer({
   stop: () => Promise<void>;
 }) {
   const aui = useAui();
+  const inputId = useId();
   const text = useAuiState((state) => state.composer.text);
   const latestText = useRef(text);
   useEffect(() => {
@@ -169,9 +171,9 @@ function ChatComposer({
   };
   return (
     <ComposerPrimitive.Root className="chat-composer" onSubmit={(event) => event.preventDefault()}>
-      <label htmlFor="chat-composer-input">Message the {role}</label>
+      <label htmlFor={inputId}>Message the {role}</label>
       <ComposerPrimitive.Input
-        id="chat-composer-input"
+        id={inputId}
         aria-label={`Message the ${role}`}
         placeholder="Write a message"
         rows={3}

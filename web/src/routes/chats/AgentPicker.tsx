@@ -1,3 +1,5 @@
+import { useId } from 'react';
+
 type Agent = { name: string; state: string };
 
 export function AgentPicker({
@@ -13,13 +15,14 @@ export function AgentPicker({
   disabled: boolean;
   onChange: (agent: string) => void;
 }) {
+  const selectId = useId();
   const working = agents.filter((agent) => ['ready', 'configured'].includes(agent.state));
   const label = empty ? 'Start this chat on' : 'Runs on';
   return (
     <div className="chat-agent-picker">
-      <label htmlFor="chat-agent-choice">{label}</label>
+      <label htmlFor={selectId}>{label}</label>
       <select
-        id="chat-agent-choice"
+        id={selectId}
         aria-label={label}
         value={value}
         disabled={disabled || !working.length}
