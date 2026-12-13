@@ -206,9 +206,9 @@ export const API_COMPATIBILITY_HISTORY: readonly {
   },
   {
     version: 1,
-    digest: 'd95968a89b7b94a3695bc00106819f98c5873fafe6546ced92e17012f64bca23',
+    digest: 'aadcb73de48f840ff2a157e3e4915526236efdfc4174da2ed4c20166f90e3e1d',
     compatible_reason:
-      'DKT-475 adds an optional turn trigger to chat message reads. Older clients ignore the new field; existing requests and fields retain their meaning.',
+      'DKT-475 adds optional queued role and first agent reply metadata beside the turn trigger. Older clients ignore the fields and older turns fall back to the current chat role.',
   },
 ];
 

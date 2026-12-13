@@ -20,7 +20,7 @@ const start = async () => {
 };
 let requestNo = 0;
 type ChatTestBody = {
-  chat: { id: string; scope: string; status: string; version: number };
+  chat: { id: string; scope: string; status: string; version: number; role?: string };
   message: { id: string };
   turn: { id: string; state: string };
   messages: { id: string; body: string }[];
@@ -90,7 +90,7 @@ describe('DKT-424 chat store and owner API', () => {
     db.prepare("UPDATE items SET status = 'ready' WHERE id = 'RCP-1'").run();
     const read = await request('GET', '/api/items/RCP-1/chat');
     expect(read.status).toBe(200);
-    expect((read.data.chat as { role: string }).role).toBe('producer');
+    expect(read.data.chat.role).toBe('producer');
     const reply = read.data.messages.find((message) => message.id === 'cm_planreply') as
       ({ turn_role?: string } & ChatTestBody['messages'][number]) | undefined;
     expect(reply?.turn_role).toBe('planner');

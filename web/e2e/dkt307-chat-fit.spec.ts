@@ -78,6 +78,7 @@ for (const header of ['long', 'short'] as const) {
       turn_agent: 'Codex',
       turn_model: 'gpt-6',
       turn_trigger_json: JSON.stringify([{ type: 'planning_request' }]),
+      turn_first_agent_message_id: 'cm_0',
       ref_json: null,
       created_at: new Date(Date.UTC(2026, 11, 12, 1, index)).toISOString(),
     }));

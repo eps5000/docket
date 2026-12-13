@@ -110,20 +110,21 @@ const RecordCardsContext = createContext<{
 } | null>(null);
 
 function turnTrigger(json: string | null | undefined): string | null {
-  if (!json) return null;
+  if (!json) return 'Started by Docket';
   let triggers: unknown;
   try {
     triggers = JSON.parse(json);
   } catch {
-    return null;
+    return 'Started by Docket';
   }
-  if (!Array.isArray(triggers)) return null;
+  if (!Array.isArray(triggers)) return 'Started by Docket';
   const descriptions = triggers.flatMap((trigger: unknown) => {
-    if (!trigger || typeof trigger !== 'object' || !('type' in trigger)) return [];
+    if (!trigger || typeof trigger !== 'object' || !('type' in trigger))
+      return ['Started by Docket'];
     if (trigger.type === 'owner_message') return ['Your message'];
     if (trigger.type === 'planning_request') return ['Start planning'];
     if (trigger.type !== 'wake' || !('events' in trigger) || !Array.isArray(trigger.events))
-      return [];
+      return ['Started by Docket'];
     const events = trigger.events.flatMap((event: unknown) => {
       if (!event || typeof event !== 'object') return [];
       const item = 'item_id' in event && typeof event.item_id === 'string' ? event.item_id : '';
@@ -135,9 +136,9 @@ function turnTrigger(json: string | null | undefined): string | null {
             : 'Event';
       return [`${item && !reason.includes(item) ? `${item} ` : ''}${reason}`];
     });
-    return events.length ? [`Woke for: ${events.join('; ')}`] : [];
+    return events.length ? [`Woke for: ${events.join('; ')}`] : ['Started by Docket'];
   });
-  return descriptions.length ? descriptions.join('; ') : null;
+  return descriptions.length ? descriptions.join('; ') : 'Started by Docket';
 }
 
 function ChatMessageRow() {
@@ -145,7 +146,12 @@ function ChatMessageRow() {
   const role = useAuiState((state) => state.message.role);
   const stored = useContext(StoredMessageContext).get(id);
   const records = useContext(RecordCardsContext);
-  const chatRole = records?.chat.scope === 'advisor' ? 'advisor' : records?.chat.role;
+  const chatRole =
+    stored?.turn_role && ['advisor', 'planner', 'producer'].includes(stored.turn_role)
+      ? stored.turn_role
+      : records?.chat.scope === 'advisor'
+        ? 'advisor'
+        : records?.chat.role;
   const author =
     stored?.author === 'docket'
       ? 'Docket'
@@ -158,14 +164,7 @@ function ChatMessageRow() {
   const firstAgentMessage =
     stored?.author === 'agent' &&
     stored.turn_id &&
-    !records?.messages.some(
-      (other) =>
-        other.id !== stored.id &&
-        other.author === 'agent' &&
-        other.turn_id === stored.turn_id &&
-        (other.created_at < stored.created_at ||
-          (other.created_at === stored.created_at && other.id < stored.id)),
-    );
+    stored.id === stored.turn_first_agent_message_id;
   const trigger = firstAgentMessage ? turnTrigger(stored.turn_trigger_json) : null;
   const finalAgentMessage =
     stored?.author === 'agent' &&

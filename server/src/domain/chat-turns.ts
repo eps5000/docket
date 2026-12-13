@@ -201,7 +201,17 @@ export function queueTurn(
     .get(chatId) as TurnRow | undefined;
   if (queued) {
     const triggers = JSON.parse(queued.trigger_json) as unknown[];
-    triggers.push(trigger);
+    const first = triggers[0];
+    const turnRole =
+      first &&
+      typeof first === 'object' &&
+      'chat_role' in first &&
+      typeof first.chat_role === 'string'
+        ? first.chat_role
+        : row.item_id
+          ? epicChatPhase(w.db, row.item_id).role
+          : row.role;
+    triggers.push({ ...(trigger as object), chat_role: turnRole });
     inverse.push(w.update('chat_turns', queued.id, { trigger_json: JSON.stringify(triggers) }));
     inverse.push(w.update('chats', chatId, { status: row.status }));
     const after = turn(w, queued.id);
@@ -217,10 +227,11 @@ export function queueTurn(
     return after;
   }
   const settings = settingsRow({ db: w.db, actor: w.actor, now: w.now }, row.project_key);
+  const turnRole = row.item_id ? epicChatPhase(w.db, row.item_id).role : row.role;
   const value = {
     id: newId('ct'),
     chat_id: chatId,
-    trigger_json: JSON.stringify([trigger]),
+    trigger_json: JSON.stringify([{ ...(trigger as object), chat_role: turnRole }]),
     agent: options.agent ?? row.agent ?? settings.agent,
     model: options.model ?? row.model ?? settings.model,
     state: 'queued',
