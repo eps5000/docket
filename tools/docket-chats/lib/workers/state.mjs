@@ -1,0 +1,50 @@
+import { randomUUID } from 'node:crypto';
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+
+/** Private, atomically replaced custody record. A corrupt record must stop starts. */
+export function createWorkerState(home, requestedId) {
+  const folder = resolve(home, 'workers');
+  mkdirSync(folder, { recursive: true, mode: 0o700 });
+  const file = join(folder, 'state.json');
+  let data;
+  try {
+    data = JSON.parse(readFileSync(file, 'utf8'));
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+    data = { version: 1, runner_id: requestedId || randomUUID(), claims: [] };
+  }
+  if (data.version !== 1 || typeof data.runner_id !== 'string' || !Array.isArray(data.claims))
+    throw new Error('Worker custody state is invalid');
+  if (requestedId && requestedId !== data.runner_id)
+    throw new Error('Runner ID differs from private custody state');
+  const claims = new Map();
+  for (const claim of data.claims) {
+    if (!/^dp_[A-Za-z0-9_]+$/.test(claim?.id) || claims.has(claim.id))
+      throw new Error('Worker custody claim is invalid');
+    claims.set(claim.id, claim);
+  }
+  function save() {
+    const bytes = JSON.stringify({
+      version: 1,
+      runner_id: data.runner_id,
+      claims: [...claims.values()],
+    });
+    const temporary = `${file}.${randomUUID()}.tmp`;
+    writeFileSync(temporary, bytes, { mode: 0o600, flag: 'wx' });
+    renameSync(temporary, file);
+  }
+  if (!claims.size && data.claims.length === 0) save();
+  return {
+    runnerId: data.runner_id,
+    claims: () => [...claims.values()],
+    put(claim) {
+      claims.set(claim.id, claim);
+      save();
+    },
+    delete(id) {
+      claims.delete(id);
+      save();
+    },
+  };
+}
