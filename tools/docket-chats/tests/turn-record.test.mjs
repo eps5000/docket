@@ -214,6 +214,16 @@ test('a failed turn logs the stage that failed once', async (t) => {
   assert.match(h.logs[0], /agent_start/);
 });
 
+test('a crashed agent still records the cost it reported before exit', async (t) => {
+  const h = await harness(t, { Primary: 'crash' });
+  h.addTurn('ct_1');
+  const runner = h.makeRunner();
+  await runner.runOnce();
+  await runner.close();
+  assert.equal(h.finishes[0].outcome, 'interrupted');
+  assert.equal(h.finishes[0].cost_usd, 0.02);
+});
+
 test('a marked agent starts its cost total at zero after a process restart', async (t) => {
   const h = await harness(t, { Primary: 'ok' }, [], {
     amountMode: true,
