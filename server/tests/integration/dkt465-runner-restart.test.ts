@@ -158,6 +158,19 @@ it('real disposable Docket keeps a worker through restart and wakes its parked r
         .get() as { run_id: string }
     ).run_id;
     expect(runId).toMatch(/^run_/);
+    server.runtime.db.sqlite
+      .prepare(
+        "INSERT INTO worker_messages (id,dispatch_id,`from`,body,state,created_at) VALUES ('msg_live','dp_test','producer','Check the live case','queued',?)",
+      )
+      .run(server.clock.now().toISOString());
+    await runner.heartbeat();
+    await runner.waitForTurns();
+    expect(readFileSync(events, 'utf8')).toContain('Check the live case');
+    expect(
+      server.runtime.db.sqlite
+        .prepare("SELECT state FROM worker_messages WHERE id = 'msg_live'")
+        .get(),
+    ).toEqual({ state: 'delivered' });
     (http as HttpServer).closeAllConnections();
     await new Promise<void>((done) => http.close(() => done()));
     await server.runtime.close();
@@ -169,6 +182,11 @@ it('real disposable Docket keeps a worker through restart and wakes its parked r
     expect(bridges[0]?.sessionId).toBeTruthy();
     server.runtime.db.sqlite.prepare("UPDATE runs SET state = 'parked' WHERE id = ?").run(runId);
     await runner.heartbeat();
+    server.runtime.db.sqlite
+      .prepare(
+        "INSERT INTO worker_messages (id,dispatch_id,`from`,body,state,created_at) VALUES ('msg_parked','dp_test','owner','Check the parked case','queued',?)",
+      )
+      .run(server.clock.now().toISOString());
     wake = true;
     await runner.heartbeat();
     await runner.waitForTurns();
@@ -177,10 +195,16 @@ it('real disposable Docket keeps a worker through restart and wakes its parked r
       .split('\n')
       .map((line) => JSON.parse(line))
       .filter((event) => event.event === 'prompt');
-    expect(prompts).toHaveLength(2);
-    expect(JSON.stringify(prompts[1].prompt)).toContain(
+    expect(prompts).toHaveLength(3);
+    expect(JSON.stringify(prompts[2].prompt)).toContain(
       `Continue run ${runId}; heartbeat first; read get_context`,
     );
+    expect(JSON.stringify(prompts[2].prompt)).toContain('Check the parked case');
+    expect(
+      server.runtime.db.sqlite
+        .prepare("SELECT state FROM worker_messages WHERE id = 'msg_parked'")
+        .get(),
+    ).toEqual({ state: 'delivered' });
     expect(
       server.runtime.db.sqlite
         .prepare("SELECT run_id, end_outcome FROM dispatches WHERE id = 'dp_test'")

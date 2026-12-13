@@ -1,0 +1,221 @@
+import { createHash } from 'node:crypto';
+import { afterEach, expect, it } from 'vitest';
+import { insertItem, insertProject } from '../helpers.js';
+import { dispatchesService } from '../../src/domain/dispatches.js';
+import { startHarness, type ContractHarness } from './harness.js';
+import {
+  createTestServer,
+  ORIGIN,
+  PROTECTED_MODE,
+  type TestServer,
+} from '../integration/harness.js';
+
+const lease = 'a'.repeat(64);
+let h: ContractHarness;
+let server: TestServer;
+
+function setup(db: TestServer['runtime']['db'], now: string, producerSession = 'mcp_producer') {
+  insertProject(db, 'RCP');
+  insertItem(db, { id: 'RCP-1', status: 'progress' });
+  insertItem(db, { id: 'RCP-2', status: 'progress' });
+  db.sqlite
+    .prepare("UPDATE items SET type = 'Epic', producer = 'producer' WHERE id = 'RCP-1'")
+    .run();
+  db.sqlite.prepare("UPDATE items SET epic_id = 'RCP-1' WHERE id = 'RCP-2'").run();
+  db.sqlite
+    .prepare(
+      "INSERT INTO chats (id,project_key,scope,item_id,role,status,created_at,updated_at) VALUES ('ch_e_RCP-1','RCP','epic','RCP-1','producer','idle',?,?)",
+    )
+    .run(now, now);
+  db.sqlite
+    .prepare(
+      "INSERT INTO runs (id,item_id,client,label,session_id,is_lead,state,last_signal_at,last_signal_kind,created_at,updated_at) VALUES ('run_producer','RCP-1','claude','producer',?,1,'open',?,'session',?,?)",
+    )
+    .run(producerSession, now, now, now);
+  db.sqlite
+    .prepare(
+      "INSERT INTO chat_turns (id,chat_id,trigger_json,agent,state,mcp_session_id) VALUES ('ct_producer','ch_e_RCP-1','[]','claude','done',?)",
+    )
+    .run(producerSession);
+  db.sqlite
+    .prepare(
+      "INSERT INTO runs (id,item_id,client,label,is_lead,state,last_signal_at,last_signal_kind,created_at,updated_at) VALUES ('run_worker','RCP-2','codex','worker',1,'parked',?,'report',?,?)",
+    )
+    .run(now, now, now);
+  db.sqlite
+    .prepare(
+      "INSERT INTO worker_machines (id,name,kind,sort) VALUES ('wm_test','This PC','local',0)",
+    )
+    .run();
+}
+
+function dispatch(db: TestServer['runtime']['db'], now: string, state = 'parked') {
+  db.sqlite
+    .prepare(
+      "INSERT INTO dispatches (id,project_key,item_id,role,run_id,machine_id,agent,state,reason,requested_by,runner_id,lease_token_hash,lease_until,created_at) VALUES ('dp_test','RCP','RCP-2','implementer','run_worker','wm_test','codex',?,'Ready','docket','runner',?,?,?)",
+    )
+    .run(
+      state,
+      createHash('sha256').update(lease).digest('hex'),
+      new Date(Date.parse(now) + 600_000).toISOString(),
+      now,
+    );
+}
+
+afterEach(async () => {
+  await h?.close();
+  await server?.cleanup();
+});
+
+it('MCP producer note queues for an open dispatch, refuses a missing dispatch, and worker reply wakes the epic chat in ticket order', async () => {
+  h = await startHarness({ seed: false });
+  const db = h.server.runtime.db;
+  const now = h.server.clock.now().toISOString();
+  const identity = (await h.call('whoami')).structuredContent as { session_id: string };
+  setup(db, now, identity.session_id);
+  const missing = await h.call('add_note', {
+    id: 'RCP-2',
+    text: 'Please check the edge case.',
+    to: 'worker',
+    run_id: 'run_producer',
+  });
+  expect(missing.isError).toBe(true);
+  expect(missing.content[0]).toMatchObject({ text: expect.stringMatching(/dispatch|worker/i) });
+  dispatch(db, now);
+  expect(
+    (
+      await h.call('add_note', {
+        id: 'RCP-2',
+        text: 'Please check the edge case.',
+        to: 'worker',
+        run_id: 'run_producer',
+      })
+    ).isError,
+  ).not.toBe(true);
+  const queued = db.sqlite
+    .prepare("SELECT id, `from`, body, state FROM worker_messages WHERE dispatch_id = 'dp_test'")
+    .get() as { id: string; from: string; body: string; state: string };
+  expect(queued).toMatchObject({
+    from: 'producer',
+    body: 'Please check the edge case.',
+    state: 'queued',
+  });
+  expect(
+    (await h.call('add_note', { id: 'RCP-2', text: 'Done; see the test.', to: 'producer' }, h.b))
+      .isError,
+  ).not.toBe(true);
+  expect(
+    db.sqlite.prepare("SELECT reason FROM chat_wakes WHERE chat_id = 'ch_e_RCP-1'").get(),
+  ).toMatchObject({ reason: expect.stringContaining('Done; see the test.') });
+  const notes = db.sqlite
+    .prepare(
+      "SELECT summary FROM events WHERE item_id = 'RCP-2' AND type IN ('note.added','producer_note.added') ORDER BY seq",
+    )
+    .all() as { summary: string }[];
+  expect(notes.map((note) => note.summary)).toEqual([
+    'Please check the edge case.',
+    'Done; see the test.',
+  ]);
+});
+
+it('owner Message route enforces CSRF, rejects ended workers and secrets, records via and emits worker.updated', async () => {
+  server = createTestServer();
+  const now = server.clock.now().toISOString();
+  setup(server.runtime.db, now);
+  dispatch(server.runtime.db, now);
+  const path = '/api/dispatches/dp_test/messages';
+  const browser = await server.request('/api/workers', { headers: { origin: ORIGIN } });
+  const cookie = browser.headers.get('set-cookie') ?? '';
+  const csrf = /docket_csrf=([^;]+)/.exec(cookie)?.[1] ?? '';
+  const send = (text: string, headers: Record<string, string> = {}) =>
+    server.request(path, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', ...headers },
+      body: JSON.stringify({ text, idempotency_key: `message-${text}` }),
+    });
+  expect((await send('Hello', { origin: ORIGIN, cookie })).status).toBe(403);
+  const good = await send('Hello', { origin: ORIGIN, cookie, 'x-docket-csrf': csrf });
+  expect(good.status).toBe(200);
+  expect(await good.json()).toMatchObject({
+    message_id: expect.stringMatching(/^msg_/),
+    state: 'queued',
+  });
+  expect((await send('api_key=sk-abcdefghijklmnopqrstuvwxyz1234567890')).status).toBe(400);
+  server.runtime.db.sqlite
+    .prepare("UPDATE dispatches SET state = 'ended' WHERE id = 'dp_test'")
+    .run();
+  const ended = await send('Later');
+  expect(ended.status).toBe(409);
+  expect(((await ended.json()) as { error: { message: string } }).error.message).toMatch(/ended|open/i);
+  const event = server.runtime.db.sqlite
+    .prepare("SELECT data FROM events WHERE type = 'worker.updated' ORDER BY seq DESC LIMIT 1")
+    .get() as { data: string };
+  expect(JSON.parse(event.data).via).toBe('browser');
+  const protectedServer = createTestServer({ env: PROTECTED_MODE });
+  try {
+    expect((await protectedServer.request(path, { method: 'POST' })).status).toBe(401);
+  } finally {
+    await protectedServer.cleanup();
+  }
+});
+
+it('host heartbeat emits one wake for resume_ready and one for a parked queued message', async () => {
+  server = createTestServer();
+  const db = server.runtime.db;
+  const now = server.clock.now().toISOString();
+  setup(db, now);
+  dispatch(db, now);
+  const beat = () =>
+    server.runtime.write.run(
+      {
+        actor: { kind: 'system', client: null, label: null },
+        operation: 'test.heartbeat',
+        args: {},
+      },
+      (w) =>
+        dispatchesService.heartbeat(w, {
+          runner_id: 'runner',
+          machines: [],
+          workers: [
+            {
+              dispatch_id: 'dp_test',
+              lease_token: lease,
+              process_state: 'exited',
+              turn_state: 'parked',
+            },
+          ],
+        }),
+    ).result as { instructions: { action: string; dispatch_id: string; reason: string }[] };
+  server.runtime.write.run(
+    { actor: { kind: 'system', client: null, label: null }, operation: 'test.ready', args: {} },
+    (w) =>
+      w.event({
+        type: 'run.resume_ready',
+        item_id: 'RCP-2',
+        project_key: 'RCP',
+        summary: 'The blocker cleared',
+        data: { run_id: 'run_worker' },
+      }),
+  );
+  expect(beat().instructions).toEqual([
+    expect.objectContaining({
+      action: 'wake',
+      dispatch_id: 'dp_test',
+      reason: expect.stringContaining('resume'),
+    }),
+  ]);
+  expect(beat().instructions).toEqual([]);
+  db.sqlite
+    .prepare(
+      "INSERT INTO worker_messages (id,dispatch_id,`from`,body,state,created_at) VALUES ('msg_reply','dp_test','producer','Please continue','queued',?)",
+    )
+    .run(now);
+  expect(beat().instructions).toEqual([
+    expect.objectContaining({
+      action: 'wake',
+      dispatch_id: 'dp_test',
+      reason: expect.stringContaining('message'),
+    }),
+  ]);
+  expect(beat().instructions).toEqual([]);
+});
