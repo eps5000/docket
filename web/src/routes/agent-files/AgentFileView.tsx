@@ -20,7 +20,7 @@ import { apiClient } from '../../app/queryClient';
 import { queryKeys } from '../../lib/api';
 import { formatAgo, formatStamp, isoTitle } from '../../lib/format';
 import { paths } from '../../lib/paths';
-import { runOwnerMutation, showToast } from '../../lib/undo';
+import { runOwnerMutation, showErrorToast } from '../../lib/undo';
 import { Markdown } from '../shared/Markdown';
 import { DiffView } from './DiffView';
 import {
@@ -283,7 +283,7 @@ function FileBody({
       await qc.invalidateQueries({ queryKey: key });
       return true;
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Couldn’t save the file. Try again.');
+      showErrorToast(err, 'Couldn’t save the file. Try again.');
       return false;
     }
   };

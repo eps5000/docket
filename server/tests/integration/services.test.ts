@@ -112,6 +112,7 @@ describe('the service stubs', () => {
     advisorMemory: ['read', 'save', 'seed'],
     workerMachines: [
       'machines',
+      'workers',
       'createMachine',
       'updateMachine',
       'settings',

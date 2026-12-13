@@ -1,0 +1,151 @@
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { insertItem, insertProject } from '../helpers.js';
+import { createTestServer, type TestServer } from '../integration/harness.js';
+import { runDispatcherPass } from '../../src/domain/dispatcher.js';
+
+let s: TestServer;
+beforeEach(() => {
+  s = createTestServer({ env: { DOCKET_RUN_ADMISSION: '2' } });
+  insertProject(s.runtime.db, 'RCP');
+  insertItem(s.runtime.db, { id: 'RCP-1', status: 'ready' });
+  s.runtime.db.sqlite
+    .prepare("UPDATE items SET type = 'Epic', producer = 'producer' WHERE id = 'RCP-1'")
+    .run();
+  s.runtime.db.sqlite
+    .prepare(
+      "INSERT INTO runs (id,item_id,client,label,is_lead,state,last_signal_at,last_signal_kind,created_at,updated_at) VALUES ('run_epic','RCP-1','codex','producer',1,'open','2026-01-01T00:00:00Z','session','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z')",
+    )
+    .run();
+  s.runtime.db.sqlite
+    .prepare(
+      "UPDATE worker_settings SET started_by = 'docket', role_agents_json = '{\"implementer\":\"codex\"}' WHERE project_key = 'RCP'",
+    )
+    .run();
+});
+afterEach(async () => s.cleanup());
+
+const pass = () => runDispatcherPass(s.runtime.write, s.runtime.config);
+const machineRows = () =>
+  s.runtime.db.sqlite
+    .prepare(
+      "SELECT id, name, slots, version FROM worker_machines WHERE kind = 'local' ORDER BY id",
+    )
+    .all();
+
+describe('DKT-442 pass and Workers read', () => {
+  it('queues a newly Ready ticket within one pass and repeats without a duplicate', () => {
+    insertItem(s.runtime.db, { id: 'RCP-2', status: 'ready' });
+    s.runtime.db.sqlite.prepare("UPDATE items SET epic_id = 'RCP-1' WHERE id = 'RCP-2'").run();
+    pass();
+    expect(
+      s.runtime.db.sqlite
+        .prepare("SELECT item_id, role, state FROM dispatches WHERE item_id = 'RCP-2'")
+        .all(),
+    ).toEqual([{ item_id: 'RCP-2', role: 'implementer', state: 'queued' }]);
+    pass();
+    expect(
+      s.runtime.db.sqlite
+        .prepare("SELECT count(*) AS n FROM dispatches WHERE item_id = 'RCP-2'")
+        .get(),
+    ).toEqual({ n: 1 });
+  });
+
+  it('creates exactly one default This PC record and keeps an owner-edited local record', () => {
+    expect(machineRows()).toHaveLength(0);
+    pass();
+    expect(machineRows()).toMatchObject([{ name: 'This PC', slots: null }]);
+    const id = (machineRows()[0] as { id: string }).id;
+    s.runtime.db.sqlite
+      .prepare(
+        "UPDATE worker_machines SET name = 'My PC', slots = 3, version = version + 1 WHERE id = ?",
+      )
+      .run(id);
+    pass();
+    expect(machineRows()).toEqual([{ id, name: 'My PC', slots: 3, version: 2 }]);
+    expect(
+      s.runtime.db.sqlite
+        .prepare(
+          "SELECT count(*) AS n FROM events WHERE type = 'worker.updated' AND summary = 'Docket added This PC'",
+        )
+        .get(),
+    ).toEqual({ n: 1 });
+  });
+
+  it('keeps a parked dispatch open without blocking an unrelated Ready ticket', async () => {
+    insertItem(s.runtime.db, { id: 'RCP-2', status: 'ready' });
+    insertItem(s.runtime.db, { id: 'RCP-3', status: 'ready' });
+    s.runtime.db.sqlite
+      .prepare("UPDATE items SET epic_id = 'RCP-1' WHERE id IN ('RCP-2','RCP-3')")
+      .run();
+    s.runtime.db.sqlite
+      .prepare(
+        "INSERT INTO dispatches (id,project_key,item_id,role,state,reason,requested_by,created_at) VALUES ('dp_parked','RCP','RCP-2','implementer','parked','Worker parked','docket','2026-01-01T00:00:00Z')",
+      )
+      .run();
+
+    expect(() => pass()).not.toThrow();
+    expect(
+      s.runtime.db.sqlite
+        .prepare(
+          "SELECT item_id,state FROM dispatches WHERE item_id IN ('RCP-2','RCP-3') ORDER BY item_id",
+        )
+        .all(),
+    ).toEqual([
+      { item_id: 'RCP-2', state: 'parked' },
+      { item_id: 'RCP-3', state: 'queued' },
+    ]);
+    const response = await s.request('/api/workers?project=RCP');
+    const body = (await response.json()) as { waiting: { item_id: string; reason: string }[] };
+    expect(body.waiting).toContainEqual(
+      expect.objectContaining({ item_id: 'RCP-2', reason: 'Worker parked' }),
+    );
+  });
+
+  it('keeps an open worker visible after its epic is Done', async () => {
+    insertItem(s.runtime.db, { id: 'RCP-2', status: 'ready' });
+    s.runtime.db.sqlite.prepare("UPDATE items SET epic_id = 'RCP-1' WHERE id = 'RCP-2'").run();
+    pass();
+    s.runtime.db.sqlite.prepare("UPDATE items SET status = 'done' WHERE id = 'RCP-1'").run();
+    const response = await s.request('/api/workers?project=RCP');
+    const body = (await response.json()) as {
+      groups: { title: string; rows: { item_id: string }[] }[];
+    };
+    expect(body.groups.find((group) => group.title === 'No epic')?.rows).toContainEqual(
+      expect.objectContaining({ item_id: 'RCP-2' }),
+    );
+  });
+
+  it('returns a producer-first epic group, hold version and a reasoned waiting queue', async () => {
+    for (const id of ['RCP-2', 'RCP-3', 'RCP-4']) {
+      insertItem(s.runtime.db, { id, status: 'ready' });
+      s.runtime.db.sqlite.prepare("UPDATE items SET epic_id = 'RCP-1' WHERE id = ?").run(id);
+    }
+    pass();
+    const response = await s.request('/api/workers?project=RCP');
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as {
+      groups: { epic_id: string; hold_version: number; rows: { role: string }[] }[];
+      waiting: { item_id: string; reason: string }[];
+      machines: unknown[];
+      week_cost_usd: number;
+    };
+    expect(body.groups[0]).toMatchObject({ epic_id: 'RCP-1', hold_version: 1 });
+    expect(body.groups[0]?.rows[0]).toMatchObject({ role: 'producer' });
+    expect(body.groups[0]?.rows[1]).toMatchObject({
+      role: 'implementer',
+      state: 'queued',
+      reason: 'Runner not connected',
+    });
+    expect(body).toMatchObject({
+      runner: { state: 'off' },
+      weekly_provider_costs: [],
+      week_cost_usd: 0,
+    });
+    expect(body.machines[0]).toMatchObject({ used_slots: 2 });
+    expect(body.waiting).toContainEqual(
+      expect.objectContaining({ item_id: 'RCP-4', reason: 'Waiting for a free slot' }),
+    );
+    expect(body.machines).toHaveLength(1);
+    expect(body.week_cost_usd).toBe(0);
+  });
+});

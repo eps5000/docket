@@ -17,7 +17,7 @@ import {
 import { Button } from '../../components/kit';
 import { apiClient } from '../../app/queryClient';
 import { queryKeys } from '../../lib/api';
-import { runOwnerMutation, showToast } from '../../lib/undo';
+import { runOwnerMutation, showErrorToast } from '../../lib/undo';
 
 /** What the refusal lists, in words. */
 export const MISSING_LABELS: Record<ShapingPart, string> = {
@@ -69,7 +69,7 @@ export function ReadyRefusal({
         onClose();
       }
     } catch (err) {
-      showToast(err instanceof Error && err.message ? err.message : 'That didn’t work. Try again.');
+      showErrorToast(err, 'That didn’t work. Try again.');
     } finally {
       setBusy(false);
     }

@@ -3,8 +3,8 @@
  * UI_SPEC §4 Toast, §7; BUILD_SPEC §5.11).
  *
  * - `toasts`: a tiny store the shell renders in its `ToastRegion`
- *   (`role=status`). Info toasts last 3.2 s; toasts with Undo last 6 s (the
- *   kit's Toast owns the timing).
+ *   (`role=status`). Info toasts last 3.2 s; toasts with Undo last 6 s;
+ *   error toasts stay until dismissed (the kit's Toast owns the timing).
  * - The app's API client reports every owner mutation's `mutation_id`
  *   (`onMutation` → `recordMutation`). `toastSuccess(message, mutation_id)`
  *   then offers *Undo* when that route is undoable, and *Undo* calls
@@ -41,11 +41,13 @@ export const toasts = {
   snapshot(): readonly ToastData[] {
     return toastList;
   },
-  /** Show a toast; returns its id. At most 3 stay on screen. */
+  /** Show a toast; returns its id. Keep errors until dismissed and at most 3 other toasts. */
   show(message: string, opts: { onUndo?: () => void; tone?: 'error' } = {}): number {
     const id = nextId++;
     const toast: ToastData = { id, message, ...opts };
-    toastList = [...toastList, toast].slice(-3);
+    const next = [...toastList, toast];
+    const recentInfo = next.filter((t) => t.tone !== 'error').slice(-3);
+    toastList = next.filter((t) => t.tone === 'error' || recentInfo.includes(t));
     emit();
     return id;
   },
@@ -69,6 +71,25 @@ export function useToasts(): readonly ToastData[] {
 /** An info toast (3.2 s). */
 export function showToast(message: string, opts: { tone?: 'error' } = {}): number {
   return toasts.show(message, opts);
+}
+
+/** Show an error toast from the original error object so its API code is not lost. */
+export function showErrorToast(
+  error: unknown,
+  fallback = 'Something went wrong. Try again.',
+): number {
+  const value =
+    error && typeof error === 'object' ? (error as { message?: unknown; code?: unknown }) : null;
+  const message =
+    typeof error === 'string' && error.trim()
+      ? error
+      : typeof value?.message === 'string' && value.message.trim()
+        ? value.message
+        : fallback;
+  const code = typeof value?.code === 'string' && value.code.trim() ? value.code : null;
+  return toasts.show(code && !message.endsWith(`(${code})`) ? `${message} (${code})` : message, {
+    tone: 'error',
+  });
 }
 
 // ---- Copy (UI_SPEC §7) ----
@@ -133,7 +154,7 @@ export async function undoMutation(
       toasts.show(err.message);
       return false;
     }
-    toasts.show(err instanceof Error && err.message ? err.message : 'Undo failed. Try again.');
+    showErrorToast(err, 'Undo failed. Try again.');
     return false;
   }
 }

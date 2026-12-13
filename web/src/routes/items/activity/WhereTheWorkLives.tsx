@@ -4,7 +4,7 @@ import { Button, Chip, IconButton, WorkspaceStateChip } from '../../../component
 import { apiClient } from '../../../app/queryClient';
 import { queryKeys } from '../../../lib/api';
 import { formatClock, isoTitle, middleTruncate } from '../../../lib/format';
-import { runOwnerMutation, showToast } from '../../../lib/undo';
+import { runOwnerMutation, showErrorToast } from '../../../lib/undo';
 import { DocumentViewer } from '../../dialogs/DocumentViewer';
 import { copyText } from './copy';
 import { CopyResumeNoteButton, canCopyResumeNote } from './leadActions';
@@ -40,7 +40,7 @@ async function markReleased(id: string): Promise<void> {
       ],
     });
   } catch (err) {
-    showToast(err instanceof Error ? err.message : 'That didn’t work. Try again.');
+    showErrorToast(err, 'That didn’t work. Try again.');
   }
 }
 

@@ -3,7 +3,7 @@ import type { IdleAction, Problem } from '@docket/shared';
 import { Button, Dialog, DialogCancel } from '../../components/kit';
 import { apiClient } from '../../app/queryClient';
 import { queryKeys } from '../../lib/api';
-import { runOwnerMutation, showToast } from '../../lib/undo';
+import { runOwnerMutation, showErrorToast } from '../../lib/undo';
 
 /** Each way forward for an idle ticket (owner decision 62): what it does, and the toast. */
 export const IDLE_ACTION_TEXT: Record<IdleAction, { label: string; help: string; toast: string }> =
@@ -64,7 +64,7 @@ export function IdleActions({ problem }: { problem: Problem }) {
       );
       setOpen(false);
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'That didn’t work. Try again.');
+      showErrorToast(err, 'That didn’t work. Try again.');
     } finally {
       setBusy(false);
     }

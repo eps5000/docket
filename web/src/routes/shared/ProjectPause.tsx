@@ -8,7 +8,7 @@ import { useBootstrap } from '../../app/useBootstrap';
 import { HelpLink } from '../../help/HelpLink';
 import { queryKeys } from '../../lib/api';
 import { formatDay, isoTitle } from '../../lib/format';
-import { runOwnerMutation, showToast } from '../../lib/undo';
+import { runOwnerMutation, showErrorToast } from '../../lib/undo';
 
 type Named = Pick<Project, 'key' | 'name'>;
 
@@ -145,7 +145,7 @@ export function ResumeProjectButton({
       await qc.invalidateQueries({ queryKey: queryKeys.all });
       focusNext('data-pause-project', project.key);
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Couldn’t resume the project. Try again.');
+      showErrorToast(err, 'Couldn’t resume the project. Try again.');
     }
     setBusy(false);
   };

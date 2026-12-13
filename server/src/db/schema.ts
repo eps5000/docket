@@ -2797,7 +2797,7 @@ export const worker_machines = sqliteTable(
     name: text('name').notNull(),
     kind: text('kind', { enum: ['local', 'ssh', 'box'] }).notNull(),
     config_json: text('config_json').notNull().default('{}'),
-    slots: integer('slots').notNull(),
+    slots: integer('slots'),
     sort: integer('sort').notNull(),
     hourly_price_usd: real('hourly_price_usd'),
     weekly_cap_usd: real('weekly_cap_usd'),
@@ -2810,7 +2810,7 @@ export const worker_machines = sqliteTable(
   (t) => [
     index('worker_machines_project_sort').on(t.project_key, t.sort),
     check('worker_machines_kind', oneOf('kind', ['local', 'ssh', 'box'])),
-    check('worker_machines_slots', sql`"slots" >= 1 AND "slots" <= 100`),
+    check('worker_machines_slots', sql`"slots" IS NULL OR ("slots" >= 1 AND "slots" <= 100)`),
     check('worker_machines_sort', sql`"sort" >= 0`),
     check(
       'worker_machines_hourly_price',

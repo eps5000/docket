@@ -505,6 +505,13 @@
       "when": 1796850000010,
       "tag": "0071_dkt443_dispatch_claim",
       "breakpoints": true
+    },
+    {
+      "idx": 72,
+      "version": "6",
+      "when": 1796850000011,
+      "tag": "0072_dkt442_local_slots",
+      "breakpoints": true
     }
   ]
 }

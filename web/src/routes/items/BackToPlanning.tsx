@@ -4,7 +4,7 @@ import type { ItemDetailResponse } from '@docket/shared';
 import { Button } from '../../components/kit';
 import { apiClient } from '../../app/queryClient';
 import { queryKeys } from '../../lib/api';
-import { runOwnerMutation, showToast } from '../../lib/undo';
+import { runOwnerMutation, showErrorToast } from '../../lib/undo';
 
 /** The owner sees the effects before sending Ready, In progress or Review work back to Planning. */
 export function BackToPlanning({ data }: { data: ItemDetailResponse }) {
@@ -42,7 +42,7 @@ export function BackToPlanning({ data }: { data: ItemDetailResponse }) {
         close();
       }
     } catch (error) {
-      showToast(error instanceof Error ? error.message : 'Couldn’t move it. Try again.');
+      showErrorToast(error, 'Couldn’t move it. Try again.');
     } finally {
       setBusy(false);
     }

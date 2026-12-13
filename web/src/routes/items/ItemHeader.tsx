@@ -30,7 +30,7 @@ import {
 import { apiClient } from '../../app/queryClient';
 import { ApiError, queryKeys } from '../../lib/api';
 import { paths } from '../../lib/paths';
-import { runOwnerMutation, showToast } from '../../lib/undo';
+import { runOwnerMutation, showErrorToast } from '../../lib/undo';
 import { CancelMenu } from './CancelItem';
 import { InlineTextEdit } from './InlineEdit';
 import { ReadyRefusal, refusedMissing } from './ReadyRefusal';
@@ -123,10 +123,7 @@ export function ItemHeader({ id, data }: { id: string; data?: ItemDetailResponse
         err.message.includes(`${item.id} is a Bug:`)
       )
         setRegressionRefusal({ id: item.id, message: err.message });
-      else
-        showToast(
-          err instanceof Error && err.message ? err.message : 'That didn’t work. Try again.',
-        );
+      else showErrorToast(err, 'That didn’t work. Try again.');
     } finally {
       setBusy(false);
     }
@@ -198,9 +195,7 @@ export function ItemHeader({ id, data }: { id: string; data?: ItemDetailResponse
         await queryClient.invalidateQueries({ queryKey: queryKeys.all });
       }
     } catch (error) {
-      showToast(error instanceof Error ? error.message : 'Couldn’t mark Done. Try again.', {
-        tone: 'error',
-      });
+      showErrorToast(error, 'Couldn’t mark Done. Try again.');
     } finally {
       setBusy(false);
     }

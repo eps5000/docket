@@ -16,7 +16,7 @@ import {
 import { apiClient } from '../../app/queryClient';
 import { queryKeys } from '../../lib/api';
 import { paths } from '../../lib/paths';
-import { runOwnerMutation, showToast } from '../../lib/undo';
+import { runOwnerMutation, showErrorToast } from '../../lib/undo';
 import { HelpLink } from '../../help/HelpLink';
 
 /**
@@ -249,7 +249,7 @@ function RemoveLink({
         { success, refetch: [queryKeys.item(itemId)] },
       );
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Couldn’t remove the link. Try again.');
+      showErrorToast(err, 'Couldn’t remove the link. Try again.');
     }
     await qc.invalidateQueries({ queryKey: queryKeys.all });
   };

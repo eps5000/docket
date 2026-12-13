@@ -5,7 +5,7 @@ import { Button, Callout, IconButton, InlineEditor, showCounter } from '../../co
 import { apiClient } from '../../app/queryClient';
 import { isConflict, queryKeys } from '../../lib/api';
 import { formatClock } from '../../lib/format';
-import { showToast, toastSuccess, withWarnings } from '../../lib/undo';
+import { showErrorToast, toastSuccess, withWarnings } from '../../lib/undo';
 import { Markdown } from '../shared/Markdown';
 
 /**
@@ -50,7 +50,7 @@ export async function savePatch(
       await queryClient.invalidateQueries({ queryKey: queryKeys.item(item.id) });
       return { ok: false, conflict: (err.current as EditConflict | undefined) ?? null };
     }
-    showToast(err instanceof Error && err.message ? err.message : 'Couldn’t save. Try again.');
+    showErrorToast(err, 'Couldn’t save. Try again.');
     return { ok: false, conflict: null };
   }
 }

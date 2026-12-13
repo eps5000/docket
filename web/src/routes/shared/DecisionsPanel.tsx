@@ -13,7 +13,7 @@ import { Button, Callout, DecisionRow, EmptyState, Section } from '../../compone
 import { apiClient } from '../../app/queryClient';
 import { queryKeys } from '../../lib/api';
 import { paths } from '../../lib/paths';
-import { runOwnerMutation, showToast } from '../../lib/undo';
+import { runOwnerMutation, showErrorToast } from '../../lib/undo';
 import { HelpLink } from '../../help/HelpLink';
 
 /** Where a Decisions section sits (UI_SPEC §6.3.5), and what it can scope a new record to. */
@@ -167,7 +167,7 @@ export function DecisionsPanel({
     try {
       return await runOwnerMutation(fn, { success, refetch: [queryKeys.all] });
     } catch (err) {
-      showToast(err instanceof Error && err.message ? err.message : 'That didn’t work. Try again.');
+      showErrorToast(err, 'That didn’t work. Try again.');
       return null;
     } finally {
       await refresh();

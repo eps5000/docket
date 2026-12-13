@@ -2,7 +2,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useCallback } from 'react';
 import { apiClient } from '../../app/queryClient';
 import { queryKeys } from '../../lib/api';
-import { runOwnerMutation, showToast } from '../../lib/undo';
+import { runOwnerMutation, showErrorToast } from '../../lib/undo';
 import { possessive } from './model';
 
 interface FileRef {
@@ -33,9 +33,7 @@ export function useSwitchToDefault() {
           },
         );
       } catch (err) {
-        showToast(
-          err instanceof Error ? err.message : 'Couldn’t switch to the default. Try again.',
-        );
+        showErrorToast(err, 'Couldn’t switch to the default. Try again.');
       }
       await qc.invalidateQueries({ queryKey: key });
     },
@@ -66,7 +64,7 @@ export function useResetDefault() {
           },
         );
       } catch (err) {
-        showToast(err instanceof Error ? err.message : 'Couldn’t reset the file. Try again.');
+        showErrorToast(err, 'Couldn’t reset the file. Try again.');
       }
       await qc.invalidateQueries({ queryKey: key });
     },

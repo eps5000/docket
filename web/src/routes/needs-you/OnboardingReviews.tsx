@@ -16,7 +16,7 @@ import { queryKeys } from '../../lib/api';
 import { formatDay, plural } from '../../lib/format';
 import { diffStats, lineDiff } from '../../lib/lineDiff';
 import { paths } from '../../lib/paths';
-import { runOwnerMutation, showToast } from '../../lib/undo';
+import { runOwnerMutation, showErrorToast } from '../../lib/undo';
 import { HelpLink } from '../../help/HelpLink';
 import { InstallDialog, useInstallState } from '../agent-files/AgentInstall';
 import { DiffView } from '../agent-files/DiffView';
@@ -99,7 +99,7 @@ function OnboardingCard({ session: s }: { session: OnboardingSession }) {
       });
       await qc.invalidateQueries({ queryKey: queryKeys.all });
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Couldn’t mark it reviewed. Try again.');
+      showErrorToast(err, 'Couldn’t mark it reviewed. Try again.');
     } finally {
       setBusy(false);
     }
@@ -309,7 +309,7 @@ function KitSection({
       void qc.invalidateQueries({ queryKey: queryKeys.all });
       if (out && install) onInstall(out.install.seeds);
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Couldn’t approve the kit. Try again.');
+      showErrorToast(err, 'Couldn’t approve the kit. Try again.');
     } finally {
       setBusy(false);
     }

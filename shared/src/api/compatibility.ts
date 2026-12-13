@@ -182,9 +182,15 @@ export const API_COMPATIBILITY_HISTORY: readonly {
   },
   {
     version: 1,
-    digest: 'cc17480e18ae97a86384a66aca664cd92dfefdee277acb6696f5c33c153e6447',
+    digest: '7fd246ee2286553e8e7e4f8e3f7f633077fae6f4b88557033372d344bc64de5e',
     compatible_reason:
-      'DKT-431 adds owner advisor-memory read and versioned save routes. Existing chat and document requests retain their meaning; older clients do not call the new routes.',
+      'DKT-442 adds the Workers owner read and nullable local-machine slots for the default This PC row, combined with the DKT-406 Roadmap additions on main. Existing clients have no Workers screen and continue using their prior routes; no MCP tool changes.',
+  },
+  {
+    version: 1,
+    digest: '816c8a6bf4329065bc8fe85a5bdc0dfcd7d4e569bb829ad187d96c70de931c1c',
+    compatible_reason:
+      'DKT-431 adds owner advisor-memory read and versioned save routes, combined with the DKT-442 Workers additions on main. Existing chat and document requests retain their meaning; older clients do not call the new routes.',
   },
 ];
 

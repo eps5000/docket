@@ -4,7 +4,7 @@ import type { OwnerAction } from '@docket/shared';
 import { Button, Dialog, DialogCancel } from '../../components/kit';
 import { apiClient } from '../../app/queryClient';
 import { queryKeys } from '../../lib/api';
-import { runOwnerMutation, showToast } from '../../lib/undo';
+import { runOwnerMutation, showErrorToast } from '../../lib/undo';
 
 /** Owner choices stay separate from the host helper. Stop records authority only. */
 export function HeldResourceChoice({ action }: { action: OwnerAction }) {
@@ -37,7 +37,7 @@ export function HeldResourceChoice({ action }: { action: OwnerAction }) {
         setChoice(null);
       }
     } catch (error) {
-      showToast(error instanceof Error ? error.message : 'The choice could not be recorded.');
+      showErrorToast(error, 'The choice could not be recorded.');
     } finally {
       setBusy(false);
     }

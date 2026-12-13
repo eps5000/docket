@@ -1,11 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { ConflictError, createApiClient, queryKeys } from './api';
+import { ApiError, ConflictError, createApiClient, queryKeys } from './api';
 import {
   configureUndo,
   conflictMessage,
   handleMutationError,
   recordMutation,
   runOwnerMutation,
+  showErrorToast,
   toasts,
   toastSuccess,
   undoMutation,
@@ -98,6 +99,7 @@ describe('toast-with-undo plumbing', () => {
         'Undo is only possible within 60 seconds of the change. Make the change again instead.',
       ),
     );
+    expect(toasts.snapshot().at(-1)?.tone).toBeUndefined();
   });
 
   it('turns a 409 on a mutation into the conflict toast and a refetch', async () => {
@@ -109,6 +111,7 @@ describe('toast-with-undo plumbing', () => {
     expect(toasts.snapshot().map((t) => t.message)).toEqual([
       'Changed by codex just now. Showing the latest.',
     ]);
+    expect(toasts.snapshot()[0]?.tone).toBeUndefined();
     expect(invalidateQueries).toHaveBeenCalledWith({ queryKey: ['docket', 'item', 'RCP-12'] });
     expect(await handleMutationError(new Error('boom'))).toBe(false);
   });
@@ -149,6 +152,33 @@ describe('toast-with-undo plumbing', () => {
   it('keeps at most three toasts', () => {
     for (let i = 0; i < 5; i++) toasts.show(`t${i}`);
     expect(toasts.snapshot().map((t) => t.message)).toEqual(['t2', 't3', 't4']);
+  });
+
+  it('keeps an API error and its code until dismissal while later info toasts rotate', () => {
+    const id = showErrorToast(
+      new ApiError('items.patch', 422, {
+        code: 'validation',
+        message: 'Could not save decision_records_decision_md.',
+      }),
+    );
+    for (let i = 0; i < 5; i++) toasts.show(`info${i}`);
+    expect(toasts.snapshot().map((t) => t.message)).toEqual([
+      'Could not save decision_records_decision_md. (validation)',
+      'info2',
+      'info3',
+      'info4',
+    ]);
+    toasts.dismiss(id);
+    expect(toasts.snapshot().map((t) => t.message)).toEqual(['info2', 'info3', 'info4']);
+  });
+
+  it('appends an API code when the message mentions it, but does not duplicate a final suffix', () => {
+    showErrorToast({ message: 'The validation failed.', code: 'validation' });
+    showErrorToast({ message: 'The validation failed. (validation)', code: 'validation' });
+    expect(toasts.snapshot().map((t) => t.message)).toEqual([
+      'The validation failed. (validation)',
+      'The validation failed. (validation)',
+    ]);
   });
 });
 

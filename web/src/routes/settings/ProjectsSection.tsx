@@ -12,7 +12,7 @@ import { QueryState } from '../../app/QueryState';
 import { apiClient } from '../../app/queryClient';
 import { queryKeys } from '../../lib/api';
 import { paths } from '../../lib/paths';
-import { runOwnerMutation, showToast } from '../../lib/undo';
+import { runOwnerMutation, showToast, showErrorToast } from '../../lib/undo';
 import { useShell } from '../../app/ShellState';
 import { DeleteProjectDialog } from '../dialogs/DeleteProject';
 import { HelpLink } from '../../help/HelpLink';
@@ -231,7 +231,7 @@ function BlockerRule({ project: p }: { project: Project }) {
         },
       );
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Couldn’t change the rule. Try again.');
+      showErrorToast(err, 'Couldn’t change the rule. Try again.');
     }
     await qc.invalidateQueries({ queryKey: queryKeys.all });
     setPending(null);
@@ -296,7 +296,7 @@ function Coordinators({ project: p }: { project: Project }) {
         },
       );
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Couldn’t save the coordinators. Try again.');
+      showErrorToast(err, 'Couldn’t save the coordinators. Try again.');
     }
     await qc.invalidateQueries({ queryKey: queryKeys.all });
     setDraft(null);

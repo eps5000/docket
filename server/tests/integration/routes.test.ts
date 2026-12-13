@@ -51,6 +51,7 @@ import {
 const B2_ROUTES: readonly RouteId[] = [
   'advisorMemory.get',
   'advisorMemory.save',
+  'workers.list',
   'workers.machines',
   'workers.createMachine',
   'workers.updateMachine',
@@ -307,6 +308,7 @@ const VALID: Record<RouteId, Req> = {
       idempotency_key: 'route-matrix-advisor-memory',
     },
   },
+  'workers.list': { query: { project: 'RCP' } },
   'workers.machines': { query: { project: 'RCP' } },
   'workers.createMachine': {
     body: {
