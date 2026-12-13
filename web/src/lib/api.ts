@@ -398,6 +398,7 @@ export const queryKeys = {
   chat: (id: string) => [ROOT, 'chat', id] as const,
   /** DKT-434: status is a small read used by the unopened Chat tab and roll-up. */
   chatStatus: (id: string) => [ROOT, 'chat', id, 'status'] as const,
+  advisorMemory: (key: string) => [ROOT, 'advisor-memory', key] as const,
   bootstrap: () => [ROOT, 'bootstrap'] as const,
   needsYou: (query: RouteQueryInput<'needsYou.get'> = {}) => [ROOT, 'needsYou', query] as const,
   /**
@@ -700,5 +701,6 @@ export function keysForChange(change: StreamChange): QueryKey[] {
       keys.push([ROOT, family]);
     }
   }
+  if (change.type === 'document.added') keys.push([ROOT, 'advisor-memory']);
   return keys;
 }

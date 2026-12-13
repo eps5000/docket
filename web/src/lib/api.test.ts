@@ -456,6 +456,19 @@ describe('event → query-key invalidation (contracts/events.md)', () => {
     ]);
   });
 
+  it('document.added refreshes advisor memory and for-you counts together', () => {
+    const keys = keysForChange({
+      seq: 3,
+      type: 'document.added',
+      objects: [{ kind: 'item', id: 'RCP-1' }],
+      for_you: true,
+    });
+    expect(keys).toContainEqual(['docket', 'item', 'RCP-1']);
+    expect(keys).toContainEqual(['docket', 'advisor-memory']);
+    expect(keys).toContainEqual(['docket', 'bootstrap']);
+    expect(keys).toContainEqual(['docket', 'needsYou']);
+  });
+
   it('lists each key once, in family order', () => {
     const keys = keysForChange({
       seq: 3,

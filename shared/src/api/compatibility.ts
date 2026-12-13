@@ -188,7 +188,13 @@ export const API_COMPATIBILITY_HISTORY: readonly {
   },
   {
     version: 1,
-    digest: 'c83ef1a8cf6c833774fb93684399ea992737cccec452612d0649f617448c35bf',
+    digest: '816c8a6bf4329065bc8fe85a5bdc0dfcd7d4e569bb829ad187d96c70de931c1c',
+    compatible_reason:
+      'DKT-431 adds owner advisor-memory read and versioned save routes, combined with the DKT-442 Workers additions on main. Existing chat and document requests retain their meaning; older clients do not call the new routes.',
+  },
+  {
+    version: 1,
+    digest: '3a18c4fd9ad15f5ac6ca41cf227a6865d48a1fa6120cdcefc663001a18b2e392',
     compatible_reason:
       'DKT-444 adds a read-only host worker brief route. Existing owner, MCP and host requests retain their meaning; older runners do not call the new route.',
   },

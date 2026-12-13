@@ -24,6 +24,8 @@
 
 ## After asking
 
+An open `ask_owner` question with a valid form reaches the owner's Needs you actions and badge even when you asked before claiming a run. A resource or backup choice still needs run-bound evidence before it becomes an owner action; without that evidence, the coordinator handles it and the owner cannot authorize a host action from the question alone.
+
 For `publish_decision` provenance, use `agent` when you made a choice inside delegated bounds; don't use it to attribute someone else's instruction to the owner. Use `relayed` with `relayed_from` when passing on an owner instruction heard through an agent or chat; don't use it for your own inference or treat it as confirmed owner authority. Record the relayed decision before dependent action and wait for the owner's confirmation where owner authority is needed.
 
 For evidence provenance, choose from the source you actually have:

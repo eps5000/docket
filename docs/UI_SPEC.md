@@ -467,7 +467,7 @@ One global order of committed epics across every project, the Inbox candidates b
 
 #### 6.2.1 Board
 - **Columns:** six status columns: Inbox, Planning, Ready, In progress, Review and Done. Each header names its status and epic count under the kit status rule. No epic tiles sit above the columns, one per project.
-- **Fit:** each column shows five compact epic tiles, then *Show all N* (`aria-expanded`); Done shows three before the same expansion. At 1440×900, 25 Inbox epics do not make the initial Board taller than the viewport. The columns may scroll sideways on narrower screens.
+- **Fit (DKT-459):** each column initially shows up to two compact epic tiles, then *Show all N* (`aria-expanded`) when more exist. At 1440×900, the whole Board panel, including the No epic tile and every column's *Show all* button, ends within the first 900 px on Gameflow-sized data in light and dark themes. Expanding a column keeps every epic reachable. The columns may scroll sideways on narrower screens.
 
 #### 6.2.2 List
 An epic table from `level=epics`, with one row per matching epic and one No epic row per project when open loose tickets exist. Columns: Epic (ID and title, opening its Map tab), Status, Tickets done/total, Needs attention, Waits on, and Producer. Needs attention names each nonzero roll-up count, such as "2 for you · 1 problem · Waits on 1 epic", rather than combining kinds into one number. The No epic row opens the project No epic page and names its open-ticket count. No ticket rows appear. Empty: "No epics yet."

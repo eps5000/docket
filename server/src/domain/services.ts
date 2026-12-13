@@ -3,6 +3,7 @@
  * builds one `Services` and hands it to both adapters, MCP and the UI API.
  */
 import { createAgentFilesService } from './agent-files.js';
+import { createAdvisorMemoryService } from './advisor-memory.js';
 import { createAgentProposalsService } from './agent-proposals.js';
 import { createArchiveService } from './archive.js';
 import { createBackupService } from './backup.js';
@@ -69,6 +70,7 @@ export function createServices(
   const full: ServiceDeps = { ...deps, services: () => services };
   const baseViews = createViewsService(full, liveSessions);
   const services: Services = {
+    advisorMemory: createAdvisorMemoryService(full),
     chats: chatsService,
     chatTurns: chatTurnsService,
     workerMachines: {
