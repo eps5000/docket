@@ -36,6 +36,8 @@ async function harness(t, options = {}) {
   let failBoxRestore = false;
   let failBoxSetup = false;
   let boxUnsafe = false;
+  let boxWriteCount = 0;
+  let crashBoxWrite = options.crashBoxWrite || 0;
   let runState = 'open';
   let pending = true;
   let instructions = [];
@@ -279,6 +281,34 @@ async function harness(t, options = {}) {
       }
     },
   };
+  const freshBoxAdapter = () =>
+    createBoxAdapter({
+      home: root,
+      sshAdapter: adapter,
+      command: async (argv) => {
+        boxCommands.push(argv);
+        const [, action, name] = argv;
+        if (action === 'list') return JSON.stringify([...boxes]);
+        if (action === 'create') boxes.add(name);
+        if (action === 'setup' && failBoxSetup) throw new Error('provider secret detail');
+        if (action === 'delete') boxes.delete(name);
+        return '';
+      },
+      sleep: async () => {},
+      report: async (event) => {
+        boxReports.push(structuredClone(event));
+        if (event.event === 'deleted' && failBoxReports-- > 0)
+          throw new Error('report unavailable');
+      },
+      clock: { now: () => now },
+      afterSavedWrite: () => {
+        boxWriteCount++;
+        if (boxWriteCount === crashBoxWrite)
+          throw Object.assign(new Error('simulated runner crash after saved box write'), {
+            code: 'simulated_crash',
+          });
+      },
+    });
   const config = {
     baseUrl: 'http://127.0.0.1:7420',
     hostCapability: 'private-host-capability',
@@ -301,30 +331,7 @@ async function harness(t, options = {}) {
     mcp,
     machines: {
       local: adapter,
-      ...(options.boxMode
-        ? {
-            box: createBoxAdapter({
-              home: root,
-              sshAdapter: adapter,
-              command: async (argv) => {
-                boxCommands.push(argv);
-                const [, action, name] = argv;
-                if (action === 'list') return JSON.stringify([...boxes]);
-                if (action === 'create') boxes.add(name);
-                if (action === 'setup' && failBoxSetup) throw new Error('provider secret detail');
-                if (action === 'delete') boxes.delete(name);
-                return '';
-              },
-              sleep: async () => {},
-              report: async (event) => {
-                boxReports.push(structuredClone(event));
-                if (event.event === 'deleted' && failBoxReports-- > 0)
-                  throw new Error('report unavailable');
-              },
-              clock: { now: () => now },
-            }),
-          }
-        : {}),
+      ...(options.boxMode ? { box: freshBoxAdapter() } : {}),
     },
     bridge: {
       async open() {
@@ -397,6 +404,16 @@ async function harness(t, options = {}) {
     bridge: config.bridge,
     config,
     get loop() {
+      return loop;
+    },
+    get boxWriteCount() {
+      return boxWriteCount;
+    },
+    async crashRestart() {
+      crashBoxWrite = 0;
+      config.machines.box = freshBoxAdapter();
+      loop = createDispatchLoop(config);
+      await loop.replay();
       return loop;
     },
     async restart() {
@@ -1041,6 +1058,67 @@ test('runner restart ends a formerly running session without a second agent', as
   assert.equal(h.calls.filter((call) => call.path.endsWith('/end')).length, 1);
   assert.equal(h.machineCalls.filter((call) => call.method === 'start').length, 1);
   assert.equal(h.loop.activeCount(), 0);
+});
+
+test('box lifecycle recovers from a crash after every saved write with fresh loop and adapter', async (t) => {
+  async function journey(h, crashAt = 0) {
+    let restarted = false;
+    const stages = [
+      () => h.loop.dispatchOnce(),
+      async () => {
+        h.setRunState('parked');
+        await h.loop.heartbeat();
+      },
+      async () => {
+        h.wake();
+        await h.loop.heartbeat();
+      },
+      async () => {
+        h.stop();
+        await h.loop.heartbeat();
+      },
+      async () => {
+        h.setRunState('finished');
+        await h.loop.heartbeat();
+      },
+    ];
+    for (const stage of stages) {
+      try {
+        await stage();
+      } catch (error) {
+        if (error.code !== 'simulated_crash') throw error;
+      }
+      if (crashAt && h.boxWriteCount === crashAt && !restarted) {
+        restarted = true;
+        await h.crashRestart();
+      }
+      await h.loop.heartbeat();
+    }
+    await h.loop.waitForTurns();
+    for (let attempt = 0; attempt < 5 && h.loop.activeCount(); attempt++) await h.loop.heartbeat();
+    return restarted;
+  }
+
+  const baseline = await harness(t, { boxMode: true });
+  await journey(baseline);
+  const writes = baseline.boxWriteCount;
+  assert.ok(writes >= 6, 'create, run, park, wake, stop and end must save lifecycle writes');
+  for (let crashAt = 1; crashAt <= writes; crashAt++)
+    await t.test(`saved write ${crashAt}/${writes}`, async (subtest) => {
+      const h = await harness(subtest, { boxMode: true, crashBoxWrite: crashAt });
+      assert.equal(await journey(h, crashAt), true, 'the selected write must crash the old loop');
+      assert.equal(h.boxes.size, 0, 'the provider must have no leaked box');
+      assert.equal(h.loop.activeCount(), 0, 'the dispatch must reach its end');
+      const byKey = new Map();
+      for (const report of h.boxReports) {
+        const key = report.idempotency_key;
+        if (byKey.has(key))
+          assert.deepEqual(report, byKey.get(key), 'report replay changed its body');
+        else byKey.set(key, report);
+      }
+      assert.ok(h.boxReports.some((report) => report.event === 'deleted'));
+      assert.ok(h.calls.some((call) => call.path.endsWith('/end')));
+    });
 });
 
 test('replay forgets a dispatch Docket already ended and continues heartbeats', async (t) => {

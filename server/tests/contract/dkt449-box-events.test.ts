@@ -59,6 +59,91 @@ async function claim() {
 }
 
 describe('DKT-449 box host contract', () => {
+  it('reserves the named box in the claim transaction and only a deleted report frees it', async () => {
+    const lease = await claim();
+    const row = () =>
+      server.runtime.db.sqlite
+        .prepare("SELECT box_name,box_state,box_hours,cost_usd FROM dispatches WHERE id = 'dp_box'")
+        .get();
+    expect(row()).toMatchObject({ box_name: 'docket-dp--box', box_state: 'reserved' });
+    expect((await post('/agent/dispatches/dp_box/state', { state: 'parked' }, lease)).status).toBe(
+      200,
+    );
+    expect(row()).toMatchObject({ box_state: 'reserved' });
+    expect(
+      (
+        await post('/agent/boxes/events', {
+          dispatch_id: 'dp_box',
+          lease_token: lease,
+          box_name: 'docket-dp--box',
+          provider: 'fake',
+          event: 'deleted',
+          box_hours: 0.25,
+        })
+      ).status,
+    ).toBe(200);
+    expect(row()).toMatchObject({ box_state: 'deleted', box_hours: 0.25, cost_usd: 0.06 });
+  });
+
+  it('accepts only the original holder deleted report after lease expiry and dispatch loss', async () => {
+    const lease = await claim();
+    server.runtime.db.sqlite
+      .prepare(
+        "UPDATE dispatches SET state = 'lost', lease_until = '2020-01-01T00:00:00Z' WHERE id = 'dp_box'",
+      )
+      .run();
+    const report = (token: string, event: string) =>
+      post('/agent/boxes/events', {
+        dispatch_id: 'dp_box',
+        lease_token: token,
+        box_name: 'docket-dp--box',
+        provider: 'fake',
+        event,
+        box_hours: 0.5,
+      });
+    expect((await report('f'.repeat(64), 'deleted')).status).toBe(403);
+    expect((await report(lease, 'created')).status).toBe(403);
+    expect((await report(lease, 'deleted')).status).toBe(200);
+    expect(
+      server.runtime.db.sqlite
+        .prepare("SELECT box_state,box_hours,cost_usd FROM dispatches WHERE id = 'dp_box'")
+        .get(),
+    ).toMatchObject({ box_state: 'deleted', box_hours: 0.5, cost_usd: 0.12 });
+  });
+
+  it('requeues only after deletion and clears box identity while preserving billed hours', async () => {
+    const lease = await claim();
+    const route = '/agent/dispatches/dp_box/requeue';
+    expect((await post(route, { reason: 'Capacity' }, lease)).status).toBe(409);
+    expect(
+      (
+        await post('/agent/boxes/events', {
+          dispatch_id: 'dp_box',
+          lease_token: lease,
+          box_name: 'docket-dp--box',
+          provider: 'fake',
+          event: 'deleted',
+          box_hours: 0.5,
+        })
+      ).status,
+    ).toBe(200);
+    expect((await post(route, { reason: 'Capacity' }, lease)).status).toBe(200);
+    expect(
+      server.runtime.db.sqlite
+        .prepare(
+          "SELECT state,box_name,box_state,box_observed_at,box_hours,cost_usd FROM dispatches WHERE id = 'dp_box'",
+        )
+        .get(),
+    ).toMatchObject({
+      state: 'queued',
+      box_name: null,
+      box_state: null,
+      box_observed_at: null,
+      box_hours: 0.5,
+      cost_usd: 0.12,
+    });
+  });
+
   it('updates a parked dispatch reason on a repeated state report', async () => {
     const lease = await claim();
     expect(
