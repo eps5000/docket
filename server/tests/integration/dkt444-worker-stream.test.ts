@@ -145,6 +145,87 @@ it('worker bridge keeps a live Docket stream while its session claims a lead', a
   }
 });
 
+it('worker bridge rebinds after a Docket restart before reopening its stream', async () => {
+  const socket = createServer().listen(0, '127.0.0.1');
+  await once(socket, 'listening');
+  const port = (socket.address() as AddressInfo).port;
+  await new Promise<void>((done) => socket.close(() => done()));
+  const url = `http://127.0.0.1:${port}`;
+  const env = {
+    DOCKET_ALLOWED_HOSTS: `127.0.0.1:${port}`,
+    DOCKET_TEXT_ONLY_CLIENTS: '',
+    DOCKET_ENGINE_WRITES: 'build',
+  };
+  let server = createTestServer({ env, log: () => {} });
+  insertProject(server.runtime.db, 'RCP');
+  insertItem(server.runtime.db, { id: 'RCP-465', status: 'ready' });
+  insertItem(server.runtime.db, { id: 'RCP-466', status: 'ready' });
+  let http = serve({ fetch: server.app.fetch, hostname: '127.0.0.1', port });
+  const tmp = tempDir('dkt465-restart-');
+  const script = join(tmp.dir, 'docket-mcp.cjs');
+  writeFileSync(script, mcpClientScript());
+  const module = await import(
+    pathToFileURL(resolve('..', 'tools', 'docket-chats', 'lib', 'bridge.mjs')).href
+  );
+  const bridge = await module
+    .createBridge({ bridgePath: script, home: tmp.dir, baseUrl: url })
+    .open({ scope: 'worker', project_key: 'RCP' });
+  const child = spawn(bridge.mcpServer.command, bridge.mcpServer.args, {
+    env: {
+      ...process.env,
+      ...Object.fromEntries(
+        bridge.mcpServer.env.map((entry: { name: string; value: string }) => [
+          entry.name,
+          entry.value,
+        ]),
+      ),
+      DOCKET_TOKEN: server.runtime.secrets.agentToken(),
+      DOCKET_RESUME_DIR: join(tmp.dir, 'private'),
+    },
+    stdio: ['pipe', 'pipe', 'ignore'],
+  });
+  const initialServer = server;
+  try {
+    child.stdin.write(
+      JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {} }) + '\n',
+    );
+    await bridge.ready();
+    const original = bridge.sessionId;
+    const claimed = await bridge.call('claim_lead', {
+      id: 'RCP-465',
+      agent_label: 'rcp-465-implementer',
+      brief: 'Worker brief',
+      orchestrator: { name: 'docket', dispatch_id: 'dp_restart', session_id: original },
+    });
+    http.closeAllConnections();
+    await new Promise<void>((done) => http.close(() => done()));
+    await server.runtime.close();
+    server = createTestServer({ env, dataDir: initialServer.dataDir, log: () => {} });
+    http = serve({ fetch: server.app.fetch, hostname: '127.0.0.1', port });
+    expect(await bridge.call('heartbeat', { run_id: claimed.run_id })).toBeTruthy();
+    expect(bridge.sessionId).not.toBe(original);
+    const next = await bridge.call('claim_lead', {
+      id: 'RCP-466',
+      agent_label: 'rcp-466-implementer',
+      brief: 'Next worker brief',
+      orchestrator: {
+        name: 'docket',
+        dispatch_id: 'dp_after_restart',
+        session_id: bridge.sessionId,
+      },
+    });
+    expect(next.run_id).toMatch(/^run_/);
+  } finally {
+    child.stdin.end();
+    if (child.exitCode === null) await once(child, 'exit');
+    await bridge.close();
+    await new Promise<void>((done) => http.close(() => done()));
+    await server.cleanup();
+    await initialServer.cleanup();
+    tmp.cleanup();
+  }
+}, 15_000);
+
 it('a chat bridge can close and reopen a held run without a competing stream', async () => {
   const socket = createServer().listen(0, '127.0.0.1');
   await once(socket, 'listening');

@@ -34,9 +34,11 @@ async function harness(t, options = {}) {
   let failSession = false;
   let failPrepare = false;
   let failTeardown = false;
+  let failEnd = false;
   let lastAgent;
   let updateFn;
   let unblockStart;
+  let wakeGate;
   const startGate = options.pauseStart
     ? new Promise((resolve) => {
         unblockStart = resolve;
@@ -93,6 +95,7 @@ async function harness(t, options = {}) {
       return reply({ session: { id: 'ws_test' } });
     }
     if (path.endsWith('/state') || path.endsWith('/end')) {
+      if (path.endsWith('/end') && failEnd) return new Response('{}', { status: 503 });
       if (leaseExpired) return new Response('{}', { status: 409 });
       return reply({
         dispatch: { ...dispatch, state: path.endsWith('/end') ? 'ended' : body.state },
@@ -116,6 +119,10 @@ async function harness(t, options = {}) {
     async close() {},
   };
   const adapter = {
+    async openBridge(args) {
+      machineCalls.push({ method: 'openBridge', args });
+      return config.bridge.open(args);
+    },
     async prepare(args) {
       machineCalls.push({ method: 'prepare', args });
       if (failPrepare) throw new Error('prepare failed');
@@ -124,6 +131,7 @@ async function harness(t, options = {}) {
     async start({ agentConfig, cwd, onUpdate, permissionPolicy, ...rest }) {
       machineCalls.push({ method: 'start', args: rest });
       if (startGate) await startGate;
+      if (wakeGate) await wakeGate;
       updateFn = onUpdate;
       lastAgent = await startAgent(agentConfig, cwd, onUpdate, permissionPolicy);
       return lastAgent;
@@ -134,10 +142,9 @@ async function harness(t, options = {}) {
       if (failTeardown) throw new Error('teardown failed');
     },
   };
-  const loop = createDispatchLoop({
+  const config = {
     baseUrl: 'http://127.0.0.1:7420',
     hostCapability: 'private-host-capability',
-    runnerId: 'runner-test',
     agents: [
       {
         name: 'fake',
@@ -177,7 +184,8 @@ async function harness(t, options = {}) {
     },
     clock: { now: () => now },
     log: (line) => logs.push(line),
-  });
+  };
+  let loop = createDispatchLoop(config);
   t.after(async () => {
     await loop.close();
     await rm(root, { recursive: true, force: true });
@@ -190,7 +198,15 @@ async function harness(t, options = {}) {
     bridgeCalls,
     logs,
     machineCalls,
-    loop,
+    get loop() {
+      return loop;
+    },
+    async restart() {
+      await loop.close();
+      loop = createDispatchLoop(config);
+      await loop.replay();
+      return loop;
+    },
     dispatch,
     expireLease: () => {
       leaseExpired = true;
@@ -204,9 +220,20 @@ async function harness(t, options = {}) {
     failTeardown: () => {
       failTeardown = true;
     },
+    failEnd: (value) => {
+      failEnd = value;
+    },
     emitOutput: (text) => updateFn?.('fake-session', { text }),
     lastAgent: () => lastAgent,
     unblockStart: () => unblockStart?.(),
+    pauseNextStart() {
+      wakeGate = new Promise((resolve) => {
+        this.unblockNextStart = () => {
+          wakeGate = null;
+          resolve();
+        };
+      });
+    },
     setRunState: (value) => {
       runState = value;
     },
@@ -242,6 +269,16 @@ test('claim prepares local workspace, starts fake ACP agent, claims with compose
   assert.ok(h.calls.some((entry) => entry.path.endsWith('/session')));
 });
 
+test('machine adapter bridge supplies the worker session and claim', async (t) => {
+  const h = await harness(t);
+  await h.loop.dispatchOnce();
+  h.setRunState('parked');
+  await h.loop.heartbeat();
+  assert.ok(h.machineCalls.some((call) => call.method === 'openBridge'));
+  assert.ok(h.bridgeCalls.some((call) => call.name === 'claim_lead'));
+  assert.ok(h.machineCalls.some((call) => call.method === 'teardown'));
+});
+
 test('30-second heartbeat reports life and last output; ended run closes agent and ends dispatch', async (t) => {
   const h = await harness(t);
   await h.loop.dispatchOnce();
@@ -265,6 +302,73 @@ test('park closes the agent without ending its dispatch', async (t) => {
   await h.loop.heartbeat();
   assert.ok(h.machineCalls.some((entry) => entry.method === 'teardown'));
   assert.equal(h.calls.filter((entry) => entry.path.endsWith('/end')).length, 0);
+});
+
+test('wake resumes the parked run with one new session and no second claim', async (t) => {
+  const h = await harness(t);
+  await h.loop.dispatchOnce();
+  h.setRunState('parked');
+  await h.loop.heartbeat();
+  h.wake();
+  await h.loop.heartbeat();
+  await h.loop.waitForTurns();
+  assert.equal(h.machineCalls.filter((call) => call.method === 'start').length, 2);
+  assert.equal(h.bridgeCalls.filter((call) => call.name === 'claim_lead').length, 1);
+  const events = (await readFile(h.events, 'utf8')).trim().split('\n').map(JSON.parse);
+  const prompts = events.filter((event) => event.event === 'prompt');
+  assert.match(
+    JSON.stringify(prompts.at(-1).prompt),
+    /Continue run run_test; heartbeat first; read get_context/,
+  );
+});
+
+test('runner restart replays its ID and claim, then wakes a parked dispatch', async (t) => {
+  const h = await harness(t);
+  await h.loop.dispatchOnce();
+  h.setRunState('parked');
+  await h.loop.heartbeat();
+  const originalClaim = h.calls.find((call) => call.path.endsWith('/claim')).body;
+  await h.restart();
+  h.wake();
+  await h.loop.heartbeat();
+  const claims = h.calls.filter((call) => call.path.endsWith('/claim')).map((call) => call.body);
+  assert.deepEqual(claims.at(-1), originalClaim);
+  assert.equal(h.bridgeCalls.filter((call) => call.name === 'claim_lead').length, 1);
+  assert.equal(h.machineCalls.filter((call) => call.method === 'start').length, 2);
+});
+
+test('failed end survives runner restart and is retried before its claim is forgotten', async (t) => {
+  const h = await harness(t);
+  await h.loop.dispatchOnce();
+  h.setRunState('finished');
+  h.failEnd(true);
+  await h.loop.heartbeat();
+  assert.equal(h.loop.activeCount(), 1);
+  h.failEnd(false);
+  await h.restart();
+  assert.equal(h.loop.activeCount(), 0);
+  assert.equal(h.calls.filter((call) => call.path.endsWith('/end')).length, 2);
+});
+
+test('overlapping heartbeats and a wake during closing start one agent', async (t) => {
+  const h = await harness(t);
+  await h.loop.dispatchOnce();
+  h.setRunState('parked');
+  await h.loop.heartbeat();
+  h.pauseNextStart();
+  h.wake();
+  const first = h.loop.heartbeat();
+  const second = h.loop.heartbeat();
+  const deadline = Date.now() + 1500;
+  while (
+    h.machineCalls.filter((call) => call.method === 'start').length < 2 &&
+    Date.now() < deadline
+  )
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  h.wake();
+  h.unblockNextStart();
+  await Promise.all([first, second, h.loop.heartbeat()]);
+  assert.equal(h.machineCalls.filter((call) => call.method === 'start').length, 2);
 });
 
 test('runner log has no prompt, message text or capability', async (t) => {
