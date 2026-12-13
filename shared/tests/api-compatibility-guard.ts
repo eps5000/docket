@@ -68,6 +68,15 @@ export function verifyCompatibilityChanges(repo: string, base: string): string[]
         !name.endsWith('/history.json'),
     );
     const entries = entryFiles.map((name) => JSON.parse(read(name)) as Entry);
+    const classified = new Set<string>();
+    for (const entry of entries) {
+      if (!Array.isArray(entry.sources)) continue;
+      for (const source of entry.sources) {
+        if (classified.has(source))
+          errors.push(`Duplicate compatibility classification for ${source}`);
+        classified.add(source);
+      }
+    }
     for (const source of contractChanges) {
       if (!entries.some((entry) => Array.isArray(entry.sources) && entry.sources.includes(source)))
         errors.push(`No compatibility entry classifies ${source}`);
