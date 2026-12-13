@@ -210,6 +210,12 @@ export const API_COMPATIBILITY_HISTORY: readonly {
     compatible_reason:
       'DKT-475 adds optional queued role and first agent reply metadata beside the turn trigger. Older clients ignore the fields and older turns fall back to the current chat role.',
   },
+  {
+    version: 1,
+    digest: 'b581a059c22ba55870a8c1d18452bf81d5fc8e5d7defa0d8f56b595a92fa4b6f',
+    compatible_reason:
+      'DKT-477 adds a read-only document version metadata route for standalone previews. Existing content URLs and responses keep their meaning; older clients do not call the new route.',
+  },
 ];
 
 export const API_COMPATIBILITY_VERSION = API_COMPATIBILITY_HISTORY.at(-1)!.version;
