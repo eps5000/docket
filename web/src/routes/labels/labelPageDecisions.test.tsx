@@ -33,9 +33,11 @@ const decisions: DecisionRecord[] = Array.from({ length: 30 }, (_, index) => ({
 }));
 
 let decisionCursors: (string | null)[];
+let pageDecisions: DecisionRecord[];
 
 beforeEach(() => {
   decisionCursors = [];
+  pageDecisions = decisions;
   sessionStorage.clear();
   localStorage.clear();
   vi.stubGlobal(
@@ -58,8 +60,8 @@ beforeEach(() => {
         decisionCursors.push(cursor);
         return json(
           cursor === 'page_2'
-            ? { items: decisions.slice(25), next_cursor: null }
-            : { items: decisions.slice(0, 25), next_cursor: 'page_2' },
+            ? { items: pageDecisions.slice(25), next_cursor: null }
+            : { items: pageDecisions.slice(0, 25), next_cursor: 'page_2' },
         );
       }
       throw new Error(`Unexpected request: ${request.pathname}`);
@@ -108,5 +110,23 @@ describe('label page decisions', () => {
       expect(target!.classList.contains('focused')).toBe(true);
     });
     expect(decisionCursors).toEqual([null, 'page_2']);
+  });
+
+  it('reveals an inactive linked decision on a later page', async () => {
+    pageDecisions = [...decisions.slice(0, 29), { ...decisions[29]!, status: 'withdrawn' }];
+    renderAt('/labels/RCP/launch?decision=dec_30');
+    await waitFor(() =>
+      expect(document.activeElement).toBe(document.querySelector('[data-decision="dec_30"]')),
+    );
+    expect(
+      screen.getByRole('button', { name: /^Hide retired, withdrawn and superseded/ }),
+    ).toBeTruthy();
+    expect(decisionCursors).toEqual([null, 'page_2']);
+  });
+
+  it('stops at the end while resolving an unknown linked decision', async () => {
+    renderAt('/labels/RCP/launch?decision=dec_unknown');
+    await waitFor(() => expect(decisionCursors).toEqual([null, 'page_2']));
+    expect(screen.queryByText('Decision 30')).toBeTruthy();
   });
 });
