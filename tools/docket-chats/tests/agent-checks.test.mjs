@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { readPresets, checkAgents } from '../lib/agent-checks.mjs';
+import { readPresets, checkAgents, nodeRequirementReason } from '../lib/agent-checks.mjs';
 import { createRunner } from '../lib/runner.mjs';
 import { resolveAgentCommand } from '../lib/acp-client.mjs';
 import { existsSync } from 'node:fs';
@@ -98,4 +98,41 @@ test('a missing command reports unavailable without leaking command text', async
     [['Missing', false, false]],
   );
   assert.doesNotMatch(JSON.stringify(states), /missing-private-command/);
+});
+
+test('a failed initialize reports a bounded, private startup reason in the heartbeat', async () => {
+  const config = {
+    name: 'Broken',
+    command: process.execPath,
+    args: ['-e', 'console.error("Agent needs a newer Node runtime"); process.exit(1)'],
+  };
+  const [state] = await checkAgents([config], tmpdir());
+  assert.equal(state.state, 'unavailable');
+  assert.equal(state.reason, 'needs a newer Node');
+  assert.equal(state.starts, false);
+  let heartbeat;
+  const runner = createRunner({
+    agents: [config],
+    repository: tmpdir(),
+    docket: { heartbeat: async (body) => { heartbeat = body; } },
+    worktree: () => tmpdir(),
+    bridge: {},
+  });
+  await runner.heartbeatRunner();
+  assert.equal(heartbeat.agents[0].reason, 'needs a newer Node');
+});
+
+test('ACP auth/status unknown is not a sign-out', async () => {
+  const [state] = await checkAgents([
+    { name: 'Codex', command: process.execPath, args: [fixture], env: { FAKE_ACP_AUTH: 'unknown' } },
+  ], tmpdir());
+  assert.equal(state.state, 'auth_unknown');
+  assert.equal(state.signed_in, null);
+});
+
+test('a known adapter minimum reports the exact installed Node mismatch', () => {
+  assert.equal(
+    nodeRequirementReason({ name: 'Codex', command: 'npx', args: ['-y', '@agentclientprotocol/codex-acp@2.14.0'], tested_node_min: '22.15.0', node_engines: '>=22' }, '22.12.0'),
+    'codex-acp 2.14.0 needs Node 22.15 or newer; found 22.12',
+  );
 });

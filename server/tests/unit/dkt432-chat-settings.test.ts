@@ -149,6 +149,20 @@ it('rejects another project agent and a stopped runner on the first message', as
   expect((await send('codex', 'stopped-runner')).status).toBe(400);
 });
 
+it('allows a live auth-unknown agent to be chosen in project settings', async () => {
+  server = createTestServer();
+  insertProject(server.runtime.db, 'RCP');
+  server.runtime.write.run(
+    { actor: SYSTEM_ACTOR, operation: 'test.chat-heartbeat', args: {} },
+    (w) => chatTurnsService.heartbeat(w, 'test', [{ name: 'codex', state: 'auth_unknown', starts: true, signed_in: null }]),
+  );
+  const save = await server.request('/api/projects/RCP/chat-settings', {
+    method: 'PUT', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ agent: 'codex', model: null, fallback: [], access: 'full', wakes_per_hour: 6, expected_version: 0, idempotency_key: 'unknown-codex' }),
+  });
+  expect(save.status).toBe(200);
+});
+
 it('removes a custom agent from chat status and selection before the next heartbeat', async () => {
   server = createTestServer();
   insertProject(server.runtime.db, 'RCP');

@@ -81,3 +81,22 @@ test('Windows close terminates the whole adapter process tree', async () => {
   });
   assert.deepEqual(pids, [321]);
 });
+
+test('Windows close retries a failed tree termination before giving up', async () => {
+  const { closeAgentProcess } = await import('../lib/acp-client.mjs');
+  const child = new EventEmitter();
+  child.pid = 321;
+  child.exitCode = null;
+  child.signalCode = null;
+  child.kill = () => { throw new Error('single-process kill is insufficient'); };
+  let attempts = 0;
+  await closeAgentProcess({ close() {} }, child, {
+    platform: 'win32', graceMs: 20,
+    async killTree() {
+      if (++attempts === 1) throw new Error('transient taskkill failure');
+      child.exitCode = 1;
+      child.emit('exit', 1);
+    },
+  });
+  assert.equal(attempts, 2);
+});
