@@ -22,5 +22,16 @@ export function validateConfig(config) {
     }
   }
   scan(config);
+  if (config.workerMode !== undefined && typeof config.workerMode !== 'boolean')
+    throw new Error('workerMode must be true or false');
+  if (config.workerMode) {
+    if (
+      typeof config.workersFolder !== 'string' ||
+      !config.workersFolder ||
+      typeof config.workerBranchOwner !== 'string' ||
+      !/^[A-Za-z0-9][A-Za-z0-9_-]{0,39}$/.test(config.workerBranchOwner)
+    )
+      throw new Error('Worker mode needs workersFolder and workerBranchOwner');
+  }
   return config;
 }
