@@ -65,6 +65,41 @@ it('renders one typed question when the same row appears twice during refresh', 
   expect(screen.getAllByRole('button', { name: 'Answer codex on RCP-12' })).toHaveLength(1);
   expect(screen.getByText(/Boundary: provider-b cannot supply/)).toBeTruthy();
   expect(screen.queryByText(/Boundary: provider-a cannot supply/)).toBeNull();
+  expect(screen.queryByText('Open first:')).toBeNull();
+});
+
+it('adds document links without changing the Needs you question count', () => {
+  const client = createAppQueryClient();
+  render(
+    <QueryClientProvider client={client}>
+      <MemoryRouter>
+        <ForYouNow
+          rows={[
+            {
+              ...question('planning'),
+              item_id: 'RCP-20',
+              documents: [
+                { name: 'prototype.html', document_version_id: 'dv_proto1', role: 'prototype' },
+                { name: 'spec.md', document_version_id: 'dv_spec1', role: 'spec' },
+                { name: 'plan.md', document_version_id: 'dv_plan1', role: 'plan' },
+              ],
+            },
+          ]}
+        />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+  expect(screen.getByText('For you now · 1')).toBeTruthy();
+  expect(
+    screen.getByRole('link', { name: 'Prototype' }).closest('[data-planning-document-links]')
+      ?.textContent,
+  ).toContain('Open first:');
+  expect(screen.getByRole('link', { name: 'Prototype' }).getAttribute('href')).toContain(
+    'dv_proto1',
+  );
+  expect(screen.getByRole('link', { name: 'All documents' }).getAttribute('href')).toBe(
+    '/items/RCP-20?tab=planning',
+  );
 });
 
 it('pins planning forms first and collapses questions from ended runs', () => {
