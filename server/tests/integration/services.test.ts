@@ -321,7 +321,7 @@ describe('the service stubs', () => {
     ],
     context: ['getContext'],
     // US7 (B14, T124–T125).
-    documents: ['put', 'stage', 'commitUpload', 'content'],
+    documents: ['put', 'stage', 'commitUpload', 'content', 'metadata'],
     archive: [
       'archive',
       'unarchive',

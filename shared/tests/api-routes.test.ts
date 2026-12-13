@@ -168,6 +168,7 @@ const EXPECTED = [
   'POST /api/decisions/:id/confirm',
   'POST /api/decisions/:id/withdraw',
   'GET /api/search',
+  'GET /api/documents/:versionId',
   'GET /api/documents/:versionId/content',
   'POST /api/import/jira/dry-run',
   'GET /api/import/jira/:id',
@@ -291,7 +292,7 @@ describe('the route table', () => {
     const labels = ROUTE_IDS.map((id) => routeLabel(API_ROUTES[id]));
     expect(new Set(labels).size).toBe(labels.length);
     expect([...labels].sort()).toEqual([...EXPECTED].sort());
-    expect(labels).toHaveLength(199);
+    expect(labels).toHaveLength(200);
   });
 
   it('puts each route in a known group, and every group has a route', () => {
