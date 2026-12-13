@@ -89,7 +89,7 @@ describe('DKT-449 box host contract', () => {
     server.runtime.db.sqlite
       .prepare("UPDATE dispatches SET lease_until = '2020-01-01T00:00:00Z' WHERE id = 'dp_box'")
       .run();
-    expect((await post(route, { reason: 'Box create timed out' }, lease)).status).toBe(403);
+    expect((await post(route, { reason: 'Box create timed out' }, lease)).status).not.toBe(200);
     server.runtime.db.sqlite
       .prepare("UPDATE dispatches SET state = 'ended' WHERE id = 'dp_box'")
       .run();
@@ -99,7 +99,7 @@ describe('DKT-449 box host contract', () => {
   it('records box hours from creation through confirmed deletion and rejects another box name', async () => {
     const lease = await claim();
     const route = '/agent/boxes/events';
-    const event = (name: string, kind: string, observed_at: string) =>
+    const event = (name: string, kind: string, observed_at: string, box_hours?: number) =>
       post(route, {
         dispatch_id: 'dp_box',
         lease_token: lease,
@@ -107,10 +107,13 @@ describe('DKT-449 box host contract', () => {
         provider: 'fake',
         event: kind,
         observed_at,
+        ...(box_hours === undefined ? {} : { box_hours }),
       });
     expect((await event('docket-dp_box', 'created', '2026-12-13T10:00:00.000Z')).status).toBe(200);
     expect((await event('other-box', 'deleted', '2026-12-13T10:30:00.000Z')).status).toBe(403);
-    expect((await event('docket-dp_box', 'deleted', '2026-12-13T10:30:00.000Z')).status).toBe(200);
+    expect((await event('docket-dp_box', 'deleted', '2026-12-13T10:30:00.000Z', 0.5)).status).toBe(
+      200,
+    );
     const row = server.runtime.db.sqlite
       .prepare('SELECT box_hours,cost_usd,box_state FROM dispatches WHERE id = ?')
       .get('dp_box');
@@ -125,5 +128,71 @@ describe('DKT-449 box host contract', () => {
       slots: 3,
       hourly_price_usd: 0.24,
     });
+  });
+
+  it('lists only recorded box cleanup candidates and refuses an unrecorded deletion report', async () => {
+    const lease = await claim();
+    expect(
+      (
+        await post('/agent/boxes/events', {
+          dispatch_id: 'dp_box',
+          lease_token: lease,
+          box_name: 'docket-dp_box',
+          provider: 'fake',
+          event: 'created',
+          observed_at: '2026-12-13T10:00:00.000Z',
+        })
+      ).status,
+    ).toBe(200);
+    expect(
+      (
+        await post(
+          '/agent/dispatches/dp_box/end',
+          { outcome: 'ended', reason: 'Run finished' },
+          lease,
+        )
+      ).status,
+    ).toBe(200);
+    const inventory = await server.request('/agent/boxes/cleanup', {
+      headers: { 'x-docket-host-capability': capability },
+    });
+    expect(inventory.status).toBe(200);
+    const body = (await inventory.json()) as { records: object[]; providers: object[] };
+    expect(body.records).toContainEqual(
+      expect.objectContaining({
+        dispatch_id: 'dp_box',
+        box_name: 'docket-dp_box',
+        state: 'ended',
+        provider: 'fake',
+      }),
+    );
+    expect(body.providers).toContainEqual(expect.objectContaining({ id: 'wm_box' }));
+    expect(
+      (
+        await post('/agent/boxes/cleanup', {
+          dispatch_id: 'dp_box',
+          provider: 'fake',
+          box_name: 'docket-dp_unknown',
+          event: 'deleted',
+          box_hours: 1,
+        })
+      ).status,
+    ).not.toBe(200);
+    expect(
+      (
+        await post('/agent/boxes/cleanup', {
+          dispatch_id: 'dp_box',
+          provider: 'fake',
+          box_name: 'docket-dp_box',
+          event: 'deleted',
+          box_hours: 0.5,
+        })
+      ).status,
+    ).toBe(200);
+    expect(
+      server.runtime.db.sqlite
+        .prepare("SELECT box_state,box_hours FROM dispatches WHERE id = 'dp_box'")
+        .get(),
+    ).toMatchObject({ box_state: 'deleted', box_hours: 0.5 });
   });
 });

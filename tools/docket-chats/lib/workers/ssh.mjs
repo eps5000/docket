@@ -14,6 +14,9 @@ const safeRef = /^origin\/[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$/;
 const safeBranch = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$/;
 const githubRepository = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const pause = (ms) => new Promise((done) => setTimeout(done, ms));
+const sshExecutable = (config) =>
+  config.sshExecutable ||
+  (process.platform === 'win32' ? 'C:/Windows/System32/OpenSSH/ssh.exe' : 'ssh');
 
 function placement(machine) {
   const target = machine?.config?.target;
@@ -64,7 +67,10 @@ function remoteCommand(config, machine, source, payload = {}, timeout = 30_000) 
   const args = sshArgs(config, machine, 'node -');
   const input = `const payload=JSON.parse(Buffer.from('${Buffer.from(JSON.stringify(payload)).toString('base64')}','base64'));\n(async()=>{${source}\n})().catch(()=>{process.exitCode=1});\n`;
   return new Promise((resolve, reject) => {
-    const child = spawn('ssh', args, { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
+    const child = spawn(sshExecutable(config), args, {
+      stdio: ['pipe', 'pipe', 'pipe'],
+      windowsHide: true,
+    });
     let stdout = '';
     const timer = setTimeout(() => child.kill(), timeout);
     child.stdout.on('data', (chunk) => {
@@ -205,6 +211,74 @@ export function createSshAdapter(config) {
   const gateway = createGateway({ baseUrl: config.baseUrl || 'http://127.0.0.1:7420' });
   const bridgeStates = new Map();
   return {
+    async snapshotResume({ dispatch, machine }) {
+      const folder = privateDir(machine, dispatch);
+      return remoteJson(
+        config,
+        machine,
+        `
+        const fs=require('node:fs');const path=require('node:path');const dir=path.join(payload.folder,'resume');
+        const files={};if(fs.existsSync(dir))for(const name of fs.readdirSync(dir)){
+          if(!/^run_[A-Za-z0-9_]+\\.json$/.test(name))throw Error('unexpected credential file');
+          const file=path.join(dir,name);const stat=fs.lstatSync(file);
+          if(!stat.isFile()||stat.isSymbolicLink()||stat.size>16384)throw Error('unsafe credential file');
+          files[name]=fs.readFileSync(file).toString('base64');
+        }
+        process.stdout.write(JSON.stringify(files));
+      `,
+        { folder },
+      );
+    },
+    async restoreResume({ dispatch, machine, files }) {
+      const folder = privateDir(machine, dispatch);
+      if (
+        !files ||
+        Object.entries(files).some(
+          ([name, bytes]) =>
+            !/^run_[A-Za-z0-9_]+\.json$/.test(name) ||
+            typeof bytes !== 'string' ||
+            bytes.length > 22000,
+        )
+      )
+        throw new Error('Invalid saved box run credential');
+      await remoteCommand(
+        config,
+        machine,
+        `
+        const fs=require('node:fs');const path=require('node:path');const root=fs.realpathSync(payload.folder);
+        const dir=path.join(root,'resume');if(fs.existsSync(dir)&&fs.lstatSync(dir).isSymbolicLink())throw Error('unsafe resume folder');
+        fs.mkdirSync(dir,{mode:0o700});fs.chmodSync(dir,0o700);
+        for(const [name,bytes] of Object.entries(payload.files)){
+          if(!/^run_[A-Za-z0-9_]+\\.json$/.test(name))throw Error('unsafe credential name');
+          const file=path.join(dir,name);if(fs.existsSync(file)&&fs.lstatSync(file).isSymbolicLink())throw Error('unsafe credential file');
+          fs.writeFileSync(file,Buffer.from(bytes,'base64'),{mode:0o600});fs.chmodSync(file,0o600);
+        }
+        process.stdout.write('ok');
+      `,
+        { folder, files },
+      );
+    },
+    async branchState({ machine, cwd }) {
+      const { workDir, path } = placement(machine);
+      const root = path.resolve(workDir);
+      const checkout = path.resolve(cwd || '');
+      if (!checkout.startsWith(root + path.sep) || path.dirname(checkout) !== root)
+        throw new Error('SSH worktree is outside the machine folder');
+      return remoteJson(
+        config,
+        machine,
+        `
+        const cp=require('node:child_process');const fs=require('node:fs');const path=require('node:path');
+        const root=fs.realpathSync(payload.root);const cwd=fs.realpathSync(payload.cwd);
+        if(path.dirname(cwd)!==root)throw Error('unsafe worktree');
+        const git=(args)=>cp.execFileSync('git',['-C',cwd,...args],{encoding:'utf8',timeout:30000}).trim();
+        const clean=!git(['status','--porcelain']);let pushed=false;
+        try{pushed=git(['rev-list','--count','@{u}..HEAD'])==='0';}catch{}
+        process.stdout.write(JSON.stringify({clean,pushed}));
+      `,
+        { root, cwd: checkout },
+      );
+    },
     async check({ machine, agents = [] }) {
       const versions = await remoteJson(
         config,
@@ -232,7 +306,7 @@ export function createSshAdapter(config) {
           });
           started = await startAgent(
             {
-              command: 'ssh',
+              command: sshExecutable(config),
               args: sshArgs(
                 config,
                 machine,
@@ -378,7 +452,7 @@ export function createSshAdapter(config) {
           }),
         });
         tunnel = spawn(
-          'ssh',
+          sshExecutable(config),
           sshArgs(
             config,
             machine,
@@ -570,7 +644,7 @@ export function createSshAdapter(config) {
       });
       return startAgent(
         {
-          command: 'ssh',
+          command: sshExecutable(config),
           args: sshArgs(
             config,
             machine,

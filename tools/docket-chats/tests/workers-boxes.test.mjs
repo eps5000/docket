@@ -1,7 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { randomUUID } from 'node:crypto';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { createBoxAdapter, sweepBoxes } from '../lib/workers/boxes.mjs';
+import { runBoxCleanup } from '../lib/workers/cleanup.mjs';
 
 const dispatch = { id: 'dp_test', item_id: 'DKT-1', project_key: 'DKT' };
 const machine = {
@@ -20,6 +26,7 @@ const machine = {
     work_dir: '/workspaces/workers',
   },
 };
+const exec = promisify(execFile);
 
 function fixture() {
   let now = 0;
@@ -119,6 +126,7 @@ test('fake provider creates docket-named box, waits for reach, sets up SSH worke
     ['created', 'reachable', 'setup', 'deleted'],
   );
   assert.equal(f.events.at(-1).box_name, 'docket-dp_test');
+  assert.ok(f.events.at(-1).box_hours >= 0.5);
   assert.equal(f.boxes.size, 0);
 });
 
@@ -202,6 +210,7 @@ test('sweep deletes only recorded ended docket boxes, retains unknown and retrie
   await sweepBoxes(args);
   assert.equal(problems[0].kind, 'dispatch_resources');
   fail = false;
+  now += 10 * 60_000;
   await sweepBoxes(args);
   assert.deepEqual(deleted, ['docket-dp_ended']);
   assert.equal(boxes.has('docket-dp_unknown'), true);
@@ -219,4 +228,86 @@ test('Namespace preset matches recorded pilot commands, price and three-slot cap
   assert.ok(namespace.create.includes('45m'));
   assert.deepEqual(namespace.reach, ['devbox', 'configure-ssh', '{name}']);
   assert.deepEqual(namespace.delete, ['devbox', 'delete', '{name}', '--force']);
+});
+
+test('host cleanup inventories provider records and reports only an owned ended deletion', async () => {
+  const requests = [];
+  const commands = [];
+  const record = {
+    dispatch_id: 'dp_ended',
+    box_name: 'docket-dp_ended',
+    state: 'ended',
+    provider: 'fake',
+    box_observed_at: '2026-12-13T10:00:00.000Z',
+  };
+  const result = await runBoxCleanup({
+    hostCapability: 'host-key',
+    clock: { now: () => Date.parse('2026-12-13T10:30:00.000Z') },
+    command: async (args) => {
+      commands.push(args);
+      return args[1] === 'list' ? 'docket-dp_ended\ndocket-dp_unknown\nowner-devbox-run' : '';
+    },
+    fetchImpl: async (url, init) => {
+      requests.push({ url, init });
+      return new Response(
+        JSON.stringify(
+          init.method === 'POST' ? { accepted: true } : { providers: [machine], records: [record] },
+        ),
+        { status: 200 },
+      );
+    },
+  });
+  assert.deepEqual(result.deleted, ['docket-dp_ended']);
+  assert.deepEqual(result.unknown, ['docket-dp_unknown']);
+  assert.deepEqual(
+    commands.map((args) => args[1]),
+    ['list', 'delete'],
+  );
+  assert.equal(requests.length, 2);
+  assert.equal(requests[0].init.headers['x-docket-host-capability'], 'host-key');
+  const report = JSON.parse(requests[1].init.body);
+  assert.equal(report.box_name, 'docket-dp_ended');
+  assert.equal(report.event, 'deleted');
+  assert.equal(report.box_hours, 0.5);
+});
+
+test('fake provider commands create and delete only their local Docker container', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'docket-box-provider-'));
+  const nonce = randomUUID().replaceAll('-', '').slice(0, 12);
+  const image = `docket-box-provider-${nonce}:test`;
+  const run = { ...dispatch, id: `dp_${nonce}` };
+  const name = `docket-${run.id}`;
+  t.after(async () => {
+    await exec('docker', ['rm', '-f', name]).catch(() => {});
+    await exec('docker', ['image', 'rm', image]).catch(() => {});
+    await rm(root, { recursive: true, force: true });
+  });
+  await writeFile(join(root, 'Dockerfile'), 'FROM scratch\nCMD ["/bin/true"]\n');
+  await exec('docker', ['build', '-q', '-t', image, root], { timeout: 120_000 });
+  const containerMachine = {
+    ...machine,
+    config: {
+      ...machine.config,
+      create: ['docker', 'create', '--name', '{name}', image],
+      reach: ['docker', 'inspect', '{name}'],
+      setup: ['docker', 'inspect', '{name}'],
+      delete: ['docker', 'rm', '-f', '{name}'],
+    },
+  };
+  const adapter = createBoxAdapter({
+    sshAdapter: { prepare: async () => '/workspaces/workers/' + run.id, teardown: async () => {} },
+    report: async () => {},
+  });
+  await adapter.prepare({
+    dispatch: run,
+    machine: containerMachine,
+    workspace: {},
+    lease: 'lease',
+  });
+  assert.equal(
+    (await exec('docker', ['inspect', '--format', '{{.Name}}', name])).stdout.trim(),
+    '/' + name,
+  );
+  await adapter.teardown({ dispatch: run, machine: containerMachine, reason: 'ended' });
+  await assert.rejects(exec('docker', ['inspect', name]));
 });

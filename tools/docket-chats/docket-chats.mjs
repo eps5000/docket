@@ -18,6 +18,21 @@ const workerLoop = config.workerMode
 if (workerLoop?.disabledReason)
   process.stderr.write(`docket-workers: ${workerLoop.disabledReason}; workers disabled\n`);
 const workers = workerLoop?.disabledReason ? null : workerLoop;
+let sweeping = false;
+const boxSweep = async () => {
+  if (!workers || sweeping) return;
+  sweeping = true;
+  try {
+    const { runBoxCleanup } = await import('./lib/workers/cleanup.mjs');
+    await runBoxCleanup(config);
+  } catch (error) {
+    process.stderr.write(`docket-boxes: ${error.code || 'cleanup_error'}\n`);
+  } finally {
+    sweeping = false;
+  }
+};
+if (workers) void boxSweep();
+const boxSweepTimer = workers ? setInterval(() => void boxSweep(), 10 * 60_000) : null;
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 const heartbeat = () => {
   void runner.heartbeatHostedRuns().catch(() => {});
@@ -63,6 +78,7 @@ while (!stopped) {
 }
 clearInterval(heartbeatTimer);
 if (workerHeartbeatTimer) clearInterval(workerHeartbeatTimer);
+if (boxSweepTimer) clearInterval(boxSweepTimer);
 await workerTask;
 await workers?.close();
 await runner.close();
