@@ -4,6 +4,7 @@ node_modules/
 
 # Build and test output
 dist/
+/shared/src/api/compatibility.generated.ts
 coverage/
 *.tsbuildinfo
 playwright-report/

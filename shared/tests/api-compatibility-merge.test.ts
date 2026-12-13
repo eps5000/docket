@@ -26,6 +26,7 @@ function fixture() {
   git(repo, 'init', '-q');
   git(repo, 'config', 'user.name', 'Compatibility Test');
   git(repo, 'config', 'user.email', 'compatibility@example.invalid');
+  git(repo, 'config', 'core.autocrlf', 'false');
   write(repo, 'shared/src/api/index.ts', "export * from './a.js';\nexport * from './b.js';\n");
   write(repo, 'shared/src/api/a.ts', 'export const a = 0;\n');
   write(repo, 'shared/src/api/b.ts', 'export const b = 0;\n');
@@ -47,7 +48,11 @@ it('merges independent API classifications in both orders and rejects an unclass
     write(
       repo,
       `shared/src/api/compatibility/${branch}.json`,
-      JSON.stringify({ version: 1, compatible_reason: `${branch} is additive`, sources: [`api/${source}.ts`] }),
+      JSON.stringify({
+        version: 1,
+        compatible_reason: `${branch} is additive`,
+        sources: [`api/${source}.ts`],
+      }),
     );
     git(repo, 'add', '.');
     git(repo, 'commit', '-qm', branch);
@@ -69,5 +74,22 @@ it('merges independent API classifications in both orders and rejects an unclass
   write(repo, 'shared/src/api/a.ts', 'export const a = 2;\n');
   git(repo, 'add', '.');
   git(repo, 'commit', '-qm', 'missing classification');
-  expect(verifyCompatibilityChanges(repo, base)).toContain('No compatibility entry classifies api/a.ts');
+  expect(verifyCompatibilityChanges(repo, base)).toContain(
+    'No compatibility entry classifies api/a.ts',
+  );
+});
+
+it('requires a reason at the existing version and accepts a bump for an incompatible change', () => {
+  const { repo, base } = fixture();
+  git(repo, 'checkout', '-qb', 'incompatible', base);
+  write(repo, 'shared/src/api/a.ts', 'export const a = 3;\n');
+  const entry = 'shared/src/api/compatibility/incompatible.json';
+  write(repo, entry, JSON.stringify({ version: 1, sources: ['api/a.ts'] }));
+  git(repo, 'add', '.');
+  git(repo, 'commit', '-qm', 'unexplained same-version change');
+  expect(verifyCompatibilityChanges(repo, base)).toContain(
+    `${entry} needs a compatible reason or version bump`,
+  );
+  write(repo, entry, JSON.stringify({ version: 2, sources: ['api/a.ts'] }));
+  expect(verifyCompatibilityChanges(repo, base)).toEqual([]);
 });

@@ -106,6 +106,7 @@ jobs:
       - uses: actions/checkout@v5
         with:
           ref: ${{ needs.plan.outputs.sha }}
+          fetch-depth: 2 # API classification guard compares this tree with its first parent.
 
       - uses: ./.github/actions/setup
 

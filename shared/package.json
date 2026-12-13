@@ -15,9 +15,13 @@
     "dist"
   ],
   "scripts": {
+    "postinstall": "node ../tools/api-compatibility/generate.mjs",
+    "prebuild": "node ../tools/api-compatibility/generate.mjs",
     "build": "tsc -p tsconfig.build.json",
     "lint": "eslint .",
+    "pretypecheck": "node ../tools/api-compatibility/generate.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
+    "pretest": "node ../tools/api-compatibility/generate.mjs",
     "test": "vitest run"
   },
   "devDependencies": {
