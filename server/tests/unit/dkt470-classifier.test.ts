@@ -296,6 +296,22 @@ describe('DKT-497 approved epic headline rules', () => {
     expect(result.action).toEqual({ label: 'Open DKT-9', href: '/items/DKT-9', primary: false });
   });
 
+  it('replaces each original name once even when replacement names overlap', () => {
+    const result = classifyEpic({
+      signals: ['gf215'],
+      replacements: { 'GF-538': 'GF-539', 'GF-539': 'GF-540' },
+      actionHref: '/items/GF-539',
+    });
+    expect(result.detail).toContain('GF-539 and GF-540 are built');
+    expect(result.detail).not.toContain('GF-540 and GF-540');
+    expect(result.action?.label).toBe('Answer on GF-539');
+  });
+
+  it('puts an independently true owner ask ahead of a failed release', () => {
+    expect(classifyEpic({ signals: ['failed'], ownerAsk: true }).verdict).toBe('needs_you');
+    expect(classifyEpic({ signals: ['failed'], ownerAsk: false }).state).toBe('failed');
+  });
+
   it('keeps words only in headline-words, with no banned terms or internal state names', () => {
     const words = Object.values(EPIC_HEADLINE_WORDS).flatMap(Object.values).join(' ');
     expect(words).not.toMatch(
@@ -336,5 +352,9 @@ describe('DKT-497 approved epic headline rules', () => {
     expect(classifyEpic({ signals: [], status: 'Planning', ownerAsk: true }, log).detail).not.toBe(
       'Nothing for you right now.',
     );
+    const review = classifyEpic({ signals: [], status: 'Review', ownerAsk: false }, log);
+    expect(review.verdict).toBe('waiting');
+    expect(review.verdict_word).toBe('Waiting');
+    expect(review.text).toBe('Review');
   });
 });
