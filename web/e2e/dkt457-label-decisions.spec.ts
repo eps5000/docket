@@ -17,7 +17,7 @@ test('label decisions page through bounded reads and fit at 1440x900 in both the
     rationale_md: null,
     authority: 'agent',
     author: 'codex',
-    status: 'active',
+    status: index === 25 ? 'withdrawn' : 'active',
     supersedes_id: null,
     superseded_by_id: null,
     created_at: '2026-12-12T10:00:00.000Z',
@@ -44,7 +44,7 @@ test('label decisions page through bounded reads and fit at 1440x900 in both the
   await decisionsSection.getByRole('button', { name: 'Load more decisions' }).focus();
   await page.keyboard.press('Enter');
   await expect(decisionsSection.locator('[data-decision="dec_dkt457_30"]')).toBeVisible();
-  await expect(decisionsSection.locator('[data-decision="dec_dkt457_26"]')).toBeFocused();
+  await expect(decisionsSection.locator('[data-decision="dec_dkt457_27"]')).toBeFocused();
   expect(cursors).toEqual([null, 'page_2']);
   expect(
     await page.evaluate(

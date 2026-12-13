@@ -121,19 +121,37 @@ function LabelDecisions({ project, name }: { project: string; name: string }) {
   const loadMore = async () => {
     const previousCount = records?.length ?? 0;
     const result = await fetchNextPage();
+    if (result.isFetchNextPageError) return;
     const pages = result.data?.pages;
-    if (!pages || pages.at(-1)?.next_cursor) return;
-    if (focus && pages.some((page) => page.items.some((record) => record.id === focus))) return;
-    const firstNew = pages.flatMap((page) => page.items)[previousCount];
-    if (!firstNew) return;
-    requestAnimationFrame(() => {
-      const row = Array.from(document.querySelectorAll<HTMLElement>('[data-decision]')).find(
-        (element) => element.dataset.decision === firstNew.id,
+    if (!pages) return;
+    const section = () => document.querySelector<HTMLElement>('section[data-section="decisions"]');
+    if (pages.at(-1)?.next_cursor) {
+      requestAnimationFrame(() =>
+        section()?.querySelector<HTMLButtonElement>('[data-decision-load-more]')?.focus(),
       );
-      if (!row) return;
-      row.tabIndex = -1;
-      row.scrollIntoView?.({ block: 'center' });
-      row.focus({ preventScroll: true });
+      return;
+    }
+    if (focus && pages.some((page) => page.items.some((record) => record.id === focus))) return;
+    const newIds = pages
+      .flatMap((page) => page.items)
+      .slice(previousCount)
+      .map((record) => record.id);
+    requestAnimationFrame(() => {
+      const container = section();
+      const visibleRows = Array.from(
+        container?.querySelectorAll<HTMLElement>('[data-decision]') ?? [],
+      );
+      const row = newIds
+        .map((id) => visibleRows.find((element) => element.dataset.decision === id))
+        .find((element) => element !== undefined);
+      const next =
+        row ??
+        container?.querySelector<HTMLButtonElement>('[data-decision-inactive-toggle]') ??
+        container?.querySelector<HTMLElement>('.sectog');
+      if (!next) return;
+      if (row) row.tabIndex = -1;
+      next.scrollIntoView?.({ block: 'center' });
+      next.focus({ preventScroll: true });
     });
   };
 

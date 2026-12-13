@@ -371,6 +371,7 @@ export function DecisionsPanel({
       {inactive.length > 0 && (
         <div className="row" style={{ marginTop: 8 }}>
           <Button
+            data-decision-inactive-toggle
             variant="ghost"
             size="sm"
             aria-pressed={showInactive}
@@ -385,6 +386,7 @@ export function DecisionsPanel({
       {more?.hasNext && (
         <div className="row" style={{ marginTop: 8 }}>
           <Button
+            data-decision-load-more
             variant="ghost"
             size="sm"
             aria-disabled={more.loading || more.failed || undefined}
@@ -399,7 +401,15 @@ export function DecisionsPanel({
       )}
       {more?.failed && (
         <Callout tone="warn" role="alert">
-          More decisions could not load. <Button onClick={more.onLoad}>Retry</Button>
+          More decisions could not load.{' '}
+          <Button
+            aria-disabled={more.loading || undefined}
+            onClick={() => {
+              if (!more.loading) more.onLoad();
+            }}
+          >
+            Retry
+          </Button>
         </Callout>
       )}
     </Section>

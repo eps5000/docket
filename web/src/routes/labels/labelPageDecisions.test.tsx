@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { DecisionRecord } from '@docket/shared';
 import { createMemoryRouter, RouterProvider } from 'react-router';
@@ -227,5 +227,72 @@ describe('label page decisions', () => {
       screen.getByRole('button', { name: 'Show retired, withdrawn and superseded (25 shown)' }),
     ).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Load more decisions' })).toBeTruthy();
+  });
+
+  it('focuses the first visible new decision when the first new one is withdrawn', async () => {
+    pageDecisions = [
+      ...decisions.slice(0, 25),
+      { ...decisions[25]!, status: 'withdrawn' },
+      ...decisions.slice(26),
+    ];
+    const user = userEvent.setup();
+    renderAt('/labels/RCP/launch');
+    await screen.findByText('Decision 25');
+    await user.click(screen.getByRole('button', { name: 'Load more decisions' }));
+    await waitFor(() =>
+      expect(document.activeElement).toBe(document.querySelector('[data-decision="dec_27"]')),
+    );
+  });
+
+  it('focuses the inactive toggle when the final page has no visible new decision', async () => {
+    pageDecisions = [
+      ...decisions.slice(0, 25),
+      ...decisions.slice(25).map((record) => ({ ...record, status: 'withdrawn' as const })),
+    ];
+    const user = userEvent.setup();
+    renderAt('/labels/RCP/launch');
+    await screen.findByText('Decision 25');
+    await user.click(screen.getByRole('button', { name: 'Load more decisions' }));
+    await waitFor(() =>
+      expect(document.activeElement).toBe(
+        screen.getByRole('button', { name: /^Show retired, withdrawn and superseded/ }),
+      ),
+    );
+  });
+
+  it('moves focus to Load more after Retry succeeds with another page remaining', async () => {
+    extraPage = true;
+    failPage2 = true;
+    const user = userEvent.setup();
+    renderAt('/labels/RCP/launch');
+    await screen.findByText('Decision 25');
+    await user.click(screen.getByRole('button', { name: 'Load more decisions' }));
+    await screen.findByRole('alert');
+    failPage2 = false;
+    await user.click(screen.getByRole('button', { name: 'Retry' }));
+    await screen.findByText('Decision 30');
+    expect(document.activeElement).toBe(
+      screen.getByRole('button', { name: 'Load more decisions' }),
+    );
+    expect(decisionCursors).toEqual([null, 'page_2', 'page_2']);
+  });
+
+  it('guards Retry against repeated clicks while its page is loading', async () => {
+    failPage2 = true;
+    const user = userEvent.setup();
+    renderAt('/labels/RCP/launch');
+    await screen.findByText('Decision 25');
+    await user.click(screen.getByRole('button', { name: 'Load more decisions' }));
+    await screen.findByRole('alert');
+    failPage2 = false;
+    pausePage2 = true;
+    const retry = screen.getByRole('button', { name: 'Retry' });
+    await user.click(retry);
+    expect(retry.getAttribute('aria-disabled')).toBe('true');
+    fireEvent.click(retry);
+    fireEvent.click(retry);
+    expect(decisionCursors).toEqual([null, 'page_2', 'page_2']);
+    releasePage2?.();
+    expect(await screen.findByText('Decision 30')).toBeTruthy();
   });
 });
