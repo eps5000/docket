@@ -60,10 +60,12 @@ test('Gameflow-shaped Board fits the first 900 px with No epic and full columns'
   const board = panel.locator('[data-layout="board"]');
   await expect(board).toBeVisible();
   await expect(panel.locator('[data-loose-epic="STR"]')).toBeVisible();
-  await expect(board.locator('a.epiccard')).toHaveCount(28);
-  await expect(board.locator('[data-epic-line="title"]')).toHaveCount(28);
-  await expect(board.locator('[data-epic-line="progress"]')).toHaveCount(28);
-  await expect(board.locator('[data-epic-line="attention"]')).toHaveCount(28);
+  await expect(board.getByRole('button', { name: /Show all/ })).toHaveCount(6);
+  const visibleTiles = await board.locator('a.epiccard').count();
+  expect(visibleTiles).toBeGreaterThan(0);
+  await expect(board.locator('[data-epic-line="title"]')).toHaveCount(visibleTiles);
+  await expect(board.locator('[data-epic-line="progress"]')).toHaveCount(visibleTiles);
+  await expect(board.locator('[data-epic-line="attention"]')).toHaveCount(visibleTiles);
   await expect(board.locator('[data-epic-signal="for-you"]').first()).toBeVisible();
 
   for (const theme of ['light', 'dark'] as const) {

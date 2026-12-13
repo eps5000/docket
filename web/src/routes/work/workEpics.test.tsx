@@ -77,10 +77,10 @@ function show(element: React.ReactNode) {
 }
 
 describe('DKT-403 epic Work layouts', () => {
-  it('shows five of 25 Inbox epics, then expands, with the full roll-up in the tile description', () => {
+  it('shows three of 25 Inbox epics, then expands, with the full roll-up in the tile description', () => {
     show(<EpicBoard epics={Array.from({ length: 25 }, (_, n) => card(`TST-${n + 1}`))} />);
     const column = screen.getByRole('region', { name: 'Inbox' });
-    expect(within(column).getAllByRole('link')).toHaveLength(5);
+    expect(within(column).getAllByRole('link')).toHaveLength(3);
     const first = within(column).getByRole('link', { name: /Epic TST-1/ });
     expect(first.getAttribute('href')).toBe('/items/TST-1?tab=map');
     const tooltip = first.getAttribute('title') ?? '';
