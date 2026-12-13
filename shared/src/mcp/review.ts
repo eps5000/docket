@@ -55,8 +55,8 @@ const url = z.url().max(LIMITS.url);
 export const addNoteInput = mutationInput({
   id: itemId,
   text: text(TEXT_LIMITS.note),
-  /** DKT-114: explicitly route a note to the epic producer; omitted is an ordinary note. */
-  to: z.literal('producer').optional(),
+  /** Route a worker note to its producer or a producer reply to the worker. */
+  to: z.enum(['producer', 'worker']).optional(),
   /**
    * DKT-60 FR-305: this note records a readiness check: `pass`, or `gaps`
    * with the findings in `text`. Needs a label (your run's or your
