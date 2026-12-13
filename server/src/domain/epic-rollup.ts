@@ -121,6 +121,7 @@ export function stalledEpics(
     (id) => !live.has(id) && !asked.has(id) && !knownStates.has(id),
   );
   const states = missing.length ? pageWorkflowStates(db, missing, now, config) : new Map();
+  for (const [id, state] of states) knownStates.set(id, state);
   const pauses = projectPauses(db);
   const projects = new Map(
     (
@@ -130,7 +131,7 @@ export function stalledEpics(
     ).map((row) => [row.id, row.project_key]),
   );
   for (const [id, downstream] of holds) {
-    const state = knownStates.get(id) ?? states.get(id);
+    const state = knownStates.get(id);
     if (!state || live.has(id) || asked.has(id)) continue;
     // A current owner step is an ask even when the workflow's next agent is
     // the producer (for example, release acceptance before production smoke).

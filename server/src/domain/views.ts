@@ -1827,6 +1827,23 @@ export function createViewsService(
   liveSessions: () => LiveQuestionSession[] = () => [],
 ): ViewsService {
   const windows = () => windowsOf(deps.config);
+  // Needs you is read repeatedly between writes. A lease can expire without
+  // an event, so even an unchanged event sequence gets a short clock expiry.
+  const stalledCache = new WeakMap<
+    Db,
+    {
+      seq: number;
+      expiresAt: number;
+      scopes: Map<
+        Scope,
+        {
+          stalled: Map<string, string>;
+          onsets: Map<string, string>;
+          states: Map<string, WorkflowState>;
+        }
+      >;
+    }
+  >();
 
   type CustodyRow = Pick<
     RunRow,
@@ -1987,7 +2004,14 @@ export function createViewsService(
    * branches keep moving toward the conflict), then the rest, each with its
    * newest proposed resolution and whether an acknowledgement still covers it.
    */
-  function problemSet(r: ReadContext, scope: Scope, inScope?: Scoped, includeStalled = false) {
+  function problemSet(
+    r: ReadContext,
+    scope: Scope,
+    inScope?: Scoped,
+    includeStalled = false,
+    knownStates: Map<string, WorkflowState> = new Map(),
+    cacheStalls = false,
+  ) {
     const s = inScope ?? scoped(r, windows(), scope);
     const runs = scopeRuns(s);
     const deferred = deferredOf(s);
@@ -2005,25 +2029,54 @@ export function createViewsService(
       ...checkInsOf(checkInScan(r.db, r.now, deps.config, new Set(s.items.keys()))),
     });
     const stalledOnsets = new Map<string, string>();
-    const stalled = includeStalled
-      ? stalledEpics(
+    let stalled = new Map<string, string>();
+    if (includeStalled) {
+      const epicIds = [...s.items.values()]
+        .filter(
+          (item) =>
+            item.type === 'Epic' &&
+            item.archived_at === null &&
+            item.status !== 'done' &&
+            item.status !== 'canceled',
+        )
+        .map((item) => item.id);
+      const compute = (onsets: Map<string, string>) =>
+        stalledEpics(
           r.db,
           deps.config,
           r.now,
-          [...s.items.values()]
-            .filter(
-              (item) =>
-                item.type === 'Epic' &&
-                item.archived_at === null &&
-                item.status !== 'done' &&
-                item.status !== 'canceled',
-            )
-            .map((item) => item.id),
+          epicIds,
           epicEdges(r.db, scope === 'all' ? {} : { project: scope }, { index: s.index }),
-          undefined,
-          stalledOnsets,
-        )
-      : new Map<string, string>();
+          knownStates,
+          onsets,
+        );
+      if (cacheStalls) {
+        const seq =
+          (
+            r.db.sqlite.prepare('SELECT max(seq) AS seq FROM events').get() as {
+              seq: number | null;
+            }
+          ).seq ?? 0;
+        const nowMs = Date.parse(r.now);
+        let cached = stalledCache.get(r.db);
+        if (!cached || cached.seq !== seq || nowMs >= cached.expiresAt) {
+          cached = { seq, expiresAt: nowMs + 30_000, scopes: new Map() };
+          stalledCache.set(r.db, cached);
+        }
+        let scopedStalls = cached.scopes.get(scope);
+        if (!scopedStalls) {
+          const onsets = new Map<string, string>();
+          scopedStalls = { stalled: compute(onsets), onsets, states: new Map(knownStates) };
+          cached.scopes.set(scope, scopedStalls);
+        } else {
+          for (const [id, state] of scopedStalls.states) knownStates.set(id, state);
+        }
+        stalled = scopedStalls.stalled;
+        for (const [id, at] of scopedStalls.onsets) stalledOnsets.set(id, at);
+      } else {
+        stalled = compute(stalledOnsets);
+      }
+    }
     const stalledProducers = new Map(
       stalled.size
         ? (
@@ -2161,7 +2214,22 @@ export function createViewsService(
     workflowStates = true,
     advisory = true,
   ): NeedsYouResponse {
-    const { s, runs, deferred, shared, all } = problemSet(r, scope, undefined, true);
+    const knownStates = new Map<string, WorkflowState>();
+    const statesFor = (ids: readonly string[]) => {
+      const unique = [...new Set(ids)];
+      const missing = unique.filter((id) => !knownStates.has(id));
+      for (const [id, state] of pageWorkflowStates(r.db, missing, r.now, deps.config))
+        knownStates.set(id, state);
+      return new Map(unique.map((id) => [id, knownStates.get(id)!]));
+    };
+    const { s, runs, deferred, shared, all } = problemSet(
+      r,
+      scope,
+      undefined,
+      true,
+      knownStates,
+      true,
+    );
     const outside =
       scope === 'all'
         ? { items: new Map<string, ItemRow>(), rows: [] as ItemRow[] }
@@ -2243,12 +2311,10 @@ export function createViewsService(
     }
     const backup = backupTroubleOf(r);
     const outsidePlanning = outside.rows.filter((row) => row.status === 'planning');
-    const planningStates = pageWorkflowStates(
-      r.db,
-      [...view.planning_queue.map((row) => row.id), ...outsidePlanning.map((row) => row.id)],
-      r.now,
-      deps.config,
-    );
+    const planningStates = statesFor([
+      ...view.planning_queue.map((row) => row.id),
+      ...outsidePlanning.map((row) => row.id),
+    ]);
     const routeView =
       outsidePlanning.length > 0
         ? {
@@ -2282,13 +2348,10 @@ export function createViewsService(
     // decorations on unrelated handled rows. Planning states above remain
     // necessary to decide whether an unclaimed epic belongs to the owner.
     const otherStates = workflowStates
-      ? pageWorkflowStates(
-          r.db,
+      ? statesFor(
           [...(routed.owner_actions ?? []), ...(visibleHandled ?? [])]
             .map((row) => row.item_id)
             .filter((id): id is string => !!id && !planningStates.has(id)),
-          r.now,
-          deps.config,
         )
       : new Map<string, WorkflowState>();
     const states = workflowStates ? new Map([...planningStates, ...otherStates]) : new Map();
