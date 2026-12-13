@@ -45,7 +45,9 @@ const agentMessage = (id: string, trigger: unknown, createdAt = '2026-12-12T01:0
   created_at: createdAt,
   turn_agent: 'Codex',
   turn_model: 'gpt-6',
+  turn_role: undefined as string | undefined,
   turn_trigger_json: JSON.stringify(trigger),
+  turn_first_agent_message_id: 'cm_1',
   turn_ended_at: null,
 });
 
@@ -126,3 +128,34 @@ it('lists both wake events with their item IDs', async () => {
   await screen.findByText('Reply cm_1');
   expect(screen.getByText('Woke for: TST-2 Run finished; TST-3 You answered')).toBeTruthy();
 });
+
+it('keeps a planner reply labelled Planner after the chat changes to Producer', async () => {
+  show('producer', [
+    {
+      ...agentMessage('cm_1', [{ type: 'planning_request' }]),
+      turn_role: 'planner',
+    },
+  ]);
+  const row = (await screen.findByText('Reply cm_1')).closest('[data-message-id]')!;
+  expect(within(row as HTMLElement).getByText('Planner')).toBeTruthy();
+});
+
+it('does not move the trigger to a later reply when the page begins mid-turn', async () => {
+  show('producer', [
+    {
+      ...agentMessage('cm_2', [{ type: 'owner_message', message_id: 'cm_owner' }]),
+      turn_first_agent_message_id: 'cm_1',
+    },
+  ]);
+  await screen.findByText('Reply cm_2');
+  expect(screen.queryByText('Your message')).toBeNull();
+});
+
+it.each(['not-json', JSON.stringify([{ type: 'future_trigger' }])])(
+  'explains an unknown trigger %s in plain words',
+  async (trigger) => {
+    show('planner', [{ ...agentMessage('cm_1', []), turn_trigger_json: trigger }]);
+    await screen.findByText('Reply cm_1');
+    expect(screen.getByText('Started by Docket')).toBeTruthy();
+  },
+);

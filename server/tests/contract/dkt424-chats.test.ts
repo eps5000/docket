@@ -1,8 +1,9 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { toStreamMessage } from '../../src/api/stream.js';
 import { chatMessagesCursorSql, chatsService, sanitizeAgentText } from '../../src/domain/chats.js';
+import { queueTurn } from '../../src/domain/chat-turns.js';
 import { SYSTEM_ACTOR } from '../../src/domain/write.js';
 import { findSecret } from '@docket/shared';
 import { startHarness, type ContractHarness } from './harness.js';
@@ -75,6 +76,26 @@ const advisorId = async () => {
 };
 
 describe('DKT-424 chat store and owner API', () => {
+  it('keeps the queued planner role on its reply after the epic changes phase', async () => {
+    await start();
+    const db = h!.server.runtime.db.sqlite;
+    db.prepare("UPDATE items SET status = 'planning' WHERE id = 'RCP-1'").run();
+    const turn = h!.server.runtime.write.run(
+      { actor: SYSTEM_ACTOR, operation: 'test.planning-turn', args: {} },
+      (w) => queueTurn(w, 'ch_e_RCP-1', { type: 'planning_request' }),
+    ).result;
+    db.prepare(
+      "INSERT INTO chat_messages (id,chat_id,author,turn_id,kind,body,created_at) VALUES ('cm_planreply','ch_e_RCP-1','agent',?,'text','Planning reply',?)",
+    ).run(turn.id, '2026-12-12T01:00:00Z');
+    db.prepare("UPDATE items SET status = 'ready' WHERE id = 'RCP-1'").run();
+    const read = await request('GET', '/api/items/RCP-1/chat');
+    expect(read.status).toBe(200);
+    expect((read.data.chat as { role: string }).role).toBe('producer');
+    const reply = read.data.messages.find((message) => message.id === 'cm_planreply') as
+      ({ turn_role?: string } & ChatTestBody['messages'][number]) | undefined;
+    expect(reply?.turn_role).toBe('planner');
+  });
+
   it('carries the turn trigger on agent messages in initial and paged reads', async () => {
     await start();
     const id = await advisorId();
@@ -88,10 +109,17 @@ describe('DKT-424 chat store and owner API', () => {
       const read = await request('GET', path);
       expect(read.status).toBe(200);
       const reply = read.data.messages.find((message) => message.id === 'cm_reply') as
-        ({ turn_trigger_json?: string } & ChatTestBody['messages'][number]) | undefined;
+        | ({
+            turn_trigger_json?: string;
+            turn_role?: string;
+            turn_first_agent_message_id?: string;
+          } & ChatTestBody['messages'][number])
+        | undefined;
       expect(JSON.parse(reply?.turn_trigger_json ?? 'null')).toEqual([
-        { type: 'owner_message', message_id: sent.data.message.id },
+        { type: 'owner_message', message_id: sent.data.message.id, chat_role: 'advisor' },
       ]);
+      expect(reply?.turn_role).toBe('advisor');
+      expect(reply?.turn_first_agent_message_id).toBe('cm_reply');
     }
     const event = db
       .prepare(
@@ -120,6 +148,75 @@ describe('DKT-424 chat store and owner API', () => {
       type: 'run.ended',
       item_id: 'RCP-1',
     });
+  });
+
+  it('marks the actual first agent reply when the latest page begins mid-turn', async () => {
+    await start();
+    const id = await advisorId();
+    const sent = await request('POST', `/api/chats/${id}/messages`, { body: 'Please help' });
+    const insert = h!.server.runtime.db.sqlite.prepare(
+      'INSERT INTO chat_messages (id,chat_id,author,turn_id,kind,body,created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+    );
+    for (let index = 0; index < 52; index++) {
+      insert.run(
+        `cm_reply${index}`,
+        id,
+        'agent',
+        sent.data.turn.id,
+        'text',
+        `Reply ${index}`,
+        new Date(Date.UTC(2026, 11, 12, 1, 0, index)).toISOString(),
+      );
+    }
+    const read = await request('GET', `/api/chats/${id}/messages`);
+    expect(read.status).toBe(200);
+    expect(read.data.messages.some((message) => message.id === 'cm_reply0')).toBe(false);
+    expect(read.data.messages.some((message) => message.id === 'cm_reply51')).toBe(true);
+    expect(
+      (
+        read.data.messages.find((message) => message.id === 'cm_reply51') as {
+          turn_first_agent_message_id?: string;
+        }
+      ).turn_first_agent_message_id,
+    ).toBe('cm_reply0');
+  });
+
+  it('looks up wake source items in one bounded read for several turns on a page', async () => {
+    await start();
+    const id = await advisorId();
+    expect(
+      (await request('POST', `/api/chats/${id}/messages`, { body: 'Please help' })).status,
+    ).toBe(200);
+    const db = h!.server.runtime.db.sqlite;
+    const event = db.prepare(
+      "INSERT INTO events (at,actor_kind,project_key,item_id,type,summary,mutation_id) VALUES (?,'system','RCP','RCP-1','run.ended','Run finished',?)",
+    );
+    const insertTurn = db.prepare(
+      "INSERT INTO chat_turns (id,chat_id,trigger_json,state) VALUES (?,?,?,'done')",
+    );
+    const insertMessage = db.prepare(
+      "INSERT INTO chat_messages (id,chat_id,author,turn_id,kind,body,created_at) VALUES (?,?,'agent',?,'text','Reply',?)",
+    );
+    for (let turn = 0; turn < 3; turn++) {
+      const events = Array.from({ length: 3 }, (_, index) => ({
+        type: 'run.ended',
+        event_cursor: Number(
+          event.run('2026-12-12T01:00:00Z', `wake-${turn}-${index}`).lastInsertRowid,
+        ),
+        reason: 'Run finished',
+      }));
+      insertTurn.run(`ct_wake${turn}`, id, JSON.stringify([{ type: 'wake', events }]));
+      insertMessage.run(`cm_wake${turn}`, id, `ct_wake${turn}`, `2026-12-12T01:00:0${turn}Z`);
+    }
+    const prepare = vi.spyOn(db, 'prepare');
+    const read = await request('GET', `/api/chats/${id}/messages`);
+    const eventReads = prepare.mock.calls.filter(([sql]) => /FROM events WHERE seq/.test(sql));
+    prepare.mockRestore();
+    expect(read.status).toBe(200);
+    expect(read.data.messages.filter((message) => message.id.startsWith('cm_wake'))).toHaveLength(
+      3,
+    );
+    expect(eventReads).toHaveLength(1);
   });
 
   it('adds empty tables to populated databases and removes chat data on project deletion', async () => {
