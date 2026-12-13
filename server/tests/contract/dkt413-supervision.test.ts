@@ -305,36 +305,53 @@ describe('DKT-413 worker supervision', () => {
     { state: 'open', lead: 0 },
   ])('settles a dead dispatch whose run is $state and lead=$lead', ({ state, lead }) => {
     worker('dp_first', { process: 'exited' });
-    sql().prepare("UPDATE runs SET state = ?, is_lead = ? WHERE id = 'run_worker'").run(state, lead);
+    sql()
+      .prepare("UPDATE runs SET state = ?, is_lead = ? WHERE id = 'run_worker'")
+      .run(state, lead);
     sql().prepare("UPDATE items SET status = 'ready' WHERE id = 'RCP-2'").run();
     server.clock.advance(121_000);
     pass();
     expect(row().state).toBe('ended');
     expect(events('claim.released')).toHaveLength(0);
     expect(
-      sql().prepare("SELECT count(*) AS n FROM dispatches WHERE item_id = 'RCP-2' AND state = 'queued'").get(),
+      sql()
+        .prepare(
+          "SELECT count(*) AS n FROM dispatches WHERE item_id = 'RCP-2' AND state = 'queued'",
+        )
+        .get(),
     ).toEqual({ n: 1 });
   });
 
   it('waits for the producer when a lost run has a branch but no saved path', () => {
-    sql().prepare("UPDATE runs SET workspace = ? WHERE id = 'run_worker'").run(JSON.stringify({ branch }));
+    sql()
+      .prepare("UPDATE runs SET workspace = ? WHERE id = 'run_worker'")
+      .run(JSON.stringify({ branch }));
     worker('dp_first', { process: 'exited' });
     server.clock.advance(121_000);
     const result = pass();
     expect(result.waits).toContainEqual(
-      expect.objectContaining({ item_id: 'RCP-2', reason: expect.stringContaining('verified workspace') }),
+      expect.objectContaining({
+        item_id: 'RCP-2',
+        reason: expect.stringContaining('verified workspace'),
+      }),
     );
-    expect(sql().prepare("SELECT count(*) AS n FROM dispatches WHERE state = 'queued'").get()).toEqual({ n: 0 });
+    expect(
+      sql().prepare("SELECT count(*) AS n FROM dispatches WHERE state = 'queued'").get(),
+    ).toEqual({ n: 0 });
   });
 
   it('wakes the producer when a lost run has no verified branch', () => {
-    sql().prepare("UPDATE runs SET workspace = ? WHERE id = 'run_worker'").run(JSON.stringify({ path: 'C:/work/rcp-2' }));
+    sql()
+      .prepare("UPDATE runs SET workspace = ? WHERE id = 'run_worker'")
+      .run(JSON.stringify({ path: 'C:/work/rcp-2' }));
     worker('dp_first', { process: 'exited' });
     hostedProducer();
     server.clock.advance(121_000);
     pass();
     expect(events('run.wait_flagged')).toHaveLength(1);
-    expect(sql().prepare("SELECT count(*) AS n FROM chat_wakes WHERE chat_id = 'ch_e_RCP-1'").get()).toEqual({ n: 1 });
+    expect(
+      sql().prepare("SELECT count(*) AS n FROM chat_wakes WHERE chat_id = 'ch_e_RCP-1'").get(),
+    ).toEqual({ n: 1 });
     expect(row().state).toBe('lost');
   });
 
@@ -360,13 +377,16 @@ describe('DKT-413 worker supervision', () => {
 
   it('an alive idle heartbeat cannot revive or prompt a dispatch being ended', () => {
     worker('dp_first', { process: 'alive' });
-    server.runtime.write.run(
-      { actor: SYSTEM_ACTOR, operation: 'test.failed-end', args: {} },
-      (w) => dispatchesService.end(w, 'dp_first', token, { outcome: 'failed', reason: 'Exited' }),
+    server.runtime.write.run({ actor: SYSTEM_ACTOR, operation: 'test.failed-end', args: {} }, (w) =>
+      dispatchesService.end(w, 'dp_first', token, { outcome: 'failed', reason: 'Exited' }),
     );
     heartbeat('alive', 'idle');
     expect(row().state).toBe('ending');
-    expect(sql().prepare("SELECT count(*) AS n FROM worker_messages WHERE dispatch_id = 'dp_first'").get()).toEqual({ n: 0 });
+    expect(
+      sql()
+        .prepare("SELECT count(*) AS n FROM worker_messages WHERE dispatch_id = 'dp_first'")
+        .get(),
+    ).toEqual({ n: 0 });
   });
 
   it('times lost grace from receipt, not a backdated state observation', () => {
@@ -420,14 +440,36 @@ describe('DKT-413 worker supervision', () => {
     worker('dp_first', { process: 'alive' });
     server.clock.advance(29 * 60_000);
     server.runtime.services.runs.recordSignal(
-      readContext(server.runtime.db, { kind: 'agent', client: 'codex', label: 'worker', run_id: 'run_worker' }, now()),
+      readContext(
+        server.runtime.db,
+        { kind: 'agent', client: 'codex', label: 'worker', run_id: 'run_worker' },
+        now(),
+      ),
       { run_id: 'run_worker', kind: 'report', session_id: null },
     );
-    server.clock.advance(60_000);
-    server.runtime.services.runs.recordSignal(
-      readContext(server.runtime.db, SYSTEM_ACTOR, now()),
-      { run_id: 'run_worker', kind: 'session', session_id: null },
+    server.runtime.write.run(
+      { actor: SYSTEM_ACTOR, operation: 'test.older-host-write', args: {} },
+      (w) =>
+        dispatchesService.heartbeat(w, {
+          runner_id: 'runner',
+          machines: [],
+          workers: [
+            {
+              dispatch_id: 'dp_first',
+              lease_token: token,
+              process_state: 'alive',
+              turn_state: 'running',
+              last_write_at: new Date(Date.parse(now()) - 60_000).toISOString(),
+            },
+          ],
+        }),
     );
+    server.clock.advance(60_000);
+    server.runtime.services.runs.recordSignal(readContext(server.runtime.db, SYSTEM_ACTOR, now()), {
+      run_id: 'run_worker',
+      kind: 'session',
+      session_id: null,
+    });
     server.clock.advance(60_000);
     pass();
     expect(row().last_write_at).toBe(new Date(Date.parse(now()) - 120_000).toISOString());
@@ -498,9 +540,13 @@ describe('DKT-413 worker supervision', () => {
     expect(row().state).toBe('stalled');
     pass();
     expect(row().state).toBe('stalled');
-    expect(sql().prepare("SELECT count(*) AS n FROM chat_wakes WHERE chat_id = 'ch_e_RCP-1'").get()).toEqual({ n: 1 });
+    expect(
+      sql().prepare("SELECT count(*) AS n FROM chat_wakes WHERE chat_id = 'ch_e_RCP-1'").get(),
+    ).toEqual({ n: 1 });
     pass();
-    expect(events('worker.updated').filter((event) => event.summary.includes('stalled'))).toHaveLength(1);
+    expect(
+      events('worker.updated').filter((event) => event.summary.includes('stalled')),
+    ).toHaveLength(1);
     heartbeat('alive', 'running');
     expect(row().state).toBe('working');
   });

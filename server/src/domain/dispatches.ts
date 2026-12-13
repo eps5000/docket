@@ -262,7 +262,7 @@ export const dispatchesService = {
     token: string,
     next: string,
     reason?: string,
-    observedAt?: string,
+    _observedAt?: string,
   ) {
     const before = active(w, id, token);
     const allowed: Record<string, string[]> = {
@@ -279,7 +279,9 @@ export const dispatchesService = {
     w.update('dispatches', id, {
       state: next,
       reason: reason ?? before.reason,
-      state_observed_at: laterOrNow(observedAt, w.now),
+      // Loss grace starts when the server receives the state report. A host
+      // timestamp can describe an older observation but cannot age the proof.
+      state_observed_at: w.now,
     });
     const after = dispatch(read(w), id);
     changed(w, before, after, 'Runner reported worker state');
@@ -466,9 +468,14 @@ export const dispatchesService = {
           if (before.runner_id !== input.runner_id)
             throw new ToolError('forbidden', 'This runner does not hold the dispatch.');
           const until = new Date(Date.parse(w.now) + LEASE_MS).toISOString();
+          const hostWrite = observation.last_write_at
+            ? laterOrNow(observation.last_write_at, w.now)
+            : null;
           w.update('dispatches', before.id, {
             state:
-              before.state === 'ending' && observation.process_state === 'alive'
+              before.state === 'stalled' &&
+              before.turn_state === 'idle' &&
+              observation.turn_state === 'running'
                 ? 'working'
                 : before.state,
             process_state: observation.process_state,
@@ -476,6 +483,12 @@ export const dispatchesService = {
             state_observed_at:
               observation.process_state === 'alive' ||
               before.process_state !== observation.process_state ||
+              ((observation.process_state === 'exited' ||
+                observation.process_state === 'unreachable') &&
+                before.run_id &&
+                !!w.db.sqlite
+                  .prepare('SELECT 1 FROM runs WHERE id = ? AND last_signal_at >= ?')
+                  .get(before.run_id, before.state_observed_at)) ||
               !before.state_observed_at
                 ? w.now
                 : before.state_observed_at,
@@ -488,9 +501,10 @@ export const dispatchesService = {
               : observation.last_output === undefined
                 ? before.last_output_at
                 : w.now,
-            last_write_at: observation.last_write_at
-              ? laterOrNow(observation.last_write_at, w.now)
-              : before.last_write_at,
+            last_write_at:
+              hostWrite && (!before.last_write_at || hostWrite > before.last_write_at)
+                ? hostWrite
+                : before.last_write_at,
             lease_until: until,
           });
           changed(w, before, dispatch(read(w), before.id), 'Runner reported worker heartbeat');
@@ -499,6 +513,7 @@ export const dispatchesService = {
             observation.turn_state === 'idle' &&
             before.turn_state !== 'idle' &&
             before.state !== 'parked' &&
+            before.state !== 'ending' &&
             before.run_id
           ) {
             const run = w.db.sqlite
@@ -533,12 +548,17 @@ export const dispatchesService = {
                   state: 'stalled',
                   reason: 'Turn ended again without finish or park',
                 });
-                changed(
-                  w,
-                  before,
-                  dispatch(read(w), before.id),
-                  'Worker stalled after a second unfinished turn',
-                );
+                w.event({
+                  type: 'worker.updated',
+                  summary: `Worker stalled on ${before.item_id}: a second turn ended without finish or park`,
+                  item_id: before.item_id,
+                  project_key: before.project_key,
+                  objects: [{ kind: 'dispatch', id: before.id }],
+                  data: {
+                    dispatch: { id: before.id, state: 'stalled' },
+                    wake_reason: 'worker_stalled',
+                  },
+                });
               }
             }
           }

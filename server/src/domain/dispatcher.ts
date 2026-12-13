@@ -13,7 +13,7 @@ import { resolveSwitches } from './workflow-switches.js';
 import { SYSTEM_ACTOR, type WritePath } from './write.js';
 import { workerMachinesService } from './worker-machines.js';
 import { composeWorkerBrief } from './worker-briefs.js';
-import { superviseWorkers } from './worker-supervision.js';
+import { superviseWorkers, verifiedWorkerWorkspace } from './worker-supervision.js';
 
 export interface DispatchState {
   now: string;
@@ -275,17 +275,18 @@ type LostDispatch = {
   workspace: string | null;
   label: string | null;
 };
-type SavedWorkspace = { path?: string; branch?: string; base_ref?: string };
 const lostKey = (itemId: string, role: string) => `${itemId}\0${role}`;
 function lostDispatches(db: Db): Map<string, LostDispatch> {
   const rows = db.sqlite
     .prepare(
-      `SELECT d.id,d.item_id,d.role,d.run_id,d.restarts,r.workspace,r.label
-       FROM dispatches d LEFT JOIN runs r ON r.id = d.run_id
-       WHERE d.state = 'lost' AND NOT EXISTS (
-         SELECT 1 FROM dispatches later
-         WHERE later.item_id = d.item_id AND later.role = d.role AND later.rowid > d.rowid
-       )`,
+      `WITH newest AS (
+         SELECT item_id,role,MAX(rowid) AS row_id
+         FROM dispatches GROUP BY item_id,role
+       )
+       SELECT d.id,d.item_id,d.role,d.run_id,d.restarts,r.workspace,r.label
+       FROM newest n JOIN dispatches d ON d.rowid = n.row_id
+       LEFT JOIN runs r ON r.id = d.run_id
+       WHERE d.state = 'lost'`,
     )
     .all() as LostDispatch[];
   const latest = new Map<string, LostDispatch>();
@@ -295,14 +296,7 @@ function lostDispatches(db: Db): Map<string, LostDispatch> {
   }
   return latest;
 }
-function savedWorkspace(row: LostDispatch): SavedWorkspace | null {
-  if (!row.workspace) return null;
-  try {
-    return JSON.parse(row.workspace) as SavedWorkspace;
-  } catch {
-    return null;
-  }
-}
+const savedWorkspace = (row: LostDispatch) => verifiedWorkerWorkspace(row.workspace);
 
 /** One bounded snapshot; no event-history scan. Ready eligibility reuses Work's rule. */
 export function dispatchState(db: Db, config: Config, now: string): DispatchState {
@@ -444,8 +438,8 @@ export function dispatchState(db: Db, config: Config, now: string): DispatchStat
         const prior = lost.get(lostKey(r.id, 'implementer'));
         if (!prior) return undefined;
         if (prior.restarts >= 2) return 'Restarted twice; waits for its producer';
-        if (!prior.run_id || !savedWorkspace(prior)?.branch)
-          return 'Producer review: lost worker has no verified branch';
+        if (!prior.run_id || !savedWorkspace(prior))
+          return 'Producer review: lost worker has no verified workspace';
         return undefined;
       })(),
     })),

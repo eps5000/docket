@@ -772,6 +772,16 @@ export function createRunsService(deps: ServiceDeps): RunsService {
          WHERE id = ? AND state IN ('open', 'needs_input')`,
       )
       .run(r.now, kind, isoPlus(r.now, deps.config.leaseMs), runId);
+    // An agent tool call is durable Docket activity for worker supervision.
+    // The sweeper's session ping is a system signal and must not overwrite it.
+    if (r.actor.kind === 'agent')
+      r.db.sqlite
+        .prepare(
+          `UPDATE dispatches SET last_write_at = ?
+           WHERE run_id = ? AND state IN ('starting','working','waiting','stalled','ending')
+             AND (last_write_at IS NULL OR last_write_at < ?)`,
+        )
+        .run(r.now, runId, r.now);
   }
 
   function requireRun(db: WriteContext['db'], runId: string): RunRow {

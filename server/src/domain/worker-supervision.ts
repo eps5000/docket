@@ -12,6 +12,8 @@ type Worker = {
   item_id: string;
   run_id: string | null;
   state: string;
+  reason: string;
+  turn_state: string | null;
   process_state: string | null;
   state_observed_at: string | null;
   last_output_at: string | null;
@@ -20,12 +22,32 @@ type Worker = {
   activity_started_at: string | null;
   restarts: number;
   run_state: string | null;
+  run_workspace: string | null;
   run_last_signal_at: string | null;
   run_last_signal_kind: string | null;
 };
 
 const age = (now: string, then: string | null) =>
   then === null ? -1 : Date.parse(now) - Date.parse(then);
+
+export function verifiedWorkerWorkspace(value: string | null): {
+  path: string;
+  branch: string;
+  base_ref?: string;
+} | null {
+  try {
+    const saved = value ? (JSON.parse(value) as Record<string, unknown>) : null;
+    if (!saved || typeof saved.path !== 'string' || !saved.path.trim()) return null;
+    if (typeof saved.branch !== 'string' || !saved.branch.trim()) return null;
+    return {
+      path: saved.path,
+      branch: saved.branch,
+      ...(typeof saved.base_ref === 'string' ? { base_ref: saved.base_ref } : {}),
+    };
+  } catch {
+    return null;
+  }
+}
 
 export function superviseWorkers(
   w: WriteContext,
@@ -36,11 +58,13 @@ export function superviseWorkers(
 } {
   const rows = w.db.sqlite
     .prepare(
-      `SELECT d.id,d.project_key,d.item_id,d.run_id,d.state,d.process_state,d.state_observed_at,
+      `SELECT d.id,d.project_key,d.item_id,d.run_id,d.state,d.reason,d.turn_state,
+              d.process_state,d.state_observed_at,
               d.last_output_at,d.last_write_at,d.created_at,d.restarts,
               (SELECT MIN(s.started_at) FROM worker_sessions s WHERE s.dispatch_id = d.id)
                 AS activity_started_at,
-              r.state AS run_state,r.last_signal_at AS run_last_signal_at,
+              r.state AS run_state,r.workspace AS run_workspace,
+              r.last_signal_at AS run_last_signal_at,
               r.last_signal_kind AS run_last_signal_kind
        FROM dispatches d LEFT JOIN runs r ON r.id = d.run_id
        WHERE d.state IN ('starting','working','waiting','parked','stalled','ending')`,
@@ -57,18 +81,28 @@ export function superviseWorkers(
       if (worker.state === 'parked' || worker.run_state === 'parked') continue;
       // A later Docket signal is live evidence. The runner must resolve its
       // old dead observation before any release can follow.
-      if (worker.run_last_signal_at && worker.run_last_signal_at >= worker.state_observed_at!)
+      if (
+        worker.run_state &&
+        ['open', 'needs_input'].includes(worker.run_state) &&
+        worker.run_last_signal_at &&
+        worker.run_last_signal_at >= worker.state_observed_at!
+      )
         continue;
-      if (worker.run_state && !['open', 'needs_input'].includes(worker.run_state)) continue;
       const evidence = `${worker.process_state} reported at ${worker.state_observed_at}; no later live worker signal for 2 minutes`;
+      let release = !worker.run_id;
       if (worker.run_id) {
         const item = w.db.sqlite
           .prepare('SELECT id,project_key,status FROM items WHERE id = ?')
           .get(worker.item_id) as { id: string; project_key: string; status: string } | undefined;
-        if (!item || !releaseLostWorkerLead(w, item, worker.run_id, evidence, config)) continue;
+        release =
+          !!item &&
+          !!worker.run_state &&
+          ['open', 'needs_input'].includes(worker.run_state) &&
+          releaseLostWorkerLead(w, item, worker.run_id, evidence, config);
       }
+      const state = release ? 'lost' : 'ended';
       w.update('dispatches', worker.id, {
-        state: 'lost',
+        state,
         reason: evidence,
         end_reason: evidence,
         ended_at: w.now,
@@ -76,26 +110,27 @@ export function superviseWorkers(
       });
       w.event({
         type: 'worker.updated',
-        summary: `Worker lost on ${worker.item_id}: ${evidence}`,
+        summary: `Worker ${state} on ${worker.item_id}: ${evidence}`,
         item_id: worker.item_id,
         project_key: worker.project_key,
         objects: [{ kind: 'dispatch', id: worker.id }],
-        data: { dispatch: { id: worker.id, state: 'lost', restarts: worker.restarts } },
+        data: { dispatch: { id: worker.id, state, restarts: worker.restarts } },
       });
-      if (worker.restarts >= 2 || !worker.run_id)
+      if (release && (worker.restarts >= 2 || !verifiedWorkerWorkspace(worker.run_workspace)))
         w.event({
           type: 'run.wait_flagged',
-          summary: worker.run_id
-            ? `Worker restart limit reached for ${worker.item_id}; producer action needed`
-            : `Lost worker on ${worker.item_id} has no verified branch; producer action needed`,
+          summary:
+            worker.restarts >= 2
+              ? `Worker restart limit reached for ${worker.item_id}; producer action needed`
+              : `Lost worker on ${worker.item_id} has no verified workspace; producer action needed`,
           item_id: worker.item_id,
           project_key: worker.project_key,
           data: {
-            kind: worker.run_id ? 'worker_restart_exhausted' : 'worker_branch_unverified',
+            kind: worker.restarts >= 2 ? 'worker_restart_exhausted' : 'worker_branch_unverified',
             dispatch_id: worker.id,
           },
         });
-      lost.push(worker.id);
+      if (release) lost.push(worker.id);
       continue;
     }
     if (worker.state !== 'working' && worker.state !== 'stalled') continue;
@@ -122,7 +157,11 @@ export function superviseWorkers(
         data: { dispatch: { id: worker.id, state: 'stalled' }, wake_reason: 'worker_stalled' },
       });
       stalled.push(worker.id);
-    } else if (worker.state === 'stalled' && Date.parse(w.now) - lastActivity < STALL_MS) {
+    } else if (
+      worker.state === 'stalled' &&
+      worker.turn_state !== 'idle' &&
+      Date.parse(w.now) - lastActivity < STALL_MS
+    ) {
       w.update('dispatches', worker.id, { state: 'working', reason: 'Worker resumed activity' });
       w.event({
         type: 'worker.updated',

@@ -458,6 +458,41 @@ describe('scale (T143, SC-013): 20 projects, 5,000 items, 100,000 events', () =>
     };
     expect(ready.n).toBeGreaterThan(4_000);
     const { write, config } = h.server.runtime;
+    const historyItems = sql()
+      .prepare(
+        "SELECT id,project_key FROM items WHERE type != 'Epic' AND status = 'ready' ORDER BY id LIMIT 1000",
+      )
+      .all() as { id: string; project_key: string }[];
+    expect(historyItems).toHaveLength(1_000);
+    const observed = h.server.clock.now().toISOString();
+    const insertDispatch = sql().prepare(
+      `INSERT INTO dispatches
+       (id,project_key,item_id,role,state,reason,requested_by,created_at,updated_at,ended_at)
+       VALUES (?, ?, ?, 'implementer', ?, 'perf history', 'docket', ?, ?, ?)`,
+    );
+    sql().transaction(() => {
+      for (let item = 0; item < historyItems.length; item++) {
+        const row = historyItems[item]!;
+        for (let attempt = 0; attempt < 5; attempt++)
+          insertDispatch.run(
+            `dp_perf_${item}_${attempt}`,
+            row.project_key,
+            row.id,
+            attempt === 4 && item % 2 === 0 ? 'lost' : 'ended',
+            observed,
+            observed,
+            observed,
+          );
+      }
+    })();
+    expect(count('dispatches')).toBeGreaterThanOrEqual(5_000);
+    expect(
+      (
+        sql().prepare("SELECT count(*) AS n FROM dispatches WHERE state = 'lost'").get() as {
+          n: number;
+        }
+      ).n,
+    ).toBe(500);
     runDispatcherPass(write, config); // warm the snapshot and create the one local row
     // DKT-443's 24-hour host replay window can retain about 2,880 rows per
     // worker. Four busy workers must not slow the supervision/dispatch pass.
