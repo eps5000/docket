@@ -625,6 +625,7 @@ function declare(
   // Decision 39: `model:Token.expiresAt` is member `expiresAt` of the registered `model:Token`.
   const members = new Map<string, string | null>();
   const bareLedgers: string[] = [];
+  const nonAddLedgers: string[] = [];
   for (const c of changes) {
     const split = splitPartMember(c.part, (key) => !!partByKey(db, project, key));
     const part = split ? partByKey(db, project, split.part) : undefined;
@@ -632,6 +633,7 @@ function declare(
     else if (part.archived_at) archived.push(c.part);
     else {
       if (part.append_only && split.member === null) bareLedgers.push(c.part);
+      if (part.append_only && c.change !== 'add') nonAddLedgers.push(c.part);
       members.set(c.part, split.member);
     }
   }
@@ -652,6 +654,13 @@ function declare(
       'validation',
       `${key} is an append-only ledger and needs a member. Declare ${key}.<ticket> (for example ${key}.${item.id.toLowerCase().replace('-', '')}) instead.`,
       { details: { parts: bareLedgers } },
+    );
+  }
+  if (nonAddLedgers.length > 0) {
+    throw new ToolError(
+      'validation',
+      `${nonAddLedgers[0]} is an append-only ledger member. Declare it with change: add; append-only entries cannot be changed or removed.`,
+      { details: { parts: nonAddLedgers } },
     );
   }
 

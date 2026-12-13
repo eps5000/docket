@@ -242,9 +242,9 @@ export const API_COMPATIBILITY_HISTORY: readonly {
   },
   {
     version: 1,
-    digest: 'f95cd432b7dd7781bf308fbc9211d303b9293f65fe6e664d4a5d116b022746a1',
+    digest: 'aec750772bf0e3d0f5e108a5dc38db6e717ac98bb70025a2423a0556abf2a03b',
     compatible_reason:
-      'DKT-463 adds an append-only flag to shared-part reads and optional owner create/update inputs. Existing clients ignore the flag; the server now refuses bare declarations only for parts the owner marks append-only.',
+      'DKT-463 adds an append-only flag to shared-part reads and optional owner create/update inputs, combined with DKT-445 and DKT-486 on main. Existing clients ignore the flag; the server refuses bare or non-add declarations only for parts the owner marks append-only.',
   },
 ];
 

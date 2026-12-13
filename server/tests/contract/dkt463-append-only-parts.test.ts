@@ -57,10 +57,13 @@ describe('DKT-463 append-only shared parts', () => {
     const created = await api('POST', '/api/projects/RCP/shared-parts', {
       key: 'model:Ledger',
       paths: ['src/ledger.ts'],
-      append_only: true,
     });
     expect(created.status).toBe(200);
-    expect((created.body.part as { append_only: boolean }).append_only).toBe(true);
+    const part = created.body.part as { id: string; version: number };
+    const marked = await api('PATCH', `/api/shared-parts/${part.id}`, {
+      expected_version: part.version,
+      append_only: true,
+    });
     const id = await ticket('Declare ledger');
     const change = { part: 'model:Ledger', change: 'add' };
     const error = expectToolError(
@@ -68,6 +71,8 @@ describe('DKT-463 append-only shared parts', () => {
       'validation',
     );
     expect(error.message).toContain('model:Ledger.<ticket>');
+    expect(marked.status).toBe(200);
+    expect((marked.body.part as { append_only: boolean }).append_only).toBe(true);
     const ownerError = await api('PUT', `/api/items/${id}/shared`, { changes: [change] });
     expect(ownerError.status).toBe(400);
     expect(JSON.stringify(ownerError.body)).toContain('model:Ledger.<ticket>');
@@ -96,7 +101,6 @@ describe('DKT-463 append-only shared parts', () => {
       expected_version: part.version,
       append_only: true,
     });
-    expect(marked.status).toBe(200);
     const context = expectOk(await h.call('get_context', { id, budget: 'large' })).structured
       .context as {
       problems: { kind: string; fix: string }[];
@@ -105,6 +109,53 @@ describe('DKT-463 append-only shared parts', () => {
       expect.objectContaining({
         kind: 'append_only_bare',
         fix: expect.stringContaining('model:Ledger.<ticket>'),
+      }),
+    );
+    expect(marked.status).toBe(200);
+  });
+
+  it('requires add operations so distinct ledger members remain parallel', async () => {
+    const api = await owner();
+    const created = await api('POST', '/api/projects/RCP/shared-parts', {
+      key: 'model:Ledger',
+      append_only: true,
+    });
+    expect(created.status).toBe(200);
+    const first = await ticket('First ledger entry');
+    const second = await ticket('Second ledger entry');
+    for (const change of ['change', 'remove']) {
+      const error = expectToolError(
+        await h.call('declare_shared_changes', {
+          id: first,
+          changes: [{ part: 'model:Ledger.first', change }],
+        }),
+        'validation',
+      );
+      expect(error.message).toContain('add');
+      const ownerError = await api('PUT', `/api/items/${first}/shared`, {
+        changes: [{ part: 'model:Ledger.first', change }],
+      });
+      expect(ownerError.status).toBe(400);
+      expect(JSON.stringify(ownerError.body)).toContain('add');
+    }
+    expectOk(
+      await h.call('declare_shared_changes', {
+        id: first,
+        changes: [{ part: 'model:Ledger.first', change: 'add' }],
+      }),
+    );
+    ownerReady(h.server.runtime, first);
+    const other = expectOk(
+      await h.call('declare_shared_changes', {
+        id: second,
+        changes: [{ part: 'model:Ledger.second', change: 'add' }],
+      }),
+    ).structured as { overlaps: { with: { id: string }; outcome: string; reason: string }[] };
+    expect(other.overlaps).toContainEqual(
+      expect.objectContaining({
+        with: expect.objectContaining({ id: first }),
+        outcome: 'parallel',
+        reason: 'different_members',
       }),
     );
   });
