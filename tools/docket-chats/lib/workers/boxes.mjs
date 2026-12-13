@@ -68,6 +68,12 @@ function providerFailure(error) {
   return 'other';
 }
 
+function missingBox(error) {
+  return /(?:box|devbox|container).*(?:not found|does not exist|no such)|(?:not found|no such).*(?:box|devbox|container)/i.test(
+    `${error?.message || ''} ${error?.stderr || ''}`,
+  );
+}
+
 function sshMachine(machine, name) {
   const c = provider(machine);
   const target = (c.target || '{name}').replaceAll('{name}', name);
@@ -165,9 +171,11 @@ export function createBoxAdapter(config) {
           made = true;
         } catch (error) {
           // Create may have made a partial box before the CLI timed out.
-          await command(expand(c.delete, name)).catch((cleanupError) => {
-            throw cleanupError;
-          });
+          try {
+            await command(expand(c.delete, name));
+          } catch (cleanupError) {
+            if (!missingBox(cleanupError)) throw cleanupError;
+          }
           const kind = providerFailure(error);
           if (kind === 'capacity') throw new BoxRequeueError('Box provider is at capacity');
           if (kind !== 'timeout') throw error;
@@ -252,4 +260,3 @@ export function createBoxAdapter(config) {
     },
   };
 }
-

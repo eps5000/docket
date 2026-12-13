@@ -27,7 +27,7 @@ const machine = {
 };
 const exec = promisify(execFile);
 
-function fixture() {
+function fixture(options = {}) {
   let now = 0;
   let reachable = false;
   let clean = true;
@@ -37,6 +37,7 @@ function fixture() {
   const events = [];
   const sshCalls = [];
   const notes = [];
+  const resumed = [];
   const ssh = {
     async prepare(ctx) {
       sshCalls.push(['prepare', ctx.machine.config.target]);
@@ -66,6 +67,12 @@ function fixture() {
       sshCalls.push(['teardown', ctx.reason]);
       await ctx.agent?.close();
     },
+    async snapshotResume() {
+      return { 'run.json': '{"run":"saved"}' };
+    },
+    async restoreResume(ctx) {
+      resumed.push(ctx.files);
+    },
   };
   const command = async (argv) => {
     commands.push(argv);
@@ -77,6 +84,7 @@ function fixture() {
     return '';
   };
   const adapter = createBoxAdapter({
+    home: options.home,
     sshAdapter: ssh,
     command,
     clock: { now: () => now },
@@ -93,6 +101,7 @@ function fixture() {
     events,
     sshCalls,
     notes,
+    resumed,
     setClean(value) {
       clean = value;
     },
@@ -144,6 +153,20 @@ test('park keeps a dirty or unpushed box and tells the worker; clean pushed bran
   }
 });
 
+test('a clean parked box saves its run credential for the next box', async (t) => {
+  const home = await mkdtemp(join(tmpdir(), 'docket-box-resume-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const f = fixture({ home });
+  const ctx = { dispatch, machine, workspace: {}, lease: 'lease' };
+  await f.adapter.prepare(ctx);
+  await f.adapter.openBridge(ctx);
+  await f.adapter.teardown({ ...ctx, reason: 'parked', cwd: '/workspaces/workers/dp_test' });
+  assert.equal(f.boxes.size, 0);
+  await f.adapter.prepare(ctx);
+  assert.deepEqual(f.resumed, [{ 'run.json': '{"run":"saved"}' }]);
+  await f.adapter.teardown({ ...ctx, reason: 'ended' });
+});
+
 test('a timed-out create cleans every partial box and requeues after bounded attempts', async () => {
   const f = fixture();
   let attempts = 0;
@@ -171,6 +194,23 @@ test('a timed-out create cleans every partial box and requeues after bounded att
   );
   assert.equal(attempts, 3);
   assert.equal(f.boxes.size, 0);
+});
+
+test('capacity refusal requeues when the attempted box never existed', async () => {
+  const actions = [];
+  const adapter = createBoxAdapter({
+    sshAdapter: {},
+    command: async (argv) => {
+      actions.push(argv[1]);
+      if (argv[1] === 'create') throw new Error('Provider capacity reached');
+      if (argv[1] === 'delete') throw new Error('devbox not found');
+    },
+  });
+  await assert.rejects(adapter.prepare({ dispatch, machine, lease: 'lease' }), {
+    code: 'box_requeue',
+    reason: 'Box provider is at capacity',
+  });
+  assert.deepEqual(actions, ['create', 'delete']);
 });
 
 test('Namespace preset matches recorded pilot commands, price and three-slot cap', async () => {
