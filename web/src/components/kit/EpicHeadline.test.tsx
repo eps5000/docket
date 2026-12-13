@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import userEvent from '@testing-library/user-event';
 import type { EpicHeadline as HeadlineData } from '@docket/shared';
 import { EpicHeadline, type EpicHeadlineWithEntries } from './EpicHeadline';
@@ -223,5 +223,39 @@ describe('EpicHeadline (DKT-491)', () => {
     row.unmount();
     const inline = render(<EpicHeadline size="row" layout="inline" headline={base} />);
     expect(inline.container.querySelector('.epic-headline-row-inline')).toBeTruthy();
+  });
+
+  it('omits the current epic ID and leading space from an opened count entry', () => {
+    const { container } = render(<EpicHeadline size="page" headline={base} epicId="DKT-430" />);
+    fireEvent.click(screen.getByRole('button', { name: '1 thing for you later' }));
+    expect(container.querySelector('.epic-headline-count-panel li')?.textContent).toBe(
+      'Install the chat helper on your PC, for 6 tickets. Docket asks you when it’s time.',
+    );
+  });
+
+  it('keeps distinct owner rows and problem entries when they share a target', () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const duplicateRows = [base.owner_rows[0]!, base.owner_rows[0]!];
+      const headline: EpicHeadlineWithEntries = {
+        ...base,
+        owner_rows: duplicateRows,
+        entries: {
+          ...base.entries!,
+          problems: [
+            { target: 'DKT-436', title: 'First problem.', text: 'The coordinator is checking it.' },
+            { target: 'DKT-436', title: 'Second problem.', text: 'Agents are handling it.' },
+          ],
+        },
+      };
+      render(<EpicHeadline size="page" headline={headline} />);
+      expect(screen.getAllByTestId('epic-owner-row')).toHaveLength(2);
+      fireEvent.click(screen.getByRole('button', { name: '2 problems agents are handling' }));
+      expect(screen.getByText('First problem.')).toBeTruthy();
+      expect(screen.getByText('Second problem.')).toBeTruthy();
+      expect(errors.mock.calls.flat().join(' ')).not.toMatch(/same key/);
+    } finally {
+      errors.mockRestore();
+    }
   });
 });
