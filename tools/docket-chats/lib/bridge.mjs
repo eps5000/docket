@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, rm } from 'node:fs/promises';
 import { join, resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { createRequire } from 'node:module';
 
 const proxy = resolve(dirname(fileURLToPath(import.meta.url)), 'mcp-stdio.cjs');
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
@@ -9,6 +10,7 @@ const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 export function createBridge({ bridgePath, home, baseUrl = 'http://127.0.0.1:7420' }) {
   if (!bridgePath) throw new Error('DKT-396 bridge path is required');
   const script = resolve(bridgePath);
+  const require = createRequire(import.meta.url);
   const sessionFolder = resolve(home, 'sessions');
   return {
     async open(turn) {
@@ -80,7 +82,12 @@ export function createBridge({ bridgePath, home, baseUrl = 'http://127.0.0.1:742
           return result.structuredContent;
         },
         async heartbeat(runId) {
-          return this.call('heartbeat', { run_id: runId });
+          const client = require(script)({ url: baseUrl });
+          try {
+            return await client.call('heartbeat', { run_id: runId });
+          } finally {
+            await client.close();
+          }
         },
         async close() {
           await rm(sessionFile, { force: true });

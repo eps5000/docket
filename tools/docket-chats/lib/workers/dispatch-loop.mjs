@@ -86,14 +86,14 @@ export function createDispatchLoop(options) {
     return result.structuredContent;
   }
   async function teardown(entry, reason) {
-    if (!entry.adapter || entry.tearingDown) return;
-    entry.tearingDown = true;
+    if (!entry.adapter) return;
+    if (entry.tearingDown) return entry.tearingDown;
     const agent = entry.agent;
     const bridge = entry.bridge;
     entry.agent = null;
     entry.bridge = null;
     entry.turnRunning = false;
-    await entry.adapter.teardown({
+    entry.tearingDown = entry.adapter.teardown({
       agent,
       bridge,
       reason,
@@ -102,6 +102,11 @@ export function createDispatchLoop(options) {
       workspace: entry.workspace,
       cwd: entry.cwd,
     });
+    try {
+      await entry.tearingDown;
+    } finally {
+      entry.tearingDown = null;
+    }
   }
   async function end(entry, outcome, reason) {
     try {
@@ -333,7 +338,7 @@ export function createDispatchLoop(options) {
             await teardown(entry, 'parked');
           }
           log('worker parked');
-        } else if (entry.agent) await entry.bridge.heartbeat(entry.runId);
+        } else if (entry.agent) await entry.bridge.call('heartbeat', { run_id: entry.runId });
       } catch {
         log('worker observation failed');
       }

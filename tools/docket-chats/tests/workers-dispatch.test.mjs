@@ -129,7 +129,7 @@ async function harness(t, options = {}) {
       return lastAgent;
     },
     async teardown({ agent, ...rest }) {
-      machineCalls.push({ method: 'teardown', args: rest });
+      machineCalls.push({ method: 'teardown', args: rest, hadAgent: Boolean(agent) });
       await agent?.close();
       if (failTeardown) throw new Error('teardown failed');
     },
@@ -343,9 +343,26 @@ test('a verifier uses its role label when claiming', async (t) => {
 
 test('worker execute permission allows no locations in its cwd but refuses paths outside', async (t) => {
   const h = await harness(t);
-  assert.equal(workerMachines.workerPermission({ toolCall: { kind: 'execute' } }, h.root, h.root), true);
-  assert.equal(workerMachines.workerPermission({ toolCall: { kind: 'execute', locations: null } }, h.root, h.root), true);
-  assert.equal(workerMachines.workerPermission({ toolCall: { kind: 'execute', rawInput: { cwd: join(tmpdir(), 'outside') } } }, h.root, h.root), false);
+  assert.equal(
+    workerMachines.workerPermission({ toolCall: { kind: 'execute' } }, h.root, h.root),
+    true,
+  );
+  assert.equal(
+    workerMachines.workerPermission(
+      { toolCall: { kind: 'execute', locations: null } },
+      h.root,
+      h.root,
+    ),
+    true,
+  );
+  assert.equal(
+    workerMachines.workerPermission(
+      { toolCall: { kind: 'execute', rawInput: { cwd: join(tmpdir(), 'outside') } } },
+      h.root,
+      h.root,
+    ),
+    false,
+  );
   assert.equal(
     workerMachines.workerPermission(
       { toolCall: { kind: 'execute', locations: [] } },
@@ -382,7 +399,10 @@ test('closing during a worker start waits for and tears down that agent', async 
   const closing = h.loop.close();
   h.unblockStart();
   await Promise.allSettled([starting, closing]);
-  assert.equal(h.machineCalls.filter((call) => call.method === 'teardown').length, 1);
+  assert.equal(
+    h.machineCalls.filter((call) => call.method === 'teardown' && call.hadAgent).length,
+    1,
+  );
   assert.equal(h.lastAgent()?.alive(), false);
 });
 
@@ -454,8 +474,13 @@ test('local adapter prepares a branch from fetched latest main and preserves it 
   await writeFile(join(repository, 'marker.txt'), 'newest');
   await exec('git', ['commit', '-am', 'newest'], { cwd: repository });
   await exec('git', ['push'], { cwd: repository });
+  await exec('git', ['switch', '--detach'], { cwd });
   assert.equal(await machine.prepare(args), cwd);
   assert.equal(await readFile(join(cwd, 'marker.txt'), 'utf8'), 'newest');
+  assert.equal(
+    (await exec('git', ['branch', '--show-current'], { cwd })).stdout.trim(),
+    'eps5000/dkt-1-build',
+  );
 });
 
 test('local adapter refuses a dispatch for a different repository', async (t) => {
@@ -526,7 +551,11 @@ test('docket-chats starts worker polling beside chat polling when worker mode is
     process.execPath,
     [resolve('tools/docket-chats/docket-chats.mjs'), configPath],
     {
-      env: { ...process.env, DOCKET_CHATS_URL: `http://127.0.0.1:${server.address().port}`, DOCKET_SYNC_HOST_KEY_FILE: hostKey },
+      env: {
+        ...process.env,
+        DOCKET_CHATS_URL: `http://127.0.0.1:${server.address().port}`,
+        DOCKET_SYNC_HOST_KEY_FILE: hostKey,
+      },
       stdio: 'ignore',
     },
   );

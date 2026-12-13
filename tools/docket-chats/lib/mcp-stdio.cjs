@@ -15,6 +15,22 @@ const client = require(bridgePath)({
 });
 const runIds = new Set();
 let sessionId = null;
+let docketStreamAbort = null;
+let docketStream = null;
+async function holdDocketStream() {
+  if (!process.env.DOCKET_URL) return;
+  docketStreamAbort = new AbortController();
+  docketStream = await fetch(process.env.DOCKET_URL.replace(/\/+$/, '') + '/mcp', {
+    method: 'GET',
+    headers: {
+      accept: 'text/event-stream',
+      'mcp-session-id': sessionId,
+      ...(process.env.DOCKET_TOKEN ? { authorization: `Bearer ${process.env.DOCKET_TOKEN}` } : {}),
+    },
+    signal: docketStreamAbort.signal,
+  });
+  if (!docketStream.ok || !docketStream.body) throw new Error('Docket session stream unavailable');
+}
 const controlToken = randomBytes(32).toString('base64url');
 let controlPort = null;
 const control = createServer(async (request, response) => {
@@ -83,6 +99,7 @@ async function handle(message) {
       const who = await client.call('whoami', {});
       sessionId = who.structuredContent?.session_id;
       if (!sessionId) throw new Error('Bridge session unavailable');
+      await holdDocketStream();
       await new Promise((resolve, reject) =>
         control.listen(0, '127.0.0.1', resolve).once('error', reject),
       );
@@ -126,6 +143,7 @@ const timer = setInterval(() => {
 }, heartbeatMs);
 input.on('close', () => {
   clearInterval(timer);
+  docketStreamAbort?.abort();
   control.close();
   void client.close();
 });

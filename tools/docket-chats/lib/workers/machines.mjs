@@ -12,8 +12,20 @@ const safeBase = /^origin\/[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$/;
 export function workerPermission(params, cwd, worktree) {
   if (!isAbsolute(cwd) || resolve(cwd) !== resolve(worktree)) return false;
   const call = params?.toolCall;
-  if (call?.kind === 'execute' && Array.isArray(call.locations) && !call.locations.length)
-    return true;
+  if (
+    call?.kind === 'execute' &&
+    (call.locations == null || (Array.isArray(call.locations) && !call.locations.length))
+  ) {
+    const rawCwd = call.rawInput?.cwd;
+    return (
+      rawCwd === undefined ||
+      allowsPermission(
+        'full',
+        { toolCall: { kind: 'execute', locations: [{ path: rawCwd }] } },
+        cwd,
+      )
+    );
+  }
   return allowsPermission('full', params, cwd);
 }
 
@@ -72,21 +84,39 @@ export function createMachines(config) {
         const current = (
           await exec('git', ['branch', '--show-current'], { cwd, windowsHide: true })
         ).stdout.trim();
-        if (!current) await exec('git', ['switch', '-c', branch], { cwd, windowsHide: true });
-        else if (current !== branch) throw new Error('Worker worktree has a different branch');
-        else {
+        if (!current) {
           const dirty = (
             await exec('git', ['status', '--porcelain'], { cwd, windowsHide: true })
           ).stdout.trim();
-          if (!dirty) {
-            try {
-              await exec('git', ['merge', '--ff-only', workspace.base_ref], {
+          const ahead = Number(
+            (
+              await exec('git', ['rev-list', '--count', `${workspace.base_ref}..HEAD`], {
                 cwd,
                 windowsHide: true,
-              });
-            } catch {
-              /* Preserve agent commits if the branch has diverged. */
-            }
+              })
+            ).stdout.trim(),
+          );
+          if (dirty || ahead) throw new Error('Detached worker worktree has local work');
+          await exec('git', ['reset', '--hard', workspace.base_ref], { cwd, windowsHide: true });
+          const existing = (
+            await exec('git', ['branch', '--list', branch], { cwd, windowsHide: true })
+          ).stdout.trim();
+          await exec('git', existing ? ['switch', branch] : ['switch', '-c', branch], {
+            cwd,
+            windowsHide: true,
+          });
+        } else if (current !== branch) throw new Error('Worker worktree has a different branch');
+        const dirty = (
+          await exec('git', ['status', '--porcelain'], { cwd, windowsHide: true })
+        ).stdout.trim();
+        if (!dirty) {
+          try {
+            await exec('git', ['merge', '--ff-only', workspace.base_ref], {
+              cwd,
+              windowsHide: true,
+            });
+          } catch {
+            /* Preserve agent commits if the branch has diverged. */
           }
         }
         return cwd;
