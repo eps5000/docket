@@ -157,6 +157,7 @@ import type { RadarApplied, RadarPlan, RadarRunInput, RadarRunResult } from './r
 import type { ActivityFinding } from './run-activity.js';
 import type { SplitInput } from './split.js';
 import type { DigestService } from './digest.js';
+import type { createAdvisorMemoryService } from './advisor-memory.js';
 import type { FoundProblem, ProblemsService } from './problems.js';
 import type { SyncService } from './sync.js';
 import type { ResourceRegisterService } from './resource-register.js';
@@ -1349,6 +1350,7 @@ export interface EpicPlanningService {
 
 /** Every service. Adapters reach the domain only through this. */
 export interface Services {
+  advisorMemory: ReturnType<typeof createAdvisorMemoryService>;
   chats: typeof chatsService;
   chatTurns: typeof chatTurnsService;
   workerMachines: typeof workerMachinesService & {

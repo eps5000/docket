@@ -77,6 +77,8 @@ export interface BreadcrumbSpec {
 interface ShellState {
   scope: Scope;
   setScope: (scope: Scope) => void;
+  advisorOpen: boolean;
+  setAdvisorOpen: (open: boolean) => void;
   theme: Theme;
   setTheme: (theme: Theme) => void;
   tabs: OpenTabsState;
@@ -104,6 +106,7 @@ const Ctx = createContext<ShellState | null>(null);
 
 export function ShellStateProvider({ children }: { children: ReactNode }) {
   const [scope, setScopeState] = useState<Scope>(readScope);
+  const [advisorOpen, setAdvisorOpen] = useState(false);
   const [theme, setThemeState] = useState<Theme>(readTheme);
   const [tabs, setTabs] = useState<OpenTabsState>(() =>
     parseTabs(readJson(STORAGE_KEYS.openTabs, null)),
@@ -144,6 +147,8 @@ export function ShellStateProvider({ children }: { children: ReactNode }) {
     () => ({
       scope,
       setScope,
+      advisorOpen,
+      setAdvisorOpen,
       theme,
       setTheme,
       tabs,
@@ -163,6 +168,7 @@ export function ShellStateProvider({ children }: { children: ReactNode }) {
     [
       scope,
       setScope,
+      advisorOpen,
       theme,
       setTheme,
       tabs,

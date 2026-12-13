@@ -3,6 +3,16 @@ import type { Env, Hono } from 'hono';
 import { defineRoute, type RouteDeps } from '../define.js';
 
 export function chatsRoutes<E extends Env>(api: Hono<E>, deps: RouteDeps): void {
+  defineRoute(api, 'advisorMemory.get', deps, ({ read, params, services }) =>
+    services.advisorMemory.read(read, params.key),
+  );
+  defineRoute(api, 'advisorMemory.save', deps, ({ mutate, params, body, services }) => {
+    const { result, mutation_id } = mutate(
+      (w) => services.advisorMemory.save(w, params.key, body.content_md, body.expected_version),
+      body.idempotency_key,
+    );
+    return { mutation_id, ...result };
+  });
   defineRoute(api, 'chats.advisor', deps, ({ read, params, services }) =>
     services.chats.advisor(read, params.key),
   );
