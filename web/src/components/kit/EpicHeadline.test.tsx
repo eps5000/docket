@@ -54,15 +54,13 @@ const base: EpicHeadlineWithEntries = {
     problems: [
       {
         target: 'DKT-436',
-        text: 'Two branches change the same files. Agents merge GF-302 first, then update the other one.',
-        action: { label: 'Open', href: '/items/DKT-436' },
-        tickets: 1,
+        title: 'Two branches change the same files.',
+        text: 'The coordinator is checking it.',
       },
       {
         target: 'DKT-437',
-        text: 'A ticket has waited longer than usual. The coordinator is checking it.',
-        action: { label: 'Open', href: '/items/DKT-437' },
-        tickets: 1,
+        title: 'A ticket has waited longer than usual.',
+        text: 'The coordinator is checking it.',
       },
     ],
     waiting_epics: [{ target: 'DKT-470', title: 'Epic header' }],
@@ -178,5 +176,52 @@ describe('EpicHeadline (DKT-491)', () => {
     );
     expect(changes).toEqual(['Ready for you to try.']);
     observer.disconnect();
+  });
+
+  it('marks the strip by verdict, keeps documents in the copy, and stresses only the first owner action', () => {
+    const { container } = render(
+      <EpicHeadline
+        size="page"
+        headline={{ ...base, action: { label: 'Review', href: '/items/DKT-431', primary: true } }}
+        documents={<a href="/documents/v1">Prototype</a>}
+      />,
+    );
+    expect(container.querySelector('.epic-headline-strip')?.getAttribute('data-verdict')).toBe(
+      'needs_you',
+    );
+    expect(container.querySelector('.epic-headline-copy a')?.textContent).toBe('Prototype');
+    expect(container.querySelector('.epic-headline-actions a')?.textContent).toBe('Review');
+    const ownerActions = [...container.querySelectorAll('.epic-headline-owner-list li .btn')];
+    expect(ownerActions[0].classList.contains('primary')).toBe(true);
+    expect(ownerActions[1].classList.contains('primary')).toBe(false);
+  });
+
+  it('opens a full-width count with plain entries, a linked target, and a bold problem title', () => {
+    const { container } = render(<EpicHeadline size="page" headline={base} epicId="DKT-470" />);
+    fireEvent.click(screen.getByRole('button', { name: '2 problems agents are handling' }));
+    const openCount = container.querySelector('.epic-headline-count[aria-expanded="true"]');
+    expect(openCount).toBeTruthy();
+    expect(openCount?.querySelector('a')?.textContent).toBe('DKT-436');
+    expect(openCount?.querySelector('a')?.getAttribute('href')).toBe('/items/DKT-436');
+    expect(openCount?.querySelector('strong')?.textContent).toBe(
+      'Two branches change the same files.',
+    );
+    expect(openCount?.querySelector('li')?.textContent).toContain(
+      'The coordinator is checking it.',
+    );
+    expect(openCount?.querySelectorAll('li a')).toHaveLength(2);
+  });
+
+  it('uses bare verdicts and supports stacked and inline rows', () => {
+    const tile = render(<EpicHeadline size="tile" headline={base} />);
+    expect(tile.container.querySelector('.chip')).toBeNull();
+    expect(tile.container.querySelector('.epic-headline-verdict')).toBeTruthy();
+    tile.unmount();
+    const row = render(<EpicHeadline size="row" headline={base} />);
+    expect(row.container.querySelector('.chip')).toBeNull();
+    expect(row.container.querySelector('.epic-headline-row-inline')).toBeNull();
+    row.unmount();
+    const inline = render(<EpicHeadline size="row" layout="inline" headline={base} />);
+    expect(inline.container.querySelector('.epic-headline-row-inline')).toBeTruthy();
   });
 });

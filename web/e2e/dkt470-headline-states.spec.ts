@@ -1,5 +1,5 @@
 /** DKT-491: the developer kit walks every schema state in the approved layout. */
-import { EPIC_HEADLINE_STATES } from '@docket/shared';
+import { EPIC_HEADLINE_STATES } from '../../shared/src/epic-headline';
 import { EPIC_HEADLINE_WORDS } from '../../server/src/domain/headline-words';
 import { expect, expectAxeClean, test } from './fixtures/index';
 
@@ -100,5 +100,70 @@ test('count panels open with keyboard and touch; older servers show plain counts
   await tileSentence.focus();
   expect(await tileSentence.evaluate((element) => getComputedStyle(element).webkitLineClamp)).toBe(
     'none',
+  );
+});
+
+test('prototype strip, count, slot, and compact layout use the kit tokens', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(`http://127.0.0.1:${process.env.DOCKET_KIT_PORT ?? 5179}/dev/kit`);
+  const stateSelect = page.getByLabel('State', { exact: true });
+  for (const [state, token, soft] of [
+    ['gf215', '--warn', '--warn-soft'],
+    ['nobody', '--bad', '--bad-soft'],
+    ['waits', '--ctl', null],
+    ['building', '--info', null],
+    ['idea', '--ctl', null],
+    ['done', '--ok', null],
+  ] as const) {
+    await stateSelect.selectOption(state);
+    const demo = page.locator(`[data-headline-state="${state}"]`);
+    const styles = await demo.locator('.epic-headline-strip').evaluate((strip) => {
+      const scope = strip.closest('.tl') as HTMLElement;
+      const css = getComputedStyle(strip);
+      const tokens = getComputedStyle(scope);
+      return {
+        leftWidth: css.borderLeftWidth,
+        left: css.borderLeftColor,
+        top: css.borderTopColor,
+        background: css.backgroundColor,
+        tokenValues: Object.fromEntries(
+          ['--warn', '--warn-soft', '--bad', '--bad-soft', '--ctl', '--info', '--ok'].map(
+            (name) => [name, tokens.getPropertyValue(name).trim()],
+          ),
+        ),
+      };
+    });
+    const normalized = (color: string) => {
+      const hex = /^#([0-9a-f]{6})$/i.exec(color);
+      if (!hex) return color.replace(/\s/g, '').toLowerCase();
+      return `rgb(${[0, 2, 4].map((at) => parseInt(hex[1].slice(at, at + 2), 16)).join(',')})`;
+    };
+    expect(styles.leftWidth, state).toBe('4px');
+    expect(normalized(styles.left), state).toBe(normalized(styles.tokenValues[token]));
+    if (soft) {
+      expect(normalized(styles.top), state).toBe(normalized(styles.tokenValues[token]));
+      expect(normalized(styles.background), state).toBe(normalized(styles.tokenValues[soft]));
+    }
+    await expect(demo.locator('[data-size="tile"] .chip')).toHaveCount(0);
+    await expect(demo.locator('[data-size="row"] .chip')).toHaveCount(0);
+  }
+
+  await stateSelect.selectOption('planq');
+  const plan = page.locator('[data-headline-state="planq"]');
+  await expect(plan.locator('.epic-headline-copy').getByText('Open first:')).toBeVisible();
+  await expect(plan.locator('.epic-headline-actions').getByText('Open first:')).toHaveCount(0);
+
+  await stateSelect.selectOption('many');
+  const many = page.locator('[data-headline-state="many"]');
+  await many.getByRole('button', { name: '2 problems agents are handling' }).click();
+  const widths = await many
+    .locator('.epic-headline-count[aria-expanded="true"]')
+    .evaluate((count) => ({
+      count: count.getBoundingClientRect().width,
+      parent: count.parentElement!.getBoundingClientRect().width,
+    }));
+  expect(widths.count).toBeGreaterThanOrEqual(widths.parent - 1);
+  await expect(many.locator('.epic-headline-count-panel strong').first()).toHaveText(
+    'Two branches change the same files.',
   );
 });
