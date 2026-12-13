@@ -3,6 +3,7 @@ import { insertItem, insertProject } from '../helpers.js';
 import { expectOk, startHarness, type ContractHarness } from './harness.js';
 import { readWorkers } from '../../src/domain/dispatcher.js';
 import { dispatchesService } from '../../src/domain/dispatches.js';
+import { endChildrenForPlanningReset } from '../../src/domain/runs.js';
 
 let h: ContractHarness | undefined;
 afterEach(async () => {
@@ -50,6 +51,80 @@ const rows = (db: Awaited<ReturnType<typeof setup>>['db']) =>
   }[];
 
 describe('DKT-446 producer requested workers', () => {
+  it.each([
+    ['finish', 'finished', 'finished'],
+    ['release', 'interrupted', 'released'],
+    ['takeover', 'interrupted', 'released'],
+    ['lost', 'interrupted', 'released'],
+    ['restart sweep', 'interrupted', 'service_restart'],
+  ])('closes a requested dispatch at the shared %s run end', async (_name, state, reason) => {
+    const { db, parent } = await setup();
+    const child = expectOk(
+      await h!.call('start_run', {
+        id: 'RCP-1',
+        parent_run_id: parent,
+        dispatch: 'verifier',
+      }),
+    ).structured.run_id as string;
+    h!.server.runtime.write.run(
+      { actor: { kind: 'owner', client: null, label: null }, operation: 'test.run-end', args: {} },
+      (w) => {
+        w.update('runs', child, { state, end_reason: reason });
+        w.event({
+          type: 'run.ended',
+          summary: `Fixture ${_name} end`,
+          item_id: 'RCP-1',
+          project_key: 'RCP',
+          data: { run_id: child },
+        });
+      },
+    );
+    expect(rows(db)[0]?.state).toBe('ended');
+  });
+
+  it('closes requested dispatches after restart, Back to Planning, cancel and archive', async () => {
+    const { db, parent } = await setup();
+    const now = h!.server.clock.now().toISOString();
+    const actor = { kind: 'owner' as const, client: null, label: null };
+    const request = async (role: 'verifier' | 'planner' | 'investigator') =>
+      expectOk(await h!.call('start_run', { id: 'RCP-2', parent_run_id: parent, dispatch: role }))
+        .structured.run_id as string;
+    insertItem(db, { id: 'RCP-2', status: 'planning' });
+    db.sqlite.prepare("UPDATE items SET epic_id = 'RCP-1' WHERE id = 'RCP-2'").run();
+    const restarted = await request('verifier');
+    db.sqlite.prepare('UPDATE runs SET restart_deadline_at = ? WHERE id = ?').run(now, restarted);
+    h!.server.runtime.write.run({ actor, operation: 'test.restart-sweep', args: {} }, (w) =>
+      h!.server.runtime.services.runs.endSilentChildren(w),
+    );
+    expect(rows(db)[0]?.state).toBe('ended');
+    await request('planner');
+    h!.server.runtime.write.run({ actor, operation: 'test.back-to-planning', args: {} }, (w) =>
+      endChildrenForPlanningReset(w, { id: 'RCP-2', project_key: 'RCP' }),
+    );
+    expect(rows(db)[1]?.state).toBe('ended');
+    await request('investigator');
+    const version = (
+      db.sqlite.prepare("SELECT version FROM items WHERE id = 'RCP-2'").get() as { version: number }
+    ).version;
+    h!.server.runtime.write.run({ actor, operation: 'test.cancel', args: {} }, (w) =>
+      h!.server.runtime.services.archive.cancel(w, {
+        id: 'RCP-2',
+        expected_version: version,
+        reason: 'No longer needed.',
+      }),
+    );
+    expect(rows(db)[2]?.state).toBe('ended');
+    // A legacy orphan on a Done item still clears when that item is archived.
+    db.sqlite.prepare("UPDATE items SET status = 'done' WHERE id = 'RCP-2'").run();
+    db.sqlite.prepare("UPDATE runs SET state = 'open' WHERE id = ?").run(restarted);
+    db.sqlite.prepare("UPDATE dispatches SET state = 'queued' WHERE run_id = ?").run(restarted);
+    h!.server.runtime.write.run({ actor, operation: 'test.archive', args: {} }, (w) =>
+      h!.server.runtime.services.archive.archive(w, { id: 'RCP-2' }),
+    );
+    expect(
+      db.sqlite.prepare('SELECT state FROM dispatches WHERE run_id = ?').get(restarted),
+    ).toEqual({ state: 'ended' });
+  });
   it('admits a verifier on a Planning epic and a planner on an unled child ticket', async () => {
     const { db, parent } = await setup();
     db.sqlite.prepare("UPDATE items SET status = 'planning' WHERE id = 'RCP-1'").run();
@@ -78,6 +153,64 @@ describe('DKT-446 producer requested workers', () => {
     });
     expect(result.isError).toBe(true);
     expect(result.content[0]).toMatchObject({ text: expect.stringMatching(/lead|epic|own/i) });
+  });
+
+  it.each(['done', 'canceled', 'archived'] as const)(
+    'refuses a worker on a %s ticket',
+    async (closed) => {
+      const { db, parent } = await setup();
+      insertItem(db, { id: 'RCP-2', status: closed === 'archived' ? 'done' : closed });
+      db.sqlite.prepare("UPDATE items SET epic_id = 'RCP-1' WHERE id = 'RCP-2'").run();
+      if (closed === 'archived')
+        db.sqlite
+          .prepare("UPDATE items SET archived_at = ? WHERE id = 'RCP-2'")
+          .run(h!.server.clock.now().toISOString());
+      const response = await h!.call('start_run', {
+        id: 'RCP-2',
+        parent_run_id: parent,
+        dispatch: 'verifier',
+      });
+      expect(response.content[0]).toMatchObject({
+        text: expect.stringMatching(new RegExp(closed, 'i')),
+      });
+    },
+  );
+
+  it('requires the caller run to be the parent lead, including child, ended and stale callers', async () => {
+    const { db, parent } = await setup();
+    const child = expectOk(
+      await h!.call('start_run', { id: 'RCP-1', parent_run_id: parent, dispatch: 'verifier' }),
+    ).structured.run_id as string;
+    const childCaller = await h!.call('start_run', {
+      id: 'RCP-1',
+      parent_run_id: parent,
+      dispatch: 'planner',
+      run_id: child,
+    });
+    expect(childCaller.isError).toBe(true);
+    expect(rows(db)).toHaveLength(1);
+    db.sqlite
+      .prepare("UPDATE runs SET state = 'finished', end_reason = 'finished' WHERE id = ?")
+      .run(parent);
+    const ended = await h!.call('start_run', {
+      id: 'RCP-1',
+      parent_run_id: parent,
+      dispatch: 'planner',
+      run_id: parent,
+    });
+    expect(ended.isError).toBe(true);
+    db.sqlite
+      .prepare(
+        "UPDATE runs SET state = 'open', end_reason = NULL, lease_expires_at = '2020-01-01T00:00:00Z' WHERE id = ?",
+      )
+      .run(parent);
+    const stale = await h!.call('start_run', {
+      id: 'RCP-1',
+      parent_run_id: parent,
+      dispatch: 'planner',
+      run_id: parent,
+    });
+    expect(stale.isError).toBe(true);
   });
 
   it('allows an item lead to request a worker on its own ticket', async () => {
@@ -235,6 +368,8 @@ describe('DKT-446 producer requested workers', () => {
     const { db, parent } = await setup();
     insertItem(db, { id: 'RCP-2', status: 'planning' });
     db.sqlite.prepare("UPDATE items SET epic_id = 'RCP-1' WHERE id = 'RCP-2'").run();
+    insertItem(db, { id: 'RCP-3', status: 'planning' });
+    db.sqlite.prepare("UPDATE items SET epic_id = 'RCP-1' WHERE id = 'RCP-3'").run();
     db.sqlite
       .prepare(
         "INSERT INTO documents (id,project_key,item_id,name,kind,created_at,updated_at) VALUES ('doc_plan','RCP','RCP-1','plan.md','planning',?,?)",
@@ -256,7 +391,25 @@ describe('DKT-446 producer requested workers', () => {
       ).structured.document_text as { content: string }
     ).content;
     expect(text).toContain('Tickets to shape: RCP-2');
+    expect(text).toContain('RCP-3');
     expect(text).toContain('Planning documents to read: plan.md');
+    const ticketChild = expectOk(
+      await h!.call('start_run', {
+        id: 'RCP-2',
+        parent_run_id: parent,
+        dispatch: 'planner',
+      }),
+    ).structured.run_id as string;
+    const ticketText = (
+      expectOk(
+        await h!.call('get_item', {
+          id: 'RCP-2',
+          document_name: `brief-${ticketChild}.md`,
+        }),
+      ).structured.document_text as { content: string }
+    ).content;
+    expect(ticketText).toContain('Tickets to shape: RCP-2');
+    expect(ticketText).not.toContain('RCP-3');
   });
   it('atomically creates a reviewer child and queued dispatch with an exact-head brief', async () => {
     const { db, parent } = await setup();

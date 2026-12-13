@@ -3,6 +3,7 @@ import { insertItem, insertProject } from '../helpers.js';
 import { createTestServer, type TestServer } from '../integration/harness.js';
 import { dispatchState, readWorkers, runDispatcherPass } from '../../src/domain/dispatcher.js';
 import { workerMachinesService } from '../../src/domain/worker-machines.js';
+import { chatTurnsService } from '../../src/domain/chat-turns.js';
 
 let s: TestServer;
 beforeEach(() => {
@@ -84,8 +85,15 @@ describe('DKT-442 pass and Workers read', () => {
       )
       .run();
     s.runtime.db.sqlite
-      .prepare("UPDATE chat_settings SET fallback_json = '{' WHERE project_key = 'RCP'")
-      .run();
+      .prepare(
+        "INSERT INTO chat_settings (project_key,fallback_json,created_at,updated_at) VALUES ('RCP','{',?,?)",
+      )
+      .run(s.clock.now().toISOString(), s.clock.now().toISOString());
+    expect(
+      s.runtime.db.sqlite
+        .prepare("SELECT count(*) AS n FROM chat_settings WHERE project_key = 'RCP'")
+        .get(),
+    ).toEqual({ n: 1 });
     expect(() => runDispatcherPass(s.runtime.write, s.runtime.config)).not.toThrow();
     const now = s.clock.now().toISOString();
     expect(readWorkers(s.runtime.db, s.runtime.config, now, 'RCP').waiting).toContainEqual(
@@ -96,6 +104,28 @@ describe('DKT-442 pass and Workers read', () => {
       actor: { kind: 'owner' as const, client: null, label: null },
       now,
     };
+    expect(() => chatTurnsService.settings(read, 'RCP')).not.toThrow();
+    const chatVersion = chatTurnsService.settings(read, 'RCP').settings.version;
+    expect(
+      s.runtime.write.run(
+        { actor: read.actor, operation: 'test.repair-chat-settings', args: {} },
+        (w) =>
+          chatTurnsService.saveSettings(
+            w,
+            'RCP',
+            {
+              agent: null,
+              model: null,
+              fallback: [],
+              custom_agents: [],
+              on_usage_limit: 'next',
+              access: 'full',
+              wakes_per_hour: 6,
+            },
+            chatVersion,
+          ),
+      ).result.settings.fallback,
+    ).toEqual([]);
     expect(() => workerMachinesService.settings(read, 'RCP')).not.toThrow();
     expect(() => workerMachinesService.machines(read, 'RCP')).not.toThrow();
     s.runtime.db.sqlite
