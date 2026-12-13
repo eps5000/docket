@@ -346,7 +346,7 @@ describe('DKT-181 computed owner routing', () => {
     expect(ownerNeedsYouCount({ ...view, ...routed })).toBe(1);
   });
 
-  it('uses exact current action text and suppresses stale packets and questions without a recipient', () => {
+  it('uses exact current action text, routes runless questions and suppresses stale packets', () => {
     const view = empty();
     view.for_you_now = [
       packet(),
@@ -358,8 +358,10 @@ describe('DKT-181 computed owner routing', () => {
     expect(routed.owner_actions?.map((a) => a.action_text)).toEqual([
       'Review DKT-1/packet 1 (version 4, abc1234): Verify the rollback on the staged build; Check the new review text. Approve, request changes, or defer.',
       'Decide DKT-2: Which scope? Choose Small or Large so implementation can continue.',
+      'Decide DKT-4: Which scope? Choose Small or Large so implementation can continue.',
     ]);
-    expect(routed.handled_by_others?.map((r) => r.id)).toEqual(['ticket:DKT-3', 'ticket:DKT-4']);
+    expect(routed.owner_actions?.[2]?.sources).toEqual(['question:DKT-4']);
+    expect(routed.handled_by_others?.map((r) => r.id)).toEqual(['ticket:DKT-3']);
   });
 
   it('routes only an open scope proposal as an owner choice, leaving routine fixes assigned', () => {

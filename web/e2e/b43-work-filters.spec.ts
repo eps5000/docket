@@ -32,6 +32,11 @@ const chip = (page: Page, name: string) =>
   quick(page).getByRole('button', { name: new RegExp(`^${name}`) });
 const chipCount = async (page: Page, name: string) =>
   Number.parseInt((await chip(page, name).locator('b').textContent()) ?? '', 10);
+
+async function expandEpicColumns(page: Page) {
+  const collapsed = page.locator('[data-layout="board"] button').filter({ hasText: /^Show all/ });
+  while (await collapsed.count()) await collapsed.first().click();
+}
 const filtersButton = (page: Page) => page.getByRole('button', { name: /^Filters/ });
 const entry = (page: Page, name: string) =>
   page.getByRole('menu', { name: 'Filters' }).getByRole('menuitemcheckbox', {
@@ -78,6 +83,7 @@ test('the quick filters: Active by default, Blocked, In progress; Back returns',
     page.locator('[data-layout="board"] section.col[aria-label="Canceled"]'),
   ).toHaveCount(0);
   const active = await chipCount(page, 'Active');
+  await expandEpicColumns(page);
   await expect(page.locator('[data-card="epics"] .epiccard')).toHaveCount(active);
   await expect(chip(page, 'Active')).toHaveAttribute('title', /^Agent query: /);
 
@@ -89,11 +95,13 @@ test('the quick filters: Active by default, Blocked, In progress; Back returns',
     'Agent query: is:blocked -is:queued -is:held',
   );
   const blocked = await chipCount(page, 'Blocked');
+  await expandEpicColumns(page);
   await expect(page.locator('[data-card="epics"] .epiccard')).toHaveCount(blocked);
 
   await chip(page, 'In progress').click();
   await expect(page).toHaveURL(/quick=progress/);
   const progress = await chipCount(page, 'In progress');
+  await expandEpicColumns(page);
   await expect(page.locator('[data-card="epics"] .epiccard')).toHaveCount(progress);
 
   // Back and Forward walk the filter history.
@@ -112,6 +120,7 @@ test('the quick filters: Active by default, Blocked, In progress; Back returns',
   await expect(chip(page, 'Queued')).toHaveAttribute('title', 'Agent query: is:queued');
   const queued = await chipCount(page, 'Queued');
   expect(queued + blocked).toBeGreaterThan(0);
+  await expandEpicColumns(page);
   await expect(page.locator('[data-card="epics"] .epiccard')).toHaveCount(queued);
   await expect(page.locator('[data-tickets-panel], .tcard')).toHaveCount(0);
 });
@@ -155,6 +164,7 @@ test('the Filters menu from the keyboard: a combination, pills, Clear; axe in bo
   await expect(page).toHaveURL(/has=for_you/);
   await expect(entry(page, 'For you')).toHaveAttribute('aria-checked', 'true');
   await expect.poll(() => boardTotal(page)).toBeLessThanOrEqual(allEpics);
+  await expandEpicColumns(page);
   await expect(page.locator('[data-card="epics"] .epiccard')).toHaveCount(forYou);
   await expect(button).toHaveText(/^Filters\s*1/);
 
@@ -169,6 +179,7 @@ test('the Filters menu from the keyboard: a combination, pills, Clear; axe in bo
   await page.keyboard.press('Enter');
   await expect(page).toHaveURL(/has=for_you%2Chas_problem|has=for_you,has_problem/);
   await expect.poll(() => boardTotal(page)).toBeLessThanOrEqual(forYou);
+  await expandEpicColumns(page);
   await expect(page.locator('[data-card="epics"] .epiccard')).toHaveCount(both);
 
   // Escape closes the menu and returns to the button.

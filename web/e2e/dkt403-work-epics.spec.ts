@@ -58,7 +58,7 @@ test('a label scope shows only matching epics and counts their No epic groups', 
   expect(view.filter_counts.quick.active).toBe(2);
 });
 
-test('Gameflow-sized epic fixture fits the first 25 Inbox epics and passes axe in both themes', async ({
+test('Gameflow-sized epic fixture keeps its Inbox epics reachable and passes axe', async ({
   page,
 }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -91,7 +91,7 @@ test('Gameflow-sized epic fixture fits the first 25 Inbox epics and passes axe i
   });
   await openBoard(page);
   const inbox = page.getByRole('region', { name: 'Inbox' });
-  await expect(inbox.locator('a.epiccard')).toHaveCount(5);
+  await expect(inbox.locator('a.epiccard')).toHaveCount(2);
   await expect(inbox.getByRole('button', { name: 'Show all 25' })).toBeVisible();
   const fits = await page
     .locator('[data-layout="board"]')

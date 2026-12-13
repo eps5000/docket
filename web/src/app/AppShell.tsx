@@ -10,6 +10,7 @@ import { toasts, useToasts } from '../lib/undo';
 import { ProjectDialogsHost } from '../routes/dialogs/ProjectDialogsHost';
 import { QuickCaptureHost } from '../routes/dialogs/QuickCapture';
 import { Header } from './Header';
+import { AdvisorPanel } from '../routes/chats/AdvisorPanel';
 import { PaletteHost } from './PaletteHost';
 import { apiClient, isLocked, setOnLocked } from './queryClient';
 import { useShell } from './ShellState';
@@ -37,7 +38,18 @@ export function AppShell() {
   const location = useLocation();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const { openTab, setLastPage, setPaletteOpen } = useShell();
+  const { openTab, setLastPage, setPaletteOpen, scope, setScope, advisorOpen, setAdvisorOpen } =
+    useShell();
+  const advisorLink = /^\/projects\/([A-Z]{2,5})\/decisions\/?$/.exec(location.pathname);
+  const advisorParams = new URLSearchParams(location.search);
+  const linkedProject =
+    advisorLink && advisorParams.get('advisor') === 'open' ? advisorLink[1]! : null;
+  const focusMessageId = linkedProject ? advisorParams.get('message') : null;
+  useEffect(() => {
+    if (!linkedProject) return;
+    setScope(linkedProject);
+    setAdvisorOpen(true);
+  }, [linkedProject, setScope, setAdvisorOpen]);
   const boot = useBootstrap();
   const needsReload = needsBuildReload(boot.data ?? null);
   const toastList = useToasts();
@@ -142,7 +154,7 @@ export function AppShell() {
       <a className="skip" href="#main">
         Skip to content
       </a>
-      <div className="shell">
+      <div className={`shell${advisorOpen && scope !== 'all' ? ' advisor-open' : ''}`}>
         <Sidebar updatesEnabled={unlocked} />
         <div className="mainwrap">
           <Header />
@@ -174,6 +186,14 @@ export function AppShell() {
             </fieldset>
           </main>
         </div>
+        {advisorOpen && scope !== 'all' && (
+          <AdvisorPanel
+            key={scope}
+            projectKey={scope}
+            focusMessageId={focusMessageId}
+            onClose={() => setAdvisorOpen(false)}
+          />
+        )}
       </div>
       <PaletteHost />
       <QuickCaptureHost />

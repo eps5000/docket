@@ -40,6 +40,7 @@ import type {
 import { newId } from './ids.js';
 import { callerName, ms, requireItem } from './model.js';
 import type { WriteContext } from './write.js';
+import { ADVISOR_MEMORY_NAME, validateAdvisorMemory } from './advisor-memory.js';
 import {
   assertDesignDocumentWritable,
   invalidateOnDocumentChange,
@@ -312,6 +313,11 @@ export function createDocumentsService(deps: ServiceDeps): DocumentsService {
     put(w, input: In<'put_document'>) {
       checkKind(input.kind as string);
       const t = target(w, input);
+      if (input.name === ADVISOR_MEMORY_NAME && t.item_id === null) {
+        if (input.content_text === undefined || input.content_base64 !== undefined)
+          throw new ToolError('validation', 'Advisor memory must be UTF-8 text.');
+        validateAdvisorMemory(input.content_text);
+      }
       const bytes =
         input.content_base64 !== undefined
           ? Buffer.from(input.content_base64, 'base64')
@@ -377,6 +383,8 @@ export function createDocumentsService(deps: ServiceDeps): DocumentsService {
       checkKind(fields.kind as string);
       const name = fields.name ?? staged.original_name;
       const t = target(w, fields);
+      if (name === ADVISOR_MEMORY_NAME && t.item_id === null)
+        throw new ToolError('validation', 'Advisor memory must be saved as reviewed UTF-8 text.');
       return record(w, {
         target: t,
         name,
