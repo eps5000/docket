@@ -383,8 +383,8 @@ describe('DKT-426 host turn queue', () => {
     ).result;
     expect(second.id).toBe(first.id);
     expect(JSON.parse(second.trigger_json)).toEqual([
-      { type: 'wake', reason: 'first' },
-      { type: 'wake', reason: 'second' },
+      { type: 'wake', reason: 'first', chat_role: 'advisor' },
+      { type: 'wake', reason: 'second', chat_role: 'advisor' },
     ]);
     expect((await call('GET', '/agent/chats/turns/wait')).data.turn).toBeNull();
   });

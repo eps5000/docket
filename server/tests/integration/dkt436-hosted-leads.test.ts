@@ -184,7 +184,9 @@ describe('DKT-436 hosted epic leads', () => {
       .prepare('SELECT trigger_json FROM chat_turns WHERE chat_id = ?')
       .all(`ch_e_${id}`) as { trigger_json: string }[];
     expect(turns).toHaveLength(1);
-    expect(JSON.parse(turns[0]!.trigger_json)).toEqual([{ type: 'planning_request' }]);
+    expect(JSON.parse(turns[0]!.trigger_json)).toEqual([
+      { type: 'planning_request', chat_role: 'planner' },
+    ]);
     expect((await readChat(id)).body.chat.role).toBe('planner');
     expect((await startPlanning(id)).status).toBe(409);
     expect(
