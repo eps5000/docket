@@ -21,8 +21,13 @@ test('script-built prototype renders without reaching the Docket origin', async 
     outside.href = 'https://example.invalid/dkt471-outside';
     outside.textContent = 'Leave prototype frame';
     document.body.append(outside);
+    const apiLink = document.createElement('a');
+    apiLink.href = '/api/projects?dkt471-frame-api=1';
+    apiLink.textContent = 'Navigate frame to API';
+    document.body.append(apiLink);
     const results = {};
-    results.cookie = document.cookie;
+    try { results.cookie = document.cookie; }
+    catch (error) { results.cookie = error.name; }
     try { results.storage = localStorage.getItem('dkt471-parent-secret'); }
     catch (error) { results.storage = error.name; }
     try { results.parent = parent.document.getElementById('dkt471-parent-marker')?.textContent; }
@@ -67,7 +72,7 @@ test('script-built prototype renders without reaching the Docket origin', async 
   expect(await page.evaluate(() => document.cookie)).toContain('dkt471_parent_cookie=private');
   const forbiddenRequests: string[] = [];
   page.on('request', (request) => {
-    if (/dkt471-(probe|form|outside|top|popup)/.test(request.url()))
+    if (/dkt471-(probe|form|outside|top|popup|frame-api)/.test(request.url()))
       forbiddenRequests.push(request.url());
   });
 
@@ -80,7 +85,7 @@ test('script-built prototype renders without reaching the Docket origin', async 
   await expect(iframe).toHaveAttribute('sandbox', 'allow-scripts');
   const security = await frame.locator('body').getAttribute('data-security');
   expect(JSON.parse(security!)).toEqual({
-    cookie: '',
+    cookie: 'SecurityError',
     storage: 'SecurityError',
     parent: 'SecurityError',
     api_include: 'TypeError',
@@ -89,8 +94,20 @@ test('script-built prototype renders without reaching the Docket origin', async 
     popup: 'blocked',
     form: 'attempted',
   });
-  await frame.getByRole('link', { name: 'Leave prototype frame' }).click();
-  await expect(frame.getByRole('heading', { name: 'Built by prototype script' })).toBeVisible();
-  expect(page.frames().some((candidate) => candidate.url().includes('dkt471-outside'))).toBe(false);
+  await frame.getByRole('link', { name: 'Navigate frame to API' }).click();
+  await expect
+    .poll(() => page.frames().some((candidate) => candidate.url().includes('dkt471-frame-api')))
+    .toBe(false);
+  expect(forbiddenRequests).toEqual([]);
+
+  await page.reload();
+  const reloadedFrame = page.frameLocator('iframe[title="interactive-prototype.html preview"]');
+  await expect(
+    reloadedFrame.getByRole('heading', { name: 'Built by prototype script' }),
+  ).toBeVisible();
+  await reloadedFrame.getByRole('link', { name: 'Leave prototype frame' }).click();
+  await expect
+    .poll(() => page.frames().some((candidate) => candidate.url().includes('dkt471-outside')))
+    .toBe(false);
   expect(forbiddenRequests).toEqual([]);
 });
