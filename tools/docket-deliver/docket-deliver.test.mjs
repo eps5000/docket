@@ -521,15 +521,18 @@ test('already merged PR without a ledger comment can prove its batch and resulti
       draft: false,
       mergeCommit: B,
     }),
-    batch: async () => ({
-      number: 901,
-      head: B,
-      base: 'main',
-      state: 'MERGED',
-      included: [42],
-      mergeCommit: C,
-      mergedAt: MERGED_AT,
-    }),
+    batch: async (queuedAt) => {
+      assert.equal(queuedAt, undefined);
+      return {
+        number: 901,
+        head: B,
+        base: 'main',
+        state: 'MERGED',
+        included: [42],
+        mergeCommit: C,
+        mergedAt: MERGED_AT,
+      };
+    },
   });
   const result = await advance(request, port, {});
   assert.equal(result.state, 'done');
