@@ -224,3 +224,6 @@
   border-radius: 8px;
   background: var(--panel);
 }
+.tl .epic-headline-demo-small > .epic-headline-row-inline {
+  grid-column: 2;
+}

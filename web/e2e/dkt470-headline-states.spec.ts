@@ -155,6 +155,17 @@ test('prototype strip, count, slot, and compact layout use the kit tokens', asyn
 
   await stateSelect.selectOption('many');
   const many = page.locator('[data-headline-state="many"]');
+  const compactWidths = await many.locator('.epic-headline-demo-small').evaluate((grid) => {
+    const tile = grid.querySelector('[data-size="tile"]') as HTMLElement;
+    const rows = grid.querySelectorAll('[data-size="row"]');
+    return {
+      tile: tile.getBoundingClientRect().width,
+      stacked: rows[0]!.getBoundingClientRect().width,
+      inline: rows[1]!.getBoundingClientRect().width,
+    };
+  });
+  expect(compactWidths.tile).toBeLessThanOrEqual(161);
+  expect(compactWidths.inline).toBeGreaterThanOrEqual(compactWidths.stacked - 1);
   await many.getByRole('button', { name: '2 problems agents are handling' }).click();
   const widths = await many.locator('.epic-headline-count[data-open="true"]').evaluate((count) => ({
     count: count.getBoundingClientRect().width,

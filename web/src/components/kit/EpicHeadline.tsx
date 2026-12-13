@@ -61,7 +61,7 @@ function OwnerRows({ rows }: { rows: OwnerRow[] }) {
     <div className="epic-headline-owner-list">
       <ul aria-label="Needs you">
         {(all ? rows : rows.slice(0, 3)).map((row, index) => (
-          <li key={`${row.target}:${row.action.href}`} data-testid="epic-owner-row">
+          <li key={`${row.target}:${row.action.href}:${index}`} data-testid="epic-owner-row">
             <span className="epic-headline-owner-text">
               <span className="mono muted">{row.target}</span> {row.text}
             </span>
@@ -134,18 +134,19 @@ function Counts({ headline, epicId }: { headline: EpicHeadlineWithEntries; epicI
                   <ul>
                     {(
                       entries as NonNullable<EpicHeadlineWithEntries['entries']>['waiting_epics']
-                    ).map((entry) => (
-                      <li key={entry.target}>
-                        <CountTarget target={entry.target} epicId={epicId} /> {entry.title}
+                    ).map((entry, index) => (
+                      <li key={`${entry.target}:${index}`}>
+                        <CountTarget target={entry.target} epicId={epicId} />
+                        {entry.title}
                       </li>
                     ))}
                   </ul>
                 ) : kind === 'problems' ? (
                   <ul>
                     {(entries as NonNullable<EpicHeadlineWithEntries['entries']>['problems']).map(
-                      (entry) => (
-                        <li key={entry.target}>
-                          <CountTarget target={entry.target} epicId={epicId} />{' '}
+                      (entry, index) => (
+                        <li key={`${entry.target}:${index}`}>
+                          <CountTarget target={entry.target} epicId={epicId} />
                           <strong>{entry.title}</strong> {entry.text}
                         </li>
                       ),
@@ -153,9 +154,10 @@ function Counts({ headline, epicId }: { headline: EpicHeadlineWithEntries; epicI
                   </ul>
                 ) : (
                   <ul>
-                    {(entries as OwnerRow[]).map((entry) => (
-                      <li key={`${entry.target}:${entry.action.href}`}>
-                        <CountTarget target={entry.target} epicId={epicId} /> {entry.text}
+                    {(entries as OwnerRow[]).map((entry, index) => (
+                      <li key={`${entry.target}:${entry.action.href}:${index}`}>
+                        <CountTarget target={entry.target} epicId={epicId} />
+                        {entry.text}
                       </li>
                     ))}
                   </ul>
@@ -170,11 +172,13 @@ function Counts({ headline, epicId }: { headline: EpicHeadlineWithEntries; epicI
 }
 
 function CountTarget({ target, epicId }: { target: string; epicId?: string }) {
-  if (target === epicId) return <span className="mono muted">{target}</span>;
+  if (target === epicId) return null;
   return (
-    <a className="mono epic-headline-count-target" href={`/items/${encodeURIComponent(target)}`}>
-      {target}
-    </a>
+    <>
+      <a className="mono epic-headline-count-target" href={`/items/${encodeURIComponent(target)}`}>
+        {target}
+      </a>{' '}
+    </>
   );
 }
 
