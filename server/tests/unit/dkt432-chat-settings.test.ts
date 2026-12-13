@@ -55,6 +55,53 @@ it('saves a custom ACP agent and usage-limit policy through the versioned owner 
   expect(unsafe.status).toBe(400);
 });
 
+it('rejects shell launchers and removed custom agents despite a stale runner heartbeat', async () => {
+  server = createTestServer();
+  insertProject(server.runtime.db, 'RCP');
+  const save = (version: number, overrides: Record<string, unknown>) =>
+    server.request('/api/projects/RCP/chat-settings', {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        agent: null,
+        model: null,
+        fallback: [],
+        access: 'full',
+        wakes_per_hour: 6,
+        custom_agents: [],
+        expected_version: version,
+        idempotency_key: `settings-review-${version}-${Object.keys(overrides).join('-')}`,
+        ...overrides,
+      }),
+    });
+  for (const command of ['powershell.exe', 'PwSh', 'CMD.EXE', 'bash', 'sh', 'zsh', 'wsl.exe']) {
+    expect(
+      (await save(0, { custom_agents: [{ name: 'Unsafe', command, args: ['-Command', 'echo'] }] }))
+        .status,
+    ).toBe(400);
+  }
+  expect(
+    (
+      await save(0, {
+        custom_agents: [{ name: 'Unsafe', command: 'env', args: ['bash', '-c', 'echo'] }],
+      })
+    ).status,
+  ).toBe(400);
+  expect(
+    (await save(0, { custom_agents: [{ name: 'Mine', command: 'my-acp', args: ['--acp'] }] }))
+      .status,
+  ).toBe(200);
+  server.runtime.write.run(
+    { actor: SYSTEM_ACTOR, operation: 'test.chat-heartbeat', args: {} },
+    (w) =>
+      chatTurnsService.heartbeat(w, 'test', [
+        { name: 'Mine', project_key: 'RCP', state: 'ready', starts: true, signed_in: true },
+      ]),
+  );
+  expect((await save(1, { agent: 'Mine', custom_agents: [] })).status).toBe(400);
+  expect((await save(1, { fallback: ['Mine'], custom_agents: [] })).status).toBe(400);
+});
+
 it('sums weekly chat costs by project and kind, without inventing an unreported price', () => {
   server = createTestServer();
   insertProject(server.runtime.db, 'RCP');

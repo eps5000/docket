@@ -151,6 +151,7 @@ async function harness(
           agent: fallbackOptions.primary || 'fixture',
           fallback: fallbackOptions.fallback || [],
           on_usage_limit: fallbackOptions.onUsageLimit || 'next',
+          custom_agents: fallbackOptions.settingsCustomAgents || [],
         },
       });
     if (path === '/agent/chats/runner-heartbeat') {
@@ -371,6 +372,7 @@ test('claimed turns use ACP new/load, stream bounded posts, usage, and idle clos
   assert.equal(h.posts.filter((p) => p.path?.endsWith('/finish')).length, 2);
   assert.equal(h.posts.find((p) => p.path?.endsWith('/finish')).body.outcome, 'ok');
   assert.ok(h.posts.find((p) => p.path?.endsWith('/finish')).body.usage);
+  assert.equal(h.posts.find((p) => p.path?.endsWith('/finish')).body.usage.used, undefined);
   assert.deepEqual(
     h.posts.filter((p) => p.path?.endsWith('/finish')).map((p) => p.body.usage.cost_usd),
     [0.02, 0],
@@ -378,6 +380,37 @@ test('claimed turns use ACP new/load, stream bounded posts, usage, and idle clos
   h.clock.time += 900_001;
   await h.runner.closeIdle();
   assert.equal(h.runner.activeAgents(), 0);
+});
+
+test('prompt result reports turn tokens while context occupancy does not', async (t) => {
+  const h = await harness(t, 'turn-usage');
+  await h.runner.runOnce();
+  const usage = h.posts.find((p) => p.path?.endsWith('/finish')).body.usage;
+  assert.equal(usage.input_tokens, 7);
+  assert.equal(usage.output_tokens, 3);
+  assert.equal(usage.used, undefined);
+  assert.equal(usage.cost_usd, 0.02);
+});
+
+test('removed custom agents cannot run from the prior turn map or heartbeat', async (t) => {
+  const custom = { name: 'Mine', command: process.execPath, args: [fixture] };
+  const settings = {
+    primary: 'Mine',
+    settingsCustomAgents: [custom],
+    projectAgents: [{ project_key: 'DKT', agents: [custom] }],
+  };
+  const h = await harness(t, 'ok', null, 'full', [], 'full', settings);
+  await h.runner.runOnce();
+  assert.equal(h.posts.find((p) => p.path?.endsWith('/finish')).body.outcome, 'ok');
+  settings.settingsCustomAgents = [];
+  settings.projectAgents = [];
+  await h.runner.runOnce();
+  assert.equal(h.posts.filter((p) => p.path?.endsWith('/finish')).at(-1).body.outcome, 'failed');
+  await h.runner.heartbeatRunner();
+  assert.equal(
+    h.heartbeatReports.at(-1).agents.some((agent) => agent.name === 'Mine'),
+    false,
+  );
 });
 
 test('long multibyte output is posted in 32 KiB UTF-8 chunks', async (t) => {
@@ -561,6 +594,31 @@ test('agent command arguments reject credential flags with separate or inline va
       home: '.',
     }),
   );
+});
+
+test('runner refuses shell interpreters and their command flags', () => {
+  for (const [command, args] of [
+    ['powershell.exe', ['-Command', 'echo']],
+    ['PwSh', ['-EncodedCommand', 'Zg==']],
+    ['CMD.EXE', ['/c', 'echo']],
+    ['bash', ['-lc', 'echo']],
+    ['sh', ['-c', 'echo']],
+    ['zsh', ['-c', 'echo']],
+    ['wsl.exe', ['--exec', 'sh']],
+    ['env', ['bash', '-c', 'echo']],
+  ]) {
+    assert.throws(
+      () =>
+        validateConfig({
+          agents: [{ name: 'unsafe', command, args }],
+          repository: '.',
+          chatsFolder: '.',
+          bridgePath: '.',
+          home: '.',
+        }),
+      /shell/i,
+    );
+  }
 });
 
 test('recorded Claude and Codex ACP quota errors wait with a reset; unknown errors offer manual switch', async (t) => {

@@ -9,6 +9,7 @@ it('shows reported tokens and estimated USD, or cost not reported', () => {
     'est. $0.02',
   );
   expect(formatTurnUsage(null)).toBe('cost not reported');
+  expect(formatTurnUsage({ used: 20, cost_usd: 0.02 })).toBe('tokens not reported · est. $0.02');
   expect(formatChatCost(0.75)).toContain('est. $0.75');
   expect(formatChatCost(null)).toBe('cost not reported');
 });
