@@ -22,13 +22,14 @@ import { performance } from 'node:perf_hooks';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { Actor } from '../../src/domain/write.js';
 import { startHarness, type ContractHarness } from '../contract/harness.js';
-import { ORIGIN, parseSetCookies } from '../integration/harness.js';
+import { ORIGIN, createTestServer, parseSetCookies } from '../integration/harness.js';
 import { runDispatcherPass } from '../../src/domain/dispatcher.js';
 
 const PROJECTS = 20;
 const ITEMS = 5_000;
 const EVENTS = 100_000;
 const OWNER_BUDGET_MS = 1_000;
+const COLD_WORK_BUDGET_MS = 100;
 const AGENT_P95_MS = 500;
 const RUNS_PER_CALL = 30;
 
@@ -290,6 +291,50 @@ describe('scale (T143, SC-013): 20 projects, 5,000 items, 100,000 events', () =>
       .get() as { n: number };
     expect(crossProjectEpicLinks.n).toBeGreaterThan(0);
   });
+
+  it('answers the first Work board and list request on a fresh server within 100 ms', async () => {
+    const cold: Record<string, number> = {};
+    const warm: Record<string, number> = {};
+    for (const layout of ['board', 'list'] as const) {
+      const fresh = createTestServer({
+        dataDir: h.server.dataDir,
+        clock: h.server.clock,
+        log: () => {},
+      });
+      try {
+        const unlock = await fresh.request('/api/session/unlock', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', origin: ORIGIN },
+          body: JSON.stringify({ key: fresh.runtime.secrets.ownerKey() }),
+        });
+        const freshCookie = Object.entries(parseSetCookies(unlock))
+          .map(([name, value]) => `${name}=${value.value}`)
+          .join('; ');
+        const path = `/api/work?scope=all&level=epics&filter_target=epics&quick=active&layout=${layout}`;
+        const started = performance.now();
+        const response = await fresh.request(path, { headers: { cookie: freshCookie } });
+        const coldMs = performance.now() - started;
+        expect(response.status).toBe(200);
+        await response.text();
+        const hotStarted = performance.now();
+        const hot = await fresh.request(path, { headers: { cookie: freshCookie } });
+        const hotMs = performance.now() - hotStarted;
+        expect(hot.status).toBe(200);
+        await hot.text();
+        console.log(
+          `Work ${layout} fresh-server first ${coldMs.toFixed(1)} ms, next ${hotMs.toFixed(1)} ms`,
+        );
+        cold[layout] = coldMs;
+        warm[layout] = hotMs;
+      } finally {
+        await fresh.cleanup();
+      }
+    }
+    for (const layout of ['board', 'list'] as const) {
+      expect(cold[layout], `${layout} first response`).toBeLessThan(COLD_WORK_BUDGET_MS);
+      expect(warm[layout], `${layout} next response`).toBeLessThan(COLD_WORK_BUDGET_MS);
+    }
+  }, 600_000);
 
   const someEpic = () =>
     (
