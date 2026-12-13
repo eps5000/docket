@@ -116,6 +116,7 @@ test('narrow and 200% zoom equivalent layouts keep all previews and controls in 
         } else if (name === 'preview.pdf') {
           await expect(dialog.locator('iframe.docpdf')).toBeVisible();
           await expect(dialog.locator('iframe.docpdf')).toHaveAttribute('src', /^blob:/);
+          await expect(dialog.locator('iframe.docpdf')).not.toHaveAttribute('sandbox');
         } else {
           await expect(
             dialog.locator('[data-preview="markdown"], [data-preview="text"]'),

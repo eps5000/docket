@@ -7,7 +7,7 @@ test('script-built prototype renders without reaching the Docket origin', async 
   ownerPage: page,
 }) => {
   const html = `<!doctype html>
-<html lang="en"><head><title>Interactive prototype</title></head><body>
+<html lang="en"><head><title>Interactive prototype</title><link rel="prerender" href="/api/work?dkt471-prerender=1"></head><body>
 <script>
   (async () => {
     const heading = document.createElement('h1');
@@ -71,9 +71,13 @@ test('script-built prototype renders without reaching the Docket origin', async 
   });
   expect(await page.evaluate(() => document.cookie)).toContain('dkt471_parent_cookie=private');
   const forbiddenRequests: string[] = [];
+  const speculativeStatuses: number[] = [];
   page.on('request', (request) => {
     if (/dkt471-(probe|form|outside|top|popup|frame-api)/.test(request.url()))
       forbiddenRequests.push(request.url());
+  });
+  page.on('response', (response) => {
+    if (response.url().includes('dkt471-prerender=1')) speculativeStatuses.push(response.status());
   });
 
   await page.goto(`/documents/${versionId}/view?name=interactive-prototype.html`);
@@ -112,6 +116,7 @@ test('script-built prototype renders without reaching the Docket origin', async 
     .poll(() => page.frames().some((candidate) => candidate.url().includes('dkt471-outside')))
     .toBe(false);
   expect(forbiddenRequests).toEqual([]);
+  expect(speculativeStatuses.every((status) => status === 403)).toBe(true);
 });
 
 test('PDF preview still loads through a blob URL', async ({ agent, ownerPage: page }) => {
@@ -146,7 +151,7 @@ test('PDF preview still loads through a blob URL', async ({ agent, ownerPage: pa
   const versionId = stored.structured.document_version_id as string;
   await page.goto(`/documents/${versionId}/view?name=prototype-companion.pdf`);
   const iframe = page.locator('iframe[title="prototype-companion.pdf preview"]');
-  await expect(iframe).toHaveAttribute('sandbox', '');
+  await expect(iframe).not.toHaveAttribute('sandbox');
   await expect(iframe).toHaveAttribute('src', /^blob:/);
   const loaded = await iframe.evaluate(async (element: HTMLIFrameElement) => {
     const response = await fetch(element.src);
@@ -156,4 +161,53 @@ test('PDF preview still loads through a blob URL', async ({ agent, ownerPage: pa
     };
   });
   expect(loaded).toEqual({ type: 'application/pdf', prefix: '%PDF-1.4' });
+  // The bundled headless browser disables native PDF painting. The independent
+  // full-Chromium run sets this flag with --headed to verify actual pixels.
+  if (process.env.DOCKET_PDF_VISUAL === '1') {
+    const blank = page.locator('iframe[data-blank-pdf-reference]');
+    await page.evaluate(() => {
+      const reference = document.createElement('iframe');
+      reference.dataset.blankPdfReference = '';
+      reference.className = 'docpdf';
+      reference.srcdoc = '';
+      document.querySelector('.docview')?.append(reference);
+    });
+    await expect(blank).toBeVisible();
+    const blankPixels = await blank.screenshot();
+    await expect.poll(async () => (await iframe.screenshot()).equals(blankPixels)).toBe(false);
+    const child = page.frames().find((candidate) => candidate.parentFrame() === page.mainFrame());
+    expect(child?.url()).not.toMatch(/^chrome-error:/);
+  }
+});
+
+test('SVG bytes disguised as PDF cannot run as Docket-origin script', async ({
+  agent,
+  ownerPage: page,
+}) => {
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg"><script>
+    parent.document.body.dataset.dkt471SvgExecuted = 'yes';
+    fetch('/api/work?dkt471-svg=1');
+  </script></svg>`;
+  const stored = await agent.call('put_document', {
+    item_id: 'RCP-21',
+    name: 'disguised.pdf',
+    kind: 'planning',
+    content_base64: Buffer.from(svg).toString('base64'),
+  });
+  expect(stored.isError, stored.text).toBe(false);
+  const versionId = stored.structured.document_version_id as string;
+  const svgRequests: string[] = [];
+  page.on('request', (request) => {
+    if (request.url().includes('dkt471-svg=1')) svgRequests.push(request.url());
+  });
+  await page.goto(`/documents/${versionId}/view?name=disguised.pdf`);
+  const iframe = page.locator('iframe[title="disguised.pdf preview"]');
+  await expect(iframe).toHaveAttribute('src', /^blob:/);
+  const mime = await iframe.evaluate(async (element: HTMLIFrameElement) =>
+    (await fetch(element.src)).headers.get('content-type'),
+  );
+  expect(mime).toBe('application/pdf');
+  await page.waitForTimeout(250);
+  expect(await page.locator('body').getAttribute('data-dkt471-svg-executed')).toBeNull();
+  expect(svgRequests).toEqual([]);
 });

@@ -132,11 +132,12 @@ function PdfPreview({ url, name }: { url: string; name: string }) {
     fetch(url, { credentials: 'same-origin', signal: controller.signal })
       .then(async (response) => {
         if (!response.ok) throw new Error(`Couldn’t load ${name} (HTTP ${response.status}).`);
-        return response.blob();
+        return response.arrayBuffer();
       })
-      .then((blob) => {
+      .then((bytes) => {
         if (!live) return;
-        blobUrl = URL.createObjectURL(blob);
+        // A document named .pdf may contain active HTML/SVG. Force the browser's PDF MIME.
+        blobUrl = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }));
         setState({ source: url, blobUrl });
       })
       .catch((error: unknown) => live && setState({ source: url, error }));
@@ -148,7 +149,7 @@ function PdfPreview({ url, name }: { url: string; name: string }) {
   }, [url, name]);
   if (state.source !== url) return <Skeleton lines={4} label={`Loading ${name}`} />;
   if (state.error) return <ErrorState error={state.error} />;
-  return <iframe src={state.blobUrl} title={`${name} preview`} sandbox="" className="docpdf" />;
+  return <iframe src={state.blobUrl} title={`${name} preview`} className="docpdf" />;
 }
 
 export interface DocumentViewDoc {
