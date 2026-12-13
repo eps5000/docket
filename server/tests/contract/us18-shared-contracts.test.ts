@@ -21,7 +21,7 @@ import { spawnSync } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { radarRunOnce } from '../../src/jobs/sweeper.js';
+import { radarRunOnce, waitCheckOnce } from '../../src/jobs/sweeper.js';
 import {
   git,
   hashGitDir,
@@ -49,6 +49,8 @@ import { OWNER_ACTOR } from '../../src/domain/write.js';
 import { hasDeclared } from '../../src/domain/shared-changes.js';
 import { computeFacts, pageTicketFacts } from '../../src/domain/workflow/facts.js';
 import { seedFreshGithubSource } from './fresh-github-source.js';
+import { parkInfo } from '../../src/domain/recovery-model.js';
+import { getRun } from '../../src/domain/model.js';
 
 let h: ContractHarness | undefined;
 afterEach(async () => {
@@ -901,6 +903,25 @@ describe('overlaps at the claim (FR-160)', () => {
     );
     expect(singleBlocked()).toBe(false);
     expect(batchBlocked()).toBe(false);
+    sql()
+      .prepare(
+        `INSERT INTO github_prs (id, repo, number, title, head_branch, state, draft, ci,
+           opened_at, remote_updated_at, created_at, updated_at)
+         VALUES ('example/repo#62', 'example/repo', 62, 'Other linked PR', 'other', 'open', 0,
+           'pending', ?, ?, ?, ?)`,
+      )
+      .run(...Array(4).fill(CONTRACT_NOW.toISOString()));
+    sql()
+      .prepare(
+        `INSERT INTO github_pr_links (id, pr_id, item_id, kind, created_at, updated_at)
+         VALUES ('example/repo#62|RCP-14', 'example/repo#62', 'RCP-14', 'related', ?, ?)`,
+      )
+      .run(CONTRACT_NOW.toISOString(), CONTRACT_NOW.toISOString());
+    expect(singleBlocked()).toBe(true);
+    expect(batchBlocked()).toBe(true);
+    sql().prepare("UPDATE github_prs SET state = 'closed' WHERE id = 'example/repo#62'").run();
+    expect(singleBlocked()).toBe(false);
+    expect(batchBlocked()).toBe(false);
     sql().prepare("UPDATE github_prs SET base_branch = 'other' WHERE id = 'example/repo#60'").run();
     expect(await startable()).not.toContain('RCP-17');
     sql()
@@ -942,7 +963,29 @@ describe('overlaps at the claim (FR-160)', () => {
       (sql().prepare("SELECT status FROM items WHERE id = 'RCP-14'").get() as { status: string })
         .status,
     ).toBe('progress');
-    expectOk(await h!.call('claim_lead', { id: 'RCP-17' }, h!.b));
+    const claimed = expectOk(await h!.call('claim_lead', { id: 'RCP-17' }, h!.b));
+    const runId = claimed.structured.run_id as string;
+    const parkedAt = new Date(CONTRACT_NOW.getTime() - 1000).toISOString();
+    sql()
+      .prepare("UPDATE runs SET state = 'parked', waiting_on = ?, parked_at = ? WHERE id = ?")
+      .run(JSON.stringify({ items: ['RCP-14'] }), parkedAt, runId);
+    const readySince = () =>
+      parkInfo(
+        h!.server.runtime.db,
+        getRun(h!.server.runtime.db, runId)!,
+        h!.server.runtime.clock().toISOString(),
+      ).ready_since;
+    expect(readySince()).toBe(CONTRACT_NOW.toISOString());
+    expect(waitCheckOnce(h!.server.runtime).resumable).toContain('RCP-17');
+    for (let n = 0; n < 3; n++) {
+      h!.server.clock.advance(1000);
+      sql()
+        .prepare("UPDATE items SET updated_at = ? WHERE id = 'RCP-14'")
+        .run(h!.server.runtime.clock().toISOString());
+      expect(readySince()).toBe(CONTRACT_NOW.toISOString());
+      expect(waitCheckOnce(h!.server.runtime).resumable).toEqual([]);
+    }
+    expect(events('run.resume_ready', 'RCP-17')).toHaveLength(1);
   });
 
   it("They're compatible records the pair; its note is posted to both items as an owner note; the claim then succeeds", async () => {

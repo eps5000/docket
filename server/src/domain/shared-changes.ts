@@ -461,10 +461,18 @@ export function overlapsFor(
       peers.set(other.id, other);
   }
   const out: ClassifiedOverlap[] = [];
+  let sequenceIndex: BlockIndex | undefined;
   for (const other of peers.values()) {
     const live = liveOverlapRow(db, itemId, other.id);
     if (live?.decided_by === 'owner') continue;
-    if (internalSequence(live) && live?.claimed_first === itemId) continue;
+    if (internalSequence(live)) {
+      if (live?.claimed_first === itemId) continue;
+      sequenceIndex ??= new BlockIndex(db, itemId, now);
+      const wait = (sequenceIndex.blockers.get(itemId) ?? []).find(
+        (link) => link.id === `part-overlap:${live?.id}` && link.from_id === other.id,
+      );
+      if (wait && sequenceIndex.cleared(wait)) continue;
+    }
     const ours = live?.decided_by === 'docket' && live.state === 'sequenced';
     if (sequenced(db, itemId, other.id) && !(docketLinks && ours)) continue;
     const c = classifyPair(itemId, mine, other.id, policyChanges(db, other.id), mode);

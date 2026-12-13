@@ -31,8 +31,12 @@ import type { BlockState } from './contracts.js';
 import type { Actor } from './write.js';
 import { needsShapingOf } from './shaping.js';
 import { typeFields } from './ticket-types.js';
-import { githubPrFactsUsable } from './sync.js';
-import { workflowPrFacts } from './workflow/facts.js';
+import {
+  overlapPrFactsFromInputs,
+  overlapPrInputsBatch,
+  type PrInputs,
+  type WorkflowPrFacts,
+} from './workflow/facts.js';
 
 // ---- Actors ----
 
@@ -390,52 +394,13 @@ const blockIndexCache = new WeakMap<
 
 /** DKT-409: an overlap sequence is a merge-order fence, not a Done dependency. */
 export function overlapSequenceWaitingFor(
-  db: Db,
-  blockerId: string,
   status: Status | undefined,
-  now: string,
+  facts: WorkflowPrFacts | undefined,
 ): 'done' | 'merge' | null {
   if (status === 'canceled' || !status) return 'done';
-  // A second open PR may still change the same shared part. The workflow PR
-  // evaluator resolves the latest report for each explicit link and fresh sync.
-  if (workflowPrFacts(db, blockerId, now).open) return 'merge';
-  // A stale open sync report still holds the fence until sync updates it.
-  if (
-    db.sqlite
-      .prepare(
-        "SELECT 1 FROM github_pr_links l JOIN github_prs p ON p.id = l.pr_id WHERE l.item_id = ? AND l.kind = 'primary' AND p.state = 'open' LIMIT 1",
-      )
-      .get(blockerId)
-  )
-    return 'merge';
-  if (status === 'done') {
-    const reported = db.sqlite
-      .prepare(
-        "SELECT 1 FROM artifacts WHERE item_id = ? AND kind = 'pr' AND lower(state) = 'merged' LIMIT 1",
-      )
-      .get(blockerId);
-    const synced = db.sqlite
-      .prepare(
-        "SELECT 1 FROM github_pr_links l JOIN github_prs p ON p.id = l.pr_id WHERE l.item_id = ? AND l.kind = 'primary' AND p.state = 'merged' LIMIT 1",
-      )
-      .get(blockerId);
-    return reported || synced ? null : 'merge';
-  }
-  // A reported artifact does not prove that main contains the change. The
-  // GitHub collector supplies merged_sha only for a default-branch main commit
-  // (including a resolved Mergify batch), and stale or off sync cannot clear early.
-  const candidates = db.sqlite
-    .prepare(
-      `SELECT p.repo FROM github_pr_links l
-       JOIN github_prs p ON p.id = l.pr_id
-       JOIN items i ON i.id = l.item_id
-       JOIN project_git g ON g.project_key = i.project_key AND lower(g.github_repo) = lower(p.repo)
-       WHERE l.item_id = ? AND l.kind = 'primary' AND p.state = 'merged'
-         AND p.base_branch = p.default_branch AND p.default_branch IS NOT NULL
-         AND p.merged_sha IS NOT NULL`,
-    )
-    .all(blockerId) as { repo: string }[];
-  return candidates.some(({ repo }) => githubPrFactsUsable(db, now, repo)) ? null : 'merge';
+  if (facts?.overlapOpen) return 'merge';
+  if (status === 'done') return facts?.overlapDoneMerge ? null : 'merge';
+  return facts?.overlapMergedAt ? null : 'merge';
 }
 
 /** Shared blocker projection. Overlap merge evidence is checked at read time so expired sync cannot stay clear. */
@@ -445,13 +410,19 @@ export class BlockIndex {
   private readonly merged = new Set<string>();
   private readonly review = new Map<string, { total: number; approved: number }>();
   private readonly overlapSequenceLinks = new Set<string>();
+  private readonly overlapInputs = new Map<string, PrInputs>();
+  private readonly overlapFacts = new Map<string, WorkflowPrFacts>();
+  private readonly freshRepos = new Map<string, boolean>();
+  private factsAt = '';
+  private now: string;
   /** blocked item → its `blocks` links. */
   readonly blockers = new Map<string, LinkRow[]>();
   /** blocker → its `blocks` links. */
   readonly dependents = new Map<string, LinkRow[]>();
 
-  constructor(db: Db, onlyItemId?: string) {
+  constructor(db: Db, onlyItemId?: string, now = new Date().toISOString()) {
     this.db = db;
+    this.now = now;
     const changes = (db.sqlite.prepare('SELECT total_changes() AS n').get() as { n: number }).n;
     const dataVersion = db.sqlite.pragma('data_version', { simple: true }) as number;
     let cache = blockIndexCache.get(db);
@@ -460,7 +431,10 @@ export class BlockIndex {
       blockIndexCache.set(db, cache);
     }
     const prior = onlyItemId ? cache.scoped.get(onlyItemId) : cache.global;
-    if (prior) return prior;
+    if (prior) {
+      prior.now = now;
+      return prior;
+    }
     if (onlyItemId) {
       this.loadScoped(db, onlyItemId);
       cache.scoped.set(onlyItemId, this);
@@ -598,13 +572,43 @@ export class BlockIndex {
   private loadOverlapSequenceLinks(db: Db, itemId?: string): void {
     const rows = db.sqlite
       .prepare(
-        `SELECT id, link_id FROM part_overlaps
+        `SELECT id, link_id, claimed_first FROM part_overlaps
          WHERE state = 'sequenced' AND
            (link_id IS NOT NULL OR json_extract(evidence, '$.internal_wait') = 1)
            ${itemId ? 'AND (item_a = ? OR item_b = ?)' : ''}`,
       )
-      .all(...(itemId ? [itemId, itemId] : [])) as { id: string; link_id: string | null }[];
+      .all(...(itemId ? [itemId, itemId] : [])) as {
+      id: string;
+      link_id: string | null;
+      claimed_first: string;
+    }[];
     for (const row of rows) this.overlapSequenceLinks.add(row.link_id ?? `part-overlap:${row.id}`);
+    for (const [id, inputs] of overlapPrInputsBatch(db, [
+      ...new Set(rows.map((row) => row.claimed_first)),
+    ]))
+      this.overlapInputs.set(id, inputs);
+  }
+
+  private overlapPrFacts(id: string, now: string): WorkflowPrFacts | undefined {
+    if (this.factsAt !== now) {
+      this.overlapFacts.clear();
+      this.freshRepos.clear();
+      this.factsAt = now;
+    }
+    const input = this.overlapInputs.get(id);
+    if (!input) return undefined;
+    let facts = this.overlapFacts.get(id);
+    if (!facts) {
+      facts = overlapPrFactsFromInputs(this.db, input, now, this.freshRepos);
+      this.overlapFacts.set(id, facts);
+    }
+    return facts;
+  }
+
+  /** Stable GitHub merge time for a cleared overlap, used by parked-run recovery. */
+  overlapMergedAt(link: LinkRow, now = this.now): string | null {
+    if (!this.overlapSequenceLinks.has(link.id)) return null;
+    return this.overlapPrFacts(link.from_id, now)?.overlapMergedAt ?? null;
   }
 
   private addBlocker(link: LinkRow): void {
@@ -636,10 +640,10 @@ export class BlockIndex {
   }
 
   /** What an unresolved blocker waits for, or null when it is cleared. */
-  waitingFor(link: LinkRow): 'done' | 'merge' | 'verification' | null {
+  waitingFor(link: LinkRow, now = this.now): 'done' | 'merge' | 'verification' | null {
     const status = this.items.get(link.from_id)?.status;
     if (this.rule(link) === 'merged' && this.overlapSequenceLinks.has(link.id)) {
-      return overlapSequenceWaitingFor(this.db, link.from_id, status, new Date().toISOString());
+      return overlapSequenceWaitingFor(status, this.overlapPrFacts(link.from_id, now));
     }
     // A canceled blocker never clears (§5.2): it still waits to be done.
     if (status !== 'done') return 'done';
@@ -652,19 +656,19 @@ export class BlockIndex {
     return null;
   }
 
-  cleared(link: LinkRow): boolean {
-    return this.waitingFor(link) === null;
+  cleared(link: LinkRow, now = this.now): boolean {
+    return this.waitingFor(link, now) === null;
   }
 
   /** Blocked: open, with at least one unresolved `blocks` predecessor. */
-  state(id: string): BlockState {
+  state(id: string, now = this.now): BlockState {
     const status = this.items.get(id)?.status;
     const open = status !== undefined && (OPEN_STATUSES as readonly string[]).includes(status);
     const waiting_for: BlockState['waiting_for'] = {};
     const blocked_by: string[] = [];
     if (open) {
       for (const link of this.blockers.get(id) ?? []) {
-        const w = this.waitingFor(link);
+        const w = this.waitingFor(link, now);
         if (w) {
           blocked_by.push(link.from_id);
           waiting_for[link.from_id] = w;
@@ -815,7 +819,7 @@ export interface SummaryContext {
 export function summarize(ctx: SummaryContext, rows: ItemRow[]): ItemSummary[] {
   if (rows.length === 0) return [];
   const { db } = ctx;
-  const index = ctx.index ?? new BlockIndex(db);
+  const index = ctx.index ?? new BlockIndex(db, undefined, ctx.now);
   const ids = rows.map((r) => r.id);
   const inList = `(${ids.map(() => '?').join(', ')})`;
   const labels = new Map<string, string[]>();
@@ -856,7 +860,7 @@ export function summarize(ctx: SummaryContext, rows: ItemRow[]): ItemSummary[] {
   // Decision 65: only rows someone asked to have shaped cost a query.
   const shaping = needsShapingOf(db, rows);
   return rows.map((row) => {
-    const block = index.state(row.id);
+    const block = index.state(row.id, ctx.now);
     const lead = leads.get(row.id);
     const shape = shaping.get(row.id);
     return {
