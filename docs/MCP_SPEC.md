@@ -263,7 +263,7 @@ RCP-14 Generate shopping list from week plan
 | `get_item` any item, summary | 300 |
 | `search_items` with 25 results | 1,000 |
 | `get_context` `RCP-14` medium | 3,000 |
-| `get_agent_files` `RCP`, listing (no `file`) | 820 (DKT-229: measured 978 tokens over 40 files after two Docket-gated references; 120% limit 984; prior budget 780) |
+| `get_agent_files` `RCP`, listing (no `file`) | Each line ≤ 33 tokens (hard cap, without the usual 20% tolerance); the listed keys equal the shipped installed keys plus `workflow`. A 4,000-token whole-list safety ceiling catches runaway output. DKT-419 measured 27 tokens for the longest line and 1,080 tokens over 44 files with one extra reference (2,920 tokens of whole-list headroom). The prior total budget was 880 with a 1,056-token tolerance limit (DKT-399). |
 | `onboard_project` with the bundled guide (header line, kit line and guide) | 10,000 |
 | Any mutation result | 60 |
 | `apply_batch` with n operations (decision 34) | 30 + 25 × n |

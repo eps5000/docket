@@ -8,8 +8,14 @@
  * claim_lead → get_context (US5, tasks.md T112).
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { WORKFLOW_KEY } from '@docket/shared';
+import { isInstalledKey } from '../../src/domain/agent-files.js';
 import { SYSTEM_ACTOR } from '../../src/domain/write.js';
-import { DEFAULT_BUNDLED_ROOT, readBundledFiles, syncBundledFiles } from '../../src/jobs/bundled.js';
+import {
+  DEFAULT_BUNDLED_ROOT,
+  readBundledFiles,
+  syncBundledFiles,
+} from '../../src/jobs/bundled.js';
 import {
   PRODUCT_RESULT_MODES,
   expectOk,
@@ -22,6 +28,10 @@ import {
 const TOLERANCE = 1.2;
 /** MCP_SPEC §3.2 (decision 36; B38): measured on 20 parts plus 20%. */
 const LIST_SHARED_BUDGET = 1_100;
+/** DKT-419: a new file adds one bounded row; only a longer row breaks the line cap. */
+const AGENT_LISTING_LINE_TOKENS = 33;
+/** Safety ceiling for runaway lists, with 2,920 tokens headroom at 44 files. */
+const AGENT_LISTING_SAFETY_TOKENS = 4_000;
 const measured: { call: string; tokens: number; budget: number }[] = [];
 
 let h: ContractHarness;
@@ -154,24 +164,21 @@ describe('reads', () => {
     );
   });
 
-  it('get_agent_files RCP listing ≤ 880 (decisions 30 and 66; MCP_SPEC §5.10)', async () => {
-    // A real call on the seed data with the shipped files loaded: every skill
-    // in skills/, the AGENTS.md block and Workflow notes, one line each.
-    // DKT-82 adds six planning references from the approved DKT-55 design;
-    // the listing grew from about 720 to 902 tokens. Budget 760 allows 912
-    // at the usual 20% test margin without trimming the reference descriptions.
-    // DKT-143 adds one producer reference: measured 925 tokens; budget 780
-    // allows 936, retaining the same 11-token margin.
-    // DKT-229 adds two Docket-gated references: measured 978 tokens over 40
-    // files. Budget 780 -> 820 allows 984. Trimming those references would
-    // hide the Docket-only commands that this portability fix must preserve.
-    // DKT-399 adds three docket-coordinator references (role-briefs,
-    // staged-delivery, outages): measured 1,055 tokens over 43 files. Budget
-    // 820 -> 880 allows 1,056. Each listing line is a key, version and hash
-    // (about 25 tokens), so trimming reference text can't reduce it
-    // (docs/decisions/DKT-399.md).
+  it('get_agent_files bounds each listing line and checks shipped keys (MCP_SPEC §5.10)', async () => {
+    // DKT-399 measured 1,055 tokens for 43 files against the old 1,056
+    // allowance. This adds one reference to prove growth no longer spends a
+    // shared allowance. The whole-list ceiling catches runaway output.
     const { files: shipped, problems } = readBundledFiles(DEFAULT_BUNDLED_ROOT);
     expect(problems).toEqual([]);
+    syncBundledFiles(h.server.runtime);
+    const shippedKeys = [
+      ...shipped.filter((f) => isInstalledKey(f.key)).map((f) => f.key),
+      WORKFLOW_KEY,
+    ];
+    const baseline = expectOk(await h.call('get_agent_files', { project: 'RCP' }));
+    expect((baseline.structured.files as { key: string }[]).map((f) => f.key).sort()).toEqual(
+      shippedKeys.toSorted(),
+    );
     h.server.runtime.write.run(
       {
         actor: SYSTEM_ACTOR,
@@ -187,10 +194,29 @@ describe('reads', () => {
         }),
     );
     const r = expectOk(await h.call('get_agent_files', { project: 'RCP' }));
-    const files = r.structured.files as { content: string | null }[];
-    expect(files.length).toBeGreaterThanOrEqual(7);
+    const files = r.structured.files as { key: string; content: string | null }[];
+    expect(files.map((f) => f.key).sort()).toEqual(
+      [...shippedKeys, 'skill:docket-worker--budget-fixture'].sort(),
+    );
     expect(files.every((f) => f.content === null)).toBe(true);
-    within(`get_agent_files RCP listing (${files.length} files)`, r.text, 880);
+    const lines = r.text.split('\n');
+    expect(lines).toHaveLength(files.length + 1);
+    const checkLines = (entries: string[]) =>
+      expect(Math.max(...entries.map(tokens))).toBeLessThanOrEqual(AGENT_LISTING_LINE_TOKENS);
+    const longestLine = Math.max(...lines.map(tokens));
+    checkLines(lines);
+    const legalKey = `skill:${'x'.repeat(60)}`; // longest valid skill key: 66 characters
+    expect(legalKey).toHaveLength(66);
+    const skillLine = lines.find((line) => line.startsWith('skill:'))!;
+    checkLines([skillLine.replace(/^\S+/, legalKey)]);
+    const oversized = lines.map((line) => (line === skillLine ? `${line}${'x'.repeat(80)}` : line));
+    expect(() => checkLines(oversized)).toThrow();
+    expect(tokens(r.text), 'whole listing safety ceiling').toBeLessThanOrEqual(
+      AGENT_LISTING_SAFETY_TOKENS,
+    );
+    console.log(
+      `get_agent_files RCP listing: ${files.length} files, longest line ${longestLine}/${AGENT_LISTING_LINE_TOKENS} tokens, total ${tokens(r.text)}/${AGENT_LISTING_SAFETY_TOKENS} tokens`,
+    );
   });
 
   it('onboard_project with the bundled guide ≤ 10,000; finish_onboarding ≤ 60 (decision 31; MCP_SPEC §3.2)', async () => {

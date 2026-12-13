@@ -23,6 +23,7 @@
 import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 import type { Locator, Page } from '@playwright/test';
+import { CSRF_COOKIE_HINT_HEADER_NAME } from '@docket/shared';
 import { baseURL } from './container';
 import {
   connectAgent,
@@ -34,6 +35,7 @@ import {
   useSeededContainer,
 } from './fixtures/index';
 import { CONTAINER } from './fixtures/container';
+import { otherInstructionFiles } from './fixtures/shipped-agent-files';
 
 useSeededContainer();
 
@@ -85,11 +87,12 @@ async function shoot(page: Page, name: string, target: Locator) {
 
 /** The owner's API from the unlocked page's context (cookies and the CSRF header). */
 async function owner(page: Page, method: 'GET' | 'POST', path: string, data?: unknown) {
-  // Local trust (decision 32): the page gets its CSRF cookie with its first API call.
-  if (!(await page.context().cookies()).some((c) => c.name === 'docket_csrf')) {
-    await page.request.get('/api/bootstrap');
-  }
-  const csrf = (await page.context().cookies()).find((c) => c.name === 'docket_csrf')?.value ?? '';
+  // The server names its scoped CSRF cookie in the response header.
+  const bootstrap = await page.request.get('/api/bootstrap');
+  expect(bootstrap.ok()).toBe(true);
+  const cookieName = bootstrap.headers()[CSRF_COOKIE_HINT_HEADER_NAME.toLowerCase()];
+  expect(cookieName).toBeTruthy();
+  const csrf = (await page.context().cookies()).find((c) => c.name === cookieName)?.value ?? '';
   const r = await page.request.fetch(path, {
     method,
     data,
@@ -210,9 +213,9 @@ test.describe('Drift (US14)', () => {
       await page.goto('/items/RCP-17');
       const bar = page.locator('[data-agent-bar]');
       const instr = bar.locator('[data-ab="instructions"]');
-      // 7 skills, their references (including DKT-82 and DKT-399's three) and the block:
-      // docket-worker plus 41.
-      await expect(instr).toContainText('Instructions: docket-worker · default v1 (+41 more)');
+      await expect(instr).toContainText(
+        `Instructions: docket-worker · default v1 (+${otherInstructionFiles} more)`,
+      );
       await expect(instr.getByText('edited locally')).toBeVisible();
       await shoot(page, '2-agent-bar', bar);
       await expectAxeClean(page, 'Ticket: run instructions on the agent bar');
