@@ -186,6 +186,12 @@ export const API_COMPATIBILITY_HISTORY: readonly {
     compatible_reason:
       'DKT-442 adds the Workers owner read and nullable local-machine slots for the default This PC row, combined with the DKT-406 Roadmap additions on main. Existing clients have no Workers screen and continue using their prior routes; no MCP tool changes.',
   },
+  {
+    version: 1,
+    digest: 'c83ef1a8cf6c833774fb93684399ea992737cccec452612d0649f617448c35bf',
+    compatible_reason:
+      'DKT-444 adds a read-only host worker brief route. Existing owner, MCP and host requests retain their meaning; older runners do not call the new route.',
+  },
 ];
 
 export const API_COMPATIBILITY_VERSION = API_COMPATIBILITY_HISTORY.at(-1)!.version;

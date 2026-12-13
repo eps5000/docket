@@ -1,5 +1,7 @@
 /** Read-only Docket-composed briefs for the runner holding a dispatch lease. */
 import { createHash, timingSafeEqual } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { isAbsolute, relative, resolve } from 'node:path';
 import { z } from 'zod';
 import type { Hono } from 'hono';
 import { ToolError } from '@docket/shared';
@@ -34,8 +36,13 @@ type DispatchRow = {
   lease_token_hash: string | null;
   lease_until: string | null;
   state: string;
+  brief_document_version_id: string | null;
 };
-type RunRow = { workspace: string | null; external: string | null };
+type RunRow = {
+  workspace: string | null;
+  external: string | null;
+  brief_document_version_id: string | null;
+};
 
 function object(value: string | null): Record<string, unknown> {
   if (!value) return {};
@@ -80,6 +87,41 @@ export function agentWorkerBriefRoutes(app: Hono, runtime: Runtime): void {
       if (!roleSet.has(row.role as WorkerRole))
         throw new ToolError('validation', 'This worker role has no brief template.');
 
+      const run = row.run_id
+        ? (runtime.db.sqlite
+            .prepare('SELECT workspace, external, brief_document_version_id FROM runs WHERE id = ?')
+            .get(row.run_id) as RunRow | undefined)
+        : undefined;
+      const briefVersion = row.brief_document_version_id || run?.brief_document_version_id;
+      if (briefVersion) {
+        const version = runtime.db.sqlite
+          .prepare(
+            `SELECT v.path, v.size, v.sha256 FROM document_versions v
+            JOIN documents d ON d.id = v.document_id
+            WHERE v.id = ? AND d.item_id = ? AND d.project_key = ? AND d.kind = 'brief'`,
+          )
+          .get(briefVersion, row.item_id, row.project_key) as
+          { path: string; size: number; sha256: string } | undefined;
+        if (!version) throw new ToolError('conflict', 'The recorded worker brief is unavailable.');
+        const root = resolve(runtime.config.paths.docs);
+        const full = resolve(root, version.path);
+        const inside = relative(root, full);
+        if (!inside || inside.startsWith('..') || isAbsolute(inside))
+          throw new ToolError('conflict', 'The recorded worker brief is unavailable.');
+        let bytes: Buffer;
+        try {
+          bytes = readFileSync(full);
+        } catch {
+          throw new ToolError('conflict', 'The recorded worker brief is unavailable.');
+        }
+        if (
+          bytes.length !== version.size ||
+          createHash('sha256').update(bytes).digest('hex') !== version.sha256
+        )
+          throw new ToolError('conflict', 'The recorded worker brief is unavailable.');
+        return c.json({ brief: bytes.toString('utf8') });
+      }
+
       const item = runtime.db.sqlite
         .prepare('SELECT id, title, type FROM items WHERE id = ?')
         .get(row.item_id) as
@@ -94,11 +136,6 @@ export function agentWorkerBriefRoutes(app: Hono, runtime: Runtime): void {
         .get(row.project_key) as { main_branch: string } | undefined;
       if (!item || !project)
         throw new ToolError('not_found', 'The dispatch item or project is gone.');
-      const run = row.run_id
-        ? (runtime.db.sqlite
-            .prepare('SELECT workspace, external FROM runs WHERE id = ?')
-            .get(row.run_id) as RunRow | undefined)
-        : undefined;
       const savedWorkspace = object(run?.workspace ?? null);
       const external = object(run?.external ?? null);
       const branch =
