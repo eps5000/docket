@@ -537,6 +537,23 @@ test('already merged PR without a ledger comment can prove its batch and resulti
   assert.deepEqual(calls, []);
 });
 
+test('an untracked merge without exact batch proof still holds without enqueueing', async () => {
+  const { port, calls } = fake({
+    remote: async () => A,
+    pull: async () => ({
+      number: 42,
+      head: A,
+      branch: 'work',
+      base: 'main',
+      state: 'MERGED',
+      draft: false,
+      mergeCommit: B,
+    }),
+  });
+  assert.equal((await advance(request, port, {})).reason, 'untracked_merge');
+  assert.deepEqual(calls, []);
+});
+
 test('changed local or remote head holds before push', async () => {
   const local = fake({
     local: async () => ({ repo: request.repo, branch: 'work', head: B, clean: true }),
