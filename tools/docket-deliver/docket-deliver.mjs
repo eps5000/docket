@@ -163,15 +163,22 @@ async function mergify(r, port, ledger, pr) {
   if (headState === 'pending')
     return wait('required_checks_pending', { head: r.head, checks: headChecks });
   if (!ledger.queued) {
-    const comment = await port.queueComment(keyFor(r));
-    if (!comment && pr.state === 'MERGED') return hold('untracked_merge');
-    if (!comment) await port.enqueue(keyFor(r));
-    ledger.queued = true;
-    ledger.queuedAt = new Date().toISOString();
-    return wait('queued', { head: r.head, checks: headChecks });
+    // A merge performed outside this ledger needs no queue command. It can
+    // still be proved from the merged batch, exact checks and resulting tree.
+    if (pr.state === 'MERGED') {
+      ledger.queued = true;
+      ledger.untrackedMerge = true;
+    } else {
+      const comment = await port.queueComment(keyFor(r));
+      if (!comment) await port.enqueue(keyFor(r));
+      ledger.queued = true;
+      ledger.queuedAt = new Date().toISOString();
+      return wait('queued', { head: r.head, checks: headChecks });
+    }
   }
   const batch = await port.batch(ledger.queuedAt);
   if (!batch) {
+    if (ledger.untrackedMerge) return hold('untracked_merge');
     if (ledger.batchHead || pr.state === 'MERGED') return hold('dequeued_or_batch_missing');
     const queueState = await port.queueState();
     if (queueState === 'dequeued') return hold('dequeued_before_batch');
@@ -181,8 +188,23 @@ async function mergify(r, port, ledger, pr) {
   }
   if (!batch.included?.includes(r.pr) || batch.base !== 'main' || !SHA.test(batch.head ?? ''))
     return hold('uncertain_batch_identity');
-  if (ledger.batchHead && (ledger.batchHead !== batch.head || ledger.batchNumber !== batch.number))
-    return hold('changed_batch_head');
+  if (
+    ledger.batchHead &&
+    (ledger.batchHead !== batch.head || ledger.batchNumber !== batch.number)
+  ) {
+    const priorClosed = batch.closedAttempts?.some(
+      (attempt) => attempt.number === ledger.batchNumber && attempt.head === ledger.batchHead,
+    );
+    if (
+      !priorClosed ||
+      batch.number <= ledger.batchNumber ||
+      !['OPEN', 'MERGED'].includes(batch.state)
+    )
+      return hold('changed_batch_head');
+    if (batch.state === 'OPEN' && !['queued', 'waiting'].includes(await port.queueState()))
+      return hold('changed_batch_head');
+    ledger.batchSeenAt = new Date().toISOString();
+  }
   ledger.batchHead = batch.head;
   ledger.batchNumber = batch.number;
   ledger.batchSeenAt ??= new Date().toISOString();
@@ -517,6 +539,9 @@ export function selectBatch(pulls, prNumber, queuedAt) {
     base: p.baseRefName,
     state: p.state?.toUpperCase(),
     included,
+    closedAttempts: matches
+      .filter(({ p: candidate }) => candidate.state?.toUpperCase() === 'CLOSED')
+      .map(({ p: candidate }) => ({ number: candidate.number, head: candidate.headRefOid })),
     mergeCommit: p.mergeCommit?.oid,
     mergedAt: p.mergedAt,
   };
