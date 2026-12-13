@@ -54,6 +54,7 @@ const heartbeat = z.strictObject({
       z.strictObject({
         name: z.string().min(1).max(100),
         state: z.string().min(1).max(50),
+        reason: z.string().max(160).optional(),
         starts: z.boolean().optional(),
         signed_in: z.boolean().nullable().optional(),
         last_seen_at: z.iso.datetime().optional(),

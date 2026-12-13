@@ -1,18 +1,18 @@
 # Docket chat runner
 
-`docket-chats` runs the owner's Docket chats through local ACP agents. It needs Node 22, a local Docket server, a host capability key file and the agents' normal sign-ins. It stores no provider key. The Docket server URL must use loopback HTTP.
+`docket-chats` runs the owner's Docket chats through local ACP agents. It needs Node 22.12 or newer, a local Docket server, a host capability key file and the agents' normal sign-ins. It stores no provider key. The Docket server URL must use loopback HTTP.
 
 ## Configure
 
-Copy this folder to a host installation and create a private JSON config outside the checkout. `agents.json` contains the two starter presets: Claude (`@agentclientprotocol/claude-agent-acp@0.117.1`) and Codex (`@agentclientprotocol/codex-acp@2.14.0`). Copy the agent entries you want into `agents` in the config; no agent is selected as the Docket project default. The pinned `npx` commands install those adapters on first use and may use the agents' own network connections. Claude's adapter needs Claude Code 2.1.328 or newer.
+Copy this folder to a host installation and create a private JSON config outside the checkout. `agents.json` contains the two starter presets: Claude (`@agentclientprotocol/claude-agent-acp@0.117.1`) and Codex (`@agentclientprotocol/codex-acp@2.12.0`). Copy the agent entries you want into `agents` in the config; no agent is selected as the Docket project default. The pinned `npx` commands install those adapters on first use and may use the agents' own network connections. Claude's adapter needs Claude Code 2.1.328 or newer. The preset entries record the minimum tested Node version and any declared Node engine; the runner checks both before launch.
 
 On Windows, the runner starts `npx` through Node's `npx-cli.js` entrypoint with separate arguments. This avoids `.cmd` shell interpretation and needs the npm installation beside Node. Other ACP commands must be directly executable by Node's process launcher; a custom npm agent can use `npx` with a pinned package in `args`.
 
 ```json
 {
   "agents": [
-    { "name": "Claude", "command": "npx", "args": ["-y", "@agentclientprotocol/claude-agent-acp@0.117.1"] },
-    { "name": "Codex", "command": "npx", "args": ["-y", "@agentclientprotocol/codex-acp@2.14.0"] }
+    { "name": "Claude", "command": "npx", "args": ["-y", "@agentclientprotocol/claude-agent-acp@0.117.1"], "node_engines": ">=22", "tested_node_min": "22.12.0" },
+    { "name": "Codex", "command": "npx", "args": ["-y", "@agentclientprotocol/codex-acp@2.12.0"], "tested_node_min": "22.12.0" }
   ],
   "repository": "/absolute/path/to/repository",
   "chatsFolder": "/absolute/path/to/chat-worktrees",

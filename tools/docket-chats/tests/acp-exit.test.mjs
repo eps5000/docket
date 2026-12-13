@@ -88,10 +88,13 @@ test('Windows close retries a failed tree termination before giving up', async (
   child.pid = 321;
   child.exitCode = null;
   child.signalCode = null;
-  child.kill = () => { throw new Error('single-process kill is insufficient'); };
+  child.kill = () => {
+    throw new Error('single-process kill is insufficient');
+  };
   let attempts = 0;
   await closeAgentProcess({ close() {} }, child, {
-    platform: 'win32', graceMs: 20,
+    platform: 'win32',
+    graceMs: 20,
     async killTree() {
       if (++attempts === 1) throw new Error('transient taskkill failure');
       child.exitCode = 1;

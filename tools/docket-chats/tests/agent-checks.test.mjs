@@ -98,6 +98,7 @@ test('a missing command reports unavailable without leaking command text', async
     [['Missing', false, false]],
   );
   assert.doesNotMatch(JSON.stringify(states), /missing-private-command/);
+  assert.equal(states[0].reason, 'Agent command was not found');
 });
 
 test('a failed initialize reports a bounded, private startup reason in the heartbeat', async () => {
@@ -114,7 +115,11 @@ test('a failed initialize reports a bounded, private startup reason in the heart
   const runner = createRunner({
     agents: [config],
     repository: tmpdir(),
-    docket: { heartbeat: async (body) => { heartbeat = body; } },
+    docket: {
+      heartbeat: async (body) => {
+        heartbeat = body;
+      },
+    },
     worktree: () => tmpdir(),
     bridge: {},
   });
@@ -123,16 +128,64 @@ test('a failed initialize reports a bounded, private startup reason in the heart
 });
 
 test('ACP auth/status unknown is not a sign-out', async () => {
-  const [state] = await checkAgents([
-    { name: 'Codex', command: process.execPath, args: [fixture], env: { FAKE_ACP_AUTH: 'unknown' } },
-  ], tmpdir());
+  const [state] = await checkAgents(
+    [
+      {
+        name: 'Codex',
+        command: process.execPath,
+        args: [fixture],
+        env: { FAKE_ACP_AUTH: 'unknown' },
+      },
+    ],
+    tmpdir(),
+  );
   assert.equal(state.state, 'auth_unknown');
   assert.equal(state.signed_in, null);
 });
 
 test('a known adapter minimum reports the exact installed Node mismatch', () => {
   assert.equal(
-    nodeRequirementReason({ name: 'Codex', command: 'npx', args: ['-y', '@agentclientprotocol/codex-acp@2.14.0'], tested_node_min: '22.15.0', node_engines: '>=22' }, '22.12.0'),
+    nodeRequirementReason(
+      {
+        name: 'Codex',
+        command: 'npx',
+        args: ['-y', '@agentclientprotocol/codex-acp@2.14.0'],
+        tested_node_min: '22.15.0',
+        node_engines: '>=22',
+      },
+      '22.12.0',
+    ),
     'codex-acp 2.14.0 needs Node 22.15 or newer; found 22.12',
   );
+  assert.equal(
+    nodeRequirementReason({ name: 'Other', command: 'agent', node_engines: '>=23' }, '22.12.0'),
+    'Agent needs Node 23.0 or newer; found 22.12',
+  );
+  assert.equal(
+    nodeRequirementReason(
+      { name: 'Codex', command: 'npx', args: ['-y', '@agentclientprotocol/codex-acp@2.12.0'] },
+      '22.12.0',
+      'SyntaxError: node:zlib does not provide createZstdDecompress',
+    ),
+    'codex-acp 2.12.0 needs Node 22.15 or newer; found 22.12',
+  );
+});
+
+test('startup stderr never exposes a secret or an unbounded error line', async () => {
+  for (const message of ['token secret=private-value', 'x'.repeat(300)]) {
+    const [state] = await checkAgents(
+      [
+        {
+          name: 'Broken',
+          command: process.execPath,
+          args: ['-e', `console.error(${JSON.stringify(message)}); process.exit(1)`],
+        },
+      ],
+      tmpdir(),
+    );
+    assert.equal(state.state, 'unavailable');
+    assert.equal(state.reason, 'Agent could not start');
+    assert.ok(state.reason.length <= 160);
+    assert.doesNotMatch(JSON.stringify(state), /private-value|x{24}/);
+  }
 });

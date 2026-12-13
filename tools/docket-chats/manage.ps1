@@ -10,7 +10,7 @@ param(
 )
 
 $script:TopFiles = @('docket-chats.mjs', 'agents.json', 'launch.ps1', 'launch.sh', 'manage.ps1', 'README.md')
-$script:LibFiles = @('acp-client.mjs', 'agent-checks.mjs', 'bridge.mjs', 'config.mjs', 'docket.mjs', 'fallback.mjs', 'mcp-stdio.cjs', 'permissions.mjs', 'runner.mjs', 'worktree.mjs')
+$script:LibFiles = @('acp-client.mjs', 'agent-checks.mjs', 'bridge.mjs', 'config.mjs', 'docket.mjs', 'fallback.mjs', 'mcp-stdio.cjs', 'node-requirement.mjs', 'permissions.mjs', 'runner.mjs', 'worktree.mjs')
 $script:VendorFiles = @('acp-sdk.mjs', 'LICENSE', 'README.md')
 
 function Get-Paths {

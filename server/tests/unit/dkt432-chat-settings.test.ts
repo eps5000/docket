@@ -154,13 +154,48 @@ it('allows a live auth-unknown agent to be chosen in project settings', async ()
   insertProject(server.runtime.db, 'RCP');
   server.runtime.write.run(
     { actor: SYSTEM_ACTOR, operation: 'test.chat-heartbeat', args: {} },
-    (w) => chatTurnsService.heartbeat(w, 'test', [{ name: 'codex', state: 'auth_unknown', starts: true, signed_in: null }]),
+    (w) =>
+      chatTurnsService.heartbeat(w, 'test', [
+        { name: 'codex', state: 'auth_unknown', starts: true, signed_in: null },
+      ]),
   );
   const save = await server.request('/api/projects/RCP/chat-settings', {
-    method: 'PUT', headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ agent: 'codex', model: null, fallback: [], access: 'full', wakes_per_hour: 6, expected_version: 0, idempotency_key: 'unknown-codex' }),
+    method: 'PUT',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      agent: 'codex',
+      model: null,
+      fallback: [],
+      access: 'full',
+      wakes_per_hour: 6,
+      expected_version: 0,
+      idempotency_key: 'unknown-codex',
+    }),
   });
   expect(save.status).toBe(200);
+});
+
+it('carries an unavailable startup reason from heartbeat to project Settings', async () => {
+  server = createTestServer();
+  insertProject(server.runtime.db, 'RCP');
+  server.runtime.write.run(
+    { actor: SYSTEM_ACTOR, operation: 'test.chat-heartbeat', args: {} },
+    (w) =>
+      chatTurnsService.heartbeat(w, 'test', [
+        {
+          name: 'codex',
+          state: 'unavailable',
+          starts: false,
+          signed_in: false,
+          reason: 'needs a newer Node',
+        },
+      ]),
+  );
+  const response = await server.request('/api/projects/RCP/chat-settings');
+  expect(response.status).toBe(200);
+  expect((await response.json()) as { runner: { agents: { reason?: string }[] } }).toMatchObject({
+    runner: { agents: [{ reason: 'needs a newer Node' }] },
+  });
 });
 
 it('removes a custom agent from chat status and selection before the next heartbeat', async () => {

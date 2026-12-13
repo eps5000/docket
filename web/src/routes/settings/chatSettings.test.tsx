@@ -131,7 +131,15 @@ it('shows an unavailable agent startup reason on its Settings row', async () => 
     runner: {
       version: '1.4',
       last_seen_at: new Date().toISOString(),
-      agents: [{ name: 'Codex', state: 'unavailable', starts: false, signed_in: false, reason: 'needs a newer Node' }],
+      agents: [
+        {
+          name: 'Codex',
+          state: 'unavailable',
+          starts: false,
+          signed_in: false,
+          reason: 'needs a newer Node',
+        },
+      ],
     },
   });
   api.costs.mockResolvedValue({ weeks: [] });
@@ -141,11 +149,17 @@ it('shows an unavailable agent startup reason on its Settings row', async () => 
 });
 
 it('allows an agent whose sign-in status is unknown to be selected', async () => {
-  api.settings.mockResolvedValue({ settings: { ...base, agent: null, fallback: [] }, runner: {
-    version: '1.4', last_seen_at: new Date().toISOString(),
-    agents: [{ name: 'Codex', state: 'auth_unknown', starts: true, signed_in: null }],
-  } });
+  api.settings.mockResolvedValue({
+    settings: { ...base, agent: null, fallback: [] },
+    runner: {
+      version: '1.4',
+      last_seen_at: new Date().toISOString(),
+      agents: [{ name: 'Codex', state: 'auth_unknown', starts: true, signed_in: null }],
+    },
+  });
   api.costs.mockResolvedValue({ weeks: [] });
   show();
-  expect((await screen.findByRole<HTMLInputElement>('radio', { name: 'Use Codex by default' })).disabled).toBe(false);
+  expect(
+    (await screen.findByRole<HTMLInputElement>('radio', { name: 'Use Codex by default' })).disabled,
+  ).toBe(false);
 });
