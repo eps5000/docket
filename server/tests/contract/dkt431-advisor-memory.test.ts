@@ -124,14 +124,13 @@ describe('DKT-431 advisor memory and fresh seed', () => {
     expect((await request('GET', '/agent/chats/ch_a_RCP/seed')).status).toBe(403);
   });
 
-  it('caps marks to recent entries and batches status lookups for a long memory page', async () => {
+  it('marks every accepted entry and batches status lookups past 500 item references', async () => {
     h = await startHarness({ env: { DOCKET_HOST_RECEIPT_KEY: HOST } });
     const db = h.server.runtime.db.sqlite;
-    const content = Array.from(
-      { length: 250 },
-      (_, i) =>
-        `- RCP-1 note ${i}; RCP-${1000 + i * 3}, RCP-${1001 + i * 3}, RCP-${1002 + i * 3} (owner note, 2026-01-01)`,
-    ).join('\n');
+    const content = Array.from({ length: 250 }, (_, i) => {
+      const live = i === 0 || i === 249 ? 'RCP-1; ' : '';
+      return `- ${live}note ${i}; RCP-${1000 + i * 3}, RCP-${1001 + i * 3}, RCP-${1002 + i * 3} (owner note, 2026-01-01)`;
+    }).join('\n');
     expect(
       (
         await request('PUT', '/api/projects/RCP/documents/advisor-memory.md', {
@@ -158,20 +157,19 @@ describe('DKT-431 advisor memory and fresh seed', () => {
     try {
       const seed = await request('GET', '/agent/chats/ch_a_RCP/seed', undefined, true);
       expect(seed.status).toBe(200);
-      expect(seed.data.memory_marks).toHaveLength(200);
-      expect(seed.data.memory_marks[0]?.entry).toContain('note 50');
+      expect(seed.data.memory_marks).toHaveLength(2);
+      expect(seed.data.memory_marks[0]?.entry).toContain('note 0');
       expect(seed.data.memory_marks.at(-1)?.entry).toContain('note 249');
-      const statusQueries = prepare.mock.calls.filter(([sql]) =>
-        String(sql).includes("type = 'item.status_changed'"),
+      const batchedEvents = prepare.mock.calls.filter(([sql]) =>
+        String(sql).includes('MAX(at) AS latest_at FROM events'),
       );
-      expect(statusQueries.length).toBeLessThanOrEqual(3);
-      expect(statusQueries.some(([sql]) => String(sql).includes('MAX(at) AS latest_at'))).toBe(
-        true,
-      );
-      const batchedItems = prepare.mock.calls.find(([sql]) =>
+      const batchedItems = prepare.mock.calls.filter(([sql]) =>
         String(sql).includes('SELECT id, status FROM items WHERE project_key'),
       );
-      expect((String(batchedItems?.[0]).match(/\?/g) ?? []).length).toBeLessThanOrEqual(501);
+      expect(batchedEvents).toHaveLength(2);
+      expect(batchedItems).toHaveLength(2);
+      for (const [sql] of [...batchedEvents, ...batchedItems])
+        expect((String(sql).match(/\?/g) ?? []).length).toBeLessThanOrEqual(501);
     } finally {
       prepare.mockRestore();
     }

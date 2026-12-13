@@ -31,6 +31,11 @@ test('project Advisor persists across pages, saves dated memory, and opens a lin
   await panel.getByRole('textbox', { name: 'Source' }).fill('owner correction');
   await panel.getByLabel('Date').fill('2026-12-11');
   await panel.getByRole('button', { name: 'Save memory' }).click();
+  await panel.getByRole('button', { name: 'Remove' }).click();
+  await expect(panel.getByText('RCP-1 review corrected')).toBeHidden();
+  await page.getByRole('status').getByRole('button', { name: 'Undo' }).click();
+  await expect(panel.getByText('RCP-1 review corrected')).toBeVisible();
+  await expect(panel.getByText('Version 4 · 1 entries')).toBeVisible();
   await panel.getByRole('tab', { name: 'Chat' }).click();
   await panel.getByRole('tab', { name: 'Memory' }).click();
   await expect(panel.getByText('RCP-1 review corrected')).toBeVisible();
