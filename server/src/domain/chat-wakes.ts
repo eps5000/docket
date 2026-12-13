@@ -42,9 +42,11 @@ const wakeTypes = new Set([
   'run.wait_flagged',
   'run.resume_ready',
   'run.check_in_overdue',
+  'worker.updated',
 ]);
 
 function eligibleType(w: WriteContext, input: EventInput): boolean {
+  if (input.type === 'worker.updated') return input.data?.wake_reason === 'worker_stalled';
   if (input.type === 'question.answered') return w.actor.kind === 'owner';
   if (input.type === 'item.updated') {
     const changed = input.data?.changed as Record<string, { new?: unknown }> | undefined;
@@ -283,7 +285,14 @@ export function projectWakeEvent(w: WriteContext, input: EventInput, cursor: num
   )
     return;
   if (projectPause(w.db, epic.project) || !hasHostedLead(w, epic.id, state)) return;
-  recordWake(w, state, `ch_e_${epic.id}`, cursor, input.summary, input.type);
+  recordWake(
+    w,
+    state,
+    `ch_e_${epic.id}`,
+    cursor,
+    input.type === 'worker.updated' ? 'worker_stalled' : input.summary,
+    input.type,
+  );
 }
 
 function derivedKey(w: WriteContext, chatId: string, problem: Problem): string {

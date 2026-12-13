@@ -1,4 +1,8 @@
 /** DKT-442: deterministic worker admission. Planning has no I/O or side effects. */
+import { createHash } from 'node:crypto';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import type { ItemType } from '@docket/shared';
 import type { Config } from '../config.js';
 import type { Db } from '../db/client.js';
 import { newId } from './ids.js';
@@ -8,6 +12,8 @@ import { projectPauses } from './project-pause.js';
 import { resolveSwitches } from './workflow-switches.js';
 import { SYSTEM_ACTOR, type WritePath } from './write.js';
 import { workerMachinesService } from './worker-machines.js';
+import { composeWorkerBrief } from './worker-briefs.js';
+import { superviseWorkers, verifiedWorkerWorkspace } from './worker-supervision.js';
 
 export interface DispatchState {
   now: string;
@@ -36,6 +42,7 @@ export interface DispatchState {
     created_at: string;
     parts: string[];
     machine_ids?: string[];
+    blocked_reason?: string;
   }[];
   active: {
     item_id: string;
@@ -164,6 +171,7 @@ export function planDispatch(state: DispatchState): DispatchPlan {
     else if (p.held) reason = 'Project held';
     else if (e?.paused) reason = 'Epic paused';
     else if (e?.held) reason = 'Epic held';
+    else if (t.blocked_reason) reason = t.blocked_reason;
     else if (github) reason = `Starts wait for GitHub's limit${resetWords(github.reset_at)}`;
     const conflict = reason
       ? null
@@ -258,6 +266,38 @@ type DbMachine = {
   facts_json: string;
 };
 
+type LostDispatch = {
+  id: string;
+  item_id: string;
+  role: string;
+  run_id: string | null;
+  restarts: number;
+  workspace: string | null;
+  label: string | null;
+};
+const lostKey = (itemId: string, role: string) => `${itemId}\0${role}`;
+function lostDispatches(db: Db): Map<string, LostDispatch> {
+  const rows = db.sqlite
+    .prepare(
+      `WITH newest AS (
+         SELECT item_id,role,MAX(rowid) AS row_id
+         FROM dispatches GROUP BY item_id,role
+       )
+       SELECT d.id,d.item_id,d.role,d.run_id,d.restarts,r.workspace,r.label
+       FROM newest n JOIN dispatches d ON d.rowid = n.row_id
+       LEFT JOIN runs r ON r.id = d.run_id
+       WHERE d.state = 'lost'`,
+    )
+    .all() as LostDispatch[];
+  const latest = new Map<string, LostDispatch>();
+  for (const row of rows) {
+    const key = lostKey(row.item_id, row.role);
+    if (!latest.has(key)) latest.set(key, row);
+  }
+  return latest;
+}
+const savedWorkspace = (row: LostDispatch) => verifiedWorkerWorkspace(row.workspace);
+
 /** One bounded snapshot; no event-history scan. Ready eligibility reuses Work's rule. */
 export function dispatchState(db: Db, config: Config, now: string): DispatchState {
   const sql = db.sqlite;
@@ -322,6 +362,7 @@ export function dispatchState(db: Db, config: Config, now: string): DispatchStat
     { ignorePause: true },
   );
   const eligible = raw.filter((r) => ready.get(r.id)?.startable);
+  const lost = lostDispatches(db);
   const active = sql
     .prepare(
       `SELECT d.item_id, d.project_key, i.epic_id, d.role, d.state, d.machine_id FROM dispatches d JOIN items i ON i.id = d.item_id WHERE d.state NOT IN ('ended','lost')`,
@@ -393,6 +434,14 @@ export function dispatchState(db: Db, config: Config, now: string): DispatchStat
       unlocks: transitiveUnlocks(index, r.id, (id) => index.type(id) !== 'Epic'),
       created_at: r.created_at,
       parts: parts.get(r.id) ?? [],
+      blocked_reason: (() => {
+        const prior = lost.get(lostKey(r.id, 'implementer'));
+        if (!prior) return undefined;
+        if (prior.restarts >= 2) return 'Restarted twice; waits for its producer';
+        if (!prior.run_id || !savedWorkspace(prior))
+          return 'Producer review: lost worker has no verified workspace';
+        return undefined;
+      })(),
     })),
     active: active.map((r) => ({
       item_id: r.item_id,
@@ -440,6 +489,67 @@ function ensureThisPc(
   });
 }
 
+function storeTakeoverBrief(
+  w: Parameters<WritePath['run']>[1] extends (ctx: infer C) => unknown ? C : never,
+  config: Config,
+  dispatchId: string,
+  itemId: string,
+  project: string,
+  previous: {
+    path: string;
+    branch: string;
+    base_ref: string;
+    released_lead: string;
+    agent_label: string;
+  },
+): string {
+  const item = w.db.sqlite.prepare('SELECT title,type FROM items WHERE id = ?').get(itemId) as {
+    title: string;
+    type: ItemType;
+  };
+  const content = composeWorkerBrief({
+    role: 'takeover',
+    item: { id: itemId, title: item.title, type: item.type },
+    workspace: previous,
+    agent_label: previous.agent_label,
+    released_lead: previous.released_lead,
+  });
+  const documentId = newId('doc');
+  const versionId = newId('dv');
+  const name = `brief-dispatch-${dispatchId}.md`;
+  const path = `${project}/${documentId}/v1/${name}`;
+  const bytes = Buffer.from(content, 'utf8');
+  const full = join(config.paths.docs, path);
+  mkdirSync(dirname(full), { recursive: true });
+  writeFileSync(full, bytes, { flag: 'wx' });
+  w.insert('documents', {
+    id: documentId,
+    project_key: project,
+    item_id: itemId,
+    name,
+    kind: 'brief',
+  });
+  w.insert('document_versions', {
+    id: versionId,
+    document_id: documentId,
+    version_no: 1,
+    mime: 'text/markdown',
+    size: bytes.length,
+    sha256: createHash('sha256').update(bytes).digest('hex'),
+    path,
+    created_by: 'Docket dispatcher',
+  });
+  w.event({
+    type: 'document.added',
+    summary: `Takeover brief for ${itemId} stored`,
+    item_id: itemId,
+    project_key: project,
+    data: { document_id: documentId, document_version_id: versionId, kind: 'brief' },
+    objects: [{ kind: 'document', id: documentId }],
+  });
+  return versionId;
+}
+
 /** Serialized by SQLite's immediate write transaction; the unique open-role index is the final guard. */
 export function runDispatcherPass(write: WritePath, config: Config): DispatchPlan {
   return write.run(
@@ -448,9 +558,11 @@ export function runDispatcherPass(write: WritePath, config: Config): DispatchPla
       const activeProject = w.db.sqlite
         .prepare("SELECT 1 FROM worker_settings WHERE started_by = 'docket' LIMIT 1")
         .get();
+      superviseWorkers(w, config);
       if (!activeProject) return { starts: [], waits: [] };
       ensureThisPc(w);
       const plan = planDispatch(dispatchState(w.db, config, w.now));
+      const lost = lostDispatches(w.db);
       const openRole = w.db.sqlite.prepare(
         "SELECT 1 FROM dispatches WHERE item_id = ? AND role = ? AND state NOT IN ('ended','lost') LIMIT 1",
       );
@@ -458,6 +570,18 @@ export function runDispatcherPass(write: WritePath, config: Config): DispatchPla
         // Keep a stale or malformed candidate from aborting starts for the other tickets.
         if (openRole.get(row.item_id, row.role)) continue;
         const id = newId('dp');
+        const prior = lost.get(lostKey(row.item_id, row.role));
+        const workspace = prior ? savedWorkspace(prior) : null;
+        const takeover = prior && prior.run_id && workspace?.path && workspace.branch;
+        const briefVersion = takeover
+          ? storeTakeoverBrief(w, config, id, row.item_id, row.project, {
+              path: workspace!.path!,
+              branch: workspace!.branch!,
+              base_ref: workspace!.base_ref ?? 'origin/main',
+              released_lead: prior!.run_id!,
+              agent_label: prior!.label ?? `${row.item_id.toLowerCase()}-implementer`,
+            })
+          : null;
         w.insert('dispatches', {
           id,
           project_key: row.project,
@@ -469,10 +593,10 @@ export function runDispatcherPass(write: WritePath, config: Config): DispatchPla
           agent: row.agent,
           model: null,
           state: 'queued',
-          reason: row.reason,
-          brief_document_version_id: null,
+          reason: takeover ? `Takeover on ${workspace!.branch}: ${row.reason}` : row.reason,
+          brief_document_version_id: briefVersion,
           requested_by: 'docket',
-          restarts: 0,
+          restarts: prior ? prior.restarts + 1 : 0,
           created_at: w.now,
           ended_at: null,
           end_reason: null,
