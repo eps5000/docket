@@ -1,11 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router';
-import {
-  ITEM_ID_RE,
-  midflightReasonWords,
-  type ItemDetailResponse,
-  type ReleaseGateState,
-} from '@docket/shared';
+import { ITEM_ID_RE, type ItemDetailResponse, type ReleaseGateState } from '@docket/shared';
 import { Card, EmptyState, HumanReviewChip, Section } from '../../components/kit';
 import { apiClient } from '../../app/queryClient';
 import { queryKeys } from '../../lib/api';
@@ -45,6 +40,10 @@ export function EpicReleaseTab({ data }: { data: ItemDetailResponse }) {
   const source = legacyId ? legacy.data : data;
   const sourceId = legacyId ?? data.item.id;
   const state = data.epic_release;
+  const bugs = data.release?.open_bugs ?? [];
+  const bugIds = new Set(bugs.map((bug) => bug.id));
+  const tickets = (data.release?.left ?? []).filter((id) => !bugIds.has(id));
+  const listed = new Set([...tickets, ...bugIds]);
 
   return (
     <div className="stack1" data-section="release-tab">
@@ -63,11 +62,41 @@ export function EpicReleaseTab({ data }: { data: ItemDetailResponse }) {
           </div>
         )}
       </Card>
+      {(tickets.length > 0 || bugs.length > 0) && (
+        <Section sectionKey="release-tickets" title="Tickets and bugs">
+          {tickets.length > 0 && (
+            <div>
+              <h4>Tickets to finish</h4>
+              <ul>
+                {tickets.map((id) => (
+                  <li key={id}>
+                    <Link to={paths.item(id)}>{id}</Link>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+          {bugs.length > 0 && (
+            <div>
+              <h4>Open bugs</h4>
+              <ul>
+                {bugs.map((bug) => (
+                  <li key={bug.id}>
+                    <p>
+                      <Link to={paths.item(bug.id)}>{bug.id}</Link> {bug.title}
+                    </p>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </Section>
+      )}
       <Section sectionKey="release-gates" title="Release gates">
         {state ? (
           <ul className="release-gates">
             {state.gates.map((gate) => (
-              <GateRow key={gate.gate} gate={gate} />
+              <GateRow key={gate.gate} gate={gate} listed={listed} />
             ))}
           </ul>
         ) : data.item.status === 'done' ? (
@@ -86,22 +115,22 @@ export function EpicReleaseTab({ data }: { data: ItemDetailResponse }) {
           <ReleaseReview data={source} sourceId={sourceId} />
         </>
       ) : null}
-      <Midflight data={data} />
       <EpicPostmortem data={data} />
     </div>
   );
 }
 
-function GateRow({ gate }: { gate: ReleaseGateState }) {
+function GateRow({ gate, listed }: { gate: ReleaseGateState; listed: ReadonlySet<string> }) {
+  const extra = gate.items.filter((item) => !listed.has(item));
   return (
     <li data-release-gate={gate.gate}>
       <div className="lrow">
         <span className="grow">{gate.label}</span>
         <b>{gate.passed ? 'Passed' : 'Holding'}</b>
       </div>
-      {!gate.passed && gate.items.length > 0 && (
+      {!gate.passed && extra.length > 0 && (
         <ul>
-          {gate.items.map((item, index) => (
+          {extra.map((item, index) => (
             <li key={`${item}-${index}`}>
               {ITEM_ID_RE.test(item) ? <Link to={paths.item(item)}>{item}</Link> : item}
             </li>
@@ -247,36 +276,6 @@ function ReleaseReview({ data, sourceId }: { data: ItemDetailResponse; sourceId:
             <Link to={paths.review(sourceId, decidedRound)}>View packet</Link>
           </div>
         </div>
-      )}
-    </Section>
-  );
-}
-
-function Midflight({ data }: { data: ItemDetailResponse }) {
-  const added = data.epic_midflight?.added ?? [];
-  return (
-    <Section
-      sectionKey="epic-release-midflight"
-      title="Added mid-flight"
-      summary={`${added.length} ticket${added.length === 1 ? '' : 's'}`}
-    >
-      {added.length > 0 ? (
-        added.map((ticket) => (
-          <div className="lrow" key={ticket.id} data-release-midflight={ticket.id}>
-            <span className="grow">
-              <Link to={paths.item(ticket.id)} style={{ textDecoration: 'underline' }}>
-                {ticket.id}
-              </Link>{' '}
-              · {ticket.title}
-            </span>
-            <span>
-              {ticket.reason ? midflightReasonWords(ticket.reason) : 'No reason recorded'}
-              {ticket.note && ` · ${ticket.note}`}
-            </span>
-          </div>
-        ))
-      ) : (
-        <EmptyState text="No tickets added mid-flight." />
       )}
     </Section>
   );
