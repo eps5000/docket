@@ -19,6 +19,7 @@ function liveValues(changes: Partial<EpicHeadlineValues> = {}): EpicHeadlineValu
     projectNote: null,
     target: null,
     targetTitle: null,
+    targetProject: null,
     targetSentence: null,
     targets: [],
     doneTickets: 0,
@@ -44,14 +45,45 @@ function liveValues(changes: Partial<EpicHeadlineValues> = {}): EpicHeadlineValu
     quietAt: null,
     pausedOn: null,
     productionAt: null,
+    acceptedInReview: false,
     releaseAlso: [],
     allBugsHeld: false,
     hasWait: false,
     needsOther: false,
+    stuckOther: false,
     hasAgent: false,
     ...changes,
   };
 }
+
+it('uses actual days and the pinned document order in live words', () => {
+  const quiet = classifyEpic({
+    signals: ['quiet'],
+    values: liveValues({ quietAt: '2026-12-10T20:00:00Z' }),
+  });
+  expect(quiet.text).toContain('3 days ago');
+  const approval = classifyEpic({
+    signals: ['approve'],
+    values: liveValues({ planningDocuments: ['plan.md', 'spec.md', 'prototype-header.html'] }),
+  });
+  expect(approval.detail).toBe('A prototype, a spec and a plan.');
+});
+
+it('repeats the end-of-chain epic sentence when it is stuck for another reason', () => {
+  const headline = classifyEpic({
+    signals: ['nobody'],
+    atEpic: 'BX-42',
+    values: liveValues({
+      target: 'BX-42',
+      targetTitle: 'Deployment gate',
+      targetProject: 'BX',
+      targetSentence: 'The release failed. Production still runs the version before it.',
+      stuckOther: true,
+    }),
+  });
+  expect(headline.text).toBe("Can't start: it needs BX-42 Deployment gate (BX).");
+  expect(headline.detail).toBe('The release failed. Production still runs the version before it.');
+});
 
 // The approved prototype-epic-header.html v3 is the independent wording oracle.
 // Each row is verdict | sentence | second line | button, copied from its strip.

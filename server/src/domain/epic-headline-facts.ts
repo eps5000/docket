@@ -86,6 +86,7 @@ export interface HeadlineFact {
   canceledAt: string | null;
   canceledReason: string | null;
   releaseStepsLeft: number;
+  acceptedInReview: boolean;
 }
 
 export interface HeadlineFactBatch {
@@ -295,13 +296,16 @@ export function readHeadlineFacts(
     ).map((project) => [project.key, project.name] as const),
   );
   const canceled = new Map<string, { at: string; reason: string | null }>();
-  for (const event of db.sqlite
-    .prepare(
-      `SELECT item_id, at, json_extract(data, '$.reason') AS reason FROM events
+  const canceledIds = ids.filter((id) => items.get(id)?.status === 'canceled');
+  for (const event of (canceledIds.length
+    ? db.sqlite
+        .prepare(
+          `SELECT item_id, at, json_extract(data, '$.reason') AS reason FROM events
      WHERE type = 'item.status_changed' AND json_extract(data, '$.status.new') = 'canceled'
        AND item_id IN (SELECT value FROM json_each(?)) ORDER BY seq DESC`,
-    )
-    .all(wanted) as { item_id: string; at: string; reason: string | null }[]) {
+        )
+        .all(JSON.stringify(canceledIds))
+    : []) as { item_id: string; at: string; reason: string | null }[]) {
     if (!canceled.has(event.item_id)) canceled.set(event.item_id, event);
   }
   const releaseStepsLeft = new Map(
@@ -314,6 +318,15 @@ export function readHeadlineFacts(
         )
         .all(wanted) as { item_id: string; n: number }[]
     ).map((row) => [row.item_id, row.n]),
+  );
+  const acceptedInReview = new Set(
+    (
+      db.sqlite
+        .prepare(
+          'SELECT DISTINCT epic_id FROM release_promotions WHERE epic_id IN (SELECT value FROM json_each(?))',
+        )
+        .all(wanted) as { epic_id: string }[]
+    ).map((row) => row.epic_id),
   );
   const facts = new Map<string, HeadlineFact>();
   for (const id of ids) {
@@ -343,6 +356,7 @@ export function readHeadlineFacts(
       canceledAt: canceled.get(id)?.at ?? null,
       canceledReason: canceled.get(id)?.reason ?? null,
       releaseStepsLeft: releaseStepsLeft.get(id) ?? 0,
+      acceptedInReview: acceptedInReview.has(id),
     });
   }
   return { facts, edges, index, titles };

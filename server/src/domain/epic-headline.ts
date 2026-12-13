@@ -12,25 +12,25 @@ type State = (typeof EPIC_HEADLINE_STATES)[number];
 const RULE_GROUPS = [
   ['done', 'canceled'],
   ['projpause'],
-  ['many', 'pick', 'planq', 'approve', 'gaps', 'tq', 'review', 'stale', 'accepted', 'goahead'],
+  ['pick', 'many', 'approve', 'planq', 'gaps', 'tq', 'review', 'stale', 'accepted', 'goahead'],
   ['gf215'],
   ['failed', 'cancelled', 'loop'],
   ['nobody'],
-  ['quiet', 'alone', 'lastcheck'],
-  ['gf215b', 'asked', 'waits', 'paused'],
+  ['quiet', 'lastcheck', 'alone'],
+  ['gf215b', 'waits', 'asked', 'paused'],
   [
     'planning',
     'tickets',
-    'unshaped',
-    'building',
-    'checks',
-    'bugs',
     'fixing',
     'golive',
+    'checks',
+    'bugs',
+    'unshaped',
+    'building',
     'probs',
     'later',
   ],
-  ['idea', 'ready', 'hand'],
+  ['ready', 'hand', 'idea'],
 ] as const satisfies readonly (readonly State[])[];
 
 export const HEADLINE_ORDER = RULE_GROUPS.map((group) => group[0]);

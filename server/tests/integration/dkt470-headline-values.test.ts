@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import type { EpicRollup, EpicRollupRow } from '@docket/shared';
+import { epicHeadlines } from '../../src/domain/epic-headline-read.js';
 import { addProject, declareNone, forceStatus, startDomain, type Domain } from '../us1-helpers.js';
 
 let d: Domain;
@@ -64,15 +66,23 @@ describe('DKT-538 record-specific headline values', () => {
     forceStatus(d, last, 'progress');
     link(last, middle, 'end');
     link(middle, first, 'middle');
-    d.sql.prepare('UPDATE items SET owner_steps = ? WHERE id = ?').run(
-      JSON.stringify([{ kind: 'release_review', target: 'production', text: 'Release it.', source: 'declared' }]),
-      last,
-    );
+    d.sql
+      .prepare('UPDATE items SET owner_steps = ? WHERE id = ?')
+      .run(
+        JSON.stringify([
+          { kind: 'release_review', target: 'production', text: 'Release it.', source: 'declared' },
+        ]),
+        last,
+      );
     const now = d.clock.now().toISOString();
-    d.sql.prepare('INSERT INTO questions (id,item_id,text,asked_by,created_at,updated_at) VALUES (?,?,?,?,?,?)')
+    d.sql
+      .prepare(
+        'INSERT INTO questions (id,item_id,text,asked_by,created_at,updated_at) VALUES (?,?,?,?,?,?)',
+      )
       .run('q_chain', last, `Release ${last} to production?`, 'fixture', now, now);
     expect(headline(first)).toMatchObject({
-      state: 'gf215', at_epic: last,
+      state: 'gf215',
+      at_epic: last,
       text: `Can't start until you release ${last}.`,
       detail: `${last} is built and needs your go-ahead for production.`,
     });
@@ -81,7 +91,14 @@ describe('DKT-538 record-specific headline values', () => {
   it('keeps the title and project on a cross-project dependency', () => {
     addProject(d, 'BX');
     const holder = d.write(d.agent('codex', { label: 'fixture-producer' }), (w, s) =>
-      s.items.create(w, { project: 'BX', type: 'Epic', title: 'Foreign foundation', priority: 2, status: 'planning', acceptance: ['Built'] }),
+      s.items.create(w, {
+        project: 'BX',
+        type: 'Epic',
+        title: 'Foreign foundation',
+        priority: 2,
+        status: 'planning',
+        acceptance: ['Built'],
+      }),
     ).id;
     declareNone(d, holder);
     forceStatus(d, holder, 'ready');
@@ -98,7 +115,10 @@ describe('DKT-538 record-specific headline values', () => {
       s.runs.claim(w, { id, agent_label: 'fixture-asker' }),
     ).run_id;
     const now = d.clock.now().toISOString();
-    d.sql.prepare('INSERT INTO questions (id,item_id,text,asked_by,run_id,created_at,updated_at,answer,answered_at) VALUES (?,?,?,?,?,?,?,?,?)')
+    d.sql
+      .prepare(
+        'INSERT INTO questions (id,item_id,text,asked_by,run_id,created_at,updated_at,answer,answered_at) VALUES (?,?,?,?,?,?,?,?,?)',
+      )
       .run('q_run_bound', id, 'Which route?', 'fixture-asker', run, now, now, 'The first', now);
     d.sql.prepare("UPDATE runs SET state = 'finished' WHERE id = ?").run(run);
     const successor = ticket(id);
@@ -118,7 +138,7 @@ describe('DKT-538 record-specific headline values', () => {
     );
     expect(headline(id).state).not.toBe('building');
     const newTicket = ticket(id);
-    d.sql.prepare('UPDATE items SET acceptance = ? WHERE id = ?').run('[]', newTicket);
+    forceStatus(d, newTicket, 'planning');
     expect(headline(id).state).not.toBe('unshaped');
   });
 
@@ -138,12 +158,60 @@ describe('DKT-538 record-specific headline values', () => {
     const quiet = epic('Silent agent');
     const quietChild = ticket(quiet);
     forceStatus(d, quiet, 'progress');
-    const run = d.write(d.agent('codex', { label: 'fixture-silent' }), (w, s) =>
+    d.write(d.agent('codex', { label: 'fixture-silent' }), (w, s) =>
       s.runs.claim(w, { id: quietChild, agent_label: 'fixture-silent' }),
-    ).run_id;
+    );
     const old = new Date(d.clock.now().getTime() - 60 * 60_000).toISOString();
-    d.sql.prepare('UPDATE runs SET last_signal_at = ?, lease_expires_at = ? WHERE id = ?').run(old, old, run);
+    d.sql
+      .prepare('UPDATE runs SET last_signal_at = ?, lease_expires_at = ? WHERE item_id IN (?, ?)')
+      .run(old, old, quiet, quietChild);
     expect(headline(quiet).state).toBe('quiet');
+    expect(headline(quiet).action).toMatchObject({
+      label: 'Hand over',
+      href: `/items/${quiet}?tab=activity`,
+    });
+  });
+
+  it('counts grouped owner steps and gives a due step a button', () => {
+    const id = epic('Owner steps');
+    const first = ticket(id);
+    const second = ticket(id);
+    const rows = [first, second].map((item_id): EpicRollupRow => ({
+      kind: 'owner_step',
+      item_id,
+      item_title: 'A task',
+      text: 'Choose the route.',
+      action_label: 'View ticket',
+      action_href: `/items/${item_id}`,
+      when: 'now',
+    }));
+    const rollup: EpicRollup = {
+      rows,
+      counts: {
+        question: 0,
+        packet: 0,
+        owner_step: 2,
+        known_gap: 0,
+        problem: 0,
+        outside_blocker: 0,
+        partial_exit: 0,
+      },
+    };
+    const result = epicHeadlines(d.read(), [id], {
+      config: d.server.runtime.config,
+      existing: new Map([[id, { rollup }]]),
+    }).get(id)!;
+    expect(result.owner_rows).toHaveLength(1);
+    expect(result.owner_rows[0]?.tickets).toBe(2);
+    expect(result.verdict).toBe('needs_you');
+    expect(result.text).toBe('1 thing needs you.');
+    expect(result.action?.href).toBe(result.owner_rows[0]?.action.href);
+  });
+
+  it('sends action destinations for an idea and a paused project', () => {
+    const id = epic('Planning idea');
+    forceStatus(d, id, 'inbox');
+    expect(headline(id).action).toMatchObject({ label: 'Start planning', href: `/items/${id}` });
   });
 
   it.each([
@@ -208,7 +276,7 @@ describe('DKT-538 record-specific headline values', () => {
     expect(headline(pinned).state).toBe('hand');
   });
 
-  it('uses the last-check state when only finished tickets have lingering runs', () => {
+  it('shows the production update when finished tickets wait for the owner', () => {
     const id = epic('Release check');
     const child = ticket(id);
     d.write(d.agent('codex', { label: 'fixture-builder' }), (w, s) =>
@@ -229,9 +297,9 @@ describe('DKT-538 record-specific headline values', () => {
       id,
     );
     const result = headline(id);
-    expect(result.state).toBe('lastcheck');
-    expect(result.text).toBe('Built, but nobody is doing the last production check.');
-    expect(result.detail).toBe('');
+    expect(result.state).toBe('accepted');
+    expect(result.text).toBe('Built and checked. Update production to put it live.');
+    expect(result.action?.href).toBe('/settings');
   });
 
   it('shows a quiet holder from its actual last signal', () => {

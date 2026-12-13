@@ -311,6 +311,7 @@ export interface EpicHeadlineValues {
   projectNote: string | null;
   target: string | null;
   targetTitle: string | null;
+  targetProject: string | null;
   targetSentence: string | null;
   targets: readonly string[];
   doneTickets: number;
@@ -336,10 +337,12 @@ export interface EpicHeadlineValues {
   quietAt: string | null;
   pausedOn: string | null;
   productionAt: string | null;
+  acceptedInReview: boolean;
   releaseAlso: readonly string[];
   allBugsHeld: boolean;
   hasWait: boolean;
   needsOther: boolean;
+  stuckOther: boolean;
   hasAgent: boolean;
 }
 
@@ -354,7 +357,11 @@ const day = (at: string | null) =>
 const elapsed = (at: string | null, now: string) => {
   if (!at || Number.isNaN(Date.parse(at))) return null;
   const minutes = Math.max(0, Math.floor((Date.parse(now) - Date.parse(at)) / 60_000));
-  return minutes < 60 ? count(minutes, 'minute') : count(Math.floor(minutes / 60), 'hour');
+  return minutes < 60
+    ? count(minutes, 'minute')
+    : minutes < 48 * 60
+      ? count(Math.floor(minutes / 60), 'hour')
+      : count(Math.floor(minutes / (24 * 60)), 'day');
 };
 const sentence = (text: string) => (text.endsWith('.') || text.endsWith('?') ? text : `${text}.`);
 
@@ -369,7 +376,7 @@ export function epicHeadlineWords(state: EpicHeadlineState, v: EpicHeadlineValue
     ...(action ? { action } : {}),
   });
   const target = v.target ?? '';
-  const targetName = v.targetTitle ? `${target} ${v.targetTitle}` : target;
+  const targetName = `${target}${v.targetTitle ? ` ${v.targetTitle}` : ''}${v.targetProject ? ` (${v.targetProject})` : ''}`;
   const when = day(v.closedAt);
   const notice = elapsed(v.noticeAt, v.now);
   const active = v.activeTickets;
@@ -413,17 +420,27 @@ export function epicHeadlineWords(state: EpicHeadlineState, v: EpicHeadlineValue
         'Choose',
       );
     case 'many':
-      return base(`${count(v.ownerThings, 'thing')} ${verb(v.ownerThings, 'needs', 'need')} you.`);
-    case 'approve': {
-      const names = v.planningDocuments.map((name) =>
-        /prototype/i.test(name)
-          ? 'a prototype'
-          : /spec/i.test(name)
-            ? 'a spec'
-            : /plan/i.test(name)
-              ? 'a plan'
-              : name,
+      return base(
+        `${count(v.ownerThings, 'thing')} ${verb(v.ownerThings, 'needs', 'need')} you.`,
+        '',
+        'Open task',
       );
+    case 'approve': {
+      const names = [...v.planningDocuments]
+        .sort(
+          (a, b) =>
+            (/(prototype)/i.test(a) ? 0 : /spec/i.test(a) ? 1 : /plan/i.test(a) ? 2 : 3) -
+            (/(prototype)/i.test(b) ? 0 : /spec/i.test(b) ? 1 : /plan/i.test(b) ? 2 : 3),
+        )
+        .map((name) =>
+          /prototype/i.test(name)
+            ? 'a prototype'
+            : /spec/i.test(name)
+              ? 'a spec'
+              : /plan/i.test(name)
+                ? 'a plan'
+                : name,
+        );
       const list =
         names.length < 2
           ? (names[0] ?? '')
@@ -450,15 +467,17 @@ export function epicHeadlineWords(state: EpicHeadlineState, v: EpicHeadlineValue
       );
     case 'tq':
       return v.question && !v.ticketQuestions
-        ? base('It needs your answer.', `“${v.question}”`)
+        ? base('It needs your answer.', `“${v.question}”`, 'Answer')
         : v.openPoints && !v.ticketQuestions
           ? base(
               `${count(v.openPoints, 'open point')} ${verb(v.openPoints, 'needs', 'need')} your yes.`,
               prototype.detail,
+              'Review',
             )
           : base(
               `${count(v.ticketQuestions, 'ticket')} ${verb(v.ticketQuestions, 'needs', 'need')} your answer.`,
               prototype.detail,
+              'Answer',
             );
     case 'review':
     case 'stale': {
@@ -477,7 +496,9 @@ export function epicHeadlineWords(state: EpicHeadlineState, v: EpicHeadlineValue
     }
     case 'accepted':
       return base(
-        prototype.text,
+        v.acceptedInReview
+          ? prototype.text
+          : 'Built and checked. Update production to put it live.',
         day(v.productionAt) ? `Production still runs the version from ${day(v.productionAt)}.` : '',
         'Open Update',
       );
@@ -497,12 +518,12 @@ export function epicHeadlineWords(state: EpicHeadlineState, v: EpicHeadlineValue
     case 'gf215': {
       if (v.needsOther)
         return base(
-          `Can't start: ${target} needs you first.`,
+          `Can't start: ${targetName} needs you first.`,
           v.targetSentence ?? '',
           `Answer on ${target}`,
         );
       const n = v.targets.length;
-      const names = v.targets.join(' and ');
+      const names = n === 1 ? targetName : v.targets.join(' and ');
       return base(
         `Can't start until you release ${n === 2 ? 'two finished epics' : names}.`,
         `${names} ${verb(n, 'is built and needs', 'are built and need')} your go-ahead for production.${n > 1 ? ' One answer covers both.' : ''}`,
@@ -527,8 +548,14 @@ export function epicHeadlineWords(state: EpicHeadlineState, v: EpicHeadlineValue
       );
     case 'nobody':
       return base(
-        `Can't start: it needs ${target}, and no agent is working on that.`,
-        notice ? `The coordinator was told ${notice} ago.` : '',
+        v.stuckOther
+          ? `Can't start: it needs ${targetName}.`
+          : `Can't start: it needs ${target}, and no agent is working on that.`,
+        v.stuckOther
+          ? (v.targetSentence ?? '')
+          : notice
+            ? `The coordinator was told ${notice} ago.`
+            : '',
         `Open ${target}`,
       );
     case 'quiet':

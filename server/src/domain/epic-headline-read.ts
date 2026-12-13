@@ -37,6 +37,7 @@ function chainValues(
     projectNote: null,
     target: null,
     targetTitle: null,
+    targetProject: null,
     targetSentence: null,
     targets: [],
     doneTickets: 0,
@@ -62,10 +63,12 @@ function chainValues(
     quietAt: null,
     pausedOn: null,
     productionAt: null,
+    acceptedInReview: false,
     releaseAlso: [],
     allBugsHeld: false,
     hasWait: true,
     needsOther: false,
+    stuckOther: false,
     hasAgent: false,
     ...overrides,
   };
@@ -80,7 +83,13 @@ function releaseStep(fact: HeadlineFact): boolean {
   }
 }
 
-function localHeadline(fact: HeadlineFact, waitingCount: number, hasWait: boolean): EpicHeadline {
+function localHeadline(
+  fact: HeadlineFact,
+  waitingCount: number,
+  hasWait: boolean,
+  ownerRowCount: number,
+  firstOwnerAction?: string,
+): EpicHeadline {
   const { item, workflowState: state, rollup } = fact;
   const questions = fact.questions.filter((q) => !q.answered_at);
   const question = questions.find((q) => q.item_id === item.id);
@@ -95,6 +104,11 @@ function localHeadline(fact: HeadlineFact, waitingCount: number, hasWait: boolea
       ['open', 'needs_input', 'parked'].includes(run.state) &&
       !['done', 'canceled'].includes(run.item_status) &&
       (run.lease_expires_at === null || run.lease_expires_at > fact.now),
+  );
+  const holdingRuns = fact.runs.filter(
+    (run) =>
+      ['open', 'needs_input', 'parked', 'interrupted'].includes(run.state) &&
+      !['done', 'canceled'].includes(run.item_status),
   );
   const active = activeRuns.length > 0;
   const started =
@@ -112,7 +126,7 @@ function localHeadline(fact: HeadlineFact, waitingCount: number, hasWait: boolea
   );
   if (question) ownerKinds.add('question');
   const ownerThings =
-    rollup.rows.filter((row) => row.when !== 'coming' && ownerKinds.has(row.kind)).length +
+    ownerRowCount +
     (question && !rollup.rows.some((row) => row.kind === 'question' && row.item_id === item.id)
       ? 1
       : 0);
@@ -132,7 +146,7 @@ function localHeadline(fact: HeadlineFact, waitingCount: number, hasWait: boolea
   const noticeAt =
     fact.problems.find((problem) => problem.kind === 'stalled_chain' && problem.item_id === item.id)
       ?.observed_at ?? null;
-  const staleRuns = activeRuns.filter(
+  const staleRuns = holdingRuns.filter(
     (run) =>
       run.state !== 'parked' &&
       Date.parse(fact.now) - Date.parse(run.last_signal_at) >= fact.staleAfterMs,
@@ -157,6 +171,7 @@ function localHeadline(fact: HeadlineFact, waitingCount: number, hasWait: boolea
     projectNote: fact.pause?.reason ?? null,
     target: null,
     targetTitle: null,
+    targetProject: null,
     targetSentence: null,
     targets: [],
     doneTickets: tickets.filter((ticket) => ticket.status === 'done').length,
@@ -186,6 +201,7 @@ function localHeadline(fact: HeadlineFact, waitingCount: number, hasWait: boolea
     quietAt: staleRuns.length ? staleRuns.map((run) => run.last_signal_at).sort()[0]! : null,
     pausedOn,
     productionAt: null,
+    acceptedInReview: fact.acceptedInReview,
     releaseAlso: coveringQuestion
       ? [...new Set(coveringQuestion.text.match(/[A-Za-z][A-Za-z0-9]*-\d+/g) ?? [])].filter(
           (id) => id !== item.id,
@@ -196,19 +212,20 @@ function localHeadline(fact: HeadlineFact, waitingCount: number, hasWait: boolea
     ),
     hasWait,
     needsOther: false,
+    stuckOther: false,
     hasAgent: active,
   };
   const signals: string[] = [];
   if (item.status === 'done') signals.push('done');
   if (item.status === 'canceled') signals.push('canceled');
   if (fact.pause) signals.push('projpause');
+  // A run-bound answer is routed by Docket. The headline cannot inspect live
+  // sessions, so it cannot prove the successor check's `lost` result for pick.
   if (
-    answered?.run_id &&
-    !activeRuns.some((run) => run.id === answered.run_id) &&
-    activeRuns.length > 0
+    (ownerKinds.size > 1 && ownerThings >= 2) ||
+    (ownerKinds.has('owner_step') && ownerThings > 0)
   )
-    signals.push('pick');
-  if (ownerKinds.size > 1 && ownerThings >= 2) signals.push('many');
+    signals.push('many');
   if (question)
     signals.push(releaseQuestion ? 'goahead' : approval ? 'approve' : !started ? 'planq' : 'tq');
   else if (ticketQuestions.length) signals.push('tq');
@@ -216,26 +233,26 @@ function localHeadline(fact: HeadlineFact, waitingCount: number, hasWait: boolea
   if (knownGaps) signals.push(started ? 'tq' : 'gaps');
   if (packet) signals.push(packet.stale ? 'stale' : 'review');
   if (fact.release.status === 'canceled' && item.status !== 'canceled') signals.push('failed');
-  if (fact.unshaped && item.status !== 'inbox' && active) signals.push('unshaped');
+  if (fact.unshaped && item.status !== 'inbox' && active && !started) signals.push('unshaped');
   if (pausedOn) signals.push('paused');
-  if (activeRuns.length && staleRuns.length === activeRuns.length) signals.push('quiet');
   if (
-    !active &&
-    !question &&
-    !packet &&
-    !hasWait &&
-    !fact.pause &&
-    item.status !== 'inbox' &&
-    item.status !== 'ready'
-  ) {
+    holdingRuns.length &&
+    staleRuns.length === holdingRuns.length &&
+    Date.parse(fact.now) - Date.parse(staleRuns[0]!.last_signal_at) < 24 * 60 * 60_000
+  )
+    signals.push('quiet');
+  if (!active && !question && !packet && !hasWait && !fact.pause && item.status !== 'inbox') {
     if (
       tickets.every((ticket) => ticket.status === 'done') &&
       (fact.releaseStepsLeft > 0 || releaseStep(fact))
     )
       signals.push('lastcheck');
     else if (
-      ['progress', 'review'].includes(item.status) ||
-      Date.parse(fact.now) - Date.parse(item.updated_at) >= 4 * 60 * 60_000
+      started ||
+      item.status === 'planning' ||
+      !!fact.stalled ||
+      (planningRequestOf(item) &&
+        Date.parse(fact.now) - Date.parse(planningRequestOf(item)!.at) >= 4 * 60 * 60_000)
     )
       signals.push('alone');
   }
@@ -244,7 +261,7 @@ function localHeadline(fact: HeadlineFact, waitingCount: number, hasWait: boolea
       if (item.status === 'inbox') signals.push('idea');
       break;
     case 'requested':
-      if (!active && item.status === 'planning') signals.push('asked');
+      if (!active && item.status === 'planning' && planningRequestOf(item)) signals.push('asked');
       break;
     case 'shaping':
       if (active) signals.push('planning');
@@ -274,24 +291,43 @@ function localHeadline(fact: HeadlineFact, waitingCount: number, hasWait: boolea
     case 'promote_failed':
       signals.push('failed');
       break;
-    case 'postmortem_pending':
-      signals.push('accepted');
-      break;
   }
+  if (state?.owner_step?.target === 'production_smoke' && !question && !relatedQuestion && !active)
+    signals.push('accepted');
   if (
     fact.release.open_bugs.length &&
     active &&
     tickets.filter((ticket) => ticket.type !== 'Bug').every((ticket) => ticket.status === 'done')
   )
     signals.push('bugs');
-  if (['progress', 'review'].includes(item.status) && active) signals.push('building');
+  if (
+    active &&
+    tickets.length > 0 &&
+    tickets.every((ticket) => ticket.status === 'done') &&
+    !fact.release.open_bugs.length
+  )
+    signals.push('checks');
+  if (
+    ['progress', 'review'].includes(item.status) &&
+    active &&
+    tickets.some((ticket) => ticket.status !== 'done')
+  )
+    signals.push('building');
   if (item.status === 'ready') signals.push(item.status_pin === 'ready' ? 'hand' : 'ready');
-  if (item.status === 'planning') signals.push(active ? 'planning' : 'asked');
+  if (item.status === 'planning' && active) signals.push('planning');
+  if (
+    item.status === 'planning' &&
+    !active &&
+    planningRequestOf(item) &&
+    Date.parse(fact.now) - Date.parse(planningRequestOf(item)!.at) < 4 * 60 * 60_000
+  )
+    signals.push('asked');
   if (item.status === 'inbox') signals.push('idea');
-  return classifyEpic({
+  const headline = classifyEpic({
     signals,
     status: item.status,
     activeAgent: active,
+    ordinaryWait: hasWait,
     ownerAsk:
       !!question || !!relatedQuestion || !!ticketQuestions.length || knownGaps > 0 || !!packet,
     actionHref: question
@@ -300,10 +336,25 @@ function localHeadline(fact: HeadlineFact, waitingCount: number, hasWait: boolea
         ? itemPath(relatedQuestion.item_id)
         : signals.includes('review')
           ? `/review/${encodeURIComponent(item.id)}`
-          : undefined,
+          : (firstOwnerAction ?? itemPath(item.id)),
     ...(relatedQuestion ? { atEpic: relatedQuestion.item_id } : {}),
     values,
   });
+  const href =
+    headline.state === 'idea' || headline.state === 'projpause'
+      ? itemPath(item.id)
+      : headline.state === 'review' || headline.state === 'stale'
+        ? `/review/${encodeURIComponent(item.id)}`
+        : headline.state === 'accepted'
+          ? '/settings'
+          : headline.state === 'failed'
+            ? `${itemPath(item.id)}?tab=release`
+            : headline.state === 'quiet' || headline.state === 'nobody'
+              ? `${itemPath(item.id)}?tab=activity`
+              : headline.state === 'gaps' || headline.state === 'many'
+                ? (firstOwnerAction ?? itemPath(item.id))
+                : headline.action?.href;
+  return headline.action && href ? { ...headline, action: { ...headline.action, href } } : headline;
 }
 
 function sharedReleaseQuestion(
@@ -380,7 +431,24 @@ export function epicHeadlines(
     resolving.add(id);
     const fact = facts.get(id)!;
     const upstream = blockers.get(id) ?? [];
-    const own = localHeadline(fact, dependents.get(id)?.length ?? 0, upstream.length > 0);
+    const waitingEpics = dependents.get(id) ?? [];
+    const rows = buildEpicHeadlineRows({
+      epicId: id,
+      rollup: fact.rollup,
+      problems: fact.problems,
+      waitingEpics,
+      packetByItem: fact.packetByItem,
+      urgencyByItem: new Map(
+        fact.rollup.rows.map((row) => [row.item_id, index.unblocks(row.item_id).length]),
+      ),
+    });
+    const own = localHeadline(
+      fact,
+      waitingEpics.length,
+      upstream.length > 0,
+      rows.owner_rows.length,
+      rows.owner_rows[0]?.action.href,
+    );
     let result = own;
     if (
       upstream.length &&
@@ -399,7 +467,8 @@ export function epicHeadlines(
       if (one || asked) {
         const holder = one ?? asked!.headline.at_epic ?? asked!.id;
         const group = one ? upstream : [holder];
-        const release = one !== null || asked?.headline.state === 'goahead';
+        const terminal = resolve(holder);
+        const release = one !== null || terminal.state === 'goahead';
         result = classifyEpic({
           signals: ['gf215'],
           atEpic: holder,
@@ -407,12 +476,22 @@ export function epicHeadlines(
           values: chainValues(fact, {
             target: holder,
             targets: group,
-            targetSentence: asked?.headline.text ?? null,
+            targetTitle:
+              facts.get(holder)?.item.project_key === fact.item.project_key
+                ? null
+                : (facts.get(holder)?.item.title ?? null),
+            targetProject:
+              facts.get(holder)?.item.project_key === fact.item.project_key
+                ? null
+                : (facts.get(holder)?.item.project_key ?? null),
+            targetSentence: terminal.text,
             needsOther: !release,
           }),
         });
       } else if (canceled || stuck) {
         const holder = canceled?.id ?? stuck!.headline.at_epic ?? stuck!.id;
+        const terminal = resolve(holder);
+        const target = facts.get(holder)!;
         const kind =
           canceled || stuck?.headline.state === 'cancelled'
             ? 'cancelled'
@@ -425,6 +504,12 @@ export function epicHeadlines(
           actionHref: kind === 'nobody' ? itemPath(holder) : undefined,
           values: chainValues(fact, {
             target: holder,
+            targetTitle:
+              target.item.project_key === fact.item.project_key ? null : target.item.title,
+            targetProject:
+              target.item.project_key === fact.item.project_key ? null : target.item.project_key,
+            targetSentence: terminal.text,
+            stuckOther: kind === 'nobody' && terminal.state !== 'alone',
             noticeAt:
               facts
                 .get(holder)
@@ -449,22 +534,13 @@ export function epicHeadlines(
           values: chainValues(fact, {
             target: holder,
             targetTitle: target.item.title,
-            targetSentence: resolved[0]!.headline.text,
+            targetProject:
+              target.item.project_key === fact.item.project_key ? null : target.item.project_key,
+            targetSentence: resolve(holder).text,
           }),
         });
       }
     }
-    const waitingEpics = dependents.get(id) ?? [];
-    const rows = buildEpicHeadlineRows({
-      epicId: id,
-      rollup: fact.rollup,
-      problems: fact.problems,
-      waitingEpics,
-      packetByItem: fact.packetByItem,
-      urgencyByItem: new Map(
-        fact.rollup.rows.map((row) => [row.item_id, index.unblocks(row.item_id).length]),
-      ),
-    });
     result = {
       ...result,
       owner_rows: rows.owner_rows,
