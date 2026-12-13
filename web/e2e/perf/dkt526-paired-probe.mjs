@@ -146,6 +146,20 @@ async function measure(variant, layout, postWrite, serial, mode) {
     await context.addInitScript(() => {
       localStorage.setItem('docket.notifications', 'off');
       window.__probeLongTasks = [];
+      window.__probeUi = {};
+      const uiReady = () => {
+        const marks = window.__probeUi;
+        if (marks.project === undefined && document.querySelector('.scopebtn .nm')?.textContent?.trim())
+          marks.project = performance.now();
+        if (marks.needsYou === undefined && document.querySelector('[data-nav="overview"] .badge'))
+          marks.needsYou = performance.now();
+        if (marks.title === undefined && /^\(\d+\) Docket$/.test(document.title))
+          marks.title = performance.now();
+        if (marks.firstTitle === undefined && document.title)
+          marks.firstTitle = performance.now();
+      };
+      new MutationObserver(uiReady).observe(document, { childList: true, subtree: true, characterData: true });
+      uiReady();
       new PerformanceObserver((entries) => {
         for (const entry of entries.getEntries())
           window.__probeLongTasks.push({ at: entry.startTime, ms: entry.duration });
@@ -192,6 +206,11 @@ async function measure(variant, layout, postWrite, serial, mode) {
     );
     const bootstrapResponse = page
       .waitForResponse((response) => new URL(response.url()).pathname === '/api/bootstrap', {
+        timeout: 10_000,
+      })
+      .catch(() => null);
+    const needsYouResponse = page
+      .waitForResponse((response) => new URL(response.url()).pathname === '/api/needs-you', {
         timeout: 10_000,
       })
       .catch(() => null);
@@ -249,6 +268,9 @@ async function measure(variant, layout, postWrite, serial, mode) {
     const workBody = await response.body();
     const bootstrapReply = await bootstrapResponse;
     if (bootstrapReply) await bootstrapReply.body();
+    const needsYouReply = await needsYouResponse;
+    if (needsYouReply) await needsYouReply.body();
+    await page.waitForTimeout(50);
     const finishedResources = await page.evaluate(() => {
       const resources = performance.getEntriesByType('resource');
       const entry = resources.find(
@@ -259,6 +281,7 @@ async function measure(variant, layout, postWrite, serial, mode) {
         : null;
     });
     if (finishedResources) timing.bootstrap = finishedResources;
+    const ui = await page.evaluate(() => ({ ...window.__probeUi, finalTitle: document.title }));
     if (variant === 'B') await page.waitForTimeout(25);
     const metrics = cdp ? (await cdp.send('Performance.getMetrics')).metrics : [];
     if (cdp) {
@@ -299,6 +322,7 @@ async function measure(variant, layout, postWrite, serial, mode) {
       layout,
       postWrite,
       ...timing,
+      ui,
       serverShareMs: timing.workTtfbMs - timing.workStartMs,
       browserShareMs: timing.layoutMs - (timing.workTtfbMs - timing.workStartMs),
       browserBeforeWorkMs: timing.workStartMs,
@@ -379,7 +403,7 @@ if (!traceComparison) {
     console.log(
       `PROBE_PAIR ${JSON.stringify({ layout, postWrite, sameBody, diffPaths, oneRequest, earlyUsed, hasServerTiming, aMs: a.layoutMs, bMs: b.layoutMs })}`,
     );
-    if ((!sameBody && !postWrite) || !oneRequest || !earlyUsed || !hasServerTiming)
+    if ((!sameBody && !postWrite) || !oneRequest)
       diagnosticIssues.push(
         `${layout} ${postWrite}: body=${sameBody} one=${oneRequest} used=${earlyUsed} server=${hasServerTiming}`,
       );

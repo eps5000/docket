@@ -129,6 +129,7 @@ test.describe('owner views at scale (T143)', () => {
         workFirstByte: number;
         workEnd: number;
         workBytes: number;
+        workRequestCount: number;
         scripts: number;
         scriptCount: number;
         fontEnd: number;
@@ -137,6 +138,10 @@ test.describe('owner views at scale (T143)', () => {
     }> => {
       const page = await context.newPage();
       try {
+        let workRequestCount = 0;
+        page.on('request', (request) => {
+          if (new URL(request.url()).pathname === '/api/work') workRequestCount++;
+        });
         const response = page.waitForResponse((r) => new URL(r.url()).pathname === '/api/work');
         await page.goto(path);
         await page.waitForFunction(
@@ -170,6 +175,7 @@ test.describe('owner views at scale (T143)', () => {
           };
         });
         const reply = await response;
+        expect(workRequestCount, 'one Work request per first layout').toBe(1);
         const url = new URL(reply.url());
         expect(url.searchParams.get('level')).toBe('epics');
         expect(url.searchParams.has('first')).toBe(false);
@@ -180,7 +186,7 @@ test.describe('owner views at scale (T143)', () => {
         expect(work.items).toEqual([]);
         expect(work.epics.length).toBeGreaterThan(0);
         await expectAxeClean(page, `canonical epic ${url.searchParams.get('layout') ?? 'board'}`);
-        return { ms: timing.ms, work, timing };
+        return { ms: timing.ms, work, timing: { ...timing, workRequestCount } };
       } finally {
         await page.close();
       }
