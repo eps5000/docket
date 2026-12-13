@@ -1,4 +1,5 @@
 import { afterEach, expect, it } from 'vitest';
+import { askForm } from '../helpers.js';
 import { evaluate } from '../../src/domain/workflow/engine.js';
 import { expectOk, startHarness, type ContractHarness } from './harness.js';
 
@@ -74,6 +75,61 @@ it('routes an older release-phase question and accounts for every seeded open ow
     }).substatus,
   ).toBe('release_checks');
 
+  const runlessEpic = (
+    expectOk(
+      await h.call('create_item', {
+        project: 'RCP',
+        type: 'Epic',
+        title: 'Runless child question epic',
+        status: 'planning',
+        outcome_md: 'Choose the child ticket scope.',
+        acceptance: ['The scope is decided.'],
+      }),
+    ).structured.item as { id: string }
+  ).id;
+  const runlessChild = (
+    expectOk(
+      await h.call('create_item', {
+        project: 'RCP',
+        type: 'Implementation',
+        title: 'Child asking before a run',
+        epic: runlessEpic,
+        status: 'planning',
+        outcome_md: 'Implement the selected scope.',
+        acceptance: ['The selected scope works.'],
+        shared: 'none',
+      }),
+    ).structured.item as { id: string }
+  ).id;
+  const standalone = (
+    expectOk(
+      await h.call('create_item', {
+        project: 'RCP',
+        type: 'Bug',
+        title: 'Standalone asking before a run',
+        status: 'planning',
+        outcome_md: 'Fix the selected behavior.',
+        acceptance: ['The behavior is fixed.'],
+        shared: 'none',
+      }),
+    ).structured.item as { id: string }
+  ).id;
+  const runlessQuestions: string[] = [];
+  for (const id of [runlessChild, standalone]) {
+    runlessQuestions.push(
+      String(
+        expectOk(await h.call('ask_owner', { id, ...askForm(`Which path should ${id} use?`) }))
+          .structured.question_id,
+      ),
+    );
+  }
+  for (const id of runlessQuestions) {
+    const question = sql.prepare('SELECT run_id FROM questions WHERE id = ?').get(id) as {
+      run_id: string | null;
+    };
+    expect(question.run_id).toBeNull();
+  }
+
   const response = await h.server.request('/api/needs-you?scope=all');
   expect(response.status).toBe(200);
   const page = (await response.json()) as {
@@ -90,6 +146,20 @@ it('routes an older release-phase question and accounts for every seeded open ow
     expect.objectContaining({ kind: 'question', question_id, older: true }),
   );
   expect(page.owner_actions.some((row) => row.sources.includes(question_id))).toBe(true);
+  for (const id of runlessQuestions) {
+    expect(page.for_you_now).toContainEqual(
+      expect.objectContaining({ kind: 'question', question_id: id }),
+    );
+    expect(page.owner_actions.some((row) => row.sources.includes(id))).toBe(true);
+  }
+
+  const projectPage = (await (
+    await h.server.request('/api/needs-you?scope=RCP')
+  ).json()) as typeof page;
+  const digest = expectOk(await h.call('get_digest', { project: 'RCP' })).structured as {
+    owner: { total: number };
+  };
+  expect(digest.owner.total).toBe(projectPage.owner_actions.length);
 
   const openQuestions = sql
     .prepare(
