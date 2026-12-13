@@ -53,7 +53,7 @@ setInterval(() => {
     load_p99_ms: l.percentile(99) / 1e6, load_p999_ms: l.percentile(99.9) / 1e6, load_p95_ms: l.percentile(95) / 1e6,
     cpu_pct: (cpu.user + cpu.system) / (Number(now - at) / 1000) * 100 }) + '\\n');
   w.reset(); prior = process.cpuUsage(); at = now;
-}, ${args.boot ? 100 : 1000}).unref();
+}, ${args.boot || args.overlap ? 100 : 1000}).unref();
 `,
 );
 async function timed(path, options = {}, timeout = 20000) {
@@ -172,6 +172,24 @@ try {
     const ticks = readFileSync(lagFile, 'utf8').trim().split('\n').map((s) => JSON.parse(s));
     const top = (list) => Math.round(Math.max(0, ...list.map((s) => s.max_ms)) * 10) / 10;
     console.log(JSON.stringify({ label: args.label, boot: true, listen_ms: listened - startedAt, pre: top(ticks.filter((s) => s.at <= listened + 100)), post: top(ticks.filter((s) => s.at > listened + 100)) }));
+  } else if (args.overlap) {
+    // Does a read already in progress when the burst arrives turn it into one event-loop turn?
+    await pause(3000);
+    await burst();
+    const lag = { alone: [], overlapped: [] };
+    for (let k = 0; k < Number(args.overlap) * 2; k++) {
+      await pause(2500);
+      const mode = k % 2 ? 'overlapped' : 'alone';
+      const from = Date.now();
+      const poll = mode === 'overlapped' ? timed('/api/needs-you?scope=all') : null;
+      if (poll) await pause(10);
+      await burst();
+      await poll;
+      await pause(300);
+      const ticks = readFileSync(lagFile, 'utf8').trim().split('\n').map((s) => JSON.parse(s)).filter((s) => s.at >= from);
+      lag[mode].push(Math.round(Math.max(...ticks.map((s) => s.max_ms))));
+    }
+    console.log(JSON.stringify({ label: args.label, ...lag }));
   } else if (args.micro) {
     await pause(3000);
     console.log(JSON.stringify({ label: args.label, ...(await micro(Number(args.micro))) }));
