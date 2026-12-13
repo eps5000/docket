@@ -365,6 +365,14 @@ test('worker execute permission allows no locations in its cwd but refuses paths
   );
   assert.equal(
     workerMachines.workerPermission(
+      { toolCall: { kind: 'execute', rawInput: { cwd: join(tmpdir(), 'outside') }, locations: [{ path: h.root }] } },
+      h.root,
+      h.root,
+    ),
+    false,
+  );
+  assert.equal(
+    workerMachines.workerPermission(
       { toolCall: { kind: 'execute', locations: [] } },
       h.root,
       h.root,

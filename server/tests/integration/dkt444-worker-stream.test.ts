@@ -72,3 +72,74 @@ it('worker bridge keeps a live Docket stream while its session claims a lead', a
     tmp.cleanup();
   }
 });
+
+it('a chat bridge can close and reopen a held run without a competing stream', async () => {
+  const socket = createServer().listen(0, '127.0.0.1');
+  await once(socket, 'listening');
+  const port = (socket.address() as AddressInfo).port;
+  await new Promise<void>((done) => socket.close(() => done()));
+  const url = `http://127.0.0.1:${port}`;
+  const server = createTestServer({ env: { DOCKET_ALLOWED_HOSTS: `127.0.0.1:${port}`, DOCKET_TEXT_ONLY_CLIENTS: '', DOCKET_ENGINE_WRITES: 'build' }, log: () => {} });
+  insertProject(server.runtime.db, 'RCP');
+  insertItem(server.runtime.db, { id: 'RCP-445', status: 'ready' });
+  const http = serve({ fetch: server.app.fetch, hostname: '127.0.0.1', port });
+  const tmp = tempDir('dkt444-chat-reopen-');
+  const script = join(tmp.dir, 'docket-mcp.cjs');
+  writeFileSync(script, mcpClientScript());
+  const module = await import(pathToFileURL(resolve('..', 'tools', 'docket-chats', 'lib', 'bridge.mjs')).href);
+  const factory = module.createBridge({ bridgePath: script, home: tmp.dir, baseUrl: url });
+  const children: ReturnType<typeof spawn>[] = [];
+  const open = async () => {
+    const bridge = await factory.open({ scope: 'advisor', project_key: 'RCP' });
+    const child = spawn(bridge.mcpServer.command, bridge.mcpServer.args, {
+      env: { ...process.env, ...Object.fromEntries(bridge.mcpServer.env.map((entry: { name: string; value: string }) => [entry.name, entry.value])), DOCKET_TOKEN: server.runtime.secrets.agentToken(), DOCKET_RESUME_DIR: join(tmp.dir, 'private') },
+      stdio: ['pipe', 'pipe', 'ignore'],
+    });
+    children.push(child);
+    let buffer = '';
+    let next = 0;
+    const pending = new Map<number, (value: any) => void>();
+    child.stdout.on('data', (chunk: Buffer) => {
+      buffer += chunk.toString();
+      while (buffer.includes('\n')) {
+        const index = buffer.indexOf('\n');
+        const line = buffer.slice(0, index);
+        buffer = buffer.slice(index + 1);
+        const reply = JSON.parse(line);
+        pending.get(reply.id)?.(reply);
+        pending.delete(reply.id);
+      }
+    });
+    const call = (method: string, params = {}) => new Promise<any>((done, reject) => {
+      const id = ++next;
+      pending.set(id, done);
+      child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n');
+      setTimeout(() => reject(new Error('Chat bridge did not reply')), 5000).unref();
+    });
+    await call('initialize');
+    await bridge.ready();
+    return { bridge, call };
+  };
+  try {
+    const first = await open();
+    const claimed = await first.call('tools/call', { name: 'claim_lead', arguments: { id: 'RCP-445', agent_label: 'chat-worker' } });
+    const runId = claimed.result?.structuredContent?.run_id;
+    expect(runId).toMatch(/^run_/);
+    await first.bridge.close();
+    const second = await open();
+    const beat = await second.call('tools/call', { name: 'heartbeat', arguments: { run_id: runId } });
+    expect(beat.result?.isError).not.toBe(true);
+    expect(beat.error).toBeUndefined();
+    const release = await second.call('tools/call', { name: 'release_lead', arguments: { id: 'RCP-445', run_id: runId } });
+    expect(release.result?.isError).not.toBe(true);
+    await second.bridge.close();
+  } finally {
+    for (const child of children) {
+      child.stdin.end();
+      if (child.exitCode === null) await once(child, 'exit');
+    }
+    await new Promise<void>((done) => http.close(() => done()));
+    await server.cleanup();
+    tmp.cleanup();
+  }
+});
