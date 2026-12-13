@@ -41,6 +41,8 @@ writeFileSync(
   preload,
   `const { appendFileSync } = require('node:fs');
 const { monitorEventLoopDelay } = require('node:perf_hooks');
+const net = require('node:net'); const listen = net.Server.prototype.listen;
+net.Server.prototype.listen = function (...a) { this.once('listening', () => appendFileSync(${JSON.stringify(lagFile + '.listen')}, String(Date.now()))); return listen.apply(this, a); };
 const w = monitorEventLoopDelay({ resolution: 10 }); w.enable();
 const l = monitorEventLoopDelay({ resolution: 10 }); l.enable();
 process.on('SIGUSR2', () => l.reset());
@@ -51,7 +53,7 @@ setInterval(() => {
     load_p99_ms: l.percentile(99) / 1e6, load_p999_ms: l.percentile(99.9) / 1e6, load_p95_ms: l.percentile(95) / 1e6,
     cpu_pct: (cpu.user + cpu.system) / (Number(now - at) / 1000) * 100 }) + '\\n');
   w.reset(); prior = process.cpuUsage(); at = now;
-}, 1000).unref();
+}, ${args.boot ? 100 : 1000}).unref();
 `,
 );
 async function timed(path, options = {}, timeout = 20000) {
@@ -163,7 +165,14 @@ try {
     await pause(200);
   }
   const healthyAt = Date.now();
-  if (args.micro) {
+  if (args.boot) {
+    // Boot only: the longest block before the server listens (nobody is waiting) and in the 3 s after.
+    await pause(3000);
+    const listened = Number(readFileSync(`${lagFile}.listen`, 'utf8'));
+    const ticks = readFileSync(lagFile, 'utf8').trim().split('\n').map((s) => JSON.parse(s));
+    const top = (list) => Math.round(Math.max(0, ...list.map((s) => s.max_ms)) * 10) / 10;
+    console.log(JSON.stringify({ label: args.label, boot: true, listen_ms: listened - startedAt, pre: top(ticks.filter((s) => s.at <= listened + 100)), post: top(ticks.filter((s) => s.at > listened + 100)) }));
+  } else if (args.micro) {
     await pause(3000);
     console.log(JSON.stringify({ label: args.label, ...(await micro(Number(args.micro))) }));
   } else {
@@ -177,7 +186,7 @@ try {
   ];
   const t0 = performance.now();
   const bursts = [];
-  for (let s = 0; s < seconds * 1000; s += 90_000) {
+  for (let s = 0; s < seconds * 1000; s += Number(args.every ?? 90) * 1000) {
     await pause(Math.max(0, s - (performance.now() - t0)));
     bursts.push(await burst());
   }
@@ -199,7 +208,8 @@ try {
     cpu_avg: r1(load.reduce((x, s) => x + s.cpu_pct, 0) / load.length),
     needs_p50: r1(pct(needs.map((n) => n.ms), 0.5)), needs_p95: r1(pct(needs.map((n) => n.ms), 0.95)), needs_fail: needs.filter((n) => !n.ok).length,
     health_max: r1(Math.max(...health.map((h) => h.ms))), health_fail: health.filter((h) => !h.ok).length,
-    bursts: bursts.map((b) => ({ s: Math.round((b.at - healthyAt) / 1000), ms: b.ms, path: b.path, failed: b.failed })),
+    ...(args.every ? { burst_max: bursts.map((b) => Math.round(Math.max(...load.filter((s) => s.at >= b.at && s.at <= b.at + b.ms + 1000).map((s) => s.max_ms), 0))) } : {}),
+    bursts: args.every ? undefined : bursts.map((b) => ({ s: Math.round((b.at - healthyAt) / 1000), ms: b.ms, path: b.path, failed: b.failed })),
   }));
   }
 } finally {
