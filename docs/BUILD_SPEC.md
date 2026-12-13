@@ -403,7 +403,7 @@ H10.
   - png, jpg, gif, webp, and svg (served as `<img>`, never inline);
   - mp4 and webm: `<video controls>`;
   - pdf: browser viewer in a sandboxed iframe;
-  - html planning prototypes: fetch the stored bytes as text and render them in an iframe with an empty sandbox, without script or same-origin privilege; the content endpoint still serves them as attachments;
+  - html planning prototypes: fetch the stored bytes as text and render them through `iframe srcdoc` with exactly `sandbox="allow-scripts"`. The frame has an opaque origin, so it cannot read Docket cookies, storage or parent DOM. A frame CSP permits inline scripts, styles and embedded images but blocks network connections, forms and nested frames; the hosting page's `frame-src` and `child-src` permit only `blob:` destinations, so a prototype cannot navigate its frame to Docket's API or an outside URL. PDF previews use fetched blob URLs to remain available under that parent policy. The content endpoint still serves HTML as an attachment with its own sandboxing CSP;
   - anything else: download only.
 - Responses set `Content-Disposition` and `X-Content-Type-Options: nosniff`.
 

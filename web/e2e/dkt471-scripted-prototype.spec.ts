@@ -95,6 +95,7 @@ test('script-built prototype renders without reaching the Docket origin', async 
     form: 'attempted',
   });
   await frame.getByRole('link', { name: 'Navigate frame to API' }).click();
+  await page.waitForTimeout(250);
   await expect
     .poll(() => page.frames().some((candidate) => candidate.url().includes('dkt471-frame-api')))
     .toBe(false);
@@ -106,8 +107,53 @@ test('script-built prototype renders without reaching the Docket origin', async 
     reloadedFrame.getByRole('heading', { name: 'Built by prototype script' }),
   ).toBeVisible();
   await reloadedFrame.getByRole('link', { name: 'Leave prototype frame' }).click();
+  await page.waitForTimeout(250);
   await expect
     .poll(() => page.frames().some((candidate) => candidate.url().includes('dkt471-outside')))
     .toBe(false);
   expect(forbiddenRequests).toEqual([]);
+});
+
+test('PDF preview still loads through a blob URL', async ({ agent, ownerPage: page }) => {
+  const stream = 'BT /F1 24 Tf 40 140 Td (PDF preview works) Tj ET';
+  const objects = [
+    '<</Type /Catalog /Pages 2 0 R>>',
+    '<</Type /Pages /Kids [3 0 R] /Count 1>>',
+    '<</Type /Page /Parent 2 0 R /MediaBox [0 0 300 200] /Resources <</Font <</F1 4 0 R>>>> /Contents 5 0 R>>',
+    '<</Type /Font /Subtype /Type1 /BaseFont /Helvetica>>',
+    `<</Length ${Buffer.byteLength(stream)}>>\nstream\n${stream}\nendstream`,
+  ];
+  let pdf = '%PDF-1.4\n';
+  const offsets = [0];
+  for (const [index, object] of objects.entries()) {
+    offsets.push(Buffer.byteLength(pdf));
+    pdf += `${index + 1} 0 obj\n${object}\nendobj\n`;
+  }
+  const xref = Buffer.byteLength(pdf);
+  pdf += `xref\n0 ${offsets.length}\n0000000000 65535 f \n`;
+  pdf += offsets
+    .slice(1)
+    .map((offset) => `${String(offset).padStart(10, '0')} 00000 n \n`)
+    .join('');
+  pdf += `trailer\n<</Size ${offsets.length} /Root 1 0 R>>\nstartxref\n${xref}\n%%EOF\n`;
+  const stored = await agent.call('put_document', {
+    item_id: 'RCP-21',
+    name: 'prototype-companion.pdf',
+    kind: 'planning',
+    content_base64: Buffer.from(pdf).toString('base64'),
+  });
+  expect(stored.isError, stored.text).toBe(false);
+  const versionId = stored.structured.document_version_id as string;
+  await page.goto(`/documents/${versionId}/view?name=prototype-companion.pdf`);
+  const iframe = page.locator('iframe[title="prototype-companion.pdf preview"]');
+  await expect(iframe).toHaveAttribute('sandbox', '');
+  await expect(iframe).toHaveAttribute('src', /^blob:/);
+  const loaded = await iframe.evaluate(async (element: HTMLIFrameElement) => {
+    const response = await fetch(element.src);
+    return {
+      type: response.headers.get('content-type'),
+      prefix: (await response.text()).slice(0, 8),
+    };
+  });
+  expect(loaded).toEqual({ type: 'application/pdf', prefix: '%PDF-1.4' });
 });
