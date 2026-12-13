@@ -1,7 +1,7 @@
 /** DKT-402: read-only production waits, never a status or release-gate writer. */
 import { createHash } from 'node:crypto';
 import type { Db } from '../db/client.js';
-import { APP_VERSION } from '../version.js';
+import { APP_COMMIT, APP_VERSION } from '../version.js';
 import { productionUpdateMode } from './workflow-switches.js';
 import { evaluateFacts } from './workflow/engine.js';
 import { computeFacts } from './workflow/facts.js';
@@ -25,27 +25,40 @@ const DOCKET_REPO = 'eps5000/docket';
 const DEFER_TITLE = 'Production update deferred: ';
 export const productionDeferTitle = (revision: string) => `${DEFER_TITLE}${revision}`;
 
-/** The +g short SHA must identify exactly one merged default-branch PR in Docket's repo. */
-export function runningDocketRevision(db: Db, version = APP_VERSION) {
+/** A +g SHA identifies one PR; a tagged image uses its exact release commit. */
+export function runningDocketRevision(db: Db, version = APP_VERSION, releaseCommit = APP_COMMIT) {
   const short = /\+g([0-9a-f]{7,40})$/i.exec(version)?.[1]?.toLowerCase();
-  if (!short)
+  const exact =
+    !short && releaseCommit && /^[0-9a-f]{40}$/i.test(releaseCommit)
+      ? releaseCommit.toLowerCase()
+      : null;
+  if (!short && !exact)
     return {
       revision: null,
       merged_at: null,
-      reason: 'Unknown running revision: no +g SHA in APP_VERSION.',
+      reason:
+        'Unknown running revision: no +g SHA in APP_VERSION or valid release manifest commit.',
     };
   const rows = db.sqlite
     .prepare(
       `SELECT merged_sha, merged_at FROM github_prs
     WHERE lower(repo) = ? AND state = 'merged' AND merged_at IS NOT NULL
-      AND base_branch = default_branch AND lower(merged_sha) LIKE ?`,
+      AND base_branch = default_branch AND lower(merged_sha) ${short ? 'LIKE' : '='} ?
+    ORDER BY julianday(merged_at) DESC`,
     )
-    .all(DOCKET_REPO, `${short}%`) as { merged_sha: string; merged_at: string }[];
-  if (rows.length !== 1)
+    .all(DOCKET_REPO, short ? `${short}%` : exact) as { merged_sha: string; merged_at: string }[];
+  if (short && rows.length !== 1)
     return {
       revision: null,
       merged_at: null,
       reason: 'Unknown running revision: SHA does not uniquely match a merged Docket PR.',
+    };
+  if (!short && rows.length === 0)
+    return {
+      revision: null,
+      merged_at: null,
+      reason:
+        'Unknown running revision: release commit is not a merged Docket PR commit; Docket cannot determine its PR ancestry.',
     };
   if (!Number.isFinite(Date.parse(rows[0]!.merged_at)))
     return {
@@ -66,6 +79,7 @@ export function productionPending(
   scope: string,
   version = APP_VERSION,
   now = new Date().toISOString(),
+  releaseCommit = APP_COMMIT,
 ) {
   const projects = db.sqlite
     .prepare(
@@ -76,7 +90,8 @@ export function productionPending(
     .all(scope, scope) as { key: string; repo: string | null }[];
   const ownerProjects = projects.filter((p) => productionUpdateMode(db, p.key) === 'owner');
   const docketOwners = ownerProjects.filter((p) => p.repo === DOCKET_REPO);
-  const docket = docketOwners.length === 1 ? runningDocketRevision(db, version) : null;
+  const docket =
+    docketOwners.length === 1 ? runningDocketRevision(db, version, releaseCommit) : null;
   const groups: ProductionProject[] = [];
   for (const project of ownerProjects) {
     if (project.repo === DOCKET_REPO && (docketOwners.length !== 1 || !docket?.revision)) continue;
