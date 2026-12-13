@@ -1,0 +1,172 @@
+/* DKT-491: the approved one-strip layout, using only kit tokens. */
+.tl .epic-headline {
+  min-width: 0;
+}
+.tl .epic-headline-strip {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel);
+  min-width: 0;
+}
+.tl .epic-headline-verdict {
+  flex: none;
+  white-space: nowrap;
+}
+.tl .epic-headline-copy {
+  flex: 1;
+  min-width: 0;
+}
+.tl .epic-headline-sentence {
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.tl .epic-headline-page .epic-headline-sentence {
+  font-size: 15px;
+  font-weight: 650;
+  line-height: 1.35;
+}
+.tl .epic-headline-detail {
+  color: var(--ink-3);
+  margin-top: 3px;
+}
+.tl .epic-headline-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  flex: none;
+}
+.tl .epic-headline-owner-list {
+  margin-top: 8px;
+}
+.tl .epic-headline-owner-list ul,
+.tl .epic-headline-count-panel ul {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.tl .epic-headline-owner-list li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--line);
+}
+.tl .epic-headline-owner-text {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.tl .epic-headline-owner-list .btn {
+  flex: none;
+}
+.tl .epic-headline-owner-list > button {
+  margin-top: 4px;
+}
+.tl .epic-headline-counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  margin-top: 8px;
+  color: var(--ink-3);
+  font-size: 12px;
+}
+.tl .epic-headline-count-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 28px;
+  padding: 2px 0;
+  border: 0;
+  background: none;
+  color: var(--ink-2);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.tl .epic-headline-count-button[aria-expanded='true'] .ic {
+  transform: rotate(180deg);
+}
+.tl .epic-headline-count-panel {
+  padding: 4px 0 6px;
+  color: var(--ink-2);
+}
+.tl .epic-headline-count-panel li {
+  margin: 3px 0;
+  overflow-wrap: anywhere;
+}
+.tl .epic-headline-count-panel a {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.tl .epic-headline-tile,
+.tl .epic-headline-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+}
+.tl .epic-headline-tile {
+  flex-direction: column;
+}
+.tl .epic-headline-tile .epic-headline-sentence {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+  line-height: 1.4;
+}
+.tl .epic-headline-tile .epic-headline-sentence:focus {
+  display: block;
+  -webkit-line-clamp: unset;
+  line-clamp: unset;
+  overflow: visible;
+}
+.tl .epic-headline-row .epic-headline-verdict {
+  margin-top: 1px;
+}
+@media (max-width: 680px) {
+  .tl .epic-headline-strip {
+    flex-wrap: wrap;
+  }
+  .tl .epic-headline-copy {
+    flex-basis: calc(100% - 130px);
+  }
+  .tl .epic-headline-actions {
+    flex-basis: 100%;
+  }
+}
+.tl.epic-headline-demo {
+  margin-top: 12px;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--bg);
+}
+.tl .epic-headline-example > h3 {
+  margin: 3px 0 6px;
+  color: var(--ink);
+  font-size: 19px;
+  font-weight: 650;
+  text-transform: none;
+  letter-spacing: normal;
+}
+.tl .epic-headline-example > .epic-headline {
+  margin-top: 10px;
+}
+.tl .epic-headline-demo-small {
+  display: grid;
+  grid-template-columns: 280px minmax(0, 1fr);
+  gap: 16px;
+  margin-top: 16px;
+}
+.tl .epic-headline-demo-small > * {
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+}
