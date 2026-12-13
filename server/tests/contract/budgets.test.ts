@@ -8,7 +8,8 @@
  * claim_lead → get_context (US5, tasks.md T112).
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { syncBundledFiles } from '../../src/jobs/bundled.js';
+import { SYSTEM_ACTOR } from '../../src/domain/write.js';
+import { DEFAULT_BUNDLED_ROOT, readBundledFiles, syncBundledFiles } from '../../src/jobs/bundled.js';
 import {
   PRODUCT_RESULT_MODES,
   expectOk,
@@ -169,7 +170,22 @@ describe('reads', () => {
     // 820 -> 880 allows 1,056. Each listing line is a key, version and hash
     // (about 25 tokens), so trimming reference text can't reduce it
     // (docs/decisions/DKT-399.md).
-    syncBundledFiles(h.server.runtime);
+    const { files: shipped, problems } = readBundledFiles(DEFAULT_BUNDLED_ROOT);
+    expect(problems).toEqual([]);
+    h.server.runtime.write.run(
+      {
+        actor: SYSTEM_ACTOR,
+        operation: 'agentFiles.syncBundled',
+        args: { keys: [...shipped.map((f) => f.key), 'skill:docket-worker--budget-fixture'] },
+      },
+      (w) =>
+        h.server.runtime.services.agentFiles.syncBundled(w, {
+          files: [
+            ...shipped,
+            { key: 'skill:docket-worker--budget-fixture', content: '# Budget fixture\n' },
+          ],
+        }),
+    );
     const r = expectOk(await h.call('get_agent_files', { project: 'RCP' }));
     const files = r.structured.files as { content: string | null }[];
     expect(files.length).toBeGreaterThanOrEqual(7);
