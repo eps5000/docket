@@ -2146,7 +2146,12 @@ export function createViewsService(
   /** Agent problems agents are still handling: in their grace period, with a lead (decision 37). */
   const handledByAgents = (p: Problem) => p.explanation?.who === 'agent' && !p.reached_you;
 
-  function needsYou(r: ReadContext, scope: Scope, workflowStates = true): NeedsYouResponse {
+  function needsYou(
+    r: ReadContext,
+    scope: Scope,
+    workflowStates = true,
+    advisory = true,
+  ): NeedsYouResponse {
     const { s, runs, deferred, shared, all } = problemSet(r, scope, undefined, true);
     const outside =
       scope === 'all'
@@ -2280,11 +2285,9 @@ export function createViewsService(
     const states = workflowStates ? new Map([...planningStates, ...otherStates]) : new Map();
     // DKT-301: the one advisory suggestion for this scope, from the S2 selector. It is
     // read after routing and added last, so it can never enter an owner action or a count.
-    const next_to_start = readRoadmap(
-      r,
-      { project: scope, limit: 1, candidate_limit: 1 },
-      deps.config,
-    ).next_to_start;
+    const next_to_start = advisory
+      ? readRoadmap(r, { project: scope, limit: 1, candidate_limit: 1 }, deps.config).next_to_start
+      : undefined;
     const production = productionPending(r.db, scope, APP_VERSION, r.now);
     const productionActions: NonNullable<NeedsYouResponse['owner_actions']> =
       production.projects.map((group) => ({
@@ -2335,7 +2338,7 @@ export function createViewsService(
       problems: view.problems.filter((problem) => problem.kind !== 'stalled_chain'),
       agent_problems: view.agent_problems?.filter((problem) => problem.kind !== 'stalled_chain'),
       acknowledged: view.acknowledged?.filter((problem) => problem.kind !== 'stalled_chain'),
-      next_to_start,
+      ...(advisory ? { next_to_start } : {}),
       owner_actions: [
         ...(routed.owner_actions ?? []).map((row) => ({
           ...row,
@@ -2461,7 +2464,10 @@ export function createViewsService(
         brief_by: l.brief_by,
         brief_at: l.brief_at,
       }));
-      const view = needsYou(r, 'all');
+      // Counts come from the same owner routing as Needs You. Its advisory
+      // roadmap suggestion and page-only workflow decorations do not affect
+      // the badge, so bootstrap skips them on the first page load.
+      const view = needsYou(r, 'all', false, false);
       return {
         server_version: APP_VERSION,
         web_bundle_id: readWebBundleId(),
