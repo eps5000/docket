@@ -1,5 +1,6 @@
 // Temporary DKT-526 hosted comparison. One fresh fixture copy, server, and
 // Chromium process per layout; no Work request is made before the navigation.
+/* global window, location, document, MutationObserver */
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import os from 'node:os';
@@ -63,9 +64,20 @@ async function ownerWrite() {
   const before = await fetch(`${origin}/api/items/PXF-1`);
   if (!before.ok) throw Error(`Read before owner write: ${before.status}`);
   const { item } = await before.json();
+  const csrfCookie = before.headers
+    .getSetCookie()
+    .find((cookie) => cookie.startsWith('docket_csrf'))
+    ?.split(';')[0];
+  if (!csrfCookie) throw Error('Owner read did not issue a CSRF cookie');
+  const csrf = decodeURIComponent(csrfCookie.slice(csrfCookie.indexOf('=') + 1));
   const response = await fetch(`${origin}/api/items/PXF-1`, {
     method: 'PATCH',
-    headers: { 'content-type': 'application/json', origin, 'x-docket-csrf': '' },
+    headers: {
+      'content-type': 'application/json',
+      origin,
+      cookie: csrfCookie,
+      'x-docket-csrf': csrf,
+    },
     body: JSON.stringify({ expected_version: item.version, title: `${item.title} (probe write)` }),
   });
   if (!response.ok) throw Error(`Owner write: ${response.status} ${await response.text()}`);
@@ -197,6 +209,11 @@ async function measure(variant, layout, postWrite, serial) {
       layout,
       postWrite,
       ...timing,
+      serverShareMs: timing.workTtfbMs - timing.workStartMs,
+      browserShareMs: timing.layoutMs - (timing.workTtfbMs - timing.workStartMs),
+      browserBeforeWorkMs: timing.workStartMs,
+      browserAfterWorkMs: timing.layoutMs - timing.workEndMs,
+      workTransferMs: timing.workEndMs - timing.workTtfbMs,
       workStatus: response.status(),
       workBodyBytes: workBody.length,
       bundleTraceMs: traceTimings,

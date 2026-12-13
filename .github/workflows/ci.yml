@@ -434,9 +434,9 @@ jobs:
       matrix:
         include:
           - variant: A
-            sha: cc8ed032a97b0672b7ac8fc7a4d5aa004f83eb24
+            sha: 1f063c58abc48f9677c606df7b5db808f41aa7b8
           - variant: B
-            sha: b64c34bdf772dc7c3cbc7d8f4c04dd71acf7d8aa
+            sha: 69b4e8e720e3b5efba4a6f2d3a6e67ea5680e1c3
     steps:
       - uses: actions/checkout@v5
         with:
