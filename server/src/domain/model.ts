@@ -31,6 +31,8 @@ import type { BlockState } from './contracts.js';
 import type { Actor } from './write.js';
 import { needsShapingOf } from './shaping.js';
 import { typeFields } from './ticket-types.js';
+import { githubPrFactsUsable } from './sync.js';
+import { workflowPrFacts } from './workflow/facts.js';
 
 // ---- Actors ----
 
@@ -386,21 +388,70 @@ const blockIndexCache = new WeakMap<
   { changes: number; dataVersion: number; global?: BlockIndex; scoped: Map<string, BlockIndex> }
 >();
 
-/**
- * Everything blocked state depends on, read once: `blocks` links, item
- * statuses, project defaults, merged PRs and human review states.
- */
+/** DKT-409: an overlap sequence is a merge-order fence, not a Done dependency. */
+export function overlapSequenceWaitingFor(
+  db: Db,
+  blockerId: string,
+  status: Status | undefined,
+  now: string,
+): 'done' | 'merge' | null {
+  if (status === 'canceled' || !status) return 'done';
+  // A second open PR may still change the same shared part. The workflow PR
+  // evaluator resolves the latest report for each explicit link and fresh sync.
+  if (workflowPrFacts(db, blockerId, now).open) return 'merge';
+  // A stale open sync report still holds the fence until sync updates it.
+  if (
+    db.sqlite
+      .prepare(
+        "SELECT 1 FROM github_pr_links l JOIN github_prs p ON p.id = l.pr_id WHERE l.item_id = ? AND l.kind = 'primary' AND p.state = 'open' LIMIT 1",
+      )
+      .get(blockerId)
+  )
+    return 'merge';
+  if (status === 'done') {
+    const reported = db.sqlite
+      .prepare(
+        "SELECT 1 FROM artifacts WHERE item_id = ? AND kind = 'pr' AND lower(state) = 'merged' LIMIT 1",
+      )
+      .get(blockerId);
+    const synced = db.sqlite
+      .prepare(
+        "SELECT 1 FROM github_pr_links l JOIN github_prs p ON p.id = l.pr_id WHERE l.item_id = ? AND l.kind = 'primary' AND p.state = 'merged' LIMIT 1",
+      )
+      .get(blockerId);
+    return reported || synced ? null : 'merge';
+  }
+  // A reported artifact does not prove that main contains the change. The
+  // GitHub collector supplies merged_sha only for a default-branch main commit
+  // (including a resolved Mergify batch), and stale or off sync cannot clear early.
+  const candidates = db.sqlite
+    .prepare(
+      `SELECT p.repo FROM github_pr_links l
+       JOIN github_prs p ON p.id = l.pr_id
+       JOIN items i ON i.id = l.item_id
+       JOIN project_git g ON g.project_key = i.project_key AND lower(g.github_repo) = lower(p.repo)
+       WHERE l.item_id = ? AND l.kind = 'primary' AND p.state = 'merged'
+         AND p.base_branch = p.default_branch AND p.default_branch IS NOT NULL
+         AND p.merged_sha IS NOT NULL`,
+    )
+    .all(blockerId) as { repo: string }[];
+  return candidates.some(({ repo }) => githubPrFactsUsable(db, now, repo)) ? null : 'merge';
+}
+
+/** Shared blocker projection. Overlap merge evidence is checked at read time so expired sync cannot stay clear. */
 export class BlockIndex {
   private readonly items = new Map<string, ItemCore>();
   private readonly defaults = new Map<string, SatisfiedWhen>();
   private readonly merged = new Set<string>();
   private readonly review = new Map<string, { total: number; approved: number }>();
+  private readonly overlapSequenceLinks = new Set<string>();
   /** blocked item → its `blocks` links. */
   readonly blockers = new Map<string, LinkRow[]>();
   /** blocker → its `blocks` links. */
   readonly dependents = new Map<string, LinkRow[]>();
 
   constructor(db: Db, onlyItemId?: string) {
+    this.db = db;
     const changes = (db.sqlite.prepare('SELECT total_changes() AS n').get() as { n: number }).n;
     const dataVersion = db.sqlite.pragma('data_version', { simple: true }) as number;
     let cache = blockIndexCache.get(db);
@@ -455,6 +506,7 @@ export class BlockIndex {
       .all() as LinkRow[]) {
       this.addBlocker(link);
     }
+    this.loadOverlapSequenceLinks(db);
     // DKT-309: a global shared-part sequence may cross epics or projects. It is
     // a Docket-internal merged wait, never a human-authored cross-epic link.
     for (const link of this.globalPartWaits(db)) this.addBlocker(link);
@@ -498,6 +550,7 @@ export class BlockIndex {
     }));
     const global = this.globalPartWaits(db, itemId);
     for (const link of [...links, ...automatic, ...global]) this.addBlocker(link);
+    this.loadOverlapSequenceLinks(db, itemId);
     const ids = [...new Set([...links, ...automatic, ...global].map((link) => link.from_id))];
     const item = db.sqlite.prepare('SELECT id, project_key, status, type FROM items WHERE id = ?');
     const artifact = db.sqlite.prepare(
@@ -540,6 +593,20 @@ export class BlockIndex {
     }));
   }
 
+  private readonly db: Db;
+
+  private loadOverlapSequenceLinks(db: Db, itemId?: string): void {
+    const rows = db.sqlite
+      .prepare(
+        `SELECT id, link_id FROM part_overlaps
+         WHERE state = 'sequenced' AND
+           (link_id IS NOT NULL OR json_extract(evidence, '$.internal_wait') = 1)
+           ${itemId ? 'AND (item_a = ? OR item_b = ?)' : ''}`,
+      )
+      .all(...(itemId ? [itemId, itemId] : [])) as { id: string; link_id: string | null }[];
+    for (const row of rows) this.overlapSequenceLinks.add(row.link_id ?? `part-overlap:${row.id}`);
+  }
+
   private addBlocker(link: LinkRow): void {
     this.blockers.set(link.to_id, [...(this.blockers.get(link.to_id) ?? []), link]);
     this.dependents.set(link.from_id, [...(this.dependents.get(link.from_id) ?? []), link]);
@@ -571,6 +638,9 @@ export class BlockIndex {
   /** What an unresolved blocker waits for, or null when it is cleared. */
   waitingFor(link: LinkRow): 'done' | 'merge' | 'verification' | null {
     const status = this.items.get(link.from_id)?.status;
+    if (this.rule(link) === 'merged' && this.overlapSequenceLinks.has(link.id)) {
+      return overlapSequenceWaitingFor(this.db, link.from_id, status, new Date().toISOString());
+    }
     // A canceled blocker never clears (§5.2): it still waits to be done.
     if (status !== 'done') return 'done';
     const rule = this.rule(link);

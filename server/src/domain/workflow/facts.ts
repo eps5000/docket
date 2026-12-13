@@ -19,6 +19,7 @@ import {
 import { epicStartedAt, unclassifiedOf } from '../midflight.js';
 import {
   BlockIndex,
+  overlapSequenceWaitingFor,
   OPEN_STORED_SQL,
   activeLead,
   checkRows,
@@ -348,9 +349,18 @@ export function pageTicketFacts(
   }
   const blockerByItem = new Map<string, string>();
   if (rows.some((row) => row.has_link)) {
+    const overlapSequenceLinks = new Set(
+      (
+        db.sqlite
+          .prepare(
+            "SELECT link_id FROM part_overlaps WHERE state = 'sequenced' AND link_id IS NOT NULL",
+          )
+          .all() as { link_id: string }[]
+      ).map((row) => row.link_id),
+    );
     const links = db.sqlite
       .prepare(
-        `SELECT l.to_id, l.from_id, l.satisfied_when, target.status AS target_status,
+        `SELECT l.id, l.to_id, l.from_id, l.satisfied_when, target.status AS target_status,
           blocker.status AS blocker_status, project.default_satisfied_when AS default_rule,
           EXISTS (SELECT 1 FROM artifacts a WHERE a.item_id = l.from_id AND a.kind = 'pr' AND lower(a.state) = 'merged') AS artifact_merged,
           EXISTS (SELECT 1 FROM github_pr_links pl JOIN github_prs pr ON pr.id = pl.pr_id
@@ -365,6 +375,7 @@ export function pageTicketFacts(
          ORDER BY l.to_id, l.from_id, l.id`,
       )
       .all(JSON.stringify(ids)) as {
+      id: string;
       to_id: string;
       from_id: string;
       satisfied_when: string | null;
@@ -380,12 +391,46 @@ export function pageTicketFacts(
       if (!(OPEN_STATUSES as readonly string[]).includes(link.target_status)) continue;
       const rule = link.satisfied_when ?? link.default_rule ?? 'done';
       const unresolved =
-        link.blocker_status !== 'done' ||
-        (rule === 'merged' && !link.artifact_merged && !link.github_merged) ||
-        (rule === 'verified' &&
-          (link.review_total === 0 || link.review_approved < link.review_total));
+        rule === 'merged' && overlapSequenceLinks.has(link.id)
+          ? overlapSequenceWaitingFor(
+              db,
+              link.from_id,
+              link.blocker_status as ItemRow['status'],
+              now,
+            ) !== null
+          : link.blocker_status !== 'done' ||
+            (rule === 'merged' && !link.artifact_merged && !link.github_merged) ||
+            (rule === 'verified' &&
+              (link.review_total === 0 || link.review_approved < link.review_total));
       if (unresolved && !blockerByItem.has(link.to_id)) blockerByItem.set(link.to_id, link.from_id);
     }
+  }
+  // Cross-project overlaps without a legal link still impose an internal
+  // sequence. Keep page facts aligned with the scoped BlockIndex path.
+  const openTargets = new Set(
+    rows
+      .filter((row) => (OPEN_STATUSES as readonly string[]).includes(row.status))
+      .map((row) => row.id),
+  );
+  for (const wait of db.sqlite
+    .prepare(
+      `SELECT o.claimed_first AS from_id,
+         CASE WHEN o.claimed_first = o.item_a THEN o.item_b ELSE o.item_a END AS to_id,
+         blocker.status AS blocker_status
+       FROM part_overlaps o JOIN items blocker ON blocker.id = o.claimed_first
+       WHERE o.state = 'sequenced' AND o.link_id IS NULL
+         AND json_extract(o.evidence, '$.internal_wait') = 1
+         AND (o.item_a IN (SELECT value FROM json_each(?))
+           OR o.item_b IN (SELECT value FROM json_each(?)))`,
+    )
+    .all(JSON.stringify(ids), JSON.stringify(ids)) as {
+    from_id: string;
+    to_id: string;
+    blocker_status: ItemRow['status'];
+  }[]) {
+    if (!openTargets.has(wait.to_id) || blockerByItem.has(wait.to_id)) continue;
+    if (overlapSequenceWaitingFor(db, wait.from_id, wait.blocker_status, now) !== null)
+      blockerByItem.set(wait.to_id, wait.from_id);
   }
   const latestPackets = new Map<string, { id: string; state: 'open' | 'decided' | 'withdrawn' }>();
   const scopeResults = new Map<

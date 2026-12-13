@@ -866,6 +866,9 @@ function partsText(keys: string[]): string {
     : `${shown.slice(0, -1).join(', ')} and ${shown[shown.length - 1]!}`;
 }
 
+const sequenceWaitText = (first: string, other: string) =>
+  `${other} waits until ${first} has a linked PR confirmed merged to main and no other linked PR is open`;
+
 /** The registered parts an item declares, by key (a member counts as its part). */
 export function declaredKeys(db: Db, itemId: string): string[] {
   const rows = db.sqlite
@@ -1075,7 +1078,7 @@ function applyOutcome(
         outcome === 'parallel'
           ? `Docket runs ${first} and ${other} in parallel on ${partsText(parts)}: ${because}`
           : outcome === 'sequence'
-            ? `Docket runs ${first} then ${other} on ${partsText(parts)}: ${because}. ${other} waits until ${first} is merged`
+            ? `Docket runs ${first} then ${other} on ${partsText(parts)}: ${because}. ${sequenceWaitText(first, other)}`
             : reason !== 'setting'
               ? `${both}: you've been asked, because ${because}`
               : why === 'claim'
@@ -2479,7 +2482,7 @@ export function createSharedChangesService(deps: ServiceDeps): SharedChangesServ
             ...(row.evidence ? JSON.parse(row.evidence as string) : {}),
             internal_wait: true,
           };
-        summary = `You chose to run ${first} and ${other} one after the other: ${other} waits until ${first} is merged`;
+        summary = `You chose to run ${first} and ${other} one after the other: ${sequenceWaitText(first, other)}`;
       } else {
         set.state = 'compatible';
         set.note = input.note ?? null;
@@ -2558,7 +2561,7 @@ export function createSharedChangesService(deps: ServiceDeps): SharedChangesServ
       });
       const summary =
         input.decision === 'order'
-          ? `You overruled Docket: ${other} waits until ${first} is merged`
+          ? `You overruled Docket: ${sequenceWaitText(first, other)}`
           : `You overruled Docket: ${first} and ${other} run in parallel`;
       [first, other].forEach((id, i) => {
         w.event({

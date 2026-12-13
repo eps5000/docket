@@ -213,6 +213,30 @@ describe('satisfied_when: merged', () => {
     expect(block(b).waiting_for[a]).toBe('done');
   });
 
+  it('an overlap sequence falls back to Done plus a merged artifact when sync is off', () => {
+    const { a, b } = pair('merged');
+    const linkId = d.row<{ id: string }>(
+      "SELECT id FROM links WHERE from_id = ? AND to_id = ? AND type = 'blocks'",
+      a,
+      b,
+    ).id;
+    const [itemA, itemB] = [a, b].sort();
+    const now = d.clock.now().toISOString();
+    d.sql
+      .prepare(
+        `INSERT INTO part_overlaps (id, project_key, item_a, item_b, claimed_first, parts,
+           state, link_id, evidence, raised_at, decided_by, decided_at,
+           created_at, updated_at, version)
+         VALUES ('pov_merge_fallback', 'TST', ?, ?, ?, '["file:shared.ts"]', 'sequenced', ?,
+           '{}', ?, 'docket', ?, ?, ?, 1)`,
+      )
+      .run(itemA, itemB, a, linkId, now, now, now, now);
+    reportPr(a, 'merged');
+    expect(block(b).waiting_for[a]).toBe('merge');
+    d.sql.prepare("UPDATE items SET status = 'done' WHERE id = ?").run(a);
+    expect(block(b).blocked).toBe(false);
+  });
+
   it('the item view says what the blocker waits for', () => {
     const { a, b } = pair('merged');
     finish(a);
