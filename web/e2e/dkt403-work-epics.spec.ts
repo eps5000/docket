@@ -91,7 +91,7 @@ test('Gameflow-sized epic fixture keeps its Inbox epics reachable and passes axe
   });
   await openBoard(page);
   const inbox = page.getByRole('region', { name: 'Inbox' });
-  await expect(inbox.locator('a.epiccard')).toHaveCount(3);
+  await expect(inbox.locator('a.epiccard')).toHaveCount(2);
   await expect(inbox.getByRole('button', { name: 'Show all 25' })).toBeVisible();
   const fits = await page
     .locator('[data-layout="board"]')

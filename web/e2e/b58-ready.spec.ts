@@ -46,6 +46,11 @@ const chip = (page: Page, name: string) =>
 const chipCount = async (page: Page, name: string) =>
   Number.parseInt((await chip(page, name).locator('b').textContent()) ?? '', 10);
 
+async function expandEpicColumns(page: Page) {
+  const collapsed = page.locator('[data-layout="board"] button').filter({ hasText: /^Show all/ });
+  while (await collapsed.count()) await collapsed.first().click();
+}
+
 async function capture(page: Page, name: string) {
   if (!out) return;
   for (const size of SIZES) {
@@ -79,12 +84,16 @@ test('Work filters epic Startable and Waiting counts from the keyboard', async (
   await page.keyboard.press('Enter');
   await expect(page).toHaveURL(/quick=startable/);
   await expect(chip(page, 'Startable')).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('[data-card="epics"] h2')).toHaveText(`Epics · ${startable}`);
+  await expandEpicColumns(page);
   await expect(page.locator('[data-card="epics"] .epiccard')).toHaveCount(startable);
   await expectAxeClean(page, 'Work, Startable');
 
   await chip(page, 'Waiting').focus();
   await page.keyboard.press('Enter');
   await expect(page).toHaveURL(/quick=waiting/);
+  await expect(page.locator('[data-card="epics"] h2')).toHaveText(`Epics · ${waiting}`);
+  await expandEpicColumns(page);
   await expect(page.locator('[data-card="epics"] .epiccard')).toHaveCount(waiting);
   await expect(page.locator('[data-layout="board"] .epiccard').first()).toBeVisible();
   await expectAxeClean(page, 'Work, Waiting');
