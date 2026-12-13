@@ -52,6 +52,7 @@ export const PROBLEM_TITLES: Record<Problem['kind'], string> = {
   dispatch_resources: 'Completed dispatch has resources to reconcile',
   agent_files_drift: 'Agent files changed outside Docket',
   radar_conflict: 'Heading for a merge conflict',
+  append_only_bare: 'Append-only ledger needs a member',
   idle_ticket: 'In progress, but nobody is on it',
   workflow_missing: 'No Workflow notes',
   workflow_switch_unreadable: "A switch Docket can't read",

@@ -176,6 +176,7 @@ export const PROBLEM_KINDS = [
   'agent_files_drift',
   // Two in-flight branches heading for a merge conflict (owner decision 36; BUILD_SPEC §5.21; B39)
   'radar_conflict',
+  'append_only_bare',
   // A parked run's wait has no next step, or an owner decision nobody asked for (decision 45; B54)
   'wait_no_next_step',
   'wait_owner_unasked',

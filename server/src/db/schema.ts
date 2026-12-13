@@ -1733,6 +1733,8 @@ export const shared_parts = sqliteTable(
       .notNull()
       .default(sql`'[]'`),
     single_writer: integer('single_writer', { mode: 'boolean' }).notNull().default(false),
+    /** Append-only ledgers require a member in every declaration. */
+    append_only: integer('append_only', { mode: 'boolean' }).notNull().default(false),
     note: text('note'),
     /** `owner`, or the agent (`claude · orca-w3`). */
     created_by: text('created_by').notNull(),

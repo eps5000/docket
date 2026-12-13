@@ -120,6 +120,7 @@ import { waitKindsOf } from './wait-kind.js';
 import { epicSharedChangesOf, needsYouShared, sharedFlagsOf } from './shared-changes.js';
 import {
   ackCovers,
+  appendOnlyBareProblems,
   explain,
   latestResolutions,
   leadingItems,
@@ -2159,6 +2160,7 @@ export function createViewsService(
       ...own,
       ...stalledProblems,
       ...workflowProblems(r.db, s.inScope),
+      ...appendOnlyBareProblems(r.db, scope),
       ...promoteProblems(r.db, s.inScope),
     ];
     const runIds = [...new Set(all.map((p) => p.run_id).filter((id): id is string => !!id))];
