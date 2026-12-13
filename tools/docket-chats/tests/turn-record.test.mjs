@@ -136,6 +136,33 @@ test('a restarted agent cost counter starts a new baseline, without changing ear
     h.finishes.map((finish) => finish.cost_usd),
     [0.02, 0.02, 0.02],
   );
+  h.addTurn('ct_4');
+  runner = h.makeRunner();
+  await runner.runOnce();
+  await runner.close();
+  assert.deepEqual(
+    h.finishes.map((finish) => finish.cost_usd),
+    [0.02, 0.02, 0.02, 0.02],
+  );
+});
+
+test('a 15-minute idle close resumes with a reset cost counter', async (t) => {
+  const h = await harness(t);
+  h.addTurn('ct_1');
+  h.addTurn('ct_2');
+  const runner = h.makeRunner();
+  await runner.runOnce();
+  await runner.runOnce();
+  h.clock.time += 900_001;
+  await runner.closeIdle();
+  await writeFile(h.costFile, '0');
+  h.addTurn('ct_3');
+  await runner.runOnce();
+  await runner.close();
+  assert.deepEqual(
+    h.finishes.map((finish) => finish.cost_usd),
+    [0.02, 0.02, 0.02],
+  );
 });
 
 test('reported cached input is included in a turn token count', async (t) => {

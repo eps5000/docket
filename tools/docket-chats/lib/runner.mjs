@@ -30,10 +30,17 @@ function turnTokenCounts(result) {
   const reported = result?._meta?.usage ?? result?.usage;
   if (!reported || typeof reported !== 'object') return null;
   const input = reported.input_tokens ?? reported.inputTokens;
+  const cachedRead = reported.cached_read_tokens ?? reported.cachedReadTokens;
+  const cachedWrite = reported.cached_write_tokens ?? reported.cachedWriteTokens;
   const output = reported.output_tokens ?? reported.outputTokens;
   const counts = {};
-  if (Number.isSafeInteger(input) && input >= 0) counts.input_tokens = input;
-  if (Number.isSafeInteger(output) && output >= 0) counts.output_tokens = output;
+  const valid = (value) => Number.isSafeInteger(value) && value >= 0;
+  if (valid(input)) {
+    const total =
+      input + (valid(cachedRead) ? cachedRead : 0) + (valid(cachedWrite) ? cachedWrite : 0);
+    if (Number.isSafeInteger(total)) counts.input_tokens = total;
+  }
+  if (valid(output)) counts.output_tokens = output;
   return Object.keys(counts).length ? counts : null;
 }
 
@@ -244,6 +251,7 @@ export function createRunner(options) {
     let promptRequest;
     let usage = null;
     let sessionId = null;
+    let step = 'project_settings';
     function noteError(category) {
       turnError ??= category;
     }
@@ -366,6 +374,7 @@ export function createRunner(options) {
       if (error instanceof DocketError && error.code === 'retry_exhausted') abandon(error);
       outcome = 'failed';
       reason = 'Project chat settings could not be read';
+      noteError(step);
     }
     const order = [turn.agent, ...(Array.isArray(fallback) ? fallback : [])];
     let agentName = reason ? null : nextAgent(turn.agent, fallback, limitedAgents, clock.now());
@@ -379,6 +388,7 @@ export function createRunner(options) {
       try {
         const config =
           customAgents.get(`${turn.project_key}:${agentName}`) || agents.get(agentName);
+        step = 'agent_start';
         if (!config) throw new Error('Agent is not configured');
         const cwd = await worktree(turn);
         entry = active.get(turn.chat_id);
@@ -387,12 +397,14 @@ export function createRunner(options) {
           entry = null;
         }
         if (!entry) {
+          step = 'docket_connection';
           const bridge = await bridgeFactory.open(turn);
           const updates = { current: null };
           const policy = { access: turn.access === 'full' ? 'full' : 'read' };
           const tempDir = runnerTempRoot ? mkdtempSync(join(runnerTempRoot, 'agent-')) : null;
           let agent;
           try {
+            step = 'agent_start';
             agent = await startAgent(
               tempDir
                 ? {
@@ -444,6 +456,7 @@ export function createRunner(options) {
         if (previous && entry.agent.capabilities.sessionCapabilities?.resume) {
           sessionId = turn.agent_session_id;
           try {
+            step = 'session_resume';
             const resumed = await entry.agent.resumeSession({ sessionId, cwd, mcpServers });
             if (resumed.modes) sessionModes = resumed.modes;
           } catch {
@@ -455,10 +468,12 @@ export function createRunner(options) {
         if (!sessionId) {
           freshSession = true;
           try {
+            step = 'docket_seed';
             seed = await docket.seed(turn.chat_id);
           } catch (error) {
             if (!(error instanceof DocketError) || error.code !== 'not_found') throw error;
           }
+          step = 'session_new';
           const created = await entry.agent.newSession({ cwd, mcpServers });
           sessionId = created.sessionId;
           sessionModes = created.modes || null;
@@ -482,9 +497,11 @@ export function createRunner(options) {
         entry.normalModeId = normalModeId;
         const modeId = entry.policy.access === 'read' ? readOnlyMode(sessionModes) : normalModeId;
         if (modeId && entry.appliedModeId !== modeId) {
+          step = 'session_mode';
           await entry.agent.setMode(sessionId, modeId);
           entry.appliedModeId = modeId;
         }
+        step = 'docket_connection';
         await entry.bridge.ready?.();
         const sessionBody = {
           mcp_session_id: entry.bridge.sessionId,
@@ -557,6 +574,7 @@ export function createRunner(options) {
         stall();
         let result;
         try {
+          step = 'prompt';
           const aborted = new Promise((_, reject) => {
             abortPrompt = reject;
           });
@@ -588,13 +606,16 @@ export function createRunner(options) {
         const cost = usage?.cost;
         if (cost && cost.currency === 'USD') {
           const previousCost = sessionState[turn.chat_id]?.cost;
-          const delta = cost.amount - (previousCost?.currency === 'USD' ? previousCost.amount : 0);
-          if (delta >= 0) {
+          const rawDelta =
+            cost.amount - (previousCost?.currency === 'USD' ? previousCost.amount : 0);
+          const delta = rawDelta < 0 ? cost.amount : rawDelta;
+          if (Number.isFinite(delta) && delta >= 0) {
             usage = { ...usage, cost_usd: delta };
             sessionState[turn.chat_id].cost = cost;
             saveState();
           }
         }
+        step = 'hosted_runs';
         for (const runId of (await entry.bridge.hostedRuns?.()) || []) {
           hosted.set(runId, {
             runId,
@@ -675,7 +696,7 @@ export function createRunner(options) {
             kind: 'line',
             text: MANUAL_SWITCH_LINE,
           });
-        noteError(promptStalled ? 'prompt_stalled' : outcome);
+        noteError(promptStalled ? 'prompt_stalled' : step);
         if (entry && (promptStalled || !entry.agent.alive())) {
           await closeEntry(turn.chat_id, entry);
           entry = null;
@@ -702,7 +723,8 @@ export function createRunner(options) {
       await retry(() =>
         docket.finish(turn.id, {
           outcome,
-          ...(limited && { agent: limited.agent, reset_at: limited.reset_at }),
+          ...((limited || agentName) && { agent: limited?.agent ?? agentName }),
+          ...(limited && { reset_at: limited.reset_at }),
           ...(reason && { reason }),
           usage,
           cost_usd: usage?.cost_usd ?? null,
