@@ -74,6 +74,17 @@ test('a dispatch gateway forwards only its keyed MCP and wait calls and revokes 
   );
   assert.equal(seen[0].headers.authorization, 'Bearer run-credential');
   assert.equal(seen[0].headers['x-docket-gateway-key'], undefined);
+  const other = await gateway.open({ dispatchId: 'dp_other' });
+  const otherUrl = `http://127.0.0.1:${other.address.port}/mcp`;
+  assert.equal(
+    (await fetch(otherUrl, { headers: { 'x-docket-gateway-key': dispatch.key } })).status,
+    403,
+  );
+  assert.equal(
+    (await fetch(otherUrl, { headers: { 'x-docket-gateway-key': other.key } })).status,
+    202,
+  );
+  await other.close();
   await dispatch.close();
-  assert.equal((await call('/mcp', { 'x-docket-gateway-key': dispatch.key })).status, 403);
+  await assert.rejects(call('/mcp', { 'x-docket-gateway-key': dispatch.key }));
 });

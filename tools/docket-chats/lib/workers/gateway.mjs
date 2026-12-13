@@ -53,13 +53,10 @@ export function createGateway({ baseUrl }) {
     upstream.hash
   )
     throw new Error('Worker gateway needs a loopback Docket URL');
-  const keys = new Map();
-  let server;
-  let listening;
-  const handle = (incoming, outgoing) => {
+  const dispatches = new Map();
+  const handle = (entry, incoming, outgoing) => {
     const supplied = incoming.headers[keyHeader];
-    const authorized = [...keys.values()].some((key) => keyMatches(supplied, key));
-    if (!authorized || !allowed(incoming)) {
+    if (entry.closed || !keyMatches(supplied, entry.key) || !allowed(incoming)) {
       outgoing.writeHead(403).end();
       return;
     }
@@ -93,33 +90,39 @@ export function createGateway({ baseUrl }) {
     outgoing.on('close', () => forwarded.destroy());
     incoming.pipe(forwarded);
   };
+  const stop = async (entry) => {
+    if (entry.closed) return;
+    entry.closed = true;
+    dispatches.delete(entry.dispatchId);
+    entry.server.closeAllConnections();
+    await new Promise((resolve) => entry.server.close(resolve));
+  };
   return {
     async open({ dispatchId }) {
-      if (!/^dp_[A-Za-z0-9_]+$/.test(dispatchId) || keys.has(dispatchId))
+      if (!/^dp_[A-Za-z0-9_]+$/.test(dispatchId) || dispatches.has(dispatchId))
         throw new Error('Invalid or duplicate worker dispatch');
-      if (!server) {
-        server = createServer(handle);
-        server.listen(0, '127.0.0.1');
-        listening = once(server, 'listening');
+      const entry = {
+        dispatchId,
+        key: randomBytes(32).toString('base64url'),
+        closed: false,
+      };
+      entry.server = createServer((incoming, outgoing) => handle(entry, incoming, outgoing));
+      dispatches.set(dispatchId, entry);
+      entry.server.listen(0, '127.0.0.1');
+      try {
+        await once(entry.server, 'listening');
+      } catch (error) {
+        dispatches.delete(dispatchId);
+        throw error;
       }
-      await listening;
-      const key = randomBytes(32).toString('base64url');
-      keys.set(dispatchId, key);
       return {
-        address: { host: '127.0.0.1', port: server.address().port },
-        key,
-        async close() {
-          keys.delete(dispatchId);
-        },
+        address: { host: '127.0.0.1', port: entry.server.address().port },
+        key: entry.key,
+        close: () => stop(entry),
       };
     },
     async close() {
-      keys.clear();
-      if (server) {
-        await new Promise((resolve) => server.close(resolve));
-        server = null;
-        listening = null;
-      }
+      await Promise.all([...dispatches.values()].map(stop));
     },
   };
 }
