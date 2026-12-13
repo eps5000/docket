@@ -8,6 +8,7 @@ import {
   withPresetSignIn,
   checkAgents,
   nodeRequirementReason,
+  signInStep,
 } from '../lib/agent-checks.mjs';
 import { createRunner } from '../lib/runner.mjs';
 import { resolveAgentCommand } from '../lib/acp-client.mjs';
@@ -39,9 +40,17 @@ test('Claude and Codex pinned presets plus a user agent get ACP checks and heart
     assert.deepEqual(launch.args.slice(1), preset.args);
     if (process.platform === 'win32')
       assert.ok(existsSync(resolveAgentCommand(preset, 'win32', process.execPath).args[0]));
+    for (const platform of ['win32', 'linux']) {
+      const step = signInStep(preset, platform);
+      const command = platform === 'win32' ? 'npx.cmd' : 'npx';
+      assert.ok(step.includes(`${command} ${[...preset.args, ...preset.sign_in_args].join(' ')}`));
+      assert.ok(step.length <= 160);
+      assert.doesNotMatch(step, /run: (?:claude|codex)\b/i);
+    }
   }
   const agents = presets.map((agent, i) => ({
     ...agent,
+    sign_in: signInStep(agent),
     command: process.execPath,
     args: [fixture],
     env: {
@@ -68,7 +77,7 @@ test('Claude and Codex pinned presets plus a user agent get ACP checks and heart
     ],
   );
   assert.ok(states.every(({ version }) => version === 'test-1'));
-  assert.equal(states[1].sign_in, 'Run codex login in PowerShell.');
+  assert.equal(states[1].sign_in, signInStep(presets[1]));
   for (const path of ['0.jsonl', '1.jsonl', 'custom.jsonl'])
     assert.match(await readFile(join(root, path), 'utf8'), /"event":"initialize"/);
   let heartbeat;
@@ -92,7 +101,7 @@ test('Claude and Codex pinned presets plus a user agent get ACP checks and heart
       ['Custom', true, true],
     ],
   );
-  assert.equal(heartbeat.agents[1].sign_in, 'Run codex login in PowerShell.');
+  assert.equal(heartbeat.agents[1].sign_in, signInStep(presets[1]));
 });
 
 test('a missing command reports unavailable without leaking command text', async () => {
@@ -110,12 +119,39 @@ test('a missing command reports unavailable without leaking command text', async
 
 test('an exact older installed preset gains its step without changing custom commands', async () => {
   const presets = await readPresets();
-  const older = presets.map(({ sign_in: _step, ...agent }) => agent);
+  const older = presets.map(({ sign_in_args: _args, ...agent }) => agent);
+  older[0].sign_in = 'Run claude auth login in PowerShell.';
+  older[1].sign_in = 'Run codex login in PowerShell.';
   const custom = { name: 'Codex', command: 'my-agent', args: ['--acp'] };
   const merged = withPresetSignIn([...older, custom], presets);
-  assert.equal(merged[0].sign_in, presets[0].sign_in);
-  assert.equal(merged[1].sign_in, presets[1].sign_in);
+  assert.equal(signInStep(merged[0], 'win32'), signInStep(presets[0], 'win32'));
+  assert.equal(signInStep(merged[1], 'win32'), signInStep(presets[1], 'win32'));
+  assert.equal(merged[0].sign_in, undefined);
+  assert.equal(merged[1].sign_in, undefined);
   assert.equal(merged[2].sign_in, undefined);
+});
+
+test('auth/status timeout and errors are unknown; only method not found can imply ready', async () => {
+  for (const [failure, expected] of [
+    ['timeout', 'auth_unknown'],
+    ['other', 'auth_unknown'],
+    ['method_not_found', 'ready'],
+  ]) {
+    const [state] = await checkAgents(
+      [
+        {
+          name: 'Claude',
+          command: process.execPath,
+          args: [fixture],
+          env: { FAKE_ACP_AUTH_ERROR: failure },
+        },
+      ],
+      tmpdir(),
+      { authTimeoutMs: 40 },
+    );
+    assert.equal(state.state, expected, failure);
+    assert.equal(state.signed_in, expected === 'ready' ? true : null, failure);
+  }
 });
 
 test('a failed initialize reports a bounded, private startup reason in the heartbeat', async () => {

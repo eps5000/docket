@@ -43,9 +43,14 @@ app.onRequest(methods.agent.initialize, async () => {
     authMethods: [],
   };
 });
-app.onRequest(methods.agent.auth.status, async () => ({
-  state: process.env.FAKE_ACP_AUTH || 'authenticated',
-}));
+app.onRequest(methods.agent.auth.status, async () => {
+  if (process.env.FAKE_ACP_AUTH_ERROR === 'timeout') return new Promise(() => {});
+  if (process.env.FAKE_ACP_AUTH_ERROR === 'other')
+    throw new RequestError(-32000, 'Auth check failed');
+  if (process.env.FAKE_ACP_AUTH_ERROR === 'method_not_found')
+    throw new RequestError(-32601, 'Method not found');
+  return { state: process.env.FAKE_ACP_AUTH || 'authenticated' };
+});
 app.onRequest(methods.agent.session.new, async ({ params }) => {
   record({ event: 'new', mcpServers: params.mcpServers, cwd: params.cwd });
   if (process.env.FAKE_ACP_CONNECT_MCP === '1') {

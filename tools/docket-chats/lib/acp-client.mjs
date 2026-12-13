@@ -196,12 +196,12 @@ export async function startAgent(config, cwd, onUpdate, permissionPolicy = () =>
     capabilities: init.agentCapabilities || {},
     agentInfo: init.agentInfo || {},
     authMethods: init.authMethods || [],
-    async authStatus() {
+    async authStatus(timeoutMs = 5_000) {
       return connection.agent.request(
         methods.agent.auth.status,
         {},
         {
-          cancellationSignal: AbortSignal.timeout(5_000),
+          cancellationSignal: AbortSignal.timeout(timeoutMs),
           stopWaitingOnCancel: true,
         },
       );
