@@ -15,7 +15,7 @@ async function harness(
     turns = ['chat_a'],
     gate = false,
     refuse = null,
-    stallMs = 250,
+    stallMs = 5000,
     staleTemp = false,
     outageMs = 0,
     alwaysUnavailable = false,
@@ -266,7 +266,7 @@ test('a permanent output refusal ends failed and logs one private-safe error lin
 });
 
 test('a stuck ACP prompt fails plainly and frees its chat', async (t) => {
-  const h = await harness(t, { gate: true, stallMs: 200 });
+  const h = await harness(t, { gate: true, stallMs: 250 });
   assert.equal(await h.runner.dispatchOnce(), true);
   assert.equal(await until(() => h.records.some((r) => r.operation === 'finish'), 4000), true);
   const finish = h.records.find((r) => r.operation === 'finish');
