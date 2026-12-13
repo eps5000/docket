@@ -25,6 +25,7 @@ import { onItemClosed } from './shared-changes.js';
 import { settleIdle as idleSettle } from './idle.js';
 import type { InverseOp, WriteContext } from './write.js';
 import { ownerManualStatusMove } from './workflow/transitions.js';
+import { withdrawClosedQuestions } from './closed-questions.js';
 
 const OPEN = ['inbox', 'planning', 'ready', 'progress', 'review'];
 const list = (ids: string[]) => ids.join(', ');
@@ -42,6 +43,7 @@ export function createArchiveService(deps: ServiceDeps): ArchiveService {
   }
 
   function archiveOne(w: WriteContext, item: ItemRow): void {
+    withdrawClosedQuestions(w, item.id);
     const inverse = w.update('items', item.id, { archived_at: w.now });
     w.event({
       type: 'item.archived',

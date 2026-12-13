@@ -87,6 +87,13 @@ export function evaluateFacts(
           : definition.standalone;
   let index = steps.findIndex((step) => matches(step.when, facts));
   if (index < 0) index = steps.length - 1;
+  // A historical Done item can lack today's delivery facts. Its stored close
+  // still outranks a Planning fallback; missing evidence remains visible in
+  // the facts instead of reassigning the closed item to a planner.
+  if (storedStatus === 'done' && steps[index]?.phase === 'planning') {
+    const done = steps.findLastIndex((step) => step.status === 'done');
+    if (done >= 0) index = done;
+  }
   // Existing work predates the planning approval model. Evaluate its present
   // phase forward without inventing a missing planning gate as a regression.
   if (facts.grandfathered && type === 'Epic') {
@@ -184,17 +191,20 @@ export function evaluate(
   const facts =
     opts.snapshot?.facts ??
     computeFacts(db, itemId, now, { config: opts.config, pr_source: prSource, open_pr: openPr });
-  const question_waits =
-    opts.snapshot?.owner_waits ??
-    (
-      db.sqlite
-        .prepare(
-          'SELECT count(*) AS n FROM questions WHERE item_id = ? AND answered_at IS NULL AND withdrawn_at IS NULL',
-        )
-        .get(itemId) as { n: number }
-    ).n;
-  const owner_waits =
-    item.type === 'Epic'
+  const closed = item.status === 'done' || item.status === 'canceled';
+  const question_waits = closed
+    ? 0
+    : (opts.snapshot?.owner_waits ??
+      (
+        db.sqlite
+          .prepare(
+            'SELECT count(*) AS n FROM questions WHERE item_id = ? AND answered_at IS NULL AND withdrawn_at IS NULL',
+          )
+          .get(itemId) as { n: number }
+      ).n);
+  const owner_waits = closed
+    ? 0
+    : item.type === 'Epic'
       ? Math.max(question_waits, planningOwnerWaits(db, itemId))
       : question_waits;
   let state = evaluateFacts(itemId, item.type, item.status, facts, {

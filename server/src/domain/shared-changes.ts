@@ -91,6 +91,7 @@ import {
   withdrawDesignReviews,
 } from './design-review.js';
 import { newId } from './ids.js';
+import { withdrawClosedQuestions } from './closed-questions.js';
 import { compareIds, cycleFor } from './links.js';
 import {
   asDocket,
@@ -1543,6 +1544,7 @@ export function endLeasesOf(
 
 /** What closing or canceling an item ends: its leases, and the overlaps it was part of. */
 export function onItemClosed(w: WriteContext, itemId: string, to: 'done' | 'canceled'): void {
+  withdrawClosedQuestions(w, itemId);
   if (w.actor.kind === 'agent' && to === 'canceled') {
     const stopped = w.db.sqlite
       .prepare(
