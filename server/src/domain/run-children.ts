@@ -42,6 +42,40 @@ export function endQueuedDispatchForRun(w: WriteContext, runId: string, reason: 
   }
 }
 
+/** A closed item cannot retain an unled child or an old queued request. */
+export function endRequestedChildrenForItem(
+  w: WriteContext,
+  item: { id: string; project_key: string },
+  reason: string,
+): void {
+  const children = w.db.sqlite
+    .prepare(
+      `SELECT id, label, state FROM runs WHERE item_id = ? AND is_lead = 0 AND state IN ${ACTIVE_STATES} ORDER BY created_at, id`,
+    )
+    .all(item.id) as { id: string; label: string | null; state: string }[];
+  for (const child of children) {
+    w.update('runs', child.id, {
+      state: 'interrupted',
+      end_reason: reason,
+      summary: `Ended: ${item.id} closed`,
+    });
+    w.event({
+      type: 'run.ended',
+      summary: `Child run ${child.label ?? child.id} interrupted: ${item.id} closed`,
+      item_id: item.id,
+      project_key: item.project_key,
+      data: { run_id: child.id, end_reason: reason, is_lead: false, from: child.state },
+      objects: [{ kind: 'run', id: child.id }],
+    });
+  }
+  const orphans = w.db.sqlite
+    .prepare(
+      "SELECT run_id FROM dispatches WHERE item_id = ? AND requested_by = 'producer' AND state = 'queued' AND run_id IS NOT NULL",
+    )
+    .all(item.id) as { run_id: string }[];
+  for (const orphan of orphans) endQueuedDispatchForRun(w, orphan.run_id, reason);
+}
+
 export function endChildrenForParent(
   w: WriteContext,
   parentRunId: string,
@@ -69,7 +103,6 @@ export function endChildrenForParent(
       end_reason: childEndReason,
       summary: `Ended: parent run ${parent.id} ended (${parent.end_reason ?? 'reason unknown'})`,
     });
-    endQueuedDispatchForRun(w, child.id, childEndReason);
     w.event({
       type: 'run.ended',
       summary: `Child run ${child.label ?? child.id} interrupted because parent run ${parent.id} ended${repair ? ' (startup repair)' : ''}`,

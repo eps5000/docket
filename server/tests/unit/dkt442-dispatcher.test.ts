@@ -92,6 +92,28 @@ describe('DKT-442 pure dispatcher', () => {
     );
     expect(result.starts.map((x) => x.item_id)).toEqual(['DKT-2']);
   });
+  it('does not hold a requested role behind an implementer with the same files', () => {
+    const result = planDispatch(
+      state({
+        projects: [
+          { ...state().projects[0]!, role_agents: { implementer: 'codex', verifier: 'codex' } },
+        ],
+        tickets: [ticket('DKT-2', { role: 'verifier', parts: ['server/src/a.ts'] })],
+        active: [
+          {
+            item_id: 'DKT-3',
+            project: 'DKT',
+            epic: 'DKT-1',
+            role: 'implementer',
+            state: 'working',
+            machine_id: 'wm_local',
+            parts: ['server/src/a.ts'],
+          },
+        ],
+      }),
+    );
+    expect(result.starts.map((x) => x.item_id)).toEqual(['DKT-2']);
+  });
   it('honors roadmap rank before priority, then age after equal priority and unlocks', () => {
     const result = planDispatch(
       state({

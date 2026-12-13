@@ -55,6 +55,7 @@ export interface DispatchState {
     state: string;
     machine_id: string | null;
     parts: string[];
+    requested_by?: string;
   }[];
   machines: {
     id: string;
@@ -143,13 +144,15 @@ export function planDispatch(state: DispatchState): DispatchPlan {
       parked.add(key);
       continue;
     }
+    // DKT-531 will start these workers; until then they are withheld, not occupying slots.
+    if (row.requested_by === 'producer' && row.state === 'queued') continue;
     if (row.role !== 'producer') {
       hostUse++;
       add(projectUse, row.project);
       add(epicUse, row.epic);
       add(machineUse, row.machine_id);
     }
-    for (const part of row.parts) {
+    for (const part of row.role === 'implementer' ? row.parts : []) {
       const key = `${row.project}\0${part}`;
       if (!occupied.has(key)) occupied.set(key, row.item_id);
     }
@@ -191,9 +194,10 @@ export function planDispatch(state: DispatchState): DispatchPlan {
     else if (t.blocked_reason) reason = t.blocked_reason;
     else if (state.invalid_capacity) reason = 'Capacity facts need repair';
     else if (github) reason = `Starts wait for GitHub's limit${resetWords(github.reset_at)}`;
-    const conflict = reason
-      ? null
-      : t.parts.map((part) => occupied.get(`${t.project}\0${part}`)).find(Boolean);
+    const conflict =
+      reason || t.role !== 'implementer'
+        ? null
+        : t.parts.map((part) => occupied.get(`${t.project}\0${part}`)).find(Boolean);
     if (!reason && conflict) reason = `Waits for ${conflict} (same files)`;
     if (
       !reason &&
@@ -260,7 +264,8 @@ export function planDispatch(state: DispatchState): DispatchPlan {
     add(projectUse, t.project);
     add(epicUse, t.epic);
     add(machineUse, chosen!.id);
-    for (const part of t.parts) occupied.set(`${t.project}\0${part}`, t.id);
+    if (t.role === 'implementer')
+      for (const part of t.parts) occupied.set(`${t.project}\0${part}`, t.id);
   }
   return { starts, waits };
 }
@@ -281,6 +286,7 @@ type DbActive = {
   role: string;
   state: string;
   machine_id: string | null;
+  requested_by?: string;
 };
 type DbMachine = {
   id: string;
@@ -415,7 +421,7 @@ export function dispatchState(db: Db, config: Config, now: string): DispatchStat
   const lost = lostDispatches(db);
   const active = sql
     .prepare(
-      `SELECT d.item_id, d.project_key, CASE WHEN i.type = 'Epic' THEN i.id ELSE i.epic_id END AS epic_id, d.role, d.state, d.machine_id FROM dispatches d JOIN items i ON i.id = d.item_id WHERE d.state NOT IN ('ended','lost')`,
+      `SELECT d.item_id, d.project_key, CASE WHEN i.type = 'Epic' THEN i.id ELSE i.epic_id END AS epic_id, d.role, d.state, d.machine_id, d.requested_by FROM dispatches d JOIN items i ON i.id = d.item_id WHERE d.state NOT IN ('ended','lost')`,
     )
     .all() as DbActive[];
   const openRuns = sql
@@ -512,7 +518,8 @@ export function dispatchState(db: Db, config: Config, now: string): DispatchStat
       role: r.role,
       state: r.state,
       machine_id: r.machine_id,
-      parts: parts.get(r.item_id) ?? [],
+      parts: r.role === 'implementer' ? (parts.get(r.item_id) ?? []) : [],
+      requested_by: r.requested_by,
     })),
     machines,
     facts: capacity,
@@ -797,7 +804,7 @@ export function readWorkers(db: Db, config: Config, now: string, project?: strin
   };
   const dispatches = sql
     .prepare(
-      `SELECT d.id, d.item_id, d.project_key, CASE WHEN i.type = 'Epic' THEN i.id ELSE i.epic_id END AS epic_id, d.role, d.run_id, d.machine_id, d.agent, d.model, d.state, d.reason,
+      `SELECT d.id, d.item_id, d.project_key, CASE WHEN i.type = 'Epic' THEN i.id ELSE i.epic_id END AS epic_id, d.role, d.run_id, d.machine_id, d.agent, d.model, d.state, d.reason, d.requested_by,
         d.created_at, d.last_output, d.last_output_at, d.last_write_at, d.restarts, d.box_hours, d.cost_usd
     FROM dispatches d JOIN items i ON i.id = d.item_id WHERE d.state NOT IN ('ended','lost') ORDER BY d.created_at, d.id`,
     )
@@ -813,6 +820,7 @@ export function readWorkers(db: Db, config: Config, now: string, project?: strin
     model: string | null;
     state: string;
     reason: string;
+    requested_by: string;
     created_at: string;
     last_output: string | null;
     last_output_at: string | null;
@@ -849,13 +857,14 @@ export function readWorkers(db: Db, config: Config, now: string, project?: strin
       project: d.project_key,
       epic: d.epic_id,
       role: d.role,
-      reason: d.reason.includes('DKT-531')
-        ? d.reason
-        : d.reason === 'Runner not connected'
+      reason:
+        d.requested_by === 'producer'
           ? d.reason
-          : d.machine_id
-            ? `Queued for ${state.machines.find((m) => m.id === d.machine_id)?.name ?? 'a machine'}`
-            : 'Queued for a machine',
+          : d.reason === 'Runner not connected'
+            ? d.reason
+            : d.machine_id
+              ? `Queued for ${state.machines.find((m) => m.id === d.machine_id)?.name ?? 'a machine'}`
+              : 'Queued for a machine',
     }));
   const cost = sql
     .prepare(

@@ -175,11 +175,21 @@ function settingsRow(r: ReadContext, key: string) {
         version: number;
       }
     | undefined;
+  const arrayOrEmpty = (value: string | undefined): unknown[] => {
+    try {
+      const parsed: unknown = JSON.parse(value ?? '[]');
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  };
+  const fallback = arrayOrEmpty(row?.fallback_json);
+  const customAgents = arrayOrEmpty(row?.custom_agents_json);
   return {
     agent: row?.agent ?? null,
     model: row?.model ?? null,
-    fallback: JSON.parse(row?.fallback_json ?? '[]') as string[],
-    custom_agents: JSON.parse(row?.custom_agents_json ?? '[]') as {
+    fallback: fallback.every((agent) => typeof agent === 'string') ? (fallback as string[]) : [],
+    custom_agents: customAgents.filter((agent) => agent && typeof agent === 'object') as {
       name: string;
       command: string;
       args: string[];

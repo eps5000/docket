@@ -107,7 +107,7 @@ import {
 import { settleClaim } from './shared-changes.js';
 import type { InverseOp, WriteContext } from './write.js';
 import { claimBranchHint } from './project-git.js';
-import { endChildrenForParent, endQueuedDispatchForRun } from './run-children.js';
+import { endChildrenForParent } from './run-children.js';
 import { runAdmission } from './run-admission.js';
 import { matchesRunResumeDigest, runResumeDigest } from '../run-resume.js';
 import { renderTaskHandoff, taskHandoffOf } from './task-handoff.js';
@@ -306,7 +306,6 @@ export function createRunsService(deps: ServiceDeps): RunsService {
     extra: { summary?: string; error?: string; producer_hold_until?: string } = {},
   ): void {
     w.update('runs', run.id, { state, end_reason: endReason, ...extra });
-    endQueuedDispatchForRun(w, run.id, endReason);
   }
 
   /** Move an item, appending `item.status_changed`. */
@@ -1717,8 +1716,13 @@ export function createRunsService(deps: ServiceDeps): RunsService {
     },
 
     startRun(w, input, resumeToken?: string) {
-      assertCallerRun(w.db, w.actor, w.now);
+      const callerRun = assertCallerRun(w.db, w.actor, w.now);
       const item = requireItem(w.db, input.id);
+      if (input.dispatch && (item.archived_at || ['done', 'canceled'].includes(item.status)))
+        throw new ToolError(
+          'validation',
+          `${item.id} is ${item.archived_at ? 'archived' : item.status}; request a worker on an open item.`,
+        );
       if (item.type !== 'Epic' && !input.dispatch)
         assertTicketStartAllowed(w.db, item, deps.config, w.now);
       const parent = getRun(w.db, input.parent_run_id);
@@ -1778,6 +1782,11 @@ export function createRunsService(deps: ServiceDeps): RunsService {
       }
       let requested: ReturnType<typeof planDispatch>['starts'][number] | undefined;
       if (input.dispatch) {
+        if (callerRun && callerRun.id !== parent.id)
+          throw new ToolError(
+            'forbidden',
+            `Caller run ${callerRun.id} is not parent lead ${parent.id}. Request the worker from the parent run.`,
+          );
         if (
           parent.session_id !== w.actor.session_id ||
           !parent.session_id ||
@@ -1870,14 +1879,16 @@ export function createRunsService(deps: ServiceDeps): RunsService {
           : undefined;
       const planningEpic = item.type === 'Epic' ? item.id : item.epic_id;
       const ticketsToShape =
-        requested && input.dispatch === 'planner' && planningEpic
-          ? (
-              w.db.sqlite
-                .prepare(
-                  "SELECT id FROM items WHERE epic_id = ? AND status IN ('inbox','planning') AND archived_at IS NULL ORDER BY created_at,id",
-                )
-                .all(planningEpic) as { id: string }[]
-            ).map((r) => r.id)
+        requested && input.dispatch === 'planner'
+          ? item.type !== 'Epic'
+            ? [item.id]
+            : (
+                w.db.sqlite
+                  .prepare(
+                    "SELECT id FROM items WHERE epic_id = ? AND status IN ('inbox','planning') AND archived_at IS NULL ORDER BY created_at,id",
+                  )
+                  .all(item.id) as { id: string }[]
+              ).map((r) => r.id)
           : [];
       const planningDocuments =
         requested && input.dispatch === 'planner'
@@ -1954,7 +1965,7 @@ export function createRunsService(deps: ServiceDeps): RunsService {
           agent: requested.agent,
           model: null,
           state: 'queued',
-          reason: 'Awaiting DKT-531 runner run adoption',
+          reason: "Waiting: this runner can't start requested workers yet",
           brief_document_version_id: columns.brief_document_version_id,
           requested_by: 'producer',
           restarts: 0,

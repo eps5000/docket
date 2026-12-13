@@ -89,13 +89,19 @@ describe('DKT-446 producer requested workers', () => {
       await h!.call('start_run', { id: 'RCP-1', parent_run_id: parent, dispatch: 'verifier' }),
     ).structured.run_id as string;
     h!.server.runtime.write.run(
-      { actor: { kind: 'owner', client: null, label: null }, operation: 'test.parent-end', args: {} },
+      {
+        actor: { kind: 'owner', client: null, label: null },
+        operation: 'test.parent-end',
+        args: {},
+      },
       (w) => {
         w.update('runs', parent, { state: 'interrupted', end_reason: 'released' });
         endChildrenForParent(w, parent);
       },
     );
-    expect(db.sqlite.prepare('SELECT state FROM runs WHERE id = ?').get(child)).toEqual({ state: 'interrupted' });
+    expect(db.sqlite.prepare('SELECT state FROM runs WHERE id = ?').get(child)).toEqual({
+      state: 'interrupted',
+    });
     expect(rows(db)[0]?.state).toBe('ended');
   });
 
@@ -280,7 +286,16 @@ describe('DKT-446 producer requested workers', () => {
     };
     expect(dispatchesService.wait(read).dispatch).toBeNull();
     expect(readWorkers(db, h!.server.runtime.config, read.now, 'RCP').waiting).toContainEqual(
-      expect.objectContaining({ item_id: 'RCP-1', reason: expect.stringMatching(/DKT-531/) }),
+      expect.objectContaining({
+        item_id: 'RCP-1',
+        reason: "Waiting: this runner can't start requested workers yet",
+      }),
+    );
+    db.sqlite
+      .prepare("UPDATE dispatches SET reason = 'Custom hold' WHERE requested_by = 'producer'")
+      .run();
+    expect(readWorkers(db, h!.server.runtime.config, read.now, 'RCP').waiting).toContainEqual(
+      expect.objectContaining({ item_id: 'RCP-1', reason: 'Custom hold' }),
     );
     const dispatchId = db.sqlite
       .prepare("SELECT id FROM dispatches WHERE item_id = 'RCP-1'")
@@ -293,7 +308,7 @@ describe('DKT-446 producer requested workers', () => {
     ).toThrow(/DKT-531/);
   });
 
-  it('groups an epic worker under its epic and applies the epic cap and hold', async () => {
+  it('groups an epic worker under its epic, leaves withheld slots free and applies the hold', async () => {
     const { db, parent } = await setup();
     const first = expectOk(
       await h!.call('start_run', {
@@ -313,7 +328,7 @@ describe('DKT-446 producer requested workers', () => {
       parent_run_id: parent,
       dispatch: 'planner',
     });
-    expect(epicCap.content[0]).toMatchObject({ text: expect.stringMatching(/free slot/i) });
+    expectOk(epicCap);
     h!.server.runtime.config.epicRunCap = 4;
     db.sqlite
       .prepare("UPDATE worker_settings SET total_workers = 1 WHERE project_key = 'RCP'")
@@ -321,10 +336,9 @@ describe('DKT-446 producer requested workers', () => {
     const cap = await h!.call('start_run', {
       id: 'RCP-1',
       parent_run_id: parent,
-      dispatch: 'planner',
+      dispatch: 'investigator',
     });
-    expect(cap.isError).toBe(true);
-    expect(cap.content[0]).toMatchObject({ text: expect.stringMatching(/free slot/i) });
+    expectOk(cap);
     db.sqlite
       .prepare("UPDATE worker_settings SET total_workers = NULL WHERE project_key = 'RCP'")
       .run();
