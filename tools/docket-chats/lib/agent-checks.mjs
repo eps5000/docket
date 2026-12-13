@@ -5,8 +5,29 @@ export { nodeRequirementReason } from './node-requirement.mjs';
 
 const presetsPath = fileURLToPath(new URL('../agents.json', import.meta.url));
 
+export function signInStep(config) {
+  const step = config?.sign_in;
+  return typeof step === 'string' && step.length <= 160 && /^[^\x00-\x1f\x7f]+$/.test(step)
+    ? step.trim()
+    : null;
+}
+
 export async function readPresets() {
   return JSON.parse(await readFile(presetsPath, 'utf8'));
+}
+
+/** Existing runner configs keep their commands; only exact shipped presets inherit new display copy. */
+export function withPresetSignIn(agents, presets) {
+  return agents.map((agent) => {
+    if (agent.sign_in) return agent;
+    const preset = presets.find(
+      (candidate) =>
+        candidate.name === agent.name &&
+        candidate.command === agent.command &&
+        JSON.stringify(candidate.args || []) === JSON.stringify(agent.args || []),
+    );
+    return preset && signInStep(preset) ? { ...agent, sign_in: signInStep(preset) } : agent;
+  });
 }
 
 export async function checkAgents(agents, cwd) {
@@ -30,6 +51,7 @@ export async function checkAgents(agents, cwd) {
         }
         return {
           name: config.name,
+          ...(signInStep(config) ? { sign_in: signInStep(config) } : {}),
           ...(config.project_key ? { project_key: config.project_key } : {}),
           state: signedIn === true ? 'ready' : signedIn === false ? 'signed_out' : 'auth_unknown',
           starts: true,
@@ -40,6 +62,7 @@ export async function checkAgents(agents, cwd) {
       } catch (error) {
         return {
           name: config.name,
+          ...(signInStep(config) ? { sign_in: signInStep(config) } : {}),
           ...(config.project_key ? { project_key: config.project_key } : {}),
           state: 'unavailable',
           starts: false,

@@ -120,6 +120,7 @@ import { waitKindsOf } from './wait-kind.js';
 import { epicSharedChangesOf, needsYouShared, sharedFlagsOf } from './shared-changes.js';
 import {
   ackCovers,
+  appendOnlyBareProblems,
   explain,
   latestResolutions,
   leadingItems,
@@ -2159,6 +2160,7 @@ export function createViewsService(
       ...own,
       ...stalledProblems,
       ...workflowProblems(r.db, s.inScope),
+      ...appendOnlyBareProblems(r.db, scope),
       ...promoteProblems(r.db, s.inScope),
     ];
     const runIds = [...new Set(all.map((p) => p.run_id).filter((id): id is string => !!id))];
@@ -3400,7 +3402,6 @@ export function createViewsService(
         row.type === 'Epic' ? epicWaits(r.db, index, [row.id]).get(row.id) : undefined;
       const waitReasons =
         row.type === 'Epic' ? epicWaitReasons(r, [row.id]).get(row.id) : undefined;
-      const headline = row.type === 'Epic' ? epicHeadlines(r, [row.id]).get(row.id) : undefined;
       const answer = row.type === 'Epic' ? latestAnswer(r.db, row.id) : undefined;
       const questionDocuments =
         row.type === 'Epic' && question && !question.answered_at
@@ -3438,6 +3439,31 @@ export function createViewsService(
       const headlineRows =
         row.type === 'Epic' && rollupScope && rollup
           ? epicHeadlineRows(r, row.id, rollup, rollupScope.all, rollupScope.s.index, childPackets)
+          : undefined;
+      const headline =
+        row.type === 'Epic' && rollupScope && rollup
+          ? epicHeadlines(r, [row.id], {
+              config: deps.config,
+              index,
+              existing: new Map([
+                [
+                  row.id,
+                  {
+                    item: row,
+                    children: childRows,
+                    rollup,
+                    problems: rollupScope.all,
+                    workflowState: item.workflow_state,
+                    unshaped: epicReady?.unshaped.length ?? 0,
+                    midflight: epicAdded?.added.length ?? 0,
+                    release,
+                    stalled: rollup.stalled ?? null,
+                    packetByItem: childPackets,
+                  },
+                ],
+              ]),
+              problemsForMissing: (scope) => problemSet(r, 'all', scope, true).all,
+            }).get(row.id)
           : undefined;
       return {
         item,

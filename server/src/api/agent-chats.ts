@@ -60,7 +60,7 @@ const heartbeat = z.strictObject({
         last_seen_at: z.iso.datetime().optional(),
         version: z.string().max(100).nullable().optional(),
         start: z.string().max(100).optional(),
-        sign_in: z.string().max(100).optional(),
+        sign_in: z.string().max(160).optional(),
         project_key: z
           .string()
           .regex(/^[A-Z]{2,5}$/)

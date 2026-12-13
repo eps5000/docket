@@ -4,29 +4,40 @@
  */
 import { readFileSync, statSync } from 'node:fs';
 
-/**
- * The version from the first readable file that names one. In the image,
- * dist/version.js sits at /app/server/dist, so ../../release.json is /app/release.json;
- * src/version.ts and dist/version.js both sit one level below package.json.
- */
-export function readAppVersion(
-  files: URL[] = [
-    new URL('../../release.json', import.meta.url),
-    new URL('../package.json', import.meta.url),
-  ],
-): string {
+const releaseFile = new URL('../../release.json', import.meta.url);
+const packageFile = new URL('../package.json', import.meta.url);
+
+/** In the image, dist/version.js resolves ../../release.json to /app/release.json. */
+export function readAppManifest(file: URL = releaseFile): {
+  version: string | null;
+  commit: string | null;
+} {
+  try {
+    const data = JSON.parse(readFileSync(file, 'utf8')) as { version?: unknown; commit?: unknown };
+    return {
+      version: typeof data.version === 'string' && data.version !== '' ? data.version : null,
+      commit:
+        typeof data.commit === 'string' && /^[0-9a-f]{40}$/i.test(data.commit)
+          ? data.commit.toLowerCase()
+          : null,
+    };
+  } catch {
+    return { version: null, commit: null };
+  }
+}
+
+/** The version from the first readable file that names one. */
+export function readAppVersion(files: URL[] = [releaseFile, packageFile]): string {
   for (const file of files) {
-    try {
-      const { version } = JSON.parse(readFileSync(file, 'utf8')) as { version?: unknown };
-      if (typeof version === 'string' && version !== '') return version;
-    } catch {
-      // Missing or unreadable: try the next file.
-    }
+    const version = readAppManifest(file).version;
+    if (version) return version;
   }
   return '0.0.0';
 }
 
-export const APP_VERSION = readAppVersion();
+const appManifest = readAppManifest();
+export const APP_VERSION = appManifest.version ?? readAppVersion([packageFile]);
+export const APP_COMMIT = appManifest.commit;
 
 /** Identity stamped into the served index.html after Vite builds the web assets. */
 let webBundleCache:
@@ -63,18 +74,7 @@ export function readWebBundleId(
   return 'unbuilt';
 }
 
-/** Exact commit baked into the running image. An absent manifest leaves retirement waiting. */
-export function readAppCommit(
-  file: URL = new URL('../../release.json', import.meta.url),
-): string | null {
-  try {
-    const { commit } = JSON.parse(readFileSync(file, 'utf8')) as { commit?: unknown };
-    return typeof commit === 'string' && /^[0-9a-f]{40}$/i.test(commit)
-      ? commit.toLowerCase()
-      : null;
-  } catch {
-    return null;
-  }
+/** Exact commit baked into the running image. */
+export function readAppCommit(file: URL = releaseFile): string | null {
+  return readAppManifest(file).commit;
 }
-
-export const APP_COMMIT = readAppCommit();

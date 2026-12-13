@@ -856,6 +856,7 @@ describe('shared changes (decision 36; B38)', () => {
       kind: 'model',
       paths: [],
       single_writer: true,
+      append_only: false,
       note: null,
       created_by: 'owner',
       archived: false,
