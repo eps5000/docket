@@ -214,7 +214,8 @@ function ProjectChatSettings({ projectKey }: { projectKey: string }) {
                         </tr>
                       )}
                       {[...agents.values()].map((agent) => {
-                        const ready = agent.state === 'ready' || agent.state === 'configured';
+                        const ready =
+                          live && (agent.state === 'ready' || agent.state === 'configured');
                         const index = draft.fallback.indexOf(agent.name);
                         return (
                           <tr key={agent.name}>

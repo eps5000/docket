@@ -114,10 +114,13 @@ it('keeps the last runner version and seen time visible when the heartbeat is st
     runner: {
       version: '1.4',
       last_seen_at: '2020-01-01T00:00:00.000Z',
-      agents: [],
+      agents: [{ name: 'Claude', state: 'ready', starts: true, signed_in: true }],
     },
   });
   api.costs.mockResolvedValue({ weeks: [] });
   show();
   expect(await screen.findByText(/Runner not running · 1\.4 · last seen/)).toBeTruthy();
+  expect(
+    screen.getByRole<HTMLInputElement>('radio', { name: 'Use Claude by default' }).disabled,
+  ).toBe(true);
 });

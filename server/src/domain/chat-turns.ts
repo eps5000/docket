@@ -9,7 +9,7 @@ import {
   type WriteContext,
 } from './write.js';
 import { newId } from './ids.js';
-import { sanitizeAgentText, type ChatRow, type ChatTurn } from './chats.js';
+import { sanitizeAgentText, workingChatAgents, type ChatRow, type ChatTurn } from './chats.js';
 import { epicChatPhase, syncEpicChatRole } from './chat-leads.js';
 
 const LEASE_MS = 10 * 60_000;
@@ -184,23 +184,6 @@ function settingsRow(r: ReadContext, key: string) {
     version: row?.version ?? 0,
   };
 }
-function runnerRow(r: ReadContext, projectKey?: string) {
-  const row = r.db.sqlite
-    .prepare(
-      "SELECT runner_version, agents_json, last_seen_at FROM chat_runners WHERE id = 'primary'",
-    )
-    .get() as { runner_version: string; agents_json: string; last_seen_at: string } | undefined;
-  return row
-    ? {
-        version: row.runner_version,
-        agents: (JSON.parse(row.agents_json) as RunnerAgent[]).filter(
-          (a) => !a.project_key || a.project_key === projectKey,
-        ),
-        last_seen_at: row.last_seen_at,
-      }
-    : null;
-}
-
 export function queueTurn(
   w: WriteContext,
   chatId: string,
@@ -266,7 +249,7 @@ export function queueTurn(
 
 export const chatTurnsService = {
   settings(r: ReadContext, key: string) {
-    return { settings: settingsRow(r, key), runner: runnerRow(r, key) };
+    return { settings: settingsRow(r, key), runner: workingChatAgents(r, key).runner };
   },
   weeklyCost(r: ReadContext, key: string) {
     settingsRow(r, key);
@@ -297,7 +280,8 @@ export const chatTurnsService = {
     const before = settingsRow({ db: w.db, actor: w.actor, now: w.now }, key);
     if (before.version !== expectedVersion)
       throw new ToolError('conflict', 'Chat settings changed since you read them.');
-    const runner = runnerRow({ db: w.db, actor: w.actor, now: w.now }, key);
+    const r: ReadContext = { db: w.db, actor: w.actor, now: w.now };
+    const runner = workingChatAgents(r, key).runner;
     const customAgents = input.custom_agents ?? before.custom_agents;
     const presetNames = new Set([
       'claude',
@@ -315,16 +299,7 @@ export const chatTurnsService = {
         'validation',
         'Custom ACP agents must have distinct names and commands without shells or credentials.',
       );
-    const savedCustomNames = new Set(customAgents.map((agent) => agent.name));
-    const working = new Set(
-      runner?.agents
-        .filter(
-          (a) =>
-            (a.state === 'configured' || a.state === 'ready') &&
-            (!a.project_key || savedCustomNames.has(a.name)),
-        )
-        .map((a) => a.name) ?? [],
-    );
+    const working = workingChatAgents(r, key, customAgents).working;
     if (
       (input.agent && !working.has(input.agent)) ||
       input.fallback.some((name) => !working.has(name))
