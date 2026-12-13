@@ -1,0 +1,73 @@
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, expect, it } from 'vitest';
+import { verifyCompatibilityChanges } from './api-compatibility-guard.js';
+
+const repos: string[] = [];
+afterEach(() => {
+  for (const repo of repos.splice(0)) rmSync(repo, { recursive: true, force: true });
+});
+
+function git(repo: string, ...args: string[]) {
+  return execFileSync('git', args, { cwd: repo, encoding: 'utf8' }).trim();
+}
+
+function write(repo: string, path: string, value: string) {
+  const full = join(repo, path);
+  mkdirSync(join(full, '..'), { recursive: true });
+  writeFileSync(full, value);
+}
+
+function fixture() {
+  const repo = mkdtempSync(join(tmpdir(), 'docket-api-compat-'));
+  repos.push(repo);
+  git(repo, 'init', '-q');
+  git(repo, 'config', 'user.name', 'Compatibility Test');
+  git(repo, 'config', 'user.email', 'compatibility@example.invalid');
+  write(repo, 'shared/src/api/index.ts', "export * from './a.js';\nexport * from './b.js';\n");
+  write(repo, 'shared/src/api/a.ts', 'export const a = 0;\n');
+  write(repo, 'shared/src/api/b.ts', 'export const b = 0;\n');
+  write(repo, 'shared/src/api/compatibility.ts', '// immutable ledger loader\n');
+  write(repo, 'shared/src/api/compatibility/history.json', '[{"version":1,"digest":"baseline"}]\n');
+  git(repo, 'add', '.');
+  git(repo, 'commit', '-qm', 'baseline');
+  return { repo, base: git(repo, 'rev-parse', 'HEAD') };
+}
+
+it('merges independent API classifications in both orders and rejects an unclassified change', () => {
+  const { repo, base } = fixture();
+  for (const [branch, source] of [
+    ['branch-a', 'a'],
+    ['branch-b', 'b'],
+  ] as const) {
+    git(repo, 'checkout', '-qb', branch, base);
+    write(repo, `shared/src/api/${source}.ts`, `export const ${source} = 1;\n`);
+    write(
+      repo,
+      `shared/src/api/compatibility/${branch}.json`,
+      JSON.stringify({ version: 1, compatible_reason: `${branch} is additive`, sources: [`api/${source}.ts`] }),
+    );
+    git(repo, 'add', '.');
+    git(repo, 'commit', '-qm', branch);
+  }
+
+  for (const [first, second] of [
+    ['branch-a', 'branch-b'],
+    ['branch-b', 'branch-a'],
+  ] as const) {
+    git(repo, 'checkout', '-qb', `merged-${first}`, base);
+    git(repo, 'merge', '--no-ff', '-qm', `merge ${first}`, first);
+    git(repo, 'merge', '--no-ff', '-qm', `merge ${second}`, second);
+    expect(verifyCompatibilityChanges(repo, base)).toEqual([]);
+    expect(readFileSync(join(repo, 'shared/src/api/a.ts'), 'utf8')).toContain('a = 1');
+    expect(readFileSync(join(repo, 'shared/src/api/b.ts'), 'utf8')).toContain('b = 1');
+  }
+
+  git(repo, 'checkout', '-qb', 'unclassified', base);
+  write(repo, 'shared/src/api/a.ts', 'export const a = 2;\n');
+  git(repo, 'add', '.');
+  git(repo, 'commit', '-qm', 'missing classification');
+  expect(verifyCompatibilityChanges(repo, base)).toContain('No compatibility entry classifies api/a.ts');
+});
