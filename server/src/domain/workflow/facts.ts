@@ -222,6 +222,9 @@ export function pageTicketFacts(
       (SELECT r.waiting_on FROM runs r WHERE r.item_id = i.id AND r.is_lead = 1 AND r.state IN ${OPEN_STORED_SQL} LIMIT 1) AS lead_waiting_on,
       (SELECT count(*) FROM questions q WHERE q.item_id = i.id AND q.answered_at IS NULL AND q.withdrawn_at IS NULL) AS owner_waits,
       EXISTS (SELECT 1 FROM links l WHERE l.to_id = i.id AND l.type = 'blocks') AS has_link,
+      EXISTS (SELECT 1 FROM part_overlaps o WHERE o.state = 'sequenced' AND o.link_id IS NULL
+        AND json_extract(o.evidence, '$.internal_wait') = 1
+        AND (o.item_a = i.id OR o.item_b = i.id)) AS has_internal_wait,
       ${PR_INPUT_COLUMNS},
       EXISTS (SELECT 1 FROM hr_items h WHERE h.item_id = i.id) AS has_hr,
       EXISTS (SELECT 1 FROM agent_checks c WHERE c.item_id = i.id) AS has_checks,
@@ -259,6 +262,7 @@ export function pageTicketFacts(
     lead_waiting_on: string | null;
     owner_waits: number;
     has_link: number;
+    has_internal_wait: number;
     pr_observations: string;
     reported_prs: string;
     has_hr: number;
@@ -349,19 +353,12 @@ export function pageTicketFacts(
   }
   const blockerByItem = new Map<string, string>();
   if (rows.some((row) => row.has_link)) {
-    const overlapSequenceLinks = new Set(
-      (
-        db.sqlite
-          .prepare(
-            "SELECT link_id FROM part_overlaps WHERE state = 'sequenced' AND link_id IS NOT NULL",
-          )
-          .all() as { link_id: string }[]
-      ).map((row) => row.link_id),
-    );
     const links = db.sqlite
       .prepare(
         `SELECT l.id, l.to_id, l.from_id, l.satisfied_when, target.status AS target_status,
           blocker.status AS blocker_status, project.default_satisfied_when AS default_rule,
+          EXISTS (SELECT 1 FROM part_overlaps o
+            WHERE o.state = 'sequenced' AND o.link_id = l.id) AS overlap_sequence,
           EXISTS (SELECT 1 FROM artifacts a WHERE a.item_id = l.from_id AND a.kind = 'pr' AND lower(a.state) = 'merged') AS artifact_merged,
           EXISTS (SELECT 1 FROM github_pr_links pl JOIN github_prs pr ON pr.id = pl.pr_id
             WHERE pl.item_id = l.from_id AND pl.kind = 'primary' AND pr.state = 'merged') AS github_merged,
@@ -382,6 +379,7 @@ export function pageTicketFacts(
       target_status: string;
       blocker_status: string | null;
       default_rule: string | null;
+      overlap_sequence: number;
       artifact_merged: number;
       github_merged: number;
       review_total: number;
@@ -391,7 +389,7 @@ export function pageTicketFacts(
       if (!(OPEN_STATUSES as readonly string[]).includes(link.target_status)) continue;
       const rule = link.satisfied_when ?? link.default_rule ?? 'done';
       const unresolved =
-        rule === 'merged' && overlapSequenceLinks.has(link.id)
+        rule === 'merged' && link.overlap_sequence
           ? overlapSequenceWaitingFor(
               db,
               link.from_id,
@@ -412,9 +410,10 @@ export function pageTicketFacts(
       .filter((row) => (OPEN_STATUSES as readonly string[]).includes(row.status))
       .map((row) => row.id),
   );
-  for (const wait of db.sqlite
-    .prepare(
-      `SELECT o.claimed_first AS from_id,
+  for (const wait of (rows.some((row) => row.has_internal_wait)
+    ? db.sqlite
+        .prepare(
+          `SELECT o.claimed_first AS from_id,
          CASE WHEN o.claimed_first = o.item_a THEN o.item_b ELSE o.item_a END AS to_id,
          blocker.status AS blocker_status
        FROM part_overlaps o JOIN items blocker ON blocker.id = o.claimed_first
@@ -422,8 +421,9 @@ export function pageTicketFacts(
          AND json_extract(o.evidence, '$.internal_wait') = 1
          AND (o.item_a IN (SELECT value FROM json_each(?))
            OR o.item_b IN (SELECT value FROM json_each(?)))`,
-    )
-    .all(JSON.stringify(ids), JSON.stringify(ids)) as {
+        )
+        .all(JSON.stringify(ids), JSON.stringify(ids))
+    : []) as {
     from_id: string;
     to_id: string;
     blocker_status: ItemRow['status'];
