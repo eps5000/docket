@@ -89,6 +89,29 @@ function privateDir(machine, dispatch) {
   return path.join(workDir, '.docket-runner', dispatch.id);
 }
 
+async function removePrivate(config, machine, dispatch) {
+  const { workDir } = placement(machine);
+  const folder = privateDir(machine, dispatch);
+  await remoteCommand(
+    config,
+    machine,
+    `
+    const fs=require('node:fs');const path=require('node:path');
+    if(fs.existsSync(payload.folder)){
+      const root=fs.realpathSync(payload.workDir);
+      const expectedParent=path.join(root,'.docket-runner');
+      const parent=fs.realpathSync(path.dirname(payload.folder));
+      const target=fs.realpathSync(payload.folder);
+      if(parent!==expectedParent||path.dirname(target)!==parent||
+        fs.lstatSync(payload.folder).isSymbolicLink())throw Error('unsafe private folder');
+      fs.rmSync(payload.folder,{recursive:true,force:true});
+    }
+    process.stdout.write('ok');
+  `,
+    { workDir, folder },
+  );
+}
+
 async function installFiles(config, machine, dispatch, files) {
   const folder = privateDir(machine, dispatch);
   await remoteCommand(
@@ -170,7 +193,6 @@ async function checkPermission(config, machine, cwd, params) {
 
 export function createSshAdapter(config) {
   const gateway = createGateway({ baseUrl: config.baseUrl || 'http://127.0.0.1:7420' });
-  const bridges = new Map();
   return {
     async check({ machine, agents = [] }) {
       const versions = await remoteJson(
@@ -217,14 +239,7 @@ export function createSshAdapter(config) {
           states[agent.name] = 'unavailable';
         } finally {
           await started?.close().catch(() => {});
-          await remoteCommand(
-            config,
-            machine,
-            `
-            const fs=require('node:fs');fs.rmSync(payload.folder,{recursive:true,force:true});process.stdout.write('ok');
-          `,
-            { folder: privateDir(machine, probe) },
-          ).catch(() => {});
+          await removePrivate(config, machine, probe).catch(() => {});
         }
       }
       return { ...versions, agents: states };
@@ -419,34 +434,18 @@ export function createSshAdapter(config) {
           async close() {
             if (closed) return;
             closed = true;
-            bridges.delete(dispatch.id);
             await gate.close();
             tunnel.stdin.end();
             tunnel.kill();
             if (tunnel.exitCode === null) await Promise.race([once(tunnel, 'exit'), pause(2000)]);
-            await remoteCommand(
-              config,
-              machine,
-              `
-              const fs=require('node:fs');fs.rmSync(payload.folder,{recursive:true,force:true});process.stdout.write('ok');
-            `,
-              { folder },
-            );
+            await removePrivate(config, machine, dispatch);
           },
         };
-        bridges.set(dispatch.id, bridge);
         return bridge;
       } catch (error) {
         tunnel?.kill();
         await gate.close();
-        await remoteCommand(
-          config,
-          machine,
-          `
-          const fs=require('node:fs');fs.rmSync(payload.folder,{recursive:true,force:true});process.stdout.write('ok');
-        `,
-          { folder },
-        ).catch(() => {});
+        await removePrivate(config, machine, dispatch).catch(() => {});
         throw error;
       }
     },
@@ -480,12 +479,8 @@ export function createSshAdapter(config) {
         (params) => checkPermission(config, machine, cwd, params),
       );
     },
-    async teardown({ agent, dispatch, machine }) {
-      try {
-        await agent?.close();
-      } finally {
-        await bridges.get(dispatch.id)?.close();
-      }
+    async teardown({ agent }) {
+      await agent?.close();
     },
     close: () => gateway.close(),
   };
