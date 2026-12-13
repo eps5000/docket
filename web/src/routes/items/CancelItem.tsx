@@ -169,8 +169,8 @@ export function CancelConfirm({ data, onDone }: { data: ItemDetailResponse; onDo
           }),
         { success: `Canceled ${item.id}.`, refetch: [queryKeys.item(item.id)] },
       );
-      if (res) await queryClient.invalidateQueries({ queryKey: queryKeys.all });
       onDone();
+      if (res) await queryClient.invalidateQueries({ queryKey: queryKeys.all });
     } catch (err) {
       showErrorToast(err, 'Couldn’t cancel. Try again.');
       setBusy(false);
