@@ -154,6 +154,26 @@ describe('DKT-468 historical files do not hold pending work', () => {
           changed_files: parts.map((suffix) => `src/stored-${suffix}.ts`),
         }),
       );
+      const packetId = (
+        sql().prepare('SELECT id FROM packets WHERE item_id = ?').get(epic) as { id: string }
+      ).id;
+      // Earlier ask modes also left an owner question on the historical packet.
+      sql()
+        .prepare('UPDATE packets SET held_undeclared = ? WHERE id = ?')
+        .run(JSON.stringify(['model:StoredA']), packetId);
+      const heldAt = h.server.clock.now().toISOString();
+      sql()
+        .prepare(
+          "INSERT INTO undeclared_holds (id, item_id, packet_id, via, parts, files, state, created_at, updated_at) VALUES ('udh_old_epic_packet', ?, ?, 'submit_packet', ?, ?, 'open', ?, ?)",
+        )
+        .run(
+          epic,
+          packetId,
+          JSON.stringify(['model:StoredA']),
+          JSON.stringify(['src/stored-A.ts']),
+          heldAt,
+          heldAt,
+        );
       const [withLink, withoutLink, ownerDecided] = tickets;
       // Recreate the pre-fix database shape so repair remains exercised after
       // new packets stop writing it. One sequenced link was removed by hand.
@@ -235,6 +255,16 @@ describe('DKT-468 historical files do not hold pending work', () => {
       expect(blockers(withLink!)).toEqual([]);
       expect(overlap(epic, ownerDecided!)).toMatchObject({ state: 'sequenced' });
       expect(blockers(ownerDecided!)).toEqual([{ from_id: epic }]);
+      expect(sql().prepare('SELECT id FROM undeclared_holds WHERE item_id = ?').all(epic)).toEqual(
+        [],
+      );
+      expect(
+        sql().prepare('SELECT state, held_undeclared FROM packets WHERE id = ?').get(packetId),
+      ).toEqual({ state: 'open', held_undeclared: null });
+      classifyLegacyOverlapsOnce(h.server.runtime);
+      expect(sql().prepare('SELECT id FROM undeclared_holds WHERE item_id = ?').all(epic)).toEqual(
+        [],
+      );
     },
   );
 
@@ -272,6 +302,43 @@ describe('DKT-468 historical files do not hold pending work', () => {
     );
     ready(second);
     expectToolError(await h.call('claim_lead', { id: second }, h.b), 'seam_conflict');
+    expect(blockers(second)).toEqual([{ from_id: first }]);
+  });
+
+  it('still sequences an undeclared model reported by a pending ticket packet', async () => {
+    const first = await create('Implementation', 'First pending packet editor');
+    expectOk(
+      await h.call('declare_shared_changes', {
+        id: first,
+        changes: [{ part: 'model:TicketPacket', change: 'change' }],
+        new_parts: [{ key: 'model:TicketPacket', paths: ['src/ticket-packet.ts'] }],
+      }),
+    );
+    ready(first);
+    expectOk(await h.call('claim_lead', { id: first }));
+    const second = await create('Implementation', 'Second pending packet editor');
+    ready(second);
+    const runId = expectOk(await h.call('claim_lead', { id: second }, h.b)).structured
+      .run_id as string;
+    expectOk(
+      await h.call('declare_human_review', {
+        id: second,
+        run_id: runId,
+        items: ['Review this edit.'],
+      }),
+    );
+    expectOk(
+      await h.call('submit_packet', {
+        id: second,
+        run_id: runId,
+        built_from_commit: 'c'.repeat(40),
+        estimate: '5 min',
+        how: ['Verify target: docket-dev http://127.0.0.1:7421 version fixture.'],
+        checked: [],
+        changed_files: ['src/ticket-packet.ts'],
+      }),
+    );
+    expect(overlap(first, second)).toMatchObject({ state: 'sequenced' });
     expect(blockers(second)).toEqual([{ from_id: first }]);
   });
 

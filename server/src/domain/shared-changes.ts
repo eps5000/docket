@@ -1388,6 +1388,40 @@ export function clearHistoricalEpicChanges(w: WriteContext, links: OverlapLinks)
       resolveOverlaps(w, id, links, true);
     }
   }
+  // Ask modes could also have kept an epic's packet behind an undeclared-files
+  // question. Clear the false question and reopen that packet for review; no
+  // owner answer should be able to turn delivered history into a declaration.
+  const holdBatch = w.db.sqlite.prepare(
+    `SELECT h.id, h.item_id, h.packet_id, i.project_key
+     FROM undeclared_holds h JOIN items i ON i.id = h.item_id
+     WHERE i.type = 'Epic' AND h.via = 'submit_packet' AND h.state = 'open'
+     ORDER BY h.id LIMIT 128`,
+  );
+  for (;;) {
+    const holds = holdBatch.all() as {
+      id: string;
+      item_id: string;
+      packet_id: string | null;
+      project_key: string;
+    }[];
+    if (holds.length === 0) break;
+    for (const hold of holds) {
+      const inverse = [w.remove('undeclared_holds', hold.id)];
+      if (hold.packet_id) {
+        const packet = w.get('packets', hold.packet_id);
+        if (packet?.held_undeclared != null)
+          inverse.push(w.update('packets', hold.packet_id, { held_undeclared: null }));
+      }
+      w.event({
+        type: 'undeclared.decided',
+        summary: `Docket cleared a historical packet hold on ${hold.item_id}`,
+        item_id: hold.item_id,
+        project_key: hold.project_key,
+        data: { hold_id: hold.id, packet_id: hold.packet_id, decision: 'historical' },
+        inverse,
+      });
+    }
+  }
   return removed;
 }
 
