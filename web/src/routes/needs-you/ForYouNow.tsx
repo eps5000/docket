@@ -1,10 +1,10 @@
-import { useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import type { ForYouRow } from '@docket/shared';
 import { Button, Card, CardHeader, EmptyState, Icon } from '../../components/kit';
 import { paths } from '../../lib/paths';
-import { AnswerBox } from '../shared/AnswerBox';
 import { QuestionAnswer, RecommendedLine } from '../shared/QuestionAnswer';
+import { PlanningDocumentLinks } from '../shared/PlanningDocumentLinks';
 import { HelpLink } from '../../help/HelpLink';
 import { apiClient } from '../../app/queryClient';
 import { useSteer } from '../shared/steer';
@@ -86,16 +86,8 @@ function ForYouRowView({
   older?: boolean;
 }) {
   const navigate = useNavigate();
-  const [replying, setReplying] = useState(false);
   const [dismissing, setDismissing] = useState(false);
   const steer = useSteer(row.item_id);
-  const answerRef = useRef<HTMLButtonElement>(null);
-  const wasReplying = useRef(false);
-  useEffect(() => {
-    // Closing the reply puts focus back on *Answer*.
-    if (!replying && wasReplying.current) answerRef.current?.focus();
-    wasReplying.current = replying;
-  }, [replying]);
   const line =
     row.kind === 'packet'
       ? `Round ${row.round} packet · ${row.to_verify} to verify · about ${row.estimate}`
@@ -137,6 +129,9 @@ function ForYouRowView({
             </>
           )}
         </div>
+        {row.kind === 'question' && (
+          <PlanningDocumentLinks itemId={row.item_id} documents={row.documents} />
+        )}
         {form && <RecommendedLine form={form} />}
         {older && row.kind === 'question' && (
           <Button
@@ -154,28 +149,12 @@ function ForYouRowView({
             Dismiss
           </Button>
         )}
-        {row.kind === 'question' && replying && (
-          <>
-            <div className="src prewrap">“{row.text}”</div>
-            <AnswerBox
-              itemId={row.item_id}
-              questionId={row.question_id}
-              agent={row.asked_by}
-              label={`Your answer to ${row.asked_by}`}
-              placeholder="e.g. Per serving; put the 100 g values in a footnote."
-              hint={`${row.asked_by} reads it on its next query.`}
-              autoFocus
-              onCancel={() => setReplying(false)}
-              onSent={() => setReplying(false)}
-            />
-          </>
-        )}
       </div>
       {row.kind === 'packet' ? (
         <Link className="btn sm primary" to={paths.review(row.item_id)}>
           Open packet
         </Link>
-      ) : form ? (
+      ) : (
         <QuestionAnswer
           key={row.question_id}
           itemId={row.item_id}
@@ -183,20 +162,10 @@ function ForYouRowView({
           question={row.text}
           form={form}
           agent={row.asked_by}
+          askedAt={row.asked_at}
+          documents={row.documents}
           buttonLabel={`Answer ${row.asked_by} on ${row.item_id}`}
         />
-      ) : replying ? (
-        <span />
-      ) : (
-        <Button
-          ref={answerRef}
-          size="sm"
-          variant="primary"
-          aria-label={`Answer ${row.asked_by} on ${row.item_id}`}
-          onClick={() => setReplying(true)}
-        >
-          Answer
-        </Button>
       )}
     </div>
   );
