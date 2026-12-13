@@ -10,7 +10,7 @@ for c in "$@"; do (
   pnpm install --frozen-lockfile --prefer-offline >install.log 2>&1 || { tail -5 install.log; exit 1; }
   pnpm --filter @docket/shared build >build.log 2>&1 && pnpm --filter @docket/server build >>build.log 2>&1 || { tail -20 build.log; exit 1; }
   echo "built $c"
-) & while [ $(jobs -rp | wc -l) -ge 6 ]; do wait -n; done; done; wait
+) & while [ $(jobs -rp | wc -l) -ge 4 ]; do wait -n; done; done; wait
 node tools/dkt461/seed.mjs $B/$1 $B/seed
 # One boot on the base writes the first-boot records production already has.
 node tools/dkt461/replay.mjs --build=$B/$1 --data=$B/seed --label=warmup --seconds=1 --keepdata=$B/seeded >/dev/null
