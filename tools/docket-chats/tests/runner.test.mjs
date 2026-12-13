@@ -23,6 +23,7 @@ async function harness(
   const root = await mkdtemp(join(tmpdir(), 'docket-chats-test-'));
   const events = join(root, 'agent-events.jsonl');
   const posts = [];
+  const heartbeatReports = [];
   const turns = [
     {
       id: 'ct_1',
@@ -149,9 +150,13 @@ async function harness(
         settings: {
           agent: fallbackOptions.primary || 'fixture',
           fallback: fallbackOptions.fallback || [],
+          on_usage_limit: fallbackOptions.onUsageLimit || 'next',
         },
       });
-    if (path === '/agent/chats/runner-heartbeat') return reply(200, { ok: true });
+    if (path === '/agent/chats/runner-heartbeat') {
+      heartbeatReports.push(body);
+      return reply(200, { ok: true, project_agents: fallbackOptions.projectAgents || [] });
+    }
     return reply(404, { code: 'not_found' });
   });
   server.listen(0, '127.0.0.1');
@@ -228,6 +233,7 @@ async function harness(
     root,
     runner,
     posts,
+    heartbeatReports,
     claimKeys,
     events,
     clock,
@@ -710,6 +716,45 @@ test('a third ACP agent added by command participates in ordered fallback', asyn
     ['A', 'B', 'C'],
   );
   assert.equal(h.posts.find((p) => p.path?.endsWith('/finish')).body.outcome, 'ok');
+});
+
+test('runner validates project agents from heartbeat and reports their project-scoped state', async (t) => {
+  const h = await harness(t, 'ok', null, 'full', [], 'full', {
+    projectAgents: [
+      {
+        project_key: 'DKT',
+        agents: [
+          { name: 'Other', command: 'missing-acp-command-dkt432', args: [] },
+          { name: 'Unsafe', command: 'agent', args: ['--token=private'] },
+        ],
+      },
+    ],
+  });
+  await h.runner.heartbeatRunner();
+  const reported = h.heartbeatReports.at(-1).agents;
+  assert.equal(reported.find((agent) => agent.name === 'Other')?.project_key, 'DKT');
+  assert.equal(reported.find((agent) => agent.name === 'Other')?.starts, false);
+  assert.equal(
+    reported.some((agent) => agent.name === 'Unsafe'),
+    false,
+  );
+});
+
+test('wait policy holds a limited turn even when a fallback agent is configured', async (t) => {
+  const h = await harness(t, 'ok', null, 'full', [], 'full', {
+    primary: 'A',
+    fallback: ['B'],
+    onUsageLimit: 'wait',
+    agentModes: { A: { mode: 'limit', fixture: 'claude' }, B: { mode: 'ok' } },
+  });
+  h.clock.time = Date.parse('2030-01-01T00:00:00.000Z');
+  await h.runner.runOnce();
+  const events = (await readFile(h.events, 'utf8')).trim().split('\n').map(JSON.parse);
+  assert.deepEqual(
+    events.filter((event) => event.event === 'prompt').map((event) => event.agent),
+    ['A'],
+  );
+  assert.equal(h.posts.find((post) => post.path?.endsWith('/finish')).body.outcome, 'usage_limit');
 });
 
 test('signal-exited ACP child is dead and close resolves after its exit event', async (t) => {

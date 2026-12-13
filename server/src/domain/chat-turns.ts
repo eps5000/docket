@@ -1,6 +1,6 @@
 /** Turn execution state shared by the host adapter and owner chat routes. */
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
-import { ToolError, type ChatHostClaimResume } from '@docket/shared';
+import { ToolError, safeAcpCommand, type ChatHostClaimResume } from '@docket/shared';
 import type { ReadContext } from './contracts.js';
 import {
   registerChatSession,
@@ -28,6 +28,8 @@ type SettingsInput = {
   agent: string | null;
   model: string | null;
   fallback: string[];
+  custom_agents?: { name: string; command: string; args: string[] }[];
+  on_usage_limit?: 'next' | 'wait';
   access: 'full' | 'read_docket';
   wakes_per_hour: number;
 };
@@ -40,6 +42,7 @@ type RunnerAgent = {
   version?: string | null;
   start?: string | null;
   sign_in?: string | null;
+  project_key?: string;
 };
 
 function turn(w: WriteContext, id: string): TurnRow {
@@ -159,6 +162,8 @@ function settingsRow(r: ReadContext, key: string) {
         agent: string | null;
         model: string | null;
         fallback_json: string;
+        custom_agents_json: string;
+        on_usage_limit: 'next' | 'wait';
         access: 'full' | 'read_docket';
         wakes_per_hour: number;
         version: number;
@@ -168,12 +173,18 @@ function settingsRow(r: ReadContext, key: string) {
     agent: row?.agent ?? null,
     model: row?.model ?? null,
     fallback: JSON.parse(row?.fallback_json ?? '[]') as string[],
+    custom_agents: JSON.parse(row?.custom_agents_json ?? '[]') as {
+      name: string;
+      command: string;
+      args: string[];
+    }[],
+    on_usage_limit: row?.on_usage_limit ?? 'next',
     access: row?.access ?? 'full',
     wakes_per_hour: row?.wakes_per_hour ?? 6,
     version: row?.version ?? 0,
   };
 }
-function runnerRow(r: ReadContext) {
+function runnerRow(r: ReadContext, projectKey?: string) {
   const row = r.db.sqlite
     .prepare(
       "SELECT runner_version, agents_json, last_seen_at FROM chat_runners WHERE id = 'primary'",
@@ -182,7 +193,9 @@ function runnerRow(r: ReadContext) {
   return row
     ? {
         version: row.runner_version,
-        agents: JSON.parse(row.agents_json) as RunnerAgent[],
+        agents: (JSON.parse(row.agents_json) as RunnerAgent[]).filter(
+          (a) => !a.project_key || a.project_key === projectKey,
+        ),
         last_seen_at: row.last_seen_at,
       }
     : null;
@@ -253,7 +266,30 @@ export function queueTurn(
 
 export const chatTurnsService = {
   settings(r: ReadContext, key: string) {
-    return { settings: settingsRow(r, key), runner: runnerRow(r) };
+    return { settings: settingsRow(r, key), runner: runnerRow(r, key) };
+  },
+  weeklyCost(r: ReadContext, key: string) {
+    settingsRow(r, key);
+    const weeks = r.db.sqlite
+      .prepare(
+        `
+      SELECT date(t.ended_at, 'weekday 0', '-6 days') AS week_start,
+        SUM(CASE WHEN c.scope = 'advisor' THEN t.cost_usd END) AS advisor_usd,
+        SUM(CASE WHEN c.scope = 'epic' THEN t.cost_usd END) AS epic_usd,
+        COUNT(*) AS turns, SUM(t.cost_usd) AS estimated_usd
+      FROM chat_turns t JOIN chats c ON c.id = t.chat_id
+      WHERE c.project_key = ? AND t.ended_at IS NOT NULL
+      GROUP BY week_start ORDER BY week_start DESC LIMIT 12
+    `,
+      )
+      .all(key) as {
+      week_start: string;
+      advisor_usd: number | null;
+      epic_usd: number | null;
+      turns: number;
+      estimated_usd: number | null;
+    }[];
+    return { weeks };
   },
   saveSettings(w: WriteContext, key: string, input: SettingsInput, expectedVersion: number) {
     if (w.actor.kind !== 'owner')
@@ -261,7 +297,24 @@ export const chatTurnsService = {
     const before = settingsRow({ db: w.db, actor: w.actor, now: w.now }, key);
     if (before.version !== expectedVersion)
       throw new ToolError('conflict', 'Chat settings changed since you read them.');
-    const runner = runnerRow({ db: w.db, actor: w.actor, now: w.now });
+    const runner = runnerRow({ db: w.db, actor: w.actor, now: w.now }, key);
+    const customAgents = input.custom_agents ?? before.custom_agents;
+    const presetNames = new Set([
+      'claude',
+      'codex',
+      ...(runner?.agents.filter((a) => !a.project_key).map((a) => a.name.toLowerCase()) ?? []),
+    ]);
+    if (
+      new Set(customAgents.map((a) => a.name.toLowerCase())).size !== customAgents.length ||
+      customAgents.some((a) => presetNames.has(a.name.toLowerCase())) ||
+      customAgents.some(
+        (a) => !safeAcpCommand(a.command) || a.args.some((arg) => !safeAcpCommand(arg)),
+      )
+    )
+      throw new ToolError(
+        'validation',
+        'Custom ACP agents must have distinct names and credential-free commands.',
+      );
     const working = new Set(
       runner?.agents
         .filter((a) => a.state === 'configured' || a.state === 'ready')
@@ -283,6 +336,8 @@ export const chatTurnsService = {
         agent: input.agent,
         model: input.model,
         fallback_json: JSON.stringify(input.fallback),
+        custom_agents_json: JSON.stringify(customAgents),
+        on_usage_limit: input.on_usage_limit ?? before.on_usage_limit,
         access: input.access,
         wakes_per_hour: input.wakes_per_hour,
       });
@@ -292,6 +347,8 @@ export const chatTurnsService = {
         agent: input.agent,
         model: input.model,
         fallback_json: JSON.stringify(input.fallback),
+        custom_agents_json: JSON.stringify(customAgents),
+        on_usage_limit: input.on_usage_limit ?? before.on_usage_limit,
         access: input.access,
         wakes_per_hour: input.wakes_per_hour,
         version: 1,
@@ -327,7 +384,19 @@ export const chatTurnsService = {
       objects: [],
       data: { agents: agents.map((a) => a.name) },
     });
-    return { ok: true };
+    const projectAgents = w.db.sqlite
+      .prepare('SELECT project_key, custom_agents_json FROM chat_settings')
+      .all() as {
+      project_key: string;
+      custom_agents_json: string;
+    }[];
+    return {
+      ok: true,
+      project_agents: projectAgents.map((entry) => ({
+        project_key: entry.project_key,
+        agents: JSON.parse(entry.custom_agents_json) as SettingsInput['custom_agents'],
+      })),
+    };
   },
   /** Lease expiry is decided by Docket time, not a runner's clock. */
   expire(w: WriteContext) {
@@ -466,6 +535,7 @@ export const chatTurnsService = {
     }
     w.update('chat_turns', id, {
       mcp_session_id: input.mcp_session_id,
+      agent_session_id: input.agent_session_id,
       lease_until: lease(w.now),
     });
     w.update('chats', parent.id, {
@@ -570,6 +640,11 @@ export const chatTurnsService = {
       lease_until: null,
       lease_token_hash: null,
     });
+    if (input.cost_usd != null) {
+      w.db.sqlite
+        .prepare('DELETE FROM usage_turns WHERE session_id IN (?, ?)')
+        .run(old.mcp_session_id, old.agent_session_id);
+    }
     const status = currentStatus(w, old.chat_id);
     w.update('chats', old.chat_id, { status: status === 'idle' ? state : status });
     event(w, parent, old, turn(w, id), 'Chat turn finished');

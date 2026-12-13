@@ -18,11 +18,11 @@ it('does not count a collected CLI row again when its chat session has priced tu
       coordinator_folders: [{ project: 'RCP', path: 'c:/work/chats' }],
     }),
   );
-  const turn = d.write(OWNER_ACTOR, (w) =>
-    queueTurn(w, 'ch_a_RCP', { type: 'owner_message' }),
-  );
+  const turn = d.write(OWNER_ACTOR, (w) => queueTurn(w, 'ch_a_RCP', { type: 'owner_message' }));
   d.sql
-    .prepare("UPDATE chat_turns SET state = 'done', mcp_session_id = 'chat-session', cost_usd = 0.07 WHERE id = ?")
+    .prepare(
+      "UPDATE chat_turns SET state = 'done', mcp_session_id = 'chat-session', cost_usd = 0.07 WHERE id = ?",
+    )
     .run(turn.id);
   const record: UsageRecord = {
     key: 'codex:chat-session:1',

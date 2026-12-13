@@ -5,6 +5,7 @@ import { checkAgents } from './agent-checks.mjs';
 import { allowsPermission, readOnlyMode } from './permissions.mjs';
 import { createBridge } from './bridge.mjs';
 import { earliestReset, nextAgent, usageLimit } from './fallback.mjs';
+import { validateAgentCommand } from './config.mjs';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -25,6 +26,7 @@ export function createRunner(options) {
   const docket = options.docket || createDocket(options);
   const worktree = options.worktree || createWorktree(options);
   const agents = new Map(options.agents.map((agent) => [agent.name, { ...agent }]));
+  let customAgents = new Map();
   const bridgeFactory = options.bridge || createBridge(options);
   const active = new Map();
   const hosted = new Map();
@@ -82,7 +84,10 @@ export function createRunner(options) {
   }
   async function heartbeatRunner() {
     if (!checkedAgents || clock.now() - checkedAt >= 5 * 60_000) {
-      checkingAgents ||= checkAgents([...agents.values()], options.repository || process.cwd());
+      checkingAgents ||= checkAgents(
+        [...agents.values(), ...customAgents.values()],
+        options.repository || process.cwd(),
+      );
       try {
         checkedAgents = await checkingAgents;
         checkedAt = clock.now();
@@ -90,10 +95,32 @@ export function createRunner(options) {
         checkingAgents = null;
       }
     }
-    return docket.heartbeat({
+    const result = await docket.heartbeat({
       version: 'DKT-433',
       agents: checkedAgents,
     });
+    if (Array.isArray(result?.project_agents)) {
+      const next = new Map();
+      for (const project of result.project_agents) {
+        for (const agent of project.agents || []) {
+          try {
+            validateAgentCommand(agent);
+            next.set(`${project.project_key}:${agent.name}`, {
+              ...agent,
+              project_key: project.project_key,
+            });
+          } catch {
+            /* Reject untrusted host settings too. */
+          }
+        }
+      }
+      if (JSON.stringify([...next]) !== JSON.stringify([...customAgents])) {
+        customAgents = next;
+        checkedAt = -Infinity;
+        return heartbeatRunner();
+      }
+    }
+    return result;
   }
   async function claimNext() {
     await closeIdle();
@@ -164,7 +191,15 @@ export function createRunner(options) {
     let limited;
     let fallback = [];
     try {
-      fallback = (await retry(() => docket.settings(turn.project_key))).settings.fallback;
+      const settings = (await retry(() => docket.settings(turn.project_key))).settings;
+      fallback = settings.on_usage_limit === 'wait' ? [] : settings.fallback;
+      for (const agent of settings.custom_agents || []) {
+        validateAgentCommand(agent);
+        customAgents.set(`${turn.project_key}:${agent.name}`, {
+          ...agent,
+          project_key: turn.project_key,
+        });
+      }
     } catch {
       outcome = 'failed';
       reason = 'Project chat settings could not be read';
@@ -179,7 +214,8 @@ export function createRunner(options) {
     while (agentName) {
       sessionId = null;
       try {
-        const config = agents.get(agentName);
+        const config =
+          customAgents.get(`${turn.project_key}:${agentName}`) || agents.get(agentName);
         if (!config) throw new Error('Agent is not configured');
         const cwd = await worktree(turn);
         entry = active.get(turn.chat_id);

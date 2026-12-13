@@ -30,13 +30,18 @@ it('saves a custom ACP agent and usage-limit policy through the versioned owner 
   });
   expect(save.status).toBe(200);
   const read = await server.request('/api/projects/RCP/chat-settings');
-  expect((await read.json()).settings).toMatchObject({
+  expect(((await read.json()) as { settings: unknown }).settings).toMatchObject({
     on_usage_limit: 'wait',
     custom_agents: body.custom_agents,
     access: 'read_docket',
     wakes_per_hour: 3,
     version: 1,
   });
+  const heartbeat = server.runtime.write.run(
+    { actor: SYSTEM_ACTOR, operation: 'test.chat-heartbeat', args: {} },
+    (w) => chatTurnsService.heartbeat(w, 'test', []),
+  ).result;
+  expect(heartbeat.project_agents).toEqual([{ project_key: 'RCP', agents: body.custom_agents }]);
   const unsafe = await server.request('/api/projects/RCP/chat-settings', {
     method: 'PUT',
     headers: { 'content-type': 'application/json' },
@@ -63,11 +68,24 @@ it('sums weekly chat costs by project and kind, without inventing an unreported 
   const epic = write((w) => queueTurn(w, 'ch_e_RCP-1', { type: 'wake' }));
   const other = write((w) => queueTurn(w, 'ch_a_ALT', { type: 'owner_message' }));
   const db = server.runtime.db.sqlite;
-  for (const [id, cost] of [[advisor.id, 0.25], [epic.id, 0.5], [other.id, 9]] as const)
-    db.prepare("UPDATE chat_turns SET state = 'done', cost_usd = ?, ended_at = '2026-12-09T12:00:00.000Z' WHERE id = ?").run(cost, id);
+  for (const [id, cost] of [
+    [advisor.id, 0.25],
+    [epic.id, 0.5],
+    [other.id, 9],
+  ] as const)
+    db.prepare(
+      "UPDATE chat_turns SET state = 'done', cost_usd = ?, ended_at = '2026-12-09T12:00:00.000Z' WHERE id = ?",
+    ).run(cost, id);
   const unpriced = write((w) => queueTurn(w, 'ch_a_RCP', { type: 'owner_message' }));
-  db.prepare("UPDATE chat_turns SET state = 'done', ended_at = '2026-12-09T13:00:00.000Z' WHERE id = ?").run(unpriced.id);
-  expect(chatTurnsService.weeklyCost({ db: server.runtime.db, actor: SYSTEM_ACTOR, now: '2026-12-12T00:00:00.000Z' }, 'RCP')).toMatchObject({
+  db.prepare(
+    "UPDATE chat_turns SET state = 'done', ended_at = '2026-12-09T13:00:00.000Z' WHERE id = ?",
+  ).run(unpriced.id);
+  expect(
+    chatTurnsService.weeklyCost(
+      { db: server.runtime.db, actor: SYSTEM_ACTOR, now: '2026-12-12T00:00:00.000Z' },
+      'RCP',
+    ),
+  ).toMatchObject({
     weeks: [{ advisor_usd: 0.25, epic_usd: 0.5, turns: 3, estimated_usd: 0.75 }],
   });
 });

@@ -60,6 +60,7 @@ import {
 const EXPECTED = [
   // DKT-424: durable chat reads and owner mutations.
   'GET /api/projects/:key/chats/advisor',
+  'GET /api/projects/:key/chats/cost',
   'GET /api/projects/:key/documents/advisor-memory.md',
   'PUT /api/projects/:key/documents/advisor-memory.md',
   'GET /api/items/:id/chat',
@@ -290,7 +291,7 @@ describe('the route table', () => {
     const labels = ROUTE_IDS.map((id) => routeLabel(API_ROUTES[id]));
     expect(new Set(labels).size).toBe(labels.length);
     expect([...labels].sort()).toEqual([...EXPECTED].sort());
-    expect(labels).toHaveLength(198);
+    expect(labels).toHaveLength(199);
   });
 
   it('puts each route in a known group, and every group has a route', () => {

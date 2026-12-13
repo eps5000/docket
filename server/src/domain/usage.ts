@@ -945,9 +945,19 @@ export function createUsageService(deps: ServiceDeps): UsageService {
            OR excluded.cache_write > cache_write OR excluded.cache_write_1h > cache_write_1h
            OR excluded.output > output OR (model IS NULL AND excluded.model IS NOT NULL)`,
       );
+      // ACP chat usage is already priced on the durable chat turn. A CLI log
+      // for that session would otherwise be counted a second time.
+      const pricedChatSession = db.sqlite.prepare(`
+        SELECT 1 FROM chat_turns WHERE cost_usd IS NOT NULL
+          AND (mcp_session_id = ? OR agent_session_id = ?) LIMIT 1
+      `);
       db.sqlite
         .transaction(() => {
           for (const record of records) {
+            if (pricedChatSession.get(record.session_id, record.session_id)) {
+              out.ignored += 1;
+              continue;
+            }
             const at = new Date(record.at).toISOString();
             const workspace = normalizeWorkspace(record.workspace);
             const link = attribute({ workspace, at }, attribution);

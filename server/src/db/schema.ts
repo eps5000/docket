@@ -2689,6 +2689,7 @@ export const chat_turns = sqliteTable(
     wait_reason: text('wait_reason'),
     lease_until: text('lease_until'),
     mcp_session_id: text('mcp_session_id'),
+    agent_session_id: text('agent_session_id'),
     usage_json: text('usage_json'),
     cost_usd: real('cost_usd'),
     started_at: text('started_at'),
@@ -2749,6 +2750,10 @@ export const chat_settings = sqliteTable('chat_settings', {
   agent: text('agent'),
   model: text('model'),
   fallback_json: text('fallback_json').notNull().default('[]'),
+  custom_agents_json: text('custom_agents_json').notNull().default('[]'),
+  on_usage_limit: text('on_usage_limit', { enum: ['next', 'wait'] })
+    .notNull()
+    .default('next'),
   access: text('access', { enum: ['full', 'read_docket'] })
     .notNull()
     .default('full'),

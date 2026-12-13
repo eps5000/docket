@@ -192,6 +192,12 @@ export const API_COMPATIBILITY_HISTORY: readonly {
     compatible_reason:
       'DKT-431 adds owner advisor-memory read and versioned save routes, combined with the DKT-442 Workers additions on main. Existing chat and document requests retain their meaning; older clients do not call the new routes.',
   },
+  {
+    version: 1,
+    digest: '356d5ae2623764103c321213265fadda14b7c3e09be4547cdd5ca08d0f6eaf91',
+    compatible_reason:
+      'DKT-432 adds a weekly chat cost read, optional turn and chat cost fields, and optional custom agent and usage-limit settings writes. Existing clients keep their prior settings and chat fields; older runners ignore the additive heartbeat result.',
+  },
 ];
 
 export const API_COMPATIBILITY_VERSION = API_COMPATIBILITY_HISTORY.at(-1)!.version;

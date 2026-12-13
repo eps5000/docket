@@ -37,11 +37,23 @@ if ($script:registerCount -ne 2 -or $script:fakeTask) { throw 'Scheduler lifecyc
 if (Test-Path -LiteralPath (Join-Path $env:LOCALAPPDATA 'docket-chats')) { throw 'Installed app remains after Remove.' }
 Remove-Item -LiteralPath $configPath
 $script:Config = $null
+$script:HostKeyFile = $null
+$standardKey = Join-Path $env:LOCALAPPDATA 'docket-sync/host-capability'
+New-Item -ItemType Directory -Path (Split-Path $standardKey) -Force | Out-Null
+Set-Content -LiteralPath $standardKey -Value 'fake-key'
 $Action = 'Install'
 $result = @(Invoke-Manage)
 if ($result[-1] -ne 0) { throw "Default install failed: $($result -join ' ')" }
 $defaultConfig = Join-Path $env:LOCALAPPDATA 'docket-chats/config.json'
 if (-not (Test-Path -LiteralPath $defaultConfig)) { throw 'Default config was not created.' }
+$defaultConfigObject = Get-Content -LiteralPath $defaultConfig -Raw | ConvertFrom-Json
+if (@($defaultConfigObject.agents).Count -ne 2) { throw 'Default config does not have both presets.' }
+if ([IO.Path]::GetFullPath($defaultConfigObject.chatsFolder) -ne [IO.Path]::GetFullPath((Join-Path $env:LOCALAPPDATA 'docket-chats/chats'))) { throw 'Default chats folder is wrong.' }
+if ((Get-Content -LiteralPath $defaultConfig -Raw) -match 'fake-key|host-capability') {
+  throw 'Host capability leaked into default config.'
+}
+& $Node --check $defaultConfigObject.bridgePath
+if ($LASTEXITCODE -ne 0) { throw 'Generated Docket MCP bridge is invalid.' }
 $configBefore = Get-Content -LiteralPath $defaultConfig -Raw
 $result = @(Invoke-Manage)
 if ($result[-1] -ne 0) { throw "Repeat default install failed: $($result -join ' ')" }
