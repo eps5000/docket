@@ -251,18 +251,23 @@ export class WaitReader {
     if (ids.length === 0) return;
     const wanted = new Set(ids);
     const sql = this.db.sqlite;
+    // At canonical scale a grouped MAX scans the historical events for every
+    // requested blocker. Seek each item's newest qualifying event instead.
     const events = new Map(
       (
         sql
           .prepare(
-            `SELECT item_id, max(at) AS at FROM events
-           WHERE item_id IN (SELECT value FROM json_each(?))
-             AND type IN (SELECT value FROM json_each(?)) AND ${workEventSql('events')}
-           GROUP BY item_id`,
+            `SELECT wanted.value AS item_id,
+                    (SELECT e.at FROM events e INDEXED BY events_item_at
+                     WHERE e.item_id = wanted.value
+                       AND e.type IN (SELECT value FROM json_each(?))
+                       AND ${workEventSql('e')}
+                     ORDER BY e.at DESC LIMIT 1) AS at
+             FROM json_each(?) AS wanted`,
           )
-          .all(JSON.stringify(ids), JSON.stringify(realActivity())) as {
+          .all(JSON.stringify(realActivity()), JSON.stringify(ids)) as {
           item_id: string;
-          at: string;
+          at: string | null;
         }[]
       ).map((row) => [row.item_id, row.at]),
     );
