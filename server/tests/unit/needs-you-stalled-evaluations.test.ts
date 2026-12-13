@@ -22,13 +22,13 @@ const readStall = () =>
     .needsYou(d.read(), { scope: 'RCP' })
     .handled_by_others?.find((row) => row.kind === 'stalled_chain' && row.item_id === first);
 let eventNumber = 0;
-function event(itemId: string, type: string) {
+function event(itemId: string, type: string, project = 'RCP') {
   d.sql
     .prepare(
       `INSERT INTO events (at,actor_kind,project_key,item_id,type,summary,data,mutation_id)
-       VALUES (?,'system','RCP',?,?,?,'{}',?)`,
+       VALUES (?,'system',?,?,?,?,'{}',?)`,
     )
-    .run(d.clock.now().toISOString(), itemId, type, type, `fixture-${++eventNumber}`);
+    .run(d.clock.now().toISOString(), project, itemId, type, type, `fixture-${++eventNumber}`);
 }
 
 function seedStall() {
@@ -81,6 +81,16 @@ describe('DKT-478 Needs you stalled evaluations', () => {
     vi.mocked(pageStates.pageWorkflowStates).mockClear();
     expect(readStall()).toBeDefined();
     expect(readsOfFirst()).toBe(0);
+  });
+
+  it('rechecks the stalled set but reuses workflow states after an unrelated project note', () => {
+    seedStall();
+    expect(readStall()).toBeDefined();
+    event('DKT-60', 'note.added', 'DKT');
+    vi.mocked(pageStates.pageWorkflowStates).mockClear();
+    expect(readStall()).toBeDefined();
+    const evaluated = vi.mocked(pageStates.pageWorkflowStates).mock.calls.flatMap(([, ids]) => ids);
+    expect(evaluated).not.toContain(first);
   });
 
   it.each(['link', 'status', 'run', 'question', 'packet'] as const)(

@@ -1842,6 +1842,8 @@ export function createViewsService(
           states: Map<string, WorkflowState>;
         }
       >;
+      priorStates?: Map<Scope, Map<string, WorkflowState>>;
+      unrelatedNoteProject?: string;
     }
   >();
 
@@ -2060,11 +2062,43 @@ export function createViewsService(
         const nowMs = Date.parse(r.now);
         let cached = stalledCache.get(r.db);
         if (!cached || cached.seq !== seq || nowMs >= cached.expiresAt) {
-          cached = { seq, expiresAt: nowMs + 30_000, scopes: new Map() };
+          // A note on a different project cannot change this project's
+          // workflow states. Still recompute the stalled set for the new event;
+          // only its expensive state projection is reusable. Multiple events,
+          // clock expiry and every other mutation take the conservative path.
+          const nextEvents =
+            cached && nowMs < cached.expiresAt && seq > cached.seq
+              ? (r.db.sqlite
+                  .prepare(
+                    'SELECT project_key, type FROM events WHERE seq > ? ORDER BY seq LIMIT 2',
+                  )
+                  .all(cached.seq) as { project_key: string | null; type: string }[])
+              : [];
+          const unrelatedNoteProject =
+            nextEvents.length === 1 && nextEvents[0]!.type === 'note.added'
+              ? (nextEvents[0]!.project_key ?? undefined)
+              : undefined;
+          cached = {
+            seq,
+            expiresAt: nowMs + 30_000,
+            scopes: new Map(),
+            ...(unrelatedNoteProject
+              ? {
+                  unrelatedNoteProject,
+                  priorStates: new Map(
+                    [...(cached?.scopes ?? [])].map(([key, entry]) => [key, entry.states]),
+                  ),
+                }
+              : {}),
+          };
           stalledCache.set(r.db, cached);
         }
         let scopedStalls = cached.scopes.get(scope);
         if (!scopedStalls) {
+          if (scope !== 'all' && scope !== cached.unrelatedNoteProject) {
+            for (const [id, state] of cached.priorStates?.get(scope) ?? [])
+              knownStates.set(id, state);
+          }
           const onsets = new Map<string, string>();
           scopedStalls = { stalled: compute(onsets), onsets, states: new Map(knownStates) };
           cached.scopes.set(scope, scopedStalls);

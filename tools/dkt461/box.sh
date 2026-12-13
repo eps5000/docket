@@ -3,7 +3,7 @@
 # box.sh <rounds> <seconds> <parallel> <prof 0|1> <sha...>   (the first sha is the base that seeds)
 set -euo pipefail
 ROUNDS=$1; SECS=$2; PAR=$3; PROF=$4; shift 4
-J=$(pwd); B=/workspaces/bench; mkdir -p $B
+J=$(pwd); B=${DKT461_BENCH_DIR:-/workspaces/bench}; mkdir -p $B
 node --version; nproc; free -g | sed -n 2p
 for c in "$@"; do (
   mkdir -p $B/$c; git archive ${c%%+*} | tar -x -C $B/$c; cd $B/$c
