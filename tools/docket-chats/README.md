@@ -39,7 +39,7 @@ The launchers set `DOCKET_CHATS_URL` and `DOCKET_SYNC_HOST_KEY_FILE`; the key's 
 
 On Windows, run `powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\docket-chats\manage.ps1 -Action Install` from the checkout root. It creates `%LOCALAPPDATA%\docket-chats\config.json` with both presets and a private chat folder if no config exists, uses loopback `http://127.0.0.1:7420`, and reads the host key from `%LOCALAPPDATA%\docket-sync\host-capability`. It copies known runtime files into `%LOCALAPPDATA%\docket-chats\app`, registers a hidden, limited, interactive logon Scheduled Task, starts it and confirms it reached Running. `-Action Verify` reads the task state. `-Action Remove` stops and unregisters it and removes only the known installed code files, preserving the config. Use `-Config`, `-DocketUrl`, `-HostKeyFile` or `-Node` to override the defaults; no capability contents go into the config or command.
 
-Install can be repeated while this runner's task is running or stopped; it checks ownership, stops a running task, refreshes the files, re-registers and starts it. It refuses to overwrite an unrelated task.
+Install can be repeated with the same options while this runner's task is running or stopped; it checks the full task action, stops a running task, refreshes the files, re-registers and starts it. It refuses to overwrite an unrelated or changed task.
 
 Project custom ACP agents are added in Settings > Chats. Docket saves their nonsecret commands per project; the runner receives them on heartbeat, validates them again and checks their start and sign-in states. Agent credentials stay in the agent's normal local sign-in.
 

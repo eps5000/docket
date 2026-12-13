@@ -22,13 +22,26 @@ function Get-Paths {
 function Get-Task([string]$Name) {
   return @(Get-ScheduledTask -ErrorAction Stop | Where-Object { $_.TaskName -eq $Name -and $_.TaskPath -eq '\' })
 }
-function Test-OwnedTask($Task, $Paths) {
+function Test-OwnedTask($Task, $Paths, $ExpectedAction) {
   $actions = @($Task.Actions)
   if ($actions.Count -ne 1 -or -not $actions[0]) { return $false }
   $action = $actions[0]
-  $marker = "-File `"$($Paths.Launcher)`""
-  return ([string]$action.WorkingDirectory -ieq [string]$Paths.App) -and
-    ([string]$action.Arguments).IndexOf($marker, [StringComparison]::OrdinalIgnoreCase) -ge 0
+  $powershell = Join-Path $PSHOME 'powershell.exe'
+  $conhost = Join-Path $env:WINDIR 'System32\conhost.exe'
+  if ([string]$action.Execute -ieq $conhost) { $prefix = "--headless `"$powershell`" " }
+  elseif ([string]$action.Execute -ieq $powershell) { $prefix = '' }
+  else { return $false }
+  $pattern = '^' + [regex]::Escape($prefix + "-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$($Paths.Launcher)`" -Node `"") +
+    '[^"\r\n]+' + [regex]::Escape('" -Config "') + '[^"\r\n]+' +
+    [regex]::Escape('" -DocketUrl "') + 'http://(127\.0\.0\.1|\[::1\])(:\d+)?/?' +
+    [regex]::Escape('" -HostKeyFile "') + '[^"\r\n]+' + '"$'
+  if ([string]$action.WorkingDirectory -ine [string]$Paths.App -or
+      [string]$action.Arguments -notmatch $pattern) { return $false }
+  if ($ExpectedAction) {
+    return ([string]$action.Execute -ieq [string]$ExpectedAction.execute) -and
+      ([string]$action.Arguments -ceq [string]$ExpectedAction.arguments)
+  }
+  return $true
 }
 function Assert-Plain([string]$Path, [bool]$Directory) {
   try { $attributes = [IO.File]::GetAttributes($Path) }
@@ -117,7 +130,7 @@ function Invoke-Manage {
       if ($LASTEXITCODE -ne 0) { throw 'Cannot register a safe headless task action.' }
       $taskSpec = $actionJson | ConvertFrom-Json
       $existing = @(Get-Task $TaskName)
-      if ($existing.Count -gt 1 -or ($existing.Count -eq 1 -and -not (Test-OwnedTask $existing[0] $paths))) {
+      if ($existing.Count -gt 1 -or ($existing.Count -eq 1 -and -not (Test-OwnedTask $existing[0] $paths $taskSpec))) {
         throw 'A task with this name is not this runner; nothing was changed.'
       }
       if ($existing.Count -eq 1 -and $existing[0].State -in @('Running','Queued')) {
@@ -140,7 +153,7 @@ function Invoke-Manage {
       Register-ScheduledTask -TaskName $TaskName -TaskPath '\' -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Force -ErrorAction Stop | Out-Null
       $registered = @(Get-Task $TaskName)
       if ($registered.Count -ne 1) { throw 'Task registration could not be verified.' }
-      if (-not (Test-OwnedTask $registered[0] $paths)) { throw 'Task action could not be verified.' }
+      if (-not (Test-OwnedTask $registered[0] $paths $taskSpec)) { throw 'Task action could not be verified.' }
       Start-ScheduledTask -TaskName $TaskName -TaskPath '\' -ErrorAction Stop
       $running = $false
       for ($attempt = 0; $attempt -lt 20; $attempt++) {

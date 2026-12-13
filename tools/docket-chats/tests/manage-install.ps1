@@ -78,6 +78,24 @@ if ($capturedError.ToString().Trim() -ne 'FAILED: A task with this name is not t
 $script:task.Actions = @($ownedAction)
 
 $script:events.Clear()
+$script:task.Actions = @([pscustomobject]@{
+  Execute = $ownedAction.Execute
+  WorkingDirectory = $ownedAction.WorkingDirectory
+  Arguments = "$($ownedAction.Arguments) -ExtraAction"
+})
+$capturedError = [IO.StringWriter]::new()
+[Console]::SetError($capturedError)
+$result = @(Invoke-Manage)
+[Console]::SetError($originalError)
+if ($result[-1] -ne 1 -or $script:events.Count -ne 0 -or (Get-Content -LiteralPath $installedReadme -Raw) -ne $sentinel) {
+  throw 'Different-arguments task was stopped or changed.'
+}
+if ($capturedError.ToString().Trim() -ne 'FAILED: A task with this name is not this runner; nothing was changed.') {
+  throw 'Different-arguments task refusal was not one plain result line.'
+}
+$script:task.Actions = @($ownedAction)
+
+$script:events.Clear()
 $script:task.Actions = @([pscustomobject]@{ WorkingDirectory = 'C:\unrelated'; Arguments = '-File "C:\unrelated\launch.ps1"' })
 $capturedError = [IO.StringWriter]::new()
 [Console]::SetError($capturedError)
