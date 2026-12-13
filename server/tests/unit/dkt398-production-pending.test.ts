@@ -1,6 +1,11 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { productionPending } from '../../src/domain/production-pending.js';
+import { productionPending, runningDocketRevision } from '../../src/domain/production-pending.js';
 import { evaluate } from '../../src/domain/workflow/engine.js';
+import { readAppCommit } from '../../src/version.js';
 import { addProject, startDomain, type Domain } from '../us1-helpers.js';
 
 let d: Domain;
@@ -111,6 +116,24 @@ it('lists only Done Docket work merged after the running PR and fails closed on 
     productionPending(d.server.runtime.db, 'all', '1.2.3+gaaaaaaa').waiting.map((x) => x.id),
   ).toEqual(['DKT-3']);
   expect(productionPending(d.server.runtime.db, 'all', '1.2.3+gccccccc').waiting).toEqual([]);
+  const dir = mkdtempSync(join(tmpdir(), 'dkt529-release-'));
+  try {
+    const manifest = join(dir, 'release.json');
+    const commit = 'aaaaaaa'.repeat(6).slice(0, 40);
+    writeFileSync(manifest, JSON.stringify({ version: '0.5.0', commit }));
+    const releaseCommit = readAppCommit(pathToFileURL(manifest));
+    expect(runningDocketRevision(d.server.runtime.db, '0.5.0', releaseCommit)).toMatchObject({
+      revision: commit,
+      merged_at: '2026-12-01T10:00:00Z',
+      reason: null,
+    });
+    expect(
+      productionPending(d.server.runtime.db, 'DKT', '0.5.0', '2026-12-03T00:00:00Z', releaseCommit)
+        .waiting.map((x) => x.id),
+    ).toEqual(['DKT-3']);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
   expect(productionPending(d.server.runtime.db, 'all', '1.2.3').waiting).toEqual([]);
   expect(productionPending(d.server.runtime.db, 'all', '1.2.3').unknown_reason).toMatch(
     /revision/i,
