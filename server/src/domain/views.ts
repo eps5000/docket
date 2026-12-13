@@ -169,7 +169,6 @@ import { postmortemOf } from './postmortem.js';
 import { ticketActuals } from './ticket-actuals.js';
 import { epicPlanningOf } from './epic-planning.js';
 import { explainIdle, idleDay, idleTickets } from './idle.js';
-import { reportedBranches } from './radar.js';
 import { producersByItem, storedActivity, storedStatusUpdate } from './run-activity.js';
 import { WaitReader, openWaitFlags, verifiedLiveDispatch, waitCoordinator } from './wait.js';
 import { UNDO_WINDOW_MS } from './undo.js';
@@ -1199,6 +1198,25 @@ function problemsOf({
   const push = (p: Problem) => list.push({ p, holds: holds(p.item_id) });
   const title = (id: string) => items.get(id)?.title ?? null;
   const sql = s.db.sqlite;
+  const activeBranches = (item: ItemRow): number => {
+    const raw = (item as ItemRow & { branches?: string | null }).branches;
+    if (!raw) return 0;
+    try {
+      const parsed: unknown = JSON.parse(raw);
+      return Array.isArray(parsed)
+        ? parsed.filter(
+            (branch) =>
+              branch &&
+              typeof branch === 'object' &&
+              typeof branch.name === 'string' &&
+              typeof branch.at === 'string' &&
+              !branch.removed,
+          ).length
+        : 0;
+    } catch {
+      return 0;
+    }
+  };
 
   const githubTrouble = githubSyncTrouble(s.db, now, s.inScope);
   if (githubTrouble) {
@@ -1275,7 +1293,11 @@ function problemsOf({
   }
   // Decision 41: a run silent only because Docket restarted is its agent's, within the grace.
   const restart = staleRuns.length
-    ? (sql.prepare("SELECT max(at) AS at FROM events WHERE type = 'service.restarted'").get() as {
+    ? (sql
+        .prepare(
+          "SELECT max(at) AS at FROM events INDEXED BY events_item_type_seq WHERE item_id IS NULL AND type = 'service.restarted'",
+        )
+        .get() as {
         at: string | null;
       })
     : null;
@@ -1491,7 +1513,7 @@ function problemsOf({
         explanation: explainIdle({
           item: item.id,
           since: t.since,
-          branches: reportedBranches(s.db, item.id).length,
+          branches: activeBranches(item),
         }),
       });
     }
@@ -2852,6 +2874,7 @@ export function createViewsService(
         r.db,
         s.index,
         epicRows.map((e) => e.id),
+        s.items.values(),
       );
       // Decision 58: Not ready to start, or Started with N unshaped tickets.
       const unshaped = unshapedByEpic(

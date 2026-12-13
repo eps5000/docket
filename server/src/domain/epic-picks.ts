@@ -43,7 +43,7 @@ interface Node {
   priority: number;
   epic_id: string | null;
   archived_at: string | null;
-  type_info: string | null;
+  type_info?: string | null;
 }
 
 const isOpen = (status: Status) => (OPEN_STATUSES as readonly string[]).includes(status);
@@ -61,13 +61,17 @@ export class EpicGraph {
   constructor(
     db: Db,
     readonly index: BlockIndex,
+    source?: Iterable<Node>,
   ) {
-    for (const n of db.sqlite
-      .prepare(
-        `SELECT i.id, i.project_key, i.type, i.title, i.status, i.priority, i.epic_id, i.archived_at, i.type_info
+    const nodes =
+      source ??
+      (db.sqlite
+        .prepare(
+          `SELECT i.id, i.project_key, i.type, i.title, i.status, i.priority, i.epic_id, i.archived_at, i.type_info
          FROM items i JOIN projects p ON p.key = i.project_key WHERE p.deleted_at IS NULL`,
-      )
-      .all() as Node[]) {
+        )
+        .all() as Node[]);
+    for (const n of nodes) {
       this.nodes.set(n.id, n);
       if (n.type === 'Epic' || !n.epic_id) continue;
       if (n.status !== 'canceled') push(this.members, n.epic_id, n.id);
@@ -196,10 +200,11 @@ export function epicWaits(
   db: Db,
   index: BlockIndex,
   epics: readonly string[],
+  nodes?: Iterable<Node>,
 ): Map<string, EpicWait[]> {
   const out = new Map<string, EpicWait[]>();
   if (epics.length === 0) return out;
-  const graph = new EpicGraph(db, index);
+  const graph = new EpicGraph(db, index, nodes);
   for (const id of epics) {
     const n = graph.nodes.get(id);
     if (!n || !isOpen(n.status) || graph.tickets(id).length === 0) continue;
