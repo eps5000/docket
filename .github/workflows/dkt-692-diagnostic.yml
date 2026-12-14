@@ -13,3 +13,52 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - run: node --test .github/ci/flaky-confirm.test.mjs
+      - uses: ./.github/actions/setup
+      - name: Restore Chromium
+        id: browser-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-dkt692-chromium
+      - name: Install Chromium
+        run: pnpm --filter @docket/web exec playwright install chromium
+      - name: Install Chromium system libraries
+        run: pnpm --filter @docket/web exec playwright install-deps chromium
+      - name: Clean first try has zero browser reruns
+        working-directory: web
+        env:
+          DKT692_CASE: clean
+          PLAYWRIGHT_JSON_OUTPUT_NAME: dkt692-initial.json
+          PLAYWRIGHT_CONFIRM_CONFIG: dkt692-diagnostic.config.ts
+        run: |
+          pnpm exec playwright test --config=dkt692-diagnostic.config.ts --reporter=list,json
+          node ../.github/ci/flaky-confirm.mjs dkt692-initial.json | tee dkt692-clean-output.txt
+          grep -q '0 files rerun; 0 additional browser seconds' dkt692-clean-output.txt
+      - name: Repeated first try fails and names the test
+        working-directory: web
+        env:
+          DKT692_CASE: repeated
+          PLAYWRIGHT_JSON_OUTPUT_NAME: dkt692-initial.json
+          PLAYWRIGHT_CONFIRM_CONFIG: dkt692-diagnostic.config.ts
+        run: |
+          pnpm exec playwright test --config=dkt692-diagnostic.config.ts --reporter=list,json
+          set +e
+          node ../.github/ci/flaky-confirm.mjs dkt692-initial.json > dkt692-repeated-output.txt 2>&1
+          result=$?
+          set -e
+          cat dkt692-repeated-output.txt
+          test "$result" -ne 0
+          grep -q 'First try failed twice: repeated first-try browser failure' dkt692-repeated-output.txt
+          grep -q '1 file(s) rerun without retries' dkt692-repeated-output.txt
+      - name: One-off first try stays green and appears in summary
+        working-directory: web
+        env:
+          DKT692_CASE: one-off
+          DKT692_ONCE_MARKER: ${{ runner.temp }}/dkt692-once-marker
+          PLAYWRIGHT_JSON_OUTPUT_NAME: dkt692-initial.json
+          PLAYWRIGHT_CONFIRM_CONFIG: dkt692-diagnostic.config.ts
+        run: |
+          pnpm exec playwright test --config=dkt692-diagnostic.config.ts --reporter=list,json
+          node ../.github/ci/flaky-confirm.mjs dkt692-initial.json | tee dkt692-one-off-output.txt
+          grep -q 'Occasional: e2e/dkt692-diagnostic.spec.ts: one-off first-try browser failure' dkt692-one-off-output.txt
+          grep -q '1 file(s) rerun without retries' dkt692-one-off-output.txt
