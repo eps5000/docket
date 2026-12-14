@@ -7,6 +7,7 @@ import { epicPlanningOf, planningStepsOf } from '../../src/domain/epic-planning.
 import type { ItemRow } from '../../src/domain/model.js';
 import { OWNER_ACTOR } from '../../src/domain/write.js';
 import { personWaitNextStep } from '../../src/domain/person-wait.js';
+import { reconcileWorkflowBatch } from '../../src/jobs/workflow-reconcile.js';
 import { ORIGIN, parseSetCookies } from '../integration/harness.js';
 import { expectOk, expectToolError, startHarness, type ContractHarness } from './harness.js';
 
@@ -367,6 +368,187 @@ async function verifiedPlanningEpic(
   return { ...prepared, tickets };
 }
 
+describe('DKT-626 ordinary questions after planning', () => {
+  beforeEach(async () => {
+    await h.close();
+    h = await startHarness({ env: { DOCKET_ENGINE_WRITES: 'planning,build' } });
+  });
+
+  const status = (id: string) =>
+    (
+      h.server.runtime.db.sqlite.prepare('SELECT status FROM items WHERE id = ?').get(id) as {
+        status: string;
+      }
+    ).status;
+  const steps = (id: string) =>
+    planningStepsOf(
+      h.server.runtime.db,
+      h.server.runtime.db.sqlite.prepare('SELECT * FROM items WHERE id = ?').get(id) as ItemRow,
+      undefined,
+      undefined,
+      true,
+    );
+  async function ordinaryQuestion(id: string, run_id: string) {
+    expectOk(await h.call('get_item', { id, run_id }));
+    return expectOk(
+      await h.call('ask_owner', {
+        id,
+        run_id,
+        question: 'Which wording should this use?',
+        context: 'The checked plan leaves wording open.',
+        why_it_matters: 'The owner chooses the wording.',
+        options: options('Use plain wording'),
+        recommendation_reason: 'Plain wording is easier to read.',
+        gap: {
+          kind: 'non_action',
+          category: 'product_behavior',
+          choice: 'Wording',
+          boundary: 'This epic',
+        },
+      }),
+    ).structured.question_id as string;
+  }
+  function reconcile() {
+    let after = '';
+    for (let n = 0; n < 20; n++) {
+      const result = reconcileWorkflowBatch(h.server.runtime, { after, limit: 25 });
+      if (result.complete) return;
+      after = result.after;
+    }
+    throw new Error('Reconciliation did not finish');
+  }
+
+  it('keeps Ready, the current pass and a ticket claim through ask, answer and withdraw', async () => {
+    const { id, runId, owner, tickets } = await verifiedPlanningEpic();
+    expect(status(id)).toBe('ready');
+    for (const ticket of tickets) expect(status(ticket)).toBe('ready');
+    const question = await ordinaryQuestion(id, runId);
+    reconcile();
+    expect(status(id)).toBe('ready');
+    for (const ticket of tickets) expect(status(ticket)).toBe('ready');
+    expect(steps(id).find((step) => step.key === 'clarified_spec')).toMatchObject({
+      state: 'done',
+      reason: null,
+    });
+    expect(steps(id).find((step) => step.key === 'verification')).toMatchObject({
+      state: 'done',
+      reason: null,
+    });
+    expect(facts(id).verifier_pass_current).toBe(true);
+    expectOk(await h.call('claim_lead', { id: tickets[0], agent_label: 'builder' }, h.b));
+    const afterClaim = [id, ...tickets].map(status);
+    expect(
+      (
+        await owner('POST', `/api/items/${id}/answer`, {
+          question_id: question,
+          option: 'Use plain wording',
+        })
+      ).status,
+    ).toBe(200);
+    reconcile();
+    expect([id, ...tickets].map(status)).toEqual(afterClaim);
+    const withdrawn = await ordinaryQuestion(id, runId);
+    expectOk(
+      await h.call('withdraw_decision', {
+        question_id: withdrawn,
+        run_id: runId,
+        reason: 'Wording settled.',
+      }),
+    );
+    reconcile();
+    expect([id, ...tickets].map(status)).toEqual(afterClaim);
+    expect(facts(id).verifier_pass_current).toBe(true);
+  });
+
+  it('holds an open question in Planning, and holds a plan change while that question is open', async () => {
+    let question = '';
+    const planning = await verifiedPlanningEpic(true, async (id, runId) => {
+      question = await ordinaryQuestion(id, runId);
+    });
+    reconcile();
+    expect(status(planning.id)).toBe('planning');
+    expect(steps(planning.id).find((step) => step.key === 'clarified_spec')).toMatchObject({
+      state: 'blocked',
+      reason: 'Resolve 1 open owner question before continuing.',
+    });
+    expect(steps(planning.id).find((step) => step.key === 'verification')).toMatchObject({
+      state: 'todo',
+      reason: 'Resolve 1 open owner question before verification.',
+    });
+    expect(
+      (
+        await planning.owner('POST', `/api/items/${planning.id}/answer`, {
+          question_id: question,
+          option: 'Use plain wording',
+        })
+      ).status,
+    ).toBe(200);
+    reconcile();
+    expect(status(planning.id)).toBe('ready');
+    const laterQuestion = await ordinaryQuestion(planning.id, planning.runId);
+    expect(status(planning.id)).toBe('ready');
+    expectOk(
+      await h.call('put_document', {
+        item_id: planning.id,
+        name: 'workplan.md',
+        kind: 'planning',
+        content_text: '# Revised work plan',
+        run_id: planning.runId,
+      }),
+    );
+    reconcile();
+    expect(status(planning.id)).toBe('planning');
+    expect(steps(planning.id).find((step) => step.key === 'clarified_spec')).toMatchObject({
+      state: 'blocked',
+      reason: 'Resolve 1 open owner question before continuing.',
+    });
+    expect(laterQuestion).toBeTruthy();
+  });
+
+  it('holds an owner-returned Planning epic while the question is open and after its answer', async () => {
+    const { id, runId, owner } = await verifiedPlanningEpic();
+    expect(status(id)).toBe('ready');
+    const question = await ordinaryQuestion(id, runId);
+    expect(status(id)).toBe('ready');
+    const version = (
+      h.server.runtime.db.sqlite.prepare('SELECT version FROM items WHERE id = ?').get(id) as {
+        version: number;
+      }
+    ).version;
+    expect(
+      (await owner('PATCH', `/api/items/${id}`, { expected_version: version, status: 'planning' }))
+        .status,
+    ).toBe(200);
+    reconcile();
+    expect(status(id)).toBe('planning');
+    expect(steps(id).find((step) => step.key === 'clarified_spec')).toMatchObject({
+      state: 'blocked',
+      reason: 'Resolve 1 open owner question before continuing.',
+    });
+    expect(steps(id).find((step) => step.key === 'verification')).toMatchObject({
+      state: 'todo',
+      reason: 'Resolve 1 open owner question before verification.',
+    });
+    expect(
+      (
+        await owner('POST', `/api/items/${id}/answer`, {
+          question_id: question,
+          option: 'Use plain wording',
+        })
+      ).status,
+    ).toBe(200);
+    reconcile();
+    expect(status(id)).toBe('planning');
+    expect(
+      h.server.runtime.db.sqlite.prepare('SELECT status_pin FROM items WHERE id = ?').get(id),
+    ).toEqual({ status_pin: 'planning' });
+    expect(steps(id).find((step) => step.key === 'clarified_spec')).toMatchObject({
+      state: 'done',
+      reason: null,
+    });
+  });
+});
+
 describe('DKT-289 planning verification exit', () => {
   beforeEach(async () => {
     await h.close();
@@ -510,7 +692,7 @@ describe('DKT-289 planning verification exit', () => {
     expect(facts(id).verifier_pass_current).toBe(true);
   });
 
-  it('invalidates the pass for an ordinary owner question after approval', async () => {
+  it('keeps the pass for an ordinary owner question after approval', async () => {
     const { id, runId, owner } = await verifiedPlanningEpic();
     expect(facts(id).verifier_pass_current).toBe(true);
     expectOk(await h.call('get_item', { id, run_id: runId }));
@@ -539,10 +721,10 @@ describe('DKT-289 planning verification exit', () => {
         })
       ).status,
     ).toBe(200);
-    expect(facts(id).verifier_pass_current).toBe(false);
+    expect(facts(id).verifier_pass_current).toBe(true);
     expect(
       evaluate(h.server.runtime.db, id, h.server.runtime.clock().toISOString()).substatus,
-    ).toBe('verify');
+    ).toBe('approved');
   });
 
   it('keeps a pass stale when a covered ticket changes', async () => {
