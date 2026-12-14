@@ -108,6 +108,10 @@ export interface HeadlineFact {
   projectBuildsDocket: boolean;
   planningApproved: boolean;
   runs: readonly RunFact[];
+  waitedFor: ReadonlyMap<
+    string,
+    { status: string; held: boolean; blocked: boolean; needsYou: boolean }
+  >;
   staleAfterMs: number;
   canceledAt: string | null;
   canceledReason: string | null;
@@ -165,6 +169,48 @@ export function readHeadlineFacts(
     }
   }
   const ids = [...all].sort();
+  const wanted = JSON.stringify(ids);
+  // Read the holder of every ticket waited on by a live run in this epic or
+  // one of its tickets. A waited-for epic can be held through its child runs.
+  const runs = db.sqlite
+    .prepare(
+      `WITH waited(id) AS (
+         SELECT DISTINCT waiting.value FROM runs owner
+         JOIN items oi ON oi.id = owner.item_id,
+           json_each(CASE WHEN json_valid(owner.waiting_on) THEN owner.waiting_on ELSE '{}' END, '$.items') waiting
+         WHERE (oi.id IN (SELECT value FROM json_each(?)) OR oi.epic_id IN (SELECT value FROM json_each(?)))
+           AND owner.state = 'parked' AND oi.status NOT IN ('done', 'canceled')
+           AND (owner.lease_expires_at IS NULL OR owner.lease_expires_at > ?)
+           AND waiting.type = 'text'
+       )
+       SELECT r.id, r.item_id, COALESCE(i.epic_id, i.id) AS epic_id,
+              r.state, r.last_signal_at, r.lease_expires_at, r.waiting_on, i.status AS item_status
+       FROM runs r JOIN items i ON i.id = r.item_id
+       WHERE (i.id IN (SELECT value FROM json_each(?)) OR i.epic_id IN (SELECT value FROM json_each(?))
+              OR i.id IN (SELECT value FROM json_each(?))
+              OR i.id IN (SELECT id FROM waited) OR i.epic_id IN (SELECT id FROM waited))
+       ORDER BY r.last_signal_at DESC`,
+    )
+    .all(wanted, wanted, now, wanted, wanted, looseWanted) as RunFact[];
+  const epicIdSet = new Set(ids);
+  const waitedIds = new Set<string>();
+  for (const run of runs) {
+    if (
+      run.state !== 'parked' ||
+      !epicIdSet.has(run.epic_id) ||
+      ['done', 'canceled'].includes(run.item_status) ||
+      (run.lease_expires_at !== null && run.lease_expires_at <= now)
+    )
+      continue;
+    try {
+      const items = (JSON.parse(run.waiting_on ?? '{}') as { items?: unknown }).items;
+      if (Array.isArray(items))
+        for (const id of items) if (typeof id === 'string') waitedIds.add(id);
+    } catch {
+      /* Invalid old wait data cannot identify a ticket. */
+    }
+  }
+  const waitedWanted = JSON.stringify([...waitedIds]);
   const dependentIds = [
     ...new Set(
       edges
@@ -184,33 +230,46 @@ export function readHeadlineFacts(
   const missingItems = ids.filter((id) => !options.existing?.get(id)?.item);
   const missingChildren = ids.filter((id) => !options.existing?.get(id)?.children);
   const rows =
-    missingItems.length || missingChildren.length || looseIds.length
+    missingItems.length || missingChildren.length || looseIds.length || waitedIds.size
       ? (db.sqlite
           .prepare(
             `SELECT * FROM items WHERE id IN (SELECT value FROM json_each(?))
              OR epic_id IN (SELECT value FROM json_each(?))
+             OR id IN (SELECT value FROM json_each(?))
              OR id IN (SELECT value FROM json_each(?))`,
           )
           .all(
             JSON.stringify(missingItems),
             JSON.stringify(missingChildren),
             looseWanted,
+            waitedWanted,
           ) as ItemRow[])
       : [];
   const items = new Map<string, ItemRow>();
   const looseItems = new Map<string, ItemRow>();
   const children = new Map<string, ItemRow[]>();
+  const childIds = new Map<string, Set<string>>();
+  const waitedItems = new Map<string, ItemRow>();
   for (const [id, fact] of options.existing ?? []) {
     if (!all.has(id)) continue;
     if (fact.item) items.set(id, fact.item);
-    if (fact.children) children.set(id, [...fact.children]);
+    if (fact.children) {
+      children.set(id, [...fact.children]);
+      childIds.set(id, new Set(fact.children.map((child) => child.id)));
+    }
   }
   for (const row of rows) {
     if (row.type === 'Epic') items.set(row.id, row);
     if (looseIdSet.has(row.id)) looseItems.set(row.id, row);
+    if (waitedIds.has(row.id)) waitedItems.set(row.id, row);
     if (row.epic_id && all.has(row.epic_id)) {
+      const seen = childIds.get(row.epic_id) ?? new Set<string>();
       const list = children.get(row.epic_id) ?? [];
-      list.push(row);
+      if (!seen.has(row.id)) {
+        list.push(row);
+        seen.add(row.id);
+      }
+      childIds.set(row.epic_id, seen);
       children.set(row.epic_id, list);
     }
   }
@@ -244,19 +303,9 @@ export function readHeadlineFacts(
   const rollups = rollupRows.length
     ? epicRollups(scope, options.config, missingProblems)
     : new Map();
-  const wanted = JSON.stringify(ids);
-  const runs = db.sqlite
-    .prepare(
-      `SELECT r.id, r.item_id, COALESCE(i.epic_id, i.id) AS epic_id,
-              r.state, r.last_signal_at, r.lease_expires_at, r.waiting_on, i.status AS item_status
-       FROM runs r JOIN items i ON i.id = r.item_id
-       WHERE (i.id IN (SELECT value FROM json_each(?)) OR i.epic_id IN (SELECT value FROM json_each(?))
-              OR i.id IN (SELECT value FROM json_each(?)))
-       ORDER BY r.last_signal_at DESC`,
-    )
-    .all(wanted, wanted, looseWanted) as RunFact[];
   const runsByEpic = new Map<string, RunFact[]>();
   const active = new Set<string>();
+  const heldItems = new Set<string>();
   for (const run of runs) {
     const list = runsByEpic.get(run.epic_id) ?? [];
     list.push(run);
@@ -265,9 +314,28 @@ export function readHeadlineFacts(
       ['open', 'needs_input', 'parked'].includes(run.state) &&
       !['done', 'canceled'].includes(run.item_status) &&
       (run.lease_expires_at === null || run.lease_expires_at > now)
-    )
+    ) {
       active.add(run.epic_id);
+      heldItems.add(run.item_id);
+    }
   }
+  const waitedFor = new Map<
+    string,
+    { status: string; held: boolean; blocked: boolean; needsYou: boolean }
+  >(
+    [...waitedItems].map(
+      ([id, item]) =>
+        [
+          id,
+          {
+            status: item.status,
+            held: heldItems.has(id) || (item.type === 'Epic' && active.has(id)),
+            blocked: index.state(id, now).blocked,
+            needsYou: false,
+          },
+        ] as const,
+    ),
+  );
   const states = pageWorkflowStates(
     db,
     ids.filter((id) => {
@@ -308,12 +376,15 @@ export function readHeadlineFacts(
       ? stalledEpics(db, options.config, now, missingStalledIds, ordinaryEdges, states)
       : new Map<string, string>();
   const packetIds = [
-    ...looseIds,
-    ...ids.flatMap((id) => [
-      id,
-      ...(options.existing?.get(id)?.packetByItem
-        ? []
-        : (children.get(id) ?? []).map((child) => child.id)),
+    ...new Set([
+      ...looseIds,
+      ...waitedIds,
+      ...ids.flatMap((id) => [
+        id,
+        ...(options.existing?.get(id)?.packetByItem
+          ? []
+          : (children.get(id) ?? []).map((child) => child.id)),
+      ]),
     ]),
   ];
   const packets = packetIds.length ? openPackets(db, packetIds) : new Map();
@@ -324,11 +395,20 @@ export function readHeadlineFacts(
               q.form, q.answer_choice, q.created_at
        FROM questions q JOIN items i ON i.id = q.item_id
        WHERE (i.id IN (SELECT value FROM json_each(?)) OR i.epic_id IN (SELECT value FROM json_each(?))
+              OR i.id IN (SELECT value FROM json_each(?))
               OR i.id IN (SELECT value FROM json_each(?)))
          AND q.withdrawn_at IS NULL
        ORDER BY q.created_at DESC, q.id DESC`,
     )
-    .all(wanted, wanted, looseWanted) as QuestionFact[];
+    .all(wanted, wanted, looseWanted, waitedWanted) as QuestionFact[];
+  const ownerWaitIds = new Set([
+    ...packets.keys(),
+    ...questions.filter((question) => !question.answered_at).map((question) => question.item_id),
+  ]);
+  for (const id of waitedIds) {
+    const target = waitedFor.get(id);
+    if (target && ownerWaitIds.has(id)) waitedFor.set(id, { ...target, needsYou: true });
+  }
   const questionsByEpic = new Map<string, QuestionFact[]>();
   for (const question of questions) {
     const list = questionsByEpic.get(question.epic_id) ?? [];
@@ -477,6 +557,7 @@ export function readHeadlineFacts(
         planningIdSet.has(id) &&
         planningApprovalFacts(approvalDb, id).approval_current,
       runs: runsByEpic.get(id) ?? [],
+      waitedFor,
       staleAfterMs: options.config.staleAfterMs,
       canceledAt: canceled.get(id)?.at ?? null,
       canceledReason:
