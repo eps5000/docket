@@ -1,0 +1,5 @@
+{
+  "version": 1,
+  "compatible_reason": "DKT-530 adds an optional provider health object to box machines in the Workers response. Older clients ignore it, and a newer client treats its absence as no health shown. No request changes.",
+  "sources": ["api/workers.ts"]
+}

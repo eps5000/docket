@@ -12,6 +12,7 @@ import { projectPause } from './project-pause.js';
 import { BlockIndex, type RunRow } from './model.js';
 import { readyStates } from './next-work.js';
 import { boxCreated, boxDeleted, cloudCapReason, cloudMoney, reserveBox } from './worker-cost.js';
+import { boxProviders, providerFull, settleBoxStart } from './provider-health.js';
 
 const LEASE_MS = 10 * 60_000;
 /** A bound worker loss may be stored either as lost or as a lease-expired end. */
@@ -54,6 +55,8 @@ type Dispatch = {
   box_hours: number | null;
   cost_usd: number | null;
   created_at: string;
+  start_open: number;
+  box_failures: number;
 };
 type Machine = {
   id: string;
@@ -89,17 +92,8 @@ function machine(r: ReadContext, id: string | null): Machine | null {
     .prepare('SELECT * FROM worker_machines WHERE id = ?')
     .get(id) as Machine | null;
 }
-function boxCapacity(w: WriteContext, selected: Machine) {
-  const provider = (JSON.parse(selected.config_json) as { provider?: string }).provider;
-  return w.db.sqlite
-    .prepare(
-      `SELECT min(m.slots) AS slots, count(d.id) AS used FROM worker_machines m
-     LEFT JOIN dispatches d ON d.machine_id = m.id AND coalesce(d.box_state,'') <> 'deleted'
-       AND (d.state NOT IN ('queued','ended','lost') OR d.box_name IS NOT NULL)
-     WHERE m.kind = 'box' AND json_extract(m.config_json,'$.provider') = ?`,
-    )
-    .get(provider) as { slots: number | null; used: number };
-}
+const boxesFull = (w: WriteContext, selected: Machine) =>
+  providerFull(boxProviders(w.db, w.now).get(selected.id)!);
 function view(row: Dispatch) {
   return {
     id: row.id,
@@ -320,12 +314,16 @@ export const dispatchesService = {
       { ignorePause: true },
     );
     const money = cloudMoney(r.db, r.now);
-    const row = rows.find(
-      (candidate) =>
-        (candidate.role !== 'implementer' || ready.get(candidate.item_id)?.startable) &&
-        (!candidate.machine_id ||
-          !cloudCapReason(r.db, r.now, candidate.machine_id, candidate.id, money)),
-    );
+    const providers = boxProviders(r.db, r.now);
+    const row = rows.find((candidate) => {
+      if (candidate.role === 'implementer' && !ready.get(candidate.item_id)?.startable)
+        return false;
+      if (!candidate.machine_id) return true;
+      const box = providers.get(candidate.machine_id);
+      // DKT-530: a full or resting provider keeps its own queue waiting, nobody else's.
+      if (box && (providerFull(box) || (box.state !== 'working' && !box.trial))) return false;
+      return !cloudCapReason(r.db, r.now, candidate.machine_id, candidate.id, money);
+    });
     return { dispatch: row ? view(row) : null, wait_reason: row ? null : 'No queued dispatch' };
   },
   claim(w: WriteContext, id: string, runner: string, request: string, hostKey: string) {
@@ -402,8 +400,7 @@ export const dispatchesService = {
     if (box?.kind === 'box') {
       const cap = cloudCapReason(w.db, w.now, box.id, id);
       if (cap) throw new ToolError('conflict', cap);
-      const capacity = boxCapacity(w, box);
-      if (!capacity.slots || capacity.used >= capacity.slots)
+      if (boxesFull(w, box))
         throw new ToolError(
           'conflict',
           'Box provider is at its slot cap; dispatch remains queued.',
@@ -423,6 +420,7 @@ export const dispatchesService = {
       claim_request_hash: requestHash,
       lease_token_hash: hash(token),
       lease_until: new Date(Date.parse(w.now) + LEASE_MS).toISOString(),
+      start_open: true,
       ...(box?.kind === 'box' ? { box_name: boxName(id), box_state: 'reserved' } : {}),
     });
     const after = dispatch(read(w), id);
@@ -457,9 +455,11 @@ export const dispatchesService = {
       (box?.kind === 'box' ? before.box_state !== 'deleted' : !!before.box_name)
     )
       throw new ToolError('conflict', 'Only an unstarted dispatch can return to the queue.');
+    const masked = w.maskAgentText(reason);
     w.update('dispatches', id, {
       state: 'queued',
-      reason: w.maskAgentText(reason),
+      reason: masked,
+      ...settleBoxStart(w, before, 'failed', masked),
       runner_id: null,
       claim_request_hash: null,
       lease_token_hash: null,
@@ -516,8 +516,7 @@ export const dispatchesService = {
     ) {
       const cap = cloudCapReason(w.db, w.now, selected.id, id);
       if (cap) throw new ToolError('conflict', cap);
-      const capacity = boxCapacity(w, selected);
-      if (!capacity.slots || capacity.used >= capacity.slots)
+      if (boxesFull(w, selected))
         throw new ToolError('conflict', 'Box provider is at its slot cap; wake remains parked.');
       reserveBox(
         w.db,
@@ -537,6 +536,8 @@ export const dispatchesService = {
       before.box_state === 'deleted'
         ? { box_state: 'reserved', box_observed_at: null }
         : {}),
+      ...(next === 'working' ? settleBoxStart(w, before, 'worked') : {}),
+      ...(next === 'starting' ? { start_open: true } : {}),
       // Loss grace starts when the server receives the state report. A host
       // timestamp can describe an older observation but cannot age the proof.
       state_observed_at: w.now,
@@ -693,9 +694,11 @@ export const dispatchesService = {
         end_reason: input.outcome,
         usage_json: usage,
       });
+    const endReason = w.maskAgentText(input.reason);
     w.update('dispatches', id, {
       state: needsGrace ? 'ending' : 'ended',
-      end_reason: w.maskAgentText(input.reason),
+      end_reason: endReason,
+      ...settleBoxStart(w, before, input.outcome === 'failed' ? 'failed' : 'other', endReason),
       end_outcome: input.outcome,
       ended_at: needsGrace ? null : endedAt,
       cost_usd:
@@ -767,20 +770,18 @@ export const dispatchesService = {
           const hostWrite = observation.last_write_at
             ? laterOrNow(observation.last_write_at, w.now)
             : null;
+          const resumed =
+            before.state === 'stalled' &&
+            before.turn_state === 'idle' &&
+            observation.turn_state === 'running';
           w.update('dispatches', before.id, {
-            state:
-              before.state === 'stalled' &&
-              before.turn_state === 'idle' &&
-              observation.turn_state === 'running'
-                ? 'working'
-                : before.state,
+            state: resumed ? 'working' : before.state,
+            ...(resumed ? settleBoxStart(w, before, 'worked') : {}),
             process_state: observation.process_state,
             turn_state: observation.turn_state,
             state_observed_at:
               before.process_state !== observation.process_state ||
-              (before.state === 'stalled' &&
-                before.turn_state === 'idle' &&
-                observation.turn_state === 'running') ||
+              resumed ||
               ((observation.process_state === 'exited' ||
                 observation.process_state === 'unreachable') &&
                 before.run_id &&

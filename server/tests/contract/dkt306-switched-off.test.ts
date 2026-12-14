@@ -243,6 +243,19 @@ describe('with the switch off', () => {
       ids("SELECT id FROM questions WHERE item_id = 'RCP-17' AND answered_at IS NULL"),
     ).toHaveLength(1);
   });
+
+  it('two questions asked at the same moment: one is stored, the other refused', async () => {
+    const before = ids("SELECT id FROM questions WHERE item_id = 'RCP-1'").length;
+    const results = await Promise.all(
+      ['Which colour?', 'Which font?'].map((text) =>
+        h.call('ask_owner', { id: 'RCP-1', ...askForm(text) }),
+      ),
+    );
+    const refused = results.filter((r) => r.isError);
+    expect(refused).toHaveLength(1);
+    expect(textOf(refused[0]!)).toContain('RCP-1 already has an open question');
+    expect(ids("SELECT id FROM questions WHERE item_id = 'RCP-1'")).toHaveLength(before + 1);
+  });
 });
 
 describe('kept up to date before the switch', () => {
