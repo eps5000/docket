@@ -1720,6 +1720,7 @@ describe('DKT-672 parked epic waits', () => {
     d.sql
       .prepare("UPDATE runs SET state = 'parked', waiting_on = ? WHERE id = ?")
       .run(JSON.stringify({ items: targets }), run);
+    forceStatus(d, id, 'progress');
     return run;
   };
   const holdTicket = (id: string, suffix: string) => {
