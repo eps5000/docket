@@ -30,5 +30,5 @@ jobs:
           DOCKET_ROUTE_PART: '2'
         run: pnpm --filter @docket/server exec vitest run tests/integration/routes.test.ts
       - name: Canonical owner-view performance
-        if: matrix.part == 1
+        if: matrix.part == 2
         run: pnpm --filter @docket/server exec vitest run --config vitest.perf.config.ts -t 'owner views answer in under 1 s'

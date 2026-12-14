@@ -402,7 +402,7 @@ describe('server integration headroom', () => {
       job,
       /name: Second route half\s+if: matrix\.part == 2[\s\S]*?DOCKET_ROUTE_PART: '2'[\s\S]*?vitest run tests\/integration\/routes\.test\.ts/,
     );
-    assert.match(job, /name: Canonical owner-view performance\s+if: matrix\.part == 1/);
+    assert.match(job, /name: Canonical owner-view performance\s+if: matrix\.part == 2/);
     assert.match(routes, /ROUTE_IDS\.filter\(\(_, index\) => index % 2 === routePart - 1\)/);
   });
 });
