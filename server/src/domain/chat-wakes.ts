@@ -50,6 +50,8 @@ const wakeTypes = new Set([
 
 function eligibleType(w: WriteContext, input: EventInput): boolean {
   if (input.type === 'worker.updated') return input.data?.wake_reason === 'worker_stalled';
+  // DKT-686: a lost worker that Docket starts again needs nobody.
+  if (input.type === 'run.ended') return !input.data?.restarted_run_id;
   if (input.type === 'question.answered') return w.actor.kind === 'owner';
   if (input.type === 'item.updated') {
     const changed = input.data?.changed as Record<string, { new?: unknown }> | undefined;

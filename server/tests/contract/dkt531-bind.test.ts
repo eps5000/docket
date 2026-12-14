@@ -114,7 +114,7 @@ describe('DKT-531 binding a requested run', () => {
       { lease: secondLease },
     );
     expect(late.status).toBe(409);
-    expect(late.body.error?.message ?? late.body.message).toMatch(/has ended/);
+    expect(late.body.error?.message ?? late.body.message).toMatch(/no current claim/);
   });
 
   it('refuses to take a run that another live session holds', async () => {

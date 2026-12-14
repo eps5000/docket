@@ -3,6 +3,8 @@
  * transaction after every path that ends a lead, and once at startup for old
  * orphans. The active-state predicate makes replay harmless.
  */
+import { settleBoxStart } from './provider-health.js';
+import { claimedRunSql } from './requested-workers.js';
 import type { WriteContext } from './write.js';
 
 type Parent = { id: string; is_lead: number; state: string; end_reason: string | null };
@@ -17,19 +19,29 @@ type Child = {
 const TERMINAL_STATES = new Set(['finished', 'failed', 'interrupted']);
 const ACTIVE_STATES = "('open', 'needs_input', 'parked')";
 
-/** A requested worker's queued slot belongs to its precreated child run. */
+/**
+ * Until its session is opened, a requested worker's slot belongs to its precreated child run:
+ * nobody else could end the dispatch if its runner never comes back (DKT-686).
+ */
 export function endQueuedDispatchForRun(w: WriteContext, runId: string, reason: string): void {
   const rows = w.db.sqlite
     .prepare(
-      "SELECT d.id, d.item_id, d.project_key FROM dispatches d WHERE d.run_id = ? AND d.state = 'queued' AND d.requested_by = 'producer'",
+      `SELECT d.* FROM dispatches d WHERE d.run_id = ? AND d.requested_by = 'producer'
+       AND d.state NOT IN ('ended','lost') AND ${claimedRunSql('d')} IS NULL`,
     )
-    .all(runId) as { id: string; item_id: string; project_key: string }[];
+    .all(runId) as (Parameters<typeof settleBoxStart>[1] & {
+    item_id: string;
+    project_key: string;
+    lease_until: string | null;
+  })[];
   for (const row of rows) {
     w.update('dispatches', row.id, {
       state: 'ended',
       ended_at: w.now,
       end_reason: reason,
       reason: `Run ended: ${reason}`,
+      lease_until: row.lease_until && w.now,
+      ...settleBoxStart(w, row, 'other'),
     });
     w.event({
       type: 'worker.updated',

@@ -1,7 +1,7 @@
 /** DKT-413: one deterministic supervision pass over stored runner observations. */
 import type { Config } from '../config.js';
 import { settleBoxStart } from './provider-health.js';
-import { claimedRunSql, endRequestedRun } from './requested-workers.js';
+import { claimedRunSql, endRequestedRun, restartRequestedRun } from './requested-workers.js';
 import { releaseLostWorkerLead } from './runs.js';
 import type { WriteContext } from './write.js';
 
@@ -16,6 +16,7 @@ type Worker = {
   project_key: string;
   item_id: string;
   role: string;
+  agent: string | null;
   requested_by: string;
   run_id: string | null;
   state: string;
@@ -32,6 +33,7 @@ type Worker = {
   machine_id: string | null;
   start_open: number;
   box_failures: number;
+  failed_machine_id: string | null;
   machine_kind: string | null;
   run_state: string | null;
   run_workspace: string | null;
@@ -70,10 +72,10 @@ export function superviseWorkers(
 } {
   const rows = w.db.sqlite
     .prepare(
-      `SELECT d.id,d.project_key,d.item_id,d.role,d.requested_by,d.run_id,d.state,d.turn_state,
+      `SELECT d.id,d.project_key,d.item_id,d.role,d.agent,d.requested_by,d.run_id,d.state,d.turn_state,
               d.process_state,d.state_observed_at,d.end_outcome,d.end_reason,
               d.last_output_at,d.last_write_at,d.created_at,d.restarts,
-              d.machine_id,d.start_open,d.box_failures,
+              d.machine_id,d.start_open,d.box_failures,d.failed_machine_id,
               (SELECT kind FROM worker_machines WHERE id = d.machine_id) AS machine_kind,
               (SELECT MAX(s.started_at) FROM worker_sessions s WHERE s.dispatch_id = d.id)
                 AS activity_started_at,
@@ -135,7 +137,9 @@ export function superviseWorkers(
       const evidence = `${requested && worker.end_reason ? `${worker.end_reason}; ` : ''}${worker.process_state} reported at ${worker.state_observed_at}; grace after latest evidence ${terminalGraceAt}`;
       // A requested worker never held the ticket's lead: only its own child run ends.
       const openRun = !!worker.run_state && ['open', 'needs_input'].includes(worker.run_state);
-      let release = requested ? openRun || !worker.run_state : !worker.run_id;
+      // One that says it ended, or was interrupted, isn't lost, so it never starts again (DKT-686).
+      const saidEnded = worker.end_outcome !== null && worker.end_outcome !== 'failed';
+      let release = requested ? !saidEnded && (openRun || !worker.run_state) : !worker.run_id;
       if (worker.run_id && !requested) {
         const item = w.db.sqlite
           .prepare('SELECT id,project_key,status FROM items WHERE id = ?')
@@ -159,7 +163,11 @@ export function superviseWorkers(
         objects: [{ kind: 'dispatch', id: worker.id }],
         data: { dispatch: { id: worker.id, state, restarts: worker.restarts } },
       });
-      if (requested) endRequestedRun(w, worker, evidence);
+      if (requested) {
+        // The lost dispatch is closed first: a ticket has one open worker for each role.
+        const again = release ? restartRequestedRun(w, config, worker) : null;
+        endRequestedRun(w, worker, evidence, again);
+      }
       if (release) lost.push(worker.id);
       continue;
     }

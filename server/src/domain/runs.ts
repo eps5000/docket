@@ -47,7 +47,7 @@ import {
 } from './contracts.js';
 import { newId } from './ids.js';
 import { dispatchState, planDispatch } from './dispatcher.js';
-import { requestedBrief } from './requested-workers.js';
+import { checkoutOf, clearWaitingDeadlines, requestedBrief } from './requested-workers.js';
 import {
   parkInfo,
   parseJson,
@@ -1911,7 +1911,12 @@ export function createRunsService(deps: ServiceDeps): RunsService {
         summary: `Child run ${label ?? runId} started under ${parent.label ?? parent.id}`,
         item_id: item.id,
         project_key: item.project_key,
-        data: { run_id: runId, parent_run_id: parent.id },
+        data: {
+          run_id: runId,
+          parent_run_id: parent.id,
+          // What a restart asks for again (DKT-686).
+          ...(workerWorkspace ? { request: checkoutOf(JSON.stringify(workerWorkspace)) } : {}),
+        },
         objects: [{ kind: 'run', id: runId }],
       });
       if (requested) {
@@ -2534,6 +2539,7 @@ export function createRunsService(deps: ServiceDeps): RunsService {
           extend.run(until, run.id);
         }
       }
+      clearWaitingDeadlines(w.db);
       const n = open.length;
       w.event({
         type: 'service.restarted',

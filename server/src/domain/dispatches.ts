@@ -9,6 +9,7 @@ import {
   checkoutOf,
   claimedRunSql,
   endRequestedRun,
+  runnerCalled,
   type LiveSession,
 } from './requested-workers.js';
 import { newId } from './ids.js';
@@ -216,7 +217,11 @@ function claimed(r: ReadContext, id: string, token: string, allowExpired = false
     throw new ToolError('forbidden', 'This runner does not hold the dispatch lease.');
   return row;
 }
-const active = (w: WriteContext, id: string, token: string) => claimed(read(w), id, token);
+function active(w: WriteContext, id: string, token: string): Dispatch {
+  const row = claimed(read(w), id, token);
+  runnerCalled(w, row);
+  return row;
+}
 function laterOrNow(value: string | undefined, now: string): string {
   return value && value <= now ? value : now;
 }
@@ -235,7 +240,8 @@ function workspace(r: ReadContext, row: Dispatch) {
       r.db.sqlite.prepare('SELECT workspace FROM runs WHERE id = ?').pluck().get(row.run_id) as
         string | null,
     ).head_sha;
-  if (row.restarts > 0) {
+  // A requested worker has a commit to check out, not a branch to go on with.
+  if (row.restarts > 0 && row.requested_by !== 'producer') {
     const prior = r.db.sqlite
       .prepare(
         `SELECT run.workspace, CASE WHEN ${workerLossSql('previous', 'run')} THEN 1 ELSE 0 END AS was_loss
@@ -392,6 +398,7 @@ export const dispatchesService = {
         !['ended', 'lost'].includes(before.state) &&
         before.lease_token_hash === hash(token)
       ) {
+        runnerCalled(w, before);
         if (before.lease_until <= w.now) {
           w.update('dispatches', id, {
             lease_until: new Date(Date.parse(w.now) + LEASE_MS).toISOString(),
@@ -828,6 +835,7 @@ export const dispatchesService = {
           const before = claimed(read(w), observation.dispatch_id, observation.lease_token, true);
           if (before.runner_id !== input.runner_id)
             throw new ToolError('forbidden', 'This runner does not hold the dispatch.');
+          runnerCalled(w, before);
           // /end is terminal evidence. A late host heartbeat cannot revive its
           // process observation, restart loss grace, or renew its claim.
           if (before.end_outcome !== null)
@@ -1059,6 +1067,7 @@ export const dispatchesService = {
       throw new ToolError('forbidden', 'This runner does not hold the box report lease.');
     if (input.box_name !== boxName(id) || (before.box_name && before.box_name !== input.box_name))
       throw new ToolError('forbidden', 'Only the dispatch-owned box can be reported.');
+    runnerCalled(w, before);
     const selected = machine(read(w), before.machine_id);
     if (
       !selected ||
