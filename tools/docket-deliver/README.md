@@ -1,5 +1,7 @@
 # docket-deliver
 
+After main takes a branch's new migration number, run `node tools/docket-migrations/renumber.mjs` in that branch before delivery.
+
 `docket-deliver.mjs` advances **one reviewed PR head** one step per invocation. It prints one JSON result: `done`, `waiting`, or `held`, with a reason, evidence, and next action. A caller may invoke it again with the same request after a `waiting` result. It has no internal polling and never cancels a GitHub run or deploys.
 
 Run with Node 22 and the host's signed-in `gh` and `git` CLIs:
