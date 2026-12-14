@@ -281,3 +281,143 @@ it.each([
     ).toMatchObject({ answer: 'Use the requested answer.' });
   },
 );
+
+function silence(runId: string, minutes: number) {
+  const now = h.server.clock.now().getTime();
+  h.server.runtime.db.sqlite
+    .prepare('UPDATE runs SET last_signal_at = ?, lease_expires_at = ? WHERE id = ?')
+    .run(
+      new Date(now - minutes * 60_000).toISOString(),
+      new Date(now + 60 * 60_000).toISOString(),
+      runId,
+    );
+}
+
+async function claim(epicId: string, ticketId: string, name: string) {
+  const producer = String(
+    expectOk(await h.call('claim_lead', { id: epicId, agent_label: `${name} producer` })).structured
+      .run_id,
+  );
+  const worker = String(
+    expectOk(await h.call('claim_lead', { id: ticketId, agent_label: `${name} worker` }, h.b))
+      .structured.run_id,
+  );
+  h.server.runtime.db.sqlite
+    .prepare("UPDATE items SET status = 'progress' WHERE id IN (?, ?)")
+    .run(epicId, ticketId);
+  return { producer, worker };
+}
+
+it.each([
+  ['RCP-1301', 'RCP-1302', 'RCP-1303', 'RCP-1304', 'Cypress'],
+  ['RCP-1311', 'RCP-1312', 'RCP-1313', 'RCP-1314', 'Alder'],
+])(
+  '%s waits when every open agent is silent but leased',
+  async (epicId, ticketId, upstreamId, upstreamTicket, name) => {
+    fixture(epicId, ticketId, name);
+    fixture(upstreamId, upstreamTicket, `${name} upstream`);
+    const { producer, worker } = await claim(epicId, ticketId, name);
+    const at = h.server.clock.now().toISOString();
+    h.server.runtime.db.sqlite
+      .prepare(
+        `INSERT INTO links (id, from_id, to_id, type, created_by, created_at, updated_at)
+              VALUES (?, ?, ?, 'blocks', 'fixture', ?, ?)`,
+      )
+      .run(`lnk_${epicId}`, upstreamId, epicId, at, at);
+    silence(producer, 31);
+    silence(worker, 58);
+    const page = (await (await h.server.request(`/api/items/${epicId}`)).json()) as HeadlineDetail;
+    expect(page.headline).toMatchObject({
+      state: 'waits',
+      text: expect.stringContaining(upstreamId),
+    });
+    for (const layout of ['board', 'list']) {
+      const work = (await (
+        await h.server.request(`/api/work?scope=RCP&level=epics&layout=${layout}&quick=active`)
+      ).json()) as {
+        epics: { id: string; headline?: { verdict: string; text: string } }[];
+      };
+      expect(work.epics.find((epic) => epic.id === epicId)?.headline).toMatchObject({
+        verdict: 'waiting',
+        text: page.headline.text,
+      });
+    }
+    const roadmap = (await (
+      await h.server.request('/api/roadmap?project=RCP&limit=20&candidate_limit=1')
+    ).json()) as {
+      ranked: { rows: { id: string; headline?: { verdict: string; text: string } }[] };
+    };
+    expect(roadmap.ranked.rows.find((epic) => epic.id === epicId)?.headline).toMatchObject({
+      verdict: 'waiting',
+      text: page.headline.text,
+    });
+  },
+);
+
+it.each([
+  ['RCP-1321', 'RCP-1322', 'Birch'],
+  ['RCP-1331', 'RCP-1332', 'Elm'],
+])(
+  '%s keeps building with one responsive worker beside a silent producer',
+  async (epicId, ticketId, name) => {
+    fixture(epicId, ticketId, name);
+    const { producer } = await claim(epicId, ticketId, name);
+    silence(producer, 31);
+    const page = (await (await h.server.request(`/api/items/${epicId}`)).json()) as HeadlineDetail;
+    expect(page.headline).toMatchObject({
+      state: 'building',
+      text: 'Being built: 1 ticket in progress.',
+    });
+  },
+);
+
+it.each([
+  ['RCP-1341', 'RCP-1342', 'Spruce'],
+  ['RCP-1351', 'RCP-1352', 'Larch'],
+])('%s keeps a silent parked producer in the waiting rule', async (epicId, ticketId, name) => {
+  fixture(epicId, ticketId, name);
+  const { producer } = await claim(epicId, ticketId, name);
+  h.server.runtime.db.sqlite.prepare("UPDATE runs SET state = 'parked' WHERE id = ?").run(producer);
+  silence(producer, 58);
+  const page = (await (await h.server.request(`/api/items/${epicId}`)).json()) as HeadlineDetail;
+  expect(page.headline.state).toBe('building');
+});
+
+it.each([
+  ['RCP-1361', 'RCP-1362', 'Pine'],
+  ['RCP-1371', 'RCP-1372', 'Fir'],
+])(
+  '%s preserves quiet for an epic with only silent agents and no wait',
+  async (epicId, ticketId, name) => {
+    fixture(epicId, ticketId, name);
+    const { producer, worker } = await claim(epicId, ticketId, name);
+    silence(producer, 31);
+    silence(worker, 58);
+    const page = (await (await h.server.request(`/api/items/${epicId}`)).json()) as HeadlineDetail;
+    expect(page.headline).toMatchObject({
+      state: 'quiet',
+      text: expect.stringContaining('stopped responding'),
+    });
+  },
+);
+
+it.each([
+  ['RCP-1381', 'RCP-1382', 'Ash'],
+  ['RCP-1391', 'RCP-1392', 'Oak'],
+])(
+  '%s stops when its parked producer waits for a silent ticket worker',
+  async (epicId, ticketId, name) => {
+    fixture(epicId, ticketId, name);
+    const { producer, worker } = await claim(epicId, ticketId, name);
+    h.server.runtime.db.sqlite
+      .prepare("UPDATE runs SET state = 'parked', waiting_on = ? WHERE id = ?")
+      .run(JSON.stringify({ items: [ticketId] }), producer);
+    silence(producer, 31);
+    silence(worker, 58);
+    const page = (await (await h.server.request(`/api/items/${epicId}`)).json()) as HeadlineDetail;
+    expect(page.headline).toMatchObject({
+      state: 'alone',
+      text: `Building has stopped: no agent is working on ${ticketId}.`,
+    });
+  },
+);
