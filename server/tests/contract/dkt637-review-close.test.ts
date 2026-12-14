@@ -342,6 +342,7 @@ it('does not finish when a later declared review item is undecided', async () =>
       .no_undecided_human_review,
   ).toBe(false);
   expect(state(epic)).toMatchObject({ substatus: 'release_checks', next_owner: 'producer' });
+  expect(state(epic).next_action).toContain('Review packet B');
   expectOk(
     await h.call('submit_packet', {
       id: epic,
@@ -369,6 +370,27 @@ it('requires a completed Build ticket even when all other tickets were canceled'
   reconcile(epic);
   expect(storedStatus(epic)).not.toBe('done');
   expect(state(epic).next_action).toMatch(/cancel the epic or add work/i);
+});
+
+it('names every remaining epic work step before closing on a review environment', async () => {
+  const { epic, runId } = await releaseFixture();
+  const names = [
+    'Recheck the first journey',
+    'Record the second result',
+    'Finish the third follow-up',
+  ];
+  expectOk(
+    await h.call('set_plan', {
+      id: epic,
+      run_id: runId,
+      steps: names.map((text) => ({ text })),
+    }),
+  );
+  const next = state(epic);
+  expect(next).toMatchObject({ status: 'progress', next_owner: 'producer' });
+  for (const name of names) expect(next.next_action).toContain(name);
+  reconcile(epic);
+  expect(storedStatus(epic)).not.toBe('done');
 });
 
 it('does not turn an old planning pass fresh by renaming or moving its check', async () => {

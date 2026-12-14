@@ -10,8 +10,16 @@ import {
 import type { Status } from '@docket/shared';
 import type { Config } from '../../config.js';
 import type { Db } from '../../db/client.js';
-import { activeLead, BlockIndex, checkRows, requireItem, type ItemRow } from '../model.js';
+import {
+  activeLead,
+  BlockIndex,
+  checkRows,
+  currentSteps,
+  requireItem,
+  type ItemRow,
+} from '../model.js';
 import { obsoleteProductionSmoke } from '../production-check.js';
+import { hrRows } from '../human-review.js';
 import { declaredOwnerSteps } from '../owner-step-requirements.js';
 import { definitionFor } from './definition-for.js';
 import { computeFacts, type FactSet, type PrFactSource, type TicketFactSnapshot } from './facts.js';
@@ -209,6 +217,12 @@ export function evaluate(
   });
   if (item.type === 'Epic' && state.substatus === 'release_checks') {
     const checks = checkRows(db, itemId).filter((row) => !obsoleteProductionSmoke(row.text));
+    const steps = currentSteps(db, itemId).filter(
+      (row) => row.state !== 'done' && row.state !== 'skipped',
+    );
+    const undeclared = !facts.no_undecided_human_review
+      ? hrRows(db, itemId).find((row) => row.state === 'declared')
+      : undefined;
     const unfinished = checks.find((row) => row.state !== 'pass' && row.state !== 'skipped');
     const withoutEvidence = checks.find((row) => row.state === 'pass' && !row.evidence?.trim());
     const lastBuild = db.sqlite
@@ -229,12 +243,18 @@ export function evaluate(
     state.next_owner = 'producer';
     if (facts.review_bug_closed_since_packet)
       state.next_action = `Producer: review again what changed in Build and send a new review packet for ${itemId}.`;
+    else if (steps.length)
+      state.next_action = `Producer: complete work steps ${steps.map((step) => `"${step.text}"`).join('; ')} for ${itemId}, and record their results.`;
+    else if (undeclared)
+      state.next_action = `Producer: send a fresh review packet for declared item "${undeclared.text}" on ${itemId}; the owner then decides it.`;
     else if (unfinished)
       state.next_action = `Producer: complete review-environment check "${unfinished.text}" for ${itemId} and record the result.`;
     else if (withoutEvidence)
       state.next_action = `Producer: record review-environment evidence for passed check "${withoutEvidence.text}" on ${itemId}.`;
     else if (stale)
       state.next_action = `Producer: record fresh evidence after Build for check "${stale.text}" on ${itemId}; re-send its pass with evidence.`;
+    else if (!facts.checkpoint_named && !facts.release_checklist_complete)
+      state.next_action = `Producer: record a passed review-environment or disposable-instance check with evidence after the last Build ticket for ${itemId}.`;
   }
   if (item.type === 'Epic' && !facts.all_build_tickets_done && state.substatus === 'building') {
     const open = db.sqlite
