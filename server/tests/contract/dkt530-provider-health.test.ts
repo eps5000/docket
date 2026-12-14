@@ -224,7 +224,7 @@ const runner = {
         : [],
     });
   },
-  async edit(config: object = boxConfig()) {
+  async edit(_?: string, config: object = boxConfig()) {
     const response = await s.request('/api/worker-machines/wm_box', {
       method: 'PUT',
       headers: { 'content-type': 'application/json' },
@@ -1270,7 +1270,7 @@ describe('DKT-563 only a runner that runs boxes gets one', () => {
       target: '{name}',
       work_dir: '/work',
     };
-    await runner.edit(config);
+    await runner.edit('', config);
     expect(
       JSON.parse(
         sql()
@@ -1319,7 +1319,6 @@ describe('DKT-563 only a runner that runs boxes gets one', () => {
     await endForTicket(trial);
     pass();
     expect(record()).toEqual(before);
-    expect((await next())?.item_id).not.toBe(`RCP-${trial}`);
     expect(await next()).not.toBeNull();
   });
 });

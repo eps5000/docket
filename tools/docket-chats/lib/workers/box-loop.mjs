@@ -1,0 +1,601 @@
+import { join } from 'node:path';
+import { setTimeout as pause } from 'node:timers/promises';
+import { boxName, createBoxCommands } from './boxes.mjs';
+import { maskText, openBoxStore } from './box-record.mjs';
+import { placement } from './ssh.mjs';
+
+// Carries out what the decision core (box-state.mjs) asks for, and decides nothing itself. Every
+// event is saved before its action is called; tries and pauses are the core's. What happens at each
+// step, and what Docket hears, is the table in docs/decisions/DKT-563.md.
+
+const MINUTE = 60_000;
+/** The longest time of each step that has no limit of its own, and the pause between two tries to reach a box. */
+const TIMES = { prepare: 20 * MINUTE, launch: 5 * MINUTE, finish: 6 * MINUTE, pause: 3000 };
+const LOST = 'The connection to the cloud box was lost';
+const PARKED = 'Parked workers on cloud boxes come later';
+const REPORTS = {
+  report_starting: 'state',
+  report_parked: 'state',
+  end_dispatch: 'end',
+  requeue_dispatch: 'requeue',
+};
+/** The statuses that are a certain no. Any other failure of a call leaves it unclear. */
+const CERTAIN = {
+  claim: [400, 404, 409],
+  ...Object.fromEntries(
+    [...Object.keys(REPORTS), 'report_deleted', 'tell'].map((kind) => [kind, [409]]),
+  ),
+};
+
+/** `host` is what dispatch-loop.mjs shares: its requests, its custody file and the steps of a start. */
+export function createBoxLoop({ options, adapter, clock, state, host }) {
+  const { request, path, persist, readRun, steps } = host;
+  const times = { ...TIMES, ...options.boxTimes };
+  const entries = new Map();
+  const secrets = [];
+  const log = (text) => host.log(maskText(text, secrets));
+  const closing = new AbortController();
+  const complained = new Set();
+  const work = new Set();
+  let store = null;
+  let held = [];
+
+  const track = (promise) => {
+    work.add(promise);
+    return promise.finally(() => work.delete(promise)).catch(() => {});
+  };
+  const know = (lease) => {
+    secrets.push(lease);
+    store?.addKnownSecret(lease);
+  };
+
+  // ---- Events and actions ----
+
+  function drop(entry) {
+    entry.gone = true;
+    entries.delete(entry.id);
+    try {
+      state.delete(entry.id);
+    } catch {
+      log(`Box ${entry.name}: its custody entry goes with the next start`);
+    }
+  }
+  function post(entry, event) {
+    if (entry.stuck || entry.gone || closing.signal.aborted) return;
+    entry.posted = track(
+      store.advance(entry.id, event, clock.now()).then(
+        ({ record }) => {
+          entry.record = record;
+          if (record.closed) drop(entry);
+        },
+        (error) => {
+          // Nothing is called without its saved step, so this box waits for the next start.
+          if (entry.stuck) return;
+          entry.stuck = true;
+          log(
+            `Box ${entry.name}: ${error.message}. It is left alone until the runner starts again`,
+          );
+        },
+      ),
+    );
+    return entry.posted;
+  }
+  /** Saved before the running step is stopped, so that its answer doesn't bring its own reason. */
+  function wantEnd(entry, reason, by = 'docket') {
+    void post(entry, { type: 'want', want: 'end', by, reason });
+    entry.halt?.();
+  }
+  function act({ dispatchId }, action) {
+    const entry = entries.get(dispatchId);
+    if (entry) {
+      entry.record = store.read(dispatchId);
+      entry.calling = track(perform(entry, action));
+    } else if (action.kind === 'claim') {
+      // The runner stopped between the record and the custody entry, so this was never sent.
+      const refused = { type: 'answer', key: action.key, result: 'refused' };
+      void track(store.advance(dispatchId, refused, clock.now()));
+    } else log(`Box of ${dispatchId}: no custody entry for ${action.kind}`);
+  }
+  async function perform(entry, action) {
+    let answer;
+    try {
+      answer = await ACTIONS[action.kind](entry, action);
+    } catch (error) {
+      const refused = CERTAIN[action.kind]?.includes(error.status);
+      answer = { result: refused ? 'refused' : 'unclear' };
+    }
+    const { after, ...facts } = answer;
+    // A closing runner has cut its calls off: what they answer now says nothing.
+    await post(entry, { type: 'answer', key: action.key, ...facts });
+    if (after && !entry.stuck && !closing.signal.aborted)
+      await after().catch((error) => wantEnd(entry, host.startFailureReason(error)));
+  }
+
+  // ---- Steps ----
+
+  /** A time limit that `want end` and a closing runner cut short. */
+  function limited(entry, ms) {
+    const own = new AbortController();
+    const timer = setTimeout(() => own.abort(), ms);
+    entry.halt = () => own.abort();
+    const done = () => {
+      clearTimeout(timer);
+      entry.halt = null;
+    };
+    return { signal: AbortSignal.any([own.signal, closing.signal]), done };
+  }
+  const box = (kind) => (entry) => entry.commands()[kind](entry.name, { signal: closing.signal });
+
+  /** Why this claim can't have a box, as the arguments of wantEnd. */
+  function refusal({ dispatch, workspace, machine, commands }) {
+    if (dispatch.requested_by === 'producer')
+      return ["Requested workers can't use cloud boxes yet", 'ticket'];
+    if (!workspace.repository)
+      return [
+        `${dispatch.project_key} has no repository set. Set its GitHub repository in Settings.`,
+      ];
+    const missing = ['target', 'work_dir'].filter((key) => !machine.config?.[key]);
+    if (missing.length) return [`${machine.name} has no ${missing.join(' and no ')}`];
+    try {
+      placement(machine);
+      commands();
+    } catch (error) {
+      return [`${machine.name} has a wrong setting: ${error.message}`];
+    }
+  }
+  function ownMachine(entry, machine) {
+    const config = { ...machine.config };
+    if (typeof config.target === 'string')
+      config.target = config.target.replaceAll('{name}', entry.name);
+    entry.machine = { ...machine, config };
+  }
+  const blameTicket = (entry) => {
+    entry.box.countsFor = 'ticket';
+    persist(entry);
+  };
+  async function claim(entry, { key }) {
+    const answer = await request(path(entry.id, 'claim'), {
+      runner_id: host.runnerId,
+      idempotency_key: key,
+      machine_id: entry.offered.id,
+    });
+    if (!answer.lease_token || !answer.machine || !answer.workspace)
+      throw new Error('Docket dispatch claim is incomplete');
+    know(answer.lease_token);
+    entry.lease = answer.lease_token;
+    entry.dispatch = answer.dispatch || entry.dispatch;
+    entry.workspace = answer.workspace;
+    entry.runId = entry.dispatch.run_id || null;
+    ownMachine(entry, answer.machine);
+    persist(entry);
+    const refused = refusal(entry);
+    if (refused) {
+      if (!entry.workspace.repository && !refused[1]) blameTicket(entry);
+      wantEnd(entry, ...refused);
+    }
+    return { result: 'done' };
+  }
+
+  const event = (entry, name) => ({
+    dispatch_id: entry.id,
+    event: name,
+    box_name: entry.name,
+    provider: entry.record.provider,
+    observed_at: new Date(clock.now()).toISOString(),
+  });
+  async function create(entry, { key }) {
+    const answer = await box('create')(entry);
+    if (answer.result === 'done')
+      void track(
+        request('/agent/boxes/events', {
+          ...event(entry, 'created'),
+          idempotency_key: `${key}:created`,
+          lease_token: entry.lease,
+        }),
+      );
+    return answer;
+  }
+
+  async function prepare(entry) {
+    const { dispatch, workspace, machine, name } = entry;
+    const limit = limited(entry, times.prepare);
+    const { signal } = limit;
+    const commands = entry.commands();
+    const fail = (reason) => {
+      wantEnd(entry, reason);
+      return { result: 'refused' };
+    };
+    try {
+      for (;;) {
+        const reached = await commands.reach(name, { signal });
+        if (reached.result === 'refused') return fail('The cloud box could not be reached');
+        if (reached.result === 'done')
+          try {
+            await adapter.check({ machine, signal });
+            break;
+          } catch (error) {
+            if (!signal.aborted && error.code !== 'ssh_unavailable')
+              return fail('The cloud box has no working Node and Git. Add both to its setup.');
+          }
+        await pause(times.pause, undefined, { signal });
+      }
+      const setup = await commands.setup(name, { signal });
+      signal.throwIfAborted();
+      if (setup.result !== 'done') return fail('The setup command of the cloud box failed');
+      try {
+        entry.cwd = await adapter.prepare({ dispatch, workspace, machine, signal });
+      } catch (error) {
+        if (!error.refusedByGit) throw error;
+        blameTicket(entry);
+        return fail(error.startReason);
+      }
+      persist(entry);
+      const { generation } = entry.record;
+      const marked = await adapter.markBox({ dispatch, machine, generation, signal });
+      return { result: marked.result === 'done' ? 'done' : 'unclear' };
+    } finally {
+      limit.done();
+    }
+  }
+
+  /** The run as Docket shows it. Nothing, if that can't be read. */
+  async function runNow(entry) {
+    try {
+      const { state: now, over } = await readRun(entry);
+      if (over) return { over, finished: now === 'finished' };
+      return { run: now === 'parked' ? 'parked' : now ? 'open' : 'none' };
+    } catch {
+      return {};
+    }
+  }
+  /** Ends this PC's side of a launch: the agent's link first, its bridge after. */
+  async function letGo(entry) {
+    const { agent, bridge } = entry;
+    entry.agent = entry.bridge = entry.launch = null;
+    for (const one of [agent, bridge])
+      await Promise.resolve(one?.close()).catch(() =>
+        log(`Box ${entry.name}: a link didn't close`),
+      );
+  }
+
+  function onLink(entry, { launch_id, state: heard }) {
+    if (launch_id !== entry.launch?.launchId) return;
+    if (entry.early) return void entry.early.push({ launch_id, state: heard });
+    if (heard === 'heard') return void (entry.heardAt = clock.now());
+    passContact(entry);
+    if (heard === 'link_lost') wantEnd(entry, LOST);
+    else void post(entry, { type: 'agent', state: 'ended' });
+  }
+  /** The wrapper answers every few seconds; the record needs it only once for each heartbeat. */
+  function passContact(entry) {
+    if (!entry.heardAt) return;
+    entry.heardAt = null;
+    void post(entry, { type: 'agent', state: 'heard' });
+  }
+
+  async function launch(entry, { key }) {
+    const limit = limited(entry, times.launch);
+    const { signal } = limit;
+    const stopped = new Promise((_, stop) => {
+      signal.addEventListener('abort', () => stop(new Error('The launch was stopped')));
+    });
+    stopped.catch(() => {});
+    const unlessStopped = (step) => Promise.race([step, stopped]);
+    entry.early = [];
+    entry.launch = { launchId: key, signal, onLink: (heard) => onLink(entry, heard) };
+    let asked = false;
+    try {
+      const agentConfig = host.agents.get(entry.dispatch.agent);
+      if (!agentConfig) throw new Error('Selected worker agent is not configured');
+      steps.chooseBranch(entry);
+      const brief = await unlessStopped(steps.readBrief(entry));
+      // These two end by the signal themselves, and take what they opened with them.
+      const bridge = await steps.openBridge(entry);
+      const agent = await steps.startWorkerAgent(entry, agentConfig);
+      await unlessStopped(steps.openAgentSession(entry, agentConfig, agent, bridge));
+      await unlessStopped(steps.bridgeReady(bridge));
+      asked = true;
+      await unlessStopped(steps.claimRun(entry, bridge, brief));
+      await unlessStopped(steps.recordSession(entry, bridge, null));
+      const after = () => begin(entry, agent, brief);
+      return { result: 'done', run: 'open', after };
+    } catch (error) {
+      wantEnd(entry, host.startFailureReason(error));
+      await letGo(entry);
+      return { result: 'unclear', ...(asked ? await runNow(entry) : { run: 'none' }) };
+    } finally {
+      limit.done();
+    }
+  }
+  /** After the launch's answer: what its link said meanwhile, then "working", then the prompt. */
+  async function begin(entry, agent, brief) {
+    const { early } = entry;
+    entry.early = null;
+    for (const heard of early) onLink(entry, heard);
+    await entry.posted;
+    const wanted = () => entry.record.want === 'run' && entry.agent === agent && !entry.stuck;
+    if (!wanted()) return;
+    entry.box.owed = {
+      idempotency_key: `${entry.record.launch}:working`,
+      state: 'working',
+      reason: 'Agent started',
+      observed_at: new Date(clock.now()).toISOString(),
+    };
+    persist(entry);
+    await sayWorking(entry);
+    if (!wanted()) return;
+    await steps.sendFirstPrompt(entry, agent, brief, false);
+    entry.prompted = true;
+    log('worker started');
+  }
+  function sayWorking(entry) {
+    const { owed } = entry.box;
+    if (!owed || entry.saying) return entry.saying;
+    entry.saying = track(
+      request(path(entry.id, 'state'), owed, entry.lease)
+        .catch((error) => {
+          if (error.status !== 409) throw error;
+        })
+        .then(() => dropWorking(entry))
+        .finally(() => (entry.saying = null)),
+    );
+    return entry.saying;
+  }
+  function dropWorking(entry) {
+    if (!entry.box.owed) return;
+    entry.box.owed = null;
+    persist(entry);
+  }
+
+  async function finish(entry, { body }) {
+    await letGo(entry);
+    const limit = limited(entry, times.finish);
+    entry.halt = null; // Nobody's wish to end may cut the proof short.
+    try {
+      const { reason, run_id, ...answer } = await adapter.finish({
+        dispatch: entry.dispatch,
+        machine: entry.machine,
+        launchId: body.launch_id,
+        generation: entry.record.generation,
+        signal: limit.signal,
+      });
+      if (reason) log(`Box ${entry.name}: finish ${answer.result} (${reason})`);
+      entry.runId ||= run_id;
+      return { ...answer, ...(await runNow(entry)) };
+    } finally {
+      limit.done();
+    }
+  }
+
+  /** With the copy of the run's credential that finish brought back. */
+  async function release(entry) {
+    const saved = await adapter.savedRun({ dispatch: entry.dispatch });
+    if (!saved) return { result: 'refused' };
+    const client = host.createClient({ ...saved, clientName: 'docket-worker' });
+    try {
+      const { run_id } = saved;
+      const { reason } = entry.record;
+      const answer = await client
+        .call('release_lead', { id: entry.dispatch.item_id, run_id, reason })
+        .catch((error) => {
+          if (error.code !== 'rebind_refused') throw error;
+          return { isError: true };
+        });
+      if (!answer.isError) return { result: 'done' };
+      return { result: 'refused', ...(await runNow(entry)) };
+    } finally {
+      await client.close();
+    }
+  }
+
+  /** No late "working" may reach Docket after a later report. */
+  async function report(entry, operation, body) {
+    dropWorking(entry);
+    await entry.saying;
+    await request(operation, body, entry.lease);
+    return { result: 'done' };
+  }
+  const ACTIONS = {
+    claim,
+    create,
+    prepare,
+    launch,
+    finish,
+    list: box('list'),
+    stop_box: box('stop'),
+    delete: box('delete'),
+    release_run: release,
+    async heartbeat(entry, { key }) {
+      const workers = [workerOf(entry)];
+      const body = { idempotency_key: key, runner_id: host.runnerId, machines: [], workers };
+      const { accepted } = (await request('/agent/workers/heartbeat', body)).workers[0];
+      return { result: accepted ? 'done' : 'refused' };
+    },
+    report_deleted: (entry, { body }) =>
+      report(entry, '/agent/boxes/events', { ...body, lease_token: entry.lease }),
+    tell: (entry, { key, body }) =>
+      report(entry, path(entry.id, 'state'), {
+        ...body,
+        idempotency_key: key,
+        state: entry.record.acceptedState,
+      }),
+  };
+  for (const [kind, operation] of Object.entries(REPORTS))
+    ACTIONS[kind] = (entry, { body }) => {
+      const { countsFor } = entry.box;
+      const blame = body.outcome === 'failed' && countsFor && { counts_for: countsFor };
+      return report(entry, path(entry.id, operation), { ...body, ...blame });
+    };
+
+  // ---- The shared heartbeat: values from memory, and nothing of a box is waited for ----
+
+  /** `alive` is the careful answer: after `exited` Docket may start a second worker. */
+  function alive({ record, stuck, agent }) {
+    if ((record.step && !stuck) || !record.launch || agent?.alive()) return true;
+    if (record.agent === 'ended' || record.finish.stopped) return false;
+    return clock.now() - record.lastContact < 3 * MINUTE;
+  }
+  const workerOf = (entry) => ({
+    dispatch_id: entry.id,
+    lease_token: entry.lease,
+    process_state: alive(entry) ? 'alive' : 'exited',
+    turn_state: entry.prompted ? (entry.turnRunning ? 'running' : 'idle') : 'parked',
+    ...(entry.lastOutput
+      ? { last_output: entry.lastOutput, last_output_at: entry.lastOutputAt }
+      : {}),
+  });
+  const reported = () =>
+    [...entries.values()].filter(
+      ({ record: r }) =>
+        r && r.claim === 'accepted' && r.custody === 'held' && !r.ended && !r.beatDue,
+    );
+  /** Reads the ticket and its run. An answer that can't be had concludes nothing. */
+  async function look(entry) {
+    if (entry.looking) return;
+    entry.looking = true;
+    try {
+      const { status, state: now, over } = await readRun(entry);
+      const { want, by, agent } = entry.record;
+      // First the ticket: canceling it ends the run too, and that must not look like a failure.
+      if (status === 'canceled') {
+        if (by !== 'ticket') wantEnd(entry, 'Ticket canceled', 'ticket');
+      } else if (want !== 'run' || agent !== 'running') return;
+      else if (over) void post(entry, { type: 'run_over', finished: now === 'finished' });
+      else if (now === 'parked') wantEnd(entry, PARKED);
+      else if (now) {
+        host.scheduleMessages(entry);
+        await entry.bridge?.call('heartbeat', { run_id: entry.runId });
+      }
+    } catch {
+      log('worker observation failed');
+    } finally {
+      entry.looking = false;
+    }
+  }
+
+  async function open() {
+    const folder = join(options.home, 'workers', 'boxes');
+    const saved = state.claims().filter((one) => one.box);
+    for (const { lease } of saved) if (lease) secrets.push(lease);
+    let opened;
+    try {
+      opened = await openBoxStore(folder, {
+        send: (one, action) => (held ? held.push([one, action]) : act(one, action)),
+        reportUnusable: ({ boxName: name, dispatchId, file, reason }) =>
+          log(`Box ${name || dispatchId || file}: its record can't be used (${reason})`),
+        knownSecrets: [...secrets],
+      });
+      await opened.start(clock.now());
+    } catch (error) {
+      if (error.code !== 'no_box_saved') {
+        log(`Cloud boxes are off: ${error.code || 'their records could not be opened'}`);
+        await opened?.close();
+        return;
+      }
+    }
+    store = opened;
+    for (const one of saved) {
+      const entry = enter(one);
+      try {
+        entry.record = store.read(one.id);
+      } catch {
+        entry.stuck = true;
+        continue;
+      }
+      if (entry.record.closed) drop(entry);
+      // Until DKT-700 a worker can't go on after a restart. The first call is the core's heartbeat.
+      else wantEnd(entry, 'Runner restarted');
+    }
+    const first = held;
+    held = null;
+    for (const [one, action] of first) act(one, action);
+  }
+  function enter(fields) {
+    const entry = { ...fields, name: boxName(fields.id), record: null, adapter, lastOutput: '' };
+    entry.commands = () =>
+      (entry.made ||= createBoxCommands(entry.machine.config, {
+        log,
+        mask: (text) => maskText(text, secrets),
+      }));
+    entries.set(entry.id, entry);
+    return entry;
+  }
+
+  const opening = track(open());
+  return {
+    /** Only then may Docket offer a box. */
+    on: () => !!store && !closing.signal.aborted,
+    count: () => entries.size,
+    /** Takes an offered dispatch, and returns after the answer to its claim. False: not this one. */
+    async take(dispatch, machine) {
+      const { id } = dispatch;
+      if (entries.has(id)) return false;
+      const identity = { dispatchId: id, claimAttempt: 1, boxName: boxName(id) };
+      try {
+        const before = store.read(id);
+        identity.claimAttempt = before.claimAttempt + 1;
+        identity.givenUpCreates = before.givenUpCreates;
+      } catch {
+        // No record yet, or one that begin refuses.
+      }
+      try {
+        await store.begin({ ...identity, provider: machine.provider });
+      } catch (error) {
+        if (!complained.has(id)) log(`Box ${identity.boxName} is not started: ${error.message}`);
+        complained.add(id);
+        return false;
+      }
+      const entry = enter({ id, dispatch, offered: machine, status: 'box', box: {} });
+      entry.record = store.read(id);
+      try {
+        persist(entry);
+      } catch {
+        log(`Box ${entry.name} is not started: its custody entry can't be saved`);
+        wantEnd(entry, 'Not started');
+        await entry.posted;
+        return false;
+      }
+      await post(entry, { type: 'tick' });
+      await entry.calling;
+      return entries.has(id);
+    },
+    /** Once with every heartbeat, before anything in it is waited for. */
+    beat() {
+      for (const entry of entries.values()) {
+        const { record, stuck } = entry;
+        if (stuck || !record || !store) continue;
+        passContact(entry);
+        if (!record.step) void post(entry, { type: 'tick' });
+        if (record.ended) continue;
+        void sayWorking(entry);
+        void track(look(entry));
+      }
+    },
+    workers: () => reported().map(workerOf),
+    machines: () => reported().map((entry) => entry.machine),
+    /** What Docket answered to one worker of a heartbeat. An old heartbeat says nothing of a new claim. */
+    heard({ dispatch_id, lease_token }, accepted) {
+      const entry = entries.get(dispatch_id);
+      if (accepted || lease_token !== entry?.lease) return;
+      void post(entry, { type: 'custody_lost' });
+      entry.halt?.();
+    },
+    /** An instruction for a box. False: it is about another worker. */
+    instructed({ dispatch_id, action }) {
+      const entry = entries.get(dispatch_id);
+      if (entry && action === 'stop') wantEnd(entry, 'Stopped by the owner', 'owner');
+      return !!entry;
+    },
+    /** Until nothing is under way; a step that hangs is waited for too. */
+    async idle() {
+      while (work.size) await Promise.allSettled(work);
+    },
+    async close() {
+      closing.abort();
+      await opening;
+      await Promise.all([...entries.values()].map(letGo));
+      await this.idle();
+      await store?.close();
+    },
+  };
+}

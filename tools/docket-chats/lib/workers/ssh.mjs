@@ -22,8 +22,9 @@ const LAUNCH_ENV = 'DOCKET_LAUNCH_ID'; // as in remote-agent.cjs
 const DOCKET_URL = 'http://127.0.0.1:7420';
 const isBox = (machine) => machine?.kind === 'box';
 const pause = (ms) => new Promise((done) => setTimeout(done, ms));
+const stoppedError = () => Object.assign(new Error('The step was stopped'), { code: 'stopped' });
 
-function placement(machine) {
+export function placement(machine) {
   const target = machine?.config?.target;
   const workDir = machine?.config?.work_dir;
   const path = /^[A-Za-z]:[\\/]/.test(workDir || '') ? win32 : posix;
@@ -74,8 +75,11 @@ const END = /\n#docket-end:(\d+)\n$/;
 /**
  * Runs a script on the machine. Its end is the line above, not the end of ssh: a program on either
  * side that keeps the output open can hold ssh or its pipes back for as long as it likes.
+ * config.signal stops it at once, and its ssh with it.
  */
 function remoteCommand(config, machine, source, payload = {}, timeout) {
+  const { signal } = config;
+  if (signal?.aborted) return Promise.reject(stoppedError());
   const args = sshArgs(config, machine, 'node -');
   const input = `const payload=JSON.parse(Buffer.from('${Buffer.from(JSON.stringify(payload)).toString('base64')}','base64'));\nprocess.once('beforeExit',(code)=>process.stdout.write('\\n#docket-end:'+code+'\\n'));\n(async()=>{${source}\n})().catch(()=>{process.exitCode=1});\n`;
   return new Promise((resolve, reject) => {
@@ -86,6 +90,7 @@ function remoteCommand(config, machine, source, payload = {}, timeout) {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      signal?.removeEventListener('abort', stop);
       child.stdout.destroy();
       // ssh normally ends by itself now.
       setTimeout(() => child.kill(), 1000).unref();
@@ -100,6 +105,11 @@ function remoteCommand(config, machine, source, payload = {}, timeout) {
         }),
       );
     };
+    const stop = () => {
+      child.kill('SIGKILL');
+      settle(null);
+    };
+    signal?.addEventListener('abort', stop);
     const timer = setTimeout(() => settle(null), timeout || config.commandTimeoutMs || 30_000);
     child.stdout.setEncoding('utf8').on('data', (chunk) => {
       stdout += chunk;
@@ -422,8 +432,9 @@ async function onBox(config, machine, dispatch, call, payload = {}, timeout) {
   }
 }
 
-export function createSshAdapter(config) {
-  const gateway = createGateway({ baseUrl: config.baseUrl || DOCKET_URL });
+/** DKT-563: the steps of a box take a stop signal. After it, none starts or leaves an ssh process. */
+export function createSshAdapter(settings) {
+  const gateway = createGateway({ baseUrl: settings.baseUrl || DOCKET_URL });
   const bridgeStates = new Map();
   const launchOf = (machine, dispatch, launchId) => {
     const id =
@@ -442,9 +453,10 @@ export function createSshAdapter(config) {
     );
     return turn;
   };
-  const linkLimits = { pingMs: config.linkPingMs, lostMs: config.linkLostMs };
+  const linkLimits = { pingMs: settings.linkPingMs, lostMs: settings.linkLostMs };
   return {
-    async check({ machine, agents = [] }) {
+    async check({ machine, agents = [], signal }) {
+      const config = { ...settings, signal };
       const versions = await remoteJson(
         config,
         machine,
@@ -500,7 +512,8 @@ export function createSshAdapter(config) {
       }
       return { ...versions, agents: states };
     },
-    async prepare({ dispatch, workspace, machine }) {
+    async prepare({ dispatch, workspace, machine, signal }) {
+      const config = { ...settings, signal };
       const { workDir, path: remotePath } = placement(machine);
       const gitTimeoutMs = config.gitTimeoutMs || 600_000;
       const branch = workspace?.branch_hint?.replace('<owner>', config.workerBranchOwner || '');
@@ -597,7 +610,11 @@ export function createSshAdapter(config) {
               : error.remoteOutput === 'branch_open'
                 ? `SSH worker branch ${branch} in ${repository} is already open in another folder. Resolve that Git worktree before retrying.`
                 : `SSH worker branch ${branch} in ${repository} could not be prepared. Check its Git worktree before retrying.`;
-        throw Object.assign(new Error(reason), { startReason: reason });
+        // Git said no. Unlike a machine without an answer, that is about the ticket's project.
+        const refusedByGit = ['git_access', 'commit_missing', 'branch_open'].includes(
+          error.remoteOutput,
+        );
+        throw Object.assign(new Error(reason), { startReason: reason, refusedByGit });
       });
       await installFiles(config, machine, dispatch, {
         'remote-agent.cjs': await readFile(join(here, 'remote-agent.cjs'), 'utf8'),
@@ -605,14 +622,16 @@ export function createSshAdapter(config) {
       return cwd;
     },
     /** Writes on a prepared box which generation it is. finish works only on that one. */
-    async markBox({ dispatch, machine, generation }) {
+    async markBox({ dispatch, machine, generation, signal }) {
+      const config = { ...settings, signal };
       const { workDir, path: remotePath } = placement(machine);
       const cwd = remotePath.join(workDir, dispatch.id);
       const payload = { cwd, generation };
       const result = await onBox(config, machine, dispatch, 'markBox', payload).catch(() => null);
       return { result: ['done', 'refused'].includes(result) ? result : 'unclear' };
     },
-    async openBridge({ dispatch, machine, launchId }) {
+    async openBridge({ dispatch, machine, launchId, signal }) {
+      const config = { ...settings, signal };
       const { path: remotePath } = placement(machine);
       const launch = launchOf(machine, dispatch, launchId);
       const folder = privateDir(machine, dispatch);
@@ -683,6 +702,10 @@ export function createSshAdapter(config) {
           ),
           { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true },
         );
+        const stopTunnel = () => tunnel.kill('SIGKILL');
+        signal?.addEventListener('abort', stopTunnel);
+        tunnel.once('exit', () => signal?.removeEventListener('abort', stopTunnel));
+        if (signal?.aborted) stopTunnel();
         const ready = await Promise.race([
           new Promise((resolve, reject) => {
             let line = '';
@@ -859,7 +882,9 @@ export function createSshAdapter(config) {
       permissionPolicy = () => false,
       launchId,
       onLink,
+      signal,
     }) {
+      const config = { ...settings, signal };
       const folder = privateDir(machine, dispatch);
       const launch = launchOf(machine, dispatch, launchId);
       const bridged = bridgeStates.get(dispatch.id);
@@ -927,6 +952,7 @@ export function createSshAdapter(config) {
               }
             : undefined,
           wire: link.wire,
+          signal,
         },
       );
       link.open();
@@ -936,7 +962,8 @@ export function createSshAdapter(config) {
      * Ends a launch on its box: no process of it is left or can still start, its run credential is
      * back on this PC, and all work is on origin. clean says that all three are proven.
      */
-    async finish({ dispatch, machine, launchId, generation }) {
+    async finish({ dispatch, machine, launchId, generation, signal }) {
+      const config = { ...settings, signal };
       const launch = launchOf(machine, dispatch, launchId);
       if (!isBox(machine) || !Number.isSafeInteger(generation)) throw new Error('Invalid box');
       const facts = { launch_id: launch, stopped: false, clean: false, run_id: null };
@@ -978,7 +1005,7 @@ export function createSshAdapter(config) {
     },
     /** Where this PC can use a box worker's run while no launch runs: options for the Docket client. */
     async savedRun({ dispatch }) {
-      const copies = runCopies(config, dispatch);
+      const copies = runCopies(settings, dispatch);
       const { store, run_id } = await copies.read();
       return store ? { run_id, url: copies.url, store: join(copies.folder, store) } : null;
     },
@@ -991,7 +1018,7 @@ export function createSshAdapter(config) {
       try {
         await agent?.close();
       } finally {
-        if (!preserve) await removePrivate(config, machine, dispatch);
+        if (!preserve) await removePrivate(settings, machine, dispatch);
       }
     },
     close: () => gateway.close(),

@@ -23,7 +23,13 @@ import {
 import { composeWorkerBrief } from './worker-briefs.js';
 import { superviseWorkers, verifiedWorkerWorkspace } from './worker-supervision.js';
 import { workerLossSql } from './dispatches.js';
-import { boxProviders, providerFull, providerWait, type BoxProvider } from './provider-health.js';
+import {
+  BOXES_OFF,
+  boxProviders,
+  providerFull,
+  providerWait,
+  type BoxProvider,
+} from './provider-health.js';
 
 export interface DispatchState {
   now: string;
@@ -221,6 +227,9 @@ export function planDispatch(state: DispatchState): DispatchPlan {
     let capReason: string | null = null;
     let resting: string | null = null;
     let invalid = false;
+    /** Only boxes could take it, and they are off. */
+    let off = false;
+    let other = false;
     for (const m of machines) {
       if (
         (m.project && m.project !== p.key) ||
@@ -233,6 +242,11 @@ export function planDispatch(state: DispatchState): DispatchPlan {
         invalid = true;
         continue;
       }
+      if (m.provider?.off) {
+        off = true;
+        continue;
+      }
+      other = true;
       const wait = m.provider ? providerWait(m.provider) : null;
       if (waitsFor) {
         if (m.provider?.provider !== waitsFor) continue;
@@ -268,7 +282,11 @@ export function planDispatch(state: DispatchState): DispatchPlan {
         capReason ??
         memory ??
         resting ??
-        (invalid ? 'Machine facts need repair' : 'Waiting for a free slot'),
+        (invalid
+          ? 'Machine facts need repair'
+          : off && !other
+            ? BOXES_OFF
+            : 'Waiting for a free slot'),
     };
   };
   const take = (m: DispatchState['machines'][number], by: 1 | -1 = 1) => {
@@ -1308,7 +1326,8 @@ export function readWorkers(db: Db, config: Config, now: string, project?: strin
         role: d.role,
         reason: orcaProjects.has(d.project_key)
           ? 'Orca starts workers for this project'
-          : (cap ??
+          : ((box?.off ? BOXES_OFF : null) ??
+            cap ??
             boxWait ??
             (d.reason === 'Runner not connected'
               ? d.reason

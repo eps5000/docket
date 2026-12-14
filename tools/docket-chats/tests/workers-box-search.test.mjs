@@ -2848,10 +2848,11 @@ const BREAKS = [
     row: '14',
     name: 'an end by the owner or the ticket counts as a failed start (guarantee 31)',
     wrong: instead(
-      ({ kind, body: sent }) => kind === 'end_dispatch' && sent.outcome === 'interrupted',
+      ({ action }) => action.kind === 'end_dispatch' && action.body.outcome === 'interrupted',
       body({ outcome: 'failed' }),
     ),
-    bounds: ONE,
+    script: ['create: done'],
+    bounds: { ...QUIET, cancels: 1 },
   },
   {
     row: '15',

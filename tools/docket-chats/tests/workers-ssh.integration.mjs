@@ -1505,14 +1505,14 @@ async function wholeRun(t, { host, on }) {
     },
   });
   t.after(() => loop.close());
-  await loop.heartbeat();
+  await loop.waitForBoxes();
   await loop.dispatchOnce();
   await loop.waitForBoxes();
   assert.deepEqual(heard.toSorted(), ['claim', 'created', 'session', 'working']);
   const prompted = ({ fs }, file) => fs.readFileSync(file, 'utf8').includes('"prompt"');
   await until(() => on(prompted, agentEvents), 'the first prompt');
   worked = true;
-  for (let minute = 0; minute < 5; minute++) {
+  for (let minute = 0; minute < 8; minute++) {
     passed += 60_000;
     await loop.heartbeat();
     await loop.waitForBoxes();
@@ -1568,7 +1568,8 @@ const STOPPED = {
 /** Stops the step at its n-th connection. False once it needs fewer than that. */
 async function stopAt(t, { host, box, bridgePath }, step, n) {
   const x = await box('worker');
-  await x.change(`rm ${x.folder}/bridge.json`); // It names a port that only root may use.
+  // It names a port that only root may use. A start needs the file.
+  if (step === 'openBridge') await x.change(`rm ${x.folder}/bridge.json`);
   const dir = await mkdtemp(join(host.root, 'gate-'));
   await writeFile(join(dir, 'hang'), String(n));
   const sshConfigPath = join(dir, 'config');

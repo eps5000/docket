@@ -565,7 +565,10 @@ function chosen({ w, step, now, row }, found, shapes) {
       if (w.finished === 'known' && !good) found.push('a finished worker ends as a failure');
       if (!['known', 'too late'].includes(w.finished) && good)
         found.push('a worker that did not finish ends as a success');
-      if (!good && (body?.outcome === 'interrupted') !== !!w._asked)
+      // An owner stop without a run ends the ticket, and then either wish may be the first one.
+      const said = (wish) => body?.reason?.includes(wish);
+      const asked = !!w._asked || [OWNER_STOP, OWNER_END, CANCELED].some(said);
+      if (!good && (body?.outcome === 'interrupted') !== asked)
         found.push('only the owner or the ticket interrupts; any other end is a failure');
       if (w._asked && !body?.reason?.includes(w._asked))
         found.push('the end lost the reason of the owner or the ticket');
