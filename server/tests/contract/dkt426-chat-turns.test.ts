@@ -23,6 +23,9 @@ type TestData = {
   lease_token: string;
   output_sequence: number;
   owner_messages: { id: string; body: string }[];
+  repository: string | null;
+  main_branch: string;
+  project_name: string;
   access: string;
   agent: string;
   settings: object;
@@ -407,11 +410,22 @@ describe('DKT-426 host turn queue', () => {
   });
   it('returns each queued owner message body with the claimed turn', async () => {
     await start();
+    server.runtime.db.sqlite
+      .prepare("UPDATE projects SET main_branch = 'trunk' WHERE key = 'RCP'")
+      .run();
+    server.runtime.db.sqlite
+      .prepare(
+        "INSERT INTO project_git (project_key, github_repo, branch_rule, created_at, updated_at) VALUES ('RCP', 'owner/recipe', 'warn', '2026-01-01', '2026-01-01')",
+      )
+      .run();
     const first = await send('ch_a_RCP', 'first owner words');
     const second = await send('ch_a_RCP', 'second owner words');
     expect(second.data.turn.id).toBe(first.data.turn.id);
     const claim = await call('POST', `/agent/chats/turns/${first.data.turn.id}/claim`, {});
     expect(chatHostClaimResponse.safeParse(claim.data).success).toBe(true);
+    expect(claim.data.repository).toBe('owner/recipe');
+    expect(claim.data.main_branch).toBe('trunk');
+    expect(claim.data.project_name).toBeTruthy();
     expect(claim.data.owner_messages.map((message) => message.body)).toEqual([
       'first owner words',
       'second owner words',

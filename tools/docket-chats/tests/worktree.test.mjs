@@ -34,9 +34,9 @@ test('new chat gets latest main; clean detached folders advance without losing u
     'first',
   );
   await git(repository, 'push', '-u', 'origin', 'main');
-  const ensure = createWorktree({ repository, chatsFolder });
+  const ensure = createWorktree({ repository, chatsFolder, fetchIntervalMs: 0 });
   const turn = { scope: 'advisor', project_key: 'DKT', repository: origin, main_branch: 'main' };
-  const target = await ensure(turn);
+  const { cwd: target } = await ensure(turn);
   assert.equal((await readFile(join(target, 'README.md'), 'utf8')).trim(), 'first');
   await writeFile(join(target, 'agent-note.md'), 'agent work\n');
   const before = (await git(target, 'rev-parse', 'HEAD')).stdout.trim();
@@ -52,12 +52,91 @@ test('new chat gets latest main; clean detached folders advance without losing u
     'second',
   );
   await git(repository, 'push', 'origin', 'main');
-  assert.equal(await ensure(turn), target);
+  assert.equal((await ensure(turn)).cwd, target);
   assert.notEqual((await git(target, 'rev-parse', 'HEAD')).stdout.trim(), before);
   assert.equal((await readFile(join(target, 'README.md'), 'utf8')).trim(), 'second');
   assert.equal(await readFile(join(target, 'agent-note.md'), 'utf8'), 'agent work\n');
+  const advanceMain = async (text) => {
+    await writeFile(join(repository, 'README.md'), `${text}\n`);
+    await git(
+      repository,
+      '-c',
+      'user.name=Test',
+      '-c',
+      'user.email=test@example.invalid',
+      'commit',
+      '-am',
+      text,
+    );
+    await git(repository, 'push', 'origin', 'main');
+  };
+  await git(target, 'switch', '-c', 'agent-branch');
+  await advanceMain('third');
+  assert.equal((await ensure(turn)).cwd, target);
+  assert.equal((await readFile(join(target, 'README.md'), 'utf8')).trim(), 'second');
+  const dirty = (await ensure({ ...turn, scope: 'epic', item_id: 'DKT-3' })).cwd;
+  await writeFile(join(dirty, 'README.md'), 'agent edit\n');
+  await advanceMain('fourth');
+  await ensure({ ...turn, scope: 'epic', item_id: 'DKT-3' });
+  assert.equal((await readFile(join(dirty, 'README.md'), 'utf8')).trim(), 'agent edit');
+  const committed = (await ensure({ ...turn, scope: 'epic', item_id: 'DKT-4' })).cwd;
+  await writeFile(join(committed, 'agent-commit.md'), 'agent commit\n');
+  await git(committed, 'add', 'agent-commit.md');
+  await git(
+    committed,
+    '-c',
+    'user.name=Test',
+    '-c',
+    'user.email=test@example.invalid',
+    'commit',
+    '-m',
+    'agent work',
+  );
+  const agentHead = (await git(committed, 'rev-parse', 'HEAD')).stdout.trim();
+  await advanceMain('fifth');
+  await ensure({ ...turn, scope: 'epic', item_id: 'DKT-4' });
+  assert.equal((await git(committed, 'rev-parse', 'HEAD')).stdout.trim(), agentHead);
+  const [parallelA, parallelB] = await Promise.all([
+    ensure({ ...turn, scope: 'epic', item_id: 'DKT-5' }),
+    ensure({ ...turn, scope: 'epic', item_id: 'DKT-6' }),
+  ]);
+  assert.notEqual(parallelA.cwd, parallelB.cwd);
+  assert.equal((await git(parallelA.cwd, 'remote', 'get-url', 'origin')).stdout.trim(), origin);
+  assert.equal((await git(parallelB.cwd, 'remote', 'get-url', 'origin')).stdout.trim(), origin);
+  await writeFile(join(parallelA.cwd, 'collision.md'), 'agent untracked\n');
+  await writeFile(join(repository, 'collision.md'), 'main tracked\n');
+  await git(repository, 'add', 'collision.md');
+  await git(
+    repository,
+    '-c',
+    'user.name=Test',
+    '-c',
+    'user.email=test@example.invalid',
+    'commit',
+    '-m',
+    'collision',
+  );
+  await git(repository, 'push', 'origin', 'main');
+  assert.match(
+    (await ensure({ ...turn, scope: 'epic', item_id: 'DKT-5' })).warning,
+    /may be behind/,
+  );
+  assert.equal(await readFile(join(parallelA.cwd, 'collision.md'), 'utf8'), 'agent untracked\n');
+  const cachedEnsure = createWorktree({ repository, chatsFolder });
+  const fetchStart = performance.now();
+  await cachedEnsure(turn);
+  const fetchMs = performance.now() - fetchStart;
+  const cachedStart = performance.now();
+  await cachedEnsure(turn);
+  const cachedMs = performance.now() - cachedStart;
+  t.diagnostic(
+    `local bare repository: fetched turn ${fetchMs.toFixed(0)} ms; cached turn ${cachedMs.toFixed(0)} ms`,
+  );
   await git(repository, 'remote', 'set-url', 'origin', join(home, 'missing-origin.git'));
-  assert.equal(await ensure(turn), target);
+  const migrated = await ensure(turn);
+  assert.notEqual(migrated.cwd, target);
+  assert.equal(migrated.migrated, true);
+  assert.equal(await readFile(join(target, 'agent-note.md'), 'utf8'), 'agent work\n');
   const outside = join(home, 'outside');
   await mkdir(outside);
   await symlink(
@@ -65,7 +144,13 @@ test('new chat gets latest main; clean detached folders advance without losing u
     join(chatsFolder, 'DKT-2'),
     process.platform === 'win32' ? 'junction' : 'dir',
   );
-  await assert.rejects(ensure({ scope: 'epic', item_id: 'DKT-2' }), /symlink|outside/i);
+  await assert.rejects(
+    ensure({ ...turn, scope: 'epic', item_id: 'DKT-2' }),
+    /symlink|outside|unsafe/i,
+  );
   const beforeGit = createWorktree({ repository: join(home, 'missing-repository'), chatsFolder });
-  await assert.rejects(beforeGit({ scope: 'epic', item_id: 'DKT-2' }), /symlink|outside/i);
+  await assert.rejects(
+    beforeGit({ ...turn, scope: 'epic', item_id: 'DKT-2' }),
+    /symlink|outside|unsafe/i,
+  );
 });

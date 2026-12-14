@@ -1,5 +1,5 @@
 import { createDocket, DocketError } from './docket.mjs';
-import { createWorktree } from './worktree.mjs';
+import { createWorktree, RepositoryError } from './worktree.mjs';
 import { startAgent } from './acp-client.mjs';
 import { checkAgents, signInStep } from './agent-checks.mjs';
 import { allowsPermission, readOnlyMode } from './permissions.mjs';
@@ -183,7 +183,7 @@ export function createRunner(options) {
     if (!checkedAgents || clock.now() - checkedAt >= 5 * 60_000) {
       checkingAgents ||= checkAgents(
         [...agents.values(), ...customAgents.values()],
-        options.repository || process.cwd(),
+        options.home || process.cwd(),
       );
       try {
         checkedAgents = await checkingAgents;
@@ -366,6 +366,7 @@ export function createRunner(options) {
     let entry;
     let limited;
     let fallback = [];
+    let worktreeWarning = null;
     try {
       const settings = (await retry(() => docket.settings(turn.project_key))).settings;
       fallback = settings.on_usage_limit === 'wait' ? [] : settings.fallback;
@@ -405,9 +406,17 @@ export function createRunner(options) {
           customAgents.get(`${turn.project_key}:${agentName}`) || agents.get(agentName);
         step = 'agent_start';
         if (!config) throw new Error('Agent is not configured');
-        const cwd = await worktree(turn);
+        const folder = await worktree(turn);
+        const cwd = typeof folder === 'string' ? folder : folder.cwd;
+        if (folder.notice)
+          enqueue({
+            kind: 'line',
+            text: `This chat's old folder had the wrong repository. It was left in place; a new folder has ${folder.projectName}'s code.\n`,
+          });
+        if (folder.warning) enqueue({ kind: 'line', text: folder.warning });
+        worktreeWarning = folder.warning || null;
         entry = active.get(turn.chat_id);
-        if (entry && (entry.name !== agentName || !entry.agent.alive())) {
+        if (entry && (entry.name !== agentName || entry.cwd !== cwd || !entry.agent.alive())) {
           await closeEntry(turn.chat_id, entry);
           entry = null;
         }
@@ -474,6 +483,7 @@ export function createRunner(options) {
           turn.session_agent === agentName &&
           savedSession?.id === turn.agent_session_id &&
           savedSession?.agent === agentName &&
+          (savedSession.cwd === cwd || (!savedSession.cwd && !folder.migrated)) &&
           clock.now() - savedSession.createdAt < REFRESH_MS;
         if (previous && entry.agent.capabilities.sessionCapabilities?.resume) {
           sessionId = turn.agent_session_id;
@@ -507,6 +517,7 @@ export function createRunner(options) {
           entry.appliedModeId = sessionModes?.currentModeId || null;
           sessionState[turn.chat_id] = {
             id: sessionId,
+            cwd,
             agent: agentName,
             createdAt: clock.now(),
             cost: null,
@@ -604,7 +615,12 @@ export function createRunner(options) {
           if (abandoned) throw new DocketError('lease_lost');
           promptRequest = entry.agent.prompt({
             sessionId,
-            prompt: [{ type: 'text', text: [promptText, ownerText].filter(Boolean).join('\n\n') }],
+            prompt: [
+              {
+                type: 'text',
+                text: [worktreeWarning, promptText, ownerText].filter(Boolean).join('\n\n'),
+              },
+            ],
           });
           result = await Promise.race([promptRequest, stalled, aborted]);
         } finally {
@@ -686,6 +702,16 @@ export function createRunner(options) {
           limited = earliestReset(limitedAgents, order, clock.now());
           outcome = 'usage_limit';
           enqueue({ kind: 'line', text: `Waiting for usage reset at ${limited.reset_at}.\n` });
+          break;
+        }
+        if (error instanceof RepositoryError) {
+          outcome = 'failed';
+          reason = error.message;
+          enqueue({ kind: 'line', text: `${reason}\n` });
+          noteError('project_repository');
+          const oldEntry = entry || active.get(turn.chat_id);
+          if (oldEntry) await closeEntry(turn.chat_id, oldEntry);
+          entry = null;
           break;
         }
         const message = String(error?.message || '');
