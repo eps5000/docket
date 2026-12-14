@@ -467,6 +467,27 @@ test('a removed chat folder moves to one new path without forcing old registrati
   assert.equal(await readFile(join(second.cwd, 'project.txt'), 'utf8'), 'gameflow');
 });
 
+test('failed checkouts leave no vacant name used after 21 attempts and a runner restart', async (t) => {
+  const h = await harness(t);
+  const chatsFolder = join(h.home, 'failed-add-chats');
+  const turn = { project_key: 'GF', project_name: 'Gameflow', scope: 'advisor', repository: h.gameRepo.bare, main_branch: 'main' };
+  const failing = createWorktree({
+    repository: h.docketRepo.checkout,
+    chatsFolder,
+    gitCommand: async (cwd, args) => {
+      if (args[0] === 'worktree' && args[1] === 'add')
+        throw new Error('Git removed the incomplete folder');
+      return (await git(cwd, ...args)).stdout.trim();
+    },
+  });
+  for (let i = 0; i < 21; i++)
+    await assert.rejects(failing(turn), /chat folder could not be opened/i);
+  const restarted = createWorktree({ repository: h.docketRepo.checkout, chatsFolder });
+  const folder = await restarted(turn);
+  assert.equal(folder.cwd, join(chatsFolder, 'GF-advisor'));
+  assert.equal(await readFile(join(folder.cwd, 'project.txt'), 'utf8'), 'gameflow');
+});
+
 test('a renamed agent worktree keeps its own commit and the chat starts elsewhere', async (t) => {
   const h = await harness(t);
   const ensure = createWorktree({
@@ -952,6 +973,21 @@ test('a moved or deleted old folder is named once and starts a fresh seeded sess
     (await h.agentEvents()).filter((event) => event.event === 'prompt').at(-1).cwd,
     second.cwd,
   );
+});
+
+test('a recreated chat folder at the same path starts from seed instead of resuming', async (t) => {
+  const h = await harness(t);
+  h.turn('gameflow');
+  await h.runner.runOnce();
+  const folder = join(h.home, 'chats', 'GF-advisor');
+  const common = (await git(folder, 'rev-parse', '--git-common-dir')).stdout.trim();
+  await h.restart();
+  await git(resolve(folder, common, '..'), 'worktree', 'remove', folder);
+  h.turn('gameflow', 'advisor', 'advisor', { agent_session_id: 'fake-session', session_agent: 'fixture' });
+  await h.runner.runOnce();
+  assert.equal((await h.agentEvents()).filter((event) => event.event === 'resume').length, 0);
+  assert.equal(h.seeds.length, 2);
+  assert.equal((await h.agentEvents()).filter((event) => event.event === 'prompt').at(-1).cwd, folder);
 });
 
 test('setup cap stops lease renewal and refuses to start an agent', async (t) => {
