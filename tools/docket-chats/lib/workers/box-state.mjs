@@ -1,4 +1,4 @@
-/** DKT-578: the saved facts and the ordered box decision table, design v7.9. */
+/** DKT-578: the saved facts and the ordered box decision table, design v7.10. */
 const MIN = 60_000;
 const HOUR = 60 * MIN;
 const KEPT = 'Box kept: work may not be on origin';
@@ -102,7 +102,8 @@ const callPause = (r, row, kind, savedRow) =>
     DOCKET_KINDS.has(kind) ? (pauseUntil(r, 'docket', kind) ?? 0) : 0,
     ['create', 'prepare', 'launch'].includes(kind) ? (pauseUntil(r, '16', 'all') ?? 0) : 0,
   );
-const firstDeleteAt = (r, row) => (row === '5' ? r.strayDeleteAt : (r.strayDeleteAt ?? r.deleteSent));
+const firstDeleteAt = (r, row) =>
+  row === '5' ? r.strayDeleteAt : (r.strayDeleteAt ?? r.deleteSent);
 function setPause(r, row, kind, until) {
   const pauses = (r.pause[row] ??= {});
   pauses[kind] = Math.max(pauses[kind] ?? 0, until);
@@ -659,6 +660,10 @@ export function decideBox(record, event, now) {
   // 3a Repeat an unaccepted deletion report before any later row.
   if (r.owed.report_deleted) return report(r, '3a', 'report_deleted', now);
   // 4a Renew an old starting slot through a parked report.
+  if (r.owed.report_starting?.takesSlot && r.want !== 'run') {
+    delete r.owed.report_starting;
+    r.acceptedState = 'starting';
+  }
   const refreshStarting = startingMayRenew(r, now) && now - r.startingAt >= 15 * MIN;
   const finishRefresh =
     !(r.want === 'end' && r.create === 'not_sent' && !r.listedPresent) &&
@@ -807,7 +812,7 @@ export function decideBox(record, event, now) {
   // 7b Three real launches used.
   if (r.want === 'run' && r.launches >= 3 && stoppedFor(r)) {
     setEnd(r, 'Three launches used');
-    return wait(r, '7b', now + 1);
+    return { ...decideBox(r, { type: 'tick' }, now), row: '7b' };
   }
   // 8 A working agent is observed periodically.
   if (r.want === 'run' && r.agent === 'running') {
@@ -819,7 +824,7 @@ export function decideBox(record, event, now) {
     if (r.finish.tries >= 3) {
       if (r.want === 'run') {
         setEnd(r, 'Box cannot be safely continued');
-        return wait(r, '9', now + 1);
+        return { ...decideBox(r, { type: 'tick' }, now), row: '9' };
       }
     } else {
       if (r.agent === 'running') {
@@ -917,7 +922,7 @@ export function decideBox(record, event, now) {
   if (r.want === 'park') {
     if (r.run === 'none') {
       setEnd(r, r.reason, r.by, true);
-      return wait(r, '15', now + 1);
+      return { ...decideBox(r, { type: 'tick' }, now), row: '15' };
     }
     if (mayTell(r, '15', now, 'work_lost')) return sendTell(r, '15', now, 'work_lost');
     if (tellEligible(r, 'work_lost')) {
@@ -962,8 +967,7 @@ export function decideBox(record, event, now) {
       prepares: r.prepares,
     });
     if (wakePause !== null) setPause(r, '16', 'all', wakePause);
-    setPause(r, '16', 'all', now + 1);
-    return wait(r, '16', now + 1);
+    return { ...decideBox(r, { type: 'tick' }, now), row: '16' };
   }
   // 17 The default is nondestructive and visible.
   setNotice(r, 'record_unknown');

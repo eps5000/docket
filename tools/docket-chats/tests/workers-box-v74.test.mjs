@@ -326,7 +326,10 @@ test('v7.8: a clean finish can delete after refused parks', () => {
   assert.equal(listed.action?.kind, 'list');
   assert.equal(listed.record.notice.fact, null);
   const deleting = go(listed.record, {
-    type: 'answer', key: listed.action.key, result: 'done', present: true,
+    type: 'answer',
+    key: listed.action.key,
+    result: 'done',
+    present: true,
   });
   assert.equal(deleting.row, '11');
   assert.equal(deleting.action, null);
@@ -358,13 +361,23 @@ test('v7.7: no-run park answer preserves the owner stop reason', () => {
 
 test('v7.8: park_run keeps a ten-minute retry after three refusals', () => {
   const r = fresh({
-    want: 'park', run: 'held', reason: 'Waiting', by: 'owner',
-    acceptedState: 'parked', acceptedParkReason: 'Waiting',
-    startingAt: NOW, parkRefusals: 3, reserved: false, deletedAccepted: true,
+    want: 'park',
+    run: 'held',
+    reason: 'Waiting',
+    by: 'owner',
+    acceptedState: 'parked',
+    acceptedParkReason: 'Waiting',
+    startingAt: NOW,
+    parkRefusals: 3,
+    reserved: false,
+    deletedAccepted: true,
     pause: { '4b': { park_run: NOW + 10 * MIN } },
-    launch: 'launch-1', agent: 'interrupted',
+    launch: 'launch-1',
+    agent: 'interrupted',
     finish: { launchId: 'launch-1', stopped: true, clean: false, tries: 3 },
-    seen: 'absent', seenAt: NOW, absentSince: NOW - 3 * MIN,
+    seen: 'absent',
+    seenAt: NOW,
+    absentSince: NOW - 3 * MIN,
   });
   const waiting = go(r);
   assert.equal(waiting.action, null);
@@ -375,10 +388,18 @@ test('v7.8: park_run keeps a ten-minute retry after three refusals', () => {
 
 test('v7.8: three park refusals do not keep a clean box', () => {
   const r = fresh({
-    want: 'park', run: 'parking', reason: 'Waiting', by: 'owner',
-    acceptedState: 'parked', acceptedParkReason: 'Waiting',
-    create: 'done', seen: 'present', seenAt: NOW,
-    launch: 'launch-1', agent: 'interrupted', stopTried: true,
+    want: 'park',
+    run: 'parking',
+    reason: 'Waiting',
+    by: 'owner',
+    acceptedState: 'parked',
+    acceptedParkReason: 'Waiting',
+    create: 'done',
+    seen: 'present',
+    seenAt: NOW,
+    launch: 'launch-1',
+    agent: 'interrupted',
+    stopTried: true,
     finish: { launchId: 'launch-1', stopped: true, clean: true, tries: 3 },
     parkRefusals: 3,
     pause: { '4b': { park_run: NOW + 10 * MIN } },
@@ -390,17 +411,28 @@ test('v7.8: three park refusals do not keep a clean box', () => {
 
 test('v7.8: first end retries a previously definite dirty finish', () => {
   const r = fresh({
-    want: 'park', run: 'parked', reason: 'Waiting', by: 'worker',
-    acceptedState: 'parked', acceptedParkReason: 'Waiting',
-    create: 'done', seen: 'present', seenAt: NOW, startingAt: NOW,
-    launch: 'launch-1', agent: 'interrupted', stopTried: true,
+    want: 'park',
+    run: 'parked',
+    reason: 'Waiting',
+    by: 'worker',
+    acceptedState: 'parked',
+    acceptedParkReason: 'Waiting',
+    create: 'done',
+    seen: 'present',
+    seenAt: NOW,
+    startingAt: NOW,
+    launch: 'launch-1',
+    agent: 'interrupted',
+    stopTried: true,
     finish: { launchId: 'launch-1', stopped: true, clean: false, tries: 3 },
     notice: { fact: 'kept', accepted: true },
   });
   const ended = go(r, { type: 'want', want: 'end', by: 'owner', reason: 'End' });
   assert.equal(ended.action?.kind, 'finish');
   const missed = go(ended.record, {
-    type: 'answer', key: ended.action.key, result: 'refused',
+    type: 'answer',
+    key: ended.action.key,
+    result: 'refused',
   });
   assert.equal(missed.record.finish.tries, 1);
   const retry = go(missed.record, { type: 'tick' }, NOW + MIN);
@@ -409,11 +441,17 @@ test('v7.8: first end retries a previously definite dirty finish', () => {
 
 test('v7.9 A: a paused provider stop does not delay the kept notice', () => {
   const r = fresh({
-    want: 'end', reason: 'Worker finished', by: 'worker',
-    create: 'done', seen: 'present', seenAt: NOW, startingAt: NOW,
-    launch: 'launch-1', agent: 'interrupted',
+    want: 'end',
+    reason: 'Worker finished',
+    by: 'worker',
+    create: 'done',
+    seen: 'present',
+    seenAt: NOW,
+    startingAt: NOW,
+    launch: 'launch-1',
+    agent: 'interrupted',
     finish: { launchId: 'launch-1', stopped: true, clean: false, tries: 3 },
-    pause: { '10': { stop_box: NOW + MIN } },
+    pause: { 10: { stop_box: NOW + MIN } },
   });
   const result = go(r);
   assert.equal(result.action?.kind, 'tell');
@@ -422,21 +460,33 @@ test('v7.9 A: a paused provider stop does not delay the kept notice', () => {
 
 test('v7.9 C: row 11 inherits the first stray delete and its pause', () => {
   const r = fresh({
-    want: 'end', reason: 'Canceled', by: 'ticket',
-    create: 'not_sent', givenUpCreates: ['box-v74'],
-    seen: 'unknown', seenAt: null, listedPresent: true,
+    want: 'end',
+    reason: 'Canceled',
+    by: 'ticket',
+    create: 'not_sent',
+    givenUpCreates: ['box-v74'],
+    seen: 'unknown',
+    seenAt: null,
+    listedPresent: true,
     startingAt: NOW,
-    strayDeleteAt: NOW - 70 * MIN, unreadableSince: NOW - 65 * MIN,
+    strayDeleteAt: NOW - 70 * MIN,
+    unreadableSince: NOW - 65 * MIN,
   });
   const notice = go(r);
   assert.equal(notice.action?.kind, 'tell');
   assert.equal(notice.record.notice.fact, 'cant_delete');
   const listing = fresh({
-    want: 'end', reason: 'Canceled', by: 'ticket',
-    create: 'not_sent', givenUpCreates: ['box-v74'],
-    seen: 'unknown', seenAt: null, listedPresent: true,
+    want: 'end',
+    reason: 'Canceled',
+    by: 'ticket',
+    create: 'not_sent',
+    givenUpCreates: ['box-v74'],
+    seen: 'unknown',
+    seenAt: null,
+    listedPresent: true,
     startingAt: NOW,
-    strayDeleteAt: NOW - 9 * MIN, listAskedAt: NOW - MIN,
+    strayDeleteAt: NOW - 9 * MIN,
+    listAskedAt: NOW - MIN,
     step: { kind: 'list', key: 'list-1', row: '11', body: null, sentAt: NOW - MIN },
   });
   const unreadable = go(listing, { type: 'answer', key: 'list-1', result: 'refused' });
@@ -445,11 +495,18 @@ test('v7.9 C: row 11 inherits the first stray delete and its pause', () => {
 
 test('v7.9 D: a loss without a new create or listing releases the empty slot', () => {
   const r = fresh({
-    want: 'park', reason: 'Waiting', by: 'owner', run: 'parked',
-    acceptedState: 'parked', acceptedParkReason: 'Waiting',
-    lostWork: true, notice: { fact: 'work_lost', accepted: true },
-    create: 'not_sent', listedPresent: false,
-    seen: 'unknown', seenAt: null,
+    want: 'park',
+    reason: 'Waiting',
+    by: 'owner',
+    run: 'parked',
+    acceptedState: 'parked',
+    acceptedParkReason: 'Waiting',
+    lostWork: true,
+    notice: { fact: 'work_lost', accepted: true },
+    create: 'not_sent',
+    listedPresent: false,
+    seen: 'unknown',
+    seenAt: null,
   });
   const result = go(r);
   assert.equal(result.row, '12');
@@ -459,13 +516,23 @@ test('v7.9 D: a loss without a new create or listing releases the empty slot', (
 
 test('v7.10: an unanswered starting that took a slot is dropped after owner park', () => {
   const r = fresh({
-    want: 'park', reason: 'Stopped by owner', by: 'owner', run: 'parked',
-    acceptedState: 'parked', acceptedParkReason: 'Waiting', startingAt: NOW,
-    reserved: true, deletedAccepted: false,
-    create: 'not_sent', listedPresent: false, seen: 'unknown',
+    want: 'park',
+    reason: 'Stopped by owner',
+    by: 'owner',
+    run: 'parked',
+    acceptedState: 'parked',
+    acceptedParkReason: 'Waiting',
+    startingAt: NOW,
+    reserved: true,
+    deletedAccepted: false,
+    create: 'not_sent',
+    listedPresent: false,
+    seen: 'unknown',
     owed: {
       report_starting: {
-        key: 'starting-1', row: '4c', takesSlot: true,
+        key: 'starting-1',
+        row: '4c',
+        takesSlot: true,
         body: { idempotency_key: 'starting-1', state: 'starting' },
       },
     },
@@ -476,7 +543,9 @@ test('v7.10: an unanswered starting that took a slot is dropped after owner park
   assert.equal(parked.record.reserved, true);
   assert.equal(parked.record.acceptedState, 'starting');
   const deleted = go(parked.record, {
-    type: 'answer', key: parked.action.key, result: 'done',
+    type: 'answer',
+    key: parked.action.key,
+    result: 'done',
   });
   assert.equal(deleted.action?.kind, 'report_deleted');
   assert.equal(deleted.action.body.box_hours, 0);
