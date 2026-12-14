@@ -11,6 +11,7 @@ import { projectPauses } from './project-pause.js';
 import { DOCKET_REPO } from './production-pending.js';
 import { releaseDetails } from './release.js';
 import { openPackets, type Scoped } from './views.js';
+import { workflowPageDb } from './workflow/engine.js';
 import { pageWorkflowStates } from './workflow/page-states.js';
 import { planningApprovalFacts, primePlanningApprovalPage } from './workflow/planning-approval.js';
 
@@ -323,9 +324,12 @@ export function readHeadlineFacts(
         .all() as { key: string; name: string; github_repo: string | null }[]
     ).map((project) => [project.key, project] as const),
   );
-  // Five fixed queries for the complete page, including Planning epics that
-  // no longer need a workflow-state evaluation.
-  primePlanningApprovalPage(db, ids);
+  // Only an active Planning epic needs approval to choose its headline.
+  // Prime the whole set with five fixed queries when one is present.
+  const planningIds = ids.filter((id) => items.get(id)?.status === 'planning' && active.has(id));
+  const planningIdSet = new Set(planningIds);
+  const approvalDb = planningIds.length ? workflowPageDb(db) : null;
+  if (approvalDb) primePlanningApprovalPage(approvalDb, planningIds);
   const canceled = new Map<string, { at: string; reason: string | null; actor_kind: string }>();
   const canceledIds = ids.filter((id) => items.get(id)?.status === 'canceled');
   for (const event of (canceledIds.length
@@ -401,7 +405,10 @@ export function readHeadlineFacts(
       projectName: projectFacts.get(item.project_key)?.name ?? null,
       projectBuildsDocket:
         projectFacts.get(item.project_key)?.github_repo?.toLowerCase() === DOCKET_REPO,
-      planningApproved: planningApprovalFacts(db, id).approval_current,
+      planningApproved:
+        !!approvalDb &&
+        planningIdSet.has(id) &&
+        planningApprovalFacts(approvalDb, id).approval_current,
       runs: runsByEpic.get(id) ?? [],
       staleAfterMs: options.config.staleAfterMs,
       canceledAt: canceled.get(id)?.at ?? null,
