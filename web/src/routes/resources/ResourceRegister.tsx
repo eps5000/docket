@@ -308,7 +308,8 @@ export function ResourceRegister() {
       />
       <section className="register-coverage" aria-label="Unmanaged creation coverage">
         <h2>Unmanaged creation coverage</h2>
-        {coverageRows.length === 0 && (
+        {coverage.isPending && <Skeleton lines={2} label="Loading unmanaged creation coverage" />}
+        {coverage.isSuccess && coverageRows.length === 0 && (
           <p role="status">Unmanaged creation coverage: not reported yet</p>
         )}
         {coverage.isError && (

@@ -262,6 +262,15 @@ describe('DKT-443 host dispatch API', () => {
     expect(
       (await call('GET', '/agent/dispatches/dp_test/messages', undefined, lease)).data.messages,
     ).toEqual([]);
+    server.runtime.db.sqlite
+      .prepare(
+        "INSERT INTO worker_messages (id, dispatch_id, `from`, body, state, created_at) VALUES ('wm_legacy','dp_test','producer','Earlier prompt','queued',?)",
+      )
+      .run(server.clock.now().toISOString());
+    expect(
+      (await call('GET', '/agent/dispatches/dp_test/messages?ack=wm_legacy', undefined, lease)).data
+        .messages,
+    ).toEqual([]);
     expect(
       server.runtime.db.sqlite
         .prepare("SELECT state FROM worker_messages WHERE id = 'msg_one'")
@@ -304,7 +313,7 @@ describe('DKT-443 host dispatch API', () => {
       dispatch_id: 'dp_test',
       lease_token: lease,
       event: 'created',
-      box_name: 'docket-dp_test',
+      box_name: 'docket-dp--test',
       provider: 'fake',
     };
     expect(
@@ -328,7 +337,7 @@ describe('DKT-443 host dispatch API', () => {
       server.runtime.db.sqlite
         .prepare("SELECT box_name, box_state FROM dispatches WHERE id = 'dp_test'")
         .get(),
-    ).toEqual({ box_name: 'docket-dp_test', box_state: 'deleted' });
+    ).toEqual({ box_name: 'docket-dp--test', box_state: 'deleted' });
   });
 
   it('keeps a queued dispatch unclaimable while its project is held', async () => {
@@ -525,7 +534,7 @@ describe('DKT-443 host dispatch API', () => {
       dispatch_id: 'dp_test',
       lease_token: token,
       event: 'failed',
-      box_name: 'docket-dp_test',
+      box_name: 'docket-dp--test',
       provider: 'fake',
     });
     expect(failed.status).toBe(200);
@@ -534,6 +543,6 @@ describe('DKT-443 host dispatch API', () => {
       server.runtime.db.sqlite
         .prepare("SELECT box_name,box_state FROM dispatches WHERE id='dp_test'")
         .get(),
-    ).toEqual({ box_name: 'docket-dp_test', box_state: 'failed' });
+    ).toEqual({ box_name: 'docket-dp--test', box_state: 'failed' });
   });
 });

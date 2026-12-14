@@ -1,17 +1,22 @@
 import { createDocket, DocketError } from './docket.mjs';
 import { createWorktree } from './worktree.mjs';
 import { startAgent } from './acp-client.mjs';
-import { checkAgents } from './agent-checks.mjs';
+import { checkAgents, signInStep } from './agent-checks.mjs';
 import { allowsPermission, readOnlyMode } from './permissions.mjs';
 import { createBridge } from './bridge.mjs';
 import { earliestReset, nextAgent, usageLimit } from './fallback.mjs';
 import { validateAgentCommand } from './config.mjs';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 const IDLE_MS = 15 * 60_000;
 const HEARTBEAT_MS = 10 * 60_000;
 const REFRESH_MS = 24 * 60 * 60_000;
+const LEASE_RENEW_MS = 15_000;
+const PROMPT_STALL_MS = 30 * 60_000;
+const TURN_LEASE_MS = 10 * 60_000;
+const MAX_TURN_OUTPUT_BYTES = 1024 * 1024;
+const MAX_OWNER_PROMPT_BYTES = 64 * 1024;
 const MANUAL_SWITCH_LINE =
   'Agent could not complete the turn. Manual switch to another agent is available.\n';
 const defaultClock = {
@@ -25,11 +30,40 @@ function turnTokenCounts(result) {
   const reported = result?._meta?.usage ?? result?.usage;
   if (!reported || typeof reported !== 'object') return null;
   const input = reported.input_tokens ?? reported.inputTokens;
+  const cachedRead = reported.cached_read_tokens ?? reported.cachedReadTokens;
+  const cachedWrite = reported.cached_write_tokens ?? reported.cachedWriteTokens;
   const output = reported.output_tokens ?? reported.outputTokens;
   const counts = {};
-  if (Number.isSafeInteger(input) && input >= 0) counts.input_tokens = input;
-  if (Number.isSafeInteger(output) && output >= 0) counts.output_tokens = output;
+  const valid = (value) => Number.isSafeInteger(value) && value >= 0;
+  if (valid(input)) {
+    const total =
+      input + (valid(cachedRead) ? cachedRead : 0) + (valid(cachedWrite) ? cachedWrite : 0);
+    if (Number.isSafeInteger(total)) counts.input_tokens = total;
+  }
+  if (valid(output)) counts.output_tokens = output;
   return Object.keys(counts).length ? counts : null;
+}
+
+function ownerPrompt(messages) {
+  if (!Array.isArray(messages)) return '';
+  let remaining = MAX_OWNER_PROMPT_BYTES;
+  const kept = [];
+  for (const message of messages.slice().reverse()) {
+    if (remaining === 0) break;
+    if (typeof message?.body !== 'string') continue;
+    let body = '';
+    for (const char of message.body) {
+      const size = Buffer.byteLength(char, 'utf8');
+      if (size > remaining) break;
+      body += char;
+      remaining -= size;
+    }
+    kept.push(body);
+  }
+  const omitted =
+    messages.length > kept.length ||
+    kept.some((body, index) => body !== messages[messages.length - 1 - index]?.body);
+  return `${omitted ? '[Earlier owner message text truncated to 64 KiB]\n' : ''}${kept.reverse().join('\n\n')}`;
 }
 
 export function createRunner(options) {
@@ -48,7 +82,39 @@ export function createRunner(options) {
   let checkedAt = -Infinity;
   let checkingAgents = null;
   const log = options.log || (() => {});
+  const removeTemp = options.removeTemp || rmSync;
   const stateFile = options.home && join(options.home, 'state.json');
+  const agentTempRoot = options.home && join(options.home, 'agent-temp');
+  let runnerTempRoot = null;
+  if (agentTempRoot) {
+    // The runner owns only this child of its private home, never the shared host Temp.
+    mkdirSync(agentTempRoot, { recursive: true, mode: 0o700 });
+    for (const child of readdirSync(agentTempRoot, { withFileTypes: true })) {
+      const match = child.isDirectory() && /^(\d+)-[\w-]+$/.exec(child.name);
+      if (!match) continue;
+      const pid = Number(match[1]);
+      if (!Number.isSafeInteger(pid) || pid <= 0) continue;
+      let alive = true;
+      try {
+        process.kill(pid, 0);
+      } catch (error) {
+        alive = error.code !== 'ESRCH';
+      }
+      if (!alive) {
+        try {
+          removeTemp(join(agentTempRoot, child.name), {
+            recursive: true,
+            force: true,
+            maxRetries: 2,
+            retryDelay: 100,
+          });
+        } catch {
+          // A locked abandoned folder can be retried on a later start.
+        }
+      }
+    }
+    runnerTempRoot = mkdtempSync(join(agentTempRoot, `${process.pid}-`));
+  }
   let sessionState = {};
   if (stateFile) {
     try {
@@ -64,20 +130,40 @@ export function createRunner(options) {
   };
 
   async function retry(operation) {
+    const started = clock.now();
     for (;;) {
       try {
         return await operation();
       } catch (error) {
         if (!(error instanceof DocketError) || !['unreachable', 'unavailable'].includes(error.code))
           throw error;
+        if (clock.now() - started >= TURN_LEASE_MS) throw new DocketError('retry_exhausted');
         await clock.sleep(1000);
       }
     }
   }
   async function closeEntry(chatId, entry) {
     active.delete(chatId);
-    await entry.agent.close();
-    await entry.bridge?.close();
+    try {
+      await entry.agent.close();
+    } finally {
+      try {
+        await entry.bridge?.close();
+      } finally {
+        if (entry.tempDir) {
+          try {
+            rmSync(entry.tempDir, {
+              recursive: true,
+              force: true,
+              maxRetries: 10,
+              retryDelay: 100,
+            });
+          } catch {
+            log('agent_temp_cleanup_failed'); // Startup cleanup handles a locked folder later.
+          }
+        }
+      }
+    }
   }
   async function closeIdle() {
     for (const [chatId, entry] of active) {
@@ -136,11 +222,20 @@ export function createRunner(options) {
   async function claimNext() {
     await closeIdle();
     await heartbeatHostedRuns();
-    const available = await docket.wait();
-    const queued = available.turn;
-    if (!queued || busyChats.has(queued.chat_id)) return null;
-    const claimed = await retry(() => docket.claim(queued.id));
-    return { ...queued, ...claimed, access: claimed.access === 'full' ? 'full' : 'read' };
+    let after;
+    // A lease can expire while an old ACP prompt is still resolving. Skip its
+    // newly eligible chat without starving unrelated queued chats.
+    for (let checked = 0; checked <= busyChats.size; checked++) {
+      const queued = (await docket.wait(after)).turn;
+      if (!queued) return null;
+      if (busyChats.has(queued.chat_id)) {
+        after = queued.id;
+        continue;
+      }
+      const claimed = await retry(() => docket.claim(queued.id));
+      return { ...queued, ...claimed, access: claimed.access === 'full' ? 'full' : 'read' };
+    }
+    return null;
   }
   async function processTurn(turn) {
     let sequence = turn.output_sequence || 0;
@@ -148,16 +243,76 @@ export function createRunner(options) {
     let lastPost = -Infinity;
     let outputChain = Promise.resolve();
     let outputFailure = null;
+    let outputBytes = 0;
+    let outputOmitted = false;
+    let turnError = null;
+    let abandoned = false;
+    let abortPrompt;
+    let promptRequest;
     let usage = null;
     let sessionId = null;
+    let accumulatedCost = 0;
+    let costReported = false;
+    let step = 'project_settings';
+    function noteError(category) {
+      turnError ??= category;
+    }
+    function abandon(error) {
+      abandoned = true;
+      noteError(error.code === 'lease_lost' ? 'lease_lost' : 'retry_exhausted');
+      abortPrompt?.(error);
+    }
+    function chargeAttemptCost() {
+      const cost = usage?.cost;
+      if (cost?.currency !== 'USD' || !Number.isFinite(cost.amount) || cost.amount < 0) return;
+      if (!sessionState[turn.chat_id]) return;
+      const previousCost = sessionState[turn.chat_id]?.cost;
+      const rawDelta = cost.amount - (previousCost?.currency === 'USD' ? previousCost.amount : 0);
+      const delta = rawDelta < 0 ? cost.amount : rawDelta;
+      if (!Number.isFinite(delta) || delta < 0) return;
+      accumulatedCost += delta;
+      costReported = true;
+      sessionState[turn.chat_id].cost = cost;
+      saveState();
+    }
     function enqueue(value) {
       if (outputFailure) return;
       if (value.usage) usage = value.usage;
-      if (value.text) pending.push(value);
+      if (value.text && !outputOmitted) {
+        const available = MAX_TURN_OUTPUT_BYTES - outputBytes;
+        let text = value.text;
+        if (Buffer.byteLength(text, 'utf8') > available) {
+          const chars = [];
+          let bytes = 0;
+          for (const char of text) {
+            const size = Buffer.byteLength(char, 'utf8');
+            if (bytes + size > available) break;
+            chars.push(char);
+            bytes += size;
+          }
+          text = chars.join('');
+          outputOmitted = true;
+        }
+        outputBytes += Buffer.byteLength(text, 'utf8');
+        if (text) pending.push({ ...value, text });
+        if (outputOmitted)
+          pending.push({ kind: 'line', text: 'Some agent output was left out.\n' });
+      }
       if (pending.length)
         outputChain = outputChain.then(flush).catch((error) => {
           outputFailure = error;
           pending = [];
+          if (
+            error instanceof DocketError &&
+            ['lease_lost', 'retry_exhausted'].includes(error.code)
+          )
+            abandon(error);
+          else
+            noteError(
+              error instanceof DocketError && error.code === 'rejected'
+                ? 'output_rejected'
+                : 'output_failed',
+            );
         });
     }
     async function flush() {
@@ -190,7 +345,17 @@ export function createRunner(options) {
         const elapsed = clock.now() - lastPost;
         if (elapsed < 500) await clock.sleep(500 - elapsed);
         const body = { sequence: ++sequence, ...part };
-        const acknowledged = await retry(() => docket.output(turn.id, body));
+        let acknowledged;
+        for (let attempt = 0; ; attempt++) {
+          try {
+            acknowledged = await retry(() => docket.output(turn.id, body));
+            break;
+          } catch (error) {
+            if (!(error instanceof DocketError) || error.code !== 'output_too_soon' || attempt >= 3)
+              throw error;
+            await clock.sleep(550);
+          }
+        }
         if (acknowledged.ack !== body.sequence)
           throw new Error('Docket output acknowledgement mismatch');
         lastPost = clock.now();
@@ -220,9 +385,11 @@ export function createRunner(options) {
       for (const key of customAgents.keys())
         if (key.startsWith(`${turn.project_key}:`)) customAgents.delete(key);
       for (const [key, agent] of nextProjectAgents) customAgents.set(key, agent);
-    } catch {
+    } catch (error) {
+      if (error instanceof DocketError && error.code === 'retry_exhausted') abandon(error);
       outcome = 'failed';
       reason = 'Project chat settings could not be read';
+      noteError(step);
     }
     const order = [turn.agent, ...(Array.isArray(fallback) ? fallback : [])];
     let agentName = reason ? null : nextAgent(turn.agent, fallback, limitedAgents, clock.now());
@@ -236,6 +403,7 @@ export function createRunner(options) {
       try {
         const config =
           customAgents.get(`${turn.project_key}:${agentName}`) || agents.get(agentName);
+        step = 'agent_start';
         if (!config) throw new Error('Agent is not configured');
         const cwd = await worktree(turn);
         entry = active.get(turn.chat_id);
@@ -244,15 +412,36 @@ export function createRunner(options) {
           entry = null;
         }
         if (!entry) {
+          step = 'docket_connection';
           const bridge = await bridgeFactory.open(turn);
           const updates = { current: null };
           const policy = { access: turn.access === 'full' ? 'full' : 'read' };
-          const agent = await startAgent(
-            config,
-            cwd,
-            (id, update) => updates.current?.(id, update),
-            (params, worktreeRoot) => allowsPermission(policy.access, params, worktreeRoot),
-          );
+          const tempDir = runnerTempRoot ? mkdtempSync(join(runnerTempRoot, 'agent-')) : null;
+          let agent;
+          try {
+            step = 'agent_start';
+            agent = await startAgent(
+              tempDir
+                ? {
+                    ...config,
+                    env: { ...config.env, TEMP: tempDir, TMP: tempDir, TMPDIR: tempDir },
+                  }
+                : config,
+              cwd,
+              (id, update) => updates.current?.(id, update),
+              (params, worktreeRoot) => allowsPermission(policy.access, params, worktreeRoot),
+            );
+          } catch (error) {
+            if (tempDir) {
+              try {
+                rmSync(tempDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+              } catch {
+                log('agent_temp_cleanup_failed');
+              }
+            }
+            await bridge.close();
+            throw error;
+          }
           entry = {
             name: agentName,
             agent,
@@ -262,13 +451,20 @@ export function createRunner(options) {
             startedAt: clock.now(),
             lastUsed: clock.now(),
             cwd,
+            tempDir,
           };
+          if (
+            config.cost_resets_on_process_start === true &&
+            sessionState[turn.chat_id]?.agent === agentName
+          ) {
+            sessionState[turn.chat_id].cost = null;
+            saveState();
+          }
           active.set(turn.chat_id, entry);
         }
         entry.policy.access = turn.access === 'full' ? 'full' : 'read';
-        entry.updates.current = (id, update) => {
-          if (!sessionId || id === sessionId) enqueue(update);
-        };
+        // No ACP updates belong to this turn before its new prompt is sent.
+        entry.updates.current = null;
         const mcpServers = [entry.bridge.mcpServer];
         const savedSession = sessionState[turn.chat_id];
         let sessionModes = entry.modes || savedSession?.modes || null;
@@ -279,22 +475,27 @@ export function createRunner(options) {
           savedSession?.id === turn.agent_session_id &&
           savedSession?.agent === agentName &&
           clock.now() - savedSession.createdAt < REFRESH_MS;
-        if (previous && entry.agent.capabilities.loadSession) {
+        if (previous && entry.agent.capabilities.sessionCapabilities?.resume) {
           sessionId = turn.agent_session_id;
           try {
-            const loaded = await entry.agent.loadSession({ sessionId, cwd, mcpServers });
-            if (loaded.modes) sessionModes = loaded.modes;
+            step = 'session_resume';
+            const resumed = await entry.agent.resumeSession({ sessionId, cwd, mcpServers });
+            if (resumed.modes) sessionModes = resumed.modes;
           } catch {
             sessionId = null;
           }
         }
         let seed = null;
+        let freshSession = false;
         if (!sessionId) {
+          freshSession = true;
           try {
+            step = 'docket_seed';
             seed = await docket.seed(turn.chat_id);
           } catch (error) {
             if (!(error instanceof DocketError) || error.code !== 'not_found') throw error;
           }
+          step = 'session_new';
           const created = await entry.agent.newSession({ cwd, mcpServers });
           sessionId = created.sessionId;
           sessionModes = created.modes || null;
@@ -318,21 +519,24 @@ export function createRunner(options) {
         entry.normalModeId = normalModeId;
         const modeId = entry.policy.access === 'read' ? readOnlyMode(sessionModes) : normalModeId;
         if (modeId && entry.appliedModeId !== modeId) {
+          step = 'session_mode';
           await entry.agent.setMode(sessionId, modeId);
           entry.appliedModeId = modeId;
         }
+        step = 'docket_connection';
         await entry.bridge.ready?.();
-        await retry(() =>
-          docket.session(turn.id, {
-            mcp_session_id: entry.bridge.sessionId,
-            agent_session_id: sessionId,
-            agent: agentName,
-          }),
-        );
+        const sessionBody = {
+          mcp_session_id: entry.bridge.sessionId,
+          agent_session_id: sessionId,
+          agent: agentName,
+        };
+        await retry(() => docket.session(turn.id, sessionBody));
         const epicLeadBrief =
           turn.scope === 'epic'
             ? `You are the ${turn.role} for epic ${turn.item_id}. Use Docket MCP through this turn's registered bridge session. Read get_context on ${turn.item_id} first. If you have no live run for this epic, ${turn.role === 'planner' ? `claim_lead on ${turn.item_id} when no lead is held, then start_run as its planning child with that lead's run_id as parent_run_id; if a planning lead already exists, start_run under that lead using the normal planning workflow` : `claim_lead on ${turn.item_id} as its producer when Ready`}. Keep your run_id and do not claim a second run when one is already live. If another agent holds the lead, report the conflict instead of taking it over.`
             : '';
+        const currentOwnerIds = new Set((turn.owner_messages || []).map((message) => message.id));
+        const ownerText = ownerPrompt(turn.owner_messages);
         const promptText = seed
           ? [
               epicLeadBrief,
@@ -342,19 +546,74 @@ export function createRunner(options) {
               seed.memory_marks?.length &&
                 `Current memory status: ${JSON.stringify(seed.memory_marks)}`,
               seed.digest_text,
-              ...(seed.messages || []).map((m) => m.body),
+              ...(seed.messages || [])
+                .filter((message) => !currentOwnerIds.has(message.id))
+                .map((message) => message.body),
             ]
               .filter(Boolean)
               .join('\n\n') +
             '\n\n' +
             JSON.stringify(turn.trigger)
-          : (turn.scope === 'advisor' && !previous ? advisorBrief + '\n\n' : '') +
+          : (turn.scope === 'advisor' && freshSession ? advisorBrief + '\n\n' : '') +
             (epicLeadBrief ? epicLeadBrief + '\n\n' : '') +
             JSON.stringify(turn.trigger);
-        const result = await entry.agent.prompt({
-          sessionId,
-          prompt: [{ type: 'text', text: promptText }],
+        let stallTimer;
+        let stall;
+        const stalled = new Promise((_, reject) => {
+          stall = () => {
+            clearTimeout(stallTimer);
+            stallTimer = setTimeout(
+              () =>
+                reject(Object.assign(new Error('ACP prompt stalled'), { code: 'prompt_stalled' })),
+              options.promptStallMs ?? PROMPT_STALL_MS,
+            );
+            stallTimer.unref?.();
+          };
         });
+        entry.updates.current = (id, update) => {
+          if (id === sessionId) {
+            stall();
+            enqueue(update);
+          }
+        };
+        let renewing = null;
+        const renewTimer = setInterval(() => {
+          if (renewing || abandoned) return;
+          renewing = retry(() => docket.session(turn.id, sessionBody))
+            .catch((error) => {
+              if (
+                error instanceof DocketError &&
+                ['lease_lost', 'retry_exhausted'].includes(error.code)
+              )
+                abandon(error);
+              else noteError('lease_renew_failed');
+            })
+            .finally(() => {
+              renewing = null;
+            });
+        }, options.leaseRenewMs ?? LEASE_RENEW_MS);
+        renewTimer.unref?.();
+        stall();
+        let result;
+        try {
+          step = 'prompt';
+          const aborted = new Promise((_, reject) => {
+            abortPrompt = reject;
+          });
+          aborted.catch(() => {});
+          if (abandoned) throw new DocketError('lease_lost');
+          promptRequest = entry.agent.prompt({
+            sessionId,
+            prompt: [{ type: 'text', text: [promptText, ownerText].filter(Boolean).join('\n\n') }],
+          });
+          result = await Promise.race([promptRequest, stalled, aborted]);
+        } finally {
+          clearTimeout(stallTimer);
+          clearInterval(renewTimer);
+          if (renewing) await renewing;
+          abortPrompt = null;
+          entry.updates.current = null;
+        }
         const turnTokens = turnTokenCounts(result);
         if (turnTokens) usage = { ...(usage ?? {}), ...turnTokens };
         if (result.stopReason === 'cancelled') {
@@ -366,16 +625,8 @@ export function createRunner(options) {
           enqueue({ kind: 'line', text: MANUAL_SWITCH_LINE });
         }
         entry.lastUsed = clock.now();
-        const cost = usage?.cost;
-        if (cost && cost.currency === 'USD') {
-          const previousCost = sessionState[turn.chat_id]?.cost;
-          const delta = cost.amount - (previousCost?.currency === 'USD' ? previousCost.amount : 0);
-          if (delta >= 0) {
-            usage = { ...usage, cost_usd: delta };
-            sessionState[turn.chat_id].cost = cost;
-            saveState();
-          }
-        }
+        chargeAttemptCost();
+        step = 'hosted_runs';
         for (const runId of (await entry.bridge.hostedRuns?.()) || []) {
           hosted.set(runId, {
             runId,
@@ -386,8 +637,29 @@ export function createRunner(options) {
           });
         }
       } catch (error) {
+        if (error instanceof DocketError && ['lease_lost', 'retry_exhausted'].includes(error.code))
+          abandon(error);
+        if (abandoned) {
+          outcome = 'interrupted';
+          reason = 'Runner lost the chat turn lease';
+          if (entry) {
+            entry.updates.current = null;
+            if (promptRequest && sessionId) {
+              await entry.agent.cancel(sessionId).catch(() => {});
+              await Promise.race([
+                promptRequest.catch(() => {}),
+                new Promise((done) => setTimeout(done, 3_000)),
+              ]);
+            }
+            await closeEntry(turn.chat_id, entry);
+            entry = null;
+          }
+          break;
+        }
+        chargeAttemptCost();
         const reset = usageLimit(error, clock.now());
         if (reset) {
+          usage = null;
           limitedAgents.set(agentName, reset);
           if (entry) {
             entry.updates.current = null;
@@ -417,25 +689,31 @@ export function createRunner(options) {
           break;
         }
         const message = String(error?.message || '');
-        outcome =
-          error?.code === -32000 || /auth_required|authentication required/i.test(message)
+        const promptStalled = error?.code === 'prompt_stalled';
+        outcome = promptStalled
+          ? 'failed'
+          : error?.code === -32000 || /auth_required|authentication required/i.test(message)
             ? 'signed_out'
             : entry && !entry.agent.alive()
               ? 'interrupted'
               : 'failed';
-        reason =
-          outcome === 'signed_out'
-            ? 'Agent sign-in is required'
+        reason = promptStalled
+          ? 'Agent stopped responding; the turn ended'
+          : outcome === 'signed_out'
+            ? `${agentName} is signed out. ${signInStep(customAgents.get(`${turn.project_key}:${agentName}`) || agents.get(agentName)) || 'Sign in with this agent using its own CLI.'}`
             : outcome === 'interrupted'
               ? 'Agent process ended during the turn'
               : 'Agent turn could not start or complete';
-        if (outcome === 'failed')
+        if (outcome === 'failed' || outcome === 'signed_out')
           enqueue({
             kind: 'line',
             text: MANUAL_SWITCH_LINE,
           });
-        log(`turn ${turn.id}: ${outcome}`);
-        if (entry && !entry.agent.alive()) await closeEntry(turn.chat_id, entry);
+        noteError(promptStalled ? 'prompt_stalled' : step);
+        if (entry && (promptStalled || !entry.agent.alive())) {
+          await closeEntry(turn.chat_id, entry);
+          entry = null;
+        }
       }
       break;
     }
@@ -445,19 +723,37 @@ export function createRunner(options) {
       enqueue({ kind: 'line', text: `Waiting for usage reset at ${limited.reset_at}.\n` });
     }
     await outputChain;
+    if (costReported) usage = { ...(usage ?? {}), cost_usd: accumulatedCost };
+    if (abandoned) {
+      if (entry) await closeEntry(turn.chat_id, entry);
+      log(`turn ${turn.id}: ${turnError} interrupted`);
+      return true;
+    }
     if (outputFailure) {
       outcome = 'failed';
       reason = 'Docket refused streamed output';
     }
-    await retry(() =>
-      docket.finish(turn.id, {
-        outcome,
-        ...(limited && { agent: limited.agent, reset_at: limited.reset_at }),
-        ...(reason && { reason }),
-        usage,
-        cost_usd: usage?.cost_usd ?? null,
-      }),
-    );
+    try {
+      await retry(() =>
+        docket.finish(turn.id, {
+          outcome,
+          ...((limited || agentName) && { agent: limited?.agent ?? agentName }),
+          ...(limited && { reset_at: limited.reset_at }),
+          ...(reason && { reason }),
+          usage,
+          cost_usd: usage?.cost_usd ?? null,
+        }),
+      );
+    } catch (error) {
+      if (
+        !(error instanceof DocketError) ||
+        !['lease_lost', 'retry_exhausted'].includes(error.code)
+      )
+        throw error;
+      abandon(error);
+      if (entry) await closeEntry(turn.chat_id, entry);
+    }
+    if (turnError) log(`turn ${turn.id}: ${turnError} ${abandoned ? 'interrupted' : outcome}`);
     if (entry) entry.updates.current = null;
     return true;
   }
@@ -502,6 +798,12 @@ export function createRunner(options) {
     async close() {
       await Promise.allSettled([...running]);
       for (const [id, entry] of active) await closeEntry(id, entry);
+      if (runnerTempRoot)
+        try {
+          rmSync(runnerTempRoot, { recursive: true, force: true, maxRetries: 2, retryDelay: 100 });
+        } catch {
+          log('agent_temp_cleanup_failed');
+        }
     },
   };
 }

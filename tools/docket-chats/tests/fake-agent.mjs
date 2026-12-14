@@ -17,19 +17,40 @@ const record = (event) =>
   );
 const mode = process.env.FAKE_ACP_MODE || 'ok';
 let session = 'fake-session';
+let loaded = false;
+let cancelled = false;
 const app = agent({ name: 'fake-agent' });
+app.onNotification(methods.agent.session.cancel, () => {
+  cancelled = true;
+  record({ event: 'cancel' });
+});
 app.onRequest(methods.agent.initialize, async () => {
-  record({ event: 'initialize', cwd: process.cwd(), pid: process.pid });
+  record({
+    event: 'initialize',
+    cwd: process.cwd(),
+    pid: process.pid,
+    temp: process.env.TEMP,
+    tmp: process.env.TMP,
+    tmpdir: process.env.TMPDIR,
+  });
   return {
     protocolVersion: 1,
-    agentCapabilities: { loadSession: true },
+    agentCapabilities: {
+      loadSession: true,
+      ...(process.env.FAKE_ACP_NO_RESUME === '1' ? {} : { sessionCapabilities: { resume: {} } }),
+    },
     agentInfo: { name: 'fake-agent', version: 'test-1' },
     authMethods: [],
   };
 });
-app.onRequest(methods.agent.auth.status, async () => ({
-  state: process.env.FAKE_ACP_AUTH || 'authenticated',
-}));
+app.onRequest(methods.agent.auth.status, async () => {
+  if (process.env.FAKE_ACP_AUTH_ERROR === 'timeout') return new Promise(() => {});
+  if (process.env.FAKE_ACP_AUTH_ERROR === 'other')
+    throw new RequestError(-32000, 'Auth check failed');
+  if (process.env.FAKE_ACP_AUTH_ERROR === 'method_not_found')
+    throw new RequestError(-32601, 'Method not found');
+  return { state: process.env.FAKE_ACP_AUTH || 'authenticated' };
+});
 app.onRequest(methods.agent.session.new, async ({ params }) => {
   record({ event: 'new', mcpServers: params.mcpServers, cwd: params.cwd });
   if (process.env.FAKE_ACP_CONNECT_MCP === '1') {
@@ -99,12 +120,65 @@ app.onRequest(methods.agent.session.setMode, async ({ params }) => {
   record({ event: 'mode', modeId: params.modeId });
   return {};
 });
-app.onRequest(methods.agent.session.load, async ({ params }) => {
+app.onRequest(methods.agent.session.load, async ({ params, client }) => {
   record({ event: 'load', sessionId: params.sessionId });
+  loaded = true;
+  if (process.env.FAKE_ACP_CONTINUOUS_LOAD_REPLAY === '1') {
+    const timer = setInterval(() => {
+      client.notify(methods.client.session.update, {
+        sessionId: params.sessionId,
+        update: {
+          sessionUpdate: 'agent_message_chunk',
+          content: { type: 'text', text: 'CONTINUOUS HISTORY' },
+        },
+      });
+    }, 10);
+    timer.unref();
+  }
+  if (process.env.FAKE_ACP_REPLAY_ON_LOAD === '1') {
+    await client.notify(methods.client.session.update, {
+      sessionId: params.sessionId,
+      update: {
+        sessionUpdate: 'agent_message_chunk',
+        messageId: 'historical-answer',
+        content: { type: 'text', text: 'PREVIOUS REPLY REPLAYED' },
+      },
+    });
+    await client.notify(methods.client.session.update, {
+      sessionId: params.sessionId,
+      update: {
+        sessionUpdate: 'usage_update',
+        used: 20,
+        size: 100,
+        cost: { amount: 0.02, currency: 'USD' },
+      },
+    });
+  }
+  if (process.env.FAKE_ACP_LATE_REPLAY_ON_LOAD === '1') {
+    setTimeout(async () => {
+      record({ event: 'late-replay' });
+      await client.notify(methods.client.session.update, {
+        sessionId: params.sessionId,
+        update: {
+          sessionUpdate: 'agent_message_chunk',
+          messageId: 'historical-answer',
+          content: { type: 'text', text: 'LATE PREVIOUS REPLY REPLAYED' },
+        },
+      });
+    }, 125);
+  }
   return {};
 });
+app.onRequest(methods.agent.session.resume, async ({ params }) => {
+  record({ event: 'resume', sessionId: params.sessionId });
+  loaded = true;
+  return { sessionId: params.sessionId };
+});
 app.onRequest(methods.agent.session.prompt, async ({ params, client }) => {
+  cancelled = false;
   record({ event: 'prompt', prompt: params.prompt });
+  if (process.env.FAKE_ACP_LATE_REPLAY_ON_LOAD === '1' && loaded)
+    await new Promise((done) => setTimeout(done, 180));
   if (process.env.FAKE_ACP_WORKER_JOURNEY === '1') {
     const runId = process.env.FAKE_ACP_RUN_ID;
     const context = await bridgeCall('get_context', { id: 'DKT-448', run_id: runId });
@@ -148,16 +222,25 @@ app.onRequest(methods.agent.session.prompt, async ({ params, client }) => {
     }
   }
   if (process.env.FAKE_ACP_GATE) {
-    while (!existsSync(process.env.FAKE_ACP_GATE)) {
+    while (!cancelled && !existsSync(process.env.FAKE_ACP_GATE)) {
       await new Promise((done) => setTimeout(done, 10));
     }
   }
+  if (cancelled) return { stopReason: 'cancelled' };
   if (mode === 'auth') throw RequestError.authRequired();
   await client.notify(methods.client.session.update, {
     sessionId: params.sessionId,
     update: {
       sessionUpdate: 'agent_message_chunk',
-      content: { type: 'text', text: mode === 'long' ? '🙂'.repeat(9000) : 'Hello ' },
+      messageId: 'current-answer',
+      content: {
+        type: 'text',
+        text: process.env.FAKE_ACP_OUTPUT_BYTES
+          ? 'x'.repeat(Number(process.env.FAKE_ACP_OUTPUT_BYTES))
+          : mode === 'long'
+            ? '🙂'.repeat(9000)
+            : 'Hello ',
+      },
     },
   });
   await client.notify(methods.client.session.update, {
@@ -171,22 +254,57 @@ app.onRequest(methods.agent.session.prompt, async ({ params, client }) => {
   });
   await client.notify(methods.client.session.update, {
     sessionId: params.sessionId,
-    update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'world' } },
+    update: {
+      sessionUpdate: 'agent_message_chunk',
+      messageId: 'current-answer',
+      content: { type: 'text', text: 'world' },
+    },
   });
+  if (mode === 'no-usage') return { stopReason: 'end_turn' };
   await client.notify(methods.client.session.update, {
     sessionId: params.sessionId,
     update: {
       sessionUpdate: 'usage_update',
       used: 20,
       size: 100,
-      cost: { amount: 0.02, currency: 'USD' },
+      ...(mode === 'no-cost'
+        ? {}
+        : {
+            cost: {
+              amount: process.env.FAKE_ACP_COST_FILE
+                ? process.env.FAKE_ACP_AMOUNT_FILE
+                  ? Number(readFileSync(process.env.FAKE_ACP_AMOUNT_FILE, 'utf8'))
+                  : (() => {
+                      const path = process.env.FAKE_ACP_COST_FILE;
+                      const next =
+                        (existsSync(path) ? Number(readFileSync(path, 'utf8')) : 0) + 0.02;
+                      writeFileSync(path, String(next));
+                      return next;
+                    })()
+                : loaded && process.env.FAKE_ACP_REPLAY_ON_LOAD === '1'
+                  ? 0.04
+                  : 0.02,
+              currency: 'USD',
+            },
+          }),
     },
   });
+  if (mode === 'cost-limit') {
+    const fixture = JSON.parse(readFileSync(process.env.FAKE_ACP_LIMIT_FIXTURE, 'utf8'));
+    throw new RequestError(fixture.code, fixture.message, fixture.data);
+  }
   if (mode === 'crash') process.exit(8);
   if (mode === 'signal') process.kill(process.pid, 'SIGTERM');
   if (mode === 'stop-error') return { stopReason: 'error' };
   return mode === 'turn-usage'
-    ? { stopReason: 'end_turn', _meta: { usage: { input_tokens: 7, output_tokens: 3 } } }
+    ? {
+        stopReason: 'end_turn',
+        _meta: {
+          usage: process.env.FAKE_ACP_TURN_USAGE
+            ? JSON.parse(process.env.FAKE_ACP_TURN_USAGE)
+            : { input_tokens: 7, output_tokens: 3 },
+        },
+      }
     : { stopReason: 'end_turn' };
 });
 const stream = ndJsonStream(Writable.toWeb(process.stdout), Readable.toWeb(process.stdin));

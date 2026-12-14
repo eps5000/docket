@@ -4,6 +4,8 @@ node_modules/
 
 # Build and test output
 dist/
+/shared/src/api/compatibility.generated.ts
+/shared/src/api/compatibility.generated.ts.*.tmp
 coverage/
 *.tsbuildinfo
 playwright-report/
@@ -28,3 +30,4 @@ docker/jira-fixture/certs/
 
 # The image manifest scripts/release-manifest.mjs writes (docs/RELEASING.md).
 /release.json
+web/public/work-early.js

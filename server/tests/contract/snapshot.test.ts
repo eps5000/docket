@@ -270,6 +270,8 @@ const INPUTS: Record<string, [string[], string[]]> = {
       'agent_label',
       'resume_capability',
       'triage',
+      'dispatch',
+      'head_sha',
       'workspace',
       'orchestrator',
       'brief',

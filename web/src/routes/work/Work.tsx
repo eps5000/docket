@@ -3,13 +3,7 @@ import { NoProjectsPointer } from '../needs-you/Welcome';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect } from 'react';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router';
-import {
-  ONBOARDING_CHANGES,
-  WORK_LAYOUTS,
-  type OnboardingChange,
-  type WorkFilter,
-  type WorkResponse,
-} from '@docket/shared';
+import { type OnboardingChange, type WorkFilter, type WorkResponse } from '@docket/shared';
 import { Callout, SegmentedControl, Skeleton } from '../../components/kit';
 import { useBootstrap } from '../../app/useBootstrap';
 import { apiClient } from '../../app/queryClient';
@@ -31,6 +25,7 @@ import {
   storeWorkFilter,
   withWorkFilter,
 } from './workFilterState';
+import { readWorkParams, workQuery } from './workQuery';
 import '../screens.css';
 
 const LAYOUTS: { key: WorkLayout; label: string }[] = [
@@ -44,22 +39,7 @@ const LAYOUTS: { key: WorkLayout; label: string }[] = [
  * The Work URL state (UI_SPEC §2: filters and layout live in the URL). The
  * status filter (B43) is read by `resolveWorkFilter` (workFilterState.ts).
  */
-export function readWorkParams(params: URLSearchParams) {
-  const layout = params.get('layout');
-  return {
-    layout: ((WORK_LAYOUTS as readonly string[]).includes(layout ?? '')
-      ? layout
-      : 'board') as WorkLayout,
-    epic: params.get('epic') || undefined,
-    label: params.get('label') || undefined,
-    onboarding: params.get('onboarding') || undefined,
-    onboarding_change: (ONBOARDING_CHANGES as readonly string[]).includes(
-      params.get('onboarding_change') ?? '',
-    )
-      ? (params.get('onboarding_change') as OnboardingChange)
-      : undefined,
-  };
-}
+export { readWorkParams } from './workQuery';
 
 /**
  * Work (`/work`, UI_SPEC §6.2): header with the layout control, the filter
@@ -97,23 +77,9 @@ export function Work() {
       { replace: true, state: SETTLED },
     );
   }, [settledSearch, location.hash, navigate]);
-  const epicHas = filter.has.filter((key) => key !== 'archived');
   const epicBoard = layout === 'board';
   const epicMap = layout === 'map';
-  const q = {
-    level: 'epics' as const,
-    scope,
-    layout,
-    epic,
-    label,
-    onboarding,
-    onboarding_change,
-    filter_target: 'epics' as const,
-    quick: filter.quick,
-    ...(epicHas.length ? { has: epicHas.join(',') } : {}),
-    // Decision 67: only these types.
-    ...(filter.types?.length ? { type: filter.types.join(',') } : {}),
-  };
+  const q = workQuery(scope, { layout, epic, label, onboarding, onboarding_change }, filter);
   const query = useQuery({
     queryKey: queryKeys.work(q),
     queryFn: () => fetchWork(q, queryClient.getQueryData<WorkResponse>(queryKeys.work(q))),
@@ -122,7 +88,7 @@ export function Work() {
     refetchOnMount: 'always',
   });
   const baseQ = { ...q, quick: 'active' as const, has: undefined, type: undefined };
-  const filtered = filter.quick !== 'active' || epicHas.length > 0 || !!filter.types?.length;
+  const filtered = filter.quick !== 'active' || q.has !== undefined || !!filter.types?.length;
   const baseQuery = useQuery({
     queryKey: queryKeys.work(baseQ),
     queryFn: () => fetchWork(baseQ, queryClient.getQueryData<WorkResponse>(queryKeys.work(baseQ))),
@@ -303,7 +269,9 @@ function OnboardingFilter({
   });
   const s = sessions.data?.sessions.find((x) => x.id === session);
   const who = s ? (s.started_by.split(' · ')[0] ?? s.started_by) : 'an agent';
-  const text = `Onboarding by ${who}${s && s.project ? ` (${s.project})` : ''} · ${change ?? 'created or enriched'}`;
+  const text = sessions.isPending
+    ? 'Loading onboarding filter…'
+    : `Onboarding by ${who}${s && s.project ? ` (${s.project})` : ''} · ${change ?? 'created or enriched'}`;
   return (
     <div
       className="filters"

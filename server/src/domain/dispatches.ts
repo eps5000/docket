@@ -7,6 +7,9 @@ import { newId } from './ids.js';
 import { sanitizeAgentText } from './chats.js';
 import { projectGit } from './project-git.js';
 import { suggestedBranch } from './git-naming.js';
+import { parkInfo } from './recovery-model.js';
+import { projectPause } from './project-pause.js';
+import type { RunRow } from './model.js';
 
 const LEASE_MS = 10 * 60_000;
 const IDLE_PROMPT = 'Your turn ended. Finish the run, park it with what you wait for, or continue.';
@@ -15,6 +18,7 @@ type Dispatch = {
   project_key: string;
   item_id: string;
   role: string;
+  requested_by: string;
   run_id: string | null;
   machine_id: string | null;
   box_name: string | null;
@@ -41,6 +45,9 @@ type Dispatch = {
   end_outcome: string | null;
   ended_at: string | null;
   box_state: string | null;
+  box_observed_at: string | null;
+  box_hours: number | null;
+  cost_usd: number | null;
 };
 type Machine = {
   id: string;
@@ -49,9 +56,20 @@ type Machine = {
   config_json: string;
   state: string;
   version: number;
+  slots: number | null;
+  hourly_price_usd: number | null;
+  weekly_cap_usd: number | null;
 };
 
 const hash = (value: string) => createHash('sha256').update(value).digest('hex');
+const boxName = (id: string) => {
+  const name = `docket-${[...id]
+    .map((part) => (part === '_' ? '--' : /[A-Z]/.test(part) ? `-${part.toLowerCase()}` : part))
+    .join('')}`;
+  if (!/^docket-[a-z0-9-]{1,56}$/.test(name))
+    throw new ToolError('validation', 'Invalid box dispatch name.');
+  return name;
+};
 const read = (w: WriteContext): ReadContext => ({ db: w.db, actor: w.actor, now: w.now });
 function dispatch(r: ReadContext, id: string): Dispatch {
   const row = r.db.sqlite.prepare('SELECT * FROM dispatches WHERE id = ?').get(id) as
@@ -64,6 +82,17 @@ function machine(r: ReadContext, id: string | null): Machine | null {
   return r.db.sqlite
     .prepare('SELECT * FROM worker_machines WHERE id = ?')
     .get(id) as Machine | null;
+}
+function boxCapacity(w: WriteContext, selected: Machine) {
+  const provider = (JSON.parse(selected.config_json) as { provider?: string }).provider;
+  return w.db.sqlite
+    .prepare(
+      `SELECT min(m.slots) AS slots, count(d.id) AS used FROM worker_machines m
+     LEFT JOIN dispatches d ON d.machine_id = m.id AND coalesce(d.box_state,'') <> 'deleted'
+       AND (d.state NOT IN ('queued','ended','lost') OR d.box_name IS NOT NULL)
+     WHERE m.kind = 'box' AND json_extract(m.config_json,'$.provider') = ?`,
+    )
+    .get(provider) as { slots: number | null; used: number };
 }
 function view(row: Dispatch) {
   return {
@@ -89,6 +118,8 @@ function view(row: Dispatch) {
     end_reason: row.end_reason,
     end_outcome: row.end_outcome,
     output_sequence: row.output_sequence,
+    box_state: row.box_state,
+    box_observed_at: row.box_observed_at,
   };
 }
 function changed(w: WriteContext, before: Dispatch, after: Dispatch, summary: string): void {
@@ -174,6 +205,90 @@ function workspace(r: ReadContext, row: Dispatch) {
 }
 
 export const dispatchesService = {
+  assertProducerMessage(w: WriteContext, itemId: string) {
+    const target = w.db.sqlite
+      .prepare(
+        `SELECT run_id FROM dispatches WHERE item_id = ?
+         AND state NOT IN ('queued','ending','ended','lost') AND end_outcome IS NULL
+         ORDER BY created_at DESC,id DESC LIMIT 1`,
+      )
+      .get(itemId) as { run_id: string | null } | undefined;
+    if (!target)
+      throw new ToolError('conflict', 'This ticket has no open worker dispatch to message.');
+    if (!target.run_id)
+      throw new ToolError('conflict', 'This worker dispatch has no claimed run yet.');
+    const item = w.db.sqlite.prepare('SELECT epic_id FROM items WHERE id = ?').get(itemId) as
+      { epic_id: string | null } | undefined;
+    const lead = w.actor.run_id
+      ? (w.db.sqlite
+          .prepare('SELECT item_id,session_id,is_lead,state FROM runs WHERE id = ?')
+          .get(w.actor.run_id) as
+          | { item_id: string; session_id: string | null; is_lead: number; state: string }
+          | undefined)
+      : undefined;
+    if (
+      !item?.epic_id ||
+      !lead ||
+      lead.item_id !== item.epic_id ||
+      lead.session_id !== w.actor.session_id ||
+      lead.is_lead !== 1 ||
+      !['open', 'needs_input', 'parked'].includes(lead.state)
+    )
+      throw new ToolError('forbidden', 'Only this ticket’s epic producer can message its worker.');
+  },
+  ownerMessage(w: WriteContext, dispatchId: string, text: string, expectedVersion?: number) {
+    const row = dispatch(read(w), dispatchId);
+    const result = this.queueMessage(w, row.item_id, text, 'owner', dispatchId, expectedVersion);
+    w.event({
+      type: 'note.added',
+      summary: text,
+      item_id: row.item_id,
+      project_key: row.project_key,
+      data: { text, to: 'worker', message_id: result.message_id, state: 'queued' },
+    });
+    return result;
+  },
+  queueMessage(
+    w: WriteContext,
+    itemId: string,
+    text: string,
+    from: 'owner' | 'producer',
+    dispatchId?: string,
+    expectedVersion?: number,
+  ) {
+    const target = w.db.sqlite
+      .prepare(
+        `SELECT d.* FROM dispatches d WHERE d.item_id = ? AND (? IS NULL OR d.id = ?)
+         AND d.state NOT IN ('queued','ending','ended','lost')
+         AND d.end_outcome IS NULL ORDER BY d.created_at DESC,d.id DESC LIMIT 1`,
+      )
+      .get(itemId, dispatchId ?? null, dispatchId ?? null) as Dispatch | undefined;
+    if (!target)
+      throw new ToolError('conflict', 'This ticket has no open worker dispatch to message.');
+    if (!target.run_id)
+      throw new ToolError('conflict', 'This worker dispatch has no claimed run yet.');
+    if (expectedVersion !== undefined && target.version !== expectedVersion)
+      throw new ToolError('conflict', 'This worker changed since you read it. Read it and retry.');
+    if (from === 'producer') this.assertProducerMessage(w, itemId);
+    const id = newId('msg');
+    w.insert('worker_messages', {
+      id,
+      dispatch_id: target.id,
+      from,
+      body: text,
+      state: 'queued',
+      created_at: w.now,
+    });
+    w.event({
+      type: 'worker.updated',
+      summary: `${from === 'owner' ? 'Owner' : 'Producer'} queued a worker message`,
+      item_id: itemId,
+      project_key: target.project_key,
+      objects: [{ kind: 'dispatch', id: target.id }],
+      data: { dispatch: { id: target.id, message_id: id, message_state: 'queued' } },
+    });
+    return { message_id: id, dispatch_id: target.id, state: 'queued' as const };
+  },
   wait(r: ReadContext) {
     const row = r.db.sqlite
       .prepare(
@@ -181,8 +296,8 @@ export const dispatchesService = {
       JOIN projects p ON p.key = d.project_key AND p.deleted_at IS NULL
       LEFT JOIN worker_settings s ON s.project_key = d.project_key
       LEFT JOIN items i ON i.id = d.item_id
-      LEFT JOIN worker_epic_holds h ON h.item_id = i.epic_id
-      WHERE d.state = 'queued' AND COALESCE(s.held,0) = 0 AND COALESCE(h.held,0) = 0
+      LEFT JOIN worker_epic_holds h ON h.item_id = CASE WHEN i.type = 'Epic' THEN i.id ELSE i.epic_id END
+      WHERE d.state = 'queued' AND d.requested_by != 'producer' AND COALESCE(s.held,0) = 0 AND COALESCE(h.held,0) = 0
       ORDER BY d.created_at, d.id LIMIT 1`,
       )
       .get() as Dispatch | undefined;
@@ -190,6 +305,8 @@ export const dispatchesService = {
   },
   claim(w: WriteContext, id: string, runner: string, request: string, hostKey: string) {
     const before = dispatch(read(w), id);
+    if (before.requested_by === 'producer')
+      throw new ToolError('conflict', 'Requested worker waits for DKT-531 runner run adoption.');
     const requestHash = hash(request);
     const token = leaseToken(hostKey, id, runner, request);
     if (before.state !== 'queued') {
@@ -223,18 +340,28 @@ export const dispatchesService = {
       .prepare(
         `SELECT 1 FROM worker_settings s
       LEFT JOIN items i ON i.id = ?
-      LEFT JOIN worker_epic_holds h ON h.item_id = i.epic_id
+      LEFT JOIN worker_epic_holds h ON h.item_id = CASE WHEN i.type = 'Epic' THEN i.id ELSE i.epic_id END
       WHERE s.project_key = ? AND (s.held = 1 OR COALESCE(h.held,0) = 1)`,
       )
       .get(before.item_id, before.project_key);
     if (held) throw new ToolError('conflict', 'Worker starts are held for this project or epic.');
     const selected = this.machineConfig(read(w), before.machine_id);
+    const box = machine(read(w), before.machine_id);
+    if (box?.kind === 'box') {
+      const capacity = boxCapacity(w, box);
+      if (!capacity.slots || capacity.used >= capacity.slots)
+        throw new ToolError(
+          'conflict',
+          'Box provider is at its slot cap; dispatch remains queued.',
+        );
+    }
     w.update('dispatches', id, {
       state: 'starting',
       runner_id: runner,
       claim_request_hash: requestHash,
       lease_token_hash: hash(token),
       lease_until: new Date(Date.parse(w.now) + LEASE_MS).toISOString(),
+      ...(box?.kind === 'box' ? { box_name: boxName(id), box_state: 'reserved' } : {}),
     });
     const after = dispatch(read(w), id);
     changed(w, before, after, 'Runner claimed dispatch');
@@ -253,8 +380,35 @@ export const dispatchesService = {
         name: row.name,
         kind: row.kind,
         config: JSON.parse(row.config_json) as Record<string, unknown>,
+        slots: row.slots,
+        hourly_price_usd: row.hourly_price_usd,
+        weekly_cap_usd: row.weekly_cap_usd,
       }
     );
+  },
+  requeue(w: WriteContext, id: string, token: string, reason: string) {
+    const before = active(w, id, token);
+    const box = machine(read(w), before.machine_id);
+    if (
+      before.state !== 'starting' ||
+      before.run_id ||
+      (box?.kind === 'box' ? before.box_state !== 'deleted' : !!before.box_name)
+    )
+      throw new ToolError('conflict', 'Only an unstarted dispatch can return to the queue.');
+    w.update('dispatches', id, {
+      state: 'queued',
+      reason: w.maskAgentText(reason),
+      runner_id: null,
+      claim_request_hash: null,
+      lease_token_hash: null,
+      lease_until: null,
+      process_state: null,
+      state_observed_at: null,
+      ...(box?.kind === 'box' ? { box_name: null, box_state: null, box_observed_at: null } : {}),
+    });
+    const after = dispatch(read(w), id);
+    changed(w, before, after, 'Runner returned dispatch to queue');
+    return { dispatch: view(after) };
   },
   state(
     w: WriteContext,
@@ -273,12 +427,44 @@ export const dispatchesService = {
       stalled: ['working', 'waiting', 'parked', 'ending'],
       ending: [],
     };
-    if (before.state === next) return { dispatch: view(before) };
+    if (before.state === next) {
+      if (reason !== undefined && reason !== before.reason) {
+        w.update('dispatches', id, { reason: w.maskAgentText(reason) });
+        const after = dispatch(read(w), id);
+        changed(w, before, after, 'Runner updated worker reason');
+        return { dispatch: view(after) };
+      }
+      return { dispatch: view(before) };
+    }
     if (!allowed[before.state]?.includes(next))
       throw new ToolError('conflict', 'That worker state transition is not allowed.');
+    const selected = machine(read(w), before.machine_id);
+    if (
+      selected?.kind === 'box' &&
+      before.state === 'parked' &&
+      before.box_state === 'deleted' &&
+      next === 'working'
+    )
+      throw new ToolError('conflict', 'Wake a deleted box through starting before work.');
+    if (
+      before.state === 'parked' &&
+      next === 'starting' &&
+      selected?.kind === 'box' &&
+      before.box_state === 'deleted'
+    ) {
+      const capacity = boxCapacity(w, selected);
+      if (!capacity.slots || capacity.used >= capacity.slots)
+        throw new ToolError('conflict', 'Box provider is at its slot cap; wake remains parked.');
+    }
     w.update('dispatches', id, {
       state: next,
       reason: reason ?? before.reason,
+      ...(selected?.kind === 'box' &&
+      before.state === 'parked' &&
+      next === 'starting' &&
+      before.box_state === 'deleted'
+        ? { box_state: 'reserved', box_observed_at: null }
+        : {}),
       // Loss grace starts when the server receives the state report. A host
       // timestamp can describe an older observation but cannot age the proof.
       state_observed_at: w.now,
@@ -410,7 +596,11 @@ export const dispatchesService = {
       end_reason: w.maskAgentText(input.reason),
       end_outcome: input.outcome,
       ended_at: needsGrace ? null : endedAt,
-      cost_usd: input.cost_usd ?? null,
+      cost_usd:
+        input.cost_usd == null && before.box_hours == null
+          ? null
+          : (input.cost_usd ?? 0) +
+            (before.box_hours ?? 0) * (machine(read(w), before.machine_id)?.hourly_price_usd ?? 0),
       lease_until: needsGrace ? before.lease_until : endedAt,
       process_state: needsGrace ? 'exited' : before.process_state,
       state_observed_at: needsGrace ? w.now : before.state_observed_at,
@@ -459,6 +649,7 @@ export const dispatchesService = {
       machineChanged(w, row, project.project_key);
       return { id: observation.id, accepted: true };
     });
+    const instructions: { action: 'wake'; dispatch_id: string; reason: string }[] = [];
     const workers = input.workers.map((observation) => {
       try {
         // A refused worker must not leave its row half updated while other
@@ -532,7 +723,7 @@ export const dispatchesService = {
                 )
                 .get(before.id, IDLE_PROMPT);
               if (!prior) {
-                const messageId = newId('wm');
+                const messageId = newId('msg');
                 w.insert('worker_messages', {
                   id: messageId,
                   dispatch_id: before.id,
@@ -568,6 +759,77 @@ export const dispatchesService = {
               }
             }
           }
+          if (before.state === 'parked' && before.run_id) {
+            const parked = w.db.sqlite
+              .prepare(
+                'SELECT state,item_id,waiting_on,parked_at,updated_at,parked_reason FROM runs WHERE id = ?',
+              )
+              .get(before.run_id) as
+              | (Pick<RunRow, 'state' | 'item_id' | 'waiting_on' | 'parked_at' | 'updated_at'> & {
+                  parked_reason: string | null;
+                })
+              | undefined;
+            if (parked?.state === 'parked' && !projectPause(w.db, before.project_key)) {
+              const held = !!w.db.sqlite
+                .prepare(
+                  `SELECT 1 FROM worker_settings s
+                   LEFT JOIN items i ON i.id = ?
+                   LEFT JOIN worker_epic_holds h ON h.item_id = i.epic_id
+                   WHERE s.project_key = ? AND (s.held = 1 OR COALESCE(h.held,0) = 1)`,
+                )
+                .get(before.item_id, before.project_key);
+              const readyNow = !held && parkInfo(w.db, parked, w.now).resume_ready;
+              const resumeSource = `resume:${before.run_id}:${parked.parked_at ?? parked.updated_at}`;
+              const ready = w.db.sqlite
+                .prepare(
+                  `SELECT seq,summary FROM events WHERE type = 'run.resume_ready'
+                   AND item_id = ? AND at >= ?
+                   AND json_extract(data,'$.run_id') = ?
+                   AND json_extract(data,'$.dispatch_id') = ?
+                   AND NOT EXISTS (
+                     SELECT 1 FROM events receipt WHERE receipt.type = 'worker.updated'
+                       AND json_extract(receipt.data,'$.wake_instruction.source') = ?
+                   )
+                   ORDER BY seq DESC LIMIT 1`,
+                )
+                .get(
+                  before.item_id,
+                  parked.parked_at ?? parked.updated_at,
+                  before.run_id,
+                  before.id,
+                  resumeSource,
+                ) as { seq: number; summary: string } | undefined;
+              const messages = w.db.sqlite
+                .prepare(
+                  `SELECT id,"from" AS sender FROM worker_messages WHERE dispatch_id = ? AND state = 'queued'
+                   AND "from" <> 'docket' AND NOT EXISTS (
+                     SELECT 1 FROM events receipt WHERE receipt.type = 'worker.updated'
+                       AND json_extract(receipt.data,'$.wake_instruction.source') = 'message:' || worker_messages.id
+                   ) ORDER BY created_at,id`,
+                )
+                .all(before.id) as { id: string; sender: string }[];
+              const messageWakes = messages.some((message) => !held || message.sender === 'owner');
+              const sources = [
+                readyNow && ready && resumeSource,
+                ...(messageWakes ? messages.map((message) => `message:${message.id}`) : []),
+              ].filter((value): value is string => Boolean(value));
+              if (sources.length > 0) {
+                const reason = messageWakes
+                  ? 'Queued message for parked worker'
+                  : 'Run resume_ready';
+                instructions.push({ action: 'wake', dispatch_id: before.id, reason });
+                for (const source of sources)
+                  w.event({
+                    type: 'worker.updated',
+                    summary: `Docket instructed the runner to wake ${before.item_id}: ${reason}`,
+                    item_id: before.item_id,
+                    project_key: before.project_key,
+                    objects: [{ kind: 'dispatch', id: before.id }],
+                    data: { wake_instruction: { dispatch_id: before.id, source, reason } },
+                  });
+              }
+            }
+          }
           return { dispatch_id: before.id, accepted: true, lease_until: until };
         })();
       } catch (error) {
@@ -575,7 +837,7 @@ export const dispatchesService = {
         return { dispatch_id: observation.dispatch_id, accepted: false, code: error.code };
       }
     });
-    return { accepted: true, observed_at: w.now, machines, workers, instructions: [] as object[] };
+    return { accepted: true, observed_at: w.now, machines, workers, instructions };
   },
   messages(r: ReadContext, id: string, token: string) {
     claimed(r, id, token);
@@ -606,7 +868,13 @@ export const dispatchesService = {
     w: WriteContext,
     id: string,
     token: string,
-    input: { event: string; box_name: string; provider: string; observed_at?: string },
+    input: {
+      event: string;
+      box_name: string;
+      provider: string;
+      observed_at?: string;
+      box_hours?: number;
+    },
   ) {
     const before = dispatch(read(w), id);
     if (
@@ -615,15 +883,13 @@ export const dispatchesService = {
         Buffer.from(before.lease_token_hash, 'hex'),
         Buffer.from(hash(token), 'hex'),
       ) ||
-      (before.state === 'ended'
-        ? !before.ended_at || Date.parse(w.now) - Date.parse(before.ended_at) > 24 * 60 * 60_000
-        : !before.lease_until || before.lease_until <= w.now)
+      (input.event !== 'deleted' &&
+        (['ended', 'lost', 'queued'].includes(before.state) ||
+          !before.lease_until ||
+          before.lease_until <= w.now))
     )
       throw new ToolError('forbidden', 'This runner does not hold the box report lease.');
-    if (
-      input.box_name !== `docket-${id}` ||
-      (before.box_name && before.box_name !== input.box_name)
-    )
+    if (input.box_name !== boxName(id) || (before.box_name && before.box_name !== input.box_name))
       throw new ToolError('forbidden', 'Only the dispatch-owned box can be reported.');
     const selected = machine(read(w), before.machine_id);
     if (
@@ -632,18 +898,43 @@ export const dispatchesService = {
       (JSON.parse(selected.config_json) as { provider?: string }).provider !== input.provider
     )
       throw new ToolError('conflict', 'This dispatch has no matching box provider.');
+    const observedAt = laterOrNow(input.observed_at, w.now);
+    if (before.box_state === 'deleted') {
+      if (input.event !== 'deleted')
+        throw new ToolError('conflict', 'Reserve the next box generation through wake first.');
+      return {
+        box: { dispatch_id: id, name: input.box_name, state: 'deleted', observed_at: observedAt },
+        cleanup_state: 'complete',
+      };
+    }
     if ((input.event === 'created' || input.event === 'failed') && !before.box_name)
       w.update('dispatches', id, {
         box_name: input.box_name,
         box_state: input.event,
-        box_observed_at: laterOrNow(input.observed_at, w.now),
+        box_observed_at: observedAt,
       });
     else if (!before.box_name)
       throw new ToolError('conflict', 'Report box creation before later events.');
-    else
+    else if (input.event === 'created') {
+      if (before.box_state !== 'reserved')
+        throw new ToolError('conflict', 'The previous box has not been deleted.');
+      w.update('dispatches', id, { box_state: 'created', box_observed_at: observedAt });
+    } else if (input.event === 'deleted') {
+      if (before.box_state === 'deleted')
+        throw new ToolError('conflict', 'This box deletion was already reported.');
+      const hours =
+        input.box_hours ??
+        Math.max(0, Date.parse(observedAt) - Date.parse(before.box_observed_at || observedAt)) /
+          3_600_000;
+      const price = selected.hourly_price_usd ?? 0;
+      w.update('dispatches', id, {
+        box_state: 'deleted',
+        box_hours: (before.box_hours ?? 0) + hours,
+        cost_usd: (before.cost_usd ?? 0) + hours * price,
+      });
+    } else
       w.update('dispatches', id, {
         box_state: input.event,
-        box_observed_at: laterOrNow(input.observed_at, w.now),
       });
     const after = dispatch(read(w), id);
     changed(w, before, after, `Runner reported box ${input.event}`);
@@ -652,7 +943,7 @@ export const dispatchesService = {
         dispatch_id: id,
         name: input.box_name,
         state: input.event,
-        observed_at: laterOrNow(input.observed_at, w.now),
+        observed_at: observedAt,
       },
       cleanup_state: input.event === 'deleted' ? 'complete' : 'pending',
     };

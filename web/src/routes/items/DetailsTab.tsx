@@ -10,8 +10,10 @@ import { GitHubSection } from './details/GitHubSection';
 import { KnownGapsSection } from './details/KnownGapsSection';
 import { OutcomeSection } from './details/OutcomeSection';
 import { SharedChangesSection } from './details/SharedChangesSection';
+import { StatusDetailsSection } from './details/StatusDetailsSection';
 import { TypeSpecificSection } from './details/TypeSpecificSection';
 import { UsageSection } from './details/UsageSection';
+import { YourAnswersSection } from './details/YourAnswersSection';
 
 /**
  * Details (UI_SPEC §6.3 table). Ticket: Known gaps (decision 58; hidden when
@@ -24,7 +26,11 @@ export function DetailsTab({ kind, data }: { kind: ItemKind; data: ItemDetailRes
     return (
       <div className="stack1">
         <BriefSection data={data} />
-        <DecisionsSection data={data} kind={kind} />
+        <StatusDetailsSection data={data} />
+        <YourAnswersSection data={data} />
+        <div id="decisions">
+          <DecisionsSection data={data} kind={kind} />
+        </div>
         <EpicSharedChangesSection data={data} />
         <EpicTicketsSection data={data} />
         <UsageSection data={data} />

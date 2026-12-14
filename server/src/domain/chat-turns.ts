@@ -1,6 +1,11 @@
 /** Turn execution state shared by the host adapter and owner chat routes. */
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
-import { ToolError, safeAcpCommand, type ChatHostClaimResume } from '@docket/shared';
+import {
+  ToolError,
+  chatHostClaimResponse,
+  safeAcpCommand,
+  type ChatHostClaimResume,
+} from '@docket/shared';
 import type { ReadContext } from './contracts.js';
 import {
   registerChatSession,
@@ -170,11 +175,21 @@ function settingsRow(r: ReadContext, key: string) {
         version: number;
       }
     | undefined;
+  const arrayOrEmpty = (value: string | undefined): unknown[] => {
+    try {
+      const parsed: unknown = JSON.parse(value ?? '[]');
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  };
+  const fallback = arrayOrEmpty(row?.fallback_json);
+  const customAgents = arrayOrEmpty(row?.custom_agents_json);
   return {
     agent: row?.agent ?? null,
     model: row?.model ?? null,
-    fallback: JSON.parse(row?.fallback_json ?? '[]') as string[],
-    custom_agents: JSON.parse(row?.custom_agents_json ?? '[]') as {
+    fallback: fallback.every((agent) => typeof agent === 'string') ? (fallback as string[]) : [],
+    custom_agents: customAgents.filter((agent) => agent && typeof agent === 'object') as {
       name: string;
       command: string;
       args: string[];
@@ -414,12 +429,12 @@ export const chatTurnsService = {
     }
     return expired.length;
   },
-  wait(r: ReadContext) {
+  wait(r: ReadContext, afterId?: string) {
     const row = r.db.sqlite
       .prepare(
-        "SELECT t.*, c.project_key, c.scope, c.item_id, c.role, c.agent_session_id, c.session_agent, COALESCE(t.agent,s.agent) AS chosen_agent, COALESCE(t.model,s.model) AS chosen_model FROM chat_turns t JOIN chats c ON c.id = t.chat_id LEFT JOIN items epic ON epic.id = c.item_id LEFT JOIN chat_settings s ON s.project_key = c.project_key WHERE (t.state = 'queued' OR (t.state = 'waiting' AND t.reset_at <= ?)) AND (c.scope <> 'epic' OR epic.status NOT IN ('done','canceled')) AND COALESCE(t.agent,s.agent) IS NOT NULL AND NOT EXISTS (SELECT 1 FROM chat_turns running WHERE running.chat_id = t.chat_id AND running.state = 'running') ORDER BY t.rowid LIMIT 1",
+        "SELECT t.*, c.project_key, c.scope, c.item_id, c.role, c.agent_session_id, c.session_agent, COALESCE(t.agent,s.agent) AS chosen_agent, COALESCE(t.model,s.model) AS chosen_model FROM chat_turns t JOIN chats c ON c.id = t.chat_id LEFT JOIN items epic ON epic.id = c.item_id LEFT JOIN chat_settings s ON s.project_key = c.project_key WHERE t.rowid > COALESCE((SELECT rowid FROM chat_turns WHERE id = ?), 0) AND (t.state = 'queued' OR (t.state = 'waiting' AND t.reset_at <= ?)) AND (c.scope <> 'epic' OR epic.status NOT IN ('done','canceled')) AND COALESCE(t.agent,s.agent) IS NOT NULL AND NOT EXISTS (SELECT 1 FROM chat_turns running WHERE running.chat_id = t.chat_id AND running.state = 'running') ORDER BY t.rowid LIMIT 1",
       )
-      .get(r.now) as
+      .get(afterId ?? null, r.now) as
       | (TurnRow & {
           project_key: string;
           scope: string;
@@ -490,8 +505,13 @@ export const chatTurnsService = {
     w.update('chats', old.chat_id, { status: 'running' });
     const after = turn(w, id);
     event(w, parent, old, after, 'Chat turn claimed by host');
+    const ownerMessages = w.db.sqlite
+      .prepare(
+        "SELECT id, body FROM chat_messages WHERE turn_id = ? AND author = 'owner' ORDER BY rowid DESC LIMIT 30",
+      )
+      .all(id) as { id: string; body: string }[];
     const resume: ChatHostClaimResume = { output_sequence: after.output_sequence };
-    return {
+    return chatHostClaimResponse.parse({
       id,
       chat_id: old.chat_id,
       project_key: parent.project_key,
@@ -499,6 +519,7 @@ export const chatTurnsService = {
       item_id: parent.item_id,
       role: parent.role,
       trigger: JSON.parse(old.trigger_json),
+      owner_messages: ownerMessages.reverse(),
       agent,
       model,
       agent_session_id: parent.agent_session_id,
@@ -507,7 +528,7 @@ export const chatTurnsService = {
       lease_token: leaseToken,
       ...resume,
       access: settings.access === 'full' ? 'full' : 'read',
-    };
+    });
   },
   session(
     w: WriteContext,
@@ -522,12 +543,17 @@ export const chatTurnsService = {
       parent.agent_session_id === input.agent_session_id &&
       parent.session_agent === input.agent
     ) {
+      if (Date.parse(old.lease_until!) - Date.parse(w.now) <= LEASE_MS / 2) {
+        w.update('chat_turns', id, { lease_until: lease(w.now) });
+        event(w, parent, old, turn(w, id), 'Chat turn lease renewed');
+      }
       registerChatSession(w.db, input.mcp_session_id);
       return { registered: true };
     }
     w.update('chat_turns', id, {
       mcp_session_id: input.mcp_session_id,
       agent_session_id: input.agent_session_id,
+      reply_agent: input.agent,
       lease_until: lease(w.now),
     });
     w.update('chats', parent.id, {
@@ -649,11 +675,30 @@ export const chatTurnsService = {
     const parent = chat(w, chatId);
     if (parent.version !== expectedVersion)
       throw new ToolError('conflict', 'This chat changed since you read it.');
+    if (parent.item_id) {
+      const phase = epicChatPhase(w.db, parent.item_id);
+      if (phase.readOnly) throw new ToolError('conflict', phase.reason!);
+    }
     const old = turn(w, id);
     if (old.chat_id !== chatId)
       throw new ToolError('not_found', 'No turn with that ID in this chat.');
-    if (old.state !== 'interrupted' || old.retry_count >= 1)
-      throw new ToolError('conflict', 'Only an interrupted turn can be retried once.');
+    if (
+      (old.state !== 'interrupted' && !(old.state === 'failed' && old.outcome === 'signed_out')) ||
+      old.retry_count >= 1
+    )
+      throw new ToolError(
+        'conflict',
+        'Only an interrupted or signed-out turn can be retried once.',
+      );
+    if (
+      old.outcome === 'signed_out' &&
+      (!parent.agent ||
+        !workingChatAgents(
+          { db: w.db, actor: w.actor, now: w.now },
+          parent.project_key,
+        ).working.has(parent.agent))
+    )
+      throw new ToolError('validation', 'Choose a working agent before retrying this turn.');
     const queued = w.db.sqlite
       .prepare("SELECT 1 FROM chat_turns WHERE chat_id = ? AND state = 'queued'")
       .get(chatId);
@@ -664,8 +709,8 @@ export const chatTurnsService = {
       id: nextId,
       chat_id: chatId,
       trigger_json: old.trigger_json,
-      agent: old.agent,
-      model: old.model,
+      agent: old.outcome === 'signed_out' ? parent.agent : old.agent,
+      model: old.outcome === 'signed_out' ? parent.model : old.model,
       state: 'queued',
       wait_reason: null,
       lease_until: null,
@@ -685,7 +730,7 @@ export const chatTurnsService = {
     });
     w.update('chats', chatId, { status: 'queued' });
     const after = turn(w, nextId);
-    event(w, parent, old, after, 'Owner retried interrupted chat turn');
+    event(w, parent, old, after, 'Owner retried chat turn');
     return { turn: after };
   },
 };

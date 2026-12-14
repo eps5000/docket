@@ -10,6 +10,7 @@ import { SYSTEM_ACTOR, type EventInput, type WriteContext, type WritePath } from
 const QUIET_MS = 60_000;
 const MAX_WAIT_MS = 120_000;
 const HOUR_MS = 3_600_000;
+const ACTIVE_EPIC_SQL = "e.status NOT IN ('done','canceled')";
 
 type WakeRow = {
   id: string;
@@ -43,6 +44,7 @@ const wakeTypes = new Set([
   'run.resume_ready',
   'run.check_in_overdue',
   'worker.updated',
+  'producer_note.added',
 ]);
 
 function eligibleType(w: WriteContext, input: EventInput): boolean {
@@ -75,7 +77,7 @@ function hasHostedLead(w: WriteContext, epicId: string, state: WakeState): boole
   const hosted = !!w.db.sqlite
     .prepare(
       `SELECT 1 FROM chats c
-       JOIN items e ON e.id = c.item_id AND e.status = 'progress'
+       JOIN items e ON e.id = c.item_id AND ${ACTIVE_EPIC_SQL}
        JOIN runs r ON r.item_id = e.id AND r.is_lead = 1
          AND r.state IN ('open','needs_input','parked') AND r.session_id IS NOT NULL
        JOIN chat_turns t ON t.chat_id = c.id AND t.mcp_session_id = r.session_id
@@ -92,7 +94,7 @@ function projectHasHostedChat(w: WriteContext, project: string, state: WakeState
   const hosted = !!w.db.sqlite
     .prepare(
       `SELECT 1 FROM chats c
-       JOIN items e ON e.id = c.item_id AND e.status = 'progress'
+       JOIN items e ON e.id = c.item_id AND ${ACTIVE_EPIC_SQL}
        JOIN runs r ON r.item_id = e.id AND r.is_lead = 1
          AND r.state IN ('open','needs_input','parked') AND r.session_id IS NOT NULL
        JOIN chat_turns t ON t.chat_id = c.id AND t.mcp_session_id = r.session_id
@@ -280,6 +282,15 @@ export function projectWakeEvent(w: WriteContext, input: EventInput, cursor: num
   const epic = epicFor(w, input.item_id);
   if (!epic || (input.project_key && input.project_key !== epic.project)) return;
   if (
+    w.actor.session_id &&
+    w.db.sqlite
+      .prepare(
+        "SELECT 1 FROM runs WHERE item_id = ? AND is_lead = 1 AND state IN ('open','needs_input','parked') AND session_id = ?",
+      )
+      .get(epic.id, w.actor.session_id)
+  )
+    return;
+  if (
     epic.id === input.item_id &&
     ['run.ended', 'run.parked', 'run.finished_partly'].includes(input.type)
   )
@@ -458,7 +469,7 @@ export function startChatWakes(
       try {
         const hosted = write.db.sqlite
           .prepare(
-            `SELECT 1 FROM chats c JOIN items e ON e.id = c.item_id AND e.status = 'progress'
+            `SELECT 1 FROM chats c JOIN items e ON e.id = c.item_id AND ${ACTIVE_EPIC_SQL}
            JOIN runs r ON r.item_id = e.id AND r.is_lead = 1 AND r.state IN ('open','needs_input','parked')
            JOIN chat_turns t ON t.chat_id = c.id AND t.mcp_session_id = r.session_id
            WHERE c.scope = 'epic' LIMIT 1`,

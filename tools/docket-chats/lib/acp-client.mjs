@@ -22,12 +22,12 @@ export function resolveAgentCommand(
   return { command: config.command, args: config.args || [] };
 }
 
-function plainUpdate(update) {
+export function plainUpdate(update) {
   if (update.sessionUpdate === 'agent_message_chunk' && update.content?.type === 'text')
     return { text: update.content.text };
   if (update.sessionUpdate === 'tool_call')
     return {
-      text: `\nused tool ${String(update.name || 'tool').replace(/[\r\n]/g, ' ')}\n`,
+      text: `\n${typeof update.title === 'string' && update.title.trim() ? `used tool ${update.title.replace(/\s+/g, ' ').trim().slice(0, 120)}` : 'used a tool'}\n`,
       kind: 'line',
     };
   if (update.sessionUpdate === 'usage_update') return { usage: { cost: update.cost ?? null } };
@@ -196,12 +196,12 @@ export async function startAgent(config, cwd, onUpdate, permissionPolicy = () =>
     capabilities: init.agentCapabilities || {},
     agentInfo: init.agentInfo || {},
     authMethods: init.authMethods || [],
-    async authStatus() {
+    async authStatus(timeoutMs = 5_000) {
       return connection.agent.request(
         methods.agent.auth.status,
         {},
         {
-          cancellationSignal: AbortSignal.timeout(5_000),
+          cancellationSignal: AbortSignal.timeout(timeoutMs),
           stopWaitingOnCancel: true,
         },
       );
@@ -228,8 +228,17 @@ export async function startAgent(config, cwd, onUpdate, permissionPolicy = () =>
         stopWaitingOnCancel: true,
       });
     },
+    async resumeSession(params) {
+      return connection.agent.request(methods.agent.session.resume, params, {
+        cancellationSignal: AbortSignal.timeout(30_000),
+        stopWaitingOnCancel: true,
+      });
+    },
     async prompt(params) {
       return connection.agent.request(methods.agent.session.prompt, params);
+    },
+    async cancel(sessionId) {
+      return connection.agent.notify(methods.agent.session.cancel, { sessionId });
     },
     async close() {
       await closeAgentProcess(connection, child);

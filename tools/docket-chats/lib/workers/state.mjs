@@ -12,7 +12,12 @@ export function createWorkerState(home, requestedId) {
     data = JSON.parse(readFileSync(file, 'utf8'));
   } catch (error) {
     if (error.code !== 'ENOENT') throw error;
-    data = { version: 1, runner_id: requestedId || randomUUID(), claims: [] };
+    data = {
+      version: 1,
+      runner_id: requestedId || randomUUID(),
+      claims: [],
+      pending_heartbeat: null,
+    };
   }
   if (data.version !== 1 || typeof data.runner_id !== 'string' || !Array.isArray(data.claims))
     throw new Error('Worker custody state is invalid');
@@ -29,6 +34,7 @@ export function createWorkerState(home, requestedId) {
       version: 1,
       runner_id: data.runner_id,
       claims: [...claims.values()],
+      pending_heartbeat: data.pending_heartbeat || null,
     });
     const temporary = `${file}.${randomUUID()}.tmp`;
     writeFileSync(temporary, bytes, { mode: 0o600, flag: 'wx' });
@@ -44,6 +50,15 @@ export function createWorkerState(home, requestedId) {
     },
     delete(id) {
       claims.delete(id);
+      save();
+    },
+    pendingHeartbeat: () => data.pending_heartbeat || null,
+    setPendingHeartbeat(body) {
+      data.pending_heartbeat = body;
+      save();
+    },
+    clearPendingHeartbeat() {
+      data.pending_heartbeat = null;
       save();
     },
   };

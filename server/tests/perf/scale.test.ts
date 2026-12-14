@@ -19,7 +19,7 @@
 import { cpSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { performance } from 'node:perf_hooks';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { Actor } from '../../src/domain/write.js';
 import { startHarness, type ContractHarness } from '../contract/harness.js';
 import { ORIGIN, createTestServer, parseSetCookies } from '../integration/harness.js';
@@ -27,6 +27,7 @@ import { runDispatcherPass } from '../../src/domain/dispatcher.js';
 import { reconcileWorkflowBatch } from '../../src/jobs/workflow-reconcile.js';
 import { needsYouCount, ownerNeedsYouCount } from '@docket/shared';
 import { OWNER_ACTOR } from '../../src/domain/write.js';
+import { TestClock } from '../helpers.js';
 
 const PROJECTS = 20;
 const ITEMS = 5_000;
@@ -226,8 +227,10 @@ function generate(): void {
   })();
 }
 
-/** The generated historical statuses must not keep changing under the browser timer. */
-function settleRetainedFixture(): void {
+let canonicalFixtureObservedMoves = false;
+
+/** Match the browser fixture: real reconciler moves, then keep 100,000 events. */
+function settleCanonicalFixture(): void {
   let passes = 0;
   let moves = 0;
   let totalMoves = 0;
@@ -248,6 +251,10 @@ function settleRetainedFixture(): void {
     passes++;
   } while (moves > 0 && passes < 5);
   expect(moves, 'canonical fixture reconciliation converges').toBe(0);
+  if (!canonicalFixtureObservedMoves) {
+    expect(totalMoves, 'settled fixture has real status moves').toBeGreaterThan(1_000);
+    canonicalFixtureObservedMoves = true;
+  }
 
   // Reconciliation appends real status events. Remove only synthetic filler
   // events so the retained fixture still has exactly 100,000 event rows.
@@ -263,7 +270,7 @@ function settleRetainedFixture(): void {
       .run(excess);
   }
   expect(count('events')).toBe(EVENTS);
-  console.log(`Settled retained fixture in ${passes} passes, ${totalMoves} status moves`);
+  console.log(`Settled canonical fixture in ${passes} passes, ${totalMoves} status moves`);
 }
 
 async function owner(path: string): Promise<{ status: number; ms: number }> {
@@ -308,7 +315,7 @@ afterAll(async () => {
   // DOCKET_PERF_KEEP=<dir>: keep the data set, to time the screens in a browser against it.
   const keep = process.env.DOCKET_PERF_KEEP;
   if (keep && h) {
-    settleRetainedFixture();
+    settleCanonicalFixture();
     mkdirSync(keep, { recursive: true });
     sql().prepare('VACUUM INTO ?').run(join(keep, 'docket.db'));
     const paths = h.server.runtime.config.paths;
@@ -485,6 +492,104 @@ describe('scale (T143, SC-013): 20 projects, 5,000 items, 100,000 events', () =>
       console.log(`Work ${layout} unchanged refetch: ${unchangedBytes} bytes`);
       expect(unchanged.status, `${layout} unchanged status`).toBe(304);
       expect(unchangedBytes, `${layout} unchanged response bytes`).toBe(0);
+    }
+  }, 600_000);
+
+  it('owner views answer in under 1 s: cold Work Board/List on the reconciler-settled retained fixture', async () => {
+    // The browser fixture is retained after the complete-response test.
+    // Reconcile here, before agent and dispatch writes, so this guards the
+    // same larger response that the first-layout browser gate reads.
+    settleCanonicalFixture();
+    // The generator's fixed clock is 2026-11-14. The retained browser fixture
+    // is served at real time, which changes quiet-lead and owner-action rows.
+    const readClock = new TestClock(new Date());
+    for (const layout of ['board', 'list'] as const) {
+      const fresh = createTestServer({
+        dataDir: h.server.dataDir,
+        clock: readClock,
+        log: () => {},
+      });
+      try {
+        const unlock = await fresh.request('/api/session/unlock', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', origin: ORIGIN },
+          body: JSON.stringify({ key: fresh.runtime.secrets.ownerKey() }),
+        });
+        const freshCookie = Object.entries(parseSetCookies(unlock))
+          .map(([name, value]) => `${name}=${value.value}`)
+          .join('; ');
+        const path = `/api/work?scope=all&level=epics&filter_target=epics&quick=active&layout=${layout}`;
+        const prepare = vi.spyOn(fresh.runtime.db.sqlite, 'prepare');
+        const started = performance.now();
+        const first = await fresh.request(path, { headers: { cookie: freshCookie } });
+        const firstMs = performance.now() - started;
+        expect(first.status).toBe(200);
+        const body = await first.text();
+        expect(Buffer.byteLength(body), 'settled Work response size').toBeGreaterThan(600_000);
+        expect(JSON.parse(body).items).toEqual([]);
+        const projectWork = vi.spyOn(fresh.runtime.services.views, 'work');
+        const unchangedStarted = performance.now();
+        const unchanged = await fresh.request(path, {
+          headers: { cookie: freshCookie, 'if-none-match': first.headers.get('etag')! },
+        });
+        const unchangedMs = performance.now() - unchangedStarted;
+        expect(unchanged.status).toBe(304);
+        expect(await unchanged.text()).toBe('');
+        expect(
+          projectWork,
+          'unchanged stream-gap revalidation rebuilds no Work',
+        ).not.toHaveBeenCalled();
+        projectWork.mockRestore();
+
+        const epic = fresh.runtime.db.sqlite
+          .prepare("SELECT title, version FROM items WHERE id = 'PXF-1'")
+          .get() as { title: string; version: number };
+        const changedTitle = `${epic.title} changed`;
+        const write = await fresh.request('/api/items/PXF-1', {
+          method: 'PATCH',
+          headers: {
+            cookie: freshCookie,
+            'content-type': 'application/json',
+            'x-docket-csrf': parseSetCookies(unlock).docket_csrf?.value ?? '',
+            origin: ORIGIN,
+          },
+          body: JSON.stringify({ expected_version: epic.version, title: changedTitle }),
+        });
+        expect(write.status, await write.text()).toBe(200);
+        const changedStarted = performance.now();
+        const afterWrite = await fresh.request(path, {
+          headers: { cookie: freshCookie, 'if-none-match': first.headers.get('etag')! },
+        });
+        const changedMs = performance.now() - changedStarted;
+        expect(afterWrite.status).toBe(200);
+        expect(afterWrite.headers.get('etag')).not.toBe(first.headers.get('etag'));
+        const changed = (await afterWrite.json()) as { epics: { id: string; title: string }[] };
+        expect(changed.epics.find((row) => row.id === 'PXF-1')?.title).toBe(changedTitle);
+        console.log(
+          `Work ${layout} settled first ${firstMs.toFixed(1)} ms, unchanged 304 ${unchangedMs.toFixed(1)} ms, post-write ${changedMs.toFixed(1)} ms, response ${Buffer.byteLength(body)} bytes`,
+        );
+        expect(unchangedMs, `${layout} unchanged ETag check`).toBeLessThan(100);
+        // The hosted browser gate owns the tighter first-layout budget, which
+        // includes bootstrap, API scheduling, transfer and React layout.
+        expect(firstMs, `${layout} settled first response`).toBeLessThan(OWNER_BUDGET_MS);
+        expect(changedMs, `${layout} settled post-write response`).toBeLessThan(OWNER_BUDGET_MS);
+        const allTicketSummaries = prepare.mock.calls.filter(
+          ([query]) =>
+            query.includes('FROM item_labels il JOIN labels l') &&
+            (query.match(/\?/g)?.length ?? 0) > 1_000,
+        );
+        const scopedCrossLinkScans = prepare.mock.calls.filter(([query]) =>
+          query.includes('FROM links l INDEXED BY links_from_to_type'),
+        );
+        prepare.mockRestore();
+        expect(allTicketSummaries, `${layout} all-ticket summary query`).toHaveLength(0);
+        expect(
+          scopedCrossLinkScans.length,
+          `${layout} repeated all-scope cross-link scan`,
+        ).toBeLessThanOrEqual(2);
+      } finally {
+        await fresh.cleanup();
+      }
     }
   }, 600_000);
 

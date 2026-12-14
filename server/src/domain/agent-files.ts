@@ -221,15 +221,6 @@ const toVersion = (v: VersionRow): AgentFileVersion => ({
   content: v.content,
 });
 
-const toRef = (v: VersionRow): AgentFileVersionRef => ({
-  id: v.id,
-  version_no: v.version_no,
-  sha256: v.sha256,
-  author: v.author,
-  note: v.note,
-  created_at: v.created_at,
-});
-
 /** One key's three layer rows (the project row only when a project is given). */
 interface Layers {
   bundled?: FileRow;
@@ -286,28 +277,69 @@ function keysOf(db: Db, project: string | null): string[] {
   return rows.map((r) => r.key).sort(compareKeys);
 }
 
-function listRow(db: Db, key: string, project: string | null): AgentFileRow | null {
-  const layers = layersOf(db, key, project);
-  const effective = effectiveLayer(layers);
-  if (!effective) return null;
-  const ref = (row: FileRow | undefined) => {
-    const v = versionById(db, row?.current_version_id ?? null);
-    return v ? toRef(v) : null;
+/** List metadata in one read; file contents and historical versions stay on the detail route. */
+function listRows(db: Db, project: string | null): AgentFileRow[] {
+  type Row = AgentFileVersionRef & {
+    key: string;
+    layer: AgentFileLayer;
+    bundled_hash_at_edit: string | null;
   };
-  const refs = {
-    bundled: ref(layers.bundled),
-    service: ref(layers.service),
-    project: ref(layers.project),
-  };
-  return {
-    key,
-    kind: kindOf(key),
-    name: agentFileName(key),
-    effective_layer: effective,
-    effective: refs[effective]!,
-    layers: refs,
-    bundled_updated: bundledUpdated(db, layers, effective) !== null,
-  };
+  type Layer = { version: AgentFileVersionRef; bundled_hash_at_edit: string | null };
+  const rows = db.sqlite
+    .prepare(
+      `SELECT f.key, f.layer, f.bundled_hash_at_edit,
+              v.id, v.version_no, v.sha256, v.author, v.note, v.created_at
+       FROM agent_files f JOIN agent_file_versions v ON v.id = f.current_version_id
+       WHERE f.project_key IS NULL OR f.project_key IS ?`,
+    )
+    .all(project) as Row[];
+  const byKey = new Map<string, Partial<Record<AgentFileLayer, Layer>>>();
+  for (const row of rows) {
+    const layers = byKey.get(row.key) ?? {};
+    layers[row.layer] = {
+      version: {
+        id: row.id,
+        version_no: row.version_no,
+        sha256: row.sha256,
+        author: row.author,
+        note: row.note,
+        created_at: row.created_at,
+      },
+      bundled_hash_at_edit: row.bundled_hash_at_edit,
+    };
+    byKey.set(row.key, layers);
+  }
+  return [...byKey.entries()]
+    .sort(([a], [b]) => compareKeys(a, b))
+    .flatMap(([key, layers]) => {
+      const effective: AgentFileLayer | null = layers.project
+        ? 'project'
+        : layers.service
+          ? 'service'
+          : layers.bundled
+            ? 'bundled'
+            : null;
+      if (!effective) return [];
+      const refs = {
+        bundled: layers.bundled?.version ?? null,
+        service: layers.service?.version ?? null,
+        project: layers.project?.version ?? null,
+      };
+      return [
+        {
+          key,
+          kind: kindOf(key),
+          name: agentFileName(key),
+          effective_layer: effective,
+          effective: refs[effective]!,
+          layers: refs,
+          bundled_updated:
+            effective !== 'bundled' &&
+            !!refs.bundled &&
+            layers[effective]!.bundled_hash_at_edit !== refs.bundled.sha256,
+        },
+      ];
+    });
 }
 
 /** One file with every layer, its history and the flag (the file view). */
@@ -835,10 +867,23 @@ export function createAgentFilesService(_deps: ServiceDeps): AgentFilesService {
     list(r, input) {
       const project = input.project ?? null;
       if (project) requireProject(r.db, project);
-      const files = keysOf(r.db, project)
-        .map((key) => listRow(r.db, key, project))
-        .filter((row): row is AgentFileRow => row !== null);
-      return { project, files };
+      const files = listRows(r.db, project);
+      const customized_in: Record<string, string[]> = {};
+      if (!project) {
+        // The Defaults table needs all project copies. One indexed read avoids
+        // a second HTTP request and file-list query for every project.
+        const copies = r.db.sqlite
+          .prepare(
+            `SELECT f.key, f.project_key
+             FROM agent_files f JOIN projects p ON p.key = f.project_key
+             WHERE f.layer = 'project' AND f.current_version_id IS NOT NULL
+               AND p.deleted_at IS NULL
+             ORDER BY f.key, f.project_key`,
+          )
+          .all() as { key: string; project_key: string }[];
+        for (const copy of copies) (customized_in[copy.key] ??= []).push(copy.project_key);
+      }
+      return { project, files, customized_in };
     },
 
     get(r, input) {

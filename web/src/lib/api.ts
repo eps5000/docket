@@ -184,10 +184,17 @@ export type ClientResult<K extends RouteId> = [RouteResult<K>] extends [never]
   ? Response
   : RouteResult<K>;
 
-export type ApiCall<K extends RouteId> = (input: RouteInput<K>) => Promise<ClientResult<K>>;
+export type ApiCall<K extends RouteId> = (
+  input: RouteInput<K>,
+  options?: { signal?: AbortSignal },
+) => Promise<ClientResult<K>>;
 
 export type ApiClient = { [K in RouteId]: ApiCall<K> } & {
-  request<K extends RouteId>(id: K, input: RouteInput<K>): Promise<ClientResult<K>>;
+  request<K extends RouteId>(
+    id: K,
+    input: RouteInput<K>,
+    options?: { signal?: AbortSignal },
+  ): Promise<ClientResult<K>>;
 };
 
 function openPageBundleId(): string | null {
@@ -223,7 +230,11 @@ export function createApiClient(opts: ApiClientOptions = {}): ApiClient {
   let bootIdentity: Pick<BootstrapResponse, 'web_bundle_id' | 'api_compatibility_version'> | null =
     null;
 
-  async function request<K extends RouteId>(id: K, input: RouteInput<K>): Promise<ClientResult<K>> {
+  async function request<K extends RouteId>(
+    id: K,
+    input: RouteInput<K>,
+    options?: { signal?: AbortSignal },
+  ): Promise<ClientResult<K>> {
     const route = API_ROUTES[id] as ApiRouteDef;
     const { params, query, body } = input as {
       params?: Record<string, unknown>;
@@ -260,6 +271,7 @@ export function createApiClient(opts: ApiClientOptions = {}): ApiClient {
       headers,
       body: payload,
       credentials: 'same-origin',
+      signal: options?.signal,
     });
 
     const serverCookieName = res.headers.get(CSRF_COOKIE_HINT_HEADER_NAME);
@@ -283,7 +295,8 @@ export function createApiClient(opts: ApiClientOptions = {}): ApiClient {
   const calls = Object.fromEntries(
     (Object.keys(API_ROUTES) as RouteId[]).map((id) => [
       id,
-      (input: RouteInput<typeof id>) => request(id, input),
+      (input: RouteInput<typeof id>, options?: { signal?: AbortSignal }) =>
+        request(id, input, options),
     ]),
   );
   return { ...calls, request } as ApiClient;
@@ -505,7 +518,15 @@ const ITEM_VIEWS = ['item', 'work', 'needsYou', 'search', 'labels', 'burndown'] 
 /** A run starting or ending also changes its workspace's state (BUILD_SPEC §5.16). */
 const RUNS = ['item', 'work', 'agents', 'needsYou', 'bootstrap', 'workspaces'] as const;
 // Decision changes can settle questions or holds; refresh those reads without counting records.
-const DECISIONS = ['decisions', 'item', 'labels', 'settings', 'needsYou', 'bootstrap'] as const;
+const DECISIONS = [
+  'decisions',
+  'item',
+  'labels',
+  'settings',
+  'needsYou',
+  'bootstrap',
+  'chat',
+] as const;
 
 /**
  * Which query families each event type invalidates. `item` and `review`
@@ -576,9 +597,9 @@ export const INVALIDATION: Record<EventType, readonly QueryFamily[]> = {
   'packet.withdrawn': ['item', 'review', 'work', 'needsYou', 'bootstrap'],
   'review.decided': ['item', 'review', 'work', 'needsYou', 'bootstrap', 'labels', 'burndown'],
   'epic.release_accepted': ['item', 'review', 'work', 'needsYou', 'bootstrap'],
-  'question.asked': ['item', 'needsYou', 'bootstrap', 'agents', 'work'],
-  'question.answered': ['item', 'needsYou', 'bootstrap', 'agents'],
-  'question.withdrawn': ['item', 'needsYou', 'bootstrap', 'agents', 'work'],
+  'question.asked': ['item', 'needsYou', 'bootstrap', 'agents', 'work', 'chat'],
+  'question.answered': ['item', 'needsYou', 'bootstrap', 'agents', 'chat'],
+  'question.withdrawn': ['item', 'needsYou', 'bootstrap', 'agents', 'work', 'chat'],
   'question.relayed': ['item', 'needsYou', 'bootstrap', 'agents'],
   'question.relay_attempted': ['item', 'agents'],
   'question.relay_acknowledged': ['item', 'agents'],

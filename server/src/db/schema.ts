@@ -1733,6 +1733,8 @@ export const shared_parts = sqliteTable(
       .notNull()
       .default(sql`'[]'`),
     single_writer: integer('single_writer', { mode: 'boolean' }).notNull().default(false),
+    /** Append-only ledgers require a member in every declaration. */
+    append_only: integer('append_only', { mode: 'boolean' }).notNull().default(false),
     note: text('note'),
     /** `owner`, or the agent (`claude · orca-w3`). */
     created_by: text('created_by').notNull(),
@@ -2682,6 +2684,7 @@ export const chat_turns = sqliteTable(
       .references(() => chats.id, { onDelete: 'cascade' }),
     trigger_json: text('trigger_json').notNull(),
     agent: text('agent'),
+    reply_agent: text('reply_agent'),
     model: text('model'),
     state: text('state', {
       enum: ['queued', 'running', 'done', 'failed', 'interrupted', 'waiting'],

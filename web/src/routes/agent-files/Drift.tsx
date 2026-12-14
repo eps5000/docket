@@ -14,7 +14,15 @@ import {
   type CreateInstallResponse,
   type Drift,
 } from '@docket/shared';
-import { Button, Callout, Card, Chip, type ChipKind } from '../../components/kit';
+import {
+  Button,
+  Callout,
+  Card,
+  Chip,
+  ErrorState,
+  Skeleton,
+  type ChipKind,
+} from '../../components/kit';
 import { apiClient } from '../../app/queryClient';
 import { HelpLink } from '../../help/HelpLink';
 import { queryKeys } from '../../lib/api';
@@ -114,6 +122,13 @@ export function DriftSection({
     const el = document.getElementById(location.hash.slice(1)) ?? ref.current;
     el?.scrollIntoView({ block: 'start' });
   }, [rows.length, location.hash]);
+  if (list.isPending)
+    return (
+      <Card padded>
+        <Skeleton lines={1} label="Loading changed agent files" />
+      </Card>
+    );
+  if (list.isError) return <ErrorState error={list.error} onRetry={() => void list.refetch()} />;
   if (rows.length === 0) return null;
   const nameOfProject = (key: string | null) =>
     key ? (projects.find((p) => p.key === key)?.short_name ?? key) : null;

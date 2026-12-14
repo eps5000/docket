@@ -146,20 +146,42 @@ function chat(r: ReadContext, id: string): ChatRow {
 function readableChat(
   r: ReadContext,
   id: string,
-): ChatRow & { wait_reason: string | null; cost_usd: number | null } {
+): ChatRow & { wait_reason: string | null; retry_turn_id: string | null; cost_usd: number | null } {
   const current = chat(r, id);
   const role = current.item_id ? epicChatPhase(r.db, current.item_id).role : current.role;
   const total = r.db.sqlite
     .prepare('SELECT SUM(cost_usd) AS cost_usd FROM chat_turns WHERE chat_id = ?')
     .get(id) as { cost_usd: number | null };
+  if (current.status === 'failed') {
+    const failed = r.db.sqlite
+      .prepare(
+        "SELECT id, wait_reason, outcome, retry_count FROM chat_turns WHERE chat_id = ? AND state = 'failed' ORDER BY rowid DESC LIMIT 1",
+      )
+      .get(id) as
+      | { id: string; wait_reason: string | null; outcome: string | null; retry_count: number }
+      | undefined;
+    return {
+      ...current,
+      role,
+      wait_reason: failed?.wait_reason ?? null,
+      retry_turn_id: failed?.outcome === 'signed_out' && !failed.retry_count ? failed.id : null,
+      cost_usd: total.cost_usd,
+    };
+  }
   if (current.status !== 'waiting')
-    return { ...current, role, wait_reason: null, cost_usd: total.cost_usd };
+    return { ...current, role, wait_reason: null, retry_turn_id: null, cost_usd: total.cost_usd };
   const waiting = r.db.sqlite
     .prepare(
       "SELECT wait_reason FROM chat_turns WHERE chat_id = ? AND state = 'waiting' ORDER BY rowid DESC LIMIT 1",
     )
     .get(id) as { wait_reason: string | null } | undefined;
-  return { ...current, role, wait_reason: waiting?.wait_reason ?? null, cost_usd: total.cost_usd };
+  return {
+    ...current,
+    role,
+    wait_reason: waiting?.wait_reason ?? null,
+    retry_turn_id: null,
+    cost_usd: total.cost_usd,
+  };
 }
 
 type RunnerRow = { runner_version: string; agents_json: string; last_seen_at: string };
@@ -247,7 +269,7 @@ function unread(r: ReadContext, row: ChatRow) {
 }
 
 const MESSAGE_COLUMNS = `m.*, t.usage_json AS turn_usage_json, t.cost_usd AS turn_cost_usd,
-  t.agent AS turn_agent, t.model AS turn_model, t.trigger_json AS turn_trigger_json,
+  COALESCE(t.reply_agent,t.agent) AS turn_agent, t.model AS turn_model, t.trigger_json AS turn_trigger_json,
   t.started_at AS turn_started_at, t.ended_at AS turn_ended_at`;
 const chatMessagesFirstPageSql = `SELECT ${MESSAGE_COLUMNS} FROM chat_messages m
     LEFT JOIN chat_turns t ON t.id = m.turn_id WHERE m.chat_id = ?

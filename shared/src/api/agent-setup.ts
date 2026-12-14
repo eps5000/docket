@@ -315,6 +315,8 @@ export const agentFilesQuery = input({ project: projectKey.optional() });
 export const agentFilesResponse = jsonResponse({
   project: z.string().nullable(),
   files: z.array(agentFileRowSchema),
+  /** Service-wide view: project copies by file key, in project-key order. */
+  customized_in: z.record(z.string(), z.array(projectKey)).optional(),
 });
 export type AgentFilesResponse = z.infer<typeof agentFilesResponse>;
 

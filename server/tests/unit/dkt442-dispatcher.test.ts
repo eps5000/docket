@@ -51,6 +51,69 @@ const state = (patch: Partial<DispatchState> = {}): DispatchState => ({
 });
 
 describe('DKT-442 pure dispatcher', () => {
+  it('does not charge withheld requested workers against Ready starts', () => {
+    const requested = ['verifier', 'reviewer', 'planner', 'investigator'].map((role) => ({
+      item_id: 'DKT-1',
+      project: 'DKT',
+      epic: 'DKT-1',
+      role,
+      state: 'queued',
+      machine_id: 'wm_local',
+      parts: [],
+      requested_by: 'producer',
+    }));
+    const result = planDispatch(
+      state({
+        host_limit: 4,
+        active: requested,
+        tickets: [ticket('DKT-2')],
+        machines: [{ ...state().machines[0]!, slots: 4 }],
+      }),
+    );
+    expect(result.starts.map((x) => x.item_id)).toEqual(['DKT-2']);
+  });
+
+  it('lets an implementer start beside a requested reviewer on its own declared files', () => {
+    const requestedReviewer = {
+      item_id: 'DKT-2',
+      project: 'DKT',
+      epic: 'DKT-1',
+      role: 'reviewer',
+      state: 'queued',
+      machine_id: 'wm_local',
+      parts: ['server/src/a.ts'],
+      requested_by: 'producer',
+    };
+    const result = planDispatch(
+      state({
+        tickets: [ticket('DKT-2', { parts: ['server/src/a.ts'] })],
+        active: [requestedReviewer],
+      }),
+    );
+    expect(result.starts.map((x) => x.item_id)).toEqual(['DKT-2']);
+  });
+  it('does not hold a requested role behind an implementer with the same files', () => {
+    const result = planDispatch(
+      state({
+        projects: [
+          { ...state().projects[0]!, role_agents: { implementer: 'codex', verifier: 'codex' } },
+        ],
+        tickets: [ticket('DKT-2', { role: 'verifier', parts: ['server/src/a.ts'] })],
+        active: [
+          {
+            item_id: 'DKT-3',
+            project: 'DKT',
+            epic: 'DKT-1',
+            role: 'implementer',
+            state: 'working',
+            machine_id: 'wm_local',
+            parts: ['server/src/a.ts'],
+          },
+        ],
+      }),
+    );
+    expect(result.starts.map((x) => x.item_id)).toEqual(['DKT-2']);
+  });
   it('honors roadmap rank before priority, then age after equal priority and unlocks', () => {
     const result = planDispatch(
       state({

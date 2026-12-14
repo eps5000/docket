@@ -1,12 +1,12 @@
 import { Link } from 'react-router';
-import type { ItemDetailResponse, QuestionForm } from '@docket/shared';
+import type { ItemDetailResponse, PlanningDocumentLink, QuestionForm } from '@docket/shared';
 import { Button, Callout, Icon } from '../../components/kit';
 import { useShell } from '../../app/ShellState';
 import { useBootstrap } from '../../app/useBootstrap';
 import { paths } from '../../lib/paths';
 import { formatClock, isoTitle, plural } from '../../lib/format';
-import { AnswerBox } from '../shared/AnswerBox';
 import { QuestionAnswer, RecommendedLine } from '../shared/QuestionAnswer';
+import { PlanningDocumentLinks } from '../shared/PlanningDocumentLinks';
 import { HelpLink } from '../../help/HelpLink';
 import { PausedBanner } from '../shared/ProjectPause';
 import { ProblemBanners } from './ProblemBanners';
@@ -58,6 +58,7 @@ export function QuestionBanner({
   hasLead = true,
   status,
   form = null,
+  documents,
   links,
 }: {
   itemId: string;
@@ -71,6 +72,7 @@ export function QuestionBanner({
   status?: ItemDetailResponse['latest_question_status'];
   /** Decision 47: the answer dialog's content; null on an older question. */
   form?: QuestionForm | null;
+  documents?: readonly PlanningDocumentLink[];
   links: ItemDetailResponse['item']['links'];
 }) {
   if (question.answer) {
@@ -115,33 +117,27 @@ export function QuestionBanner({
           <span title={isoTitle(question.asked_at)}>{formatClock(question.asked_at)}</span>:
         </b>{' '}
         “{question.text}”
+        <PlanningDocumentLinks itemId={itemId} documents={documents} />
         {blockerClaim(question.text, itemId, links).map((evidence) => (
           <div className="src" data-blocker-evidence="" key={evidence}>
             Link check: {evidence}
           </div>
         ))}
-        {form ? (
-          <div className="q-banner-action">
-            <RecommendedLine form={form} />
-            <QuestionAnswer
-              key={question.id}
-              itemId={itemId}
-              questionId={question.id}
-              question={question.text}
-              form={form}
-              agent={agent}
-              buttonLabel={`Answer ${agent} on ${itemId}`}
-            />
-          </div>
-        ) : (
-          <AnswerBox
+        <div className="q-banner-action">
+          {form && <RecommendedLine form={form} />}
+          <QuestionAnswer
+            key={question.id}
             itemId={itemId}
             questionId={question.id}
+            question={question.text}
+            form={form}
             agent={agent}
-            label="Your answer"
-            hint={`The run stays paused until ${agent} reads it.`}
+            askedAt={question.asked_at}
+            documents={documents}
+            linkEvidence={blockerClaim(question.text, itemId, links)}
+            buttonLabel={`Answer ${agent} on ${itemId}`}
           />
-        )}
+        </div>
       </div>
       <HelpLink anchor="item.question" />
     </div>
@@ -155,12 +151,20 @@ export function askerOf(data: ItemDetailResponse): string {
 }
 
 /** Out of scope: "RCP-21 belongs to Recipe App, outside the project you're viewing." */
-export function OutOfScopeBanner({ id, project }: { id: string; project: string }) {
+export function OutOfScopeBanner({
+  id,
+  project,
+  inDetails = false,
+}: {
+  id: string;
+  project: string;
+  inDetails?: boolean;
+}) {
   const { setScope } = useShell();
   const boot = useBootstrap();
   const name = boot.data?.projects.find((p) => p.key === project)?.short_name ?? project;
   return (
-    <Callout className="mb">
+    <Callout className={inDetails ? undefined : 'mb'}>
       <div className="row wrap">
         <span className="grow">
           {id} belongs to <b>{name}</b>, outside the project you’re viewing.
@@ -189,8 +193,8 @@ export function FromReviewBanner({
 }
 
 /**
- * The banners above the tabs, visible on every tab (UI_SPEC §6.3); the
- * problem banner first (decision 37).
+ * The banners above the tabs, visible on every tab (UI_SPEC §6.3).
+ * Epics keep their problems and project notice in Details, Status details.
  */
 export function ItemBanners({ data }: { data: ItemDetailResponse }) {
   const { scope } = useShell();
@@ -198,8 +202,8 @@ export function ItemBanners({ data }: { data: ItemDetailResponse }) {
   return (
     <>
       <PausedBanner project={item.project} />
-      <ProblemBanners data={data} />
-      {scope !== 'all' && item.project !== scope && (
+      {item.type !== 'Epic' && <ProblemBanners data={data} />}
+      {item.type !== 'Epic' && scope !== 'all' && item.project !== scope && (
         <OutOfScopeBanner id={item.id} project={item.project} />
       )}
       {data.open_packet && <PacketBanner id={item.id} packet={data.open_packet} />}
@@ -212,6 +216,7 @@ export function ItemBanners({ data }: { data: ItemDetailResponse }) {
           hasLead={item.lead !== null}
           status={data.latest_question_status}
           form={data.question_form ?? null}
+          documents={data.documents}
           links={item.links}
         />
       )}

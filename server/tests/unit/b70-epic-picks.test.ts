@@ -547,8 +547,10 @@ describe('the indicator', () => {
     expect(work.epics.find((x) => x.id === e)?.waits_on).toEqual([
       { epic: other, title: 'Other', tickets: 1 },
     ]);
+    const blockingHeadline = d.services.views.itemDetail(r, { id: other }).headline;
+    expect(blockingHeadline?.state).toBe('alone');
     expect(d.services.views.itemDetail(r, { id: e }).epic_waits).toEqual([
-      { epic: other, title: 'Other', tickets: 1 },
+      { epic: other, title: 'Other', tickets: 1, reason: blockingHeadline?.text },
     ]);
     expect(d.services.views.itemDetail(r, { id: a }).epic_waits).toBeUndefined();
   });

@@ -250,6 +250,28 @@ describe('errors reach the SDK client as results (B3 resolution 8)', () => {
     expect(err.message).toMatch(/^Unexpected error \(ref e_[0-9A-Z]+\)\. It has been logged\.$/);
     expect(lines.some((l) => l.includes(String(err.details?.ref)))).toBe(true);
   });
+
+  it('logs an internal stack by ref with secrets masked and no call arguments', async () => {
+    const lines: string[] = [];
+    const secret = `sk-${'a'.repeat(20)}`;
+    h = await startHarness({
+      toolHandlers: {
+        get_item: (() => {
+          throw new Error(`failure ${secret}`);
+        }) as ToolHandlers['get_item'],
+      },
+    });
+    h.server.runtime.log = (line) => lines.push(line);
+    const err = expectToolError(
+      await h.call('get_item', { id: 'RCP-14', document_name: 'argument-must-stay-private' }),
+      'internal',
+    );
+    const log = lines.find((line) => line.includes(String(err.details?.ref)));
+    expect(log).toContain('Error: failure [masked secret]');
+    expect(log).toMatch(/\bat .*stubs\.test\.ts/);
+    expect(log).not.toContain(secret);
+    expect(log).not.toContain('argument-must-stay-private');
+  });
 });
 
 /** A real write for add_note, so the idempotency hook can be exercised before US1 exists. */

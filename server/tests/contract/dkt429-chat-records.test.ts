@@ -203,6 +203,51 @@ describe('DKT-429 chat record tagging and provenance', () => {
     );
   });
 
+  it('reads current question and decision state for historical chat cards', () => {
+    runningChat();
+    const agent = d.agent('codex');
+    const item = d.write(agent, (w, s) =>
+      s.items.create(w, {
+        project: 'TST',
+        type: 'Implementation',
+        title: 'Choice',
+        priority: 2,
+        status: 'planning',
+      }),
+    );
+    const question = d.write(agent, (w, s) =>
+      s.messages.askOwner(w, {
+        id: item.id,
+        ...askForm('Which option?'),
+      } as never),
+    );
+    const decision = d.write(agent, (w, s) =>
+      s.decisions.publish(w, {
+        project: 'TST',
+        scope: { kind: 'project' },
+        title: 'Old decision',
+        decision: 'Do it.',
+      }),
+    );
+    const cards = () => d.services.chats.advisor(d.read(OWNER_ACTOR), 'TST').cards;
+    expect(cards().find((card) => card.record_id === question.question_id)?.state).toBe('open');
+    expect(cards().find((card) => card.record_id === decision.id)?.state).toBe('active');
+    d.sql
+      .prepare('UPDATE questions SET answered_at = ?, answer = ?, answer_choice = ? WHERE id = ?')
+      .run(
+        '2026-12-12T01:01:00Z',
+        'Chose: Yes',
+        JSON.stringify({ option: 'Yes' }),
+        question.question_id,
+      );
+    d.sql.prepare("UPDATE decision_records SET status = 'withdrawn' WHERE id = ?").run(decision.id);
+    expect(cards().find((card) => card.record_id === question.question_id)).toMatchObject({
+      state: 'answered',
+      answer: 'Yes',
+    });
+    expect(cards().find((card) => card.record_id === decision.id)?.state).toBe('withdrawn');
+  });
+
   it('links each decision card to the page that shows its scope', () => {
     runningChat();
     const agent = d.agent('codex');

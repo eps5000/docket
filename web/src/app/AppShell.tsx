@@ -57,6 +57,12 @@ export function AppShell() {
   const first = useRef(true);
   const activeId = itemIdFromPath(location.pathname);
   const here = `${location.pathname}${location.search}`;
+  useEffect(() => {
+    if (location.pathname !== '/work') {
+      window.__docketEarlyWork?.discard();
+      delete window.__docketEarlyWorkNeedsSync;
+    }
+  }, [location.pathname]);
 
   // One shell-owned poll catches deploys even when no item event arrives. A focus
   // refresh covers a tab that slept through the interval.

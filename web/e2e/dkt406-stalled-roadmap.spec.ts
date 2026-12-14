@@ -1,9 +1,17 @@
-import { expect, expectAxeClean, setTheme, test, unlock, useSeededContainer } from './fixtures';
+import {
+  expect,
+  expectAxeClean,
+  passNonSuccess,
+  setTheme,
+  test,
+  unlock,
+  useSeededContainer,
+} from './fixtures';
 import type { Locator, Page } from '@playwright/test';
 
 useSeededContainer();
 
-async function expectStalledFlagFits(page: Page, flag: Locator) {
+async function expectHeadlineFits(page: Page, flag: Locator) {
   await flag.scrollIntoViewIfNeeded();
   await expect(flag).toBeInViewport({ ratio: 0.95 });
   const bounds = await flag.evaluate((element) => {
@@ -28,7 +36,7 @@ async function expectStalledFlagFits(page: Page, flag: Locator) {
   ).toBeLessThanOrEqual(0);
 }
 
-test('a stalled chain is visible on the Roadmap in both themes', async ({ page }) => {
+test('a stalled chain uses the server headline on the Roadmap in both themes', async ({ page }) => {
   test.setTimeout(120_000);
   await page.setViewportSize({ width: 1440, height: 900 });
   await unlock(page.context());
@@ -40,6 +48,7 @@ test('a stalled chain is visible on the Roadmap in both themes', async ({ page }
     'Stalled: holds up 2 epics; waiting on Production smoke, nobody holds or has asked for it';
   await page.route('**/api/work?**', async (route) => {
     const response = await route.fetch();
+    if (await passNonSuccess(route, response)) return;
     const body = await response.json();
     const epic = body.epics?.find((row: { id: string }) => row.id === 'STR-6');
     if (epic) epic.rollup = { ...epic.rollup, stalled: message };
@@ -48,8 +57,14 @@ test('a stalled chain is visible on the Roadmap in both themes', async ({ page }
   await page.route('**/api/roadmap?**', async (route) => {
     const response = await route.fetch();
     const body = await response.json();
-    if (body.ranked?.rows?.length) body.ranked.rows[0].stalled = message;
-    else {
+    if (body.ranked?.rows?.length) {
+      body.ranked.rows[0].stalled = message;
+      body.ranked.rows[0].headline = {
+        verdict: 'stuck',
+        verdict_word: 'Stuck',
+        text: 'Built, but nobody is doing the last production check.',
+      };
+    } else {
       body.ranked.rows = [
         {
           id: 'STR-6',
@@ -71,6 +86,11 @@ test('a stalled chain is visible on the Roadmap in both themes', async ({ page }
           held: false,
           unknown: [],
           stalled: message,
+          headline: {
+            verdict: 'stuck',
+            verdict_word: 'Stuck',
+            text: 'Built, but nobody is doing the last production check.',
+          },
         },
       ];
       body.ranked.total = 1;
@@ -87,8 +107,13 @@ test('a stalled chain is visible on the Roadmap in both themes', async ({ page }
   for (const theme of ['light', 'dark'] as const) {
     await setTheme(page, theme);
     await page.goto('/roadmap');
-    await expect(page.locator('[data-roadmap-stalled]').first()).toHaveText(message);
-    await expectStalledFlagFits(page, page.locator('[data-roadmap-stalled]').first());
+    const headline = page.locator('[data-roadmap-row] [data-epic-headline]').first();
+    await expect(headline.locator('.epic-headline-verdict')).toHaveText('Stuck');
+    await expect(headline.locator('[data-epic-sentence]')).toHaveText(
+      'Built, but nobody is doing the last production check.',
+    );
+    await expect(page.locator('[data-roadmap-stalled]')).toHaveCount(0);
+    await expectHeadlineFits(page, headline);
     await expectAxeClean(page, `stalled Roadmap ${theme}`, { themes: [theme] });
   }
 });

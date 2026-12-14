@@ -4,12 +4,33 @@ import { itemId, projectKey } from '../mcp/common.js';
 import { expectedVersion, input, jsonResponse, noInput, ownerMutationOutput } from './common.js';
 import { json, route } from './route.js';
 
-/** Optional additive host claim field for resuming a waiting turn's output stream (DKT-427). */
-export type ChatHostClaimResume = { output_sequence: number };
-
 export const chatId = z.string().regex(/^ch_(?:a_[A-Z]{2,5}|e_[A-Z]{2,5}-[1-9][0-9]*)$/);
 const messageId = z.string().regex(/^cm_[A-Za-z0-9]+$/);
 const optionalText = z.string().nullable();
+/** Host-only claim result; owner text is additive and bounded (DKT-486). */
+export const chatHostClaimResponse = z.object({
+  id: z.string().regex(/^ct_[A-Za-z0-9]+$/),
+  chat_id: chatId,
+  project_key: projectKey,
+  scope: z.enum(['advisor', 'epic']),
+  item_id: itemId.nullable(),
+  role: z.string(),
+  trigger: z.array(z.unknown()),
+  owner_messages: z
+    .array(z.object({ id: messageId, body: z.string().min(1).max(32768) }))
+    .max(30)
+    .optional(),
+  agent: z.string(),
+  model: optionalText,
+  agent_session_id: optionalText,
+  session_agent: optionalText,
+  lease_until: z.string(),
+  lease_token: z.string().regex(/^[a-f0-9]{64}$/),
+  output_sequence: z.number().int().nonnegative(),
+  access: z.enum(['full', 'read']),
+});
+/** Host claim output sequence from DKT-427. */
+export type ChatHostClaimResume = Pick<z.infer<typeof chatHostClaimResponse>, 'output_sequence'>;
 export const chatSchema = z.object({
   id: chatId,
   project_key: projectKey,
@@ -22,6 +43,7 @@ export const chatSchema = z.object({
   session_agent: optionalText,
   status: z.string(),
   wait_reason: optionalText.optional(),
+  retry_turn_id: optionalText.optional(),
   totals_json: z.string(),
   cost_usd: z.number().nonnegative().nullable().optional(),
   version: z.number().int().min(0),
@@ -56,6 +78,9 @@ export const chatCardSchema = z.object({
   source_message_id: messageId.nullable(),
   turn_id: z.string().startsWith('ct_'),
   event_seq: z.number().int().positive(),
+  /** Live record state, so historical cards remain legible after their action disappears. */
+  state: z.enum(['open', 'answered', 'withdrawn', 'active', 'superseded']).optional(),
+  answer: z.string().nullable().optional(),
 });
 export const chatTurnSchema = z.object({
   id: z.string(),
@@ -100,6 +125,7 @@ const runnerSchema = z.object({
       name: z.string(),
       state: z.string(),
       reason: z.string().max(160).optional(),
+      sign_in: z.string().max(160).optional(),
       version: z.string().nullable().optional(),
       starts: z.boolean().optional(),
       signed_in: z.boolean().nullable().optional(),

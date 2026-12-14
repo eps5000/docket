@@ -5,12 +5,17 @@
   "license": "MIT",
   "type": "module",
   "scripts": {
-    "build": "vite build && node scripts/stamp-bundle.mjs",
-    "dev": "vite",
+    "prebuild": "node ../shared/scripts/generate-compatibility.mjs",
+    "build": "node scripts/build-work-early.mjs && vite build && node scripts/stamp-bundle.mjs",
+    "predev": "node ../shared/scripts/generate-compatibility.mjs",
+    "dev": "node scripts/build-work-early.mjs && vite",
     "preview": "vite preview",
     "lint": "eslint .",
+    "pretypecheck": "node ../shared/scripts/generate-compatibility.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
+    "pretest": "node ../shared/scripts/generate-compatibility.mjs",
     "test": "vitest run",
+    "pree2e": "node ../shared/scripts/generate-compatibility.mjs",
     "e2e": "playwright test"
   },
   "dependencies": {
