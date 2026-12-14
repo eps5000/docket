@@ -22,34 +22,35 @@ const MAX_OUTPUT = 1024 * 1024;
 const END_MS = 10_000; // A stopped call is answered at the latest after this, ended or not.
 const BOX_NAME = /^[a-z0-9][a-z0-9-]{0,62}$/;
 
-// What a provider's CLI prints before an empty JSON list. Exact text, for that provider only.
-const NO_BOXES = new Map([['namespace', 'No devbox available yet. Try running `devbox create`.']]);
-
-// A failure is refused only for one of these clear provider texts; every other text is unclear.
-// DOUBT wins over all: the call may have been cut short, or the box may exist already.
-const DOUBT =
-  /time[ds]?[ -]?out|deadline|time limit|rate.?limit|too many requests|message larger|\bconnect|network|\bdial\b|unavailable|reset by peer|\bEOF\b|\bHCS_E_|\bE(?:CONN|TIMEDOUT|HOST|NOTFOUND|AI_AGAIN|PIPE)|cancell?ed|internal (?:server )?error|\bcreated\b|\bwait|\bread(?:y|iness)\b|\bssh|\bset[ -]?up\b|\bstart|\bboot/i;
-const REFUSALS = [
+// What each provider's CLI was really seen to print (docs/decisions/DKT-680.md). `noBoxes` stands
+// before an empty JSON list. A failure is refused only if its whole output is one of `refusals`;
+// any other text is unclear, because the box may exist already. {name} is our box's name.
+const KNOWN = new Map([
   [
-    'capacity',
-    [
-      /\bResourceExhausted\b/,
-      /\b(?:devbox|box|instance|quota) limit (?:(?:is|was|has been) )?reached\b/i,
-    ],
+    'namespace',
+    {
+      noBoxes: 'No devbox available yet. Try running `devbox create`.',
+      refusals: [
+        [
+          'capacity',
+          /^rpc error: code = ResourceExhausted desc = failed to create devbox: per-user devbox limit reached \(\d+\)\. Remove unused devboxes or ask your Namespace administrator to increase the limit, then retry \(rid=[a-z0-9]+\)$/,
+        ],
+        [
+          'name_or_argument',
+          /^rpc error: code = AlreadyExists desc = failed to create devbox: devbox name "\{name\}" already exists \(rid=[a-z0-9]+\)$/,
+        ],
+        ['name_or_argument', /^name must be at most 63 characters$/],
+        [
+          'not_signed_in',
+          /^\{"error":\{"message":"not logged in, run `devbox login` to authenticate"\}\}$/,
+        ],
+      ],
+    },
   ],
-  ['not_signed_in', [/\b(?:Unauthenticated|PermissionDenied)\b/, /\bnot (?:logged|signed) in\b/i]],
-  [
-    'name_or_argument',
-    // Our box name is taken out of the text first, so only its own quotes can stand in between.
-    [
-      /\b(?:AlreadyExists|InvalidArgument)\b/,
-      /\bname\s*["'`]*\s*already exists\b/i,
-      /\bname must\b/i,
-    ],
-  ],
-];
-// What a whole listing doesn't say on stderr, besides DOUBT.
-const NOT_WHOLE = /partial|incomplete|could ?n[o']t|failed|error/i;
+]);
+// What stderr doesn't say beside a whole listing.
+const NOT_WHOLE =
+  /time[ds]?[ -]?out|deadline|time limit|rate.?limit|too many requests|larger than max|\bconnect|network|\bdial\b|unavailable|reset by peer|\bEOF\b|\bHCS_E_|\bE(?:CONN|TIMEDOUT|HOST|NOTFOUND|AI_AGAIN|PIPE)|cancell?ed|\bcreated\b|\bwait|\bread(?:y|iness)\b|\bssh|\bset[ -]?up\b|\bstart|\bboot|partial|incomplete|could ?n[o']t|unable|cannot|skipp|missing|failed|error|warning/i;
 
 /** The same name as the server gives the dispatch (boxName in dispatches.ts). */
 export function boxName(dispatchId) {
@@ -229,9 +230,8 @@ function run(argv, { limitMs, signal, drainMs }) {
 }
 
 /** The names of a whole listing, or null. It is a JSON array, or an object with nothing but one. */
-function listedNames(bytes, provider) {
+function listedNames(bytes, sentence) {
   let value;
-  const sentence = NO_BOXES.get(provider);
   try {
     const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
     const said = sentence !== undefined && text.startsWith(sentence);
@@ -241,9 +241,9 @@ function listedNames(bytes, provider) {
     return null;
   }
   if (value && typeof value === 'object' && !Array.isArray(value)) {
-    const fields = Object.values(value);
-    if (fields.length !== 1) return null;
-    value = fields[0];
+    const fields = Object.keys(value);
+    if (fields.length !== 1 || /error|warning/i.test(fields[0])) return null;
+    value = value[fields[0]];
   }
   if (!Array.isArray(value)) return null;
   const names = value.map((entry) => (typeof entry === 'string' ? entry : entry?.name));
@@ -252,24 +252,22 @@ function listedNames(bytes, provider) {
 
 const plain = (bytes) => stripVTControlCharacters(String(bytes ?? ''));
 
-function answerOf(kind, name, provider, call) {
+function answerOf(kind, name, known, call) {
   const unclear = (why) => ({ result: 'unclear', why });
   if (call.ended !== 'exit') return unclear(call.ended);
   if (call.code === null) return unclear('killed');
   if (call.cut && (kind === 'list' || call.code !== 0)) return unclear('output_cut');
   if (kind === 'list') {
     if (call.code !== 0) return unclear('failed');
-    const said = plain(call.stderr);
-    if (DOUBT.test(said) || NOT_WHOLE.test(said)) return unclear('not_whole');
-    const names = listedNames(call.stdout, provider);
+    if (NOT_WHOLE.test(plain(call.stderr))) return unclear('not_whole');
+    const names = listedNames(call.stdout, known?.noBoxes);
     if (!names) return unclear('not_a_list');
     return { result: 'done', ...(name && { present: names.includes(name) }), names };
   }
   if (call.code === 0) return { result: 'done' };
-  const text = plain(`${call.stderr}\n${call.stdout}`).replaceAll(name, '');
-  const why =
-    !DOUBT.test(text) &&
-    REFUSALS.find(([, patterns]) => patterns.some((pattern) => pattern.test(text)))?.[0];
+  const lines = plain(`${call.stderr}\n${call.stdout}`).split(/\r?\n/).filter(Boolean);
+  const text = lines.length === 1 ? lines[0].replaceAll(`"${name}"`, '"{name}"') : '';
+  const why = known?.refusals.find(([, whole]) => whole.test(text))?.[0];
   if (!why) return unclear('failed');
   return { result: 'refused', why, ...(kind === 'create' && { capacity: why === 'capacity' }) };
 }
@@ -312,7 +310,7 @@ export function createBoxCommands(
     if (!commands[kind]) return { result: 'done' };
     const argv = commands[kind].map((part) => part.replaceAll('{name}', name));
     const ran = await run(argv, { limitMs, signal, drainMs });
-    const answer = answerOf(kind, name, commands.provider, ran);
+    const answer = answerOf(kind, name, KNOWN.get(commands.provider), ran);
     if (answer.result !== 'done') void report(kind, answer, ran);
     return answer;
   };

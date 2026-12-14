@@ -7,6 +7,7 @@ import { BOX_RECORD_ENUMS, decideBox, newBoxRecord } from './box-state.mjs';
 
 export const BOX_RECORD_VERSION = 1;
 // Any change to these saved facts or their values needs a new version and a conversion.
+const DISPATCH = /^dp_[A-Za-z0-9_]+$/;
 const FILE = /^box-[a-f0-9]{64}\.json$/;
 const TEMP =
   /^box-[a-f0-9]{64}\.json\.[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}\.tmp$/;
@@ -110,8 +111,7 @@ export class BoxRecordError extends Error {
 }
 
 export function boxRecordPath(dir, dispatchId) {
-  if (typeof dispatchId !== 'string' || !/^dp_[A-Za-z0-9_]+$/.test(dispatchId))
-    fail('invalid_identity');
+  if (typeof dispatchId !== 'string' || !DISPATCH.test(dispatchId)) fail('invalid_identity');
   const digest = createHash('sha256').update(dispatchId).digest('hex');
   return join(resolve(dir), `box-${digest}.json`);
 }
@@ -174,7 +174,7 @@ function validateRecord(record, knownSecrets = []) {
   )
     fail('invalid_fields');
   if (
-    !/^dp_[A-Za-z0-9_]+$/.test(record.dispatchId) ||
+    !DISPATCH.test(record.dispatchId) ||
     !integer(record.claimAttempt) ||
     typeof record.provider !== 'string' ||
     !record.provider ||
@@ -443,7 +443,9 @@ export async function openBoxStore(
     ...(record && { dispatchId: record.dispatchId, boxName: record.boxName }),
   });
   const reportProblem = (file, reason, record) => {
-    if (record) known.set(file, record);
+    // A file can hold the copy of another box, which may be at work.
+    if (DISPATCH.test(record?.dispatchId) && fileFor(record.dispatchId) === file)
+      known.set(file, record);
     const problem = problemFor(file, reason, record);
     if (reported.get(file) !== reason) {
       reported.set(file, reason);
