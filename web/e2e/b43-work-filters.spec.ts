@@ -68,7 +68,8 @@ test('the epic Board keeps empty and Done epics and scopes to a chosen epic', as
     'No tickets',
   );
   await expect(done).toBeVisible();
-  await expect(done.locator('[data-epic-line="progress"]')).toContainText('10/10 · Done');
+  await expect(done.locator('[data-epic-line="progress"]')).toContainText('10/10');
+  await expect(done.locator('[data-epic-line="progress"]')).not.toContainText('· Done');
   await expectAxeClean(page, 'epic Board with Done', { include: '[data-card="epics"]' });
   await page.goto('/work?epic=STR-10');
   await expect(done).toBeVisible();
