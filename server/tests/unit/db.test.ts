@@ -41,7 +41,7 @@ describe('database client', () => {
   });
 
   it('applies every migration, and migrating again is a no-op', () => {
-    expect(expectedMigrationCount()).toBe(78); // DKT-450 box rows after DKT-582 producer lookup
+    expect(expectedMigrationCount()).toBe(79); // DKT-637 recorded check assertion time
     expect(migrationStatus(t.db)).toEqual({
       current: true,
       applied: expectedMigrationCount(),
@@ -60,6 +60,7 @@ describe('database client', () => {
       const journal = JSON.parse(readFileSync(join(source, 'meta', '_journal.json'), 'utf8')) as {
         entries: { tag: string }[];
       };
+      journal.entries.pop(); // DKT-637 check assertion time
       journal.entries.pop(); // DKT-450 worker boxes
       journal.entries.pop(); // DKT-582 producer event lookup
       journal.entries.pop(); // DKT-542 reply agent
@@ -97,6 +98,7 @@ describe('database client', () => {
       const journal = JSON.parse(readFileSync(join(source, 'meta', '_journal.json'), 'utf8')) as {
         entries: { tag: string }[];
       };
+      journal.entries.pop(); // DKT-637 check assertion time
       journal.entries.pop(); // DKT-450 worker boxes
       journal.entries.pop(); // DKT-582 producer event lookup
       journal.entries.pop(); // DKT-542 reply agent
@@ -153,6 +155,7 @@ describe('database client', () => {
     run("UPDATE dispatches SET machine_id = 'wm_test' WHERE id = 'dp_test'");
     run('DROP TABLE chat_wakes');
     run('DROP TABLE worker_boxes');
+    run('ALTER TABLE agent_checks DROP COLUMN pass_evidence_at');
     run('ALTER TABLE chats DROP COLUMN last_read_message_id');
     for (const column of [
       'runner_id',
@@ -178,10 +181,10 @@ describe('database client', () => {
     run('DROP INDEX events_producer_last_seen');
     expect(
       run(
-        'DELETE FROM __drizzle_migrations WHERE created_at IN (SELECT created_at FROM __drizzle_migrations ORDER BY created_at DESC LIMIT 9)',
+        'DELETE FROM __drizzle_migrations WHERE created_at IN (SELECT created_at FROM __drizzle_migrations ORDER BY created_at DESC LIMIT 10)',
       ).changes,
-    ).toBe(9);
-    expect(migrationStatus(t.db).applied).toBe(expectedMigrationCount() - 9);
+    ).toBe(10);
+    expect(migrationStatus(t.db).applied).toBe(expectedMigrationCount() - 10);
     migrateDb(t.db);
     expect(migrationStatus(t.db).applied).toBe(expectedMigrationCount());
     expect(

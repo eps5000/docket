@@ -74,6 +74,12 @@ function ticket(
 
 const move = (id: string, status: 'done' | 'progress' | 'canceled') =>
   d.write(OWNER_ACTOR, (w, s) => s.items.setStatus(w, { id, status, reason: 'Test move.' }));
+const completeBuildBeforeEpic = (epic: string) => {
+  const build = ticket('Synthetic completed Build work', 'done', { epic });
+  const at = d.clock.now().toISOString();
+  d.sql.prepare('UPDATE items SET closed_at = ? WHERE id = ?').run(at, build);
+  d.sql.prepare('UPDATE agent_checks SET pass_evidence_at = ? WHERE item_id = ?').run(at, epic);
+};
 const closed = (title: string, over: Parameters<typeof ticket>[2] = {}) => {
   const id = ticket(title, 'progress', over);
   move(id, 'done');
@@ -151,7 +157,7 @@ describe('Completed', () => {
 
   it('counts epic Done transitions and leaves out canceled items and imports without a Done event', () => {
     const epic = ticket('An epic', 'progress', { type: 'Epic' });
-    // DKT-151: the epic releases on itself; with nothing to report, it closes.
+    completeBuildBeforeEpic(epic);
     emptyPostmortem(d, epic);
     move(epic, 'done');
     move(ticket('Canceled', 'progress'), 'canceled');

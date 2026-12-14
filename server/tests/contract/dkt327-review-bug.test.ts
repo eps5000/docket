@@ -46,9 +46,9 @@ async function epicInReview() {
   db().prepare("UPDATE items SET status = 'review' WHERE id = ?").run(epic);
   db()
     .prepare(
-      "INSERT INTO agent_checks (id, item_id, position, text, state, evidence, added_by, created_at, updated_at) VALUES (?, ?, 0, 'Integrated journey on Dev', 'pass', 'Dev journey passed', 'fixture', ?, ?)",
+      "INSERT INTO agent_checks (id, item_id, position, text, state, evidence, pass_evidence_at, added_by, created_at, updated_at) VALUES (?, ?, 0, 'Integrated journey on Dev', 'pass', 'Dev journey passed', ?, 'fixture', ?, ?)",
     )
-    .run(`review-check-${epic}`, epic, now(), now());
+    .run(`review-check-${epic}`, epic, now(), now(), now());
   db().prepare('INSERT INTO workflow_grandfathered (epic_id) VALUES (?)').run(epic);
   db()
     .prepare(

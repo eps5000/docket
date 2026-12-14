@@ -9,6 +9,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { RELEASE_GATES, type ItemType, type Status } from '@docket/shared';
 import { releaseGates } from '../../src/domain/release.js';
+import { evaluate } from '../../src/domain/workflow/engine.js';
 import { OWNER_ACTOR } from '../../src/domain/write.js';
 import type { Actor } from '../../src/domain/write.js';
 import { legacyRelease } from '../release-helpers.js';
@@ -71,9 +72,9 @@ function startedEpic() {
   const at = d.server.runtime.clock().toISOString();
   d.sql
     .prepare(
-      "INSERT INTO agent_checks (id, item_id, position, text, state, evidence, added_by, created_at, updated_at) VALUES (?, ?, 0, 'Integrated journey on review environment', 'pass', 'Review environment journey passed', 'producer', ?, ?)",
+      "INSERT INTO agent_checks (id, item_id, position, text, state, evidence, pass_evidence_at, added_by, created_at, updated_at) VALUES (?, ?, 0, 'Integrated journey on review environment', 'pass', 'Review environment journey passed', ?, 'producer', ?, ?)",
     )
-    .run(`review-check-${epic}`, epic, at, at);
+    .run(`review-check-${epic}`, epic, at, at, at);
   return { epic, a, b, producer };
 }
 const done = (epic: string) =>
@@ -303,6 +304,11 @@ describe('Done closes the epic', () => {
       }),
     );
     decide(d, epic, 1, approveAll(epic));
-    expect(status(epic)).toBe('review');
+    expect(status(epic)).toBe('progress');
+    const next = evaluate(d.server.runtime.db, epic, d.server.runtime.clock().toISOString(), {
+      config: d.server.runtime.config,
+    });
+    expect(next.next_owner).toBe('producer');
+    expect(next.next_action).toContain(a);
   });
 });

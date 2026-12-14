@@ -20,7 +20,9 @@ import {
 } from '../model.js';
 import { obsoleteProductionSmoke } from '../production-check.js';
 import { hrRows } from '../human-review.js';
+import { openPartialExit } from '../exit-reports.js';
 import { declaredOwnerSteps } from '../owner-step-requirements.js';
+import { releaseGates } from '../release.js';
 import { definitionFor } from './definition-for.js';
 import { computeFacts, type FactSet, type PrFactSource, type TicketFactSnapshot } from './facts.js';
 import { planningOwnerWaits } from './planning-approval.js';
@@ -220,6 +222,12 @@ export function evaluate(
     const steps = currentSteps(db, itemId).filter(
       (row) => row.state !== 'done' && row.state !== 'skipped',
     );
+    const failed =
+      !facts.release_unsettled_none || !facts.midflight_reasons_set
+        ? releaseGates(db, opts.config, { id: itemId, epic_id: null, type: 'Epic' })
+        : [];
+    const unsettled = failed.find((gate) => gate.gate === 'unsettled');
+    const midflight = failed.find((gate) => gate.gate === 'midflight_unclassified');
     const undeclared = !facts.no_undecided_human_review
       ? hrRows(db, itemId).find((row) => row.state === 'declared')
       : undefined;
@@ -243,6 +251,14 @@ export function evaluate(
     state.next_owner = 'producer';
     if (facts.review_bug_closed_since_packet)
       state.next_action = `Producer: review again what changed in Build and send a new review packet for ${itemId}.`;
+    else if (unsettled) {
+      const affected = unsettled.items.flatMap((id) => {
+        const exit = openPartialExit(db, id);
+        return exit?.exit.left.map((line) => line.item ?? id) ?? [id];
+      });
+      state.next_action = `Producer: settle the known gap or partial exit affecting ${[...new Set(affected)].join(', ')} and record how it was resolved before closing ${itemId}.`;
+    } else if (midflight)
+      state.next_action = `Producer: record the mid-flight reason for ${midflight.items.join(', ')} before closing ${itemId}.`;
     else if (steps.length)
       state.next_action = `Producer: complete work steps ${steps.map((step) => `"${step.text}"`).join('; ')} for ${itemId}, and record their results.`;
     else if (undeclared)

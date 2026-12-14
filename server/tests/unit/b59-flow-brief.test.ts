@@ -70,6 +70,22 @@ function ticket(
 }
 const close = (id: string) =>
   d.write(OWNER_ACTOR, (w, s) => s.items.setStatus(w, { id, status: 'done', reason: 'Done.' }));
+const completeBuildBeforeEpic = (epic: string) => {
+  const { id: build } = d.write(OWNER_ACTOR, (w, s) =>
+    s.items.create(w, {
+      project: 'OV',
+      type: 'Task',
+      title: 'Synthetic completed Build work',
+      priority: 2,
+      status: 'planning',
+      epic,
+    }),
+  );
+  forceStatus(d, build, 'done');
+  const at = d.clock.now().toISOString();
+  d.sql.prepare('UPDATE items SET closed_at = ? WHERE id = ?').run(at, build);
+  d.sql.prepare('UPDATE agent_checks SET pass_evidence_at = ? WHERE item_id = ?').run(at, epic);
+};
 const finished = (title: string, over: Parameters<typeof ticket>[2] = {}) => {
   const id = ticket(title, 'progress', over);
   close(id);
@@ -128,8 +144,9 @@ describe('flow trends', () => {
     finished('One');
     d.clock.advance(DAY);
     finished('Two');
-    // DKT-151: the epic releases on itself; with nothing to report, it closes.
+    // Completion now requires Build work and a later evidenced review check.
     const epic = ticket('An epic', 'progress', { type: 'Epic' });
+    completeBuildBeforeEpic(epic);
     emptyPostmortem(d, epic);
     close(epic);
     const o = d.services.views.overview(d.read(), { scope: 'OV', window: '7d' });
@@ -209,6 +226,7 @@ describe('flow trends', () => {
     start();
     finished('Ticket without PR');
     const epic = ticket('Epic without PR', 'progress', { type: 'Epic' });
+    completeBuildBeforeEpic(epic);
     emptyPostmortem(d, epic);
     close(epic);
     expect(flow()).toMatchObject({ finished: 2, finished_without_merge: 1 });
