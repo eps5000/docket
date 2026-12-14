@@ -3,7 +3,7 @@ import { it } from 'node:test';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { buildMatrix, SHARDS } from '../../../.github/ci/plan.mjs';
-import { collectWith, requiredJob } from '../lib/github.mjs';
+import { collectWith, GATE_LEAF_NAMES, requiredJob } from '../lib/github.mjs';
 
 const NOW = Date.parse('2026-12-14T12:00:00Z');
 const repo = 'eps5000/docket';
@@ -52,7 +52,7 @@ function renderedJobName(block, values) {
   });
 }
 
-it('recognizes every actual required matrix job name expanded from ci.yml', () => {
+it('recognizes every actual required job name expanded from ci.yml', () => {
   const integration = jobBlock('server-integration');
   const contract = jobBlock('contract');
   const e2e = jobBlock('e2e-shard');
@@ -60,7 +60,15 @@ it('recognizes every actual required matrix job name expanded from ci.yml', () =
   const timings = Object.fromEntries(specs.map((spec) => [spec, 90]));
   const browserMatrix = buildMatrix(specs, timings, SHARDS);
   assert.equal(browserMatrix.length, SHARDS);
+  const fixedNames = Object.entries(GATE_LEAF_NAMES)
+    .filter(([id]) => !['server-integration', 'contract'].includes(id))
+    .map(([id, expected]) => {
+      const actual = renderedJobName(jobBlock(id), {});
+      assert.equal(actual, expected, `${id} matches the sync gate map`);
+      return actual;
+    });
   const names = [
+    ...fixedNames,
     ...matrixValues(integration, 'part').map((part) => renderedJobName(integration, { part })),
     ...matrixValues(contract, 'shard').map((shard) => renderedJobName(contract, { shard })),
     ...browserMatrix.map((row) => renderedJobName(e2e, row)),
