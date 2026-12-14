@@ -2438,10 +2438,7 @@ export function createSharedChangesService(deps: ServiceDeps): SharedChangesServ
         note: string | null;
         member: string | null;
       }[];
-      const declarationsByKey = new Map<
-        string,
-        { project: string; change: InFlightChange }[]
-      >();
+      const declarationsByKey = new Map<string, { project: string; change: InFlightChange }[]>();
       for (const { project_key, part_key, member, ...change } of declarations) {
         const inFlight = member === null ? change : { ...change, member };
         // The old predicate matches an exact key even when member is set, and

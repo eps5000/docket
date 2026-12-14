@@ -39,11 +39,13 @@ it('lists a production-sized registry with bounded lease and declaration reads',
   putChange.run('change-local', 'RCP-1', 'model:Part0000.member', now, now, now, 'member');
   putChange.run('change-finished', 'RCP-2', 'model:Part0000', now, now, now, null);
   putChange.run('change-global', 'GF-1', 'tool:shared-probe', now, now, now, null);
-  sql.prepare(
-    `INSERT INTO part_leases
+  sql
+    .prepare(
+      `INSERT INTO part_leases
      (id, project_key, part_key, item_id, taken_at, expires_at, created_at, updated_at)
      VALUES ('lease-local', 'RCP', 'model:Part0000', 'RCP-1', ?, ?, ?, ?)`,
-  ).run(now, '2026-11-07T11:00:00.000Z', now, now);
+    )
+    .run(now, '2026-11-07T11:00:00.000Z', now, now);
 
   const prepare = vi.spyOn(sql, 'prepare');
   const result = expectOk(await h.call('list_shared_parts', { project: 'RCP' }));
