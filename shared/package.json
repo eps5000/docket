@@ -15,9 +15,12 @@
     "dist"
   ],
   "scripts": {
+    "prebuild": "node scripts/generate-compatibility.mjs",
     "build": "tsc -p tsconfig.build.json",
     "lint": "eslint .",
+    "pretypecheck": "node scripts/generate-compatibility.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
+    "pretest": "node scripts/generate-compatibility.mjs",
     "test": "vitest run"
   },
   "devDependencies": {

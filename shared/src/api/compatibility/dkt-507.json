@@ -1,0 +1,6 @@
+{
+  "version": 1,
+  "digest": "ab81f8949c6faaef95d8080abedfd42452914fbfc83c894845532cfd789a9a3f",
+  "compatible_reason": "DKT-507 adds optional customization metadata to the Agent files list response. Older clients ignore it; newer clients can still render a response from an older server without it.",
+  "sources": ["api/agent-setup.ts"]
+}
