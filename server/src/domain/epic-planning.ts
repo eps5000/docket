@@ -236,8 +236,8 @@ export function planningStepsOf(
         .prepare(`SELECT max(note_event_seq) AS seq FROM readiness_results WHERE note_item_id = ?`)
         .get(epic.id) as { seq: number | null }
     ).seq ?? 0;
-  // Approval-form answers confirm the already checked plan. Ready-with-gaps
-  // questions are also exempt; ordinary questions and withdrawals are not.
+  // Planning-form answers confirm the already checked plan. Ordinary questions
+  // do not advance the stored planning cursor, including when withdrawn.
   const planningChange = db.sqlite
     .prepare(
       `SELECT s.last_planning_change_seq AS seq, e.type, d.name AS document_name,
@@ -254,7 +254,7 @@ export function planningStepsOf(
   const approvalAnswer =
     planningChange?.type === 'question.answered' &&
     ['approve_planning_set', 'confirm_outcomes'].includes(planningChange.form_kind ?? '');
-  // The stored cursor includes approval answers. Only when it points to one,
+  // The stored cursor includes planning-form answers. Only when it points to one,
   // look behind it for a substantive planning change since this pass. The
   // item/type/sequence index bounds the fallback to the current epic.
   const earlierChange = approvalAnswer

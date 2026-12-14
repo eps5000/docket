@@ -158,5 +158,26 @@ describe('DKT-626 checked epic question currency', () => {
       }),
     );
     expect(lastShapeChange(d.server.runtime.db, f.ticket)).toBeGreaterThan(0);
+    const prerequisite = d.write(producer, (w, s) =>
+      s.items.create(w, {
+        project: 'TST',
+        type: 'Implementation',
+        title: 'Synthetic prerequisite',
+        outcome_md: 'Another bounded result.',
+        acceptance: ['The prerequisite works.'],
+        priority: 2,
+        status: 'planning',
+      }),
+    ).id;
+    const beforeLink = lastShapeChange(d.server.runtime.db, f.ticket);
+    d.write(f.asker, (w, s) =>
+      s.links.link(w, {
+        from: prerequisite,
+        to: f.ticket,
+        type: 'blocks',
+        reason: 'The ticket needs this result.',
+      }),
+    );
+    expect(lastShapeChange(d.server.runtime.db, f.ticket)).toBeGreaterThan(beforeLink);
   });
 });
