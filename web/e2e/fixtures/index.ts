@@ -26,6 +26,7 @@ type Fixtures = {
 };
 
 export { needsYouTitle } from './needs-you-count';
+export { passNonSuccess } from './route-response';
 export const test = base.extend<Fixtures>({
   // The existing Chromium journeys assert the older server's full Needs You
   // ledger. Exercise the supported response-without-owner_actions fallback;

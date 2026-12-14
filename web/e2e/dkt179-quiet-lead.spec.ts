@@ -3,7 +3,15 @@ import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Page } from '@playwright/test';
 import type { QuietLead } from '@docket/shared';
-import { expect, expectAxeClean, setTheme, test, unlock, useSeededContainer } from './fixtures';
+import {
+  expect,
+  expectAxeClean,
+  passNonSuccess,
+  setTheme,
+  test,
+  unlock,
+  useSeededContainer,
+} from './fixtures';
 
 useSeededContainer();
 
@@ -25,6 +33,7 @@ const quietActivity = (activity: Record<string, unknown> | null) => ({
 async function fixture(page: Page) {
   await page.route(/\/api\/(work(?:\?|$)|items\/RCP-(?:1|17)(?:\?|$))/, async (route) => {
     const response = await route.fetch();
+    if (await passNonSuccess(route, response)) return;
     const data = await response.json();
     const path = new URL(route.request().url()).pathname;
     if (path === '/api/work') {
