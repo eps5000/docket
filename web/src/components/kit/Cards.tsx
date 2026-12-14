@@ -432,8 +432,13 @@ export function EpicCard({
           <span className="mono muted">{epic.id}</span>
           {total > 0 && <StatusBar counts={by_status} label={`${done} of ${total} done`} mini />}
           <span>
-            {total > 0 ? `${done}/${total}` : 'No tickets'} ·{' '}
-            {releaseWait && total > 0 && done === total ? 'Built' : STATUS_LABELS[epic.status]}
+            {total > 0 ? `${done}/${total}` : 'No tickets'}
+            {!epic.headline && (
+              <>
+                {' · '}
+                {releaseWait && total > 0 && done === total ? 'Built' : STATUS_LABELS[epic.status]}
+              </>
+            )}
           </span>
         </span>
         {epic.headline ? (

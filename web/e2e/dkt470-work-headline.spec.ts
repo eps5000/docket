@@ -47,9 +47,13 @@ test('Start planning changes the same epic sentence on its page, Board and List'
     const tile = column.locator(`a.epiccard[href="/items/${id}?tab=map"]`);
     await expect(tile.locator('[data-epic-headline]')).toContainText(headline!.verdict_word);
     await expect(tile.locator('[data-epic-sentence]')).toHaveText(expectedSentence);
-    await expect(tile.locator('[data-epic-line="progress"] > span').last()).toHaveText('No tickets');
+    await expect(tile.locator('[data-epic-line="progress"] > span').last()).toHaveText(
+      'No tickets',
+    );
     expect(
-      await tile.locator('.epiccard-title .et').evaluate((element) => getComputedStyle(element).whiteSpace),
+      await tile
+        .locator('.epiccard-title .et')
+        .evaluate((element) => getComputedStyle(element).whiteSpace),
     ).toBe('nowrap');
     await tile.scrollIntoViewIfNeeded();
     const tileBounds = await tile.boundingBox();

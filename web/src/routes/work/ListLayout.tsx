@@ -41,7 +41,7 @@ function attentionText(rollup: EpicRollup | undefined, epicWaits = 0): string {
     epicWaits && `Waits on ${epicWaits} ${epicWaits === 1 ? 'epic' : 'epics'}`,
     rollup?.stalled && 'Stalled',
   ].filter(Boolean);
-  return parts.length ? parts.join(' · ') : 'Nothing';
+  return parts.length ? parts.join(' · ') : 'Nothing for you';
 }
 
 /** The owner-facing Work list is an epic table; ticket detail remains on epic pages. */
@@ -54,13 +54,13 @@ export function EpicListLayout({
 }) {
   return (
     <div className="card" style={{ overflow: 'auto' }} data-layout="list">
-      <table aria-label="Epics">
+      <table aria-label="Epics" className="epic-list-table">
         <thead>
           <tr>
             <th scope="col">Epic</th>
             <th scope="col">Status</th>
             <th scope="col">Tickets</th>
-            <th scope="col">Headline</th>
+            <th scope="col">Where it stands</th>
             <th scope="col">Producer</th>
           </tr>
         </thead>
