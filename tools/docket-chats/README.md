@@ -47,6 +47,10 @@ Project custom ACP agents are added in Settings > Chats. Docket saves their nons
 
 The production runner is installed after the owner's production Update. Agents start a separate dev runner for the epic release review; this ticket's fake-ACP tests do not run a real chat.
 
+## Requested workers
+
+A reviewer, verifier, planner or investigator that a producer requested works in `<workersFolder>/<dispatch ID>`, detached at the commit to review or at the latest main. Its run credential is in `<home>/run-resume`, apart from the producer's own on the same PC. Reviewers, verifiers and investigators get the agent's read-only mode where it offers one, with the rules of `read` access; another agent may run commands in its folder but not edit. At the end a folder without changes or own commits is removed. Any other is kept, and the log names its dispatch.
+
 ## SSH worker machines
 
 Remote Windows SSH hosts are held until private folder ACL enforcement is available; the adapter refuses to copy bridge credentials there. This does not affect a Windows runner connecting to a Linux SSH host.
@@ -55,7 +59,7 @@ An SSH machine uses an alias from the owner's OpenSSH config and an absolute rem
 
 For each dispatch, the SSH adapter clones or resumes that project's repository under the remote work folder and fetches the dispatch's main branch before starting the worker branch. It runs the ACP process over `ssh -T` stdio. The adapter copies the installed Docket bridge into a private dispatch folder, starts a loopback proxy there, and opens an SSH reverse forward to a gateway bound to `127.0.0.1` on this PC. The proxy requires a separate private URL key and adds the dispatch gateway key. Its URL stays stable across park and wake so the bridge can recover the saved run credential. The gateway accepts only that key and forwards only `/mcp` and `/agent/changes/wait`; Docket continues to check the worker's run credential. At dispatch end the gateway key is revoked, the tunnel closes, and the remote private folder, including its credential, is removed when the host is reachable. Docket's listening address and Host and Origin allowlists do not change.
 
-The remote worktree remains for resume and for DKT-449's guarded cleanup. DKT-451 supplies per-agent remote sign-in and GitHub credential handoff; this adapter assumes the SSH host already has the access it needs. A machine that becomes unreachable is reported as a dead process; Docket's two-minute supervision grace and lost-worker takeover rules decide when its slot is released.
+The remote worktree remains for resume and for DKT-449's guarded cleanup, also that of a requested worker (DKT-531). DKT-451 supplies per-agent remote sign-in and GitHub credential handoff; this adapter assumes the SSH host already has the access it needs. A machine that becomes unreachable is reported as a dead process; Docket's two-minute supervision grace and lost-worker takeover rules decide when its slot is released.
 
 If the host is unreachable when a dispatch ends, its private folder cannot be removed and the ended dispatch is not retained for a later sweep. The gateway key is revoked, so its saved credential cannot reach Docket through that dispatch; remove the folder manually after the host returns until a durable cleanup ledger is available.
 

@@ -2209,6 +2209,58 @@ test('a successful wake clears a prior failed wake report', async (t) => {
   );
 });
 
+test('a close during claim_lead leaves the claimed run ID on disk', async (t) => {
+  const h = await harness(t, { pauseStage: 'claim_lead' });
+  const starting = h.loop.dispatchOnce().catch(() => {});
+  await waitFor(() => h.stageReached() === 'claim_lead', 'claim_lead');
+  const closing = h.loop.close();
+  h.unblockStage();
+  await Promise.all([starting, closing]);
+  const saved = JSON.parse(await readFile(join(h.root, 'workers', 'state.json'), 'utf8'));
+  assert.equal(saved.claims[0].runId, 'run_test');
+});
+
+for (const [what, refuse] of [
+  ['parked', (h) => h.failParkReport()],
+  ['wake-failure', (h) => h.rejectNextParkReport(400)],
+]) {
+  test(`a ${what} report is not retried while the worker is starting`, async (t) => {
+    const h = await harness(t, { backgroundStarts: true });
+    await h.loop.dispatchOnce();
+    h.setRunState('parked');
+    if (what === 'parked') refuse(h);
+    await h.loop.heartbeat();
+    const prepare = h.config.machines.local.prepare;
+    if (what === 'wake-failure') {
+      h.config.machines.local.prepare = () => Promise.reject(new Error('offline'));
+      refuse(h);
+      h.wake();
+      await h.loop.heartbeat();
+      await waitFor(() => h.logs.includes('worker wake failed'), 'failed wake');
+    }
+    let release;
+    const gate = new Promise((done) => (release = done));
+    let preparing = false;
+    h.config.machines.local.prepare = async (args) => {
+      preparing = true;
+      await gate;
+      return prepare(args);
+    };
+    refuse(h);
+    h.wake();
+    await h.loop.heartbeat();
+    await waitFor(() => preparing, 'second start');
+    const reports = () =>
+      h.calls.filter((call) => call.path.endsWith('/state') && call.body.state === 'parked').length;
+    const before = reports();
+    assert.ok(before > 1, 'no report was left to retry');
+    await h.loop.heartbeat();
+    assert.equal(reports(), before);
+    release();
+    await h.loop.waitForStarts();
+  });
+}
+
 test('a worker start failure reason fits the server limit', async (t) => {
   const h = await harness(t);
   h.config.machines.local.prepare = async () => {

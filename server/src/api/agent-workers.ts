@@ -38,6 +38,12 @@ const session = z.strictObject({
   acp_session_id: z.string().min(1).max(256),
   mcp_session_id: z.string().max(128).nullable().optional(),
   run_id: z.string().nullable().optional(),
+  agent_label: z.string().min(1).max(100).optional(),
+  workspace: z.strictObject({ path: z.string().min(1).max(1000) }).optional(),
+  resume_token_digest: z
+    .string()
+    .regex(/^[a-f0-9]{64}$/)
+    .optional(),
 });
 const end = z.strictObject({
   idempotency_key: replayKey,
@@ -131,6 +137,8 @@ function lease(c: Context): string {
     throw new ToolError('forbidden', 'A current dispatch lease is required.');
   return value;
 }
+/** DKT-531: an older runner can't bind a requested worker's run, so it is never offered one. */
+const bindsRuns = (c: Context) => c.req.header('x-docket-runner-can') === 'requested-workers';
 function write<T>(
   runtime: Runtime,
   operation: string,
@@ -164,7 +172,7 @@ export function agentWorkersRoutes(app: Hono, runtime: Runtime): void {
       const parsed = waitQuery.safeParse(c.req.query());
       if (!parsed.success)
         throw validationError(`${c.req.method} ${c.req.path}`, waitQuery, parsed.error);
-      return dispatchesService.wait(r());
+      return dispatchesService.wait(r(), bindsRuns(c));
     }),
   );
   app.post('/agent/dispatches/:id/claim', (c) =>
@@ -182,6 +190,7 @@ export function agentWorkersRoutes(app: Hono, runtime: Runtime): void {
             input.runner_id,
             input.idempotency_key,
             runtime.config.hostReceiptKey!,
+            bindsRuns(c),
           ),
       );
     }),
@@ -263,7 +272,16 @@ export function agentWorkersRoutes(app: Hono, runtime: Runtime): void {
           lease_proof: proof(token),
           payload_hash: proof(JSON.stringify(input)),
         },
-        (w) => dispatchesService.session(w, dispatchId, token, input),
+        (w) =>
+          dispatchesService.session(w, dispatchId, token, input, {
+            config: runtime.config,
+            live: (sessionId) => {
+              const found = runtime.mcp.session(sessionId);
+              return (
+                found && { client: found.client, stream_open: runtime.mcp.hasStream(sessionId) }
+              );
+            },
+          }),
         input.idempotency_key,
       );
     }),
