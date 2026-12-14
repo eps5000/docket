@@ -12,15 +12,15 @@ ENV PNPM_HOME=/pnpm \
 RUN npm install --global --no-fund --no-audit pnpm@9.15.0
 WORKDIR /src
 
-# Manifests first, so the dependency layer is cached until they change.
+# The root postinstall computes the API digest, so its complete source closure
+# and ledger must be present before install. The generator itself uses TypeScript.
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json ./
-COPY shared/package.json shared/
+COPY shared/ shared/
 COPY server/package.json server/
 COPY web/package.json web/
 RUN --mount=type=cache,id=pnpm-store,target=/pnpm/store \
     pnpm install --frozen-lockfile --store-dir /pnpm/store
 
-COPY shared/ shared/
 COPY server/ server/
 COPY web/ web/
 # The Help articles and the Workflow notes starter, bundled into the web build

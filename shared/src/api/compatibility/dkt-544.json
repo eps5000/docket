@@ -1,0 +1,5 @@
+{
+  "version": 1,
+  "compatible_reason": "DKT-544 adds optional state and answer fields to chat record cards. Older clients ignore them; newer clients can still read cards from an older server.",
+  "sources": ["api/chats.ts"]
+}
