@@ -33,7 +33,13 @@ const ask = (by: Actor, id: string, text: string, more: Partial<In<'ask_owner'>>
   d.clock.advance(minutes(1));
   return (
     d.write(by, (w, s) =>
-      s.messages.askOwner(w, { id, ...askForm(text), run_id: by.run_id!, ...more }),
+      s.messages.askOwner(w, {
+        id,
+        ...askForm(text),
+        reach: id === 'RCP-1' ? 'epic' : 'ticket',
+        run_id: by.run_id!,
+        ...more,
+      }),
     ) as { question_id: string }
   ).question_id;
 };
@@ -57,6 +63,16 @@ const row = (id: string) =>
     'SELECT * FROM questions WHERE id = ?',
     id,
   );
+/**
+ * Gives the recommended option the name of the built-in answer, as a question can
+ * have that was asked before DKT-647 reserved it.
+ */
+const nameFirstOption = (id: string) =>
+  d.sql
+    .prepare(
+      'UPDATE questions SET form = replace(form, \'"Per serving"\', \'"None of these"\') WHERE id = ?',
+    )
+    .run(id);
 const texts = (s: QuestionSet) => s.questions.map((q) => q.text);
 
 describe('the set', () => {
@@ -99,7 +115,7 @@ describe('the set', () => {
       needed_reason: null,
       asked_by: 'claude',
       asker_gone: false,
-      reach: null,
+      reach: 'ticket',
       rule: null,
       waits_for: null,
       answer: null,
@@ -210,15 +226,9 @@ describe('None of these', () => {
     }
   });
 
-  /** A question whose first option, the recommended one, has the name of the built-in answer. */
-  const named = (question: string) => {
-    const { options } = askForm(question);
-    return { options: [{ ...options[0]!, label: 'None of these' }, options[1]!] };
-  };
-
   it('is not the agent’s own option of that name', () => {
-    const question = 'Which meals does the plan repeat?';
-    const id = ask(lead, 'RCP-17', question, named(question));
+    const id = ask(lead, 'RCP-17', 'Which meals does the plan repeat?');
+    nameFirstOption(id);
     const picked = save(id, { option: 'None of these' });
     const choice = { option: 'None of these', recommended: true, note: null };
     const text = 'Chose: None of these (the recommended option)';
@@ -330,10 +340,8 @@ const askPermission = (approve: string, more: Partial<In<'ask_owner'>> = {}) => 
 const grants = () => d.rows<{ operation: string }>('SELECT * FROM owner_grants');
 
 it('the built-in “None of these” never grants, also when the option that does has that name', () => {
-  const { options } = askForm('May I merge it?');
-  const { id, grant } = askPermission('None of these', {
-    options: [{ ...options[0]!, label: 'None of these' }, options[1]!],
-  });
+  const { id, grant } = askPermission('Per serving');
+  nameFirstOption(id);
   for (const more of [{}, { grant }, { text: 'Not now.' }])
     expect(
       d.fails(

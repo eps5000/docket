@@ -7,8 +7,9 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { GapsRefusal } from '../../src/domain/epic-readiness.js';
+import { storeQuestion } from '../../src/domain/questions/store.js';
 import { openScopeQuestion } from '../../src/domain/workflow/scope.js';
-import { OWNER_ACTOR } from '../../src/domain/write.js';
+import { OWNER_ACTOR, type WriteContext } from '../../src/domain/write.js';
 import { declareNone, startDomain, type Domain } from '../us1-helpers.js';
 
 const SRC = join(import.meta.dirname, '../../src');
@@ -64,6 +65,35 @@ describe('a question Docket asks', () => {
     expect(question.form).toContain('"ready_with_gaps"');
     expect(question.reach).toBe('ticket');
   });
+});
+
+it('Docket’s own question without a reach, or stored as an agent’s, is not stored', () => {
+  const d = startDomain();
+  const question = {
+    id: 'q_synthetic',
+    item_id: 'RCP-1',
+    text: 'Should it be added?',
+    asked_by: 'Docket',
+    form: JSON.stringify({
+      context: 'c',
+      why_it_matters: 'w',
+      options: [],
+      recommendation_reason: 'r',
+      details: null,
+      scope_decision: { ticket_id: 'RCP-16', reasons: ['letter'] },
+    }),
+  };
+  try {
+    for (const store of [
+      // @ts-expect-error: the types ask for a reach too.
+      (w: WriteContext) => storeQuestion(w, 'docket', { ...question, reach: null }),
+      (w: WriteContext) => storeQuestion(w, 'agent', { ...question, reach: 'epic' }),
+    ])
+      expect(() => d.write(OWNER_ACTOR, store)).toThrow('A scope question');
+    expect(d.rows('SELECT id FROM questions WHERE id = ?', question.id)).toEqual([]);
+  } finally {
+    d.cleanup();
+  }
 });
 
 it('one function stores a question, and it asks for the reach', () => {

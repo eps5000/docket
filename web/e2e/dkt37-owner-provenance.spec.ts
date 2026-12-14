@@ -116,7 +116,9 @@ test('owner reviews a source-pinned grant and sees delivery pending without clai
     expect(asked.isError, asked.text).toBe(false);
     await page.goto('/items/RCP-17');
     const banner = page.locator('[data-banner="question"]');
-    await expect(banner).toContainText('Uncovered choice: Which provider handles the transfer');
+    await expect(banner).toContainText('Which provider should handle the transfer?');
+    // The old plain gap is accepted and ignored (DKT-647).
+    await expect(banner).not.toContainText('Uncovered choice');
     await expectAxeClean(page, 'typed question banner', { include: '[data-banner="question"]' });
     await banner.getByRole('button', { name: /^Answer/ }).focus();
     await page.keyboard.press('Enter');

@@ -198,14 +198,20 @@ describe.each([
   });
 
   describe('the old plain gap', () => {
-    it.each([
-      ['as today', PLAIN_GAP],
-      ['with fields nobody reads', { kind: 'non_action', anything: 1 }],
-    ])('is accepted and ignored %s', async (_what, gap) => {
+    it('is accepted and ignored', async () => {
       await start(several);
-      const question = await stored(TICKET, { reach: 'ticket', gap });
+      const question = await stored(TICKET, { reach: 'ticket', gap: PLAIN_GAP });
       expect(JSON.parse(String(question.form))).not.toHaveProperty('gap');
       expect(JSON.parse(String(question.form))).toMatchObject({ context: FORM.context });
+    });
+
+    it('is still refused when it names a protected operation', async () => {
+      await start(several);
+      await refused(
+        TICKET,
+        { reach: 'ticket', gap: { ...PLAIN_GAP, category: 'protected_operation' } },
+        'gap.category',
+      );
     });
 
     it('makes no second question of the same one', async () => {
@@ -261,6 +267,21 @@ describe('with several questions on', () => {
     expect(message.includes('"ticket"')).toBe(id === TICKET);
   });
 
+  it('a permission or planning request without a reach is told the one it can have', async () => {
+    await start(true);
+    const gap = {
+      kind: 'action',
+      operation: 'merge',
+      target: 'synthetic-pr-17',
+      environment: 'github',
+      role: 'agent',
+      uncovered_field: 'exact_grant',
+    };
+    const message = await refused(TICKET, { gap }, 'reach');
+    expect(message).toContain('set reach to "ticket"');
+    expect(message).not.toContain('"project"');
+  });
+
   describe('what it waits for', () => {
     const waiting = (can_wait: string) => ({ reach: 'epic', can_wait });
 
@@ -289,7 +310,7 @@ describe('with several questions on', () => {
 
     it.each([
       ['a ticket of another epic', TICKET, PLANNED_TICKET, 'another epic'],
-      ['a ticket without an epic', TICKET, ALONE, 'another epic'],
+      ['a ticket without an epic', TICKET, ALONE, 'no epic'],
       ['the ticket it is on', TICKET, TICKET, 'leave can_wait out'],
       ['an epic', TICKET, EPIC, 'is an epic'],
       ['a finished ticket', TICKET, 'RCP-11', 'done'],

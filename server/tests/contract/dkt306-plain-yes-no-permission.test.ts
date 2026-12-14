@@ -103,10 +103,6 @@ describe.each([
     ['as a rule for the project', { reach: 'project', rule: RULE }],
     ['as a rule for every project', { reach: 'all', rule: RULE }],
     ['with the old plain gap', { reach: 'ticket', gap: PLAIN_GAP }],
-    [
-      'with the action written in a plain gap',
-      { reach: 'ticket', gap: { ...PLAIN_GAP, ...ACTION, uncovered_field: 'exact_grant' } },
-    ],
     ['as a permission without its limits', { reach: 'ticket', gap: ACTION_GAP }],
   ])('asked %s', (_how, fields) => {
     it('a yes leaves the action refused', async () => {
@@ -128,10 +124,6 @@ describe.each([
   it.each<[string, () => Json]>([
     ['no gap', () => ({})],
     ['the old plain gap', () => ({ gap: PLAIN_GAP })],
-    [
-      'an action written in a plain gap',
-      () => ({ gap: { ...PLAIN_GAP, ...ACTION, uncovered_field: 'exact_grant' } }),
-    ],
     ['a gap for another target', () => ({ gap: { ...ACTION_GAP, target: 'host:recipes-new' } })],
   ])('limits with %s are refused, and nothing is asked', async (_what, gap) => {
     await start(several);
@@ -147,6 +139,11 @@ describe.each([
     ['an action gap that misses a field', { gap: { ...ACTION_GAP, environment: undefined } }],
     ['an action gap with a wildcard', { gap: { ...ACTION_GAP, target: '*' } }],
     ['a gap without its kind', { gap: ACTION }],
+    ['an action written in a plain gap', { gap: { ...PLAIN_GAP, ...ACTION } }],
+    [
+      'a plain gap for a protected operation',
+      { gap: { ...PLAIN_GAP, category: 'protected_operation' } },
+    ],
   ])('%s is refused', async (_what, fields) => {
     await start(several);
     expectToolError(await ask({ reach: 'ticket', ...fields }), 'validation');
@@ -156,15 +153,19 @@ describe.each([
     ['epic', {}],
     ['project', { rule: RULE }],
     ['all', { rule: RULE }],
-  ])('a permission with a reach of %s is refused: it hides a rule', async (reach, fields) => {
-    await start(several);
-    const error = expectToolError(
-      await ask({ reach, ...fields, gap: ACTION_GAP, proposed_grant: proposal() }),
-      'validation',
-    );
-    expect(error.message).toContain('"ticket"');
-    expect(error.message).toContain('question of its own');
-  });
+    ['ticket', { rule: RULE }],
+  ])(
+    'a permission with a reach of %s and %j is refused: it hides a rule',
+    async (reach, fields) => {
+      await start(several);
+      const error = expectToolError(
+        await ask({ reach, ...fields, gap: ACTION_GAP, proposed_grant: proposal() }),
+        'validation',
+      );
+      expect(error.message).toContain('"ticket"');
+      expect(error.message).toContain('question of its own');
+    },
+  );
 
   it.each<[string, Json]>([
     ['the other option', { option: 'No, keep it' }],
@@ -212,6 +213,14 @@ describe('an open question and a permission the owner gave before', () => {
     const id = await asked({ reach: 'ticket', gap: ACTION_GAP, proposed_grant: proposal() });
     expect((await answer(id, { option: APPROVE, grant: grant() })).status).toBe(200);
     expectOk(await h.call('get_item', { id: TICKET, run_id }));
+    // RCP-22 can't start yet, so a question for it really waits.
+    expectOk(
+      await h.call('link_items', {
+        from: 'RCP-29',
+        to: 'RCP-22',
+        type: 'blocks',
+      }),
+    );
   }
   /** Asking for the same action again says whether the grant covers it. */
   const covered = () => ask({ reach: 'ticket', gap: ACTION_GAP });
