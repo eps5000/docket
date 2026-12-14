@@ -1,6 +1,7 @@
 /** DKT-530: provider health, next-machine placement, fair waits and $0 refusals through the host API. */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { runDispatcherPass } from '../../src/domain/dispatcher.js';
+import { NON_READY_LOSS_WAKE_SQL, runDispatcherPass } from '../../src/domain/dispatcher.js';
+import { BOX_PROVIDERS_SQL, OPEN_TRIAL_SQL } from '../../src/domain/provider-health.js';
 import { OWNER_ACTOR } from '../../src/domain/write.js';
 import { createRuntime } from '../../src/runtime.js';
 import { insertItem, insertProject } from '../helpers.js';
@@ -257,47 +258,41 @@ beforeEach(() => {
 afterEach(async () => s.cleanup());
 
 const stopped = ['claim:2', 'claim:3', 'claim:4', 'create_fail:2', 'refuse:3', 'setup_fail:4'];
-const setup4 = { health: 'not_working', message: 'Setup failed on 4' } as const;
-/** Tickets 2 to 7 wait in that order for one box machine. `next` is the one a runner gets. */
-const sequences: {
-  name: string;
-  steps: string[];
-  health: 'working' | 'paused' | 'not_working';
-  message?: string;
-  next: number | null;
-}[] = [
-  { name: 'nothing happened', steps: [], health: 'working', next: 2 },
+const setup4 = 'not_working: Setup failed on 4';
+/**
+ * Tickets 2 to 7 wait in that order for one box machine. `shows` is the provider's
+ * health and message; `next` is the ticket a runner gets.
+ */
+const sequences: { name: string; steps: string[]; shows: string; next: number | null }[] = [
+  { name: 'nothing happened', steps: [], shows: 'working', next: 2 },
   {
     name: 'one failed create pauses the provider',
     steps: ['claim:2', 'create_fail:2'],
-    health: 'paused',
-    message: 'Create failed on 2',
+    shows: 'paused: Create failed on 2',
     next: null,
   },
   {
     name: 'just before ten minutes after a refusal',
     steps: ['claim:2', 'refuse:2', 'after:9.99'],
-    health: 'paused',
-    message: 'No capacity for 2',
+    shows: 'paused: No capacity for 2',
     next: null,
   },
   {
     name: 'ten minutes after a refusal, the refused one keeps its place',
     steps: ['claim:2', 'refuse:2', 'after:10'],
-    health: 'working',
+    shows: 'working',
     next: 2,
   },
   {
     name: 'ten minutes after a failed start, the new try queues behind the others',
     steps: ['claim:2', 'setup_fail:2', 'after:10'],
-    health: 'working',
+    shows: 'working',
     next: 3,
   },
   {
     name: 'another worker working does not end the pause after a refusal',
     steps: ['claim:2', 'claim:3', 'refuse:2', 'work:3'],
-    health: 'paused',
-    message: 'No capacity for 2',
+    shows: 'paused: No capacity for 2',
     next: null,
   },
   {
@@ -306,108 +301,103 @@ const sequences: {
       ...['claim:2', 'claim:3', 'claim:4', 'claim:5'],
       ...['create_fail:2', 'refuse:3', 'work:4', 'setup_fail:5', 'after:10'],
     ],
-    health: 'working',
+    shows: 'working',
     next: 3,
   },
   {
     name: 'a failed create, a refusal and a failed setup in a row stop it',
     steps: stopped,
-    ...setup4,
+    shows: setup4,
     next: null,
   },
   {
     name: 'a runner heartbeat does not clear it',
     steps: [...stopped, 'heartbeat'],
-    ...setup4,
+    shows: setup4,
     next: null,
   },
   {
     name: 'it outlasts the ten-minute pause',
     steps: [...stopped, 'after:10', 'heartbeat', 'after:14.99'],
-    ...setup4,
+    shows: setup4,
     next: null,
   },
   {
     name: 'after fifteen minutes the oldest waiting dispatch is the trial',
     steps: [...stopped, 'after:15'],
-    ...setup4,
+    shows: setup4,
     next: 3,
   },
   {
     name: 'nobody else starts while the trial runs',
     steps: [...stopped, 'after:15', 'claim:3'],
-    ...setup4,
+    shows: setup4,
     next: null,
   },
   {
     name: 'a trial whose box is already deleted blocks the others until it ends',
     steps: [...stopped, 'after:15', 'claim:3', 'box_gone:3'],
-    ...setup4,
+    shows: setup4,
     next: null,
   },
   {
     name: 'a failed trial restarts the fifteen minutes',
     steps: [...stopped, 'after:15', 'claim:3', 'refuse:3', 'after:14.99'],
-    health: 'not_working',
-    message: 'No capacity for 3',
+    shows: 'not_working: No capacity for 3',
     next: null,
   },
   {
     name: 'the next trial comes fifteen minutes after the failed one',
     steps: [...stopped, 'after:15', 'claim:3', 'refuse:3', 'after:15'],
-    health: 'not_working',
-    message: 'No capacity for 3',
+    shows: 'not_working: No capacity for 3',
     next: 3,
   },
   {
     name: 'a trial that worked clears it',
     steps: [...stopped, 'after:15', 'claim:3', 'work:3'],
-    health: 'working',
+    shows: 'working',
     next: 5,
   },
   {
     name: 'an interrupted trial lets the next one try',
     steps: [...stopped, 'after:15', 'claim:3', 'end:3:interrupted'],
-    ...setup4,
+    shows: setup4,
     next: 5,
   },
   {
     name: 'a trial that parked before it worked lets the next one try',
     steps: [...stopped, 'after:15', 'claim:3', 'state:3:parked'],
-    ...setup4,
+    shows: setup4,
     next: 5,
   },
   {
     name: 'an owner edit clears it at once',
     steps: [...stopped, 'edit'],
-    health: 'working',
+    shows: 'working',
     next: 3,
   },
   {
     name: 'an owner edit resets the count',
     steps: ['claim:2', 'claim:3', 'claim:4', 'refuse:2', 'refuse:3', 'edit', 'refuse:4'],
-    health: 'paused',
-    message: 'No capacity for 4',
+    shows: 'paused: No capacity for 4',
     next: null,
   },
   {
     name: 'an earlier start that works clears it, but the ten-minute pause stays',
     steps: ['claim:5', ...stopped, 'work:5'],
-    health: 'paused',
-    message: 'Setup failed on 4',
+    shows: 'paused: Setup failed on 4',
     next: null,
   },
   {
     name: 'an earlier start that fails later restarts the fifteen minutes',
     steps: ['claim:5', ...stopped, 'after:8', 'setup_fail:5', 'after:14.99'],
-    health: 'not_working',
-    message: 'Setup failed on 5',
+    shows: 'not_working: Setup failed on 5',
     next: null,
   },
   {
     name: 'an earlier start still open does not keep the trial back',
     steps: ['claim:5', ...stopped, 'after:15'],
-    ...setup4,
+    shows: setup4,
     next: 3,
   },
   {
@@ -416,8 +406,7 @@ const sequences: {
       ...['claim:2', 'claim:3', 'claim:4', 'work:4'],
       ...['refuse:2', 'refuse:3', 'restore_fail:4'],
     ],
-    health: 'not_working',
-    message: 'Restore failed on 4',
+    shows: 'not_working: Restore failed on 4',
     next: null,
   },
   {
@@ -426,8 +415,7 @@ const sequences: {
       ...['claim:2', 'claim:3', 'claim:4', 'claim:5', 'work:5'],
       ...['refuse:2', 'refuse:3', 'end:5:failed'],
     ],
-    health: 'paused',
-    message: 'No capacity for 3',
+    shows: 'paused: No capacity for 3',
     next: null,
   },
   {
@@ -436,8 +424,7 @@ const sequences: {
       ...['claim:5', 'work:5', 'state:5:waiting', 'claim:2', 'claim:3', 'claim:4'],
       ...['refuse:2', 'refuse:3', 'state:5:working', 'refuse:4'],
     ],
-    health: 'not_working',
-    message: 'No capacity for 4',
+    shows: 'not_working: No capacity for 4',
     next: null,
   },
   {
@@ -446,21 +433,20 @@ const sequences: {
       ...['claim:2', 'claim:3', 'claim:4', 'claim:5', 'claim:6'],
       ...['refuse:2', 'refuse:3', 'end:4:interrupted', 'end:5:ended', 'refuse:6'],
     ],
-    health: 'not_working',
-    message: 'No capacity for 6',
+    shows: 'not_working: No capacity for 6',
     next: null,
   },
 ];
 
 describe('DKT-530 provider health', () => {
-  it.each(sequences)('$name', async ({ steps, health: state, message, next: who }) => {
+  it.each(sequences)('$name', async ({ steps, shows, next: who }) => {
     noLocal();
     machine('box', 'box', 0);
     queue(2, 3, 4, 5, 6, 7);
     await step(...steps);
     const shown = await shownMachine();
-    expect(shown?.health?.state).toBe(state);
-    expect(shown?.health?.message ?? null).toBe(message ?? null);
+    const { state, message } = shown!.health!;
+    expect(message === null ? state : `${state}: ${message}`).toBe(shows);
     // The runner's own observation stays its own fact.
     expect(shown?.state).toBe('ready');
     for (let poll = 0; poll < 3; poll++)
@@ -628,6 +614,26 @@ describe('DKT-530 next free machine', () => {
     },
   );
 
+  it.each([
+    { name: 'fails there too', steps: ['setup_fail:2'] },
+    { name: 'works there and fails later', steps: ['work:2', 'end:2:failed'] },
+  ])('after a second try on SSH $name, the normal machine order applies', async ({ steps }) => {
+    noLocal();
+    machine('box', 'box', 0);
+    machine('ssh', 'ssh', 1);
+    queue(2);
+    await step('claim:2', 'refuse:2');
+    expect((await next())?.machine_id).toBe('wm_ssh');
+    s.clock.advance(11 * MINUTE);
+    await step('claim:2', ...steps);
+    expect((await next())?.machine_id).toBe('wm_box');
+    // Only the box's refusal is the provider's failure.
+    expect((await health())?.state).toBe('working');
+    expect(sql().prepare('SELECT failures FROM worker_provider_health').get()).toEqual({
+      failures: 1,
+    });
+  });
+
   it('a waiting dispatch keeps its worker slot, not its machine slot', async () => {
     noLocal();
     machine('box', 'box', 0);
@@ -670,6 +676,21 @@ describe('DKT-530 next free machine', () => {
     }
     expect((await next())?.item_id).toBe('RCP-2');
   });
+});
+
+it('DKT-530 reads provider health through indexes, never through events', () => {
+  for (const [query, params] of [
+    [BOX_PROVIDERS_SQL, []],
+    [OPEN_TRIAL_SQL, [now(), 'fake']],
+    [NON_READY_LOSS_WAKE_SQL, []],
+  ] as const) {
+    const plan = (
+      sql()
+        .prepare(`EXPLAIN QUERY PLAN ${query}`)
+        .all(...params) as { detail: string }[]
+    ).map((row) => row.detail);
+    expect(plan.filter((row) => /\bSCAN (?:d|e|b|own|other|r)\b/.test(row))).toEqual([]);
+  }
 });
 
 describe('DKT-530 refusals cost nothing', () => {
@@ -759,6 +780,16 @@ describe('DKT-530 lost worker message', () => {
       name: 'an unbound loss, then a failed and a stale takeover',
       seed: [unboundLoss, failedTakeover, staleTakeover],
       flagged: true,
+    },
+    {
+      name: 'its takeover claimed the ticket but failed before it was bound',
+      seed: [boundLoss, failedTakeover, () => run('run_take', 'interrupted', 'dp_failed')],
+      flagged: true,
+    },
+    {
+      name: 'its failed takeover still holds the claim',
+      seed: [boundLoss, failedTakeover, () => run('run_take', 'open', 'dp_failed')],
+      flagged: false,
     },
     {
       name: 'its takeover works',

@@ -36,7 +36,8 @@ function boxHours(row: BoxRow, now: string, minimum: boolean): number {
   const hours = row.ended_at
     ? (row.hours ?? 0)
     : Math.max(0, Date.parse(now) - Date.parse(row.started_at ?? row.reserved_at)) / 3_600_000;
-  return minimum ? Math.max(1, hours) : hours;
+  // DKT-530: a closed row without hours is a box the provider never made.
+  return minimum && !(row.ended_at && hours === 0) ? Math.max(1, hours) : hours;
 }
 
 function boxHoursForDisplay(row: BoxRow, now: string): number {

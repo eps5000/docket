@@ -2942,6 +2942,11 @@ export const dispatches = sqliteTable(
     state_observed_at: text('state_observed_at'),
     box_state: text('box_state'),
     box_observed_at: text('box_observed_at'),
+    /** DKT-530: a start that has neither worked nor ended yet. */
+    start_open: integer('start_open', { mode: 'boolean' }).notNull().default(false),
+    /** DKT-530: failed starts in a row since a box failed this ticket, and the last one's machine. */
+    box_failures: integer('box_failures').notNull().default(0),
+    failed_machine_id: text('failed_machine_id'),
     version: version(),
     updated_at: text('updated_at').notNull(),
   },
@@ -2950,6 +2955,7 @@ export const dispatches = sqliteTable(
       .on(t.item_id, t.role)
       .where(sql`"state" NOT IN ('ended','lost')`),
     index('dispatches_project_state').on(t.project_key, t.state),
+    index('dispatches_machine_state').on(t.machine_id, t.state),
     check(
       'dispatches_state',
       oneOf('state', [
@@ -2965,6 +2971,20 @@ export const dispatches = sqliteTable(
       ]),
     ),
   ],
+);
+
+/** Failed box starts in a row per provider name (DKT-530). A runner heartbeat never writes it. */
+export const worker_provider_health = sqliteTable(
+  'worker_provider_health',
+  {
+    provider: text('provider').primaryKey(),
+    failures: integer('failures').notNull(),
+    message: text('message').notNull(),
+    last_failure_at: text('last_failure_at').notNull(),
+    version: version(),
+    ...timestamps,
+  },
+  () => [check('worker_provider_health_failures', sql`"failures" >= 0`)],
 );
 
 /** One price-stable generation per reserved cloud box (DKT-450). */

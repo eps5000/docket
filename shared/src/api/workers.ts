@@ -44,6 +44,15 @@ export const workerMachineSchema = z.object({
   hourly_price_usd: z.number().nullable(),
   weekly_cap_usd: z.number().nullable(),
   state: z.string(),
+  /** A box machine's provider, from its failed starts; `state` is what the runner reports. */
+  health: z
+    .object({
+      state: z.enum(['working', 'paused', 'not_working']),
+      message: z.string().nullable(),
+      /** When the pause ends, or when one trial may start. */
+      until: z.string().nullable(),
+    })
+    .optional(),
   facts: z.record(z.string(), z.unknown()),
   last_seen: z.string().nullable(),
   version: z.number().int(),
