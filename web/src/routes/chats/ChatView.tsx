@@ -765,22 +765,6 @@ export function ChatThread({ read, readOnly = false }: { read: ChatRead; readOnl
               {chat.scope === 'epic' && <ChatWidth value={width} onChange={setWidth} />}
               {status && (
                 <>
-                  <ChatStatus
-                    chat={status.chat}
-                    role={role}
-                    runnerRunning={!!status.runner}
-                    startedAt={latestAgent?.turn_started_at}
-                    latestTool={latestTool}
-                    onRetry={closed ? undefined : () => void retrySignedOut()}
-                    retryDisabled={
-                      pending ||
-                      !workingAgents.some(
-                        (agent) =>
-                          agent.name === selectedAgent &&
-                          ['ready', 'configured', 'auth_unknown'].includes(agent.state),
-                      )
-                    }
-                  />
                   <AgentPicker
                     agents={workingAgents}
                     value={selectedAgent}
@@ -835,6 +819,25 @@ export function ChatThread({ read, readOnly = false }: { read: ChatRead; readOnl
                       Show more records
                     </Button>
                   )}
+                  {status && (
+                    <ChatStatus
+                      chat={status.chat}
+                      role={role}
+                      runnerRunning={!!status.runner}
+                      startedAt={latestAgent?.turn_started_at}
+                      latestTool={latestTool}
+                      onStop={closed ? undefined : () => void stop()}
+                      onRetry={closed ? undefined : () => void retrySignedOut()}
+                      retryDisabled={
+                        pending ||
+                        !workingAgents.some(
+                          (agent) =>
+                            agent.name === selectedAgent &&
+                            ['ready', 'configured', 'auth_unknown'].includes(agent.state),
+                        )
+                      }
+                    />
+                  )}
                 </ThreadPrimitive.Viewport>
                 {awayFromLatest && (
                   <Button
@@ -861,7 +864,7 @@ export function ChatThread({ read, readOnly = false }: { read: ChatRead; readOnl
               ) : (
                 <ChatComposer
                   role={role}
-                  running={stoppable}
+                  running={stoppable && status?.chat.status !== 'running'}
                   pending={pending}
                   send={send}
                   stop={stop}

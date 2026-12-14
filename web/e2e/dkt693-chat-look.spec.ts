@@ -36,6 +36,12 @@ test('epic chat widths, themes, recovery states, and Advisor match the conversat
     .click();
   const chatId = `ch_e_${id}`;
   let variant: Variant = 'messy';
+  await page.route(`**/api/items/${id}`, async (route) => {
+    const response = await route.fetch();
+    const body = await response.json();
+    if (variant === 'done') body.item.status = 'done';
+    await route.fulfill({ response, json: body });
+  });
   const chat = () => ({
     id: chatId,
     project_key: 'RCP',
@@ -257,7 +263,7 @@ test('epic chat widths, themes, recovery states, and Advisor match the conversat
         unread_count: 0,
         runner:
           variant === 'no-agent'
-            ? { version: 'fake', last_seen_at: new Date().toISOString(), agents: [] }
+            ? null
             : {
                 version: 'fake',
                 last_seen_at: new Date().toISOString(),
@@ -368,7 +374,26 @@ test('epic chat widths, themes, recovery states, and Advisor match the conversat
     variant = state;
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto(`/items/${id}?tab=chat${state === 'message-link' ? '&message=cm_tool2' : ''}`);
-    await expect(page.getByRole('region', { name: 'Chat messages' })).toBeVisible();
+    const log = page.getByRole('region', { name: 'Chat messages' });
+    await expect(log).toBeVisible();
+    if (state === 'switch-wait') await expect(log.getByText(/Switching to Claude/)).toBeVisible();
+    if (state === 'failed')
+      await expect(log.getByRole('button', { name: 'Retry with selected agent' })).toBeVisible();
+    if (state === 'interrupted')
+      await expect(
+        log.getByText('Interrupted. The agent process ended during the turn.'),
+      ).toBeVisible();
+    if (state === 'queued') await expect(log.getByText('Waiting to reply')).toBeVisible();
+    if (state === 'withdrawn') await expect(log.getByText(/Withdrawn question/)).toBeVisible();
+    if (state === 'outcomes')
+      await expect(log.getByRole('button', { name: 'Confirm outcomes' })).toBeVisible();
+    if (state === 'approval')
+      await expect(log.getByRole('button', { name: 'Approve planning set' })).toBeVisible();
+    if (state === 'done')
+      await expect(page.getByText('This epic’s chat is read only.')).toBeVisible();
+    if (state === 'no-agent')
+      await expect(log.getByText("This chat can't run right now")).toBeVisible();
+    if (state === 'message-link') await expect(log.locator('.chat-turn-work[open]')).toBeVisible();
     if (process.env.DKT693_CAPTURE === '1')
       await page.screenshot({ path: `${pictures}/state-${state}.png` });
   }

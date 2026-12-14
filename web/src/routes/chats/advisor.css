@@ -17,7 +17,9 @@
   height: 100vh;
   position: sticky;
   top: 0;
-  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
   padding: 16px;
   border-left: 1px solid var(--line);
   background: var(--panel);
@@ -36,7 +38,7 @@
   display: flex;
   gap: 3px;
   border-bottom: 1px solid var(--line);
-  margin: 16px 0;
+  margin: 10px 0 12px;
 }
 .tl .advisor-tabs button {
   padding: 8px 14px;
@@ -55,26 +57,15 @@
 .tl .advisor-panel [role='tabpanel'][hidden] {
   display: none;
 }
-.tl .advisor-panel .chat-view {
-  max-width: none;
-}
 .tl .advisor-intro {
   color: var(--ink-2);
   font-size: 13px;
-}
-.tl .advisor-panel {
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
 }
 .tl .advisor-panel #advisor-chat-pane {
   flex: 1;
   min-height: 0;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-}
-.tl .advisor-panel .advisor-tabs {
-  margin: 10px 0 12px;
 }
 .tl .advisor-panel .chat-view {
   height: 100%;
@@ -98,13 +89,11 @@
 .tl .advisor-panel .chat-log {
   padding: 14px 12px 16px;
   font-size: 13.5px;
+  min-height: 220px;
+  max-height: min(45vh, 420px);
 }
 .tl .advisor-panel .chat-message-user .chat-owner-text {
   max-width: 90%;
-}
-.tl .advisor-panel .chat-log {
-  min-height: 220px;
-  max-height: min(45vh, 420px);
 }
 .tl .advisor-message-highlight {
   outline: 3px solid var(--brand);

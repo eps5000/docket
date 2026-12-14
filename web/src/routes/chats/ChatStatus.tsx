@@ -28,6 +28,7 @@ export function ChatStatus({
   role,
   runnerRunning,
   onRetry,
+  onStop,
   retryDisabled = false,
   startedAt,
   latestTool,
@@ -36,6 +37,7 @@ export function ChatStatus({
   role: string;
   runnerRunning: boolean;
   onRetry?: () => void;
+  onStop?: () => void;
   retryDisabled?: boolean;
   startedAt?: string | null;
   latestTool?: string | null;
@@ -68,12 +70,19 @@ export function ChatStatus({
   return (
     <>
       {status && (
-        <p
-          className={`chat-status${chat.status === 'failed' ? ' chat-status-failed' : ''}`}
-          aria-live="polite"
-        >
-          {status}
-        </p>
+        <div className="chat-status-row">
+          <p
+            className={`chat-status${chat.status === 'failed' ? ' chat-status-failed' : ''}`}
+            aria-live="polite"
+          >
+            {status}
+          </p>
+          {chat.status === 'running' && onStop && (
+            <Button size="sm" onClick={onStop}>
+              Stop reply
+            </Button>
+          )}
+        </div>
       )}
       {chat.status === 'failed' && chat.retry_turn_id && onRetry && (
         <Button size="sm" disabled={retryDisabled} onClick={onRetry}>
