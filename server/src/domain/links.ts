@@ -314,13 +314,16 @@ export interface CrossEpicTicketLink {
 interface CrossEpicTicketLinkRow extends CrossEpicTicketLink {
   from_title: string;
   to_title: string;
+  from_project: string;
+  to_project: string;
 }
 
 /** Both endpoint arms seek through their existing indexes, for only the named tickets. */
 export const CROSS_EPIC_TICKET_LINKS_FOR_TICKETS_SQL = `
   SELECT l.id AS link_id, l.from_id AS "from", l.to_id AS "to",
          a.epic_id AS from_epic, b.epic_id AS to_epic,
-         a.title AS from_title, b.title AS to_title
+         a.title AS from_title, b.title AS to_title,
+         a.project_key AS from_project, b.project_key AS to_project
   FROM links l INDEXED BY links_from_to_type
   JOIN items a ON a.id = l.from_id JOIN items b ON b.id = l.to_id
   WHERE l.from_id IN (SELECT value FROM json_each(?)) AND l.type = 'blocks'
@@ -329,7 +332,8 @@ export const CROSS_EPIC_TICKET_LINKS_FOR_TICKETS_SQL = `
   UNION
   SELECT l.id AS link_id, l.from_id AS "from", l.to_id AS "to",
          a.epic_id AS from_epic, b.epic_id AS to_epic,
-         a.title AS from_title, b.title AS to_title
+         a.title AS from_title, b.title AS to_title,
+         a.project_key AS from_project, b.project_key AS to_project
   FROM links l INDEXED BY links_to
   JOIN items a ON a.id = l.from_id JOIN items b ON b.id = l.to_id
   WHERE l.to_id IN (SELECT value FROM json_each(?)) AND l.type = 'blocks'
@@ -337,15 +341,19 @@ export const CROSS_EPIC_TICKET_LINKS_FOR_TICKETS_SQL = `
     AND a.epic_id IS NOT NULL AND b.epic_id IS NOT NULL AND a.epic_id <> b.epic_id
   ORDER BY "from", "to"`;
 
+const crossEpicTicketsStatements = new WeakMap<Db, ReturnType<Db['sqlite']['prepare']>>();
 export function crossEpicTicketLinksForTickets(
   db: Db,
   tickets: readonly string[],
 ): CrossEpicTicketLinkRow[] {
   if (tickets.length === 0) return [];
   const ids = JSON.stringify(tickets);
-  return db.sqlite
-    .prepare(CROSS_EPIC_TICKET_LINKS_FOR_TICKETS_SQL)
-    .all(ids, ids) as CrossEpicTicketLinkRow[];
+  let statement = crossEpicTicketsStatements.get(db);
+  if (!statement) {
+    statement = db.sqlite.prepare(CROSS_EPIC_TICKET_LINKS_FOR_TICKETS_SQL);
+    crossEpicTicketsStatements.set(db, statement);
+  }
+  return statement.all([ids, ids]) as CrossEpicTicketLinkRow[];
 }
 
 /** All-project problem reads already hold every active item, so one link walk beats two endpoint seeks. */
@@ -354,7 +362,8 @@ export function crossEpicTicketLinksForAll(db: Db): CrossEpicTicketLinkRow[] {
     .prepare(
       `SELECT l.id AS link_id, l.from_id AS "from", l.to_id AS "to",
               a.epic_id AS from_epic, b.epic_id AS to_epic,
-              a.title AS from_title, b.title AS to_title
+              a.title AS from_title, b.title AS to_title,
+              a.project_key AS from_project, b.project_key AS to_project
        FROM links l JOIN items a ON a.id = l.from_id JOIN items b ON b.id = l.to_id
        WHERE l.type = 'blocks' AND a.type <> 'Epic' AND b.type <> 'Epic'
          AND a.epic_id IS NOT NULL AND b.epic_id IS NOT NULL AND a.epic_id <> b.epic_id

@@ -166,10 +166,9 @@ export function createRuntime(opts: RuntimeOptions = {}): Runtime {
   };
   stopChatWakes = startChatWakes(
     write,
-    () => {
+    (project, hostedEpicIds) => {
       const read = { db, actor: SYSTEM_ACTOR, now: clock().toISOString() };
-      const view = services.views.needsYou(read, { scope: 'all' }, { workflowStates: false });
-      return [...view.problems, ...(view.agent_problems ?? [])];
+      return services.views.producerProblems(read, project, hostedEpicIds);
     },
     () => log('Chat wake reconcile failed; pending wakes remain durable.'),
   );
