@@ -1,5 +1,5 @@
 {
   "version": 1,
-  "compatible_reason": "DKT-637 retires the owner production-defer route because production is no longer a Needs you action. An older tab calling that route receives 404 without a mutation; it must reload to the current Update flow. Other steer routes retain their request and response shapes.",
-  "sources": ["api/steer.ts"]
+  "compatible_reason": "DKT-637 retires the owner production-defer route because production is no longer a Needs you action. An older tab calling that route receives 404 without a mutation; it must reload to the current Update flow. Other steer routes retain their request and response shapes. The Needs you response removes only the production owner-action variant and an optional production revision note; old clients accept the remaining variants and the omitted optional note.",
+  "sources": ["api/read.ts", "api/steer.ts"]
 }
