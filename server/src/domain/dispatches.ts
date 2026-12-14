@@ -440,6 +440,13 @@ export const dispatchesService = {
       throw new ToolError('conflict', 'That worker state transition is not allowed.');
     const selected = machine(read(w), before.machine_id);
     if (
+      selected?.kind === 'box' &&
+      before.state === 'parked' &&
+      before.box_state === 'deleted' &&
+      next === 'working'
+    )
+      throw new ToolError('conflict', 'Wake a deleted box through starting before work.');
+    if (
       before.state === 'parked' &&
       next === 'starting' &&
       selected?.kind === 'box' &&
@@ -456,7 +463,7 @@ export const dispatchesService = {
       before.state === 'parked' &&
       next === 'starting' &&
       before.box_state === 'deleted'
-        ? { box_state: 'reserved' }
+        ? { box_state: 'reserved', box_observed_at: null }
         : {}),
       // Loss grace starts when the server receives the state report. A host
       // timestamp can describe an older observation but cannot age the proof.
@@ -892,6 +899,14 @@ export const dispatchesService = {
     )
       throw new ToolError('conflict', 'This dispatch has no matching box provider.');
     const observedAt = laterOrNow(input.observed_at, w.now);
+    if (before.box_state === 'deleted') {
+      if (input.event !== 'deleted')
+        throw new ToolError('conflict', 'Reserve the next box generation through wake first.');
+      return {
+        box: { dispatch_id: id, name: input.box_name, state: 'deleted', observed_at: observedAt },
+        cleanup_state: 'complete',
+      };
+    }
     if ((input.event === 'created' || input.event === 'failed') && !before.box_name)
       w.update('dispatches', id, {
         box_name: input.box_name,
@@ -901,7 +916,7 @@ export const dispatchesService = {
     else if (!before.box_name)
       throw new ToolError('conflict', 'Report box creation before later events.');
     else if (input.event === 'created') {
-      if (!['deleted', 'reserved'].includes(before.box_state || ''))
+      if (before.box_state !== 'reserved')
         throw new ToolError('conflict', 'The previous box has not been deleted.');
       w.update('dispatches', id, { box_state: 'created', box_observed_at: observedAt });
     } else if (input.event === 'deleted') {

@@ -45,6 +45,8 @@ function record(phase, mayWork, remoteExit, origin) {
   return {
     version: 1,
     dispatchId: 'dp_test',
+    claimAttempt: 'attempt-a',
+    generation: 0,
     provider: 'fake',
     name: 'docket-dp--test',
     phase,
@@ -132,6 +134,13 @@ test('unknown create waits for complete absence across thirty minutes and a dele
     now: 1_000_000 + 30 * 60_000,
   });
   assert.equal(final.record.phase, 'settling');
+  assert.deepEqual(final.record.givenUpCreate, {
+    provider: 'fake',
+    name: 'docket-dp--test',
+    generation: 0,
+    attempt: 'attempt-a',
+    at: 1_000_000 + 30 * 60_000,
+  });
   assert.equal(final.action?.kind, 'report');
   assert.equal(final.record.slotReleased, false);
   const accepted = decideBox(final.record, { type: 'report', status: 'accepted' });
@@ -153,6 +162,6 @@ test('unknown SSH contact retries with pauses then keeps the box without SSH pol
   }
   assert.equal(r.phase, 'kept');
   const pulse = decideBox(r, { type: 'pulse', now: 1_000_000 });
-  assert.equal(pulse.action?.kind, 'list');
+  assert.equal(pulse.action?.kind, 'release_run');
   assert.notEqual(pulse.action?.kind, 'stop');
 });

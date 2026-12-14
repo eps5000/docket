@@ -7,7 +7,9 @@ import { decideBox } from '../lib/workers/box-state.mjs';
 import {
   BoxRecordError,
   boxRecordPath,
+  createBoxRecord,
   readBoxRecord,
+  readBoxRecords,
   writeBoxRecord,
 } from '../lib/workers/box-record.mjs';
 
@@ -15,17 +17,7 @@ const provider = 'fake';
 const name = 'docket-dp--crash';
 const identity = { provider, name, dispatchId: 'dp_crash' };
 const seed = () => ({
-  version: 1,
-  ...identity,
-  phase: 'claiming',
-  want: 'running',
-  generation: 0,
-  mayWork: false,
-  setupDone: false,
-  credentialRestored: false,
-  remoteExit: 'unknown',
-  origin: 'unknown',
-  presence: 'absent',
+  ...createBoxRecord(identity),
   createdBody: { dispatch_id: 'dp_crash', event: 'created', box_name: name },
   deletedBody: { dispatch_id: 'dp_crash', event: 'deleted', box_name: name, box_hours: 1 },
   endBody: { outcome: 'ended', reason: 'Done' },
@@ -53,10 +45,12 @@ async function runFromDisk(dir, crashAt = 0) {
   const docketPath = join(dir, 'docket.json');
   let writes = 0;
   const markers = [];
+  const snapshots = [];
   const persist = async (r) =>
     writeBoxRecord(records, r, {
       afterSavedWrite(saved) {
         writes++;
+        snapshots.push(saved);
         if (saved.wakePending && !saved.heartbeatHandled) markers.push('wake saved');
         if (saved.heartbeatHandled) markers.push('wake handled');
         if (writes === crashAt) throw new Crash(`after saved write ${writes}`);
@@ -73,7 +67,8 @@ async function runFromDisk(dir, crashAt = 0) {
     await persist(r);
   }
   for (let step = 0; step < 120; step++) {
-    if (r.phase === 'closed' && r.want === 'ended') return { writes, markers, record: r };
+    if (r.phase === 'closed' && r.want === 'ended')
+      return { writes, markers, snapshots, record: r };
     if (recoveredRunning && r.action?.kind === 'launch') {
       const boxes = await json(providerPath, {});
       r = decideBox(r, {
@@ -114,6 +109,9 @@ async function runFromDisk(dir, crashAt = 0) {
       docket.reserved = true;
       await saveJson(docketPath, docket);
     } else if (kind === 'create') {
+      docket.creates ??= {};
+      docket.creates[r.generation] = (docket.creates[r.generation] ?? 0) + 1;
+      await saveJson(docketPath, docket);
       boxes[name] ??= { work: null };
       await saveJson(providerPath, boxes);
     } else if (kind === 'launch') {
@@ -176,7 +174,14 @@ test('fresh disk-only executor recovers after every saved write through park, wa
         assert.equal(docket.reserved, false, `write ${crashAt}`);
         assert.deepEqual(boxes, {}, `write ${crashAt}`);
         assert.deepEqual(docket.origin ?? [], docket.workStarted ?? [], `write ${crashAt}`);
-        assert.ok([2, 4].includes(Object.keys(docket.reports).length), `write ${crashAt}`);
+        const saved = clean.snapshots[crashAt - 1];
+        const oldWorkerEnds =
+          saved.generation === 0 && (saved.phase === 'running' || saved.action?.kind === 'launch');
+        assert.equal(Object.keys(docket.reports).length, oldWorkerEnds ? 2 : 4, `write ${crashAt}`);
+        assert.ok(
+          Object.values(docket.creates).every((count) => count === 1),
+          `write ${crashAt}`,
+        );
       } finally {
         await rm(dir, { recursive: true, force: true });
       }
@@ -191,6 +196,7 @@ test('an unreadable or newer record means uncertain custody', async () => {
   try {
     await writeBoxRecord(dir, seed());
     const value = await readBoxRecord(dir, provider, name);
+    assert.deepEqual(await readBoxRecords(dir), [value]);
     await assert.rejects(writeBoxRecord(dir, { ...value, version: 2 }), BoxRecordError);
     assert.deepEqual(await readBoxRecord(dir, provider, name), value);
     await writeFile(boxRecordPath(dir, provider, name), JSON.stringify({ ...value, version: 2 }));

@@ -122,6 +122,22 @@ describe('DKT-449 box host contract', () => {
     ).toMatchObject({ box_state: 'deleted', box_hours: 0.5, cost_usd: 0.12 });
   });
 
+  it('replays an original-token deleted report after twenty-four hours without billing twice', async () => {
+    const lease = await claim();
+    expect((await reportDeleted(lease, 'dp_box', 0.25)).status).toBe(200);
+    server.runtime.db.sqlite
+      .prepare(
+        "UPDATE dispatches SET state = 'ended', ended_at = '2020-01-01T00:00:00Z', lease_until = '2020-01-01T00:00:00Z' WHERE id = 'dp_box'",
+      )
+      .run();
+    expect((await reportDeleted(lease, 'dp_box', 0.25)).status).toBe(200);
+    expect(
+      server.runtime.db.sqlite
+        .prepare("SELECT box_hours,cost_usd FROM dispatches WHERE id = 'dp_box'")
+        .get(),
+    ).toMatchObject({ box_hours: 0.25, cost_usd: 0.06 });
+  });
+
   it('requeues only after deletion and clears box identity while preserving billed hours', async () => {
     const lease = await claim();
     const route = '/agent/dispatches/dp_box/requeue';
@@ -257,6 +273,12 @@ describe('DKT-449 box host contract', () => {
     expect((await event('docket-dp--box', 'deleted', '2026-12-13T10:30:00.000Z', 0.5)).status).toBe(
       200,
     );
+    expect((await post('/agent/dispatches/dp_box/state', { state: 'parked' }, lease)).status).toBe(
+      200,
+    );
+    expect(
+      (await post('/agent/dispatches/dp_box/state', { state: 'starting' }, lease)).status,
+    ).toBe(200);
     expect((await event('docket-dp--box', 'created', '2026-12-13T10:40:00.000Z')).status).toBe(200);
     expect(
       (await event('docket-dp--box', 'deleted', '2026-12-13T10:55:00.000Z', 0.25)).status,

@@ -74,10 +74,11 @@ test('review 3: end and custody refusal cannot be overturned by a late wake', ()
 });
 
 test('review 4: agent exit does not turn an owner park into an end', () => {
-  for (const phase of ['stopping', 'deleting', 'settling', 'closed']) {
+  for (const phase of ['stopping', 'kept', 'deleting', 'settling', 'closed']) {
     const next = move(box(phase, { want: 'parked', mayWork: true }), { type: 'agent_exited' });
     assert.equal(next.record.want, 'parked', phase);
     assert.notEqual(next.record.phase, 'running', phase);
+    if (phase === 'kept') assert.equal(next.record.phase, 'stopping');
   }
 });
 
@@ -121,6 +122,13 @@ test('review 7: wake resets all generation facts in one move', () => {
     createStarted: true,
     finish: { kind: 'end_dispatch', key: 'old' },
     deletedBody: { box_hours: 7 },
+    givenUpCreate: {
+      provider: 'fake',
+      name: 'docket-dp--box',
+      generation: 0,
+      attempt: 'claim-A',
+      at: 100,
+    },
     setupDone: true,
     credentialRestored: true,
     mayWork: true,
@@ -130,6 +138,7 @@ test('review 7: wake resets all generation facts in one move', () => {
   assert.equal(wake.record.createEndedAt, null);
   assert.equal(wake.record.finish, null);
   assert.notDeepEqual(wake.record.deletedBody, { box_hours: 7 });
+  assert.deepEqual(wake.record.givenUpCreate, stale.givenUpCreate);
   assert.equal(wake.record.mayWork, false);
   const claimed = move(wake.record, { type: 'result', outcome: 'done' });
   assert.equal(claimed.action?.kind, 'create');
@@ -160,12 +169,27 @@ test('review 9: running exit stops, unknown exit is bounded, pending created nev
   );
   assert.equal(pending.action?.kind, 'stop');
   let unknown = box('stopping', { mayWork: true, action: { kind: 'confirm_exit' } });
-  for (let n = 0; n < 3; n++)
+  for (let n = 0; n < 3; n++) {
     unknown = move(unknown, { type: 'exit', state: 'unknown', now: 1000 * n }).record;
+    if (n < 2) unknown = move(unknown, { type: 'pulse', now: unknown.nextDueAt }).record;
+  }
   assert.equal(unknown.phase, 'kept');
 });
 
 test('review 13: generated wants and pending facts enforce independent safety sequences', () => {
+  for (const proof of ['unsafe', 'unknown']) {
+    const before = box('stopping', {
+      want: 'parked',
+      mayWork: true,
+      remoteExit: 'confirmed',
+      origin: 'unknown',
+      action: { kind: 'prove_work' },
+    });
+    const after = move(before, { type: 'work', state: proof });
+    assert.equal(after.record.phase, 'kept');
+    assert.notEqual(after.action?.kind, 'delete');
+    assert.equal(after.record.slotReleased, false);
+  }
   for (const want of ['running', 'parked', 'ended'])
     for (const phase of ['preparing', 'running', 'stopping', 'deleting', 'settling', 'closed'])
       for (const mayWork of [false, true]) {
