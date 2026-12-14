@@ -169,7 +169,7 @@ const memory = (w, now) => ({
   bad: w._bad?.at === now ? w._bad.kinds : null,
   absent: w._absentAt > w._createAt ? Math.min(OLD, (w._absentAt - w._createAt) / MIN) : null,
   calm: w._calm > now ? w._calm : null,
-  quiet: w._quiet > now ? w._quiet : null,
+  quiet: w._tells && [w._tells, w._quiet > now ? w._quiet : 0],
   finish: w._fin && [
     w._fin.n,
     w._fin.done,
@@ -477,7 +477,7 @@ function chosen({ w, step, now, row }, found, shapes) {
       const first = w.want === 'run' && !w._fin?.self;
       if (kept && (!spent(w._fin) || first) && !w._fin.sure)
         found.push('the ticket is ended before finish had its three tries');
-      if (kept && !w._toldKept && !(w._quiet > now))
+      if (kept && !w._toldKept && !w.endSent && !(w._quiet > now))
         found.push('the ticket is ended before anyone was told that its box is kept');
       w.endSent = true;
       const returns = w.srv === 'starting' && w.slot === 'deleted';
@@ -601,8 +601,9 @@ function answers({ w, step, now }) {
   };
   const fails = (x) => {
     Object.assign(x, { tellFails: Math.min(3, x.tellFails + 1), _tellAt: now });
-    // The pause belongs to the call, so a tell of another fact also waits for it.
-    x._quiet = now + (x.tellFails < 3 ? 1 : 10) * MIN;
+    // The pause belongs to the call, so it outlives a wake, and a tell of another fact waits too.
+    x._tells = Math.min(3, (x._tells ?? 0) + 1);
+    x._quiet = now + (x._tells < 3 ? 1 : 10) * MIN;
   };
   if (REPORTS.has(kind) || RUN_CALLS.has(kind) || ['claim', 'heartbeat', 'tell'].includes(kind)) {
     const unheard = (x) => kind === 'tell' && fails(x);
@@ -700,7 +701,7 @@ function answers({ w, step, now }) {
       const told = (x) => {
         if (!has(x, x._fact))
           x.told = [...x.told.split(' ').filter(Boolean), x._fact].sort().join(' ');
-        Object.assign(x, { _lastFact: x._fact, tellFails: 0, _tellAt: 0, _quiet: 0 });
+        Object.assign(x, { _lastFact: x._fact, tellFails: 0, _tellAt: 0, _tells: 0, _quiet: 0 });
         if (x._fact === 'lost') x._owesLoss = false;
       };
       if (!live || w.srv === 'ending') add('refused', 0, 'refused', {}, fails);
@@ -921,7 +922,7 @@ function finishAnswers(w, add) {
 
 /** What only an answer tells the runner. The rest of a change happened in the world. */
 const LEARNT = ['want', 'overTold', 'custody', 'wakeCost', 'tellFails', 'told', 'blind'];
-LEARNT.push('_tellAt', '_quiet', '_lastFact', '_missAt', '_missedBox');
+LEARNT.push('_tellAt', '_tells', '_quiet', '_lastFact', '_missAt', '_missedBox');
 LEARNT.push(
   '_failed',
   '_queueable',
@@ -1155,11 +1156,13 @@ function events(decide, state, deliver) {
   if (w.trouble > 0 && w.srv === 'parked' && w.run === 'parked' && w.want === 'park')
     deliver('Docket gives the parked run up', change({ trouble, run: 'over' }), []);
   if (live && w.want === 'run' && w.parks > 0) {
-    // A park while no run exists counts as an end. While a launch has no good answer, the runner
-    // knows of no run, so a park and an end are both right: the record says which one it is.
+    // A park while no run exists counts as an end. While a launch has no good answer, nobody knows
+    // whether a run exists. So the search accepts both on purpose, and holds the function to the one
+    // that its record chose (record.want). The same goes for a launch without a run: an end now, or
+    // in row 15. Everything else is judged by the world alone.
     const event = want('park', 'owner', OWNER_STOP);
     const reads = () => decide.decideBox(state.rec, event, state.now).record.want === 'end';
-    const none = !w.launch || (!w._runKnown && reads());
+    const none = !w.launch || ((!w._runKnown || w.run === 'none') && reads());
     const stop = { parks: w.parks - 1, want: none ? 'end' : 'park', stopped: none };
     if (none) Object.assign(stop, again);
     if (none && !w.endSent) stop._asked = OWNER_STOP;
