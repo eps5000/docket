@@ -36,6 +36,7 @@ import {
   stateOf,
   viewOf,
   waitText,
+  type Group,
   type Machine,
   type Row,
   type ShownRow,
@@ -47,6 +48,8 @@ import './workers.css';
 
 const LIMIT = 20;
 const RUNNER_HELP = '/settings#chats';
+/** What every row needs to say where it runs and how long ago. */
+type Context = { machines: Machine[]; now: number; runnerOff: boolean };
 
 export function WorkersSection() {
   const { scope } = useShell();
@@ -96,13 +99,8 @@ export function WorkersSection() {
   );
 }
 
-function HoldStarts({
-  project,
-  settings,
-}: {
-  project: string;
-  settings: { held: boolean; version: number };
-}) {
+type HoldState = { held: boolean; version: number };
+function HoldStarts({ project, settings }: { project: string; settings: HoldState }) {
   const client = useQueryClient();
   const [saving, setSaving] = useState(false);
   const change = async (held: boolean) => {
@@ -238,9 +236,7 @@ function Running({
               <EpicGroup
                 key={group.group.epic_id ?? 'none'}
                 view={group}
-                machines={data.machines}
-                now={now}
-                runnerOff={runnerOff}
+                context={{ machines: data.machines, now, runnerOff }}
               />
             ))}
           </table>
@@ -299,8 +295,18 @@ function Lines({ lines }: { lines: (string | null | undefined)[] }) {
   );
 }
 
-function StateCell({ row, now, runnerOff }: { row: Row; now: number; runnerOff: boolean }) {
-  const { text, dot } = stateOf(row, now, runnerOff);
+function MachineCell({ row, context, none }: { row: Row; context: Context; none: string }) {
+  const machine = context.machines.find((m) => m.id === row.machine_id)?.name;
+  const where = row.dispatch_id && row.state === 'parked' ? 'No process while parked' : machine;
+  return (
+    <td>
+      <Lines lines={[where ?? none, agentName(row.agent)]} />
+    </td>
+  );
+}
+
+function StateCell({ row, context }: { row: Row; context: Context }) {
+  const { text, dot } = stateOf(row, context.now, context.runnerOff);
   return (
     <td>
       <span className={`wk-state ${dot}`}>
@@ -313,24 +319,12 @@ function StateCell({ row, now, runnerOff }: { row: Row; now: number; runnerOff: 
   );
 }
 
-function EpicGroup({
-  view,
-  machines,
-  now,
-  runnerOff,
-}: {
-  view: View;
-  machines: Machine[];
-  now: number;
-  runnerOff: boolean;
-}) {
+function EpicGroup({ view, context }: { view: View; context: Context }) {
   const { group, producer, rows } = view;
   const [open, setOpen] = useState(false);
   const [all, setAll] = useState(false);
   const id = useId();
   const name = group.epic_id ?? group.title;
-  const machineName = (row: Row) => machines.find((m) => m.id === row.machine_id)?.name;
-  const cost = [money(group.week_cost_usd), 'this week'];
   return (
     <tbody id={id} data-epic={name}>
       <tr className="wk-epic">
@@ -351,24 +345,21 @@ function EpicGroup({
         {producer ? (
           <>
             <td>Producer</td>
+            <MachineCell
+              row={producer}
+              context={context}
+              none={producer.agent ? 'Outside Docket' : ''}
+            />
+            <StateCell row={producer} context={context} />
             <td>
-              <Lines
-                lines={[
-                  machineName(producer) ?? (producer.agent && 'Outside Docket'),
-                  agentName(producer.agent),
-                ]}
-              />
-            </td>
-            <StateCell row={producer} now={now} runnerOff={runnerOff} />
-            <td>
-              <Lines lines={signOf(producer, group, now)} />
+              <Lines lines={signOf(producer, group, context.now)} />
             </td>
           </>
         ) : (
           <td colSpan={4} />
         )}
         <td>
-          <Lines lines={cost} />
+          <Lines lines={[money(group.week_cost_usd), 'this week']} />
         </td>
         <td>
           {producer?.chat_id && (
@@ -382,14 +373,7 @@ function EpicGroup({
         rows
           .slice(0, all ? undefined : LIMIT)
           .map((row) => (
-            <WorkerRow
-              key={row.dispatch_id}
-              row={row}
-              view={view}
-              machine={machineName(row)}
-              now={now}
-              runnerOff={runnerOff}
-            />
+            <WorkerRow key={row.dispatch_id} row={row} group={group} context={context} />
           ))}
       {open && !all && rows.length > LIMIT && (
         <tr>
@@ -404,19 +388,7 @@ function EpicGroup({
   );
 }
 
-function WorkerRow({
-  row,
-  view,
-  machine,
-  now,
-  runnerOff,
-}: {
-  row: ShownRow;
-  view: View;
-  machine: string | undefined;
-  now: number;
-  runnerOff: boolean;
-}) {
+function WorkerRow({ row, group, context }: { row: ShownRow; group: Group; context: Context }) {
   const [writing, setWriting] = useState(false);
   const canWrite = row.run_id && isOpen(row) && !['queued', 'ending'].includes(row.state);
   return (
@@ -426,17 +398,10 @@ function WorkerRow({
         <span className="ltitle">{row.title}</span>
       </td>
       <td>{roleName(row.role)}</td>
+      <MachineCell row={row} context={context} none="No machine yet" />
+      <StateCell row={row} context={context} />
       <td>
-        <Lines
-          lines={[
-            row.state === 'parked' ? 'No process while parked' : (machine ?? 'No machine yet'),
-            agentName(row.agent),
-          ]}
-        />
-      </td>
-      <StateCell row={row} now={now} runnerOff={runnerOff} />
-      <td>
-        <Lines lines={signOf(row, view.group, now)} />
+        <Lines lines={signOf(row, group, context.now)} />
       </td>
       <td>
         <Lines lines={costOf(row)} />
