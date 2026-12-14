@@ -23,6 +23,7 @@ import {
 import { composeWorkerBrief } from './worker-briefs.js';
 import { superviseWorkers, verifiedWorkerWorkspace } from './worker-supervision.js';
 import { workerLossSql } from './dispatches.js';
+import { boxProviders, providerFull, providerWait, type BoxProvider } from './provider-health.js';
 
 export interface DispatchState {
   now: string;
@@ -55,6 +56,8 @@ export interface DispatchState {
     parts: string[];
     machine_ids?: string[];
     blocked_reason?: string;
+    /** DKT-530: the ticket's last box start failed. */
+    box_retry?: BoxRetry;
   }[];
   active: {
     item_id: string;
@@ -66,6 +69,9 @@ export interface DispatchState {
     parts: string[];
     requested_by?: string;
     cap_wait?: boolean;
+    dispatch_id?: string;
+    box_failures?: number;
+    failed_machine_id?: string | null;
   }[];
   machines: {
     id: string;
@@ -77,6 +83,8 @@ export interface DispatchState {
     state: string;
     free_memory_mb: number | null;
     invalid_facts?: boolean;
+    /** DKT-530: a box machine's provider; machines of one provider share the record. */
+    provider?: BoxProvider;
   }[];
   facts: {
     kind: 'github' | 'agent_limit';
@@ -86,6 +94,8 @@ export interface DispatchState {
   }[];
   cloud?: CloudMoney;
 }
+
+type BoxRetry = { failures: number; machine_id: string | null; reason: string | null };
 
 export interface DispatchPlan {
   starts: {
@@ -98,12 +108,14 @@ export interface DispatchPlan {
     reason: string;
   }[];
   waits: { item_id: string; project: string; epic: string | null; role: string; reason: string }[];
+  /** DKT-530: queued dispatches that go to another machine. */
+  moves: { dispatch_id: string; item_id: string; project: string; machine_id: string }[];
 }
 
 const openKey = (id: string, role: string) => `${id}\0${role}`;
 const inUse = (map: Map<string, number>, key: string | null) => (key ? (map.get(key) ?? 0) : 0);
-const add = (map: Map<string, number>, key: string | null) => {
-  if (key) map.set(key, inUse(map, key) + 1);
+const add = (map: Map<string, number>, key: string | null, by = 1) => {
+  if (key) map.set(key, inUse(map, key) + by);
 };
 const validLimit = (fact: DispatchState['facts'][number], now: string) =>
   !fact.reset_at || fact.reset_at > now;
@@ -149,6 +161,30 @@ export function planDispatch(state: DispatchState): DispatchPlan {
   const occupied = new Map<string, string>();
   const open = new Set<string>();
   const parked = new Set<string>();
+  const providerOf = new Map(machines.map((m) => [m.id, m.provider]));
+  const providerQueue = new Map<string, number>();
+  /** Queued dispatches on a resting provider: they hold a machine slot only against each other. */
+  const restingUse = new Map<string, number>();
+  const rests = (box: BoxProvider | undefined) => !!box && box.state !== 'working';
+  /** Each provider whose trial is taken in this plan, with the dispatch or ticket that took it. */
+  const trials = new Map<string, object>();
+  const mayTry = (row: DispatchState['active'][number], box: BoxProvider) =>
+    box.trial && !projects.get(row.project)?.held && !epics.get(row.epic ?? '')?.held;
+  const queued: DispatchState['active'] = [];
+  const occupy = (machineId: string | null, by: 1 | -1) => {
+    const box = providerOf.get(machineId ?? '');
+    if (rests(box)) return add(restingUse, machineId, by);
+    add(machineUse, machineId, by);
+    add(providerQueue, box?.provider ?? null, by);
+  };
+  const spend = (machineId: string | null, boxes: 1 | -1) => {
+    const box = cloud?.machines.find((row) => row.id === machineId);
+    if (box) add(providerSpend, box.provider, boxes * (box.price ?? 0));
+  };
+  const capWait = (machineId: string) => {
+    const box = cloud?.machines.find((row) => row.id === machineId);
+    return cloud && box ? nextBoxReason(cloud, machineId, providerSpend.get(box.provider)) : null;
+  };
   let hostUse = 0;
   for (const row of state.active) {
     if (row.state === 'queued' && projects.get(row.project)?.started_by === 'orca') continue;
@@ -164,13 +200,133 @@ export function planDispatch(state: DispatchState): DispatchPlan {
       hostUse++;
       add(projectUse, row.project);
       add(epicUse, row.epic);
-      if (!row.cap_wait) add(machineUse, row.machine_id);
+      if (row.state !== 'queued') add(machineUse, row.machine_id);
+      else {
+        // Placed anew below, so it gives back the hour that the snapshot reserved for it.
+        queued.push(row);
+        if (!row.cap_wait) spend(row.machine_id, -1);
+      }
     }
     for (const part of row.role === 'implementer' ? row.parts : []) {
       const key = `${row.project}\0${part}`;
       if (!occupied.has(key)) occupied.set(key, row.item_id);
     }
   }
+  const choose = (
+    p: DispatchState['projects'][number],
+    allowed: string[] | undefined,
+    skip: string | null,
+    /** Wait for this resting provider instead: choose among its machines. */
+    waitsFor: string | null = null,
+  ) => {
+    let memory: string | null = null;
+    let capReason: string | null = null;
+    let resting: string | null = null;
+    let invalid = false;
+    for (const m of machines) {
+      if (
+        (m.project && m.project !== p.key) ||
+        (allowed && !allowed.includes(m.id)) ||
+        m.id === skip ||
+        m.state === 'not_working'
+      )
+        continue;
+      if (m.invalid_facts) {
+        invalid = true;
+        continue;
+      }
+      const wait = m.provider ? providerWait(m.provider) : null;
+      if (waitsFor) {
+        if (m.provider?.provider !== waitsFor) continue;
+      } else if (m.provider && wait && (!m.provider.trial || trials.has(m.provider.provider))) {
+        resting ??= wait;
+        continue;
+      }
+      const used = inUse(machineUse, m.id) + (waitsFor ? inUse(restingUse, m.id) : 0);
+      if (used >= (m.slots ?? p.total_workers ?? state.host_limit)) continue;
+      if (
+        m.provider?.slots &&
+        m.provider.used + inUse(providerQueue, m.provider.provider) >= m.provider.slots
+      )
+        continue;
+      if (
+        p.memory_threshold_mb !== null &&
+        (m.free_memory_mb === null || m.free_memory_mb < p.memory_threshold_mb)
+      ) {
+        memory ??= `Waits for free memory on ${m.name}`;
+        continue;
+      }
+      const cap = capWait(m.id);
+      if (cap) {
+        capReason ??= cap;
+        continue;
+      }
+      return { machine: m, resting: null, reason: '' };
+    }
+    return {
+      machine: null,
+      resting,
+      reason:
+        capReason ??
+        memory ??
+        resting ??
+        (invalid ? 'Machine facts need repair' : 'Waiting for a free slot'),
+    };
+  };
+  const take = (m: DispatchState['machines'][number], by: 1 | -1 = 1) => {
+    occupy(m.id, by);
+    spend(m.id, by);
+  };
+  const at = new Map(queued.map((row) => [row, machines.find((m) => m.id === row.machine_id)]));
+  const holding = new Set<DispatchState['active'][number]>();
+  const hold = (row: DispatchState['active'][number]) => {
+    const m = at.get(row);
+    // Without an hour under the cap it can't start, so it holds nothing.
+    if (!m || capWait(m.id)) return;
+    take(m);
+    holding.add(row);
+    // The trial goes to a queued dispatch first, unless something else holds it.
+    if (m.provider && mayTry(row, m.provider) && !trials.has(m.provider.provider))
+      trials.set(m.provider.provider, row);
+  };
+  queued.forEach(hold);
+  // Every pass places each queued dispatch on the facts of now, so none is left behind on a machine
+  // that filled up. It gives back only its own holds: nobody loses a slot without another one.
+  for (let round = 0, moved = true; moved && round <= queued.length; round++) {
+    moved = false;
+    for (const row of queued) {
+      const p = projects.get(row.project);
+      if (!p || !row.dispatch_id) continue;
+      const own = at.get(row);
+      if (own && holding.delete(row)) take(own, -1);
+      if (own?.provider && trials.get(own.provider.provider) === row)
+        trials.delete(own.provider.provider);
+      // The second try prefers another machine; after that the normal order, the failed one included.
+      const place = (waitsFor: string | null) =>
+        (row.box_failures === 1 && row.failed_machine_id
+          ? choose(p, undefined, row.failed_machine_id, waitsFor).machine
+          : null) ?? choose(p, undefined, null, waitsFor).machine;
+      // It moves within its provider while that rests: the runner asks before the next pass.
+      const machine =
+        place(null) ?? (rests(own?.provider) ? place(own!.provider!.provider) : null) ?? own;
+      moved ||= machine !== own;
+      at.set(row, machine);
+      hold(row);
+    }
+  }
+  const moves = queued.flatMap((row) => {
+    const machine = at.get(row);
+    return machine && machine.id !== row.machine_id
+      ? [
+          {
+            dispatch_id: row.dispatch_id!,
+            item_id: row.item_id,
+            project: row.project,
+            machine_id: machine.id,
+          },
+        ]
+      : [];
+  });
   const ordered = [...state.tickets].sort(
     (a, b) =>
       (epics.get(a.epic ?? '')?.rank ?? Number.MAX_SAFE_INTEGER) -
@@ -228,48 +384,15 @@ export function planDispatch(state: DispatchState): DispatchPlan {
       : [];
     const agent = candidates.find((candidate) => !facts.has(`agent_limit\0${candidate}`));
     if (!reason && !agent) reason = `No working agent for ${t.role}s`;
-    let chosen: DispatchState['machines'][number] | undefined;
-    let memory: DispatchState['machines'][number] | undefined;
-    let capReason: string | null = null;
-    let invalidMachine = false;
-    if (!reason && p)
-      for (const m of machines) {
-        if (
-          (m.project && m.project !== p.key) ||
-          (t.machine_ids && !t.machine_ids.includes(m.id)) ||
-          m.state === 'not_working'
-        )
-          continue;
-        if (m.invalid_facts) {
-          invalidMachine = true;
-          continue;
-        }
-        if (inUse(machineUse, m.id) >= (m.slots ?? p.total_workers ?? state.host_limit)) continue;
-        if (
-          p.memory_threshold_mb !== null &&
-          (m.free_memory_mb === null || m.free_memory_mb < p.memory_threshold_mb)
-        ) {
-          memory ??= m;
-          continue;
-        }
-        const box = cloud?.machines.find((row) => row.id === m.id);
-        const cap =
-          cloud && box ? nextBoxReason(cloud, m.id, providerSpend.get(box.provider)) : null;
-        if (cap) {
-          capReason ??= cap;
-          continue;
-        }
-        chosen = m;
-        break;
-      }
-    if (!reason && !chosen)
-      reason =
-        capReason ??
-        (memory
-          ? `Waits for free memory on ${memory.name}`
-          : invalidMachine
-            ? 'Machine facts need repair'
-            : 'Waiting for a free slot');
+    const retry = t.box_retry;
+    let chosen: DispatchState['machines'][number] | null = null;
+    if (!reason && p) {
+      const skip = retry?.failures === 1 ? retry.machine_id : null;
+      let found = choose(p, t.machine_ids, skip);
+      if (!found.machine && skip) found = choose(p, t.machine_ids, null);
+      chosen = found.machine;
+      if (!chosen) reason = (found.reason === found.resting ? retry?.reason : null) ?? found.reason;
+    }
     if (reason) {
       waits.push({ item_id: t.id, project: t.project, epic: t.epic, role: t.role, reason });
       continue;
@@ -281,20 +404,20 @@ export function planDispatch(state: DispatchState): DispatchPlan {
       role: t.role,
       machine_id: chosen!.id,
       agent: agent!,
-      reason: chosen!.state === 'unknown' ? 'Runner not connected' : 'Ready, free slot',
+      reason:
+        retry?.reason ??
+        (chosen!.state === 'unknown' ? 'Runner not connected' : 'Ready, free slot'),
     });
     open.add(openKey(t.id, t.role));
     hostUse++;
     add(projectUse, t.project);
     add(epicUse, t.epic);
-    add(machineUse, chosen!.id);
-    const box = cloud?.machines.find((row) => row.id === chosen!.id);
-    if (box)
-      providerSpend.set(box.provider, (providerSpend.get(box.provider) ?? 0) + (box.price ?? 0));
+    take(chosen!);
+    if (chosen!.provider?.trial) trials.set(chosen!.provider.provider, t);
     if (t.role === 'implementer')
       for (const part of t.parts) occupied.set(`${t.project}\0${part}`, t.id);
   }
-  return { starts, waits };
+  return { starts, waits, moves };
 }
 
 type DbTicket = {
@@ -315,6 +438,8 @@ type DbActive = {
   state: string;
   machine_id: string | null;
   requested_by?: string;
+  box_failures?: number;
+  failed_machine_id?: string | null;
 };
 type DbMachine = {
   id: string;
@@ -340,8 +465,12 @@ type LostDispatch = {
   end_reason: string | null;
   reason: string;
   was_loss: number;
+  box_failures: number;
+  failed_machine_id: string | null;
+  dispatch_end_reason: string | null;
 };
 type RetryHistory = {
+  box: BoxRetry | null;
   lineage: LostDispatch | null;
   failed_starts: number;
   latest_id: string;
@@ -349,24 +478,45 @@ type RetryHistory = {
 };
 const FAILED_START_WAIT = 'Three tries failed; waits for its producer';
 const STALE_QUEUE_REASON = 'Ticket no longer Ready to start';
-/** Reconsider older losses after a restart, but wake only for a current unheld ticket. */
-export const NON_READY_LOSS_WAKE_SQL = `WITH latest AS MATERIALIZED (
-  SELECT d.item_id, MAX(d.rowid) AS dispatch_rowid
+const runDispatchSql = (run: string) =>
+  `CASE WHEN json_valid(${run}.orchestrator) THEN json_extract(${run}.orchestrator,'$.dispatch_id') END`;
+/**
+ * Reconsider older losses after a restart, but wake only for a current unheld ticket.
+ * DKT-530: a claimed run counts as its dispatch's own before it is bound, and a later
+ * dispatch that ended as stale, failed or never got a run hides no loss; neither does
+ * the ended lead of one that failed between its claim and its binding.
+ */
+export const NON_READY_LOSS_WAKE_SQL = `WITH tried AS MATERIALIZED (
+  SELECT d.rowid AS dispatch_rowid,d.run_id IS NULL AS unbound,d.id,d.item_id,d.project_key,d.state,d.reason,d.end_outcome,
+    d.created_at,coalesce(d.run_id,(
+      SELECT own.id FROM runs own INDEXED BY runs_item
+      WHERE own.item_id=d.item_id AND own.is_lead=1 AND ${runDispatchSql('own')}=d.id
+      ORDER BY own.created_at DESC LIMIT 1)) AS run_id
   FROM worker_settings s CROSS JOIN dispatches d INDEXED BY dispatches_project_state
+  JOIN items i ON i.id=d.item_id
   WHERE s.started_by='docket' AND d.project_key=s.project_key
     AND d.requested_by='docket' AND d.role='implementer'
-  GROUP BY d.item_id
+    AND i.status IN ('progress','review') AND i.archived_at IS NULL
+), judged AS MATERIALIZED (
+  SELECT t.*,r.workspace,${workerLossSql('t', 'r')} AS was_loss
+  FROM tried t LEFT JOIN runs r ON r.id=t.run_id
+), latest AS MATERIALIZED (
+  SELECT item_id,MAX(dispatch_rowid) AS dispatch_rowid FROM judged
+  WHERE was_loss OR state<>'ended'
+    OR NOT (run_id IS NULL OR reason='${STALE_QUEUE_REASON}' OR coalesce(end_outcome,'')='failed')
+  GROUP BY item_id
 )
-SELECT d.id,d.item_id,d.project_key,d.run_id,r.workspace
-FROM latest JOIN dispatches d ON d.rowid=latest.dispatch_rowid
-JOIN items i ON i.id=d.item_id
-LEFT JOIN runs r ON r.id=d.run_id
-WHERE i.status IN ('progress','review') AND i.archived_at IS NULL
-  AND ${workerLossSql('d', 'r')}
+SELECT d.id,d.item_id,d.project_key,d.run_id,d.workspace
+FROM latest JOIN judged d ON d.dispatch_rowid=latest.dispatch_rowid
+WHERE d.was_loss
   AND NOT EXISTS (
     SELECT 1 FROM runs other INDEXED BY runs_item
     WHERE other.item_id=d.item_id AND other.is_lead=1 AND other.id IS NOT d.run_id
-      AND (other.state IN ('open','needs_input','parked') OR other.created_at>d.created_at)
+      AND ${runDispatchSql('other')} IS NOT d.id
+      AND (other.state IN ('open','needs_input','parked') OR (
+        other.created_at>d.created_at AND NOT EXISTS (
+          SELECT 1 FROM judged f
+          WHERE f.run_id=other.id AND f.unbound AND f.state='ended' AND f.end_outcome='failed')))
   )
   AND NOT EXISTS (
     SELECT 1 FROM events e INDEXED BY events_item_type_seq
@@ -389,16 +539,17 @@ export function lostDispatches(db: Db): Map<string, RetryHistory> {
              AND json_extract(e.data,'$.status.old') IN ('planning','inbox')
              AND json_extract(e.data,'$.status.new')='ready') AS reset_at,
            (SELECT MAX(rm.created_at) FROM runs rm WHERE rm.item_id=c.item_id AND rm.is_lead=1
+             AND rm.id NOT IN (
+               SELECT run_id FROM dispatches WHERE requested_by='docket' AND run_id IS NOT NULL)
              AND NOT EXISTS (
                SELECT 1 FROM dispatches made
-               WHERE made.requested_by='docket'
-                 AND (made.run_id=rm.id OR made.id=CASE WHEN json_valid(rm.orchestrator)
-                   THEN json_extract(rm.orchestrator,'$.dispatch_id') END)
+               WHERE made.requested_by='docket' AND made.id=${runDispatchSql('rm')}
              )) AS manual_at
          FROM candidate_items c
        )
        SELECT d.id,d.item_id,d.role,d.run_id,d.restarts,r.workspace,r.label,
               d.state,d.end_outcome,r.end_reason,d.reason,
+              d.box_failures,d.failed_machine_id,d.end_reason AS dispatch_end_reason,
               CASE WHEN d.run_id IS NOT NULL AND ${workerLossSql('d', 'r')} THEN 1 ELSE 0 END AS was_loss
        FROM ready_items i JOIN dispatches d ON d.item_id=i.id
        LEFT JOIN runs r ON r.id = d.run_id
@@ -439,12 +590,20 @@ export function lostDispatches(db: Db): Map<string, RetryHistory> {
       // Completed work closes older history, retaining newer failures and losses.
       closed = true;
     }
-    if ((lineage || failed_starts) && newestRelevant)
+    const box = first.box_failures
+      ? {
+          failures: first.box_failures,
+          machine_id: first.failed_machine_id,
+          reason: first.end_outcome === 'failed' ? first.dispatch_end_reason : null,
+        }
+      : null;
+    if (lineage || failed_starts || box)
       latest.set(key, {
         lineage,
         failed_starts,
-        latest_id: newestRelevant.id,
-        latest_reason: newestRelevant.reason,
+        latest_id: (newestRelevant ?? first).id,
+        latest_reason: (newestRelevant ?? first).reason,
+        box,
       });
   }
   return latest;
@@ -541,7 +700,7 @@ export function dispatchState(db: Db, config: Config, now: string): DispatchStat
   const lost = lostDispatches(db);
   const active = sql
     .prepare(
-      `SELECT d.id,d.item_id, d.project_key, CASE WHEN i.type = 'Epic' THEN i.id ELSE i.epic_id END AS epic_id, d.role, d.state, d.machine_id, d.requested_by FROM dispatches d JOIN items i ON i.id = d.item_id WHERE d.state NOT IN ('ended','lost')`,
+      `SELECT d.id,d.item_id, d.project_key, CASE WHEN i.type = 'Epic' THEN i.id ELSE i.epic_id END AS epic_id, d.role, d.state, d.machine_id, d.requested_by, d.box_failures, d.failed_machine_id FROM dispatches d JOIN items i ON i.id = d.item_id WHERE d.state NOT IN ('ended','lost') ORDER BY d.created_at, d.id`,
     )
     .all() as DbActive[];
   const openRuns = sql
@@ -562,6 +721,7 @@ export function dispatchState(db: Db, config: Config, now: string): DispatchStat
     list.push(row.part_key);
     parts.set(row.item_id, list);
   }
+  const providers = boxProviders(db, now);
   const machines = (
     sql
       .prepare(
@@ -580,6 +740,7 @@ export function dispatchState(db: Db, config: Config, now: string): DispatchStat
       state: r.state,
       free_memory_mb: typeof facts?.free_memory_mb === 'number' ? facts.free_memory_mb : null,
       invalid_facts: !facts,
+      provider: providers.get(r.id),
     };
   });
   let invalid_capacity = false;
@@ -633,6 +794,7 @@ export function dispatchState(db: Db, config: Config, now: string): DispatchStat
         if (!savedWorkspace(prior)) return 'Producer review: lost worker has no verified workspace';
         return undefined;
       })(),
+      box_retry: lost.get(lostKey(r.id, 'implementer'))?.box ?? undefined,
     })),
     active: active.map((r) => ({
       item_id: r.item_id,
@@ -643,6 +805,9 @@ export function dispatchState(db: Db, config: Config, now: string): DispatchStat
       machine_id: r.machine_id,
       parts: r.role === 'implementer' ? (parts.get(r.item_id) ?? []) : [],
       requested_by: r.requested_by,
+      dispatch_id: r.id,
+      box_failures: r.box_failures,
+      failed_machine_id: r.failed_machine_id,
       cap_wait:
         r.state === 'queued' && r.machine_id !== null
           ? !!cloudCapReason(db, now, r.machine_id, r.id, cloud)
@@ -813,9 +978,21 @@ export function runDispatcherPass(write: WritePath, config: Config): DispatchPla
           data: { dispatch: { id: row.id, state: 'ended', reason } },
         });
       }
-      if (!activeProject) return { starts: [], waits: [] };
+      if (!activeProject) return { starts: [], waits: [], moves: [] };
       ensureThisPc(w);
       const plan = planDispatch(dispatchState(w.db, config, w.now));
+      for (const move of plan.moves) {
+        // The dispatch keeps its plain reason while it waits for the new machine.
+        w.update('dispatches', move.dispatch_id, { machine_id: move.machine_id });
+        w.event({
+          type: 'worker.updated',
+          summary: 'Docket moved a queued worker to the next free machine',
+          item_id: move.item_id,
+          project_key: move.project,
+          objects: [{ kind: 'dispatch', id: move.dispatch_id }],
+          data: { dispatch: { id: move.dispatch_id, machine_id: move.machine_id } },
+        });
+      }
       const lost = lostDispatches(w.db);
       for (const wait of plan.waits) {
         if (
@@ -853,7 +1030,8 @@ export function runDispatcherPass(write: WritePath, config: Config): DispatchPla
         // Keep a stale or malformed candidate from aborting starts for the other tickets.
         if (openRole.get(row.item_id, row.role)) continue;
         const id = newId('dp');
-        const prior = lost.get(lostKey(row.item_id, row.role))?.lineage;
+        const history = lost.get(lostKey(row.item_id, row.role));
+        const prior = history?.lineage;
         const workspace = prior ? savedWorkspace(prior) : null;
         const takeover = prior && prior.run_id && workspace?.path && workspace.branch;
         const briefVersion = takeover
@@ -880,6 +1058,8 @@ export function runDispatcherPass(write: WritePath, config: Config): DispatchPla
           brief_document_version_id: briefVersion,
           requested_by: 'docket',
           restarts: prior ? prior.restarts + 1 : 0,
+          box_failures: history?.box?.failures ?? 0,
+          failed_machine_id: history?.box?.machine_id ?? null,
           created_at: w.now,
           ended_at: null,
           end_reason: null,
@@ -908,17 +1088,29 @@ export function readWorkers(db: Db, config: Config, now: string, project?: strin
   );
   const sql = db.sqlite;
   const costs = workerCosts(db, now);
+  const providers = new Map(state.machines.map((m) => [m.id, m.provider]));
   const occupied = new Map<string, number>();
   for (const active of state.active)
     if (
       active.machine_id &&
       !active.cap_wait &&
+      !(
+        active.state === 'queued' &&
+        (providers.get(active.machine_id)?.state ?? 'working') !== 'working'
+      ) &&
       !(active.state === 'queued' && orcaProjects.has(active.project))
     )
       occupied.set(active.machine_id, (occupied.get(active.machine_id) ?? 0) + 1);
   const machines = workerMachinesService
     .machines({ db, actor: SYSTEM_ACTOR, now }, project)
-    .machines.map((m) => ({ ...m, used_slots: occupied.get(m.id) ?? 0 }));
+    .machines.map((m) => {
+      const box = providers.get(m.id);
+      return {
+        ...m,
+        used_slots: occupied.get(m.id) ?? 0,
+        ...(box ? { health: { state: box.state, message: box.message, until: box.until } } : {}),
+      };
+    });
   const leadRuns = new Map(
     (
       sql
@@ -1046,7 +1238,7 @@ export function readWorkers(db: Db, config: Config, now: string, project?: strin
   const dispatches = sql
     .prepare(
       `SELECT d.id, d.item_id, d.project_key, CASE WHEN i.type = 'Epic' THEN i.id ELSE i.epic_id END AS epic_id, d.role, d.run_id, d.machine_id, d.agent, d.model, d.state, d.reason, d.requested_by,
-        d.created_at, d.ended_at, d.last_output, d.last_output_at, d.last_write_at, d.restarts, d.box_hours, d.cost_usd
+        d.created_at, d.ended_at, d.last_output, d.last_output_at, d.last_write_at, d.restarts, d.box_hours, d.cost_usd, d.box_failures
     FROM dispatches d JOIN items i ON i.id = d.item_id
     WHERE d.state NOT IN ('ended','lost') OR d.created_at >= ? OR d.ended_at >= ?
       OR EXISTS (SELECT 1 FROM worker_boxes b WHERE b.dispatch_id=d.id
@@ -1074,6 +1266,7 @@ export function readWorkers(db: Db, config: Config, now: string, project?: strin
     restarts: number;
     box_hours: number | null;
     cost_usd: number | null;
+    box_failures: number;
   }[];
   for (const d of dispatches) {
     if (project && d.project_key !== project) continue;
@@ -1106,6 +1299,10 @@ export function readWorkers(db: Db, config: Config, now: string, project?: strin
     .filter((d) => d.state === 'queued' && (!project || d.project_key === project))
     .map((d) => {
       const cap = d.machine_id ? cloudCapReason(db, now, d.machine_id, d.id, state.cloud) : null;
+      const box = providers.get(d.machine_id ?? '');
+      const boxWait = d.box_failures
+        ? d.reason
+        : box && (providerWait(box) ?? (providerFull(box) ? 'Waiting for a free slot' : null));
       return {
         item_id: d.item_id,
         project: d.project_key,
@@ -1116,6 +1313,7 @@ export function readWorkers(db: Db, config: Config, now: string, project?: strin
           : d.requested_by === 'producer'
             ? d.reason
             : (cap ??
+              boxWait ??
               (d.reason === 'Runner not connected'
                 ? d.reason
                 : d.machine_id
