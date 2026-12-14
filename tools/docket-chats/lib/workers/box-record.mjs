@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { createServer } from 'node:net';
 import { mkdir, open, readFile, readdir, rename, unlink } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -6,6 +7,8 @@ import { decideBox, newBoxRecord } from './box-state.mjs';
 
 export const BOX_RECORD_VERSION = 1;
 const FILE = /^box-[a-f0-9]{64}\.json$/;
+const TEMP =
+  /^box-[a-f0-9]{64}\.json\.[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}\.tmp$/;
 const KINDS = new Set([
   'claim',
   'heartbeat',
@@ -346,52 +349,39 @@ async function saveEnvelope(file, envelope, onStage) {
 }
 
 async function lockStore(dir) {
-  const file = join(dir, '.box-writer.lock');
-  for (let attempt = 0; attempt < 2; attempt++) {
-    let handle;
-    try {
-      handle = await open(file, 'wx', 0o600);
-      const nonce = randomUUID();
-      await handle.writeFile(JSON.stringify({ pid: process.pid, nonce }));
-      await handle.sync();
-      await handle.close();
-      return async () => {
-        const held = JSON.parse(await readFile(file, 'utf8'));
-        if (held.nonce === nonce) await unlink(file);
-      };
-    } catch (error) {
-      await handle?.close();
-      if (error.code !== 'EEXIST') throw error;
-      const reclaim = `${file}.reclaim`;
-      let guard;
-      try {
-        guard = await open(reclaim, 'wx', 0o600);
-        const held = JSON.parse(await readFile(file, 'utf8'));
-        if (!integer(held.pid) || held.pid === process.pid) fail('writer_locked');
-        try {
-          process.kill(held.pid, 0);
-          fail('writer_locked');
-        } catch (check) {
-          if (check.code !== 'ESRCH') throw check;
-        }
-        await unlink(file);
-      } catch (check) {
-        if (check.code === 'EEXIST' || check.code === 'ENOENT' || check instanceof SyntaxError)
-          fail('writer_locked');
-        throw check;
-      } finally {
-        await guard?.close();
-        if (guard) await unlink(reclaim).catch(() => {});
-      }
-    }
+  const digest = createHash('sha256').update(dir).digest('hex');
+  const address =
+    process.platform === 'win32'
+      ? `\\\\.\\pipe\\docket-box-${digest}`
+      : process.platform === 'linux'
+        ? `\0docket-box-${digest}`
+        : { host: '127.0.0.1', port: 20_000 + (Number.parseInt(digest.slice(0, 4), 16) % 40_000) };
+  const server = createServer((socket) => socket.destroy());
+  try {
+    await new Promise((done, reject) => {
+      server.once('error', reject);
+      server.listen(address, done);
+    });
+  } catch (error) {
+    server.close();
+    if (['EADDRINUSE', 'EACCES', 'EPERM'].includes(error.code)) fail('writer_locked');
+    throw error;
   }
-  fail('writer_locked');
+  return () =>
+    new Promise((done, reject) => server.close((error) => (error ? reject(error) : done())));
 }
 
 /** One writer per folder. Every event is saved before its action is sent. */
 export async function openBoxStore(
   dir,
-  { send, reportUnusable = async () => {}, onStage, knownSecrets = [] } = {},
+  {
+    send,
+    reportSendFailure = async () => {},
+    reportUnusable = async () => {},
+    decide = decideBox,
+    onStage,
+    knownSecrets = [],
+  } = {},
 ) {
   if (typeof send !== 'function') throw new TypeError('send callback is required');
   const folder = resolve(dir);
@@ -421,13 +411,34 @@ export async function openBoxStore(
     }
     records.set(file, envelope);
   };
+  const reportFailure = (box, action) => {
+    try {
+      Promise.resolve(reportSendFailure({ box, key: action.key, kind: action.kind })).catch(
+        () => {},
+      );
+    } catch {
+      // The saved step remains outstanding for an unclear answer or restart.
+    }
+  };
+  const handoff = (box, action) => {
+    try {
+      Promise.resolve(send(box, action)).catch(() => reportFailure(box, action));
+    } catch {
+      reportFailure(box, action);
+    }
+  };
   const apply = async (file, envelope, event, now) => {
     const before = envelope.record;
     const masked =
       event?.reason === undefined
         ? event
         : { ...event, reason: maskText(String(event.reason), knownSecrets) };
-    const decision = decideBox(before, masked, now);
+    let decision;
+    try {
+      decision = decide(before, masked, now);
+    } catch {
+      fail('decision_failed');
+    }
     if (
       decision.record.dispatchId !== before.dispatchId ||
       decision.record.claimAttempt !== before.claimAttempt ||
@@ -448,7 +459,7 @@ export async function openBoxStore(
     const updated = { version: BOX_RECORD_VERSION, record: decision.record, settlement };
     await persist(file, updated);
     if (decision.action)
-      await send(
+      handoff(
         { dispatchId: before.dispatchId, provider: before.provider, boxName: before.boxName },
         decision.action,
       );
@@ -458,25 +469,39 @@ export async function openBoxStore(
     start(now) {
       return serial(async () => {
         if (started || closed) fail('store_already_started');
-        const files = (await readdir(folder)).filter((name) => FILE.test(name));
+        const names = await readdir(folder);
+        for (const name of names.filter((one) => TEMP.test(one))) await unlink(join(folder, name));
+        const files = names.filter((name) => FILE.test(name)).sort();
         const problems = [];
+        const loaded = [];
+        const report = (problem) => {
+          problems.push(problem);
+          try {
+            Promise.resolve(reportUnusable(problem)).catch(() => {});
+          } catch {
+            // The returned problem remains available to the caller.
+          }
+        };
         for (const name of files) {
           const file = join(folder, name);
           try {
             const envelope = await readEnvelope(file, knownSecrets);
             const r = envelope.record;
             if (fileFor(r.dispatchId) !== file) fail('identity_mismatch');
-            records.set(file, envelope);
-            if (!r.closed) await apply(file, envelope, { type: 'restarted' }, now);
+            loaded.push([file, envelope]);
           } catch (error) {
             if (!(error instanceof BoxRecordError)) throw error;
-            const problem = { file: name, reason: error.code };
-            problems.push(problem);
-            try {
-              await reportUnusable(problem);
-            } catch {
-              /* Returned for the caller to retry. */
-            }
+            report({ file: name, reason: error.code });
+          }
+        }
+        for (const [file, envelope] of loaded) {
+          try {
+            if (envelope.record.closed) records.set(file, envelope);
+            else await apply(file, envelope, { type: 'restarted' }, now);
+          } catch (error) {
+            if (!(error instanceof BoxRecordError)) throw error;
+            records.delete(file);
+            report({ file: file.slice(folder.length + 1), reason: error.code });
           }
         }
         started = true;

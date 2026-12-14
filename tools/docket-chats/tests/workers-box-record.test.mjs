@@ -8,11 +8,22 @@ import { decideBox, newBoxRecord } from '../lib/workers/box-state.mjs';
 import { boxRecordPath, openBoxStore, readBoxRecord } from '../lib/workers/box-record.mjs';
 
 const NOW = Date.parse('2026-12-14T08:00:00Z');
-const within = (promise) =>
-  Promise.race([
+const within = (promise) => {
+  let timer;
+  return Promise.race([
     promise,
-    new Promise((_, reject) => setTimeout(() => reject(new Error('timed out')), 2000)),
-  ]);
+    new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error('timed out')), 2000);
+    }),
+  ]).finally(() => clearTimeout(timer));
+};
+const until = (predicate) =>
+  within(
+    new Promise((done) => {
+      const check = () => (predicate() ? done() : setImmediate(check));
+      check();
+    }),
+  );
 const identity = (name, claimAttempt = 7) => ({
   dispatchId: `dp_${name}`,
   claimAttempt,
@@ -47,6 +58,7 @@ test('the whole decision is durable before send, including a wake and a given-up
   await store.begin({ ...id, givenUpCreates: [id.boxName] });
   const claim = await store.advance(id.dispatchId, { type: 'tick' }, NOW);
   assert.equal(claim.action.kind, 'claim');
+  await until(() => sent.length === 1);
   assert.deepEqual(sent, ['claim']);
   const wake = await store.advance(
     id.dispatchId,
@@ -364,6 +376,7 @@ test('accepted requeue permits only a higher attempt carrying every given-up cre
     }),
   );
   await store.start(NOW + 1);
+  await until(() => sent.length === 1);
   assert.deepEqual(sent, ['heartbeat']);
   const heartbeat = store.read(id.dispatchId);
   await store.advance(
@@ -371,6 +384,7 @@ test('accepted requeue permits only a higher attempt carrying every given-up cre
     { type: 'answer', key: heartbeat.step.key, result: 'done' },
     NOW + 2,
   );
+  await until(() => sent.length === 2);
   assert.deepEqual(sent, ['heartbeat', 'requeue_dispatch']);
   const sentRecord = store.read(id.dispatchId);
   await store.advance(
