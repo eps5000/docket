@@ -25,7 +25,17 @@ describe('DKT-543 chat output read cost', () => {
   it('matches full producer problem facts for two hosted epics and an external blocker', async () => {
     const d = startDomain();
     try {
-      for (const id of ['RCP-900', 'RCP-901', 'RCP-902', 'RCP-903', 'RCP-904', 'RCP-905'])
+      for (const id of [
+        'RCP-900',
+        'RCP-901',
+        'RCP-902',
+        'RCP-903',
+        'RCP-904',
+        'RCP-905',
+        'RCP-906',
+        'RCP-907',
+        'RCP-908',
+      ])
         insertItem(d.server.runtime.db, { id, status: 'progress' });
       d.sql
         .prepare("UPDATE items SET type='Epic' WHERE id IN ('RCP-900','RCP-901','RCP-904')")
@@ -35,7 +45,70 @@ describe('DKT-543 chat output read cost', () => {
         .prepare("UPDATE items SET epic_id='RCP-901',status='canceled' WHERE id='RCP-903'")
         .run();
       d.sql.prepare("UPDATE items SET epic_id='RCP-904' WHERE id='RCP-905'").run();
+      d.sql.prepare("UPDATE items SET epic_id='RCP-901',status='done' WHERE id='RCP-906'").run();
+      d.sql.prepare("UPDATE items SET epic_id='RCP-900' WHERE id IN ('RCP-907','RCP-908')").run();
       const at = d.clock.now().toISOString();
+      d.sql
+        .prepare("UPDATE items SET created_at=?,updated_at=? WHERE id LIKE 'RCP-9%'")
+        .run(at, at);
+      const link = (id: string, from: string, to: string, satisfiedWhen: string | null = null) =>
+        d.sql
+          .prepare(
+            "INSERT INTO links (id,from_id,to_id,type,satisfied_when,created_by,created_at,updated_at) VALUES (?,?,?,'blocks',?,'fixture',?,?)",
+          )
+          .run(id, from, to, satisfiedWhen, at, at);
+      link('lnk_wake_cycle_a', 'RCP-907', 'RCP-908');
+      link('lnk_wake_cycle_b', 'RCP-908', 'RCP-907');
+      link('lnk_wake_deferred', 'RCP-906', 'RCP-902', 'verified');
+      d.sql
+        .prepare(
+          "INSERT INTO hr_items (id,item_id,position,text,state,added_by,created_at,updated_at) VALUES ('hr_wake_deferred','RCP-906',1,'Review','deferred','fixture',?,?)",
+        )
+        .run(at, at);
+      d.sql.prepare("UPDATE items SET planned_start='2026-11-07' WHERE id='RCP-905'").run();
+      d.sql.prepare("UPDATE items SET planned_end='2026-11-08' WHERE id='RCP-902'").run();
+      link('lnk_wake_date', 'RCP-902', 'RCP-905');
+      d.sql
+        .prepare(
+          "INSERT INTO shared_parts (id,project_key,key,kind,paths,created_by,created_at,updated_at) VALUES ('spt_wake','RCP','file:wake.ts','file','[]','fixture',?,?)",
+        )
+        .run(at, at);
+      d.sql.prepare("UPDATE shared_parts SET append_only=1 WHERE id='spt_wake'").run();
+      d.sql
+        .prepare(
+          "INSERT INTO item_shared_changes (id,item_id,part_key,change,declared_by,declared_at,created_at,updated_at) VALUES ('isc_wake','RCP-902','file:wake.ts','change','fixture',?,?,?)",
+        )
+        .run(at, at, at);
+      d.sql
+        .prepare(
+          "INSERT INTO radar_findings (id,project_key,branch_a,branch_b,item_a,item_b,files,seen_at,created_at,updated_at) VALUES ('rdf_wake','RCP','branch-a','branch-b','RCP-902','RCP-905','[\"wake.ts\"]',?,?,?)",
+        )
+        .run(at, at, at);
+      d.sql
+        .prepare(
+          "INSERT INTO packets (id,item_id,round,content_hash,created_by,state,created_at,updated_at) VALUES ('pkt_wake','RCP-904',1,?,'fixture','decided',?,?)",
+        )
+        .run('a'.repeat(64), at, at);
+      d.sql
+        .prepare(
+          "INSERT INTO hr_items (id,item_id,position,text,state,added_by,created_at,updated_at) VALUES ('hr_wake_promotion','RCP-904',1,'Accept','approved','fixture',?,?)",
+        )
+        .run(at, at);
+      d.sql
+        .prepare(
+          "INSERT INTO review_decisions (id,packet_id,hr_item_id,kind,decided_at,created_at,updated_at) VALUES ('rd_wake','pkt_wake','hr_wake_promotion','approve',?,?,?)",
+        )
+        .run(at, at, at);
+      d.sql
+        .prepare(
+          "INSERT INTO release_promotions (id,epic_id,project_key,accept_decision_id,state,step,created_at,updated_at) VALUES ('rpr_wake','RCP-904','RCP','rd_wake','failed','promote',?,?)",
+        )
+        .run(at, at);
+      d.sql
+        .prepare(
+          "INSERT INTO runs (id,item_id,client,is_lead,state,last_signal_at,last_signal_kind,created_at,updated_at) VALUES ('run_wake_stale','RCP-908','codex',1,'open',?,'session',?,?)",
+        )
+        .run(at, at, at);
       d.sql
         .prepare(
           `INSERT INTO links (id,from_id,to_id,type,created_by,created_at,updated_at)
@@ -48,12 +121,18 @@ describe('DKT-543 chat output read cost', () => {
          VALUES ('run_wake_failed','RCP-905','codex',1,'failed',?,'report',?,?)`,
         )
         .run(at, at, at);
+      d.clock.advance(4 * 24 * 60 * 60_000);
       const full = d.services.views.needsYou(d.read(), { scope: 'RCP' });
-      const hosted = new Set(['RCP-900', 'RCP-902', 'RCP-904', 'RCP-905']);
+      const hosted = new Set(['RCP-900', 'RCP-902', 'RCP-904', 'RCP-905', 'RCP-907', 'RCP-908']);
       const facts = (problems: readonly Problem[]) =>
         problems
           .filter((p) => producerWakeProblem(p) && !!p.item_id && hosted.has(p.item_id))
-          .map((p) => ({ id: p.id, reason: p.reason, observed_at: p.observed_at }))
+          .map((p) => ({
+            id: p.id,
+            item_id: p.item_id,
+            reason: p.reason,
+            observed_at: p.observed_at,
+          }))
           .sort((a, b) => String(a.id).localeCompare(String(b.id)));
       const expected = facts([...full.problems, ...(full.agent_problems ?? [])]);
       const actual = facts(
@@ -63,6 +142,24 @@ describe('DKT-543 chat output read cost', () => {
       expect(actual.some((p) => p.id === 'canceled_blocker:lnk_wake_external')).toBe(true);
       expect(actual.some((p) => p.id === 'failed_run:run_wake_failed')).toBe(true);
       expect(actual.every((p) => p.id !== 'cross_epic_link:lnk_wake_external')).toBe(true);
+      const kinds = new Set(
+        d.services.views
+          .producerProblems(d.read(), 'RCP', ['RCP-900', 'RCP-904'])
+          .problems.filter((p) => p.item_id && hosted.has(p.item_id))
+          .map((p) => p.kind),
+      );
+      const itemlessOrEvented = new Set([
+        'agent_files_drift',
+        'workflow_missing',
+        'check_in_overdue',
+        'missed_pickup',
+        'stalled_chain',
+      ]);
+      const producerKinds = Object.entries(PROBLEM_RESOLVERS)
+        .filter(([kind, [route]]) => route === 'producer' && !itemlessOrEvented.has(kind))
+        .map(([kind]) => kind)
+        .sort();
+      expect([...kinds].sort()).toEqual(producerKinds);
       // The classifier is derived from the exhaustive resolver table. New
       // problem kinds require a resolver and follow its producer route here.
       for (const [kind, [route]] of Object.entries(PROBLEM_RESOLVERS)) {
@@ -345,6 +442,11 @@ describe('DKT-543 chat output read cost', () => {
         expect(temp.db.sqlite.prepare('SELECT count(*) AS n FROM chat_wakes').get()).toEqual({
           n: 1,
         });
+        clock.advance(30_000);
+        vi.advanceTimersByTime(30_000);
+        expect(temp.db.sqlite.prepare('SELECT count(*) AS n FROM chat_wakes').get()).toEqual({
+          n: 1,
+        });
       } finally {
         stop?.();
         vi.useRealTimers();
@@ -360,30 +462,44 @@ describe('DKT-543 chat output read cost', () => {
         "SELECT id,project_key FROM items WHERE type='Epic' ORDER BY id LIMIT 1",
       );
       const at = d.clock.now().toISOString();
-      d.sql.prepare('UPDATE items SET producer=?, producer_at=? WHERE id=?').run('probe-producer', at, epic.id);
+      d.sql
+        .prepare('UPDATE items SET producer=?, producer_at=? WHERE id=?')
+        .run('probe-producer', at, epic.id);
       const runId = d.write(d.agent('codex'), (w, s) =>
         s.runs.claim(w, { id: epic.id, agent_label: 'probe-worker' }),
       ).run_id;
-      const seen = () => producerPresence(d.server.runtime.db, epic.id, d.clock.now().toISOString())?.last_seen;
-      const writes = () => quietLeadsOf(d.server.runtime.db, [runId], d.clock.now().toISOString(), 60_000);
+      const seen = () =>
+        producerPresence(d.server.runtime.db, epic.id, d.clock.now().toISOString())?.last_seen;
+      const writes = () =>
+        quietLeadsOf(d.server.runtime.db, [runId], d.clock.now().toISOString(), 60_000);
       seen();
       writes();
       d.clock.advance(60_000);
-      expect(() => d.write(d.agent('codex', { label: 'probe-producer', run_id: runId }), (w) => {
-        w.event({ type: 'note.added', item_id: epic.id, project_key: epic.project_key, summary: 'rolled back' });
-        seen();
-        writes();
-        throw new Error('rollback');
-      })).toThrow('rollback');
+      expect(() =>
+        d.write(d.agent('codex', { label: 'probe-producer', run_id: runId }), (w) => {
+          w.event({
+            type: 'note.added',
+            item_id: epic.id,
+            project_key: epic.project_key,
+            summary: 'rolled back',
+          });
+          seen();
+          writes();
+          throw new Error('rollback');
+        }),
+      ).toThrow('rollback');
       d.clock.advance(60_000);
       const real = d.clock.now().toISOString();
       d.write(d.agent('codex', { label: 'probe-producer', run_id: runId }), (w) =>
-        w.event({ type: 'note.added', item_id: epic.id, project_key: epic.project_key, summary: 'committed' }),
+        w.event({
+          type: 'note.added',
+          item_id: epic.id,
+          project_key: epic.project_key,
+          summary: 'committed',
+        }),
       );
       expect(seen()).toBe(real);
-      const prepare = vi.spyOn(d.sql, 'prepare');
-      writes();
-      expect(prepare.mock.calls.some(([sql]) => String(sql).includes('SELECT run_id, max(at) AS at FROM events'))).toBe(true);
+      expect(writes().has(epic.id)).toBe(false);
     } finally {
       await d.cleanup();
     }
@@ -392,21 +508,96 @@ describe('DKT-543 chat output read cost', () => {
   it('sets a stale-run deadline for a lead kept active only by a helper', async () => {
     const d = startDomain();
     try {
-      const epic = d.row<{ id: string }>("SELECT id FROM items WHERE type='Epic' ORDER BY id LIMIT 1");
+      const epic = d.row<{ id: string }>(
+        "SELECT id FROM items WHERE type='Epic' ORDER BY id LIMIT 1",
+      );
       const ticket = d.row<{ id: string }>('SELECT id FROM items WHERE epic_id=? LIMIT 1', epic.id);
       d.sql.prepare("UPDATE runs SET state='finished'").run();
       const t0 = d.clock.now().getTime();
       const iso = (m: number) => new Date(t0 + m * 60_000).toISOString();
-      d.sql.prepare("INSERT INTO runs (id,item_id,client,label,session_id,is_lead,state,last_signal_at,last_signal_kind,lease_expires_at,created_at,updated_at) VALUES ('run_wake_lead',?,'codex','lead','sA',1,'open',?,'session',?,?,?)")
+      d.sql
+        .prepare(
+          "INSERT INTO runs (id,item_id,client,label,session_id,is_lead,state,last_signal_at,last_signal_kind,lease_expires_at,created_at,updated_at) VALUES ('run_wake_lead',?,'codex','lead','sA',1,'open',?,'session',?,?,?)",
+        )
         .run(ticket.id, iso(0), iso(600), iso(0), iso(0));
-      d.sql.prepare("INSERT INTO runs (id,item_id,parent_run_id,client,label,session_id,is_lead,state,last_signal_at,last_signal_kind,created_at,updated_at) VALUES ('run_wake_helper',?,'run_wake_lead','codex','helper','sB',0,'open',?,'session',?,?)")
+      d.sql
+        .prepare(
+          "INSERT INTO runs (id,item_id,parent_run_id,client,label,session_id,is_lead,state,last_signal_at,last_signal_kind,created_at,updated_at) VALUES ('run_wake_helper',?,'run_wake_lead','codex','helper','sB',0,'open',?,'session',?,?)",
+        )
         .run(ticket.id, iso(20), iso(0), iso(0));
-      const read = () => d.services.views.producerProblems(d.read(), ticket.id.slice(0, ticket.id.indexOf('-')), [epic.id]);
+      const read = () =>
+        d.services.views.producerProblems(d.read(), ticket.id.slice(0, ticket.id.indexOf('-')), [
+          epic.id,
+        ]);
       const deadline = read().nextDeadlineAt;
       expect(deadline).toBe(t0 + 50 * 60_000);
       d.clock.advance(50 * 60_000);
-      expect(read().problems.some((p) => p.kind === 'stale_run' && p.run_id === 'run_wake_lead')).toBe(true);
+      expect(
+        read().problems.some((p) => p.kind === 'stale_run' && p.run_id === 'run_wake_lead'),
+      ).toBe(true);
     } finally {
+      await d.cleanup();
+    }
+  });
+
+  it('the real problem read wakes once within one tick of a helper-supported stale deadline', async () => {
+    const d = startDomain();
+    let stop: (() => void) | undefined;
+    vi.useFakeTimers();
+    try {
+      const epic = d.row<{ id: string; project_key: string }>(
+        "SELECT id,project_key FROM items WHERE type='Epic' ORDER BY id LIMIT 1",
+      );
+      const ticket = d.row<{ id: string }>('SELECT id FROM items WHERE epic_id=? LIMIT 1', epic.id);
+      d.sql.prepare("UPDATE runs SET state='finished'").run();
+      const at = d.clock.now().toISOString();
+      const helperAt = new Date(d.clock.now().getTime() + 20 * 60_000).toISOString();
+      d.sql
+        .prepare(
+          "INSERT INTO chats (id,project_key,scope,item_id,role,status,created_at,updated_at) VALUES (?,?,'epic',?,'producer','idle',?,?)",
+        )
+        .run(`ch_e_${epic.id}`, epic.project_key, epic.id, at, at);
+      d.sql
+        .prepare(
+          "INSERT INTO runs (id,item_id,client,session_id,is_lead,state,last_signal_at,last_signal_kind,created_at,updated_at) VALUES ('run_wake_hosted',?,'codex','mcp_hosted',1,'open',?,'session',?,?)",
+        )
+        .run(epic.id, at, at, at);
+      d.sql
+        .prepare(
+          "INSERT INTO chat_turns (id,chat_id,trigger_json,agent,state,mcp_session_id) VALUES ('ct_wake_hosted',?,'[]','codex','done','mcp_hosted')",
+        )
+        .run(`ch_e_${epic.id}`);
+      d.sql
+        .prepare(
+          "INSERT INTO runs (id,item_id,client,session_id,is_lead,state,last_signal_at,last_signal_kind,created_at,updated_at) VALUES ('run_wake_child',?,'codex','mcp_child',1,'open',?,'session',?,?)",
+        )
+        .run(ticket.id, at, at, at);
+      d.sql
+        .prepare(
+          "INSERT INTO runs (id,item_id,parent_run_id,client,session_id,is_lead,state,last_signal_at,last_signal_kind,created_at,updated_at) VALUES ('run_wake_helper',?,'run_wake_child','codex','mcp_helper',0,'open',?,'session',?,?)",
+        )
+        .run(ticket.id, helperAt, at, at);
+      stop = startChatWakes(d.server.runtime.write, (project, ids) =>
+        d.services.views.producerProblems(d.read(), project, ids),
+      );
+      await vi.advanceTimersByTimeAsync(0);
+      const count = () =>
+        d.row<{ n: number }>(
+          "SELECT count(*) AS n FROM chat_wakes WHERE event_type='problem.stale_run' AND chat_id=?",
+          `ch_e_${epic.id}`,
+        ).n;
+      d.clock.advance(49 * 60_000);
+      await vi.advanceTimersByTimeAsync(49 * 60_000);
+      expect(count()).toBe(0);
+      d.clock.advance(60_000);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(count()).toBe(1);
+      d.clock.advance(30_000);
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(count()).toBe(1);
+    } finally {
+      stop?.();
+      vi.useRealTimers();
       await d.cleanup();
     }
   });

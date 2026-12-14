@@ -15,6 +15,21 @@ const ownWriteCache = new WeakMap<
 >();
 
 function ownWritesOf(db: Db, ids: readonly string[]): Map<string, string> {
+  const readWrites = () => {
+    const writes = new Map<string, string>();
+    for (const e of db.sqlite
+      .prepare(
+        `SELECT run_id, max(at) AS at FROM events WHERE run_id IN ${placeholders(ids.length)}
+         GROUP BY run_id`,
+      )
+      .all(...ids) as { run_id: string; at: string }[]) {
+      writes.set(e.run_id, e.at);
+    }
+    return writes;
+  };
+  // A write can be rolled back and its event sequence reused. Read the open
+  // transaction without changing the shared cursor or cached result.
+  if (db.sqlite.inTransaction) return readWrites();
   const seq =
     (db.sqlite.prepare('SELECT max(seq) AS seq FROM events').get() as { seq: number | null }).seq ??
     0;
@@ -37,15 +52,7 @@ function ownWritesOf(db: Db, ids: readonly string[]): Map<string, string> {
   const key = [...ids].sort().join('\0');
   const prior = cache.sets.get(key);
   if (prior) return prior;
-  const writes = new Map<string, string>();
-  for (const e of db.sqlite
-    .prepare(
-      `SELECT run_id, max(at) AS at FROM events WHERE run_id IN ${placeholders(ids.length)}
-       GROUP BY run_id`,
-    )
-    .all(...ids) as { run_id: string; at: string }[]) {
-    writes.set(e.run_id, e.at);
-  }
+  const writes = readWrites();
   cache.sets.set(key, writes);
   return writes;
 }

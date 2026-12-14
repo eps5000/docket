@@ -2608,23 +2608,59 @@ export function createViewsService(
         true,
         hostedEpicIds,
       );
-      // The quiet clock uses the lead's own last write and Orca presence.
-      // A later event triggers a new scan and moves this deadline as needed.
-      const cutoff = new Date(Date.parse(r.now) - deps.config.staleAfterMs).toISOString();
-      const nextStale = r.db.sqlite
+      // Match quietLeadsOf's clock: a lead's own writes and presence, plus
+      // signals or presence from a helper or another open run in its epic.
+      // Heartbeats have no event, so the next deadline must include them.
+      const leadRows = r.db.sqlite
         .prepare(
-          `SELECT min(max(coalesce((SELECT max(at) FROM events WHERE run_id = r.id), r.created_at),
-                        coalesce(r.orca_presence_at, r.created_at))) AS at
-         FROM runs r JOIN items i ON i.id = r.item_id
-         WHERE r.item_id IN (SELECT value FROM json_each(?)) AND r.is_lead = 1 AND r.state = 'open'
-           AND max(coalesce((SELECT max(at) FROM events WHERE run_id = r.id), r.created_at),
-                   coalesce(r.orca_presence_at, r.created_at)) > ?`,
+          `SELECT r.id, r.created_at, r.orca_presence_at,
+                  (SELECT max(at) FROM events WHERE run_id = r.id) AS own_write_at,
+                  CASE WHEN i.type = 'Epic' THEN i.id ELSE i.epic_id END AS epic_id
+           FROM runs r JOIN items i ON i.id = r.item_id
+           WHERE r.item_id IN (SELECT value FROM json_each(?)) AND r.is_lead = 1 AND r.state = 'open'`,
         )
-        .get(JSON.stringify([...s.items.keys()]), cutoff) as { at: string | null };
-      const deadlines = [
-        leaseDeadlineAt ? Date.parse(leaseDeadlineAt) : NaN,
-        nextStale.at ? Date.parse(nextStale.at) + deps.config.staleAfterMs : NaN,
-      ].filter((time) => Number.isFinite(time) && time > Date.parse(r.now));
+        .all(JSON.stringify([...s.items.keys()])) as {
+        id: string;
+        created_at: string;
+        orca_presence_at: string | null;
+        own_write_at: string | null;
+        epic_id: string | null;
+      }[];
+      const otherRows = r.db.sqlite
+        .prepare(
+          `SELECT r.id, r.parent_run_id, i.epic_id, r.last_signal_at, r.orca_presence_at
+           FROM runs r JOIN items i ON i.id = r.item_id WHERE r.state = 'open'
+             AND (r.parent_run_id IN (SELECT value FROM json_each(?))
+               OR i.epic_id IN (SELECT value FROM json_each(?)))`,
+        )
+        .all(JSON.stringify(leadRows.map((row) => row.id)), JSON.stringify(hostedEpicIds)) as {
+        id: string;
+        parent_run_id: string | null;
+        epic_id: string | null;
+        last_signal_at: string | null;
+        orca_presence_at: string | null;
+      }[];
+      const staleTimes = leadRows.map((lead) => {
+        const recent = otherRows.filter(
+          (other) =>
+            other.id !== lead.id &&
+            (other.parent_run_id === lead.id || (lead.epic_id && other.epic_id === lead.epic_id)),
+        );
+        return (
+          Math.max(
+            Date.parse(lead.created_at),
+            Date.parse(lead.own_write_at ?? lead.created_at),
+            Date.parse(lead.orca_presence_at ?? lead.created_at),
+            ...recent.flatMap((other) => [
+              Date.parse(other.last_signal_at ?? lead.created_at),
+              Date.parse(other.orca_presence_at ?? lead.created_at),
+            ]),
+          ) + deps.config.staleAfterMs
+        );
+      });
+      const deadlines = [leaseDeadlineAt ? Date.parse(leaseDeadlineAt) : NaN, ...staleTimes].filter(
+        (time) => Number.isFinite(time) && time > Date.parse(r.now),
+      );
       return {
         problems: all.filter((p) => !p.acknowledged && !!p.item_id && s.items.has(p.item_id)),
         nextDeadlineAt: deadlines.length ? Math.min(...deadlines) : null,

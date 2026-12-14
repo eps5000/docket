@@ -131,6 +131,17 @@ const agentEventCache = new WeakMap<
 
 /** An append-only event cursor keeps chat output from repeating the producer history scan. */
 function lastAgentEvent(db: Db, project: string, name: string): string | null {
+  // A rolled-back event can reuse its sequence number. Never advance the
+  // shared cursor or its values while the current transaction is open.
+  if (db.sqlite.inTransaction) {
+    const row = db.sqlite
+      .prepare(
+        `SELECT max(at) AS at FROM events WHERE project_key = ? AND actor_kind = 'agent'
+         AND label IS NOT NULL AND ${normSql('label')} = ?`,
+      )
+      .get(project, name) as { at: string | null };
+    return row.at;
+  }
   const seq =
     (
       db.sqlite
