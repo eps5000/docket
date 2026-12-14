@@ -211,3 +211,39 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+
+/* ---------- a narrow page: the list is a menu (below 820 px) ---------- */
+.tl .qw-menu {
+  display: none;
+}
+@media (max-width: 819.98px) {
+  .tl .ov:has(> .dlg.qw) {
+    padding: 8px;
+  }
+  .tl .dlg.qw {
+    height: calc(100vh - 16px);
+    height: calc(100dvh - 16px);
+    max-height: none;
+  }
+  .tl .dlg.qw.one {
+    height: auto;
+    max-height: calc(100vh - 16px);
+    max-height: calc(100dvh - 16px);
+  }
+  .tl .qw-list {
+    display: none;
+  }
+  .tl .qw-menu {
+    display: block;
+    flex: none;
+    padding: 8px 16px;
+    border-bottom: 1px solid var(--line);
+  }
+  .tl .qw-menu .f {
+    margin: 0 0 3px;
+  }
+  .tl .qw-menu select {
+    width: 100%;
+    text-overflow: ellipsis;
+  }
+}

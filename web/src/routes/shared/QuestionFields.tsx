@@ -23,7 +23,7 @@ export const OTHER = Symbol('something else');
 export type Picked = string | typeof OTHER;
 
 export interface Draft {
-  /** Null: nothing is picked yet. Only the questions window starts like that. */
+  /** Null: nothing is picked yet. Today's dialog has that only after the window kept it so. */
   picked: Picked | null;
   note: string;
   other: string;
@@ -39,12 +39,12 @@ export function answerFields(
   form: QuestionForm | null,
   draft: Draft,
   grant: GrantProposalFields | undefined,
-): { fields: AnswerFields } | { missing: 'answer' | 'grant' } {
+): { fields: AnswerFields } | { missing: 'choice' | 'answer' | 'grant' } {
   if (!form || draft.picked === OTHER) {
     const text = draft.other.trim();
     return text ? { fields: { text } } : { missing: 'answer' };
   }
-  if (draft.picked === null) return { missing: 'answer' };
+  if (draft.picked === null) return { missing: 'choice' };
   const approving = !!form.proposed_grant && draft.picked === form.proposed_grant.approve_option;
   if (approving && !grantProposalFields.safeParse(grant).success) return { missing: 'grant' };
   const note = draft.note.trim();
@@ -59,6 +59,7 @@ export function answerFields(
 
 /** What the owner reads when `answerFields` says something is missing. */
 export const MISSING_TEXT = {
+  choice: 'Pick one of the choices first.',
   answer: 'Write your answer first.',
   grant: 'Review the grant fields and enter valid exact values before approving.',
 } as const;

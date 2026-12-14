@@ -7,6 +7,7 @@
 import { useSyncExternalStore } from 'react';
 import type { QuestionSet } from '@docket/shared';
 import { apiClient } from '../../app/queryClient';
+import { forgetClosed } from './drafts';
 
 /** Waiting longer than this for the questions is worse than opening today's dialog. */
 const READ_LIMIT_MS = 5000;
@@ -14,7 +15,7 @@ const READ_LIMIT_MS = 5000;
 /**
  * The questions of the item's epic, also `openOn` when it is answered already.
  * Null when they can't be read: several questions are switched off, or Docket
- * can't be reached.
+ * can't be reached. What was typed for a question that is no longer open is cleared.
  */
 export async function readQuestionSet(
   itemId: string,
@@ -27,7 +28,9 @@ export async function readQuestionSet(
       { params: { id: itemId }, query: openOn ? { open: openOn } : {} },
       { signal: limit.signal },
     );
-    return set ?? null;
+    if (!set) return null;
+    forgetClosed(set);
+    return set;
   } catch {
     return null;
   } finally {

@@ -1003,7 +1003,8 @@ describe('the menu of a narrow window', () => {
     fireEvent.keyDown(menu(), { key: 'ArrowDown' });
     fireEvent.change(menu(), { target: { value: C.id } });
     expect(document.activeElement).toBe(menu());
+    // Any other step goes to the question again.
     press('Skip for now');
-    expect(document.activeElement).toBe(await heading('Your answers so far'));
+    expect(document.activeElement).toBe(await heading(A.text));
   });
 });

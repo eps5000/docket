@@ -7,95 +7,26 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from 'react';
-import {
-  grantProposalFields,
-  type GrantProposalFields,
-  type PlanningDocumentLink,
-  type QuestionEntryItem,
-  type QuestionForm,
+import type {
+  PlanningDocumentLink,
+  QuestionEntryItem,
+  QuestionForm,
+  QuestionSet,
 } from '@docket/shared';
 import { Button, Dialog, DialogCancel } from '../../components/kit';
 import { apiClient } from '../../app/queryClient';
 import { showToast } from '../../lib/undo';
 import { Discuss } from '../questions/Discuss';
+import { forgetDraft, keepFormDraft, keptFormDraft } from '../questions/drafts';
 import {
   openQuestionWindow,
   readQuestionSet,
   showsWindow,
   startOpening,
 } from '../questions/openQuestions';
-import {
-  MISSING_TEXT,
-  OTHER,
-  QuestionFields,
-  answerFields,
-  recommendedOption,
-  type Draft,
-} from './QuestionFields';
+import { MISSING_TEXT, QuestionFields, answerFields, recommendedOption } from './QuestionFields';
 import { useSteer } from './steer';
 import './question-answer.css';
-
-const draftKey = (questionId: string) => `docket.question-answer.${questionId}`;
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  !!value && typeof value === 'object' && !Array.isArray(value);
-const isStringList = (value: unknown): value is string[] =>
-  Array.isArray(value) && value.every((entry) => typeof entry === 'string');
-
-function isGrantDraft(value: unknown): value is GrantProposalFields {
-  if (!isRecord(value) || !isRecord(value.scope)) return false;
-  const strings = [
-    'project',
-    'operation',
-    'target',
-    'environment',
-    'role',
-    'required_outcome',
-    'expires_at',
-  ];
-  const lists = ['descendants', 'delegated_choices', 'owner_only_choices'];
-  return (
-    strings.every((key) => typeof value[key] === 'string') &&
-    lists.every((key) => isStringList(value[key])) &&
-    typeof value.max_uses === 'number' &&
-    grantProposalFields.shape.scope.shape.kind.safeParse(value.scope.kind).success &&
-    (value.scope.id === null || typeof value.scope.id === 'string') &&
-    Array.isArray(value.red_lines) &&
-    value.red_lines.every(
-      (line: unknown) =>
-        isRecord(line) &&
-        typeof line.operation === 'string' &&
-        (line.target === undefined || typeof line.target === 'string') &&
-        (line.environment === undefined || typeof line.environment === 'string'),
-    )
-  );
-}
-
-function restoreDraft(
-  questionId: string,
-  form: QuestionForm | null,
-): { draft: Draft; grant: GrantProposalFields | undefined } {
-  const fallback: { draft: Draft; grant: GrantProposalFields | undefined } = {
-    draft: { picked: form ? recommendedOption(form).label : OTHER, note: '', other: '' },
-    grant: form?.proposed_grant?.grant,
-  };
-  try {
-    const saved: unknown = JSON.parse(sessionStorage.getItem(draftKey(questionId)) ?? 'null');
-    if (!isRecord(saved) || !isRecord(saved.draft)) return fallback;
-    const { picked, note, other } = saved.draft;
-    if (typeof note !== 'string' || typeof other !== 'string') return fallback;
-    if (
-      picked !== null &&
-      (typeof picked !== 'string' || !form?.options.some((option) => option.label === picked))
-    )
-      return fallback;
-    return {
-      draft: { picked: picked === null ? OTHER : (picked as string), note, other },
-      grant: form?.proposed_grant && isGrantDraft(saved.grant) ? saved.grant : fallback.grant,
-    };
-  } catch {
-    return fallback;
-  }
-}
 
 /** How long *Answer* shows no sign of work while the questions are read. */
 const OPENING_DELAY_MS = 200;
@@ -104,8 +35,8 @@ const OPENING_DELAY_MS = 200;
  * The plain question's action (decision 47; UI_SPEC §6.1, §6.3): the
  * recommended option and *Answer*. It first reads what is open on the epic
  * (DKT-306): several questions open the questions window, one opens the answer
- * dialog. The draft lives here, so closing the dialog by accident doesn't lose
- * what the owner typed.
+ * dialog. What the owner types is kept (`drafts.ts`), so closing either by
+ * accident doesn't lose it.
  */
 export function QuestionAnswer({
   itemId,
@@ -146,28 +77,12 @@ export function QuestionAnswer({
   const [open, setOpen] = useState(false);
   const [reading, setReading] = useState(false);
   const [openedAt, setOpenedAt] = useState(0);
-  const [restored] = useState(() => restoreDraft(questionId, form));
-  const [draft, setDraft] = useState<Draft>(restored.draft);
-  const [grant, setGrant] = useState<GrantProposalFields | undefined>(restored.grant);
   const showing = controlledOpen ?? open;
   const close = (handedOver = false) => {
     if (controlledOpen === undefined) setOpen(false);
     else if (handedOver) onOpenChange?.(false, true);
     else onOpenChange?.(false);
   };
-  useEffect(() => {
-    try {
-      sessionStorage.setItem(
-        draftKey(questionId),
-        JSON.stringify({
-          draft: { ...draft, picked: draft.picked === OTHER ? null : draft.picked },
-          grant,
-        }),
-      );
-    } catch {
-      // Storage can be unavailable or full; the in-memory draft still works.
-    }
-  }, [questionId, draft, grant]);
   return (
     <>
       {controlledOpen === undefined && (
@@ -192,31 +107,19 @@ export function QuestionAnswer({
           }}
           onElsewhere={() => close(true)}
         >
-          {(entry) => (
+          {(set) => (
             <QuestionDialog
               itemId={itemId}
               questionId={questionId}
               question={question}
               form={form}
-              entry={entry}
+              set={set}
               agent={agent}
               askedAt={askedAt}
               documents={documents}
               linkEvidence={linkEvidence}
-              draft={draft}
-              onDraft={setDraft}
-              grant={grant}
-              onGrant={setGrant}
               openedAt={controlledOpenedAt ?? openedAt}
               onClose={() => close()}
-              onSent={() => {
-                try {
-                  sessionStorage.removeItem(draftKey(questionId));
-                } catch {
-                  // The answer was sent; storage cleanup is best effort.
-                }
-                close();
-              }}
             />
           )}
         </ReadFirst>
@@ -276,9 +179,10 @@ function ReadFirst({
   onRead: () => void;
   /** Nothing opens here: the questions window did, or another button was pressed. */
   onElsewhere: () => void;
-  children: (entry: QuestionEntryItem | null) => ReactNode;
+  /** What was read; null when it couldn't be. */
+  children: (set: QuestionSet | null) => ReactNode;
 }) {
-  const [dialog, setDialog] = useState<{ entry: QuestionEntryItem | null } | null>(null);
+  const [dialog, setDialog] = useState<{ set: QuestionSet | null } | null>(null);
   const latest = useRef({ onRead, onElsewhere });
   useEffect(() => {
     latest.current = { onRead, onElsewhere };
@@ -302,12 +206,13 @@ function ReadFirst({
       }
       opening.showed();
       latest.current.onRead();
-      setDialog({ entry: set?.questions.find((q) => q.id === questionId) ?? null });
+      setDialog({ set });
     });
     return opening.end;
   }, [itemId, questionId]);
-  return dialog && children(dialog.entry);
+  return dialog && children(dialog.set);
 }
+
 /** "Recommended: Per serving", under the question on the row and the banner. */
 export function RecommendedLine({ form }: { form: QuestionForm }) {
   return (
@@ -342,37 +247,41 @@ function QuestionDialog({
   questionId,
   question,
   form,
-  entry,
+  set,
   agent,
   askedAt,
   documents,
   linkEvidence,
-  draft,
-  onDraft,
-  grant,
-  onGrant,
   openedAt,
   onClose,
-  onSent,
 }: {
   itemId: string;
   questionId: string;
   question: string;
   form: QuestionForm | null;
-  entry: QuestionEntryItem | null;
+  set: QuestionSet | null;
   agent: string;
   askedAt?: string;
   documents?: readonly PlanningDocumentLink[];
   linkEvidence?: readonly string[];
-  draft: Draft;
-  onDraft: (d: Draft) => void;
-  grant: GrantProposalFields | undefined;
-  onGrant: (grant: GrantProposalFields) => void;
   openedAt: number;
   onClose: () => void;
-  onSent: () => void;
 }) {
+  const entry: QuestionEntryItem | null = set?.questions.find((q) => q.id === questionId) ?? null;
+  const kept = {
+    id: questionId,
+    form,
+    version: entry?.version ?? null,
+    set: set?.item_id ?? null,
+  };
+  const [typed, setTyped] = useState(() => keptFormDraft(kept));
+  const { draft, grant } = typed;
+  const type = (next: typeof typed) => {
+    setTyped(next);
+    keepFormDraft(kept, next);
+  };
   const formId = useId();
+  const formRef = useRef<HTMLFormElement>(null);
   const otherRef = useRef<HTMLTextAreaElement>(null);
   const checkedRef = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
@@ -384,8 +293,9 @@ function QuestionDialog({
     const answer = answerFields(form, draft, grant);
     if ('missing' in answer) {
       showToast(MISSING_TEXT[answer.missing]);
-      if (answer.missing === 'answer') otherRef.current?.focus();
-      else setEditingGrant(true);
+      if (answer.missing === 'grant') setEditingGrant(true);
+      else if (answer.missing === 'answer') otherRef.current?.focus();
+      else formRef.current?.querySelector<HTMLElement>('input[type="radio"]')?.focus();
       return;
     }
     setBusy(true);
@@ -398,7 +308,9 @@ function QuestionDialog({
       `Answer posted to ${itemId}. Delivery is pending.`,
     );
     setBusy(false);
-    if (res) onSent();
+    if (!res) return;
+    forgetDraft(questionId);
+    onClose();
   };
 
   const onSubmit = (e: FormEvent) => {
@@ -436,7 +348,7 @@ function QuestionDialog({
         </>
       }
     >
-      <form id={formId} onSubmit={onSubmit}>
+      <form id={formId} ref={formRef} onSubmit={onSubmit}>
         <QuestionFields
           itemId={itemId}
           agent={agent}
@@ -446,9 +358,9 @@ function QuestionDialog({
           form={form}
           entry={entry}
           draft={draft}
-          onDraft={onDraft}
+          onDraft={(next) => type({ draft: next, grant })}
           grant={grant}
-          onGrant={onGrant}
+          onGrant={(next) => type({ draft, grant: next })}
           openedAt={openedAt}
           editingGrant={editingGrant}
           onEditingGrant={setEditingGrant}

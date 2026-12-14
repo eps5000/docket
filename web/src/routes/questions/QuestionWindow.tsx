@@ -9,9 +9,10 @@ import { MISSING_TEXT } from '../shared/QuestionFields';
 import { AnswerLater } from './AnswerLater';
 import { Discuss } from './Discuss';
 import { LastPage } from './LastPage';
-import { QuestionList } from './QuestionList';
+import { QuestionList, QuestionMenu } from './QuestionList';
 import { QuestionStep, type StepError } from './QuestionStep';
 import { StepPanelSlot } from './StepPanel';
+import { forgetDraft, keepStepDraft } from './drafts';
 import { readQuestionSet } from './openQuestions';
 import { initialDraft, stepAnswer } from './stepDraft';
 import { openEntries, openWindow, windowReducer } from './windowState';
@@ -34,7 +35,7 @@ const isRepeat = (event: MouseEvent) => event.detail > 1;
 /**
  * Every open question of an epic in one window, one at a time (DKT-306,
  * UI_SPEC §6.3). Each answer is saved by itself, so closing the window loses
- * none that was saved.
+ * none that was saved. What isn't saved yet stays in the browser (`drafts.ts`).
  */
 export function QuestionWindow({
   set: initialSet,
@@ -59,7 +60,7 @@ export function QuestionWindow({
   const headingRef = useRef<HTMLHeadingElement>(null);
   const pageRef = useRef<HTMLDivElement>(null);
 
-  const { set, entries, current, skipped } = state;
+  const { set, entries, current, skipped, drafts } = state;
   const index = entries.findIndex((e) => e.question.id === current);
   const question = entries[index]?.question ?? null;
   const one = entries.length === 1;
@@ -69,11 +70,32 @@ export function QuestionWindow({
 
   // Each step starts at its question: a screen reader says it and the keyboard goes on from it.
   const latestQuestion = useRef(current);
+  /** Except while the arrow keys go through the menu: the focus stays there for the next one. */
+  const browsing = useRef(false);
   useEffect(() => {
     latestQuestion.current = current;
-    headingRef.current?.focus({ preventScroll: true });
+    if (!browsing.current) headingRef.current?.focus({ preventScroll: true });
+    browsing.current = false;
     if (pageRef.current) pageRef.current.scrollTop = 0;
   }, [current, state.visit]);
+  // A narrower page hides the list, a wider one the menu: the focus must not disappear with it.
+  useEffect(() => {
+    const onResize = () =>
+      requestAnimationFrame(() => {
+        if (document.activeElement === document.body)
+          headingRef.current?.focus({ preventScroll: true });
+      });
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+  // What is picked and typed outlives the window, until the answer is saved or the question closes.
+  useEffect(() => {
+    for (const { question: q } of entries) {
+      const typed = drafts[q.id];
+      if (typed && !q.closed) keepStepDraft(set.item_id, q, typed);
+      else if (q.answer || q.closed) forgetDraft(q.id);
+    }
+  }, [set.item_id, entries, drafts]);
   // What went wrong stands above the question.
   useEffect(() => {
     if (error && pageRef.current) pageRef.current.scrollTop = 0;
@@ -141,7 +163,10 @@ export function QuestionWindow({
     setError(null);
     try {
       const result = await save();
-      if (counts) sent.current += 1;
+      if (counts) {
+        sent.current += 1;
+        forgetDraft(about.id);
+      }
       toasts.show(withWarnings(success, result.warnings), {
         onUndo: () => void undo(result.mutation_id, about.id),
       });
@@ -169,16 +194,12 @@ export function QuestionWindow({
     }
   };
 
-  const draft = question && (state.drafts[question.id] ?? initialDraft(question));
+  const draft = question && (drafts[question.id] ?? initialDraft(question));
   const save = () => {
     if (!question || !draft || inFlight.current) return;
     const answer = stepAnswer(question, draft);
     if ('missing' in answer) {
-      showToast(
-        answer.missing === 'choice'
-          ? 'Pick one of the choices first.'
-          : MISSING_TEXT[answer.missing],
-      );
+      showToast(MISSING_TEXT[answer.missing]);
       if (answer.missing === 'grant') setEditingGrant(question.id);
       else
         pageRef.current
@@ -297,6 +318,17 @@ export function QuestionWindow({
             {needed.length > 0 &&
               ` · ${needed.filter((e) => e.question.answer).length} of ${needed.length} needed now answered`}
           </p>
+        )}
+        {!one && (
+          <QuestionMenu
+            entries={entries}
+            current={current}
+            skipped={skipped}
+            onGo={(to, stay) => {
+              browsing.current = stay;
+              go(to);
+            }}
+          />
         )}
         <div className="qw-main">
           {!one && <QuestionList entries={entries} current={current} skipped={skipped} onGo={go} />}
