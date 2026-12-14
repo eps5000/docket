@@ -64,7 +64,15 @@ function ClosedProvenance({ item }: { item: ItemDetailResponse['item'] }) {
  * *Move to Planning*, *Move to Ready*, *Archive* / *Unarchive*, and
  * *Cancel item…*. Each toasts with Undo.
  */
-export function ItemHeader({ id, data }: { id: string; data?: ItemDetailResponse }) {
+export function ItemHeader({
+  id,
+  data,
+  cachedTitle,
+}: {
+  id: string;
+  data?: ItemDetailResponse;
+  cachedTitle?: string;
+}) {
   const prioId = useId();
   const overrideId = useId();
   const doneReasonId = useId();
@@ -87,8 +95,14 @@ export function ItemHeader({ id, data }: { id: string; data?: ItemDetailResponse
           <div className="row wrap">
             <span className="mono muted">{id}</span>
           </div>
-          <h1 className="sr">{id}</h1>
-          <Skeleton lines={1} label="Loading the title" />
+          {cachedTitle ? (
+            <h1>{cachedTitle}</h1>
+          ) : (
+            <>
+              <h1 className="sr">{id}</h1>
+              <Skeleton lines={1} label="Loading the title" />
+            </>
+          )}
         </div>
       </div>
     );

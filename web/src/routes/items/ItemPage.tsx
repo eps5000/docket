@@ -7,7 +7,7 @@ import { cyclesIn } from '../../components/ProgressMap';
 import { apiClient } from '../../app/queryClient';
 import { useBreadcrumb, useShell, type Crumb } from '../../app/ShellState';
 import { useBootstrap } from '../../app/useBootstrap';
-import { queryKeys } from '../../lib/api';
+import { ApiError, queryKeys } from '../../lib/api';
 import { paths, type ItemTab } from '../../lib/paths';
 import { ActivityTab } from './ActivityTab';
 import { AgentBar } from './AgentBar';
@@ -157,8 +157,13 @@ export function ItemPage() {
   });
   const data = query.data;
   const item = data?.item;
-  const kind: ItemKind = item?.type === 'Epic' ? 'epic' : 'ticket';
-  const cachedTitle = tabs.tabs.find((entry) => entry.id === id)?.title;
+  const cachedTab = tabs.tabs.find((entry) => entry.id === id);
+  const kind: ItemKind = (item?.type ?? cachedTab?.type) === 'Epic' ? 'epic' : 'ticket';
+  const cachedTitle = cachedTab?.title;
+  const connectionError =
+    query.isError &&
+    (query.error instanceof TypeError ||
+      (query.error instanceof ApiError && [502, 503, 504].includes(query.error.status)));
   const chatStatus = useQuery({
     queryKey: queryKeys.chatStatus(`ch_e_${id}`),
     queryFn: () => apiClient['chats.status']({ params: { id: `ch_e_${id}` } }),
@@ -237,16 +242,17 @@ export function ItemPage() {
 
   return (
     <div className="itempage" data-item-page={id}>
-      {kind === 'epic' || !item ? (
+      {kind === 'epic' ? (
         <EpicHeader
           id={id}
           data={data}
           cachedTitle={cachedTitle}
-          loadError={query.isError}
+          loadError={connectionError}
+          loading={!query.isError}
           onRetry={() => void query.refetch()}
         />
       ) : (
-        <ItemHeader id={id} data={data} />
+        <ItemHeader id={id} data={data} cachedTitle={cachedTitle} />
       )}
       {kind === 'ticket' && data && <AgentBar data={data} />}
       {kind === 'ticket' && data && <ItemBanners data={data} />}
@@ -268,14 +274,14 @@ export function ItemPage() {
           ) : undefined
         }
       >
-        {query.isError ? (
+        {query.isError && !data && !(kind === 'epic' && connectionError) ? (
           <ErrorState error={query.error} onRetry={() => void query.refetch()} />
-        ) : !data ? (
+        ) : data ? (
+          <TabBody tab={tab} kind={kind} data={data} />
+        ) : connectionError ? null : (
           <div className="card pad">
             <Skeleton lines={4} label="Loading the item" />
           </div>
-        ) : (
-          <TabBody tab={tab} kind={kind} data={data} />
         )}
       </ViewTabs>
     </div>

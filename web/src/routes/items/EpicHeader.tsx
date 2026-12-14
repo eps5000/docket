@@ -7,7 +7,15 @@ import {
   type Priority,
 } from '@docket/shared';
 import { EPIC_HEADLINE_WORDS } from '../../../../server/src/domain/headline-words';
-import { Button, Chip, EpicHeadline, Skeleton, StatusChip } from '../../components/kit';
+import {
+  Button,
+  Chip,
+  EpicHeadline,
+  Skeleton,
+  StatusBar,
+  StatusChip,
+  TypeBadge,
+} from '../../components/kit';
 import { apiClient } from '../../app/queryClient';
 import { queryKeys } from '../../lib/api';
 import { formatDay } from '../../lib/format';
@@ -25,12 +33,14 @@ export function EpicHeader({
   data,
   cachedTitle,
   loadError = false,
+  loading = true,
   onRetry,
 }: {
   id: string;
   data?: ItemDetailResponse;
   cachedTitle?: string;
   loadError?: boolean;
+  loading?: boolean;
   onRetry?: () => void;
 }) {
   const priorityId = useId();
@@ -44,6 +54,12 @@ export function EpicHeader({
   const [answerOpenedAt, setAnswerOpenedAt] = useState(0);
   const [successorOpen, setSuccessorOpen] = useState(false);
   const item = data?.item;
+  const children = data?.children.filter((child) => child.status !== 'canceled') ?? [];
+  const done = children.filter((child) => child.status === 'done').length;
+  const progressCounts = children.reduce<Record<string, number>>((counts, child) => {
+    counts[child.status] = (counts[child.status] ?? 0) + 1;
+    return counts;
+  }, {});
   const headline = data?.headline;
   const action = headline?.action;
   const question = item?.open_question;
@@ -217,49 +233,32 @@ export function EpicHeader({
   return (
     <div className="tk-head" data-section="epic-header" ref={root}>
       <div className="grow" style={{ minWidth: 0 }}>
-        <div className="row wrap">
-          <span className="mono muted">{id}</span>
-          {item && <Chip kind="neutral">Epic</Chip>}
-        </div>
-        <div style={{ marginTop: 4 }}>
-          {item ? (
-            <InlineTextEdit item={item} field="title" name="title" value={item.title} pencil>
-              <h1 className={item.status === 'canceled' ? 'struck' : undefined}>{item.title}</h1>
-            </InlineTextEdit>
-          ) : cachedTitle ? (
-            <h1>{cachedTitle}</h1>
-          ) : (
-            <>
-              <h1 className="sr">{id}</h1>
-              <Skeleton lines={1} label="Loading the title" />
-            </>
-          )}
-        </div>
-        {item ? (
-          <div className="row wrap" style={{ marginTop: 6 }}>
-            <StatusChip status={item.status} />
-            {item.archived && <Chip kind="neutral">Archived</Chip>}
-            <span className="src">
-              {data.children.filter((child) => child.status === 'done').length} of{' '}
-              {data.children.filter((child) => child.status !== 'canceled').length} tickets done
-            </span>
-            <span className="row" style={{ gap: 4 }}>
-              <label className="src" htmlFor={priorityId}>
-                Priority
-              </label>
-              <select
-                id={priorityId}
-                value={item.priority}
-                disabled={busy || item.status === 'done' || item.status === 'canceled'}
-                onChange={(event) => changePriority(Number(event.target.value) as Priority)}
-              >
-                {PRIORITIES.map((priority) => (
-                  <option value={priority} key={priority}>
-                    P{priority}
-                  </option>
-                ))}
-              </select>
-            </span>
+        <div className="row" style={{ justifyContent: 'space-between', alignItems: 'flex-start' }}>
+          <div className="grow" style={{ minWidth: 0 }}>
+            <div className="row wrap">
+              <span className="mono muted">{id}</span>
+              {item && <TypeBadge type="Epic" />}
+            </div>
+            <div style={{ marginTop: 4 }}>
+              {item ? (
+                <InlineTextEdit item={item} field="title" name="title" value={item.title} pencil>
+                  <h1 className={item.status === 'canceled' ? 'struck' : undefined}>
+                    {item.title}
+                  </h1>
+                </InlineTextEdit>
+              ) : cachedTitle ? (
+                <h1>{cachedTitle}</h1>
+              ) : loading && !loadError ? (
+                <>
+                  <h1 className="sr">{id}</h1>
+                  <Skeleton lines={1} label="Loading the title" />
+                </>
+              ) : (
+                <h1 className="sr">{id}</h1>
+              )}
+            </div>
+          </div>
+          {item && (
             <EpicMenu
               data={data}
               busy={busy}
@@ -286,31 +285,97 @@ export function EpicHeader({
                 )
               }
             />
+          )}
+        </div>
+        {item ? (
+          <div className="row wrap" style={{ marginTop: 6 }}>
+            <StatusChip status={item.status} />
+            {item.archived && <Chip kind="neutral">Archived</Chip>}
+            <span className="row" style={{ gap: 8 }}>
+              {children.length > 0 && (
+                <span style={{ width: 120 }}>
+                  <StatusBar
+                    counts={progressCounts}
+                    label={`${done} of ${children.length} tickets done`}
+                    mini
+                  />
+                </span>
+              )}
+              <span className="src">
+                {done} of {children.length} tickets done
+              </span>
+            </span>
+            <span className="row" style={{ gap: 4 }}>
+              <label className="src" htmlFor={priorityId}>
+                Priority
+              </label>
+              <select
+                id={priorityId}
+                value={item.priority}
+                disabled={busy || item.status === 'done' || item.status === 'canceled'}
+                onChange={(event) => changePriority(Number(event.target.value) as Priority)}
+              >
+                {PRIORITIES.map((priority) => (
+                  <option value={priority} key={priority}>
+                    P{priority}
+                  </option>
+                ))}
+              </select>
+            </span>
           </div>
         ) : (
-          <Skeleton lines={1} label="Loading epic facts" />
+          loading &&
+          !loadError && (
+            <div style={{ width: 190, marginTop: 10 }}>
+              <Skeleton lines={1} label="Loading epic facts" />
+            </div>
+          )
         )}
-        {visibleHeadline ? (
-          <EpicHeadline
-            size="page"
-            headline={visibleHeadline}
-            epicId={id}
-            documents={
-              question && !question.answer ? (
-                <PlanningDocumentLinks itemId={id} documents={data?.documents} />
-              ) : undefined
-            }
-            onAction={localAction ? onAction : undefined}
-            actionBusy={busy}
-            rowAction={(row) =>
-              answerHere && row.target === id && row.action.label.toLowerCase().startsWith('answer')
-                ? openAnswer
-                : undefined
-            }
-          />
-        ) : (
-          <Skeleton lines={2} label="Loading where this epic stands" />
-        )}
+        <div style={{ marginTop: 10 }}>
+          {loadError ? (
+            <section
+              className="epic-headline-strip"
+              data-verdict="stuck"
+              role="alert"
+              aria-label="Where this epic stands"
+            >
+              <Chip kind="bad" icon="warning" className="epic-headline-verdict">
+                No connection
+              </Chip>
+              <div className="epic-headline-copy">
+                <div className="epic-headline-sentence">Couldn't load this epic.</div>
+                {data && (
+                  <div className="epic-headline-detail">
+                    Docket isn’t answering. What you see below may be old.
+                  </div>
+                )}
+              </div>
+              <Button onClick={onRetry}>Try again</Button>
+            </section>
+          ) : visibleHeadline ? (
+            <EpicHeadline
+              size="page"
+              headline={visibleHeadline}
+              epicId={id}
+              documents={
+                question && !question.answer ? (
+                  <PlanningDocumentLinks itemId={id} documents={data?.documents} />
+                ) : undefined
+              }
+              onAction={localAction ? onAction : undefined}
+              actionBusy={busy}
+              rowAction={(row) =>
+                answerHere &&
+                row.target === id &&
+                row.action.label.toLowerCase().startsWith('answer')
+                  ? openAnswer
+                  : undefined
+              }
+            />
+          ) : loading ? (
+            <Skeleton tall={1} lines={0} label="Loading where this epic stands" />
+          ) : null}
+        </div>
         {answerHere && question && (
           <QuestionAnswer
             itemId={id}
@@ -335,14 +400,6 @@ export function EpicHeader({
             open={successorOpen}
             onOpenChange={closeSuccessor}
           />
-        )}
-        {loadError && (
-          <div className="callout warn" role="alert">
-            Couldn’t load this epic. What is shown may be old.{' '}
-            <Button size="sm" onClick={onRetry}>
-              Try again
-            </Button>
-          </div>
         )}
       </div>
     </div>

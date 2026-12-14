@@ -4,6 +4,7 @@ import { EPIC_HEADLINE_WORDS } from '../../server/src/domain/headline-words';
 import { askForm } from './fixtures/mcp';
 
 useSeededContainer();
+const captureDir = process.env.DKT496_CAPTURE_DIR;
 
 test('a known ticket stays a ticket while loading, failing, and missing', async ({ page }) => {
   await unlock(page.context());
@@ -25,8 +26,10 @@ test('a known ticket stays a ticket while loading, failing, and missing', async 
         status,
         contentType: 'application/json',
         body: JSON.stringify({
-          code: status === 404 ? 'not_found' : 'unavailable',
-          message: 'The requested item is unavailable.',
+          error: {
+            code: status === 404 ? 'not_found' : 'unavailable',
+            message: 'The requested item is unavailable.',
+          },
         }),
       });
     });
@@ -36,6 +39,7 @@ test('a known ticket stays a ticket while loading, failing, and missing', async 
     await expect(page.locator('[data-section="epic-header"]')).toHaveCount(0);
     await expect(page.getByRole('alert')).toContainText('The requested item is unavailable.');
     await expect(page.getByRole('alert')).not.toContainText('No connection');
+    if (captureDir) await page.screenshot({ path: `${captureDir}/ticket-error-${theme}.png` });
     await expectAxeClean(page, `failed ticket ${theme}`, { themes: [theme] });
     status = 404;
     await page.reload();
@@ -44,6 +48,89 @@ test('a known ticket stays a ticket while loading, failing, and missing', async 
     await expect(page.locator('[data-section="epic-header"]')).toHaveCount(0);
     await expectAxeClean(page, `missing ticket ${theme}`, { themes: [theme] });
     await page.unroute('**/api/items/LAB-61*');
+  }
+});
+
+test('a known epic has one connection strip while loading and after failure', async ({ page }) => {
+  await unlock(page.context());
+  await page.addInitScript(() =>
+    sessionStorage.setItem(
+      'docket.tabs',
+      JSON.stringify({
+        tabs: [{ id: 'LAB-84', type: 'Epic', title: 'Hill inventory' }],
+        lastPage: '/',
+      }),
+    ),
+  );
+  for (const theme of ['light', 'dark'] as const) {
+    await setTheme(page, theme);
+    let status = 503;
+    await page.route('**/api/items/LAB-84*', async (route) => {
+      await new Promise((resolve) => setTimeout(resolve, 450));
+      await route.fulfill({
+        status,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          error: {
+            code: status === 404 ? 'not_found' : 'unavailable',
+            message: 'The inventory record is unavailable.',
+          },
+        }),
+      });
+    });
+    await page.goto('/items/LAB-84');
+    const header = page.locator('[data-section="epic-header"]');
+    await expect(
+      header.getByRole('status', { name: 'Loading where this epic stands' }),
+    ).toBeVisible();
+    if (captureDir) await page.screenshot({ path: `${captureDir}/loading-${theme}.png` });
+    await expect(header.getByRole('alert')).toContainText('No connection');
+    await expect(header.getByRole('alert')).toContainText("Couldn't load this epic.");
+    await expect(header).not.toContainText('What you see below may be old.');
+    await expect(page.locator('.errstate')).toHaveCount(0);
+    if (captureDir) await page.screenshot({ path: `${captureDir}/error-empty-${theme}.png` });
+    await expectAxeClean(page, `empty epic connection ${theme}`, { themes: [theme] });
+    status = 404;
+    await page.reload();
+    await expect(page.locator('.errstate')).toContainText('The inventory record is unavailable.');
+    await expect(header).not.toContainText('No connection');
+    await page.unroute('**/api/items/LAB-84*');
+  }
+});
+
+test('a failed refresh keeps known epic facts beneath one connection strip', async ({ page }) => {
+  await unlock(page.context());
+  for (const theme of ['light', 'dark'] as const) {
+    await setTheme(page, theme);
+    let fail = false;
+    await page.route('**/api/items/STR-6*', async (route) => {
+      if (fail)
+        await route.fulfill({
+          status: 503,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            error: { code: 'unavailable', message: 'The record is unavailable.' },
+          }),
+        });
+      else {
+        const response = await route.fetch();
+        const body = await response.json();
+        body.item.title = 'Ridge transfer plan';
+        await route.fulfill({ response, json: body });
+      }
+    });
+    await page.goto('/items/STR-6?tab=details');
+    await expect(page.getByRole('heading', { name: 'Ridge transfer plan' })).toBeVisible();
+    await page.locator('a[href="/work"]').first().click();
+    fail = true;
+    await page.locator('[data-open-tab="STR-6"] a').click();
+    const header = page.locator('[data-section="epic-header"]');
+    await expect(header.getByRole('alert')).toContainText('What you see below may be old.');
+    await expect(header).toContainText('Ridge transfer plan');
+    await expect(page.locator('.errstate')).toHaveCount(0);
+    if (captureDir) await page.screenshot({ path: `${captureDir}/error-stale-${theme}.png` });
+    await expectAxeClean(page, `stale epic connection ${theme}`, { themes: [theme] });
+    await page.unroute('**/api/items/STR-6*');
   }
 });
 
@@ -190,6 +277,8 @@ test('every server state fits the epic page in both themes with two independent 
       await expect(header.locator('[data-epic-sentence]')).toHaveText(current.text);
       await expect(header).toContainText(record.title);
       await expect(header).toContainText(current.detail!);
+      if (captureDir && ['many', 'canceled'].includes(state))
+        await page.screenshot({ path: `${captureDir}/${state}-${theme}.png` });
       const size = await header.evaluate((element) => ({
         height: element.getBoundingClientRect().height,
         words: (element.textContent ?? '').trim().split(/\s+/).length,
@@ -213,6 +302,14 @@ test('three owner rows keep the epic tabs in view in both themes', async ({ page
     const response = await route.fetch();
     const body = await response.json();
     body.item.title = 'Ridge inventory';
+    body.item.status = 'progress';
+    body.children = Array.from({ length: 9 }, (_, index) => ({
+      ...body.item,
+      id: `STR-${40 + index}`,
+      title: `Ridge batch ${index + 1}`,
+      type: 'Implementation',
+      status: index < 4 ? 'done' : 'ready',
+    }));
     body.headline = {
       state: 'many',
       verdict: 'needs_you',
@@ -232,9 +329,11 @@ test('three owner rows keep the epic tabs in view in both themes', async ({ page
   });
   for (const theme of ['light', 'dark'] as const) {
     await setTheme(page, theme);
-    await page.goto('/items/STR-6');
+    await page.goto('/items/STR-6?tab=details');
     const header = page.locator('[data-section="epic-header"]');
     await expect(header.locator('[data-testid="epic-owner-row"]')).toHaveCount(3);
+    await expect(header).toContainText('4 of 9 tickets done');
+    if (captureDir) await page.screenshot({ path: `${captureDir}/many-rows-${theme}.png` });
     await expect(header.getByRole('link', { name: 'Open task' })).toHaveCount(0);
     expect((await header.boundingBox())!.height).toBeLessThanOrEqual(350);
     const tabs = await page.getByRole('tablist', { name: 'Epic views' }).boundingBox();
@@ -245,6 +344,47 @@ test('three owner rows keep the epic tabs in view in both themes', async ({ page
     await expectAxeClean(page, `three owner rows ${theme}`, { themes: [theme] });
     await header.getByRole('button', { name: 'Show all' }).click();
     await expect(header.locator('[data-testid="epic-owner-row"]')).toHaveCount(4);
+  }
+});
+
+test('a canceled epic keeps Archive in More actions in both themes', async ({ page }) => {
+  await unlock(page.context());
+  await page.route('**/api/items/STR-6*', async (route) => {
+    const response = await route.fetch();
+    const body = await response.json();
+    body.item.title = 'East pier transfer';
+    body.item.status = 'canceled';
+    body.children = [
+      { ...body.item, id: 'STR-51', title: 'Pier access', type: 'Implementation', status: 'done' },
+      {
+        ...body.item,
+        id: 'STR-52',
+        title: 'Gate check',
+        type: 'Implementation',
+        status: 'canceled',
+      },
+    ];
+    body.headline = {
+      state: 'canceled',
+      verdict: 'done',
+      verdict_word: 'Closed',
+      text: 'The east pier transfer was canceled.',
+      detail: '',
+      owner_rows: [],
+      counts: { later: 0, problems: 0, waiting_epics: 0 },
+    };
+    await route.fulfill({ response, json: body });
+  });
+  for (const theme of ['light', 'dark'] as const) {
+    await setTheme(page, theme);
+    await page.goto('/items/STR-6?tab=details');
+    const header = page.locator('[data-section="epic-header"]');
+    await expect(header).toContainText('1 of 1 tickets done');
+    await header.getByRole('button', { name: 'More actions' }).click();
+    await expect(header.getByRole('menuitem', { name: 'Archive' })).toBeVisible();
+    await expect(header.getByRole('menuitem', { name: /Cancel item/ })).toHaveCount(0);
+    if (captureDir) await page.screenshot({ path: `${captureDir}/canceled-${theme}.png` });
+    await expectAxeClean(page, `canceled menu ${theme}`, { themes: [theme] });
   }
 });
 
