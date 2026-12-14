@@ -82,6 +82,12 @@ const answered = (q: QuestionEntryItem, text = 'Chose: Everyone'): QuestionEntry
   },
   can: { ...q.can, answer: false, answer_refusal: 'You already answered this question.' },
 });
+const closedNow = {
+  at: '2026-12-14T10:06:00.000Z',
+  by: 'codex',
+  reason: 'Lists can no longer be shared.',
+  replaced_by: null,
+};
 const setOf = (...questions: QuestionEntryItem[]): QuestionSet =>
   questionSetSchema.parse({
     item_id: 'RCP-12',
@@ -457,26 +463,27 @@ describe('what goes wrong', () => {
   });
 });
 
+const grant = {
+  project: 'RCP',
+  scope: { kind: 'item' as const, id: 'RCP-12' },
+  descendants: [],
+  operation: 'merge',
+  target: 'synthetic-pr-12',
+  environment: 'github',
+  role: 'agent',
+  required_outcome: 'One synthetic merge.',
+  red_lines: [],
+  delegated_choices: [],
+  owner_only_choices: [],
+  max_uses: 1,
+  expires_at: '2026-12-20T12:00:00.000Z',
+};
+const permission = entry('q_p', 'May I merge it?', {
+  kind: 'permission',
+  form: { ...form, proposed_grant: { approve_option: 'Everyone', grant } },
+});
+
 it('a permission keeps today’s form in its step, also its refusal', async () => {
-  const grant = {
-    project: 'RCP',
-    scope: { kind: 'item' as const, id: 'RCP-12' },
-    descendants: [],
-    operation: 'merge',
-    target: 'synthetic-pr-12',
-    environment: 'github',
-    role: 'agent',
-    required_outcome: 'One synthetic merge.',
-    red_lines: [],
-    delegated_choices: [],
-    owner_only_choices: [],
-    max_uses: 1,
-    expires_at: '2026-12-20T12:00:00.000Z',
-  };
-  const permission = entry('q_p', 'May I merge it?', {
-    kind: 'permission',
-    form: { ...form, proposed_grant: { approve_option: 'Everyone', grant } },
-  });
   stored = [permission, B];
   page(permission);
   fireEvent.click(opener());
@@ -703,5 +710,300 @@ describe('two Answer buttons', () => {
     await pressOther();
     expect(screen.getAllByRole('dialog')).toHaveLength(1);
     expect(note().value).toBe(typed);
+  });
+});
+
+/** DKT-667: what the owner picked and wrote stays until it is saved or the question closes. */
+describe('what is typed', () => {
+  const NOTE = 'Add a note (optional)';
+  const INSTEAD = 'What do you want instead? (optional)';
+  const box = (name: string) => screen.getByRole<HTMLTextAreaElement>('textbox', { name });
+  const type = (name: string, value: string) => fireEvent.change(box(name), { target: { value } });
+  const radio = (name: RegExp) => screen.getByRole<HTMLInputElement>('radio', { name });
+  const picked = () =>
+    screen.getAllByRole<HTMLInputElement>('radio').filter((option) => option.checked);
+  const keys = () => Object.keys(sessionStorage).filter((key) => key.includes('question-answer'));
+  const escape = () => fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+  /** What a reload leaves: the page is gone, and what the browser kept is there. */
+  const reload = () => {
+    act(() => closeQuestionWindow());
+    cleanup();
+  };
+  const reopen = async (question = A) => {
+    page(question);
+    fireEvent.click(opener());
+    await heading(question.text);
+  };
+
+  it.each([
+    ['closing with Esc', () => escape()],
+    ['closing with the cross', () => press('Close')],
+    ['a reload', () => reload()],
+  ])('is there after %s, on its own question only', async (_, leave) => {
+    await openWindow();
+    fireEvent.click(radio(/^Only the maker/));
+    type(NOTE, 'Tell people.');
+    press('Skip for now');
+    await heading(B.text);
+    expect(box(NOTE).value).toBe('');
+    fireEvent.click(radio(/^None of these/));
+    type(INSTEAD, 'Let me choose.');
+    press('Skip for now');
+    await heading(C.text);
+    expect(box(NOTE).value).toBe('');
+    press('Back');
+    await heading(B.text);
+    expect(box(INSTEAD).value).toBe('Let me choose.');
+    leave();
+    cleanup();
+
+    await reopen();
+    expect(radio(/^Only the maker/).checked).toBe(true);
+    expect(box(NOTE).value).toBe('Tell people.');
+    press('Skip for now');
+    await heading(B.text);
+    expect(radio(/^None of these/).checked).toBe(true);
+    expect(box(INSTEAD).value).toBe('Let me choose.');
+    press('Skip for now');
+    await heading(C.text);
+    expect(radio(/^Everyone/).checked).toBe(true);
+    expect(box(NOTE).value).toBe('');
+    expect(saves).toEqual([]);
+  });
+
+  it('leaves nothing in the browser when nothing was typed or the typed text was taken out', async () => {
+    await openWindow();
+    expect(keys()).toEqual([]);
+    type(NOTE, 'Tell people.');
+    expect(keys()).toHaveLength(1);
+    type(NOTE, '');
+    expect(keys()).toEqual([]);
+  });
+
+  it('is gone when the answer is saved, also when the window closed before the reply', async () => {
+    await openWindow();
+    type(NOTE, 'Tell people.');
+    press('Save and next');
+    await heading(B.text);
+    expect(keys()).toEqual([]);
+
+    type(NOTE, 'Ask them first.');
+    let arrive = () => {};
+    reply = (url) =>
+      url.endsWith('/answer')
+        ? new Promise((resolve) => {
+            arrive = () => resolve(json({ mutation_id: 'mut_late', set: openSet() }));
+          })
+        : undefined;
+    press('Save and next');
+    press('Close');
+    expect(keys()).toHaveLength(1);
+    await act(async () => {
+      arrive();
+      await new Promise((resolve) => setTimeout(resolve));
+    });
+    expect(lastToast()).toBe('Answer saved.');
+    expect(keys()).toEqual([]);
+  });
+
+  it('stays after a save that didn’t reach Docket and a reload', async () => {
+    await openWindow();
+    type(NOTE, 'Tell people.');
+    reply = (url) =>
+      url.endsWith('/answer') ? Promise.reject(new TypeError('Failed to fetch')) : undefined;
+    press('Save and next');
+    await screen.findByRole('alert');
+    reload();
+    await reopen();
+    expect(box(NOTE).value).toBe('Tell people.');
+  });
+
+  it('is cleared for questions that closed or were answered while the window was shut', async () => {
+    await openWindow();
+    type(NOTE, 'For the first.');
+    press('Skip for now');
+    await heading(B.text);
+    type(NOTE, 'For the second.');
+    press('Skip for now');
+    await heading(C.text);
+    type(NOTE, 'For the third.');
+    sessionStorage.setItem('docket.tabs', 'stays');
+    press('Close');
+    expect(keys()).toHaveLength(3);
+    // A was answered elsewhere and B withdrawn.
+    stored = [answered(A), { ...B, version: 2, closed: closedNow }, C, D];
+    cleanup();
+    await reopen(C);
+    expect(box(NOTE).value).toBe('For the third.');
+    expect(keys()).toEqual([`docket.question-answer.${C.id}`]);
+    expect(sessionStorage.getItem('docket.tabs')).toBe('stays');
+  });
+
+  it('is cleared when the question on screen turns out to be withdrawn', async () => {
+    await openWindow();
+    type(NOTE, 'Tell people.');
+    stored = [{ ...A, version: 2, closed: closedNow, can: { ...A.can, answer: false } }, B];
+    reply = (url) =>
+      url.endsWith('/answer')
+        ? Promise.resolve(refusal(409, 'conflict', 'This question changed.'))
+        : undefined;
+    press('Save and next');
+    expect(await screen.findByText('The agent withdrew this question')).toBeTruthy();
+    expect(keys()).toEqual([]);
+  });
+
+  it('keeps the text and not the choice when the agent changed the question', async () => {
+    await openWindow();
+    fireEvent.click(radio(/^Only the maker/));
+    type(NOTE, 'Tell people.');
+    press('Skip for now');
+    await heading(B.text);
+    fireEvent.click(radio(/^None of these/));
+    type(INSTEAD, 'Let me choose.');
+    press('Close');
+    stored = [{ ...A, version: 2 }, { ...B, version: 2 }, C, D];
+    cleanup();
+    await reopen();
+    expect(picked()).toEqual([]);
+    expect(box(NOTE).value).toBe('Tell people.');
+    press('Save and next');
+    expect(lastToast()).toBe('Pick one of the choices first.');
+    press('Skip for now');
+    await heading(B.text);
+    expect(picked()).toEqual([]);
+    expect(box(NOTE).value).toBe('Let me choose.');
+    expect(saves).toEqual([]);
+  });
+
+  it('never approves or grants by one press: the text and the limits stay, the choice doesn’t', async () => {
+    stored = [permission, B];
+    await reopen(permission);
+    fireEvent.click(radio(/^Everyone/));
+    press('Edit details');
+    type('Exact target', 'synthetic-pr-13');
+    type(NOTE, 'Only this one.');
+    reload();
+
+    await reopen(permission);
+    expect(picked()).toEqual([]);
+    expect(box(NOTE).value).toBe('Only this one.');
+    press('Save and next');
+    expect(lastToast()).toBe('Pick one of the choices first.');
+    expect(saves).toEqual([]);
+    fireEvent.click(radio(/^Everyone/));
+    expect(screen.getByText(/An agent may merge on synthetic-pr-13/)).toBeTruthy();
+
+    // The owner’s own words approve nothing, so they stay picked and in sight.
+    fireEvent.click(radio(/^Something else/));
+    type('Your answer', 'Ask me again tomorrow.');
+    press('Close');
+    cleanup();
+    await reopen(permission);
+    expect(radio(/^Something else/).checked).toBe(true);
+    expect(box('Your answer').value).toBe('Ask me again tomorrow.');
+
+    // Also not in today’s form, which opens when it is the only question left.
+    fireEvent.click(radio(/^Only the maker/));
+    press('Close');
+    stored = [permission];
+    fireEvent.click(opener());
+    await screen.findByRole('dialog', { name: permission.text });
+    expect(picked()).toEqual([]);
+    expect(box(NOTE).value).toBe('Only this one.');
+    press('Send answer');
+    expect(lastToast()).toBe('Pick one of the choices first.');
+    expect(document.activeElement).toBe(screen.getAllByRole('radio')[0]);
+  });
+
+  it('goes along to today’s form when one question is left, and back to the window', async () => {
+    await openWindow();
+    fireEvent.click(radio(/^None of these/));
+    type(INSTEAD, 'Let me choose.');
+    press('Skip for now');
+    await heading(B.text);
+    fireEvent.click(radio(/^Only the maker/));
+    type(NOTE, 'Tell people.');
+    press('Close');
+
+    stored = [A];
+    fireEvent.click(opener());
+    await screen.findByRole('dialog', { name: A.text });
+    expect(radio(/^Something else/).checked).toBe(true);
+    expect(box('Your answer').value).toBe('Let me choose.');
+    type('Your answer', 'Let me choose each time.');
+    press('Cancel');
+
+    stored = [A, C];
+    fireEvent.click(opener());
+    await heading(A.text);
+    expect(radio(/^None of these/).checked).toBe(true);
+    expect(box(INSTEAD).value).toBe('Let me choose each time.');
+  });
+
+  it('stays until a reload when the browser refuses to store it', async () => {
+    const refuse = () => {
+      throw new DOMException('blocked', 'SecurityError');
+    };
+    const set = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(refuse);
+    const get = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(refuse);
+    const remove = vi.spyOn(Storage.prototype, 'removeItem').mockImplementation(refuse);
+    try {
+      await openWindow();
+      type(NOTE, 'Tell people.');
+      press('Close');
+      fireEvent.click(opener());
+      await heading(A.text);
+      expect(box(NOTE).value).toBe('Tell people.');
+      press('Save and next');
+      await heading(B.text);
+      expect(saves[0]!.body).toMatchObject({ note: 'Tell people.' });
+    } finally {
+      for (const spy of [set, get, remove]) spy.mockRestore();
+    }
+  });
+});
+
+/** Which of the two shows is up to the width (questions.css; e2e/dkt306-window-drafts.spec.ts). */
+describe('the menu of a narrow window', () => {
+  const menu = () => screen.getByRole<HTMLSelectElement>('combobox', { name: 'Go to' });
+  const lines = () => [...menu().options].map((option) => option.textContent);
+
+  it('has every question with its number and word, and opens any of them', async () => {
+    await openWindow();
+    expect(lines()).toEqual([
+      `1. ${A.text}`,
+      `2. ${B.text}`,
+      `3. ${C.text}`,
+      `4. ${D.text}`,
+      'Your answers',
+    ]);
+    expect(menu().value).toBe(A.id);
+    press('Skip for now');
+    await heading(B.text);
+    press('Save and next');
+    await heading(C.text);
+    expect(lines().slice(0, 2)).toEqual([`1. ${A.text} (Skipped)`, `2. ${B.text} (Answered)`]);
+
+    // A pointer or touch choice goes to the question, like every other step.
+    fireEvent.pointerDown(menu());
+    fireEvent.change(menu(), { target: { value: D.id } });
+    expect(document.activeElement).toBe(await heading(D.text));
+    fireEvent.change(menu(), { target: { value: '' } });
+    expect(document.activeElement).toBe(await heading('Your answers so far'));
+  });
+
+  it('keeps the focus while the arrow keys go through it', async () => {
+    await openWindow();
+    menu().focus();
+    fireEvent.keyDown(menu(), { key: 'ArrowDown' });
+    fireEvent.change(menu(), { target: { value: B.id } });
+    await heading(B.text);
+    expect(document.activeElement).toBe(menu());
+    expect(screen.getByRole('status').textContent).toBe('Question 2 of 4');
+    fireEvent.keyDown(menu(), { key: 'ArrowDown' });
+    fireEvent.change(menu(), { target: { value: C.id } });
+    expect(document.activeElement).toBe(menu());
+    press('Skip for now');
+    expect(document.activeElement).toBe(await heading('Your answers so far'));
   });
 });
