@@ -431,13 +431,13 @@ function applyAnswer(r, e, now) {
       break;
     case 'list':
       if (done) {
-        r.listAskedAt = null;
         r.unreadableSince = null;
         r.seen = e.present ? 'present' : 'absent';
         r.seenAt = now;
         if (e.present) r.listedPresent = true;
         if (e.present) r.absentSince = null;
         else if (r.absentSince === null) r.absentSince = now;
+        if (e.present || isGone(r, now)) r.listAskedAt = null;
         if (
           !e.present &&
           r.create === 'unclear' &&
