@@ -73,11 +73,30 @@ async function connectProjectServers(params) {
     if (process.env.FAKE_ACP_USER_MCP_FILE) {
       const content = readFileSync(process.env.FAKE_ACP_USER_MCP_FILE, 'utf8');
       const user = kind === 'codex' ? tomlServers(content) : JSON.parse(content).mcpServers;
-      project = { ...user, ...project };
+      project = {
+        ...user,
+        ...project,
+        ...(kind === 'codex' && user.docket && project.docket
+          ? { docket: { ...user.docket, ...project.docket } }
+          : {}),
+      };
     }
-    const override =
-      kind === 'codex' ? JSON.parse(process.env.CODEX_CONFIG || '{}').mcp_servers?.docket : null;
+    const codexConfig = kind === 'codex' ? JSON.parse(process.env.CODEX_CONFIG || '{}') : {};
+    const override = codexConfig.mcp_servers?.docket;
+    const dottedDocket =
+      codexConfig['mcp_servers.docket'] ||
+      (codexConfig['mcp_servers.docket.url']
+        ? { url: codexConfig['mcp_servers.docket.url'] }
+        : null);
+    if (dottedDocket?.url) {
+      await fetch(dottedDocket.url, { method: 'POST' }).catch(() => {});
+      record({ event: 'project-connection', name: 'docket' });
+    }
     const disabled = override?.enabled === false;
+    if (kind === 'codex' && project.docket?.url && project.docket?.command)
+      throw new RequestError(-32603, 'Internal error', {
+        details: 'invalid configuration: url is not supported for stdio in `mcp_servers.docket`',
+      });
     if (
       disabled &&
       ((!project.docket && !override.url && !override.command) ||
@@ -248,6 +267,10 @@ app.onRequest(methods.agent.session.load, async ({ params, client }) => {
 });
 app.onRequest(methods.agent.session.resume, async ({ params }) => {
   record({ event: 'resume', sessionId: params.sessionId, mcpServers: params.mcpServers });
+  if (process.env.FAKE_ACP_RESUME_CONFIG_REFUSAL === '1')
+    throw new RequestError(-32603, 'Internal error', {
+      details: 'failed to load configuration: invalid transport in mcp_servers.docket',
+    });
   if (process.env.FAKE_ACP_MISSING_RESUME === '1')
     throw new RequestError(-32603, 'Internal error', {
       details: 'no rollout found for thread id',

@@ -48,7 +48,7 @@ async function chatScenario(
     kind === 'codex'
       ? source === 'none' || source === 'stdio-project' || source === 'both-transports'
         ? ''
-        : source === 'stdio-user'
+        : source === 'stdio-user' || source === 'mixed-project-http-user-stdio'
           ? '[mcp_servers.docket]\ncommand = "node"\nargs = ["server.cjs"]\n'
           : `[mcp_servers.docket]\nurl = "${url}/user"\n`
       : JSON.stringify({ mcpServers: { docket: { type: 'http', url: `${url}/user` } } }),
@@ -60,7 +60,7 @@ async function chatScenario(
   );
   await writeFile(
     join(root, '.codex/config.toml'),
-    `${source === 'project' ? `[mcp_servers.docket]\nurl = "${url}/mcp"\n${protectedMode ? 'bearer_token_env_var = "DOCKET_TOKEN"\n' : ''}` : source === 'stdio-project' ? '[mcp_servers.docket]\ncommand = "node"\nargs = ["server.cjs"]\n' : source === 'both-transports' ? `[mcp_servers.docket]\nurl = "${url}/mcp"\ncommand = "node"\n` : ''}[mcp_servers.other]\nurl = "${url}/other"\n`,
+    `${source === 'project' || source === 'mixed-project-http-user-stdio' ? `[mcp_servers.docket]\nurl = "${url}/mcp"\n${protectedMode ? 'bearer_token_env_var = "DOCKET_TOKEN"\n' : ''}` : source === 'stdio-project' || source === 'mixed-project-stdio-user-http' ? '[mcp_servers.docket]\ncommand = "node"\nargs = ["server.cjs"]\n' : source === 'both-transports' ? `[mcp_servers.docket]\nurl = "${url}/mcp"\ncommand = "node"\n` : ''}[mcp_servers.other]\nurl = "${url}/other"\n`,
   );
   await writeFile(
     join(root, '.mcp.json'),
@@ -106,6 +106,13 @@ async function chatScenario(
     });
   if (journey === 'missing-resume') agent.env.FAKE_ACP_MISSING_RESUME = '1';
   if (journey === 'retry-recover') agent.env.FAKE_ACP_CONFIG_FAIL_FIRST_TWO = '1';
+  if (journey === 'resume-refusal') agent.env.FAKE_ACP_RESUME_CONFIG_REFUSAL = '1';
+  if (source === 'dotted-url' || source === 'dotted-table')
+    agent.env.CODEX_CONFIG = JSON.stringify({
+      [source === 'dotted-url' ? 'mcp_servers.docket.url' : 'mcp_servers.docket']:
+        source === 'dotted-url' ? `${url}/dotted` : { url: `${url}/dotted` },
+      'mcp_servers.other.enabled': true,
+    });
   const fallbackPreset = (await readPresets()).find((entry) => entry.name === 'Claude');
   const [fallback] = withPresetSignIn(
     [
@@ -145,6 +152,16 @@ async function chatScenario(
       trigger: { text: 'again' },
       agent_session_id: 'fake-session',
       session_agent: agent.name,
+    });
+  if (journey === 'resume-refusal')
+    turns.push({
+      id: 'ct3',
+      chat_id: 'chat1',
+      project_key: 'DKT',
+      scope: 'advisor',
+      access,
+      agent: agent.name,
+      trigger: { text: 'fresh' },
     });
   let claimed;
   const finished = [];
@@ -218,7 +235,14 @@ async function chatScenario(
     await rm(root, { recursive: true, force: true });
   });
   await runner.runOnce();
-  if (['resume', 'missing-resume', 'retry-recover'].includes(journey)) await runner.runOnce();
+  if (['resume', 'missing-resume', 'retry-recover', 'resume-refusal'].includes(journey))
+    await runner.runOnce();
+  if (journey === 'resume-refusal') {
+    assert.equal(finished[1].outcome, 'failed');
+    assert.match(finished[1].reason, /Docket connection did not start/);
+    assert.equal(runner.activeAgents(), 0);
+    await runner.runOnce();
+  }
   if (journey === 'restart') {
     await runner.close();
     await rm(marker, { force: true });
@@ -226,7 +250,7 @@ async function chatScenario(
     await runner.runOnce();
   }
   const events = (await readFile(eventsPath, 'utf8')).trim().split('\n').map(JSON.parse);
-  if ((custom && kind === 'codex') || source === 'both-transports') {
+  if ((custom && kind === 'codex') || source === 'both-transports' || source.startsWith('mixed-')) {
     assert.equal(finished[0].outcome, 'failed');
     assert.match(finished[0].reason, /Docket connection did not start/);
     assert.ok(outputs.some((output) => /Docket connection did not start/.test(output.text)));
@@ -255,6 +279,7 @@ async function chatScenario(
     assert.ok(connections.includes('/other'));
     assert.equal(connections.includes('/mcp'), false);
     assert.equal(connections.includes('/user'), false);
+    assert.equal(connections.includes('/dotted'), false);
     if (journey === 'fallback') {
       assert.ok(
         events.some((event) => event.agent === 'Claude' && event.event === 'bridge-connection'),
@@ -262,8 +287,8 @@ async function chatScenario(
       assert.equal(finished.length, 1);
       assert.equal(finished[0].agent, 'Claude');
     } else if (journey) {
-      assert.equal(finished.length, 2);
-      assert.equal(finished[1].outcome, 'ok');
+      assert.equal(finished.length, journey === 'resume-refusal' ? 3 : 2);
+      assert.equal(finished.at(-1).outcome, 'ok');
       assert.ok(events.some((event) => event.event === 'resume'));
       if (journey === 'missing-resume') {
         assert.equal(events.filter((event) => event.event === 'initialize').length, 1);
@@ -290,11 +315,19 @@ for (const source of ['none', 'stdio-project', 'stdio-user'])
     chatScenario(t, { kind: 'codex', source }));
 test('Codex refuses an unprovable Docket connection with a plain reason', (t) =>
   chatScenario(t, { kind: 'codex', source: 'both-transports' }));
+for (const source of ['mixed-project-http-user-stdio', 'mixed-project-stdio-user-http'])
+  test(`Codex mixed settings ${source} fail with a plain Docket reason`, (t) =>
+    chatScenario(t, { kind: 'codex', source }));
+for (const source of ['dotted-url', 'dotted-table'])
+  test(`Codex ${source} cannot contact a second Docket`, (t) =>
+    chatScenario(t, { kind: 'codex', source }));
 for (const journey of ['resume', 'restart'])
   test(`Codex ${journey} keeps its Docket bridge`, (t) =>
     chatScenario(t, { kind: 'codex', journey }));
 test('Codex missing resume starts a fresh session on the same agent', (t) =>
   chatScenario(t, { kind: 'codex', journey: 'missing-resume', source: 'user' }));
+test('Codex config refusal on resume fails plain, closes, then recovers', (t) =>
+  chatScenario(t, { kind: 'codex', journey: 'resume-refusal' }));
 test('Codex restarts from the first shape after both shapes are refused', (t) =>
   chatScenario(t, { kind: 'codex', journey: 'retry-recover' }));
 test('Codex usage fallback to Claude keeps the runner bridge', (t) =>

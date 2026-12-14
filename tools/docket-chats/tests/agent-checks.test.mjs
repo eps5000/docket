@@ -184,6 +184,27 @@ test('Codex preset isolates its bridge and retains other session config', async 
   assert.equal(custom.env, undefined);
 });
 
+test('Codex preset clears dotted docket keys and keeps other dotted settings', async () => {
+  const preset = (await readPresets()).find((entry) => entry.name === 'Codex');
+  for (const dotted of [
+    { 'mcp_servers.docket.url': 'http://127.0.0.1:2/mcp' },
+    { 'mcp_servers.docket': { url: 'http://127.0.0.1:2/mcp' } },
+  ]) {
+    const config = agentConfigVariant(
+      {
+        ...preset,
+        env: { CODEX_CONFIG: JSON.stringify({ ...dotted, 'mcp_servers.other.enabled': true }) },
+      },
+      preset.config_env_json,
+    );
+    const json = JSON.parse(config.env.CODEX_CONFIG);
+    assert.equal(json['mcp_servers.docket'], undefined);
+    assert.equal(json['mcp_servers.docket.url'], undefined);
+    assert.equal(json['mcp_servers.other.enabled'], true);
+    assert.equal(json.mcp_servers.docket.enabled, false);
+  }
+});
+
 test('invalid Codex config makes only Codex unavailable while Claude still starts', async () => {
   const presets = (await readPresets()).map((preset) => ({
     ...preset,
