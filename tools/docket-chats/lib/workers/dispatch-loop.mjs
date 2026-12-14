@@ -43,17 +43,19 @@ export function createDispatchLoop(options) {
   const active = new Map();
   const log = options.log || (() => {});
   const starts = new Set();
+  const backgroundStarts = new Set();
   const docketStartReason =
     "The worker's Docket connection did not start. Check this agent's docket MCP entry and that Docket is running, then retry.";
   const startFailureReason = (error) =>
-    error.docketConnectionFailure
+    (error.docketConnectionFailure
       ? docketStartReason
       : error.startReason ||
         (error instanceof RepositoryError
           ? error.message
           : error.code === 'unavailable'
             ? 'Docket could not record the worker start. Retry when Docket is available.'
-            : 'Worker could not start');
+            : 'Worker could not start')
+    ).slice(0, 300);
   const claiming = new Set();
   let beating = null;
   let replaying = null;
@@ -399,9 +401,15 @@ export function createDispatchLoop(options) {
   async function launch(entry) {
     const resuming = Boolean(entry.runId && entry.mcpSessionId);
     const cancelStoppedStart = async () => {
-      if (!entry.stopRequested) return false;
-      await end(entry, entry.runId ? 'failed' : 'ended', 'Stopped by owner during start');
-      return true;
+      if (entry.stopRequested) {
+        await end(entry, entry.runId ? 'failed' : 'ended', 'Stopped by owner during start');
+        return true;
+      }
+      if (closed) {
+        await teardown(entry, 'closing');
+        return true;
+      }
+      return false;
     };
     entry.starting = true;
     entry.status = 'starting';
@@ -426,12 +434,18 @@ export function createDispatchLoop(options) {
     if (await cancelStoppedStart()) return;
     if (typeof brief !== 'string' || !brief) throw new Error('Docket worker brief is unavailable');
     entry.brief = brief;
-    const bridge = await entry.adapter.openBridge({
-      dispatch: entry.dispatch,
-      machine: entry.machine,
-      worktree: cwd,
-      runHome: options.home,
-    });
+    let bridge;
+    try {
+      bridge = await entry.adapter.openBridge({
+        dispatch: entry.dispatch,
+        machine: entry.machine,
+        worktree: cwd,
+        runHome: options.home,
+      });
+    } catch (error) {
+      error.docketConnectionFailure = true;
+      throw error;
+    }
     entry.bridge = bridge;
     if (await cancelStoppedStart()) return;
     const agent = await entry.adapter.start({
@@ -445,10 +459,6 @@ export function createDispatchLoop(options) {
     });
     entry.agent = agent;
     if (await cancelStoppedStart()) return;
-    if (closed) {
-      await teardown(entry, 'closing');
-      return;
-    }
     const created = await agent.newSession({
       cwd,
       mcpServers: [
@@ -508,6 +518,7 @@ export function createDispatchLoop(options) {
     entry.pendingParkReport = null;
     entry.parkedReported = false;
     entry.parkReportFinal = false;
+    entry.wakeFailureReason = null;
     persist(entry);
     try {
       await reportState(entry, 'working', 'Agent started');
@@ -696,15 +707,15 @@ export function createDispatchLoop(options) {
           persist(entry);
           if (entry.status === 'claiming') {
             const starting = launch(entry);
-            starts.add(starting);
-            try {
-              await starting;
-            } catch (error) {
-              await end(entry, 'failed', startFailureReason(error)).catch(() => {});
-            } finally {
-              entry.starting = false;
-              starts.delete(starting);
-            }
+            const settled = starting
+              .catch((error) => end(entry, 'failed', startFailureReason(error)).catch(() => {}))
+              .finally(() => {
+                entry.starting = false;
+                starts.delete(settled);
+                backgroundStarts.delete(settled);
+              });
+            starts.add(settled);
+            backgroundStarts.add(settled);
           } else if (entry.status !== 'parked') {
             try {
               await end(
@@ -733,15 +744,13 @@ export function createDispatchLoop(options) {
     return run?.run_state || run?.state || null;
   }
   async function wake(entry, awakened) {
-    if (entry.tearingDown) await entry.tearingDown;
     if (entry.agent || entry.starting || entry.pendingEnd) return;
     entry.wakePending = true;
     entry.starting = true;
     awakened.add(entry.id);
-    const starting = launch(entry);
-    starts.add(starting);
     try {
-      await starting;
+      if (entry.tearingDown) await entry.tearingDown;
+      if (!closed) await launch(entry);
     } catch (error) {
       await teardown(entry, 'wake retry').catch(() => {});
       entry.status = 'parked';
@@ -759,8 +768,18 @@ export function createDispatchLoop(options) {
       log('worker wake failed');
     } finally {
       entry.starting = false;
-      starts.delete(starting);
     }
+  }
+  function scheduleWake(entry, awakened) {
+    const task = wake(entry, awakened);
+    starts.add(task);
+    backgroundStarts.add(task);
+    task
+      .catch(() => log('worker wake pending'))
+      .finally(() => {
+        starts.delete(task);
+        backgroundStarts.delete(task);
+      });
   }
   async function heartbeatInner() {
     if (closed) return;
@@ -854,7 +873,7 @@ export function createDispatchLoop(options) {
           !entry.starting &&
           !entry.pendingEnd
         ) {
-          await wake(entry, awakened);
+          scheduleWake(entry, awakened);
         } else if (instruction.action === 'wake' && !entry) {
           const saved = state.claims().find((claim) => claim.id === instruction.dispatch_id);
           if (saved?.runId && !saved.pendingEnd) state.put({ ...saved, wakePending: true });
@@ -881,7 +900,7 @@ export function createDispatchLoop(options) {
         const observed = await runState(entry);
         if (terminal.has(observed))
           await end(entry, observed === 'finished' ? 'ended' : 'failed', `Run ${observed}`);
-        else await wake(entry, awakened);
+        else scheduleWake(entry, awakened);
       } catch {
         log('worker wake retry pending');
       }
@@ -932,6 +951,7 @@ export function createDispatchLoop(options) {
     heartbeat,
     replay,
     activeCount: () => active.size,
+    waitForStarts: () => Promise.allSettled([...backgroundStarts]),
     async waitForTurns() {
       await Promise.all(
         [...active.values()].map((entry) => entry.deliveryTask || entry.prompt).filter(Boolean),

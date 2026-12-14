@@ -402,7 +402,23 @@ async function harness(t, options = {}) {
       }),
     );
   }
-  let loop = createDispatchLoop(config);
+  const observeStarts = (value) => {
+    if (options.backgroundStarts || !value.waitForStarts) return value;
+    const heartbeat = value.heartbeat;
+    const replay = value.replay;
+    value.heartbeat = async () => {
+      const result = await heartbeat();
+      await value.waitForStarts();
+      return result;
+    };
+    value.replay = async () => {
+      const result = await replay();
+      await value.waitForStarts();
+      return result;
+    };
+    return value;
+  };
+  let loop = observeStarts(createDispatchLoop(config));
   t.after(async () => {
     await loop.close();
     await Promise.all(allAgents.map((agent) => agent.close().catch(() => {})));
@@ -425,7 +441,7 @@ async function harness(t, options = {}) {
     },
     async restart() {
       await loop.close();
-      loop = createDispatchLoop(config);
+      loop = observeStarts(createDispatchLoop(config));
       await loop.replay();
       return loop;
     },
@@ -1779,6 +1795,7 @@ test('lost host claim response retries in-process with its original key', async 
   h.loseAndRequeueClaim();
   await assert.rejects(h.loop.dispatchOnce(), /claim response lost/);
   assert.equal(await h.loop.dispatchOnce(), false);
+  await h.loop.waitForStarts();
   assert.equal(h.loop.activeCount(), 1);
   const claims = h.calls.filter((call) => call.path.endsWith('/claim')).map((call) => call.body);
   assert.deepEqual(claims[1], claims[0]);
@@ -1806,6 +1823,7 @@ test('a failed claim during replay remains retryable after replay completes', as
   releaseEnd();
   await beat;
   await h.loop.dispatchOnce();
+  await h.loop.waitForStarts();
   assert.equal(h.calls.filter((call) => call.path === '/agent/dispatches/dp_test/claim').length, 2);
   assert.equal(h.machineCalls.filter((call) => call.method === 'start').length, 1);
 });
@@ -2010,7 +2028,7 @@ test('a bridge open failure ends with the Docket connection reason', async (t) =
 });
 
 test('a hanging wake does not hold another worker heartbeat or stop and is started once', async (t) => {
-  const h = await harness(t, { twoWorkers: true });
+  const h = await harness(t, { twoWorkers: true, backgroundStarts: true });
   await h.loop.dispatchOnce();
   await h.loop.dispatchOnce();
   h.stop('dp_test');
@@ -2020,13 +2038,18 @@ test('a hanging wake does not hold another worker heartbeat or stop and is start
     release = done;
   });
   const prepare = h.config.machines.local.prepare;
+  let wakeAttempts = 0;
   h.config.machines.local.prepare = async (args) => {
-    if (args.dispatch.id === 'dp_test') await gate;
+    if (args.dispatch.id === 'dp_test') {
+      wakeAttempts += 1;
+      await gate;
+    }
     return prepare(args);
   };
   h.wake('dp_test');
   const first = h.loop.heartbeat();
   try {
+    await waitFor(() => wakeAttempts === 1, 'hanging wake prepare');
     const result = await Promise.race([
       first.then(() => 'done'),
       new Promise((done) => setTimeout(() => done('held'), 100)),
@@ -2035,12 +2058,7 @@ test('a hanging wake does not hold another worker heartbeat or stop and is start
     h.wake('dp_test');
     h.stop('dp_other');
     await h.loop.heartbeat();
-    assert.equal(
-      h.machineCalls.filter(
-        (call) => call.method === 'prepare' && call.args.dispatch.id === 'dp_test',
-      ).length,
-      2,
-    );
+    assert.equal(wakeAttempts, 1);
     assert.ok(
       h.machineCalls.some(
         (call) => call.method === 'teardown' && call.args.dispatch.id === 'dp_other',
@@ -2065,7 +2083,11 @@ test('a hanging wake does not hold another worker heartbeat or stop and is start
 });
 
 test('a replayed start does not hold the shared heartbeat', async (t) => {
-  const h = await harness(t, { replayClaiming: true, pauseStage: 'prepare' });
+  const h = await harness(t, {
+    replayClaiming: true,
+    pauseStage: 'prepare',
+    backgroundStarts: true,
+  });
   const replay = h.loop.replay();
   await waitFor(() => h.stageReached() === 'prepare', 'replayed prepare');
   const beat = h.loop.heartbeat();
@@ -2084,8 +2106,36 @@ test('a replayed start does not hold the shared heartbeat', async (t) => {
   }
 });
 
+test('closing during a pending wake starts no replacement agent or bridge', async (t) => {
+  const h = await harness(t, { backgroundStarts: true });
+  await h.loop.dispatchOnce();
+  h.stop();
+  await h.loop.heartbeat();
+  let release;
+  const gate = new Promise((done) => {
+    release = done;
+  });
+  const prepare = h.config.machines.local.prepare;
+  let entered = false;
+  h.config.machines.local.prepare = async (args) => {
+    entered = true;
+    await gate;
+    return prepare(args);
+  };
+  h.wake();
+  await h.loop.heartbeat();
+  await waitFor(() => entered, 'pending wake');
+  const closing = h.loop.close();
+  release();
+  await closing;
+  assert.equal(h.machineCalls.filter((call) => call.method === 'start').length, 1);
+  assert.equal(h.machineCalls.filter((call) => call.method === 'openBridge').length, 1);
+  assert.equal(h.lastAgent().alive(), false);
+  assert.equal(h.bridgeCalls.filter((call) => call.name === 'claim_lead').length, 1);
+});
+
 test('a successful wake clears a prior failed wake report', async (t) => {
-  const h = await harness(t);
+  const h = await harness(t, { backgroundStarts: true });
   await h.loop.dispatchOnce();
   h.stop();
   await h.loop.heartbeat();
@@ -2101,9 +2151,19 @@ test('a successful wake clears a prior failed wake report', async (t) => {
   h.failParkReport();
   h.wake();
   await h.loop.heartbeat();
+  await waitFor(() => h.logs.includes('worker wake failed'), 'failed wake');
+  const workingBefore = h.calls.filter(
+    (call) => call.path.endsWith('/state') && call.body.state === 'working',
+  ).length;
   h.failParkReport();
   h.wake();
   await h.loop.heartbeat();
+  await waitFor(
+    () =>
+      h.calls.filter((call) => call.path.endsWith('/state') && call.body.state === 'working')
+        .length > workingBefore,
+    'successful wake',
+  );
   const parks = h.calls.filter(
     (call) => call.path.endsWith('/state') && call.body.state === 'parked',
   ).length;

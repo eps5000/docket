@@ -1,7 +1,7 @@
 import { access, lstat, mkdir, readdir, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
-import { execFile, execFileSync } from 'node:child_process';
+import { spawn, execFileSync } from 'node:child_process';
 const safe = /^[A-Za-z0-9_-]{1,100}$/;
 const branchName = /^[A-Za-z0-9][A-Za-z0-9._/-]*$/;
 const gitEnv = {
@@ -15,6 +15,8 @@ export const execGit = (cwd, args, timeout, command = 'git') =>
   new Promise((resolve, reject) => {
     let settled = false;
     let timer;
+    let stdout = '';
+    let timedOut = false;
     const settle = (error, stdout = '') => {
       if (settled) return;
       settled = true;
@@ -22,33 +24,51 @@ export const execGit = (cwd, args, timeout, command = 'git') =>
       if (error) reject(error);
       else resolve(stdout.trim());
     };
-    const child = execFile(
-      command,
-      args,
-      { cwd, env: gitEnv, windowsHide: true, detached: process.platform !== 'win32' },
-      (error, stdout) => settle(error, stdout),
-    );
-    timer = setTimeout(() => {
-      if (settled) return;
-      if (child.exitCode === null && child.signalCode === null && child.pid) {
-        if (process.platform === 'win32') {
-          try {
-            execFileSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], {
-              windowsHide: true,
-              timeout: 5_000,
-              stdio: 'ignore',
-            });
-          } catch {
-            child.kill('SIGKILL');
-          }
-        } else {
-          try {
-            process.kill(-child.pid, 'SIGKILL');
-          } catch {
-            child.kill('SIGKILL');
-          }
+    const child = spawn(command, args, {
+      cwd,
+      env: gitEnv,
+      windowsHide: true,
+      detached: process.platform !== 'win32',
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    const killTree = () => {
+      if (!child.pid) return;
+      if (process.platform === 'win32') {
+        try {
+          execFileSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], {
+            windowsHide: true,
+            timeout: 5_000,
+            stdio: 'ignore',
+          });
+        } catch {
+          child.kill('SIGKILL');
+        }
+      } else {
+        try {
+          process.kill(-child.pid, 'SIGKILL');
+        } catch {
+          child.kill('SIGKILL');
         }
       }
+    };
+    child.stdout.on('data', (chunk) => {
+      stdout += chunk;
+      if (stdout.length > 1_048_576) {
+        killTree();
+        settle(new Error('Git output is too large'));
+      }
+    });
+    child.stderr.resume();
+    child.once('error', settle);
+    child.once('close', (code, signal) => {
+      if (timedOut || settled) return;
+      if (code === 0) settle(null, stdout);
+      else settle(Object.assign(new Error(`Git command failed (${code ?? signal})`), { code }));
+    });
+    timer = setTimeout(() => {
+      if (settled) return;
+      timedOut = true;
+      killTree();
       child.stdout?.destroy();
       child.stderr?.destroy();
       settle(new Error('Git command timed out'));
@@ -91,12 +111,12 @@ export function repositoryIdentity(value) {
     : null;
 }
 
-async function exists(path) {
+async function exists(path, kind = 'chat') {
   try {
     const info = await lstat(path);
     if (info.isSymbolicLink() || !info.isDirectory())
       throw new RepositoryError(
-        'An unsafe chat folder needs to be fixed before this chat can start.',
+        `An unsafe ${kind} folder needs to be fixed before this ${kind} can start.`,
       );
     return true;
   } catch (error) {
@@ -147,20 +167,25 @@ export function createWorktree({
         );
     }
     const project = projectName(turn);
+    const kind = worker ? 'worker' : 'chat';
     if (turn.repository === undefined || turn.main_branch === undefined)
       throw new RepositoryError(
-        `Docket needs updating before ${project}'s chat can start. Update Docket, then try again.`,
+        `Docket needs updating before ${project}'s ${kind} can start. Update Docket, then try again.`,
       );
     const key = repositoryIdentity(turn.repository);
     if (!key)
       throw new RepositoryError(
         worker
-          ? `${turn.project_key || 'This project'} has no repository set. Set its GitHub repository in Settings.`
+          ? `${project} has no valid repository set, so this worker can't start. Set its GitHub repository in Settings.`
           : `${project} has no valid repository set, so this chat can't start. Set its GitHub repository in Settings, then try again.`,
       );
     const repoLabel = key.startsWith('github.com/')
       ? key.slice('github.com/'.length)
-      : 'local repository';
+      : worker
+        ? basename(turn.repository)
+        : 'local repository';
+    const repoSuffix = worker ? ` for ${repoLabel}` : '';
+    const codeSuffix = worker ? ` (${repoLabel})` : '';
     const branch = turn.main_branch;
     if (
       typeof branch !== 'string' ||
@@ -169,16 +194,16 @@ export function createWorktree({
       branch.endsWith('/')
     )
       throw new RepositoryError(
-        `${project} has no valid main branch, so this chat can't start. Set it in Settings, then try again.`,
+        `${project} has no valid main branch, so this ${kind} can't start. Set it in Settings, then try again.`,
       );
     const name = turn.scope === 'advisor' ? `${turn.project_key}-advisor` : turn.item_id;
-    if (!safe.test(name || '')) throw new RepositoryError('Invalid chat worktree name');
+    if (!safe.test(name || '')) throw new RepositoryError(`Invalid ${kind} worktree name`);
     const deadline = Date.now() + setupTimeoutMs;
     const timed = (cwd, args, limit) => {
       const remaining = deadline - Date.now();
       if (remaining <= 0)
         throw new RepositoryError(
-          `${project}'s chat code setup took too long. Check Git access on this PC, then try again.`,
+          `${project}'s ${kind} code setup took too long${codeSuffix}. Check Git access on this PC, then try again.`,
         );
       return gitCommand(cwd, args, Math.min(limit, remaining));
     };
@@ -257,16 +282,16 @@ export function createWorktree({
             details = await probe(path, branch);
           } catch {
             throw new RepositoryError(
-              `${project}'s chat folder origin could not be verified, so this chat can't start. Fix its Git folder, then try again.`,
+              `${project}'s ${kind} folder origin could not be verified, so this ${kind} can't start. Fix its Git folder, then try again.`,
             );
           }
           if (!details.rootMatches)
             throw new RepositoryError(
-              `${project}'s chat folder Git root could not be verified, so this chat can't start. Fix its Git folder, then try again.`,
+              `${project}'s ${kind} folder Git root could not be verified, so this ${kind} can't start. Fix its Git folder, then try again.`,
             );
           if (!details.identity)
             throw new RepositoryError(
-              `${project}'s chat folder origin could not be verified, so this chat can't start. Fix its Git folder, then try again.`,
+              `${project}'s ${kind} folder origin could not be verified, so this ${kind} can't start. Fix its Git folder, then try again.`,
             );
           if (details.identity !== key) return { state: 'wrong' };
           if (!(await fileExists(details.index))) return { state: 'incomplete' };
@@ -281,17 +306,19 @@ export function createWorktree({
         );
         const existingAlternate = async () => {
           for (const candidate of alternates) {
-            if (!(await exists(candidate))) continue;
+            if (!(await exists(candidate, kind))) continue;
             const inspected = await inspectTarget(candidate);
             if (inspected.state === 'valid') return { path: candidate, info: inspected.details };
           }
           return null;
         };
-        if (await exists(primary)) {
+        if (await exists(primary, kind)) {
           const inspected = await inspectTarget(primary);
           if (worker && inspected.state !== 'valid')
             throw new RepositoryError(
-              `${project}'s worker folder has the wrong repository. Restore its original Git folder before retrying.`,
+              inspected.state === 'incomplete'
+                ? `${project}'s worker folder for ${repoLabel} is incomplete. Check the half-made folder before retrying; its files were kept.`
+                : `${project}'s worker folder has the wrong repository (${repoLabel}). Restore its original Git folder before retrying.`,
             );
           migrated = inspected.state === 'wrong';
           if (inspected.state === 'valid') targetInfo = inspected.details;
@@ -303,12 +330,12 @@ export function createWorktree({
               target =
                 (
                   await Promise.all(
-                    alternates.map(async (path) => ({ path, used: await exists(path) })),
+                    alternates.map(async (path) => ({ path, used: await exists(path, kind) })),
                   )
                 ).find((entry) => !entry.used)?.path || null;
             if (!target)
               throw new RepositoryError(
-                `${project}'s chat folder has no safe location, so this chat can't start. Fix the folder, then try again.`,
+                `${project}'s ${kind} folder has no safe location, so this ${kind} can't start. Fix the folder, then try again.`,
               );
           }
         } else {
@@ -318,12 +345,12 @@ export function createWorktree({
             targetInfo = alternate.info;
           }
         }
-        const hadTarget = await exists(target);
+        const hadTarget = await exists(target, kind);
         if (hadTarget) {
           const inside = relative(canonicalRoot, await realpath(target));
           if (!inside || inside.startsWith('..') || isAbsolute(inside) || !targetInfo)
             throw new RepositoryError(
-              `${project}'s chat folder has the wrong origin, so this chat can't start. Fix the folder, then try again.`,
+              `${project}'s ${kind} folder has the wrong origin, so this ${kind} can't start. Fix the folder, then try again.`,
             );
         }
         let clone = null;
@@ -339,7 +366,7 @@ export function createWorktree({
           if (!clone) {
             for (let i = 0; i < 20; i++) {
               const candidate = join(repoRoot, `${hash}${i ? `-${i}` : ''}`);
-              if (await exists(candidate)) {
+              if (await exists(candidate, kind)) {
                 if (await fileExists(join(candidate, '.git', 'docket-chat-complete'))) {
                   const cached = await probe(candidate, branch).catch(() => null);
                   if (cached?.rootMatches && cached.identity === key) {
@@ -377,7 +404,7 @@ export function createWorktree({
           }
           if (!clone)
             throw new RepositoryError(
-              `${project}'s repository origin could not be verified, so this chat can't start. Correct its GitHub repository in Settings, then try again.`,
+              `${project}'s repository origin could not be verified, so this ${kind} can't start. Correct its GitHub repository in Settings, then try again.`,
             );
           const registered = new Set(
             (await command(clone, 'worktree', 'list', '--porcelain'))
@@ -389,7 +416,7 @@ export function createWorktree({
             const canonical = join(await realpath(dirname(path)), basename(path));
             const marker = incompleteMarker(path);
             const marked = await fileExists(marker);
-            const folderExists = marked && (await exists(path));
+            const folderExists = marked && (await exists(path, kind));
             if (marked && !folderExists) await rm(marker, { force: true }).catch(() => {});
             return (
               registered.has(resolve(path).toLowerCase()) ||
@@ -400,19 +427,19 @@ export function createWorktree({
           if (await unavailable(target)) {
             if (worker)
               throw new RepositoryError(
-                `${project}'s worker folder is missing or renamed. Restore it before retrying; no Git worktree was removed.`,
+                `${project}'s worker folder for ${repoLabel} is missing or renamed. Restore it before retrying; no Git worktree was removed.`,
               );
             movedNotice = target === primary && !(await fileExists(incompleteMarker(primary)));
             target = null;
             for (const candidate of alternates) {
-              if (!(await exists(candidate)) && !(await unavailable(candidate))) {
+              if (!(await exists(candidate, kind)) && !(await unavailable(candidate))) {
                 target = candidate;
                 break;
               }
             }
             if (!target)
               throw new RepositoryError(
-                `${project}'s chat folder has no safe location, so this chat can't start. Fix the folder, then try again.`,
+                `${project}'s ${kind} folder has no safe location, so this ${kind} can't start. Fix the folder, then try again.`,
               );
           }
         }
@@ -437,14 +464,14 @@ export function createWorktree({
           } catch {
             if (hadTarget) fetched.set(fetchKey, { at: now(), ok: false });
             else fetched.delete(fetchKey);
-            if (!hadTarget)
+            if (worker || !hadTarget)
               throw new RepositoryError(
                 `Docket couldn't get ${project}'s code (${repoLabel}). Check that Git on this PC can open that repository, and that its name and main branch in Settings are right, then try again.`,
               );
             warning = true;
           }
         } else if (!lastFetch.ok) {
-          if (!hadTarget)
+          if (worker || !hadTarget)
             throw new RepositoryError(
               `Docket couldn't get ${project}'s code (${repoLabel}). Check that Git on this PC can open that repository, and that its name and main branch in Settings are right, then try again.`,
             );
@@ -467,10 +494,10 @@ export function createWorktree({
             targetInfo = created.details;
             await rm(incompleteMarker(target));
           } catch {
-            if (!(await exists(target)))
+            if (!(await exists(target, kind)))
               await rm(incompleteMarker(target), { force: true }).catch(() => {});
             throw new RepositoryError(
-              `${project}'s chat folder could not be opened. Check its permissions and free space on this PC, and its main branch in Settings, then try again.`,
+              `${project}'s ${kind} folder${repoSuffix} could not be opened. Check its permissions and free space on this PC, and its main branch in Settings, then try again.`,
             );
           }
         } else if (!warning && targetInfo.branchHead !== targetInfo.head) {
@@ -520,11 +547,11 @@ export function createWorktree({
         const sha = targetInfo?.head?.slice(0, 12);
         if (!sha)
           throw new RepositoryError(
-            `${project}'s chat folder could not be checked, so this chat can't start. Fix the folder, then try again.`,
+            `${project}'s ${kind} folder${repoSuffix} could not be checked, so this ${kind} can't start. Fix the folder, then try again.`,
           );
         if (Date.now() > deadline)
           throw new RepositoryError(
-            `${project}'s chat code setup took too long. Check Git access on this PC, then try again.`,
+            `${project}'s ${kind} code setup took too long${codeSuffix}. Check Git access on this PC, then try again.`,
           );
         const result = {
           cwd: target,
@@ -547,7 +574,7 @@ export function createWorktree({
     } catch (error) {
       if (error instanceof RepositoryError) throw error;
       throw new RepositoryError(
-        `${project}'s chat folder could not be prepared. Check its permissions and free space on this PC, then try again.`,
+        `${project}'s ${kind} folder${repoSuffix} could not be prepared. Check its permissions and free space on this PC, then try again.`,
       );
     } finally {
       if (locks.get(key) === task) locks.delete(key);

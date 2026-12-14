@@ -289,7 +289,12 @@ test('a missing remote worker branch is distinct from a failed remote probe', as
     machine.prepare({ dispatch: { item_id: 'DKT-2', project_key: 'DKT' }, workspace }),
     /docket|repository/i,
   );
-  assert.equal((await readdir(workersFolder)).includes('DKT-2'), false);
+  assert.equal(
+    (
+      await exec('git', ['-C', join(workersFolder, 'DKT-2'), 'branch', '--show-current'])
+    ).stdout.trim(),
+    '',
+  );
 });
 
 test('a new worker branch has no main upstream and plain push cannot update main', async (t) => {

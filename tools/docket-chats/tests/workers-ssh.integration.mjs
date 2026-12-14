@@ -121,7 +121,7 @@ test('SSH machine reports Node, git and ACP readiness, starts a worker at latest
     name: 'fake',
     command: 'node',
     args: ['/repo/tools/docket-chats/tests/fake-agent.mjs'],
-    env: { FAKE_AGENT_EVENTS: '/workspace/agent-events.jsonl' },
+    env: { FAKE_AGENT_EVENTS: '/workspace/agent-events.jsonl', CODEX_CONFIG: '{"pc_only":true}' },
   };
   const adapter = createSshAdapter({
     sshConfigPath: host.config,
@@ -209,6 +209,17 @@ test('SSH machine reports Node, git and ACP readiness, starts a worker at latest
     onUpdate: () => {},
     permissionPolicy: () => true,
   });
+  const remoteAgent = JSON.parse(
+    (
+      await exec('docker', [
+        'exec',
+        host.name,
+        'cat',
+        '/workspace/workers/.docket-runner/dp_ssh_test/agent.json',
+      ])
+    ).stdout,
+  );
+  assert.equal(Object.hasOwn(remoteAgent.env, 'CODEX_CONFIG'), false);
   const session = await agent.newSession({ cwd, mcpServers: [] });
   await agent.prompt({ sessionId: session.sessionId, prompt: [{ type: 'text', text: 'test' }] });
   assert.equal(agent.alive(), true);

@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { dirname, join, posix, win32 } from 'node:path';
 import { once } from 'node:events';
 import { startAgent } from '../acp-client.mjs';
+import { execGit } from '../worktree.mjs';
 import { createGateway } from './gateway.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -79,7 +80,7 @@ function remoteCommand(config, machine, source, payload = {}, timeout = 30_000) 
       else
         reject(
           Object.assign(new Error('SSH machine command failed'), {
-            code: 'ssh_unavailable',
+            code: code === 255 || code === null ? 'ssh_unavailable' : 'remote_command_failed',
           }),
         );
     });
@@ -288,29 +289,30 @@ export function createSshAdapter(config) {
         config,
         machine,
         `
-        const fs=require('node:fs');const cp=require('node:child_process');
-        const git=(args)=>cp.execFileSync('git',args,{encoding:'utf8',timeout:payload.gitTimeoutMs,
-          env:{...process.env,GIT_TERMINAL_PROMPT:'0',GCM_INTERACTIVE:'never',
-            GIT_ASKPASS:'__docket_git_prompt_disabled__',SSH_ASKPASS:'__docket_git_prompt_disabled__'}}).trim();
+        const fs=require('node:fs');const {spawn,execFileSync}=require('node:child_process');
+        const gitEnv={...process.env,GIT_TERMINAL_PROMPT:'0',GCM_INTERACTIVE:'never',
+          GIT_ASKPASS:'__docket_git_prompt_disabled__',SSH_ASKPASS:'__docket_git_prompt_disabled__'};
+        const execGit=${execGit.toString()};
+        const git=(args)=>execGit(payload.workDir,args,payload.gitTimeoutMs);
         fs.mkdirSync(payload.workDir,{recursive:true,mode:0o700});
         const fresh=!fs.existsSync(payload.cwd+'/.git');
-        if(fresh)git(['clone','--no-checkout','--',payload.repository,payload.cwd]);
-        const origin=git(['-C',payload.cwd,'config','--get','remote.origin.url']);
+        if(fresh)await git(['clone','--no-checkout','--',payload.repository,payload.cwd]);
+        const origin=await git(['-C',payload.cwd,'config','--get','remote.origin.url']);
         if(origin!==payload.repository)throw Error('repository mismatch');
-        git(['-C',payload.cwd,'fetch','origin',payload.base]);
-        const current=git(['-C',payload.cwd,'branch','--show-current']);
+        await git(['-C',payload.cwd,'fetch','origin',payload.base]);
+        const current=await git(['-C',payload.cwd,'branch','--show-current']);
         if(!fresh&&current&&current!==payload.branch)throw Error('branch mismatch');
         if(fresh){
-          const pushed=git(['-C',payload.cwd,'ls-remote','--heads','origin',payload.branch]);
-          if(pushed)git(['-C',payload.cwd,'fetch','origin',payload.branch]);
-          git(['-C',payload.cwd,'switch','-c',payload.branch,'origin/'+(pushed?payload.branch:payload.base)]);
+          const pushed=await git(['-C',payload.cwd,'ls-remote','--heads','origin',payload.branch]);
+          if(pushed)await git(['-C',payload.cwd,'fetch','origin',payload.branch]);
+          await git(['-C',payload.cwd,'switch','--no-track','-c',payload.branch,'origin/'+(pushed?payload.branch:payload.base)]);
         }
         else if(!current){
-          const existing=git(['-C',payload.cwd,'branch','--list',payload.branch]);
-          git(['-C',payload.cwd,'switch',...(existing?[]:['-c']),payload.branch,...(existing?[]:['origin/'+payload.base])]);
+          const existing=await git(['-C',payload.cwd,'branch','--list',payload.branch]);
+          await git(['-C',payload.cwd,'switch',...(existing?[]:['--no-track','-c']),payload.branch,...(existing?[]:['origin/'+payload.base])]);
         }
-        const dirty=git(['-C',payload.cwd,'status','--porcelain']);
-        if(!dirty){try{git(['-C',payload.cwd,'merge','--ff-only','origin/'+payload.base]);}catch{}}
+        const dirty=await git(['-C',payload.cwd,'status','--porcelain']);
+        if(!dirty){try{await git(['-C',payload.cwd,'merge','--ff-only','origin/'+payload.base]);}catch(error){if(error.message==='Git command timed out')throw error}}
         process.stdout.write(payload.cwd);
       `,
         {
@@ -322,7 +324,11 @@ export function createSshAdapter(config) {
           gitTimeoutMs,
         },
         gitTimeoutMs + 60_000,
-      ).catch(() => {
+      ).catch((error) => {
+        if (error.code === 'ssh_unavailable') {
+          const reason = `SSH machine ${machine.config.target} is unavailable. Check its connection before retrying.`;
+          throw Object.assign(new Error(reason), { startReason: reason });
+        }
         throw Object.assign(
           new Error(
             `SSH worker could not get ${repository}. Check Git access on that machine and its repository setting.`,
@@ -576,10 +582,11 @@ export function createSshAdapter(config) {
       const folder = privateDir(machine, dispatch);
       if (!agentConfig?.command || !Array.isArray(agentConfig.args || []))
         throw new Error('Invalid SSH ACP command');
+      const { CODEX_CONFIG: _localCodexConfig, ...remoteAgentEnv } = agentConfig.env || {};
       const agentJson = (env) =>
         JSON.stringify({ command: agentConfig.command, args: agentConfig.args || [], env, cwd });
       await installFiles(config, machine, dispatch, {
-        'agent.json': agentJson(agentConfig.env || {}),
+        'agent.json': agentJson(remoteAgentEnv),
         'remote-agent.cjs': await readFile(join(here, 'remote-agent.cjs'), 'utf8'),
       });
       const remoteCommandPath = remoteNodeCommand(
@@ -603,7 +610,7 @@ export function createSshAdapter(config) {
             ? async (variant) => {
                 await installFiles(config, machine, dispatch, {
                   'agent.json': agentJson({
-                    ...agentConfig.env,
+                    ...remoteAgentEnv,
                     CODEX_CONFIG: variant.env.CODEX_CONFIG,
                   }),
                 });
