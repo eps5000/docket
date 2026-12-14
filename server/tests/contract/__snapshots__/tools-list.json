@@ -4175,7 +4175,7 @@
   },
   {
     "name": "ask_owner",
-    "description": "Ask owner; read get_item; grant role=agent.",
+    "description": "Ask owner; read get_item. reach project/all needs rule; can_wait: ticket or later; gap: permission, role=agent.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -4233,80 +4233,75 @@
           "type": "string",
           "maxLength": 2000
         },
-        "gap": {
-          "oneOf": [
-            {
-              "type": "object",
-              "properties": {
-                "kind": {
-                  "type": "string",
-                  "const": "action"
-                },
-                "operation": {
-                  "type": "string",
-                  "maxLength": 300
-                },
-                "target": {
-                  "type": "string",
-                  "maxLength": 300
-                },
-                "environment": {
-                  "type": "string",
-                  "maxLength": 300
-                },
-                "role": {
-                  "type": "string",
-                  "maxLength": 300
-                },
-                "uncovered_field": {
-                  "type": "string",
-                  "maxLength": 100
-                }
-              },
-              "required": [
-                "kind",
-                "operation",
-                "target",
-                "environment",
-                "role",
-                "uncovered_field"
-              ],
-              "additionalProperties": false
-            },
-            {
-              "type": "object",
-              "properties": {
-                "kind": {
-                  "type": "string",
-                  "const": "non_action"
-                },
-                "category": {
-                  "type": "string",
-                  "enum": [
-                    "product_behavior",
-                    "work_scope",
-                    "priority",
-                    "review_feedback"
-                  ]
-                },
-                "choice": {
-                  "type": "string",
-                  "maxLength": 300
-                },
-                "boundary": {
-                  "type": "string",
-                  "maxLength": 500
-                }
-              },
-              "required": [
-                "kind",
-                "category",
-                "choice",
-                "boundary"
-              ],
-              "additionalProperties": false
-            }
+        "reach": {
+          "type": "string",
+          "enum": [
+            "ticket",
+            "epic",
+            "project",
+            "all"
           ]
+        },
+        "rule": {
+          "type": "object",
+          "properties": {
+            "text": {
+              "type": "string",
+              "maxLength": 300
+            },
+            "replaces": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "text"
+          ],
+          "additionalProperties": false
+        },
+        "can_wait": {
+          "type": "string"
+        },
+        "replaces": {
+          "type": "string"
+        },
+        "agreed": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "gap": {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "action"
+            },
+            "operation": {
+              "type": "string"
+            },
+            "target": {
+              "type": "string"
+            },
+            "environment": {
+              "type": "string"
+            },
+            "role": {
+              "type": "string"
+            },
+            "uncovered_field": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "operation",
+            "target",
+            "environment",
+            "role",
+            "uncovered_field"
+          ],
+          "additionalProperties": false
         },
         "proposed_grant": {},
         "form": {
@@ -4328,7 +4323,6 @@
       },
       "required": [
         "context",
-        "gap",
         "id",
         "options",
         "question",

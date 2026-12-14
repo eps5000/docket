@@ -1,0 +1,5 @@
+{
+  "version": 1,
+  "compatible_reason": "DKT-647 changes only the input of ask_owner, an agent tool: new optional fields with their limits, and an optional gap. The web API reads stored questions with the same schema as before, where the gap was optional already, so no request or reply of the owner's routes changes.",
+  "sources": ["mcp/limits.ts", "mcp/question-form.ts", "mcp/review.ts"]
+}
