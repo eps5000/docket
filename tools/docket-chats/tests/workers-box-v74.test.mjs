@@ -264,6 +264,41 @@ test('v7.7: an untold work loss outranks a newer kept-box fact', () => {
   assert.match(listed.action.body.reason, /vanished/i);
 });
 
+test('v7.7: three refused parks keep even a clean box until the owner acts', () => {
+  const r = fresh({
+    want: 'park', run: 'parking', by: 'owner', reason: 'Stopped by owner',
+    acceptedState: 'parked', acceptedParkReason: 'Stopped by owner',
+    parkRefusals: 3, create: 'done', seen: 'present', listedPresent: true,
+    launch: 'launch-1', agent: 'interrupted', startingAt: NOW,
+    step: { kind: 'finish', key: 'finish-1', row: '9', body: { launch_id: 'launch-1' }, sentAt: NOW - MIN },
+  });
+  const finished = go(r, {
+    type: 'answer', key: 'finish-1', result: 'done',
+    launch_id: 'launch-1', stopped: true, clean: true,
+  });
+  const listed = go(finished.record, {
+    type: 'answer', key: finished.action.key, result: 'done', present: true,
+  }, NOW + MIN);
+  assert.notEqual(listed.action?.kind, 'delete');
+  assert.equal(listed.record.notice.fact, 'kept');
+});
+
+test('v7.7: no-run park answer preserves the owner stop reason', () => {
+  const r = fresh({
+    want: 'park', by: 'owner', reason: 'Stopped by owner', run: 'parking',
+    acceptedState: 'parked', acceptedParkReason: 'Stopped by owner',
+    create: 'done', seen: 'present', listedPresent: true,
+    launch: 'launch-1', agent: 'interrupted',
+    finish: { launchId: 'launch-1', stopped: false, clean: false, tries: 3 },
+    startingAt: NOW,
+    step: { kind: 'park_run', key: 'park-1', row: '4b', body: null, sentAt: NOW - MIN },
+  });
+  const noRun = go(r, { type: 'answer', key: 'park-1', result: 'refused', run: 'none' });
+  assert.equal(noRun.record.want, 'end');
+  assert.equal(noRun.record.reason, 'Stopped by owner');
+  assert.equal(noRun.record.by, 'owner');
+});
+
 test('v7.4 finding 6: an unanswered park run is released before an owner end', () => {
   let r = fresh({
     want: 'park',
