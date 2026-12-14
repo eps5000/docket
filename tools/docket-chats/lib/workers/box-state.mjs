@@ -1,4 +1,4 @@
-/** DKT-578: the saved facts and the ordered box decision table, design v7.6. */
+/** DKT-578: the saved facts and the ordered box decision table, design v7.7. */
 const MIN = 60_000;
 const HOUR = 60 * MIN;
 const KEPT = 'Box kept: work may not be on origin';
@@ -291,10 +291,10 @@ function sendSettlement(r, row, now) {
 }
 
 function keepAction(r, row, now, fact = 'kept') {
-  if ((row === '10' && (r.launch || r.listedPresent)) || row === '2') setNotice(r, fact);
+  if (row === '2' || r.launch || r.listedPresent) setNotice(r, fact);
   if (
     r.want === 'run' &&
-    (r.launches >= 3 || row === '2' || (row === '10' && r.listedPresent && r.create !== 'done'))
+    (r.launches >= 3 || row === '2' || (r.listedPresent && r.create !== 'done'))
   )
     setEnd(r, 'Box cannot be safely continued');
   if (r.want === 'park' && r.run === 'none') {
@@ -592,7 +592,7 @@ export function decideBox(record, event, now) {
   // 1 One call, or the required heartbeat after a restart.
   if (r.step) return wait(r, '1');
   if (r.beatDue && r.claim === 'accepted') return issue(r, '1', 'heartbeat', now);
-  // 2 Unknown saved values are never trusted to prove absence; contradictions matter while not gone.
+  // 2 Unknown saved values are never trusted to prove absence.
   const unknown =
     !['run', 'park', 'end'].includes(r.want) ||
     !['none', 'maybe', 'held', 'parking', 'parked', 'over'].includes(r.run) ||
@@ -608,9 +608,7 @@ export function decideBox(record, event, now) {
       r.create.startsWith('refused') &&
       r.seen === 'present' &&
       !r.givenUpCreates.includes(r.boxName));
-  if (unknown || (!gone && contradicts)) {
-    return keepAction(r, '2', now, unknown ? 'record_unknown' : 'kept');
-  }
+  if (unknown) return keepAction(r, '2', now, 'record_unknown');
   // 3 Claim first; an unanswered claim is replayed even after want changes.
   if (r.claim === 'sent') return issue(r, '3', 'claim', now, undefined, true);
   if (r.claim === 'not_sent' && r.want === 'run') {
@@ -677,7 +675,13 @@ export function decideBox(record, event, now) {
         now,
         stateBody(r, 'parked', now, r.reason || 'Agent interrupted'),
       );
-    const starting = report(r, '4c', 'report_starting', now, stateBody(r, 'starting', now, 'Preparing box'));
+    const starting = report(
+      r,
+      '4c',
+      'report_starting',
+      now,
+      stateBody(r, 'starting', now, 'Preparing box'),
+    );
     if (starting.action) {
       const takesSlot = r.owed.report_starting.takesSlot ?? r.deletedAccepted;
       r.step.takesSlot = takesSlot;
@@ -689,6 +693,8 @@ export function decideBox(record, event, now) {
     }
     return starting;
   }
+  // 4d Contradictions keep the box after the owner-facing state reports.
+  if (!gone && contradicts) return keepAction(r, '4d', now);
   // 5 List before first create and dispose of a given-up name.
   if (r.want === 'run' && r.create === 'not_sent') {
     const slowDelete = r.strayDeleteAt !== null && now - r.strayDeleteAt >= HOUR;

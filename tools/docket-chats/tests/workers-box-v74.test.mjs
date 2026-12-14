@@ -171,37 +171,58 @@ test('v7.4: an older accepted state report cannot erase a current notice', () =>
 
 test('v7.6: a lost launch preserves the work-lost notice until an agent really runs', () => {
   const r = fresh({
-    create: 'done', prepare: 'done', seen: 'present', seenAt: NOW,
-    startingAt: NOW, notice: { fact: 'work_lost', accepted: false },
+    create: 'done',
+    prepare: 'done',
+    seen: 'present',
+    seenAt: NOW,
+    startingAt: NOW,
+    notice: { fact: 'work_lost', accepted: false },
   });
   const sent = go(r);
   assert.equal(sent.action?.kind, 'launch');
   assert.equal(sent.record.notice.fact, 'work_lost');
   const lostAnswer = go(sent.record, {
-    type: 'answer', key: sent.action.key, result: 'unclear',
+    type: 'answer',
+    key: sent.action.key,
+    result: 'unclear',
   });
   assert.equal(lostAnswer.record.notice.fact, 'work_lost');
   const done = go(sent.record, {
-    type: 'answer', key: sent.action.key, result: 'done', run: 'open',
+    type: 'answer',
+    key: sent.action.key,
+    result: 'done',
+    run: 'open',
   });
   assert.equal(done.record.notice.fact, null);
 });
 
 test('v7.7 row 4d: a contradictory listed box still reports an owner stop', () => {
   const r = fresh({
-    run: 'parked', want: 'run', create: 'sent', seen: 'unknown',
+    run: 'parked',
+    want: 'run',
+    create: 'sent',
+    seen: 'unknown',
     startingAt: NOW,
     step: { kind: 'create', key: 'create-1', row: '5', body: null, sentAt: NOW - MIN },
   });
   const refused = go(r, {
-    type: 'answer', key: 'create-1', result: 'refused', capacity: true,
+    type: 'answer',
+    key: 'create-1',
+    result: 'refused',
+    capacity: true,
   });
   assert.equal(refused.action?.kind, 'list');
   const park = go(refused.record, {
-    type: 'want', want: 'park', by: 'owner', reason: 'Stopped by owner',
+    type: 'want',
+    want: 'park',
+    by: 'owner',
+    reason: 'Stopped by owner',
   });
   const listed = go(park.record, {
-    type: 'answer', key: refused.action.key, result: 'done', present: true,
+    type: 'answer',
+    key: refused.action.key,
+    result: 'done',
+    present: true,
   });
   assert.equal(listed.action?.kind, 'report_parked');
   assert.match(listed.action.body.reason, /Stopped by owner/);
