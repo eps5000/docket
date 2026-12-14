@@ -348,6 +348,21 @@ export function crossEpicTicketLinksForTickets(
     .all(ids, ids) as CrossEpicTicketLinkRow[];
 }
 
+/** All-project problem reads already hold every active item, so one link walk beats two endpoint seeks. */
+export function crossEpicTicketLinksForAll(db: Db): CrossEpicTicketLinkRow[] {
+  return db.sqlite
+    .prepare(
+      `SELECT l.id AS link_id, l.from_id AS "from", l.to_id AS "to",
+              a.epic_id AS from_epic, b.epic_id AS to_epic,
+              a.title AS from_title, b.title AS to_title
+       FROM links l JOIN items a ON a.id = l.from_id JOIN items b ON b.id = l.to_id
+       WHERE l.type = 'blocks' AND a.type <> 'Epic' AND b.type <> 'Epic'
+         AND a.epic_id IS NOT NULL AND b.epic_id IS NOT NULL AND a.epic_id <> b.epic_id
+       ORDER BY l.from_id, l.to_id`,
+    )
+    .all() as CrossEpicTicketLinkRow[];
+}
+
 /** Ticket detail and readiness use the same two-ended boundary check as Startable. */
 export function crossEpicTicketLinksForTicket(db: Db, ticket: string): CrossEpicTicketLink[] {
   return crossEpicTicketLinksForTickets(db, [ticket]).map(

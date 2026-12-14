@@ -169,7 +169,7 @@ export class OwnerSessions {
   }
 
   /** The session behind a cookie value, or null. Slides the expiry while in use. */
-  verify(token: string | undefined): OwnerSession | null {
+  verify(token: string | undefined, options: { touch?: boolean } = {}): OwnerSession | null {
     if (!token) return null;
     const dot = token.indexOf('.');
     if (dot <= 0) return null;
@@ -186,7 +186,7 @@ export class OwnerSessions {
       this.end(id);
       return null;
     }
-    const refreshed = idle > TOUCH_INTERVAL_MS;
+    const refreshed = options.touch !== false && idle > TOUCH_INTERVAL_MS;
     if (refreshed) {
       const iso = now.toISOString();
       this.deps.db.sqlite

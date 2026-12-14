@@ -9,6 +9,7 @@ export default tseslint.config(
   {
     ignores: [
       '**/dist/**',
+      'web/public/work-early.js',
       '**/coverage/**',
       '**/playwright-report/**',
       '**/test-results/**',

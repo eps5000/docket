@@ -17,8 +17,8 @@ import {
   useState,
   type ReactNode,
 } from 'react';
-import { PROJECT_KEY_RE } from '@docket/shared';
 import { readJson, readString, STORAGE_KEYS, writeJson, writeString } from '../lib/persistence';
+import { readWorkScope } from '../lib/workScope';
 import {
   closeTab as closeTabState,
   openTab as openTabState,
@@ -55,8 +55,7 @@ export function nextTheme(theme: Theme): Theme {
 export type Scope = 'all' | string;
 
 export function readScope(): Scope {
-  const v = readString(STORAGE_KEYS.scope);
-  return v && PROJECT_KEY_RE.test(v) ? v : 'all';
+  return readWorkScope();
 }
 
 // ---- Breadcrumb ----
