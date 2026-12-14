@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import Database from 'better-sqlite3';
@@ -8,6 +8,7 @@ import { dispatchState, planDispatch, runDispatcherPass } from '../../src/domain
 import { createRuntime } from '../../src/runtime.js';
 import { insertItem, insertProject } from '../helpers.js';
 import { createTestServer } from '../integration/harness.js';
+import { SYSTEM_ACTOR } from '../../src/domain/write.js';
 // The same JavaScript file is copied into the offline rehearsal image.
 // @ts-expect-error The CLI module has no TypeScript declaration.
 import * as rehearsal from '../../../tools/dkt455-cutover-rehearsal.mjs';
@@ -17,6 +18,93 @@ const at = '2026-11-14T12:00:00.000Z';
 const clone = <T>(value: T): T => structuredClone(value);
 
 describe('DKT-455 offline cutover rehearsal', () => {
+  it('leaves work for the switch-back pass and catches a forbidden late dispatch', async () => {
+    const folder = mkdtempSync(join(tmpdir(), 'dkt455-two-pass-'));
+    try {
+      const server = createTestServer({ dataDir: folder });
+      const sql = server.runtime.db.sqlite;
+      insertProject(server.runtime.db, 'RCP');
+      insertProject(server.runtime.db, 'OTH');
+      sql.prepare("UPDATE worker_settings SET started_by='docket' WHERE project_key='OTH'").run();
+      insertItem(server.runtime.db, { id: 'RCP-1', status: 'progress' });
+      sql.prepare("UPDATE items SET type='Epic',producer='producer' WHERE id='RCP-1'").run();
+      for (const id of ['RCP-2', 'RCP-3']) {
+        insertItem(server.runtime.db, { id, status: 'ready' });
+        sql.prepare('UPDATE items SET epic_id=? WHERE id=?').run('RCP-1', id);
+      }
+      sql
+        .prepare(
+          "INSERT INTO runs (id,item_id,client,label,is_lead,state,last_signal_at,last_signal_kind,created_at,updated_at) VALUES ('run_epic','RCP-1','codex','producer',1,'open',?,'session',?,?)",
+        )
+        .run(at, at, at);
+      sql
+        .prepare(
+          "INSERT INTO worker_machines (id,name,kind,state,sort,slots) VALUES ('wm_local','This PC','local','ready',0,1)",
+        )
+        .run();
+      await server.cleanup();
+      const file = join(folder, 'docket.db');
+      const badFolder = join(folder, 'bad');
+      mkdirSync(badFolder);
+      const badFile = join(badFolder, 'docket.db');
+      copyFileSync(file, badFile);
+      const deps = {
+        Database,
+        createRuntime,
+        createApp,
+        runDispatcherPass,
+        dispatchState,
+        planDispatch,
+      };
+      const good = await rehearse(file, 'RCP', at, deps);
+      expect(good.status, JSON.stringify(good.rules)).toBe('pass');
+      expect(good.counts).toMatchObject({ tickets_eligible: 2, dispatches_queued: 1 });
+      let passes = 0;
+      const bad = await rehearse(badFile, 'RCP', at, {
+        ...deps,
+        runDispatcherPass: (
+          write: typeof server.runtime.write,
+          config: typeof server.runtime.config,
+        ) => {
+          const plan = runDispatcherPass(write, config);
+          passes++;
+          if (passes === 2)
+            write.run({ actor: SYSTEM_ACTOR, operation: 'test.late-start', args: {} }, (w) => {
+              const item = w.db.sqlite
+                .prepare(
+                  "SELECT id FROM items WHERE id IN ('RCP-2','RCP-3') AND id NOT IN (SELECT item_id FROM dispatches) LIMIT 1",
+                )
+                .get() as { id: string };
+              w.insert('dispatches', {
+                id: 'dp_late',
+                project_key: 'RCP',
+                item_id: item.id,
+                role: 'implementer',
+                machine_id: 'wm_local',
+                agent: 'codex',
+                state: 'queued',
+                reason: 'Late',
+                requested_by: 'docket',
+                restarts: 0,
+                created_at: at,
+              });
+              w.event({
+                type: 'worker.updated',
+                summary: 'Late',
+                item_id: item.id,
+                project_key: 'RCP',
+              });
+            });
+          return plan;
+        },
+      });
+      expect(bad.rules).toEqual(
+        expect.arrayContaining([expect.objectContaining({ rule: 'switch_back' })]),
+      );
+    } finally {
+      rmSync(folder, { recursive: true, force: true });
+    }
+  });
   it('runs the real route and dispatcher on a seeded copy, preserving all existing rows', async () => {
     const folder = mkdtempSync(join(tmpdir(), 'dkt455-rehearsal-'));
     try {
@@ -203,7 +291,7 @@ describe('DKT-455 offline cutover rehearsal', () => {
       expectFailure((_a, b) => {
         b
           .get('worker_settings')
-          .rows.find((row: { project_key: string }) => row.project_key === 'RCP').digest =
+          .rows.find((row: { project_key: string }) => row.project_key === 'RCP').stable_digest =
           'settings-not-restored';
       }, 'settings_restored');
       expectFailure((_a, b) => {

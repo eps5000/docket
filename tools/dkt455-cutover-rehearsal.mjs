@@ -103,6 +103,21 @@ export function snapshot(sqlite, projection) {
       rows.push({
         key,
         digest: createHash('sha256').update(canonical(row)).digest('hex'),
+        ...(table === 'worker_settings'
+          ? {
+              stable_digest: createHash('sha256')
+                .update(
+                  canonical(
+                    Object.fromEntries(
+                      Object.entries(row).filter(
+                        ([name]) => !['version', 'created_at', 'updated_at'].includes(name),
+                      ),
+                    ),
+                  ),
+                )
+                .digest('hex'),
+            }
+          : {}),
         ...details,
       });
     }
@@ -185,6 +200,14 @@ export function audit(before, docket, orca, project, counts) {
         settingsBefore.started_by !== 'orca' ||
         settingsDocket?.started_by !== 'docket' ||
         settingsOrca?.started_by !== 'orca',
+    ),
+  );
+  rule(
+    'settings_restored',
+    'worker_settings',
+    Number(
+      (settingsBefore?.stable_digest ?? settingsBefore?.digest) !==
+        (settingsOrca?.stable_digest ?? settingsOrca?.digest),
     ),
   );
   const allowedEventItems = new Set(newDispatches.map((row) => row.item_id));
@@ -386,16 +409,18 @@ export async function rehearse(file, project, asOf, deps) {
     );
     const { dispatchState, planDispatch } = deps;
     const state = await atStage('planning', () => dispatchState(runtime.db, runtime.config, asOf));
-    const plan = await atStage('planning', () => planDispatch(state));
     const projectTickets = state.tickets.filter((ticket) => ticket.project === project);
-    const waits = {};
-    for (const wait of plan.waits.filter((item) => item.project === project)) {
-      const reason = waitCategory(wait.reason);
-      waits[reason] = (waits[reason] ?? 0) + 1;
-    }
     await atStage('dispatch_to_docket', () =>
       deps.runDispatcherPass(runtime.write, runtime.config),
     );
+    const postPlan = await atStage('planning_after_pass', () =>
+      planDispatch(dispatchState(runtime.db, runtime.config, asOf)),
+    );
+    const waits = {};
+    for (const wait of postPlan.waits.filter((item) => item.project === project)) {
+      const reason = waitCategory(wait.reason);
+      waits[reason] = (waits[reason] ?? 0) + 1;
+    }
     const docket = await atStage('snapshot_docket', () => snapshot(runtime.db.sqlite));
     await atStage('settings_to_orca', () =>
       switchTo('orca', docketSettings, {

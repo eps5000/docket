@@ -295,7 +295,12 @@ describe('DKT-413 worker supervision', () => {
     );
     expect(
       sql().prepare("SELECT reason FROM chat_wakes WHERE chat_id = 'ch_e_RCP-1'").all(),
-    ).toEqual([{ reason: 'Worker restart limit reached for RCP-2; producer action needed' }]);
+    ).toEqual([
+      {
+        reason:
+          'Restarted twice; waits for its producer. Fix the cause, then claim the ticket, or move it to Planning and back to Ready.',
+      },
+    ]);
     pass();
     expect(events('run.wait_flagged')).toHaveLength(1);
   });
@@ -312,7 +317,7 @@ describe('DKT-413 worker supervision', () => {
     expect(queued).toMatchObject({ restarts: 2, reason: expect.stringContaining(branch) });
   });
 
-  it('does not reuse an old loss after a later dispatch has ended', () => {
+  it('keeps an old loss behind a pre-claim ended dispatch', () => {
     worker('dp_first', { process: 'exited' });
     server.clock.advance(121_000);
     pass();
@@ -326,7 +331,7 @@ describe('DKT-413 worker supervision', () => {
         "SELECT restarts,brief_document_version_id FROM dispatches WHERE item_id = 'RCP-2' ORDER BY rowid DESC LIMIT 1",
       )
       .get();
-    expect(latest).toEqual({ restarts: 0, brief_document_version_id: null });
+    expect(latest).toEqual({ restarts: 1, brief_document_version_id: expect.any(String) });
   });
 
   it.each([

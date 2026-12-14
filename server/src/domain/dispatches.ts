@@ -9,7 +9,8 @@ import { projectGit } from './project-git.js';
 import { suggestedBranch } from './git-naming.js';
 import { parkInfo } from './recovery-model.js';
 import { projectPause } from './project-pause.js';
-import type { RunRow } from './model.js';
+import { BlockIndex, type RunRow } from './model.js';
+import { readyStates } from './next-work.js';
 import { boxCreated, boxDeleted, cloudCapReason, cloudMoney, reserveBox } from './worker-cost.js';
 
 const LEASE_MS = 10 * 60_000;
@@ -305,17 +306,25 @@ export const dispatchesService = {
       LEFT JOIN worker_epic_holds h ON h.item_id = CASE WHEN i.type = 'Epic' THEN i.id ELSE i.epic_id END
       WHERE d.state = 'queued' AND d.requested_by != 'producer' AND s.started_by = 'docket'
         AND COALESCE(s.held,0) = 0 AND COALESCE(h.held,0) = 0
+        AND (d.role != 'implementer' OR (i.status = 'ready' AND i.archived_at IS NULL))
         AND (d.role != 'implementer' OR NOT EXISTS
              (SELECT 1 FROM runs r WHERE r.item_id = d.item_id AND r.is_lead = 1
               AND r.state IN ('open','needs_input','parked')))
       ORDER BY d.created_at, d.id`,
       )
       .all() as Dispatch[];
+    const ready = readyStates(
+      r.db,
+      new BlockIndex(r.db),
+      rows.filter((row) => row.role === 'implementer').map((row) => row.item_id),
+      { ignorePause: true },
+    );
     const money = cloudMoney(r.db, r.now);
     const row = rows.find(
       (candidate) =>
-        !candidate.machine_id ||
-        !cloudCapReason(r.db, r.now, candidate.machine_id, candidate.id, money),
+        (candidate.role !== 'implementer' || ready.get(candidate.item_id)?.startable) &&
+        (!candidate.machine_id ||
+          !cloudCapReason(r.db, r.now, candidate.machine_id, candidate.id, money)),
     );
     return { dispatch: row ? view(row) : null, wait_reason: row ? null : 'No queued dispatch' };
   },
@@ -367,6 +376,18 @@ export const dispatchesService = {
         )
         .get(before.item_id);
     if (openRun) throw new ToolError('conflict', 'This ticket has an open run.');
+    if (before.role === 'implementer') {
+      const item = w.db.sqlite
+        .prepare('SELECT status,archived_at FROM items WHERE id=?')
+        .get(before.item_id) as { status: string; archived_at: string | null } | undefined;
+      const eligible =
+        item?.status === 'ready' &&
+        !item.archived_at &&
+        readyStates(w.db, new BlockIndex(w.db), [before.item_id], { ignorePause: true }).get(
+          before.item_id,
+        )?.startable;
+      if (!eligible) throw new ToolError('conflict', 'This ticket is no longer ready to start.');
+    }
     const held = w.db.sqlite
       .prepare(
         `SELECT 1 FROM worker_settings s

@@ -1323,6 +1323,7 @@ function renderDigest(d: Digest, now: Date): string {
   if (d.agent_files_update) top.push(`update: ${d.agent_files_update}`);
   // DKT-60 FR-408: the run limits and their sources, the only limit to start work against.
   if (d.admission) top.push(`admission: ${d.admission}`);
+  if (d.worker_starter) top.push(d.worker_starter);
   // DKT-301: the advisory next epic to start, or an explicit none (never an action).
   if (d.next_to_start !== undefined)
     top.push(

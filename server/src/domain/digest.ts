@@ -712,6 +712,11 @@ export function createDigestService(deps: ServiceDeps): DigestService {
       return {
         project: input.project,
         admission: admissionLine,
+        ...(sql
+          .prepare("SELECT 1 FROM worker_settings WHERE project_key=? AND started_by='docket'")
+          .get(input.project)
+          ? { worker_starter: "Docket starts this project's workers" as const }
+          : {}),
         ...(pause ? { paused: pausedForCoordinators(input.project, pause) } : {}),
         ...(update ? { agent_files_update: update } : {}),
         ...workflowLines,

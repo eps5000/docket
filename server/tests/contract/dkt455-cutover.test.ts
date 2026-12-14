@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { renderResult } from '@docket/shared';
 import { dispatchesService } from '../../src/domain/dispatches.js';
-import { readWorkers, runDispatcherPass } from '../../src/domain/dispatcher.js';
+import { dispatchState, readWorkers, runDispatcherPass } from '../../src/domain/dispatcher.js';
 import { SYSTEM_ACTOR } from '../../src/domain/write.js';
 import { insertItem, insertProject } from '../helpers.js';
 import { createTestServer, type TestServer } from '../integration/harness.js';
@@ -111,7 +112,7 @@ describe('DKT-455 cutover', () => {
           "SELECT count(*) AS n FROM events WHERE type='worker.updated' AND summary='Could not start three times; waits for its producer'",
         )
         .get(),
-    ).toEqual({ n: 1 });
+    ).toEqual({ n: 0 });
     expect(
       sql()
         .prepare(
@@ -455,6 +456,11 @@ describe('DKT-455 cutover', () => {
     sql().prepare("UPDATE items SET epic_id='OTH-1' WHERE id='OTH-2'").run();
     sql()
       .prepare(
+        "INSERT INTO runs (id,item_id,client,label,is_lead,state,last_signal_at,last_signal_kind,created_at,updated_at) VALUES ('run_oth_epic','OTH-1','codex','producer',1,'open',?,'session',?,?)",
+      )
+      .run(now(), now(), now());
+    sql()
+      .prepare(
         "UPDATE worker_settings SET started_by='docket',role_agents_json='{\"implementer\":\"codex\"}' WHERE project_key='OTH'",
       )
       .run();
@@ -494,8 +500,84 @@ describe('DKT-455 cutover', () => {
     expect(rows().at(-1)?.reason).toContain(branch);
   });
 
+  it('stops after three bound failed starts and flags only the final wait', () => {
+    sql().prepare("UPDATE worker_settings SET started_by='docket' WHERE project_key='RCP'").run();
+    for (let i = 0; i < 3; i++) {
+      pass();
+      const id = rows().at(-1)!.id;
+      const runId = `run_failed_${i}`;
+      sql()
+        .prepare(
+          "INSERT INTO runs (id,item_id,client,label,is_lead,state,last_signal_at,last_signal_kind,end_reason,created_at,updated_at) VALUES (?,'RCP-2','codex','worker',1,'interrupted',?,'report','released',?,?)",
+        )
+        .run(runId, now(), now(), now());
+      sql()
+        .prepare(
+          "UPDATE dispatches SET state='ended',run_id=?,end_outcome='failed',ended_at=? WHERE id=?",
+        )
+        .run(runId, now(), id);
+      if (i < 2)
+        expect(
+          sql()
+            .prepare(
+              "SELECT count(*) AS n FROM events WHERE type='run.wait_flagged' AND item_id='RCP-2'",
+            )
+            .get(),
+        ).toEqual({ n: 0 });
+    }
+    expect(pass().waits.map((row) => row.reason)).toContain(
+      'Could not start three times; waits for its producer',
+    );
+    pass();
+    expect(
+      sql()
+        .prepare(
+          "SELECT count(*) AS n FROM events WHERE type='run.wait_flagged' AND item_id='RCP-2'",
+        )
+        .get(),
+    ).toEqual({ n: 1 });
+  });
+
+  it('refuses a queued claim after a new blocker while the item stays Ready', () => {
+    sql().prepare("UPDATE worker_settings SET started_by='docket' WHERE project_key='RCP'").run();
+    pass();
+    const id = rows().at(-1)!.id;
+    insertItem(server.runtime.db, { id: 'RCP-3', status: 'ready' });
+    sql().prepare("UPDATE items SET epic_id='RCP-1' WHERE id='RCP-3'").run();
+    sql()
+      .prepare(
+        "INSERT INTO links (id,from_id,to_id,type,created_by,created_at,updated_at) VALUES ('lnk_new','RCP-3','RCP-2','blocks','producer',?,?)",
+      )
+      .run(now(), now());
+    expect(dispatchesService.wait(read()).dispatch).toBeNull();
+    expect(() =>
+      server.runtime.write.run(
+        { actor: SYSTEM_ACTOR, operation: 'test.blocked-claim', args: {} },
+        (w) => dispatchesService.claim(w, id, 'runner', 'blocked', 'host-secret'),
+      ),
+    ).toThrow('ready');
+    pass();
+    expect(sql().prepare('SELECT state FROM dispatches WHERE id=?').get(id)).toEqual({
+      state: 'ended',
+    });
+  });
+
+  it('keeps a prior loss behind a queued takeover that became unstartable', () => {
+    seedLost();
+    sql().prepare("UPDATE worker_settings SET started_by='docket' WHERE project_key='RCP'").run();
+    pass();
+    sql().prepare("UPDATE items SET status='progress' WHERE id='RCP-2'").run();
+    pass();
+    expect(rows().at(-1)?.state).toBe('ended');
+    sql().prepare("UPDATE items SET status='ready' WHERE id='RCP-2'").run();
+    pass();
+    expect(rows().at(-1)).toMatchObject({ restarts: 1 });
+    expect(rows().at(-1)?.reason).toContain(branch);
+  });
+
   it('resets old loss after a newer manual lead run', () => {
     seedLost();
+    server.clock.advance(1000);
     sql()
       .prepare(
         "INSERT INTO runs (id,item_id,client,label,is_lead,state,last_signal_at,last_signal_kind,end_reason,created_at,updated_at) VALUES ('run_manual','RCP-2','codex','manual',1,'interrupted',?,'report','released',?,?)",
@@ -521,8 +603,49 @@ describe('DKT-455 cutover', () => {
     pass();
     server.clock.advance(1000);
     sql().prepare("UPDATE items SET status='ready',updated_at=? WHERE id='RCP-2'").run(now());
+    sql()
+      .prepare(
+        "INSERT INTO events (at,actor_kind,project_key,item_id,type,summary,data,mutation_id) VALUES (?,'owner','RCP','RCP-2','item.status_changed','Returned to Ready',?,?)",
+      )
+      .run(
+        now(),
+        JSON.stringify({ status: { old: 'planning', new: 'ready' } }),
+        'mut_return_ready',
+      );
     expect(pass().starts.map((row) => row.item_id)).toContain('RCP-2');
     expect(rows().at(-1)).toMatchObject({ restarts: 0 });
+  });
+
+  it('bounds retry-history query count with thousands of ended dispatches off Ready tickets', () => {
+    insertItem(server.runtime.db, { id: 'RCP-3', status: 'done' });
+    const insert = sql().prepare(
+      "INSERT INTO dispatches (id,project_key,item_id,role,machine_id,agent,state,reason,requested_by,restarts,created_at,ended_at) VALUES (?,'RCP','RCP-3','implementer','wm_local','codex','ended','Historical','docket',0,?,?)",
+    );
+    const before = vi.spyOn(sql(), 'prepare');
+    dispatchState(server.runtime.db, server.runtime.config, now());
+    const baseline = before.mock.calls.length;
+    before.mockRestore();
+    sql().transaction(() => {
+      for (let i = 0; i < 5000; i++) insert.run(`dp_history_${i}`, now(), now());
+    })();
+    const after = vi.spyOn(sql(), 'prepare');
+    try {
+      dispatchState(server.runtime.db, server.runtime.config, now());
+      expect(after.mock.calls.length).toBeLessThanOrEqual(baseline + 2);
+    } finally {
+      after.mockRestore();
+    }
+  });
+
+  it('shows one starter line in the digest only for Docket-started projects', () => {
+    const digest = () => server.runtime.services.digest.get(read(), { project: 'RCP' });
+    expect(renderResult('get_digest', digest())).not.toContain(
+      "Docket starts this project's workers",
+    );
+    sql().prepare("UPDATE worker_settings SET started_by='docket' WHERE project_key='RCP'").run();
+    expect(
+      renderResult('get_digest', digest()).split("Docket starts this project's workers"),
+    ).toHaveLength(2);
   });
 
   it('settles a dispatch whose run parks after its end without releasing the lead', () => {

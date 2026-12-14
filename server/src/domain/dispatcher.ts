@@ -151,6 +151,7 @@ export function planDispatch(state: DispatchState): DispatchPlan {
   const parked = new Set<string>();
   let hostUse = 0;
   for (const row of state.active) {
+    if (row.state === 'queued' && projects.get(row.project)?.started_by === 'orca') continue;
     const key = openKey(row.item_id, row.role);
     open.add(key);
     if (row.state === 'parked') {
@@ -338,6 +339,7 @@ type LostDispatch = {
   end_outcome: string | null;
   end_reason: string | null;
   reason: string;
+  was_loss: number;
 };
 type RetryHistory = {
   lineage: LostDispatch | null;
@@ -346,60 +348,60 @@ type RetryHistory = {
   latest_reason: string;
 };
 const FAILED_START_WAIT = 'Could not start three times; waits for its producer';
+const STALE_QUEUE_REASON = 'Ticket no longer Ready to start';
 const lostKey = (itemId: string, role: string) => `${itemId}\0${role}`;
 function lostDispatches(db: Db): Map<string, RetryHistory> {
   const rows = db.sqlite
     .prepare(
-      `WITH newest AS (
-         SELECT item_id,role,MAX(rowid) AS row_id
-         FROM dispatches GROUP BY item_id,role
+      `WITH ready_items AS MATERIALIZED (
+         SELECT i.id,
+           (SELECT MAX(e.at) FROM events e WHERE e.item_id=i.id AND e.type='item.status_changed'
+             AND json_extract(e.data,'$.status.old') IN ('planning','inbox')
+             AND json_extract(e.data,'$.status.new')='ready') AS reset_at,
+           (SELECT MAX(rm.created_at) FROM runs rm WHERE rm.item_id=i.id AND rm.is_lead=1
+             AND NOT EXISTS (SELECT 1 FROM dispatches made WHERE made.run_id=rm.id AND made.requested_by='docket')) AS manual_at
+         FROM items i WHERE i.status='ready' AND i.type!='Epic' AND i.archived_at IS NULL
        )
        SELECT d.id,d.item_id,d.role,d.run_id,d.restarts,r.workspace,r.label,
-              d.state,d.end_outcome,r.end_reason,d.reason
-       FROM newest n JOIN dispatches d ON d.rowid = n.row_id
+              d.state,d.end_outcome,r.end_reason,d.reason,
+              CASE WHEN ${workerLossSql('d', 'r')} THEN 1 ELSE 0 END AS was_loss
+       FROM ready_items i JOIN dispatches d ON d.item_id=i.id
        LEFT JOIN runs r ON r.id = d.run_id
-       WHERE ${workerLossSql('d', 'r')}
-          OR (d.state = 'ended' AND d.run_id IS NULL AND d.end_outcome IN ('failed','ended'))`,
+       WHERE d.requested_by='docket' AND d.state IN ('ended','lost')
+         AND (i.reset_at IS NULL OR d.created_at > i.reset_at)
+         AND (i.manual_at IS NULL OR d.created_at > i.manual_at)
+       ORDER BY d.item_id,d.role,d.rowid DESC`,
     )
     .all() as LostDispatch[];
   const latest = new Map<string, RetryHistory>();
-  const previousRun = db.sqlite.prepare(
-    `SELECT d.id,d.item_id,d.role,d.run_id,d.restarts,r.workspace,r.label,
-            d.state,d.end_outcome,r.end_reason,d.reason,
-            CASE WHEN ${workerLossSql('d', 'r')} THEN 1 ELSE 0 END AS was_loss
-     FROM dispatches d JOIN runs r ON r.id = d.run_id
-     WHERE d.item_id = ? AND d.role = ?
-       AND d.rowid < (SELECT rowid FROM dispatches WHERE id = ?)
-     ORDER BY d.rowid DESC LIMIT 1`,
-  );
-  const lastStarts = db.sqlite.prepare(
-    `SELECT run_id,state,end_outcome FROM dispatches
-     WHERE item_id = ? AND role = ?
-       AND rowid <= (SELECT rowid FROM dispatches WHERE id = ?)
-     ORDER BY rowid DESC LIMIT 3`,
-  );
-  for (const row of rows) {
-    const previous = row.run_id
-      ? null
-      : (previousRun.get(row.item_id, row.role, row.id) as
-          (LostDispatch & { was_loss: number }) | undefined);
-    const lineage = row.run_id ? row : previous?.was_loss ? previous : null;
-    const starts = lastStarts.all(row.item_id, row.role, row.id) as {
-      run_id: string | null;
-      state: string;
-      end_outcome: string | null;
-    }[];
+  for (let at = 0; at < rows.length;) {
+    const first = rows[at]!;
+    const key = lostKey(first.item_id, first.role);
+    let lineage: LostDispatch | null = null;
     let failed_starts = 0;
-    for (const start of starts) {
-      if (
-        start.run_id !== null ||
-        !((start.state === 'ended' && start.end_outcome === 'failed') || start.state === 'lost')
-      )
-        break;
-      failed_starts++;
+    let consecutive = true;
+    let closed = false;
+    for (; at < rows.length && lostKey(rows[at]!.item_id, rows[at]!.role) === key; at++) {
+      const row = rows[at]!;
+      if (closed) continue;
+      if (row.was_loss) {
+        lineage ??= row;
+        consecutive = false;
+        continue;
+      }
+      if (row.state === 'ended' && row.end_outcome === 'failed') {
+        if (consecutive) failed_starts++;
+        continue;
+      }
+      consecutive = false;
+      if (row.reason === STALE_QUEUE_REASON || row.run_id === null || row.end_reason === 'released')
+        continue;
+      // An ordinary completed Docket run closes the previous retry lineage.
+      lineage = null;
+      closed = true;
     }
-    const key = lostKey(row.item_id, row.role);
-    latest.set(key, { lineage, failed_starts, latest_id: row.id, latest_reason: row.reason });
+    if (lineage || failed_starts)
+      latest.set(key, { lineage, failed_starts, latest_id: first.id, latest_reason: first.reason });
   }
   return latest;
 }
@@ -710,22 +712,76 @@ export function runDispatcherPass(write: WritePath, config: Config): DispatchPla
         .prepare("SELECT 1 FROM worker_settings WHERE started_by = 'docket' LIMIT 1")
         .get();
       superviseWorkers(w, config);
+      const queued = w.db.sqlite
+        .prepare(
+          "SELECT d.id,d.item_id,d.project_key,i.status,i.archived_at FROM dispatches d JOIN items i ON i.id=d.item_id WHERE d.state='queued' AND d.requested_by='docket' AND d.role='implementer'",
+        )
+        .all() as {
+        id: string;
+        item_id: string;
+        project_key: string;
+        status: string;
+        archived_at: string | null;
+      }[];
+      const ready = readyStates(
+        w.db,
+        new BlockIndex(w.db),
+        queued
+          .filter((row) => row.status === 'ready' && !row.archived_at)
+          .map((row) => row.item_id),
+        { ignorePause: true },
+      );
+      for (const row of queued) {
+        if (row.status === 'ready' && !row.archived_at && ready.get(row.item_id)?.startable)
+          continue;
+        const reason = STALE_QUEUE_REASON;
+        w.update('dispatches', row.id, {
+          state: 'ended',
+          end_outcome: 'ended',
+          reason,
+          end_reason: reason,
+          ended_at: w.now,
+        });
+        w.event({
+          type: 'worker.updated',
+          summary: reason,
+          item_id: row.item_id,
+          project_key: row.project_key,
+          objects: [{ kind: 'dispatch', id: row.id }],
+          data: { dispatch: { id: row.id, state: 'ended', reason } },
+        });
+      }
       if (!activeProject) return { starts: [], waits: [] };
       ensureThisPc(w);
       const plan = planDispatch(dispatchState(w.db, config, w.now));
       const lost = lostDispatches(w.db);
       for (const wait of plan.waits) {
-        if (wait.reason !== FAILED_START_WAIT) continue;
+        if (
+          ![
+            FAILED_START_WAIT,
+            'Restarted twice; waits for its producer',
+            'Producer review: lost worker has no verified workspace',
+          ].includes(wait.reason)
+        )
+          continue;
         const history = lost.get(lostKey(wait.item_id, wait.role));
-        if (!history || history.latest_reason === FAILED_START_WAIT) continue;
-        w.update('dispatches', history.latest_id, { reason: FAILED_START_WAIT });
+        if (!history || history.latest_reason === wait.reason) continue;
+        w.update('dispatches', history.latest_id, { reason: wait.reason });
         w.event({
-          type: 'worker.updated',
-          summary: FAILED_START_WAIT,
+          type: 'run.wait_flagged',
+          summary: `${wait.reason}. Fix the cause, then claim the ticket, or move it to Planning and back to Ready.`,
           item_id: wait.item_id,
           project_key: wait.project,
           objects: [{ kind: 'dispatch', id: history.latest_id }],
-          data: { dispatch: { id: history.latest_id, state: 'ended', reason: FAILED_START_WAIT } },
+          data: {
+            kind:
+              wait.reason === FAILED_START_WAIT
+                ? 'worker_start_exhausted'
+                : wait.reason.startsWith('Restarted')
+                  ? 'worker_restart_exhausted'
+                  : 'worker_branch_unverified',
+            dispatch_id: history.latest_id,
+          },
         });
       }
       const openRole = w.db.sqlite.prepare(
@@ -792,7 +848,11 @@ export function readWorkers(db: Db, config: Config, now: string, project?: strin
   const costs = workerCosts(db, now);
   const occupied = new Map<string, number>();
   for (const active of state.active)
-    if (active.machine_id && !active.cap_wait)
+    if (
+      active.machine_id &&
+      !active.cap_wait &&
+      !(active.state === 'queued' && orcaProjects.has(active.project))
+    )
       occupied.set(active.machine_id, (occupied.get(active.machine_id) ?? 0) + 1);
   const machines = workerMachinesService
     .machines({ db, actor: SYSTEM_ACTOR, now }, project)

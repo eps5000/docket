@@ -149,20 +149,6 @@ export function superviseWorkers(
         objects: [{ kind: 'dispatch', id: worker.id }],
         data: { dispatch: { id: worker.id, state, restarts: worker.restarts } },
       });
-      if (release && (worker.restarts >= 2 || !verifiedWorkerWorkspace(worker.run_workspace)))
-        w.event({
-          type: 'run.wait_flagged',
-          summary:
-            worker.restarts >= 2
-              ? `Worker restart limit reached for ${worker.item_id}; producer action needed`
-              : `Lost worker on ${worker.item_id} has no verified workspace; producer action needed`,
-          item_id: worker.item_id,
-          project_key: worker.project_key,
-          data: {
-            kind: worker.restarts >= 2 ? 'worker_restart_exhausted' : 'worker_branch_unverified',
-            dispatch_id: worker.id,
-          },
-        });
       if (release) lost.push(worker.id);
       continue;
     }

@@ -83,6 +83,18 @@ async function harness(t, options = {}) {
         unblockStart = resolve;
       })
     : null;
+  let releaseStage;
+  let stageReached = null;
+  const stageGate = options.pauseStage
+    ? new Promise((resolve) => {
+        releaseStage = resolve;
+      })
+    : null;
+  const pauseStage = async (stage) => {
+    if (options.pauseStage !== stage) return;
+    stageReached = stage;
+    await stageGate;
+  };
   const dispatch = {
     id: 'dp_test',
     item_id: 'DKT-1',
@@ -131,6 +143,7 @@ async function harness(t, options = {}) {
       });
     }
     if (path.endsWith('/brief')) {
+      await pauseStage('brief');
       if (failBrief) {
         failBrief = false;
         return new Response('{}', { status: 503 });
@@ -198,6 +211,7 @@ async function harness(t, options = {}) {
       return reply(answer);
     }
     if (path.endsWith('/session')) {
+      await pauseStage('session');
       if (failSession) return new Response('{}', { status: 409 });
       if (failNextSession) {
         failNextSession = false;
@@ -206,6 +220,7 @@ async function harness(t, options = {}) {
       return reply({ session: { id: 'ws_test' } });
     }
     if (path.endsWith('/state') || path.endsWith('/end')) {
+      if (path.endsWith('/state') && body.state === 'working') await pauseStage('working_state');
       if (path.endsWith('/state') && body.state === 'parked' && parkReportGate) {
         const gate = parkReportGate;
         parkReportGate = null;
@@ -268,15 +283,18 @@ async function harness(t, options = {}) {
   const adapter = {
     async openBridge(args) {
       machineCalls.push({ method: 'openBridge', args });
+      await pauseStage('bridge_open');
       return config.bridge.open(args);
     },
     async prepare(args) {
       machineCalls.push({ method: 'prepare', args });
+      await pauseStage('prepare');
       if (failPrepare) throw new Error('prepare failed');
       return root;
     },
     async start({ agentConfig, cwd, onUpdate, permissionPolicy, ...rest }) {
       machineCalls.push({ method: 'start', args: rest });
+      await pauseStage('agent');
       if (startGate) await startGate;
       if (wakeGate) await wakeGate;
       updateFn = onUpdate;
@@ -318,11 +336,15 @@ async function harness(t, options = {}) {
           mcpServer: { name: 'docket', command: process.execPath, args: ['fake-bridge'], env: [] },
           sessionId: 'mcp-worker',
           async ready() {
+            await pauseStage('bridge_ready');
             return 'mcp-worker';
           },
           async call(name, args) {
             bridgeCalls.push({ name, args });
-            if (name === 'claim_lead') return { run_id: 'run_test' };
+            if (name === 'claim_lead') {
+              await pauseStage('claim_lead');
+              return { run_id: 'run_test' };
+            }
             if (name === 'heartbeat') return { run_state: resumeHeartbeatState };
             if (name === 'release_lead') return { released: true };
             throw new Error(`Unknown bridge call ${name}`);
@@ -508,6 +530,8 @@ async function harness(t, options = {}) {
     emitOutput: (text) => updateFn?.('fake-session', { text }),
     lastAgent: () => lastAgent,
     unblockStart: () => unblockStart?.(),
+    stageReached: () => stageReached,
+    unblockStage: () => releaseStage?.(),
     pauseNextStart() {
       wakeGate = new Promise((resolve) => {
         this.unblockNextStart = () => {
@@ -1108,25 +1132,39 @@ test('an owner stop cancels a pending message-read retry', async (t) => {
   assert.equal(h.machineCalls.filter((call) => call.method === 'start').length, 2);
 });
 
-test('an owner stop during initial agent start cancels it before any run is claimed or parked', async (t) => {
-  const h = await harness(t, { pauseStart: true });
-  const starting = h.loop.dispatchOnce();
-  await waitFor(() => h.machineCalls.some((call) => call.method === 'start'), 'agent start');
-  h.stop();
-  await h.loop.heartbeat();
-  h.unblockStart();
-  await starting;
-  assert.equal(h.bridgeCalls.filter((call) => call.name === 'claim_lead').length, 0);
-  assert.equal(h.lastAgent()?.alive(), false);
-  assert.equal(
-    h.calls.some((call) => call.path.endsWith('/end')),
-    true,
-  );
-  assert.equal(
-    h.calls.some((call) => call.path.endsWith('/state') && call.body?.state === 'parked'),
-    false,
-  );
-});
+for (const stage of [
+  'prepare',
+  'brief',
+  'bridge_open',
+  'agent',
+  'bridge_ready',
+  'claim_lead',
+  'session',
+  'working_state',
+]) {
+  test(`an owner stop during initial ${stage} cancels the start without parking`, async (t) => {
+    const h = await harness(t, { pauseStage: stage });
+    const starting = h.loop.dispatchOnce();
+    await waitFor(() => h.stageReached() === stage, stage);
+    h.stop();
+    await h.loop.heartbeat();
+    h.unblockStage();
+    await starting;
+    assert.equal(Boolean(h.lastAgent()?.alive()), false);
+    assert.equal(
+      h.calls.some((call) => call.path.endsWith('/end')),
+      true,
+    );
+    assert.equal(
+      h.calls.some((call) => call.path.endsWith('/state') && call.body?.state === 'parked'),
+      false,
+    );
+    const claims = h.bridgeCalls.filter((call) => call.name === 'claim_lead').length;
+    assert.equal(claims, ['claim_lead', 'session', 'working_state'].includes(stage) ? 1 : 0);
+    if (claims)
+      assert.equal(h.bridgeCalls.filter((call) => call.name === 'release_lead').length, 1);
+  });
+}
 
 test('a lost heartbeat response replays its wake instruction on the same request key', async (t) => {
   const h = await harness(t);

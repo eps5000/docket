@@ -290,6 +290,7 @@ const digestBundleOutput = readOutput({
    * work against.
    */
   admission: z.string().optional(),
+  worker_starter: z.literal("Docket starts this project's workers").optional(),
   /** The current change cursor: pass it to docket-wait, get_changes or the next digest. */
   cursor: z.string(),
   /** The cursor this digest is relative to; null for a full snapshot. */
