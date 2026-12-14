@@ -12,6 +12,14 @@ import { projectPauses } from './project-pause.js';
 import { resolveSwitches } from './workflow-switches.js';
 import { SYSTEM_ACTOR, type WritePath } from './write.js';
 import { workerMachinesService } from './worker-machines.js';
+import {
+  cloudCapReason,
+  cloudMoney,
+  nextBoxReason,
+  workerCosts,
+  weekStartUtc,
+  type CloudMoney,
+} from './worker-cost.js';
 import { composeWorkerBrief } from './worker-briefs.js';
 import { superviseWorkers, verifiedWorkerWorkspace } from './worker-supervision.js';
 
@@ -56,6 +64,7 @@ export interface DispatchState {
     machine_id: string | null;
     parts: string[];
     requested_by?: string;
+    cap_wait?: boolean;
   }[];
   machines: {
     id: string;
@@ -74,6 +83,7 @@ export interface DispatchState {
     remaining?: number;
     reset_at: string | null;
   }[];
+  cloud?: CloudMoney;
 }
 
 export interface DispatchPlan {
@@ -112,6 +122,8 @@ function jsonObject(value: string): Record<string, unknown> | null {
 
 /** Every candidate receives one start or one reason, in stable dispatch order. */
 export function planDispatch(state: DispatchState): DispatchPlan {
+  const cloud = state.cloud;
+  const providerSpend = new Map(cloud?.providers.map((row) => [row.provider, row.spent]) ?? []);
   const projects = new Map(state.projects.map((p) => [p.key, p]));
   const epics = new Map(state.epics.map((e) => [e.id, e]));
   const machines = [...state.machines].sort(
@@ -150,7 +162,7 @@ export function planDispatch(state: DispatchState): DispatchPlan {
       hostUse++;
       add(projectUse, row.project);
       add(epicUse, row.epic);
-      add(machineUse, row.machine_id);
+      if (!row.cap_wait) add(machineUse, row.machine_id);
     }
     for (const part of row.role === 'implementer' ? row.parts : []) {
       const key = `${row.project}\0${part}`;
@@ -216,6 +228,7 @@ export function planDispatch(state: DispatchState): DispatchPlan {
     if (!reason && !agent) reason = `No working agent for ${t.role}s`;
     let chosen: DispatchState['machines'][number] | undefined;
     let memory: DispatchState['machines'][number] | undefined;
+    let capReason: string | null = null;
     let invalidMachine = false;
     if (!reason && p)
       for (const m of machines) {
@@ -237,15 +250,24 @@ export function planDispatch(state: DispatchState): DispatchPlan {
           memory ??= m;
           continue;
         }
+        const box = cloud?.machines.find((row) => row.id === m.id);
+        const cap =
+          cloud && box ? nextBoxReason(cloud, m.id, providerSpend.get(box.provider)) : null;
+        if (cap) {
+          capReason ??= cap;
+          continue;
+        }
         chosen = m;
         break;
       }
     if (!reason && !chosen)
-      reason = memory
-        ? `Waits for free memory on ${memory.name}`
-        : invalidMachine
-          ? 'Machine facts need repair'
-          : 'Waiting for a free slot';
+      reason =
+        capReason ??
+        (memory
+          ? `Waits for free memory on ${memory.name}`
+          : invalidMachine
+            ? 'Machine facts need repair'
+            : 'Waiting for a free slot');
     if (reason) {
       waits.push({ item_id: t.id, project: t.project, epic: t.epic, role: t.role, reason });
       continue;
@@ -264,6 +286,9 @@ export function planDispatch(state: DispatchState): DispatchPlan {
     add(projectUse, t.project);
     add(epicUse, t.epic);
     add(machineUse, chosen!.id);
+    const box = cloud?.machines.find((row) => row.id === chosen!.id);
+    if (box)
+      providerSpend.set(box.provider, (providerSpend.get(box.provider) ?? 0) + (box.price ?? 0));
     if (t.role === 'implementer')
       for (const part of t.parts) occupied.set(`${t.project}\0${part}`, t.id);
   }
@@ -280,6 +305,7 @@ type DbTicket = {
   created_at: string;
 };
 type DbActive = {
+  id: string;
   item_id: string;
   project_key: string;
   epic_id: string | null;
@@ -421,7 +447,7 @@ export function dispatchState(db: Db, config: Config, now: string): DispatchStat
   const lost = lostDispatches(db);
   const active = sql
     .prepare(
-      `SELECT d.item_id, d.project_key, CASE WHEN i.type = 'Epic' THEN i.id ELSE i.epic_id END AS epic_id, d.role, d.state, d.machine_id, d.requested_by FROM dispatches d JOIN items i ON i.id = d.item_id WHERE d.state NOT IN ('ended','lost')`,
+      `SELECT d.id,d.item_id, d.project_key, CASE WHEN i.type = 'Epic' THEN i.id ELSE i.epic_id END AS epic_id, d.role, d.state, d.machine_id, d.requested_by FROM dispatches d JOIN items i ON i.id = d.item_id WHERE d.state NOT IN ('ended','lost')`,
     )
     .all() as DbActive[];
   const openRuns = sql
@@ -432,7 +458,7 @@ export function dispatchState(db: Db, config: Config, now: string): DispatchStat
   const activeItems = new Set(active.filter((r) => r.role === 'implementer').map((r) => r.item_id));
   for (const r of openRuns)
     if (!activeItems.has(r.item_id))
-      active.push({ ...r, role: 'implementer', state: 'working', machine_id: null });
+      active.push({ ...r, id: '', role: 'implementer', state: 'working', machine_id: null });
   const parts = new Map<string, string[]>();
   for (const row of sql.prepare('SELECT item_id, part_key FROM item_shared_changes').all() as {
     item_id: string;
@@ -485,6 +511,7 @@ export function dispatchState(db: Db, config: Config, now: string): DispatchStat
       },
     ];
   });
+  const cloud = cloudMoney(db, now);
   return {
     now,
     invalid_capacity,
@@ -520,9 +547,14 @@ export function dispatchState(db: Db, config: Config, now: string): DispatchStat
       machine_id: r.machine_id,
       parts: r.role === 'implementer' ? (parts.get(r.item_id) ?? []) : [],
       requested_by: r.requested_by,
+      cap_wait:
+        r.state === 'queued' && r.machine_id !== null
+          ? !!cloudCapReason(db, now, r.machine_id, r.id, cloud)
+          : false,
     })),
     machines,
     facts: capacity,
+    cloud,
   };
 }
 
@@ -690,9 +722,10 @@ export function readWorkers(db: Db, config: Config, now: string, project?: strin
   const state = dispatchState(db, config, now);
   const plan = planDispatch(state);
   const sql = db.sqlite;
+  const costs = workerCosts(db, now);
   const occupied = new Map<string, number>();
   for (const active of state.active)
-    if (active.machine_id)
+    if (active.machine_id && !active.cap_wait)
       occupied.set(active.machine_id, (occupied.get(active.machine_id) ?? 0) + 1);
   const machines = workerMachinesService
     .machines({ db, actor: SYSTEM_ACTOR, now }, project)
@@ -706,31 +739,41 @@ export function readWorkers(db: Db, config: Config, now: string, project?: strin
         .all() as { item_id: string; client: string; state: string; last_signal_at: string }[]
     ).map((r) => [r.item_id, r]),
   );
-  const week = new Date(now);
-  const day = week.getUTCDay();
-  week.setUTCDate(week.getUTCDate() - ((day + 6) % 7));
-  week.setUTCHours(0, 0, 0, 0);
-  const weekStart = week.toISOString();
-  const weekCosts = new Map(
-    (
-      sql
-        .prepare(
-          `SELECT CASE WHEN i.type = 'Epic' THEN i.id ELSE i.epic_id END AS epic_id, coalesce(sum(d.cost_usd),0) AS amount FROM dispatches d JOIN items i ON i.id = d.item_id WHERE d.created_at >= ? AND (? IS NULL OR d.project_key = ?) GROUP BY CASE WHEN i.type = 'Epic' THEN i.id ELSE i.epic_id END`,
-        )
-        .all(weekStart, project ?? null, project ?? null) as {
-        epic_id: string | null;
-        amount: number;
-      }[]
-    ).map((r) => [r.epic_id, r.amount]),
-  );
+  const weekStart = weekStartUtc(now);
+  const weekCosts = new Map<string | null, number>();
+  const finishedWeekEpics = new Set<string>();
+  let totalWeekCost = 0;
+  for (const row of sql
+    .prepare(
+      `SELECT d.id,d.project_key,d.state,CASE WHEN i.type='Epic' THEN i.id ELSE i.epic_id END AS epic_id
+      FROM dispatches d JOIN items i ON i.id=d.item_id
+      WHERE d.created_at >= ? OR d.ended_at >= ? OR d.state NOT IN ('ended','lost')
+        OR EXISTS (SELECT 1 FROM worker_boxes b WHERE b.dispatch_id=d.id
+                   AND (b.ended_at IS NULL OR b.ended_at >= ?))`,
+    )
+    .all(weekStart, weekStart, weekStart) as {
+    id: string;
+    project_key: string;
+    state: string;
+    epic_id: string | null;
+  }[]) {
+    if (project && row.project_key !== project) continue;
+    if (row.epic_id && (row.state === 'ended' || row.state === 'lost'))
+      finishedWeekEpics.add(row.epic_id);
+    const cost = costs.get(row.id)?.week_cost_usd ?? 0;
+    weekCosts.set(row.epic_id, (weekCosts.get(row.epic_id) ?? 0) + cost);
+    totalWeekCost += cost;
+  }
+  const finishedIds = [...finishedWeekEpics];
   const epics = sql
     .prepare(
       `SELECT i.id, i.project_key, i.title, i.producer, coalesce(h.held, 0) AS held, coalesce(h.version, 1) AS hold_version
     FROM items i LEFT JOIN worker_epic_holds h ON h.item_id = i.id
-    WHERE i.type = 'Epic' AND i.archived_at IS NULL AND i.status NOT IN ('done','canceled')
+    WHERE i.type = 'Epic' AND i.archived_at IS NULL
+      AND (i.status NOT IN ('done','canceled')${finishedIds.length ? ` OR i.id IN (${finishedIds.map(() => '?').join(',')})` : ''})
     ORDER BY i.id`,
     )
-    .all() as {
+    .all(...finishedIds) as {
     id: string;
     project_key: string;
     title: string;
@@ -770,6 +813,9 @@ export function readWorkers(db: Db, config: Config, now: string, project?: strin
           last_write_at: leadRuns.get(e.id)?.last_signal_at ?? null,
           restarts: 0,
           box_hours: null,
+          box_cost_usd: null,
+          agent_tokens: null,
+          agent_cost_usd: null,
           cost_usd: null,
         },
       ] as {
@@ -788,6 +834,9 @@ export function readWorkers(db: Db, config: Config, now: string, project?: strin
         last_write_at: string | null;
         restarts: number;
         box_hours: number | null;
+        box_cost_usd: number | null;
+        agent_tokens: number | null;
+        agent_cost_usd: number | null;
         cost_usd: number | null;
       }[],
     }));
@@ -799,16 +848,23 @@ export function readWorkers(db: Db, config: Config, now: string, project?: strin
     producer_label: null,
     held: false,
     hold_version: 1,
-    week_cost_usd: weekCosts.get(null) ?? 0,
+    week_cost_usd: [...weekCosts].reduce(
+      (sum, [epicId, cost]) => sum + (epicId === null || !byEpic.has(epicId) ? cost : 0),
+      0,
+    ),
     rows: [] as (typeof groups)[number]['rows'],
   };
   const dispatches = sql
     .prepare(
       `SELECT d.id, d.item_id, d.project_key, CASE WHEN i.type = 'Epic' THEN i.id ELSE i.epic_id END AS epic_id, d.role, d.run_id, d.machine_id, d.agent, d.model, d.state, d.reason, d.requested_by,
-        d.created_at, d.last_output, d.last_output_at, d.last_write_at, d.restarts, d.box_hours, d.cost_usd
-    FROM dispatches d JOIN items i ON i.id = d.item_id WHERE d.state NOT IN ('ended','lost') ORDER BY d.created_at, d.id`,
+        d.created_at, d.ended_at, d.last_output, d.last_output_at, d.last_write_at, d.restarts, d.box_hours, d.cost_usd
+    FROM dispatches d JOIN items i ON i.id = d.item_id
+    WHERE d.state NOT IN ('ended','lost') OR d.created_at >= ? OR d.ended_at >= ?
+      OR EXISTS (SELECT 1 FROM worker_boxes b WHERE b.dispatch_id=d.id
+                 AND (b.ended_at IS NULL OR b.ended_at >= ?))
+    ORDER BY d.created_at, d.id`,
     )
-    .all() as {
+    .all(weekStart, weekStart, weekStart) as {
     id: string;
     item_id: string;
     project_key: string;
@@ -822,6 +878,7 @@ export function readWorkers(db: Db, config: Config, now: string, project?: strin
     reason: string;
     requested_by: string;
     created_at: string;
+    ended_at: string | null;
     last_output: string | null;
     last_output_at: string | null;
     last_write_at: string | null;
@@ -841,41 +898,39 @@ export function readWorkers(db: Db, config: Config, now: string, project?: strin
       model: d.model,
       state: d.state,
       reason: d.reason,
-      elapsed_ms: Math.max(0, Date.parse(now) - Date.parse(d.created_at)),
+      elapsed_ms: Math.max(0, Date.parse(d.ended_at ?? now) - Date.parse(d.created_at)),
       last_output: d.last_output,
       last_output_at: d.last_output_at,
       last_write_at: d.last_write_at,
       restarts: d.restarts,
-      box_hours: d.box_hours,
-      cost_usd: d.cost_usd,
+      box_hours: costs.get(d.id)?.box_hours ?? null,
+      box_cost_usd: costs.get(d.id)?.box_cost_usd ?? null,
+      agent_tokens: costs.get(d.id)?.agent_tokens ?? null,
+      agent_cost_usd: costs.get(d.id)?.agent_cost_usd ?? null,
+      cost_usd: costs.get(d.id)?.cost_usd ?? null,
     });
   }
   const queued = dispatches
     .filter((d) => d.state === 'queued' && (!project || d.project_key === project))
-    .map((d) => ({
-      item_id: d.item_id,
-      project: d.project_key,
-      epic: d.epic_id,
-      role: d.role,
-      reason:
-        d.requested_by === 'producer'
-          ? d.reason
-          : d.reason === 'Runner not connected'
+    .map((d) => {
+      const cap = d.machine_id ? cloudCapReason(db, now, d.machine_id, d.id, state.cloud) : null;
+      return {
+        item_id: d.item_id,
+        project: d.project_key,
+        epic: d.epic_id,
+        role: d.role,
+        reason:
+          d.requested_by === 'producer'
             ? d.reason
-            : d.machine_id
-              ? `Queued for ${state.machines.find((m) => m.id === d.machine_id)?.name ?? 'a machine'}`
-              : 'Queued for a machine',
-    }));
-  const cost = sql
-    .prepare(
-      'SELECT coalesce(sum(cost_usd), 0) AS amount FROM dispatches WHERE created_at >= ? AND (? IS NULL OR project_key = ?)',
-    )
-    .get(weekStart, project ?? null, project ?? null) as { amount: number };
-  const providerCosts = sql
-    .prepare(
-      `SELECT d.machine_id, coalesce(sum(d.cost_usd),0) AS amount FROM dispatches d JOIN worker_machines m ON m.id = d.machine_id WHERE m.kind = 'box' AND d.created_at >= ? AND (? IS NULL OR d.project_key = ?) GROUP BY d.machine_id`,
-    )
-    .all(weekStart, project ?? null, project ?? null) as { machine_id: string; amount: number }[];
+            : (cap ??
+              (d.reason === 'Runner not connected'
+                ? d.reason
+                : d.machine_id
+                  ? `Queued for ${state.machines.find((m) => m.id === d.machine_id)?.name ?? 'a machine'}`
+                  : 'Queued for a machine')),
+      };
+    });
+  const providerCosts = state.cloud?.providers ?? [];
   const lastRunner = sql.prepare('SELECT max(last_seen_at) AS at FROM chat_runners').get() as {
     at: string | null;
   };
@@ -883,10 +938,11 @@ export function readWorkers(db: Db, config: Config, now: string, project?: strin
     machines,
     groups: [...groups, noEpic],
     waiting: [...queued, ...plan.waits.filter((w) => !project || w.project === project)],
-    week_cost_usd: cost.amount,
+    week_cost_usd: totalWeekCost,
     weekly_provider_costs: providerCosts.map((c) => ({
       machine_id: c.machine_id,
-      cost_usd: c.amount,
+      provider: c.provider,
+      cost_usd: c.spent,
     })),
     runner: {
       state:

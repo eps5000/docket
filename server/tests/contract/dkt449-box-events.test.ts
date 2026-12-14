@@ -369,10 +369,9 @@ describe('DKT-449 box host contract', () => {
       .prepare("UPDATE worker_machines SET slots = 1 WHERE id = 'wm_box'")
       .run();
     const lease = await claim();
+    expect((await reportDeleted(lease)).status).toBe(200);
     server.runtime.db.sqlite
-      .prepare(
-        "UPDATE dispatches SET state = 'parked', box_name = 'docket-dp--box', box_state = 'deleted' WHERE id = 'dp_box'",
-      )
+      .prepare("UPDATE dispatches SET state = 'parked' WHERE id = 'dp_box'")
       .run();
     insertItem(server.runtime.db, { id: 'RCP-2', status: 'ready' });
     server.runtime.db.sqlite

@@ -1,0 +1,5 @@
+{
+  "version": 1,
+  "compatible_reason": "DKT-450 adds box cost, agent token and agent cost fields to existing worker rows and a provider name to weekly cost rows. Existing fields and routes keep their meanings and older clients can ignore the new fields.",
+  "sources": ["api/workers.ts"]
+}
