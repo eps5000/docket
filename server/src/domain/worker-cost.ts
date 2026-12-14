@@ -88,7 +88,8 @@ export function cloudMoney(db: Db, now: string): CloudMoney {
       `SELECT d.id,d.created_at,json_extract(m.config_json,'$.provider') AS provider,
         m.hourly_price_usd AS price FROM dispatches d
        JOIN worker_machines m ON m.id=d.machine_id
-       WHERE d.state='queued' AND m.kind='box'`,
+       JOIN worker_settings s ON s.project_key=d.project_key
+       WHERE d.state='queued' AND m.kind='box' AND s.started_by='docket'`,
     )
     .all() as { id: string; created_at: string; provider: string; price: number | null }[];
   queued.sort((a, b) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id));
