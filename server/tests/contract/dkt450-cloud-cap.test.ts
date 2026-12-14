@@ -111,6 +111,7 @@ async function post(path: string, body: Record<string, unknown>, lease?: string)
     method: 'POST',
     headers: {
       'x-docket-host-capability': capability,
+      'x-docket-runner-boxes': 'yes',
       'content-type': 'application/json',
       ...(lease ? { 'x-docket-dispatch-lease': lease } : {}),
     },
@@ -125,7 +126,7 @@ async function post(path: string, body: Record<string, unknown>, lease?: string)
   };
 }
 
-beforeEach(() => {
+beforeEach(async () => {
   s = createTestServer({
     env: { DOCKET_HOST_RECEIPT_KEY: capability, DOCKET_RUN_ADMISSION: '10' },
   });
@@ -145,6 +146,7 @@ beforeEach(() => {
         "}' WHERE project_key='RCP'",
     )
     .run();
+  await post('/agent/workers/heartbeat', { runner_id: 'runner', machines: [], workers: [] });
 });
 afterEach(async () => s.cleanup());
 
@@ -198,7 +200,7 @@ describe('DKT-450 weekly cloud money cap', () => {
       .run();
     dispatch('dp_local', 'RCP-4', 'wm_local');
     const next = await s.request('/agent/dispatches/wait', {
-      headers: { 'x-docket-host-capability': capability },
+      headers: { 'x-docket-host-capability': capability, 'x-docket-runner-boxes': 'yes' },
     });
     expect(await next.json()).toMatchObject({ dispatch: { id: 'dp_local' } });
     const workers = (await s.request('/api/workers').then((r) => r.json())) as {

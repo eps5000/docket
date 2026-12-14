@@ -711,7 +711,7 @@ const CASES = [
   [
     'review 9: no requeue after an owner stop during an unclear create',
     ['@create', 'the owner stops it', 'create: unclear, it did not happen', '@end_dispatch'],
-    { then: endsAs(NO_SUCCESS, OWNER_STOP) },
+    { then: endsAs('interrupted', OWNER_STOP) },
   ],
   [
     'review 10: a prepare that a restart interrupted is not repeated on its box',
@@ -778,18 +778,18 @@ const CASES = [
   [
     'review, minor: a canceled parked worker is no success',
     [...DIRTY, 'the ticket is canceled', '@end_dispatch'],
-    { then: endsAs(NO_SUCCESS, CANCELED) },
+    { then: endsAs('interrupted', CANCELED) },
   ],
   // found while the design went from v6.7 to v6.11
   [
     'v6.9: a cancel replaces the end after a refused create',
     ['list: absent', 'create: refused, no capacity', 'the ticket is canceled', '@end_dispatch'],
-    { then: endsAs(NO_SUCCESS, CANCELED) },
+    { then: endsAs('interrupted', CANCELED) },
   ],
   [
     'v6.9: an owner stop replaces the end after a refused create',
     ['list: absent', 'create: refused, no capacity', 'the owner stops it', '@end_dispatch'],
-    { then: endsAs(NO_SUCCESS, OWNER_STOP) },
+    { then: endsAs('interrupted', OWNER_STOP) },
   ],
   [
     'v6.11: a lapsed run whose agent finish stopped is no success',
@@ -895,7 +895,7 @@ const CASES = [
     {
       then: (walk) => {
         assert.ok(walk.trace.includes('release_run: done'), walk.trace.join(' > '));
-        endsAs(NO_SUCCESS, OWNER_END)(walk);
+        endsAs('interrupted', OWNER_END)(walk);
       },
     },
   ],
@@ -1110,7 +1110,7 @@ const CASES = [
       ...['@launch', 'the owner stops it', FAILED, ...OUT],
       ...['park_run: refused, there is no run', '@end_dispatch'],
     ],
-    { then: endsAs(NO_SUCCESS, OWNER_STOP) },
+    { then: endsAs('interrupted', OWNER_STOP) },
   ],
   [
     'v7.5: after three refusals a worker rests as parked, with its box kept and told',
@@ -2843,6 +2843,15 @@ const BREAKS = [
     name: 'a finished worker ends as failed',
     wrong: instead(isKind('end_dispatch'), body({ outcome: 'failed' })),
     bounds: QUIET,
+  },
+  {
+    row: '14',
+    name: 'an end by the owner or the ticket counts as a failed start (guarantee 31)',
+    wrong: instead(
+      ({ kind, body: sent }) => kind === 'end_dispatch' && sent.outcome === 'interrupted',
+      body({ outcome: 'failed' }),
+    ),
+    bounds: ONE,
   },
   {
     row: '15',

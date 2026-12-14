@@ -565,6 +565,8 @@ function chosen({ w, step, now, row }, found, shapes) {
       if (w.finished === 'known' && !good) found.push('a finished worker ends as a failure');
       if (!['known', 'too late'].includes(w.finished) && good)
         found.push('a worker that did not finish ends as a success');
+      if (!good && (body?.outcome === 'interrupted') !== !!w._asked)
+        found.push('only the owner or the ticket interrupts; any other end is a failure');
       if (w._asked && !body?.reason?.includes(w._asked))
         found.push('the end lost the reason of the owner or the ticket');
       if (body?.reason?.includes(WOKEN)) found.push('the end carries the reason of a wake');

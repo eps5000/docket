@@ -13,6 +13,7 @@ import ts from 'typescript';
 import { createSshAdapter } from '../lib/workers/ssh.mjs';
 import { readPresets } from '../lib/agent-checks.mjs';
 import { bridgeServerForAgent } from '../lib/bridge.mjs';
+import { createDispatchLoop } from '../lib/workers/dispatch-loop.mjs';
 
 const exec = promisify(execFile);
 const fixture = resolve('tools/docket-chats/tests/fixtures/sshd');
@@ -1295,9 +1296,9 @@ const WORK = [
   ],
 ];
 
-/** Prepare, launch, finish, use on this PC, launch again on the kept box, finish. */
-async function journey(t, { host, on }) {
-  const tokens = []; // Docket accepts only the last one.
+/** The MCP side of a Docket, which accepts only the last of its tokens for the run. */
+async function madeUpDocket(t) {
+  const tokens = [];
   const docket = createServer(async (req, res) => {
     res.writeHead(200, { 'content-type': 'application/json', 'mcp-session-id': randomUUID() });
     if (req.method !== 'POST') return res.end('data: {}\n\n');
@@ -1322,8 +1323,14 @@ async function journey(t, { host, on }) {
   docket.listen(0, '127.0.0.1');
   await once(docket, 'listening');
   t.after(() => docket.close());
+  return { tokens, baseUrl: `http://127.0.0.1:${docket.address().port}` };
+}
+const GITHUB = 'url./srv/origin.git.insteadOf https://github.com/eps5000/docket.git';
+
+/** Prepare, launch, finish, use on this PC, launch again on the kept box, finish. */
+async function journey(t, { host, on }) {
+  const { tokens, baseUrl } = await madeUpDocket(t);
   const bridgePath = await installClient(host.root);
-  const baseUrl = `http://127.0.0.1:${docket.address().port}`;
   const config = { sshConfigPath: host.config, home: host.root, bridgePath, baseUrl };
   const adapter = createSshAdapter({ ...config, ...MACHINE });
   t.after(() => adapter.close());
@@ -1331,8 +1338,7 @@ async function journey(t, { host, on }) {
   const work = '/home/worker/workers';
   const target = { target: 'docket-worker', work_dir: work };
   const machine = { id: 'wm_box', kind: 'box', config: target };
-  const github = 'url./srv/origin.git.insteadOf https://github.com/eps5000/docket.git';
-  await on(({ sh }, text) => sh(text, 'worker'), `git config --global ${github}`);
+  await on(({ sh }, text) => sh(text, 'worker'), `git config --global ${GITHUB}`);
   const workspace = {
     repository: 'eps5000/docket',
     base_ref: 'origin/main',
@@ -1413,6 +1419,205 @@ async function journey(t, { host, on }) {
   const text = JSON.stringify(seen);
   assert.ok(text.length > 1000);
   for (const secret of tokens) assert.equal(text.includes(secret), false);
+}
+
+/** DKT-563: the loop of the runner takes one worker through a box that a made-up provider makes. */
+async function wholeRun(t, { host, on }) {
+  const { baseUrl } = await madeUpDocket(t);
+  const name = 'docket-dp--loop';
+  const sshConfigPath = join(host.root, 'loop-config');
+  const known = await readFile(host.config, 'utf8');
+  await writeFile(sshConfigPath, known.replace('Host docket-worker', `Host ${name}`));
+  const cloud = join(host.root, 'cloud');
+  const command = (kind, ...rest) => [
+    ...[process.execPath, resolve('tools/docket-chats/tests/fake-cloud.mjs')],
+    ...[cloud, kind, ...rest],
+  ];
+  const config = {
+    provider: 'made-up',
+    target: '{name}',
+    work_dir: '/home/worker/workers',
+    list: command('list'),
+    ...Object.fromEntries(
+      ['create', 'reach', 'setup', 'delete'].map((kind) => [kind, command(kind, '{name}')]),
+    ),
+  };
+  await on(({ sh }, text) => sh(text, 'worker'), `git config --global ${GITHUB}`);
+  const dispatch = { id: 'dp_loop', item_id: 'DKT-563', project_key: 'DKT', agent: 'fake' };
+  const machine = { id: 'wm_box', kind: 'box', name: 'Box', config };
+  const heard = [];
+  let offered = true;
+  let worked = false;
+  const answers = {
+    wait: () => ({
+      dispatch: offered ? dispatch : null,
+      machine: offered ? { id: 'wm_box', kind: 'box', provider: 'made-up' } : null,
+    }),
+    claim: () => {
+      offered = false;
+      const branch_hint = 'eps5000/dkt-563-loop';
+      const workspace = { repository: 'eps5000/docket', base_ref: 'origin/main', branch_hint };
+      return { dispatch, machine, workspace, lease_token: 'b'.repeat(64) };
+    },
+    brief: () => ({ brief: 'Do the work' }),
+    messages: () => ({ messages: [] }),
+    heartbeat: () => ({
+      workers: [{ dispatch_id: dispatch.id, accepted: true }],
+      instructions: [],
+    }),
+  };
+  let passed = 0;
+  const agentEvents = '/home/worker/loop-agent.jsonl';
+  const loop = createDispatchLoop({
+    baseUrl,
+    sshConfigPath,
+    home: join(host.root, 'loop-home'),
+    hostCapability: 'made-up',
+    workerBranchOwner: 'eps5000',
+    bridgePath: await installClient(host.root),
+    agents: [
+      {
+        name: 'fake',
+        command: 'node',
+        args: ['/repo/tools/docket-chats/tests/fake-agent.mjs'],
+        env: { FAKE_ACP_CONNECT_MCP: '1', FAKE_AGENT_EVENTS: agentEvents },
+      },
+    ],
+    boxes: true,
+    clock: { now: () => Date.now() + passed },
+    mcp: {
+      call: () => ({
+        structuredContent: {
+          item: {
+            status: 'progress',
+            runs: [{ run_id: RUN, state: worked ? 'finished' : 'open' }],
+          },
+        },
+      }),
+      close() {},
+    },
+    async fetchImpl(url, init) {
+      const last = new URL(url).pathname.split('/').at(-1);
+      const body = init.body && JSON.parse(init.body);
+      if (!answers[last] || last === 'claim')
+        heard.push(body.event ?? body.state ?? body.outcome ?? last);
+      return new Response(JSON.stringify(answers[last]?.() ?? {}));
+    },
+  });
+  t.after(() => loop.close());
+  await loop.heartbeat();
+  await loop.dispatchOnce();
+  await loop.waitForBoxes();
+  assert.deepEqual(heard.toSorted(), ['claim', 'created', 'session', 'working']);
+  const prompted = ({ fs }, file) => fs.readFileSync(file, 'utf8').includes('"prompt"');
+  await until(() => on(prompted, agentEvents), 'the first prompt');
+  worked = true;
+  for (let minute = 0; minute < 5; minute++) {
+    passed += 60_000;
+    await loop.heartbeat();
+    await loop.waitForBoxes();
+  }
+  assert.deepEqual(heard.slice(4), ['ended', 'deleted']);
+  assert.deepEqual(await readdir(join(cloud, 'boxes')), []);
+  const calls = (await readFile(join(cloud, 'calls'), 'utf8')).trim().split('\n');
+  const made = ['list', `create ${name}`, `reach ${name}`, `setup ${name}`];
+  assert.deepEqual(calls.slice(0, 4), made);
+  assert.equal(calls.filter((call) => call === `delete ${name}`).length, 1);
+}
+
+/**
+ * The way of SSH to the machine, through a process that notes itself and ssh. The connection whose
+ * number is in "hang" never gets there.
+ */
+const GATE = `const fs = require('node:fs');
+const [dir, host, port] = process.argv.slice(2);
+fs.appendFileSync(dir + '/pids', process.pid + ' ' + process.ppid + '\\n');
+const number = fs.readFileSync(dir + '/pids', 'utf8').trim().split('\\n').length;
+if (number === Number(fs.readFileSync(dir + '/hang', 'utf8')))
+  process.stdin.resume().on('end', () => process.exit());
+else {
+  const socket = require('node:net').connect(Number(port), host);
+  process.stdin.pipe(socket).pipe(process.stdout);
+  socket.on('close', () => process.exit()).on('error', () => process.exit(1));
+}`;
+/** How the runner calls each step that has a stop signal. */
+const STOPPED = {
+  prepare: ({ adapter, dispatch, ...args }) => {
+    const workspace = {
+      repository: '/srv/origin.git',
+      base_ref: 'origin/main',
+      branch_hint: 'eps5000/stopped',
+    };
+    return adapter.prepare({
+      ...args,
+      dispatch: { ...dispatch, id: `${dispatch.id}p` },
+      workspace,
+    });
+  },
+  markBox: ({ adapter, ...args }) => adapter.markBox(args),
+  openBridge: ({ adapter, ...args }) => adapter.openBridge(args),
+  start: ({ adapter, ...args }) =>
+    adapter.start({
+      ...args,
+      agentConfig: { name: 'fake', command: 'sh', args: ['-c', AGENTS.normal] },
+      onUpdate() {},
+      onLink() {},
+    }),
+  finish: ({ adapter, ...args }) => adapter.finish(args),
+};
+/** Stops the step at its n-th connection. False once it needs fewer than that. */
+async function stopAt(t, { host, box, bridgePath }, step, n) {
+  const x = await box('worker');
+  await x.change(`rm ${x.folder}/bridge.json`); // It names a port that only root may use.
+  const dir = await mkdtemp(join(host.root, 'gate-'));
+  await writeFile(join(dir, 'hang'), String(n));
+  const sshConfigPath = join(dir, 'config');
+  const way = `node ${join(host.root, 'gate.cjs')} ${dir} %h %p`.replaceAll('\\', '/');
+  const hosts = host.config.replaceAll('\\', '/');
+  await writeFile(sshConfigPath, `Include ${hosts}\nHost *\n  ProxyCommand ${way}\n`);
+  const baseUrl = 'http://127.0.0.1:9';
+  const adapter = createSshAdapter({
+    sshConfigPath,
+    home: host.root,
+    bridgePath,
+    baseUrl,
+    ...MACHINE,
+  });
+  const pids = async () =>
+    ((await readFile(join(dir, 'pids'), 'utf8').catch(() => '')).match(/\d+/g) || []).map(Number);
+  const lives = (pid) => {
+    try {
+      return process.kill(pid, 0);
+    } catch {
+      return false;
+    }
+  };
+  t.after(async () => {
+    for (const pid of (await pids()).filter(lives)) process.kill(pid, 'SIGKILL');
+    await adapter.close();
+  });
+  const stop = new AbortController();
+  const { dispatch, machine, cwd, launchId } = x;
+  const args = { adapter, dispatch, machine, cwd, launchId, generation: 3, signal: stop.signal };
+  let answer;
+  const asked = STOPPED[step](args).then(
+    (value) => (answer = { value }),
+    (error) => (answer = { error }),
+  );
+  await until(async () => answer || (await pids()).length === 2 * n, `connection ${n}`, 30_000);
+  if (answer) {
+    assert.equal(answer.error, undefined);
+    await answer.value?.close?.();
+    return false;
+  }
+  stop.abort();
+  const limit = new Promise((done) => setTimeout(done, 5_000));
+  await Promise.race([asked, limit]);
+  assert.ok(answer, `${step} goes on after a stop at connection ${n}`);
+  assert.ok(answer.error || answer.value.result === 'unclear', JSON.stringify(answer.value));
+  await Promise.race([until(async () => !(await pids()).some(lives), 'the end of ssh'), limit]);
+  assert.deepEqual((await pids()).filter(lives), [], `${step}, connection ${n}`);
+  return true;
 }
 
 test('a launch on a cloud box', { concurrency: 10, timeout: 120_000 }, async (t) => {
@@ -1621,6 +1826,33 @@ test('a launch on a cloud box', { concurrency: 10, timeout: 120_000 }, async (t)
 
   await t.test('a real run moves between this PC and a box, and its credential stays private', () =>
     journey(t, { host, on }),
+  );
+
+  await t.test('the loop takes one worker through a box, and the box is deleted', () =>
+    wholeRun(t, { host, on }),
+  );
+
+  await t.test('prepare says whether Git refused, or only the machine', async () => {
+    const x = await box('worker', { mark: false });
+    const workspace = { base_ref: 'origin/main', branch_hint: 'eps5000/no' };
+    const dispatch = { ...x.dispatch, id: 'dp_refused' };
+    const prepare = (repository, machine) =>
+      adapter.prepare({ dispatch, machine, workspace: { ...workspace, repository } });
+    await assert.rejects(prepare('/srv/none.git', x.machine), { refusedByGit: true });
+    const gone = { ...x.machine, config: { ...x.machine.config, target: 'no-such-host' } };
+    await assert.rejects(prepare('/srv/origin.git', gone), (error) => !error.refusedByGit);
+  });
+
+  const bridgePath = await installClient(host.root);
+  await writeFile(join(host.root, 'gate.cjs'), GATE);
+  await Promise.all(
+    Object.keys(STOPPED).map((step) =>
+      t.test(`a stopped ${step} ends within 5 seconds and leaves no SSH process`, async () => {
+        let n = 1;
+        while (await stopAt(t, { host, box, bridgePath }, step, n)) n++;
+        assert.ok(n > 1, 'it never used SSH');
+      }),
+    ),
   );
 
   // From here on one at a time: a hidden process makes every other launch on the box unclear.
