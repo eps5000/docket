@@ -44,9 +44,16 @@ type Args = {
   onUpdate?(session: string, update: { text: string }): void;
 };
 type Sent = { name: string; id: string; body: Record<string, unknown>; headers: Headers };
-/** What happens to a request: its answer is lost, it never arrives, a status, or something first. */
-type Fault = 'lost' | 'unsent' | number | (() => void);
-type Box = { record: Record<string, unknown> };
+/**
+ * What happens to a request: its answer is lost, it never arrives, it has no answer until it is
+ * stopped, a status, or something first, which can also give the status.
+ */
+type Fault =
+  'lost' | 'unsent' | 'hang' | number | ((body: object) => void | number | Promise<void>);
+type Store = Record<'start' | 'begin', (x: unknown) => Promise<unknown>> & {
+  close(): Promise<void>;
+};
+type Beat = { dispatch_id: string; process_state: string };
 
 let cleanup: (() => Promise<void>) | undefined;
 afterEach(async () => {
@@ -54,6 +61,7 @@ afterEach(async () => {
   cleanup = undefined;
   vi.unstubAllGlobals();
 });
+const json = <T>(file: string) => JSON.parse(readFileSync(file, 'utf8')) as T;
 const unreachable = () => Object.assign(new Error('no answer'), { code: 'ssh_unavailable' });
 const refusedByGit = (reason: string) =>
   Object.assign(new Error(reason), { startReason: reason, refusedByGit: true });
@@ -94,22 +102,15 @@ async function world(
   const tmp = tempDir('dkt563-loop-');
   const cloud = join(tmp.dir, 'cloud');
   mkdirSync(join(cloud, 'boxes'), { recursive: true });
-  const command = (kind: string, ...rest: string[]) => [
-    process.execPath,
-    resolve('..', 'tools/docket-chats/tests/fake-cloud.mjs'),
-    cloud,
-    kind,
-    ...rest,
-  ];
+  const fake = [process.execPath, resolve('..', 'tools/docket-chats/tests/fake-cloud.mjs'), cloud];
+  const commands: Record<string, string[]> = { list: [...fake, 'list'] };
+  for (const kind of ['create', 'reach', 'setup', 'stop', 'delete'])
+    commands[kind] = [...fake, kind, '{name}'];
+  const place = { target: '{name}', work_dir: '/work', stop_keeps_files: true };
   const config = JSON.stringify({
     provider: 'namespace',
-    ...Object.fromEntries(
-      ['create', 'reach', 'setup', 'stop', 'delete'].map((kind) => [kind, command(kind, '{name}')]),
-    ),
-    list: command('list'),
-    stop_keeps_files: true,
-    target: '{name}',
-    work_dir: '/work',
+    ...commands,
+    ...place,
     ...options.config,
   });
   insertProject(db, 'RCP');
@@ -148,8 +149,8 @@ async function world(
   const store = join(tmp.dir, 'private');
 
   const sent: Sent[] = [];
-  /** What the next heartbeat's answer asks for. Docket itself sends none for a box yet (DKT-700). */
-  const instructions: object[] = [];
+  /** Changes an answer of Docket, by the name of its request. */
+  const edit: Record<string, (answer: object) => object> = {};
   const faults: { name: string; fault: Fault; times: number }[] = [];
   const fetchImpl = async (url: string, init: RequestInit) => {
     const { pathname, search } = new URL(url);
@@ -167,13 +168,14 @@ async function world(
     const hit = faults.find((one) => one.name === name && one.times > 0);
     if (hit) hit.times--;
     if (hit?.fault === 'unsent') throw new TypeError('not sent');
-    if (typeof hit?.fault === 'number') return new Response('{}', { status: hit.fault });
-    if (typeof hit?.fault === 'function') hit.fault();
+    if (hit?.fault === 'hang')
+      await new Promise((_, stop) => init.signal!.addEventListener('abort', stop));
+    const status = typeof hit?.fault === 'function' ? await hit.fault(body) : hit?.fault;
+    if (typeof status === 'number') return new Response('{}', { status });
     const response = await inApp(url, init);
     if (hit?.fault === 'lost') throw new TypeError('The answer was lost');
-    if (name !== 'heartbeat' || !response.ok || !instructions.length) return response;
-    const answer = (await response.json()) as object;
-    return Response.json({ ...answer, instructions: instructions.splice(0) });
+    if (!edit[name] || !response.ok) return response;
+    return Response.json(edit[name]((await response.json()) as object));
   };
 
   const steps: { step: string; args: Args }[] = [];
@@ -282,7 +284,7 @@ async function world(
     createDispatchLoop(options: object): Loop;
   };
   const { openBoxStore, boxRecordPath } = (await import(tools('lib/workers/box-record.mjs'))) as {
-    openBoxStore(dir: string, options: object): Promise<{ close(): Promise<void> }>;
+    openBoxStore(dir: string, options: object): Promise<Store>;
     boxRecordPath(dir: string, id: string): string;
   };
   const logs: string[] = [];
@@ -304,7 +306,8 @@ async function world(
       boxTimes: { pause: 20, ...options.loop?.boxTimes },
     });
   const folder = join(tmp.dir, 'workers', 'boxes');
-  const other = options.locked && (await openBoxStore(folder, { send: () => {} }));
+  const openStore = () => openBoxStore(folder, { send: () => {} });
+  const other = options.locked && (await openStore());
   let loop = start();
   const docketPass = () => runDispatcherPass(server.runtime.write, server.runtime.config);
   const settle = async () => {
@@ -326,21 +329,9 @@ async function world(
   };
 
   const w = {
-    h,
-    db,
-    server,
-    run,
-    get,
-    sent,
-    instructions,
-    steps,
-    plan,
-    prompts,
-    toolCalls,
-    agents,
+    ...{ h, db, server, run, get, machine, sent, edit, steps, plan, prompts, toolCalls, agents },
     logs,
     dispatch,
-    machine,
     box: `docket-${dispatch.replace(/_/g, '--').replace(/[A-Z]/g, (one) => `-${one.toLowerCase()}`)}`,
     recordFile: boxRecordPath(folder, dispatch),
     settle,
@@ -368,13 +359,11 @@ async function world(
     go: () => writeFileSync(join(cloud, 'go'), ''),
     addBox: () => writeFileSync(join(cloud, 'boxes', w.box), ''),
     removeBox: () => rmSync(join(cloud, 'boxes', w.box)),
-    record: () => (JSON.parse(readFileSync(w.recordFile, 'utf8')) as Box).record,
+    record: () => json<{ record: Record<string, unknown> }>(w.recordFile).record,
     saved: () =>
-      (
-        JSON.parse(readFileSync(join(tmp.dir, 'workers', 'state.json'), 'utf8')) as {
-          claims: { id: string; lease?: string }[];
-        }
-      ).claims.filter((one) => one.id === dispatch),
+      json<{ claims: { id: string; lease?: string }[] }>(w.stateFile).claims.filter(
+        (one) => one.id === dispatch,
+      ),
     row: (id = dispatch) =>
       get(
         'SELECT state,reason,end_outcome AS outcome,end_reason,run_id,box_state,box_hours,process_state,last_output FROM dispatches WHERE id=?',
@@ -385,12 +374,9 @@ async function world(
       get('SELECT r.state FROM dispatches d JOIN runs r ON r.id=d.run_id WHERE d.id=?', dispatch)
         ?.state,
     beatOf: () =>
-      (
-        sent.filter((one) => one.name === 'heartbeat').at(-1)!.body.workers as {
-          dispatch_id: string;
-          process_state: string;
-        }[]
-      ).find((one) => one.dispatch_id === dispatch),
+      (sent.filter((one) => one.name === 'heartbeat').at(-1)!.body.workers as Beat[]).find(
+        (one) => one.dispatch_id === dispatch,
+      ),
     link: (state: string, launch?: string) => {
       const { args } = agents.at(-1)!;
       args.onLink!({ launch_id: launch ?? args.launchId!, state });
@@ -426,14 +412,38 @@ async function world(
             reason: 'Not now',
           }),
       ),
-    async restart() {
+    openStore,
+    async restart(between: () => void | Promise<void> = () => {}) {
       await loop.close();
+      await between();
       loop = start();
     },
+    stateFile: join(tmp.dir, 'workers', 'state.json'),
+    /** Docket itself sends no stop for a box yet (DKT-700). */
+    ownerStops() {
+      const instructions = [{ action: 'stop', dispatch_id: dispatch }];
+      edit.heartbeat = (answer) => ({ ...answer, instructions });
+    },
+    message: (body: string) =>
+      run(
+        "INSERT INTO worker_messages (id,dispatch_id,`from`,body,state,created_at) VALUES ('msg_one',?,'producer',?,'queued',?)",
+        dispatch,
+        body,
+        server.clock.now().toISOString(),
+      ),
   };
   return w;
 }
 type World = Awaited<ReturnType<typeof world>>;
+/** A world after its first turn: unless something is in the way, the worker is at work. */
+async function begun(options?: Parameters<typeof world>[0]) {
+  const w = await world(options);
+  await w.beat();
+  return w;
+}
+const notNow = () => {
+  throw new Error('not now');
+};
 const until = (check: () => boolean) =>
   vi.waitFor(() => expect(check()).toBe(true), { timeout: 8_000 });
 /** The box is gone, Docket knows it, and nothing of it is left to do. */
@@ -458,7 +468,7 @@ describe('a worker on a cloud box', () => {
       `setup ${name}`,
     ]);
     expect(w.did()).toEqual([
-      ...['check', 'check', 'check'],
+      ...['check', 'check', 'check', 'check'],
       ...['prepare', 'markBox', 'openBridge', 'start'],
     ]);
     expect(w.steps.every((one) => one.args.machine.config.target === name)).toBe(true);
@@ -489,11 +499,8 @@ describe('a worker on a cloud box', () => {
     const w = await world({ repository: null });
     w.placing = true;
     await w.pass(8);
-    expect(w.row()).toMatchObject({
-      outcome: 'failed',
-      end_reason: 'RCP has no repository set. Set its GitHub repository in Settings.',
-      box_hours: 0,
-    });
+    const end_reason = 'RCP has no repository set. Set its GitHub repository in Settings.';
+    expect(w.row()).toMatchObject({ outcome: 'failed', end_reason, box_hours: 0 });
     expect(w.cloud()).toEqual([]);
     expect(w.of('end')[0]!.body.counts_for).toBe('ticket');
     expect(w.failures()).toBe(0);
@@ -506,8 +513,7 @@ describe('a worker on a cloud box', () => {
     ['no SSH target', { target: undefined }, /Machine box.*target/],
     ['a broken command', { create: ['bash', '-c', '{name}'] }, /Machine box/],
   ])('ends before a box is made when its machine has %s', async (_, config, reason) => {
-    const w = await world({ config });
-    await w.beat();
+    const w = await begun({ config });
     expect(w.row()).toMatchObject({ outcome: 'failed', box_hours: 0 });
     expect(w.row().end_reason).toMatch(reason);
     expect(w.cloud()).toEqual([]);
@@ -520,23 +526,16 @@ describe('a worker on a cloud box', () => {
     w.run("UPDATE dispatches SET state='ended' WHERE id=?", w.dispatch);
     w.run("UPDATE items SET status='planning' WHERE id='RCP-2'");
     w.run("DELETE FROM runs WHERE id='run_epic'");
-    const parent = expectOk(await w.h.call('claim_lead', { id: 'RCP-1', agent_label: 'producer' }))
-      .structured.run_id;
-    const child = expectOk(
-      await w.h.call('start_run', { id: 'RCP-1', parent_run_id: parent, dispatch: 'verifier' }),
-    ).structured.run_id;
+    const ask = async (tool: string, args: object) =>
+      expectOk(await w.h.call(tool, { id: 'RCP-1', ...args })).structured.run_id;
+    const parent_run_id = await ask('claim_lead', { agent_label: 'producer' });
+    const child = await ask('start_run', { parent_run_id, dispatch: 'verifier' });
     await w.pass(3);
     const id = w.get('SELECT id FROM dispatches WHERE run_id=?', child)!.id as string;
-    expect(w.row(id)).toMatchObject({
-      outcome: 'interrupted',
-      end_reason: "Requested workers can't use cloud boxes yet",
-    });
-    expect(
-      w.get(
-        "SELECT count(*) AS n FROM events WHERE type='run.ended' AND json_extract(data,'$.run_id')=?",
-        child,
-      )!.n,
-    ).toBe(1);
+    const end_reason = "Requested workers can't use cloud boxes yet";
+    expect(w.row(id)).toMatchObject({ outcome: 'interrupted', end_reason });
+    const told = "SELECT count(*) AS n FROM events WHERE type='run.ended' AND instr(data,?)";
+    expect(w.get(told, child)!.n).toBe(1);
     expect([w.cloud(), w.failures()]).toEqual([[], 0]);
   });
 });
@@ -559,6 +558,19 @@ describe('a box that is not created', () => {
     const [first, second] = w.of('claim').map((one) => one.body.idempotency_key);
     expect(second).not.toBe(first);
     expect(w.count('create')).toBe(2);
+    expect(w.row().state).toBe('working');
+  });
+
+  it('knows the names it has given up: a box that turns up before the next try is deleted', async () => {
+    const w = await world();
+    w.placing = true;
+    w.setCloud({ create: { made: false, exit: 1, err: 'connection lost' } });
+    for (let i = 0; i < 60 && !w.of('requeue').length; i++) await w.pass(1);
+    w.setCloud({});
+    w.addBox();
+    await w.pass(25);
+    expect(w.of('claim')).toHaveLength(2);
+    expect([w.count('create'), w.boxes()]).toEqual([2, [w.box]]);
     expect(w.row().state).toBe('working');
   });
 
@@ -586,17 +598,18 @@ describe('a box that is not created', () => {
 });
 
 describe('a box that is not prepared', () => {
+  it('may get its Node from its own setup command', async () => {
+    const w = await world();
+    w.plan.check = [new Error('no node')];
+    await w.beat();
+    expect([w.count('setup'), w.row().state]).toEqual([1, 'working']);
+  });
+
   const git = 'SSH worker could not get eps5000/recipes. Check Git access on that machine.';
   it.each<[string, Record<string, unknown>, object, RegExp, number]>([
     ['it never answers', { check: unreachable() }, {}, /^Box prepare failed$/, 1],
     ['it has no Node or Git', { check: new Error('no node') }, {}, /Node.*Git/, 1],
-    [
-      'its setup command fails',
-      {},
-      { setup: { exit: 1 } },
-      /^The setup command of the cloud box failed/,
-      1,
-    ],
+    ['its setup command fails', {}, { setup: { exit: 1 } }, /^The setup command of the cloud/, 1],
     ['Git refuses the repository', { prepare: refusedByGit(git) }, {}, /could not get eps5000/, 0],
     ['the connection breaks', { prepare: new Error('lost') }, {}, /^Box prepare failed$/, 1],
     ['it is another box', { markBox: { result: 'refused' } }, {}, /^Box prepare failed$/, 1],
@@ -616,147 +629,154 @@ describe('a box that is not prepared', () => {
   });
 });
 
-describe('a launch that fails', () => {
-  it.each<[string, (w: World) => void, RegExp, string | undefined]>([
-    ['its agent is unknown', () => {}, /^Worker could not start$/, undefined],
-    [
-      'its bridge does not open',
-      (w) => (w.plan.openBridge = new Error('closed')),
-      /Docket connection did not start/,
-      undefined,
-    ],
-    [
-      'its agent does not start',
-      (w) => (w.plan.start = new Error('x')),
-      /^Worker could not start$/,
-      undefined,
-    ],
-    ['it does not answer', (w) => (w.plan.start = 'hang'), /^Worker could not start$/, undefined],
-    [
-      'Docket does not take its session',
-      (w) => w.fault('session', 500, 9),
-      /Docket could not record/,
-      'interrupted',
-    ],
-  ])('is finished, never repeated, when %s', async (what, arrange, reason, run) => {
-    const w = await world({
-      loop: {
-        boxTimes: { launch: 1500 },
-        ...(what === 'its agent is unknown' ? { agents: [] } : {}),
-      },
-    });
-    arrange(w);
-    await w.beat();
-    await w.pass(8);
-    expect(w.row()).toMatchObject({ outcome: 'failed', box_state: 'deleted' });
-    expect(w.row().end_reason).toMatch(reason);
-    expect(w.did().filter((one) => one === 'openBridge').length).toBeLessThanOrEqual(1);
-    expect(w.did().filter((one) => one === 'finish')).toHaveLength(1);
-    // A run that was never bound is released; nobody will work it.
-    expect(w.get("SELECT count(*) AS n FROM runs WHERE item_id='RCP-2' AND state='open'")!.n).toBe(
-      0,
-    );
-    if (run) expect(w.get("SELECT state FROM runs WHERE item_id='RCP-2'")!.state).toBe(run);
-    expectClosed(w);
-  });
+const NO_START = /^Worker could not start$/;
+const NO_DOCKET = /Docket connection did not start/;
+it.each<[string, (w: World) => void, RegExp, string?]>([
+  ['its agent is unknown', () => {}, NO_START],
+  ['its bridge does not open', (w) => (w.plan.openBridge = new Error('closed')), NO_DOCKET],
+  ['its agent does not start', (w) => (w.plan.start = new Error('x')), NO_START],
+  ['it does not answer', (w) => (w.plan.start = 'hang'), NO_START],
+  ['its session is refused', (w) => w.fault('session', 500, 9), /not record/, 'interrupted'],
+])('finishes a launch and never repeats it when %s', async (what, arrange, reason, run) => {
+  const unknown = what === 'its agent is unknown' && { agents: [] };
+  const w = await world({ loop: { boxTimes: { launch: 1500 }, ...unknown } });
+  arrange(w);
+  await w.beat();
+  await w.pass(8);
+  expect(w.row()).toMatchObject({ outcome: 'failed', box_state: 'deleted' });
+  expect(w.row().end_reason).toMatch(reason);
+  expect(w.did().filter((one) => one === 'openBridge').length).toBeLessThanOrEqual(1);
+  expect(w.did().filter((one) => one === 'finish')).toHaveLength(1);
+  // A run that was never bound is released; nobody will work it.
+  expect(w.get("SELECT id FROM runs WHERE item_id='RCP-2' AND state='open'")).toBeUndefined();
+  if (run) expect(w.get("SELECT state FROM runs WHERE item_id='RCP-2'")!.state).toBe(run);
+  expectClosed(w);
 });
 
-describe('a box whose work is not proven to be on origin', () => {
-  it.each<[string, object, number]>([
-    ['finish finds work', { result: 'done', stopped: true, clean: false }, 1],
-    ['finish gets no proof', { result: 'unclear', stopped: false, clean: false }, 3],
-    ['another box answers', { result: 'refused', stopped: false, clean: false }, 3],
-  ])('is kept when %s, until somebody removes it', async (_, answer, tries) => {
-    const w = await world();
-    await w.beat();
-    w.plan.finish = () => ({ ...answer, launch_id: w.agents[0]!.args.launchId });
-    await w.finishRun();
-    await w.pass(12);
-    expect(w.did().filter((one) => one === 'finish')).toHaveLength(tries);
-    expect([w.boxes(), w.count('delete'), w.count('stop')]).toEqual([[w.box], 0, 1]);
-    const told = w.sent.filter((one) => String(one.body.reason).startsWith('Box kept'));
-    expect(told).toHaveLength(1);
-    expect(w.row()).toMatchObject({ outcome: 'ended', box_state: 'created' });
-    expect(w.record().closed).toBe(false);
-    w.removeBox();
-    await w.pass(22);
-    expect(w.row().box_state).toBe('deleted');
-    expectClosed(w);
-  });
+it.each<[string, object, number]>([
+  ['finish finds work', { result: 'done', stopped: true, clean: false }, 1],
+  ['finish gets no proof', { result: 'unclear', stopped: false, clean: false }, 3],
+  ['another box answers', { result: 'refused', stopped: false, clean: false }, 3],
+])('keeps a box until somebody removes it when %s', async (_, answer, tries) => {
+  const w = await begun();
+  w.plan.finish = () => ({ ...answer, launch_id: w.agents[0]!.args.launchId });
+  await w.finishRun();
+  await w.pass(12);
+  expect(w.did().filter((one) => one === 'finish')).toHaveLength(tries);
+  expect([w.boxes(), w.count('delete'), w.count('stop')]).toEqual([[w.box], 0, 1]);
+  const told = w.sent.filter((one) => String(one.body.reason).startsWith('Box kept'));
+  expect(told).toHaveLength(1);
+  expect(w.row()).toMatchObject({ outcome: 'ended', box_state: 'created' });
+  expect(w.record().closed).toBe(false);
+  w.removeBox();
+  await w.pass(22);
+  expect(w.row().box_state).toBe('deleted');
+  expectClosed(w);
 });
 
 /** Brings the worker to a step that stays under way. */
-const HOLD: Record<string, (w: World) => Promise<void>> = {
-  create: (w) => hangInCloud(w, 'create'),
-  reach: (w) => hangInCloud(w, 'reach'),
-  setup: (w) => hangInCloud(w, 'setup'),
-  prepare: (w) => hang(w, 'prepare'),
-  markBox: (w) => hang(w, 'markBox'),
-  start: (w) => hang(w, 'start'),
-  async working(w) {
-    await w.beat();
-  },
-  async finish(w) {
-    await w.beat();
-    w.plan.finish = ['hang'];
-    await w.finishRun();
-    await w.beat(false);
-    await until(() => w.did().includes('finish'));
-  },
-};
-async function hangInCloud(w: World, step: string) {
-  w.setCloud({ [step]: { wait: true } });
+async function hold(w: World, step: string) {
+  const inCloud = ['create', 'reach', 'setup'].includes(step);
+  if (['working', 'finish'].includes(step)) await w.beat();
+  if (step === 'working') return;
+  if (inCloud) w.setCloud({ [step]: { wait: true } });
+  else w.plan[step] = ['hang'];
+  if (step === 'finish') await w.finishRun();
   await w.beat(false);
-  await until(() => w.count(step) === 1);
-}
-async function hang(w: World, step: string) {
-  w.plan[step] = ['hang'];
-  await w.beat(false);
-  await until(() => w.did().includes(step));
+  await until(() => (inCloud ? w.count(step) === 1 : w.did().includes(step)));
 }
 
-describe('a ticket that is canceled (G31)', () => {
-  it.each(['create', 'reach', 'setup', 'prepare', 'markBox', 'start', 'working'])(
-    'during %s ends as interrupted, and the box is deleted',
-    async (step) => {
+it.each(['create', 'reach', 'setup', 'prepare', 'markBox', 'start', 'working'])(
+  'a ticket canceled during %s is interrupted, its box deleted (G31)',
+  async (step) => {
+    const w = await world();
+    await hold(w, step);
+    w.cancel();
+    if (step === 'working') expect(w.runState()).toBe('interrupted');
+    w.server.clock.advance(1000);
+    await w.heartbeat();
+    if (step === 'create') {
+      // A create that is cut off would cost 30 minutes of looking for its box.
+      await new Promise((done) => setTimeout(done, 300));
+      expect(w.boxes()).toEqual([w.box]);
+      expect(w.record()).toMatchObject({ want: 'end', by: 'ticket', create: 'sent' });
+      w.go();
+    }
+    const asked = Date.now();
+    await w.settle();
+    expect(Date.now() - asked).toBeLessThan(5_000);
+    await w.pass(8);
+    // Docket has ended the run as well: the ticket's reason comes first.
+    expect(w.row()).toMatchObject({ outcome: 'interrupted', end_reason: 'Ticket canceled' });
+    expect([w.failures(), w.count('create')]).toEqual([0, 1]);
+    expectClosed(w);
+  },
+);
+
+it.each(['prepare', 'start', 'working'])(
+  'a worker stopped by its owner during %s is interrupted, its box deleted (G31)',
+  async (step) => {
+    const w = await world();
+    await hold(w, step);
+    w.ownerStops();
+    await w.pass(8);
+    expect(w.row()).toMatchObject({ outcome: 'interrupted', end_reason: 'Stopped by the owner' });
+    expect([w.failures(), w.count('create')]).toEqual([0, 1]);
+    expectClosed(w);
+  },
+);
+
+describe('the reason of an end', () => {
+  const CANCELED: Record<string, (w: World) => Promise<void>> = {
+    'its launch fails': (w) => {
+      w.plan.start = () => {
+        w.cancel();
+        throw new Error('x');
+      };
+      return w.beat();
+    },
+    'its link is lost': (w) =>
+      w
+        .beat()
+        .then(() => void w.cancel())
+        .then(() => w.link('link_lost')),
+    'its agent ends': (w) =>
+      w
+        .beat()
+        .then(() => void w.cancel())
+        .then(() => w.link('ended')),
+    'its box is refused': (w) => {
+      w.setCloud({ create: { made: false, exit: 1, err: taken(w.box) } });
+      return w.beat().then(() => void w.cancel());
+    },
+  };
+  it.each(Object.keys(CANCELED))(
+    'is the canceled ticket, also when no heartbeat has seen that and %s (G31)',
+    async (how) => {
       const w = await world();
-      await HOLD[step]!(w);
-      w.cancel();
-      if (step === 'working') expect(w.runState()).toBe('interrupted');
-      w.server.clock.advance(1000);
-      await w.heartbeat();
-      if (step === 'create') {
-        // A create that is cut off would cost 30 minutes of looking for its box.
-        await new Promise((done) => setTimeout(done, 300));
-        expect(w.boxes()).toEqual([w.box]);
-        expect(w.record()).toMatchObject({ want: 'end', by: 'ticket', create: 'sent' });
-        w.go();
-      }
-      const asked = Date.now();
+      await CANCELED[how]!(w);
       await w.settle();
-      expect(Date.now() - asked).toBeLessThan(5_000);
-      await w.pass(8);
-      // Docket has ended the run as well: the ticket's reason comes first.
+      const read = vi.spyOn(w.server.runtime.services.items, 'get');
+      for (let i = 0; i < 8; i++) {
+        // The heartbeat's own look at the ticket fails.
+        read.mockImplementationOnce(notNow);
+        await w.pass(1);
+      }
+      read.mockRestore();
       expect(w.row()).toMatchObject({ outcome: 'interrupted', end_reason: 'Ticket canceled' });
-      expect([w.failures(), w.count('create')]).toEqual([0, 1]);
-      expectClosed(w);
+      expect(w.failures()).toBe(0);
     },
   );
-});
 
-describe('a worker that its owner stops (G31)', () => {
-  it.each(['prepare', 'start', 'working'])(
-    'during %s ends as interrupted, and the box is deleted',
-    async (step) => {
-      const w = await world();
-      await HOLD[step]!(w);
-      w.instructions.push({ action: 'stop', dispatch_id: w.dispatch });
-      await w.pass(8);
-      expect(w.row()).toMatchObject({ outcome: 'interrupted', end_reason: 'Stopped by the owner' });
-      expect([w.failures(), w.count('create')]).toEqual([0, 1]);
-      expectClosed(w);
-    },
-  );
+  it('waits for the proof that all work is safe: an owner stop does not cut that short', async () => {
+    const w = await world();
+    await hold(w, 'finish');
+    w.ownerStops();
+    await w.heartbeat();
+    await new Promise((done) => setTimeout(done, 200));
+    expect(w.record().by).toBe('owner');
+    expect(w.steps.at(-1)!.args.signal!.aborted).toBe(false);
+  });
 });
 
 describe('a runner that stops and starts again (G1)', () => {
@@ -769,7 +789,7 @@ describe('a runner that stops and starts again (G1)', () => {
     ['finish', { outcome: 'ended', end_reason: 'The run ended in Docket' }],
   ])('during %s asks with a heartbeat first, ends and repeats nothing', async (step, expected) => {
     const w = await world();
-    await HOLD[step]!(w);
+    await hold(w, step);
     const answered = w.record();
     const before = w.sent.length;
     w.fault('heartbeat', 'unsent');
@@ -787,11 +807,51 @@ describe('a runner that stops and starts again (G1)', () => {
     expect(heard).toEqual([['heartbeat', []]]);
     await w.pass(step === 'create' ? 40 : 9);
     expect(w.row()).toMatchObject(expected);
-    expect([w.count('create'), w.agents.length]).toEqual([
-      1,
-      ['working', 'finish'].includes(step) ? 1 : 0,
-    ]);
+    const launched = ['working', 'finish'].includes(step) ? 1 : 0;
+    expect([w.count('create'), w.agents.length]).toEqual([1, launched]);
     expectClosed(w);
+  });
+
+  it('between its two files sends no claim for the record, and the dispatch is offered again', async () => {
+    const w = await world();
+    await w.restart(async () => {
+      const store = await w.openStore();
+      await store.start(w.server.clock.now().getTime());
+      const record = { dispatchId: w.dispatch, claimAttempt: 1, boxName: w.box };
+      await store.begin({ ...record, provider: 'namespace' });
+      await store.close();
+    });
+    await w.settle();
+    expect([w.of('claim'), w.record().closed]).toEqual([[], true]);
+    w.placing = true;
+    await w.pass(1);
+    expect(w.row().state).toBe('working');
+  });
+
+  it('names a box whose record is gone in its log', async () => {
+    const w = await begun();
+    await w.restart(() => rmSync(w.recordFile));
+    await w.settle();
+    expect(w.logs.join('\n')).toMatch(new RegExp(`${w.box}.*record`));
+  });
+
+  it.each(['a claim', 'a look at the ticket'])('closes while %s has no answer', async (what) => {
+    const w = await world();
+    const asked = fetch;
+    let hangs = false;
+    vi.stubGlobal('fetch', (url: string, init: RequestInit) => {
+      if (!String(init.body).includes('get_item')) return asked(url, init);
+      hangs = true;
+      return new Promise(() => {});
+    });
+    if (what === 'a claim') w.fault('claim', 'hang');
+    const beat = w.beat(false);
+    if (what !== 'a claim') await beat.then(w.settle).then(w.heartbeat);
+    await until(() => (what === 'a claim' ? w.names().includes('claim') : hangs));
+    const started = Date.now();
+    await w.restart();
+    expect(Date.now() - started).toBeLessThan(3_000);
+    await beat;
   });
 
   it('replays a claim without an answer, and ends it', async () => {
@@ -874,12 +934,9 @@ describe('what Docket hears', () => {
   });
 
   it('is believed only when it says that the run is over (G9)', async () => {
-    const w = await world();
-    await w.beat();
+    const w = await begun();
     const read = w.server.runtime.services.items;
-    const refuse = vi.spyOn(read, 'get').mockImplementation(() => {
-      throw new Error('not now');
-    });
+    const refuse = vi.spyOn(read, 'get').mockImplementation(notNow);
     await w.pass(2);
     expect(w.did()).not.toContain('finish');
     refuse.mockRestore();
@@ -889,13 +946,10 @@ describe('what Docket hears', () => {
   });
 
   it('is not asked twice whether a run has finished (G9)', async () => {
-    const w = await world();
-    await w.beat();
+    const w = await begun();
     const read = vi.spyOn(w.server.runtime.services.items, 'get');
     w.plan.finish = () => {
-      read.mockImplementation(() => {
-        throw new Error('not now');
-      });
+      read.mockImplementation(notNow);
       const { launchId: launch_id } = w.agents[0]!.args;
       return { result: 'done', launch_id, stopped: true, clean: true };
     };
@@ -909,7 +963,7 @@ describe('what Docket hears', () => {
     'has taken the worker away during %s: the runner cleans up and ends nothing',
     async (step) => {
       const w = await world();
-      await HOLD[step]!(w);
+      await hold(w, step);
       w.run("UPDATE dispatches SET state='lost' WHERE id=?", w.dispatch);
       await w.pass(8);
       const reports = w.names().filter((one) => /^(end|requeue|box:deleted)$/.test(one));
@@ -942,9 +996,9 @@ describe('the offer', () => {
     const w = await world();
     w.placing = true;
     w.machine('box2', 'box', 1);
-    w.fault('claim', () =>
-      w.run("UPDATE dispatches SET machine_id='wm_box2' WHERE id=?", w.dispatch),
-    );
+    w.fault('claim', () => {
+      w.run("UPDATE dispatches SET machine_id='wm_box2' WHERE id=?", w.dispatch);
+    });
     await w.beat();
     expect(w.of('claim')[0]!.body.machine_id).toBe('wm_box');
     expect([w.cloud(), w.saved(), w.record().closed]).toEqual([[], [], true]);
@@ -955,12 +1009,29 @@ describe('the offer', () => {
     expect(w.row().state).toBe('working');
   });
 
+  it('of an older Docket names no machine: its box is not run as another machine', async () => {
+    const w = await world();
+    w.edit.wait = (answer) => ({ ...answer, machine: undefined });
+    await w.beat();
+    expect([w.steps, w.cloud(), w.row().outcome]).toEqual([[], [], 'failed']);
+  });
+
+  it('of an older Docket after a rollback: a parked worker on This PC is still replayed', async () => {
+    const w = await begun({ pc: true, loop: { boxes: undefined } });
+    await w.pass(1);
+    w.run("UPDATE runs SET state='parked' WHERE id=?", w.row().run_id);
+    await w.pass(1);
+    w.fault('claim', (body) => ('machine_id' in body ? 400 : undefined), 99);
+    await w.restart();
+    await w.pass(1);
+    expect(w.beatOf()).toMatchObject({ dispatch_id: w.dispatch });
+  });
+
   it.each([
     ['are switched off', { loop: { boxes: undefined } }],
     ['are in use by another runner', { locked: true }],
   ])('is never one of a box while boxes %s, and This PC works as before', async (_, options) => {
-    const w = await world({ pc: true, ...options });
-    await w.beat();
+    const w = await begun({ pc: true, ...options });
     await w.pass(2);
     const asked = w.sent.filter((one) => ['wait', 'heartbeat', 'claim'].includes(one.name));
     expect(asked.map((one) => one.headers.get('x-docket-runner-boxes'))).toEqual(
@@ -973,16 +1044,25 @@ describe('the offer', () => {
 });
 
 describe('the worker at work (G43)', () => {
-  it('has its run renewed, its output shown and every message delivered once', async () => {
+  it('gets its brief before any message', async () => {
     const w = await world();
-    await w.beat();
+    let go = () => {};
+    w.fault('state:working', () => new Promise<void>((done) => (go = done)));
+    w.message('Rebase first');
+    await w.beat(false);
+    await until(() => w.names().includes('state:working'));
+    await w.heartbeat();
+    await new Promise((done) => setTimeout(done, 200));
+    go();
+    await w.settle();
+    expect(w.prompts[0]).not.toBe('Rebase first');
+  });
+
+  it('has its run renewed, its output shown and every message delivered once', async () => {
+    const w = await begun();
     w.fault('messages:ack', 'lost');
     w.agents[0]!.args.onUpdate!('acp_1', { text: 'tests are green' });
-    w.run(
-      "INSERT INTO worker_messages (id,dispatch_id,`from`,body,state,created_at) VALUES ('msg_one',?,'producer','Rebase first','queued',?)",
-      w.dispatch,
-      w.server.clock.now().toISOString(),
-    );
+    w.message('Rebase first');
     w.agents[0]!.idle();
     await w.pass(1);
     await until(() => w.prompts.includes('Rebase first'));
@@ -997,8 +1077,7 @@ describe('the worker at work (G43)', () => {
   });
 
   it('is judged by the events of its own launch only', async () => {
-    const w = await world();
-    await w.beat();
+    const w = await begun();
     w.link('ended', 'an-older-launch');
     w.link('heard');
     await w.pass(1);
@@ -1013,10 +1092,8 @@ describe('the worker at work (G43)', () => {
     w.link('ended');
     await w.settle();
     await w.pass(8);
-    expect(w.row()).toMatchObject({
-      outcome: 'failed',
-      end_reason: 'The connection to the cloud box was lost',
-    });
+    const end_reason = 'The connection to the cloud box was lost';
+    expect(w.row()).toMatchObject({ outcome: 'failed', end_reason });
   });
 
   it('is judged by an event that came before the answer to its launch, after that answer', async () => {
@@ -1034,8 +1111,7 @@ describe('the worker at work (G43)', () => {
     ['its agent ends by itself', 'ended', /^Agent ended$/],
     ['it parks', 'park', /^Parked workers on cloud boxes come later$/],
   ])('ends when %s', async (_, how, reason) => {
-    const w = await world();
-    await w.beat();
+    const w = await begun();
     if (how === 'ended') w.link('ended');
     else w.run("UPDATE runs SET state='parked' WHERE id=?", w.row().run_id);
     await w.pass(8);
@@ -1046,8 +1122,7 @@ describe('the worker at work (G43)', () => {
   });
 
   it('counts as alive for three minutes after its last contact, then as exited', async () => {
-    const w = await world();
-    await w.beat();
+    const w = await begun();
     w.plan.finish = { result: 'unclear', stopped: false, clean: false };
     w.link('heard');
     await w.settle();
@@ -1069,7 +1144,7 @@ describe('a box never holds anybody else', () => {
     async (step) => {
       const w = await world({ pc: true });
       w.placing = true;
-      await HOLD[step]!(w);
+      await hold(w, step);
       insertItem(w.db, { id: 'RCP-3', status: 'ready' });
       const started = Date.now();
       for (let i = 0; i < 3; i++) {

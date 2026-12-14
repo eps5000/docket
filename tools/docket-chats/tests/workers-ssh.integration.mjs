@@ -250,6 +250,7 @@ test('SSH machine reports Node, git and ACP readiness, starts a worker at latest
     });
   await assert.rejects(prepareAt('a'.repeat(40)), {
     message: `Commit aaaaaaaaaaaa isn't in ${workspace.repository}. Push it, then ask for this worker again.`,
+    refusedByGit: true,
   });
   // That try stopped between the clone and the checkout, as a killed one does. The next one goes on.
   const reviewed = await prepareAt(sha);
@@ -1429,30 +1430,19 @@ async function wholeRun(t, { host, on }) {
   const known = await readFile(host.config, 'utf8');
   await writeFile(sshConfigPath, known.replace('Host docket-worker', `Host ${name}`));
   const cloud = join(host.root, 'cloud');
-  const command = (kind, ...rest) => [
-    ...[process.execPath, resolve('tools/docket-chats/tests/fake-cloud.mjs')],
-    ...[cloud, kind, ...rest],
-  ];
-  const config = {
-    provider: 'made-up',
-    target: '{name}',
-    work_dir: '/home/worker/workers',
-    list: command('list'),
-    ...Object.fromEntries(
-      ['create', 'reach', 'setup', 'delete'].map((kind) => [kind, command(kind, '{name}')]),
-    ),
-  };
+  const fake = [process.execPath, resolve('tools/docket-chats/tests/fake-cloud.mjs'), cloud];
+  const config = { provider: 'made-up', target: '{name}', work_dir: '/home/worker/workers' };
+  for (const kind of ['create', 'reach', 'setup', 'delete'])
+    config[kind] = [...fake, kind, '{name}'];
+  config.list = [...fake, 'list'];
   await on(({ sh }, text) => sh(text, 'worker'), `git config --global ${GITHUB}`);
   const dispatch = { id: 'dp_loop', item_id: 'DKT-563', project_key: 'DKT', agent: 'fake' };
-  const machine = { id: 'wm_box', kind: 'box', name: 'Box', config };
+  const machine = { id: 'wm_box', kind: 'box', name: 'Box', provider: 'made-up', config };
   const heard = [];
   let offered = true;
   let worked = false;
   const answers = {
-    wait: () => ({
-      dispatch: offered ? dispatch : null,
-      machine: offered ? { id: 'wm_box', kind: 'box', provider: 'made-up' } : null,
-    }),
+    wait: () => (offered ? { dispatch, machine } : { dispatch: null, machine: null }),
     claim: () => {
       offered = false;
       const branch_hint = 'eps5000/dkt-563-loop';
@@ -1468,6 +1458,9 @@ async function wholeRun(t, { host, on }) {
   };
   let passed = 0;
   const agentEvents = '/home/worker/loop-agent.jsonl';
+  const agent = { name: 'fake', command: 'node' };
+  agent.args = ['/repo/tools/docket-chats/tests/fake-agent.mjs'];
+  agent.env = { FAKE_ACP_CONNECT_MCP: '1', FAKE_AGENT_EVENTS: agentEvents };
   const loop = createDispatchLoop({
     baseUrl,
     sshConfigPath,
@@ -1475,25 +1468,14 @@ async function wholeRun(t, { host, on }) {
     hostCapability: 'made-up',
     workerBranchOwner: 'eps5000',
     bridgePath: await installClient(host.root),
-    agents: [
-      {
-        name: 'fake',
-        command: 'node',
-        args: ['/repo/tools/docket-chats/tests/fake-agent.mjs'],
-        env: { FAKE_ACP_CONNECT_MCP: '1', FAKE_AGENT_EVENTS: agentEvents },
-      },
-    ],
+    agents: [agent],
     boxes: true,
     clock: { now: () => Date.now() + passed },
     mcp: {
-      call: () => ({
-        structuredContent: {
-          item: {
-            status: 'progress',
-            runs: [{ run_id: RUN, state: worked ? 'finished' : 'open' }],
-          },
-        },
-      }),
+      call() {
+        const runs = [{ run_id: RUN, state: worked ? 'finished' : 'open' }];
+        return { structuredContent: { item: { status: 'progress', runs } } };
+      },
       close() {},
     },
     async fetchImpl(url, init) {
@@ -1540,14 +1522,26 @@ else {
   process.stdin.pipe(socket).pipe(process.stdout);
   socket.on('close', () => process.exit()).on('error', () => process.exit(1));
 }`;
+/** What Git and SSH print, and whether it is a refusal of this repository. */
+const GIT_ANSWERS = [
+  [true, "remote: Repository not found.\nfatal: repository 'https://github.com/o/r/' not found"],
+  [true, "fatal: Authentication failed for 'https://github.com/o/r/'"],
+  [true, "fatal: could not read Username for 'https://github.com': terminal prompts disabled"],
+  [true, 'git@github.com: Permission denied (publickey).'],
+  [true, 'ERROR: Repository not found.'],
+  [false, "fatal: unable to access 'https://o/r/': Could not resolve host: github.com"],
+  [false, "fatal: unable to access 'https://o/r/': Failed to connect to github.com port 443"],
+  [false, "fatal: unable to access 'https://o/r/': CONNECT tunnel failed, response 403"],
+  [false, "fatal: unable to access 'https://o/r/': The requested URL returned error: 503"],
+  [false, 'ssh: connect to host github.com port 22: Connection timed out'],
+  [false, 'Host key verification failed.'],
+  [false, 'something new'],
+];
 /** How the runner calls each step that has a stop signal. */
 const STOPPED = {
   prepare: ({ adapter, dispatch, ...args }) => {
-    const workspace = {
-      repository: '/srv/origin.git',
-      base_ref: 'origin/main',
-      branch_hint: 'eps5000/stopped',
-    };
+    const workspace = { repository: '/srv/origin.git', base_ref: 'origin/main' };
+    workspace.branch_hint = 'eps5000/stopped';
     return adapter.prepare({
       ...args,
       dispatch: { ...dispatch, id: `${dispatch.id}p` },
@@ -1576,14 +1570,8 @@ async function stopAt(t, { host, box, bridgePath }, step, n) {
   const way = `node ${join(host.root, 'gate.cjs')} ${dir} %h %p`.replaceAll('\\', '/');
   const hosts = host.config.replaceAll('\\', '/');
   await writeFile(sshConfigPath, `Include ${hosts}\nHost *\n  ProxyCommand ${way}\n`);
-  const baseUrl = 'http://127.0.0.1:9';
-  const adapter = createSshAdapter({
-    sshConfigPath,
-    home: host.root,
-    bridgePath,
-    baseUrl,
-    ...MACHINE,
-  });
+  const paths = { sshConfigPath, bridgePath, home: host.root };
+  const adapter = createSshAdapter({ ...paths, baseUrl: 'http://127.0.0.1:9', ...MACHINE });
   const pids = async () =>
     ((await readFile(join(dir, 'pids'), 'utf8').catch(() => '')).match(/\d+/g) || []).map(Number);
   const lives = (pid) => {
@@ -1842,10 +1830,27 @@ test('a launch on a cloud box', { concurrency: 10, timeout: 120_000 }, async (t)
     await assert.rejects(prepare('/srv/none.git', x.machine), { refusedByGit: true });
     const gone = { ...x.machine, config: { ...x.machine.config, target: 'no-such-host' } };
     await assert.rejects(prepare('/srv/origin.git', gone), (error) => !error.refusedByGit);
+    // Real answers, through the real Git: an ssh of ours gives them, in English only if asked to.
+    const git = (text) => on(({ sh }, command) => sh(command, 'worker'), text);
+    await git(`cat > ~/answer <<'END'
+[ "$LC_ALL" = C ] || { echo 'fatal: Nein'; exit 1; } >&2
+cat ~/answer.txt >&2; exit 1
+END
+git config --global core.sshCommand 'sh ~/answer'
+git config --global url.ssh://box/.insteadOf https://github.com/nobody/`);
+    for (const [refused, text] of GIT_ANSWERS) {
+      await git(`cat > ~/answer.txt <<'END'\n${text}\nEND`);
+      await assert.rejects(prepare('nobody/recipes', x.machine), (error) => {
+        assert.equal(error.refusedByGit, refused, text);
+        return /could not get nobody\/recipes/.test(error.message);
+      });
+    }
+    await git('git config --global --unset core.sshCommand');
   });
 
   const bridgePath = await installClient(host.root);
   await writeFile(join(host.root, 'gate.cjs'), GATE);
+  const { mock } = t.mock.method(globalThis, 'setTimeout');
   await Promise.all(
     Object.keys(STOPPED).map((step) =>
       t.test(`a stopped ${step} ends within 5 seconds and leaves no SSH process`, async () => {
@@ -1855,6 +1860,9 @@ test('a launch on a cloud box', { concurrency: 10, timeout: 120_000 }, async (t)
       }),
     ),
   );
+
+  const limits = mock.calls.filter((one) => one.arguments[1] === 15_000).map((one) => one.result);
+  assert.ok(limits.length && limits.every((timer) => timer._destroyed), 'a tunnel keeps its timer');
 
   // From here on one at a time: a hidden process makes every other launch on the box unclear.
   for (const user of ['root', 'worker'])

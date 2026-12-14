@@ -1263,22 +1263,11 @@ describe('DKT-563 only a runner that runs boxes gets one', () => {
 
   it('keeps the settings that a box worker needs', async () => {
     machine('box', 'box', 0);
-    const config = {
-      ...boxConfig(),
-      stop: ['x', 'stop', '{name}'],
-      stop_keeps_files: true,
-      target: '{name}',
-      work_dir: '/work',
-    };
+    const stop = { stop: ['x', 'stop', '{name}'], stop_keeps_files: true };
+    const config = { ...boxConfig(), ...stop, target: '{name}', work_dir: '/work' };
     await runner.edit('', config);
-    expect(
-      JSON.parse(
-        sql()
-          .prepare("SELECT config_json FROM worker_machines WHERE id='wm_box'")
-          .pluck()
-          .get() as string,
-      ),
-    ).toEqual(config);
+    const saved = sql().prepare("SELECT config_json FROM worker_machines WHERE id='wm_box'");
+    expect(JSON.parse(saved.pluck().get() as string)).toEqual(config);
   });
 
   const endForTicket = async (n: string) => {
