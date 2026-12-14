@@ -83,8 +83,10 @@ function chainValues(
 
 function releaseStep(fact: HeadlineFact): boolean {
   try {
-    const steps = JSON.parse(fact.item.owner_steps ?? '[]') as { kind?: string }[];
-    return steps.some((step) => step.kind === 'release_review');
+    const steps = JSON.parse(fact.item.owner_steps ?? '[]') as { kind?: string; target?: string }[];
+    return steps.some(
+      (step) => step.kind === 'release_review' && step.target !== 'production_smoke',
+    );
   } catch {
     return false;
   }
@@ -250,6 +252,19 @@ function localHeadline(
     ownerThings,
     waitingEpics: waitingCount,
     openBugs: fact.release.open_bugs.length,
+    openBugHasAgent: fact.release.open_bugs.some((bug) =>
+      activeRuns.some((run) => run.item_id === bug.id),
+    ),
+    openBuildTicket:
+      tickets.find(
+        (ticket) => ticket.type !== 'Bug' && !['done', 'canceled'].includes(ticket.status),
+      )?.id ?? null,
+    openBuildHasAgent: tickets.some(
+      (ticket) =>
+        ticket.type !== 'Bug' &&
+        !['done', 'canceled'].includes(ticket.status) &&
+        activeRuns.some((run) => run.item_id === ticket.id),
+    ),
     findings: null,
     checkCount: packet?.to_verify ?? null,
     reviewMinutes:
@@ -281,6 +296,7 @@ function localHeadline(
     stoppedMore,
     productionAt: null,
     acceptedInReview: fact.acceptedInReview,
+    epicDone: item.status === 'done',
     releaseAlso: coveringQuestion
       ? [...new Set(coveringQuestion.text.match(/[A-Za-z][A-Za-z0-9]*-\d+/g) ?? [])].filter(
           (id) => id !== item.id,
@@ -296,7 +312,12 @@ function localHeadline(
     promoting: state?.substatus === 'promoting',
   };
   const signals: string[] = [];
-  if (item.status === 'done') signals.push('done');
+  if (
+    item.status === 'done' &&
+    tickets.every((ticket) => ticket.status === 'done') &&
+    !fact.release.open_bugs.length
+  )
+    signals.push('done');
   if (item.status === 'canceled') signals.push('canceled');
   if (fact.pause) signals.push('projpause');
   if (fact.pick) signals.push('pick');
@@ -310,7 +331,7 @@ function localHeadline(
   else if (ticketQuestions.length) signals.push('tq');
   if (relatedQuestion) signals.push('goahead');
   if (knownGaps) signals.push(started ? 'tq' : 'gaps');
-  if (packet) signals.push(packet.stale ? 'stale' : 'review');
+  if (packet && state?.next_owner === 'owner') signals.push(packet.stale ? 'stale' : 'review');
   if (fact.unshaped && item.status !== 'inbox' && active && !started && planApprovedForStatus)
     signals.push('unshaped');
   if (pausedOn) signals.push('paused');
@@ -327,7 +348,17 @@ function localHeadline(
     !!request &&
     !request.picked_up_by &&
     Date.parse(fact.now) - Date.parse(request.at) < 4 * 60 * 60_000;
-  if (!active && !question && !packet && !hasWait && !fact.pause && item.status !== 'inbox') {
+  if (
+    !active &&
+    !question &&
+    (!packet || state?.next_owner !== 'owner') &&
+    !hasWait &&
+    !fact.pause &&
+    item.status !== 'inbox' &&
+    item.status !== 'done' &&
+    state?.status !== 'done' &&
+    state?.substatus !== 'released'
+  ) {
     if (
       tickets.every((ticket) => ticket.status === 'done') &&
       (fact.releaseStepsLeft > 0 || releaseStep(fact))
@@ -365,7 +396,7 @@ function localHeadline(
         signals.push('tickets');
       break;
     case 'owner_review':
-      if (packet) signals.push(packet.stale ? 'stale' : 'review');
+      if (packet && state?.next_owner === 'owner') signals.push(packet.stale ? 'stale' : 'review');
       break;
     case 'release_checks':
       if (active && !releaseDeploying) signals.push('checks');
@@ -381,16 +412,12 @@ function localHeadline(
       break;
   }
   if (
-    tickets.every((ticket) => ticket.status === 'done') &&
-    item.status === 'progress' &&
-    state?.substatus === 'release_checks' &&
-    state.pending_steps?.some((step) => step.kind === 'production_smoke') &&
-    state.owner_step?.kind === 'owner_decision' &&
-    state.owner_step?.target === 'production_smoke' &&
-    state.owner_step?.source === 'workflow' &&
-    !releaseStep(fact) &&
+    (state?.status === 'done' || state?.substatus === 'released') &&
+    item.status !== 'done' &&
+    tickets.length > 0 &&
     !question &&
-    !relatedQuestion
+    !relatedQuestion &&
+    !packet
   )
     signals.push('accepted');
   if (releaseAnswer && !question && !relatedQuestion) {
@@ -399,7 +426,6 @@ function localHeadline(
   }
   if (
     fact.release.open_bugs.length &&
-    active &&
     !releaseDeploying &&
     tickets.filter((ticket) => ticket.type !== 'Bug').every((ticket) => ticket.status === 'done')
   )
@@ -407,17 +433,19 @@ function localHeadline(
   if (
     active &&
     !releaseDeploying &&
+    state?.phase !== 'closed' &&
     tickets.length > 0 &&
     tickets.every((ticket) => ticket.status === 'done') &&
     !fact.release.open_bugs.length
   )
     signals.push('checks');
   if (
-    ['progress', 'review'].includes(item.status) &&
+    ['progress', 'review', 'done'].includes(item.status) &&
     active &&
     tickets.some((ticket) => ticket.status !== 'done')
   )
     signals.push('building');
+  if (item.status === 'done' && values.openBuildTicket) signals.push('building');
   if (item.status === 'ready') signals.push(item.status_pin === 'ready' ? 'hand' : 'ready');
   if (item.status === 'planning' && active && !fact.planningApproved) signals.push('planning');
   if (item.status === 'planning' && active && fact.planningApproved && !fact.unshaped)
@@ -430,7 +458,11 @@ function localHeadline(
     activeAgent: active && !stoppedOn,
     ordinaryWait: hasWait,
     ownerAsk:
-      !!question || !!relatedQuestion || !!ticketQuestions.length || knownGaps > 0 || !!packet,
+      !!question ||
+      !!relatedQuestion ||
+      !!ticketQuestions.length ||
+      knownGaps > 0 ||
+      (!!packet && state?.next_owner === 'owner'),
     actionHref: fact.pick
       ? itemPath(fact.pick.item_id)
       : question
@@ -448,15 +480,13 @@ function localHeadline(
       ? itemPath(item.id)
       : headline.state === 'review' || headline.state === 'stale'
         ? `/review/${encodeURIComponent(packetItemId)}`
-        : headline.state === 'accepted' && fact.projectBuildsDocket
-          ? '/settings'
-          : headline.state === 'failed'
-            ? `${itemPath(item.id)}?tab=release`
-            : headline.state === 'quiet' || headline.state === 'nobody'
-              ? `${itemPath(item.id)}?tab=activity`
-              : headline.state === 'gaps' || headline.state === 'many'
-                ? (firstOwnerAction ?? itemPath(item.id))
-                : headline.action?.href;
+        : headline.state === 'failed'
+          ? `${itemPath(item.id)}?tab=release`
+          : headline.state === 'quiet' || headline.state === 'nobody'
+            ? `${itemPath(item.id)}?tab=activity`
+            : headline.state === 'gaps' || headline.state === 'many'
+              ? (firstOwnerAction ?? itemPath(item.id))
+              : headline.action?.href;
   return headline.action && href ? { ...headline, action: { ...headline.action, href } } : headline;
 }
 

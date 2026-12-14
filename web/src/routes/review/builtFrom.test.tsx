@@ -126,3 +126,24 @@ describe('a packet built from documents', () => {
     expect(screen.queryByText(/built from documents/)).toBeNull();
   });
 });
+
+describe('a producer replacement after Build changed', () => {
+  it('tells the owner which round the current packet replaces', async () => {
+    body = review({ round: 2, replaces_round: 1 });
+    body.rounds = [
+      { round: 1, state: 'withdrawn', outcome: null },
+      { round: 2, state: 'open', outcome: null },
+    ];
+    renderPacket();
+    expect(await screen.findByText('Replaces round 1 because Build changed.')).toBeTruthy();
+  });
+
+  it('labels the old round as producer-replaced, without attributing it to the owner', async () => {
+    body = review({ state: 'withdrawn', withdrawn_reason: 'replaced' });
+    body.queue = [];
+    body.rounds = [{ round: 1, state: 'withdrawn', outcome: null }];
+    renderPacket();
+    expect(await screen.findByText('Replaced by the producer because Build changed.')).toBeTruthy();
+    expect(screen.queryByText('Withdrawn: you asked for a fresh packet.')).toBeNull();
+  });
+});

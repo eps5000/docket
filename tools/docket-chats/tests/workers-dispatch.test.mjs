@@ -38,7 +38,7 @@ async function harness(t, options = {}) {
   const machineCalls = [];
   let runState = 'open';
   let resumeHeartbeatState = 'live';
-  let pending = true;
+  let pending = 0;
   let instructions = [];
   let now = 0;
   let leaseExpired = false;
@@ -105,6 +105,10 @@ async function harness(t, options = {}) {
     machine_id: 'wm_local',
     run_id: null,
   };
+  const dispatches = [
+    dispatch,
+    ...(options.twoWorkers ? [{ ...dispatch, id: 'dp_other', item_id: 'DKT-2' }] : []),
+  ];
   const fetchImpl = async (url, init = {}) => {
     const path = new URL(url).pathname;
     const body = init.body ? JSON.parse(init.body) : null;
@@ -117,21 +121,22 @@ async function harness(t, options = {}) {
         waitGate = null;
         await gate;
       }
-      if (!pending) return reply({ dispatch: null });
-      pending = false;
-      return reply({ dispatch });
+      if (pending >= dispatches.length) return reply({ dispatch: null });
+      return reply({ dispatch: dispatches[pending++] });
     }
     if (path.endsWith('/claim')) {
       if (goneIds.has(path.split('/')[3])) return new Response('{}', { status: 409 });
       if (loseClaimResponse) {
         loseClaimResponse = false;
-        if (requeueLostClaim) pending = true;
+        if (requeueLostClaim) pending = 0;
         throw new Error('claim response lost');
       }
       if (path.split('/')[3] === 'dp_test' && claimResponseGates.length)
         await claimResponseGates.shift();
+      const claimed =
+        dispatches.find((candidate) => candidate.id === path.split('/')[3]) || dispatch;
       return reply({
-        dispatch,
+        dispatch: claimed,
         lease_token: token,
         machine: { id: 'wm_local', kind: options.machineKind || 'local', config: {} },
         workspace: {
@@ -200,7 +205,10 @@ async function harness(t, options = {}) {
       }
       const answer = {
         accepted: true,
-        workers: [{ dispatch_id: 'dp_test', accepted: true }],
+        workers: body.workers.map((worker) => ({
+          dispatch_id: worker.dispatch_id,
+          accepted: true,
+        })),
         instructions: instructions.splice(0),
       };
       if (loseNextBeatResponse) {
@@ -383,7 +391,34 @@ async function harness(t, options = {}) {
       }),
     );
   }
-  let loop = createDispatchLoop(config);
+  if (options.replayClaiming) {
+    await mkdir(join(root, 'workers'));
+    await writeFile(
+      join(root, 'workers', 'state.json'),
+      JSON.stringify({
+        version: 1,
+        runner_id: 'runner-test',
+        claims: [{ id: 'dp_test', dispatch, lease: token, status: 'claiming' }],
+      }),
+    );
+  }
+  const observeStarts = (value) => {
+    if (options.backgroundStarts || !value.waitForStarts) return value;
+    const heartbeat = value.heartbeat;
+    const replay = value.replay;
+    value.heartbeat = async () => {
+      const result = await heartbeat();
+      await value.waitForStarts();
+      return result;
+    };
+    value.replay = async () => {
+      const result = await replay();
+      await value.waitForStarts();
+      return result;
+    };
+    return value;
+  };
+  let loop = observeStarts(createDispatchLoop(config));
   t.after(async () => {
     await loop.close();
     await Promise.all(allAgents.map((agent) => agent.close().catch(() => {})));
@@ -406,7 +441,7 @@ async function harness(t, options = {}) {
     },
     async restart() {
       await loop.close();
-      loop = createDispatchLoop(config);
+      loop = observeStarts(createDispatchLoop(config));
       await loop.replay();
       return loop;
     },
@@ -554,11 +589,11 @@ async function harness(t, options = {}) {
     setResumeHeartbeatState: (value) => {
       resumeHeartbeatState = value;
     },
-    wake: () => {
-      instructions.push({ action: 'wake', dispatch_id: 'dp_test', run_id: 'run_test' });
+    wake: (id = 'dp_test') => {
+      instructions.push({ action: 'wake', dispatch_id: id, run_id: 'run_test' });
     },
-    stop: () => {
-      instructions.push({ action: 'stop', dispatch_id: 'dp_test' });
+    stop: (id = 'dp_test') => {
+      instructions.push({ action: 'stop', dispatch_id: id });
     },
     advance: (ms) => {
       now += ms;
@@ -1194,6 +1229,41 @@ test('a lost heartbeat response replays its wake instruction on the same request
   );
 });
 
+test('a wake received while closing is durable and restarts once', async (t) => {
+  const h = await harness(t, { backgroundStarts: true });
+  await h.loop.dispatchOnce();
+  await h.loop.waitForTurns();
+  h.setRunState('parked');
+  await h.loop.heartbeat();
+  h.wake();
+  h.loseNextBeatResponse();
+  await assert.rejects(h.loop.heartbeat(), /response lost/);
+  const release = h.pauseNextHeartbeatResponse();
+  const beats = h.calls.filter((call) => call.path === '/agent/workers/heartbeat').length;
+  const pending = h.loop.heartbeat();
+  try {
+    await waitFor(
+      () => h.calls.filter((call) => call.path === '/agent/workers/heartbeat').length > beats,
+      'wake heartbeat answer',
+    );
+    const closing = h.loop.close();
+    release();
+    await Promise.all([pending, closing]);
+  } finally {
+    release();
+  }
+  const saved = JSON.parse(await readFile(join(h.root, 'workers', 'state.json'), 'utf8'));
+  assert.equal(saved.claims[0].wakePending, true);
+  await h.restart();
+  await h.loop.heartbeat();
+  await h.loop.waitForTurns();
+  const prompts = (await readFile(h.events, 'utf8')).trim().split('\n').map(JSON.parse);
+  assert.equal(
+    prompts.filter((event) => JSON.stringify(event.prompt || []).includes('Continue run')).length,
+    1,
+  );
+});
+
 test('a wake response is kept when replay has not recovered the saved dispatch yet', async (t) => {
   const h = await harness(t);
   assert.equal(await h.loop.dispatchOnce(), true);
@@ -1514,7 +1584,10 @@ test('wake failure after working reports parked immediately while the run is ope
   const reports = h.calls.filter(
     (call) => call.path.endsWith('/state') && call.body?.state === 'parked',
   );
-  assert.equal(reports.at(-1).body.reason, 'Wake retry pending');
+  assert.equal(
+    reports.at(-1).body.reason,
+    'Docket could not record the worker start. Retry when Docket is available.',
+  );
 });
 
 test('seeded randomized park, restart and wake sequences report each park once', async (t) => {
@@ -1757,6 +1830,7 @@ test('lost host claim response retries in-process with its original key', async 
   h.loseAndRequeueClaim();
   await assert.rejects(h.loop.dispatchOnce(), /claim response lost/);
   assert.equal(await h.loop.dispatchOnce(), false);
+  await h.loop.waitForStarts();
   assert.equal(h.loop.activeCount(), 1);
   const claims = h.calls.filter((call) => call.path.endsWith('/claim')).map((call) => call.body);
   assert.deepEqual(claims[1], claims[0]);
@@ -1784,6 +1858,7 @@ test('a failed claim during replay remains retryable after replay completes', as
   releaseEnd();
   await beat;
   await h.loop.dispatchOnce();
+  await h.loop.waitForStarts();
   assert.equal(h.calls.filter((call) => call.path === '/agent/dispatches/dp_test/claim').length, 2);
   assert.equal(h.machineCalls.filter((call) => call.method === 'start').length, 1);
 });
@@ -1949,6 +2024,213 @@ test('a failed start releases the claimed lead and ends the dispatch', async (t)
   assert.ok(h.bridgeCalls.some((call) => call.name === 'release_lead'));
   assert.ok(h.calls.some((call) => call.path.endsWith('/end')));
   assert.ok(h.machineCalls.some((call) => call.method === 'teardown'));
+});
+
+test('a slow first clone stays alive in host heartbeats while start is pending', async (t) => {
+  const h = await harness(t, { pauseStage: 'prepare' });
+  const starting = h.loop.dispatchOnce();
+  await waitFor(() => h.stageReached() === 'prepare', 'prepare');
+  h.advance(121_000);
+  await h.loop.heartbeat();
+  const beat = h.calls.find((call) => call.path === '/agent/workers/heartbeat');
+  assert.equal(beat.body.workers[0].process_state, 'alive');
+  h.unblockStage();
+  await starting;
+});
+
+test('a bridge that never opens ends with its plain Docket reason', async (t) => {
+  const h = await harness(t);
+  const open = h.bridge.open;
+  h.bridge.open = async (...args) => ({
+    ...(await open(...args)),
+    ready: async () => {
+      throw new Error('bridge timed out');
+    },
+  });
+  await assert.rejects(h.loop.dispatchOnce(), /bridge timed out/);
+  const ended = h.calls.find((call) => call.path.endsWith('/end'));
+  assert.match(ended.body.reason, /Docket connection did not start/);
+});
+
+test('a bridge open failure ends with the Docket connection reason', async (t) => {
+  const h = await harness(t);
+  h.bridge.open = async () => {
+    throw new Error('SSH tunnel unavailable');
+  };
+  await assert.rejects(h.loop.dispatchOnce(), /SSH tunnel unavailable/);
+  const ended = h.calls.find((call) => call.path.endsWith('/end'));
+  assert.match(ended.body.reason, /Docket connection did not start/);
+});
+
+test('a hanging wake does not hold another worker heartbeat or stop and is started once', async (t) => {
+  const h = await harness(t, { twoWorkers: true, backgroundStarts: true });
+  await h.loop.dispatchOnce();
+  await h.loop.dispatchOnce();
+  h.stop('dp_test');
+  await h.loop.heartbeat();
+  let release;
+  const gate = new Promise((done) => {
+    release = done;
+  });
+  const prepare = h.config.machines.local.prepare;
+  let wakeAttempts = 0;
+  h.config.machines.local.prepare = async (args) => {
+    if (args.dispatch.id === 'dp_test') {
+      wakeAttempts += 1;
+      await gate;
+    }
+    return prepare(args);
+  };
+  h.wake('dp_test');
+  const first = h.loop.heartbeat();
+  try {
+    await waitFor(() => wakeAttempts === 1, 'hanging wake prepare');
+    const result = await Promise.race([
+      first.then(() => 'done'),
+      new Promise((done) => setTimeout(() => done('held'), 100)),
+    ]);
+    assert.equal(result, 'done', 'wake Git held the shared heartbeat');
+    h.wake('dp_test');
+    h.stop('dp_other');
+    await h.loop.heartbeat();
+    assert.equal(wakeAttempts, 1);
+    assert.ok(
+      h.machineCalls.some(
+        (call) => call.method === 'teardown' && call.args.dispatch.id === 'dp_other',
+      ),
+    );
+    h.stop('dp_test');
+    await h.loop.heartbeat();
+  } finally {
+    release();
+    await first.catch(() => {});
+  }
+  await waitFor(
+    () => h.calls.some((call) => call.path === '/agent/dispatches/dp_test/end'),
+    'stopped wake end',
+  );
+  assert.equal(
+    h.machineCalls.filter((call) => call.method === 'start' && call.args.dispatch.id === 'dp_test')
+      .length,
+    1,
+  );
+  assert.equal(h.loop.activeCount(), 1);
+});
+
+test('a replayed start does not hold the shared heartbeat', async (t) => {
+  const h = await harness(t, {
+    replayClaiming: true,
+    pauseStage: 'prepare',
+    backgroundStarts: true,
+  });
+  const replay = h.loop.replay();
+  await waitFor(() => h.stageReached() === 'prepare', 'replayed prepare');
+  const beat = h.loop.heartbeat();
+  try {
+    assert.equal(
+      await Promise.race([
+        beat.then(() => 'done'),
+        new Promise((done) => setTimeout(() => done('held'), 100)),
+      ]),
+      'done',
+    );
+    assert.ok(h.calls.some((call) => call.path === '/agent/workers/heartbeat'));
+  } finally {
+    h.unblockStage();
+    await Promise.allSettled([replay, beat]);
+  }
+});
+
+test('closing during a pending wake starts no replacement agent or bridge', async (t) => {
+  const h = await harness(t, { backgroundStarts: true });
+  await h.loop.dispatchOnce();
+  h.stop();
+  await h.loop.heartbeat();
+  let release;
+  const gate = new Promise((done) => {
+    release = done;
+  });
+  const prepare = h.config.machines.local.prepare;
+  let entered = false;
+  h.config.machines.local.prepare = async (args) => {
+    entered = true;
+    await gate;
+    return prepare(args);
+  };
+  h.wake();
+  await h.loop.heartbeat();
+  await waitFor(() => entered, 'pending wake');
+  const closing = h.loop.close();
+  release();
+  await closing;
+  assert.equal(h.machineCalls.filter((call) => call.method === 'start').length, 1);
+  assert.equal(h.machineCalls.filter((call) => call.method === 'openBridge').length, 1);
+  assert.equal(h.lastAgent().alive(), false);
+  assert.equal(h.bridgeCalls.filter((call) => call.name === 'claim_lead').length, 1);
+});
+
+test('a successful wake clears a prior failed wake report', async (t) => {
+  const h = await harness(t, { backgroundStarts: true });
+  await h.loop.dispatchOnce();
+  h.stop();
+  await h.loop.heartbeat();
+  const prepare = h.config.machines.local.prepare;
+  let fail = true;
+  h.config.machines.local.prepare = async (args) => {
+    if (fail) {
+      fail = false;
+      throw Object.assign(new Error('offline'), { startReason: 'SSH machine offline' });
+    }
+    return prepare(args);
+  };
+  h.failParkReport();
+  h.wake();
+  await h.loop.heartbeat();
+  await waitFor(() => h.logs.includes('worker wake failed'), 'failed wake');
+  const workingBefore = h.calls.filter(
+    (call) => call.path.endsWith('/state') && call.body.state === 'working',
+  ).length;
+  h.failParkReport();
+  h.wake();
+  await h.loop.heartbeat();
+  await waitFor(
+    () =>
+      h.calls.filter((call) => call.path.endsWith('/state') && call.body.state === 'working')
+        .length > workingBefore,
+    'successful wake',
+  );
+  const parks = h.calls.filter(
+    (call) => call.path.endsWith('/state') && call.body.state === 'parked',
+  ).length;
+  await h.loop.heartbeat();
+  assert.equal(
+    h.calls.filter((call) => call.path.endsWith('/state') && call.body.state === 'parked').length,
+    parks,
+  );
+});
+
+test('a worker start failure reason fits the server limit', async (t) => {
+  const h = await harness(t);
+  h.config.machines.local.prepare = async () => {
+    throw Object.assign(new Error('long'), { startReason: 'x'.repeat(1000) });
+  };
+  await assert.rejects(h.loop.dispatchOnce());
+  const ended = h.calls.find((call) => call.path.endsWith('/end'));
+  assert.ok(ended.body.reason.length <= 300);
+});
+
+test('a start failure during replay stores its plain reason', async (t) => {
+  const h = await harness(t, { replayClaiming: true });
+  h.config.machines.local.prepare = async () => {
+    const reason = 'DKT has no repository set. Set its GitHub repository in Settings.';
+    throw Object.assign(new Error(reason), { startReason: reason });
+  };
+  await h.loop.replay();
+  const ended = h.calls.find((call) => call.path.endsWith('/end'));
+  assert.equal(
+    ended.body.reason,
+    'DKT has no repository set. Set its GitHub repository in Settings.',
+  );
 });
 
 test('worker reports stay bounded and run inspection reads only runs', async (t) => {
@@ -2140,22 +2422,38 @@ test('local adapter prepares a branch from fetched latest main and preserves it 
   );
 });
 
-test('local adapter refuses a dispatch for a different repository', async (t) => {
+test('local adapter refuses to reuse a worker folder for a different repository', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'docket-worker-repo-'));
   t.after(() => rm(root, { recursive: true, force: true }));
+  const origin = join(root, 'origin.git');
+  const repository = join(root, 'repo');
+  await exec('git', ['init', '--bare', origin]);
+  await exec('git', ['init', '-b', 'main', repository]);
+  await exec('git', ['-C', repository, 'config', 'user.email', 'test@example.invalid']);
+  await exec('git', ['-C', repository, 'config', 'user.name', 'Test']);
+  await exec('git', ['-C', repository, 'remote', 'add', 'origin', origin]);
+  await writeFile(join(repository, 'marker.txt'), 'first');
+  await exec('git', ['-C', repository, 'add', '.']);
+  await exec('git', ['-C', repository, 'commit', '-m', 'first']);
+  await exec('git', ['-C', repository, 'push', '-u', 'origin', 'main']);
   const machine = createMachines({
-    repository: root,
+    repository,
     workersFolder: join(root, 'workers'),
     workerBranchOwner: 'eps5000',
   }).local;
+  const args = {
+    dispatch: { item_id: 'DKT-1', project_key: 'DKT' },
+    workspace: {
+      repository: origin,
+      base_ref: 'origin/main',
+      branch_hint: 'eps5000/dkt-1',
+    },
+  };
+  await machine.prepare(args);
   await assert.rejects(
     machine.prepare({
-      dispatch: { item_id: 'DKT-1' },
-      workspace: {
-        repository: 'other/project',
-        base_ref: 'origin/main',
-        branch_hint: 'eps5000/dkt-1',
-      },
+      ...args,
+      workspace: { ...args.workspace, repository: join(root, 'other.git') },
     }),
     /repository/i,
   );

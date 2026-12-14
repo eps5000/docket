@@ -1,0 +1,5 @@
+{
+  "version": 1,
+  "compatible_reason": "DKT-637 retires the owner production-defer route because production is no longer a Needs you action. An older tab calling that route receives 404 without a mutation; it must reload to the current Update flow. Other steer routes retain their request and response shapes. The Needs you response removes only the production owner-action variant and an optional production revision note; old clients accept the remaining variants and the omitted optional note. The review packet adds optional replaces_round and withdrawn_reason fields so old clients can ignore them and new clients can explain producer replacement. The workflow fact label changes only display text for a fresh packet after changed Build work; it does not change an API field or enum.",
+  "sources": ["api/read.ts", "api/review.ts", "api/steer.ts", "workflow/facts.ts"]
+}

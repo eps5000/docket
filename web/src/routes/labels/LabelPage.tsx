@@ -1,5 +1,5 @@
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router';
 import type { LabelPageResponse, LinkEdge } from '@docket/shared';
 import {
@@ -118,47 +118,48 @@ function LabelDecisions({ project, name }: { project: string; name: string }) {
   const records = data?.pages.flatMap((page) => page.items);
   const target = records?.find((record) => record.id === focus);
 
+  // Focus moves once the new rows are on the page. Waiting for a browser frame isn't enough:
+  // React Query draws them from a timer, and a frame can come first (DKT-685).
+  const moveFocus = useRef<{ pages: number; records: number; trigger: Element | null }>(null);
   const loadMore = async () => {
-    const previousCount = records?.length ?? 0;
-    const trigger = document.activeElement;
-    const shouldMoveFocus = () =>
-      document.activeElement === trigger || document.activeElement === document.body;
+    moveFocus.current = {
+      pages: data?.pages.length ?? 0,
+      records: records?.length ?? 0,
+      trigger: document.activeElement,
+    };
     const result = await fetchNextPage();
-    if (result.isFetchNextPageError) return;
-    const pages = result.data?.pages;
-    if (!pages) return;
-    const section = () => document.querySelector<HTMLElement>('section[data-section="decisions"]');
-    if (pages.at(-1)?.next_cursor) {
-      requestAnimationFrame(() => {
-        if (shouldMoveFocus())
-          section()?.querySelector<HTMLButtonElement>('[data-decision-load-more]')?.focus();
-      });
+    if (result.isFetchNextPageError) moveFocus.current = null;
+  };
+  // Another label's rows must not take the focus.
+  useEffect(() => () => void (moveFocus.current = null), [project, name]);
+  useEffect(() => {
+    const move = moveFocus.current;
+    if (!move || !data || data.pages.length <= move.pages) return;
+    moveFocus.current = null;
+    if (document.activeElement !== move.trigger && document.activeElement !== document.body) return;
+    const container = document.querySelector<HTMLElement>('section[data-section="decisions"]');
+    if (data.pages.at(-1)?.next_cursor) {
+      container?.querySelector<HTMLButtonElement>('[data-decision-load-more]')?.focus();
       return;
     }
-    if (focus && pages.some((page) => page.items.some((record) => record.id === focus))) return;
-    const newIds = pages
-      .flatMap((page) => page.items)
-      .slice(previousCount)
-      .map((record) => record.id);
-    requestAnimationFrame(() => {
-      if (!shouldMoveFocus()) return;
-      const container = section();
-      const visibleRows = Array.from(
-        container?.querySelectorAll<HTMLElement>('[data-decision]') ?? [],
-      );
-      const row = newIds
-        .map((id) => visibleRows.find((element) => element.dataset.decision === id))
-        .find((element) => element !== undefined);
-      const next =
-        row ??
-        container?.querySelector<HTMLButtonElement>('[data-decision-inactive-toggle]') ??
-        container?.querySelector<HTMLElement>('.sectog');
-      if (!next) return;
-      if (row) row.tabIndex = -1;
-      next.scrollIntoView?.({ block: 'center' });
-      next.focus({ preventScroll: true });
-    });
-  };
+    const loaded = data.pages.flatMap((page) => page.items);
+    if (focus && loaded.some((record) => record.id === focus)) return;
+    const visibleRows = Array.from(
+      container?.querySelectorAll<HTMLElement>('[data-decision]') ?? [],
+    );
+    const row = loaded
+      .slice(move.records)
+      .map((record) => visibleRows.find((element) => element.dataset.decision === record.id))
+      .find((element) => element !== undefined);
+    const next =
+      row ??
+      container?.querySelector<HTMLButtonElement>('[data-decision-inactive-toggle]') ??
+      container?.querySelector<HTMLElement>('.sectog');
+    if (!next) return;
+    if (row) row.tabIndex = -1;
+    next.scrollIntoView?.({ block: 'center' });
+    next.focus({ preventScroll: true });
+  }, [data, focus]);
 
   // Each read is one API page. A link walks only until its record is found or pages end.
   useEffect(() => {

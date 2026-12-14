@@ -71,7 +71,7 @@ Call `submit_packet` with these fields:
   1. Fix and report the commits.
   2. Submit a new packet from the new commit.
   3. In `how`, point the owner at what changed since the last round.
-- **A commit after submitting** still gets `report_commit`. The open packet is then marked out of date for the owner, who may ask for a fresh one (it comes back as `resumable`, with a note).
+- **A commit after submitting** still gets `report_commit`. For a ticket or a code-only change, the owner may ask for a fresh packet. For an epic whose Build ticket closes after its open packet was sent, finish Build and call `submit_packet` again: Docket replaces that round automatically. Supply `hr_item_ids` only if deferred items should be reviewed again.
 
 ## Don't
 

@@ -154,8 +154,17 @@ describe('DKT-155 after-review release gates', () => {
           id,
           mode: 'patch',
           checks: [
-            { text: 'CI passed', state: 'pass', provenance: 'agent' },
-            { text: 'Production smoke after review', after_review: true, provenance: 'agent' },
+            {
+              text: 'CI passed',
+              state: 'pass',
+              evidence: 'CI run on review build',
+              provenance: 'agent',
+            },
+            {
+              text: 'Review environment check after review',
+              after_review: true,
+              provenance: 'agent',
+            },
           ],
         }),
       ).checks;
@@ -189,7 +198,7 @@ describe('DKT-155 after-review release gates', () => {
       expect(
         d.fails(producer, (w, s) => s.items.setStatus(w, { id, status: 'done' }), 'release_gates')
           .message,
-      ).toContain('Production smoke after review');
+      ).toContain('Review environment check after review');
       if (legacy) {
         expect(
           d.fails(
@@ -232,8 +241,8 @@ describe('DKT-155 after-review release gates', () => {
           check_id: later.id,
           state: legacy ? 'skipped' : 'pass',
           evidence: legacy
-            ? 'Staging only; production smoke deferred with reason'
-            : 'Production smoke passed after approval',
+            ? 'Staging only; review-environment smoke deferred with reason'
+            : 'Review environment check passed after approval',
         }),
       );
       expect(
@@ -310,7 +319,7 @@ describe('DKT-155 after-review release gates', () => {
             mode: 'patch',
             checks: [
               {
-                text: 'Production smoke',
+                text: 'Review environment smoke',
                 state: 'skipped',
                 after_review: true,
                 provenance: 'agent',
@@ -330,7 +339,7 @@ describe('DKT-155 after-review release gates', () => {
         mode: 'patch',
         checks: [
           {
-            text: 'Production smoke',
+            text: 'Review environment smoke',
             state: 'skipped',
             evidence: 'Old reason for an ordinary check',
             provenance: 'agent',
@@ -399,7 +408,14 @@ describe('DKT-155 after-review release gates', () => {
       s.checklist.setChecks(w, {
         id: plain.id,
         mode: 'patch',
-        checks: [{ text: 'CI passed', state: 'pass', provenance: 'agent' }],
+        checks: [
+          {
+            text: 'CI passed',
+            state: 'pass',
+            evidence: 'CI run on review build',
+            provenance: 'agent',
+          },
+        ],
       }),
     );
     d.write(plain.producer, (w, s) => s.items.setStatus(w, { id: plain.id, status: 'done' }));

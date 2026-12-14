@@ -31,7 +31,7 @@ import {
 import { addProject, startDomain, type Domain } from '../us1-helpers.js';
 
 const LABELS: Record<TemplateKey, string> = {
-  'template:workflow': 'Docket default 1.1',
+  'template:workflow': 'Docket default 1.2',
   'template:constitution': 'starter 1.1.0',
   'template:agents-paragraph': 'paragraph 1.0',
   'template:reconciliation': 'reconciliation 1.0',
@@ -56,7 +56,7 @@ describe('the bundled loader reads the four templates', () => {
 
   it('ships the approved texts: the default notes, starter 1.1.0, the §2.5 paragraph, the ticket and its document', () => {
     const notes = content('template:workflow');
-    expect(notes.split('\n')[0]).toBe('# Workflow (Docket default 1.1)');
+    expect(notes.split('\n')[0]).toBe('# Workflow (Docket default 1.2)');
     expect(notes).toContain('## Switches');
     expect(notes.length).toBeLessThanOrEqual(10_000);
 
@@ -100,8 +100,8 @@ describe('the bundled loader reads the four templates', () => {
   });
 
   it('labels: an edit that keeps the version line keeps the label; one without it has none', () => {
-    expect(templateVersionLabel('template:workflow', '# Workflow (Docket default 1.1)\n')).toBe(
-      'Docket default 1.1',
+    expect(templateVersionLabel('template:workflow', '# Workflow (Docket default 1.2)\n')).toBe(
+      'Docket default 1.2',
     );
     expect(templateVersionLabel('template:constitution', 'Based on: Docket starter 2.0.0.')).toBe(
       'starter 2.0.0',

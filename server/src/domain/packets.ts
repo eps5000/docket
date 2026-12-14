@@ -2,8 +2,11 @@
  * Packets, rounds, staleness and deferred reviews (BUILD_SPEC §5.6): the `packets` service.
  *
  * US3 (T092).
- * - `submit_packet` is refused when a packet is already open, the item is
- *   not In progress, it is blocked, nothing is declared (close it with
+ * - `submit_packet` is refused when a packet is already open unless an epic
+ *   Build ticket closed after that round was sent and Build is finished again.
+ *   In that case it atomically withdraws the stale round as replaced and
+ *   submits a new one. It is also refused when the item is not In progress,
+ *   it is blocked, nothing is declared (close it with
  *   set_status instead), or an agent check is `fail` and no gap mentions it
  *   (by the check's id or its text). It snapshots every declared item (or
  *   the given subset) into a new round, sets them `ready`, stores the
@@ -54,6 +57,7 @@ import { manualStatusMove, ownerManualStatusMove } from './workflow/transitions.
 import { applyTransitions, engineWrites } from './workflow/transitions.js';
 import { releaseTicketOf } from './release.js';
 import { assertDefinitionReleaseClear } from './workflow/release-refusal.js';
+import { lastBuildClose } from './workflow/last-build-close.js';
 
 export interface PacketRow {
   id: string;
@@ -124,21 +128,18 @@ export function latestPacketOf(db: Db, itemId: string): PacketRow | undefined {
 }
 
 /** A reviewed build changed after its packet. The packet's decision remains
- * historical, but approved review items need another round before promotion. */
+ * historical, but approved review items need another round for the new work. */
 export function reviewedBugClosedSincePacket(
   db: Db,
   epicId: string,
   packet: PacketRow | undefined,
+  epicStatus: string,
 ): boolean {
   return (
+    epicStatus !== 'done' &&
     !!packet &&
     !!db.sqlite.prepare('SELECT 1 FROM hr_items WHERE item_id = ? LIMIT 1').get(epicId) &&
-    !!db.sqlite
-      .prepare(
-        `SELECT 1 FROM items WHERE epic_id = ? AND type = 'Bug' AND status = 'done'
-         AND closed_at > ? LIMIT 1`,
-      )
-      .get(epicId, packet.created_at)
+    (lastBuildClose(db, epicId) ?? '') > packet.created_at
   );
 }
 
@@ -466,15 +467,48 @@ export function createPacketsService(deps: ServiceDeps): PacketsService {
     submit(w, input) {
       assertCallerRun(w.db, w.actor, w.now);
       const item = requireItem(w.db, input.id);
+      if (item.type === 'Epic' && item.status === 'done') {
+        throw new ToolError(
+          'validation',
+          `${item.id} is already Done. Finished work cannot be sent for owner review again.`,
+          {
+            details: { reason: 'item_done' },
+          },
+        );
+      }
       // DKT-60 FR-115: work with no code hands off the document versions it is.
       if (input.built_from_documents !== undefined) assertCommitless(w.db, item);
       const open = openPacketOf(w.db, item.id);
+      let replacedRound: number | null = null;
       if (open) {
-        throw new ToolError(
-          'validation',
-          `A packet is already open on ${item.id} (round ${open.round}, ${displayId(open.content_hash)}). Wait for the owner's decision; read it with get_review.`,
-          { details: { reason: 'packet_open', packet_id: open.id, round: open.round } },
-        );
+        const newerBuild =
+          item.type === 'Epic' && reviewedBugClosedSincePacket(w.db, item.id, open, item.status);
+        const unfinishedBuild = !!w.db.sqlite
+          .prepare(
+            `SELECT 1 FROM items WHERE epic_id = ? AND type NOT IN ('Epic', 'Release')
+           AND archived_at IS NULL AND status NOT IN ('done', 'canceled') LIMIT 1`,
+          )
+          .get(item.id);
+        if (!newerBuild || unfinishedBuild) {
+          throw new ToolError(
+            'validation',
+            `A packet is already open on ${item.id} (round ${open.round}, ${displayId(open.content_hash)}). ${unfinishedBuild ? 'Finish the open Build ticket first.' : "Wait for the owner's decision; read it with get_review."}`,
+            { details: { reason: 'packet_open', packet_id: open.id, round: open.round } },
+          );
+        }
+        replacedRound = open.round;
+        const ops: InverseOp[] = [w.update('packets', open.id, { state: 'withdrawn' })];
+        for (const h of hrRows(w.db, item.id).filter((row) => row.state === 'ready'))
+          ops.push(w.update('hr_items', h.id, { state: 'declared' }));
+        w.event({
+          type: 'packet.withdrawn',
+          summary: `${callerName(w.db, w.actor)} replaced packet round ${open.round} on ${item.id} because Build changed`,
+          item_id: item.id,
+          project_key: item.project_key,
+          data: { packet_id: open.id, round: open.round, reason: 'replaced' },
+          inverse: ops,
+          objects: [{ kind: 'packet', id: open.id }],
+        });
       }
       const builtInRelease =
         item.type === 'Epic' &&
@@ -522,14 +556,16 @@ export function createPacketsService(deps: ServiceDeps): PacketsService {
       const all = hrRows(w.db, item.id);
       const reReview =
         builtInRelease &&
-        reviewedBugClosedSincePacket(w.db, item.id, latestPacketOf(w.db, item.id));
+        reviewedBugClosedSincePacket(w.db, item.id, latestPacketOf(w.db, item.id), item.status);
       const eligible = all.filter(
-        (h) => h.state === 'declared' || (reReview && h.state === 'approved'),
+        (h) =>
+          h.state === 'declared' ||
+          (reReview && (h.state === 'approved' || h.state === 'deferred')),
       );
       if (eligible.length === 0) {
         const next =
           item.type === 'Epic' && engineWrites(deps.config, 'release')
-            ? 'Pass check "Production smoke" with evidence like "commit 2b7dd6b2; deployed version 0.4.1-dev.626+g2b7dd6b" (use the actual merged SHA and deployed version); finish release checks so the engine closes it.'
+            ? 'Pass an agent check with evidence from the review environment or a disposable instance; finish remaining release checks so the engine closes it.'
             : 'Close it with set_status "done" instead.';
         throw new ToolError(
           'validation',
@@ -538,7 +574,7 @@ export function createPacketsService(deps: ServiceDeps): PacketsService {
         );
       }
       assertVerifyTarget(w.db, item, input.how[0]);
-      let chosen = eligible;
+      let chosen = eligible.filter((h) => h.state !== 'deferred');
       if (input.hr_item_ids) {
         chosen = [];
         for (const id of [...new Set(input.hr_item_ids)]) {
@@ -553,12 +589,19 @@ export function createPacketsService(deps: ServiceDeps): PacketsService {
           if (!eligible.some((candidate) => candidate.id === h.id)) {
             throw new ToolError(
               'validation',
-              `${id} is ${h.state}; only declared items or approved items needing re-review go into a packet. Leave it out of hr_item_ids.`,
+              `${id} is ${h.state}; only declared items or approved/deferred items needing re-review go into a packet. Leave it out of hr_item_ids.`,
               { details: { fields: { hr_item_ids: `${id} is ${h.state}` } } },
             );
           }
           chosen.push(h);
         }
+      }
+      if (chosen.length === 0) {
+        throw new ToolError(
+          'validation',
+          `${item.id} has no declared review items for this packet. To review deferred items after Build changed, pass their ids in the optional hr_item_ids input; otherwise complete the release checks.`,
+          { details: { reason: 'nothing_chosen' } },
+        );
       }
       const gaps = input.gaps ?? [];
       const failing = checkRows(w.db, item.id).filter(
@@ -665,7 +708,7 @@ export function createPacketsService(deps: ServiceDeps): PacketsService {
       const display = displayId(contentHash);
       const packetSeq = w.event({
         type: 'packet.submitted',
-        summary: `${who} handed off packet round ${round} (${display}) on ${item.id}: ${plural(chosen.length, 'thing')} to verify, about ${input.estimate}`,
+        summary: `${who} handed off packet round ${round} (${display}) on ${item.id}: ${plural(chosen.length, 'thing')} to verify, about ${input.estimate}${replacedRound === null ? '' : `; replaces round ${replacedRound} because Build changed`}`,
         item_id: item.id,
         project_key: item.project_key,
         data: {
@@ -675,6 +718,7 @@ export function createPacketsService(deps: ServiceDeps): PacketsService {
           built_from_commit: sha,
           ...(documents ? { built_from_documents: documents } : {}),
           hr_item_ids: chosen.map((h) => h.id),
+          ...(replacedRound === null ? {} : { replaces_round: replacedRound }),
         },
         objects: [{ kind: 'packet', id: packetId }],
       });
@@ -799,13 +843,24 @@ export function createPacketsService(deps: ServiceDeps): PacketsService {
       // "Ready for you": every open packet in a live project, oldest first.
       const queueRows = db.sqlite
         .prepare(
-          `SELECT p.item_id, i.title, p.round, p.estimate FROM packets p
+          `SELECT p.item_id, i.title, i.type, p.round, p.estimate FROM packets p
            JOIN items i ON i.id = p.item_id JOIN projects pr ON pr.key = i.project_key
            WHERE p.state = 'open' AND pr.deleted_at IS NULL
            ORDER BY p.created_at, p.item_id`,
         )
-        .all() as { item_id: string; title: string; round: number; estimate: string | null }[];
-      const open = openPackets(db, [...new Set([...queueRows.map((q) => q.item_id), item.id])]);
+        .all() as {
+        item_id: string;
+        title: string;
+        type: string;
+        round: number;
+        estimate: string | null;
+      }[];
+      const ownerQueue = queueRows.filter(
+        (q) =>
+          q.type !== 'Epic' ||
+          evaluate(db, q.item_id, r.now, { config: deps.config }).next_owner === 'owner',
+      );
+      const open = openPackets(db, [...new Set([...ownerQueue.map((q) => q.item_id), item.id])]);
 
       const decisions = decisionsOf(db, packet.id);
       const byHr = new Map(decisions.map((d) => [d.hr_item_id, d]));
@@ -839,11 +894,25 @@ export function createPacketsService(deps: ServiceDeps): PacketsService {
         mime: string;
         caption: string | null;
       }[];
+      const submittedEvent = db.sqlite
+        .prepare(
+          `SELECT json_extract(data, '$.replaces_round') AS replaces_round FROM events
+           WHERE item_id = ? AND type = 'packet.submitted'
+             AND json_extract(data, '$.packet_id') = ? ORDER BY seq DESC LIMIT 1`,
+        )
+        .get(item.id, packet.id) as { replaces_round: number | null } | undefined;
+      const withdrawnEvent = db.sqlite
+        .prepare(
+          `SELECT json_extract(data, '$.reason') AS reason FROM events
+           WHERE item_id = ? AND type = 'packet.withdrawn'
+             AND json_extract(data, '$.packet_id') = ? ORDER BY seq DESC LIMIT 1`,
+        )
+        .get(item.id, packet.id) as { reason: string | null } | undefined;
       const index = new BlockIndex(db);
       return {
         item: summaryOf({ db, windows: windows(), now: r.now, index }, item.id),
         release_engine: releaseEngine,
-        queue: queueRows.map((q) => ({
+        queue: ownerQueue.map((q) => ({
           item_id: q.item_id,
           title: q.title,
           round: q.round,
@@ -869,6 +938,12 @@ export function createPacketsService(deps: ServiceDeps): PacketsService {
           estimate: packet.estimate ?? '',
           created_by: packet.created_by,
           created_at: packet.created_at,
+          ...(submittedEvent?.replaces_round == null
+            ? {}
+            : { replaces_round: submittedEvent.replaces_round }),
+          ...(withdrawnEvent?.reason === 'replaced' || withdrawnEvent?.reason === 'fresh_packet'
+            ? { withdrawn_reason: withdrawnEvent.reason }
+            : {}),
           items: packetItems(db, packet.id).map((pi) => {
             const d = byHr.get(pi.hr_item_id);
             return {
@@ -901,6 +976,8 @@ export function createPacketsService(deps: ServiceDeps): PacketsService {
           { current: { state: packet.state, round: packet.round } },
         );
       }
+      const buildChanged =
+        item.type === 'Epic' && reviewedBugClosedSincePacket(w.db, item.id, packet, item.status);
       const ops: InverseOp[] = [w.update('packets', packet.id, { state: 'withdrawn' })];
       const back = hrRows(w.db, item.id).filter((h) => h.state === 'ready');
       for (const h of back) ops.push(w.update('hr_items', h.id, { state: 'declared' }));
@@ -941,7 +1018,9 @@ export function createPacketsService(deps: ServiceDeps): PacketsService {
       }
       const text = packet.criteria_changed_at
         ? 'Please submit a fresh packet; this ticket was split, so its acceptance criteria changed.'
-        : `Please submit a fresh packet; code changed after ${short(packet.built_from_commit)}.`;
+        : buildChanged
+          ? `Please submit a fresh packet; Build work finished after round ${packet.round} was sent.`
+          : `Please submit a fresh packet; code changed after ${short(packet.built_from_commit)}.`;
       const noteId = newId('note', ms(w.now));
       const noteInverse = w.insert('owner_notes', { id: noteId, item_id: item.id, text });
       w.event({

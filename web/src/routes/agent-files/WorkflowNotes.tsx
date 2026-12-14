@@ -70,7 +70,7 @@ export function workflowRules(
   };
 }
 
-/** "Docket default 1.1" → "1.1". */
+/** "Docket default 1.2" → "1.2". */
 const bareVersion = (label: string) => label.replace(/^Docket default /, '');
 
 /** The default notes text: the current one, and the one labelled `label` if it's still stored. */

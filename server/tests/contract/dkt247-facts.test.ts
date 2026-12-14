@@ -560,6 +560,8 @@ describe('DKT-247 workflow facts', () => {
 
   it('flips owner_accepted after the owner approves the release packet', async () => {
     const epic = await create('Epic');
+    const build = await buildTicket(epic);
+    sql().prepare("UPDATE items SET status = 'done', closed_at = ? WHERE id = ?").run(now(), build);
     packet(epic, 'decided');
     checkpoint(epic);
     const before = facts(epic);
@@ -771,7 +773,7 @@ describe('DKT-247 workflow facts', () => {
       config: h.server.runtime.config,
     });
     expect(withConfig.resources_cleared).toBe(true);
-    expect(flips(without, withConfig)).toEqual(['resources_cleared']);
+    expect(flips(without, withConfig)).toEqual(['release_checklist_complete', 'resources_cleared']);
   });
 
   it('holds resources_cleared until the child run resource is released', async () => {

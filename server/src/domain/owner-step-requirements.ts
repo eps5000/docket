@@ -18,6 +18,14 @@ export function declaredOwnerSteps(item: ItemRow): OwnerStep[] {
   return JSON.parse(item.owner_steps) as OwnerStep[];
 }
 
+/** Historical production close declarations remain in storage, not active asks. */
+export function obsoleteProductionOwnerStep(step: Pick<OwnerStep, 'kind' | 'target'>): boolean {
+  return (
+    step.target === 'production_smoke' &&
+    (step.kind === 'release_review' || step.kind === 'owner_decision')
+  );
+}
+
 /** Host-installed roots touched by the item's registered shared-change paths. */
 export function hostInstallTargets(db: Db, item: ItemRow): string[] {
   const rows = db.sqlite
@@ -63,7 +71,7 @@ export function missingHostInstallSteps(db: Db, item: ItemRow): string[] {
 
 /** Open human-review and question records are already declarations in their own right. */
 export function ownerStepsOf(db: Db, item: ItemRow): OwnerStep[] {
-  const steps = declaredOwnerSteps(item);
+  const steps = declaredOwnerSteps(item).filter((step) => !obsoleteProductionOwnerStep(step));
   const review = db.sqlite
     .prepare(
       `SELECT id, text FROM hr_items
