@@ -356,14 +356,15 @@ function localHeadline(
       break;
   }
   if (
-    item.status === 'progress' &&
+    ['progress', 'review'].includes(item.status) &&
     tickets.every((ticket) => ticket.status === 'done') &&
-    state?.substatus === 'release_checks' &&
-    state.pending_steps?.some((step) => step.kind === 'production_smoke') &&
-    state.owner_step?.kind === 'owner_decision' &&
-    state.owner_step?.target === 'production_smoke' &&
-    state.owner_step?.source === 'workflow' &&
-    !releaseStep(fact) &&
+    ((state?.substatus === 'release_checks' &&
+      state.pending_steps?.some((step) => step.kind === 'production_smoke') &&
+      state.owner_step?.kind === 'owner_decision' &&
+      state.owner_step?.target === 'production_smoke' &&
+      state.owner_step?.source === 'workflow' &&
+      !releaseStep(fact)) ||
+      fact.acceptedInReview) &&
     !question &&
     !relatedQuestion
   )
