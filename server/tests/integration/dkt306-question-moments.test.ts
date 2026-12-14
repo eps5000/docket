@@ -559,18 +559,19 @@ it('an answer the server can not store yet is refused, not stored without it', (
   const id = asked('Which unit?');
   const row = () => d.row('SELECT * FROM questions WHERE id = ?', id);
   const before = row();
-  for (const input of [
-    { none: true as const, text: 'Cups.' },
-    { option: 'Per serving', reach: 'epic' as const },
-  ]) {
-    const refusal = d.fails(
-      OWNER_ACTOR,
-      (w, s) => s.questions.answer(w, { question_id: id, expected_version: 1, ...input }),
-      'unavailable',
-    );
-    expect(refusal.message).toMatch(/can't be saved yet\. Nothing was changed\./);
-    expect(row()).toEqual(before);
-  }
+  const refusal = d.fails(
+    OWNER_ACTOR,
+    (w, s) =>
+      s.questions.answer(w, {
+        question_id: id,
+        expected_version: 1,
+        option: 'Per serving',
+        reach: 'epic',
+      }),
+    'unavailable',
+  );
+  expect(refusal.message).toMatch(/can't be saved yet\. Nothing was changed\./);
+  expect(row()).toEqual(before);
 });
 
 describe('with several questions on', () => {

@@ -1,0 +1,707 @@
+// @vitest-environment jsdom
+/**
+ * The questions window (DKT-651, epic DKT-306; UI_SPEC §6.3): every open
+ * question of an epic, one at a time. Real focus order, axe, the size and a lost
+ * connection are in e2e/dkt306-window.spec.ts. All content is synthetic.
+ */
+import { QueryClientProvider } from '@tanstack/react-query';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { MemoryRouter } from 'react-router';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  questionSetSchema,
+  saveAnswerBody,
+  type QuestionEntryItem,
+  type QuestionForm,
+  type QuestionSet,
+} from '@docket/shared';
+import { createAppQueryClient } from '../../app/queryClient';
+import { toasts } from '../../lib/undo';
+import { QuestionAnswer } from '../shared/QuestionAnswer';
+import { QuestionWindowHost } from './QuestionWindowHost';
+import { closeQuestionWindow, openQuestionWindow } from './openQuestions';
+
+const form: QuestionForm = {
+  context: 'Lists can be sent to someone else.',
+  why_it_matters: 'It decides what the sharing screen offers.',
+  options: [
+    {
+      label: 'Everyone',
+      description: 'Anyone who has the list can change it.',
+      consequences: 'Two people can work from one list.',
+      recommended: true,
+    },
+    { label: 'Only the maker', description: 'Others read it.', consequences: 'Nothing changes.' },
+  ],
+  recommendation_reason: 'Most people share a list to let someone else shop.',
+  details: null,
+};
+const entry = (id: string, text: string, more: Partial<QuestionEntryItem> = {}) =>
+  ({
+    id,
+    version: 1,
+    item_id: 'RCP-12',
+    item_title: 'Share a shopping list',
+    kind: 'plain',
+    state: 'needed',
+    needed_reason: null,
+    text,
+    form,
+    asked_by: 'codex',
+    asked_at: '2026-12-14T10:00:00.000Z',
+    asker_gone: false,
+    reach: 'epic',
+    rule: null,
+    waits_for: null,
+    discussion: null,
+    agreed: [],
+    replaces: null,
+    answer: null,
+    closed: null,
+    can: {
+      answer: true,
+      answer_refusal: null,
+      only_epic: false,
+      recommendation: true,
+      later: false,
+      discuss: false,
+    },
+    ...more,
+  }) satisfies QuestionEntryItem;
+const answered = (q: QuestionEntryItem, text = 'Chose: Everyone'): QuestionEntryItem => ({
+  ...q,
+  version: q.version + 1,
+  state: 'answered',
+  answer: {
+    text,
+    choice: { option: 'Everyone', recommended: true, note: null },
+    none: false,
+    reach: 'epic',
+    answered_at: '2026-12-14T10:05:00.000Z',
+    given: false,
+  },
+  can: { ...q.can, answer: false, answer_refusal: 'You already answered this question.' },
+});
+const setOf = (...questions: QuestionEntryItem[]): QuestionSet =>
+  questionSetSchema.parse({
+    item_id: 'RCP-12',
+    title: 'Share a shopping list',
+    project: 'RCP',
+    questions,
+    tickets: [],
+    can: { several: true, later: false, discuss: false },
+    unsent: 0,
+    next_ready_at: null,
+  });
+
+const A = entry('q_a', 'Who may change a shared list?');
+const B = entry('q_b', 'What happens when its maker leaves?');
+const C = entry('q_c', 'Where do ticked-off items go?');
+const D = entry('q_d', 'Which paper sizes must a printed list fit?', {
+  state: 'waiting',
+  waits_for: { item_id: 'RCP-19', title: 'Print a list' },
+});
+
+/** What Docket holds; the reads and saves below work on it. */
+let stored: QuestionEntryItem[] = [];
+let saves: { id: string; body: Record<string, unknown> }[] = [];
+/** Answers the next requests instead of the store. */
+let reply: ((url: string, init?: RequestInit) => Promise<Response> | undefined) | null = null;
+const json = (value: unknown, status = 200) =>
+  new Response(JSON.stringify(value), {
+    status,
+    headers: { 'content-type': 'application/json' },
+  });
+const refusal = (status: number, code: string, message: string) =>
+  json({ error: { code, message, ...(code === 'conflict' ? { current: {} } : {}) } }, status);
+const openSet = (also?: string | null) =>
+  setOf(...stored.filter((q) => (!q.answer && !q.closed) || q.id === also));
+
+beforeEach(() => {
+  stored = [A, B, C, D];
+  saves = [];
+  reply = null;
+  sessionStorage.clear();
+  toasts.reset();
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: unknown, init?: RequestInit) => {
+      const url = new URL(String(input), 'http://docket.test');
+      const special = reply?.(url.pathname, init);
+      if (special) return special;
+      if (url.pathname === '/api/items/RCP-12/questions')
+        return json({ set: openSet(url.searchParams.get('open')) });
+      const id = /^\/api\/questions\/(\w+)\/answer$/.exec(url.pathname)?.[1];
+      if (id) {
+        const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+        saveAnswerBody.parse(body);
+        saves.push({ id, body });
+        const choice = { option: String(body.option), recommended: false, note: null };
+        stored = stored.map((q) => {
+          if (q.id !== id) return q;
+          const done = answered(q);
+          const note = typeof body.note === 'string' ? body.note : null;
+          return body.option
+            ? { ...done, answer: { ...done.answer!, choice: { ...choice, note } } }
+            : done;
+        });
+        return json({ mutation_id: `mut_${id}`, set: openSet(id) });
+      }
+      return json({});
+    }),
+  );
+});
+afterEach(() => {
+  act(() => closeQuestionWindow());
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+/** One *Answer* button per question. With two, `claude` asked the second. */
+function page(...questions: QuestionEntryItem[]) {
+  render(
+    <QueryClientProvider client={createAppQueryClient()}>
+      <MemoryRouter>
+        {(questions.length ? questions : [A]).map((question, i) => (
+          <QuestionAnswer
+            key={question.id}
+            itemId="RCP-12"
+            questionId={question.id}
+            question={question.text}
+            form={question.form}
+            agent={i ? 'claude' : 'codex'}
+            buttonLabel={`Answer ${i ? 'claude' : 'codex'} on RCP-12`}
+          />
+        ))}
+        <QuestionWindowHost />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+}
+const press = (name: string | RegExp) => fireEvent.click(screen.getByRole('button', { name }));
+const opener = () => screen.getByRole('button', { name: 'Answer codex on RCP-12' });
+const heading = (name: string) => screen.findByRole('heading', { level: 3, name });
+const list = () => within(screen.getByRole('navigation', { name: 'Questions' }));
+const listed = () =>
+  list()
+    .getAllByRole('button')
+    .map((b) => b.textContent);
+async function openWindow() {
+  page();
+  opener().focus();
+  fireEvent.click(opener());
+  await heading(A.text);
+}
+const lastToast = () => toasts.snapshot().at(-1)?.message;
+
+describe('the window', () => {
+  it('opens on the question, with its background, why, choices and the recommendation picked', async () => {
+    await openWindow();
+    const dialog = screen.getByRole('dialog', {
+      name: 'Questions on RCP-12 Share a shopping list',
+    });
+    expect(dialog.textContent).toContain('Question 1 of 4 · 0 of 3 needed now answered');
+    expect(dialog.textContent).toContain(form.context);
+    expect(dialog.textContent).toContain(form.why_it_matters);
+    expect(screen.getByRole<HTMLInputElement>('radio', { name: /^Everyone/ }).checked).toBe(true);
+    expect(screen.getAllByRole('radio')).toHaveLength(3);
+    expect(listed()).toEqual([
+      `1${A.text}`,
+      `2${B.text}`,
+      `3${C.text}`,
+      `4${D.text}`,
+      '≡Your answers',
+    ]);
+    expect(list().getByRole('button', { current: 'step' }).textContent).toContain(A.text);
+    expect(document.activeElement).toBe(await heading(A.text));
+    // Parts of later tickets show nothing.
+    expect(screen.queryByRole('button', { name: /discuss|later/i })).toBeNull();
+  });
+
+  it('saves each answer with the version that was read and opens the next one', async () => {
+    await openWindow();
+    fireEvent.click(screen.getByRole('radio', { name: /^Only the maker/ }));
+    fireEvent.change(screen.getByRole('textbox', { name: 'Add a note (optional)' }), {
+      target: { value: ' Tell people. ' },
+    });
+    press('Save and next');
+    const next = await heading(B.text);
+    expect(document.activeElement).toBe(next);
+    expect(saves).toEqual([
+      {
+        id: A.id,
+        body: { expected_version: 1, option: 'Only the maker', note: 'Tell people.' },
+      },
+    ]);
+    expect(listed()[0]).toContain('✓');
+    expect(listed()[0]).toContain('Answered');
+    const dialog = screen.getByRole('dialog');
+    expect(dialog.textContent).toContain('Question 2 of 4 · 1 of 3 needed now answered');
+    expect(dialog.textContent).toContain('1 answer saved. The agent gets it when you finish.');
+    expect(screen.getByRole('status').textContent).toBe('Question 2 of 4');
+    expect(toasts.snapshot()[0]).toMatchObject({ message: 'Answer saved.' });
+    expect(toasts.snapshot()[0]!.onUndo).toBeTypeOf('function');
+    // The answered one shows its answer.
+    press(new RegExp(A.text.replace('?', '\\?')));
+    await heading(A.text);
+    expect(dialog.textContent).toContain('You already answered this');
+    expect(dialog.textContent).toContain('Your answer: Chose: Everyone');
+    expect(screen.queryByRole('button', { name: 'Save and next' })).toBeNull();
+    press('Next question');
+    await heading(B.text);
+  });
+
+  it('skips, goes back, and ends after the last question that is needed', async () => {
+    await openWindow();
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Back' }).disabled).toBe(true);
+    press('Skip for now');
+    await heading(B.text);
+    expect(listed()[0]).toContain('Skipped');
+    press('Back');
+    await heading(A.text);
+    press('Skip for now');
+    await heading(B.text);
+    press('Save and next');
+    await heading(C.text);
+    press('Save and next');
+    // The skipped one and the one that can wait are left; they open from the list.
+    await heading('Your answers so far');
+    expect(screen.getByRole('dialog').textContent).toContain('2 questions are left.');
+    press('Back');
+    await heading(D.text);
+    expect(screen.getByText('Can wait until RCP-19 Print a list')).toBeTruthy();
+    press('Save and next');
+    await heading('Your answers so far');
+    expect(saves.map((s) => s.id)).toEqual([B.id, C.id, D.id]);
+  });
+
+  it('“None of these” takes an optional text', async () => {
+    await openWindow();
+    const none = /^None of these/;
+    fireEvent.click(screen.getByRole('radio', { name: none }));
+    fireEvent.change(
+      screen.getByRole('textbox', { name: 'What do you want instead? (optional)' }),
+      { target: { value: 'Let me choose each time.' } },
+    );
+    press('Save and next');
+    await heading(B.text);
+    fireEvent.click(screen.getByRole('radio', { name: none }));
+    press('Save and next');
+    await heading(C.text);
+    expect(saves.map((s) => s.body)).toEqual([
+      { expected_version: 1, none: true, text: 'Let me choose each time.' },
+      { expected_version: 1, none: true },
+    ]);
+  });
+
+  it('saves once, and a double press never answers or skips the next question', async () => {
+    await openWindow();
+    const save = screen.getByRole('button', { name: 'Save and next' });
+    fireEvent.click(save, { detail: 1 });
+    fireEvent.click(save, { detail: 2 });
+    await heading(B.text);
+    // The second press of a slow double click lands after the reply.
+    fireEvent.click(screen.getByRole('button', { name: 'Save and next' }), { detail: 2 });
+    fireEvent.click(screen.getByRole('button', { name: 'Skip for now' }), { detail: 2 });
+    await act(() => Promise.resolve());
+    await heading(B.text);
+    expect(saves.map((s) => s.id)).toEqual([A.id]);
+  });
+
+  it('opens a long background with Show all', async () => {
+    stored = [{ ...A, form: { ...form, context: 'People share lists. '.repeat(30) } }, B];
+    await openWindow();
+    const all = screen.getByRole('button', { name: 'Show all' });
+    expect(all.getAttribute('aria-expanded')).toBe('false');
+    fireEvent.click(all);
+    expect(screen.getByRole('button', { name: 'Show less' }).getAttribute('aria-expanded')).toBe(
+      'true',
+    );
+  });
+
+  it('picks nothing for a rule, and asks for a choice', async () => {
+    const rule = {
+      ...A,
+      kind: 'rule' as const,
+      reach: 'project' as const,
+      rule: { text: 'Deleted things stay for 30 days.', affected: [], replaces: null },
+    };
+    stored = [rule];
+    await openWindow();
+    // One rule has the step without the list.
+    expect(screen.getByRole('dialog', { name: 'Question on RCP-12 Share a shopping list' }));
+    expect(screen.queryByRole('navigation')).toBeNull();
+    expect(screen.getAllByRole<HTMLInputElement>('radio').some((r) => r.checked)).toBe(false);
+    press('Send answer');
+    expect(lastToast()).toBe('Pick one of the choices first.');
+    expect(document.activeElement).toBe(screen.getAllByRole('radio')[0]);
+    expect(saves).toEqual([]);
+    fireEvent.click(screen.getByRole('radio', { name: /^Everyone/ }));
+    press('Send answer');
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(saves).toEqual([{ id: A.id, body: { expected_version: 1, option: 'Everyone' } }]);
+    expect(lastToast()).toBe('Answer sent.');
+  });
+});
+
+it('Undo takes an answer back in the open window, and the owner goes on from it', async () => {
+  await openWindow();
+  fireEvent.click(screen.getByRole('radio', { name: /^Only the maker/ }));
+  fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Tell people.' } });
+  press('Save and next');
+  await heading(B.text);
+  reply = (url) => {
+    if (url !== '/api/mutations/mut_q_a/undo') return undefined;
+    stored = stored.map((q) => (q.id === A.id ? { ...A, version: 3 } : q));
+    return Promise.resolve(json({ undone: true }));
+  };
+  (document.activeElement as HTMLElement).blur();
+  toasts.snapshot()[0]!.onUndo!();
+  await waitFor(() => expect(listed()[0]).not.toContain('Answered'));
+  expect(document.activeElement).toBe(await heading(B.text));
+  press('Back');
+  await heading(A.text);
+  expect(screen.getByRole<HTMLInputElement>('radio', { name: /^Only the maker/ }).checked).toBe(
+    true,
+  );
+  expect(screen.getByRole<HTMLTextAreaElement>('textbox').value).toBe('Tell people.');
+  press('Save and next');
+  await heading(B.text);
+  expect(saves[1]!.body).toMatchObject({ expected_version: 3, option: 'Only the maker' });
+});
+
+describe('what goes wrong', () => {
+  it('keeps the answer and shows nothing as saved when Docket can’t be reached', async () => {
+    await openWindow();
+    fireEvent.click(screen.getByRole('radio', { name: /^Only the maker/ }));
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Tell people.' } });
+    reply = (url) =>
+      url.endsWith('/answer') ? Promise.reject(new TypeError('Failed to fetch')) : undefined;
+    const save = screen.getByRole('button', { name: 'Save and next' });
+    save.focus();
+    fireEvent.click(save);
+    // A disabled button would drop the focus out of the window.
+    expect(document.activeElement).toBe(save);
+    expect((await screen.findByRole('alert')).textContent).toBe(
+      'Docket can’t be reached, so this answer isn’t savedWhat you picked and wrote is still here. Try again in a moment.',
+    );
+    expect(document.activeElement).toBe(save);
+    expect(listed()[0]).not.toContain('Answered');
+    expect(screen.getByRole('dialog').textContent).toContain('0 of 3 needed now answered');
+    expect(toasts.snapshot()).toEqual([]);
+    expect(screen.getByRole<HTMLInputElement>('radio', { name: /^Only the maker/ }).checked).toBe(
+      true,
+    );
+    expect(screen.getByRole<HTMLTextAreaElement>('textbox').value).toBe('Tell people.');
+    reply = null;
+    press('Save and next');
+    await heading(B.text);
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(saves[0]!.body).toMatchObject({ option: 'Only the maker', note: 'Tell people.' });
+  });
+
+  it('shows the question as it is now after a refusal for an older version', async () => {
+    await openWindow();
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Tell people.' } });
+    stored = [{ ...A, version: 2, text: 'Who may change or delete a shared list?' }, B, C, D];
+    reply = (url) =>
+      url.endsWith('/answer')
+        ? Promise.resolve(refusal(409, 'conflict', 'This question changed.'))
+        : undefined;
+    press('Save and next');
+    await heading('Who may change or delete a shared list?');
+    expect((await screen.findByRole('alert')).textContent).toContain('Please choose again.');
+    expect(screen.getAllByRole<HTMLInputElement>('radio').some((r) => r.checked)).toBe(false);
+    expect(screen.getByRole<HTMLTextAreaElement>('textbox').value).toBe('Tell people.');
+    reply = null;
+    fireEvent.click(screen.getByRole('radio', { name: /^Everyone/ }));
+    press('Save and next');
+    await heading(B.text);
+    expect(saves[0]!.body).toEqual({
+      expected_version: 2,
+      option: 'Everyone',
+      note: 'Tell people.',
+    });
+  });
+
+  it('shows why a question that was withdrawn has nothing to answer', async () => {
+    await openWindow();
+    stored = [
+      {
+        ...A,
+        version: 2,
+        state: 'closed',
+        closed: {
+          at: '2026-12-14T10:06:00.000Z',
+          by: 'codex',
+          reason: 'Lists can no longer be shared.',
+          replaced_by: null,
+        },
+        can: { ...A.can, answer: false, answer_refusal: 'Withdrawn.' },
+      },
+      B,
+    ];
+    reply = (url) =>
+      url.endsWith('/answer')
+        ? Promise.resolve(refusal(409, 'conflict', 'This question changed.'))
+        : undefined;
+    press('Save and next');
+    expect(await screen.findByText('The agent withdrew this question')).toBeTruthy();
+    expect(screen.getByRole('dialog').textContent).toContain('Lists can no longer be shared.');
+    // Its Save button is gone; the focus stays in the window.
+    expect(document.activeElement).toBe(await heading(A.text));
+    expect(screen.queryAllByRole('radio')).toEqual([]);
+    expect(listed()[0]).toContain('Withdrawn');
+    press('Next question');
+    await heading(B.text);
+  });
+});
+
+it('a permission keeps today’s form in its step, also its refusal', async () => {
+  const grant = {
+    project: 'RCP',
+    scope: { kind: 'item' as const, id: 'RCP-12' },
+    descendants: [],
+    operation: 'merge',
+    target: 'synthetic-pr-12',
+    environment: 'github',
+    role: 'agent',
+    required_outcome: 'One synthetic merge.',
+    red_lines: [],
+    delegated_choices: [],
+    owner_only_choices: [],
+    max_uses: 1,
+    expires_at: '2026-12-20T12:00:00.000Z',
+  };
+  const permission = entry('q_p', 'May I merge it?', {
+    kind: 'permission',
+    form: { ...form, proposed_grant: { approve_option: 'Everyone', grant } },
+  });
+  stored = [permission, B];
+  page(permission);
+  fireEvent.click(opener());
+  await heading(permission.text);
+  // *Save and next* grants nothing by itself.
+  expect(screen.getAllByRole<HTMLInputElement>('radio').some((r) => r.checked)).toBe(false);
+  press('Save and next');
+  expect(lastToast()).toBe('Pick one of the choices first.');
+  expect(saves).toEqual([]);
+  fireEvent.click(screen.getByRole('radio', { name: /^Everyone/ }));
+  expect(screen.getByText(/An agent may merge on synthetic-pr-12/)).toBeTruthy();
+  expect(screen.getByRole('radio', { name: /^Something else/ })).toBeTruthy();
+  expect(screen.queryByRole('radio', { name: /^None of these/ })).toBeNull();
+  press('Edit details');
+  fireEvent.change(screen.getByRole('textbox', { name: 'Exact target' }), {
+    target: { value: 'synthetic-pr-13' },
+  });
+  reply = (url) =>
+    url.endsWith('/answer')
+      ? Promise.resolve(refusal(400, 'validation', 'Reload and review the limits.'))
+      : undefined;
+  press('Save and next');
+  expect((await screen.findByRole('alert')).textContent).toBe('Reload and review the limits.');
+  expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'Exact target' }).value).toBe(
+    'synthetic-pr-13',
+  );
+  reply = null;
+  press('Save and next');
+  await heading(B.text);
+  expect(saves).toEqual([
+    {
+      id: 'q_p',
+      body: {
+        expected_version: 1,
+        option: 'Everyone',
+        grant: { ...grant, target: 'synthetic-pr-13' },
+      },
+    },
+  ]);
+});
+
+describe('closing', () => {
+  it('Esc closes, says what happened and returns the focus to the button', async () => {
+    await openWindow();
+    fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(lastToast()).toBe('Nothing was sent.');
+    expect(document.activeElement).toBe(opener());
+    fireEvent.click(opener());
+    await heading(A.text);
+    press('Save and next');
+    await heading(B.text);
+    press('Close');
+    expect(lastToast()).toBe('Your answers are saved.');
+  });
+});
+
+describe('opening', () => {
+  it('on one question, also an answered one, shows its answer', async () => {
+    page();
+    act(() => openQuestionWindow(setOf(answered(A, 'Chose: Everyone. Note: Tell people.')), A.id));
+    await heading(A.text);
+    const dialog = screen.getByRole('dialog', { name: 'Question on RCP-12 Share a shopping list' });
+    expect(dialog.textContent).toContain('Your answer: Chose: Everyone. Note: Tell people.');
+    expect(screen.queryByRole('navigation')).toBeNull();
+    expect(screen.queryAllByRole('radio')).toEqual([]);
+  });
+
+  it('shows that it works while it reads, and a second press does nothing', async () => {
+    let answer = (_: Response) => {};
+    const sets: string[] = [];
+    reply = (url) => {
+      if (!url.endsWith('/questions')) return undefined;
+      sets.push(url);
+      return new Promise((resolve) => {
+        answer = resolve;
+      });
+    };
+    page();
+    opener().focus();
+    fireEvent.click(opener());
+    fireEvent.click(opener());
+    expect(opener().getAttribute('aria-busy')).toBe('true');
+    expect(opener().hasAttribute('disabled')).toBe(false);
+    expect((await screen.findByRole('button', { name: /^Opening…/ })).textContent).toBe('Opening…');
+    await act(async () => answer(json({ set: openSet() })));
+    await heading(A.text);
+    expect(sets).toHaveLength(1);
+    expect(opener().getAttribute('aria-busy')).toBeNull();
+  });
+
+  it.each([
+    ['one question is open', () => json({ set: setOf(A) })],
+    [
+      'several questions are switched off',
+      () => refusal(503, 'unavailable', 'Docket can’t do this yet.'),
+    ],
+    ['Docket can’t be reached', () => Promise.reject(new TypeError('Failed to fetch'))],
+  ])('shows today’s dialog when %s', async (_, answer) => {
+    reply = (url) => (url.endsWith('/questions') ? Promise.resolve(answer()) : undefined);
+    page();
+    fireEvent.click(opener());
+    const dialog = await screen.findByRole('dialog', { name: A.text });
+    expect(within(dialog).getByRole('radio', { name: /^Something else/ })).toBeTruthy();
+    expect(within(dialog).queryByRole('radio', { name: /^None of these/ })).toBeNull();
+    expect(within(dialog).getByRole('button', { name: 'Send answer' })).toBeTruthy();
+    expect(toasts.snapshot()).toEqual([]);
+  });
+});
+
+describe('two Answer buttons', () => {
+  const other = () => screen.getByRole('button', { name: 'Answer claude on RCP-12', hidden: true });
+  const first = () => screen.getByRole('button', { name: 'Answer codex on RCP-12', hidden: true });
+  const several = () => json({ set: setOf(A, B, C) });
+  const offline = () => Promise.reject(new TypeError('Failed to fetch'));
+  /** Presses A's button, then B's, before either read is back. The reads answer when told to. */
+  function pressBoth() {
+    const answers: ((reply: Response | Promise<Response>) => void)[] = [];
+    reply = (url) =>
+      url.endsWith('/questions')
+        ? new Promise((resolve) => {
+            answers.push(resolve);
+          })
+        : undefined;
+    page(A, B);
+    fireEvent.click(first());
+    fireEvent.click(other());
+    const settle = (i: number, value: Response | Promise<Response>) =>
+      act(async () => {
+        answers[i]!(value);
+        await new Promise((resolve) => setTimeout(resolve));
+      });
+    return settle;
+  }
+  const onlyWindowOnB = () => {
+    expect(screen.getAllByRole('dialog')).toHaveLength(1);
+    expect(screen.getByRole('heading', { level: 3, name: B.text })).toBeTruthy();
+    expect(list().getByRole('button', { current: 'step' }).textContent).toContain(B.text);
+  };
+
+  it('open on the last one pressed when the older reply comes first', async () => {
+    const settle = pressBoth();
+    await settle(0, several());
+    await settle(1, several());
+    onlyWindowOnB();
+    // Its answer goes to the question on screen.
+    press('Save and next');
+    await waitFor(() => expect(saves.map((s) => s.id)).toEqual([B.id]));
+  });
+
+  it('show work only on the last one pressed, and the older reply opens nothing', async () => {
+    const settle = pressBoth();
+    expect(first().getAttribute('aria-busy')).toBeNull();
+    expect(other().getAttribute('aria-busy')).toBe('true');
+    await settle(0, several());
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(other().getAttribute('aria-busy')).toBe('true');
+  });
+
+  it('open on the last one pressed when the older reply comes last', async () => {
+    const settle = pressBoth();
+    await settle(1, several());
+    onlyWindowOnB();
+    await settle(0, several());
+    onlyWindowOnB();
+  });
+
+  it('open only the last one when the older read fails, before or after it', async () => {
+    const settle = pressBoth();
+    await settle(0, offline());
+    expect(screen.queryByRole('dialog')).toBeNull();
+    await settle(1, several());
+    onlyWindowOnB();
+    cleanup();
+    act(() => closeQuestionWindow());
+
+    const again = pressBoth();
+    await again(1, several());
+    await again(0, offline());
+    onlyWindowOnB();
+  });
+
+  it('show today’s dialog of the last one pressed when its read fails', async () => {
+    const settle = pressBoth();
+    await settle(1, offline());
+    await settle(0, several());
+    expect(screen.getAllByRole('dialog')).toHaveLength(1);
+    expect(screen.getByRole('dialog', { name: B.text })).toBeTruthy();
+  });
+
+  it('never replace an open window or dialog, so what is typed in it stays', async () => {
+    const note = () =>
+      screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Add a note (optional)' });
+    const typed = 'Tell people.';
+    const pressOther = () =>
+      act(async () => {
+        fireEvent.click(other());
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      });
+    page(A, B);
+    fireEvent.click(first());
+    await heading(A.text);
+    fireEvent.change(note(), { target: { value: typed } });
+    await pressOther();
+    act(() => openQuestionWindow(setOf(A, B, C), B.id));
+    expect(screen.getAllByRole('dialog')).toHaveLength(1);
+    expect(screen.getByRole('heading', { level: 3, name: A.text })).toBeTruthy();
+    expect(note().value).toBe(typed);
+    expect(other().getAttribute('aria-busy')).toBeNull();
+    press('Close');
+
+    // Closed, the next one starts fresh.
+    await pressOther();
+    await heading(B.text);
+    expect(note().value).toBe('');
+    press('Close');
+
+    // Also today's dialog, when only one question is open.
+    stored = [A];
+    fireEvent.click(first());
+    await screen.findByRole('dialog', { name: A.text });
+    fireEvent.change(note(), { target: { value: typed } });
+    stored = [A, B, C];
+    await pressOther();
+    expect(screen.getAllByRole('dialog')).toHaveLength(1);
+    expect(note().value).toBe(typed);
+  });
+});

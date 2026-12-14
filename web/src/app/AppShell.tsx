@@ -8,6 +8,7 @@ import { Notifier, tabTitle } from '../lib/notifications';
 import { paths } from '../lib/paths';
 import { toasts, useToasts } from '../lib/undo';
 import { ProjectDialogsHost } from '../routes/dialogs/ProjectDialogsHost';
+import { QuestionWindowHost } from '../routes/questions/QuestionWindowHost';
 import { QuickCaptureHost } from '../routes/dialogs/QuickCapture';
 import { Header } from './Header';
 import { AdvisorPanel } from '../routes/chats/AdvisorPanel';
@@ -205,6 +206,7 @@ export function AppShell() {
       <QuickCaptureHost />
       <ProjectDialogsHost />
       <UpdateDialogsHost enabled={unlocked} />
+      <QuestionWindowHost />
       <ToastRegion toasts={toastList} onDismiss={toasts.dismiss} />
     </>
   );
