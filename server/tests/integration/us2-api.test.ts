@@ -722,6 +722,48 @@ describe('GET /api/search', () => {
     expect(missing.total).toBe(0);
   });
 
+  it('keeps live non-exact matches ahead of stronger archived matches and outside the three-place cutoff', async () => {
+    const add = sql().prepare(
+      `INSERT INTO items
+       (id, project_key, type, title, description_md, status, archived_at, created_at, updated_at)
+       VALUES (?, ?, 'Bug', ?, ?, 'inbox', ?, ?, ?)`,
+    );
+    const now = NOW.toISOString();
+    for (let n = 1; n <= 3; n++)
+      add.run(`RCP-${900 + n}`, 'RCP', `Live ${n}`, 'quartzneedle', null, now, now);
+    add.run('RCP-904', 'RCP', 'quartzneedle', '', now, now, now);
+    add.run('DOC-901', 'DOC', 'quartzneedle', '', now, now, now);
+    add.run('DOC-902', 'DOC', 'Live other project', 'quartzneedle', null, now, now);
+
+    const selected = await get('/api/search?q=quartzneedle&project=RCP', searchResponse);
+    expect(selected.items.slice(0, 3).map((item) => item.id)).toEqual([
+      'RCP-901',
+      'RCP-902',
+      'RCP-903',
+    ]);
+    expect(selected.items.map((item) => item.id)).not.toContain('RCP-904');
+    expect(selected.total).toBe(6);
+
+    const all = await get('/api/search?q=quartzneedle&expanded=true', searchResponse);
+    expect(all.items.slice(0, 4).every((item) => item.archived === false)).toBe(true);
+    expect(all.items.slice(4).every((item) => item.archived === true)).toBe(true);
+    const exactArchived = await get('/api/search?q=904', searchResponse);
+    expect(exactArchived.items[0]).toMatchObject({ id: 'RCP-904', archived: true });
+  });
+
+  it('ranks title text above description-only text among live non-exact matches', async () => {
+    const add = sql().prepare(
+      `INSERT INTO items
+       (id, project_key, type, title, description_md, status, created_at, updated_at)
+       VALUES (?, 'RCP', 'Bug', ?, ?, 'inbox', ?, ?)`,
+    );
+    const now = NOW.toISOString();
+    add.run('RCP-911', 'ambercipher task with several unrelated words in its title', '', now, now);
+    add.run('RCP-912', 'Short', 'ambercipher', now, now);
+    const result = await get('/api/search?q=ambercipher', searchResponse);
+    expect(result.items.slice(0, 2).map((item) => item.id)).toEqual(['RCP-911', 'RCP-912']);
+  });
+
   it('finds items, labels and views', async () => {
     const r: SearchResponse = await get('/api/search?q=pantry&expanded=true', searchResponse);
     expect(r.items.map((i) => i.id)).toEqual(expect.arrayContaining(['RCP-2', 'RCP-15', 'RCP-25']));
