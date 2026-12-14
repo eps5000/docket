@@ -149,28 +149,40 @@ test('Roadmap candidate rows show server headlines and leave older responses qui
     await expect(older.locator('[data-epic-headline]')).toHaveCount(0);
     await expect(older).not.toContainText('Inbox · not on the roadmap');
     const title = page.locator('[data-roadmap-candidate="HL-IDEA"] .rm-title');
-    await expect(title).toHaveAttribute('title', longTitle);
-    await title.focus();
-    await expect(title).toBeFocused();
+    await expect(title).not.toHaveAttribute('title');
     const ownerHeadline = page.locator('[data-roadmap-candidate="HL-OWNER"] .rm-cand-headline');
-    await expect(ownerHeadline).toHaveAttribute('title', longSentence);
+    await expect(ownerHeadline).not.toHaveAttribute('title');
+    for (const id of ['HL-IDEA', 'HL-OWNER', 'HL-WAIT', 'HL-OLD']) {
+      const row = page.locator(`[data-roadmap-candidate="${id}"]`);
+      await expect(row.locator('a[href], button, [tabindex="0"]')).toHaveCount(2);
+    }
     const sentence = ownerHeadline.locator('[data-epic-sentence]');
-    const clippedHeight = await sentence.evaluate((element) => element.clientHeight);
-    expect(await sentence.evaluate((element) => element.scrollHeight)).toBeGreaterThan(
-      clippedHeight,
-    );
-    await ownerHeadline.focus();
-    await expect(ownerHeadline).toBeFocused();
-    expect(await sentence.evaluate((element) => element.clientHeight)).toBeGreaterThan(
-      clippedHeight,
-    );
+    const height = async (selector: typeof title) =>
+      selector.evaluate((element) => ({
+        client: element.clientHeight,
+        scroll: element.scrollHeight,
+      }));
+    const titleHeight = await height(title);
+    const sentenceHeight = await height(sentence);
+    expect(titleHeight.scroll).toBeLessThanOrEqual(titleHeight.client);
+    expect(sentenceHeight.scroll).toBeLessThanOrEqual(sentenceHeight.client);
+    expect(titleHeight.client).toBeGreaterThan(25);
+    expect(sentenceHeight.client).toBeGreaterThan(25);
+    const ideaRow = page.locator('[data-roadmap-candidate="HL-IDEA"]');
+    const ownerRow = page.locator('[data-roadmap-candidate="HL-OWNER"]');
+    const ideaHeight = (await ideaRow.boundingBox())!.height;
+    const ownerHeight = (await ownerRow.boundingBox())!.height;
+    await title.hover();
+    expect((await ideaRow.boundingBox())!.height).toBe(ideaHeight);
+    await sentence.hover();
+    expect((await ownerRow.boundingBox())!.height).toBe(ownerHeight);
+    await page.mouse.move(0, 0);
     expect(
       await page.evaluate(
         () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
       ),
     ).toBeLessThanOrEqual(0);
     await expectAxeClean(page, `Roadmap candidates ${theme}`, { themes: [theme] });
-    await ownerHeadline.evaluate((element) => (element as HTMLElement).blur());
     await page.screenshot({ path: testInfo.outputPath(`roadmap-candidates-${theme}.png`) });
   }
 });
