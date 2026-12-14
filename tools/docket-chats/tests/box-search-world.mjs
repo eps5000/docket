@@ -35,7 +35,7 @@ const KINDS = new Set([
   ...['stop_box', 'delete'],
 ]);
 /** A box that no listing could show this record: late, or never ours. DKT-527 sweeps those. */
-const unknown = (w) => w.stray || w.foreign === 'visible' || w.foreign === 'hidden';
+export const unknown = (w) => w.stray || w.foreign === 'visible' || w.foreign === 'hidden';
 export const has = (w, fact) => !!w.told?.includes(fact);
 const isOver = (w) => w.srv === 'ended' || w.srv === 'lost' || w.srv === 'queued';
 
@@ -161,7 +161,6 @@ const memory = (w, now) => ({
     w._strayShown,
     w._toldLost,
     !!w._missAt,
-    w._mayEnd,
     w._owesLoss,
     w._left,
   ].map(Boolean),
@@ -170,6 +169,7 @@ const memory = (w, now) => ({
   bad: w._bad?.at === now ? w._bad.kinds : null,
   absent: w._absentAt > w._createAt ? Math.min(OLD, (w._absentAt - w._createAt) / MIN) : null,
   calm: w._calm > now ? w._calm : null,
+  quiet: w._quiet > now ? w._quiet : null,
   finish: w._fin && [
     w._fin.n,
     w._fin.done,
@@ -187,58 +187,89 @@ const memory = (w, now) => ({
   last: w._lastAt === now && !w._disturbed ? w._lastKind : null,
 });
 const ISO = /^\d{4}-\d\d-\d\dT[\d:.]+Z$/;
+const split = new Map();
+/** A string as texts and small numbers: the counters in keys. Few strings differ, so they are kept. */
+function pieces(value) {
+  let parts = split.get(value);
+  if (!parts) {
+    const counts = (one) => /^\d+$/.test(one) && Number(one) <= 1_000_000;
+    parts = value.split(/(\d+)/).map((one) => (counts(one) ? Number(one) : one));
+    if (split.size < 100_000) split.set(value, parts);
+  }
+  return parts;
+}
 /**
  * One string per distinct situation: times as ages, and the growing counter by order only. Two
  * records that differ only in how often something was counted behave the same. `whole` adds what the
  * checks remember.
  */
 export function encode({ rec, w, step, now }, whole = false) {
+  // texts[i] comes before numbers[i]; the last text is still being written.
+  const texts = [];
   const numbers = [];
+  let text = '';
   const count = (n) => {
-    if (n > 1_000_000) return String(n);
+    texts.push(text);
     numbers.push(n);
-    return `\u0001${n}\u0001`;
+    text = '#';
   };
   const age = (time) => {
     const minutes = Math.round((time - now) / 6_000) / 10;
-    return minutes <= -OLD ? '~old' : `~${minutes}`;
+    text += minutes <= -OLD ? '~old' : `~${minutes}`;
   };
   const walk = (value, name) => {
-    if (value === null || value === undefined) return '-';
-    if (value === true) return 'T';
-    if (value === false) return 'F';
-    if (typeof value === 'string') {
-      if (ISO.test(value)) return age(Date.parse(value));
-      return value.replace(/\d+/g, (digits) => count(Number(digits)));
+    if (value === null || value === undefined) text += '-';
+    else if (value === true) text += 'T';
+    else if (value === false) text += 'F';
+    else if (typeof value === 'string') {
+      if (value.length >= 20 && ISO.test(value)) return age(Date.parse(value));
+      for (const part of pieces(value))
+        if (typeof part === 'number') count(part);
+        else text += part;
+    } else if (typeof value === 'number') {
+      if (value > 1e11) age(value);
+      else if (name === 'seq') count(value);
+      else text += value;
+    } else if (Array.isArray(value)) {
+      text += '[';
+      for (const one of value) {
+        walk(one, '');
+        text += ',';
+      }
+      text += ']';
+    } else {
+      text += '{';
+      for (const key of fields(value))
+        if (value[key] !== undefined) {
+          text += key + ':';
+          walk(value[key], key);
+          text += ',';
+        }
+      text += '}';
     }
-    if (typeof value === 'number') {
-      if (value > 1e11) return age(value);
-      return name === 'seq' ? count(value) : String(value);
-    }
-    if (Array.isArray(value)) return `[${value.map((one) => walk(one, '')).join()}]`;
-    let out = '{';
-    for (const key of fields(value))
-      if (value[key] !== undefined) out += `${key}:${walk(value[key], key)},`;
-    return out + '}';
   };
   // Times that nothing reads any more don't make a new state.
-  const world = { ...w };
-  if (w.late !== 'soon') world.createEnd = 0;
-  if (!w.full && !w.listing && w.broken !== 'Docket') world.faultAt = 0;
-  if (!w.proc || w.link) world.heardAt = 0;
-  if (!w.dead || isOver(w) || w.srv === 'parked') world.seenAt = 0;
+  const unread = [];
+  if (w.late !== 'soon') unread.push('createEnd');
+  if (!w.full && !w.listing && w.broken !== 'Docket') unread.push('faultAt');
+  if (!w.proc || w.link) unread.push('heardAt');
+  if (!w.dead || isOver(w) || w.srv === 'parked') unread.push('seenAt');
   const silent = w.endSent || !w.custody;
-  if (silent || has(w, 'stuck')) world.deleting = 0;
-  if (silent || has(w, 'unread')) world.blind = 0;
-  let raw = `${walk(rec, '')}|${walk(step, '')}|`;
-  for (const key of WORLD_KEYS) raw += `${walk(world[key], key)},`;
-  if (whole) raw += walk(memory(w, now), '');
+  if (silent || has(w, 'stuck')) unread.push('deleting');
+  if (silent || has(w, 'unread')) unread.push('blind');
+  walk(rec, '');
+  text += '|';
+  walk(step, '');
+  text += '|';
+  for (const key of WORLD_KEYS) {
+    walk(unread.includes(key) ? 0 : w[key], key);
+    text += ',';
+  }
+  if (whole) walk(memory(w, now), '');
   const order = [...new Set(numbers)].sort((a, b) => a - b);
-  const rank = new Map(order.map((n, i) => [String(n), i]));
-  return raw
-    .split('\u0001')
-    .map((part, i) => (i % 2 ? `#${rank.get(part)}` : part))
-    .join('');
+  let all = '';
+  for (let i = 0; i < numbers.length; i++) all += texts[i] + order.indexOf(numbers[i]);
+  return all + text;
 }
 
 // ---- one call of the function under test ----
@@ -282,7 +313,7 @@ function chosen({ w, step, now, row }, found, shapes) {
   }
   if (report || kind === 'claim') {
     const text = JSON.stringify(body);
-    const wish = w.want + w._reason;
+    const wish = w.want + w._reason + (row === '4a' ? ' renewed' : '');
     if (w.owed && w._owedKind === kind) {
       // A changed wish may change a state report; a claim, a deletion and an end are final.
       const fixed = w._owedWish === wish || !/starting|parked/.test(kind);
@@ -416,7 +447,8 @@ function chosen({ w, step, now, row }, found, shapes) {
       break;
     }
     case 'report_parked':
-      if (w.want === 'park' && !body?.reason?.includes(w._reason))
+      // Row 4a only renews a state that got old; row 4b follows with the reason.
+      if (w.want === 'park' && row !== '4a' && !body?.reason?.includes(w._reason))
         found.push('the parked report lost its reason');
       break;
     case 'tell':
@@ -441,9 +473,11 @@ function chosen({ w, step, now, row }, found, shapes) {
         found.push("the end doesn't say that the run could not be released");
       // The record can still count on this box: nothing misled it, and no finish settled it.
       const kept = w.box && !unknown(w) && !w._missedBox && w._fin && w.work !== 'none';
-      if (kept && !spent(w._fin) && !w._fin.sure && !w._mayEnd)
+      // Its own end also starts the tries again.
+      const first = w.want === 'run' && !w._fin?.self;
+      if (kept && (!spent(w._fin) || first) && !w._fin.sure)
         found.push('the ticket is ended before finish had its three tries');
-      if (kept && !w._toldKept)
+      if (kept && !w._toldKept && !(w._quiet > now))
         found.push('the ticket is ended before anyone was told that its box is kept');
       w.endSent = true;
       const returns = w.srv === 'starting' && w.slot === 'deleted';
@@ -565,7 +599,11 @@ function answers({ w, step, now }) {
     done(change);
     if (!w.broken) add('fails from now on', 1, 'refused', {}, (x) => (x.broken = kind));
   };
-  const fails = (x) => Object.assign(x, { tellFails: Math.min(3, x.tellFails + 1), _tellAt: now });
+  const fails = (x) => {
+    Object.assign(x, { tellFails: Math.min(3, x.tellFails + 1), _tellAt: now });
+    // The pause belongs to the call, so a tell of another fact also waits for it.
+    x._quiet = now + (x.tellFails < 3 ? 1 : 10) * MIN;
+  };
   if (REPORTS.has(kind) || RUN_CALLS.has(kind) || ['claim', 'heartbeat', 'tell'].includes(kind)) {
     const unheard = (x) => kind === 'tell' && fails(x);
     if (w.broken === 'Docket') {
@@ -634,7 +672,7 @@ function answers({ w, step, now }) {
       if (w.srv === 'queued') refuse();
       else
         accept((x) => {
-          Object.assign(x, { slot: 'deleted', _createAt: 0, _boxSeen: false });
+          Object.assign(x, { slot: 'deleted', _createAt: 0, _boxSeen: false, _full: 0 });
           if (x.box) x.stray = true; // wrong listings, an accepted gap: the sweep finds it (DKT-527)
         });
       break;
@@ -662,7 +700,7 @@ function answers({ w, step, now }) {
       const told = (x) => {
         if (!has(x, x._fact))
           x.told = [...x.told.split(' ').filter(Boolean), x._fact].sort().join(' ');
-        Object.assign(x, { _lastFact: x._fact, tellFails: 0, _tellAt: 0 });
+        Object.assign(x, { _lastFact: x._fact, tellFails: 0, _tellAt: 0, _quiet: 0 });
         if (x._fact === 'lost') x._owesLoss = false;
       };
       if (!live || w.srv === 'ending') add('refused', 0, 'refused', {}, fails);
@@ -883,7 +921,7 @@ function finishAnswers(w, add) {
 
 /** What only an answer tells the runner. The rest of a change happened in the world. */
 const LEARNT = ['want', 'overTold', 'custody', 'wakeCost', 'tellFails', 'told', 'blind'];
-LEARNT.push('_tellAt', '_lastFact', '_missAt', '_missedBox');
+LEARNT.push('_tellAt', '_quiet', '_lastFact', '_missAt', '_missedBox');
 LEARNT.push(
   '_failed',
   '_queueable',
@@ -935,10 +973,11 @@ export function successors(decide, state, found, shapes) {
       if (minutes > 60 && next.w.run === 'open') next.w.run = 'over';
       next.w.beatDue = next.w.claimed && next.w.custody;
       Object.assign(next.w, { _disturbed: true, reportFailed: false, changedAt: next.now });
-      // Pauses are saved, but a restart may start them again. An interrupted finish is no try.
+      // Pauses are saved, but a restart may start them again. An interrupted call is no try.
       for (const name of ['_fin', '_del', '_list'])
         if (next.w[name]) next.w[name] = { ...next.w[name], at: 0 };
-      if (step?.kind === 'finish' && next.w._fin?.n) next.w._fin.n--;
+      const name = { finish: '_fin', delete: '_del', list: '_list' }[step?.kind];
+      if (next.w[name]?.n) next.w[name].n--;
       if (w._woken && !w._sent && w.want === 'run') next.w._calm = next.now + 10 * MIN;
       next.rec = JSON.parse(JSON.stringify(next.rec)); // what a new process reads from disk
       push(`${label} after ${minutes} min`, send(next, { type: 'restarted' }), false, !!minutes);
@@ -996,7 +1035,10 @@ export function successors(decide, state, found, shapes) {
     }
   } else if (state.row !== '0') {
     const after = send(state, { type: 'tick' });
-    if (after.step || encode(after) !== encode(state)) push('', after, true);
+    const still = () =>
+      (after.w === w && JSON.stringify(after.rec) === JSON.stringify(state.rec)) ||
+      encode(after) === encode(state);
+    if (after.step || !still()) push('', after, true);
     else {
       Object.assign(state, { idle: true, next: after.next, row: after.row });
       if (!news(w) && state.row !== '0') wait(decide, state, found, push, send);
@@ -1011,7 +1053,7 @@ export function successors(decide, state, found, shapes) {
       if (action || String(row) !== '0' || next !== null) found.push('a closed record wakes up');
     }
   } else
-    events(state, (label, from, sent, own) => {
+    events(decide, state, (label, from, sent, own) => {
       let next = { ...from, w: { ...from.w, _disturbed: true, changedAt: from.now } };
       for (const event of sent) next = send(next, event);
       push(label, next, own);
@@ -1064,7 +1106,7 @@ function dull(w, now) {
 }
 
 /** What the owner, Docket, the worker and the provider do by themselves. */
-function events(state, deliver) {
+function events(decide, state, deliver) {
   const { w } = state;
   const change = (fields) => ({ ...state, w: { ...w, ...fields } });
   const live = w.claimed && w.custody && !isOver(w) && w.srv !== 'ending';
@@ -1113,13 +1155,16 @@ function events(state, deliver) {
   if (w.trouble > 0 && w.srv === 'parked' && w.run === 'parked' && w.want === 'park')
     deliver('Docket gives the parked run up', change({ trouble, run: 'over' }), []);
   if (live && w.want === 'run' && w.parks > 0) {
-    const none = !w.launch; // a park while no run exists counts as an end
+    // A park while no run exists counts as an end. While a launch has no good answer, the runner
+    // knows of no run, so a park and an end are both right: the record says which one it is.
+    const event = want('park', 'owner', OWNER_STOP);
+    const reads = () => decide.decideBox(state.rec, event, state.now).record.want === 'end';
+    const none = !w.launch || (!w._runKnown && reads());
     const stop = { parks: w.parks - 1, want: none ? 'end' : 'park', stopped: none };
+    if (none) Object.assign(stop, again);
     if (none && !w.endSent) stop._asked = OWNER_STOP;
-    // While a launch has no good answer, the runner knows of no run: either reading is right.
-    stop._mayEnd = !none && !w._runKnown;
     // The function may just have given up by itself, which starts the tries again.
-    if (spent(w._fin) && !w._fin.self)
+    if (!stop._fin && spent(w._fin) && !w._fin.self)
       stop._fin = {
         ...w._fin,
         n: 0,
@@ -1127,9 +1172,7 @@ function events(state, deliver) {
         self: true,
         flying: state.step?.kind === 'finish',
       };
-    deliver('the owner stops it', change({ ...stop, _reason: OWNER_STOP }), [
-      want('park', 'owner', OWNER_STOP),
-    ]);
+    deliver('the owner stops it', change({ ...stop, _reason: OWNER_STOP }), [event]);
   }
   // A cancel also replaces an end that the function or Docket set.
   const open = w.want !== 'end' || (!w.stopped && !w.endSent && w.finished !== 'known');
@@ -1145,8 +1188,7 @@ function events(state, deliver) {
     };
     // An owner stop may have become an end already (without a run, or after the function gave
     // up), and the first one stays.
-    const stays =
-      w.want === 'park' && (w._fin?.self || w._mayEnd || !['open', 'parked'].includes(w.run));
+    const stays = w.want === 'park' && (w._fin?.self || !['open', 'parked'].includes(w.run));
     if (!w.endSent && !stays) cancel._asked = CANCELED;
     deliver('the ticket is canceled', change(cancel), [want('end', 'ticket', CANCELED)]);
     if (w.run === 'open' && w.want !== 'end') {
