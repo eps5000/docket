@@ -218,11 +218,10 @@ export const EPIC_HEADLINE_WORDS = {
     detail: "You'll get a new review when they're done.",
   },
   accepted: {
-    verdict: 'needs_you',
-    verdict_word: 'Needs you',
-    text: 'Accepted. Press Update to put it live.',
-    detail: 'Production still runs the version from Dec 11.',
-    action: 'Open Update',
+    verdict: 'done',
+    verdict_word: 'Done',
+    text: 'You accepted it. The work is finished.',
+    detail: '',
   },
   goahead: {
     verdict: 'needs_you',
@@ -240,8 +239,8 @@ export const EPIC_HEADLINE_WORDS = {
   golive: {
     verdict: 'agents_on_it',
     verdict_word: 'Agents on it',
-    text: 'Going live now.',
-    detail: 'Docket is checking that production works.',
+    text: 'Agents are finishing the release.',
+    detail: 'They are completing the review environment checks.',
   },
   failed: {
     verdict: 'stuck',
@@ -502,17 +501,8 @@ export function epicHeadlineWords(state: EpicHeadlineState, v: EpicHeadlineValue
     }
     case 'accepted':
       return base(
-        v.acceptedInReview
-          ? v.projectBuildsDocket
-            ? prototype.text
-            : 'Accepted. Update production to put it live.'
-          : 'Built and checked. Update production to put it live.',
-        v.projectBuildsDocket
-          ? day(v.productionAt)
-            ? `Production still runs the version from ${day(v.productionAt)}.`
-            : ''
-          : `Do this where you release ${v.projectName}. Docket can't do it for you.`,
-        v.projectBuildsDocket ? 'Open Update' : undefined,
+        v.acceptedInReview ? prototype.text : 'Built and checked. The work is finished.',
+        '',
       );
     case 'goahead':
       return base(

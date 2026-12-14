@@ -92,7 +92,7 @@ function releaseQuestion(item: string, suffix: string, other?: string): string {
     JSON.stringify([
       {
         kind: 'release_review',
-        target: 'production_smoke',
+        target: 'production',
         text: 'Release it.',
         source: 'declared',
       },
@@ -167,7 +167,7 @@ function approvePlanningSet(id: string, suffix: string): void {
 }
 
 describe('DKT-538 record-specific headline values', () => {
-  it('keeps Update only for the project that builds Docket, independent of repo case', () => {
+  it('shows finished work without an Update action for the project that builds Docket', () => {
     const now = d.clock.now().toISOString();
     for (const repo of ['EPS5000/DOCKET', 'eps5000/docket']) {
       d.sql
@@ -177,11 +177,12 @@ describe('DKT-538 record-specific headline values', () => {
         .run('AC', repo, 'warn', now, now);
       const id = epic('Own release');
       forceStatus(d, ticket(id), 'done');
-      forceStatus(d, id, 'progress');
+      forceStatus(d, id, 'done');
       expect(headline(id)).toMatchObject({
         state: 'accepted',
-        action: { label: 'Open Update', href: '/settings' },
+        text: 'Built and checked. The work is finished.',
       });
+      expect(headline(id).action).toBeUndefined();
     }
   });
 
@@ -195,17 +196,14 @@ describe('DKT-538 record-specific headline values', () => {
         'INSERT INTO project_git (project_key, github_repo, branch_rule, created_at, updated_at) VALUES (?,?,?,?,?)',
       )
       .run('AC', 'example/orchid', 'warn', now, now);
-    for (const [project, name] of [
-      ['AC', 'Orchid'],
-      ['BX', 'Cobalt'],
-    ] as const) {
+    for (const project of ['AC', 'BX'] as const) {
       const id = epic('Release', project);
       forceStatus(d, ticket(id), 'done');
-      forceStatus(d, id, 'progress');
+      forceStatus(d, id, 'done');
       expect(headline(id)).toMatchObject({
         state: 'accepted',
-        text: 'Built and checked. Update production to put it live.',
-        detail: `Do this where you release ${name}. Docket can't do it for you.`,
+        text: 'Built and checked. The work is finished.',
+        detail: '',
       });
       expect(headline(id).action).toBeUndefined();
       if (project === 'AC') {
@@ -307,17 +305,14 @@ describe('DKT-538 record-specific headline values', () => {
     expect(headline(id).state).not.toBe('tickets');
   });
 
-  it('uses the workflow release phase after an approved review', () => {
-    for (const [promotion, expected] of [
-      ['running', 'golive'],
-      ['failed', 'failed'],
-    ] as const) {
+  it('keeps the finished headline after a detached deploy starts or fails', () => {
+    for (const promotion of ['running', 'failed'] as const) {
       const id = epic(`${promotion} production`);
       forceStatus(d, ticket(id), 'done');
       d.write(d.agent('codex', { label: `fixture-${promotion}` }), (w, s) =>
         s.runs.claim(w, { id, agent_label: `fixture-${promotion}` }),
       );
-      forceStatus(d, id, 'progress');
+      forceStatus(d, id, 'done');
       const decision = approvedReview(id, promotion);
       const now = d.clock.now().toISOString();
       d.sql
@@ -325,7 +320,8 @@ describe('DKT-538 record-specific headline values', () => {
           'INSERT INTO release_promotions (id,epic_id,project_key,accept_decision_id,state,created_at,updated_at) VALUES (?,?,?,?,?,?,?)',
         )
         .run(`pro_${promotion}`, id, 'AC', decision, promotion, now, now);
-      expect(headline(id).state).toBe(expected);
+      expect(headline(id).state).toBe('accepted');
+      expect(headline(id).verdict).toBe('done');
     }
   });
 
@@ -436,7 +432,7 @@ describe('DKT-538 record-specific headline values', () => {
     });
   });
 
-  it('shows Update with a parked lead, while an open release question stays goahead', () => {
+  it('does not create an Update action while a legacy release question stays goahead', () => {
     const id = epic('Owner update');
     forceStatus(d, ticket(id), 'done');
     forceStatus(d, id, 'progress');
@@ -444,12 +440,12 @@ describe('DKT-538 record-specific headline values', () => {
       s.runs.claim(w, { id, agent_label: 'fixture-lead' }),
     ).run_id;
     d.sql.prepare("UPDATE runs SET state = 'parked' WHERE id = ?").run(run);
-    expect(headline(id).state).toBe('accepted');
+    expect(headline(id).action?.label).not.toBe('Open Update');
     releaseQuestion(id, 'owner_update');
     expect(headline(id).state).toBe('goahead');
   });
 
-  it('keeps a workflow production Update due with canceled bugs and a quiet lead', () => {
+  it('does not turn canceled bugs and a quiet lead into an Update ask', () => {
     const id = epic('Owner Update with canceled findings');
     forceStatus(d, ticket(id), 'done');
     const now = d.clock.now().toISOString();
@@ -467,10 +463,8 @@ describe('DKT-538 record-specific headline values', () => {
     d.sql
       .prepare('UPDATE runs SET last_signal_at = ?, lease_expires_at = ? WHERE id = ?')
       .run(stale, stale, run);
-    expect(headline(id)).toMatchObject({
-      state: 'accepted',
-      text: 'Built and checked. Update production to put it live.',
-    });
+    expect(headline(id).verdict).not.toBe('needs_you');
+    expect(headline(id).action?.label).not.toBe('Open Update');
   });
 
   it.each([
@@ -979,14 +973,15 @@ describe('DKT-538 record-specific headline values', () => {
   it.each([
     ['North', 2],
     ['South', 4],
-  ] as const)('uses %s own closed date and count', (name, count) => {
+  ] as const)('shows %s as finished without a production date', (name, count) => {
     const id = epic(name);
     for (let i = 0; i < count; i++) forceStatus(d, ticket(id), 'done');
     forceStatus(d, id, 'done');
     const result = headline(id);
-    expect(result.state).toBe('done');
+    expect(result.state).toBe('accepted');
     expect(result.text).not.toContain('Dec 11');
-    expect(result.detail).toBe(`All ${count} tickets finished.`);
+    expect(result.text).toBe('Built and checked. The work is finished.');
+    expect(result.detail).toBe('');
   });
 
   it('does not call unfinished work built when an upstream epic needs an answer', () => {
@@ -1024,7 +1019,7 @@ describe('DKT-538 record-specific headline values', () => {
     expect(headline(pinned).state).toBe('hand');
   });
 
-  it('shows the production update when finished tickets wait for the owner', () => {
+  it('shows finished work without an Update action', () => {
     const now = d.clock.now().toISOString();
     d.sql
       .prepare(
@@ -1037,12 +1032,12 @@ describe('DKT-538 record-specific headline values', () => {
       s.runs.claim(w, { id: child, agent_label: 'fixture-builder' }),
     );
     forceStatus(d, child, 'done');
-    forceStatus(d, id, 'progress');
+    forceStatus(d, id, 'done');
     d.sql.prepare("UPDATE runs SET state = 'finished' WHERE item_id = ?").run(id);
     const result = headline(id);
     expect(result.state).toBe('accepted');
-    expect(result.text).toBe('Built and checked. Update production to put it live.');
-    expect(result.action?.href).toBe('/settings');
+    expect(result.text).toBe('Built and checked. The work is finished.');
+    expect(result.action).toBeUndefined();
   });
 
   it('shows a quiet holder from its actual last signal', () => {
@@ -1080,6 +1075,8 @@ describe('DKT-538 record-specific headline values', () => {
 // This table exercises the reader's record paths, never classifyEpic's signal input.
 // The three exceptions are deliberate: a new rule group member without a record case fails.
 const recordExceptions = {
+  failed:
+    'A failed detached production update is reported separately and cannot reopen the finished epic.',
   pick: 'Only the epic page can decide it because only the successor check sees live sessions.',
   probs: 'The server keeps the sentence building and shows problems in header counts.',
   later: 'The server keeps the sentence building and shows later steps in header counts.',
@@ -1100,16 +1097,6 @@ function askEpic(id: string, suffix: string, text = 'Which route?', form?: objec
     )
     .run(question, id, text, 'fixture', form ? JSON.stringify(form) : null, now, now);
   return question;
-}
-
-function promotionRecord(id: string, suffix: string, state: 'running' | 'failed'): void {
-  const decision = approvedReview(id, suffix);
-  const now = d.clock.now().toISOString();
-  d.sql
-    .prepare(
-      'INSERT INTO release_promotions (id,epic_id,project_key,accept_decision_id,state,created_at,updated_at) VALUES (?,?,?,?,?,?,?)',
-    )
-    .run(`pro_${suffix}`, id, 'AC', decision, state, now, now);
 }
 
 function recordScenario(state: (typeof RULE_GROUPS)[number][number]): string {
@@ -1161,7 +1148,7 @@ function recordScenario(state: (typeof RULE_GROUPS)[number][number]): string {
       return id;
     case 'accepted':
       forceStatus(d, ticket(id), 'done');
-      forceStatus(d, id, 'progress');
+      forceStatus(d, id, 'done');
       return id;
     case 'goahead':
       forceStatus(d, ticket(id), 'done');
@@ -1173,13 +1160,21 @@ function recordScenario(state: (typeof RULE_GROUPS)[number][number]): string {
       link(upstream, id, 'table_gf215');
       return id;
     }
-    case 'failed':
-    case 'golive':
+    case 'golive': {
       forceStatus(d, ticket(id), 'done');
       holdEpic(id, state);
       forceStatus(d, id, 'progress');
-      promotionRecord(id, `table_${state}`, state === 'failed' ? 'failed' : 'running');
+      const question = releaseQuestion(id, `table_${state}`);
+      d.sql
+        .prepare('UPDATE questions SET answer = ?, answer_choice = ?, answered_at = ? WHERE id = ?')
+        .run(
+          'Release now',
+          JSON.stringify({ option: 'Release now', recommended: true, note: null }),
+          now,
+          question,
+        );
       return id;
+    }
     case 'cancelled': {
       const upstream = epic('Record canceled blocker');
       forceStatus(d, upstream, 'canceled');
@@ -1342,7 +1337,7 @@ function recordScenario(state: (typeof RULE_GROUPS)[number][number]): string {
 
 describe('DKT-583 record reachability of every headline rule', () => {
   it('keeps only the three documented non-record states', () => {
-    expect(Object.keys(recordExceptions).sort()).toEqual(['later', 'pick', 'probs']);
+    expect(Object.keys(recordExceptions).sort()).toEqual(['failed', 'later', 'pick', 'probs']);
   });
 
   it.each(RULE_GROUPS.flat())('%s comes from records or has a fixed exception', (state) => {

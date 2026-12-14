@@ -12,7 +12,7 @@ type State = (typeof EPIC_HEADLINE_STATES)[number];
 export const RULE_GROUPS = [
   ['done', 'canceled'],
   ['projpause'],
-  ['pick', 'many', 'approve', 'planq', 'gaps', 'tq', 'review', 'stale', 'accepted', 'goahead'],
+  ['pick', 'many', 'approve', 'planq', 'gaps', 'tq', 'review', 'stale', 'goahead'],
   ['gf215'],
   ['failed', 'cancelled', 'loop'],
   ['nobody'],
@@ -30,6 +30,7 @@ export const RULE_GROUPS = [
     'probs',
     'later',
   ],
+  ['accepted'],
   ['ready', 'hand', 'idea'],
 ] as const satisfies readonly (readonly State[])[];
 

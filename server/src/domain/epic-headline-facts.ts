@@ -331,9 +331,9 @@ export function readHeadlineFacts(
     if (unfinishedSources.has(question.epic_id)) continue;
     let release = false;
     try {
-      release = (JSON.parse(question.owner_steps ?? '[]') as { kind?: string }[]).some(
-        (step) => step.kind === 'release_review',
-      );
+      release = (
+        JSON.parse(question.owner_steps ?? '[]') as { kind?: string; target?: string }[]
+      ).some((step) => step.kind === 'release_review' && step.target !== 'production_smoke');
     } catch {
       /* invalid old steps cannot prove a release question */
     }
