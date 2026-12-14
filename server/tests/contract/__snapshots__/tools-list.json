@@ -5889,7 +5889,7 @@
   },
   {
     "name": "list_shared_parts",
-    "description": "List a project's shared parts and in-flight declarations (Ready, In progress or Review). Planning declarations are on their tickets. Includes paths, single-writer status and leases. Read-only.",
+    "description": "List shared part names and live declarations/leases. For large registries pass full: true for paths, flags and notes. Read-only.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -5898,6 +5898,10 @@
           "pattern": "^[A-Z]{2,5}$"
         },
         "include_archived": {
+          "default": false,
+          "type": "boolean"
+        },
+        "full": {
           "default": false,
           "type": "boolean"
         },

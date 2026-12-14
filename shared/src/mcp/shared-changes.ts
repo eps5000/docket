@@ -509,6 +509,8 @@ export const declareSharedChangesOutput = mutationOutput({
 export const listSharedPartsInput = readInput({
   project: projectKey,
   include_archived: z.boolean().default(false),
+  /** Large text replies list inactive part names only unless full detail is requested. */
+  full: z.boolean().default(false),
 });
 export const sharedPartRowSchema = sharedPartSchema.extend({
   /** Items in flight (Ready, In progress, Review) that declared a change to it. */
@@ -516,9 +518,12 @@ export const sharedPartRowSchema = sharedPartSchema.extend({
   lease: leaseRefSchema.nullable(),
 });
 export type SharedPartRow = z.infer<typeof sharedPartRowSchema>;
+/** A large registry returns keys for idle parts; full: true restores complete rows. */
+export const sharedPartNameSchema = z.object({ key: z.string() });
+export type SharedPartName = z.infer<typeof sharedPartNameSchema>;
 export const listSharedPartsOutput = readOutput({
   project: z.string(),
-  parts: z.array(sharedPartRowSchema),
+  parts: z.array(z.union([sharedPartRowSchema, sharedPartNameSchema])),
 });
 
 // ---- take_lease / release_lease ----

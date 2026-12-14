@@ -2452,17 +2452,23 @@ export function createSharedChangesService(deps: ServiceDeps): SharedChangesServ
           declarationsByKey.set(key, list);
         }
       }
+      const parts = rows.map((row) =>
+        partForAgent(
+          row,
+          leaseByKey.get(row.key),
+          (declarationsByKey.get(row.key) ?? [])
+            .filter(({ project }) => project === row.project_key || isGlobalTarget(row.key))
+            .map(({ change }) => change),
+        ),
+      );
+      const namesOnlyWhenIdle = !input.full && parts.length > 100;
       return {
         project: input.project,
-        parts: rows.map((row) =>
-          partForAgent(
-            row,
-            leaseByKey.get(row.key),
-            (declarationsByKey.get(row.key) ?? [])
-              .filter(({ project }) => project === row.project_key || isGlobalTarget(row.key))
-              .map(({ change }) => change),
-          ),
-        ),
+        parts: namesOnlyWhenIdle
+          ? parts.map((part) =>
+              part.lease !== null || part.in_flight.length > 0 ? part : { key: part.key },
+            )
+          : parts,
       };
     },
 

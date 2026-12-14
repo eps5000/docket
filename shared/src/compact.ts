@@ -2168,11 +2168,18 @@ const RENDERERS: { [N in ToolName]: Renderer<N> } = {
   },
   // A line per part, then its in-flight declarations indented under it.
   list_shared_parts: (r, _a, now) => {
+    const namesOnlyWhenIdle = r.parts.some((part) => !('kind' in part));
     const lines = [
       s('list_shared_parts', { project: r.project, count: r.parts.length }),
       'Declarations shown: in flight (Ready, In progress or Review); Planning declarations are on their tickets.',
     ];
+    if (namesOnlyWhenIdle)
+      lines.push('Inactive parts show names only; pass full: true for paths, flags and notes.');
     for (const p of r.parts) {
+      if (!('kind' in p)) {
+        lines.push(`- ${p.key}`);
+        continue;
+      }
       lines.push(
         `- ${join([
           p.key,
