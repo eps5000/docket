@@ -737,6 +737,9 @@ export function runDispatcherPass(write: WritePath, config: Config): DispatchPla
 export function readWorkers(db: Db, config: Config, now: string, project?: string) {
   const state = dispatchState(db, config, now);
   const plan = planDispatch(state);
+  const orcaProjects = new Set(
+    state.projects.filter((p) => p.started_by === 'orca').map((p) => p.key),
+  );
   const sql = db.sqlite;
   const costs = workerCosts(db, now);
   const occupied = new Map<string, number>();
@@ -913,7 +916,10 @@ export function readWorkers(db: Db, config: Config, now: string, project?: strin
       agent: d.agent,
       model: d.model,
       state: d.state,
-      reason: d.reason,
+      reason:
+        d.state === 'queued' && orcaProjects.has(d.project_key)
+          ? 'Orca starts workers for this project'
+          : d.reason,
       elapsed_ms: Math.max(0, Date.parse(d.ended_at ?? now) - Date.parse(d.created_at)),
       last_output: d.last_output,
       last_output_at: d.last_output_at,
@@ -935,8 +941,9 @@ export function readWorkers(db: Db, config: Config, now: string, project?: strin
         project: d.project_key,
         epic: d.epic_id,
         role: d.role,
-        reason:
-          d.requested_by === 'producer'
+        reason: orcaProjects.has(d.project_key)
+          ? 'Orca starts workers for this project'
+          : d.requested_by === 'producer'
             ? d.reason
             : (cap ??
               (d.reason === 'Runner not connected'

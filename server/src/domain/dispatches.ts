@@ -299,7 +299,8 @@ export const dispatchesService = {
       LEFT JOIN worker_settings s ON s.project_key = d.project_key
       LEFT JOIN items i ON i.id = d.item_id
       LEFT JOIN worker_epic_holds h ON h.item_id = CASE WHEN i.type = 'Epic' THEN i.id ELSE i.epic_id END
-      WHERE d.state = 'queued' AND d.requested_by != 'producer' AND COALESCE(s.held,0) = 0 AND COALESCE(h.held,0) = 0
+      WHERE d.state = 'queued' AND d.requested_by != 'producer' AND s.started_by = 'docket'
+        AND COALESCE(s.held,0) = 0 AND COALESCE(h.held,0) = 0
       ORDER BY d.created_at, d.id`,
       )
       .all() as Dispatch[];
@@ -344,6 +345,13 @@ export const dispatchesService = {
         'This dispatch was claimed by another runner or is no longer queued.',
       );
     }
+    // A wait response may predate the owner switching this project back to Orca.
+    // Check at claim time in the same write transaction; existing workers still replay.
+    const starter = w.db.sqlite
+      .prepare('SELECT started_by FROM worker_settings WHERE project_key = ?')
+      .get(before.project_key) as { started_by: string } | undefined;
+    if (starter?.started_by !== 'docket')
+      throw new ToolError('conflict', 'Orca starts workers for this project.');
     const held = w.db.sqlite
       .prepare(
         `SELECT 1 FROM worker_settings s

@@ -69,52 +69,107 @@ function seedLost(restarts = 0) {
 }
 
 describe('DKT-455 cutover', () => {
-  it.each([false, true])('withholds a queued %s takeover after switch-back, but leaves its ticket claimable', (takeover) => {
-    if (takeover) seedLost();
+  it('allows an Orca claim while a Docket dispatch remains queued', () => {
     sql().prepare("UPDATE worker_settings SET started_by='docket' WHERE project_key='RCP'").run();
     pass();
     const queued = rows().at(-1)!;
-    expect(queued.state).toBe('queued');
-    const staleWait = dispatchesService.wait(read()).dispatch;
-    expect(staleWait?.id).toBe(queued.id);
     sql().prepare("UPDATE worker_settings SET started_by='orca' WHERE project_key='RCP'").run();
-    expect(dispatchesService.wait(read()).dispatch).toBeNull();
-    expect(() => server.runtime.write.run(
-      {actor:SYSTEM_ACTOR,operation:'test.stale-claim',args:{}},
-      (w) => dispatchesService.claim(w, queued.id, 'runner', 'stale-wait', 'host-secret'),
-    )).toThrow('Orca starts workers for this project');
-    expect(sql().prepare('SELECT state FROM dispatches WHERE id=?').get(queued.id)).toEqual({state:'queued'});
-    expect(readWorkers(server.runtime.db, server.runtime.config, now(), 'RCP').waiting).toContainEqual(
-      expect.objectContaining({item_id:'RCP-2',reason:'Orca starts workers for this project'}),
-    );
-    expect(server.runtime.services.search.searchItems(read(),{project:'RCP',filter:'ready_to_start'}).items.map((item)=>item.id)).toContain('RCP-2');
-    expect(pass().starts).toEqual([]);
-    sql().prepare("UPDATE worker_settings SET started_by='docket' WHERE project_key='RCP'").run();
-    expect(dispatchesService.wait(read()).dispatch?.id).toBe(queued.id);
-    expect(server.runtime.write.run(
-      {actor:SYSTEM_ACTOR,operation:'test.reenabled-claim',args:{}},
-      (w) => dispatchesService.claim(w, queued.id, 'runner', 'new-wait', 'host-secret'),
-    ).result.dispatch.state).toBe('starting');
+    const claim = server.runtime.write.run(
+      {
+        actor: { kind: 'agent', client: 'codex', label: 'orca-worker' },
+        operation: 'test.orca-claim',
+        args: {},
+      },
+      (w) => server.runtime.services.runs.claim(w, { id: 'RCP-2', agent_label: 'orca-worker' }),
+    ).result;
+    expect(claim.run_id).toMatch(/^run_/);
+    expect(sql().prepare('SELECT state FROM dispatches WHERE id=?').get(queued.id)).toEqual({
+      state: 'queued',
+    });
   });
+
+  it.each([false, true])(
+    'withholds a queued %s takeover after switch-back, but leaves its ticket claimable',
+    (takeover) => {
+      if (takeover) seedLost();
+      sql().prepare("UPDATE worker_settings SET started_by='docket' WHERE project_key='RCP'").run();
+      pass();
+      const queued = rows().at(-1)!;
+      expect(queued.state).toBe('queued');
+      const staleWait = dispatchesService.wait(read()).dispatch;
+      expect(staleWait?.id).toBe(queued.id);
+      sql().prepare("UPDATE worker_settings SET started_by='orca' WHERE project_key='RCP'").run();
+      expect(dispatchesService.wait(read()).dispatch).toBeNull();
+      expect(() =>
+        server.runtime.write.run(
+          { actor: SYSTEM_ACTOR, operation: 'test.stale-claim', args: {} },
+          (w) => dispatchesService.claim(w, queued.id, 'runner', 'stale-wait', 'host-secret'),
+        ),
+      ).toThrow('Orca starts workers for this project');
+      expect(sql().prepare('SELECT state FROM dispatches WHERE id=?').get(queued.id)).toEqual({
+        state: 'queued',
+      });
+      expect(
+        readWorkers(server.runtime.db, server.runtime.config, now(), 'RCP').waiting,
+      ).toContainEqual(
+        expect.objectContaining({
+          item_id: 'RCP-2',
+          reason: 'Orca starts workers for this project',
+        }),
+      );
+      expect(
+        server.runtime.services.search
+          .searchItems(read(), {
+            project: 'RCP',
+            filter: 'ready_to_start',
+            include_archived: false,
+            limit: 50,
+          })
+          .items.map((item) => item.id),
+      ).toContain('RCP-2');
+      expect(pass().starts).toEqual([]);
+      sql().prepare("UPDATE worker_settings SET started_by='docket' WHERE project_key='RCP'").run();
+      expect(dispatchesService.wait(read()).dispatch?.id).toBe(queued.id);
+      expect(
+        server.runtime.write.run(
+          { actor: SYSTEM_ACTOR, operation: 'test.reenabled-claim', args: {} },
+          (w) => dispatchesService.claim(w, queued.id, 'runner', 'new-wait', 'host-secret'),
+        ).result.dispatch.state,
+      ).toBe('starting');
+    },
+  );
 
   it('lets a previously started or parked Docket worker continue after switch-back', () => {
     sql().prepare("UPDATE worker_settings SET started_by='docket' WHERE project_key='RCP'").run();
     pass();
-    const id=rows().at(-1)!.id;
-    const claim=server.runtime.write.run(
-      {actor:SYSTEM_ACTOR,operation:'test.claim-before-switch',args:{}},
-      (w)=>dispatchesService.claim(w,id,'runner','first','host-secret'),
+    const id = rows().at(-1)!.id;
+    const claim = server.runtime.write.run(
+      { actor: SYSTEM_ACTOR, operation: 'test.claim-before-switch', args: {} },
+      (w) => dispatchesService.claim(w, id, 'runner', 'first', 'host-secret'),
     ).result;
-    const token=claim.lease_token;
+    const token = claim.lease_token;
     sql().prepare("UPDATE worker_settings SET started_by='orca' WHERE project_key='RCP'").run();
-    expect(server.runtime.write.run(
-      {actor:SYSTEM_ACTOR,operation:'test.replay-after-switch',args:{}},
-      (w)=>dispatchesService.claim(w,id,'runner','first','host-secret'),
-    ).result.dispatch.state).toBe('starting');
-    server.runtime.write.run({actor:SYSTEM_ACTOR,operation:'test.work-after-switch',args:{}},(w)=>dispatchesService.state(w,id,token,'working'));
-    server.runtime.write.run({actor:SYSTEM_ACTOR,operation:'test.park-after-switch',args:{}},(w)=>dispatchesService.state(w,id,token,'parked'));
-    server.runtime.write.run({actor:SYSTEM_ACTOR,operation:'test.wake-after-switch',args:{}},(w)=>dispatchesService.state(w,id,token,'starting'));
-    expect(sql().prepare('SELECT state FROM dispatches WHERE id=?').get(id)).toEqual({state:'starting'});
+    expect(
+      server.runtime.write.run(
+        { actor: SYSTEM_ACTOR, operation: 'test.replay-after-switch', args: {} },
+        (w) => dispatchesService.claim(w, id, 'runner', 'first', 'host-secret'),
+      ).result.dispatch.state,
+    ).toBe('starting');
+    server.runtime.write.run(
+      { actor: SYSTEM_ACTOR, operation: 'test.work-after-switch', args: {} },
+      (w) => dispatchesService.state(w, id, token, 'working'),
+    );
+    server.runtime.write.run(
+      { actor: SYSTEM_ACTOR, operation: 'test.park-after-switch', args: {} },
+      (w) => dispatchesService.state(w, id, token, 'parked'),
+    );
+    server.runtime.write.run(
+      { actor: SYSTEM_ACTOR, operation: 'test.wake-after-switch', args: {} },
+      (w) => dispatchesService.state(w, id, token, 'starting'),
+    );
+    expect(sql().prepare('SELECT state FROM dispatches WHERE id=?').get(id)).toEqual({
+      state: 'starting',
+    });
   });
   it('preserves an open Orca run and dispatches only unclaimed Ready work; switching back stops new starts', () => {
     insertItem(server.runtime.db, { id: 'RCP-3', status: 'ready' });
