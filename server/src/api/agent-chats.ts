@@ -169,6 +169,15 @@ export function agentChatsRoutes(app: Hono, runtime: Runtime): void {
       );
     }),
   );
+  app.post('/agent/chats/turns/:id/renew', (c) =>
+    handle(runtime, c, async () => {
+      const turnId = id.parse(c.req.param('id'));
+      const token = lease(c);
+      return write(runtime, 'agent.chats.renew', { id: turnId }, (w) =>
+        runtime.services.chatTurns.renew(w, turnId, token),
+      );
+    }),
+  );
   app.post('/agent/chats/turns/:id/output', (c) =>
     handle(runtime, c, async () => {
       const turnId = id.parse(c.req.param('id'));

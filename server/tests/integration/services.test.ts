@@ -159,6 +159,7 @@ describe('the service stubs', () => {
       'wait',
       'claim',
       'session',
+      'renew',
       'output',
       'finish',
       'retry',
