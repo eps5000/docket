@@ -843,13 +843,24 @@ export function createPacketsService(deps: ServiceDeps): PacketsService {
       // "Ready for you": every open packet in a live project, oldest first.
       const queueRows = db.sqlite
         .prepare(
-          `SELECT p.item_id, i.title, p.round, p.estimate FROM packets p
+          `SELECT p.item_id, i.title, i.type, p.round, p.estimate FROM packets p
            JOIN items i ON i.id = p.item_id JOIN projects pr ON pr.key = i.project_key
            WHERE p.state = 'open' AND pr.deleted_at IS NULL
            ORDER BY p.created_at, p.item_id`,
         )
-        .all() as { item_id: string; title: string; round: number; estimate: string | null }[];
-      const open = openPackets(db, [...new Set([...queueRows.map((q) => q.item_id), item.id])]);
+        .all() as {
+        item_id: string;
+        title: string;
+        type: string;
+        round: number;
+        estimate: string | null;
+      }[];
+      const ownerQueue = queueRows.filter(
+        (q) =>
+          q.type !== 'Epic' ||
+          evaluate(db, q.item_id, r.now, { config: deps.config }).next_owner === 'owner',
+      );
+      const open = openPackets(db, [...new Set([...ownerQueue.map((q) => q.item_id), item.id])]);
 
       const decisions = decisionsOf(db, packet.id);
       const byHr = new Map(decisions.map((d) => [d.hr_item_id, d]));
@@ -901,7 +912,7 @@ export function createPacketsService(deps: ServiceDeps): PacketsService {
       return {
         item: summaryOf({ db, windows: windows(), now: r.now, index }, item.id),
         release_engine: releaseEngine,
-        queue: queueRows.map((q) => ({
+        queue: ownerQueue.map((q) => ({
           item_id: q.item_id,
           title: q.title,
           round: q.round,
