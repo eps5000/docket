@@ -1,11 +1,11 @@
 ALTER TABLE `hr_items` ADD COLUMN `move_proposal` text;--> statement-breakpoint
 CREATE TABLE `review_item_transfers` (
   `id` text PRIMARY KEY NOT NULL,
-  `source_hr_item_id` text NOT NULL REFERENCES `hr_items`(`id`),
-  `source_item_id` text NOT NULL REFERENCES `items`(`id`),
-  `source_decision_id` text REFERENCES `review_decisions`(`id`),
-  `destination_item_id` text NOT NULL REFERENCES `items`(`id`),
-  `destination_hr_item_id` text NOT NULL REFERENCES `hr_items`(`id`),
+  `source_hr_item_id` text NOT NULL REFERENCES `hr_items`(`id`) ON DELETE CASCADE,
+  `source_item_id` text NOT NULL REFERENCES `items`(`id`) ON DELETE CASCADE,
+  `source_decision_id` text REFERENCES `review_decisions`(`id`) ON DELETE SET NULL,
+  `destination_item_id` text NOT NULL REFERENCES `items`(`id`) ON DELETE CASCADE,
+  `destination_hr_item_id` text NOT NULL REFERENCES `hr_items`(`id`) ON DELETE CASCADE,
   `reason` text NOT NULL,
   `moved_by` text NOT NULL,
   `moved_at` text NOT NULL,

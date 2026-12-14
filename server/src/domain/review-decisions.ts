@@ -141,7 +141,9 @@ export function createReviewDecisionsService(deps: ServiceDeps): ReviewDecisions
           !releaseTicketOf(w.db, parent.id)
           ? parent.id
           : null
-        : parent.epic_id;
+        : opts.type === 'Implementation' && opts.status === 'inbox' && !!opts.carry
+          ? null // A moved review is separate later work, never a new gate on the source epic.
+          : parent.epic_id;
     j.add(
       w.insert('items', {
         id,
@@ -267,8 +269,14 @@ export function createReviewDecisionsService(deps: ServiceDeps): ReviewDecisions
     const existing = hrRows(w.db, target.id);
     let hrId = move.destination.covered_by_hr_item_id;
     if (hrId) {
-      if (!existing.some((row) => row.id === hrId))
+      const covered = existing.find((row) => row.id === hrId);
+      if (!covered)
         throw new ToolError('validation', `${hrId} is not a review item on ${target.id}.`);
+      if (covered.state === 'deferred')
+        throw new ToolError(
+          'validation',
+          `${hrId} on ${target.id} is deferred or moved, so it cannot already cover this work. Choose an undecided or approved review item.`,
+        );
     } else {
       if (target.status === 'done')
         throw new ToolError(

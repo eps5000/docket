@@ -29,14 +29,18 @@ function movedPair(keepSourceOpen = false) {
     const at = d.server.runtime.clock().toISOString();
     seedFreshGithubSource(d.server.runtime.db, at);
     d.sql
-      .prepare(`INSERT INTO github_prs
+      .prepare(
+        `INSERT INTO github_prs
         (id, repo, number, title, head_branch, state, ci, opened_at, remote_updated_at, created_at, updated_at)
-        VALUES ('example/repo#550', 'example/repo', 550, 'Later review', 'test', 'open', 'passed', ?, ?, ?, ?) `)
+        VALUES ('example/repo#550', 'example/repo', 550, 'Later review', 'test', 'open', 'passed', ?, ?, ?, ?) `,
+      )
       .run(at, at, at, at);
     d.sql
-      .prepare(`INSERT INTO github_pr_links
+      .prepare(
+        `INSERT INTO github_pr_links
         (id, pr_id, item_id, kind, created_at, updated_at)
-        VALUES ('gpl_dkt550', 'example/repo#550', ?, 'primary', ?, ?) `)
+        VALUES ('gpl_dkt550', 'example/repo#550', ?, 'primary', ?, ?) `,
+      )
       .run(source.id, at, at);
   }
   d.write(OWNER_ACTOR, (w, s) =>
@@ -67,8 +71,7 @@ describe('DKT-549 a move needs named later work', () => {
     const { source, destination, destinationHr } = movedPair();
     const refusal = d.fails(
       OWNER_ACTOR,
-      (w, s) =>
-        s.humanReview.ownerRemove(w, { id: destination.id, hrId: destinationHr.id }),
+      (w, s) => s.humanReview.ownerRemove(w, { id: destination.id, hrId: destinationHr.id }),
       'conflict',
     );
     expect(refusal.message).toContain(source.id);
@@ -86,8 +89,9 @@ describe('DKT-549 a move needs named later work', () => {
     );
     expect(refusal.message).toContain(destination.id);
     expect(hrOf(d, source.id)[0]).toMatchObject({ state: 'deferred' });
-    expect(d.rows('SELECT * FROM review_item_transfers WHERE source_hr_item_id = ?', sourceHr.id))
-      .toHaveLength(1);
+    expect(
+      d.rows('SELECT * FROM review_item_transfers WHERE source_hr_item_id = ?', sourceHr.id),
+    ).toHaveLength(1);
   });
 
   it('keeps a newly created later-work ticket outside its source epic', () => {
@@ -109,8 +113,9 @@ describe('DKT-549 a move needs named later work', () => {
       }),
     );
     const created = result.created.find((item) => item.kind === 'test_ticket')!;
-    expect(d.row<{ epic_id: string | null }>('SELECT epic_id FROM items WHERE id = ?', created.id))
-      .toMatchObject({ epic_id: null });
+    expect(
+      d.row<{ epic_id: string | null }>('SELECT epic_id FROM items WHERE id = ?', created.id),
+    ).toMatchObject({ epic_id: null });
   });
 
   it('allows archiving a destination after its moved review was approved there', () => {
@@ -124,8 +129,9 @@ describe('DKT-549 a move needs named later work', () => {
         verdicts: [{ hr_item_id: h!.id, kind: 'approve' }],
       }),
     );
-    expect(() => d.write(OWNER_ACTOR, (w, s) => s.archive.archive(w, { id: destination.id })))
-      .not.toThrow();
+    expect(() =>
+      d.write(OWNER_ACTOR, (w, s) => s.archive.archive(w, { id: destination.id })),
+    ).not.toThrow();
   });
 
   it('refuses a moved or deferred review item as an existing coverage destination', () => {

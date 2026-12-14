@@ -52,6 +52,7 @@ import {
 } from './model.js';
 import type { InverseOp, WriteContext } from './write.js';
 import { applyTransitions } from './workflow/transitions.js';
+import { assertReviewDestinationHrCanRemove } from './review-transfer-guard.js';
 
 export interface HrRow {
   id: string;
@@ -242,9 +243,22 @@ function addItems(
       (r) => r.state === 'deferred' && r.text.trim() === text && !redeclared.includes(r.id),
     );
     if (deferred) {
-      ops.push(w.update('hr_items', deferred.id, { state: 'declared' }));
-      redeclared.push(deferred.id);
-      continue;
+      const transfer = w.db.sqlite
+        .prepare(
+          'SELECT destination_item_id FROM review_item_transfers WHERE source_hr_item_id = ?',
+        )
+        .get(deferred.id) as { destination_item_id: string } | undefined;
+      if (transfer && by !== 'owner')
+        throw new ToolError(
+          'review_item_protected',
+          `${deferred.id} was moved by the owner to ${transfer.destination_item_id}. The agent cannot reopen it; ask the owner to add new review work if needed.`,
+        );
+      if (!transfer) {
+        ops.push(w.update('hr_items', deferred.id, { state: 'declared' }));
+        redeclared.push(deferred.id);
+        continue;
+      }
+      // The owner's new request has the same words but a different identity.
     }
     const id = newId('hr', ms(w.now));
     position += 1;
@@ -294,6 +308,7 @@ function editText(w: WriteContext, item: ItemRow, h: HrRow, text: string, who: s
 }
 
 function removeItem(w: WriteContext, item: ItemRow, h: HrRow, who: string): number {
+  assertReviewDestinationHrCanRemove(w.db, h.id);
   if (hasHistory(w, h.id)) throw historyError(h);
   // DKT-60 FR-107: a pending move of this item has nothing left to move; the card leaves.
   const ops: InverseOp[] = pendingMovesOf(w.db, h.id).map((m) =>

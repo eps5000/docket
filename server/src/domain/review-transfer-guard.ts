@@ -9,8 +9,12 @@ export function assertReviewDestinationCanClose(
 ): void {
   const rows = db.sqlite
     .prepare(
-      `SELECT source_hr_item_id, source_item_id
-    FROM review_item_transfers WHERE destination_item_id = ?
+      `SELECT t.source_hr_item_id, t.source_item_id
+    FROM review_item_transfers t JOIN hr_items h ON h.id = t.destination_hr_item_id
+    WHERE t.destination_item_id = ? AND h.state != 'approved'
+      AND NOT (h.state = 'deferred' AND
+        (h.follow_up_item_id IS NOT NULL OR EXISTS
+          (SELECT 1 FROM review_item_transfers onward WHERE onward.source_hr_item_id = h.id)))
     ORDER BY source_item_id, source_hr_item_id`,
     )
     .all(itemId) as { source_hr_item_id: string; source_item_id: string }[];
@@ -19,5 +23,22 @@ export function assertReviewDestinationCanClose(
     'conflict',
     `Move the review work from ${rows.map((row) => `${row.source_item_id}/${row.source_hr_item_id}`).join(', ')} to a new home before you ${action} ${itemId}. The source stays closed.`,
     { details: { review_items: rows.map((row) => row.source_hr_item_id) } },
+  );
+}
+
+/** A destination review item cannot disappear while it carries another item's move. */
+export function assertReviewDestinationHrCanRemove(db: Db, hrId: string): void {
+  const row = db.sqlite
+    .prepare(
+      `SELECT t.source_hr_item_id, t.source_item_id, t.destination_item_id
+       FROM review_item_transfers t WHERE t.destination_hr_item_id = ? LIMIT 1`,
+    )
+    .get(hrId) as
+    { source_hr_item_id: string; source_item_id: string; destination_item_id: string } | undefined;
+  if (!row) return;
+  throw new ToolError(
+    'conflict',
+    `${hrId} on ${row.destination_item_id} carries moved review from ${row.source_item_id}/${row.source_hr_item_id}. Use Move to give the source review a new home before removing this item.`,
+    { details: { source_item_id: row.source_item_id, source_hr_item_id: row.source_hr_item_id } },
   );
 }

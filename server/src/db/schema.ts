@@ -897,15 +897,16 @@ export const review_item_transfers = sqliteTable(
     id: id(),
     source_hr_item_id: text('source_hr_item_id')
       .notNull()
-      .references(() => hr_items.id),
+      .references(() => hr_items.id, { onDelete: 'cascade' }),
     source_item_id: itemRef('source_item_id'),
     source_decision_id: text('source_decision_id').references(
       (): AnySQLiteColumn => review_decisions.id,
+      { onDelete: 'set null' },
     ),
     destination_item_id: itemRef('destination_item_id'),
     destination_hr_item_id: text('destination_hr_item_id')
       .notNull()
-      .references(() => hr_items.id),
+      .references(() => hr_items.id, { onDelete: 'cascade' }),
     reason: text('reason').notNull(),
     moved_by: text('moved_by').notNull(),
     moved_at: text('moved_at').notNull(),
