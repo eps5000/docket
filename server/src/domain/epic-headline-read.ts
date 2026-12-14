@@ -290,7 +290,6 @@ function localHeadline(
   if (fact.unshaped && item.status !== 'inbox' && active && !started) signals.push('unshaped');
   if (pausedOn) signals.push('paused');
   if (
-    !releaseAnswer &&
     holdingRuns.length &&
     staleRuns.length === holdingRuns.length &&
     Date.parse(fact.now) - Date.parse(staleRuns[0]!.last_signal_at) < 24 * 60 * 60_000
@@ -597,7 +596,7 @@ export function epicHeadlines(
               needsOther: !release,
             }),
           });
-        } else if (canceled || (!answered && stuck)) {
+        } else if (canceled || stuck) {
           const holder =
             canceled?.id ??
             (stuck?.headline.state === 'loop' ? stuck.id : (stuck!.headline.at_epic ?? stuck!.id));
