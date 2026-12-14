@@ -48,6 +48,7 @@ export const PROBLEM_TITLES: Record<Problem['kind'], string> = {
   wait_owner_unasked: 'Waiting on a decision nobody asked for',
   check_in_overdue: 'Check-in overdue',
   missed_pickup: 'Blocked: handoff not picked up',
+  discussion_quiet: 'A discussion went quiet',
   wait_missing_wake: 'Waiting without a clear wake',
   dispatch_custody: 'Dispatch needs a custody check',
   dispatch_resources: 'Completed dispatch has resources to reconcile',

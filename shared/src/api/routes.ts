@@ -39,6 +39,7 @@ import { sharedChangesRoutes } from './shared-changes.js';
 import { steerRoutes } from './steer.js';
 import { syncRoutes } from './sync.js';
 import { timelineRoutes } from './timeline.js';
+import { questionRoutes } from '../questions.js';
 import { updaterRoutes } from './updater.js';
 import { usageRoutes } from './usage.js';
 import { deliveryRoutes } from './delivery-metrics.js';
@@ -57,6 +58,7 @@ export const API_ROUTES = {
   ...depsRoutes,
   ...decisionsRoutes,
   ...steerRoutes,
+  ...questionRoutes,
   ...problemRoutes,
   ...planningRoutes,
   ...roadmapRoutes,

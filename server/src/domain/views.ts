@@ -168,7 +168,7 @@ import { epicReadiness, readinessOf, unshapedByEpic } from './epic-readiness.js'
 import {
   assertReleaseClear,
   epicReleaseState,
-  epicReleases,
+  epicRelease,
   releaseDetails,
   releaseHoldOf,
 } from './release.js';
@@ -3206,8 +3206,16 @@ export function createViewsService(
         };
       }
       const children = new Map<string, ItemRow[]>();
+      // Every ticket of every epic in scope, canceled and archived ones too: a
+      // ticket is always in its epic's project, and the scope holds whole projects.
+      const allChildren = new Map<string, ItemRow[]>();
       const buildChildPresent = new Set<string>();
       for (const i of s.items.values()) {
+        if (i.epic_id) {
+          const list = allChildren.get(i.epic_id);
+          if (list) list.push(i);
+          else allChildren.set(i.epic_id, [i]);
+        }
         if (i.epic_id && i.archived_at === null && i.type !== 'Epic' && i.type !== 'Release')
           buildChildPresent.add(i.epic_id);
         if (i.epic_id && i.status !== 'canceled') {
@@ -3220,9 +3228,15 @@ export function createViewsService(
       // that fact before this Work projection may use it as a cheap prefilter.
       // Done Epics are excluded; their pending-step integrity gap is recorded
       // on DKT-350 for a separate Done transition guard.
-      const releases = epicReleases(
+      const releaseByEpic = releaseDetails(
         r.db,
-        epicRows.filter((e) => e.status !== 'done' && e.status !== 'canceled').map((e) => e.id),
+        epicRows.map((e) => e.id),
+        allChildren,
+      );
+      const releases = new Map(
+        epicRows
+          .filter((e) => e.status !== 'done' && e.status !== 'canceled')
+          .map((e) => [e.id, epicRelease(releaseByEpic.get(e.id)!)]),
       );
       // Work may return hundreds of ticket cards, while its first render shows 60.
       // Later tickets get their full workflow state on the item page.
@@ -3314,10 +3328,19 @@ export function createViewsService(
           existing: new Map(
             epicRows.map((epic) => {
               const rollup = rollups ? rollupFor(rollups, epic.id) : undefined;
+              const kids = allChildren.get(epic.id) ?? [];
               return [
                 epic.id,
                 {
                   item: epic,
+                  children: kids,
+                  release: releaseByEpic.get(epic.id)!,
+                  packetByItem: new Map(
+                    [epic, ...kids].flatMap(({ id }) => {
+                      const packet = att.packets.get(id);
+                      return packet ? [[id, packet] as const] : [];
+                    }),
+                  ),
                   problems,
                   ...(rollup ? { rollup } : {}),
                   stalled: rollup?.stalled ?? stalledByEpic.get(epic.id) ?? null,
@@ -3326,7 +3349,6 @@ export function createViewsService(
                     : {}),
                   unshaped: unshaped.get(epic.id)?.length ?? 0,
                   midflight: midflight.get(epic.id)?.added.length ?? 0,
-                  // Work's children omit canceled tickets; the reader must read its own.
                 },
               ] as const;
             }),
