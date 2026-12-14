@@ -1883,7 +1883,7 @@ For live records, each state's words are filled from typed facts, including coun
 
 ### 5.77 Several owner questions: storage, types and state (DKT-646, epic DKT-306)
 
-Groundwork (DKT-646, DKT-665), switched off: an item can't have a second open question yet, and no reply to an agent or the owner changes. The rest of DKT-306 builds on what is fixed here; DKT-663 turns it on and removes the switch.
+Groundwork, switched off: an item can't have a second open question yet, and no reply to an agent or the owner changes. The rest of DKT-306 builds on what is fixed here; DKT-663 turns it on and removes the switch.
 
 - **The switch.** `DOCKET_SEVERAL_QUESTIONS` (`off`) becomes `config.severalQuestions`. Only `server/src/domain/questions/rules.ts` reads it, and only `server/src/domain/questions/` and `api/routes/questions.ts` ask for it; `dkt306-switched-off.test.ts` fails when another file does. The browser tests' instance sets it on.
 - **Migration 0079** adds columns and changes no existing value except `questions.relay_id`, which it fills with the relay an answer already has: the newest that isn't withdrawn. A question without an answer names none.
@@ -1913,7 +1913,15 @@ Groundwork (DKT-646, DKT-665), switched off: an item can't have a second open qu
 | `ticket_unblocked` | The epic left Planning, and nothing blocks its ticket |
 | `no_ticket` | It was put off to `later`, and planning is over |
 
-- **The rules are in `server/src/domain/questions/` (DKT-665).** `messages.ts` says when something happens to a question, and each moment calls its module once, in the transaction of that moment (`dkt306-question-moments.test.ts`). A module that its ticket hasn't filled yet does nothing at a moment and answers `501` on its own route. Every function takes the context first, then the service dependencies, then the arguments.
+- **The rest of `server/src/domain/questions/`** has its final signatures: the context first, then the service dependencies, then the arguments. §5.78 says when each is called.
+- **Owner routes** (§7) answer `503 unavailable` while the switch is off. Their bodies and replies, and the optional fields on Needs you, the item, the review, decisions and chat cards, are in `shared/src/questions.ts`. No reply carries those fields until the ticket named beside each one fills it.
+- **`discussion_quiet`** is a problem kind for the producer: a discussion nobody ended for a day. Nothing raises it before DKT-608.
+
+<a id="dkt665"></a>
+
+### 5.78 What happens to an owner question, and which module decides it (DKT-665, epic DKT-306)
+
+`server/src/domain/messages.ts` says when something happens to a question; the modules in `server/src/domain/questions/` decide what. Each moment calls its module once, in the transaction of that moment (`dkt306-question-moments.test.ts`). A module that its ticket hasn't filled yet does nothing at a moment and answers `501` on its own route.
 
 | Moment | What is called |
 |---|---|
@@ -1926,9 +1934,7 @@ Groundwork (DKT-646, DKT-665), switched off: an item can't have a second open qu
 | An answer is given to an agent | `rights.mayRead`, then `delivery.give`, which marks it read and sets the run back to `open` |
 | A relay is sent or acknowledged | `delivery.recordRelayAttempt`, `delivery.acknowledgeRelay` |
 
-- **A second open question.** With the switch off, `acceptQuestion` refuses it. The database doesn't, so the check and the insert are in one write transaction, which keeps every other writer out. With the switch on it is stored beside the first, except a second planning request (outcomes or approval): an epic has one of those at a time.
-- **Owner routes** (§7) answer `503 unavailable` while the switch is off. Their bodies and replies, and the optional fields on Needs you, the item, the review, decisions and chat cards, are in `shared/src/questions.ts`. No reply carries those fields until the ticket named beside each one fills it.
-- **`discussion_quiet`** is a problem kind for the producer: a discussion nobody ended for a day. Nothing raises it before DKT-608.
+**A second open question.** With the switch off, `acceptQuestion` refuses it. The database doesn't, so the check and the insert are in one write transaction, which keeps every other writer out. With the switch on it is stored beside the first, except a second planning request (outcomes or approval): an epic has one of those at a time.
 
 ## 6. MCP tool contract
 

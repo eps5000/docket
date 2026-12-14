@@ -2,7 +2,7 @@
  * Questions and owner notes (BUILD_SPEC §5.7): the `messages` service.
  *
  * DKT-665: this file says when something happens to a question; `questions/`
- * decides what (§5.77): who may read or withdraw it (`rights`), what a new one
+ * decides what (§5.78): who may read or withdraw it (`rights`), what a new one
  * needs (`rules`), saving an answer (`answers`), the run and the relay
  * (`delivery`), the decision (`records`) and a discussion (`discuss`).
  *
