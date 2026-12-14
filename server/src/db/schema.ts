@@ -2684,6 +2684,7 @@ export const chat_turns = sqliteTable(
       .references(() => chats.id, { onDelete: 'cascade' }),
     trigger_json: text('trigger_json').notNull(),
     agent: text('agent'),
+    reply_agent: text('reply_agent'),
     model: text('model'),
     state: text('state', {
       enum: ['queued', 'running', 'done', 'failed', 'interrupted', 'waiting'],

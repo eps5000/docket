@@ -27,7 +27,7 @@ export async function readPresets() {
   return JSON.parse(await readFile(presetsPath, 'utf8'));
 }
 
-/** Existing runner configs keep their commands; only exact shipped presets inherit new display copy. */
+/** Existing runner configs keep their commands; exact shipped presets inherit adapter facts. */
 export function withPresetSignIn(agents, presets) {
   return agents.map((agent) => {
     const preset = presets.find(
@@ -36,10 +36,15 @@ export function withPresetSignIn(agents, presets) {
         candidate.command === agent.command &&
         JSON.stringify(candidate.args || []) === JSON.stringify(agent.args || []),
     );
-    if (!preset || !signInStep(preset)) return agent;
+    if (!preset) return agent;
+    const withCost =
+      preset.cost_resets_on_process_start === true
+        ? { ...agent, cost_resets_on_process_start: true }
+        : agent;
+    if (!signInStep(preset)) return withCost;
     const legacy = ['Run claude auth login in PowerShell.', 'Run codex login in PowerShell.'];
-    if (agent.sign_in && !legacy.includes(agent.sign_in)) return agent;
-    const { sign_in: _old, ...rest } = agent;
+    if (withCost.sign_in && !legacy.includes(withCost.sign_in)) return withCost;
+    const { sign_in: _old, ...rest } = withCost;
     return { ...rest, sign_in_args: preset.sign_in_args };
   });
 }

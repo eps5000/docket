@@ -4,6 +4,7 @@
     "command": "npx",
     "args": ["-y", "@agentclientprotocol/claude-agent-acp@0.117.1"],
     "sign_in_args": ["--cli", "auth", "login"],
+    "cost_resets_on_process_start": true,
     "node_engines": ">=22",
     "tested_node_min": "22.12.0"
   },
