@@ -83,6 +83,7 @@ const ROWS: [string, Row[], string, string | RegExp, string][] = [
   ['a tiny cost', [row({ agent_cost_usd: 0.001, cost_usd: 0.001 })], 'Working42 min', /pnpm/, 'under $0.01'],
   ['tokens without a price', [row({ agent_cost_usd: null, cost_usd: null })], 'Working42 min', /pnpm/, '5,000 tokens, no price'],
   ['a raw reason', [row({ state: 'ended', end_outcome: 'failed', reason: 'E_LIMIT', failure: 'E_LIMIT', ended_at: ago(60) })], 'FailedDetails of RCP-2E_LIMIT42 min', /^Ended at \w+ \d+ \d\d:\d\d$/, '~$1.80'],
+  ['parked after a failed wake', [row({ state: 'parked', reason: null, failure: 'Agent command was not found' })], 'ParkedDetails of RCP-2Agent command was not found42 min', /pnpm/, '~$1.80'],
   ['parked on two tickets', [row({ state: 'parked', reason: 'On RCP-9, RCP-10' })], 'Parked: on RCP-9, RCP-1042 min', /pnpm/, '~$1.80'],
   ['lost, other words', [row({ state: 'lost', reason: 'Box gone', failure: 'Box gone', ended_at: ago(60) })], 'LostDetails of RCP-2Box gone42 min', /^Ended at /, '~$1.80'],
   ['queued again, no history', [row({state: 'queued', reason: null, restarts: 1, run_id: null, elapsed_ms: 10_000, last_output_at: null, last_write_at: null, cost_usd: null, agent_cost_usd: null, agent_tokens: null })], 'Starting again (1 of 2)10 s', 'No sign yet', 'tokens not reported'],
