@@ -48,7 +48,7 @@ it('dates historical pass and evidence assertions only from exact audit records'
   );
   const migration = readFileSync(
     fileURLToPath(
-      new URL('../../src/db/migrations/0078_dkt637_check_pass_time.sql', import.meta.url),
+      new URL('../../src/db/migrations/0079_dkt637_check_pass_time.sql', import.meta.url),
     ),
     'utf8',
   );
