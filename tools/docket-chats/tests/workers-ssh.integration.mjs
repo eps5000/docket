@@ -2,11 +2,12 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { execFile, spawn } from 'node:child_process';
+import { inspect, promisify } from 'node:util';
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { createRequire } from 'node:module';
 import { randomUUID } from 'node:crypto';
 import ts from 'typescript';
 import { createSshAdapter } from '../lib/workers/ssh.mjs';
@@ -16,6 +17,22 @@ import { bridgeServerForAgent } from '../lib/bridge.mjs';
 const exec = promisify(execFile);
 const fixture = resolve('tools/docket-chats/tests/fixtures/sshd');
 const repo = resolve('.');
+
+/** The Docket client that the runner installs, as the server generates it. */
+async function installClient(root) {
+  const source = await readFile(resolve('server/src/domain/mcp-client-script.ts'), 'utf8');
+  const compiled = ts.transpileModule(source, {
+    compilerOptions: { module: ts.ModuleKind.ESNext },
+  }).outputText;
+  const generated = await import(
+    `data:text/javascript;base64,${Buffer.from(compiled).toString('base64')}`
+  );
+  const bridgePath = join(root, 'bridge.cjs');
+  await writeFile(bridgePath, generated.mcpClientScript());
+  return bridgePath;
+}
+
+const hostOf = (user) => (user === 'root' ? 'docket-test' : 'docket-worker');
 
 async function sshd(t, options = {}) {
   const root = await mkdtemp(join(tmpdir(), 'docket-ssh-test-'));
@@ -73,7 +90,12 @@ async function sshd(t, options = {}) {
   const config = join(root, 'ssh-config');
   await writeFile(
     config,
-    `Host docket-test\n  HostName 127.0.0.1\n  Port ${port}\n  User root\n  IdentityFile ${key.replace(/\\/g, '/')}\n  StrictHostKeyChecking no\n  UserKnownHostsFile ${join(root, 'known-hosts').replace(/\\/g, '/')}\n  BatchMode yes\n`,
+    ['root', 'worker']
+      .map(
+        (user) =>
+          `Host ${hostOf(user)}\n  HostName 127.0.0.1\n  Port ${port}\n  User ${user}\n  IdentityFile ${key.replace(/\\/g, '/')}\n  StrictHostKeyChecking no\n  UserKnownHostsFile ${join(root, 'known-hosts').replace(/\\/g, '/')}\n  BatchMode yes\n`,
+      )
+      .join(''),
   );
   for (let attempt = 0; attempt < 30; attempt++) {
     try {
@@ -297,15 +319,7 @@ test('Codex on a fake SSH machine opens its runner bridge with the preset and re
   await exec('git', ['-C', checkout, 'config', 'user.email', 'ssh@example.invalid']);
   await exec('git', ['-C', checkout, 'remote', 'add', 'origin', origin]);
   await exec('git', ['-C', checkout, 'config', 'core.autocrlf', 'false']);
-  const source = await readFile(resolve('server/src/domain/mcp-client-script.ts'), 'utf8');
-  const compiled = ts.transpileModule(source, {
-    compilerOptions: { module: ts.ModuleKind.ESNext },
-  }).outputText;
-  const generated = await import(
-    `data:text/javascript;base64,${Buffer.from(compiled).toString('base64')}`
-  );
-  const bridgePath = join(host.root, 'bridge.cjs');
-  await writeFile(bridgePath, generated.mcpClientScript());
+  const bridgePath = await installClient(host.root);
   const docket = createServer(async (req, res) => {
     res.writeHead(200, { 'content-type': 'application/json', 'mcp-session-id': 'codex-ssh-test' });
     if (req.method === 'GET') return res.end('data: {}\n\n');
@@ -335,6 +349,7 @@ test('Codex on a fake SSH machine opens its runner bridge with the preset and re
     baseUrl: `http://127.0.0.1:${docket.address().port}`,
   });
   t.after(() => adapter.close());
+  const on = control(t, host.name);
   const preset = (await readPresets()).find((entry) => entry.name === 'Codex');
   const savedLocalConfig = process.env.CODEX_CONFIG;
   process.env.CODEX_CONFIG = '{broken locally';
@@ -342,9 +357,14 @@ test('Codex on a fake SSH machine opens its runner bridge with the preset and re
     if (savedLocalConfig === undefined) delete process.env.CODEX_CONFIG;
     else process.env.CODEX_CONFIG = savedLocalConfig;
   });
-  for (const [kind, serverTable, expectedAttempts] of [
+  // A command of the agent in its own session, and what it does when it is asked to stop.
+  const command = (onStop) =>
+    `setsid sh -c "trap '${onStop}' TERM; while :; do sleep 0.1; done" & `;
+  for (const [kind, serverTable, expectedAttempts, start = ''] of [
     ['http', '[mcp_servers.docket]\nurl = "http://127.0.0.1:9/mcp"\n', 1],
     ['command', '[mcp_servers.docket]\ncommand = "node"\n', 2],
+    ['slow', '[mcp_servers.docket]\ncommand = "sh"\n', 2, command('sleep 1; exit')],
+    ['stubborn', '[mcp_servers.docket]\ncommand = "bash"\n', 2, command('')],
     ['both', '[mcp_servers.docket]\nurl = "http://127.0.0.1:9/mcp"\ncommand = "node"\n', 2],
   ]) {
     await mkdir(join(checkout, '.codex'), { recursive: true });
@@ -371,8 +391,8 @@ test('Codex on a fake SSH machine opens its runner bridge with the preset and re
       agent = await adapter.start({
         agentConfig: {
           ...preset,
-          command: 'node',
-          args: ['/repo/tools/docket-chats/tests/fake-agent.mjs'],
+          command: 'sh',
+          args: ['-c', `${start}exec node /repo/tools/docket-chats/tests/fake-agent.mjs`],
           env: {
             FAKE_AGENT_EVENTS: events,
             FAKE_ACP_PROJECT_MCP_BEHAVIOR: 'codex',
@@ -394,6 +414,14 @@ test('Codex on a fake SSH machine opens its runner bridge with the preset and re
         await session();
         await bridge.ready();
         assert.equal(bridge.sessionId, 'codex-ssh-test');
+      }
+      if (start) {
+        const commands = ({ pids, read }, l) =>
+          pids(l).filter((pid) => read(pid, 'cmdline').includes('while')).length;
+        const launch = bridge.mcpServer.env[0].value;
+        await until(async () => (await on(commands, launch)) < 2, 'the end of the first try');
+        assert.equal(await on(commands, launch), 1, 'the first try stops only what is its own');
+        assert.equal(agent.alive(), true);
       }
       const attempts = (await readFile(join(host.root, `codex-${kind}.jsonl`), 'utf8'))
         .trim()
@@ -552,15 +580,7 @@ test('remote bridge uses the keyed gateway and removes the private run credentia
   await exec('git', ['-C', checkout, 'add', '.']);
   await exec('git', ['-C', checkout, 'commit', '-m', 'latest']);
   await exec('git', ['-C', checkout, 'push', '-u', 'origin', 'main']);
-  const source = await readFile(resolve('server/src/domain/mcp-client-script.ts'), 'utf8');
-  const compiled = ts.transpileModule(source, {
-    compilerOptions: { module: ts.ModuleKind.ESNext },
-  }).outputText;
-  const generated = await import(
-    `data:text/javascript;base64,${Buffer.from(compiled).toString('base64')}`
-  );
-  const bridgePath = join(host.root, 'bridge.cjs');
-  await writeFile(bridgePath, generated.mcpClientScript());
+  const bridgePath = await installClient(host.root);
   const requests = [];
   const docket = createServer(async (req, res) => {
     requests.push({ path: req.url, method: req.method });
@@ -865,4 +885,777 @@ test('failed close retries cleanup and terminal teardown after restart removes t
   t.after(() => restarted.close());
   await restarted.teardown({ dispatch, machine, reason: 'ended' });
   await assert.rejects(exec('ssh', ['-F', host.config, '-T', 'docket-test', 'test', '-d', folder]));
+});
+
+// ---- One launch on a cloud box (DKT-681). All cases share one container.
+const RUN = 'run_box_test';
+const DOCKET = 'http://127.0.0.1:7420';
+const token = (n) => `made-up-${n}-`.padEnd(43, 'x');
+const fakeAgent = 'exec node /repo/tools/docket-chats/tests/fake-agent.mjs';
+// Each has a command in its own session, which a stop of the agent's process group can't reach.
+const AGENTS = {
+  normal: `setsid sleep 600 & ${fakeAgent}`,
+  stubborn: `(trap '' TERM; exec setsid sleep 600) & ${fakeAgent}`,
+  silent: 'setsid sleep 600 & exec sleep 600',
+};
+
+async function until(check, what, ms = 12_000) {
+  for (const end = Date.now() + ms; ; await new Promise((done) => setTimeout(done, 100))) {
+    const value = await check();
+    if (value) return value;
+    assert.ok(Date.now() < end, `${what} did not happen`);
+  }
+}
+
+/** A process that sees everything on the box and is older than every launch. */
+function control(t, name) {
+  const helper = () => {
+    const fs = require('node:fs');
+    const exec = require('node:child_process').execFileSync;
+    const read = (pid, file) => {
+      try {
+        return fs.readFileSync(`/proc/${pid}/${file}`, 'latin1');
+      } catch {
+        return '';
+      }
+    };
+    const pids = (launch) =>
+      fs
+        .readdirSync('/proc')
+        .filter((pid) => /^[0-9]+$/.test(pid))
+        .filter((pid) =>
+          read(pid, 'environ')
+            .split('\0')
+            .includes('DOCKET_LAUNCH_ID=' + launch),
+        );
+    const find = (launch, text) => pids(launch).find((pid) => read(pid, 'cmdline').includes(text));
+    const sshdOf = (pid) => {
+      while (read(pid, 'comm').trim() !== 'sshd')
+        pid = /PPid:\s+(\d+)/.exec(read(pid, 'status'))[1];
+      return Number(pid);
+    };
+    const sh = (text, user) => {
+      const worker = { uid: 2000, gid: 2000, env: { ...process.env, HOME: '/home/worker' } };
+      return exec('sh', ['-ec', text], { encoding: 'utf8', ...(user === 'worker' ? worker : {}) });
+    };
+    const box = { fs, read, pids, find, sshdOf, sh };
+    const lines = require('node:readline').createInterface({ input: process.stdin });
+    lines.on('line', (line) => {
+      const { id, body, arg } = JSON.parse(line);
+      let reply;
+      try {
+        reply = {
+          id,
+          value: new Function('require', `return (${body})`)(require)(box, arg) ?? null,
+        };
+      } catch (error) {
+        reply = { id, error: String(error.stderr || error.stack) };
+      }
+      process.stdout.write(JSON.stringify(reply) + '\n');
+    });
+  };
+  const args = ['exec', '-i', '--privileged', name, 'node', '-e', `(${helper})()`];
+  const child = spawn('docker', args, { stdio: ['pipe', 'pipe', 'inherit'] });
+  t.after(() => child.kill());
+  const waiting = new Map();
+  let rest = '';
+  child.stdout.on('data', (chunk) => {
+    const lines = (rest + chunk).split('\n');
+    rest = lines.pop();
+    for (const { id, value, error } of lines.map((line) => JSON.parse(line))) {
+      const { resolve, reject } = waiting.get(id);
+      waiting.delete(id);
+      if (error) reject(new Error(error));
+      else resolve(value);
+    }
+  });
+  return (body, arg) =>
+    new Promise((resolve, reject) => {
+      const id = randomUUID();
+      waiting.set(id, { resolve, reject });
+      child.stdin.write(JSON.stringify({ id, body: String(body), arg }) + '\n');
+    });
+}
+
+const MACHINE = {
+  linkPingMs: 250,
+  linkLostMs: 2500,
+  watchdogMs: 4000,
+  stopGraceMs: 1000,
+  stopLimitMs: 3000,
+};
+
+async function boxes(t) {
+  const host = await sshd(t);
+  const on = control(t, host.name);
+  await on(({ sh }) =>
+    sh(`
+      git config --system --add safe.directory '*'
+      git config --system user.name Test && git config --system user.email test@example.invalid
+      git init -q --bare -b main /srv/origin.git && git clone -q /srv/origin.git /srv/seed 2>&1
+      cd /srv/seed && echo one > file.txt && git add . && git commit -qm one && git push -q origin HEAD:main
+      git switch -qc squashed && echo two > two.txt && git add . && git commit -qm two
+      git push -q origin HEAD:refs/pull/7/head && git push -q origin HEAD~:refs/heads/deleted
+      chown -R worker /srv && chmod -R a+rwX /srv`),
+  );
+  const adapter = createSshAdapter({ sshConfigPath: host.config, home: host.root, ...MACHINE });
+  t.after(() => adapter.close());
+  let count = 0;
+  return {
+    host,
+    on,
+    adapter,
+    /** A prepared box of its own, with a run that this PC holds. */
+    async box(user, { change = '', mark = true } = {}) {
+      const id = `dp_box${++count}`;
+      const work = user === 'root' ? '/root/workers' : '/home/worker/workers';
+      const folder = `${work}/.docket-runner/${id}`;
+      const cwd = `${work}/${id}`;
+      await on(
+        ({ sh, fs }, a) => {
+          sh(`umask 077; mkdir -p ${a.folder}; git clone -q /srv/origin.git ${a.cwd}`, a.user);
+          const bridge = { proxyPort: 1, proxyKey: 'a'.repeat(64) };
+          fs.writeFileSync(`${a.folder}/bridge.json`, JSON.stringify(bridge), { mode: 0o644 });
+        },
+        { folder, cwd, user },
+      );
+      const pc = join(host.root, 'workers', 'box-runs', id);
+      await mkdir(join(pc, 'copy-seed'), { recursive: true });
+      const seed = { launches: ['seed'], saved: 'seed', store: 'copy-seed', run_id: RUN };
+      await writeFile(join(pc, 'current.json'), JSON.stringify(seed));
+      const copy = { url: DOCKET, run_id: RUN, item_id: 'DKT-681', token: token(1) };
+      await writeFile(join(pc, 'copy-seed', `${RUN}.json`), JSON.stringify(copy));
+      const dispatch = { id, item_id: 'DKT-681', project_key: 'DKT' };
+      const config = { target: hostOf(user), work_dir: work };
+      const machine = { id: 'wm_box', kind: 'box', config };
+      const x = { user, host, on, folder, cwd, pc, dispatch, machine, links: [] };
+      x.launchId = `${id}:1:launch:7`;
+      x.pids = (launch = x.launchId) => on(({ pids }, l) => pids(l).length, launch);
+      x.change = (text) => on(({ sh }, a) => sh(`cd ${a.cwd}; ${a.text}`, a.user), { ...x, text });
+      if (change) await x.change(change);
+      if (mark)
+        assert.deepEqual(await adapter.markBox({ dispatch, machine, generation: 3 }), {
+          result: 'done',
+        });
+      x.start = async (kind = 'normal', launchId = x.launchId) => {
+        x.agent = await adapter.start({
+          agentConfig: { name: 'fake', command: 'sh', args: ['-c', AGENTS[kind]] },
+          cwd,
+          dispatch,
+          machine,
+          launchId,
+          onUpdate: () => {},
+          onLink: (event) => x.links.push(event),
+        });
+        t.after(() => x.agent.close().catch(() => {}));
+      };
+      x.finish = (launchId = x.launchId, generation = 3) =>
+        adapter.finish({ dispatch, machine, launchId, generation });
+      // The worker's client on the box replaces the credential each time it binds the run again.
+      x.boxCopy = (next) =>
+        on(
+          ({ fs, sh }, a) => {
+            if (!fs.existsSync(`${a.folder}/resume`)) return null;
+            const file = sh(`ls ${a.folder}/resume/*/*.json`).trim();
+            const before = JSON.parse(fs.readFileSync(file, 'utf8'));
+            if (a.next !== undefined) fs.writeFileSync(file, a.next);
+            return { url: before.url, token: before.token };
+          },
+          { folder, next },
+        );
+      x.rotate = async (n) => {
+        const before = await x.boxCopy(JSON.stringify({ ...copy, token: token(n) }));
+        assert.equal(before.url, `http://127.0.0.1:1/${'a'.repeat(64)}`, 'the box has its address');
+        return before.token;
+      };
+      x.pcCopy = async () => {
+        const saved = await adapter.savedRun({ dispatch });
+        if (!saved) return null;
+        const file = JSON.parse(await readFile(join(saved.store, `${RUN}.json`), 'utf8'));
+        assert.deepEqual([saved.run_id, saved.url, file.url], [RUN, DOCKET, DOCKET]);
+        return file.token;
+      };
+      return x;
+    },
+  };
+}
+
+const running = async (x, kind) => {
+  await x.start(kind);
+  assert.equal(await x.rotate(2), token(1), 'this PC writes its copy to the box before the launch');
+  await until(() => x.links.some((event) => event.state === 'heard'), 'the first answer');
+  assert.ok((await x.pids()) >= 3, 'wrapper, agent and its command run');
+};
+const signal = (x, text, name) =>
+  x.on(({ find }, a) => process.kill(find(a.launchId, a.text), a.name), { ...x, text, name });
+const gone = (x) => until(async () => !(await x.pids()), 'the stop');
+
+const STEPS = {
+  prepared: async () => {},
+  starting: async (x) => {
+    x.pending = assert.rejects(x.start('silent'));
+    await until(() => x.pids(), 'the wrapper');
+  },
+  running: (x) => running(x, 'normal'),
+  stopping: async (x) => {
+    await running(x, 'stubborn');
+    await x.agent.close();
+    await until(() => x.on(({ find }, l) => !find(l, 'fake-agent'), x.launchId), 'the agent end');
+  },
+  finishing: async (x) => {
+    await running(x, 'stubborn');
+    x.first = x.finish();
+    await until(() => x.on(({ find }, l) => !find(l, 'fake-agent'), x.launchId), 'the agent end');
+  },
+  finished: async (x) => {
+    await running(x, 'normal');
+    x.first = x.finish();
+    await x.first;
+  },
+};
+const EVENTS = {
+  nothing: async () => {},
+  'link silent': async (x) => {
+    await signal(x, 'configPath', 'SIGSTOP');
+    await until(() => x.links.at(-1).state === 'link_lost', 'the report');
+  },
+  'wrapper hangs': (x) => signal(x, 'configPath', 'SIGSTOP'),
+  'box suspended': async (x) => {
+    await signal(x, 'configPath', 'SIGSTOP');
+    await new Promise((done) => setTimeout(done, MACHINE.watchdogMs + 500));
+    await signal(x, 'configPath', 'SIGCONT');
+    await gone(x);
+  },
+  'ssh ends': async (x) => {
+    await x.on(({ find, sshdOf }, l) => process.kill(sshdOf(find(l, 'configPath')), 9), x.launchId);
+    await gone(x);
+  },
+  'input closes': async (x) => {
+    const started = Date.now();
+    await x.agent.close();
+    await gone(x);
+    assert.ok(Date.now() - started < MACHINE.watchdogMs, 'it does not wait for the watchdog');
+  },
+  'agent ends': async (x) => {
+    await signal(x, 'fake-agent', 'SIGKILL');
+    await gone(x);
+  },
+  'finish repeated': async (x) => {
+    const answers = await Promise.all([x.first, x.finish(), x.finish(), x.finish()]);
+    for (const answer of answers) assert.deepEqual(answer, { ...CLEAN, launch_id: x.launchId });
+  },
+  'answer lost': async (x) => {
+    // Only this finish is at work on the box now.
+    await x.on(({ fs, read, sshdOf }) => {
+      const pid = fs.readdirSync('/proc').find((one) => read(one, 'cmdline') === 'node\0-\0');
+      process.kill(sshdOf(pid), 9);
+    });
+    assert.equal((await x.first).result, 'unclear');
+    x.first = null;
+  },
+  'late wrapper': async (x) => {
+    const path = `${x.folder}/remote-agent.cjs`;
+    const late = `DOCKET_LAUNCH_ID=${x.launchId} node ${path} ${x.folder}/agent.json`;
+    const refused = { code: 3, stdout: '' };
+    await assert.rejects(
+      exec('ssh', ['-F', x.host.config, '-T', x.machine.config.target, `env ${late}`]),
+      refused,
+    );
+    await assert.rejects(x.start());
+  },
+  'newer launch': async (x) => {
+    x.links = [];
+    await x.start('normal', `${x.launchId}1`);
+    assert.equal((await x.boxCopy()).token, token(2), 'a kept box gets the copy too');
+    // A finish of the older launch that reaches the box only now, after its link broke.
+    await x.on((_, a) => {
+      const box = require('/repo/tools/docket-chats/lib/workers/remote-agent.cjs');
+      box.workState(a, () => Promise.reject(new Error('not needed'))).catch(() => {});
+    }, x);
+    assert.equal((await x.boxCopy())?.token, token(2), 'it takes nothing from the newer launch');
+  },
+};
+const CLEAN = { result: 'done', stopped: true, clean: true, run_id: RUN };
+const NEWER = { result: 'done', stopped: true, clean: false, run_id: null, reason: 'newer_launch' };
+const ANY = 'one'; // finish ends the agent and the link: either report may be first.
+
+// What happens at which step | what the runner reports | processes left before finish |
+// what finish answers then, also a second time | the number of the valid credential, on this PC
+const TABLE = [
+  ['prepared', 'nothing', [], false, CLEAN, 1],
+  ['starting', 'nothing', [], true, CLEAN, 1],
+  ['starting', 'ssh ends', [], false, CLEAN, 1],
+  ['running', 'nothing', ANY, true, CLEAN, 2],
+  ['running', 'link silent', ['link_lost'], true, CLEAN, 2],
+  ['running', 'box suspended', ['link_lost'], false, CLEAN, 2],
+  ['running', 'ssh ends', ['link_lost'], false, CLEAN, 2],
+  ['running', 'input closes', [], false, CLEAN, 2],
+  ['running', 'agent ends', ['ended'], false, CLEAN, 2],
+  ['stopping', 'nothing', [], true, CLEAN, 2],
+  ['stopping', 'wrapper hangs', [], true, CLEAN, 2],
+  ['finishing', 'finish repeated', ANY, false, CLEAN, 2],
+  ['finishing', 'answer lost', ANY, undefined, CLEAN, 2],
+  ['finished', 'finish repeated', ANY, false, CLEAN, 2],
+  ['finished', 'late wrapper', ANY, false, CLEAN, 2],
+  ['finished', 'newer launch', [], false, NEWER, 2],
+];
+
+// What was done in the clone before finish, and what finish says about the work there.
+const commit = 'echo $PWD > new.txt && git add . && git commit -qm new';
+// A commit in a submodule that only the box has, recorded in a commit of the clone.
+const submodule =
+  'git -c protocol.file.allow=always submodule add -q /srv/origin.git sub' +
+  ` && (cd sub && ${commit}) && git add . && git commit -qm "$PWD"`;
+const WORK = [
+  ['nothing', '', true],
+  ['a pushed branch', `git switch -qc pushed && ${commit} && git push -q origin pushed`, true],
+  [
+    'a branch that only its PR keeps on origin',
+    'git fetch -q origin refs/pull/7/head && git switch -qc squashed FETCH_HEAD && git switch -q main',
+    true,
+  ],
+  [
+    'an untracked file',
+    'echo x > left.txt; git config status.showUntrackedFiles no',
+    'uncommitted',
+  ],
+  ['a changed file', 'echo x > file.txt', 'uncommitted'],
+  ['a stash', 'echo x > file.txt && git stash -q', 'stash'],
+  [
+    'a commit on another branch',
+    `git switch -qc b && ${commit} && git switch -q main`,
+    'not_on_origin',
+  ],
+  [
+    'a branch that origin no longer has',
+    'git switch -qc gone origin/deleted && git commit -q --allow-empty -m new' +
+      ' && git update-ref refs/remotes/origin/gone HEAD && git switch -q main',
+    'not_on_origin',
+  ],
+  [
+    'a file in a second worktree',
+    'git worktree add -q ../$PWD2 && echo x > ../$PWD2/x',
+    'uncommitted',
+  ],
+  [
+    'a commit without a branch in a second worktree',
+    `git worktree add -q --detach ../$PWD2 && cd ../$PWD2 && ${commit}`,
+    'not_on_origin',
+  ],
+  [
+    'a worktree that is missing',
+    'git worktree add -q ../$PWD2 && rm -r ../$PWD2',
+    'worktree_missing',
+  ],
+  [
+    'a rebase in a second worktree that holds a change',
+    `git worktree add -q -b rebased ../$PWD2 && cd ../$PWD2 && ${commit} && git push -q origin rebased` +
+      ' && echo x > file.txt && (git rebase -q --autostash -x false origin/main || true)',
+    'unfinished',
+  ],
+  [
+    'a merge that holds a change',
+    'echo x > file.txt && git fetch -q origin refs/pull/7/head' +
+      ' && git merge -q -s ours --autostash --no-ff --no-commit FETCH_HEAD',
+    'unfinished',
+  ],
+  ['a cherry-pick', 'git cherry-pick HEAD || true', 'unfinished'],
+  [
+    'a revert',
+    'git fetch -q origin refs/pull/7/head && git switch -q --detach FETCH_HEAD && git revert -n HEAD',
+    'unfinished',
+  ],
+  ['a submodule', `${submodule} && git push -q origin HEAD:refs/heads/sub1`, 'submodule'],
+  [
+    'a submodule that was put away',
+    `${submodule} && git push -q origin HEAD:refs/heads/sub2 && git submodule deinit -q -f sub`,
+    'submodule',
+  ],
+  [
+    'a repository inside the clone',
+    `git clone -q /srv/origin.git sub && git add sub && git commit -qm "$PWD" && git push -q origin HEAD:refs/heads/sub3`,
+    'submodule',
+  ],
+  [
+    'a submodule that nobody fetched',
+    'git config -f .gitmodules submodule.sub.path sub && git config -f .gitmodules submodule.sub.url /srv/x' +
+      ' && git add . && git update-index --add --cacheinfo 160000,$(git rev-parse HEAD),sub && mkdir sub' +
+      ' && git commit -qm declared && git push -q origin HEAD:refs/heads/sub4',
+    true,
+  ],
+  ['another origin', 'git remote set-url origin /srv/seed', 'origin_changed'],
+  ['the lock of a Git command', 'touch .git/refs/remotes/origin/main.lock', 'unclear'],
+  [
+    'programs in the settings of the clone',
+    'printf "#!/bin/sh\\ntouch $PWD/../ran-$(basename $PWD)\\n" > .git/hooks/reference-transaction' +
+      ' && chmod +x .git/hooks/reference-transaction && cp .git/hooks/reference-transaction .git/watch' +
+      ' && git config core.fsmonitor $PWD/.git/watch' +
+      ' && git -c core.hooksPath=/dev/null update-ref -d refs/remotes/origin/deleted', // fetch brings it back
+    true,
+  ],
+];
+
+/** Prepare, launch, finish, use on this PC, launch again on the kept box, finish. */
+async function journey(t, { host, on }) {
+  const tokens = []; // Docket accepts only the last one.
+  const docket = createServer(async (req, res) => {
+    res.writeHead(200, { 'content-type': 'application/json', 'mcp-session-id': randomUUID() });
+    if (req.method !== 'POST') return res.end('data: {}\n\n');
+    let body = '';
+    for await (const chunk of req) body += chunk;
+    const { id, method, params } = JSON.parse(body);
+    const args = params?.arguments;
+    let result = { structuredContent: { ok: true, session_id: 'made-up' } };
+    if (method === 'initialize') result = { protocolVersion: '2025-03-26' };
+    if (params?.name === 'claim_lead') {
+      tokens.push(token('claim'));
+      const _meta = { 'docket/run_resume_token': tokens[0] };
+      result = { structuredContent: { run_id: RUN }, _meta };
+    }
+    if (params?.name === 'recover_run_session') {
+      if (args.resume_token !== tokens.at(-1))
+        result = { isError: true, structuredContent: { code: 'forbidden' } };
+      else if (args.next_resume_token) tokens.push(args.next_resume_token);
+    }
+    res.end(JSON.stringify({ jsonrpc: '2.0', id, result }));
+  });
+  docket.listen(0, '127.0.0.1');
+  await once(docket, 'listening');
+  t.after(() => docket.close());
+  const bridgePath = await installClient(host.root);
+  const baseUrl = `http://127.0.0.1:${docket.address().port}`;
+  const config = { sshConfigPath: host.config, home: host.root, bridgePath, baseUrl };
+  const adapter = createSshAdapter({ ...config, ...MACHINE });
+  t.after(() => adapter.close());
+  const dispatch = { id: 'dp_journey', item_id: 'DKT-681', project_key: 'DKT' };
+  const work = '/home/worker/workers';
+  const target = { target: 'docket-worker', work_dir: work };
+  const machine = { id: 'wm_box', kind: 'box', config: target };
+  const github = 'url./srv/origin.git.insteadOf https://github.com/eps5000/docket.git';
+  await on(({ sh }, text) => sh(text, 'worker'), `git config --global ${github}`);
+  const workspace = {
+    repository: 'eps5000/docket',
+    base_ref: 'origin/main',
+    branch_hint: 'eps5000/dkt-681',
+  };
+  // DKT-634's checked preparation serves a box as it is.
+  const cwd = await adapter.prepare({ dispatch, workspace, machine });
+  for (const repository of ['eps5000/other', 'other/docket', '/srv/origin.git'])
+    await assert.rejects(
+      adapter.prepare({ dispatch, machine, workspace: { ...workspace, repository } }),
+    );
+  assert.equal((await adapter.markBox({ dispatch, machine, generation: 1 })).result, 'done');
+  const broken = createSshAdapter({ ...config, bridgePath: join(host.root, 'missing.cjs') });
+  t.after(() => broken.close());
+  await assert.rejects(broken.openBridge({ dispatch, machine, launchId: 'failed' }));
+  const other = await adapter.markBox({ dispatch, machine, generation: 2 });
+  assert.equal(other.result, 'refused', 'a bridge that fails to open leaves the mark of the box');
+
+  const seen = []; // Everything that an agent, the loop, the log or the owner could get to see.
+  const folder = `${work}/.docket-runner/${dispatch.id}`;
+  async function launch(launchId, first) {
+    const bridge = await adapter.openBridge({ dispatch, machine, launchId });
+    const agent = await adapter.start({
+      agentConfig: {
+        name: 'fake',
+        command: 'node',
+        args: ['/repo/tools/docket-chats/tests/fake-agent.mjs'],
+        env: { FAKE_ACP_CONNECT_MCP: '1', FAKE_AGENT_EVENTS: `/home/worker/agent.jsonl` },
+      },
+      cwd,
+      dispatch,
+      machine,
+      launchId,
+      onUpdate: (...update) => seen.push(update),
+      onLink: (event) => seen.push(event),
+    });
+    const session = await agent.newSession({ cwd, mcpServers: [bridge.mcpServer] });
+    await bridge.ready();
+    // Codex hands its MCP server nothing but this list.
+    assert.deepEqual(bridge.mcpServer.env, [{ name: 'DOCKET_LAUNCH_ID', value: launchId }]);
+    seen.push(
+      first
+        ? await bridge.call('claim_lead', { id: 'DKT-681', agent_label: 'made-up' })
+        : await bridge.call('heartbeat', { run_id: RUN }),
+      await agent.prompt({ ...session, prompt: [{ type: 'text', text: 'work' }] }),
+      await on(({ pids, read }, l) => pids(l).map((pid) => read(pid, 'cmdline')), launchId),
+    );
+    const bridged = ({ find }, l) => find(l, 'remote-bridge.cjs') ?? null;
+    assert.ok(await on(bridged, launchId), "Docket's own bridge belongs to the launch");
+    if (first) await bridge.close();
+    await adapter.teardown({ agent, dispatch, machine, reason: 'ended' });
+    await bridge.close();
+    assert.equal(await bridge.hasCredential(RUN), true, 'only finish takes it from the box');
+    const answer = await adapter.finish({ dispatch, machine, launchId, generation: 1 });
+    assert.deepEqual(answer, { ...CLEAN, launch_id: launchId });
+    seen.push(answer);
+    const saved = await adapter.savedRun({ dispatch });
+    const copy = JSON.parse(await readFile(join(saved.store, `${RUN}.json`), 'utf8'));
+    assert.equal(copy.token, tokens.at(-1), 'this PC holds the copy that Docket accepts');
+    return { ...saved, agent };
+  }
+  const { run_id, ...options } = await launch('dp_journey:1:launch:1', true);
+  const client = createRequire(import.meta.url)(bridgePath)(options);
+  await client.call('park_run', { run_id });
+  await client.close();
+  assert.equal(tokens.length, 2, 'this PC bound the run again');
+  await launch('dp_journey:1:launch:2', false);
+  assert.ok(tokens.length > 2, 'the box bound it again');
+
+  seen.push(
+    await on(({ fs }) => fs.readFileSync('/home/worker/agent.jsonl', 'utf8')),
+    await on(({ sh }, f) => sh(`grep -r '' ${f}`), folder),
+    (await exec('docker', ['logs', host.name])).stderr,
+  );
+  for (const file of await readdir(host.root, { recursive: true, withFileTypes: true }))
+    if (file.isFile() && file.name !== `${RUN}.json`)
+      seen.push(await readFile(join(file.parentPath, file.name), 'utf8'));
+  const text = JSON.stringify(seen);
+  assert.ok(text.length > 1000);
+  for (const secret of tokens) assert.equal(text.includes(secret), false);
+}
+
+test('a launch on a cloud box', { concurrency: 10, timeout: 120_000 }, async (t) => {
+  const { host, on, adapter, box } = await boxes(t);
+
+  async function row(user, step, event, links, left, finish, copy) {
+    const x = await box(user);
+    await STEPS[step](x);
+    await EVENTS[event](x);
+    if (left !== undefined) assert.equal((await x.pids()) > 0, left, 'processes before finish');
+    const first = x.first && (await x.first);
+    if (first) assert.deepEqual(first, { ...CLEAN, launch_id: x.launchId });
+    const expected = { ...finish, launch_id: x.launchId };
+    assert.deepEqual(await x.finish(), expected);
+    assert.deepEqual(await x.finish(), expected, 'a second time');
+    assert.equal(await x.pids(), 0);
+    await x.pending;
+    assert.equal(await x.pcCopy(), token(copy));
+    const heard = x.links.filter((one) => one.state !== 'heard');
+    if (links === ANY) assert.equal(heard.length, 1);
+    else
+      assert.deepEqual(
+        heard,
+        links.map((state) => ({ state, launch_id: x.launchId })),
+      );
+    if (event === 'newer launch') {
+      assert.ok(await x.pids(`${x.launchId}1`), 'the newer launch goes on');
+      assert.equal((await x.boxCopy()).token, token(2));
+      assert.equal((await x.finish(`${x.launchId}1`)).clean, true);
+    }
+    assert.equal(await x.boxCopy(), null, 'the only copy is on this PC');
+  }
+  const alone = (event) => event === 'answer lost';
+  await Promise.all(
+    ['root', 'worker'].flatMap((user) =>
+      TABLE.filter(([, event]) => !alone(event)).map(([step, event, ...rest]) =>
+        t.test(`${user}: ${step}, ${event}`, () => row(user, step, event, ...rest)),
+      ),
+    ),
+  );
+
+  await Promise.all(
+    WORK.map(([name, change, clean]) =>
+      t.test(`work: ${name}`, async () => {
+        const x = await box('worker', { mark: false });
+        const second = `${x.dispatch.id}-second`;
+        const url = clean === 'origin_changed' ? null : change.replaceAll('$PWD2', second);
+        if (url) await x.change(url);
+        const { dispatch, machine } = x;
+        assert.equal((await adapter.markBox({ dispatch, machine, generation: 3 })).result, 'done');
+        if (!url && change) await x.change(change);
+        const answer = await x.finish();
+        assert.equal(answer.clean, clean === true, JSON.stringify(answer));
+        assert.equal(answer.stopped, true);
+        assert.equal(answer.result, clean === 'unclear' ? 'unclear' : 'done');
+        if (typeof clean === 'string' && clean !== 'unclear') assert.equal(answer.reason, clean);
+        assert.equal(
+          await on(({ fs }, file) => fs.existsSync(file), `${x.cwd}/../ran-${dispatch.id}`),
+          false,
+          'no program of the worker ran',
+        );
+      }),
+    ),
+  );
+
+  await t.test('finish works only on the box of its launch', async () => {
+    const x = await box('worker');
+    const { dispatch, machine } = x;
+    assert.equal((await adapter.markBox({ dispatch, machine, generation: 4 })).result, 'refused');
+    await x.start();
+    const other = await x.finish(x.launchId, 4);
+    assert.deepEqual([other.result, other.stopped, other.clean], ['refused', false, false]);
+    assert.ok(await x.pids(), 'another box is left alone');
+    const unmarked = await box('worker', { mark: false });
+    assert.equal((await unmarked.finish()).result, 'unclear');
+    const unreachable = { ...machine, config: { ...machine.config, target: 'no-such-host' } };
+    const lost = await adapter.finish({
+      dispatch,
+      machine: unreachable,
+      launchId: x.launchId,
+      generation: 3,
+    });
+    assert.deepEqual([lost.result, lost.stopped], ['unclear', false]);
+  });
+
+  await t.test('a credential that is missing or not saved', async () => {
+    const x = await box('worker');
+    await running(x);
+    await x.boxCopy(`{"token":"${token(9)}`);
+    const broken = await x.finish();
+    assert.deepEqual([broken.result, broken.stopped, broken.clean], ['unclear', true, false]);
+    assert.equal(broken.reason, 'credential_not_saved', 'unclear, so that the core asks again');
+    assert.equal(await x.pcCopy(), token(1), 'the old copy stays');
+    await assert.rejects(
+      x.start('normal', `${x.launchId}1`),
+      (error) => !/made-up/.test(inspect(error, { depth: 9 })) && /unreadable/.test(error.message),
+    );
+    const copy = { run_id: RUN, item_id: 'DKT-681', token: token(3) };
+    await x.on(
+      ({ fs, sh }, a) =>
+        fs.writeFileSync(sh(`ls ${a.folder}/resume/*/*.json`).trim(), JSON.stringify(a.copy)),
+      { ...x, copy },
+    );
+    // The next launch first brings back what the last finish could not save.
+    await x.start('normal', `${x.launchId}2`);
+    assert.equal((await x.boxCopy()).token, token(3));
+    assert.equal(await x.pcCopy(), token(3));
+    await x.on(({ sh }, a) => sh(`rm ${a.folder}/resume/*/*.json`), x);
+    const ended = await x.finish(`${x.launchId}2`);
+    assert.deepEqual([ended.clean, ended.run_id], [true, null], 'the worker ended its run');
+    assert.equal(await x.pcCopy(), null);
+    await writeFile(join(x.pc, 'current.json'), '{');
+    const unreadable = await x.finish();
+    assert.deepEqual([unreadable.result, unreadable.clean], ['unclear', false]);
+  });
+
+  await t.test('a finish that is repeated leaves the newer copy of this PC alone', async () => {
+    const x = await box('worker');
+    await running(x);
+    // The credential is saved here, and then the box can't clear its copy or check the work.
+    await x.change(`chmod 500 ${x.folder}`);
+    const first = await x.finish();
+    assert.deepEqual([first.result, first.reason], ['unclear', 'work_not_checked']);
+    assert.equal(await x.pcCopy(), token(2));
+    assert.equal((await x.boxCopy()).token, token(2), 'the box still has its copy');
+    const file = join((await adapter.savedRun(x)).store, `${RUN}.json`);
+    const bound = { ...JSON.parse(await readFile(file, 'utf8')), token: token(5) };
+    await writeFile(file, JSON.stringify(bound));
+    await x.change(`chmod 700 ${x.folder}`);
+    assert.deepEqual(await x.finish(), { ...CLEAN, launch_id: x.launchId });
+    assert.equal(await x.pcCopy(), token(5));
+  });
+
+  await t.test(
+    'a file that Windows holds for a moment is still saved',
+    { skip: process.platform !== 'win32' && 'only Windows refuses to replace an open file' },
+    async () => {
+      const x = await box('worker');
+      await running(x);
+      const open = `$f=[IO.File]::Open('${join(x.pc, 'current.json')}','Open','Read','Read');'held';Start-Sleep 60`;
+      const holder = spawn('powershell', ['-NoProfile', '-Command', open]);
+      await once(holder.stdout, 'data');
+      const answer = x.finish();
+      const saving = async () =>
+        (await readdir(x.pc)).some((name) => /^current\.json\..*tmp$/.test(name));
+      await until(saving, 'the save').finally(() => setTimeout(() => holder.kill(), 300));
+      assert.deepEqual(await answer, { ...CLEAN, launch_id: x.launchId });
+      assert.equal(await x.pcCopy(), token(2));
+    },
+  );
+
+  await t.test('the runner is killed', async () => {
+    const x = await box('worker');
+    const config = { sshConfigPath: host.config, home: host.root, ...MACHINE };
+    const agentConfig = { name: 'fake', command: 'sh', args: ['-c', AGENTS.normal] };
+    const { dispatch, machine, cwd, launchId } = x;
+    const start = { agentConfig, cwd, dispatch, machine, launchId };
+    const module = new URL('../lib/workers/ssh.mjs', import.meta.url).href;
+    const code = `import { createSshAdapter } from ${JSON.stringify(module)};
+      await createSshAdapter(${JSON.stringify(config)}).start({ ...${JSON.stringify(start)}, onUpdate() {} });
+      console.log('started');`;
+    const runner = spawn(process.execPath, ['--input-type=module', '-e', code], {
+      stdio: ['ignore', 'pipe', 'inherit'],
+    });
+    await once(runner.stdout, 'data');
+    assert.ok(await x.pids());
+    runner.kill('SIGKILL');
+    await gone(x);
+    assert.equal((await x.finish()).clean, true);
+  });
+
+  await t.test(
+    'without the runner the agent stops after 90 seconds by the wall clock',
+    async () => {
+      const x = await box('worker');
+      await on(
+        ({ fs, sh }, a) => {
+          fs.writeFileSync(`${a.folder}/agent.json`, JSON.stringify(a.spec));
+          fs.copyFileSync(a.file, `${a.folder}/remote-agent.cjs`);
+          fs.writeFileSync(`${a.folder}/passed`, '0');
+          const passed = `Number(require('fs').readFileSync('${a.folder}/passed'))`;
+          const clock = `const now=Date.now;Date.now=()=>now()+1000*${passed};`;
+          fs.writeFileSync(`${a.folder}/clock.cjs`, clock);
+          sh(`chown -R worker ${a.folder}`);
+        },
+        {
+          ...x,
+          spec: { command: 'sleep', args: ['600'], cwd: x.cwd },
+          file: '/repo/tools/docket-chats/lib/workers/remote-agent.cjs',
+        },
+      );
+      const env = `DOCKET_LAUNCH_ID=${x.launchId} NODE_OPTIONS=--require=${x.folder}/clock.cjs`;
+      const command = `env ${env} node ${x.folder}/remote-agent.cjs ${x.folder}/agent.json`;
+      const link = spawn('ssh', ['-F', host.config, '-T', x.machine.config.target, command]);
+      const pass = (seconds) =>
+        on(({ sh }, text) => sh(text), `echo ${seconds} > ${x.folder}/passed`);
+      await until(async () => (await x.pids()) === 2, 'the agent');
+      await pass(85);
+      await new Promise((done) => setTimeout(done, 2000));
+      assert.equal(await x.pids(), 2);
+      await pass(91);
+      await gone(x);
+      link.kill();
+    },
+  );
+
+  await t.test('a real run moves between this PC and a box, and its credential stays private', () =>
+    journey(t, { host, on }),
+  );
+
+  // From here on one at a time: a hidden process makes every other launch on the box unclear.
+  for (const user of ['root', 'worker'])
+    for (const [step, event, ...rest] of TABLE.filter((one) => alone(one[1])))
+      await t.test(`${user}: ${step}, ${event}`, () => row(user, step, event, ...rest));
+
+  for (const user of ['root', 'worker'])
+    await t.test(`${user}: a process that hides its environment`, async () => {
+      const x = await box(user);
+      await x.start();
+      // Every user may start ssh-agent, and it lets nobody read its memory.
+      const hide = `env DOCKET_LAUNCH_ID=${x.launchId} ssh-agent -a ${x.folder}/agent.sock`;
+      const ssh = ['-F', host.config, '-T', x.machine.config.target];
+      await exec('ssh', [...ssh, hide]);
+      // Codex's second try begins after the hidden process. It ends at once, and only itself.
+      const again = `node ${x.folder}/remote-agent.cjs ${x.folder}/agent.json </dev/null`;
+      await assert.rejects(exec('ssh', [...ssh, `env DOCKET_LAUNCH_ID=${x.launchId} ${again}`]), {
+        code: 1,
+      });
+      assert.equal(x.agent.alive(), true);
+      const hidden = await x.finish();
+      assert.deepEqual([hidden.result, hidden.stopped, hidden.clean], ['unclear', false, false]);
+      assert.equal(await x.pids(), 1, 'all others are stopped');
+      // An older launch of another user is no reason for doubt, nor is one before a restart.
+      const other = await box(user === 'root' ? 'worker' : 'root');
+      await other.start();
+      assert.equal((await other.finish()).clean, true);
+      await on(({ fs }, a) => {
+        const name = fs.readdirSync(`${a.folder}/launches`).find((one) => /started/.test(one));
+        const file = `${a.folder}/launches/${name}`;
+        const trace = JSON.parse(fs.readFileSync(file));
+        fs.writeFileSync(file, JSON.stringify({ ...trace, boot_id: 'the-boot-before' }));
+      }, x);
+      assert.equal((await x.finish()).clean, true, 'nothing outlives a restart');
+      await on(({ sh }) => sh('kill -9 $(pidof ssh-agent)'));
+    });
 });

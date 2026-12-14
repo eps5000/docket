@@ -1,6 +1,8 @@
 /**
  * Who may read an answer and who may withdraw a question (DKT-306).
- * DKT-665 moves today's rules here; DKT-550 and DKT-565 change them.
+ * DKT-665 moved the rules here. After a takeover the answer goes to the run that
+ * took over while it is live, else to the item's current lead (DKT-550);
+ * DKT-565 changes who may withdraw.
  */
 import { createHash } from 'node:crypto';
 import { ToolError } from '@docket/shared';
@@ -153,16 +155,21 @@ export function stillRelatedSession(
   );
 }
 
-/** The recorded taker keeps the answer; a later item claimant never inherits it. */
+/**
+ * The run that took over keeps the answer while it is live: it still leads the
+ * item or its epic, isn't parked and has a valid lease. Without one, also when
+ * none was recorded, the answer goes to the item's current lead, as after a
+ * normal release (DKT-550).
+ */
 function takeoverSuccessor(
   db: Db,
   itemId: string,
   byRunId: string | null,
   now: string,
 ): RunRow | null {
-  if (!byRunId) return null;
   return (
-    relatedLeads(db, itemId).find((run) => run.id === byRunId && !leaseExpired(run, now)) ?? null
+    relatedLeads(db, itemId).find((run) => run.id === byRunId && !leaseExpired(run, now)) ??
+    currentItemLead(db, itemId, now)
   );
 }
 
@@ -239,8 +246,7 @@ export function questionSuccessorCandidates(
       askingRun &&
       !lead &&
       !activeLead(db, q.item_id) &&
-      (!isRunOpen(askingRun.state) || leaseExpired(askingRun, now)) &&
-      !takeover;
+      (!isRunOpen(askingRun.state) || leaseExpired(askingRun, now));
     return {
       question: {
         id: q.id,
@@ -251,7 +257,7 @@ export function questionSuccessorCandidates(
       },
       status: lead ? ('routed_to_lead' as const) : ('not_session_bound' as const),
       note: lead
-        ? takeover
+        ? lead.id === takeover?.by_run_id
           ? `Answer routed to the recorded takeover lead ${lead.label || lead.client} on ${lead.item_id} (${lead.id}).`
           : `Answer available to the successor lead ${lead.label || lead.client} on ${lead.item_id} (${lead.id}).`
         : nextClaimant
