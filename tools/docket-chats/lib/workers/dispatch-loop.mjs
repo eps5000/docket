@@ -64,6 +64,9 @@ export function createDispatchLoop(options) {
       wakePauseRetries: entry.wakePauseRetries || 0,
       wakeRetryAfter: entry.wakeRetryAfter || 0,
       pendingEnd: entry.pendingEnd || null,
+      pendingParkReport: entry.pendingParkReport || null,
+      parkedReported: Boolean(entry.parkedReported),
+      parkReportFinal: Boolean(entry.parkReportFinal),
     });
   }
 
@@ -102,13 +105,20 @@ export function createDispatchLoop(options) {
   }
   async function queuedMessages(entry) {
     const result = await request(path(entry.id, 'messages'), undefined, entry.lease);
-    return result.messages || [];
+    return (result.messages || []).filter(
+      (message) => !entry.recentAcknowledgments?.has(message.id),
+    );
   }
   async function acknowledgeMessages(entry, messages) {
     if (messages.length === 0) return;
     const ids = messages.map((message) => message.id).join(',');
     await request(`${path(entry.id, 'messages')}?ack=${ids}`, undefined, entry.lease);
     const delivered = new Set(messages.map((message) => message.id));
+    entry.recentAcknowledgments ||= new Map();
+    const cutoff = clock.now() - 60_000;
+    for (const [id, at] of entry.recentAcknowledgments)
+      if (at < cutoff) entry.recentAcknowledgments.delete(id);
+    for (const id of delivered) entry.recentAcknowledgments.set(id, clock.now());
     entry.messageReceipts = (entry.messageReceipts || []).filter((id) => !delivered.has(id));
     persist(entry);
   }
@@ -126,19 +136,25 @@ export function createDispatchLoop(options) {
     if (entry.wakePending || entry.messageReadPending || entry.pendingWakeMessages?.length) {
       const prompted = new Set(entry.messageReceipts || []);
       const pending = new Map(
-        (entry.pendingWakeMessages || []).map((message) => [message.id, message]),
+        (entry.pendingWakeMessages || [])
+          .filter((message) => !entry.recentAcknowledgments?.has(message.id))
+          .map((message) => [message.id, message]),
       );
       for (const message of fetched)
-        if (!prompted.has(message.id)) pending.set(message.id, message);
+        if (!prompted.has(message.id) && !entry.recentAcknowledgments?.has(message.id))
+          pending.set(message.id, message);
       entry.pendingWakeMessages = [...pending.values()];
       entry.wakePending = pending.size > 0;
       entry.messageReadPending = false;
       persist(entry);
     }
     const messages = new Map(
-      (entry.pendingWakeMessages || []).map((message) => [message.id, message]),
+      (entry.pendingWakeMessages || [])
+        .filter((message) => !entry.recentAcknowledgments?.has(message.id))
+        .map((message) => [message.id, message]),
     );
-    for (const message of fetched) messages.set(message.id, message);
+    for (const message of fetched)
+      if (!entry.recentAcknowledgments?.has(message.id)) messages.set(message.id, message);
     return [...messages.values()];
   }
   async function deliverQueued(entry) {
@@ -219,6 +235,36 @@ export function createDispatchLoop(options) {
       },
       entry.lease,
     );
+  }
+  async function reportParked(entry, reason, observedParked = false) {
+    if (entry.parkedReported || entry.parkReportFinal) return;
+    if (!entry.pendingParkReport) {
+      entry.pendingParkReport = {
+        idempotency_key: key(),
+        state: 'parked',
+        reason,
+        observed_at: new Date(clock.now()).toISOString(),
+      };
+      persist(entry);
+    }
+    if (!observedParked && entry.runId && (await runState(entry)) !== 'parked') {
+      entry.pendingParkReport = null;
+      persist(entry);
+      return;
+    }
+    try {
+      await request(path(entry.id, 'state'), entry.pendingParkReport, entry.lease);
+      entry.pendingParkReport = null;
+      entry.parkedReported = true;
+      persist(entry);
+    } catch (error) {
+      if ([400, 413].includes(error.status)) {
+        entry.pendingParkReport = null;
+        entry.parkReportFinal = true;
+        persist(entry);
+      }
+      throw error;
+    }
   }
   async function callMcp(name, args) {
     const result = await mcp.call(name, args);
@@ -410,6 +456,10 @@ export function createDispatchLoop(options) {
       },
       entry.lease,
     );
+    entry.pendingParkReport = null;
+    entry.parkedReported = false;
+    entry.parkReportFinal = false;
+    persist(entry);
     await reportState(entry, 'working', 'Agent started');
     let messageReadFailed = false;
     const fetched = resuming
@@ -428,7 +478,9 @@ export function createDispatchLoop(options) {
       ? entry.pendingWakeMessages || []
       : rememberWakeMessages(entry, fetched);
     const newMessages = pending.filter(
-      (message) => !(entry.messageReceipts || []).includes(message.id),
+      (message) =>
+        !(entry.messageReceipts || []).includes(message.id) &&
+        !entry.recentAcknowledgments?.has(message.id),
     );
     const prompt = resuming
       ? `Continue run ${entry.runId}; heartbeat first; read get_context { id: '${entry.dispatch.item_id}' }. ${brief}`
@@ -644,7 +696,7 @@ export function createDispatchLoop(options) {
           clock.now() + Math.min(60_000 * 2 ** (entry.wakePauseRetries - 1), 15 * 60_000);
       }
       persist(entry);
-      await reportState(entry, 'parked', 'Wake retry pending').catch(() => {});
+      await reportParked(entry, 'Wake retry pending', true).catch(() => {});
       log('worker wake failed');
     } finally {
       entry.starting = false;
@@ -654,6 +706,25 @@ export function createDispatchLoop(options) {
   async function heartbeatInner() {
     if (closed) return;
     await replay();
+    for (const entry of active.values()) {
+      if (entry.pendingEnd) continue;
+      if (entry.pendingParkReport)
+        await reportParked(entry, entry.pendingParkReport.reason).catch(() =>
+          log('worker parked state pending'),
+        );
+      else if (
+        entry.status === 'parked' &&
+        !entry.parkedReported &&
+        !entry.parkReportFinal &&
+        entry.runId
+      ) {
+        try {
+          if ((await runState(entry)) === 'parked') await reportParked(entry, 'Run parked', true);
+        } catch {
+          log('worker parked state pending');
+        }
+      }
+    }
     const workers = [...active.values()].map((entry) => ({
       dispatch_id: entry.id,
       lease_token: entry.lease,
@@ -700,7 +771,7 @@ export function createDispatchLoop(options) {
         const entry = active.get(instruction.dispatch_id);
         if (instruction.action === 'stop' && entry) {
           try {
-            if (entry.agent) await reportState(entry, 'parked', 'Stopped by owner');
+            if (entry.agent) await reportParked(entry, 'Stopped by owner', true);
           } finally {
             if (entry.agent) await teardown(entry, 'stopped');
             entry.status = 'parked';
@@ -760,7 +831,7 @@ export function createDispatchLoop(options) {
           await end(entry, state === 'finished' ? 'ended' : 'failed', `Run ${state}`);
         else if (state === 'parked' && entry.agent) {
           try {
-            await reportState(entry, 'parked', 'Run parked');
+            await reportParked(entry, 'Run parked', true);
           } catch {
             log('worker parked state pending');
           } finally {
