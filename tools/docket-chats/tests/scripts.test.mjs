@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { chmod, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
+import { chmod, mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
+import { join, posix, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
@@ -64,12 +64,84 @@ test('Windows manager copies the complete installed runtime into an isolated fol
   await import(
     pathToFileURL(join(temp, 'docket-chats', 'app', 'lib', 'workers', 'dispatch-loop.mjs')).href
   );
+  const check = join(temp, 'docket-chats', 'app', 'check-ssh.mjs');
+  const asked = spawnSync(process.execPath, [check], { encoding: 'utf8' });
+  assert.equal(asked.status, 2, asked.stderr);
+  assert.match(asked.stderr, /^Usage: node check-ssh\.mjs/);
 });
 
-test('Windows manager lists every worker module needed by the installed runner', async () => {
+// Install runs from the checkout only, and reads these two there.
+const FROM_CHECKOUT = [
+  '../windows-task-action.mjs',
+  '../../server/src/domain/mcp-client-script.ts',
+];
+
+/**
+ * Follows the installed files to every file that they need: each relative path that they import or
+ * have in quotes, and each file of the runner whose name they have in quotes. That covers
+ * join(here, ...), new URL(..., import.meta.url), $PSScriptRoot and the folder of launch.sh.
+ */
+async function notInstalled(folder, installed) {
+  const source = (await readdir(folder, { recursive: true }))
+    .map((file) => file.replaceAll('\\', '/'))
+    .filter((file) => !file.startsWith('tests/'));
+  const followed = new Set([...installed, ...FROM_CHECKOUT]);
+  const missing = installed.filter((file) => !source.includes(file));
+  for (const file of followed) {
+    if (!source.includes(file) || !/\.(mjs|cjs|ps1|sh)$/.test(file)) continue;
+    const text = await readFile(join(folder, file), 'utf8');
+    const relative = [
+      ...text.matchAll(/\b(?:from|import|require)\s*\(?\s*['"`](\.{1,2}\/[^'"`]+)/g),
+      ...text.matchAll(/['"`](\.{1,2}\/[^'"`\s]+\.\w+)['"`]/g),
+    ];
+    const names = [...text.matchAll(/([\w.-]+\.\w+)['"`]/g)].map((match) => match[1]);
+    for (const needed of [
+      ...relative.map((match) => posix.join(posix.dirname(file), match[1])),
+      ...source.filter((other) => names.includes(posix.basename(other))),
+    ])
+      if (!followed.has(needed)) {
+        followed.add(needed);
+        missing.push(needed);
+      }
+  }
+  return missing.sort();
+}
+
+test('Windows manager lists every file that the installed runner needs', async () => {
   const manage = await readFile(join(root, 'manage.ps1'), 'utf8');
-  const workerFiles = manage.match(/\$script:WorkerFiles = @\(([^)]*)\)/)?.[1] || '';
-  assert.match(workerFiles, /'state\.mjs'/);
+  const listed = Object.entries({ Top: '', Lib: 'lib', Worker: 'lib/workers', Vendor: 'vendor' });
+  const installed = listed.flatMap(([list, folder]) => {
+    const [, names] = new RegExp(`\\$script:${list}Files = @\\(([^)]*)\\)`).exec(manage);
+    return [...names.matchAll(/'([^']+)'/g)].map((match) => posix.join(folder, match[1]));
+  });
+  assert.deepEqual(await notInstalled(root, installed), []);
+});
+
+test('the check of the installed files notices each way to need one', async (t) => {
+  const folder = await mkdtemp(join(tmpdir(), 'docket-chats-files-'));
+  t.after(() => rm(folder, { recursive: true, force: true }));
+  await mkdir(join(folder, 'lib'));
+  const files = {
+    'main.mjs': `import { a } from './lib/static.mjs';
+      const b = await import('./lib/dynamic.mjs');
+      export * from "./gone.mjs";
+      const c = new URL('./read.json', import.meta.url);`,
+    'start.sh': 'exec node "$(dirname -- "$0")/shell.mjs" "$1"',
+    'start.ps1': "& $Node (Join-Path $PSScriptRoot 'power.mjs')",
+    'lib/static.mjs': "spawn('node', [join(here, 'started.cjs')]); // not unused.mjs",
+    'lib/started.cjs':
+      "const d = require('../required.cjs'), e = join(here, '../../outside.json');",
+  };
+  for (const name of ['lib/dynamic.mjs', 'read.json', 'shell.mjs', 'power.mjs', 'required.cjs'])
+    files[name] = '';
+  files['unused.mjs'] = '';
+  for (const [name, text] of Object.entries(files)) await writeFile(join(folder, name), text);
+  assert.deepEqual(
+    await notInstalled(folder, ['main.mjs', 'start.sh', 'start.ps1', 'left.mjs']),
+    [...Object.keys(files), 'gone.mjs', 'left.mjs', '../outside.json']
+      .filter((name) => !['main.mjs', 'start.sh', 'start.ps1', 'unused.mjs'].includes(name))
+      .sort(),
+  );
 });
 
 test('Windows manager registers, re-registers and removes with a fake task scheduler', async (t) => {
