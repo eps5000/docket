@@ -206,10 +206,14 @@ export function planDispatch(state: DispatchState): DispatchPlan {
       if (!occupied.has(key)) occupied.set(key, row.item_id);
     }
   }
+  const restsNoLonger = (other: BoxProvider, own: BoxProvider) =>
+    other.provider === own.provider || (other.state === 'paused' && other.until! <= own.until!);
   const choose = (
     p: DispatchState['projects'][number],
     allowed: string[] | undefined,
     skip: string | null,
+    /** Also accept a resting machine that can start no later than this provider. */
+    resting_as: BoxProvider | null = null,
   ) => {
     let memory: string | null = null;
     let capReason: string | null = null;
@@ -228,7 +232,12 @@ export function planDispatch(state: DispatchState): DispatchPlan {
         continue;
       }
       const wait = m.provider ? providerWait(m.provider) : null;
-      if (m.provider && wait && (!m.provider.trial || trials.has(m.provider.provider))) {
+      if (
+        m.provider &&
+        wait &&
+        (!m.provider.trial || trials.has(m.provider.provider)) &&
+        !(resting_as && restsNoLonger(m.provider, resting_as))
+      ) {
         resting ??= wait;
         continue;
       }
@@ -285,13 +294,21 @@ export function planDispatch(state: DispatchState): DispatchPlan {
     if (!row.cap_wait) spend(row.machine_id, -1);
     if (tries) trials.delete(box.provider);
     // The second try skips the machine that failed; later tries use the normal order.
-    const { machine } = choose(
-      p,
-      undefined,
-      row.box_failures === 1 ? (row.failed_machine_id ?? null) : null,
-    );
+    const skip = row.box_failures === 1 ? (row.failed_machine_id ?? null) : null;
+    let { machine } = choose(p, undefined, skip);
+    let resting = false;
+    if (!machine && box.state !== 'working' && row.failed_machine_id === row.machine_id) {
+      // Move while it rests: the runner asks again before the first pass after the pause.
+      machine = choose(p, undefined, skip, box).machine;
+      resting = !!machine;
+    }
     if (machine && machine.id !== row.machine_id) {
-      take(machine);
+      if (!resting) take(machine);
+      else {
+        // It keeps no machine slot while it rests.
+        if (!row.cap_wait) spend(machine.id, 1);
+        if (tries) trials.set(box.provider, row.dispatch_id);
+      }
       moves.push({
         dispatch_id: row.dispatch_id,
         item_id: row.item_id,

@@ -686,6 +686,21 @@ describe('DKT-530 next free machine', () => {
     },
   );
 
+  it('moves during a pause only to a machine whose pause ends no later', async () => {
+    noLocal();
+    machine('box', 'box', 0);
+    machine('other', 'box', 1, { provider: 'other', slots: 1 });
+    queue(2, 3);
+    sql().prepare("UPDATE dispatches SET machine_id='wm_other' WHERE item_id='RCP-3'").run();
+    await step('claim:3', 'claim:2', 'refuse:2');
+    expect(newest(2).machine_id).toBe('wm_box');
+    s.clock.advance(MINUTE);
+    await step('refuse:3');
+    expect([2, 3].map((n) => newest(n).machine_id)).toEqual(['wm_box', 'wm_box']);
+    await step('after:9');
+    expect(await next()).toMatchObject({ item_id: 'RCP-2', machine_id: 'wm_box' });
+  });
+
   it.each([
     { what: 'trial', refused: [2, 3, 4], cap: 100, after: 15, twin: true },
     { what: 'trial', refused: [2, 3, 4], cap: 100, after: 15, twin: false },
