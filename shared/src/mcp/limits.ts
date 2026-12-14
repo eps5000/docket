@@ -50,6 +50,11 @@ export const QUESTION_FORM = {
   options_min: 2,
   options_max: 4,
   note: 1_000,
+  /** DKT-647: the rule an answer sets, in one sentence. */
+  rule: 300,
+  /** DKT-666: each thing agreed in a talk, and how many. */
+  agreed: 300,
+  agreed_max: 10,
 } as const;
 
 export const TEXT_LIMITS = {

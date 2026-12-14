@@ -915,7 +915,7 @@ A stale lead or one waiting for the owner's answer is neither working nor waitin
 
 The owner is not the implementer, so a question must make sense to someone who has not seen the work.
 
-- **Contract.** `ask_owner` requires `question`, `context`, `why_it_matters`, 2 to 4 `options` (`label`, `description`, `consequences`, exactly one `recommended`) and `recommendation_reason`, with optional `details`. Limits and the error wording are in MCP_SPEC §3 and §5.7. An old single-text call gets a `validation` error that teaches the new shape.
+- **Contract.** `ask_owner` requires `question`, `context`, `why_it_matters`, 2 to 4 `options` (`label`, `description`, `consequences`, exactly one `recommended`) and `recommendation_reason`, with optional `details`. How far the answer reaches, and what a rule needs, is in [§5.79](#dkt647). Limits and the error wording are in MCP_SPEC §3 and §5.7. An old single-text call gets a `validation` error that teaches the new shape.
 - **Plain-language guard.** `findInternalRef` (`shared/src/mcp/question-form.ts`) refuses Docket and tool IDs, commit hashes, code paths and links everywhere but `details`. It is narrow and deterministic, never judges reading level, and allows ticket keys.
 - **Storage.** Migration 0022 adds `questions.form` (the contract as JSON) and `questions.answer_choice` (the picked option as JSON). Migration 0043 binds runless questions to `asking_session_id` and `asking_client`, with owner-reviewed `successor_session_id`, `successor_client` and `successor_reviewed_at`; historical runless rows without a binding cannot deliver a private answer automatically. `text` stays the plain question, so every existing reader keeps working. A question with no `form` renders and answers as before.
 - **Answer.** `POST /api/items/:id/answer` takes `text`, or `option` (a label of this question) with an optional `note`. A picked option is stored as a choice and as readable `answer` text (`Chose: <label>…`), so text-only clients see it. Undo, delivery once and `read_by_agent_at` are unchanged.
@@ -1933,7 +1933,7 @@ Groundwork, switched off: an item can't have a second open question yet, and no 
 |---|---|
 | An agent asks | `rules.acceptQuestion`: a new one, the one that is open already, "already decided", or a refusal; then `delivery.asked`, which sets the run to `needs_input` |
 | It asks in place of another question | also `rules.replaced`, which closes that one, and `discuss.end` |
-| An agent asks for a permission that exists | `rules.holdsPermission`: an open question or an unread answer holds it; with the switch on, a question that can wait doesn't |
+| An agent asks for a permission that exists | `rules.holdsPermission`: an open question or an unread answer holds it; with the switch on, a question that can wait doesn't, unless it asks for a permission itself |
 | The owner answers | `answers.save`, which calls `discuss.end`, `records.answered` and `delivery.answerIn` (the coordinator's relay) |
 | The owner presses *Undo* on an answer | `records.undone` and `delivery.answerIn`, after the stored change is taken back |
 | A question is withdrawn or dismissed | `rights.mayWithdraw`, then `withdraw.withdrawQuestion`, which calls `discuss.end` and `delivery.withdrawn`: the run goes back to `open` when no other question it asked is open and no answer to it is unread |
@@ -1942,6 +1942,28 @@ Groundwork, switched off: an item can't have a second open question yet, and no 
 | A relay is sent or acknowledged | `delivery.recordRelayAttempt`, `delivery.acknowledgeRelay` |
 
 **A second open question.** With the switch off, `acceptQuestion` refuses it. The database doesn't, so the check and the insert are in one write transaction, which keeps every other writer out. With the switch on it is stored beside the first, except a second planning request (outcomes or approval): an epic has one of those at a time.
+
+<a id="dkt647"></a>
+
+### 5.79 How far an answer reaches (DKT-647, epic DKT-306)
+
+A question is stored with its `reach`: this ticket, this epic, this project or every project. The fields and refusals of `ask_owner` are in [MCP_SPEC §5.7](MCP_SPEC.md#dkt647); `acceptQuestion` in `questions/rules.ts` decides them. What each combination does:
+
+| What the agent asks | Switch off | Switch on |
+|---|---|---|
+| No `reach` | Stored as not recorded (null) | Refused, naming the field |
+| `reach` that fits the item | Stored | Stored |
+| `project` or `all` without a rule, or a rule with a smaller reach | Refused | Refused |
+| A permission or planning request with a wider reach or a rule | Refused | Refused |
+| `can_wait` | Refused as not available | Stored in `waits_for` if it names an open ticket of the epic, or `later` during planning |
+| `replaces`, `agreed` | Refused as not available (DKT-666) | The same |
+| An option named "None of these" | Accepted, as before | Refused |
+| The old plain `gap` | Accepted and ignored | The same |
+
+- **A reach of project or wider is the rule.** There is no separate flag, so the two can't disagree.
+- **Permission is never an ordinary answer.** It comes only from a proposed grant with an exact action gap, approved through its option with the reviewed limits (§5.7, Proposed action grant). A question without an action gap can't carry a grant, so a "yes" to it leaves the action refused. `dkt306-plain-yes-no-permission.test.ts` asks for one protected action in each way.
+- **A permission question always holds the permissions of its item,** also when it can wait.
+- **Every question is stored by `storeQuestion`** (`questions/store.ts`), which needs a reach. Docket's own questions, the scope choice and the known gaps, get the reach of the item they are on. `rights.ts` says which kinds Docket asks, and a question of the wrong side isn't stored.
 
 ## 6. MCP tool contract
 
@@ -1978,7 +2000,7 @@ Tools are snake_case, with input and output schemas defined in `shared/` with zo
 | `declare_human_review` / `update_human_review` | | `id, items:[text]` / `id, hr_item_id, text?, remove?` (rejected while `ready`) | decision 13 |
 | `submit_packet` | Hand off | `id, built_from_commit, estimate, hr_item_ids?, how[], checked[{text, provenance, evidence}], gaps[], attachments[{document_version_id, caption}]` → packet | decision 13 |
 | `get_review` | Read decisions | `id` → rounds with per-item decisions and notes | A09 |
-| `ask_owner` | | `id, run_id?, question, context, why_it_matters, options, recommendation_reason, details?` → question | H02 |
+| `ask_owner` | | `id, run_id?, question, context, why_it_matters, options, recommendation_reason, details?, reach?, rule?, can_wait?, gap?` → question | H02 |
 | `add_note` | Progress note / comment | `id, text, run_id?` → event | A08 |
 | `put_document` | | `item_id? \| project, name, kind, content_text? \| content_base64?, mime?` → `{document_id, version_no, document_version_id}` | H10 |
 | `link_artifact` | | `id, kind, label, url?, state?` | A08 |
