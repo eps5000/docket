@@ -342,6 +342,7 @@ export interface EpicHeadlineValues {
   pausedOn: string | null;
   productionAt: string | null;
   acceptedInReview: boolean;
+  epicDone?: boolean;
   releaseAlso: readonly string[];
   allBugsHeld: boolean;
   hasWait: boolean;
@@ -594,7 +595,9 @@ export function epicHeadlineWords(state: EpicHeadlineState, v: EpicHeadlineValue
       );
     case 'bugs':
       return base(
-        `Built, but ${count(v.openBugs, 'bug')} must be fixed before release.`,
+        v.epicDone
+          ? `${count(v.openBugs, 'bug')} found after the work finished. Agents are fixing ${v.openBugs === 1 ? 'it' : 'them'}.`
+          : `Built, but ${count(v.openBugs, 'bug')} must be fixed before release.`,
         v.openBugs === 2 && v.allBugsHeld ? 'Agents are on both.' : '',
       );
     case 'unshaped':

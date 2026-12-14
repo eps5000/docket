@@ -333,7 +333,9 @@ describe('DKT-538 record-specific headline values', () => {
     forceStatus(d, id, 'done');
     expect(headline(id)).toMatchObject({ state: 'bugs', verdict: 'agents_on_it' });
     expect(headline(id).text).toContain('bug');
-    expect(d.sql.prepare('SELECT status FROM items WHERE id = ?').get(id)).toEqual({ status: 'done' });
+    expect(d.sql.prepare('SELECT status FROM items WHERE id = ?').get(id)).toEqual({
+      status: 'done',
+    });
   });
 
   it('never sends an owner Update for a project whose agents update production', () => {

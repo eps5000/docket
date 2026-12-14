@@ -261,6 +261,7 @@ function localHeadline(
     pausedOn,
     productionAt: null,
     acceptedInReview: fact.acceptedInReview,
+    epicDone: item.status === 'done',
     releaseAlso: coveringQuestion
       ? [...new Set(coveringQuestion.text.match(/[A-Za-z][A-Za-z0-9]*-\d+/g) ?? [])].filter(
           (id) => id !== item.id,
@@ -276,7 +277,8 @@ function localHeadline(
     promoting: state?.substatus === 'promoting',
   };
   const signals: string[] = [];
-  if (item.status === 'done' && tickets.length === 0) signals.push('done');
+  if (item.status === 'done' && tickets.length === 0 && !fact.release.open_bugs.length)
+    signals.push('done');
   if (item.status === 'canceled') signals.push('canceled');
   if (fact.pause) signals.push('projpause');
   // A run-bound answer is routed by Docket. The headline cannot inspect live
@@ -383,7 +385,6 @@ function localHeadline(
   }
   if (
     fact.release.open_bugs.length &&
-    active &&
     !releaseDeploying &&
     tickets.filter((ticket) => ticket.type !== 'Bug').every((ticket) => ticket.status === 'done')
   )
