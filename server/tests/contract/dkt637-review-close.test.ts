@@ -1,7 +1,9 @@
 import { afterEach, beforeEach, expect, it } from 'vitest';
+import { ownerNeedsYouCount, type NeedsYouResponse } from '@docket/shared';
 import { evaluate } from '../../src/domain/workflow/engine.js';
 import { applyTransitions } from '../../src/domain/workflow/transitions.js';
 import { OWNER_ACTOR } from '../../src/domain/write.js';
+import { saveWorkflowEdit } from '../../src/domain/agent-files.js';
 import { ORIGIN, parseSetCookies } from '../integration/harness.js';
 import { expectOk, startHarness, type ContractHarness } from './harness.js';
 
@@ -80,35 +82,71 @@ async function ownerApi() {
   return async (path: string, body: unknown) =>
     h.server.app.request(`${ORIGIN}${path}`, {
       method: 'POST',
-      headers: { cookie, 'x-docket-csrf': cookies.docket_csrf!.value, 'content-type': 'application/json' },
+      headers: {
+        cookie,
+        'x-docket-csrf': cookies.docket_csrf!.value,
+        'content-type': 'application/json',
+      },
       body: JSON.stringify(body),
     });
 }
 
 it('closes a no-review epic after evidenced review-environment checks with no production proof', async () => {
   const { epic, runId } = await releaseFixture();
+  sql()
+    .prepare('UPDATE items SET owner_steps = ? WHERE id = ?')
+    .run(
+      JSON.stringify([
+        {
+          kind: 'host_install',
+          target: 'tools/docket-chats',
+          text: 'Install runner after a later Update.',
+          source: 'declared',
+        },
+      ]),
+      epic,
+    );
   expectOk(
     await h.call('set_checks', {
       id: epic,
       run_id: runId,
-      checks: [{ text: 'Integrated journey on disposable instance', state: 'pass', evidence: 'Disposable instance: journey passed.' }],
+      checks: [
+        {
+          text: 'Integrated journey on disposable instance',
+          state: 'pass',
+          evidence: 'Disposable instance: journey passed.',
+        },
+      ],
     }),
   );
   reconcile(epic);
   expect(storedStatus(epic)).toBe('done');
   expect(state(epic).pending_steps ?? []).toEqual([]);
+  expect(sql().prepare('SELECT owner_steps FROM items WHERE id = ?').get(epic)).toMatchObject({
+    owner_steps: expect.stringContaining('tools/docket-chats'),
+  });
 });
 
 it('closes an accepted epic on the review environment without promotion or production smoke', async () => {
   const { epic, runId } = await releaseFixture();
   const review = expectOk(
-    await h.call('declare_human_review', { id: epic, items: ['Walk the integrated journey'], run_id: runId }),
+    await h.call('declare_human_review', {
+      id: epic,
+      items: ['Walk the integrated journey'],
+      run_id: runId,
+    }),
   ).structured.human_review as { id: string }[];
   expectOk(
     await h.call('set_checks', {
       id: epic,
       run_id: runId,
-      checks: [{ text: 'Integrated journey on docket-dev', state: 'pass', evidence: 'docket-dev: journey passed.' }],
+      checks: [
+        {
+          text: 'Integrated journey on docket-dev',
+          state: 'pass',
+          evidence: 'docket-dev: journey passed.',
+        },
+      ],
     }),
   );
   expectOk(
@@ -140,7 +178,11 @@ it('moves an epic waiting only on historical Production smoke without passing th
         id: epic,
         run_id: runId,
         checks: [
-          { text: 'Integrated journey on shared Dev', state: 'pass', evidence: 'Shared Dev journey passed.' },
+          {
+            text: 'Integrated journey on shared Dev',
+            state: 'pass',
+            evidence: 'Shared Dev journey passed.',
+          },
           { text: 'Production smoke', state: 'todo' },
         ],
       }),
@@ -148,7 +190,9 @@ it('moves an epic waiting only on historical Production smoke without passing th
   ).find((row) => row.text === 'Production smoke')!;
   reconcile(epic);
   expect(storedStatus(epic)).toBe('done');
-  expect(sql().prepare('SELECT state, evidence FROM agent_checks WHERE id = ?').get(check.id)).toEqual({
+  expect(
+    sql().prepare('SELECT state, evidence FROM agent_checks WHERE id = ?').get(check.id),
+  ).toEqual({
     state: 'todo',
     evidence: null,
   });
@@ -156,6 +200,28 @@ it('moves an epic waiting only on historical Production smoke without passing th
 
 it('shows no production wait or Docket Update ask in Needs you, its count, or the epic state', async () => {
   const { epic, runId } = await releaseFixture();
+  sql()
+    .prepare('UPDATE items SET owner_steps = ? WHERE id = ?')
+    .run(
+      JSON.stringify([
+        {
+          kind: 'release_review',
+          target: 'production_smoke',
+          text: 'Update production and verify there.',
+          source: 'declared',
+        },
+      ]),
+      epic,
+    );
+  h.server.runtime.write.run({ actor: OWNER_ACTOR, operation: 'test_notes', args: {} }, (w) =>
+    saveWorkflowEdit(w, {
+      project: 'RCP',
+      content_md: '# Workflow\n\n## Switches\n- Production updates: owner\n',
+      note: null,
+      author: 'owner',
+      how: 'You saved',
+    }),
+  );
   expectOk(
     await h.call('set_checks', {
       id: epic,
@@ -165,13 +231,28 @@ it('shows no production wait or Docket Update ask in Needs you, its count, or th
   );
   const response = await h.server.request('/api/needs-you?scope=all');
   expect(response.status).toBe(200);
-  const body = (await response.json()) as {
-    owner_actions: { kind: string; action_text: string; reason: string }[];
-    count?: number;
+  const body = (await response.json()) as NeedsYouResponse;
+  expect(
+    body.owner_actions?.filter(
+      (action) => action.kind === 'production' || /update production/i.test(action.action_text),
+    ),
+  ).toEqual([]);
+  expect(ownerNeedsYouCount(body)).toBe(body.owner_actions?.length);
+  const digest = expectOk(await h.call('get_digest', { project: 'RCP' })).structured as {
+    owner: { rows: { kind: string; text: string }[] };
   };
-  expect(body.owner_actions.filter((action) =>
-    action.kind === 'production' || /update production/i.test(`${action.action_text} ${action.reason}`),
-  )).toEqual([]);
+  expect(
+    digest.owner.rows.filter(
+      (row) => row.kind === 'production' || /update production/i.test(row.text),
+    ),
+  ).toEqual([]);
   expect(state(epic).owner_step?.text ?? '').not.toMatch(/update production/i);
-  expect(state(epic).pending_steps ?? []).not.toEqual(expect.arrayContaining([expect.objectContaining({ kind: 'production_smoke' })]));
+  expect(state(epic).pending_steps ?? []).not.toEqual(
+    expect.arrayContaining([expect.objectContaining({ kind: 'production_smoke' })]),
+  );
+  const overview = await h.server.request('/api/overview?scope=RCP');
+  expect(overview.status).toBe(200);
+  const ahead = ((await overview.json()) as { owner_steps_ahead: { rows: { target: string }[] } })
+    .owner_steps_ahead;
+  expect(ahead.rows.some((row) => row.target === 'production_smoke')).toBe(false);
 });

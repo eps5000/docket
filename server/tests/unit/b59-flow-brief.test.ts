@@ -58,6 +58,14 @@ function ticket(
   if (status !== 'planning') forceStatus(d, id, status);
   // Decision 67: these tests count tickets as before every epic had a Release.
   if (over.type === 'Epic') withoutRelease(d, id);
+  if (over.type === 'Epic') {
+    const at = d.clock.now().toISOString();
+    d.sql
+      .prepare(
+        "INSERT INTO agent_checks (id, item_id, position, text, state, evidence, added_by, created_at, updated_at) VALUES (?, ?, 0, 'Integrated journey on Dev', 'pass', 'Dev journey passed', 'test', ?, ?)",
+      )
+      .run(`review-check-${id}`, id, at, at);
+  }
   return id;
 }
 const close = (id: string) =>

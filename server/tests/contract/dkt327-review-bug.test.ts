@@ -44,6 +44,11 @@ async function epicInReview() {
   ).id;
   db().prepare("UPDATE items SET status = 'done' WHERE id = ?").run(prior);
   db().prepare("UPDATE items SET status = 'review' WHERE id = ?").run(epic);
+  db()
+    .prepare(
+      "INSERT INTO agent_checks (id, item_id, position, text, state, evidence, added_by, created_at, updated_at) VALUES (?, ?, 0, 'Integrated journey on Dev', 'pass', 'Dev journey passed', 'fixture', ?, ?)",
+    )
+    .run(`review-check-${epic}`, epic, now(), now());
   db().prepare('INSERT INTO workflow_grandfathered (epic_id) VALUES (?)').run(epic);
   db()
     .prepare(
@@ -220,8 +225,10 @@ describe('DKT-327 Review Bug build', () => {
     expectOk(
       await h.call('update_item', { id: finding, expected_version: version(finding), epic: null }),
     );
-    const computed = evaluate(h.server.runtime.db, epic, now());
-    expect(computed.status).toBe('review');
+    const computed = evaluate(h.server.runtime.db, epic, now(), {
+      config: h.server.runtime.config,
+    });
+    expect(computed.status).toBe('done');
     expect(status(epic)).toBe(computed.status);
     expect(computeFacts(h.server.runtime.db, epic, now()).open_bugs_none).toBe(true);
   });

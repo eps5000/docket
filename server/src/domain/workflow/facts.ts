@@ -35,6 +35,7 @@ import {
 import { postmortemHold } from '../postmortem.js';
 import { releaseDetails, releaseGates, releaseTicketOf } from '../release.js';
 import { remainingTicketResources } from '../resource-cleanup.js';
+import { obsoleteProductionSmoke } from '../production-check.js';
 import { shapingMissing } from '../shaping.js';
 import { estimateBlocksReady } from '../estimate.js';
 import { githubPrFactsUsable, prUrlKey } from '../sync.js';
@@ -869,12 +870,12 @@ export function computeFacts(db: Db, itemId: string, now: string, opts: FactOpti
     facts.agent_checks_evidenced =
       !!db.sqlite
         .prepare(
-          "SELECT 1 FROM agent_checks WHERE item_id = ? AND state = 'pass' AND evidence IS NOT NULL AND trim(evidence) <> '' LIMIT 1",
+          "SELECT 1 FROM agent_checks WHERE item_id = ? AND lower(text) NOT LIKE 'production smoke%' AND state = 'pass' AND evidence IS NOT NULL AND trim(evidence) <> '' LIMIT 1",
         )
         .get(itemId) &&
       !db.sqlite
         .prepare(
-          "SELECT 1 FROM agent_checks WHERE item_id = ? AND (state NOT IN ('pass', 'skipped') OR evidence IS NULL OR trim(evidence) = '') LIMIT 1",
+          "SELECT 1 FROM agent_checks WHERE item_id = ? AND lower(text) NOT LIKE 'production smoke%' AND (state NOT IN ('pass', 'skipped') OR evidence IS NULL OR trim(evidence) = '') LIMIT 1",
         )
         .get(itemId);
     if (regression.required) {
@@ -998,7 +999,7 @@ export function computeFacts(db: Db, itemId: string, now: string, opts: FactOpti
           .get(itemId, currentPacket.id) as { state: string } | undefined;
         facts.promote_running = promotion?.state === 'running' || promotion?.state === 'promoted';
         facts.promote_failed = promotion?.state === 'failed';
-        facts.smoke_passed = promotion?.state === 'passed';
+        // Promotion success is a deploy receipt, never evidence of an epic check.
       }
       facts.owner_scope_findings_open =
         releaseWriter &&
@@ -1054,58 +1055,25 @@ export function computeFacts(db: Db, itemId: string, now: string, opts: FactOpti
       type: 'Epic',
     });
     facts.release_unsettled_none = !releaseHolds.some((gate) => gate.gate === 'unsettled');
-    facts.release_checklist_complete = !releaseHolds.some((gate) => gate.gate === 'checklist');
     const checks = checkRows(db, itemId);
-    if (!facts.checkpoint_named && !currentPacket) {
-      // A no-review epic has no owner-accepted promotion. Require a clearly
-      // named production check whose reported revision belongs to merged work
-      // in this epic, plus a deployed version or image digest. This is still
-      // agent-reported evidence, not an independently verified host receipt.
-      const smokeChecks = checks.filter(
-        (check) => check.state === 'pass' && /^Production smoke\b/i.test(check.text),
-      );
-      if (smokeChecks.length > 0) {
-        const merged = db.sqlite
-          .prepare(
-            `SELECT p.head_sha, p.merged_sha FROM items i
-             JOIN github_pr_links l ON l.item_id = i.id
-             JOIN github_prs p ON p.id = l.pr_id
-             WHERE (i.id = ? OR i.epic_id = ?) AND p.state = 'merged'`,
-          )
-          .all(itemId, itemId) as { head_sha: string | null; merged_sha: string | null }[];
-        const revisions = new Set(
-          merged
-            .flatMap((pr) => [pr.head_sha, pr.merged_sha])
-            .filter((sha): sha is string => !!sha && /^[a-f0-9]{40}$/i.test(sha))
-            .map((sha) => sha.toLowerCase()),
-        );
-        facts.smoke_passed = smokeChecks.some((check) => {
-          const evidence = check.evidence ?? '';
-          const reportedSha = /\b(?:commit|main|sha)\s*[:=]?\s*([a-f0-9]{7,40})\b/i
-            .exec(evidence)?.[1]
-            ?.toLowerCase();
-          const deployedVersion =
-            /\bdeployed\s+version\s*[:=]?\s*v?\d+\.\d+(?:\.\d+)?(?:[-+][a-z0-9.-]+)?\b/i.test(
-              evidence,
-            );
-          const deployedDigest =
-            /\b(?:deployed|image)\s+digest\s*[:=]?\s*sha256:[a-f0-9]{64}\b/i.test(evidence);
-          return (
-            !!reportedSha &&
-            (deployedVersion || deployedDigest) &&
-            [...revisions].filter((sha) => sha.startsWith(reportedSha)).length === 1
-          );
-        });
-      }
-    }
+    const reviewEvidence = checks.some(
+      (check) =>
+        !obsoleteProductionSmoke(check.text) && check.state === 'pass' && !!check.evidence?.trim(),
+    );
+    facts.release_checklist_complete =
+      !releaseHolds.some((gate) => gate.gate === 'checklist') &&
+      (!releaseWriter || facts.checkpoint_named || reviewEvidence);
     // Review ignores unfinished steps and checks explicitly deferred until
     // after review. Reuse the first gate evaluation and read only its checklist
     // for this narrower fact, rather than recomputing every epic release gate.
     facts.release_review_checklist_complete =
       facts.release_checklist_complete ||
-      checks.every(
-        (check) => check.state === 'pass' || check.state === 'skipped' || check.after_review === 1,
-      );
+      checks
+        .filter((check) => !obsoleteProductionSmoke(check.text))
+        .every(
+          (check) =>
+            check.state === 'pass' || check.state === 'skipped' || check.after_review === 1,
+        );
     const resources = opts.config ? remainingTicketResources(db, opts.config, itemId) : null;
     facts.resources_cleared = resources?.length === 0;
     if (item.status === 'done' || item.status === 'canceled') {

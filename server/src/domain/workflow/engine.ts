@@ -12,7 +12,6 @@ import type { Config } from '../../config.js';
 import type { Db } from '../../db/client.js';
 import { activeLead, BlockIndex, requireItem, type ItemRow } from '../model.js';
 import { declaredOwnerSteps } from '../owner-step-requirements.js';
-import { productionUpdateMode } from '../workflow-switches.js';
 import { definitionFor } from './definition-for.js';
 import { computeFacts, type FactSet, type PrFactSource, type TicketFactSnapshot } from './facts.js';
 import { planningOwnerWaits } from './planning-approval.js';
@@ -64,8 +63,6 @@ export interface EvaluateOptions {
   token_seq?: number;
   /** A packet withdrawal explicitly reopens Release checks for this write. */
   allow_release_reset?: boolean;
-  /** Per-page switch cache keeps the release-owner lookup to one query per project. */
-  production_updates_cache?: Map<string, 'owner' | 'agents'>;
 }
 
 /** Pure definition evaluator. It never alters stored status. */
@@ -175,13 +172,7 @@ export function evaluate(
   now: string,
   opts: Pick<
     EvaluateOptions,
-    | 'config'
-    | 'snapshot'
-    | 'definition'
-    | 'owner_cache'
-    | 'token_seq'
-    | 'allow_release_reset'
-    | 'production_updates_cache'
+    'config' | 'snapshot' | 'definition' | 'owner_cache' | 'token_seq' | 'allow_release_reset'
   > = {},
 ): WorkflowState {
   const item = opts.snapshot?.item ?? requireItem(db, itemId);
@@ -221,23 +212,10 @@ export function evaluate(
     const ownerStep = declaredOwnerSteps(ownerItem).find(
       (step) =>
         (step.kind === 'release_review' || step.kind === 'owner_decision') &&
+        step.target !== 'production_smoke' &&
         pendingKinds.has(step.target),
     );
     if (ownerStep) state.owner_step = ownerStep;
-    else if (pendingKinds.has('production_smoke')) {
-      let mode = opts.production_updates_cache?.get(item.project_key);
-      if (!mode) {
-        mode = productionUpdateMode(db, item.project_key);
-        opts.production_updates_cache?.set(item.project_key, mode);
-      }
-      if (mode === 'owner')
-        state.owner_step = {
-          kind: 'owner_decision',
-          target: 'production_smoke',
-          text: 'update production',
-          source: 'workflow',
-        };
-    }
   }
   state.token = tokenFor(
     itemId,
@@ -307,7 +285,7 @@ export function evaluate(
         ? `Review and merge or close PR ${openPrIdentity} for ${itemId}`
         : `${state.next_action}. PR ${openPrIdentity} is still open`;
   }
-  state.flags.problems = opts.snapshot?.problems ?? (facts.promote_failed ? 1 : 0);
+  state.flags.problems = opts.snapshot?.problems ?? 0;
   if (state.substatus === 'scope_check') {
     const scope = db.sqlite
       .prepare(

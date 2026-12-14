@@ -79,7 +79,7 @@ const planningExited = any(
  */
 export const DOCKET_DEFAULT: WorkflowDefinition = {
   id: 'docket-default',
-  version: 20,
+  version: 21,
   switches: { review_env: 'merge', promote_command: null, smoke_command: null },
   epic: [
     {
@@ -112,10 +112,9 @@ export const DOCKET_DEFAULT: WorkflowDefinition = {
         any(
           all(
             RELEASE_CLEAR,
-            not('promote_failed'),
             not('owner_question_open'),
             not('terminal_cleanup_pending'),
-            'smoke_passed',
+            any(not('checkpoint_named'), 'owner_accepted'),
             'postmortem_recorded',
             'resources_cleared',
             'release_checklist_complete',
@@ -141,8 +140,7 @@ export const DOCKET_DEFAULT: WorkflowDefinition = {
       when: all(
         planningExited,
         RELEASE_CLEAR,
-        not('promote_failed'),
-        'smoke_passed',
+        any(not('checkpoint_named'), 'owner_accepted'),
         'open_bugs_none',
         'midflight_reasons_set',
         'release_checklist_complete',
@@ -156,23 +154,6 @@ export const DOCKET_DEFAULT: WorkflowDefinition = {
         then: 'Answer the open owner question on {id}',
         else: 'Record the postmortem and clear remaining resources for {id}',
       },
-    },
-    {
-      substatus: 'promote_failed',
-      status: 'review',
-      phase: 'release',
-      when: all(planningExited, RELEASE_CLEAR, 'promote_failed'),
-      next_owner: 'producer',
-      blocking: { present: ['promote_failed'] },
-      next_action: 'Resolve the promote failure for {id} and rerun promotion',
-    },
-    {
-      substatus: 'promoting',
-      status: 'review',
-      phase: 'release',
-      when: all(planningExited, RELEASE_CLEAR, 'owner_accepted'),
-      next_owner: 'promote_runner',
-      next_action: 'Promote {id} and run smoke checks',
     },
     {
       substatus: 'fixing_findings',
@@ -208,21 +189,7 @@ export const DOCKET_DEFAULT: WorkflowDefinition = {
       next_action: {
         if: 'checkpoint_named',
         then: 'Check integrated journeys and send the release packet for {id}',
-        else: {
-          if: 'smoke_passed',
-          then: 'For {id}, finish the remaining release checks; the engine closes it',
-          else: {
-            text: 'For {id}, pass check "Production smoke" with evidence like "commit 2b7dd6b2; deployed version 0.4.1-dev.626+g2b7dd6b" (use its merged SHA and deployed version); finish release checks and the engine closes it',
-            pending_steps: [
-              {
-                kind: 'production_smoke',
-                label: 'Production smoke',
-                satisfied_by:
-                  'Pass a Production smoke check with evidence naming the merged commit and deployed version or image digest.',
-              },
-            ],
-          },
-        },
+        else: 'For {id}, finish the remaining review-environment release checks; the engine closes it',
       },
     },
     {

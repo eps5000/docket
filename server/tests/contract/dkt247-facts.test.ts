@@ -771,7 +771,7 @@ describe('DKT-247 workflow facts', () => {
       config: h.server.runtime.config,
     });
     expect(withConfig.resources_cleared).toBe(true);
-    expect(flips(without, withConfig)).toEqual(['resources_cleared']);
+    expect(flips(without, withConfig)).toEqual(['release_checklist_complete', 'resources_cleared']);
   });
 
   it('holds resources_cleared until the child run resource is released', async () => {

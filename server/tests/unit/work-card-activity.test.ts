@@ -11,7 +11,6 @@ import {
   DOCKET_DEFAULT,
   type CardActivity,
   type CardGithub,
-  type FactExpr,
   type NextActionRule,
 } from '@docket/shared';
 import type { Actor } from '../../src/domain/write.js';
@@ -262,13 +261,11 @@ describe('the state matrix on Work, Map and item detail', () => {
       config: d.server.runtime.config,
     });
     expect(expected.substatus).toBe('release_checks');
-    expect(expected.pending_steps).toContainEqual(
-      expect.objectContaining({ kind: 'production_smoke' }),
-    );
+    expect(expected.pending_steps).toEqual([]);
     expect(epic.workflow_state).toEqual(expected);
   });
 
-  it('projects a release wait even when the stored Epic status disagrees with the engine', () => {
+  it('projects release state without a production wait when stored status disagrees', () => {
     d.sql.prepare("UPDATE items SET status = 'ready' WHERE id = 'RCP-1'").run();
     d.sql
       .prepare(
@@ -281,9 +278,7 @@ describe('the state matrix on Work, Map and item detail', () => {
     const expected = evaluate(d.server.runtime.db, 'RCP-1', d.clock.now().toISOString(), {
       config: d.server.runtime.config,
     });
-    expect(expected.pending_steps).toContainEqual(
-      expect.objectContaining({ kind: 'production_smoke' }),
-    );
+    expect(expected.pending_steps).toEqual([]);
     expect(epic.workflow_state).toEqual(expected);
   });
 
@@ -299,13 +294,11 @@ describe('the state matrix on Work, Map and item detail', () => {
     const expected = evaluate(d.server.runtime.db, 'RCP-1', d.clock.now().toISOString(), {
       config: d.server.runtime.config,
     });
-    expect(expected.pending_steps).toContainEqual(
-      expect.objectContaining({ kind: 'production_smoke' }),
-    );
+    expect(expected.pending_steps).toEqual([]);
     expect(epic.workflow_state).toEqual(expected);
   });
 
-  it('clears the Work Epic pending step after evidenced Production smoke', () => {
+  it('keeps the Work Epic free of production waits even with a historical smoke check', () => {
     d.sql
       .prepare(
         "UPDATE items SET status = 'done' WHERE epic_id = 'RCP-1' AND type NOT IN ('Epic', 'Release')",
@@ -343,26 +336,15 @@ describe('the state matrix on Work, Map and item detail', () => {
     expect(epic.workflow_state).toEqual(expected);
   });
 
-  it('every default Epic action with pending steps requires the batched release boundary fact', () => {
+  it('no default Epic action has a production pending step', () => {
     const hasPending = (action: NextActionRule): boolean =>
       action !== null &&
       typeof action !== 'string' &&
       ('if' in action
         ? hasPending(action.then) || hasPending(action.else)
         : action.pending_steps.length > 0);
-    const guarantees = (expr: FactExpr): boolean =>
-      typeof expr === 'string'
-        ? expr === 'all_build_tickets_done'
-        : 'all' in expr
-          ? expr.all.some(guarantees)
-          : 'any' in expr
-            ? expr.any.every(guarantees)
-            : false;
     const pendingSteps = DOCKET_DEFAULT.epic.filter((step) => hasPending(step.next_action));
-    expect(pendingSteps.length).toBeGreaterThan(0);
-    expect(pendingSteps.map((step) => [step.substatus, guarantees(step.when)])).toEqual(
-      pendingSteps.map((step) => [step.substatus, true]),
-    );
+    expect(pendingSteps).toEqual([]);
     for (const substatus of ['postmortem_pending', 'owner_review', 'building', 'approved']) {
       const floor = DOCKET_DEFAULT.epic.find((step) => step.substatus === substatus);
       expect(floor, `${substatus} floor exists`).toBeDefined();

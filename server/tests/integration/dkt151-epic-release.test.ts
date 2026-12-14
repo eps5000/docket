@@ -68,6 +68,12 @@ function startedEpic() {
   ).run_id;
   const producer = d.agent('claude', { label: 'producer', run_id });
   d.write(OWNER_ACTOR, (w, s) => s.items.setStatus(w, { id: epic, status: 'progress' }));
+  const at = d.server.runtime.clock().toISOString();
+  d.sql
+    .prepare(
+      "INSERT INTO agent_checks (id, item_id, position, text, state, evidence, added_by, created_at, updated_at) VALUES (?, ?, 0, 'Integrated journey on review environment', 'pass', 'Review environment journey passed', 'producer', ?, ?)",
+    )
+    .run(`review-check-${epic}`, epic, at, at);
   return { epic, a, b, producer };
 }
 const done = (epic: string) =>
@@ -236,7 +242,7 @@ describe('Done closes the epic', () => {
     });
   });
 
-  it("the owner's approval leaves the epic in Review until promotion and smoke", () => {
+  it("the owner's approval closes the epic after review-environment evidence", () => {
     const { epic, producer } = startedEpic();
     emptyPostmortem(d, epic);
     d.write(producer, (w, s) =>
@@ -245,10 +251,10 @@ describe('Done closes the epic', () => {
     d.write(producer, (w, s) => s.packets.submit(w, epicPacket(epic)));
     expect(status(epic)).toBe('review');
     decide(d, epic, 1, approveAll(epic));
-    expect(status(epic)).toBe('review');
+    expect(status(epic)).toBe('done');
   });
 
-  it('approval settles a single owner-review partial exit assigned back to the epic', () => {
+  it('approval settles a single owner-review partial exit and closes the epic', () => {
     const { epic, producer } = startedEpic();
     emptyPostmortem(d, epic);
     d.write(producer, (w, s) =>
@@ -275,7 +281,7 @@ describe('Done closes the epic', () => {
     );
     expect(gates(epic)).toEqual([{ gate: 'unsettled', items: [epic] }]);
     decide(d, epic, 1, approveAll(epic));
-    expect(status(epic)).toBe('review');
+    expect(status(epic)).toBe('done');
   });
 
   it('approval does not settle a partial exit assigned to another ticket', () => {
