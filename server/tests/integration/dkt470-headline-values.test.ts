@@ -1119,7 +1119,7 @@ function recordScenario(state: (typeof RULE_GROUPS)[number][number]): string {
         .run(now, now);
       return id;
     case 'many':
-      packet(id, 'table_many');
+      packet(ticket(id), 'table_many');
       askEpic(id, 'many');
       return id;
     case 'approve':
@@ -1128,14 +1128,16 @@ function recordScenario(state: (typeof RULE_GROUPS)[number][number]): string {
     case 'planq':
       askEpic(id, 'planq');
       return id;
-    case 'gaps':
+    case 'gaps': {
+      const child = ticket(id);
       d.sql
         .prepare('UPDATE items SET known_gaps = ? WHERE id = ?')
         .run(
           JSON.stringify({ gaps: [{ gap: 'Choose a source', settled: null }], approved: null }),
-          id,
+          child,
         );
       return id;
+    }
     case 'tq':
       askEpic(ticket(id), 'tq');
       return id;
@@ -1194,30 +1196,29 @@ function recordScenario(state: (typeof RULE_GROUPS)[number][number]): string {
       const run = d.write(d.agent('codex', { label: 'fixture-quiet' }), (w, s) =>
         s.runs.claim(w, { id: child, agent_label: 'fixture-quiet' }),
       ).run_id;
-      const old = new Date(d.clock.now().getTime() - 60 * 60_000).toISOString();
+      const old = new Date(d.clock.now().getTime() - 2 * 60 * 60_000).toISOString();
       d.sql
         .prepare(
           "UPDATE runs SET state = 'interrupted', last_signal_at = ?, lease_expires_at = ? WHERE id = ?",
         )
         .run(old, old, run);
+      d.sql.prepare("UPDATE runs SET state = 'finished' WHERE item_id = ?").run(id);
       return id;
     }
     case 'lastcheck':
       forceStatus(d, ticket(id), 'done');
       forceStatus(d, id, 'progress');
-      d.sql
-        .prepare('UPDATE items SET owner_steps = ? WHERE id = ?')
-        .run(
-          JSON.stringify([
-            {
-              kind: 'release_review',
-              target: 'production',
-              text: 'Release it.',
-              source: 'declared',
-            },
-          ]),
-          id,
-        );
+      d.sql.prepare('UPDATE items SET owner_steps = ? WHERE id = ?').run(
+        JSON.stringify([
+          {
+            kind: 'release_review',
+            target: 'production',
+            text: 'Release it.',
+            source: 'declared',
+          },
+        ]),
+        id,
+      );
       return id;
     case 'alone':
       forceStatus(d, ticket(id), 'progress');
@@ -1253,14 +1254,12 @@ function recordScenario(state: (typeof RULE_GROUPS)[number][number]): string {
     }
     case 'asked':
       forceStatus(d, id, 'planning');
-      d.sql
-        .prepare('UPDATE items SET type_info = ? WHERE id = ?')
-        .run(
-          JSON.stringify({
-            planning_request: { by: 'owner', at: now, picked_up_by: null, picked_up_at: null },
-          }),
-          id,
-        );
+      d.sql.prepare('UPDATE items SET type_info = ? WHERE id = ?').run(
+        JSON.stringify({
+          planning_request: { by: 'owner', at: now, picked_up_by: null, picked_up_at: null },
+        }),
+        id,
+      );
       return id;
     case 'paused': {
       const run = holdEpic(id, 'parked');
@@ -1300,7 +1299,7 @@ function recordScenario(state: (typeof RULE_GROUPS)[number][number]): string {
     case 'checks':
       forceStatus(d, ticket(id), 'done');
       holdEpic(id, 'checks');
-      forceStatus(d, id, 'progress');
+      forceStatus(d, id, 'review');
       return id;
     case 'bugs': {
       forceStatus(d, ticket(id), 'done');

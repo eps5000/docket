@@ -138,6 +138,7 @@ function localHeadline(
   );
   const active = activeRuns.length > 0;
   const planApprovedForStatus = item.status !== 'planning' || fact.planningApproved;
+  const ticketsStillBeingMade = item.status === 'planning' || item.status === 'ready';
   const started =
     ['progress', 'review'].includes(item.status) ||
     tickets.some((ticket) => ['progress', 'review', 'done'].includes(ticket.status));
@@ -331,13 +332,15 @@ function localHeadline(
       break;
     case 'breakdown':
     case 'verify':
-      if (active && planApprovedForStatus && !fact.unshaped) signals.push('tickets');
+      if (active && ticketsStillBeingMade && planApprovedForStatus && !fact.unshaped)
+        signals.push('tickets');
       break;
     case 'awaiting_approval':
       if (question && approval) signals.push('approve');
       break;
     case 'approved':
-      if (active && planApprovedForStatus && !fact.unshaped) signals.push('tickets');
+      if (active && ticketsStillBeingMade && planApprovedForStatus && !fact.unshaped)
+        signals.push('tickets');
       break;
     case 'owner_review':
       if (packet) signals.push(packet.stale ? 'stale' : 'review');
