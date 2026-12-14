@@ -1,5 +1,6 @@
 /** DKT-413: one deterministic supervision pass over stored runner observations. */
 import type { Config } from '../config.js';
+import { settleBoxStart } from './provider-health.js';
 import { releaseLostWorkerLead } from './runs.js';
 import type { WriteContext } from './write.js';
 
@@ -24,6 +25,9 @@ type Worker = {
   created_at: string;
   activity_started_at: string | null;
   restarts: number;
+  machine_id: string | null;
+  start_open: number;
+  box_failures: number;
   machine_kind: string | null;
   run_state: string | null;
   run_workspace: string | null;
@@ -65,6 +69,7 @@ export function superviseWorkers(
       `SELECT d.id,d.project_key,d.item_id,d.run_id,d.state,d.turn_state,
               d.process_state,d.state_observed_at,d.end_outcome,
               d.last_output_at,d.last_write_at,d.created_at,d.restarts,
+              d.machine_id,d.start_open,d.box_failures,
               (SELECT kind FROM worker_machines WHERE id = d.machine_id) AS machine_kind,
               (SELECT MAX(s.started_at) FROM worker_sessions s WHERE s.dispatch_id = d.id)
                 AS activity_started_at,
@@ -188,7 +193,11 @@ export function superviseWorkers(
       worker.turn_state !== 'idle' &&
       Date.parse(w.now) - lastActivity < STALL_MS
     ) {
-      w.update('dispatches', worker.id, { state: 'working', reason: 'Worker resumed activity' });
+      w.update('dispatches', worker.id, {
+        state: 'working',
+        reason: 'Worker resumed activity',
+        ...settleBoxStart(w, worker, 'worked'),
+      });
       w.event({
         type: 'worker.updated',
         summary: `Worker resumed activity on ${worker.item_id}`,

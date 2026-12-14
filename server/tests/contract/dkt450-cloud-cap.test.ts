@@ -379,7 +379,7 @@ describe('DKT-450 weekly cloud money cap', () => {
         ).status,
       ).toBe(200);
     }
-    sql().prepare("UPDATE worker_machines SET weekly_cap_usd=0.75 WHERE id='wm_box'").run();
+    sql().prepare("UPDATE worker_machines SET weekly_cap_usd=0.25 WHERE id='wm_box'").run();
     const wakes = await Promise.all([
       post('/agent/dispatches/dp_a/state', { state: 'starting' }, aLease),
       post('/agent/dispatches/dp_b/state', { state: 'starting' }, bLease),
