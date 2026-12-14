@@ -54,6 +54,11 @@ const isGone = (r, now) =>
   r.seenAt > r.absentSince + (r.create === 'unclear' ? 30 : 1) * MIN;
 const stoppedFor = (r) => !!r.launch && r.finish.launchId === r.launch && r.finish.stopped;
 const safe = (r) => !r.launch || (stoppedFor(r) && r.finish.clean);
+const parkRunOwed = (r) =>
+  r.want === 'park' &&
+  r.custody === 'held' &&
+  ['held', 'maybe', 'parking'].includes(r.run) &&
+  (r.run === 'parking' || r.agent === 'running' || stoppedFor(r) || r.finish.tries >= 3);
 const stopped = (r, now) =>
   stoppedFor(r) || (r.lastContact !== null && now - r.lastContact >= 3 * MIN);
 const setEnd = (r, reason, by = 'docket', force = false) => {
@@ -110,6 +115,10 @@ function pauseAfterListingOrDelete(r, row, now) {
 }
 function nextDeadline(r, row, now, until) {
   if (until === null) return null;
+  if (parkRunOwed(r) && r.parkRefusals >= 3) {
+    const due = callPause(r, '4b', 'park_run');
+    if (due > now) until = Math.min(until, due);
+  }
   if (startingMayRenew(r, now)) {
     const due = r.startingAt + 15 * MIN;
     if (due > now) until = Math.min(until, due);
@@ -394,7 +403,10 @@ function applyAnswer(r, e, now) {
       break;
     case 'park_run':
       if (done && e.run !== 'none') r.run = 'parked';
-      else if (refused && !e.over) r.parkRefusals++;
+      else if (refused && !e.over) {
+        r.parkRefusals = Math.min(3, r.parkRefusals + 1);
+        if (r.parkRefusals >= 3) setPause(r, '4b', 'park_run', now + 10 * MIN);
+      }
       break;
     case 'release_run':
       if (done || e.over) {
@@ -475,7 +487,7 @@ function applyAnswer(r, e, now) {
         r.seen = 'unknown';
       }
       if (done && e.launch_id === r.launch && e.stopped) {
-        r.finish = { launchId: r.launch, stopped: true, clean: !!e.clean, tries: r.finish.tries };
+        r.finish = { launchId: r.launch, stopped: true, clean: !!e.clean, tries: 3 };
         if (r.agent !== 'ended') r.agent = 'interrupted';
         if (e.run === 'over') runOver(r, e.finished);
         setPause(r, '9', 'finish', now + MIN);
@@ -649,11 +661,7 @@ export function decideBox(record, event, now) {
   if (r.want === 'park' && r.custody === 'held') {
     if (r.acceptedState !== 'parked' || r.acceptedParkReason !== safeText(r.reason))
       return report(r, '4b', 'report_parked', now, stateBody(r, 'parked', now, r.reason), r.reason);
-    if (
-      ['held', 'maybe', 'parking'].includes(r.run) &&
-      r.parkRefusals < 3 &&
-      (r.run === 'parking' || r.agent === 'running' || stoppedFor(r) || r.finish.tries >= 3)
-    ) {
+    if (parkRunOwed(r) && (r.parkRefusals < 3 || now >= callPause(r, '4b', 'park_run'))) {
       const parking = issue(r, '4b', 'park_run', now);
       if (parking.action) r.run = 'parking';
       return parking;
@@ -786,7 +794,7 @@ export function decideBox(record, event, now) {
     return wait(r, '8', r.seenAt + 10 * MIN);
   }
   // 9 Finish an uncertain or stopped agent, up to three unreachable checks.
-  if (r.launch && !gone && !stoppedFor(r) && (r.agent !== 'running' || r.want !== 'run')) {
+  if (r.launch && !gone && !safe(r) && (r.agent !== 'running' || r.want !== 'run')) {
     if (r.finish.tries >= 3) {
       if (r.want === 'run') {
         setEnd(r, 'Box cannot be safely continued');
@@ -893,6 +901,10 @@ export function decideBox(record, event, now) {
     if (mayTell(r, '15', now, 'work_lost')) return sendTell(r, '15', now, 'work_lost');
     if (tellEligible(r, 'work_lost')) {
       const due = callPause(r, '15', 'tell');
+      if (due > now) return wait(r, '15', due);
+    }
+    if (parkRunOwed(r) && r.parkRefusals >= 3) {
+      const due = callPause(r, '4b', 'park_run');
       if (due > now) return wait(r, '15', due);
     }
     return wait(r, '15');
