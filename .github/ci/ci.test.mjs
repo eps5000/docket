@@ -386,6 +386,27 @@ describe('shards', () => {
   });
 });
 
+describe('server integration headroom', () => {
+  it('runs both route halves, every other integration file, and canonical performance within the original limit', () => {
+    const workflow = readFileSync('.github/workflows/ci.yml', 'utf8');
+    const routes = readFileSync('server/tests/integration/routes.test.ts', 'utf8');
+    const job = workflow.split(/^  server-integration:\s*$/m)[1]?.split(/^  [a-z][\w-]*:\s*$/m)[0];
+    assert.ok(job, 'server integration job exists');
+    assert.match(job, /timeout-minutes: 10/);
+    assert.match(job, /part: \[1, 2\]/);
+    assert.match(
+      job,
+      /name: Other integration files\s+if: matrix\.part == 1[\s\S]*?vitest run tests\/integration --exclude tests\/integration\/routes\.test\.ts/,
+    );
+    assert.match(
+      job,
+      /name: Route contract part[\s\S]*?DOCKET_ROUTE_PART: \$\{\{ matrix\.part \}\}[\s\S]*?vitest run tests\/integration\/routes\.test\.ts/,
+    );
+    assert.match(job, /name: Canonical owner-view performance\s+if: matrix\.part == 1/);
+    assert.match(routes, /ROUTE_IDS\.filter\(\(_, index\) => index % 2 === routePart - 1\)/);
+  });
+});
+
 describe('event classification', () => {
   const pr = (ref, repo = REPO) => ({
     pull_request: { head: { ref, sha: 'head-sha', repo: { full_name: repo } } },
