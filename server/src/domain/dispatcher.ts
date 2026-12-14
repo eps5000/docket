@@ -768,7 +768,8 @@ export function readWorkers(db: Db, config: Config, now: string, project?: strin
       AND (i.status NOT IN ('done','canceled') OR EXISTS (
         SELECT 1 FROM dispatches d JOIN items child ON child.id=d.item_id
         WHERE (CASE WHEN child.type='Epic' THEN child.id ELSE child.epic_id END)=i.id
-          AND (d.created_at >= ? OR d.state NOT IN ('ended','lost')
+          AND d.state IN ('ended','lost')
+          AND (d.created_at >= ?
             OR EXISTS (SELECT 1 FROM worker_boxes b WHERE b.dispatch_id=d.id
                        AND (b.ended_at IS NULL OR b.ended_at >= ?)))))
     ORDER BY i.id`,
