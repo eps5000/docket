@@ -9,6 +9,8 @@ export interface PaletteOption {
   meta?: ReactNode;
   /** Shows an "Archived" tag (UI_SPEC §4 CommandPalette). */
   archived?: boolean;
+  /** An in-palette action, such as expanding results, keeps input focus. */
+  keepOpen?: boolean;
   onSelect: () => void;
 }
 
@@ -50,7 +52,8 @@ export function CommandPalette({
 
   const choose = (opt: PaletteOption | undefined) => {
     if (!opt) return;
-    onClose();
+    if (!opt.keepOpen) onClose();
+    else setHi(0);
     opt.onSelect();
   };
 

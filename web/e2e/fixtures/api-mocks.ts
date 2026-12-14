@@ -126,6 +126,7 @@ export const emptySettings: SettingsResponse = {
 };
 
 export const searchResults: SearchResponse = {
+  total: 1,
   items: [
     {
       id: 'RCP-14',
