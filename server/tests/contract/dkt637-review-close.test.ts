@@ -1067,6 +1067,51 @@ it('names an unfinished Build ticket instead of offering its open epic packet as
   expect(headline.state).not.toBe('review');
 });
 
+it('shows a stalled agent headline when an open round survives after its producer stops', async () => {
+  const { epic, runId } = await releaseFixture();
+  expectOk(
+    await h.call('declare_human_review', {
+      id: epic,
+      items: ['Try the release on the review environment'],
+      run_id: runId,
+    }),
+  );
+  expectOk(
+    await h.call('submit_packet', {
+      id: epic,
+      run_id: runId,
+      estimate: '5 min',
+      built_from_commit: 'a'.repeat(40),
+      how: ['Verify target: docket-dev http://127.0.0.1:7421 version test.'],
+      checked: [],
+    }),
+  );
+  const open = `${epic}-OPEN`;
+  insertItem(h.server.runtime.db, { id: open, status: 'progress' });
+  sql().prepare('UPDATE items SET epic_id=? WHERE id=?').run(epic, open);
+  sql()
+    .prepare(
+      "INSERT INTO agent_checks (id,item_id,position,text,state,after_review,added_by,created_at,updated_at) VALUES (?,?,0,'Review environment check','fail',0,'producer',?,?)",
+    )
+    .run(
+      `chk_${epic}`,
+      epic,
+      h.server.clock.now().toISOString(),
+      h.server.clock.now().toISOString(),
+    );
+  sql().prepare("UPDATE runs SET state='finished' WHERE id=?").run(runId);
+  h.server.clock.advance(48 * 60 * 60_000);
+  reconcile(epic);
+  expect(state(epic).next_owner).toBe('implementer');
+  const headline = epicHeadlines(
+    readContext(h.server.runtime.db, OWNER_ACTOR, h.server.runtime.clock().toISOString()),
+    [epic],
+    { config: h.server.runtime.config },
+  ).get(epic)!;
+  expect(headline.state).toBe('alone');
+  expect(headline.text).toBe('No agent is working on this.');
+});
+
 it('names the missing mid-flight reason before advising an out-of-date round replacement', async () => {
   const { epic, ticket, runId } = await releaseFixture();
   expectOk(
@@ -1247,7 +1292,6 @@ it('crosses Review history, packet, Build and concurrent hold states without los
   };
   const dkt549: string[] = [];
   const initialStates = new Map<string, ReturnType<typeof state>>();
-  const headlineRows: typeof rows = [];
   for (const row of rows) {
     const next = state(row.id);
     initialStates.set(row.id, next);
@@ -1293,15 +1337,6 @@ it('crosses Review history, packet, Build and concurrent hold states without los
     )
       expect(next.next_action, row.id).not.toContain('after_review journey');
     if (
-      !row.question &&
-      !row.gap &&
-      !row.step &&
-      !row.midflight &&
-      row.check === 'none' &&
-      (row.packet === 'open' || row.packet === 'outdated')
-    )
-      headlineRows.push(row);
-    if (
       row.packet === 'deferred' &&
       row.build === 'done' &&
       (row.check === 'none' || row.check === 'after_review') &&
@@ -1312,8 +1347,8 @@ it('crosses Review history, packet, Build and concurrent hold states without los
     )
       dkt549.push(row.id);
   }
-  for (let offset = 0; offset < headlineRows.length; offset += 100) {
-    const chunk = headlineRows.slice(offset, offset + 100);
+  for (let offset = 0; offset < rows.length; offset += 100) {
+    const chunk = rows.slice(offset, offset + 100);
     const headlines = epicHeadlines(
       readContext(h.server.runtime.db, OWNER_ACTOR, h.server.runtime.clock().toISOString()),
       chunk.map((row) => row.id),
@@ -1321,12 +1356,33 @@ it('crosses Review history, packet, Build and concurrent hold states without los
     );
     for (const row of chunk) {
       const next = initialStates.get(row.id)!;
+      const headline = headlines.get(row.id)!;
+      expect(headline.text.trim().toLowerCase(), row.id).not.toBe(storedStatus(row.id));
+      expect(headline.text.trim().toLowerCase(), row.id).not.toBe(next.substatus);
+      if (
+        row.build === 'open' &&
+        !row.question &&
+        !row.gap &&
+        !row.step &&
+        !row.midflight &&
+        row.check === 'none' &&
+        next.next_owner !== 'owner'
+      )
+        expect(headline.state, row.id).toBe('alone');
       const ownerHasPacket = needs.for_you_now.some(
         (entry) => entry.item_id === row.id && entry.kind === 'packet',
       );
-      expect(headlines.get(row.id)?.verdict === 'needs_you', row.id).toBe(
-        next.next_owner === 'owner' && ownerHasPacket,
-      );
+      if (
+        !row.question &&
+        !row.gap &&
+        !row.step &&
+        !row.midflight &&
+        row.check === 'none' &&
+        (row.packet === 'open' || row.packet === 'outdated')
+      )
+        expect(headline.verdict === 'needs_you', row.id).toBe(
+          next.next_owner === 'owner' && ownerHasPacket,
+        );
     }
   }
   // DKT-549 owns the real all-deferred/no-new-Build trap. These four rows keep
