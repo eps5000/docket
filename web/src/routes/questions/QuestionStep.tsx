@@ -57,6 +57,7 @@ export function QuestionStep({
   question,
   draft,
   onDraft,
+  locked,
   error,
   change,
   onNext,
@@ -71,6 +72,8 @@ export function QuestionStep({
   question: QuestionEntryItem;
   draft: StepDraft;
   onDraft: (draft: StepDraft) => void;
+  /** Its save runs: everything stays readable and in place, and nothing can be changed. */
+  locked: boolean;
   error: StepError | null;
   change: QuestionChange | null;
   onNext: () => void;
@@ -140,6 +143,7 @@ export function QuestionStep({
                   type="radio"
                   name={group}
                   checked={checked}
+                  aria-disabled={locked || undefined}
                   onChange={() => onDraft({ ...draft, picked: option.label })}
                 />
                 <span className="q-option-body">
@@ -165,6 +169,7 @@ export function QuestionStep({
               type="radio"
               name={group}
               checked={none}
+              aria-disabled={locked || undefined}
               onChange={() => onDraft({ ...draft, picked: NONE })}
             />
             <span className="q-option-body">
@@ -243,6 +248,7 @@ export function QuestionStep({
             form={question.form}
             entry={question}
             draft={formDraft(draft)}
+            locked={locked}
             onDraft={(next) => onDraft({ ...draft, ...next })}
             grant={draft.grant}
             onGrant={(grant) => onDraft({ ...draft, grant })}
@@ -263,6 +269,7 @@ export function QuestionStep({
               id={noteId}
               className="input"
               value={draft.note}
+              readOnly={locked}
               maxLength={QUESTION_FORM.note}
               onChange={(event) => onDraft({ ...draft, note: event.target.value })}
               onKeyDown={sendOnCtrlEnter}
