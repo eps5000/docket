@@ -518,7 +518,15 @@ const ITEM_VIEWS = ['item', 'work', 'needsYou', 'search', 'labels', 'burndown'] 
 /** A run starting or ending also changes its workspace's state (BUILD_SPEC §5.16). */
 const RUNS = ['item', 'work', 'agents', 'needsYou', 'bootstrap', 'workspaces'] as const;
 // Decision changes can settle questions or holds; refresh those reads without counting records.
-const DECISIONS = ['decisions', 'item', 'labels', 'settings', 'needsYou', 'bootstrap'] as const;
+const DECISIONS = [
+  'decisions',
+  'item',
+  'labels',
+  'settings',
+  'needsYou',
+  'bootstrap',
+  'chat',
+] as const;
 
 /**
  * Which query families each event type invalidates. `item` and `review`
@@ -589,9 +597,9 @@ export const INVALIDATION: Record<EventType, readonly QueryFamily[]> = {
   'packet.withdrawn': ['item', 'review', 'work', 'needsYou', 'bootstrap'],
   'review.decided': ['item', 'review', 'work', 'needsYou', 'bootstrap', 'labels', 'burndown'],
   'epic.release_accepted': ['item', 'review', 'work', 'needsYou', 'bootstrap'],
-  'question.asked': ['item', 'needsYou', 'bootstrap', 'agents', 'work'],
-  'question.answered': ['item', 'needsYou', 'bootstrap', 'agents'],
-  'question.withdrawn': ['item', 'needsYou', 'bootstrap', 'agents', 'work'],
+  'question.asked': ['item', 'needsYou', 'bootstrap', 'agents', 'work', 'chat'],
+  'question.answered': ['item', 'needsYou', 'bootstrap', 'agents', 'chat'],
+  'question.withdrawn': ['item', 'needsYou', 'bootstrap', 'agents', 'work', 'chat'],
   'question.relayed': ['item', 'needsYou', 'bootstrap', 'agents'],
   'question.relay_attempted': ['item', 'agents'],
   'question.relay_acknowledged': ['item', 'agents'],
