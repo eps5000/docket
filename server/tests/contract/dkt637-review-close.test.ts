@@ -93,6 +93,21 @@ async function ownerApi() {
 
 it('closes a no-review epic after evidenced review-environment checks with no production proof', async () => {
   const { epic, runId } = await releaseFixture();
+  const packet = await h.call('submit_packet', {
+    id: epic,
+    run_id: runId,
+    estimate: '5 min',
+    built_from_commit: 'a'.repeat(40),
+    how: ['Verify target: docket-dev http://127.0.0.1:7421 version test.'],
+    checked: [],
+  });
+  expect(packet.structuredContent).toMatchObject({ code: 'validation' });
+  expect(packet.content.find((part) => part.type === 'text')?.text).toContain(
+    'review environment or a disposable instance',
+  );
+  expect(packet.content.find((part) => part.type === 'text')?.text).not.toContain(
+    'Production smoke',
+  );
   sql()
     .prepare('UPDATE items SET owner_steps = ? WHERE id = ?')
     .run(
@@ -234,7 +249,8 @@ it('shows no production wait or Docket Update ask in Needs you, its count, or th
   const body = (await response.json()) as NeedsYouResponse;
   expect(
     body.owner_actions?.filter(
-      (action) => action.kind === 'production' || /update production/i.test(action.action_text),
+      (action) =>
+        String(action.kind) === 'production' || /update production/i.test(action.action_text),
     ),
   ).toEqual([]);
   expect(ownerNeedsYouCount(body)).toBe(body.owner_actions?.length);

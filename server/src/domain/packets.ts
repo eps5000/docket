@@ -529,7 +529,7 @@ export function createPacketsService(deps: ServiceDeps): PacketsService {
       if (eligible.length === 0) {
         const next =
           item.type === 'Epic' && engineWrites(deps.config, 'release')
-            ? 'Pass check "Production smoke" with evidence like "commit 2b7dd6b2; deployed version 0.4.1-dev.626+g2b7dd6b" (use the actual merged SHA and deployed version); finish release checks so the engine closes it.'
+            ? 'Pass an agent check with evidence from the review environment or a disposable instance; finish remaining release checks so the engine closes it.'
             : 'Close it with set_status "done" instead.';
         throw new ToolError(
           'validation',
