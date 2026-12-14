@@ -660,6 +660,42 @@ describe('GET /api/agents', () => {
 });
 
 describe('GET /api/search', () => {
+  it('puts every exact number first across projects and supports case-insensitive compact IDs', async () => {
+    const add = sql().prepare(
+      `INSERT INTO items (id, project_key, type, title, status, created_at, updated_at)
+       VALUES (?, ?, 'Bug', ?, 'inbox', ?, ?)`,
+    );
+    for (const project of ['DOC', 'RCP']) {
+      add.run(`${project}-307`, project, `Exact ${project}`, NOW.toISOString(), NOW.toISOString());
+      for (let n = 1; n <= 4; n++)
+        add.run(
+          `${project}-${400 + n}`,
+          project,
+          `307 related ${n}`,
+          NOW.toISOString(),
+          NOW.toISOString(),
+        );
+    }
+    const scoped = await get('/api/search?q=307&project=RCP', searchResponse);
+    expect(scoped.items.slice(0, 2).map((item) => item.id)).toEqual(['RCP-307', 'DOC-307']);
+    expect(scoped.items.filter((item) => item.id.endsWith('-307'))).toHaveLength(2);
+    expect(scoped.items.filter((item) => item.id.startsWith('DOC-') && item.id !== 'DOC-307'))
+      .toHaveLength(3);
+    expect(scoped.items.filter((item) => item.id.startsWith('RCP-') && item.id !== 'RCP-307'))
+      .toHaveLength(3);
+    expect(scoped.total).toBeGreaterThan(scoped.items.length);
+    const all = await get('/api/search?q=307', searchResponse);
+    expect(all.items.slice(0, 2).map((item) => item.id)).toEqual(['DOC-307', 'RCP-307']);
+    const expanded = await get('/api/search?q=307&expanded=true&project=RCP', searchResponse);
+    expect(expanded.items).toHaveLength(expanded.total);
+    expect(expanded.items.slice(0, 2).map((item) => item.id)).toEqual(['RCP-307', 'DOC-307']);
+    const compact = await get('/api/search?q=rcp307', searchResponse);
+    expect(compact.items[0]?.id).toBe('RCP-307');
+    const missing = await get('/api/search?q=9998', searchResponse);
+    expect(missing.items).toEqual([]);
+    expect(missing.total).toBe(0);
+  });
+
   it('finds items, labels and views', async () => {
     const r: SearchResponse = await get('/api/search?q=pantry', searchResponse);
     expect(r.items.map((i) => i.id)).toEqual(expect.arrayContaining(['RCP-2', 'RCP-15', 'RCP-25']));
