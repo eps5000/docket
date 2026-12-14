@@ -1,12 +1,11 @@
 import { createHash } from 'node:crypto';
-import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
 import { API_COMPATIBILITY_HISTORY, API_CONTRACT_DIGEST } from '../src/api/compatibility.js';
-import { verifyCompatibilityChanges } from './api-compatibility-guard.js';
+import { compatibilityBase, verifyCompatibilityChanges } from './api-compatibility-guard.js';
 
 const sourceRoot = fileURLToPath(new URL('../src/', import.meta.url));
 const repoRoot = fileURLToPath(new URL('../../', import.meta.url));
@@ -47,16 +46,12 @@ function sourceDigest(sources: Map<string, string>) {
 describe('API compatibility guard', () => {
   it('pins transitive route and schema sources to a reviewed compatibility decision', () => {
     expect(API_CONTRACT_DIGEST).toBe(sourceDigest(contractSources()));
-    const git = (...args: string[]) =>
-      execFileSync('git', args, { cwd: repoRoot, encoding: 'utf8' }).trim();
-    let base: string;
-    try {
-      base = process.env.GITHUB_ACTIONS
-        ? git('rev-parse', 'HEAD^1')
-        : git('merge-base', 'HEAD', 'origin/main');
-    } catch {
-      base = git('rev-parse', 'HEAD^1'); // A disposable checkout may not have origin/main.
-    }
+    const base = compatibilityBase(
+      repoRoot,
+      process.env.GITHUB_EVENT_NAME,
+      process.env.GITHUB_BASE_REF,
+      process.env.GITHUB_HEAD_REF,
+    );
     expect(verifyCompatibilityChanges(repoRoot, base)).toEqual([]);
   });
 

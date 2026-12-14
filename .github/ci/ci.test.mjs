@@ -16,6 +16,20 @@ const planned = (mode, extra = {}) => ({
   },
 });
 
+it('requires the PR compatibility guard before a PR can enter the merge queue', () => {
+  const mergify = readFileSync('.mergify.yml', 'utf8');
+  const workflow = readFileSync('.github/workflows/ci.yml', 'utf8');
+  const queue = mergify.match(/queue_conditions:\s*\n([\s\S]*?)\n\s*merge_conditions:/)?.[1];
+  assert.match(queue ?? '', /check-success=build/);
+  assert.match(queue ?? '', /check-success=e2e/);
+  const unit = workflow.split(/^  unit:\s*$/m)[1]?.split(/^  [a-z][\w-]*:\s*$/m)[0];
+  assert.match(unit ?? '', /fetch-depth: 0/);
+  assert.match(unit ?? '', /pnpm --filter @docket\/shared --filter @docket\/web test/);
+  const build = workflow.split(/^  build:\s*$/m)[1]?.split(/^  [a-z][\w-]*:\s*$/m)[0];
+  assert.match(build ?? '', /needs: \[[^\]]*\bunit\b[^\]]*\]/);
+  assert.match(workflow, /pull_request:\s*\n\s*types: \[[^\]]*synchronize/);
+});
+
 describe('gates', () => {
   for (const gate of ['build', 'e2e']) {
     it(`${gate} passes only when every job succeeded`, () => {
