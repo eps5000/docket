@@ -473,7 +473,9 @@ it('DKT-549 can re-review an approval from round one after a partial second roun
     ).status,
   ).toBe(200);
   const bug = sql()
-    .prepare("SELECT id FROM items WHERE epic_id = ? AND type = 'Bug' ORDER BY created_at DESC LIMIT 1")
+    .prepare(
+      "SELECT id FROM items WHERE epic_id = ? AND type = 'Bug' ORDER BY created_at DESC LIMIT 1",
+    )
     .get(epic) as { id: string };
   h.server.clock.advance(1_000);
   sql()
@@ -488,8 +490,10 @@ it('DKT-549 can re-review an approval from round one after a partial second roun
     }),
   );
   const roundTwo = sql()
-    .prepare(`SELECT pi.hr_item_id FROM packet_items pi JOIN packets p ON p.id = pi.packet_id
-      WHERE p.item_id = ? AND p.round = 2`)
+    .prepare(
+      `SELECT pi.hr_item_id FROM packet_items pi JOIN packets p ON p.id = pi.packet_id
+      WHERE p.item_id = ? AND p.round = 2`,
+    )
     .all(epic) as { hr_item_id: string }[];
   expect(roundTwo.map((row) => row.hr_item_id)).toEqual([review[1]!.id]);
   expect(
@@ -505,8 +509,10 @@ it('DKT-549 can re-review an approval from round one after a partial second roun
   expect(state(epic).next_action).toContain('Try the integrated journey');
   expectOk(await h.call('submit_packet', { ...packetArgs, built_from_commit: 'c'.repeat(40) }));
   const roundThree = sql()
-    .prepare(`SELECT pi.hr_item_id FROM packet_items pi JOIN packets p ON p.id = pi.packet_id
-      WHERE p.item_id = ? AND p.round = 3`)
+    .prepare(
+      `SELECT pi.hr_item_id FROM packet_items pi JOIN packets p ON p.id = pi.packet_id
+      WHERE p.item_id = ? AND p.round = 3`,
+    )
     .all(epic) as { hr_item_id: string }[];
   expect(roundThree.map((row) => row.hr_item_id)).toEqual([review[0]!.id]);
 });
