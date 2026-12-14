@@ -166,7 +166,7 @@ export const runsHandlers: Pick<
             client: string;
             label: string | null;
             state: string;
-            lease_expires_at: string;
+            lease_expires_at: string | null;
           }
         | undefined;
       if (
@@ -180,7 +180,10 @@ export const runsHandlers: Pick<
           ctx.session?.client === stored.client &&
           (args.agent_label ?? null) === stored.label &&
           ['open', 'needs_input', 'parked'].includes(stored.state) &&
-          (stored.state === 'parked' || Date.parse(stored.lease_expires_at) > ctx.now.getTime()) &&
+          // A child run has no lease of its own.
+          (stored.state === 'parked' ||
+            stored.lease_expires_at === null ||
+            Date.parse(stored.lease_expires_at) > ctx.now.getTime()) &&
           matchesRunResumeDigest(args.target_run_id, args.resume_token, stored.resume_token_digest);
         if (validHolder)
           throw new ToolError(

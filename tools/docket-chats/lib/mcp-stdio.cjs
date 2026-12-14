@@ -107,6 +107,16 @@ const control = createServer(async (request, response) => {
   }
   try {
     const { name, args } = JSON.parse(body);
+    // DKT-531: only the runner asks for this; the agent's own tools/call never reaches it.
+    if (name === 'create_run_credential') {
+      const { digest } = await client.createRunCredential(args.run_id, args);
+      runIds.add(args.run_id);
+      writeSession();
+      response
+        .writeHead(200, { 'content-type': 'application/json' })
+        .end(JSON.stringify({ structuredContent: { digest } }));
+      return;
+    }
     if (
       ![
         'claim_lead',
@@ -146,7 +156,8 @@ async function callToolNow(name, args) {
   const result = await client.call(name, args);
   if (!result.isError && ['claim_lead', 'start_run'].includes(name)) {
     const runId = result.structuredContent?.run_id;
-    if (runId) {
+    // A requested worker's run gets its own holder, so this session must not keep or recover it.
+    if (runId && !args?.dispatch) {
       runIds.add(runId);
       writeSession();
     }
