@@ -1,4 +1,7 @@
-/** Settle unanswered owner questions when their item closes, including legacy rows. */
+/**
+ * Settle unanswered owner questions when their item closes: all of one item's, or,
+ * without `itemId`, the next 100 on items that closed before this existed.
+ */
 import type { StoredQuestion } from './questions/state.js';
 import { withdrawQuestion } from './questions/withdraw.js';
 import type { WriteContext } from './write.js';
@@ -12,7 +15,7 @@ export function withdrawClosedQuestions(w: WriteContext, itemId?: string): strin
        WHERE q.answered_at IS NULL AND q.withdrawn_at IS NULL
          AND i.status IN ('done', 'canceled')
          ${itemId ? 'AND q.item_id = ?' : ''}
-       ORDER BY q.item_id, q.id LIMIT 100`,
+       ORDER BY q.item_id, q.id ${itemId ? '' : 'LIMIT 100'}`,
     )
     .all(...(itemId ? [itemId] : [])) as (StoredQuestion & { status: string })[];
   for (const row of rows) {

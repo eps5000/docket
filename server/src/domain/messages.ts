@@ -470,19 +470,16 @@ export function createMessagesService(deps: ServiceDeps): MessagesService {
           'UPDATE owner_notes SET read_by_agent_at = ? WHERE id = ? AND item_id = ? AND read_by_agent_at IS NULL',
         );
         for (const id of receipt.owner_note_ids) note.run(r.now, id, receipt.item_id);
-        if (receipt.question_id) {
-          const q = sql
-            .prepare(
-              `SELECT * FROM questions WHERE id = ? AND item_id = ? AND answered_at IS NOT NULL
-               AND read_by_agent_at IS NULL AND withdrawn_at IS NULL`,
-            )
-            .get(receipt.question_id, receipt.item_id) as StoredQuestion | undefined;
-          if (q) {
-            const caller = { run: callingRun(r), dispatch_id: receipt.coordinator_dispatch_id };
-            if (!mayRead(r, deps, caller, q)) return;
-            give(r, deps, [{ question_id: q.id }], caller);
-          }
-        }
+        const caller = { run: callingRun(r), dispatch_id: receipt.coordinator_dispatch_id };
+        const unread = sql.prepare(
+          `SELECT * FROM questions WHERE id = ? AND item_id = ? AND answered_at IS NOT NULL
+           AND read_by_agent_at IS NULL AND withdrawn_at IS NULL`,
+        );
+        const answers = receipt.question_ids.flatMap((id) => {
+          const q = unread.get(id, receipt.item_id) as StoredQuestion | undefined;
+          return q && mayRead(r, deps, caller, q) ? [{ question_id: q.id }] : [];
+        });
+        if (answers.length > 0) give(r, deps, answers, caller);
       })();
     },
 

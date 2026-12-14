@@ -1,11 +1,14 @@
 /**
  * The context bundle (BUILD_SPEC §5.15; MCP_SPEC §5.2 `get_context`;
  * FR-040): everything an agent needs to work on an item, in one bounded,
- * read-only response.
+ * response. It changes nothing, except that an answer it shows is given
+ * (DKT-649).
  *
  * **Sections, in priority order:**
- * 1. essentials: title, status, outcome, acceptance, the open question and
- *    its answer, and a *count* of unread owner notes (never delivered here:
+ * 1. essentials: title, status, outcome, acceptance, the questions and the
+ *    answers that are ready (cut open questions first, then acceptance and
+ *    outcome, then the newest answers; what is cut stays unread and is
+ *    marked; the most urgent question is never cut), and a *count* of unread owner notes (never delivered here:
  *    `get_item` delivers them and marks them read);
  * 2. active decision records in scope, owner records first (decisions.ts
  *    `inScopeOf`, the one scope rule);
@@ -64,7 +67,6 @@ import { targetName } from './agent-proposals.js';
 import { proposalActionText, proposalTarget } from './needs-you-routing.js';
 import { inScopeOf, labelsOf } from './decisions.js';
 import { applicableGrants, rejectedGrants } from './owner-grants.js';
-import { canDeliverAnswer } from './messages.js';
 import { BlockIndex, activeLead, coordinatorParkOf, currentSteps, requireItem } from './model.js';
 import { contextResolutions } from './problems.js';
 import { knownGapsView } from './epic-readiness.js';
@@ -76,7 +78,8 @@ import { postmortemOf } from './postmortem.js';
 import { openPartialExit } from './exit-reports.js';
 import { pausedForAgents, projectPause } from './project-pause.js';
 import { resolveSwitches } from './workflow-switches.js';
-import { choiceField } from './question-form.js';
+import { callingRun } from './questions/rights.js';
+import { answersIn, questionsFor } from './questions/shown.js';
 import { storedActivity } from './run-activity.js';
 import { WaitReader } from './wait.js';
 import { waitKindsOf } from './wait-kind.js';
@@ -144,13 +147,22 @@ const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? o
 export function createContextService(deps: ServiceDeps): ContextService {
   return {
     getContext(r, input) {
-      return assemble(r, deps, input.id, input.budget ?? 'medium');
+      const bundle = assemble(r, deps, input.id, input.budget ?? 'medium');
+      // Given once (DKT-649): only the answers that are still in it after the cuts.
+      deps.services().messages.markDelivered(r, {
+        item_id: bundle.item.id,
+        owner_note_ids: [],
+        question_ids: answersIn(bundle.item),
+      });
+      return bundle;
     },
   };
 }
 
 /** Everything the bundle could hold, before the budget is applied. */
 interface Full {
+  /** The questions whose answers this agent may have now. */
+  ready: string[];
   workflow_state: NonNullable<Bundle['workflow_state']>;
   item: Bundle['item'];
   decisions: Decision[];
@@ -230,52 +242,7 @@ function gather(r: ReadContext, deps: ServiceDeps, id: string): Full {
   const pause = projectPause(db, row.project_key);
   const labels = labelsOf(db, row.id);
 
-  const questions = sql
-    .prepare(
-      `SELECT id, run_id, asked_by, asking_session_id, asking_client,
-              successor_session_id, successor_client, successor_reviewed_at,
-              text, created_at, answer, answered_at, answer_choice FROM questions
-       WHERE item_id = ? AND withdrawn_at IS NULL AND (answered_at IS NULL OR read_by_agent_at IS NULL)
-       ORDER BY created_at DESC, id DESC`,
-    )
-    .all(row.id) as {
-    id: string;
-    run_id: string | null;
-    asked_by: string;
-    asking_session_id: string | null;
-    asking_client: string | null;
-    successor_session_id: string | null;
-    successor_client: string | null;
-    successor_reviewed_at: string | null;
-    text: string;
-    created_at: string;
-    answer: string | null;
-    answered_at: string | null;
-    answer_choice: string | null;
-  }[];
-  // Context does not consume answers, but still shows an agent its answer first.
-  const answerToDeliver = [...questions]
-    .reverse()
-    .find(
-      (candidate) =>
-        candidate.answered_at !== null &&
-        canDeliverAnswer(
-          db,
-          r.actor,
-          { ...candidate, item_id: row.id },
-          undefined,
-          r.now,
-          candidate.asking_session_id ? deps.liveSession?.(candidate.asking_session_id) : undefined,
-          deps.config.liveWindowMs,
-        ),
-    );
-  const question =
-    answerToDeliver ??
-    (r.actor.kind === 'owner'
-      ? questions[0]
-      : questions.find((candidate) => candidate.answered_at === null)) ??
-    questions[0];
-  const answerDeliverable = question !== undefined && question === answerToDeliver;
+  const { shown, ready } = questionsFor(r, deps, row.id, { run: callingRun(r) });
   // Counted, never delivered (§5.15): `get_item` marks them read.
   const notes = sql
     .prepare('SELECT count(*) AS n FROM owner_notes WHERE item_id = ? AND read_by_agent_at IS NULL')
@@ -403,6 +370,7 @@ function gather(r: ReadContext, deps: ServiceDeps, id: string): Full {
     : null;
 
   return {
+    ready,
     workflow_state: evaluate(db, row.id, r.now, { config: deps.config }),
     item: {
       id: row.id,
@@ -412,16 +380,7 @@ function gather(r: ReadContext, deps: ServiceDeps, id: string): Full {
       priority: row.priority,
       outcome_md: row.outcome_md,
       acceptance,
-      open_question: question
-        ? {
-            id: question.id,
-            text: question.text,
-            asked_at: question.created_at,
-            answer: answerDeliverable ? question.answer : null,
-            answered_at: question.answered_at,
-            ...choiceField(answerDeliverable ? question.answer_choice : null),
-          }
-        : null,
+      ...shown,
       version: row.version,
       ...(() => {
         const estimate = estimateView(row);
@@ -762,10 +721,27 @@ export function assemble(
       `last review round ${full.last_review.round}; read it with get_review ${id}`,
     );
 
+  // What the questions leave out: answers stay unread, so the reply says that they are there.
+  const asked = b.item.questions ?? [];
+  const questionsLeft = (): string[] => {
+    const given = answersIn(b.item);
+    const answers = full.ready.filter((q) => !given.includes(q)).length;
+    const others = asked.length - (b.item.questions?.length ?? Math.min(asked.length, 1)) - answers;
+    const left = [
+      answers > 0 ? plural(answers, 'ready answer') : null,
+      others > 0 ? plural(others, 'more question') : null,
+    ].filter(Boolean);
+    return left.length > 0 ? [`${left.join(' and ')}; read them with get_item ${id}`] : [];
+  };
   const placed: string[] = [];
+  const markers = (extra: string[] = []) => [
+    ...questionsLeft(),
+    ...placed,
+    ...extra,
+    ...pending.values(),
+  ];
   const size = (extra: string[] = []) =>
-    renderContext({ ...b, truncated_sections: [...placed, ...extra, ...pending.values()] }, { now })
-      .length;
+    renderContext({ ...b, truncated_sections: markers(extra) }, { now }).length;
   const fits = (extra: string[] = []) => size(extra) <= maxChars;
   // Once a section is cut, every lower one is left out (and marked): a
   // higher section is never cut while a lower one is kept.
@@ -776,7 +752,21 @@ export function assemble(
     room = false;
   };
 
-  // 1. Essentials: cut last, and only when they alone exceed the budget.
+  // 1. Essentials: cut last, and only when they alone exceed the budget. The questions that
+  // have no answer for this agent go first, except the most urgent one.
+  /** Leave the last question out that `may` go, until the rest fits. */
+  const cutQuestions = (may: (q: (typeof asked)[number]) => boolean, extra: string[] = []) => {
+    const keep = b.item.open_question?.id;
+    while (b.item.questions && !fits(extra)) {
+      const at = b.item.questions.findLastIndex((q) => q.id !== keep && may(q));
+      if (at < 0) break;
+      b.item.questions = b.item.questions.filter((_, i) => i !== at);
+      // One question is shown as ever.
+      if (b.item.questions.length === 1) delete b.item.questions;
+      room = false;
+    }
+  };
+  cutQuestions((q) => q.answer === null);
   if (!fits()) {
     const marker = `outcome and acceptance cut; read ${id} with get_item`;
     const item = b.item;
@@ -791,6 +781,7 @@ export function assemble(
           return fits([marker]);
         }) ?? '';
     }
+    cutQuestions(() => true, [marker]);
     placed.push(marker);
     room = false;
   }
@@ -1073,6 +1064,6 @@ export function assemble(
     }
   }
 
-  b.truncated_sections = [...placed, ...pending.values()];
+  b.truncated_sections = markers();
   return b;
 }

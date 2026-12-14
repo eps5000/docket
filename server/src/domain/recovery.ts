@@ -14,7 +14,6 @@ import { join } from 'node:path';
 import {
   ToolError,
   type ItemResume,
-  type Question,
   type RepoWorktreeRow,
   type WorkspaceRow,
   type WorkspaceState,
@@ -50,6 +49,8 @@ import { treeKey } from './worktree-check.js';
 import { hostFactsFor, hostScanView } from './host-worktrees.js';
 import { removeCommand, worktreeVerdict } from './worktree-cleanup.js';
 import { atRiskOwner } from './worktree-owner.js';
+import { callingRun } from './questions/rights.js';
+import { answersIn, questionsFor } from './questions/shown.js';
 
 /** `recovery_report` looks back this far by default (MCP_SPEC §5.9). */
 export const REPORT_SINCE_MS = 7 * 24 * 60 * 60_000;
@@ -112,31 +113,6 @@ function progress(r: ReadContext, itemId: string): { done: number; total: number
     done: steps.filter((s) => s.state === 'done' || s.state === 'skipped').length,
     total: steps.length,
   };
-}
-
-function openQuestion(r: ReadContext, itemId: string): Question | null {
-  const q = r.db.sqlite
-    .prepare(
-      'SELECT id, text, created_at, answer, answered_at FROM questions WHERE item_id = ? AND answered_at IS NULL AND withdrawn_at IS NULL ORDER BY created_at DESC LIMIT 1',
-    )
-    .get(itemId) as
-    | {
-        id: string;
-        text: string;
-        created_at: string;
-        answer: string | null;
-        answered_at: string | null;
-      }
-    | undefined;
-  return q
-    ? {
-        id: q.id,
-        text: q.text,
-        asked_at: q.created_at,
-        answer: q.answer,
-        answered_at: q.answered_at,
-      }
-    : null;
 }
 
 const byPriority = (items: Map<string, ItemRow>) => (a: RunRow, b: RunRow) => {
@@ -266,6 +242,7 @@ export function createRecoveryService(deps: ServiceDeps): RecoveryService {
       const offset = input.cursor ? decodeCursor(input.cursor) : 0;
       const limit = input.limit;
       const page = all.slice(offset, offset + limit);
+      const caller = { run: callingRun(r) };
 
       const out: ReturnType<RecoveryService['report']> = {
         interrupted: [],
@@ -283,8 +260,13 @@ export function createRecoveryService(deps: ServiceDeps): RecoveryService {
               run: rr.runView(e.run, { external: true }),
               end_reason: e.run.end_reason ?? 'service_restart',
               checklist: progress(r, e.run.item_id),
-              open_question: openQuestion(r, e.run.item_id),
+              ...questionsFor(r, deps, e.run.item_id, caller).shown,
             };
+            deps.services().messages.markDelivered(r, {
+              item_id: e.run.item_id,
+              owner_note_ids: [],
+              question_ids: answersIn(entry),
+            });
             if (input.include_briefs && e.run.brief_document_version_id) {
               const text = briefText(r, e.run.brief_document_version_id);
               if (text !== null) entry.brief = text;

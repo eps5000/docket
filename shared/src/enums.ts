@@ -1010,3 +1010,9 @@ export const AGENT_FILTERS = [
   'deferred_review',
 ] as const satisfies readonly FilterKey[];
 export type AgentFilter = (typeof AGENT_FILTERS)[number];
+
+/** DKT-306: how far an answer applies. Stored null means an older question: "Reach not recorded". */
+export const QUESTION_REACHES = ['ticket', 'epic', 'project', 'all'] as const;
+
+/** DKT-306: the state of one question. `stateOf` in questions/state.ts decides it. */
+export const QUESTION_STATES = ['needed', 'waiting', 'discussion', 'answered', 'closed'] as const;

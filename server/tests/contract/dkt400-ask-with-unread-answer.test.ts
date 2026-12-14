@@ -187,30 +187,31 @@ describe('ask_owner with an unread answer', () => {
     },
   );
 
-  it('delivers several unread answers to their agent oldest first in context and item', async () => {
-    h = await startHarness({ env: { DOCKET_SEVERAL_QUESTIONS: 'on' } });
+  it('delivers several unread answers to their agent oldest first, the next one per read', async () => {
+    h = await startHarness();
     const first = String(
       expectOk(
         await h.call('ask_owner', { id: 'RCP-17', ...askForm('First choice?'), reach: 'ticket' }),
       ).structured.question_id,
     );
+    await answer(first);
     const second = String(
       expectOk(
         await h.call('ask_owner', { id: 'RCP-17', ...askForm('Second choice?'), reach: 'ticket' }),
       ).structured.question_id,
     );
-    await answer(first);
     await answer(second);
     const context = expectOk(await h.call('get_context', { id: 'RCP-17' })).structured.context as {
       item: { open_question: { id: string } };
     };
     expect(context.item.open_question.id).toBe(first);
+    expect(readAt(first)).not.toBeNull();
+    expect(readAt(second)).toBeNull();
     const delivered = expectOk(await h.call('get_item', { id: 'RCP-17' })).structured.item as {
       open_question: { id: string };
     };
-    expect(delivered.open_question.id).toBe(first);
-    expect(readAt(first)).not.toBeNull();
-    expect(readAt(second)).toBeNull();
+    expect(delivered.open_question.id).toBe(second);
+    expect(readAt(second)).not.toBeNull();
   });
 
   it('shows an older undelivered answer on the owner page after a newer answer was read', async () => {
@@ -328,14 +329,6 @@ describe('ask_owner with an unread answer', () => {
       open_question: { id: string; answer: string | null };
     };
     expect(other.open_question).toMatchObject({ id: second, answer: null });
-    expect(readAt(first)).toBeNull();
-
-    const context = expectOk(await h.call('get_context', { id: 'RCP-17', run_id }, h.a)).structured
-      .context as { item: { open_question: { id: string; answer: string | null } } };
-    expect(context.item.open_question).toMatchObject({
-      id: first,
-      answer: 'Use the compact layout.',
-    });
     expect(readAt(first)).toBeNull();
 
     const received = expectOk(await h.call('get_item', { id: 'RCP-17', run_id }, h.a)).structured

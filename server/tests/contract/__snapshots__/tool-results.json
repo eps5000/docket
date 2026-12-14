@@ -2788,6 +2788,25 @@
                       "note"
                     ],
                     "additionalProperties": false
+                  },
+                  "reach": {
+                    "type": "string",
+                    "enum": [
+                      "ticket",
+                      "epic",
+                      "project",
+                      "all"
+                    ]
+                  },
+                  "state": {
+                    "type": "string",
+                    "enum": [
+                      "needed",
+                      "waiting",
+                      "discussion",
+                      "answered",
+                      "closed"
+                    ]
                   }
                 },
                 "required": [
@@ -3494,6 +3513,88 @@
           "has_open_question": {
             "type": "boolean"
           },
+          "questions": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "text": {
+                  "type": "string"
+                },
+                "asked_at": {
+                  "type": "string"
+                },
+                "answer": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "answered_at": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "choice": {
+                  "type": "object",
+                  "properties": {
+                    "option": {
+                      "type": "string"
+                    },
+                    "recommended": {
+                      "type": "boolean"
+                    },
+                    "note": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "option",
+                    "recommended",
+                    "note"
+                  ],
+                  "additionalProperties": false
+                },
+                "reach": {
+                  "type": "string",
+                  "enum": [
+                    "ticket",
+                    "epic",
+                    "project",
+                    "all"
+                  ]
+                },
+                "state": {
+                  "type": "string",
+                  "enum": [
+                    "needed",
+                    "waiting",
+                    "discussion",
+                    "answered",
+                    "closed"
+                  ]
+                }
+              },
+              "required": [
+                "id",
+                "text",
+                "asked_at",
+                "answer",
+                "answered_at"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "unread_answers": {
+            "type": "integer"
+          },
           "unread_owner_notes_count": {
             "type": "integer"
           }
@@ -4089,6 +4190,25 @@
                           "note"
                         ],
                         "additionalProperties": false
+                      },
+                      "reach": {
+                        "type": "string",
+                        "enum": [
+                          "ticket",
+                          "epic",
+                          "project",
+                          "all"
+                        ]
+                      },
+                      "state": {
+                        "type": "string",
+                        "enum": [
+                          "needed",
+                          "waiting",
+                          "discussion",
+                          "answered",
+                          "closed"
+                        ]
                       }
                     },
                     "required": [
@@ -4172,6 +4292,85 @@
               },
               "unread_owner_notes": {
                 "type": "integer"
+              },
+              "questions": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "text": {
+                      "type": "string"
+                    },
+                    "asked_at": {
+                      "type": "string"
+                    },
+                    "answer": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "answered_at": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "choice": {
+                      "type": "object",
+                      "properties": {
+                        "option": {
+                          "type": "string"
+                        },
+                        "recommended": {
+                          "type": "boolean"
+                        },
+                        "note": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "option",
+                        "recommended",
+                        "note"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "reach": {
+                      "type": "string",
+                      "enum": [
+                        "ticket",
+                        "epic",
+                        "project",
+                        "all"
+                      ]
+                    },
+                    "state": {
+                      "type": "string",
+                      "enum": [
+                        "needed",
+                        "waiting",
+                        "discussion",
+                        "answered",
+                        "closed"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "text",
+                    "asked_at",
+                    "answer",
+                    "answered_at"
+                  ],
+                  "additionalProperties": false
+                }
               }
             },
             "required": [
@@ -17335,6 +17534,25 @@
                         "note"
                       ],
                       "additionalProperties": false
+                    },
+                    "reach": {
+                      "type": "string",
+                      "enum": [
+                        "ticket",
+                        "epic",
+                        "project",
+                        "all"
+                      ]
+                    },
+                    "state": {
+                      "type": "string",
+                      "enum": [
+                        "needed",
+                        "waiting",
+                        "discussion",
+                        "answered",
+                        "closed"
+                      ]
                     }
                   },
                   "required": [
@@ -17350,6 +17568,85 @@
                   "type": "null"
                 }
               ]
+            },
+            "questions": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "text": {
+                    "type": "string"
+                  },
+                  "asked_at": {
+                    "type": "string"
+                  },
+                  "answer": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "answered_at": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "choice": {
+                    "type": "object",
+                    "properties": {
+                      "option": {
+                        "type": "string"
+                      },
+                      "recommended": {
+                        "type": "boolean"
+                      },
+                      "note": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "option",
+                      "recommended",
+                      "note"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "reach": {
+                    "type": "string",
+                    "enum": [
+                      "ticket",
+                      "epic",
+                      "project",
+                      "all"
+                    ]
+                  },
+                  "state": {
+                    "type": "string",
+                    "enum": [
+                      "needed",
+                      "waiting",
+                      "discussion",
+                      "answered",
+                      "closed"
+                    ]
+                  }
+                },
+                "required": [
+                  "id",
+                  "text",
+                  "asked_at",
+                  "answer",
+                  "answered_at"
+                ],
+                "additionalProperties": false
+              }
             },
             "brief": {
               "type": "string"

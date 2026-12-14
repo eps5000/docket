@@ -53,10 +53,9 @@ const minutes = (n: number) => h.server.clock.advance(n * MIN);
 /** Ask, one minute after the last question, so the order asked is certain. */
 async function ask(id: string, question: string, fields: Json = {}, client: Client = h.a) {
   minutes(1);
-  const { gap: _plain, ...form } = askForm(question);
   const asked = await h.call(
     'ask_owner',
-    { id, ...form, reach: id === TICKET ? 'ticket' : 'epic', ...fields },
+    { id, ...askForm(question), reach: id === TICKET ? 'ticket' : 'epic', ...fields },
     client,
   );
   return String(expectOk(asked).structured.question_id);
@@ -550,7 +549,13 @@ describe('recovery_report', () => {
 });
 
 describe('closing an item', () => {
-  it('closes all its open questions and lets the run that waits go on', async () => {
+  const CLOSE = {
+    // Canceling ends the run as well.
+    canceled: { route: 'cancel', body: { reason: 'Not needed.' }, run: 'interrupted' },
+    // Done while the run waits, then archived: the run is open again.
+    done: { route: 'archive', body: undefined, run: 'open' },
+  } as const;
+  it.each(Object.entries(CLOSE))('%s: all its open questions close at once', async (to, how) => {
     await start();
     const run_id = await claim(TICKET);
     const asked = [
@@ -564,13 +569,17 @@ describe('closing an item', () => {
        SELECT ?, item_id, run_id, text, asked_by, reach, created_at, updated_at FROM questions WHERE id = ?`,
     );
     for (let i = 0; i < 110; i++) copy.run(`q_copy${i}`, asked[0]);
+    const runState = () =>
+      (sql().prepare('SELECT state FROM runs WHERE id = ?').get(run_id) as { state: string }).state;
+    expect(runState()).toBe('needs_input');
+    if (to === 'done') sql().prepare("UPDATE items SET status = 'done' WHERE id = ?").run(TICKET);
     const { version } = sql().prepare('SELECT version FROM items WHERE id = ?').get(TICKET) as {
       version: number;
     };
-    const closed = await h.server.request(`/api/items/${TICKET}/cancel`, {
+    const closed = await h.server.request(`/api/items/${TICKET}/${how.route}`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ expected_version: version, reason: 'Not needed.' }),
+      ...(how.body ? { body: JSON.stringify({ expected_version: version, ...how.body }) } : {}),
     });
     expect(closed.status, await closed.clone().text()).toBe(200);
     const open = sql()
@@ -582,11 +591,8 @@ describe('closing an item', () => {
         sql().prepare('SELECT withdrawn_by, withdrawn_reason FROM questions WHERE id = ?').get(id),
       ).toEqual({
         withdrawn_by: 'Docket',
-        withdrawn_reason: `${TICKET} is canceled; no owner answer is needed.`,
+        withdrawn_reason: `${TICKET} is ${to}; no owner answer is needed.`,
       });
-    expect(
-      (sql().prepare('SELECT state FROM runs WHERE id = ?').get(run_id) as { state: string }).state,
-    ).not.toBe('needs_input');
-    expect((await getItem(TICKET)).open_question).toBeNull();
+    expect(runState()).toBe(how.run);
   });
 });

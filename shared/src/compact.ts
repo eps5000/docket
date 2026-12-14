@@ -47,6 +47,7 @@ import type {
   ItemResume,
   ItemSummaryView,
   RunActivity,
+  AgentQuestion,
   ItemView,
   LinkRef,
   Resource,
@@ -573,7 +574,65 @@ function runLine(run: Run, now: Date): string {
 
 const isOpenRun = (state: string) => (OPEN_RUN_STATES as readonly string[]).includes(state);
 
+/** What a question says about itself after its text. Needed now, or answered, says nothing. */
+const ASKED_STATE: Partial<Record<NonNullable<AgentQuestion['state']>, string>> = {
+  waiting: 'can wait',
+  discussion: 'the owner is discussing it',
+};
+
+/** A question, and its answer in full: an agent that only gets the text has nothing else. */
+function askedLines(
+  q: AgentQuestion,
+  now: Date,
+  opts: {
+    lead?: string;
+    indent?: string;
+    times?: boolean;
+    answeredAt?: boolean;
+    text?: string;
+  } = {},
+): string[] {
+  const { lead = 'question: ', indent = I1, times = true, text = q.text } = opts;
+  const { answeredAt = times } = opts;
+  const head = join([
+    `${indent}${lead}${q.id} ${text}`,
+    times ? `asked ${formatTime(q.asked_at, now)}` : null,
+    (q.state && ASKED_STATE[q.state]) ?? null,
+    q.reach ? `reach ${q.reach}` : null,
+  ]);
+  if (!q.answered_at) return [head];
+  const at = formatTime(q.answered_at, now);
+  return [
+    head,
+    q.answer === null
+      ? `${indent}  answered ${at}; only its own agent gets the answer`
+      : `${indent}  answer: ${q.answer}${answeredAt ? `${SEP}${at}` : ''}`,
+  ];
+}
+
+/** Every question of an item, one after the other. */
+const askedList = (
+  questions: AgentQuestion[],
+  now: Date,
+  opts: { indent?: string; times?: boolean; text?: (q: AgentQuestion) => string } = {},
+): string[] => {
+  const { indent = I1, times, text = (q: AgentQuestion) => q.text } = opts;
+  return [
+    `${indent}questions:`,
+    ...questions.flatMap((q) => askedLines(q, now, { lead: '- ', indent, times, text: text(q) })),
+  ];
+};
+
 function questionLines(item: AnyItem, now: Date): string[] {
+  const out = askedOrNone(item, now);
+  if (item.unread_answers)
+    out.push(
+      `${I1}not shown: ${item.unread_answers} ready answer${item.unread_answers === 1 ? '' : 's'}; read with get_item ${item.id}`,
+    );
+  return out;
+}
+
+function askedOrNone(item: AnyItem, now: Date): string[] {
   const out: string[] = [];
   // Summary view: say whether they exist, without delivering them.
   if (item.has_open_question !== undefined || item.unread_owner_notes_count !== undefined) {
@@ -590,13 +649,10 @@ function questionLines(item: AnyItem, now: Date): string[] {
     return [`${I1}${join([hasQ ? 'question: none' : null, hasN ? 'notes_unread: none' : null])}`];
   }
   if (hasQ) {
-    if (q) {
-      out.push(`${I1}question: ${q.id} ${q.text}${SEP}asked ${formatTime(q.asked_at, now)}`);
-      if (q.answer !== null) {
-        out.push(
-          `${I1}  answer: ${q.answer}${q.answered_at ? `${SEP}${formatTime(q.answered_at, now)}` : ''}`,
-        );
-      }
+    if (item.questions) {
+      out.push(...askedList(item.questions, now));
+    } else if (q) {
+      out.push(...askedLines(q, now));
     } else {
       out.push(`${I1}question: none`);
     }
@@ -992,8 +1048,9 @@ export function renderContext(ctx: ContextBundle, opts: RenderOptions = {}): str
   }
   const q = it.open_question;
   if (q) {
-    lines.push(`${I1}question: ${q.id} ${q.text}${SEP}asked ${formatTime(q.asked_at, now)}`);
-    if (q.answer !== null) lines.push(`${I1}  answer: ${q.answer}`);
+    lines.push(
+      ...(it.questions ? askedList(it.questions, now) : askedLines(q, now, { answeredAt: false })),
+    );
     lines.push(`${I1}notes_unread: ${it.unread_owner_notes || 'none'}`);
   } else {
     lines.push(`${I1}question: none${SEP}notes_unread: ${it.unread_owner_notes || 'none'}`);
@@ -1955,9 +2012,14 @@ const RENDERERS: { [N in ToolName]: Renderer<N> } = {
         if (e.run.external !== undefined && Object.keys(e.run.external).length > 0) {
           lines.push(`${I1}  external: ${JSON.stringify(e.run.external)}`);
         }
-        if (e.open_question) {
-          lines.push(`${I1}  question: ${e.open_question.id} ${truncate(e.open_question.text)}`);
-        }
+        // The answer is whole, as everywhere: this report gives it once.
+        const asked = { indent: `${I1}  `, times: false };
+        if (e.questions)
+          lines.push(...askedList(e.questions, now, { ...asked, text: (q) => truncate(q.text) }));
+        else if (e.open_question)
+          lines.push(
+            ...askedLines(e.open_question, now, { ...asked, text: truncate(e.open_question.text) }),
+          );
         if (e.brief !== undefined) lines.push(...block('brief', e.brief, `${I1}  `));
       }
     }

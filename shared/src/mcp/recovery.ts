@@ -13,9 +13,9 @@ import {
   readOutput,
 } from './common.js';
 import {
+  agentQuestionSchema,
   endReasonSchema,
   itemSummarySchema,
-  questionSchema,
   resourceSchema,
   runSchema,
   workspaceStateSchema,
@@ -36,7 +36,9 @@ export const recoveryInterruptedSchema = z.object({
   run: runSchema,
   end_reason: endReasonSchema,
   checklist: z.object({ done: z.number().int(), total: z.number().int() }),
-  open_question: questionSchema.nullable(),
+  open_question: agentQuestionSchema.nullable(),
+  /** With more than one question, all of them, as in `get_item` (DKT-649). */
+  questions: z.array(agentQuestionSchema).optional(),
   /** With `include_briefs` only. */
   brief: z.string().optional(),
 });
