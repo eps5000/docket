@@ -953,6 +953,7 @@ export function createDispatchLoop(options) {
     activeCount: () => active.size,
     waitForStarts: () => Promise.allSettled([...backgroundStarts]),
     async waitForTurns() {
+      await Promise.allSettled([...backgroundStarts]);
       await Promise.all(
         [...active.values()].map((entry) => entry.deliveryTask || entry.prompt).filter(Boolean),
       );
