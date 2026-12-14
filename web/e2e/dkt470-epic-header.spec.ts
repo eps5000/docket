@@ -51,6 +51,43 @@ test('a known ticket stays a ticket while loading, failing, and missing', async 
   }
 });
 
+test('a ticket refresh failure shows its error above old content', async ({ page }) => {
+  await unlock(page.context());
+  for (const theme of ['light', 'dark'] as const) {
+    await setTheme(page, theme);
+    let fail = false;
+    await page.route('**/api/items/STR-6*', async (route) => {
+      if (fail)
+        await route.fulfill({
+          status: 503,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            error: { code: 'unavailable', message: 'The permit record is unavailable.' },
+          }),
+        });
+      else {
+        const response = await route.fetch();
+        const body = await response.json();
+        body.item.type = 'Implementation';
+        body.item.title = 'Harbor permit check';
+        await route.fulfill({ response, json: body });
+      }
+    });
+    await page.goto('/items/STR-6?tab=details');
+    await expect(page.getByRole('heading', { name: 'Harbor permit check' })).toBeVisible();
+    await page.locator('a[href="/work"]').first().click();
+    fail = true;
+    await page.locator('[data-open-tab="STR-6"] a').click();
+    await expect(page.locator('.errstate')).toContainText('The permit record is unavailable.');
+    await expect(page.getByRole('heading', { name: 'Harbor permit check' })).toBeVisible();
+    await expect(page.locator('[data-section="epic-header"]')).toHaveCount(0);
+    if (captureDir)
+      await page.screenshot({ path: `${captureDir}/ticket-error-stale-${theme}.png` });
+    await expectAxeClean(page, `stale ticket 503 ${theme}`, { themes: [theme] });
+    await page.unroute('**/api/items/STR-6*');
+  }
+});
+
 test('a known epic has one connection strip while loading and after failure', async ({ page }) => {
   await unlock(page.context());
   await page.addInitScript(() =>
@@ -98,39 +135,48 @@ test('a known epic has one connection strip while loading and after failure', as
   }
 });
 
-test('a failed refresh keeps known epic facts beneath one connection strip', async ({ page }) => {
+test('a failed epic refresh distinguishes connection from other errors', async ({ page }) => {
   await unlock(page.context());
   for (const theme of ['light', 'dark'] as const) {
     await setTheme(page, theme);
-    let fail = false;
-    await page.route('**/api/items/STR-6*', async (route) => {
-      if (fail)
-        await route.fulfill({
-          status: 503,
-          contentType: 'application/json',
-          body: JSON.stringify({
-            error: { code: 'unavailable', message: 'The record is unavailable.' },
-          }),
-        });
-      else {
-        const response = await route.fetch();
-        const body = await response.json();
-        body.item.title = 'Ridge transfer plan';
-        await route.fulfill({ response, json: body });
+    for (const failureStatus of [503, 500]) {
+      let fail = false;
+      await page.route('**/api/items/STR-6*', async (route) => {
+        if (fail)
+          await route.fulfill({
+            status: failureStatus,
+            contentType: 'application/json',
+            body: JSON.stringify({
+              error: { code: 'unavailable', message: 'The record is unavailable.' },
+            }),
+          });
+        else {
+          const response = await route.fetch();
+          const body = await response.json();
+          body.item.title = 'Ridge transfer plan';
+          await route.fulfill({ response, json: body });
+        }
+      });
+      await page.goto('/items/STR-6?tab=details');
+      await expect(page.getByRole('heading', { name: 'Ridge transfer plan' })).toBeVisible();
+      await page.locator('a[href="/work"]').first().click();
+      fail = true;
+      await page.locator('[data-open-tab="STR-6"] a').click();
+      const header = page.locator('[data-section="epic-header"]');
+      await expect(header).toContainText('Ridge transfer plan');
+      if (failureStatus === 503) {
+        await expect(header.getByRole('alert')).toContainText('What you see below may be old.');
+        await expect(page.locator('.errstate')).toHaveCount(0);
+        if (captureDir) await page.screenshot({ path: `${captureDir}/error-stale-${theme}.png` });
+      } else {
+        await expect(page.locator('.errstate')).toContainText('The record is unavailable.');
+        await expect(header.getByRole('alert')).toHaveCount(0);
+        if (captureDir)
+          await page.screenshot({ path: `${captureDir}/epic-error-500-${theme}.png` });
       }
-    });
-    await page.goto('/items/STR-6?tab=details');
-    await expect(page.getByRole('heading', { name: 'Ridge transfer plan' })).toBeVisible();
-    await page.locator('a[href="/work"]').first().click();
-    fail = true;
-    await page.locator('[data-open-tab="STR-6"] a').click();
-    const header = page.locator('[data-section="epic-header"]');
-    await expect(header.getByRole('alert')).toContainText('What you see below may be old.');
-    await expect(header).toContainText('Ridge transfer plan');
-    await expect(page.locator('.errstate')).toHaveCount(0);
-    if (captureDir) await page.screenshot({ path: `${captureDir}/error-stale-${theme}.png` });
-    await expectAxeClean(page, `stale epic connection ${theme}`, { themes: [theme] });
-    await page.unroute('**/api/items/STR-6*');
+      await expectAxeClean(page, `stale epic ${failureStatus} ${theme}`, { themes: [theme] });
+      await page.unroute('**/api/items/STR-6*');
+    }
   }
 });
 

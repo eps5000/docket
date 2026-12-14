@@ -229,6 +229,29 @@ describe('EpicHeadline (DKT-491)', () => {
     expect(ownerActions[1]!.classList.contains('primary')).toBe(false);
   });
 
+  it('shows a canceled state as neutral with the dashed circle at every size', () => {
+    const canceled: EpicHeadlineWithEntries = {
+      ...base,
+      state: 'canceled',
+      verdict: 'done',
+      verdict_word: 'Closed',
+      text: 'The pier move was canceled.',
+    };
+    for (const size of ['page', 'tile', 'row'] as const) {
+      const { container, unmount } = render(<EpicHeadline size={size} headline={canceled} />);
+      expect(container.querySelector('.epic-headline-verdict-neutral')).toBeTruthy();
+      expect(container.querySelector('.epic-headline-verdict-ok')).toBeNull();
+      expect(
+        container.querySelector('.epic-headline-verdict svg circle[stroke-dasharray]'),
+      ).toBeTruthy();
+      if (size === 'page')
+        expect(container.querySelector('.epic-headline-strip')?.getAttribute('data-verdict')).toBe(
+          'canceled',
+        );
+      unmount();
+    }
+  });
+
   it('opens a full-width count with plain entries, a linked target, and a bold problem title', () => {
     const { container } = render(<EpicHeadline size="page" headline={base} epicId="DKT-470" />);
     fireEvent.click(screen.getByRole('button', { name: '2 problems agents are handling' }));

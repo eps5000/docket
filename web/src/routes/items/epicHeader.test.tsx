@@ -84,6 +84,21 @@ it('shows two distinct record sets for every state without repeating old status 
   }
 });
 
+it('fills the ticket meter only for work that is done', () => {
+  const record = records[0];
+  const header = show(record, {
+    state: 'building',
+    verdict: 'agents_on_it',
+    verdict_word: 'Agents on it',
+    text: 'The harbor export is underway.',
+    detail: '',
+    owner_rows: [],
+    counts: { later: 0, problems: 0, waiting_epics: 0 },
+  });
+  expect(header.querySelectorAll('.pbar i')).toHaveLength(1);
+  expect(header.querySelector('.pbar .sb-done')?.getAttribute('style')).toContain('28.571');
+});
+
 it('keeps the known ID and title with skeleton lines while loading', async () => {
   render(
     <QueryClientProvider client={new QueryClient()}>
