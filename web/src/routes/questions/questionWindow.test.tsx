@@ -940,6 +940,130 @@ describe('what is typed', () => {
     expect(box(INSTEAD).value).toBe('Let me choose each time.');
   });
 
+  it('survives an older read that arrives late and doesn’t know its question yet', async () => {
+    const E = entry('q_e', 'Who is told when a list changes?');
+    const answers: ((value: Response) => void)[] = [];
+    reply = (url) =>
+      url.endsWith('/questions')
+        ? new Promise((resolve) => {
+            answers.push(resolve);
+          })
+        : undefined;
+    const settle = (i: number, set: QuestionSet) =>
+      act(async () => {
+        answers[i]!(json({ set }));
+        await new Promise((resolve) => setTimeout(resolve));
+      });
+    page(A, E);
+    fireEvent.click(screen.getByRole('button', { name: 'Answer codex on RCP-12' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Answer claude on RCP-12' }));
+    await settle(1, setOf(A, B, E));
+    await heading(E.text);
+    type(NOTE, 'Only the maker.');
+    await settle(0, setOf(A, B));
+    expect(keys()).toEqual([`docket.question-answer.${E.id}`]);
+    reload();
+
+    reply = null;
+    stored = [A, B, E];
+    await reopen(E);
+    expect(box(NOTE).value).toBe('Only the maker.');
+  });
+
+  /** Holds the next save until `end` is called. */
+  const holdSave = () => {
+    let end = (_: Response | Promise<Response>) => {};
+    reply = (url) =>
+      url.endsWith('/answer')
+        ? new Promise((resolve) => {
+            end = resolve;
+          })
+        : undefined;
+    return (value: Response | Promise<Response>) =>
+      act(async () => {
+        reply = null;
+        end(value);
+        await new Promise((resolve) => setTimeout(resolve));
+      });
+  };
+  const failed = () => Promise.reject(new TypeError('Failed to fetch'));
+
+  it('can’t be changed while its save runs, and can again when the save fails', async () => {
+    await openWindow();
+    type(NOTE, 'Tell people.');
+    box(NOTE).focus();
+    const end = holdSave();
+    fireEvent.keyDown(box(NOTE), { key: 'Enter', ctrlKey: true });
+    expect(box(NOTE).readOnly).toBe(true);
+    expect(box(NOTE).disabled).toBe(false);
+    expect(document.activeElement).toBe(box(NOTE));
+    type(NOTE, 'Tell people. And me.');
+    fireEvent.click(radio(/^Only the maker/));
+    expect(box(NOTE).value).toBe('Tell people.');
+    expect(radio(/^Everyone/).checked).toBe(true);
+    expect(radio(/^Only the maker/).getAttribute('aria-disabled')).toBe('true');
+    // Another question isn't being saved.
+    press('Skip for now');
+    await heading(B.text);
+    expect(box(NOTE).readOnly).toBe(false);
+    press('Back');
+    await heading(A.text);
+    expect(box(NOTE).readOnly).toBe(true);
+
+    await end(failed());
+    expect(box(NOTE).readOnly).toBe(false);
+    expect(radio(/^Only the maker/).getAttribute('aria-disabled')).toBeNull();
+    type(NOTE, 'Tell people. And me.');
+    expect(box(NOTE).value).toBe('Tell people. And me.');
+  });
+
+  it('is locked for a permission too, with every one of its limits', async () => {
+    stored = [permission, B];
+    await reopen(permission);
+    fireEvent.click(radio(/^Everyone/));
+    press('Edit details');
+    const end = holdSave();
+    press('Save and next');
+    const dialog = screen.getByRole('dialog');
+    const fields = [...dialog.querySelectorAll<HTMLInputElement>('input:not([type="radio"])')];
+    const areas = [...dialog.querySelectorAll<HTMLTextAreaElement>('textarea')];
+    expect(fields.length).toBeGreaterThan(5);
+    expect([...fields, ...areas].filter((field) => !field.readOnly)).toEqual([]);
+    const scope = screen.getByRole<HTMLSelectElement>('combobox', { name: 'Scope' });
+    fireEvent.change(scope, { target: { value: 'project' } });
+    expect(scope.value).toBe('item');
+    press('Add red line');
+    expect(screen.queryByRole('textbox', { name: 'Red line 1 operation' })).toBeNull();
+    await end(failed());
+    expect([...fields, ...areas].filter((field) => field.readOnly)).toEqual([]);
+  });
+
+  it.each([
+    ['is saved', false],
+    ['fails', true],
+  ])('opens again only after a save that still runs %s', async (_, fails) => {
+    await openWindow();
+    type(NOTE, 'Tell people.');
+    const end = holdSave();
+    press('Save and next');
+    press('Close');
+    fireEvent.click(opener());
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    if (fails) {
+      await end(failed());
+      await heading(A.text);
+      expect(box(NOTE).value).toBe('Tell people.');
+      expect(box(NOTE).readOnly).toBe(false);
+    } else {
+      stored = [answered(A), B, C, D];
+      await end(json({ mutation_id: 'mut_q_a', set: openSet(A.id) }));
+      await heading(A.text);
+      expect(screen.getByRole('dialog').textContent).toContain('You already answered this');
+      expect(keys()).toEqual([]);
+    }
+  });
+
   it('stays until a reload when the browser refuses to store it', async () => {
     const refuse = () => {
       throw new DOMException('blocked', 'SecurityError');

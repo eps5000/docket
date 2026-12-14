@@ -354,21 +354,6 @@ test('at 375 pixels nothing scrolls sideways and every button can be reached', a
   await dialog.getByLabel(INSTEAD).fill('Let me choose for each card.');
   await shoot(page, 'none-of-these-375');
 
-  // The toasts of two saves, which stay a while for *Undo*, cover nothing the owner needs.
-  const saves = page.locator('.toast').filter({ hasText: 'Answer saved.' });
-  await dialog.getByRole('button', { name: 'Save and next' }).click();
-  await expect(question(dialog, PERMISSION)).toBeFocused();
-  await menuOf(dialog).selectOption({ index: 1 });
-  await dialog.getByRole('button', { name: 'Save and next' }).click();
-  await expect(question(dialog, PERMISSION)).toBeFocused();
-  await expect(saves).toHaveCount(2);
-  await expect(saves.last().getByRole('button', { name: 'Undo' })).toBeInViewport();
-  await expectFits(page);
-  const reach = (target: Locator) => target.click({ trial: true, timeout: 2_000 });
-  for (const name of ['Skip for now', 'Save and next', 'Close'])
-    await reach(dialog.getByRole('button', { name, exact: true }));
-  await reach(menuOf(dialog));
-  await shoot(page, 'after-save-375');
   await menuOf(dialog).selectOption({ label: 'Your answers' });
   await expectFits(page);
   await expectAxeClean(page, 'the last page at 375 px', { include: '.dlg' });
@@ -380,4 +365,55 @@ test('at 375 pixels nothing scrolls sideways and every button can be reached', a
   expect(
     (await dialog.getByRole('region', { name: 'Question' }).boundingBox())!.height,
   ).toBeGreaterThan(100);
+});
+
+test('at 375 pixels every Undo stays in reach and no message covers a button', async ({
+  ownerPage: page,
+}) => {
+  await askThree();
+  await page.setViewportSize({ width: 375, height: 667 });
+  const dialog = await open(page);
+  const toasts = page.locator('.toast');
+  const undos = toasts.filter({ hasText: 'Answer saved.' }).getByRole('button', { name: 'Undo' });
+  const reach = (target: Locator) => target.click({ trial: true, timeout: 2_000 });
+  const line = (index: number) => menuOf(dialog).locator('option').nth(index);
+  const save = dialog.getByRole('button', { name: 'Save and next' });
+
+  // Two saves shortly after each other: both can be undone.
+  await save.click();
+  await expect(question(dialog, SECOND)).toBeFocused();
+  await save.click();
+  await expect(question(dialog, THIRD)).toBeFocused();
+  await expect(undos).toHaveCount(2);
+  for (const undo of await undos.all()) await reach(undo);
+  for (const name of ['Back', 'Skip for now', 'Save and next', 'Close'])
+    await reach(dialog.getByRole('button', { name, exact: true }));
+  await undos.first().click();
+  await undos.first().click();
+  await expect(line(0)).toHaveText(`1. ${FIRST}`);
+  await expect(line(1)).toHaveText(`2. ${SECOND}`);
+
+  // An error that stays doesn't hide the Undo of the save before it.
+  await menuOf(dialog).selectOption({ index: 1 });
+  let fail = () => {};
+  await page.route('**/api/questions/*/answer', async (route) => {
+    if (!route.request().url().includes(asked[THIRD]!)) return route.continue();
+    await new Promise<void>((resolve) => {
+      fail = resolve;
+    });
+    return route.abort('connectionfailed');
+  });
+  await save.click();
+  await expect(question(dialog, THIRD)).toBeFocused();
+  await save.click();
+  await dialog.getByRole('button', { name: 'Skip for now' }).click();
+  await expect(question(dialog, FIRST)).toBeFocused();
+  fail();
+  const error = page.locator('.toast-error');
+  await expect(error).toContainText('Docket can’t be reached');
+  await reach(undos.last());
+  await reach(error.getByRole('button', { name: 'Dismiss error' }));
+  for (const name of ['Skip for now', 'Save and next', 'Close'])
+    await reach(dialog.getByRole('button', { name, exact: true }));
+  await shoot(page, 'messages-375');
 });
