@@ -172,7 +172,7 @@ it('lists an epic under its producer, then standalone tickets, with counts and c
     'This PCClaude',
     'Idle: wakes on events',
     'Wrote to Docket (4 min ago)',
-    '~$18.00this week',
+    '~$12.60this week',
     'Open chat of RCP-1',
   ]);
   expect(head.getByRole('link', { name: /Open chat/ }).getAttribute('href')).toBe(

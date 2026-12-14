@@ -89,12 +89,12 @@ export function workersFixture(now: number) {
     producer_label: 'rcp-producer',
     held: false,
     hold_version: 1,
-    week_cost_usd: 18,
+    week_cost_usd: 12.6,
     rows: [producer(), ...rows],
     ...over,
   });
   const noEpic = (rows: Row[] = []) =>
-    group(rows, { epic_id: null, title: 'No epic', producer_label: null, rows, week_cost_usd: 0 });
+    group(rows, { epic_id: null, title: 'No epic', producer_label: null, rows, week_cost_usd: 2 });
   const data = (over: Partial<Data> = {}): Data => ({
     machines: [machine()],
     groups: [group([row()]), noEpic()],
