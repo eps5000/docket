@@ -117,6 +117,7 @@ describe('the service stubs', () => {
       'queueMessage',
       'wait',
       'claim',
+      'requeue',
       'machineConfig',
       'state',
       'output',
