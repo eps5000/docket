@@ -155,6 +155,14 @@
   max-width: 100%;
   overflow-wrap: anywhere;
 }
+.tl .rm-meta > .epic-headline {
+  flex-basis: 100%;
+}
+.tl .rm-meta .epic-headline-row-inline {
+  max-width: 100%;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+}
 /* A long chip ("Paused · status pinned by you") wraps rather than widening the row on narrow screens. */
 .tl .rm-meta .chip {
   white-space: normal;

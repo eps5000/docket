@@ -54,6 +54,7 @@ import {
   Callout,
   Dialog,
   DialogCancel,
+  EpicHeadline,
   ErrorState,
   Icon,
   Skeleton,
@@ -1279,17 +1280,23 @@ function RankedRow({
           <span className="rm-title">{row.title}</span>
         </div>
         <div className="rm-meta">
-          <span
-            className="rm-state"
-            data-roadmap-state={row.unknown.includes('workflow_state') ? 'unknown' : 'known'}
-          >
-            {workflowText(row)}
-          </span>
-          <Blockers row={row} />
-          {row.stalled && (
-            <span className="chip c-bad" data-roadmap-stalled="">
-              {row.stalled}
-            </span>
+          {row.headline ? (
+            <EpicHeadline size="row" layout="inline" headline={row.headline} />
+          ) : (
+            <>
+              <span
+                className="rm-state"
+                data-roadmap-state={row.unknown.includes('workflow_state') ? 'unknown' : 'known'}
+              >
+                {workflowText(row)}
+              </span>
+              <Blockers row={row} />
+              {row.stalled && (
+                <span className="chip c-bad" data-roadmap-stalled="">
+                  {row.stalled}
+                </span>
+              )}
+            </>
           )}
           <Progress row={row} />
           <span className="rm-producer">{producerText(row.producer)}</span>
