@@ -1,0 +1,22 @@
+name: Warm browser packages
+
+# PR and merge-queue branches can restore only their own or main's caches.
+# A main push seeds the package archive even when ci.yml skips its browser jobs
+# because the queue already proved the same tree.
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  warm:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - uses: ./.github/actions/setup
+      - uses: ./.github/actions/e2e-setup
+        with:
+          packages-only: 'true'
