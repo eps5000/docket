@@ -199,7 +199,7 @@ describe('DKT-543 chat output read cost', () => {
       );
       d.clock.advance(1_000);
       work();
-      expect(stalledCalls).toHaveBeenCalledTimes(before + 1);
+      expect(stalledCalls).toHaveBeenCalledTimes(before * 2);
     } finally {
       await d.cleanup();
     }

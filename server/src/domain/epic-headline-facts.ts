@@ -82,7 +82,10 @@ export interface HeadlineReadOptions {
   pauses?: ReadonlyMap<string, ProjectPause>;
   existing?: ReadonlyMap<string, ExistingHeadlineFacts>;
   /** The views closure owns problemSet; call it once over all missing epic rows. */
-  problemsForMissing?: (scope: Scoped) => readonly Problem[];
+  problemsForMissing?: (
+    scope: Scoped,
+    knownStates: Map<string, WorkflowState>,
+  ) => readonly Problem[];
 }
 
 export interface HeadlineFact {
@@ -196,13 +199,56 @@ export function readHeadlineFacts(
     items: new Map(rollupRows.map((row) => [row.id, row])),
     inScope: (key) => !!key,
   };
-  const missingProblems = rollupRows.length ? (options.problemsForMissing?.(scope) ?? []) : [];
+  // Work has already read these problems for every epic on its page. Only a
+  // newly reached upstream epic needs the broader read.
+  const existingProblems =
+    ids.length && ids.every((id) => options.existing?.has(id))
+      ? options.existing?.get(ids[0]!)?.problems
+      : undefined;
+  const knownProblemStates = new Map(
+    ids.flatMap((id) => {
+      const state = options.existing?.get(id)?.workflowState;
+      return state ? [[id, state] as const] : [];
+    }),
+  );
+  const missingProblems = rollupRows.length
+    ? (existingProblems ?? options.problemsForMissing?.(scope, knownProblemStates) ?? [])
+    : [];
   const rollups = rollupRows.length
     ? epicRollups(scope, options.config, missingProblems)
     : new Map();
+  const wanted = JSON.stringify(ids);
+  const runs = db.sqlite
+    .prepare(
+      `SELECT r.id, r.item_id, COALESCE(i.epic_id, i.id) AS epic_id,
+              r.state, r.last_signal_at, r.lease_expires_at, r.waiting_on, i.status AS item_status
+       FROM runs r JOIN items i ON i.id = r.item_id
+       WHERE (i.id IN (SELECT value FROM json_each(?)) OR i.epic_id IN (SELECT value FROM json_each(?)))
+       ORDER BY r.last_signal_at DESC`,
+    )
+    .all(wanted, wanted) as RunFact[];
+  const runsByEpic = new Map<string, RunFact[]>();
+  const active = new Set<string>();
+  for (const run of runs) {
+    const list = runsByEpic.get(run.epic_id) ?? [];
+    list.push(run);
+    runsByEpic.set(run.epic_id, list);
+    if (
+      ['open', 'needs_input', 'parked'].includes(run.state) &&
+      !['done', 'canceled'].includes(run.item_status) &&
+      (run.lease_expires_at === null || run.lease_expires_at > now)
+    )
+      active.add(run.epic_id);
+  }
   const states = pageWorkflowStates(
     db,
-    ids.filter((id) => !options.existing?.get(id)?.workflowState),
+    ids.filter((id) => {
+      const status = items.get(id)?.status;
+      return (
+        (status === 'progress' || status === 'review' || (status === 'ready' && active.has(id))) &&
+        !options.existing?.get(id)?.workflowState
+      );
+    }),
     now,
     options.config,
   );
@@ -218,14 +264,21 @@ export function readHeadlineFacts(
   const missingRelease = ids.filter((id) => !options.existing?.get(id)?.release);
   const releases = missingRelease.length ? releaseDetails(db, missingRelease) : new Map();
   const pauses = options.pauses ?? projectPauses(db);
-  const stalled = stalledEpics(
-    db,
-    options.config,
-    now,
-    ids.filter((id) => options.existing?.get(id)?.stalled === undefined),
-    edges,
-    states,
+  const canHoldAnotherEpic = new Set(
+    edges.filter((edge) => !edge.cleared).map((edge) => edge.from),
   );
+  const missingStalledIds = ids.filter(
+    (id) => canHoldAnotherEpic.has(id) && options.existing?.get(id)?.stalled === undefined,
+  );
+  const stalled = options.problemsForMissing
+    ? new Map(
+        missingProblems
+          .filter((problem) => problem.kind === 'stalled_chain' && problem.item_id)
+          .map((problem) => [problem.item_id!, problem.reason]),
+      )
+    : missingStalledIds.length
+      ? stalledEpics(db, options.config, now, missingStalledIds, edges, states)
+      : new Map<string, string>();
   const packetIds = ids.flatMap((id) => [
     id,
     ...(options.existing?.get(id)?.packetByItem
@@ -233,7 +286,6 @@ export function readHeadlineFacts(
       : (children.get(id) ?? []).map((child) => child.id)),
   ]);
   const packets = packetIds.length ? openPackets(db, packetIds) : new Map();
-  const wanted = JSON.stringify(ids);
   const questions = db.sqlite
     .prepare(
       `SELECT q.id, q.item_id, COALESCE(i.epic_id, i.id) AS epic_id, q.text,
@@ -293,28 +345,6 @@ export function readHeadlineFacts(
       relatedByEpic.set(target, list);
     }
   }
-  const runs = db.sqlite
-    .prepare(
-      `SELECT r.id, r.item_id, COALESCE(i.epic_id, i.id) AS epic_id,
-              r.state, r.last_signal_at, r.lease_expires_at, r.waiting_on, i.status AS item_status
-       FROM runs r JOIN items i ON i.id = r.item_id
-       WHERE (i.id IN (SELECT value FROM json_each(?)) OR i.epic_id IN (SELECT value FROM json_each(?)))
-       ORDER BY r.last_signal_at DESC`,
-    )
-    .all(wanted, wanted) as RunFact[];
-  const runsByEpic = new Map<string, RunFact[]>();
-  const active = new Set<string>();
-  for (const run of runs) {
-    const list = runsByEpic.get(run.epic_id) ?? [];
-    list.push(run);
-    runsByEpic.set(run.epic_id, list);
-    if (
-      ['open', 'needs_input', 'parked'].includes(run.state) &&
-      !['done', 'canceled'].includes(run.item_status) &&
-      (run.lease_expires_at === null || run.lease_expires_at > now)
-    )
-      active.add(run.epic_id);
-  }
   const projectFacts = new Map(
     (
       db.sqlite
@@ -354,9 +384,11 @@ export function readHeadlineFacts(
         .all(wanted) as { item_id: string; n: number }[]
     ).map((row) => [row.item_id, row.n]),
   );
-  const reviewRows = db.sqlite
+  // Both flags are set membership checks over the same epic batch. One query
+  // restores the 33-query reader bound after DKT-538 added the review check.
+  const reviewSignals = db.sqlite
     .prepare(
-      `SELECT DISTINCT p.item_id AS epic_id, 1 AS accepted, 0 AS future
+      `SELECT DISTINCT p.item_id AS epic_id, 'accepted' AS kind
        FROM review_decisions r JOIN packets p ON p.id = r.packet_id
        WHERE p.item_id IN (SELECT value FROM json_each(?)) AND p.state = 'decided'
          AND r.kind = 'approve'
@@ -366,16 +398,18 @@ export function readHeadlineFacts(
            WHERE unresolved.packet_id = p.id AND unresolved.kind IN ('changes', 'defer')
          )
        UNION ALL
-       SELECT DISTINCT COALESCE(i.epic_id, i.id) AS epic_id, 0 AS accepted, 1 AS future
+       SELECT DISTINCT COALESCE(i.epic_id, i.id) AS epic_id, 'future' AS kind
        FROM hr_items h JOIN items i ON i.id = h.item_id
        WHERE (i.id IN (SELECT value FROM json_each(?)) OR i.epic_id IN (SELECT value FROM json_each(?)))
          AND h.state = 'declared'`,
     )
-    .all(wanted, wanted, wanted) as { epic_id: string; accepted: number; future: number }[];
+    .all(wanted, wanted, wanted) as { epic_id: string; kind: 'accepted' | 'future' }[];
   const acceptedInReview = new Set(
-    reviewRows.filter((row) => row.accepted).map((row) => row.epic_id),
+    reviewSignals.filter((row) => row.kind === 'accepted').map((row) => row.epic_id),
   );
-  const futureReview = new Set(reviewRows.filter((row) => row.future).map((row) => row.epic_id));
+  const futureReview = new Set(
+    reviewSignals.filter((row) => row.kind === 'future').map((row) => row.epic_id),
+  );
   const facts = new Map<string, HeadlineFact>();
   for (const id of ids) {
     const item = items.get(id);

@@ -1873,7 +1873,7 @@ export function createViewsService(
       seq: number;
       expiresAt: number;
       scopes: Map<
-        Scope,
+        string,
         {
           stalled: Map<string, string>;
           onsets: Map<string, string>;
@@ -2055,9 +2055,15 @@ export function createViewsService(
     knownStates: Map<string, WorkflowState> = new Map(),
     cacheStalls = false,
     wakeEpicIds?: readonly string[],
+    headlineEpicIds?: readonly string[],
+    partialHeadlineSet = false,
   ) {
     const wakeOnly = wakeEpicIds !== undefined;
-    const stallKey = wakeOnly ? `${scope}:hosted:${[...wakeEpicIds].sort().join(',')}` : scope;
+    const stallKey = wakeOnly
+      ? `${scope}:hosted:${[...wakeEpicIds].sort().join(',')}`
+      : partialHeadlineSet && headlineEpicIds
+        ? `all:headline:${[...headlineEpicIds].sort().join(',')}`
+        : scope;
     const s = inScope ?? scoped(r, windows(), scope);
     const runs = scopeRuns(s);
     const deferred = deferredOf(s, wakeOnly);
@@ -2081,6 +2087,7 @@ export function createViewsService(
     if (includeStalled) {
       const epicIds =
         wakeEpicIds ??
+        headlineEpicIds ??
         [...s.items.values()]
           .filter(
             (item) =>
@@ -2091,16 +2098,20 @@ export function createViewsService(
           )
           .map((item) => item.id);
       const compute = (onsets: Map<string, string>, leaseDeadline?: { at?: string }) =>
-        stalledEpics(
-          r.db,
-          deps.config,
-          r.now,
-          epicIds,
-          epicEdges(r.db, scope === 'all' ? {} : { project: scope }, { index: s.index }),
-          knownStates,
-          onsets,
-          leaseDeadline,
-        );
+        epicIds.length
+          ? stalledEpics(
+              r.db,
+              deps.config,
+              r.now,
+              epicIds,
+              epicEdges(r.db, scope === 'all' || headlineEpicIds ? {} : { project: scope }, {
+                index: s.index,
+              }),
+              knownStates,
+              onsets,
+              leaseDeadline,
+            )
+          : new Map<string, string>();
       if (cacheStalls) {
         const seq =
           (
@@ -2112,8 +2123,9 @@ export function createViewsService(
         let cached = stalledCache.get(r.db);
         if (!cached || cached.seq !== seq || nowMs >= cached.expiresAt) {
           // Chat output changes neither the stalled predicate nor workflow
-          // state. A note affects only its project. Keep unaffected scopes
-          // until their original clock deadline, even across many chat posts.
+          // state. A note affects its project and every global headline set.
+          // Keep unaffected scopes until their original clock deadline,
+          // even across many chat posts.
           const nextEvents =
             cached && nowMs < cached.expiresAt && seq > cached.seq
               ? (r.db.sqlite
@@ -2139,7 +2151,7 @@ export function createViewsService(
                 ? new Map(
                     [...priorScopes!].filter(
                       ([key]) =>
-                        key !== 'all' &&
+                        !key.startsWith('all') &&
                         key !== noteProject &&
                         !key.startsWith(`${noteProject}:hosted:`),
                     ),
@@ -2766,7 +2778,8 @@ export function createViewsService(
     roadmap(r, input) {
       requireRoadmapProject(r.db, input.project);
       return readRoadmap(r, input, deps.config, {
-        problemsForMissing: (scope) => problemSet(r, 'all', scope, true).all,
+        problemsForMissing: (scope, knownStates) =>
+          problemSet(r, 'all', scope, true, knownStates).all,
       });
     },
 
@@ -2955,7 +2968,31 @@ export function createViewsService(
         (!input.filter || input.filter === 'all');
       const epicFilter = targetEpics && defaultEpicFilter ? DEFAULT_WORK_FILTER : filter;
       const withProblems = new Set<string>();
-      const problems = problemSet(r, input.scope, s, input.level === 'epics', new Map(), true).all;
+      const headlineEpicIds = [...s.items.values()]
+        .filter(
+          (item) =>
+            item.type === 'Epic' &&
+            item.archived_at === null &&
+            item.status !== 'done' &&
+            item.status !== 'canceled',
+        )
+        .map((item) => item.id);
+      const headlineProblems = problemSet(
+        r,
+        input.scope,
+        s,
+        true,
+        new Map(),
+        true,
+        undefined,
+        headlineEpicIds,
+      ).all;
+      // List Work formerly omitted stalled problems from its problem projection.
+      // The same stalled read can still supply its headline facts.
+      const problems =
+        input.level === 'epics'
+          ? headlineProblems
+          : headlineProblems.filter((problem) => problem.kind !== 'stalled_chain');
       for (const p of problems) {
         // Decision 62: an acknowledged problem isn't open.
         if (p.acknowledged) continue;
@@ -3226,10 +3263,6 @@ export function createViewsService(
         // Keep the global graph for that scope; all-project Work reuses its rows.
         input.scope === 'all' ? s.items.values() : undefined,
       );
-      const headlines = epicHeadlines(
-        r,
-        epicRows.map((e) => e.id),
-      );
       // Decision 58: Not ready to start, or Started with N unshaped tickets.
       const unshaped = unshapedByEpic(
         r.db,
@@ -3239,6 +3272,75 @@ export function createViewsService(
       const midflight = midflightByEpic(
         r.db,
         epicRows.map((e) => e.id),
+      );
+      const stalledByEpic = new Map(
+        headlineProblems
+          .filter((problem) => problem.kind === 'stalled_chain' && problem.item_id)
+          .map((problem) => [problem.item_id!, problem.reason]),
+      );
+      const rollups = input.level === 'epics' ? epicRollups(s, deps.config, problems) : null;
+      const epic_links =
+        input.level === 'epics'
+          ? epicEdges(
+              r.db,
+              {
+                ...(input.scope !== 'all' ? { project: input.scope } : {}),
+                ...(input.epic ? { epic: input.epic } : {}),
+              },
+              { includeNoEpic: true, index: s.index },
+            )
+          : null;
+      const headlines = epicHeadlines(
+        r,
+        epicRows.map((e) => e.id),
+        {
+          config: deps.config,
+          index: s.index,
+          // Project or single-epic Work edges are incomplete across projects.
+          ...(input.scope === 'all' && !input.epic && epic_links
+            ? {
+                edges: epic_links.filter(
+                  (edge) => !edge.from.startsWith('no-epic:') && !edge.to.startsWith('no-epic:'),
+                ),
+              }
+            : {}),
+          existing: new Map(
+            epicRows.map((epic) => {
+              const rollup = rollups ? rollupFor(rollups, epic.id) : undefined;
+              return [
+                epic.id,
+                {
+                  item: epic,
+                  problems,
+                  ...(rollup ? { rollup } : {}),
+                  stalled: rollup?.stalled ?? stalledByEpic.get(epic.id) ?? null,
+                  ...(workflowStates.has(epic.id)
+                    ? { workflowState: workflowStates.get(epic.id) }
+                    : {}),
+                  unshaped: unshaped.get(epic.id)?.length ?? 0,
+                  midflight: midflight.get(epic.id)?.added.length ?? 0,
+                  // Work's children omit canceled tickets; the reader must read its own.
+                },
+              ] as const;
+            }),
+          ),
+          problemsForMissing: (scope) => {
+            const missingEpicIds = [...scope.items.values()]
+              .filter((item) => item.type === 'Epic')
+              .map((item) => item.id);
+            return problemSet(
+              r,
+              'all',
+              scope,
+              true,
+              new Map(),
+              true,
+              undefined,
+              missingEpicIds,
+              true,
+            ).all;
+          },
+        },
       );
       // Decision 67: each open epic's Release, the tickets it waits for and open bugs.
       const epics: EpicCard[] = summarize(ctx, epicRows).map((e) => {
@@ -3268,7 +3370,6 @@ export function createViewsService(
       });
 
       if (input.level === 'epics') {
-        const rollups = epicRollups(s, deps.config, problems);
         const noEpic = new Map<string, number>();
         for (const item of rows) {
           if (
@@ -3287,22 +3388,14 @@ export function createViewsService(
           group: 'no-epic' as const,
           title: 'No epic' as const,
           count,
-          rollup: rollupFor(rollups, `no-epic:${project}`),
+          rollup: rollupFor(rollups!, `no-epic:${project}`),
         }));
-        const epic_links = epicEdges(
-          r.db,
-          {
-            ...(input.scope !== 'all' ? { project: input.scope } : {}),
-            ...(input.epic ? { epic: input.epic } : {}),
-          },
-          { includeNoEpic: true },
-        );
         return {
           layout: input.layout,
           items: [],
-          epics: epics.map((epic) => ({ ...epic, rollup: rollupFor(rollups, epic.id) })),
+          epics: epics.map((epic) => ({ ...epic, rollup: rollupFor(rollups!, epic.id) })),
           no_epic: groups,
-          epic_links,
+          epic_links: epic_links!,
           filter_counts,
           links: [],
           outside: [],
