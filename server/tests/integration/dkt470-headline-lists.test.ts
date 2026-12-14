@@ -109,17 +109,16 @@ function stalledFixture(name: string) {
 }
 
 it.each([
-  ['project first', true, 'Harbor sequence'],
-  ['all first', false, 'Garden sequence'],
+  ['all projects before Needs you', false, 'Harbor sequence'],
+  ['Needs you before all projects', true, 'Garden sequence'],
 ] as const)(
   'keeps every stalled epic after a scoped and all-project Work read, %s',
-  (_, projectFirst, name) => {
+  (_, needsFirst, name) => {
     const { upstream, waiting, local } = stalledFixture(name);
-    if (projectFirst) work('RCP');
-    else work('all');
     const scoped = work('RCP');
+    const before = needsFirst ? d!.services.views.needsYou(d!.read(), { scope: 'all' }) : null;
     const global = work('all');
-    const needs = d!.services.views.needsYou(d!.read(), { scope: 'all' });
+    const needs = before ?? d!.services.views.needsYou(d!.read(), { scope: 'all' });
     const stalledIds = new Set(
       needs.handled_by_others
         ?.filter((problem) => problem.kind === 'stalled_chain')
