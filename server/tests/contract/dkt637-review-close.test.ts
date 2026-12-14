@@ -1,0 +1,177 @@
+import { afterEach, beforeEach, expect, it } from 'vitest';
+import { evaluate } from '../../src/domain/workflow/engine.js';
+import { applyTransitions } from '../../src/domain/workflow/transitions.js';
+import { OWNER_ACTOR } from '../../src/domain/write.js';
+import { ORIGIN, parseSetCookies } from '../integration/harness.js';
+import { expectOk, startHarness, type ContractHarness } from './harness.js';
+
+let h: ContractHarness;
+beforeEach(async () => {
+  h = await startHarness({ env: { DOCKET_ENGINE_WRITES: 'planning,build,release' } });
+});
+afterEach(async () => h.close());
+
+const sql = () => h.server.runtime.db.sqlite;
+const state = (id: string) =>
+  evaluate(h.server.runtime.db, id, h.server.runtime.clock().toISOString(), {
+    config: h.server.runtime.config,
+  });
+const storedStatus = (id: string) =>
+  (sql().prepare('SELECT status FROM items WHERE id = ?').get(id) as { status: string }).status;
+
+async function releaseFixture() {
+  const epic = (
+    expectOk(
+      await h.call('create_item', {
+        project: 'RCP',
+        type: 'Epic',
+        title: 'Review environment closes this epic',
+        status: 'planning',
+        outcome_md: 'Complete the integrated release on the review environment.',
+        acceptance: ['Integrated journey passes on a disposable instance.'],
+      }),
+    ).structured.item as { id: string }
+  ).id;
+  const ticket = (
+    expectOk(
+      await h.call('create_item', {
+        project: 'RCP',
+        type: 'Implementation',
+        title: 'Finished build',
+        epic,
+        status: 'planning',
+        outcome_md: 'Build the feature.',
+        acceptance: ['Build is checked.'],
+        shared: 'none',
+      }),
+    ).structured.item as { id: string }
+  ).id;
+  const runId = expectOk(await h.call('claim_lead', { id: epic, agent_label: 'producer' }))
+    .structured.run_id as string;
+  sql().prepare('INSERT INTO workflow_grandfathered (epic_id) VALUES (?)').run(epic);
+  sql().prepare("UPDATE items SET status = 'progress' WHERE id = ?").run(epic);
+  sql().prepare("UPDATE items SET status = 'done' WHERE id = ?").run(ticket);
+  return { epic, ticket, runId };
+}
+
+function reconcile(id: string) {
+  h.server.runtime.write.run(
+    { actor: OWNER_ACTOR, operation: 'review evidence arrived', args: {} },
+    (w) => {
+      const event_seq = w.event({
+        type: 'note.added',
+        summary: 'Review evidence arrived',
+        item_id: id,
+        project_key: 'RCP',
+      });
+      return applyTransitions(w, [id], { event_seq }, w.now, h.server.runtime.config);
+    },
+  );
+}
+
+async function ownerApi() {
+  const unlock = await h.server.app.request(`${ORIGIN}/api/session/unlock`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ key: h.server.runtime.secrets.ownerKey() }),
+  });
+  const cookies = parseSetCookies(unlock);
+  const cookie = `docket_owner=${cookies.docket_owner!.value}; docket_csrf=${cookies.docket_csrf!.value}`;
+  return async (path: string, body: unknown) =>
+    h.server.app.request(`${ORIGIN}${path}`, {
+      method: 'POST',
+      headers: { cookie, 'x-docket-csrf': cookies.docket_csrf!.value, 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+}
+
+it('closes a no-review epic after evidenced review-environment checks with no production proof', async () => {
+  const { epic, runId } = await releaseFixture();
+  expectOk(
+    await h.call('set_checks', {
+      id: epic,
+      run_id: runId,
+      checks: [{ text: 'Integrated journey on disposable instance', state: 'pass', evidence: 'Disposable instance: journey passed.' }],
+    }),
+  );
+  reconcile(epic);
+  expect(storedStatus(epic)).toBe('done');
+  expect(state(epic).pending_steps ?? []).toEqual([]);
+});
+
+it('closes an accepted epic on the review environment without promotion or production smoke', async () => {
+  const { epic, runId } = await releaseFixture();
+  const review = expectOk(
+    await h.call('declare_human_review', { id: epic, items: ['Walk the integrated journey'], run_id: runId }),
+  ).structured.human_review as { id: string }[];
+  expectOk(
+    await h.call('set_checks', {
+      id: epic,
+      run_id: runId,
+      checks: [{ text: 'Integrated journey on docket-dev', state: 'pass', evidence: 'docket-dev: journey passed.' }],
+    }),
+  );
+  expectOk(
+    await h.call('submit_packet', {
+      id: epic,
+      run_id: runId,
+      estimate: '5 min',
+      built_from_commit: 'a'.repeat(40),
+      how: ['Verify target: docket-dev http://127.0.0.1:7421 version test.'],
+      checked: [],
+    }),
+  );
+  const owner = await ownerApi();
+  const answer = await owner(`/api/review/${epic}/decisions`, {
+    round: 1,
+    verdicts: [{ hr_item_id: review[0]!.id, kind: 'approve' }],
+  });
+  expect(answer.status).toBe(200);
+  reconcile(epic);
+  expect(storedStatus(epic)).toBe('done');
+  expect(state(epic).substatus).not.toBe('promoting');
+});
+
+it('moves an epic waiting only on historical Production smoke without passing that check', async () => {
+  const { epic, runId } = await releaseFixture();
+  const check = (
+    expectOk(
+      await h.call('set_checks', {
+        id: epic,
+        run_id: runId,
+        checks: [
+          { text: 'Integrated journey on shared Dev', state: 'pass', evidence: 'Shared Dev journey passed.' },
+          { text: 'Production smoke', state: 'todo' },
+        ],
+      }),
+    ).structured.checks as { id: string; text: string }[]
+  ).find((row) => row.text === 'Production smoke')!;
+  reconcile(epic);
+  expect(storedStatus(epic)).toBe('done');
+  expect(sql().prepare('SELECT state, evidence FROM agent_checks WHERE id = ?').get(check.id)).toEqual({
+    state: 'todo',
+    evidence: null,
+  });
+});
+
+it('shows no production wait or Docket Update ask in Needs you, its count, or the epic state', async () => {
+  const { epic, runId } = await releaseFixture();
+  expectOk(
+    await h.call('set_checks', {
+      id: epic,
+      run_id: runId,
+      checks: [{ text: 'Production smoke', state: 'todo' }],
+    }),
+  );
+  const response = await h.server.request('/api/needs-you?scope=all');
+  expect(response.status).toBe(200);
+  const body = (await response.json()) as {
+    owner_actions: { kind: string; action_text: string; reason: string }[];
+    count?: number;
+  };
+  expect(body.owner_actions.filter((action) =>
+    action.kind === 'production' || /update production/i.test(`${action.action_text} ${action.reason}`),
+  )).toEqual([]);
+  expect(state(epic).owner_step?.text ?? '').not.toMatch(/update production/i);
+  expect(state(epic).pending_steps ?? []).not.toEqual(expect.arrayContaining([expect.objectContaining({ kind: 'production_smoke' })]));
+});
