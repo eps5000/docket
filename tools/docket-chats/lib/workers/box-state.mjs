@@ -1,4 +1,4 @@
-/** DKT-578: the saved facts and the ordered box decision table, design v7.7. */
+/** DKT-578: the saved facts and the ordered box decision table, design v7.9. */
 const MIN = 60_000;
 const HOUR = 60 * MIN;
 const KEPT = 'Box kept: work may not be on origin';
@@ -98,13 +98,14 @@ const callPause = (r, row, kind, savedRow) =>
     DOCKET_KINDS.has(kind) ? (pauseUntil(r, 'docket', kind) ?? 0) : 0,
     ['create', 'prepare', 'launch'].includes(kind) ? (pauseUntil(r, '16', 'all') ?? 0) : 0,
   );
+const firstDeleteAt = (r, row) => (row === '5' ? r.strayDeleteAt : (r.strayDeleteAt ?? r.deleteSent));
 function setPause(r, row, kind, until) {
   const pauses = (r.pause[row] ??= {});
   pauses[kind] = Math.max(pauses[kind] ?? 0, until);
 }
 const listPauseMinutes = (r, row, at) => {
   if (['2', '8', '10'].includes(row)) return 10;
-  const began = row === '5' ? (r.strayDeleteAt ?? r.listAskedAt) : (r.deleteSent ?? r.listAskedAt);
+  const began = firstDeleteAt(r, row) ?? r.listAskedAt;
   const elapsed = at - (began ?? at);
   return elapsed < MIN ? 1 : elapsed < 6 * MIN ? 5 : 10;
 };
@@ -124,7 +125,7 @@ function nextDeadline(r, row, now, until) {
     if (due > now) until = Math.min(until, due);
   }
   if (row === '5' || row === '11') {
-    const deleteAt = row === '5' ? r.strayDeleteAt : r.deleteSent;
+    const deleteAt = firstDeleteAt(r, row);
     const fact = deleteAt !== null ? 'cant_delete' : 'cant_list';
     const began = deleteAt ?? r.unreadableSince;
     if (
@@ -303,6 +304,7 @@ function sendSettlement(r, row, now) {
 }
 
 function keepAction(r, row, now, fact = 'kept') {
+  let pendingDue = Infinity;
   if (row === '2' || r.launch || r.listedPresent) setNotice(r, fact);
   if (
     r.want === 'run' &&
@@ -314,20 +316,28 @@ function keepAction(r, row, now, fact = 'kept') {
   }
   if (r.launch && stopped(r, now) && !r.stopTried && r.create === 'done') {
     const stopping = issue(r, row, 'stop_box', now);
-    if (stopping.action) r.stopTried = true;
-    return stopping;
+    if (stopping.action) {
+      r.stopTried = true;
+      return stopping;
+    }
+    pendingDue = Math.min(pendingDue, stopping.next ?? Infinity);
   }
   if (r.notice.fact && mayTell(r, row, now, r.notice.fact))
     return sendTell(r, row, now, r.notice.fact);
   if (r.want === 'end' && (!r.launch || stopped(r, now)) && !r.ended) {
     const settling = sendSettlement(r, row, now);
-    if (settling) return settling;
+    if (settling?.action) return settling;
+    pendingDue = Math.min(pendingDue, settling?.next ?? Infinity);
   }
-  if (r.seenAt === null || now - r.seenAt >= 10 * MIN) return issue(r, row, 'list', now);
+  if (r.seenAt === null || now - r.seenAt >= 10 * MIN) {
+    const listing = issue(r, row, 'list', now);
+    if (listing.action) return listing;
+    return wait(r, row, Math.min(listing.next ?? Infinity, pendingDue));
+  }
   const listDue = r.seenAt + 10 * MIN;
   const stopDue =
     r.launch && !stopped(r, now) && r.lastContact !== null ? r.lastContact + 3 * MIN : listDue;
-  return wait(r, row, nextDeadline(r, row, now, Math.min(listDue, stopDue)));
+  return wait(r, row, nextDeadline(r, row, now, Math.min(listDue, stopDue, pendingDue)));
 }
 
 function applyAnswer(r, e, now) {
@@ -812,7 +822,7 @@ export function decideBox(record, event, now) {
     !gone &&
     (!safe(r) ||
       (r.listedPresent && r.create === 'not_sent' && !r.givenUpCreates.includes(r.boxName)) ||
-      (r.lostWork && r.create !== 'done'))
+      (r.lostWork && r.create !== 'done' && (r.create !== 'not_sent' || r.listedPresent)))
   ) {
     return keepAction(r, '10', now);
   }
@@ -828,9 +838,10 @@ export function decideBox(record, event, now) {
       const settling = sendSettlement(r, '11', now);
       if (settling) return settling;
     }
-    const slowDelete = r.deleteSent !== null && now - r.deleteSent >= HOUR;
+    const deleteAt = firstDeleteAt(r, '11');
+    const slowDelete = deleteAt !== null && now - deleteAt >= HOUR;
     const unreadable =
-      r.deleteSent === null && r.unreadableSince !== null && now - r.unreadableSince >= HOUR;
+      deleteAt === null && r.unreadableSince !== null && now - r.unreadableSince >= HOUR;
     if (slowDelete) setNotice(r, 'cant_delete');
     else if (unreadable) setNotice(r, 'cant_list');
     if (slowDelete && mayTell(r, '11', now, 'cant_delete'))
