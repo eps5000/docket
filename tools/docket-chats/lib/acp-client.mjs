@@ -287,6 +287,14 @@ export function agentConfigVariant(config, override) {
   return { ...config, env };
 }
 
+function docketConfigRefusal(error) {
+  return (
+    [-32600, -32603].includes(error?.code) &&
+    typeof error?.data?.details === 'string' &&
+    /failed to load configuration:.*\bmcp_servers\.docket\b/is.test(error.data.details)
+  );
+}
+
 export async function startAgent(config, cwd, onUpdate, permissionPolicy = () => false) {
   if (!config.config_env_json) return startAgentProcess(config, cwd, onUpdate, permissionPolicy);
   let variant = 0;
@@ -300,11 +308,7 @@ export async function startAgent(config, cwd, onUpdate, permissionPolicy = () =>
     try {
       return await agent[method](params);
     } catch (error) {
-      if (
-        variant !== 0 ||
-        !config.config_env_json_fallback ||
-        ![-32600, -32603].includes(error?.code)
-      )
+      if (variant !== 0 || !config.config_env_json_fallback || !docketConfigRefusal(error))
         throw error;
       await agent.close();
       variant = 1;
@@ -317,7 +321,7 @@ export async function startAgent(config, cwd, onUpdate, permissionPolicy = () =>
         );
         return await agent[method](params);
       } catch (fallbackError) {
-        fallbackError.docketConnectionFailure = true;
+        if (docketConfigRefusal(fallbackError)) fallbackError.docketConnectionFailure = true;
         throw fallbackError;
       }
     }
