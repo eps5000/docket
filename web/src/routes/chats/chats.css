@@ -323,6 +323,10 @@
   max-width: 100%;
   overflow-wrap: anywhere;
 }
+.tl .chat-record-form ul {
+  padding: 0;
+  list-style: none;
+}
 .tl .chat-record-choice-actions {
   display: flex;
   flex-wrap: wrap;

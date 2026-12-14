@@ -452,8 +452,12 @@ test('epic chat widths, themes, recovery states, and Advisor match the conversat
     if (state === 'withdrawn') await expect(log.getByText(/Withdrawn question/)).toBeVisible();
     if (state === 'outcomes')
       await expect(log.getByRole('button', { name: 'Confirm outcomes' })).toBeVisible();
-    if (state === 'approval')
+    if (state === 'approval') {
       await expect(log.getByRole('button', { name: 'Approve planning set' })).toBeVisible();
+      const documents = log.getByRole('list', { name: 'Planning set documents' });
+      expect(await documents.evaluate((list) => getComputedStyle(list).listStyleType)).toBe('none');
+      expect(await documents.evaluate((list) => getComputedStyle(list).paddingLeft)).toBe('0px');
+    }
     if (state === 'done')
       await expect(page.getByText('This epic’s chat is read only.')).toBeVisible();
     if (state === 'no-agent') {
@@ -484,6 +488,18 @@ test('epic chat widths, themes, recovery states, and Advisor match the conversat
   }
 
   variant = 'messy';
+  const advisorText: Record<string, string> = {
+    cm_owner1: 'Across Recipe App, what needs attention before the release?',
+    cm_agent1:
+      'I checked the active epics and the open owner questions. Two dependencies need a closer look before release.',
+    cm_agent1end:
+      'The project has three priorities this week.\n\n- Review the open dependency on RCP-19.\n- Answer the planning question on RCP-20.\n- Check the release notes after those two items settle.',
+    cm_owner2: 'Which dependency should I review first?',
+    cm_agent2:
+      'I compared the two open dependencies with the current release plan and checked their owners.',
+    cm_agent2end:
+      'Start with RCP-19 because it blocks the next build step.\n\nAfter that, review the RCP-20 planning answer and the release notes.',
+  };
   await page.route('**/api/projects/RCP/chats/advisor', (route) =>
     route.fulfill({
       json: {
@@ -491,6 +507,7 @@ test('epic chat widths, themes, recovery states, and Advisor match the conversat
         messages: messages().map((entry) => ({
           ...entry,
           chat_id: 'ch_a_RCP',
+          body: advisorText[entry.id] ?? entry.body,
           ...(entry.author === 'agent' ? { turn_role: 'advisor' } : {}),
         })),
         cards: [],
