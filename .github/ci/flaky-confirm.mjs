@@ -32,17 +32,73 @@ export function firstTryFlakes(report) {
   return testsIn(report).filter((test) => test.status === 'flaky' && test.firstStatus !== 'passed');
 }
 
-export function classifyConfirmation(candidates, report) {
-  const confirmed = new Map(testsIn(report).map((test) => [test.id, test]));
+const failedAttempt = (status) => ['failed', 'timedOut', 'interrupted'].includes(status);
+const testMessage = (test) => `${test.file}: ${test.title}`;
+
+function reportFile(file) {
+  return file.replaceAll('\\', '/').replace(/^(?:\.\/)?(?:web\/)?e2e\//, '');
+}
+
+export function exactFileFilter(file) {
+  const relative = reportFile(file);
+  const escaped = relative.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replaceAll('/', '[/\\\\]');
+  return `[/\\\\]e2e[/\\\\]${escaped}$`;
+}
+
+export function annotationFile(file) {
+  return `web/e2e/${reportFile(file)}`;
+}
+
+/** Pure decision: a failed candidate repeats; another test's first failure is only listed. */
+export function confirmationVerdict(candidates, confirmations, elapsedSeconds = 0) {
   const repeated = [];
   const occasional = [];
-  for (const candidate of candidates) {
-    const test = confirmed.get(candidate.id);
-    const result = { ...candidate, message: `${candidate.file}: ${candidate.title}` };
-    if (!test || test.firstStatus !== 'passed') repeated.push(result);
-    else occasional.push(result);
+  const broken = [];
+  for (const { file, report, exitCode } of confirmations) {
+    if (!report || !Array.isArray(report.suites)) {
+      broken.push(`No readable confirmation report: ${file}`);
+      continue;
+    }
+    if (report.errors?.length) {
+      broken.push(`Confirmation report has ${report.errors.length} error(s): ${file}`);
+    }
+    const tests = testsIn(report);
+    const byId = new Map(tests.map((test) => [test.id, test]));
+    const fileCandidates = candidates.filter((test) => test.file === file);
+    const candidateIds = new Set(fileCandidates.map((test) => test.id));
+    for (const candidate of fileCandidates) {
+      const test = byId.get(candidate.id);
+      if (!test) {
+        broken.push(`Candidate missing from confirmation: ${testMessage(candidate)}`);
+      } else if (test.firstStatus === 'passed') {
+        occasional.push(candidate);
+      } else if (failedAttempt(test.firstStatus)) {
+        repeated.push(candidate);
+      } else {
+        broken.push(`Candidate did not run in confirmation: ${testMessage(candidate)}`);
+      }
+    }
+    for (const test of tests) {
+      if (!candidateIds.has(test.id) && failedAttempt(test.firstStatus)) occasional.push(test);
+    }
+    if (exitCode === null || exitCode === undefined) {
+      broken.push(`Confirmation command did not complete: ${file}`);
+    } else if (
+      exitCode !== 0 &&
+      !tests.some((test) => failedAttempt(test.firstStatus)) &&
+      !report.errors?.length
+    ) {
+      broken.push(`Non-zero confirmation exit without a failed test: ${file}`);
+    }
   }
-  return { repeated, occasional };
+  const lines = [
+    '### First-try browser failures',
+    `${confirmations.length} file(s) rerun without retries; ${elapsedSeconds} additional browser seconds.`,
+    ...occasional.map((test) => `- Occasional: ${testMessage(test)}`),
+    ...repeated.map((test) => `- Repeated: ${testMessage(test)}`),
+    ...broken.map((message) => `- Broken confirmation: ${message}`),
+  ];
+  return { failed: repeated.length > 0 || broken.length > 0, repeated, occasional, broken, lines };
 }
 
 function summarize(lines) {
@@ -64,45 +120,45 @@ function main(reportPath) {
 
   const files = [...new Set(candidates.map((test) => test.file))];
   const directory = mkdtempSync(join(process.env.RUNNER_TEMP ?? tmpdir(), 'flaky-confirm-'));
-  const reports = [];
-  const failedFiles = [];
+  const confirmations = [];
   const start = performance.now();
   try {
     for (const [index, file] of files.entries()) {
       const output = join(directory, `${index}.json`);
       const run = spawnSync(
         'pnpm',
-        ['exec', 'playwright', 'test', '--reporter=list,json', '--retries=0', file],
+        [
+          'exec',
+          'playwright',
+          'test',
+          '--reporter=list,json',
+          '--retries=0',
+          exactFileFilter(file),
+        ],
         {
           cwd: dirname(resolve(reportPath)),
           env: { ...process.env, PLAYWRIGHT_JSON_OUTPUT_NAME: output },
           stdio: 'inherit',
         },
       );
-      if (run.error) throw run.error;
-      if (run.status !== 0) failedFiles.push(file);
+      let report = null;
       try {
-        reports.push(JSON.parse(readFileSync(output, 'utf8')));
+        report = JSON.parse(readFileSync(output, 'utf8'));
       } catch {
-        failedFiles.push(file);
+        // The pure verdict reports an absent or unreadable confirmation report.
       }
+      confirmations.push({ file, report, exitCode: run.error ? null : run.status });
     }
     const elapsed = Math.round((performance.now() - start) / 1000);
-    const confirmation = classifyConfirmation(candidates, {
-      suites: reports.flatMap((report) => report.suites ?? []),
-    });
-    const lines = [
-      '### First-try browser failures',
-      `${files.length} file(s) rerun without retries; ${elapsed} additional browser seconds.`,
-      ...confirmation.occasional.map((test) => `- Occasional: ${test.message}`),
-      ...confirmation.repeated.map((test) => `- Repeated: ${test.message}`),
-    ];
-    for (const test of confirmation.repeated) {
-      process.stdout.write(`::error file=${test.file}::First try failed twice: ${test.title}\n`);
+    const verdict = confirmationVerdict(candidates, confirmations, elapsed);
+    for (const test of verdict.repeated) {
+      process.stdout.write(
+        `::error file=${annotationFile(test.file)}::First try failed twice: ${test.title}\n`,
+      );
     }
-    for (const file of new Set(failedFiles)) lines.push(`- Confirmation file failed: ${file}`);
-    summarize(lines);
-    if (confirmation.repeated.length || failedFiles.length) process.exitCode = 1;
+    for (const message of verdict.broken) process.stdout.write(`::error::${message}\n`);
+    summarize(verdict.lines);
+    if (verdict.failed) process.exitCode = 1;
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
