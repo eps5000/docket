@@ -7,7 +7,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { renderContext, type ContextBundle } from '@docket/shared';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CONTEXT_BUDGETS } from '../../src/domain/context.js';
 import { OWNER_ACTOR, type Actor } from '../../src/domain/write.js';
 import { addProject, NOW, startDomain, withoutRelease, type Domain } from '../us1-helpers.js';
@@ -359,6 +359,66 @@ describe('read-only: notes counted, never delivered', () => {
 // ---- Budgets and truncation ----
 
 describe('budgets: 1k / 3k / 8k tokens, characters ÷ 4 on the compact text', () => {
+  it('keeps every populated section readable as problem and resolution sizes cross each budget', () => {
+    const epic = create({ title: 'Context epic', type: 'Epic', outcome: 'Epic outcome' });
+    const item = create({
+      title: 'Context item',
+      epic,
+      labels: ['alpha'],
+      outcome: 'Item outcome',
+      acceptance: ['A result'],
+    });
+    brief('alpha', 'Label brief');
+    publish(OWNER_ACTOR, { kind: 'item', id: item }, 'Owner decision');
+    const blocker = create({ title: 'Blocker' });
+    const dependent = create({ title: 'Dependent' });
+    d.write(claude, (w, s) => s.links.link(w, { from: blocker, to: item, type: 'blocks' }));
+    d.write(claude, (w, s) => s.links.link(w, { from: item, to: dependent, type: 'blocks' }));
+    d.write(claude, (w, s) =>
+      s.checklist.setPlan(w, {
+        id: item,
+        steps: [{ text: 'Current step', details: 'Step details' }],
+      }),
+    );
+    doc(item, 'context.md', ['# Planning document']);
+    review(item, 1, [{ text: 'Owner review', kind: 'approve' }]);
+    for (let i = 0; i < 3; i++) {
+      d.sql
+        .prepare(
+          `INSERT INTO resolutions (id, item_id, problem_id, problem_kind, kind, plan_md, reason,
+           proposed_by, state, note, created_at, updated_at)
+           VALUES (?, ?, NULL, NULL, 'other', 'Resolve it', 'For context', 'agent', 'open', ?, ?, ?)`,
+        )
+        .run(`prs_context_${i}`, item, 'R'.repeat(800), T, T);
+    }
+    let length = 0;
+    vi.spyOn(d.server.runtime.services.views, 'itemProblems').mockImplementation(
+      () =>
+        Array.from({ length: 3 }, (_, i) => ({
+          id: `problem_${i}`,
+          kind: 'stale_run',
+          explanation: {
+            what: `Problem ${i}: ${'P'.repeat(length)}`,
+            fix: 'Resolve the problem',
+            who: 'agent',
+            who_text: 'The lead',
+          },
+        })) as never,
+    );
+
+    for (const budget of ['small', 'medium', 'large'] as const) {
+      for (length of [0, 100, 500, 1_000, 3_000, 8_000, 16_000]) {
+        const { bundle, text, tokens } = context(item, budget);
+        expect(tokens, `${budget} at ${length} characters`).toBeLessThanOrEqual(
+          CONTEXT_BUDGETS[budget],
+        );
+        for (const marker of bundle.truncated_sections) {
+          expect(text).toContain(`…truncated; ${marker}`);
+        }
+      }
+    }
+  });
+
   /** An item whose full context is far over every budget. */
   function heavy() {
     const epic = create({ title: 'Big epic', type: 'Epic', outcome: para(40, 'Epic') });
