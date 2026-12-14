@@ -85,6 +85,11 @@ describe('ask_owner with an unread answer', () => {
         h.a,
       ),
     );
+    const withoutRun = expectToolError(
+      await h.call('ask_owner', { id: 'RCP-17', ...askForm('Which export format?') }, h.a),
+      'validation',
+    );
+    expect(withoutRun.message).toContain('ask its coordinator to retract it');
     const own = expectToolError(
       await h.call(
         'ask_owner',
@@ -97,7 +102,7 @@ describe('ask_owner with an unread answer', () => {
       ),
       'validation',
     );
-    expect(own.message).toContain('withdraw it with withdraw_decision');
+    expect(own.message).toContain('withdraw it with withdraw_decision (question_id, reason, run_id)');
     const other_run_id = String(
       expectOk(
         await h.call(
@@ -228,7 +233,10 @@ describe('ask_owner with an unread answer', () => {
     };
     expect(page.item.open_question.id).toBe(first);
     expect(page.answer_unread).toBe(true);
-    expect(page.latest_question_status).toMatchObject({ question_id: first, delivered_at: null });
+    expect(page.latest_question_status).toMatchObject({
+      question_id: second,
+      delivered_at: expect.any(String),
+    });
   });
   it('keeps the newest answered question visible to the owner when another question is open', async () => {
     h = await startHarness({ env: { DOCKET_SEVERAL_QUESTIONS: 'on' } });
