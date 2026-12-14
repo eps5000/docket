@@ -1,11 +1,11 @@
 /**
- * DKT-578: exhaustive search over the real box decision function (design v7.7, "How it is checked").
+ * DKT-578: exhaustive search over the real box decision function (design v7.8, "How it is checked").
  *
  * box-search-world.mjs simulates the provider, the remote agent and Docket. Every state that the
  * function and that world can reach within the bounds is visited once, and the rules are judged by
  * what happened in the world.
  *
- * CI runs the small bounds: about 110,000 states, 20 seconds. DOCKET_BOX_SEARCH=full runs all of them
+ * CI runs the small bounds: about 120,000 states, 20 seconds. DOCKET_BOX_SEARCH=full runs all of them
  * on a devbox: 5.6 million states, seven minutes and 1.4 GB, if node gets --max-old-space-size=1600.
  * A function that sends more calls visits more states and can need half as much again.
  *
@@ -328,6 +328,12 @@ const OUT = ['finish: not reached from now on', ...times(2, 'finish: not reached
 const UNSURE = [
   ...['@launch', 'the owner stops it', FAILED, ...OUT, ...times(3, 'park_run: refused')],
   ...['the box vanishes', 'report_deleted: done', 'WAKE'],
+];
+/** An owner stop whose park_run is refused three times. */
+const REFUSED = [
+  ...['launch: done', 'the link is lost for 90 s', 'the owner stops it'],
+  ...['finish: stopped, not clean', 'park_run: fails from now on'],
+  ...times(2, 'park_run: fails again'),
 ];
 const CUT = 'prepare: done, RESTART after 0 min';
 
@@ -1096,6 +1102,30 @@ const CASES = [
       ...['the owner stops it', 'report_parked: done'],
     ],
   ],
+  [
+    'v7.8: a run that could not be parked is parked as soon as Docket accepts it',
+    [...REFUSED, 'Docket accepts park_run again', 'park_run: done'],
+    {
+      then: ({ state, trace }) => {
+        assert.equal(state.w.run, 'parked', trace.join(' > '));
+        assert.ok(state.now - START <= 20 * MIN, trace.join(' > '));
+      },
+    },
+  ],
+  [
+    'v7.8: a refused park is also repeated at rest, after the box was deleted',
+    [
+      ...['launch: done', 'the link is lost for 90 s', 'the owner stops it'],
+      ...['finish: stopped and clean', 'park_run: fails from now on', 'report_deleted: done'],
+      ...[...times(4, 'park_run: fails again'), 'Docket accepts park_run again', 'park_run: done'],
+    ],
+    { then: ({ state }) => assert.equal(state.w.run, 'parked') },
+  ],
+  [
+    'v7.8: the first end checks a kept box again, also after a definite answer',
+    [...DIRTY, 'tell: done', 'the ticket is canceled', '@end_dispatch'],
+    { then: ({ trace }) => assert.equal(count(trace, 'finish: stopped, not clean'), 2) },
+  ],
   // mistakes of this search itself
   [
     'world 1: after a deletion report whose answer was lost, a slot without a box has 0 hours',
@@ -1319,15 +1349,22 @@ const PROBES = {
       ...(kind === 'launch' && { run: 'open' }),
       present: true,
     });
-    const parks = (made) => made.filter(({ kind }) => kind === 'park_run').length;
-    const first = drive(decide, state, reply, 8);
-    assert.equal(parks(first), 3);
+    /** Three calls a minute or a few apart, then one every 10 minutes. */
+    const asks = (made) => {
+      const at = made.filter(({ kind }) => kind === 'park_run').map(({ time }) => time / MIN);
+      const gaps = at.slice(1).map((time, i) => time - at[i]);
+      assert.ok(gaps.length >= 4, `the call is not repeated: ${gaps}`);
+      assert.ok(gaps[0] < 10 && gaps[1] < 10, `the first three wait too long: ${gaps}`);
+      assert.deepEqual([...new Set(gaps.slice(2))], [10], `later calls: ${gaps}`);
+    };
+    const first = drive(decide, state, reply, 14);
+    asks(first);
     const woken = drive(decide, after(decide, first.state, WAKE), reply, 6);
     assert.ok(
       woken.some(({ kind }) => kind === 'launch'),
       'the wake launches again',
     );
-    assert.equal(parks(drive(decide, after(decide, woken.state, stop), reply, 8)), 3);
+    asks(drive(decide, after(decide, woken.state, stop), reply, 14));
   },
   // factTexts also checks that each tell starts with its fact and then says what the worker waits for.
   'review 7: each fact has one text of its own': (decide) => {
@@ -1701,6 +1738,39 @@ const BREAKS = [
     wrong: noMoreTries,
     script: ['launch: done', 'the worker parks', 'finish: not reached from now on', '@stop_box'],
     bounds: { ...QUIET, wakes: 1 },
+  },
+  {
+    row: '9',
+    name: 'the first end does not check again after a definite answer (v7.8)',
+    by: /before finish had its three tries/,
+    wrong: noting((note, right, event, now) => {
+      if (answers(note, event, 'finish') && event.clean === false) note.old = event;
+      const result = right();
+      if (!note.old || result.action?.kind !== 'finish') return result;
+      const again = right({ ...note.old, key: result.action.key }, result.record);
+      return again.action ? again : right({ type: 'tick' }, again.record, again.next ?? now);
+    }),
+    script: [...DIRTY, 'tell: done'],
+    bounds: { ...QUIET, cancels: 1 },
+  },
+  {
+    row: '4b',
+    name: 'a refused park is never repeated after three calls (v7.8)',
+    by: /a stopped worker keeps its run open/,
+    wrong: noting((note, right, event) => {
+      if (answers(note, event, 'park_run')) note.asked = (note.asked ?? 0) + 1;
+      return right(note.asked === 3 ? { ...event, result: 'done' } : event);
+    }),
+    script: REFUSED,
+    bounds: QUIET,
+  },
+  {
+    row: '4b',
+    name: 'a refused park is repeated every minute (v7.8)',
+    by: /park_run is sent before its pause/,
+    wrong: hasty('10', '15'),
+    script: REFUSED,
+    bounds: QUIET,
   },
   {
     row: '9',
