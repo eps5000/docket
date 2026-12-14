@@ -573,3 +573,49 @@ test('v7.14: canceled slot with a given-up name waits for a readable listing', (
   );
   assert.notEqual(absent.action?.kind, 'report_deleted');
 });
+
+test('v7.15: a starting repeated after restart keeps its original row and body', () => {
+  const r = state.newBoxRecord(id('starting_row'));
+  Object.assign(r, {
+    claim: 'accepted',
+    acceptedState: 'parked',
+    reserved: false,
+    deletedAccepted: true,
+    startingAt: NOW - 100 * 60_000,
+  });
+  const first = state.decideBox(r, { type: 'tick' }, NOW);
+  assert.equal(first.action?.kind, 'report_starting');
+  assert.equal(first.row, '4c');
+  const restarted = state.decideBox(first.record, { type: 'restarted' }, NOW + 1);
+  assert.equal(restarted.action?.kind, 'heartbeat');
+  const repeated = state.decideBox(
+    restarted.record,
+    { type: 'answer', key: restarted.action.key, result: 'done' },
+    NOW + 2,
+  );
+  assert.equal(repeated.action?.kind, 'report_starting');
+  assert.equal(repeated.row, '4c');
+  assert.equal(repeated.record.step.row, '4c');
+  assert.equal(repeated.action.key, first.action.key);
+  assert.deepEqual(repeated.action.body, first.action.body);
+});
+
+test('v7.15: a canceled lost-work slot with a given-up name reports zero hours', () => {
+  const identity = id('lost_old_name_cancel');
+  const r = state.newBoxRecord({ ...identity, givenUpCreates: [identity.boxName] });
+  Object.assign(r, {
+    claim: 'accepted',
+    reserved: true,
+    acceptedState: 'starting',
+    startingAt: NOW,
+    lostWork: true,
+    notice: { fact: 'work_lost', accepted: true },
+  });
+  const canceled = state.decideBox(
+    r,
+    { type: 'want', want: 'end', by: 'owner', reason: 'Stopped' },
+    NOW + 1,
+  );
+  assert.equal(canceled.action?.kind, 'report_deleted');
+  assert.equal(canceled.action.body.box_hours, 0);
+});
