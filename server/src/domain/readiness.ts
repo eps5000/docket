@@ -376,16 +376,17 @@ const READINESS_CHANGE_EVENTS = [
   'human_review.removed',
 ] as const;
 
-/** Ticket and epic planning use the same question and document exceptions. */
+/** Only planning forms, a withdrawn Ready-with-gaps request and planning documents change a check. */
 export const READINESS_PLANNING_CHANGE_SQL = `(
   (e.type = 'document.added' AND json_extract(e.data, '$.kind') = 'planning'
     AND coalesce(json_extract(e.data, '$.readiness_shape_change'), 1) = 1)
-  OR e.type = 'question.withdrawn'
-  OR (e.type IN ('question.asked', 'question.answered') AND NOT EXISTS (
+  OR (e.type IN ('question.asked', 'question.answered', 'question.withdrawn') AND EXISTS (
     SELECT 1 FROM questions q
     WHERE q.id = json_extract(e.data, '$.question_id')
-      AND CASE WHEN json_valid(q.form)
-        THEN json_type(q.form, '$.ready_with_gaps') ELSE NULL END = 'object'
+      AND CASE WHEN json_valid(q.form) THEN (
+        json_extract(q.form, '$.form.kind') IN ('confirm_outcomes', 'approve_planning_set')
+        OR (e.type = 'question.withdrawn' AND json_type(q.form, '$.ready_with_gaps') = 'object')
+      ) ELSE 0 END
   ))
 )`;
 

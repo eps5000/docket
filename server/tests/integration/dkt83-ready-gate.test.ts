@@ -415,7 +415,7 @@ describe('G3b: a current pass by someone else (FR-304)', () => {
     expect(toReady(id).status).toBe('ready');
   });
 
-  it('ordinary ticket questions stale a pass when asked, answered or withdrawn', () => {
+  it('ordinary ticket questions keep a pass current when asked, answered or withdrawn', () => {
     for (const change of ['asked', 'answered', 'withdrawn'] as const) {
       const id = create();
       const claim = d.write(producer, (w, s) =>
@@ -437,7 +437,7 @@ describe('G3b: a current pass by someone else (FR-304)', () => {
             s.messages.withdraw(w, { question_id, reason: 'The ticket now states the format.' }),
           );
       }
-      expect(refused(id, 'readiness_unchecked').details, change).toMatchObject({ why: 'stale' });
+      expect(toReady(id).status, change).toBe('ready');
     }
   });
 
