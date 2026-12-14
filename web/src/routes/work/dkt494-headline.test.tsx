@@ -28,15 +28,20 @@ function epic(index: number, headline?: EpicListHeadline): EpicCard {
     children: { total: 7, done: 2, by_status: { progress: 5, done: 2 }, for_you: 1 },
     rollup: {
       counts: {
-        question: 1, packet: 0, owner_step: 0, known_gap: 0,
-        problem: 1, outside_blocker: 0, partial_exit: 0,
+        question: 1,
+        packet: 0,
+        owner_step: 0,
+        known_gap: 0,
+        problem: 1,
+        outside_blocker: 0,
+        partial_exit: 0,
       },
       rows: [],
       stalled: 'Stalled: duplicate old signal',
     },
     waits_on: [{ epic: 'STR-77', title: 'Earlier epic', tickets: 2 }],
     headline,
-  } as EpicCard;
+  } as unknown as EpicCard;
 }
 
 for (const [verdict, word] of cases) {
@@ -66,9 +71,12 @@ for (const [verdict, word] of cases) {
       expect(tile.querySelector('[data-epic-stalled]')).toBeNull();
       expect(tile.querySelector('[data-epic-signal]')).toBeNull();
       expect(tile.getAttribute('title')).toContain(headline.text);
-      expect(document.querySelector('[data-layout="list"] th:nth-child(4)')?.textContent).toBe('Headline');
+      expect(tile.querySelector('[data-epic-sentence]')?.getAttribute('tabindex')).toBe('0');
+      expect(document.querySelector('[data-layout="list"] th:nth-child(4)')?.textContent).toBe(
+        'Headline',
+      );
       expect(screen.queryByRole('columnheader', { name: 'Waits on' })).toBeNull();
-      const row = screen.getByRole('row', { name: /STR-101/ });
+      const row = screen.getByRole('row', { name: new RegExp(card.id) });
       expect(within(row).getByText(headline.text).getAttribute('title')).toBe(headline.text);
     });
   }
@@ -76,7 +84,33 @@ for (const [verdict, word] of cases) {
 
 it('does not reserve an empty headline line when an older response has none', () => {
   const card = epic(3);
-  render(<MemoryRouter><EpicTile epic={card} /><EpicListLayout epics={[card]} /></MemoryRouter>);
+  render(
+    <MemoryRouter>
+      <EpicTile epic={card} />
+      <EpicListLayout epics={[card]} />
+    </MemoryRouter>,
+  );
   expect(document.querySelector('a.epiccard [data-epic-headline]')).toBeNull();
-  expect(screen.getByRole('row', { name: /STR-103/ }).querySelector('[data-epic-headline]')).toBeNull();
+  expect(
+    screen.getByRole('row', { name: /STR-103/ }).querySelector('[data-epic-headline]'),
+  ).toBeNull();
+});
+
+it('keeps the matching filter count without repeating the owner attention signal', () => {
+  const card = epic(4, {
+    verdict: 'waiting',
+    verdict_word: 'Waiting',
+    text: 'An earlier epic needs the owner to choose its next step.',
+    at_epic: 'STR-77',
+  });
+  const { container } = render(
+    <MemoryRouter>
+      <EpicTile epic={card} matched={{ count: 3, word: 'blocked' }} />
+    </MemoryRouter>,
+  );
+  const tile = container.querySelector('a.epiccard')!;
+  expect(tile.querySelector('[data-epic-match]')?.textContent).toBe('3 blocked');
+  expect(tile.textContent).toContain('Waiting');
+  expect(tile.textContent).not.toContain('1 for you');
+  expect(tile.querySelector('[data-epic-stalled]')).toBeNull();
 });

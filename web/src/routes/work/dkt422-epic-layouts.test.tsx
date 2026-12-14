@@ -54,6 +54,12 @@ describe('DKT-422 epic Work layouts', () => {
         rows: [],
       },
       waits_on: [{ epic: 'STR-4', title: 'Dependency', tickets: 1 }],
+      headline: {
+        verdict: 'waiting',
+        verdict_word: 'Waiting',
+        text: 'An earlier epic is being built.',
+        at_epic: 'STR-4',
+      },
     } as EpicCard;
     show(<EpicListLayout epics={[signalEpic, epic('STR-8')]} noEpic={noEpic} />);
     const table = screen.getByRole('table', { name: 'Epics' });
@@ -67,7 +73,10 @@ describe('DKT-422 epic Work layouts', () => {
         .getAttribute('href'),
     ).toBe('/projects/STR/no-epic');
     expect(within(table).queryByText('STR-2')).toBeNull();
-    expect(within(table).getByText('2 for you · 1 problem · Waits on 1 epic')).toBeTruthy();
+    const row = within(table).getByRole('row', { name: /STR-6/ });
+    expect(within(row).getByText('An earlier epic is being built.')).toBeTruthy();
+    expect(within(row).getByText('Waiting')).toBeTruthy();
+    expect(within(table).getByRole('columnheader', { name: 'Headline' })).toBeTruthy();
   });
 
   it('shows every epic and the No epic group in Timeline, including undated ones', () => {

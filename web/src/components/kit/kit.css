@@ -1222,6 +1222,29 @@
 .tl a.epiccard.stalled {
   grid-template-rows: 19px 18px 18px auto;
 }
+.tl a.epiccard.headline {
+  grid-template-rows: auto auto auto;
+  align-content: start;
+}
+.tl .epiccard.headline .epiccard-title .et {
+  white-space: normal;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow-wrap: anywhere;
+}
+.tl .epiccard.headline .epic-headline {
+  gap: 3px;
+}
+.tl .epiccard.headline .epic-headline-sentence {
+  font-size: 12px;
+  line-height: 1.35;
+}
+.tl .epiccard-match {
+  color: var(--info);
+  font-weight: 650;
+}
 .tl .epiccard-stalled {
   min-width: 0;
   color: var(--bad);

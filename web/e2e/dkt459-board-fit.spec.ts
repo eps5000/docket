@@ -23,6 +23,12 @@ test('Gameflow-shaped Board fits the first 900 px with No epic and full columns'
       ...template,
       id: `STR-${1001 + index}`,
       title: `Gameflow epic ${index + 1}: build the creator workspace`,
+      headline: {
+        verdict: 'waiting',
+        verdict_word: 'Waiting',
+        text: `The creator workspace release for team ${index + 1} waits for the accessibility review and the data export from its upstream epic before planning can resume.`,
+        at_epic: `STR-${2001 + index}`,
+      },
       status: statuses[Math.floor(index / 11) % statuses.length],
       children: {
         total: 12,
@@ -65,8 +71,11 @@ test('Gameflow-shaped Board fits the first 900 px with No epic and full columns'
   expect(visibleTiles).toBeGreaterThan(0);
   await expect(board.locator('[data-epic-line="title"]')).toHaveCount(visibleTiles);
   await expect(board.locator('[data-epic-line="progress"]')).toHaveCount(visibleTiles);
-  await expect(board.locator('[data-epic-line="attention"]')).toHaveCount(visibleTiles);
-  await expect(board.locator('[data-epic-signal="for-you"]').first()).toBeVisible();
+  await expect(board.locator('[data-size="tile"]')).toHaveCount(visibleTiles);
+  await expect(board.locator('[data-epic-sentence]').first()).toContainText(
+    'waits for the accessibility review',
+  );
+  await expect(board.locator('[data-epic-stalled]')).toHaveCount(0);
 
   for (const theme of ['light', 'dark'] as const) {
     await setTheme(page, theme);
@@ -88,5 +97,21 @@ test('Gameflow-shaped Board fits the first 900 px with No epic and full columns'
     await column.getByRole('button', { name: `Show all ${count}` }).click();
     await expect(column.locator('a.epiccard')).toHaveCount(count);
     await column.getByRole('button', { name: 'Show fewer' }).click();
+  }
+
+  await page.goto('/work?layout=list');
+  const list = page.locator('[data-layout="list"]');
+  await expect(list.locator('[data-epic-sentence]').first()).toContainText(
+    'waits for the accessibility review',
+  );
+  for (const theme of ['light', 'dark'] as const) {
+    await setTheme(page, theme);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+      1440,
+    );
+    expect(
+      await list.evaluate((element) => element.getBoundingClientRect().right),
+    ).toBeLessThanOrEqual(1440);
+    await expectAxeClean(page, `Gameflow-shaped List ${theme}`, { themes: [theme] });
   }
 });

@@ -18,6 +18,7 @@ import { Priority, RolloutMark, RunLine, TypeIcon, parkedReason } from './Badges
 import { Label } from './Label';
 import { StatusBar } from './StatusBar';
 import { epicDepsNames, epicDepsText } from './EpicDeps';
+import { EpicHeadline } from './EpicHeadline';
 import { FinishedPartlyNote } from './FinishedPartly';
 import { ActivityDetails, GithubCiLinks, WorkActivity } from './WorkActivity';
 import { WorkflowLine } from './WorkflowLine';
@@ -376,23 +377,27 @@ export function EpicCard({
   const plusRef = useRef<HTMLSpanElement>(null);
   const [visible, setVisible] = useState<number>(Number.MAX_SAFE_INTEGER);
   const matchingKey = matched?.word.toLowerCase().replace(/\s+/g, '-');
-  const signals = epicSignals(epic, forYou).filter(
-    (signal) =>
-      !(['for-you', 'blocked', 'queued'].includes(signal.key) && signal.key === matchingKey),
-  );
-  if (matched)
+  const signals = epic.headline
+    ? []
+    : epicSignals(epic, forYou).filter(
+        (signal) =>
+          !(['for-you', 'blocked', 'queued'].includes(signal.key) && signal.key === matchingKey),
+      );
+  if (matched && !epic.headline)
     signals.unshift({ key: 'matched', text: `${matched.count} ${matched.word}`, tone: 'info' });
   const describedSignals = epic.rollup
     ? signals.filter(
         (signal) => !['for-you', 'problems', 'waits', 'not-ready'].includes(signal.key),
       )
     : signals;
-  const description = [
-    ...(epic.rollup ? [rollupDescription(epic.rollup)] : []),
-    ...describedSignals.map(
-      (signal) => `${signal.text}${signal.detail ? ` (${signal.detail})` : ''}`,
-    ),
-  ].join('; ');
+  const description = epic.headline
+    ? ''
+    : [
+        ...(epic.rollup ? [rollupDescription(epic.rollup)] : []),
+        ...describedSignals.map(
+          (signal) => `${signal.text}${signal.detail ? ` (${signal.detail})` : ''}`,
+        ),
+      ].join('; ');
 
   useLayoutEffect(() => {
     const line = lineRef.current;
@@ -413,11 +418,11 @@ export function EpicCard({
   return (
     <div className="epiccard-wrap">
       <Link
-        className={`epiccard${total === 0 ? ' empty' : ''}${epic.rollup?.stalled ? ' stalled' : ''}`}
+        className={`epiccard${total === 0 ? ' empty' : ''}${epic.headline ? ' headline' : epic.rollup?.stalled ? ' stalled' : ''}`}
         to={paths.item(epic.id, 'map')}
         aria-current={current || undefined}
         aria-describedby={description ? descriptionId : undefined}
-        title={[epic.title, description].filter(Boolean).join('\n')}
+        title={[epic.title, epic.headline?.text, description].filter(Boolean).join('\n')}
       >
         <span className="epiccard-line epiccard-title" data-epic-line="title">
           <TypeIcon type="Epic" />
@@ -431,37 +436,48 @@ export function EpicCard({
             {releaseWait && total > 0 && done === total ? 'Built' : STATUS_LABELS[epic.status]}
           </span>
         </span>
-        <span
-          className="epiccard-line epiccard-attention src"
-          data-epic-line="attention"
-          ref={lineRef}
-          aria-hidden="true"
-        >
-          {signals.map((signal, index) => (
-            <span
-              key={`${signal.key}-${index}`}
-              className={`epiccard-signal${signal.tone ? ` ${signal.tone}` : ''}`}
-              data-epic-signal={signal.key}
-              data-fit-hidden={index >= visible || undefined}
-            >
-              {signal.text}
-            </span>
-          ))}
-          {signals.length > visible && (
-            <span className="epiccard-plus" data-has-visible={visible > 0 || undefined}>
-              +{signals.length - visible}
-            </span>
-          )}
+        {epic.headline ? (
+          <>
+            {matched && (
+              <span className="epiccard-match src" data-epic-match="">
+                {matched.count} {matched.word}
+              </span>
+            )}
+            <EpicHeadline size="tile" headline={epic.headline} />
+          </>
+        ) : (
           <span
-            className="epiccard-plus-measure"
-            data-has-visible="true"
-            ref={plusRef}
+            className="epiccard-line epiccard-attention src"
+            data-epic-line="attention"
+            ref={lineRef}
             aria-hidden="true"
           >
-            +{signals.length}
+            {signals.map((signal, index) => (
+              <span
+                key={`${signal.key}-${index}`}
+                className={`epiccard-signal${signal.tone ? ` ${signal.tone}` : ''}`}
+                data-epic-signal={signal.key}
+                data-fit-hidden={index >= visible || undefined}
+              >
+                {signal.text}
+              </span>
+            ))}
+            {signals.length > visible && (
+              <span className="epiccard-plus" data-has-visible={visible > 0 || undefined}>
+                +{signals.length - visible}
+              </span>
+            )}
+            <span
+              className="epiccard-plus-measure"
+              data-has-visible="true"
+              ref={plusRef}
+              aria-hidden="true"
+            >
+              +{signals.length}
+            </span>
           </span>
-        </span>
-        {epic.rollup?.stalled && (
+        )}
+        {!epic.headline && epic.rollup?.stalled && (
           <span className="epiccard-stalled" data-epic-stalled="">
             {epic.rollup.stalled}
           </span>
