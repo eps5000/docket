@@ -16,6 +16,21 @@ function show(cwd, ref, path) {
   return git(cwd, 'show', `${ref}:${path}`);
 }
 
+function pendingMerge(cwd) {
+  try {
+    return git(cwd, 'rev-parse', '-q', '--verify', 'MERGE_HEAD').toString('utf8').trim();
+  } catch {
+    return null;
+  }
+}
+
+function unmergedPaths(cwd) {
+  return git(cwd, 'diff', '--name-only', '--diff-filter=U', '-z')
+    .toString('utf8')
+    .split('\0')
+    .filter(Boolean);
+}
+
 function readJournal(bytes, source) {
   const journal = JSON.parse(bytes.toString('utf8'));
   if (!Array.isArray(journal.entries)) throw new Error(`${source} has no journal entries`);
@@ -49,32 +64,43 @@ function textWithReplacements(bytes, replacements) {
 
 function main() {
   const root = git(process.cwd(), 'rev-parse', '--show-toplevel').toString('utf8').trim();
-  // One invocation observes the current main, even when this worktree has not fetched it yet.
-  const remotes = git(root, 'remote').toString('utf8').split(/\r?\n/);
-  if (remotes.includes('origin')) git(root, 'fetch', '--no-tags', 'origin', 'main');
-  const base = git(root, 'merge-base', 'HEAD', MAIN).toString('utf8').trim();
+  const openMerge = pendingMerge(root);
+  if (openMerge) {
+    const originMain = git(root, 'rev-parse', MAIN).toString('utf8').trim();
+    if (openMerge !== originMain)
+      throw new Error('Another merge is open; finish it or run git merge --abort first');
+  } else {
+    // One invocation observes current main even when this worktree has not fetched it yet.
+    const remotes = git(root, 'remote').toString('utf8').split(/\r?\n/);
+    if (remotes.includes('origin')) git(root, 'fetch', '--no-tags', 'origin', 'main');
+  }
+  const mainRef = openMerge ?? MAIN;
+  const base = git(root, 'merge-base', 'HEAD', mainRef).toString('utf8').trim();
   const branchJournalPath = join(root, JOURNAL);
-  const branchBytes = readFileSync(branchJournalPath);
+  // An already-open merge may have conflict markers in the working journal.
+  const branchBytes = openMerge ? show(root, 'HEAD', JOURNAL) : readFileSync(branchJournalPath);
   const branch = readJournal(branchBytes, 'branch');
   const baseJournal = readJournal(show(root, base, JOURNAL), 'merge base');
-  const mainJournal = readJournal(show(root, MAIN, JOURNAL), MAIN);
+  const mainJournal = readJournal(show(root, mainRef, JOURNAL), mainRef);
   for (const [journal, source] of [
     [baseJournal, 'merge base'],
     [branch, 'branch'],
-    [mainJournal, MAIN],
+    [mainJournal, mainRef],
   ])
     checkJournal(journal, source);
   sameBaseEntries(baseJournal, branch, 'branch');
-  sameBaseEntries(baseJournal, mainJournal, MAIN);
+  sameBaseEntries(baseJournal, mainJournal, mainRef);
 
   const baseTags = new Set(baseJournal.entries.map(({ tag }) => tag));
   const mainTags = new Set(mainJournal.entries.map(({ tag }) => tag));
+  const branchSql = (tag) => {
+    const path = `${MIGRATIONS}/${tag}.sql`;
+    return openMerge ? show(root, 'HEAD', path) : readFileSync(join(root, path));
+  };
   const branchOnly = branch.entries.filter(({ tag }) => {
     if (baseTags.has(tag)) return false;
     if (!mainTags.has(tag)) return true;
-    const local = join(root, MIGRATIONS, `${tag}.sql`);
-    if (!existsSync(local)) throw new Error(`Missing branch SQL file ${tag}.sql`);
-    return !readFileSync(local).equals(show(root, MAIN, `${MIGRATIONS}/${tag}.sql`));
+    return !branchSql(tag).equals(show(root, mainRef, `${MIGRATIONS}/${tag}.sql`));
   });
   if (branchOnly.length === 0) {
     console.log('No branch migrations to renumber.');
@@ -89,13 +115,14 @@ function main() {
     const tag = `${String(idx).padStart(4, '0')}_${entry.tag.replace(/^\d{4}_/, '')}`;
     const source = join(root, MIGRATIONS, `${entry.tag}.sql`);
     const target = join(root, MIGRATIONS, `${tag}.sql`);
-    if (!existsSync(source)) throw new Error(`Missing branch SQL file ${entry.tag}.sql`);
+    if (!openMerge && !existsSync(source))
+      throw new Error(`Missing branch SQL file ${entry.tag}.sql`);
     if (source !== target && existsSync(target))
       throw new Error(`Target already exists: ${tag}.sql`);
     renamed.push({
       source,
       target,
-      bytes: readFileSync(source),
+      bytes: branchSql(entry.tag),
       oldTag: entry.tag,
       tag,
       entry: { ...entry, idx, when: whenBase + offset + 1, tag },
@@ -106,7 +133,7 @@ function main() {
   for (const { tag } of mainJournal.entries) {
     const path = join(root, MIGRATIONS, `${tag}.sql`);
     if (existsSync(path) && !branchOnly.some((entry) => entry.tag === tag)) {
-      const mainBytes = show(root, MAIN, `${MIGRATIONS}/${tag}.sql`);
+      const mainBytes = show(root, mainRef, `${MIGRATIONS}/${tag}.sql`);
       if (!readFileSync(path).equals(mainBytes))
         throw new Error(`Local SQL file ${tag}.sql differs from main; merge it manually`);
     }
@@ -114,34 +141,15 @@ function main() {
 
   // A journal containing main's entries still conflicts in Git unless main is
   // integrated. Resolve only the migration files this command knows about.
-  const mainAhead = Number(git(root, 'rev-list', '--count', `HEAD..${MAIN}`).toString('utf8')) > 0;
-  if (mainAhead) {
+  const mainAhead =
+    Number(git(root, 'rev-list', '--count', `HEAD..${mainRef}`).toString('utf8')) > 0;
+  if (mainAhead && !openMerge) {
     if (git(root, 'status', '--porcelain', '--untracked-files=all').toString('utf8').trim())
       throw new Error('Commit or remove worktree changes before renumbering against newer main');
-    let mergeError;
     try {
-      git(root, 'merge', '--no-commit', '--no-ff', MAIN);
+      git(root, 'merge', '--no-commit', '--no-ff', mainRef);
     } catch (error) {
-      mergeError = error;
-    }
-    const unmerged = git(root, 'diff', '--name-only', '--diff-filter=U', '-z')
-      .toString('utf8')
-      .split('\0')
-      .filter(Boolean);
-    const allowed = new Set([
-      JOURNAL,
-      ...branchOnly
-        .filter(({ tag }) => mainTags.has(tag))
-        .map(({ tag }) => `${MIGRATIONS}/${tag}.sql`),
-    ]);
-    const unrelated = unmerged.filter((path) => !allowed.has(path));
-    if (unrelated.length > 0 || (mergeError && unmerged.length === 0)) {
-      git(root, 'merge', '--abort');
-      throw new Error(
-        unrelated.length > 0
-          ? `Unrelated merge conflicts: ${unrelated.join(', ')}`
-          : `Could not merge ${MAIN}: ${mergeError.message}`,
-      );
+      if (!pendingMerge(root)) throw new Error(`Could not merge ${mainRef}: ${error.message}`);
     }
   }
 
@@ -151,7 +159,7 @@ function main() {
   }
   for (const { tag } of mainJournal.entries) {
     const path = join(root, MIGRATIONS, `${tag}.sql`);
-    const mainBytes = show(root, MAIN, `${MIGRATIONS}/${tag}.sql`);
+    const mainBytes = show(root, mainRef, `${MIGRATIONS}/${tag}.sql`);
     if (!existsSync(path) || !readFileSync(path).equals(mainBytes)) writeFileSync(path, mainBytes);
   }
 
@@ -163,10 +171,14 @@ function main() {
   if (readFileSync(branchJournalPath, 'utf8') !== nextBytes)
     writeFileSync(branchJournalPath, nextBytes);
 
-  const paths = git(root, 'ls-files', '-c', '-o', '--exclude-standard', '-z')
-    .toString('utf8')
-    .split('\0')
-    .filter(Boolean);
+  const paths = [
+    ...new Set(
+      git(root, 'ls-files', '-c', '-o', '--exclude-standard', '-z')
+        .toString('utf8')
+        .split('\0')
+        .filter(Boolean),
+    ),
+  ];
   const changed = [];
   for (const path of paths) {
     if (path === JOURNAL) continue;
@@ -178,17 +190,39 @@ function main() {
       changed.push(path);
     }
   }
-  if (mainAhead) {
-    git(root, 'add', '-A');
-    git(root, 'commit', '--no-edit');
-  }
   console.log(
     `Renumbered ${renamed.map(({ oldTag, tag }) => `${oldTag} -> ${tag}`).join(', ')}; updated ${changed.length} reference file(s).`,
   );
+  if (mainAhead || openMerge) {
+    const unresolved = new Set(unmergedPaths(root));
+    const stagePaths = [
+      ...new Set([
+        JOURNAL,
+        ...renamed.flatMap(({ oldTag, tag }) => [
+          `${MIGRATIONS}/${oldTag}.sql`,
+          `${MIGRATIONS}/${tag}.sql`,
+        ]),
+        ...mainJournal.entries
+          .slice(baseJournal.entries.length)
+          .map(({ tag }) => `${MIGRATIONS}/${tag}.sql`),
+        ...changed.filter((path) => !unresolved.has(path)),
+      ]),
+    ];
+    git(root, 'add', '-A', '--', ...stagePaths);
+    const remaining = unmergedPaths(root);
+    if (remaining.length > 0) {
+      console.log('Migration renumbering is done and staged. The merge remains open.');
+      console.log(`Resolve these other files: ${remaining.join(', ')}`);
+      console.log('Resolve them, run git add on those files, then git commit finishes the merge.');
+      return 3;
+    }
+    git(root, 'commit', '--no-edit');
+  }
+  return 0;
 }
 
 try {
-  main();
+  process.exitCode = main();
 } catch (error) {
   console.error(`Migration renumber failed: ${error.message}`);
   process.exitCode = 1;

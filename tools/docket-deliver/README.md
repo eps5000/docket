@@ -1,6 +1,6 @@
 # docket-deliver
 
-After main takes a branch's new migration number, run `node tools/docket-migrations/renumber.mjs` in that branch before delivery. Commit your work first; the command fetches and merges main, resolves migration collisions, and creates the merge commit.
+After main takes a branch's new migration number, run `node tools/docket-migrations/renumber.mjs` in that branch before delivery. Commit your work first; the command fetches and merges main, resolves migration collisions, and creates the merge commit when no other files conflict. If other files conflict, it stages the migration work, lists the files still to resolve, and leaves the merge open for `git commit`.
 
 `docket-deliver.mjs` advances **one reviewed PR head** one step per invocation. It prints one JSON result: `done`, `waiting`, or `held`, with a reason, evidence, and next action. A caller may invoke it again with the same request after a `waiting` result. It has no internal polling and never cancels a GitHub run or deploys.
 
