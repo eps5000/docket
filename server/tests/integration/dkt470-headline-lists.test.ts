@@ -127,5 +127,7 @@ it('keeps Work query count independent of the number of epics', async () => {
     await d.cleanup();
     d = undefined;
   }
+  console.log(`Work prepared queries for 2/12 epics: ${counts.join('/')}`);
   expect(counts[1]).toBe(counts[0]);
+  expect(counts[1]).toBeLessThanOrEqual(119);
 });

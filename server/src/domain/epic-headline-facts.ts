@@ -339,26 +339,24 @@ export function readHeadlineFacts(
         .all(wanted) as { item_id: string; n: number }[]
     ).map((row) => [row.item_id, row.n]),
   );
+  // Both flags are set membership checks over the same epic batch. One query
+  // restores the 33-query reader bound after DKT-538 added the review check.
+  const reviewSignals = db.sqlite
+    .prepare(
+      `SELECT DISTINCT epic_id, 'accepted' AS kind
+       FROM release_promotions WHERE epic_id IN (SELECT value FROM json_each(?))
+       UNION ALL
+       SELECT DISTINCT COALESCE(i.epic_id, i.id) AS epic_id, 'future' AS kind
+       FROM hr_items h JOIN items i ON i.id = h.item_id
+       WHERE (i.id IN (SELECT value FROM json_each(?)) OR i.epic_id IN (SELECT value FROM json_each(?)))
+         AND h.state = 'declared'`,
+    )
+    .all(wanted, wanted, wanted) as { epic_id: string; kind: 'accepted' | 'future' }[];
   const acceptedInReview = new Set(
-    (
-      db.sqlite
-        .prepare(
-          'SELECT DISTINCT epic_id FROM release_promotions WHERE epic_id IN (SELECT value FROM json_each(?))',
-        )
-        .all(wanted) as { epic_id: string }[]
-    ).map((row) => row.epic_id),
+    reviewSignals.filter((row) => row.kind === 'accepted').map((row) => row.epic_id),
   );
   const futureReview = new Set(
-    (
-      db.sqlite
-        .prepare(
-          `SELECT DISTINCT COALESCE(i.epic_id, i.id) AS epic_id
-      FROM hr_items h JOIN items i ON i.id = h.item_id
-      WHERE (i.id IN (SELECT value FROM json_each(?)) OR i.epic_id IN (SELECT value FROM json_each(?)))
-        AND h.state = 'declared'`,
-        )
-        .all(wanted, wanted) as { epic_id: string }[]
-    ).map((row) => row.epic_id),
+    reviewSignals.filter((row) => row.kind === 'future').map((row) => row.epic_id),
   );
   const facts = new Map<string, HeadlineFact>();
   for (const id of ids) {

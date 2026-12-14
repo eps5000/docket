@@ -3102,10 +3102,6 @@ export function createViewsService(
         // Keep the global graph for that scope; all-project Work reuses its rows.
         input.scope === 'all' ? s.items.values() : undefined,
       );
-      const headlines = epicHeadlines(
-        r,
-        epicRows.map((e) => e.id),
-      );
       // Decision 58: Not ready to start, or Started with N unshaped tickets.
       const unshaped = unshapedByEpic(
         r.db,
@@ -3115,6 +3111,54 @@ export function createViewsService(
       const midflight = midflightByEpic(
         r.db,
         epicRows.map((e) => e.id),
+      );
+      const rollups = input.level === 'epics' ? epicRollups(s, deps.config, problems) : null;
+      const epic_links =
+        input.level === 'epics'
+          ? epicEdges(
+              r.db,
+              {
+                ...(input.scope !== 'all' ? { project: input.scope } : {}),
+                ...(input.epic ? { epic: input.epic } : {}),
+              },
+              { includeNoEpic: true, index: s.index },
+            )
+          : null;
+      const headlines = epicHeadlines(
+        r,
+        epicRows.map((e) => e.id),
+        {
+          config: deps.config,
+          index: s.index,
+          // Project or single-epic Work edges are incomplete across projects.
+          ...(input.scope === 'all' && !input.epic && epic_links
+            ? {
+                edges: epic_links.filter(
+                  (edge) => !edge.from.startsWith('no-epic:') && !edge.to.startsWith('no-epic:'),
+                ),
+              }
+            : {}),
+          existing: new Map(
+            epicRows.map((epic) => {
+              const rollup = rollups ? rollupFor(rollups, epic.id) : undefined;
+              return [
+                epic.id,
+                {
+                  item: epic,
+                  problems,
+                  ...(rollup ? { rollup, stalled: rollup.stalled ?? null } : {}),
+                  ...(workflowStates.has(epic.id)
+                    ? { workflowState: workflowStates.get(epic.id) }
+                    : {}),
+                  unshaped: unshaped.get(epic.id)?.length ?? 0,
+                  midflight: midflight.get(epic.id)?.added.length ?? 0,
+                  // Work's children omit canceled tickets; the reader must read its own.
+                },
+              ] as const;
+            }),
+          ),
+          problemsForMissing: (scope) => problemSet(r, 'all', scope, true).all,
+        },
       );
       // Decision 67: each open epic's Release, the tickets it waits for and open bugs.
       const epics: EpicCard[] = summarize(ctx, epicRows).map((e) => {
@@ -3144,7 +3188,6 @@ export function createViewsService(
       });
 
       if (input.level === 'epics') {
-        const rollups = epicRollups(s, deps.config, problems);
         const noEpic = new Map<string, number>();
         for (const item of rows) {
           if (
@@ -3163,22 +3206,14 @@ export function createViewsService(
           group: 'no-epic' as const,
           title: 'No epic' as const,
           count,
-          rollup: rollupFor(rollups, `no-epic:${project}`),
+          rollup: rollupFor(rollups!, `no-epic:${project}`),
         }));
-        const epic_links = epicEdges(
-          r.db,
-          {
-            ...(input.scope !== 'all' ? { project: input.scope } : {}),
-            ...(input.epic ? { epic: input.epic } : {}),
-          },
-          { includeNoEpic: true },
-        );
         return {
           layout: input.layout,
           items: [],
-          epics: epics.map((epic) => ({ ...epic, rollup: rollupFor(rollups, epic.id) })),
+          epics: epics.map((epic) => ({ ...epic, rollup: rollupFor(rollups!, epic.id) })),
           no_epic: groups,
-          epic_links,
+          epic_links: epic_links!,
           filter_counts,
           links: [],
           outside: [],
