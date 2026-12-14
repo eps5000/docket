@@ -176,12 +176,21 @@ describe('the rule an answer sets', () => {
     'Cards use metric units, e.g. Grams or ml.',
     'The app runs on Node.js v22.12, i.e. The pinned version',
     'Cards say “Per serving.”',
+    'Cards show approx. amounts with max. two decimals and min. one unit',
+    'Lists show weights incl. packaging, excl. tax, under the heading no. one',
+    'Amounts follow Dr. Oetker and the St. Gallen tables',
+    'Max. five cards show at once',
+    'The app asks “Delete this recipe?” before it deletes one',
+    'Long names end in... then show in full on hover',
   ])('takes one sentence: %s', (text) => {
     expect(askOwnerInput.safeParse(withRule(text)).success).toBe(true);
   });
 
   it.each([
     'Cards show amounts. Lists do too.',
+    'Cards use grams. lists use ounces.',
+    'Cards use grams! lists use ounces',
+    'Cards show approx. amounts. lists show exact ones.',
     'Is it “per serving.” Yes.',
     'Cards show amounts!  Ünits are metric.',
     'Cards show amounts\nper serving',

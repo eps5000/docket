@@ -130,6 +130,7 @@ describe.each([
 
     it.each([
       ['two sentences', 'Cards show amounts per serving. Lists use grams.'],
+      ['a second sentence in small letters', 'Cards use grams. lists use ounces.'],
       ['two lines', 'Cards show amounts per serving\nand lists use grams'],
       ['a tool ID', 'Cards follow dec_01M9TFD362629NA7ARXS12H1V6'],
       ['nothing', ' '],
@@ -142,6 +143,7 @@ describe.each([
     it.each([
       'Cards use metric units, e.g. Grams or ml.',
       'Apps follow Node.js v22.12, i.e. the pinned one',
+      'Cards show approx. amounts with max. two decimals',
     ])('“%s” is one sentence', async (text) => {
       await start(several);
       expect(await stored(TICKET, { reach: 'project', rule: { text } })).toMatchObject({
