@@ -633,6 +633,22 @@ describe('DKT-450 weekly cloud money cap', () => {
     expect(group?.week_cost_usd).toBe(1);
   });
 
+  it('puts an open worker of a Done epic and its cost together in No epic', async () => {
+    box('wm_box');
+    ticket('RCP-2');
+    dispatch('dp_open', 'RCP-2', 'wm_box', 'working', {
+      box_state: 'created',
+      box_observed_at: now(),
+    });
+    sql().prepare("UPDATE items SET status='done' WHERE id='RCP-1'").run();
+    const body = (await s.request('/api/workers').then((r) => r.json())) as {
+      groups: { title: string; week_cost_usd: number; rows: { dispatch_id: string }[] }[];
+    };
+    const group = body.groups.find((g) => g.title === 'No epic');
+    expect(group?.rows).toContainEqual(expect.objectContaining({ dispatch_id: 'dp_open' }));
+    expect(group?.week_cost_usd).toBe(0.25);
+  });
+
   it('matches collector turns to known sessions before considering time and excludes an outside run', async () => {
     sql()
       .prepare(

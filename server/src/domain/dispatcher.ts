@@ -849,7 +849,10 @@ export function readWorkers(db: Db, config: Config, now: string, project?: strin
     producer_label: null,
     held: false,
     hold_version: 1,
-    week_cost_usd: weekCosts.get(null) ?? 0,
+    week_cost_usd: [...weekCosts].reduce(
+      (sum, [epicId, cost]) => sum + (epicId === null || !byEpic.has(epicId) ? cost : 0),
+      0,
+    ),
     rows: [] as (typeof groups)[number]['rows'],
   };
   const dispatches = sql
