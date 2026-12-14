@@ -55,7 +55,8 @@ const PALETTE_COLUMNS =
 export const PALETTE_EXACT_SQL = `SELECT ${PALETTE_COLUMNS}
   FROM items i JOIN projects p ON p.key = i.project_key
   WHERE i.id = ? AND p.deleted_at IS NULL`;
-export const PALETTE_FTS_SQL = `SELECT ${PALETTE_COLUMNS}, bm25(search_fts) AS relevance
+// search_fts columns: id, title, description, outcome, labels, Jira key.
+export const PALETTE_FTS_SQL = `SELECT ${PALETTE_COLUMNS}, bm25(search_fts, 8, 10, 1, 1, 4, 4) AS relevance
   FROM search_fts JOIN items i ON i.id = search_fts.id
   JOIN projects p ON p.key = i.project_key
   WHERE search_fts MATCH ? AND p.deleted_at IS NULL`;
@@ -503,20 +504,24 @@ export function createSearchService(deps: ServiceDeps): SearchService {
       for (const s of stepOf.values()) if (!rows.has(s.id)) rows.set(s.id, s);
       const exactMatch = (row: PaletteRow) =>
         exactIds.includes(row.id) || row.jira_key?.toLowerCase() === lower;
-      const projectOrder = (a: PaletteRow, b: PaletteRow) =>
-        Number(b.project_key === input.project) - Number(a.project_key === input.project) ||
-        a.project_key.localeCompare(b.project_key);
-      const relevance = (row: PaletteRow) =>
-        stepOf.has(row.id) ? Number.NEGATIVE_INFINITY : (row.relevance ?? 0);
+      const selectedProjectOrder = (a: PaletteRow, b: PaletteRow) =>
+        Number(b.project_key === input.project) - Number(a.project_key === input.project);
       const ranked = [...rows.values()].sort((a, b) => {
         const group = Number(!exactMatch(a)) - Number(!exactMatch(b));
         if (group) return group;
-        if (exactMatch(a) || input.project) {
-          const byProject = projectOrder(a, b);
+        if (exactMatch(a)) {
+          const byProject =
+            selectedProjectOrder(a, b) || a.project_key.localeCompare(b.project_key);
           if (byProject) return byProject;
+        } else {
+          const beforeRelevance =
+            selectedProjectOrder(a, b) ||
+            Number(a.archived_at !== null) - Number(b.archived_at !== null) ||
+            Number(!stepOf.has(a.id)) - Number(!stepOf.has(b.id));
+          if (beforeRelevance) return beforeRelevance;
         }
         return (
-          relevance(a) - relevance(b) ||
+          (a.relevance ?? 0) - (b.relevance ?? 0) ||
           b.updated_at.localeCompare(a.updated_at) ||
           a.id.localeCompare(b.id)
         );

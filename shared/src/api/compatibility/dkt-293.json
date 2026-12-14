@@ -1,5 +1,5 @@
 {
   "version": 1,
-  "compatible_reason": "DKT-293 adds optional project and expanded hints to GET /api/search and a total count to its response. Existing clients send only q, keep receiving the same items, labels and views fields, and ignore total; the new hints do not change an old request's meaning. A new web bundle is served with the updated server.",
+  "compatible_reason": "DKT-293 adds optional project and expanded hints to GET /api/search and a total count to its response. Existing clients can still send only q and read the same items, labels and views fields, but the default item list now contains every exact ID and at most three other matches per project; an old client without Show all cannot display the rest. The page and server are updated together so the new page can request expanded=true and display total.",
   "sources": ["api/read.ts"]
 }
