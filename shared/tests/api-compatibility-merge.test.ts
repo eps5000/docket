@@ -728,4 +728,7 @@ it('refuses a PR base when its target was not fetched', () => {
   expect(() => compatibilityBase(repo, 'pull_request', 'main', 'topic')).toThrow(
     'API compatibility base origin/main is missing; fetch the target branch',
   );
+  expect(() => compatibilityBase(repo, 'pull_request', 'main', 'mergify/merge-queue/test')).toThrow(
+    'API compatibility base origin/main is missing; fetch the target branch',
+  );
 });

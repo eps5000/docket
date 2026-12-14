@@ -26,7 +26,7 @@ export function compatibilityBase(
   baseRef?: string,
   headRef?: string,
 ) {
-  if (event === 'push' || headRef?.startsWith('mergify/merge-queue/')) {
+  if (event === 'push' && !headRef?.startsWith('mergify/merge-queue/')) {
     if (!gitSucceeds(repo, 'rev-parse', '--verify', 'HEAD^1'))
       throw new Error(
         'API compatibility base is missing; fetch the target branch and full history',
@@ -97,7 +97,9 @@ export function verifyCompatibilityChanges(repo: string, base: string): string[]
 
   const errors: string[] = [];
   const changed = new Set(
-    git(repo, 'diff', '--name-only', base, '--', 'shared/src').split('\n').filter(Boolean),
+    git(repo, 'diff', '--no-renames', '--name-only', base, '--', 'shared/src')
+      .split('\n')
+      .filter(Boolean),
   );
   const reachable = new Set([...reachableSources(repo, base), ...reachableSources(repo)]);
   const contractChanges = new Set(
