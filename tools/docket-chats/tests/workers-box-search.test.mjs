@@ -6,7 +6,7 @@
  * what happened in the world.
  *
  * CI runs the small bounds: about 120,000 states, 20 seconds. DOCKET_BOX_SEARCH=full runs all of them
- * on a devbox: 5.6 million states, seven minutes and 1.4 GB, if node gets --max-old-space-size=1600.
+ * on a devbox: 6 million states, six minutes and 1.4 GB, if node gets --max-old-space-size=1600.
  * A function that sends more calls visits more states and can need half as much again.
  *
  * The state store (atomic writes, a record that can't be read), the proof that work is on origin
@@ -1151,7 +1151,8 @@ for (const [name, script, { world, given, more = 0, cancels = 0, then } = {}] of
     then?.({ ...walked, decide });
     const { state } = walked;
     state.w = { ...state.w, trouble: more, parks: 0, wakes: 1, cancels };
-    clean(search(decide, { from: [state] }), walked.trace.join(' > '));
+    const result = search(decide, { from: [state], bounds: { max: MAX_STATES } });
+    clean(result, walked.trace.join(' > '));
   });
 
 test('design 1, 3; round 5, minor: a given-up create is carried into the next record', () => {
