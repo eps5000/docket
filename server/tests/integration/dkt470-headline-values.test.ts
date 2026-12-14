@@ -2005,6 +2005,100 @@ describe('DKT-672 parked epic waits', () => {
     },
   );
 
+  it.each(['Alder', 'Birch'] as const)(
+    '%s waits for an outside ticket review and becomes Stuck after its decision',
+    (name) => {
+      const parent = epic(`${name} waiting`);
+      ticket(parent);
+      const outside = epic(`${name} review epic`);
+      const target = ticket(outside);
+      forceStatus(d, target, 'review');
+      packet(target, `${name}_wait_review`);
+      parkOn(parent, [target], `${name}_parent`);
+      expect(headline(parent)).toMatchObject({
+        state: 'paused',
+        text: `Building is paused until ${target} is checked.`,
+      });
+      expect(workText('all', parent)).toBe(headline(parent).text);
+      d.sql.prepare('UPDATE packets SET state = ? WHERE item_id = ?').run('decided', target);
+      expect(headline(parent)).toMatchObject({
+        state: 'alone',
+        text: `Building has stopped: no agent is working on ${target}.`,
+      });
+    },
+  );
+
+  it.each(['Cypress', 'Dogwood'] as const)(
+    '%s waits for an outside ticket question and becomes Stuck after the answer',
+    (name) => {
+      const parent = epic(`${name} waiting`);
+      ticket(parent);
+      const outside = epic(`${name} question epic`);
+      const target = ticket(outside);
+      const now = d.clock.now().toISOString();
+      const question = `q_${name}_wait_question`;
+      d.sql
+        .prepare('INSERT INTO questions (id,item_id,text,asked_by,created_at,updated_at) VALUES (?,?,?,?,?,?)')
+        .run(question, target, 'Choose the route?', 'fixture', now, now);
+      parkOn(parent, [target], `${name}_parent`);
+      expect(headline(parent)).toMatchObject({
+        state: 'paused',
+        text: `Building is paused until ${target} is done.`,
+      });
+      expect(workText('all', parent)).toBe(headline(parent).text);
+      d.sql.prepare('UPDATE questions SET answer = ?, answered_at = ? WHERE id = ?').run('A', now, question);
+      expect(headline(parent)).toMatchObject({
+        state: 'alone',
+        text: `Building has stopped: no agent is working on ${target}.`,
+      });
+    },
+  );
+
+  it.each(['Elmwood', 'Firwood'] as const)(
+    '%s waits for an outside epic owner action and becomes Stuck after it settles',
+    (name) => {
+      const parent = epic(`${name} waiting`);
+      ticket(parent);
+      const outside = epic(`${name} owner epic`);
+      const now = d.clock.now().toISOString();
+      const question = `q_${name}_epic_wait`;
+      d.sql
+        .prepare('INSERT INTO questions (id,item_id,text,asked_by,created_at,updated_at) VALUES (?,?,?,?,?,?)')
+        .run(question, outside, 'Choose the route?', 'fixture', now, now);
+      parkOn(parent, [outside], `${name}_parent`);
+      expect(headline(parent)).toMatchObject({
+        state: 'paused',
+        text: `Building is paused until ${outside} is done.`,
+      });
+      d.sql.prepare('UPDATE questions SET answer = ?, answered_at = ? WHERE id = ?').run('A', now, question);
+      expect(headline(parent)).toMatchObject({
+        state: 'alone',
+        text: `Building has stopped: no agent is working on ${outside}.`,
+      });
+    },
+  );
+
+  it.each(['Grove', 'Hawthorn'] as const)(
+    '%s waits for an outside epic review and becomes Stuck after its decision',
+    (name) => {
+      const parent = epic(`${name} waiting`);
+      ticket(parent);
+      const outside = epic(`${name} review epic`);
+      forceStatus(d, outside, 'review');
+      packet(outside, `${name}_epic_wait_review`);
+      parkOn(parent, [outside], `${name}_parent`);
+      expect(headline(parent)).toMatchObject({
+        state: 'paused',
+        text: `Building is paused until ${outside} is checked.`,
+      });
+      d.sql.prepare('UPDATE packets SET state = ? WHERE item_id = ?').run('decided', outside);
+      expect(headline(parent)).toMatchObject({
+        state: 'alone',
+        text: `Building has stopped: no agent is working on ${outside}.`,
+      });
+    },
+  );
+
   it.each(['Olive', 'Pecan'] as const)(
     '%s keeps a coordinator-only park outside this ticket rule',
     (name) => {
