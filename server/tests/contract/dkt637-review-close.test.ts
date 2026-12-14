@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { ownerNeedsYouCount, type NeedsYouResponse } from '@docket/shared';
 import { evaluate } from '../../src/domain/workflow/engine.js';
+import { computeFacts } from '../../src/domain/workflow/facts.js';
 import { applyTransitions } from '../../src/domain/workflow/transitions.js';
 import { OWNER_ACTOR } from '../../src/domain/write.js';
 import { saveWorkflowEdit } from '../../src/domain/agent-files.js';
@@ -271,4 +272,89 @@ it('shows no production wait or Docket Update ask in Needs you, its count, or th
   const ahead = ((await overview.json()) as { owner_steps_ahead: { rows: { target: string }[] } })
     .owner_steps_ahead;
   expect(ahead.rows.some((row) => row.target === 'production_smoke')).toBe(false);
+});
+
+it('keeps an open owner question in Needs you while release checks pass', async () => {
+  const { epic, runId } = await releaseFixture();
+  const now = h.server.runtime.clock().toISOString();
+  sql().prepare('INSERT INTO questions (id,item_id,text,asked_by,created_at,updated_at) VALUES (?,?,?,?,?,?)')
+    .run('q_dkt637_open', epic, 'Choose the review path', 'producer', now, now);
+  expectOk(await h.call('set_checks', { id: epic, run_id: runId, checks: [
+    { text: 'Disposable journey', state: 'pass', evidence: 'Passed in disposable container.' },
+  ] }));
+  reconcile(epic);
+  expect(storedStatus(epic)).not.toBe('done');
+  expect(computeFacts(h.server.runtime.db, epic, now, { config: h.server.runtime.config }).owner_question_open).toBe(true);
+  const response = await h.server.request('/api/needs-you?scope=all');
+  expect(JSON.stringify(await response.json())).toContain('Choose the review path');
+});
+
+it('does not finish when a later declared review item is undecided', async () => {
+  const { epic, runId } = await releaseFixture();
+  const review = expectOk(await h.call('declare_human_review', {
+    id: epic, items: ['Review packet A'], run_id: runId,
+  })).structured.human_review as { id: string }[];
+  expectOk(await h.call('submit_packet', { id: epic, run_id: runId, estimate: '5 min',
+    built_from_commit: 'a'.repeat(40), how: ['Verify target: docket-dev http://127.0.0.1:7421 version test.'], checked: [],
+  }));
+  const now = h.server.runtime.clock().toISOString();
+  sql().prepare("INSERT INTO hr_items (id,item_id,position,text,state,added_by,created_at,updated_at) VALUES (?,?,1,'Review packet B','declared','owner',?,?)")
+    .run('hr_dkt637_later', epic, now, now);
+  const owner = await ownerApi();
+  expect((await owner(`/api/review/${epic}/decisions`, { round: 1,
+    verdicts: [{ hr_item_id: review[0]!.id, kind: 'approve' }],
+  })).status).toBe(200);
+  reconcile(epic);
+  expect(storedStatus(epic)).not.toBe('done');
+  expect(computeFacts(h.server.runtime.db, epic, now, { config: h.server.runtime.config }).no_undecided_human_review).toBe(false);
+});
+
+it('needs every pass evidenced and a no-review pass after the last Build ticket', async () => {
+  const { epic, ticket, runId } = await releaseFixture();
+  expectOk(await h.call('set_checks', { id: epic, run_id: runId, checks: [
+    { text: 'Planning check', state: 'pass', evidence: 'Earlier disposable check.' },
+    { text: 'Second journey', state: 'pass' },
+  ] }));
+  sql().prepare("UPDATE agent_checks SET updated_at = '2026-01-01T00:00:00.000Z' WHERE item_id = ?").run(epic);
+  sql().prepare("UPDATE items SET closed_at = '2026-02-01T00:00:00.000Z' WHERE id = ?").run(ticket);
+  reconcile(epic);
+  expect(storedStatus(epic)).not.toBe('done');
+  expectOk(await h.call('set_checks', { id: epic, run_id: runId, checks: [
+    { text: 'Planning check', state: 'pass', evidence: 'Earlier disposable check.' },
+    { text: 'Second journey', state: 'pass', evidence: 'Second journey on disposable container.' },
+  ] }));
+  reconcile(epic);
+  expect(storedStatus(epic)).toBe('done');
+});
+
+it('does not mistake a disposable-copy check for the canonical production check', async () => {
+  const { epic, runId } = await releaseFixture();
+  expectOk(await h.call('set_checks', { id: epic, run_id: runId, checks: [
+    { text: 'Disposable journey', state: 'pass', evidence: 'Passed on disposable copy.' },
+    { text: 'Production smoke tests pass on the disposable copy', state: 'fail' },
+  ] }));
+  reconcile(epic);
+  expect(storedStatus(epic)).not.toBe('done');
+});
+
+it('names unfinished after-review work and its agent after acceptance', async () => {
+  const { epic, runId } = await releaseFixture();
+  const review = expectOk(await h.call('declare_human_review', {
+    id: epic, items: ['Walk the integrated journey'], run_id: runId,
+  })).structured.human_review as { id: string }[];
+  expectOk(await h.call('set_checks', { id: epic, run_id: runId, checks: [
+    { text: 'Post-acceptance review-environment check', after_review: true },
+  ] }));
+  expectOk(await h.call('submit_packet', { id: epic, run_id: runId, estimate: '5 min',
+    built_from_commit: 'a'.repeat(40), how: ['Verify target: docket-dev http://127.0.0.1:7421 version test.'], checked: [],
+  }));
+  const owner = await ownerApi();
+  expect((await owner(`/api/review/${epic}/decisions`, { round: 1,
+    verdicts: [{ hr_item_id: review[0]!.id, kind: 'approve' }],
+  })).status).toBe(200);
+  const next = state(epic);
+  expect(next.status).not.toBe('done');
+  expect(next.next_owner).not.toBe('owner');
+  expect(next.next_action).toContain('Post-acceptance review-environment check');
+  expect(next.next_action).not.toContain('packet');
 });
