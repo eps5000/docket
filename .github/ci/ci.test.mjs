@@ -396,11 +396,11 @@ describe('server integration headroom', () => {
     assert.match(job, /part: \[1, 2\]/);
     assert.match(
       job,
-      /name: Other integration files\s+if: matrix\.part == 1[\s\S]*?vitest run tests\/integration --exclude tests\/integration\/routes\.test\.ts/,
+      /name: Integration files and first route half\s+if: matrix\.part == 1[\s\S]*?DOCKET_ROUTE_PART: '1'[\s\S]*?vitest run tests\/integration\s/,
     );
     assert.match(
       job,
-      /name: Route contract part[\s\S]*?DOCKET_ROUTE_PART: \$\{\{ matrix\.part \}\}[\s\S]*?vitest run tests\/integration\/routes\.test\.ts/,
+      /name: Second route half\s+if: matrix\.part == 2[\s\S]*?DOCKET_ROUTE_PART: '2'[\s\S]*?vitest run tests\/integration\/routes\.test\.ts/,
     );
     assert.match(job, /name: Canonical owner-view performance\s+if: matrix\.part == 1/);
     assert.match(routes, /ROUTE_IDS\.filter\(\(_, index\) => index % 2 === routePart - 1\)/);

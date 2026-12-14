@@ -19,12 +19,15 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - uses: ./.github/actions/setup
-      - name: Other integration files
+      - name: Integration files and first route half
         if: matrix.part == 1
-        run: pnpm --filter @docket/server exec vitest run tests/integration --exclude tests/integration/routes.test.ts
-      - name: Route contract part
         env:
-          DOCKET_ROUTE_PART: ${{ matrix.part }}
+          DOCKET_ROUTE_PART: '1'
+        run: pnpm --filter @docket/server exec vitest run tests/integration
+      - name: Second route half
+        if: matrix.part == 2
+        env:
+          DOCKET_ROUTE_PART: '2'
         run: pnpm --filter @docket/server exec vitest run tests/integration/routes.test.ts
       - name: Canonical owner-view performance
         if: matrix.part == 1
