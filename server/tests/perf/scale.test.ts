@@ -17,6 +17,7 @@
  * agent calls go through the official MCP SDK client, as a real agent's do.
  */
 import { cpSync, mkdirSync } from 'node:fs';
+import { cpus } from 'node:os';
 import { join } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -26,18 +27,29 @@ import { ORIGIN, createTestServer, parseSetCookies } from '../integration/harnes
 import { runDispatcherPass } from '../../src/domain/dispatcher.js';
 import { reconcileWorkflowBatch } from '../../src/jobs/workflow-reconcile.js';
 import { needsYouCount, ownerNeedsYouCount } from '@docket/shared';
+import type { ViewsService } from '../../src/domain/contracts.js';
 import { OWNER_ACTOR } from '../../src/domain/write.js';
 import { TestClock } from '../helpers.js';
+import { createCalibration, type Calibration } from './calibration.js';
+import {
+  COLD_WORK_FIRST_MS,
+  COLD_WORK_POST_WRITE_MS,
+  judgeSpeed,
+  type SpeedSample,
+  type SpeedVerdict,
+} from './speed-gate.js';
 
 const PROJECTS = 20;
 const ITEMS = 5_000;
 const EVENTS = 100_000;
 const OWNER_BUDGET_MS = 1_000;
-const COLD_WORK_BUDGET_MS = 480;
+const COLD_ROUNDS = 5;
+const MAX_COLD_ROUNDS = 10;
 const AGENT_P95_MS = 500;
 const RUNS_PER_CALL = 30;
 
 let h: ContractHarness;
+let machine: Calibration;
 let cookie = '';
 let csrf = '';
 const rows: {
@@ -282,8 +294,97 @@ async function owner(path: string): Promise<{ status: number; ms: number }> {
   return { status: res.status, ms: performance.now() - t0 };
 }
 
+/**
+ * One cold Work read, its next read and the read after a write, on a server
+ * started for this sample. Every Docket cache hangs off the server's database
+ * handle or its own routes, so a fresh server starts without any. What does
+ * carry over within the process is compiled code, which is why the first
+ * sample of a run is the slowest and the gate doesn't rest on it alone.
+ */
+async function coldWork(
+  layout: 'board' | 'list',
+  opts: { delayMs?: number; checkCounts?: boolean } = {},
+): Promise<{ first: number; next: number; postWrite: number; statements: number }> {
+  const fresh = createTestServer({
+    dataDir: h.server.dataDir,
+    clock: h.server.clock,
+    log: () => {},
+  });
+  const { sqlite } = fresh.runtime.db;
+  const epic = sqlite.prepare("SELECT title FROM items WHERE id = 'PXF-1'").get() as {
+    title: string;
+  };
+  const retitle = sqlite.prepare("UPDATE items SET title = ? WHERE id = 'PXF-1'");
+  try {
+    const unlock = await fresh.request('/api/session/unlock', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', origin: ORIGIN },
+      body: JSON.stringify({ key: fresh.runtime.secrets.ownerKey() }),
+    });
+    const freshCookie = Object.entries(parseSetCookies(unlock))
+      .map(([name, value]) => `${name}=${value.value}`)
+      .join('; ');
+    slowWork(fresh.runtime.services.views, opts.delayMs ?? 0);
+    const prepare = vi.spyOn(sqlite, 'prepare');
+    const path = `/api/work?scope=all&level=epics&filter_target=epics&quick=active&layout=${layout}`;
+    const get = async () => {
+      const started = performance.now();
+      const response = await fresh.request(path, { headers: { cookie: freshCookie } });
+      const ms = performance.now() - started;
+      expect(response.status).toBe(200);
+      return { ms, etag: response.headers.get('etag'), body: await response.text() };
+    };
+    const first = await get();
+    const statements = prepare.mock.calls.length;
+    prepare.mockRestore();
+    const next = await get();
+    const changedTitle = `${epic.title} changed`;
+    retitle.run(changedTitle);
+    const postWrite = await get();
+    expect(postWrite.etag).not.toBe(first.etag);
+    const changed = JSON.parse(postWrite.body) as { epics: { id: string; title: string }[] };
+    expect(changed.epics.find((row) => row.id === 'PXF-1')?.title).toBe(changedTitle);
+    if (opts.checkCounts) {
+      const read = {
+        db: fresh.runtime.db,
+        actor: OWNER_ACTOR,
+        now: fresh.clock.now().toISOString(),
+      };
+      const boot = fresh.runtime.services.views.bootstrap(read);
+      const needs = fresh.runtime.services.views.needsYou(read, { scope: 'all' });
+      expect(boot.counts.for_you).toBe(needsYouCount(needs) - needs.problems.length);
+      expect(boot.counts.problems).toBe(needs.problems.length);
+      expect(boot.counts.planning).toBe(needs.planning_queue.length);
+      expect(boot.counts.runs).toEqual(needs.agent_counts);
+      expect(ownerNeedsYouCount(needs)).toBe(needs.owner_actions?.length);
+    }
+    return { first: first.ms, next: next.ms, postWrite: postWrite.ms, statements };
+  } finally {
+    retitle.run(epic.title);
+    await fresh.cleanup();
+  }
+}
+
+/**
+ * Make the Work read slower on purpose, to prove the check notices: by a fixed
+ * delay, and by DOCKET_PERF_SLOWER=<factor> (1.3 is 30% slower) for a proof run.
+ */
+function slowWork(views: ViewsService, delayMs: number): void {
+  const factor = Number(process.env.DOCKET_PERF_SLOWER ?? 1);
+  if (factor === 1 && delayMs === 0) return;
+  const work = views.work.bind(views);
+  views.work = (...args) => {
+    const started = performance.now();
+    const result = work(...args);
+    const extra = (performance.now() - started) * (factor - 1) + delayMs;
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, extra);
+    return result;
+  };
+}
+
 beforeAll(async () => {
   const t0 = performance.now();
+  machine = createCalibration();
   h = await startHarness({ log: () => {} });
   generate();
   const unlock = await h.server.app.request(`${ORIGIN}/api/session/unlock`, {
@@ -323,6 +424,7 @@ afterAll(async () => {
     cpSync(paths.secrets, join(keep, 'secrets'), { recursive: true });
     console.log(`Kept the data set in ${keep}`);
   }
+  machine?.close();
   await h?.close();
 });
 
@@ -343,79 +445,57 @@ describe('scale (T143, SC-013): 20 projects, 5,000 items, 100,000 events', () =>
     expect(crossProjectEpicLinks.n).toBeGreaterThan(0);
   });
 
-  it('owner views answer in under 1 s: first and post-write Work responses stay under 480 ms', async () => {
-    const cold: Record<string, number> = {};
-    const warm: Record<string, number> = {};
-    const changed: Record<string, number> = {};
-    for (const layout of ['board', 'list'] as const) {
-      const fresh = createTestServer({
-        dataDir: h.server.dataDir,
-        clock: h.server.clock,
-        log: () => {},
-      });
-      try {
-        const unlock = await fresh.request('/api/session/unlock', {
-          method: 'POST',
-          headers: { 'content-type': 'application/json', origin: ORIGIN },
-          body: JSON.stringify({ key: fresh.runtime.secrets.ownerKey() }),
-        });
-        const freshCookie = Object.entries(parseSetCookies(unlock))
-          .map(([name, value]) => `${name}=${value.value}`)
-          .join('; ');
-        const path = `/api/work?scope=all&level=epics&filter_target=epics&quick=active&layout=${layout}`;
-        const started = performance.now();
-        const response = await fresh.request(path, { headers: { cookie: freshCookie } });
-        const coldMs = performance.now() - started;
-        expect(response.status).toBe(200);
-        await response.text();
-        const hotStarted = performance.now();
-        const hot = await fresh.request(path, { headers: { cookie: freshCookie } });
-        const hotMs = performance.now() - hotStarted;
-        expect(hot.status).toBe(200);
-        await hot.text();
-        const epic = fresh.runtime.db.sqlite
-          .prepare("SELECT title FROM items WHERE id = 'PXF-1'")
-          .get() as { title: string };
-        const changedTitle = `${epic.title} changed`;
-        fresh.runtime.db.sqlite
-          .prepare("UPDATE items SET title = ? WHERE id = 'PXF-1'")
-          .run(changedTitle);
-        const changedStarted = performance.now();
-        const afterWrite = await fresh.request(path, { headers: { cookie: freshCookie } });
-        const changedMs = performance.now() - changedStarted;
-        expect(afterWrite.status).toBe(200);
-        expect(afterWrite.headers.get('etag')).not.toBe(response.headers.get('etag'));
-        const changedBody = (await afterWrite.json()) as {
-          epics: { id: string; title: string }[];
-        };
-        expect(changedBody.epics.find((row) => row.id === 'PXF-1')?.title).toBe(changedTitle);
-        const read = {
-          db: fresh.runtime.db,
-          actor: OWNER_ACTOR,
-          now: fresh.clock.now().toISOString(),
-        };
-        const boot = fresh.runtime.services.views.bootstrap(read);
-        const needs = fresh.runtime.services.views.needsYou(read, { scope: 'all' });
-        expect(boot.counts.for_you).toBe(needsYouCount(needs) - needs.problems.length);
-        expect(boot.counts.problems).toBe(needs.problems.length);
-        expect(boot.counts.planning).toBe(needs.planning_queue.length);
-        expect(boot.counts.runs).toEqual(needs.agent_counts);
-        expect(ownerNeedsYouCount(needs)).toBe(needs.owner_actions?.length);
-        console.log(
-          `Work ${layout} fresh-server first ${coldMs.toFixed(1)} ms, post-write ${changedMs.toFixed(1)} ms, hot ${hotMs.toFixed(1)} ms`,
-        );
-        cold[layout] = coldMs;
-        warm[layout] = hotMs;
-        changed[layout] = changedMs;
-      } finally {
-        await fresh.cleanup();
+  it('owner views answer in under 1 s: cold first and post-write Work reads stay under their limits', async () => {
+    const reads: Record<string, { limit: number; samples: SpeedSample[] }> = {};
+    const add = (name: string, limit: number, calibration: number, ms: number) =>
+      (reads[name] ??= { limit, samples: [] }).samples.push({ calibration, ms });
+    const judge = () =>
+      Object.entries(reads).map(([name, read]) => judgeSpeed(name, read.samples, read.limit));
+    const statements = new Set<number>();
+    let rounds = 0;
+    let verdicts: SpeedVerdict[] = [];
+    // A read over its limit gets more samples before it counts as slow. They
+    // can clear a busy moment on the machine, but not a slower Docket.
+    while (
+      rounds < COLD_ROUNDS ||
+      (rounds < MAX_COLD_ROUNDS && verdicts.some((verdict) => !verdict.ok))
+    ) {
+      for (const layout of ['board', 'list'] as const) {
+        const calibration = machine.pass();
+        const cold = await coldWork(layout, { checkCounts: rounds === 0 });
+        statements.add(cold.statements);
+        add(`Work ${layout} first`, COLD_WORK_FIRST_MS, calibration, cold.first);
+        add(`Work ${layout} post-write`, COLD_WORK_POST_WRITE_MS, calibration, cold.postWrite);
+        add(`Work ${layout} next`, COLD_WORK_FIRST_MS, calibration, cold.next);
       }
+      rounds++;
+      verdicts = judge();
     }
-    for (const layout of ['board', 'list'] as const) {
-      expect(cold[layout], `${layout} first response`).toBeLessThan(COLD_WORK_BUDGET_MS);
-      expect(changed[layout], `${layout} post-write response`).toBeLessThan(COLD_WORK_BUDGET_MS);
-      expect(warm[layout], `${layout} next response`).toBeLessThan(COLD_WORK_BUDGET_MS);
-    }
+    console.log(
+      [
+        `Work speed on ${cpus()[0]?.model ?? 'an unknown processor'}, ${rounds} fresh servers per layout`,
+        ...verdicts.map((verdict) => verdict.line),
+      ].join('\n'),
+    );
+    expect([...statements], 'every sample does the whole cold read').toHaveLength(1);
+    expect(verdicts.filter((verdict) => !verdict.ok).map((verdict) => verdict.line)).toEqual([]);
+  }, 600_000);
+
+  it('owner views answer in under 1 s: the check fails when the Work read takes 1,000 ms longer', async () => {
+    const calibration = machine.pass();
+    const cold = await coldWork('board', { delayMs: 1_000 });
+    const first = judgeSpeed(
+      'Work board first + 1,000 ms',
+      [{ calibration, ms: cold.first }],
+      COLD_WORK_FIRST_MS,
+    );
+    const postWrite = judgeSpeed(
+      'Work board post-write + 1,000 ms',
+      [{ calibration, ms: cold.postWrite }],
+      COLD_WORK_POST_WRITE_MS,
+    );
+    console.log([first.line, postWrite.line].join('\n'));
+    expect([first.ok, postWrite.ok]).toEqual([false, false]);
   }, 600_000);
 
   const someEpic = () =>
@@ -455,9 +535,10 @@ describe('scale (T143, SC-013): 20 projects, 5,000 items, 100,000 events', () =>
       ['Decisions (one project)', '/api/decisions?project=PXF'],
       ['Palette search', '/api/search?q=feature'],
     ];
-    const slow: string[] = [];
+    const verdicts: SpeedVerdict[] = [];
     for (const [name, path] of views) {
       await owner(path); // warm the statement cache once
+      const calibration = machine.pass();
       const samples: number[] = [];
       for (let i = 0; i < 5; i++) {
         const r = await owner(path);
@@ -466,9 +547,16 @@ describe('scale (T143, SC-013): 20 projects, 5,000 items, 100,000 events', () =>
       }
       const s = stats(samples);
       rows.push({ kind: 'owner', name, ...s });
-      if (s.max >= OWNER_BUDGET_MS) slow.push(`${name}: ${s.max.toFixed(0)} ms`);
+      verdicts.push(
+        judgeSpeed(
+          name,
+          samples.map((ms) => ({ calibration, ms })),
+          OWNER_BUDGET_MS,
+        ),
+      );
     }
-    expect(slow).toEqual([]);
+    console.log(verdicts.map((verdict) => verdict.line).join('\n'));
+    expect(verdicts.filter((verdict) => !verdict.ok).map((verdict) => verdict.line)).toEqual([]);
   }, 600_000);
 
   it('Work complete and unchanged-refetch bytes', async () => {
@@ -519,6 +607,7 @@ describe('scale (T143, SC-013): 20 projects, 5,000 items, 100,000 events', () =>
           .map(([name, value]) => `${name}=${value.value}`)
           .join('; ');
         const path = `/api/work?scope=all&level=epics&filter_target=epics&quick=active&layout=${layout}`;
+        const calibration = machine.pass();
         const prepare = vi.spyOn(fresh.runtime.db.sqlite, 'prepare');
         const started = performance.now();
         const first = await fresh.request(path, { headers: { cookie: freshCookie } });
@@ -571,8 +660,22 @@ describe('scale (T143, SC-013): 20 projects, 5,000 items, 100,000 events', () =>
         expect(unchangedMs, `${layout} unchanged ETag check`).toBeLessThan(100);
         // The hosted browser gate owns the tighter first-layout budget, which
         // includes bootstrap, API scheduling, transfer and React layout.
-        expect(firstMs, `${layout} settled first response`).toBeLessThan(OWNER_BUDGET_MS);
-        expect(changedMs, `${layout} settled post-write response`).toBeLessThan(OWNER_BUDGET_MS);
+        const verdicts = [
+          judgeSpeed(
+            `Work ${layout} settled first`,
+            [{ calibration, ms: firstMs }],
+            OWNER_BUDGET_MS,
+          ),
+          judgeSpeed(
+            `Work ${layout} settled post-write`,
+            [{ calibration, ms: changedMs }],
+            OWNER_BUDGET_MS,
+          ),
+        ];
+        console.log(verdicts.map((verdict) => verdict.line).join('\n'));
+        expect(verdicts.filter((verdict) => !verdict.ok).map((verdict) => verdict.line)).toEqual(
+          [],
+        );
         const allTicketSummaries = prepare.mock.calls.filter(
           ([query]) =>
             query.includes('FROM item_labels il JOIN labels l') &&
