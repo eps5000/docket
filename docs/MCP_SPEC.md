@@ -664,7 +664,7 @@ The format for each tool below:
 - **Output:** `{ nodes: [{ id, title, status, blocked, planned_start, planned_end, date_source: 'entered'|'none', effort }], edges: [{ from, to, type: 'blocks' }], cycles: string[][], at_risk: [{ id, reason }] }`. `at_risk` lists items whose `planned_start` falls before a blocker's `planned_end`, after applying `delay_days` to the root.
 
 #### `deferred_reviews`
-**Description:** "List human review work the owner moved or deferred earlier, with its named home when present. For cleanup."
+**Description:** "List human review checks the owner deferred, with any follow-up ticket. For cleanup."
 - **Input:** `project?`, `cursor?`, `limit?`.
 - **Output:** `{ items: [{ item_id, title, hr_item_id, text, note, deferred_at, follow_up: { id, status }|null, moved_to?: { item_id, hr_item_id, reason } }], next_cursor }`. A moved item is not verified at its source. An old bare deferral has neither a transfer nor a follow-up; the producer can propose a home and the owner places it.
 
