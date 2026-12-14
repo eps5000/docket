@@ -1155,8 +1155,9 @@ function events(decide, state, deliver) {
   if (w.trouble > 0 && w.srv === 'parked' && w.run === 'parked' && w.want === 'park')
     deliver('Docket gives the parked run up', change({ trouble, run: 'over' }), []);
   if (live && w.want === 'run' && w.parks > 0) {
-    // A park while no run exists counts as an end. While a launch has no good answer, the runner
-    // knows of no run, so a park and an end are both right: the record says which one it is.
+    // A park while no run exists counts as an end. While a launch has no good answer, nobody knows
+    // whether a run exists. So the search accepts both on purpose, and holds the function to the one
+    // that its record chose (record.want). Everything else is judged by the world alone.
     const event = want('park', 'owner', OWNER_STOP);
     const reads = () => decide.decideBox(state.rec, event, state.now).record.want === 'end';
     const none = !w.launch || (!w._runKnown && reads());

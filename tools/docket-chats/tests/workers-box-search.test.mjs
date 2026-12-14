@@ -5,8 +5,9 @@
  * function and that world can reach within the bounds is visited once, and the rules are judged by
  * what happened in the world.
  *
- * CI runs the small bounds. DOCKET_BOX_SEARCH=full runs all of them: about two million states,
- * three minutes and 1.4 GB.
+ * CI runs the small bounds. DOCKET_BOX_SEARCH=full runs all of them on a devbox: about four million
+ * states, four minutes and 0.9 GB, if node gets --max-old-space-size=1600. A function that sends more
+ * calls visits more states: six million took six minutes and 1.5 GB.
  *
  * The state store (atomic writes, a record that can't be read), the proof that work is on origin
  * and setup on a real box are DKT-563's. Here "finish" only says what it found.
