@@ -84,7 +84,7 @@ const ROWS: [string, Row[], string, string | RegExp, string][] = [
   ['tokens without a price', [row({ agent_cost_usd: null, cost_usd: null })], 'Working42 min', /pnpm/, '5,000 tokens, no price'],
   ['waiting, other words', [row({ state: 'waiting', reason: 'Codex limit until 15:17' })], 'Waiting: Codex limit until 15:1742 min', /pnpm/, '~$1.80'],
   ['parked on an ID', [row({ state: 'parked', reason: 'RCP-9' })], 'Parked: RCP-942 min', /pnpm/, '~$1.80'],
-  ['stalled, never heard', [row({state: 'stalled', reason: 'No output or Docket write for 30 minutes', last_output: null, last_output_at: null, last_write_at: null })], 'Stalled: silent over 30 min42 min', 'No sign yet', '~$1.80'],
+  ['stalled, never heard', [row({state: 'stalled', reason: 'No output or Docket write for 30 minutes', last_output: null, last_output_at: null, last_write_at: null })], 'Stalled: silent over 30 min42 min', 'No output yet', '~$1.80'],
   ['lost, other words', [row({ state: 'lost', reason: 'Box gone' })], 'Lost42 min', 'Box gone', '~$1.80'],
   ['queued again, no history', [row({state: 'queued', reason: null, restarts: 1, run_id: null, elapsed_ms: 10_000, cost_usd: null, agent_cost_usd: null, agent_tokens: null })], 'Starting again (1 of 2)10 s', 'Its last worker was lost', 'None yet'],
   ['a state from a newer server', [row({ state: 'on_hold' })], 'On hold42 min', /pnpm/, '~$1.80'],
@@ -196,7 +196,7 @@ it('says what holds new starts, once, and keeps each waiting ticket in one place
         wait('RCP-7', 'Queued for This PC'),
         { ...wait('RCP-8', limit), until },
         { ...wait('RCP-9', limit), until },
-        wait('RCP-10', 'Weekly cloud cap reached ($20.00)'),
+        wait('RCP-10', 'Weekly cloud cap reached ($20.00); last start failed: No capacity'),
         wait('RCP-11', 'No working agent for implementers'),
       ],
     }),
@@ -213,7 +213,7 @@ it('says what holds new starts, once, and keeps each waiting ticket in one place
     'RCP-7Ticket RCP-7Queued for This PC',
     `RCP-8Ticket RCP-8Starts wait for GitHub's limit until ${clock(until)}`,
     `RCP-9Ticket RCP-9Starts wait for GitHub's limit until ${clock(until)}`,
-    'RCP-10Ticket RCP-10Weekly cloud cap reached ($20.00)',
+    'RCP-10Ticket RCP-10Weekly cloud cap reached ($20.00); last start failed: No capacity',
     'RCP-11Ticket RCP-11No working agent for implementers',
   ]);
   expect(section.textContent).toContain('1 worker · 5 waiting to start');

@@ -1,10 +1,12 @@
 /** DKT-452: what GET /api/workers adds for the Workers section, and what it must survive. */
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { API_COMPATIBILITY_HISTORY, API_ROUTES } from '@docket/shared';
 import { insertItem, insertProject } from '../helpers.js';
 import { createTestServer, type TestServer } from '../integration/harness.js';
 
+const CAPABILITY = 'test_host_capability_1234567890123456';
 let s: TestServer;
 const sql = () => s.runtime.db.sqlite;
 const now = () => s.clock.now().toISOString();
@@ -68,7 +70,9 @@ const rowOf = (body: Awaited<ReturnType<typeof workers>>, dispatchId: string) =>
   body.groups.flatMap((g) => g.rows).find((r) => r.dispatch_id === dispatchId)!;
 
 beforeEach(() => {
-  s = createTestServer({ env: { DOCKET_RUN_ADMISSION: '4' } });
+  s = createTestServer({
+    env: { DOCKET_RUN_ADMISSION: '4', DOCKET_HOST_RECEIPT_KEY: CAPABILITY },
+  });
   insertProject(s.runtime.db, 'RCP');
   insertItem(s.runtime.db, { id: 'RCP-1', title: 'Weekly planner', status: 'progress' });
   sql().prepare("UPDATE items SET type='Epic', producer='producer' WHERE id='RCP-1'").run();
@@ -186,20 +190,11 @@ it.each([
   expect(rowOf(body, 'dp_3')).toMatchObject({ state: 'working', workspace_unreadable: false });
 });
 
-it('DKT-452 says what a parked worker waits for and frees its slot once its process is gone', async () => {
-  ticket('RCP-2', 'Parked');
-  ticket('RCP-3', 'Working');
-  run('run_2', 'RCP-2', {
-    state: 'parked',
-    parked_reason: 'Waiting for RCP-3 to merge',
-    waiting_on: '{"items":["RCP-3"]}',
-  });
-  run('run_3', 'RCP-3');
-  dispatch('dp_2', 'RCP-2', { run_id: 'run_2', state: 'parked', reason: 'Run parked' });
-  dispatch('dp_3', 'RCP-3', { run_id: 'run_3' });
-  const body = await workers();
-  expect(rowOf(body, 'dp_2').reason).toBe('Waiting for RCP-3 to merge');
-  expect(body.machines[0]).toMatchObject({ id: 'wm_pc', used_slots: 1 });
+it('DKT-452 counts no slot for a parked worker, whose process is gone', async () => {
+  for (const n of [2, 3]) ticket(`RCP-${n}`, 'Work');
+  dispatch('dp_2', 'RCP-2', { state: 'parked' });
+  dispatch('dp_3', 'RCP-3');
+  expect((await workers()).machines[0]).toMatchObject({ id: 'wm_pc', used_slots: 1 });
 });
 
 it('DKT-452 says how a worker ended, and sends only the end of a long output', async () => {
@@ -313,7 +308,11 @@ it('DKT-452 runs as many queries for 40 tickets as for 2, and sends two workers 
  * makes its state, GET /api/workers answers, and the page's own model words the answer.
  */
 type Words = {
-  viewOf(data: object): { groups: { group: object; rows: { item_id: string }[] }[] };
+  viewOf(data: object): {
+    groups: { group: { epic_id: string | null }; rows: { item_id: string }[] }[];
+    waiting: { item_id: string }[];
+  };
+  groupSummary(view: object): string;
   stateOf(row: object, now: number, runnerOff: boolean): { text: string };
   signOf(row: object, now: number): string[];
   waitText(wait: object, runnerOff: boolean): string;
@@ -323,7 +322,12 @@ const tables = readFileSync(at('docs/decisions/DKT-452.md'), 'utf8')
   .split(/\r?\n/)
   .filter((line) => /^\| [a-z][a-z-]* +\|/.test(line))
   .map((line) => line.split('|').map((cell) => cell.trim()))
-  .map(([, id, , first, second]) => ({ id: id!, first: first!, second: second! }));
+  .map(([, id, , first, second, elsewhere]) => ({
+    id: id!,
+    first: first!,
+    second: second!,
+    elsewhere: elsewhere!,
+  }));
 
 const before = (minutes: number) =>
   new Date(s.clock.now().getTime() - minutes * 60_000).toISOString();
@@ -358,13 +362,13 @@ const health = (failures: number, text: string) =>
       "INSERT INTO worker_provider_health (provider,failures,message,last_failure_at) VALUES ('fake',?,?,?)",
     )
     .run(failures, text, now());
-function event(type: string, data: object, when = now()) {
+function event(type: string, data: object, when = now(), item = 'RCP-2') {
   return Number(
     sql()
       .prepare(
-        "INSERT INTO events (at,actor_kind,project_key,item_id,type,summary,data,mutation_id) VALUES (?,'system','RCP','RCP-2',?,'x',?,'mut_x')",
+        "INSERT INTO events (at,actor_kind,project_key,item_id,type,summary,data,mutation_id) VALUES (?,'system','RCP',?,?,'x',?,'mut_x')",
       )
-      .run(when, type, JSON.stringify(data)).lastInsertRowid,
+      .run(when, item, type, JSON.stringify(data)).lastInsertRowid,
   );
 }
 function wake(seq: number, type: string, when = now()) {
@@ -384,25 +388,102 @@ function worker(fields: Record<string, unknown> = {}, lead: Record<string, unkno
     ...fields,
   });
 }
+const PARKED = () => ({
+  state: 'parked',
+  parked_reason: 'Waiting for RCP-3 to merge',
+  parked_at: before(5),
+});
 const parked = (fields: Record<string, unknown> = {}, lead: Record<string, unknown> = {}) =>
-  worker(
-    { state: 'parked', reason: 'Run parked', ...fields },
-    {
-      state: 'parked',
-      parked_reason: 'Waiting for RCP-3 to merge',
-      parked_at: before(5),
-      ...lead,
-    },
-  );
+  worker({ state: 'parked', reason: 'Run parked', ...fields }, { ...PARKED(), ...lead });
 const over = () => event('run.resume_ready', { run_id: 'run_2', dispatch_id: 'dp_2' });
 const earlier = (fields: Record<string, unknown> = {}) =>
   dispatch('dp_1', 'RCP-2', { created_at: before(60), run_id: null, ...gone(10), ...fields });
 const fresh = (fields: Record<string, unknown> = {}) =>
   dispatch('dp_2', 'RCP-2', { state: 'starting', created_at: before(1), ...fields });
-const silent = { state: 'stalled', reason: 'No output or Docket write for 30 minutes' };
-const exhausted = () => {
-  earlier({ restarts: 2 });
-  return event('run.wait_flagged', { kind: 'worker_restart_exhausted', dispatch_id: 'dp_1' });
+const silent = () => ({
+  state: 'stalled',
+  reason: 'No output or Docket write for 30 minutes',
+  last_write_at: before(34),
+});
+/** The newest stall, and whether it woke the producer. An earlier one always did. */
+function stall(told: boolean, item = 'RCP-2') {
+  const data = { dispatch: { id: 'dp_2', state: 'stalled' }, wake_reason: 'worker_stalled' };
+  wake(event('worker.updated', data, before(90), item), 'worker.updated', before(90));
+  const newest = event('worker.updated', data, before(4), item);
+  if (told) wake(newest, 'worker.updated', before(4));
+}
+/** Docket won't start the ticket again by itself: the flag says so, and may wake the producer. */
+function flagged(told: boolean, kind: string, dispatchId = 'dp_1') {
+  const seq = event('run.wait_flagged', { kind, dispatch_id: dispatchId });
+  if (told) wake(seq, 'run.wait_flagged');
+}
+const KNOWN = '{"path":"/w/rcp-2","branch":"rcp-2"}';
+function lostRun(fields: Record<string, unknown>, workspace: string | null) {
+  status('RCP-2', 'ready');
+  run('run_1', 'RCP-2', { state: 'interrupted', end_reason: 'released', workspace });
+  earlier({ run_id: 'run_1', ...fields });
+}
+const exhausted = (told: boolean) => {
+  lostRun({ restarts: 2 }, KNOWN);
+  flagged(told, 'worker_restart_exhausted');
+};
+const branchless = (told: boolean) => {
+  lostRun({}, '{"base_ref":"origin/main"}');
+  flagged(told, 'worker_branch_unverified');
+};
+const notSignedIn = {
+  state: 'ended',
+  end_outcome: 'failed',
+  end_reason: 'Codex is not signed in',
+  reason: 'Codex is not signed in',
+};
+const threeFailed = (told: boolean) => {
+  status('RCP-2', 'ready');
+  for (const n of [4, 3, 2])
+    dispatch(`dp_f${n}`, 'RCP-2', { created_at: before(n), ...notSignedIn });
+  flagged(told, 'worker_start_exhausted', 'dp_f2');
+};
+const runnerOff = () => void sql().prepare('DELETE FROM chat_runners').run();
+/** A worker that the producer asked for. Its run is there from the start, its session may not be. */
+function asked(
+  fields: Record<string, unknown> = {},
+  { opened = true, item = 'RCP-2', lead = {} as Record<string, unknown> } = {},
+) {
+  run('run_2', item, { is_lead: 0, parent_run_id: 'run_epic', ...lead });
+  dispatch('dp_2', item, {
+    role: 'reviewer',
+    requested_by: 'producer',
+    run_id: 'run_2',
+    created_at: before(42),
+    ...(opened ? { last_write_at: before(1) } : {}),
+    ...fields,
+  });
+  if (opened)
+    sql()
+      .prepare(
+        "INSERT INTO worker_sessions (id,dispatch_id,agent,acp_session_id,started_at) VALUES ('ws_2','dp_2','codex','acp_2',?)",
+      )
+      .run(before(41));
+}
+const notOpened = { opened: false };
+const onEpic = { item: 'RCP-1' };
+const askedQueued = (fields: Record<string, unknown> | void) =>
+  asked({ state: 'queued', reason: 'Requested by the producer', ...fields }, notOpened);
+/** Its child run ended with the loss; that event may wake the producer. */
+function childEnded(told: boolean, item = 'RCP-2') {
+  const data = { run_id: 'run_2', end_reason: 'released', evidence: 'gone' };
+  const seq = event('run.ended', data, now(), item);
+  if (told) wake(seq, 'run.ended');
+}
+const goneAfter = (why: string) => {
+  const loss = gone(10);
+  return { ...loss, end_reason: `${why}; ${loss.end_reason}` };
+};
+const refusedBox = { box_failures: 1, reason: 'No capacity' };
+const full = () => {
+  ticket('RCP-9', 'Other', 'progress', null);
+  dispatch('dp_9', 'RCP-9', { ...box({ slots: 1 }), box_name: 'docket-9', box_state: 'created' });
+  return { machine_id: 'wm_box' };
 };
 
 /** What makes a queued start wait; the same for a first start and for a restart. */
@@ -415,30 +496,34 @@ const QUEUED: Record<string, () => Record<string, unknown> | void> = {
   'project-hold': () => void held('project'),
   'epic-hold': () => void held('epic'),
   cap: () => box({ hourly_price_usd: 2, weekly_cap_usd: 1 }),
-  refused: () => ({ ...box(), box_failures: 1, reason: 'No capacity' }),
   resting: () => (health(1, 'Quota refused'), box()),
   broken: () => (health(3, 'Sign-in expired'), box()),
-  full: () => {
-    ticket('RCP-9', 'Other');
-    dispatch('dp_9', 'RCP-9', { ...box({ slots: 1 }), box_name: 'docket-9', box_state: 'created' });
-    return { machine_id: 'wm_box' };
-  },
-  'runner-off': () => void sql().prepare('DELETE FROM chat_runners').run(),
+  full,
+  'runner-off': runnerOff,
   next: () => {},
+  refused: () => refusedBox,
+  'refused-full': () => ({ ...full(), ...refusedBox }),
+  'refused-off': () => (runnerOff(), refusedBox),
+  'refused-resting': () => (health(1, 'No capacity'), { ...box(), ...refusedBox }),
 };
 const STATES: Record<string, () => unknown> = {
   starting: () => fresh(),
+  'starting-off': () => (runnerOff(), fresh()),
   restarting: () => (earlier(), fresh({ restarts: 1 })),
   retrying: () => {
     earlier({ state: 'ended', end_outcome: 'failed', end_reason: 'Codex is not signed in' });
     fresh({ restarts: 1 });
   },
   waking: () => worker({ state: 'starting' }),
-  working: () => (held('project'), worker()),
+  'waking-again': () => (earlier(), worker({ state: 'starting', restarts: 1 })),
+  'waking-off': () => (runnerOff(), worker({ state: 'starting' })),
+  working: () => (held('epic'), worker()),
+  'working-new': () => worker({ last_write_at: null }),
   waiting: () => worker({ state: 'waiting', reason: 'Waiting for its producer' }),
   parked: () => parked(),
   'parked-silent': () => parked({}, { parked_reason: null }),
   'parked-ready': () => (parked(), over()),
+  'parked-off': () => (parked(), over(), runnerOff()),
   'parked-project-hold': () => (parked(), over(), held('project')),
   'parked-epic-hold': () => (parked(), over(), held('epic')),
   'parked-paused': () => {
@@ -451,26 +536,21 @@ const STATES: Record<string, () => unknown> = {
       .run(now(), now());
   },
   'wake-failed': () => (parked({ reason: 'Codex is not signed in' }), over()),
+  'wake-failed-off': () => (parked({ reason: 'Codex is not signed in' }), over(), runnerOff()),
   'wake-retry': () => (parked({ reason: 'Wake retry pending' }), over()),
-  'stalled-told': () => {
-    worker({ ...silent, last_write_at: before(34) });
-    wake(
-      event('worker.updated', { dispatch: { id: 'dp_2' } }, before(4)),
-      'worker.updated',
-      before(4),
-    );
+  'wake-retry-off': () => (parked({ reason: 'Wake retry pending' }), over(), runnerOff()),
+  'stalled-told': () => (worker(silent()), stall(true)),
+  'stalled-untold': () => (worker(silent()), stall(false)),
+  'stalled-new': () => (worker({ ...silent(), last_write_at: null }), stall(false)),
+  'stalled-turn': () => {
+    worker({
+      state: 'stalled',
+      reason: 'Turn ended again without finish or park',
+      turn_state: 'idle',
+      last_write_at: before(4),
+    });
+    stall(true);
   },
-  'stalled-untold': () => {
-    // Its producer was told of an earlier stall, not of this one.
-    worker({ ...silent, last_write_at: before(34) });
-    wake(
-      event('worker.updated', { dispatch: { id: 'dp_2' } }, before(90)),
-      'worker.updated',
-      before(90),
-    );
-  },
-  'stalled-turn': () =>
-    worker({ state: 'stalled', reason: 'Turn ended again without finish or park' }),
   ending: () => worker({ state: 'ending' }),
   finished: () => worker({ state: 'ended', end_outcome: 'ended', end_reason: 'Run finished' }),
   failed: () => worker({ state: 'ended', end_outcome: 'failed', end_reason: 'Run interrupted' }),
@@ -481,14 +561,59 @@ const STATES: Record<string, () => unknown> = {
       reason: 'Ticket no longer Ready to start',
       end_reason: 'Ticket no longer Ready to start',
     }),
-  'start-failed': () =>
-    fresh({ state: 'ended', end_outcome: 'failed', end_reason: 'Codex is not signed in' }),
+  'start-failed': () => fresh(notSignedIn),
+  'start-refused': () => {
+    status('RCP-2', 'ready');
+    health(1, 'No capacity');
+    sql().prepare("UPDATE worker_machines SET state = 'not_working'").run();
+    const failed = { state: 'ended', end_outcome: 'failed', end_reason: 'No capacity' };
+    fresh({ ...box(), ...refusedBox, ...failed });
+  },
+  'retry-queued': () => {
+    status('RCP-2', 'ready');
+    earlier({ state: 'ended', end_outcome: 'failed', end_reason: 'No capacity' });
+    fresh({ state: 'queued', restarts: 1, ...refusedBox });
+  },
+  'start-failed-told': () => threeFailed(true),
+  'start-failed-untold': () => threeFailed(false),
   'ended-unsaid': () => worker({ ...gone(10), state: 'ended' }),
   lost: () => worker(gone(10)),
   'lost-old': () => worker({ ...gone(3 * 1440, 2, 'unreachable'), created_at: before(4400) }),
   'lost-box': () => fresh({ ...box(), ...gone(10, 40), created_at: before(60) }),
-  'lost-told': () => wake(exhausted(), 'run.wait_flagged'),
-  'lost-untold': () => exhausted(),
+  'lost-told': () => exhausted(true),
+  'lost-untold': () => exhausted(false),
+  'lost-branch-told': () => branchless(true),
+  'lost-branch-untold': () => branchless(false),
+  'lost-started': () => (earlier(), flagged(false, 'worker_lost_not_ready')),
+};
+const ASKED: Record<string, () => unknown> = {
+  'asked-queued': () => askedQueued(),
+  'asked-full': () => askedQueued(full()),
+  'asked-off': () => (runnerOff(), askedQueued()),
+  'asked-held': () => (held('epic'), askedQueued()),
+  'asked-starting': () => asked({ state: 'starting' }, notOpened),
+  'asked-waking': () => asked({ state: 'starting' }),
+  'asked-working': () => asked(),
+  'asked-parked': () => asked({ state: 'parked', reason: 'Run parked' }, { lead: PARKED() }),
+  'asked-ready': () => {
+    asked({ state: 'parked', reason: 'Run parked' }, { lead: PARKED() });
+    over();
+    runnerOff();
+  },
+  'asked-stalled-told': () => (asked(silent()), stall(true)),
+  'asked-stalled-untold': () => (asked(silent()), stall(false)),
+  'asked-epic-stalled': () => (asked(silent(), onEpic), stall(true, 'RCP-1')),
+  'asked-lost-early': () => (asked(gone(10), notOpened), childEnded(true)),
+  'asked-lost-told': () => (asked(goneAfter('released')), childEnded(true)),
+  'asked-lost-untold': () => (asked(goneAfter('Codex crashed')), childEnded(false)),
+  'asked-epic-lost': () => (asked(gone(10), onEpic), childEnded(true, 'RCP-1')),
+  'asked-failed': () => (asked(notSignedIn, notOpened), childEnded(true)),
+  'asked-withdrawn': () =>
+    asked({ state: 'ended', end_reason: 'released', reason: 'Run ended: released' }, notOpened),
+  'asked-closed': () =>
+    asked({ state: 'ended', end_reason: 'finished', reason: 'Run ended: finished' }, notOpened),
+  'asked-finished': () =>
+    asked({ state: 'ended', end_outcome: 'ended', end_reason: 'Run finished' }),
 };
 const MESSAGES: Record<string, () => void> = {
   'owner-queued': () => message('msg_1', 'dp_2', 'owner', 'queued'),
@@ -513,30 +638,79 @@ const MESSAGES: Record<string, () => void> = {
     message('msg_1', 'dp_2', 'owner', 'queued');
   },
 };
-/** The ticket's State, its Last sign of life, and its line in Waiting to start. */
+/** Every place where the ticket shows up: its row, its epic's line and Waiting to start. */
 async function says(id = 'RCP-2') {
   const path = at('web/src/routes/agents/workersModel.ts').href;
   const words = (await import(path)) as Words;
   const body = await workers();
   const clock = s.clock.now().getTime();
   const off = body.runner.state === 'off';
-  const group = words.viewOf(body).groups.find((g) => g.rows.some((row) => row.item_id === id));
-  const row = group?.rows.find((r) => r.item_id === id);
-  const wait = body.waiting.find((w) => w.item_id === id);
+  const view = words.viewOf(body);
+  const group = view.groups.find((g) => g.group.epic_id === 'RCP-1')!;
+  const row = group.rows.find((r) => r.item_id === id);
+  const wait = view.waiting.find((w) => w.item_id === id);
   const plain = (text: string) => text.replace(/[A-Z][a-z]{2} \d{1,2} \d\d:\d\d/g, '{time}');
-  return {
-    state: row && words.stateOf(row, clock, off).text,
-    signs: row && words.signOf(row, clock).map(plain),
+  const place = {
+    state: row ? words.stateOf(row, clock, off).text : '—',
+    signs: row ? words.signOf(row, clock).map(plain) : ['—'],
+    summary: words.groupSummary(group),
     wait: wait && words.waitText(wait, off),
   };
+  // One ticket says one thing about who acts.
+  const all = [place.state, ...place.signs, place.summary, place.wait].join(' | ');
+  expect(
+    /needs you/.test(all) && /Its producer was told|waits for its producer/.test(all),
+    all,
+  ).toBe(false);
+  return place;
 }
+/** The runner reports twice more through its route: still running, then with an ended turn. */
+async function reports() {
+  const token = 'a'.repeat(64);
+  sql()
+    .prepare(
+      "UPDATE dispatches SET runner_id='runner', lease_token_hash=?, lease_until=? WHERE state NOT IN ('queued','ended','lost')",
+    )
+    .run(createHash('sha256').update(token).digest('hex'), before(-10));
+  const open = sql()
+    .prepare("SELECT id, turn_state FROM dispatches WHERE state NOT IN ('queued','ended','lost')")
+    .all() as { id: string; turn_state: string | null }[];
+  for (const ended of [false, true]) {
+    s.clock.advance(20_000);
+    const response = await s.request('/agent/workers/heartbeat', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-docket-host-capability': CAPABILITY },
+      body: JSON.stringify({
+        idempotency_key: `report-${ended}`,
+        runner_id: 'runner',
+        machines: [],
+        workers: open.map(({ id, turn_state }) => ({
+          dispatch_id: id,
+          lease_token: token,
+          process_state: 'alive',
+          turn_state: ended ? 'idle' : (turn_state ?? 'running'),
+          // The write that its last turn made; a silent worker has none.
+          ...(turn_state === 'idle' ? { last_write_at: now() } : {}),
+        })),
+      }),
+    });
+    const text = await response.text();
+    expect(response.status, text).toBe(200);
+    expect(text.match(/"accepted":true/g)).toHaveLength(open.length + 1);
+  }
+}
+/** What later reports may not change: all but a new last sign, and Docket's prompt to go on. */
+const lasting = ({ signs, ...rest }: Awaited<ReturnType<typeof says>>) => ({
+  ...rest,
+  signs: signs.slice(/ago|just now/.test(signs[0]!) ? 1 : 0).filter((l) => !/^Docket’s/.test(l)),
+});
 
 it('DKT-452 makes every case of the state tables', () => {
   expect(tables.map((row) => row.id).sort()).toEqual(
-    [QUEUED, STATES, MESSAGES].flatMap((cases) => Object.keys(cases)).sort(),
+    [QUEUED, STATES, ASKED, MESSAGES].flatMap((cases) => Object.keys(cases)).sort(),
   );
 });
-it.each(tables)('DKT-452 table: $id', async ({ id, first, second }) => {
+it.each(tables)('DKT-452 table: $id', async ({ id, first, second, elsewhere }) => {
   ticket('RCP-2', 'Print a shopping list', id in QUEUED ? 'ready' : 'progress');
   sql().prepare("INSERT INTO chat_runners VALUES ('r','1','[]',?,?,?)").run(now(), now(), now());
   sql()
@@ -544,22 +718,36 @@ it.each(tables)('DKT-452 table: $id', async ({ id, first, second }) => {
       "INSERT INTO chats (id,project_key,scope,item_id,role,status,created_at,updated_at) VALUES ('ch_e_RCP-1','RCP','epic','RCP-1','producer','idle',?,?)",
     )
     .run(now(), now());
+  run('run_epic', 'RCP-1', { client: 'docket-chats' });
   if (id in QUEUED) {
-    run('run_epic', 'RCP-1', { client: 'docket-chats' });
-    const fields = { state: 'queued', reason: 'Ready, free slot', ...QUEUED[id]!() };
-    fresh(fields);
-    expect(await says()).toEqual({ wait: first });
+    const held = id === 'epic-hold' ? ' · new starts held' : '';
+    fresh({ state: 'queued', reason: 'Ready, free slot', ...QUEUED[id]!() });
+    const none = { state: '—', signs: ['—'], summary: `No workers now${held}` };
+    expect(await says()).toEqual({ ...none, wait: first });
     sql().prepare("UPDATE dispatches SET restarts = 1 WHERE id = 'dp_2'").run();
     earlier();
-    expect((await says()).state).toBe(second);
-  } else if (id in STATES) {
-    STATES[id]!();
-    const { state, signs } = await says();
-    expect([state, signs!.join(' / ')]).toEqual([first, second]);
-  } else {
+    expect(await says()).toEqual({
+      state: second,
+      signs: ['Its process exited at {time}, then no sign of life for 2 min'],
+      summary: `1 worker: 1 waiting to start${held}`,
+      wait: undefined,
+    });
+  } else if (id in MESSAGES) {
     worker();
     MESSAGES[id]!();
-    expect((await says()).signs!.slice(1).join(' / ')).toBe(first);
+    expect((await says()).signs.slice(1).join(' / ')).toBe(first);
+  } else {
+    (STATES[id] ?? ASKED[id])!();
+    const item = id.startsWith('asked-epic') ? 'RCP-1' : 'RCP-2';
+    const place = await says(item);
+    const { state, signs, summary, wait } = place;
+    expect([state, signs.join(' / '), [summary, wait].filter(Boolean).join(' / ')]).toEqual([
+      first,
+      second,
+      elsewhere,
+    ]);
+    await reports();
+    expect(lasting(await says(item))).toEqual(lasting(place));
   }
 });
 
