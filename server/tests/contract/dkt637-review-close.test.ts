@@ -206,8 +206,8 @@ it('DKT-549 closes an epic whose every review item moved to named later work', a
   const response = await owner(`/api/review/${epic}/decisions`, {
     round: 1,
     verdicts: review.map((row) => ({
-      hr_item_id: row.id, kind: 'move', reason: 'Complete in a dedicated accessibility ticket',
-      destination: { create_ticket: true },
+      hr_item_id: row.id, kind: 'defer', move: { reason: 'Complete in a dedicated accessibility ticket',
+      destination: { create_ticket: true } },
     })),
   });
   expect(response.status).toBe(200);
@@ -237,7 +237,7 @@ it('DKT-549 re-reviews only approved items after more Build work, leaving moved 
     round: 1,
     verdicts: [
       { hr_item_id: review[0]!.id, kind: 'approve' },
-      { hr_item_id: review[1]!.id, kind: 'move', reason: 'Dedicated accessibility work', destination: { create_ticket: true } },
+      { hr_item_id: review[1]!.id, kind: 'defer', move: { reason: 'Dedicated accessibility work', destination: { create_ticket: true } } },
     ],
   });
   expect(decision.status).toBe(200);

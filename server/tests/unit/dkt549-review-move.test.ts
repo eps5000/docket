@@ -65,12 +65,12 @@ describe('DKT-549 a move needs named later work', () => {
     d.write(OWNER_ACTOR, (w, services) => services.reviewDecisions.decide(w, {
       id: ticket.id,
       round: 1,
-      verdicts: [{ hr_item_id: reviewId, kind: 'move', reason: 'Needs a separate pass', destination: { create_ticket: true } }],
+      verdicts: [{ hr_item_id: reviewId, kind: 'defer', move: { reason: 'Needs a separate pass', destination: { create_ticket: true } } }],
     } as Parameters<typeof services.reviewDecisions.decide>[1]));
     expect(statusOf(d, ticket.id).status).not.toBe('done');
     d.sql.prepare("UPDATE github_prs SET state = 'merged', merged_at = ? WHERE id = 'example/repo#549'").run(at);
     d.write(OWNER_ACTOR, (w) => {
-      const event_seq = w.event({ type: 'github.pr_merged', summary: 'PR merged', item_id: ticket.id, project_key: 'RCP' });
+      const event_seq = w.event({ type: 'note.added', summary: 'PR merge observed', item_id: ticket.id, project_key: 'RCP' });
       applyTransitions(w, [ticket.id], { event_seq }, w.now, d.server.runtime.config);
     });
     expect(statusOf(d, ticket.id).status).toBe('done');
