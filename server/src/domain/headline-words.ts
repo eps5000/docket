@@ -366,11 +366,13 @@ const day = (at: string | null) =>
 const elapsed = (at: string | null, now: string) => {
   if (!at || Number.isNaN(Date.parse(at))) return null;
   const minutes = Math.max(0, Math.floor((Date.parse(now) - Date.parse(at)) / 60_000));
-  return minutes < 60
-    ? count(minutes, 'minute')
-    : minutes < 48 * 60
-      ? count(Math.floor(minutes / 60), 'hour')
-      : count(Math.floor(minutes / (24 * 60)), 'day');
+  return minutes === 0
+    ? 'just now'
+    : minutes < 60
+      ? count(minutes, 'minute')
+      : minutes < 48 * 60
+        ? count(Math.floor(minutes / 60), 'hour')
+        : count(Math.floor(minutes / (24 * 60)), 'day');
 };
 const sentence = (text: string) => (text.endsWith('.') || text.endsWith('?') ? text : `${text}.`);
 
@@ -388,6 +390,11 @@ export function epicHeadlineWords(state: EpicHeadlineState, v: EpicHeadlineValue
   const targetName = `${target}${v.targetTitle ? ` ${v.targetTitle}` : ''}${v.targetProject ? ` (${v.targetProject})` : ''}`;
   const when = day(v.closedAt);
   const notice = elapsed(v.noticeAt, v.now);
+  const noticeSentence = notice
+    ? notice === 'just now'
+      ? 'The coordinator was told just now.'
+      : `The coordinator was told ${notice} ago.`
+    : '';
   const active = v.activeTickets;
   const buildText = active
     ? `Being built: ${count(active, 'ticket')} in progress.`
@@ -557,25 +564,21 @@ export function epicHeadlineWords(state: EpicHeadlineState, v: EpicHeadlineValue
         v.stuckOther
           ? `Can't start: it needs ${targetName}.`
           : `Can't start: it needs ${target}, and no agent is working on that.`,
-        v.stuckOther
-          ? (v.targetSentence ?? '')
-          : notice
-            ? `The coordinator was told ${notice} ago.`
-            : '',
+        v.stuckOther ? (v.targetSentence ?? '') : noticeSentence,
         `Open ${target}`,
       );
     case 'quiet':
       return base(
-        `The agent on this stopped responding${elapsed(v.quietAt, v.now) ? ` ${elapsed(v.quietAt, v.now)} ago` : ''}.`,
+        `The agent on this stopped responding${elapsed(v.quietAt, v.now) === 'just now' ? ' just now' : elapsed(v.quietAt, v.now) ? ` ${elapsed(v.quietAt, v.now)} ago` : ''}.`,
         prototype.detail,
         prototype.action,
       );
     case 'lastcheck':
-      return base(prototype.text, notice ? `The coordinator was told ${notice} ago.` : '');
+      return base(prototype.text, noticeSentence);
     case 'alone':
       return base(
         `No agent is working on this${v.waitingEpics ? `, and ${count(v.waitingEpics, 'epic')} ${verb(v.waitingEpics, 'waits', 'wait')} for it` : ''}.`,
-        notice ? `The coordinator was told ${notice} ago.` : '',
+        noticeSentence,
       );
     case 'waits':
       return base(
@@ -635,7 +638,11 @@ export function epicHeadlineWords(state: EpicHeadlineState, v: EpicHeadlineValue
     case 'asked':
       return base(
         prototype.text,
-        elapsed(v.askedAt, v.now) ? `Asked ${elapsed(v.askedAt, v.now)} ago.` : '',
+        elapsed(v.askedAt, v.now) === 'just now'
+          ? 'Asked just now.'
+          : elapsed(v.askedAt, v.now)
+            ? `Asked ${elapsed(v.askedAt, v.now)} ago.`
+            : '',
       );
     case 'planning':
     case 'tickets':

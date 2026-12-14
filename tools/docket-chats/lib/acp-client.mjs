@@ -122,7 +122,7 @@ export async function closeAgentProcess(connection, child, options = {}) {
   if (!(await waitForExit(exited, graceMs))) throw new Error('Agent process did not exit');
 }
 
-export async function startAgent(config, cwd, onUpdate, permissionPolicy = () => false) {
+async function startAgentProcess(config, cwd, onUpdate, permissionPolicy = () => false) {
   const nodeReason = nodeRequirementReason(config);
   if (nodeReason) throw Object.assign(new Error(nodeReason), { startReason: nodeReason });
   let launch;
@@ -244,5 +244,117 @@ export async function startAgent(config, cwd, onUpdate, permissionPolicy = () =>
       await closeAgentProcess(connection, child);
     },
     alive: () => child.exitCode === null && child.signalCode === null && !connection.signal.aborted,
+  };
+}
+
+function mergeConfigJson(base, override, replacePaths, prefix = '') {
+  const merged = { ...base };
+  for (const [key, value] of Object.entries(override)) {
+    const path = prefix ? `${prefix}.${key}` : key;
+    merged[key] =
+      value && typeof value === 'object' && !Array.isArray(value) && !replacePaths.has(path)
+        ? mergeConfigJson(
+            merged[key] && typeof merged[key] === 'object' && !Array.isArray(merged[key])
+              ? merged[key]
+              : {},
+            value,
+            replacePaths,
+            path,
+          )
+        : value;
+  }
+  return merged;
+}
+
+export function agentConfigVariant(config, override) {
+  const env = { ...config.env };
+  const replacePaths = new Set(config.config_env_json_replace || []);
+  for (const [key, value] of Object.entries(override)) {
+    const raw = env[key] ?? process.env[key];
+    let original;
+    try {
+      original = raw ? JSON.parse(raw) : {};
+    } catch {
+      const reason = `${key} is not valid JSON`;
+      throw Object.assign(new Error(reason), { startReason: reason });
+    }
+    if (!original || typeof original !== 'object' || Array.isArray(original)) {
+      const reason = `${key} must be a JSON object`;
+      throw Object.assign(new Error(reason), { startReason: reason });
+    }
+    const isolated = { ...original };
+    for (const path of Object.keys(isolated))
+      if (path === 'mcp_servers.docket' || path.startsWith('mcp_servers.docket.'))
+        delete isolated[path];
+    if (isolated.mcp_servers && typeof isolated.mcp_servers === 'object') {
+      isolated.mcp_servers = { ...isolated.mcp_servers };
+      for (const path of Object.keys(isolated.mcp_servers))
+        if (path.startsWith('docket.')) delete isolated.mcp_servers[path];
+    }
+    env[key] = JSON.stringify(mergeConfigJson(isolated, value, replacePaths));
+  }
+  return { ...config, env };
+}
+
+function docketConfigRefusal(error) {
+  return (
+    [-32600, -32603].includes(error?.code) &&
+    typeof error?.data?.details === 'string' &&
+    /(?:failed to load|invalid) configuration:.*\bmcp_servers\.docket\b/is.test(error.data.details)
+  );
+}
+
+export async function startAgent(config, cwd, onUpdate, permissionPolicy = () => false) {
+  if (!config.config_env_json) return startAgentProcess(config, cwd, onUpdate, permissionPolicy);
+  let variant = 0;
+  let agent = await startAgentProcess(
+    agentConfigVariant(config, config.config_env_json),
+    cwd,
+    onUpdate,
+    permissionPolicy,
+  );
+  const session = async (method, params) => {
+    try {
+      return await agent[method](params);
+    } catch (error) {
+      if (variant !== 0 || !config.config_env_json_fallback || !docketConfigRefusal(error)) {
+        if (docketConfigRefusal(error)) error.docketConnectionFailure = true;
+        throw error;
+      }
+      await agent.close();
+      variant = 1;
+      try {
+        agent = await startAgentProcess(
+          agentConfigVariant(config, config.config_env_json_fallback),
+          cwd,
+          onUpdate,
+          permissionPolicy,
+        );
+        return await agent[method](params);
+      } catch (fallbackError) {
+        if (docketConfigRefusal(fallbackError)) fallbackError.docketConnectionFailure = true;
+        throw fallbackError;
+      }
+    }
+  };
+  return {
+    get capabilities() {
+      return agent.capabilities;
+    },
+    get agentInfo() {
+      return agent.agentInfo;
+    },
+    get authMethods() {
+      return agent.authMethods;
+    },
+    authStatus: (...args) => agent.authStatus(...args),
+    setMode: (...args) => agent.setMode(...args),
+    newSession: (params) => session('newSession', params),
+    loadSession: (params) => session('loadSession', params),
+    resumeSession: (params) => session('resumeSession', params),
+    prompt: (...args) => agent.prompt(...args),
+    cancel: (...args) => agent.cancel(...args),
+    close: () => agent.close(),
+    alive: () => agent.alive(),
   };
 }

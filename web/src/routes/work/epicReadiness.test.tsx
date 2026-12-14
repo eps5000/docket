@@ -194,10 +194,60 @@ describe('Known gaps on the item page (decision 58)', () => {
     expect(screen.getByRole('region', { name: 'Known gaps to shape' })).toBeTruthy();
     expect(screen.getByText(/approved by you/)).toBeTruthy();
     expect(screen.queryByText(/Approve gaps and move to Ready/)).toBeNull();
+    expect(
+      screen.getByText(
+        'The agents settle these before the release. If they need you, they ask a question.',
+      ),
+    ).toBeTruthy();
   });
+
+  it.each(['inbox', 'planning', 'ready', 'progress', 'review', 'done'] as const)(
+    '%s shows the agent explanation only for an open point past Planning',
+    (status) => {
+      const { rerender } = render(
+        <KnownGapsSection
+          data={detail({ status, known_gaps: { gaps, open: 1, approved: null } })}
+        />,
+      );
+      expect(
+        Boolean(
+          screen.queryByText(
+            'The agents settle these before the release. If they need you, they ask a question.',
+          ),
+        ),
+      ).toBe(!['inbox', 'planning'].includes(status));
+      rerender(
+        <KnownGapsSection
+          data={detail({ status, known_gaps: { gaps, open: 0, approved: null } })}
+        />,
+      );
+      expect(
+        screen.queryByText(
+          'The agents settle these before the release. If they need you, they ask a question.',
+        ),
+      ).toBeNull();
+    },
+  );
 
   it('is hidden when the ticket names no gaps', () => {
     const { container } = render(<KnownGapsSection data={detail({})} />);
     expect(container.innerHTML).toBe('');
   });
+
+  it.each(['TST-71', 'TST-82'])(
+    '%s canceled tickets do not promise that agents will settle open points',
+    (id) => {
+      render(
+        <KnownGapsSection
+          data={detail({ id, status: 'canceled', known_gaps: { gaps, open: 1, approved: null } })}
+        />,
+      );
+      expect(screen.getByRole('region', { name: 'Known gaps to shape' })).toBeTruthy();
+      expect(
+        screen.queryByText(
+          'The agents settle these before the release. If they need you, they ask a question.',
+        ),
+      ).toBeNull();
+    },
+  );
 });

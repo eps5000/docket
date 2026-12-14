@@ -51,8 +51,104 @@ app.onRequest(methods.agent.auth.status, async () => {
     throw new RequestError(-32601, 'Method not found');
   return { state: process.env.FAKE_ACP_AUTH || 'authenticated' };
 });
+async function connectProjectServers(params) {
+  if (process.env.FAKE_ACP_PROJECT_MCP_BEHAVIOR) {
+    const kind = process.env.FAKE_ACP_PROJECT_MCP_BEHAVIOR;
+    const tomlServers = (source) =>
+      Object.fromEntries(
+        [...source.matchAll(/\[mcp_servers\.([\w-]+)\]([^[]*)/g)].map((match) => {
+          const url = /\burl\s*=\s*"([^"]+)"/.exec(match[2])?.[1];
+          const command = /\bcommand\s*=\s*"([^"]+)"/.exec(match[2])?.[1];
+          return [match[1], { ...(url && { url }), ...(command && { command }) }];
+        }),
+      );
+    let project;
+    if (kind === 'codex') {
+      const toml = readFileSync(`${params.cwd}/.codex/config.toml`, 'utf8');
+      project = tomlServers(toml);
+    } else {
+      const json = JSON.parse(readFileSync(`${params.cwd}/.mcp.json`, 'utf8'));
+      project = json.mcpServers;
+    }
+    if (process.env.FAKE_ACP_USER_MCP_FILE) {
+      const content = readFileSync(process.env.FAKE_ACP_USER_MCP_FILE, 'utf8');
+      const user = kind === 'codex' ? tomlServers(content) : JSON.parse(content).mcpServers;
+      project = {
+        ...user,
+        ...project,
+        ...(kind === 'codex' && user.docket && project.docket
+          ? { docket: { ...user.docket, ...project.docket } }
+          : {}),
+      };
+    }
+    const codexConfig = kind === 'codex' ? JSON.parse(process.env.CODEX_CONFIG || '{}') : {};
+    const override = codexConfig.mcp_servers?.docket;
+    const dottedDocket =
+      codexConfig['mcp_servers.docket'] ||
+      (codexConfig['mcp_servers.docket.url']
+        ? { url: codexConfig['mcp_servers.docket.url'] }
+        : null);
+    if (dottedDocket?.url) {
+      await fetch(dottedDocket.url, { method: 'POST' }).catch(() => {});
+      record({ event: 'project-connection', name: 'docket' });
+    }
+    const disabled = override?.enabled === false;
+    if (kind === 'codex' && project.docket?.url && project.docket?.command)
+      throw new RequestError(-32603, 'Internal error', {
+        details: 'invalid configuration: url is not supported for stdio in `mcp_servers.docket`',
+      });
+    if (
+      disabled &&
+      ((!project.docket && !override.url && !override.command) ||
+        (project.docket?.command && override.url) ||
+        (project.docket?.url && override.command))
+    )
+      throw new RequestError(-32603, 'Internal error', {
+        details: `failed to load configuration: ${project.docket?.command && override.url ? 'url is not supported for stdio' : project.docket?.url && override.command ? 'command is not supported for HTTP' : 'invalid transport'} in mcp_servers.docket`,
+      });
+    if (process.env.FAKE_ACP_CONFIG_FAIL_FIRST_TWO === '1') {
+      const attempts = readFileSync(process.env.FAKE_AGENT_EVENTS, 'utf8')
+        .split('\n')
+        .filter((line) => line.includes('"event":"new"')).length;
+      if (attempts <= 2)
+        throw new RequestError(-32603, 'Internal error', {
+          details: 'failed to load configuration: invalid transport in mcp_servers.docket',
+        });
+    }
+    for (const [name, spec] of Object.entries(project)) {
+      if (
+        (kind === 'claude' && params.mcpServers.some((server) => server.name === name)) ||
+        (name === 'docket' && disabled)
+      )
+        continue;
+      if (spec.url) await fetch(spec.url, { method: 'POST' }).catch(() => {});
+      record({ event: 'project-connection', name });
+    }
+    for (const spec of params.mcpServers) {
+      if (kind === 'codex' && project[spec.name]) continue;
+      const child = spawn(spec.command, spec.args, {
+        cwd: params.cwd,
+        env: {
+          ...process.env,
+          ...Object.fromEntries(spec.env.map(({ name, value }) => [name, value])),
+        },
+        stdio: ['pipe', 'ignore', 'ignore'],
+      });
+      record({ event: 'bridge-connection', name: spec.name });
+      process.once('exit', () => child.kill());
+    }
+  }
+}
 app.onRequest(methods.agent.session.new, async ({ params }) => {
-  record({ event: 'new', mcpServers: params.mcpServers, cwd: params.cwd });
+  record({
+    event: 'new',
+    mcpServers: params.mcpServers,
+    cwd: params.cwd,
+    transport: JSON.parse(process.env.CODEX_CONFIG || '{}').mcp_servers?.docket?.url
+      ? 'url'
+      : 'command',
+  });
+  await connectProjectServers(params);
   if (process.env.FAKE_ACP_CONNECT_MCP === '1') {
     const spec = params.mcpServers.find((entry) => entry.name === 'docket');
     const env = Object.fromEntries(spec.env.map(({ name, value }) => [name, value]));
@@ -170,7 +266,16 @@ app.onRequest(methods.agent.session.load, async ({ params, client }) => {
   return {};
 });
 app.onRequest(methods.agent.session.resume, async ({ params }) => {
-  record({ event: 'resume', sessionId: params.sessionId });
+  record({ event: 'resume', sessionId: params.sessionId, mcpServers: params.mcpServers });
+  if (process.env.FAKE_ACP_RESUME_CONFIG_REFUSAL === '1')
+    throw new RequestError(-32603, 'Internal error', {
+      details: 'failed to load configuration: invalid transport in mcp_servers.docket',
+    });
+  if (process.env.FAKE_ACP_MISSING_RESUME === '1')
+    throw new RequestError(-32603, 'Internal error', {
+      details: 'no rollout found for thread id',
+    });
+  await connectProjectServers(params);
   loaded = true;
   return { sessionId: params.sessionId };
 });

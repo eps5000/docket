@@ -30,6 +30,34 @@ function item(title: string, type: 'Epic' | 'Task' = 'Task', epic?: string) {
 }
 
 describe('DKT-401 epic roll-up', () => {
+  it.each(['Stone', 'Moss'] as const)(
+    '%s open points belong to the owner only in Planning',
+    (name) => {
+      const parent = item(`${name} epic`, 'Epic');
+      const child = item(`${name} child`, 'Task', parent);
+      const loose = item(`${name} loose`, 'Task');
+      const raw = JSON.stringify({
+        gaps: [{ gap: `${name} point`, settled: null, approved: null }],
+        approved: null,
+      });
+      for (const id of [child, loose])
+        d.sql.prepare('UPDATE items SET known_gaps = ? WHERE id = ?').run(raw, id);
+      const needsBefore = d.services.views.needsYou(d.read(), { scope: 'TST' });
+      for (const status of ['planning', 'ready', 'progress', 'review', 'done'] as const) {
+        for (const id of [child, loose]) forceStatus(d, id, status);
+        const expected = status === 'planning' ? 1 : 0;
+        expect(d.services.views.itemDetail(d.read(), { id: parent }).rollup?.counts.known_gap).toBe(
+          expected,
+        );
+        expect(d.services.views.noEpic(d.read(), { key: 'TST' }).rollup.counts.known_gap).toBe(
+          expected,
+        );
+        expect(d.services.views.needsYou(d.read(), { scope: 'TST' }).for_you_now).toEqual(
+          needsBefore.for_you_now,
+        );
+      }
+    },
+  );
   it('uses the ticket action for each owner step, without inventing a Checklist action', () => {
     expect(ownerStepAction('TST-1', 'release_review', true)).toEqual({
       label: 'Open packet',
@@ -84,6 +112,7 @@ describe('DKT-401 epic roll-up', () => {
     const ask = item('Question ticket', 'Task', epic);
     const packet = item('Packet ticket', 'Task', epic);
     const gap = item('Gap ticket', 'Task', epic);
+    forceStatus(d, gap, 'planning');
     const step = item('Coming step ticket', 'Task', epic);
     const stale = item('Stale lead ticket', 'Task', epic);
     const blocked = item('Blocked ticket', 'Task', epic);

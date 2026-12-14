@@ -28,6 +28,9 @@ describe('epic ticket shared-changes rollup', () => {
       within(section as HTMLElement).getByRole('heading', { name: 'Shared changes' }),
     ).toBeTruthy();
     expect(section.textContent).toContain('model:Recipe · RCP-2, RCP-3');
+    expect(
+      screen.getByRole('link', { name: 'RCP-2' }).closest('li')?.classList.contains('md'),
+    ).toBe(true);
     expect(section.textContent).toContain('Undeclared tickets: 1 · RCP-4');
     expect(screen.getByRole('link', { name: 'RCP-4' }).getAttribute('href')).toBe('/items/RCP-4');
   });

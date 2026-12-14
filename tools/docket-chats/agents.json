@@ -13,6 +13,16 @@
     "command": "npx",
     "args": ["-y", "@agentclientprotocol/codex-acp@2.12.0"],
     "sign_in_args": ["cli", "login"],
+    "bridge_server_name": "docket_chats_bridge",
+    "config_env_json": {
+      "CODEX_CONFIG": {
+        "mcp_servers": { "docket": { "enabled": false, "url": "http://127.0.0.1:9/mcp" } }
+      }
+    },
+    "config_env_json_fallback": {
+      "CODEX_CONFIG": { "mcp_servers": { "docket": { "enabled": false, "command": "none" } } }
+    },
+    "config_env_json_replace": ["mcp_servers.docket"],
     "tested_node_min": "22.12.0"
   }
 ]

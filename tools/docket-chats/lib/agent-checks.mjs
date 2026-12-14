@@ -37,10 +37,20 @@ export function withPresetSignIn(agents, presets) {
         JSON.stringify(candidate.args || []) === JSON.stringify(agent.args || []),
     );
     if (!preset) return agent;
-    const withCost =
+    let withCost =
       preset.cost_resets_on_process_start === true
         ? { ...agent, cost_resets_on_process_start: true }
         : agent;
+    if (preset.bridge_server_name)
+      withCost = { ...withCost, bridge_server_name: preset.bridge_server_name };
+    if (preset.config_env_json) {
+      withCost = {
+        ...withCost,
+        config_env_json: preset.config_env_json,
+        config_env_json_fallback: preset.config_env_json_fallback,
+        config_env_json_replace: preset.config_env_json_replace,
+      };
+    }
     if (!signInStep(preset)) return withCost;
     const legacy = ['Run claude auth login in PowerShell.', 'Run codex login in PowerShell.'];
     if (withCost.sign_in && !legacy.includes(withCost.sign_in)) return withCost;
