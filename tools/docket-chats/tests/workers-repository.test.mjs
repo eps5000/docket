@@ -2,9 +2,10 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { mkdtemp, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, rename, rm, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { createHash, randomUUID } from 'node:crypto';
 import { createMachines } from '../lib/workers/machines.mjs';
 import { execGit, repositoryIdentity } from '../lib/worktree.mjs';
 
@@ -97,6 +98,18 @@ test('two projects use separate worktrees and keep the other repository clone', 
   const docket = await fixtureRepository(root, 'docket');
   const other = await fixtureRepository(root, 'other');
   const workersFolder = join(root, 'workers');
+  const cacheRoot = join(workersFolder, '.repositories');
+  await mkdir(cacheRoot, { recursive: true });
+  const hash = createHash('sha256')
+    .update(repositoryIdentity(other.origin))
+    .digest('hex')
+    .slice(0, 12);
+  const oldHalfClone = join(cacheRoot, `.clone-${hash}-${randomUUID()}`);
+  const recentHalfClone = join(cacheRoot, `.clone-${hash}-${randomUUID()}`);
+  await mkdir(oldHalfClone);
+  await mkdir(recentHalfClone);
+  const old = new Date(Date.now() - 2 * 86_400_000);
+  await utimes(oldHalfClone, old, old);
   const machine = createMachines({
     repository: docket.checkout,
     workersFolder,
@@ -123,6 +136,9 @@ test('two projects use separate worktrees and keep the other repository clone', 
     (name) => !name.startsWith('.'),
   );
   assert.equal(cache.length, 1);
+  const leftovers = await readdir(cacheRoot);
+  assert.equal(leftovers.includes(oldHalfClone.split(/[\\/]/).at(-1)), false);
+  assert.equal(leftovers.includes(recentHalfClone.split(/[\\/]/).at(-1)), true);
 });
 
 test('an origin branch is resumed in a new clone', async (t) => {
