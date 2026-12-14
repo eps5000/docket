@@ -10,6 +10,13 @@ import { delimiter, join, resolve } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { createLink, createSshAdapter } from '../lib/workers/ssh.mjs';
 
+const require = createRequire(import.meta.url);
+const wrapperFile = resolve('tools/docket-chats/lib/workers/remote-agent.cjs');
+const temporary = async (t, name) => {
+  const folder = await mkdtemp(join(tmpdir(), name));
+  t.after(() => rm(folder, { recursive: true, force: true }));
+  return folder;
+};
 const SECOND = 1000;
 const PONG = '{"docket_link":"pong"}\n';
 const EXITED = '{"docket_link":"exited"}\n';
@@ -123,36 +130,24 @@ test(
   'the wrapper stops an agent whose output nobody reads, and passes no link line of the agent',
   { skip: process.platform !== 'linux' && 'needs /proc' },
   async (t) => {
-    const folder = await mkdtemp(join(tmpdir(), 'docket-wrapper-'));
-    t.after(() => rm(folder, { recursive: true, force: true }));
+    const folder = await temporary(t, 'docket-wrapper-');
     const flood = `process.stdout.write('{"docket_link":"exited"}\\n');
       setInterval(() => process.stdout.write('x'.repeat(65535) + '\\n'), 1)`;
     const spec = { command: process.execPath, args: ['-e', flood], cwd: folder, watchdog_ms: 1500 };
     await writeFile(join(folder, 'agent.json'), JSON.stringify(spec));
-    const wrapper = spawn(
-      process.execPath,
-      [resolve('tools/docket-chats/lib/workers/remote-agent.cjs'), join(folder, 'agent.json')],
-      { env: { ...process.env, DOCKET_LAUNCH_ID: folder }, stdio: ['pipe', 'pipe', 'inherit'] },
-    );
+    const wrapper = spawn(process.execPath, [wrapperFile, join(folder, 'agent.json')], {
+      env: { ...process.env, DOCKET_LAUNCH_ID: folder },
+      stdio: ['pipe', 'pipe', 'inherit'],
+    });
     t.after(() => wrapper.kill('SIGKILL'));
     const [first] = await once(wrapper.stdout, 'data');
     wrapper.stdout.pause();
     assert.equal(first.toString('latin1', 0, 1), 'x');
-    const late = setTimeout(() => wrapper.kill('SIGKILL'), 10_000);
-    const [code, signal] = await once(wrapper, 'exit');
-    clearTimeout(late);
-    assert.deepEqual([code, signal], [1, null], 'it ended by itself');
+    const [code] = await once(wrapper, 'exit', { signal: AbortSignal.timeout(10_000) });
+    assert.equal(code, 1, 'it ended by itself');
     assert.equal((await readdir(join(folder, 'launches'))).length, 1);
   },
 );
-
-const require = createRequire(import.meta.url);
-const wrapperFile = resolve('tools/docket-chats/lib/workers/remote-agent.cjs');
-const temporary = async (t, name) => {
-  const folder = await mkdtemp(join(tmpdir(), name));
-  t.after(() => rm(folder, { recursive: true, force: true }));
-  return folder;
-};
 
 test(
   'a question that waited while the box was suspended does not keep the agent',
@@ -177,11 +172,8 @@ test(
     wrapper.stdin.write('{"docket_link":"ping"}\n');
     await once(wrapper.stdout, 'data');
     await writeFile(join(folder, 'passed'), '91');
-    const late = setTimeout(() => wrapper.kill('SIGKILL'), 10_000);
     wrapper.stdin.write('{"docket_link":"ping"}\n');
-    const [, killed] = await once(wrapper, 'exit');
-    clearTimeout(late);
-    assert.equal(killed, null, 'it ended by itself');
+    await once(wrapper, 'exit', { signal: AbortSignal.timeout(10_000) });
     assert.equal(said.split(PONG).length, 2, 'the late question got no answer');
   },
 );

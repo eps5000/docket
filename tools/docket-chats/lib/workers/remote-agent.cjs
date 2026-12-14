@@ -10,6 +10,8 @@ const { spawn } = require('node:child_process');
 
 // No KEY, SECRET or TOKEN in the name: agents hide such variables from their commands.
 const LAUNCH_ENV = 'DOCKET_LAUNCH_ID';
+// Codex may need a second try in one launch. Each wrapper marks what it started, and stops only that.
+const TRY_ENV = 'DOCKET_LAUNCH_TRY';
 const LINK = '{"docket_link":';
 const pause = (ms) => new Promise((done) => setTimeout(done, ms));
 const missing = (error) => error.code === 'ENOENT' || error.code === 'ESRCH';
@@ -66,8 +68,8 @@ function sshSession(one) {
   return !!parent && parent.name.startsWith('sshd') && parent.uids[0] === 0;
 }
 
-/** Every process of a launch, and those that could be one: hidden, ours and born since then. */
-function scanLaunch(launchId, since) {
+/** Every process with these marks, and those that could be one: hidden, ours and born since then. */
+function scanLaunch(marks, since) {
   const found = [];
   const unknown = [];
   for (const entry of fs.readdirSync('/proc')) {
@@ -83,20 +85,25 @@ function scanLaunch(launchId, since) {
     if (env === null) {
       if (one.born >= since && one.uids.includes(process.getuid()) && !sshSession(one))
         unknown.push(one);
-    } else if (env.split('\0').includes(`${LAUNCH_ENV}=${launchId}`)) found.push(one);
+      continue;
+    }
+    const variables = env.split('\0');
+    if (marks.every((mark) => variables.includes(mark))) found.push(one);
   }
   return { found, unknown };
 }
 
 /**
- * Stops every process of a launch. stopped is true only after two scans in a row without one:
- * a single scan can miss a child whose parent ends at that moment.
+ * Stops every process of a launch, or of one try. stopped is true only after two scans in a row
+ * without one: a single scan can miss a child whose parent ends at that moment.
  */
-async function stopLaunch(launchId, { since = Infinity, graceMs = 2000, limitMs = 10_000 } = {}) {
+async function stopLaunch(launchId, options = {}) {
+  const { tryId, since = Infinity, graceMs = 2000, limitMs = 10_000 } = options;
+  const marks = [`${LAUNCH_ENV}=${launchId}`, ...(tryId ? [`${TRY_ENV}=${tryId}`] : [])];
   const started = performance.now();
   const asked = new Map();
   for (let empty = 0; ; await pause(100)) {
-    const { found, unknown } = scanLaunch(launchId, since);
+    const { found, unknown } = scanLaunch(marks, since);
     const now = performance.now();
     for (const { pid, born } of found) {
       const id = `${pid}:${born}`;
@@ -196,6 +203,10 @@ async function finishLaunch({ folder, launchId, generation, take, graceMs, limit
   return { stopped, ...(stopped && take ? copiesOf({ folder, launchId }) : { tagged: false }) };
 }
 
+/** What Git leaves in a worktree's folder during a rebase, merge, cherry-pick or revert. */
+const UNFINISHED =
+  /^(rebase-merge|rebase-apply|MERGE_HEAD|MERGE_AUTOSTASH|CHERRY_PICK_HEAD|REVERT_HEAD|sequencer)$/;
+
 /** Whether all work in the box's clone is on origin. Only after finishLaunch, with the copies saved. */
 async function workState({ folder, launchId, gitTimeoutMs }, execGit) {
   // This PC has the valid copy now. A late call leaves the copy of a newer launch alone.
@@ -243,6 +254,16 @@ async function workState({ folder, launchId, gitTimeoutMs }, execGit) {
     throw new Error('Incomplete list of worktrees');
   for (const tree of trees) {
     if ('prunable' in tree) return no('worktree_missing'); // Deleted or moved: nobody can tell.
+    // Such an operation can hold changes that no branch, stash or status shows.
+    const gitDir = await git(tree.worktree, 'rev-parse', '--absolute-git-dir');
+    const inGitDir = fs.readdirSync(gitDir);
+    if (inGitDir.some((name) => UNFINISHED.test(name))) return no('unfinished');
+    // A submodule that was fetched is a repository of its own, also after it was put away.
+    const unused = await git(tree.worktree, 'submodule', 'status').then(
+      (list) => list.split('\n').every((line) => !line || line.startsWith('-')),
+      () => false, // It also fails for a repository that was added without being a submodule.
+    );
+    if (!unused || inGitDir.includes('modules')) return no('submodule');
     const status = [
       'status',
       '--porcelain',
@@ -300,6 +321,7 @@ async function run(configPath) {
   const launchId = process.env[LAUNCH_ENV];
   // Without its settings the launch is over: an SSH machine's private folder is removed then.
   if (!spec || !launchId || !openLaunch(path.dirname(configPath), launchId)) process.exit(3);
+  const tryId = randomUUID();
   const limit = spec.watchdog_ms || 90_000;
   const clocks = () => [Date.now(), performance.now()];
   let heard = clocks();
@@ -307,7 +329,7 @@ async function run(configPath) {
   const silent = () => clocks().some((now, i) => now - heard[i] >= limit);
   const child = spawn(spec.command, spec.args, {
     cwd: spec.cwd,
-    env: { ...process.env, ...spec.env, [LAUNCH_ENV]: launchId },
+    env: { ...process.env, ...spec.env, [LAUNCH_ENV]: launchId, [TRY_ENV]: tryId },
     stdio: ['pipe', 'pipe', 'ignore'],
     shell: false,
     detached: process.platform !== 'win32',
@@ -328,7 +350,7 @@ async function run(configPath) {
     if (child.pid) {
       signalGroup('SIGTERM');
       // Without /proc only the agent's own process group can be stopped.
-      await stopLaunch(launchId).catch(() => pause(2000));
+      await stopLaunch(launchId, { tryId }).catch(() => pause(2000));
       signalGroup('SIGKILL');
     }
     process.exit(child.exitCode ?? 1);

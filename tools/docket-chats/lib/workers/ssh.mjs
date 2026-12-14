@@ -1,12 +1,13 @@
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { mkdir, open, readFile, readdir, rename, rm } from 'node:fs/promises';
+import { mkdir, open, readFile, readdir, rm } from 'node:fs/promises';
 import { PassThrough } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import { dirname, join, posix, win32 } from 'node:path';
 import { once } from 'node:events';
 import { startAgent } from '../acp-client.mjs';
 import { execGit } from '../worktree.mjs';
+import { renameHeld } from './box-record.mjs';
 import { createGateway } from './gateway.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -67,30 +68,47 @@ function sshArgs(config, machine, command, reverse) {
   ];
 }
 
-function remoteCommand(config, machine, source, payload = {}, timeout = 30_000) {
+/** The remote script ends with this line and its exit code. Without it an answer isn't complete. */
+const END = /\n#docket-end:(\d+)\n$/;
+
+/**
+ * Runs a script on the machine. Its end is the line above, not the end of ssh: a program on either
+ * side that keeps the output open can hold ssh or its pipes back for as long as it likes.
+ */
+function remoteCommand(config, machine, source, payload = {}, timeout) {
   const args = sshArgs(config, machine, 'node -');
-  const input = `const payload=JSON.parse(Buffer.from('${Buffer.from(JSON.stringify(payload)).toString('base64')}','base64'));\n(async()=>{${source}\n})().catch(()=>{process.exitCode=1});\n`;
+  const input = `const payload=JSON.parse(Buffer.from('${Buffer.from(JSON.stringify(payload)).toString('base64')}','base64'));\nprocess.once('beforeExit',(code)=>process.stdout.write('\\n#docket-end:'+code+'\\n'));\n(async()=>{${source}\n})().catch(()=>{process.exitCode=1});\n`;
   return new Promise((resolve, reject) => {
-    const child = spawn('ssh', args, { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
+    const child = spawn('ssh', args, { stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true });
     let stdout = '';
-    const timer = setTimeout(() => child.kill(), timeout);
-    child.stdout.on('data', (chunk) => {
-      stdout += chunk;
-      if (stdout.length > 65_536) child.kill();
-    });
-    child.stderr.resume();
-    child.once('error', reject);
-    child.once('exit', (code) => {
+    let settled = false;
+    const settle = (exitCode) => {
+      if (settled) return;
+      settled = true;
       clearTimeout(timer);
-      if (code === 0) resolve(stdout.trim());
-      else
-        reject(
-          Object.assign(new Error('SSH machine command failed'), {
-            code: code === 255 || code === null ? 'ssh_unavailable' : 'remote_command_failed',
-            remoteOutput: stdout.trim(),
-          }),
-        );
+      child.stdout.destroy();
+      // ssh normally ends by itself now.
+      setTimeout(() => child.kill(), 1000).unref();
+      const end = END.exec(stdout);
+      const output = (end ? stdout.slice(0, end.index) : stdout).trim();
+      if (end?.[1] === '0') return resolve(output);
+      const lost = !end && (exitCode === 255 || exitCode === null);
+      reject(
+        Object.assign(new Error('SSH machine command failed'), {
+          code: lost ? 'ssh_unavailable' : 'remote_command_failed',
+          remoteOutput: output,
+        }),
+      );
+    };
+    const timer = setTimeout(() => settle(null), timeout || config.commandTimeoutMs || 30_000);
+    child.stdout.setEncoding('utf8').on('data', (chunk) => {
+      stdout += chunk;
+      if (END.test(stdout.slice(-40)) || stdout.length > 65_536) settle(null);
     });
+    child.once('error', () => settle(null));
+    child.once('close', settle);
+    // Output can still come after ssh ended, but not for long.
+    child.once('exit', (code) => setTimeout(() => settle(code), 1000).unref());
     child.stdin.on('error', () => {});
     child.stdin.end(input);
   });
@@ -229,8 +247,11 @@ export function createLink({ launchId, onLink = () => {}, pingMs = 10_000, lostM
     wire(child) {
       const stdout = new PassThrough();
       let over = false;
-      let heardAt = Date.now();
-      let askedAt = -Infinity;
+      // Either clock may say that the time is over: one stands still in sleep, one can be set back.
+      const clocks = () => [Date.now(), performance.now()];
+      const passed = (since, ms) => clocks().some((now, i) => now - since[i] >= ms);
+      let heardAt = clocks();
+      let askedAt = [-Infinity, -Infinity];
       let rest = '';
       const end = (state) => {
         if (over) return;
@@ -239,9 +260,9 @@ export function createLink({ launchId, onLink = () => {}, pingMs = 10_000, lostM
         if (state) report(state);
       };
       const beat = () => {
-        if (Date.now() - heardAt >= lostMs) return end('link_lost');
-        if (Date.now() - askedAt < pingMs) return;
-        askedAt = Date.now();
+        if (passed(heardAt, lostMs)) return end('link_lost');
+        if (!passed(askedAt, pingMs)) return;
+        askedAt = clocks();
         child.stdin.write('{"docket_link":"ping"}\n');
       };
       const timer = setInterval(beat, Math.min(1000, pingMs / 2));
@@ -254,9 +275,9 @@ export function createLink({ launchId, onLink = () => {}, pingMs = 10_000, lostM
           if (!line.startsWith('{"docket_link":')) stdout.write(line + '\n');
           else if (line === '{"docket_link":"exited"}') end('ended');
           else if (over) continue;
-          else if (Date.now() - heardAt >= lostMs) end('link_lost');
+          else if (passed(heardAt, lostMs)) end('link_lost');
           else {
-            heardAt = Date.now();
+            heardAt = clocks();
             report('heard');
           }
         }
@@ -297,7 +318,7 @@ function runCopies(config, dispatch) {
       } finally {
         await handle.close();
       }
-      await rename(temporary, file);
+      await renameHeld(temporary, file);
     } catch {
       await rm(temporary, { force: true }).catch(() => {});
       throw new Error('This PC could not save the run');
@@ -910,7 +931,7 @@ export function createSshAdapter(config) {
         try {
           facts.run_id = (await copies.settle(record, launch, box)).run_id;
         } catch {
-          return { result: 'done', reason: 'credential_not_saved' };
+          return { result: 'unclear', reason: 'credential_not_saved' };
         }
       });
       if (early) return { ...early, ...facts };

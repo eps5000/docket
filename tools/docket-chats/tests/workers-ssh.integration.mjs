@@ -1431,10 +1431,7 @@ test('a launch on a cloud box', { concurrency: 10, timeout: 120_000 }, async (t)
         assert.equal(answer.result, clean === 'unclear' ? 'unclear' : 'done');
         if (typeof clean === 'string' && clean !== 'unclear') assert.equal(answer.reason, clean);
         assert.equal(
-          await on(({ fs }, a) => fs.existsSync(`${a.cwd}/../ran-${a.id}`), {
-            ...x,
-            id: dispatch.id,
-          }),
+          await on(({ fs }, file) => fs.existsSync(file), `${x.cwd}/../ran-${dispatch.id}`),
           false,
           'no program of the worker ran',
         );
@@ -1553,29 +1550,26 @@ test('a launch on a cloud box', { concurrency: 10, timeout: 120_000 }, async (t)
     async () => {
       const x = await box('worker');
       await on(
-        ({ fs }, a) => {
+        ({ fs, sh }, a) => {
           fs.writeFileSync(`${a.folder}/agent.json`, JSON.stringify(a.spec));
+          fs.copyFileSync(a.file, `${a.folder}/remote-agent.cjs`);
           fs.writeFileSync(`${a.folder}/passed`, '0');
           const passed = `Number(require('fs').readFileSync('${a.folder}/passed'))`;
           const clock = `const now=Date.now;Date.now=()=>now()+1000*${passed};`;
           fs.writeFileSync(`${a.folder}/clock.cjs`, clock);
+          sh(`chown -R worker ${a.folder}`);
         },
-        { ...x, spec: { command: 'sleep', args: ['600'], cwd: x.cwd } },
+        {
+          ...x,
+          spec: { command: 'sleep', args: ['600'], cwd: x.cwd },
+          file: '/repo/tools/docket-chats/lib/workers/remote-agent.cjs',
+        },
       );
       const env = `DOCKET_LAUNCH_ID=${x.launchId} NODE_OPTIONS=--require=${x.folder}/clock.cjs`;
-      await x.on(
-        ({ fs, sh }, a) =>
-          fs.writeFileSync(`${a.folder}/remote-agent.cjs`, fs.readFileSync(a.file)) ||
-          sh(`chown -R worker ${a.folder}`),
-        { ...x, file: '/repo/tools/docket-chats/lib/workers/remote-agent.cjs' },
-      );
       const command = `env ${env} node ${x.folder}/remote-agent.cjs ${x.folder}/agent.json`;
       const link = spawn('ssh', ['-F', host.config, '-T', x.machine.config.target, command]);
       const pass = (seconds) =>
-        on(({ fs }, a) => fs.writeFileSync(`${a.folder}/passed`, a.seconds), {
-          ...x,
-          seconds: String(seconds),
-        });
+        on(({ sh }, text) => sh(text), `echo ${seconds} > ${x.folder}/passed`);
       await until(async () => (await x.pids()) === 2, 'the agent');
       await pass(85);
       await new Promise((done) => setTimeout(done, 2000));
@@ -1617,12 +1611,10 @@ test('a launch on a cloud box', { concurrency: 10, timeout: 120_000 }, async (t)
       await other.start();
       assert.equal((await other.finish()).clean, true);
       await on(({ fs }, a) => {
-        const file = fs.readdirSync(`${a.folder}/launches`).find((one) => /started/.test(one));
-        const trace = JSON.parse(fs.readFileSync(`${a.folder}/launches/${file}`));
-        fs.writeFileSync(
-          `${a.folder}/launches/${file}`,
-          JSON.stringify({ ...trace, boot_id: 'the-boot-before' }),
-        );
+        const name = fs.readdirSync(`${a.folder}/launches`).find((one) => /started/.test(one));
+        const file = `${a.folder}/launches/${name}`;
+        const trace = JSON.parse(fs.readFileSync(file));
+        fs.writeFileSync(file, JSON.stringify({ ...trace, boot_id: 'the-boot-before' }));
       }, x);
       assert.equal((await x.finish()).clean, true, 'nothing outlives a restart');
       await on(({ sh }) => sh('kill -9 $(pidof ssh-agent)'));
