@@ -265,6 +265,7 @@ export interface TicketFactSnapshot {
   pr_fact_source: PrFactSource;
   open_pr?: string;
   owner_waits: number;
+  unplaced_review_count: number;
   problems: number;
   blocker_id?: string;
   blocker_snapshot?: TicketFactSnapshot;
@@ -313,7 +314,11 @@ export function pageTicketFacts(
         AND (h.state IN ('declared', 'ready') OR
           (i.status != 'done' AND h.state = 'deferred' AND h.follow_up_item_id IS NULL
             AND NOT EXISTS (SELECT 1 FROM review_item_transfers t WHERE t.source_hr_item_id = h.id))))
-        AS no_undecided_review
+        AS no_undecided_review,
+      (SELECT count(*) FROM hr_items h WHERE h.item_id = i.id AND h.state = 'deferred'
+        AND h.follow_up_item_id IS NULL AND NOT EXISTS
+          (SELECT 1 FROM review_item_transfers t WHERE t.source_hr_item_id = h.id))
+        AS unplaced_review_count
     FROM items i
     LEFT JOIN workflow_event_summary s ON s.item_id = i.id
     WHERE i.id IN (SELECT value FROM json_each(?)) AND i.type NOT IN ('Epic', 'Release')
@@ -349,6 +354,7 @@ export function pageTicketFacts(
     has_checks: number;
     checks_evidenced: number;
     no_undecided_review: number;
+    unplaced_review_count: number;
   })[];
   const bugChecks = new Map<string, RegressionCheck[]>();
   const gatedBugs = rows
@@ -703,6 +709,7 @@ export function pageTicketFacts(
       pr_fact_source: pr.source,
       open_pr: pr.openIdentity,
       owner_waits: row.owner_waits,
+      unplaced_review_count: row.unplaced_review_count,
       problems: 0,
       ...(blockerId ? { blocker_id: blockerId } : {}),
       ...(row.lead_state === 'parked'
@@ -999,7 +1006,7 @@ export function computeFacts(db: Db, itemId: string, now: string, opts: FactOpti
     if (opts.last_build_close) opts.last_build_close.value = lastBuildAt;
     if (opts.review_history) opts.review_history.value = releaseBoundary.review_history;
     facts.checkpoint_named = releaseBoundary.has_hr;
-    const reviewItems = db.sqlite.prepare(`
+    const reviewItems = !releaseBoundary.has_hr ? [] : db.sqlite.prepare(`
       SELECT h.state, h.follow_up_item_id, p.created_at AS reviewed_at,
         t.id AS transfer_id
       FROM hr_items h

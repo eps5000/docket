@@ -623,7 +623,7 @@ describe('DKT-262 promotion', () => {
 
   it.each([
     [{ kind: 'changes', into: 'bug', note: 'Fix the release defect' }],
-    [{ kind: 'defer', follow: 'none' }],
+    [{ kind: 'defer', move: { reason: 'Later release check', destination: { create_ticket: true } } }],
   ])('does not emit acceptance for a finding or defer', async (verdict) => {
     const { epic, reviewId } = await fixture();
     expect(

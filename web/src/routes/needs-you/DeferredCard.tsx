@@ -7,8 +7,8 @@ import { paths } from '../../lib/paths';
 export const LOWER_CARD_ROWS = 3;
 
 /**
- * Deferred, not verified · N (UI_SPEC §6.1): item + review text + the test
- * ticket, or "No follow-up ticket" with *Create test ticket* (US3).
+ * Deferred, not verified · N (UI_SPEC §6.1): item, review text and its named
+ * home, or a link to place an older bare deferral.
  */
 export function DeferredCard({ rows }: { rows: readonly DeferredRow[] }) {
   return (
@@ -45,7 +45,7 @@ export function DeferredCard({ rows }: { rows: readonly DeferredRow[] }) {
                   'Needs a home for later work'
                 )}
               </div>
-              {!r.follow_up && <Link to={paths.item(r.item_id)}>Move to later work on {r.item_id}</Link>}
+              {!r.follow_up && <Link to={paths.item(r.item_id, 'checklist')}>Move to later work on {r.item_id}</Link>}
             </div>
           </div>
         ))

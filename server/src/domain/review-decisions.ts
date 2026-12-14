@@ -808,8 +808,6 @@ export function createReviewDecisionsService(deps: ServiceDeps): ReviewDecisions
         throw new ToolError('conflict', `${h.id} is already at ${prior.destination_item_id}; choose a new home.`);
       if (!prior && h.follow_up_item_id)
         throw new ToolError('conflict', `${h.id} already has named later work. Reload to see it.`);
-      if (parent.status === 'done' && !prior)
-        throw new ToolError('conflict', `${parent.id} is already Done; its old review remains historical.`);
       const last = parseLastDecision(h.last_decision);
       const round = last?.round ?? 0;
       const j = new Journal(w);

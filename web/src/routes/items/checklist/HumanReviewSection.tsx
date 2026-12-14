@@ -83,7 +83,7 @@ export function HumanReviewSection({ kind, data }: { kind: ItemKind; data: ItemD
     >
       {hrs.map((h) => (
         <HumanReviewRow key={h.id} itemId={item.id} project={item.project}
-          open={open} hr={h} onChanged={refresh} />
+          hr={h} onChanged={refresh} />
       ))}
       {note && <div className="src">{note}</div>}
       {open && (
@@ -104,13 +104,11 @@ export function HumanReviewSection({ kind, data }: { kind: ItemKind; data: ItemD
 function HumanReviewRow({
   itemId,
   project,
-  open,
   hr,
   onChanged,
 }: {
   itemId: string;
   project: string;
-  open: boolean;
   hr: HumanReviewItem;
   onChanged: () => Promise<void>;
 }) {
@@ -233,7 +231,7 @@ function HumanReviewRow({
           From <Link to={paths.item(source.item_id)} className="mono">{source.item_id}</Link>
           {' '}· {source.reason}
         </div>)}
-        {hr.state === 'deferred' && (hr.moved_to || (!hr.follow_up_item_id && open)) && <>
+        {hr.state === 'deferred' && (hr.moved_to || !hr.follow_up_item_id) && <>
           {!hr.moved_to && <div className="src">Needs a home · deferred earlier without later work</div>}
           {hr.move_proposal && !hr.moved_to && <div className="src">
             {hr.move_proposal.proposed_by} proposes {hr.move_proposal.destination_item_id}: {hr.move_proposal.reason}. You can confirm or change it.

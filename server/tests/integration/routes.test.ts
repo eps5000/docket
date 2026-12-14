@@ -1087,6 +1087,13 @@ describe.each(ROUTE_IDS)('%s', (id) => {
         record(id, 'valid', '400 (implemented: no release reported)');
         return;
       }
+      if (id === 'deferred.followUp') {
+        expect(res.status, label).toBe(400);
+        expect((await errorOf(res)).code).toBe('validation');
+        record(id, 'exists', 'yes');
+        record(id, 'valid', '400 (bare follow-up or no deferred item)');
+        return;
+      }
       if (id === 'chats.saveSettings') {
         expect([400, 404], label).toContain(res.status);
         if (res.status === 400) expect((await errorOf(res)).message).toContain('working');

@@ -334,7 +334,7 @@ const INPUTS: Record<string, [string[], string[]]> = {
   declare_human_review: [['id', 'items'], []],
   update_human_review: [
     ['id', 'hr_item_id', 'expected_version'],
-    ['text', 'remove', 'move_to_check'],
+    ['text', 'remove', 'move_to_check', 'propose_later_work'],
   ],
   add_note: [
     ['id', 'text'],

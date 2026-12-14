@@ -936,12 +936,12 @@ For `set_checks` and `update_check`, skipping an `after_review` check requires a
 For a Bug, name the regression test in acceptance criteria and publish a matching check with `set_checks` before Ready and update it to `pass` with the RED/GREEN commit evidence before Done (DKT-328). The existing `known_gaps` field carries the owner-approved no-test exception.
 
 #### `declare_human_review`
-**Description:** "Declare what the owner must verify by hand before the item can close, one plain instruction each, early. For one PR across an epic, declare on the epic. Details: docket-review-packet."
+**Description:** "Declare each manual owner check early. For one PR across an epic, declare on the epic. Details: docket-review-packet."
 - **Input:** `id`, `items: string[]` (1–10, each ≤ 500).
 - **Output:** `{ human_review: HumanReviewItem[] }`.
 
 #### `update_human_review`
-**Description:** "Edit/remove your review item, propose an agent check, or suggest a home for an earlier deferral (propose_later_work). Open packets and protected items are locked."
+**Description:** "Edit your review item, propose an agent check, or suggest a home for an old deferral. Open packets and protected items are locked."
 - **Input:** `id`, `hr_item_id`, `expected_version`, and one of `text?`, `remove?: true`, `move_to_check?: { check, reason }`, or `propose_later_work?: { reason, destination_item_id }` (reason ≤ 500; DKT-549).
 - **Output:** `{ human_review: HumanReviewItem[], review_move? }`. `review_move: { id, hr_item_id, state }` is the pending move `move_to_check` filed.
 - **`move_to_check`** (DKT-60 FR-107; §5.17): proposes moving the item to the agent check `check`, for the owner to approve on Needs you. Approval removes the item and adds the check as a pending agent check, as the owner, in one undoable write. Refused for a Release's accept item.
@@ -973,7 +973,7 @@ For a Bug, name the regression test in acceptance criteria and publish a matchin
 - **Output:** `{ artifact }`.
 
 #### `report_commit`
-**Description:** "Report every commit for its item, and set pushed true once it is on the remote. A packet built from an older commit is marked out of date. clean: triage verified the lead worktree."
+**Description:** "Record each commit and whether pushed. Older packet commits become stale; clean confirms worktree triage."
 - **Input:** `id`, `sha` (7–40 hex), `branch?`, `message?` (first line, ≤ 200), `pr_url?`, `pushed?: boolean = false` (true once the commit is on the remote; it updates the run's `pushed_sha`), `clean?` (DKT-158: a triage agent verified the ticket's worktree clean with this commit pushed as its head; needs your own `run_id`, `pushed: true` and `branch`, which must be the lead's branch (its workspace record, else the branch its claim named; with neither, it's refused), else `validation`. It sets the item's lead run's workspace `head_sha`, `pushed_sha`, `branch`, `dirty: false` and `clean_verified_at`, for a retried takeover).
 - **Output:** `{ recorded: true, stale_packets: [{ item_id, packet_id, round }] }`.
 - **Note:** Reporting the same SHA for the same item again is a no-op.
@@ -981,7 +981,7 @@ For a Bug, name the regression test in acceptance criteria and publish a matchin
 ### 5.7 Review and the owner
 
 #### `submit_packet`
-**Description:** "Hand finished work to the owner for review once built, checked and every commit reported, with changed_files and branch. The owner must verify without asking you. No code: built_from_documents. Details: docket-review-packet."
+**Description:** "Send finished, checked work with its branch, changed_files and commit to the owner. No code: built_from_documents. Details: docket-review-packet."
 - **Input:**
   - `id`, `built_from_commit` (recorded with `report_commit` if not already) or `built_from_documents: [{ name, version }]` (DKT-60 FR-115, §5.17: document versions on the item, for a Design or Exploration ticket or a Release ticket or epic release whose epic changed no code), `estimate` (for example `"10 min"`);
   - `hr_item_ids?` (defaults to every declared item; a moved item stays decided and is never added automatically after Build changes);
@@ -1004,7 +1004,7 @@ For a Bug, name the regression test in acceptance criteria and publish a matchin
   - When an epic Build ticket closes after an open round was sent and Build is finished again, the producer's `submit_packet` atomically withdraws that round with reason `replaced` and sends the next round. The new round says which one it replaces. The owner need not withdraw the old round; a decision on it made first still stands. Checks marked `after_review` may remain open until the owner accepts.
 
 #### `get_review`
-**Description:** "Read the owner's review decisions, round by round. 'changes' notes became steps or Bugs (result_ref); approved items stay approved; deferred items aren't verified."
+**Description:** "Read owner decisions by round. 'changes' became steps or Bugs (result_ref); moved items are not verified."
 - **Input:** `id`.
 - **Output:** `{ rounds: [{ packet_id, round, state, stale, built_from_commit, submitted_at, decided_at, items: [{ hr_item_id, text, decision: { kind, note, into, follow, result_ref }|null }] }] }`.
 

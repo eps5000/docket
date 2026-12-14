@@ -553,9 +553,10 @@ describe('DKT-247 workflow facts', () => {
     checkpoint(ticket);
     const before = facts(ticket);
     decision(ticket, 'approve');
+    sql().prepare("UPDATE hr_items SET state = 'approved' WHERE id = ?").run(`hr_${ticket}`);
     const after = facts(ticket);
     expect(after.checkpoint_decided).toBe(true);
-    expect(flips(before, after)).toEqual(['checkpoint_decided']);
+    expect(flips(before, after)).toEqual(['no_undecided_human_review', 'checkpoint_decided']);
   });
 
   it('flips owner_accepted after the owner approves the release packet', async () => {

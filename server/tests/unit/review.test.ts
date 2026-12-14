@@ -858,6 +858,20 @@ describe('undo restores everything', () => {
 });
 
 describe('place a historical deferred item', () => {
+  it('allows voluntary placement on a Done source without reopening it', () => {
+    const { t, hr } = handedOff([TWO[0]!]);
+    decide(d, t.id, 1, [{ hr_item_id: hr[0]!.id, kind: 'approve' }]);
+    d.sql.prepare("UPDATE hr_items SET state='deferred', follow_up_item_id=NULL WHERE id=?")
+      .run(hr[0]!.id);
+    d.sql.prepare("UPDATE review_decisions SET kind='defer',follow='none' WHERE hr_item_id=?")
+      .run(hr[0]!.id);
+    const target = newTicket(d);
+    owner(d, (w, s) => s.reviewDecisions.createFollowUp(w, { hr_item_id: hr[0]!.id,
+      move: { reason: 'Later coverage', destination: { item_id: target.id } } }));
+    expect(statusOf(d, t.id).status).toBe('done');
+    expect(hrOf(d, t.id)[0]!.follow_up_item_id).toBe(target.id);
+  });
+
   it('requires a new home before a moved destination can be canceled or archived', () => {
     const { t, hr } = handedOff([TWO[0]!]);
     const first = newTicket(d);
