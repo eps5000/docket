@@ -268,7 +268,7 @@
   font-size: 13px;
 }
 .tl .chat-record-main {
-  display: block;
+  display: inline;
 }
 .tl .chat-record-label {
   color: var(--ink-2);

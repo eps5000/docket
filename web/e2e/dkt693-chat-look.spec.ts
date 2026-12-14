@@ -121,9 +121,7 @@ test('epic chat widths, themes, recovery states, and Advisor match the conversat
         'agent1',
         'agent',
         'text',
-        'I reviewed the current work and found two constraints.\nThe first needs a short experiment.\n\nThe second is already settled in the project rules. '.repeat(
-          4,
-        ),
+        'I reviewed the current work and found two constraints. The first needs a short experiment.\n\nThe second is already settled in the project rules.',
         11,
         'ct_1',
       ),
@@ -392,6 +390,8 @@ test('epic chat widths, themes, recovery states, and Advisor match the conversat
   if (process.env.DKT693_CAPTURE === '1')
     await page.screenshot({ path: `${pictures}/state-messy-top.png` });
   await page.locator('.chat-turn-work').first().locator('summary').click();
+  await expect(page.getByText('Docket: get_context')).toBeInViewport();
+  await expect(page.getByText('Docket: get_item')).toBeInViewport();
   if (process.env.DKT693_CAPTURE === '1')
     await page.screenshot({ path: `${pictures}/state-messy-work-open.png` });
   await page.getByRole('button', { name: 'Full width' }).click();
