@@ -237,7 +237,7 @@ export function EpicHeader({
           <div className="grow" style={{ minWidth: 0 }}>
             <div className="row wrap">
               <span className="mono muted">{id}</span>
-              {item && <TypeBadge type="Epic" />}
+              <TypeBadge type="Epic" />
             </div>
             <div style={{ marginTop: 4 }}>
               {item ? (
@@ -298,6 +298,7 @@ export function EpicHeader({
                     counts={progressCounts}
                     label={`${done} of ${children.length} tickets done`}
                     mini
+                    doneOnly
                   />
                 </span>
               )}
@@ -333,25 +334,27 @@ export function EpicHeader({
         )}
         <div style={{ marginTop: 10 }}>
           {loadError ? (
-            <section
-              className="epic-headline-strip"
-              data-verdict="stuck"
-              role="alert"
-              aria-label="Where this epic stands"
-            >
-              <Chip kind="bad" icon="warning" className="epic-headline-verdict">
-                No connection
-              </Chip>
-              <div className="epic-headline-copy">
-                <div className="epic-headline-sentence">Couldn't load this epic.</div>
-                {data && (
-                  <div className="epic-headline-detail">
-                    Docket isn’t answering. What you see below may be old.
-                  </div>
-                )}
-              </div>
-              <Button onClick={onRetry}>Try again</Button>
-            </section>
+            <div className="epic-headline epic-headline-page">
+              <section
+                className="epic-headline-strip"
+                data-verdict="stuck"
+                role="alert"
+                aria-label="Where this epic stands"
+              >
+                <Chip kind="bad" icon="warning" className="epic-headline-verdict">
+                  No connection
+                </Chip>
+                <div className="epic-headline-copy">
+                  <div className="epic-headline-sentence">Couldn't load this epic.</div>
+                  {data && (
+                    <div className="epic-headline-detail">
+                      Docket isn’t answering. What you see below may be old.
+                    </div>
+                  )}
+                </div>
+                <Button onClick={onRetry}>Try again</Button>
+              </section>
+            </div>
           ) : visibleHeadline ? (
             <EpicHeadline
               size="page"

@@ -44,7 +44,10 @@ const verdictStyle: Record<
 };
 
 function Verdict({ headline, compact = false }: { headline: EpicListHeadline; compact?: boolean }) {
-  const style = verdictStyle[headline.verdict];
+  const style =
+    'state' in headline && headline.state === 'canceled'
+      ? { icon: 'stale' as const, tone: 'neutral' as const }
+      : verdictStyle[headline.verdict];
   if (compact)
     return (
       <span className={`epic-headline-verdict epic-headline-verdict-${style.tone}`}>
@@ -53,7 +56,11 @@ function Verdict({ headline, compact = false }: { headline: EpicListHeadline; co
       </span>
     );
   return (
-    <Chip kind={style.tone} icon={style.icon} className="epic-headline-verdict">
+    <Chip
+      kind={style.tone}
+      icon={style.icon}
+      className={`epic-headline-verdict epic-headline-verdict-${style.tone}`}
+    >
       {headline.verdict_word}
     </Chip>
   );
@@ -261,7 +268,9 @@ export function EpicHeadline({
     >
       <section
         className="epic-headline-strip"
-        data-verdict={headline.verdict}
+        data-verdict={
+          'state' in headline && headline.state === 'canceled' ? 'canceled' : headline.verdict
+        }
         aria-label="Where this epic stands"
       >
         <Verdict headline={headline} />

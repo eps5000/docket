@@ -27,17 +27,22 @@ export function StatusBar({
   counts,
   label,
   mini = false,
+  doneOnly = false,
 }: {
   counts: Partial<Record<StatusBarSegment, number>>;
   label: string;
   mini?: boolean;
+  /** Show only the done segment; the track remains neutral for unfinished work. */
+  doneOnly?: boolean;
 }) {
   const total = STATUS_BAR_ORDER.reduce((n, s) => n + (counts[s] ?? 0), 0);
   return (
     <span className={mini ? 'pbar mini' : 'pbar'} role="img" aria-label={label}>
-      {STATUS_BAR_ORDER.filter((s) => (counts[s] ?? 0) > 0).map((s) => (
-        <i key={s} className={`sb-${s}`} style={{ width: `${(counts[s]! / total) * 100}%` }} />
-      ))}
+      {STATUS_BAR_ORDER.filter((s) => (counts[s] ?? 0) > 0 && (!doneOnly || s === 'done')).map(
+        (s) => (
+          <i key={s} className={`sb-${s}`} style={{ width: `${(counts[s]! / total) * 100}%` }} />
+        ),
+      )}
     </span>
   );
 }

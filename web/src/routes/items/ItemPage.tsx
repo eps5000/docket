@@ -274,7 +274,7 @@ export function ItemPage() {
           ) : undefined
         }
       >
-        {query.isError && !data && !(kind === 'epic' && connectionError) ? (
+        {query.isError && !(kind === 'epic' && connectionError) ? (
           <ErrorState error={query.error} onRetry={() => void query.refetch()} />
         ) : data ? (
           <TabBody tab={tab} kind={kind} data={data} />

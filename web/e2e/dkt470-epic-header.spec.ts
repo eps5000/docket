@@ -123,6 +123,11 @@ test('a known epic has one connection strip while loading and after failure', as
     if (captureDir) await page.screenshot({ path: `${captureDir}/loading-${theme}.png` });
     await expect(header.getByRole('alert')).toContainText('No connection');
     await expect(header.getByRole('alert')).toContainText("Couldn't load this epic.");
+    await expect(header.locator('.type.t-epic')).toContainText('Epic');
+    const sentenceWeight = await header
+      .locator('.epic-headline-sentence')
+      .evaluate((element) => Number(getComputedStyle(element).fontWeight));
+    expect(sentenceWeight).toBeGreaterThanOrEqual(600);
     await expect(header).not.toContainText('What you see below may be old.');
     await expect(page.locator('.errstate')).toHaveCount(0);
     if (captureDir) await page.screenshot({ path: `${captureDir}/error-empty-${theme}.png` });
