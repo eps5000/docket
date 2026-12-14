@@ -875,6 +875,36 @@ test('a parked worker replays its local message receipt without a duplicate prom
   assert.equal(h.messages[0].state, 'delivered');
 });
 
+for (const restarted of [false, true])
+  test(`a failed acknowledgment is sent again while the worker stays parked, runner restarted: ${restarted}`, async (t) => {
+    const h = await harness(t);
+    await h.loop.dispatchOnce();
+    await h.loop.waitForTurns();
+    h.queueMessage('msg_parked', 'Answered before the park');
+    h.failNextMessageAck();
+    await h.loop.heartbeat();
+    await h.loop.waitForTurns();
+    h.setRunState('parked');
+    const release = h.pauseNextMessageAck();
+    if (restarted) await h.restart();
+    const acks = () => h.calls.filter((call) => call.url.includes('msg_parked')).length;
+    const before = acks();
+    // Docket doesn't answer yet. No heartbeat waits for that, and none sends it a second time.
+    for (let i = 0; i < 3; i++) await h.loop.heartbeat();
+    assert.equal(acks(), before + 1);
+    assert.equal(h.messages[0].state, 'queued');
+    release();
+    await waitFor(() => h.messages[0].state === 'delivered', 'the acknowledgment');
+    await h.loop.heartbeat();
+    assert.equal(acks(), before + 1);
+    assert.equal(h.lastAgent().alive(), false);
+    h.setRunState('open');
+    h.wake();
+    await h.loop.heartbeat();
+    await h.loop.waitForTurns();
+    assert.equal((await readFile(h.events, 'utf8')).split('Answered before the park').length, 2);
+  });
+
 test('a failed queued-message read cannot stop a parked worker wake', async (t) => {
   const h = await harness(t);
   assert.equal(await h.loop.dispatchOnce(), true);
@@ -1209,6 +1239,38 @@ for (const stage of [
       assert.equal(h.bridgeCalls.filter((call) => call.name === 'release_lead').length, 1);
   });
 }
+
+for (const [requested_by, outcome] of [
+  ['producer', 'ended'],
+  ['docket', 'failed'],
+])
+  test(`an owner stop right after the bind ends a worker of ${requested_by} as ${outcome}`, async (t) => {
+    const h = await harness(t, { pauseStage: 'working_state' });
+    Object.assign(h.dispatch, {
+      requested_by,
+      run_id: requested_by === 'docket' ? null : 'run_test',
+    });
+    const open = h.bridge.open;
+    h.bridge.open = async () => {
+      const bridge = await open();
+      const call = bridge.call.bind(bridge);
+      bridge.call = (name, args) =>
+        name === 'create_run_credential' ? Promise.resolve({ digest: 'd' }) : call(name, args);
+      return bridge;
+    };
+    const starting = h.loop.dispatchOnce();
+    await waitFor(() => h.stageReached() === 'working_state', 'the start report');
+    h.stop();
+    await h.loop.heartbeat();
+    h.unblockStage();
+    await starting;
+    const ends = h.calls.filter((call) => call.path.endsWith('/end'));
+    // Docket starts a requested worker again after a failure, never after its owner's stop.
+    assert.deepEqual(
+      ends.map((call) => call.body.outcome),
+      [outcome],
+    );
+  });
 
 test('a lost heartbeat response replays its wake instruction on the same request key', async (t) => {
   const h = await harness(t);
@@ -1680,6 +1742,23 @@ for (const status of [400, 413]) {
     assert.equal(reports.length, 1);
   });
 }
+
+for (const restarted of [false, true])
+  test(`a second park is reported after a final refusal of the first, runner restarted: ${restarted}`, async (t) => {
+    const h = await harness(t);
+    await h.loop.dispatchOnce();
+    h.setRunState('parked');
+    h.rejectNextParkReport(400);
+    await h.loop.heartbeat();
+    assert.equal(h.acceptedParkCount(), 0);
+    h.setRunState('open');
+    h.wake();
+    await h.loop.heartbeat();
+    h.setRunState('parked');
+    if (restarted) await h.restart();
+    await h.loop.heartbeat();
+    assert.equal(h.acceptedParkCount(), 1);
+  });
 
 test('wake retries do not send another accepted parked report', async (t) => {
   const h = await harness(t);
