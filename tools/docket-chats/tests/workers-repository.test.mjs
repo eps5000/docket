@@ -193,7 +193,7 @@ test('a renamed worker folder is preserved and cannot be replaced', async (t) =>
   await writeFile(join(cwd, 'uncommitted.txt'), 'kept');
   const renamed = `${cwd}-saved`;
   await rename(cwd, renamed);
-  await assert.rejects(machine.prepare(args), /missing or renamed/);
+  await assert.rejects(machine.prepare(args), /missing or renamed.*git worktree remove/i);
   assert.equal(await readFile(join(renamed, 'uncommitted.txt'), 'utf8'), 'kept');
 });
 
@@ -264,7 +264,7 @@ test('a marked half-made worker folder gives its own reason and preserves files'
         branch_hint: 'eps5000/dkt-1',
       },
     }),
-    /incomplete|half-made/,
+    /incomplete.*git worktree remove/i,
   );
   assert.equal(await readFile(join(target, 'uncommitted.txt'), 'utf8'), 'keep');
 });
@@ -287,7 +287,7 @@ test('a missing remote worker branch is distinct from a failed remote probe', as
   await rename(docket.origin, `${docket.origin}-offline`);
   await assert.rejects(
     machine.prepare({ dispatch: { item_id: 'DKT-2', project_key: 'DKT' }, workspace }),
-    /docket|repository/i,
+    /Check Git access.*repository setting/i,
   );
   assert.equal(
     (
@@ -373,8 +373,47 @@ test('a failed worker-branch fetch cannot silently start from main', async (t) =
   }).local;
   await assert.rejects(
     machine.prepare({ dispatch: { item_id: 'DKT-2', project_key: 'DKT' }, workspace }),
-    /docket|repository/i,
+    /Check Git access.*repository setting/i,
   );
+});
+
+test('a suffix-matching remote branch does not replace the worker branch', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'docket-worker-remote-ref-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const repo = await fixtureRepository(root, 'docket');
+  await exec('git', ['-C', repo.checkout, 'switch', '-c', 'prefix/eps5000/dkt-2']);
+  await writeFile(join(repo.checkout, 'suffix.txt'), 'wrong branch');
+  await exec('git', ['-C', repo.checkout, 'add', '.']);
+  await exec('git', ['-C', repo.checkout, 'commit', '-m', 'suffix']);
+  await exec('git', ['-C', repo.checkout, 'push', 'origin', 'prefix/eps5000/dkt-2']);
+  const machine = createMachines({ repository: repo.checkout, workersFolder: join(root, 'workers') }).local;
+  const cwd = await machine.prepare({
+    dispatch: { item_id: 'DKT-2', project_key: 'DKT' },
+    workspace: { repository: repo.origin, base_ref: 'origin/main', branch_hint: 'eps5000/dkt-2' },
+  });
+  assert.equal(await readFile(join(cwd, 'repository.txt'), 'utf8'), 'docket');
+  await assert.rejects(readFile(join(cwd, 'suffix.txt'), 'utf8'), { code: 'ENOENT' });
+});
+
+test('local branch preparation has a branch reason and recognizes another worktree', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'docket-worker-branch-reason-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const repo = await fixtureRepository(root, 'docket');
+  const workspace = { repository: repo.origin, base_ref: 'origin/main', branch_hint: 'eps5000/dkt-2' };
+  const prepare = (gitCommand) => createMachines({
+    repository: repo.checkout,
+    workersFolder: join(root, 'workers'),
+    gitCommand,
+  }).local.prepare({ dispatch: { item_id: 'DKT-2', project_key: 'DKT' }, workspace });
+  for (const [stderr, expected] of [
+    ['fatal: switch refused', /branch eps5000\/dkt-2.*could not be prepared/i],
+    ["fatal: 'eps5000/dkt-2' is already used by worktree at '/tmp/other'", /branch eps5000\/dkt-2.*already open in another folder/i],
+  ]) {
+    await assert.rejects(prepare((cwd, args, timeout) => {
+      if (args.includes('switch')) throw Object.assign(new Error('Git command failed (128)'), { gitStderr: stderr });
+      return execGit(cwd, args, timeout);
+    }), (error) => expected.test(error.message) && !/Check Git access/i.test(error.message));
+  }
 });
 
 test('a timed-out fast-forward merge stops the worker start', async (t) => {

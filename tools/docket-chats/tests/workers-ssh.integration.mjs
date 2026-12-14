@@ -101,6 +101,12 @@ test('SSH machine reports Node, git and ACP readiness, starts a worker at latest
   await exec('git', ['-C', checkout, 'add', '.']);
   await exec('git', ['-C', checkout, 'commit', '-m', 'latest']);
   await exec('git', ['-C', checkout, 'push', '-u', 'origin', 'main']);
+  await exec('git', ['-C', checkout, 'switch', '-c', 'prefix/eps5000/dkt-448-ssh-gateway']);
+  await writeFile(join(checkout, 'marker.txt'), 'wrong suffix branch');
+  await exec('git', ['-C', checkout, 'add', '.']);
+  await exec('git', ['-C', checkout, 'commit', '-m', 'suffix']);
+  await exec('git', ['-C', checkout, 'push', 'origin', 'prefix/eps5000/dkt-448-ssh-gateway']);
+  await exec('git', ['-C', checkout, 'switch', 'main']);
   await exec('ssh', [
     '-F',
     host.config,
@@ -137,6 +143,9 @@ test('SSH machine reports Node, git and ACP readiness, starts a worker at latest
   assert.match(facts.node, /^v22\./);
   assert.match(facts.git, /^git version /);
   assert.equal(facts.agents.fake, 'ready');
+  const checkEvents = (await readFile(join(host.root, 'agent-events.jsonl'), 'utf8'))
+    .trim().split('\n').map(JSON.parse);
+  assert.equal(checkEvents.find((event) => event.event === 'initialize')?.codexConfigPresent, false);
   const dispatch = { id: 'dp_ssh_test', item_id: 'DKT-448', project_key: 'DKT' };
   const workspace = {
     repository: '/workspace/origin.git',
@@ -378,6 +387,7 @@ test('fake SSH Git has no sign-in prompt and bounds authentication and hung star
       `fs.appendFileSync('/workspace/git-observations.jsonl',JSON.stringify({mode,prompt:process.env.GIT_TERMINAL_PROMPT,interactive:process.env.GCM_INTERACTIVE,askpass:process.env.GIT_ASKPASS})+'\\n');\n` +
       `if(mode==='hang'){const child=require('node:child_process').spawn(process.execPath,['-e','setInterval(()=>{},1000)'],{stdio:'ignore'});fs.writeFileSync('/workspace/git-child-pid',String(child.pid));setInterval(()=>{},1000)}\n` +
       `else if(mode==='auth'){process.stderr.write('authentication required\\n');process.exit(128)}\n` +
+      `else if(mode==='branch'&&process.argv.includes('switch')){process.stderr.write("fatal: 'eps5000/dkt-634-git' is already used by worktree at '/workspace/other'\\n");process.exit(128)}\n` +
       `else {const result=require('node:child_process').spawnSync('/usr/bin/git',process.argv.slice(2),{stdio:'inherit'});process.exit(result.status||0)}\n`,
   );
   await exec('docker', ['exec', host.name, 'cp', '/workspace/git-wrapper', '/usr/local/bin/git']);
@@ -402,7 +412,7 @@ test('fake SSH Git has no sign-in prompt and bounds authentication and hung star
     base_ref: 'origin/main',
     branch_hint: 'eps5000/dkt-634-git',
   };
-  for (const mode of ['auth', 'hang']) {
+  for (const mode of ['auth', 'hang', 'branch']) {
     await writeFile(join(host.root, 'git-mode'), mode);
     const started = Date.now();
     const failure = await adapter
@@ -427,7 +437,9 @@ test('fake SSH Git has no sign-in prompt and bounds authentication and hung star
       `${mode} wrapper was not called`,
     );
     assert.ok(failure, `${mode} start resolved after calling the fake Git`);
-    assert.match(failure.message, /SSH worker could not get \/workspace\/origin\.git/);
+    assert.match(failure.message, mode === 'branch'
+      ? /branch eps5000\/dkt-634-git.*already open in another folder/i
+      : /SSH worker could not get \/workspace\/origin\.git/);
     assert.ok(Date.now() - started < 10_000);
     if (mode === 'hang') {
       const childPid = Number(await readFile(join(host.root, 'git-child-pid'), 'utf8'));

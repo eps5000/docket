@@ -1229,6 +1229,38 @@ test('a lost heartbeat response replays its wake instruction on the same request
   );
 });
 
+test('a wake received while closing is durable and restarts once', async (t) => {
+  const h = await harness(t, { backgroundStarts: true });
+  await h.loop.dispatchOnce();
+  await h.loop.waitForTurns();
+  h.setRunState('parked');
+  await h.loop.heartbeat();
+  h.wake();
+  h.loseNextBeatResponse();
+  await assert.rejects(h.loop.heartbeat(), /response lost/);
+  const release = h.pauseNextHeartbeatResponse();
+  const beats = h.calls.filter((call) => call.path === '/agent/workers/heartbeat').length;
+  const pending = h.loop.heartbeat();
+  try {
+    await waitFor(
+      () => h.calls.filter((call) => call.path === '/agent/workers/heartbeat').length > beats,
+      'wake heartbeat answer',
+    );
+    const closing = h.loop.close();
+    release();
+    await Promise.all([pending, closing]);
+  } finally {
+    release();
+  }
+  const saved = JSON.parse(await readFile(join(h.root, 'workers', 'state.json'), 'utf8'));
+  assert.equal(saved.claims[0].wakePending, true);
+  await h.restart();
+  await h.loop.heartbeat();
+  await h.loop.waitForTurns();
+  const prompts = (await readFile(h.events, 'utf8')).trim().split('\n').map(JSON.parse);
+  assert.equal(prompts.filter((event) => JSON.stringify(event.prompt || []).includes('Continue run')).length, 1);
+});
+
 test('a wake response is kept when replay has not recovered the saved dispatch yet', async (t) => {
   const h = await harness(t);
   assert.equal(await h.loop.dispatchOnce(), true);

@@ -32,6 +32,7 @@ app.onRequest(methods.agent.initialize, async () => {
     temp: process.env.TEMP,
     tmp: process.env.TMP,
     tmpdir: process.env.TMPDIR,
+    codexConfigPresent: Object.hasOwn(process.env, 'CODEX_CONFIG'),
   });
   return {
     protocolVersion: 1,
