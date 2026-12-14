@@ -20,6 +20,21 @@ runs:
       shell: bash
       run: pnpm --filter @docket/web exec playwright install chromium
 
+    - name: Disable non-Ubuntu package sources
+      shell: bash
+      run: |
+        set -euo pipefail
+        for source in /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources; do
+          [[ -f "$source" ]] || continue
+          case "${source##*/}" in
+            ubuntu*.list|ubuntu*.sources) ;;
+            *)
+              sudo mv -- "$source" "$source.disabled-for-playwright"
+              echo "Disabled unrelated apt source: ${source##*/}"
+              ;;
+          esac
+        done
+
     - name: Install Chromium's system libraries
       shell: bash
       run: pnpm --filter @docket/web exec playwright install-deps chromium

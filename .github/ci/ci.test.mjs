@@ -367,9 +367,13 @@ describe('shards', () => {
     }
 
     const guardStart = setup.indexOf('- name: Disable non-Ubuntu package sources');
-    const installStart = setup.indexOf('- name: Install Chromium\'s system libraries');
-    assert.ok(guardStart >= 0 && guardStart < installStart, 'source guard must precede install-deps');
+    const installStart = setup.indexOf("- name: Install Chromium's system libraries");
+    assert.ok(
+      guardStart >= 0 && guardStart < installStart,
+      'source guard must precede install-deps',
+    );
     const guard = setup.slice(guardStart, installStart);
+    assert.match(guard, /set -euo pipefail/);
     assert.match(guard, /\/etc\/apt\/sources\.list\.d\/\*\.list/);
     assert.match(guard, /\/etc\/apt\/sources\.list\.d\/\*\.sources/);
     assert.match(guard, /ubuntu\*\.list\|ubuntu\*\.sources/);
@@ -378,6 +382,7 @@ describe('shards', () => {
     const install = setup.slice(installStart, setup.indexOf('- name: Download the image'));
     assert.match(install, /playwright install-deps chromium/);
     assert.doesNotMatch(install, /\|\|\s*true/);
+    assert.doesNotMatch(install, /continue-on-error:\s*true/);
   });
 });
 
