@@ -68,8 +68,44 @@ Each ticket has the evidence, a suggested fix and acceptance criteria. Docket ma
 | [DKT-611](http://localhost:7420/items/DKT-611) | P2 | An approved protected action stays unresolved when its agent ends first | F7.10 |
 | [DKT-613](http://localhost:7420/items/DKT-613) | P2 | One refused ticket move can block a whole batch of GitHub updates | F8.5 |
 | [DKT-614](http://localhost:7420/items/DKT-614) | P2 | Recovering from a failed rollback is a list of manual steps | F8.12 |
+| [DKT-618](http://localhost:7420/items/DKT-618) | P2 | A Done ticket with no merged PR keeps blocking tickets that wait for its merge | F3.2 |
+| [DKT-619](http://localhost:7420/items/DKT-619) | P3 | An old-style Release ticket closes while its epic still has undecided review items | F5.16 |
+| [DKT-620](http://localhost:7420/items/DKT-620) | P2 | A new agent cannot continue a dead agent's claim when the saved connection is gone | F6.4 |
+| [DKT-621](http://localhost:7420/items/DKT-621) | P3 | The status catch-up job skips older epics | Not drawn |
+| [DKT-622](http://localhost:7420/items/DKT-622) | P2 | A helper agent that dies while its lead lives is never noticed | Not drawn |
+| [DKT-623](http://localhost:7420/items/DKT-623) | P2 | Docket does not recognise a producer or coordinator after their connection changes | Not drawn |
+| [DKT-624](http://localhost:7420/items/DKT-624) | P2 | A parked agent cannot finish or release its ticket while work on it may not start | Not drawn |
+| [DKT-625](http://localhost:7420/items/DKT-625) | P3 | A replacement worker is refused when the producer name is missing or written differently | Not drawn |
+| [DKT-626](http://localhost:7420/items/DKT-626) | P2 | Any owner question on a checked epic cancels its readiness check | Not drawn |
+| [DKT-627](http://localhost:7420/items/DKT-627) | P2 | Written rules and agent skills describe moves the code refuses | Table at the end |
 
 [DKT-306](http://localhost:7420/items/DKT-306) was also extended: questions asked one at a time, each answered on its own, and questions that can wait until the ticket that needs them is about to start.
+
+## The epics, in the agreed order
+
+Every gap that code can close has a ticket, and every ticket from this review that is still open is in one of these epics or is one itself. The epics are in Inbox. Nothing starts until the owner presses Start planning on one.
+
+| Order | Epic | Tickets |
+| --- | --- | --- |
+| 1 | [DKT-628](http://localhost:7420/items/DKT-628) Stop the lock-ups | [DKT-534](http://localhost:7420/items/DKT-534), [DKT-540](http://localhost:7420/items/DKT-540), [DKT-546](http://localhost:7420/items/DKT-546), [DKT-547](http://localhost:7420/items/DKT-547), [DKT-550](http://localhost:7420/items/DKT-550), [DKT-554](http://localhost:7420/items/DKT-554), [DKT-555](http://localhost:7420/items/DKT-555), [DKT-559](http://localhost:7420/items/DKT-559), [DKT-560](http://localhost:7420/items/DKT-560), [DKT-561](http://localhost:7420/items/DKT-561), [DKT-565](http://localhost:7420/items/DKT-565), [DKT-566](http://localhost:7420/items/DKT-566), [DKT-605](http://localhost:7420/items/DKT-605), [DKT-609](http://localhost:7420/items/DKT-609), [DKT-612](http://localhost:7420/items/DKT-612), [DKT-618](http://localhost:7420/items/DKT-618), [DKT-621](http://localhost:7420/items/DKT-621), [DKT-623](http://localhost:7420/items/DKT-623), [DKT-624](http://localhost:7420/items/DKT-624), [DKT-625](http://localhost:7420/items/DKT-625), [DKT-626](http://localhost:7420/items/DKT-626), [DKT-627](http://localhost:7420/items/DKT-627) |
+| 2 | [DKT-629](http://localhost:7420/items/DKT-629) Reliable releases | [DKT-380](http://localhost:7420/items/DKT-380), [DKT-385](http://localhost:7420/items/DKT-385), [DKT-500](http://localhost:7420/items/DKT-500), [DKT-501](http://localhost:7420/items/DKT-501), [DKT-503](http://localhost:7420/items/DKT-503), [DKT-504](http://localhost:7420/items/DKT-504), [DKT-537](http://localhost:7420/items/DKT-537), [DKT-548](http://localhost:7420/items/DKT-548), [DKT-549](http://localhost:7420/items/DKT-549), [DKT-551](http://localhost:7420/items/DKT-551), [DKT-552](http://localhost:7420/items/DKT-552), [DKT-553](http://localhost:7420/items/DKT-553), [DKT-558](http://localhost:7420/items/DKT-558), [DKT-562](http://localhost:7420/items/DKT-562), [DKT-606](http://localhost:7420/items/DKT-606), [DKT-607](http://localhost:7420/items/DKT-607), [DKT-611](http://localhost:7420/items/DKT-611), [DKT-614](http://localhost:7420/items/DKT-614), [DKT-619](http://localhost:7420/items/DKT-619) |
+| 3 | [DKT-572](http://localhost:7420/items/DKT-572) One producer, and planning as a conversation | Split into tickets when it is planned |
+| 3 | [DKT-306](http://localhost:7420/items/DKT-306) Questions asked one at a time | [DKT-570](http://localhost:7420/items/DKT-570), [DKT-571](http://localhost:7420/items/DKT-571), [DKT-608](http://localhost:7420/items/DKT-608) |
+| 3 | [DKT-631](http://localhost:7420/items/DKT-631) Docket creates and tracks every pull request | [DKT-598](http://localhost:7420/items/DKT-598), [DKT-604](http://localhost:7420/items/DKT-604), [DKT-613](http://localhost:7420/items/DKT-613) |
+| 4, beside 3 | [DKT-630](http://localhost:7420/items/DKT-630) Catch stuck agents | [DKT-556](http://localhost:7420/items/DKT-556), [DKT-557](http://localhost:7420/items/DKT-557), [DKT-564](http://localhost:7420/items/DKT-564), [DKT-569](http://localhost:7420/items/DKT-569), [DKT-573](http://localhost:7420/items/DKT-573), [DKT-620](http://localhost:7420/items/DKT-620), [DKT-622](http://localhost:7420/items/DKT-622) |
+
+[DKT-439](http://localhost:7420/items/DKT-439) was already planned and stays its own epic.
+
+### How this fits work in progress
+
+Checked against the approved designs on 2026-12-13.
+
+| Work in progress | Finding | What to do |
+| --- | --- | --- |
+| [DKT-307](http://localhost:7420/items/DKT-307) Chats | Conflict. It makes the planner the epic's lead until Ready, then switches to a producer. [DKT-572](http://localhost:7420/items/DKT-572) keeps one producer throughout. | Finish DKT-307 as designed, then change it in DKT-572. |
+| [DKT-439](http://localhost:7420/items/DKT-439) Approve each document | Mostly a foundation. One hole: it does not say that approvals already given end on Back to Planning. | Build it before DKT-572. [DKT-547](http://localhost:7420/items/DKT-547) covers the hole. |
+| [DKT-278](http://localhost:7420/items/DKT-278) Workers | No conflict. [DKT-531](http://localhost:7420/items/DKT-531) lets a planner work under its producer, which DKT-572 needs. | [DKT-557](http://localhost:7420/items/DKT-557) and [DKT-604](http://localhost:7420/items/DKT-604) build on it, so they wait. |
+| [DKT-470](http://localhost:7420/items/DKT-470) Epic headline | Its open tickets change only the wording and speed of the epic headline. Its design was not read in detail. | Nothing. |
 
 ## What the owner decided
 
@@ -91,11 +127,10 @@ These are agreed directions. The map still shows how Docket works today.
 
 | On the map | Problem | Why |
 | --- | --- | --- |
-| F3.2 | A Done ticket still blocks others when the link waits for "merged" and no merged PR is linked | Both projects wait for Done by default, and no open ticket was stuck this way on 2026-12-13. |
 | F4.11 | Only Bugs can start during release review | It keeps new work out of a release the owner is already reviewing. |
-| F5.16 | An old-style Release ticket closes while the epic still has review items open | Docket warns, and the producer can still send a packet. New epics do not use these tickets. |
-| F6.4 | Without the bridge or a saved session, someone has to release the old claim | The installed bridge now reconnects by itself. |
-| not drawn | An older epic misses a status move, and the catch-up job skips it | Low impact. Any workflow event on the epic recomputes it. |
+| not drawn | Agents lose a claim if they stop without saving during a project pause | The ticket returns to Ready by itself and can be claimed after the pause. |
+| not drawn | An agent cannot cancel a ticket whose worker was stopped for its budget | Deliberate. It protects unfinished work; the owner can still cancel it. |
+| not drawn | An old question has no choices to pick from | Agents can no longer ask one. Old ones return to the owner when the agent that asked has ended. |
 
 ## Rely on instructions only
 
@@ -108,7 +143,7 @@ Nothing in Docket enforces these today. They work while agents follow their skil
 | F2.7 ([DKT-560](http://localhost:7420/items/DKT-560)) | Gaps found, but Docket still names the verifier as next. The producer must send it to the planner. |
 | F2.8 ([DKT-560](http://localhost:7420/items/DKT-560)) | An estimate or declaration is missing. Docket skips the move and only writes to the server log. |
 | F2.15 ([DKT-572](http://localhost:7420/items/DKT-572)) | A pass alone never moves it. You have to move it to Ready. |
-| F3.2 | Only if the link waits for "merged": the other ticket is Done but has no merged PR linked. |
+| F3.2 ([DKT-618](http://localhost:7420/items/DKT-618)) | Only if the link waits for "merged": the other ticket is Done but has no merged PR linked. |
 | F3.3 ([DKT-560](http://localhost:7420/items/DKT-560)) | The epic has no producer. It says "Claim and build", but every claim is refused. |
 | F3.8 ([DKT-598](http://localhost:7420/items/DKT-598)) | The PR was credited to the wrong ticket or none. If it never names the ticket, a producer's link does not count. |
 | F3.9 ([DKT-560](http://localhost:7420/items/DKT-560)) | A check has no evidence, but the next step says to confirm the environment. |
@@ -119,8 +154,8 @@ Nothing in Docket enforces these today. They work while agents follow their skil
 | F4.11 | Only Bugs can start in Review. The epic has to return to In progress first. |
 | F5.8 ([DKT-607](http://localhost:7420/items/DKT-607)) | A Bug closes during promotion. The acceptance no longer counts; review again. |
 | F5.13 ([DKT-606](http://localhost:7420/items/DKT-606)) | Nobody classifies it. The epic cannot release until someone does. |
-| F5.16 | The ticket closes while the epic still has review items open. Send a packet for those. |
-| F6.4 | Without the bridge or a saved session, someone has to release the old claim. |
+| F5.16 ([DKT-619](http://localhost:7420/items/DKT-619)) | The ticket closes while the epic still has review items open. Send a packet for those. |
+| F6.4 ([DKT-620](http://localhost:7420/items/DKT-620)) | Without the bridge or a saved session, someone has to release the old claim. |
 | F6.5 ([DKT-573](http://localhost:7420/items/DKT-573)) | Connected but doing nothing. The claim never runs out; the producer gets a "quiet" flag. |
 | F6.6 ([DKT-573](http://localhost:7420/items/DKT-573)) | A worker Docket started hangs. It keeps the claim, and the page hides the release button. |
 | F6.7 ([DKT-609](http://localhost:7420/items/DKT-609)) | It finishes with no PR. The ticket stays In progress and Docket does not restart it. |
@@ -135,19 +170,20 @@ Nothing in Docket enforces these today. They work while agents follow their skil
 
 ### Smaller cases left off the diagram
 
-| How it is handled | What can go wrong | Way out |
-| --- | --- | --- |
-| Handled | An agent tries to cancel a ticket whose worker was stopped for its budget. | The producer arranges the successor, or the owner cancels it. |
-| Handled | Takeover and the host replace tool both need an already recorded producer. | Any agent can record itself when no producer is recorded; or the owner sets one or hands the epic off. Tickets can also be released by the host tool. |
-| Handled | The reservation compares producer names exactly, while takeover ignores capitals, dashes and underscores. A new producer name, or a worker that claims without naming a producer as the skills say, is refused. | The reservation runs out after 30 minutes and the ticket returns to Ready. |
-| Instructions only | A child run has no lease, so nothing ends it while its lead lives. | The lead finishes the child, or it ends with the lead or after a restart. |
-| Handled | The parked run can't do any write, including finishing or releasing its own claim, because every write first resumes it and resuming refuses such a link. | The producer removes the link (it shows as a Problem), or the owner releases the claim. |
-| Instructions only | Runs started through the installed bridge belong to one connection. A new worker without the saved credential is refused. | Start it on the same host, where the bridge holds the credential, or use takeover or owner release. |
-| Instructions only | Back to Planning ends the runs and the packet but leaves the old question, declared resources and the producer's name. | Answer or dismiss it in Needs You. |
-| Handled | Docket doesn't treat it as an owner action; it goes under Agents are handling. | Once its asking run ends it returns to the owner as an older question. Until then the agent should ask again properly. |
-| Instructions only | The owner only gets the choice to stop or keep a held resource after the producer records a triage note from its recorded connection. A producer set by the owner or the host tool has no recorded connection, so its notes don't count. | The producer records itself once with update\_item producer, then adds the note. |
-| Handled | Leases keep running during a pause. An agent that stops without parking loses its claim, and nobody can claim until the pause ends. | Agents are told to save and park. After the pause the tickets can be claimed again. |
-| Instructions only | Replacing a silent producer through Docket needs a coordinator connection recorded on a held run in the epic, and that connection must match. | Recover the coordinator session with its dispatch ID, use the host tool, or the owner sets the producer. |
+| Ticket | How it is handled | What can go wrong | Way out |
+| --- | --- | --- | --- |
+| [DKT-621](http://localhost:7420/items/DKT-621) | Gap | An older epic misses a status move. The 5-minute catch-up job deliberately skips these epics. | Any workflow event on the epic recomputes it; clearing an owner hold also does. |
+| None | Handled | An agent tries to cancel a ticket whose worker was stopped for its budget. | The producer arranges the successor, or the owner cancels it. |
+| None | Handled | Takeover and the host replace tool both need an already recorded producer. | Any agent can record itself when no producer is recorded; or the owner sets one or hands the epic off. Tickets can also be released by the host tool. |
+| [DKT-625](http://localhost:7420/items/DKT-625) | Handled | The reservation compares producer names exactly, while takeover ignores capitals, dashes and underscores. A new producer name, or a worker that claims without naming a producer as the skills say, is refused. | The reservation runs out after 30 minutes and the ticket returns to Ready. |
+| [DKT-622](http://localhost:7420/items/DKT-622) | Instructions only | A child run has no lease, so nothing ends it while its lead lives. | The lead finishes the child, or it ends with the lead or after a restart. |
+| [DKT-624](http://localhost:7420/items/DKT-624) | Handled | The parked run can't do any write, including finishing or releasing its own claim, because every write first resumes it and resuming refuses such a link. | The producer removes the link (it shows as a Problem), or the owner releases the claim. |
+| [DKT-620](http://localhost:7420/items/DKT-620) | Instructions only | Runs started through the installed bridge belong to one connection. A new worker without the saved credential is refused. | Start it on the same host, where the bridge holds the credential, or use takeover or owner release. |
+| [DKT-547](http://localhost:7420/items/DKT-547) | Instructions only | Back to Planning ends the runs and the packet but leaves the old question, declared resources and the producer's name. | Answer or dismiss it in Needs You. |
+| None | Handled | Docket doesn't treat it as an owner action; it goes under Agents are handling. | Once its asking run ends it returns to the owner as an older question. Until then the agent should ask again properly. |
+| [DKT-623](http://localhost:7420/items/DKT-623) | Instructions only | The owner only gets the choice to stop or keep a held resource after the producer records a triage note from its recorded connection. A producer set by the owner or the host tool has no recorded connection, so its notes don't count. | The producer records itself once with update\_item producer, then adds the note. |
+| None | Handled | Leases keep running during a pause. An agent that stops without parking loses its claim, and nobody can claim until the pause ends. | Agents are told to save and park. After the pause the tickets can be claimed again. |
+| [DKT-623](http://localhost:7420/items/DKT-623) | Instructions only | Replacing a silent producer through Docket needs a coordinator connection recorded on a held run in the epic, and that connection must match. | Recover the coordinator session with its dispatch ID, use the host tool, or the owner sets the producer. |
 
 ## Incident replay
 
