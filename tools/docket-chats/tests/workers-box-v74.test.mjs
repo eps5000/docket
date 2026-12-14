@@ -56,6 +56,9 @@ test('v7.4 finding 2: an accepted loss notice is not owed again after a wake', (
     acceptedParkReason: 'Waiting again',
     run: 'parked',
     create: 'not_sent',
+    launch: null,
+    agent: 'none',
+    finish: { launchId: null, stopped: false, clean: false, tries: 0 },
     reserved: false,
     deletedAccepted: true,
     listedPresent: false,
@@ -226,6 +229,22 @@ test('v7.7 row 4d: a contradictory listed box still reports an owner stop', () =
   });
   assert.equal(listed.action?.kind, 'report_parked');
   assert.match(listed.action.body.reason, /Stopped by owner/);
+});
+
+test('v7.7: a refused wake create with prior loss keeps listing without a false notice', () => {
+  const r = fresh({
+    run: 'parked', lostWork: true,
+    notice: { fact: 'work_lost', accepted: true },
+    create: 'sent', seen: 'absent', seenAt: NOW, absentSince: NOW,
+    listedPresent: false, startingAt: NOW,
+    step: { kind: 'create', key: 'wake-create', row: '5', body: null, sentAt: NOW - MIN },
+  });
+  const refused = go(r, {
+    type: 'answer', key: 'wake-create', result: 'refused', capacity: true,
+  });
+  assert.equal(refused.row, '10');
+  assert.equal(refused.action?.kind, 'list');
+  assert.deepEqual(refused.record.notice, { fact: 'work_lost', accepted: true });
 });
 
 test('v7.4 finding 6: an unanswered park run is released before an owner end', () => {
