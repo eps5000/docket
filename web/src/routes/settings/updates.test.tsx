@@ -118,8 +118,9 @@ describe('Settings → Updates', () => {
     wrap(<UpdatesCard />);
     const button = await screen.findByRole('button', { name: 'Update…' });
     const reminder = button.parentElement!.querySelector('[data-update-reminder]')!;
-    expect(reminder.textContent).toContain('Update production whenever it suits you.');
+    expect(reminder.textContent).toContain('Update whenever it suits you. Nothing is waiting for it.');
     expect(reminder.textContent).toContain('Docket work finished since this version');
+    expect(reminder.textContent).toContain('The newest release may not include all of it yet.');
     expect(reminder.textContent).toContain('Other projects: finished in the last 14 days');
     expect(reminder.textContent).toContain('Docket cannot tell what is live in those projects.');
     expect(reminder.textContent).toContain('DKT (1)');

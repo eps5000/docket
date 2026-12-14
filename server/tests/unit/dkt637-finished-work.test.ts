@@ -75,6 +75,30 @@ it('resolves an exact published release commit without guessing from an ambiguou
   });
 });
 
+it('lists a Done Docket epic when only a child has a newer primary PR', () => {
+  const at = '2026-12-01T00:00:00Z';
+  d.sql.prepare("INSERT OR REPLACE INTO project_git (project_key,github_repo,branch_rule,created_at,updated_at) VALUES ('DKT','eps5000/docket','warn',?,?)").run(at, at);
+  const addItem = d.sql.prepare("INSERT INTO items (id,project_key,type,title,status,priority,version,epic_id,closed_at,created_at,updated_at) VALUES (?,'DKT',?,?,?,2,1,?,?,?,?)");
+  addItem.run('DKT-100', 'Epic', 'Done epic', 'done', null, NOW, at, at);
+  addItem.run('DKT-101', 'Implementation', 'New child', 'done', 'DKT-100', NOW, at, at);
+  addItem.run('DKT-200', 'Epic', 'Open epic', 'progress', null, null, at, at);
+  addItem.run('DKT-201', 'Implementation', 'New child of open epic', 'done', 'DKT-200', NOW, at, at);
+  const addPr = d.sql.prepare("INSERT INTO github_prs (id,repo,number,title,head_branch,state,draft,merged_sha,base_branch,default_branch,merged_at,ci,opened_at,remote_updated_at,created_at,updated_at) VALUES (?,'eps5000/docket',?,?, 'main','merged',0,?,'main','main',?,'passed',?,?,?,?)");
+  const link = d.sql.prepare("INSERT INTO github_pr_links (id,pr_id,item_id,kind,created_at,updated_at) VALUES (?,?,?,'primary',?,?)");
+  for (const [number, id, sha, merged] of [
+    [1, 'DKT-101', 'a'.repeat(40), '2026-12-01T10:00:00Z'],
+    [2, 'DKT-101', 'b'.repeat(40), '2026-12-02T10:00:00Z'],
+    [3, 'DKT-201', 'c'.repeat(40), '2026-12-03T10:00:00Z'],
+  ] as const) {
+    addPr.run(`pr-${number}`, number, id, sha, merged, merged, merged, merged, merged);
+    link.run(`link-${number}`, `pr-${number}`, id, at, at);
+  }
+  expect(finishedWork(d.server.runtime.db, '0.5.0', NOW, 'a'.repeat(40)).groups).toMatchObject([
+    { project: 'DKT', total: 1, items: [{ id: 'DKT-100' }] },
+  ]);
+  expect(finishedWork(d.server.runtime.db, '0.5.0', NOW, 'b'.repeat(40)).groups).toEqual([]);
+});
+
 it('shows recent Done work from other projects with a bounded per-project list and no release claim', () => {
   addProject(d, 'GF');
   const at = '2026-12-01T00:00:00Z';

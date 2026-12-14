@@ -161,7 +161,7 @@ test('DKT-637 shows the three Update-list states in both themes', async ({ page 
   const c = card(page);
 
   await page.goto('/settings');
-  await expect(c.getByText('Update production whenever it suits you.')).toBeVisible();
+  await expect(c.getByText('Update whenever it suits you. Nothing is waiting for it.')).toBeVisible();
   await expect(c.getByText('Docket work finished since this version')).toBeVisible();
   await expect(c.getByText('Other projects: finished in the last 14 days')).toBeVisible();
   const recentLink = c.getByRole('link', { name: /GF-201 Investigate why/ });
@@ -176,7 +176,7 @@ test('DKT-637 shows the three Update-list states in both themes', async ({ page 
   current = { ...current, newest: null, available: [] };
   await page.reload();
   await expect(c.getByText('Docket is up to date.')).toBeVisible();
-  await expect(c.getByText('Update production whenever it suits you.')).toHaveCount(0);
+  await expect(c.getByText('Update whenever it suits you. Nothing is waiting for it.')).toHaveCount(0);
   await shoot(page, 'dkt637-up-to-date', c);
 
   current = {
