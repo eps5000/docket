@@ -244,13 +244,18 @@ for (const [name, change, says] of STATES)
     await page.route('**/api/workers*', (route) => route.fulfill({ json: value }));
     await page.goto('/agents');
     const check = async (view: string) => {
-      const fit = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
-      expect(fit).toBeLessThanOrEqual(0);
-      const table = section(page).locator('.tablewrap');
-      if (await table.count())
-        expect(await table.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(
-          0,
-        );
+      // Fonts differ per system: the wide one is what Linux shows, and it once cut off a button.
+      for (const font of ['Verdana, "DejaVu Sans"', '']) {
+        const over = await page.evaluate((sans) => {
+          document.querySelector<HTMLElement>('.tl')!.style.setProperty('--sans', sans);
+          const table = document.querySelector('[data-workers] .tablewrap');
+          return [
+            Math.max(0, document.documentElement.scrollWidth - innerWidth),
+            table ? table.scrollWidth - table.clientWidth : 0,
+          ];
+        }, font);
+        expect(over, font || 'own font').toEqual([0, 0]);
+      }
       await expectAxeClean(page, `DKT-452 ${name}, ${view}`);
       for (const theme of out ? THEMES : []) {
         await setTheme(page, theme);
