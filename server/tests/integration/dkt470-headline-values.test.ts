@@ -212,15 +212,15 @@ describe('DKT-538 record-specific headline values', () => {
           d.write(d.agent('codex', { label: `fixture-release-${id}` }), (w, s) =>
             s.runs.claim(w, { id, agent_label: `fixture-release-${id}` }),
           );
-      expect(headline(waiting).state).toBe(held ? 'gf215b' : 'waits');
+      expect(headline(waiting).state).toBe(held ? 'gf215b' : 'nobody');
     },
   );
 
   it.each([
     ['Release now', true, true, 'golive', 'waits'],
-    ['Release now', true, false, 'lastcheck', 'waits'],
+    ['Release now', true, false, 'lastcheck', 'nobody'],
     ['Not yet', true, true, 'checks', 'waits'],
-    ['Not yet', true, false, 'lastcheck', 'waits'],
+    ['Not yet', true, false, 'lastcheck', 'nobody'],
     ['A different answer', false, true, 'checks', 'waits'],
   ] as const)(
     'settles release answer %s selected=%s held=%s for both covered epics',
@@ -283,7 +283,7 @@ describe('DKT-538 record-specific headline values', () => {
         now,
         prior,
       );
-    expect(headline(waiting).state).toBe('waits');
+    expect(headline(waiting).state).toBe('nobody');
     d.sql
       .prepare(
         'INSERT INTO questions (id,item_id,text,asked_by,created_at,updated_at) VALUES (?,?,?,?,?,?)',
@@ -302,6 +302,40 @@ describe('DKT-538 record-specific headline values', () => {
       detail: headline(source).text,
     });
   });
+
+  it.each(['live', 'expired'] as const)(
+    'calls a silent release agent quiet with a %s claim',
+    (claim) => {
+      const id = epic('Silent release agent');
+      forceStatus(d, ticket(id), 'done');
+      forceStatus(d, id, 'progress');
+      const question = releaseQuestion(id, `silent_release_${claim}`);
+      const now = d.clock.now();
+      d.sql
+        .prepare('UPDATE questions SET answer = ?, answer_choice = ?, answered_at = ? WHERE id = ?')
+        .run(
+          'Release now',
+          JSON.stringify({ option: 'Release now', recommended: true, note: null }),
+          now.toISOString(),
+          question,
+        );
+      const run = d.write(d.agent('codex', { label: 'fixture-release' }), (w, s) =>
+        s.runs.claim(w, { id, agent_label: 'fixture-release' }),
+      ).run_id;
+      const lastSignal = new Date(now.getTime() - 3 * 60 * 60_000).toISOString();
+      const lease = new Date(
+        now.getTime() + (claim === 'live' ? 1 : -2) * 60 * 60_000,
+      ).toISOString();
+      d.sql
+        .prepare('UPDATE runs SET last_signal_at = ?, lease_expires_at = ? WHERE id = ?')
+        .run(lastSignal, lease, run);
+      expect(headline(id)).toMatchObject({
+        state: 'quiet',
+        text: 'The agent on this stopped responding 3 hours ago.',
+        action: { label: 'Hand over' },
+      });
+    },
+  );
 
   it('does not turn three answer options into more planning questions', () => {
     const id = epic('Choose a plan');
