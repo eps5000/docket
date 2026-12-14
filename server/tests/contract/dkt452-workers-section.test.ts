@@ -562,7 +562,7 @@ const STATES: Record<string, () => unknown> = {
     stall(true);
   },
   ending: () => worker({ state: 'ending' }),
-  finished: () => ended('ended', 'Run finished', { state: 'finished' }),
+  finished: () => (earlier(), ended('ended', 'Run finished', { state: 'finished' })),
   failed: () => ended('failed', 'Run failed', why),
   'failed-silent': () => ended('failed', 'Run failed', { state: 'failed' }),
   'failed-gone': () => worker(failedThenGone(), why),
@@ -602,6 +602,7 @@ const STATES: Record<string, () => unknown> = {
   'lost-untold': () => exhausted(false),
   'lost-branch-told': () => branchless(true),
   'lost-branch-untold': () => branchless(false),
+  'lost-taken': () => (earlier(), flagged(false, 'worker_lost_not_ready'), run('run_3', 'RCP-2')),
   'lost-started': () => (earlier(), flagged(false, 'worker_lost_not_ready')),
 };
 const ASKED: Record<string, () => unknown> = {

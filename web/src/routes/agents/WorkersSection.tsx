@@ -319,7 +319,7 @@ function Details({ text, of }: { text: string | null | undefined; of: string }) 
       <summary>
         Details<span className="sr"> of {of}</span>
       </summary>
-      {text}
+      <div>{text}</div>
     </details>
   );
 }
