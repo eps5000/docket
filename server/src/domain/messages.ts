@@ -43,13 +43,20 @@ import { namesCoordinator, projectCoordinators } from './run-activity.js';
 import { choiceField, parseQuestionForm } from './question-form.js';
 import { saved } from './questions/answers.js';
 import {
+  acknowledgeRelay,
+  answerIn,
+  asked,
+  give,
+  recordRelayAttempt,
+  withdrawn,
+} from './questions/delivery.js';
+import {
   canDeliverAnswer,
   questionSuccessorCandidates,
-  recordedCoordinator,
   stillRelatedSession,
   successorHandle,
-  type QuestionRow,
 } from './questions/rights.js';
+import type { StoredQuestion } from './questions/state.js';
 import { onGapsAnswer } from './epic-readiness.js';
 import { settledQuestion } from './settled-question.js';
 import {
@@ -69,7 +76,7 @@ export {
 const quote = (text: string, max = 80) =>
   `“${text.length > max ? `${text.slice(0, max - 1)}…` : text}”`;
 
-const questionView = (q: QuestionRow) => ({
+const questionView = (q: StoredQuestion) => ({
   id: q.id,
   text: q.text,
   asked_at: q.created_at,
@@ -83,7 +90,7 @@ const questionView = (q: QuestionRow) => ({
  * as a choice and as readable text, so text-only clients see it too.
  */
 function resolveAnswer(
-  q: QuestionRow,
+  q: StoredQuestion,
   input: { text?: string | undefined; option?: string | undefined; note?: string | undefined },
 ): { answer: string; choice: QuestionChoice | null } {
   if ((input.text === undefined) === (input.option === undefined)) {
@@ -171,7 +178,7 @@ export function createMessagesService(deps: ServiceDeps): MessagesService {
           'Only the owner can review a successor for a lost question session.',
         );
       }
-      const q = w.get('questions', input.question_id) as QuestionRow | undefined;
+      const q = w.get('questions', input.question_id) as StoredQuestion | undefined;
       if (!q) throw new ToolError('not_found', 'No question with that ID. Reload the item.');
       if (q.run_id || !q.asking_session_id || !q.asking_client) {
         throw new ToolError(
@@ -339,7 +346,7 @@ export function createMessagesService(deps: ServiceDeps): MessagesService {
         .prepare(
           'SELECT * FROM questions WHERE item_id = ? AND answered_at IS NULL AND withdrawn_at IS NULL ORDER BY created_at DESC, id DESC LIMIT 1',
         )
-        .get(item.id) as QuestionRow | undefined;
+        .get(item.id) as StoredQuestion | undefined;
       if (open) {
         const oldForm = open.form
           ? (JSON.parse(open.form) as {
@@ -449,11 +456,7 @@ export function createMessagesService(deps: ServiceDeps): MessagesService {
       const planningInverse = planningForm
         ? recordPlanningQuestion(w, item.id, id, planningForm)
         : null;
-      const run = boundRunId
-        ? (w.get('runs', boundRunId) as { state: string } | undefined)
-        : undefined;
-      if (boundRunId && run?.state === 'open')
-        w.update('runs', boundRunId, { state: 'needs_input' });
+      asked(w, deps, w.require('questions', id) as StoredQuestion);
       w.event({
         type: 'question.asked',
         summary: `${who} asks: ${quote(input.question, 200)}`,
@@ -475,7 +478,7 @@ export function createMessagesService(deps: ServiceDeps): MessagesService {
 
     answer(w, input) {
       const item = requireItem(w.db, input.id);
-      const q = w.get('questions', input.question_id) as QuestionRow | undefined;
+      const q = w.get('questions', input.question_id) as StoredQuestion | undefined;
       if (!q || q.item_id !== item.id) {
         throw new ToolError(
           'not_found',
@@ -551,43 +554,16 @@ export function createMessagesService(deps: ServiceDeps): MessagesService {
           choice?.note ?? null,
           answerSeq,
         );
-      const askingRun = q.run_id ? getRun(w.db, q.run_id) : undefined;
-      const coordinator = recordedCoordinator(askingRun);
-      if (coordinator) {
-        const relayId = newId('qrl', ms(w.now));
-        const relayInverse = w.insert('question_relays', {
-          id: relayId,
-          question_id: q.id,
-          coordinator: coordinator.name,
-          state: 'pending',
-          attempt_count: 0,
-          acknowledged_at: null,
-        });
-        const withRelay = w.update('questions', q.id, { relay_id: relayId });
-        w.event({
-          type: 'question.relayed',
-          summary: `Answer relay ${relayId} for asking run ${q.run_id} ready for named coordinator ${coordinator.name}`,
-          item_id: item.id,
-          project_key: item.project_key,
-          data: {
-            question_id: q.id,
-            relay_id: relayId,
-            coordinator: coordinator.name,
-            run_id: q.run_id,
-          },
-          objects: [{ kind: 'question', id: q.id }],
-          inverse: [relayInverse, withRelay],
-        });
-      }
+      answerIn(w, deps, w.require('questions', q.id) as StoredQuestion);
       // Decision 58: "Approve with these gaps" on Docket's question approves them.
       onGapsAnswer(w, deps, item.id, parseQuestionForm(q.form), choice);
       if (item.type === 'Epic' && deps.config.engineWrites.includes('build'))
         openPendingScopeQuestion(w, item.id);
-      return questionView(w.require('questions', q.id) as unknown as QuestionRow);
+      return questionView(w.require('questions', q.id) as StoredQuestion);
     },
 
     withdraw(w, input) {
-      const q = w.get('questions', input.question_id) as QuestionRow | undefined;
+      const q = w.get('questions', input.question_id) as StoredQuestion | undefined;
       if (!q) {
         throw new ToolError(
           'not_found',
@@ -669,8 +645,7 @@ export function createMessagesService(deps: ServiceDeps): MessagesService {
         withdrawn_reason: reason,
         form: scopeWithdrawalForm(w, q.form),
       });
-      const runInverse =
-        run?.state === 'needs_input' ? w.update('runs', run.id, { state: 'open' }) : null;
+      const runInverse = withdrawn(w, deps, q);
       w.event({
         type: 'question.withdrawn',
         summary: closingAnswered
@@ -689,7 +664,7 @@ export function createMessagesService(deps: ServiceDeps): MessagesService {
           { kind: 'question', id: q.id },
           ...(run ? [{ kind: 'run' as const, id: run.id }] : []),
         ],
-        inverse: runInverse ? [questionInverse, runInverse] : [questionInverse],
+        inverse: [questionInverse, ...runInverse],
       });
       if (!closingAnswered && item.type === 'Epic' && deps.config.engineWrites.includes('build'))
         openPendingScopeQuestion(w, item.id);
@@ -726,7 +701,7 @@ export function createMessagesService(deps: ServiceDeps): MessagesService {
                FROM questions WHERE id = ? AND item_id = ? AND answered_at IS NOT NULL
                AND read_by_agent_at IS NULL AND withdrawn_at IS NULL`,
             )
-            .get(receipt.question_id, receipt.item_id) as QuestionRow | undefined;
+            .get(receipt.question_id, receipt.item_id) as StoredQuestion | undefined;
           if (q) {
             if (
               !canDeliverAnswer(
@@ -740,132 +715,13 @@ export function createMessagesService(deps: ServiceDeps): MessagesService {
               )
             )
               return;
-            sql.prepare('UPDATE questions SET read_by_agent_at = ? WHERE id = ?').run(r.now, q.id);
-            if (q.run_id) {
-              sql
-                .prepare(
-                  "UPDATE runs SET state = 'open', updated_at = ? WHERE id = ? AND state = 'needs_input'",
-                )
-                .run(r.now, q.run_id);
-            }
+            give(r, deps, [{ question_id: q.id }], { run: null });
           }
         }
       })();
     },
 
-    acknowledgeRelay(w, input) {
-      if (w.actor.kind !== 'agent' || w.actor.label !== input.coordinator) {
-        throw new ToolError('forbidden', 'Only the named coordinator can acknowledge this relay.');
-      }
-      const relay = w.db.sqlite
-        .prepare('SELECT * FROM question_relays WHERE question_id = ? AND coordinator = ?')
-        .get(input.question_id, input.coordinator) as
-        | { id: string; state: string; acknowledged_at: string | null; attempt_count: number }
-        | undefined;
-      if (!relay || relay.state === 'withdrawn')
-        throw new ToolError('not_found', 'No active relay for this coordinator.');
-      const q = w.db.sqlite
-        .prepare('SELECT item_id, run_id FROM questions WHERE id = ?')
-        .get(input.question_id) as { item_id: string; run_id: string | null } | undefined;
-      if (!q) throw new ToolError('not_found', 'Question no longer exists.');
-      const item = requireItem(w.db, q.item_id);
-      const askingRun = q.run_id ? getRun(w.db, q.run_id) : undefined;
-      const coordinator = recordedCoordinator(askingRun);
-      if (
-        coordinator?.name !== input.coordinator ||
-        coordinator.dispatch_id !== input.dispatch_id ||
-        !w.actor.session_id ||
-        coordinator.session_id !== w.actor.session_id
-      ) {
-        throw new ToolError(
-          'forbidden',
-          'This name is not a registered coordinator for the question.',
-        );
-      }
-      if (relay.acknowledged_at)
-        return {
-          question_id: input.question_id,
-          coordinator: input.coordinator,
-          acknowledged_at: relay.acknowledged_at,
-        };
-      if (relay.attempt_count === 0)
-        throw new ToolError('conflict', 'No delivery attempt has been recorded for this relay.');
-      w.update('question_relays', relay.id, { state: 'acknowledged', acknowledged_at: w.now });
-      w.event({
-        type: 'question.relay_acknowledged',
-        summary: `${input.coordinator} acknowledged the answer relay`,
-        item_id: item.id,
-        project_key: item.project_key,
-        data: {
-          question_id: input.question_id,
-          relay_id: relay.id,
-          coordinator: input.coordinator,
-        },
-        objects: [{ kind: 'question', id: input.question_id }],
-      });
-      return {
-        question_id: input.question_id,
-        coordinator: input.coordinator,
-        acknowledged_at: w.now,
-      };
-    },
-
-    recordRelayAttempt(w, input) {
-      if (w.actor.kind !== 'agent' || w.actor.client !== 'docket-relay') {
-        throw new ToolError('forbidden', 'Only the Docket relay client records delivery attempts.');
-      }
-      const relay = w.db.sqlite
-        .prepare('SELECT * FROM question_relays WHERE id = ?')
-        .get(input.relay_id) as
-        | {
-            id: string;
-            question_id: string;
-            coordinator: string;
-            state: 'pending' | 'acknowledged' | 'withdrawn';
-            attempt_count: number;
-          }
-        | undefined;
-      if (!relay || relay.state === 'withdrawn')
-        throw new ToolError('not_found', 'No active answer relay.');
-      const q = w.db.sqlite
-        .prepare('SELECT item_id, run_id, answered_at, withdrawn_at FROM questions WHERE id = ?')
-        .get(relay.question_id) as
-        | {
-            item_id: string;
-            run_id: string | null;
-            answered_at: string | null;
-            withdrawn_at: string | null;
-          }
-        | undefined;
-      const run = q?.run_id ? getRun(w.db, q.run_id) : undefined;
-      const orchestrator = recordedCoordinator(run);
-      if (
-        !q?.answered_at ||
-        q.withdrawn_at ||
-        orchestrator?.name !== relay.coordinator ||
-        orchestrator.dispatch_id !== input.dispatch_id
-      ) {
-        throw new ToolError('conflict', 'Relay target or answered question is no longer current.');
-      }
-      const seen = w.db.sqlite
-        .prepare(
-          "SELECT 1 FROM events WHERE type = 'question.relay_attempted' AND json_extract(data, '$.relay_id') = ? AND json_extract(data, '$.attempt_key') = ? LIMIT 1",
-        )
-        .get(relay.id, input.attempt_key);
-      if (seen || relay.state === 'acknowledged') {
-        return { relay_id: relay.id, attempt_count: relay.attempt_count, state: relay.state };
-      }
-      const next = relay.attempt_count + 1;
-      w.update('question_relays', relay.id, { attempt_count: next });
-      w.event({
-        type: 'question.relay_attempted',
-        summary: 'Attempted a bounded answer relay',
-        item_id: q.item_id,
-        project_key: requireItem(w.db, q.item_id).project_key,
-        data: { relay_id: relay.id, attempt_key: input.attempt_key, attempt_count: next },
-        objects: [{ kind: 'question', id: relay.question_id }],
-      });
-      return { relay_id: relay.id, attempt_count: next, state: relay.state };
-    },
+    acknowledgeRelay: (w, input) => acknowledgeRelay(w, deps, input),
+    recordRelayAttempt: (w, input) => recordRelayAttempt(w, deps, input),
   };
 }
