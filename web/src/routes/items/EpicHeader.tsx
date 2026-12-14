@@ -1,4 +1,4 @@
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQueryClient } from '@tanstack/react-query';
 import { useEffect, useId, useRef, useState } from 'react';
 import {
   PRIORITIES,
@@ -6,10 +6,6 @@ import {
   type ItemDetailResponse,
   type Priority,
 } from '@docket/shared';
-import {
-  epicHeadlineWords,
-  type EpicHeadlineValues,
-} from '../../../../server/src/domain/headline-words';
 import {
   Button,
   Chip,
@@ -68,17 +64,8 @@ export function EpicHeader({
   const rowAnswersHere = !!headline?.owner_rows.some(
     (row) => row.target === id && row.action.label.toLowerCase().startsWith('answer'),
   );
-  const successorId = data?.latest_answer?.question_id ?? (question?.answer ? question.id : null);
-  const successorNeeded = !!successorId && !!data?.answer_unread && !item?.lead;
-  const successor = useQuery({
-    queryKey: queryKeys.questionSuccessors(id, successorId ?? ''),
-    queryFn: () => apiClient['questionSuccessors.list']({ params: { id: successorId! } }),
-    enabled: successorNeeded,
-    retry: false,
-    refetchInterval: (query) => (query.state.data?.status === 'not_session_bound' ? false : 10_000),
-  });
-  const candidates = successor.data?.status === 'lost' ? successor.data.candidates.length : 0;
-  const pickHere = successorNeeded && candidates > 0;
+  const pick = data?.answer_pick;
+  const pickHere = headline?.state === 'pick' && !!pick;
   const answerHere =
     !!question &&
     !question.answer &&
@@ -91,30 +78,10 @@ export function EpicHeader({
   const startHere = headline?.state === 'idea' && !!action;
   const resumeHere = headline?.state === 'projpause' && !!action;
   const localAction = answerHere || startHere || resumeHere || pickHere;
-  const answeredAt = data?.latest_question_status?.answered_at;
-  // Pick needs only these two live facts; the endpoint cannot supply the server's full fact set.
-  const pickWords = epicHeadlineWords('pick', {
-    answerAt: answeredAt ?? null,
-    otherAgents: candidates,
-  } as EpicHeadlineValues);
   const visibleHeadline: HeadlineData | undefined =
-    pickHere && headline
-      ? {
-          ...headline,
-          state: 'pick',
-          verdict: pickWords.verdict,
-          verdict_word: pickWords.verdict_word,
-          text: pickWords.text,
-          detail: pickWords.detail,
-          action: {
-            label: pickWords.action!,
-            href: `/items/${encodeURIComponent(id)}`,
-            primary: true,
-          },
-        }
-      : headline && ['many', 'tq'].includes(headline.state) && headline.owner_rows.length > 0
-        ? { ...headline, action: undefined }
-        : headline;
+    headline && ['many', 'tq'].includes(headline.state) && headline.owner_rows.length > 0
+      ? { ...headline, action: undefined }
+      : headline;
 
   useEffect(() => {
     if (!answerOpen && focusAfterAnswer.current && !answerOpener.current?.isConnected) {
@@ -391,10 +358,11 @@ export function EpicHeader({
             openedAt={answerOpenedAt}
           />
         )}
-        {pickHere && successorId && (
+        {pickHere && pick && (
           <QuestionSuccessor
-            itemId={id}
-            questionId={successorId}
+            itemId={pick.item_id}
+            epicId={id}
+            questionId={pick.question_id}
             hasLead={false}
             compact
             open={successorOpen}
