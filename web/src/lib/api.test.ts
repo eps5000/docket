@@ -55,6 +55,14 @@ function fakeFetch(status: number, json: unknown) {
 
 const COOKIES = 'theme=dark; docket_csrf=abc123-_x; other=1';
 
+it('accepts a cleanup Problem through the previous typed client response shape', async () => {
+  const response = {
+    problems: [{ kind: 'cleanup_failed', item_id: 'DKT-1', reason: 'Cleanup failed' }],
+  };
+  const client = createApiClient({ fetch: fakeFetch(200, response).fetch });
+  expect(await client['needsYou.get']({ query: { scope: 'DKT' } })).toEqual(response);
+});
+
 it('maps a worker.updated dispatch to the Workers query and its item', () => {
   expect(
     keysForChange({

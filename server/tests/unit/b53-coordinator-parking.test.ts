@@ -609,8 +609,10 @@ describe('where it shows', () => {
     const id = claim();
     const { cursor } = d.services.digest.get(d.read(), { project: 'RCP' });
     parkFor(120);
+    // Keep unrelated fixture leads live so their expiry events do not fill
+    // the digest's six changed rows ahead of the park event under per-item writes.
     d.sql
-      .prepare("UPDATE runs SET lease_expires_at = ? WHERE item_id = 'RCP-1' AND state = 'open'")
+      .prepare("UPDATE runs SET lease_expires_at = ? WHERE state = 'open'")
       .run(iso(minutes(240)));
     d.clock.advance(minutes(120));
     sweepOnce(d.server.runtime);
