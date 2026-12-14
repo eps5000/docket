@@ -18,7 +18,12 @@ import { Button, Dialog, DialogCancel } from '../../components/kit';
 import { apiClient } from '../../app/queryClient';
 import { showToast } from '../../lib/undo';
 import { Discuss } from '../questions/Discuss';
-import { openQuestionWindow, readQuestionSet, showsWindow } from '../questions/openQuestions';
+import {
+  openQuestionWindow,
+  readQuestionSet,
+  showsWindow,
+  startOpening,
+} from '../questions/openQuestions';
 import {
   MISSING_TEXT,
   OTHER,
@@ -129,7 +134,10 @@ export function QuestionAnswer({
   buttonLabel: string;
   /** A page header may supply the trigger and control the same dialog. */
   open?: boolean;
-  /** `handedOver`: the questions window opened instead and has the focus now. */
+  /**
+   * `handedOver`: nothing opened here, because the questions window did or
+   * another *Answer* button was pressed. The focus belongs there now.
+   */
   onOpenChange?: (open: boolean, handedOver?: boolean) => void;
   /** The questions are read: the trigger no longer has to show that it is working. */
   onRead?: () => void;
@@ -182,7 +190,7 @@ export function QuestionAnswer({
             setReading(false);
             onRead?.();
           }}
-          onWindow={() => close(true)}
+          onElsewhere={() => close(true)}
         >
           {(entry) => (
             <QuestionDialog
@@ -253,39 +261,50 @@ function AnswerButton({
 /**
  * Reads the questions once and decides what opens. The server refuses the read
  * while several questions are switched off, so the page needs no field for the
- * switch; then, and when Docket can't be reached, today's dialog opens.
+ * switch; then, and when Docket can't be reached, today's dialog opens. When
+ * another *Answer* button is pressed first, that one opens and this one doesn't.
  */
 function ReadFirst({
   itemId,
   questionId,
   onRead,
-  onWindow,
+  onElsewhere,
   children,
 }: {
   itemId: string;
   questionId: string;
   onRead: () => void;
-  onWindow: () => void;
+  /** Nothing opens here: the questions window did, or another button was pressed. */
+  onElsewhere: () => void;
   children: (entry: QuestionEntryItem | null) => ReactNode;
 }) {
   const [dialog, setDialog] = useState<{ entry: QuestionEntryItem | null } | null>(null);
-  const latest = useRef({ onRead, onWindow });
+  const latest = useRef({ onRead, onElsewhere });
   useEffect(() => {
-    latest.current = { onRead, onWindow };
+    latest.current = { onRead, onElsewhere };
   });
   useEffect(() => {
-    let current = true;
-    void readQuestionSet(itemId, questionId).then((set) => {
-      if (!current) return;
+    const giveWay = () => {
       latest.current.onRead();
+      latest.current.onElsewhere();
+    };
+    const opening = startOpening(giveWay);
+    if (!opening) {
+      giveWay();
+      return;
+    }
+    void readQuestionSet(itemId, questionId).then((set) => {
+      if (!opening.isCurrent()) return;
       if (set && showsWindow(set)) {
         openQuestionWindow(set, questionId);
-        latest.current.onWindow();
-      } else setDialog({ entry: set?.questions.find((q) => q.id === questionId) ?? null });
+        giveWay();
+        return;
+      }
+      opening.showed();
+      latest.current.onRead();
+      setDialog({ entry: set?.questions.find((q) => q.id === questionId) ?? null });
     });
-    return () => {
-      current = false;
-    };
+    return opening.end;
   }, [itemId, questionId]);
   return dialog && children(dialog.entry);
 }

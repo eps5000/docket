@@ -43,21 +43,59 @@ export const showsWindow = (set: QuestionSet): boolean =>
   set.can.several && (set.questions.length > 1 || set.questions[0]?.kind === 'rule');
 
 interface OpenWindow {
+  /** Another one for each window, so each starts fresh. */
+  key: number;
   set: QuestionSet;
   /** Open on this question; without it, on the first that needs an answer. */
   openOn?: string;
 }
 
 let open: OpenWindow | null = null;
+let windows = 0;
 const listeners = new Set<() => void>();
 const setOpen = (next: OpenWindow | null) => {
   open = next;
   for (const listener of listeners) listener();
 };
 
-export const openQuestionWindow = (set: QuestionSet, openOn?: string): void =>
-  setOpen({ set, openOn });
+/** Opens the window. One that is open stays as it is, with what is typed in it. */
+export const openQuestionWindow = (set: QuestionSet, openOn?: string): void => {
+  if (!open) setOpen({ key: ++windows, set, openOn });
+};
 export const closeQuestionWindow = (): void => setOpen(null);
+
+/** From pressing *Answer* until the window opens, or until today's dialog closes. */
+export interface Opening {
+  /** False once another button was pressed: what was read is thrown away. */
+  isCurrent: () => boolean;
+  /** Today's dialog shows. Nothing replaces it, so nothing typed in it is lost. */
+  showed: () => void;
+  end: () => void;
+}
+
+let opening: { cancel: () => void; shows: boolean } | null = null;
+
+/**
+ * One opening at a time, for every *Answer* button of the page: the last one
+ * pressed wins, and `cancel` tells the one before it. Null while a window or a
+ * dialog is open.
+ */
+export function startOpening(cancel: () => void): Opening | null {
+  if (open || opening?.shows) return null;
+  const before = opening;
+  const mine = { cancel, shows: false };
+  opening = mine;
+  before?.cancel();
+  return {
+    isCurrent: () => opening === mine,
+    showed: () => {
+      mine.shows = true;
+    },
+    end: () => {
+      if (opening === mine) opening = null;
+    },
+  };
+}
 
 export function useQuestionWindow(): OpenWindow | null {
   return useSyncExternalStore(

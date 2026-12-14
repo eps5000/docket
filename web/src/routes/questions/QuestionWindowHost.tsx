@@ -15,6 +15,7 @@ export function QuestionWindowHost() {
   if (!open) return null;
   return (
     <QuestionWindow
+      key={open.key}
       set={open.set}
       openOn={open.openOn}
       onClose={() => {
