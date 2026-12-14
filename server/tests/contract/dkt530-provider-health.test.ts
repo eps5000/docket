@@ -597,11 +597,11 @@ describe('DKT-530 provider health', () => {
 describe('DKT-530 fair waits', () => {
   it('passes over a dispatch waiting for a full provider and keeps the order of the rest', async () => {
     noLocal();
-    machine('box', 'box', 0, { slots: 1 });
-    machine('ssh', 'ssh', 1);
+    machine('box', 'box', 0, { slots: 2 });
+    machine('ssh', 'ssh', 1, { slots: 2 });
     queue(2, 3, 4, 5);
-    // Ticket 3 was queued for the box as well; its one slot goes to ticket 2.
-    sql().prepare("UPDATE dispatches SET machine_id='wm_box' WHERE item_id='RCP-3'").run();
+    // Tickets 2 and 3 wait for the box when it loses a slot; 4 and 5 fill the SSH machine.
+    sql().prepare("UPDATE worker_machines SET slots=1 WHERE id='wm_box'").run();
     await step('claim:2');
     for (let poll = 0; poll < 3; poll++) expect((await next())?.item_id).toBe('RCP-4');
     expect(await waiting(3)).toBe('Waiting for a free slot');
@@ -714,7 +714,8 @@ describe('DKT-530 next free machine', () => {
       machine('other', 'box', 1, { provider: 'other' });
       queue(2, 3, 4, 5);
       sql().prepare("UPDATE dispatches SET machine_id='wm_other' WHERE item_id<>'RCP-2'").run();
-      await step('claim:2', 'claim:3', 'claim:4', 'claim:5', ...refusals, 'after:10', ...looks);
+      for (const n of ['3', '4', '5']) await runner.claim(n);
+      await step('claim:2', ...refusals, 'after:10', ...looks);
       expect((await health('other'))?.state).toBe('not_working');
       expect(await next()).toMatchObject({ item_id: 'RCP-2', machine_id: 'wm_box' });
     },
@@ -737,42 +738,49 @@ describe('DKT-530 next free machine', () => {
     }
   });
 
-  it.each([1, 2, 3, 4, 5, 6, 7, 51, 53, 73, 92, 137])(
-    'random sequence %i: no refused ticket waits beside a free slot, and moves come to rest',
+  it.each([1, 2, 9, 15, 99, 103, 112, 115, 136, 151, 227, 253, 255, 353, 357, 392])(
+    'random sequence %i: no queued ticket waits beside a free slot, and moves come to rest',
     async (seed) => {
       let random = seed * 7_919;
       const pick = (n: number) => (random = (random * 48_271) % 2_147_483_647) % n;
       noLocal();
-      machine('box', 'box', pick(3), { slots: 2 });
-      if (pick(2)) machine('twin', 'box', pick(3), { slots: 3 });
+      const cap = [100, 1.3, 0.8][pick(3)];
+      machine('box', 'box', pick(3), { slots: 2, cap });
+      if (pick(2)) machine('twin', 'box', pick(3), { slots: 3, cap });
       machine('other', 'box', pick(3), { provider: 'other', slots: 1 + pick(2) });
       if (pick(3) === 0) machine('ssh', 'ssh', 3, { slots: 1 });
       queue(...[2, 3, 4, 5, 6].slice(pick(3)));
       const held = new Map<string, boolean>();
-      /** Room for one more dispatch on a machine, without counting `self`. */
+      /** Machines with a slot and an hour for one more dispatch, without counting `self`. */
       const room = async (self: string) => {
         const { machines } = await workers();
         const rows = sql()
           .prepare(
-            `SELECT d.id,d.machine_id,m.slots,coalesce(json_extract(m.config_json,'$.provider'),m.id) AS provider
-             FROM worker_machines m LEFT JOIN dispatches d ON d.machine_id=m.id AND d.id<>?
-               AND d.state NOT IN ('ended','lost') WHERE m.state='ready'`,
+            `SELECT m.id,m.slots,m.weekly_cap_usd AS cap,coalesce(json_extract(m.config_json,'$.provider'),m.id) AS provider,
+               (SELECT count(*) FROM dispatches d WHERE d.machine_id=m.id AND d.id<>@self AND d.state NOT IN ('ended','lost')) AS taken,
+               0.25*((SELECT count(*) FROM dispatches d WHERE d.machine_id=m.id AND d.id<>@self AND d.state='queued')
+                 + (SELECT coalesce(sum(CASE WHEN b.ended_at IS NULL
+                     THEN max(1,24*(julianday(@now)-julianday(coalesce(b.started_at,b.reserved_at))))
+                     ELSE (b.hours>0)*max(1,b.hours) END),0) FROM worker_boxes b WHERE b.machine_id=m.id)) AS spent
+             FROM worker_machines m WHERE m.state='ready'`,
           )
-          .all(self) as { id: string | null; provider: string; machine_id: string }[];
-        const slots = sql()
-          .prepare(
-            `SELECT id,slots,coalesce(json_extract(config_json,'$.provider'),id) AS provider
-             FROM worker_machines WHERE state='ready'`,
-          )
-          .all() as { id: string; slots: number; provider: string }[];
-        return slots
+          .all({ self, now: now() }) as {
+          id: string;
+          slots: number;
+          cap: number | null;
+          provider: string;
+          taken: number;
+          spent: number;
+        }[];
+        return rows
           .filter((m) => {
-            const shared = slots.filter((other) => other.provider === m.provider);
+            const shared = rows.filter((other) => other.provider === m.provider);
+            const sum = (key: 'taken' | 'spent') => shared.reduce((n, other) => n + other[key], 0);
             return (
               (machines.find((row) => row.id === m.id)?.health?.state ?? 'working') === 'working' &&
-              rows.filter((row) => row.machine_id === m.id).length < m.slots &&
-              rows.filter((row) => row.id && row.provider === m.provider).length <
-                Math.min(...shared.map((other) => other.slots))
+              m.taken < m.slots &&
+              sum('taken') < Math.min(...shared.map((other) => other.slots)) &&
+              (m.cap === null || sum('spent') + 0.25 <= m.cap)
             );
           })
           .map((m) => m.id);
@@ -803,21 +811,78 @@ describe('DKT-530 next free machine', () => {
         }
         s.clock.advance(1_000);
         pass();
-        const refused = sql()
-          .prepare(
-            "SELECT id,machine_id FROM dispatches WHERE state='queued' AND failed_machine_id IS NOT NULL",
-          )
+        const waits = sql()
+          .prepare("SELECT id,machine_id FROM dispatches WHERE state='queued'")
           .all() as { id: string; machine_id: string }[];
-        for (const row of refused) {
+        for (const row of waits) {
           // Offered already, perhaps as the trial of a provider that isn't working.
           if ((await next())?.id === row.id) continue;
           const free = await room(row.id);
           if (free.length) expect(free, `turn ${turn}, ${row.id}`).toContain(row.machine_id);
         }
+        // Nothing checks an SSH machine's slots at claim, so a pass may never give one away twice.
+        expect(
+          sql()
+            .prepare(
+              "SELECT 1 FROM dispatches WHERE machine_id='wm_ssh' AND state NOT IN ('ended','lost')",
+            )
+            .all().length,
+          `turn ${turn}`,
+        ).toBeLessThanOrEqual(1);
         expect(pass().moves, `turn ${turn}`).toEqual([]);
       }
     },
   );
+
+  it('an older ticket never takes the slot of a younger one that has no other place', async () => {
+    noLocal();
+    machine('box', 'box', 0, { slots: 2 });
+    machine('ssh', 'ssh', 1, { slots: 1 });
+    queue(2, 3);
+    await step('claim:2', 'claim:3', 'refuse:3', 'refuse:2', 'pass');
+    expect([2, 3].map((n) => newest(n).machine_id)).toEqual(['wm_box', 'wm_ssh']);
+  });
+
+  it('a ticket held by the weekly cap is placed on the facts of now', async () => {
+    noLocal();
+    machine('box', 'box', 0, { cap: 0.8 });
+    queue(2, 3, 4);
+    await step('claim:2', 'claim:3', 'claim:4', 'work:2', 'refuse:3', 'refuse:4');
+    // Ticket 2 runs past its second hour, so only one more hour is left.
+    s.clock.advance(125 * MINUTE);
+    await step('heartbeat:2');
+    expect(await waiting(4)).toBe('Weekly cloud cap reached ($0.80)');
+    machine('other', 'box', 1, { provider: 'other', slots: 1 });
+    ticket(5);
+    pass();
+    // 3 moves, 4 takes the hour it gave back, and nothing is left for 5.
+    expect([3, 4].map((n) => newest(n).machine_id)).toEqual(['wm_other', 'wm_box']);
+    expect(newest(5)).toBeUndefined();
+    await step('claim:3', 'claim:4', 'work:3', 'box_gone:3');
+    status(3, 'done');
+    await step('end:3:ended', 'pass');
+    expect(await next()).toMatchObject({ item_id: 'RCP-5', machine_id: 'wm_other' });
+  });
+
+  it.each([
+    { name: 'a refused ticket', steps: ['claim:2', 'refuse:2'] },
+    { name: 'a ticket that was never refused', steps: [] },
+  ])('$name leaves a machine that a waking worker filled', async ({ steps }) => {
+    noLocal();
+    machine('box', 'box', 0, { slots: 1 });
+    machine('other', 'box', 1, { provider: 'other', slots: 1 });
+    queue(3, 4);
+    await step('claim:3', 'claim:4', 'work:4', 'state:4:parked', 'box_gone:4');
+    if (steps.length) await step('box_gone:3', 'end:3:interrupted');
+    status(3, 'done');
+    queue(2);
+    await step(...steps);
+    expect(newest(2).machine_id).toBe('wm_other');
+    await step('state:4:starting');
+    if (steps.length) await step('after:10', 'pass');
+    else await step('box_gone:3', 'end:3:interrupted', 'pass');
+    expect(await next()).toMatchObject({ item_id: 'RCP-2', machine_id: 'wm_box' });
+  });
 
   it.each([
     { what: 'trial', refused: [2, 3, 4], cap: 100, after: 15, twin: true },
