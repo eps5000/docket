@@ -36,8 +36,7 @@ const safeText = (text) =>
 const reasonWithNotice = (r, own) => {
   const notice = NOTICE_TEXT[r.notice.fact];
   if (!notice) return safeText(own);
-  const ownText = String(own || '').trim();
-  return safeText(ownText ? `${notice}; ${ownText}` : notice);
+  return safeText(`${notice}; ${safeText(own)}`);
 };
 function setNotice(r, fact) {
   if (r.notice.fact === fact) return;
@@ -131,7 +130,7 @@ function nextDeadline(r, row, now, until) {
       if (due > now) until = Math.min(until, due);
     }
   }
-  const fact = row === '2' ? 'record_unknown' : row === '10' ? 'kept' : null;
+  const fact = ['2', '4d', '10'].includes(row) ? r.notice.fact : null;
   if (fact && tellEligible(r, fact)) {
     const due = callPause(r, row, 'tell');
     if (due > now) until = Math.min(until, due);
@@ -222,8 +221,12 @@ function issue(r, row, kind, now, body, repeat = false) {
 function wait(r, row, until = null) {
   return { record: r, action: null, row, next: until };
 }
-function report(r, row, kind, now, body) {
+function report(r, row, kind, now, body, ownReason) {
   const sent = issue(r, row, kind, now, body, !!r.owed[kind]);
+  if (sent.action && kind === 'report_parked') {
+    r.owed[kind].ownReason ??= safeText(ownReason);
+    r.step.ownReason = r.owed[kind].ownReason;
+  }
   if (
     sent.action &&
     (kind === 'report_parked' || kind === 'report_starting') &&
@@ -298,14 +301,15 @@ function keepAction(r, row, now, fact = 'kept') {
   )
     setEnd(r, 'Box cannot be safely continued');
   if (r.want === 'park' && r.run === 'none') {
-    setEnd(r, 'Park has no run', 'docket', true);
+    setEnd(r, r.reason, r.by, true);
   }
   if (r.launch && stopped(r, now) && !r.stopTried && r.create === 'done') {
     const stopping = issue(r, row, 'stop_box', now);
     if (stopping.action) r.stopTried = true;
     return stopping;
   }
-  if (mayTell(r, row, now, fact)) return sendTell(r, row, now, fact);
+  if (r.notice.fact && mayTell(r, row, now, r.notice.fact))
+    return sendTell(r, row, now, r.notice.fact);
   if (r.want === 'end' && (!r.launch || stopped(r, now)) && !r.ended) {
     const settling = sendSettlement(r, row, now);
     if (settling) return settling;
@@ -378,7 +382,7 @@ function applyAnswer(r, e, now) {
     case 'report_parked':
       if (done) {
         r.acceptedState = 'parked';
-        r.acceptedParkReason = s.body?.reason ?? '';
+        r.acceptedParkReason = s.ownReason ?? s.body?.reason ?? '';
       }
       break;
     case 'report_deleted':
@@ -638,18 +642,13 @@ export function decideBox(record, event, now) {
       r.owed.report_starting = { key: body.idempotency_key, body, row: '4a', takesSlot: false };
       r.seq++;
     }
-    return report(
-      r,
-      '4a',
-      'report_parked',
-      now,
-      stateBody(r, 'parked', now, r.want === 'park' ? r.reason : 'Preparing box'),
-    );
+    const ownReason = r.want === 'park' ? r.reason : 'Preparing box';
+    return report(r, '4a', 'report_parked', now, stateBody(r, 'parked', now, ownReason), ownReason);
   }
   // 4b Park is reported before finish; park the run after the worker can stop.
   if (r.want === 'park' && r.custody === 'held') {
-    if (r.acceptedState !== 'parked' || r.acceptedParkReason !== reasonWithNotice(r, r.reason))
-      return report(r, '4b', 'report_parked', now, stateBody(r, 'parked', now, r.reason));
+    if (r.acceptedState !== 'parked' || r.acceptedParkReason !== safeText(r.reason))
+      return report(r, '4b', 'report_parked', now, stateBody(r, 'parked', now, r.reason), r.reason);
     if (
       ['held', 'maybe', 'parking'].includes(r.run) &&
       r.parkRefusals < 3 &&
@@ -674,6 +673,7 @@ export function decideBox(record, event, now) {
         'report_parked',
         now,
         stateBody(r, 'parked', now, r.reason || 'Agent interrupted'),
+        r.reason || 'Agent interrupted',
       );
     const starting = report(
       r,
@@ -803,8 +803,9 @@ export function decideBox(record, event, now) {
   if (
     !gone &&
     (!safe(r) ||
+      (r.want === 'park' && !['none', 'over'].includes(r.run) && r.parkRefusals >= 3) ||
       (r.listedPresent && r.create === 'not_sent' && !r.givenUpCreates.includes(r.boxName)) ||
-      (r.lostWork && r.listedPresent && r.create !== 'done'))
+      (r.lostWork && r.create !== 'done'))
   ) {
     return keepAction(r, '10', now);
   }
@@ -886,7 +887,7 @@ export function decideBox(record, event, now) {
   // 15 A parked run waits for its wake while checking it is still held.
   if (r.want === 'park') {
     if (r.run === 'none') {
-      setEnd(r, 'Park has no run', 'docket', true);
+      setEnd(r, r.reason, r.by, true);
       return wait(r, '15', now + 1);
     }
     if (mayTell(r, '15', now, 'work_lost')) return sendTell(r, '15', now, 'work_lost');

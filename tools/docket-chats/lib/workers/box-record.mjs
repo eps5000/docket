@@ -211,7 +211,10 @@ function validateRecord(record, knownSecrets = []) {
           (owed.body !== undefined && !plain(owed.body)) ||
           (owed.row !== undefined && !ROWS.has(owed.row)) ||
           (owed.takesSlot !== undefined && typeof owed.takesSlot !== 'boolean') ||
-          Object.keys(owed).some((field) => !['key', 'body', 'row', 'takesSlot'].includes(field))
+          (owed.ownReason !== undefined && typeof owed.ownReason !== 'string') ||
+          Object.keys(owed).some(
+            (field) => !['key', 'body', 'row', 'takesSlot', 'ownReason'].includes(field),
+          )
         )
           fail('invalid_owed');
       }
@@ -227,9 +230,12 @@ function validateRecord(record, knownSecrets = []) {
           !time(value.sentAt) ||
           (value.takesSlot !== undefined && typeof value.takesSlot !== 'boolean') ||
           (value.fact !== undefined && typeof value.fact !== 'string') ||
+          (value.ownReason !== undefined && typeof value.ownReason !== 'string') ||
           Object.keys(value).some(
             (field) =>
-              !['kind', 'key', 'row', 'body', 'sentAt', 'takesSlot', 'fact'].includes(field),
+              !['kind', 'key', 'row', 'body', 'sentAt', 'takesSlot', 'fact', 'ownReason'].includes(
+                field,
+              ),
           ))
       )
         fail('invalid_step');

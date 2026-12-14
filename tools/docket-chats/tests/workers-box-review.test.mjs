@@ -511,7 +511,7 @@ test('v7 finding 7: losing an unsafe box changes the notice after hearing its ag
     run: 'parked',
     reason: 'Waiting',
     acceptedState: 'parked',
-    acceptedParkReason: 'Box kept: work may not be on origin; Waiting',
+    acceptedParkReason: 'Waiting',
     step: step('list', '8'),
   });
   const heard = go(r, { type: 'agent', state: 'heard' }).record;
@@ -568,7 +568,7 @@ test('v7 finding 9: a kept box is told again after three refusals and a listing'
     want: 'park',
     run: 'parked',
     acceptedState: 'parked',
-    acceptedParkReason: 'Box kept: work may not be on origin; Waiting',
+    acceptedParkReason: 'Waiting',
     reason: 'Waiting',
     notice: { fact: 'kept', accepted: false },
     tellRefusals: { kept: 2 },

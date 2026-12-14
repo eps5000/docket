@@ -233,14 +233,22 @@ test('v7.7 row 4d: a contradictory listed box still reports an owner stop', () =
 
 test('v7.7: a refused wake create with prior loss keeps listing without a false notice', () => {
   const r = fresh({
-    run: 'parked', lostWork: true,
+    run: 'parked',
+    lostWork: true,
     notice: { fact: 'work_lost', accepted: true },
-    create: 'sent', seen: 'absent', seenAt: NOW, absentSince: NOW,
-    listedPresent: false, startingAt: NOW,
+    create: 'sent',
+    seen: 'absent',
+    seenAt: NOW,
+    absentSince: NOW,
+    listedPresent: false,
+    startingAt: NOW,
     step: { kind: 'create', key: 'wake-create', row: '5', body: null, sentAt: NOW - MIN },
   });
   const refused = go(r, {
-    type: 'answer', key: 'wake-create', result: 'refused', capacity: true,
+    type: 'answer',
+    key: 'wake-create',
+    result: 'refused',
+    capacity: true,
   });
   assert.equal(refused.row, '10');
   const listing = go(refused.record, { type: 'tick' }, NOW + 10 * MIN);
@@ -250,14 +258,24 @@ test('v7.7: a refused wake create with prior loss keeps listing without a false 
 
 test('v7.7: an untold work loss outranks a newer kept-box fact', () => {
   const r = fresh({
-    lostWork: true, notice: { fact: 'work_lost', accepted: false },
-    create: 'unclear', listedPresent: true, seen: 'unknown',
-    startingAt: NOW, want: 'park', run: 'parked', reason: 'Waiting',
-    acceptedState: 'parked', acceptedParkReason: 'Waiting',
+    lostWork: true,
+    notice: { fact: 'work_lost', accepted: false },
+    create: 'unclear',
+    listedPresent: true,
+    seen: 'unknown',
+    startingAt: NOW,
+    want: 'park',
+    run: 'parked',
+    reason: 'Waiting',
+    acceptedState: 'parked',
+    acceptedParkReason: 'Waiting',
     step: { kind: 'list', key: 'listed-again', row: '10', body: null, sentAt: NOW - MIN },
   });
   const listed = go(r, {
-    type: 'answer', key: 'listed-again', result: 'done', present: true,
+    type: 'answer',
+    key: 'listed-again',
+    result: 'done',
+    present: true,
   });
   assert.deepEqual(listed.record.notice, { fact: 'work_lost', accepted: false });
   assert.equal(listed.action?.kind, 'tell');
@@ -266,29 +284,62 @@ test('v7.7: an untold work loss outranks a newer kept-box fact', () => {
 
 test('v7.7: three refused parks keep even a clean box until the owner acts', () => {
   const r = fresh({
-    want: 'park', run: 'parking', by: 'owner', reason: 'Stopped by owner',
-    acceptedState: 'parked', acceptedParkReason: 'Stopped by owner',
-    parkRefusals: 3, create: 'done', seen: 'present', listedPresent: true,
-    launch: 'launch-1', agent: 'interrupted', startingAt: NOW,
-    step: { kind: 'finish', key: 'finish-1', row: '9', body: { launch_id: 'launch-1' }, sentAt: NOW - MIN },
+    want: 'park',
+    run: 'held',
+    by: 'owner',
+    reason: 'Stopped by owner',
+    acceptedState: 'parked',
+    acceptedParkReason: 'Stopped by owner',
+    parkRefusals: 3,
+    create: 'done',
+    seen: 'present',
+    listedPresent: true,
+    launch: 'launch-1',
+    agent: 'interrupted',
+    startingAt: NOW,
+    step: {
+      kind: 'finish',
+      key: 'finish-1',
+      row: '9',
+      body: { launch_id: 'launch-1' },
+      sentAt: NOW - MIN,
+    },
   });
   const finished = go(r, {
-    type: 'answer', key: 'finish-1', result: 'done',
-    launch_id: 'launch-1', stopped: true, clean: true,
+    type: 'answer',
+    key: 'finish-1',
+    result: 'done',
+    launch_id: 'launch-1',
+    stopped: true,
+    clean: true,
   });
-  const listed = go(finished.record, {
-    type: 'answer', key: finished.action.key, result: 'done', present: true,
-  }, NOW + MIN);
+  const listed = go(
+    finished.record,
+    {
+      type: 'answer',
+      key: finished.action.key,
+      result: 'done',
+      present: true,
+    },
+    NOW + MIN,
+  );
   assert.notEqual(listed.action?.kind, 'delete');
   assert.equal(listed.record.notice.fact, 'kept');
 });
 
 test('v7.7: no-run park answer preserves the owner stop reason', () => {
   const r = fresh({
-    want: 'park', by: 'owner', reason: 'Stopped by owner', run: 'parking',
-    acceptedState: 'parked', acceptedParkReason: 'Stopped by owner',
-    create: 'done', seen: 'present', listedPresent: true,
-    launch: 'launch-1', agent: 'interrupted',
+    want: 'park',
+    by: 'owner',
+    reason: 'Stopped by owner',
+    run: 'parking',
+    acceptedState: 'parked',
+    acceptedParkReason: 'Stopped by owner',
+    create: 'done',
+    seen: 'present',
+    listedPresent: true,
+    launch: 'launch-1',
+    agent: 'interrupted',
     finish: { launchId: 'launch-1', stopped: false, clean: false, tries: 3 },
     startingAt: NOW,
     step: { kind: 'park_run', key: 'park-1', row: '4b', body: null, sentAt: NOW - MIN },
