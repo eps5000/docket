@@ -327,7 +327,7 @@ test('at 375 pixels nothing scrolls sideways and every button can be reached', a
   ownerPage: page,
 }) => {
   await askPermission();
-  await ask('RCP-1', WIDE, { context: `${LONG_WORD}\n`.repeat(5) });
+  await ask('RCP-1', WIDE, { context: `${LONG_WORD}\n`.repeat(5), details: LONG_WORD });
   await ask('RCP-1', THIRD);
   await page.setViewportSize({ width: 375, height: 667 });
   const dialog = await open(page, PERMISSION);
