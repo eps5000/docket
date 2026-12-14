@@ -353,14 +353,19 @@ const lostKey = (itemId: string, role: string) => `${itemId}\0${role}`;
 function lostDispatches(db: Db): Map<string, RetryHistory> {
   const rows = db.sqlite
     .prepare(
-      `WITH ready_items AS MATERIALIZED (
-         SELECT i.id,
-           (SELECT MAX(e.at) FROM events e WHERE e.item_id=i.id AND e.type='item.status_changed'
+      `WITH candidate_items AS MATERIALIZED (
+         SELECT DISTINCT d.item_id
+         FROM dispatches d JOIN items i ON i.id=d.item_id
+         WHERE d.requested_by='docket' AND d.state IN ('ended','lost')
+           AND i.status='ready' AND i.type!='Epic' AND i.archived_at IS NULL
+       ), ready_items AS MATERIALIZED (
+         SELECT c.item_id AS id,
+           (SELECT MAX(e.at) FROM events e WHERE e.item_id=c.item_id AND e.type='item.status_changed'
              AND json_extract(e.data,'$.status.old') IN ('planning','inbox')
              AND json_extract(e.data,'$.status.new')='ready') AS reset_at,
-           (SELECT MAX(rm.created_at) FROM runs rm WHERE rm.item_id=i.id AND rm.is_lead=1
+           (SELECT MAX(rm.created_at) FROM runs rm WHERE rm.item_id=c.item_id AND rm.is_lead=1
              AND NOT EXISTS (SELECT 1 FROM dispatches made WHERE made.run_id=rm.id AND made.requested_by='docket')) AS manual_at
-         FROM items i WHERE i.status='ready' AND i.type!='Epic' AND i.archived_at IS NULL
+         FROM candidate_items c
        )
        SELECT d.id,d.item_id,d.role,d.run_id,d.restarts,r.workspace,r.label,
               d.state,d.end_outcome,r.end_reason,d.reason,
