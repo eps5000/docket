@@ -229,12 +229,18 @@ const runner = {
   },
 };
 
-/** `verb:ticket[:value]`, or `after:minutes` since the last failure. The dispatcher runs after each. */
+/**
+ * `verb:ticket[:value]`, then the dispatcher runs. `after:minutes` since the last failure only
+ * moves the clock: a runner asks every second, so its wait comes before the next timed pass.
+ */
 async function step(...specs: string[]) {
   for (const spec of specs) {
     const [verb, a = '', b = ''] = spec.split(':');
-    if (verb === 'after') s.clock.current = new Date(lastFailure + Number(a) * MINUTE);
-    else {
+    if (verb === 'after') {
+      s.clock.current = new Date(lastFailure + Number(a) * MINUTE);
+      continue;
+    }
+    if (verb !== 'pass') {
       await (runner[verb as keyof typeof runner] as (n: string, value: string) => Promise<void>)(
         a,
         b || (undefined as unknown as string),
@@ -244,6 +250,9 @@ async function step(...specs: string[]) {
     pass();
   }
 }
+
+/** A refused dispatch stays queued; a failed one's ticket is queued again by the next pass. */
+const queuedAgain = (how: string) => (how === 'refuse' ? [] : ['pass']);
 
 beforeEach(() => {
   s = createTestServer({
@@ -501,13 +510,15 @@ describe('DKT-530 provider health', () => {
     expect(message === null ? state : `${state}: ${message}`).toBe(shows);
     // The runner's own observation stays its own fact.
     expect(shown?.state).toBe('ready');
-    for (let poll = 0; poll < 3; poll++)
-      expect((await next())?.item_id ?? null).toBe(who === null ? null : id(who));
-    if (who !== null) {
+    for (const when of ['before a pass', 'after a pass', 'on the next poll']) {
+      if (when === 'after a pass') pass();
+      const given = await next();
+      expect(given?.item_id ?? null, when).toBe(who === null ? null : id(who));
+      if (!given) continue;
       const { failures } = sql()
         .prepare('SELECT box_failures AS failures FROM dispatches WHERE id=?')
-        .get((await next())!.id) as { failures: number };
-      expect((await next())?.machine_id).toBe(twin && failures === 1 ? 'wm_twin' : 'wm_box');
+        .get(given.id) as { failures: number };
+      expect(given.machine_id, when).toBe(twin && failures === 1 ? 'wm_twin' : 'wm_box');
     }
     const restarted = createRuntime({
       dataDir: s.dataDir,
@@ -539,7 +550,7 @@ describe('DKT-530 provider health', () => {
     pass();
     expect(newest(5)).toBeUndefined();
     expect(await waiting(5)).toBe('fake is not working: Setup failed on 4');
-    await step('after:15');
+    await step('after:15', 'pass');
     expect((await next())?.item_id).toBe('RCP-5');
     expect(newest(6)).toBeUndefined();
     expect(await waiting(6)).toBe('fake is not working: Setup failed on 4');
@@ -564,7 +575,7 @@ describe('DKT-530 provider health', () => {
       )
       .run(now(), now());
     ticket(6);
-    await step('after:15');
+    await step('after:15', 'pass');
     expect((await next())?.item_id).toBe('RCP-6');
   });
 
@@ -630,7 +641,7 @@ describe('DKT-530 next free machine', () => {
       await step('claim:2', `${how}:2`);
       expect(await next()).toBeNull();
       expect(await waiting(2)).toMatch(reason);
-      await step('after:10');
+      await step('after:10', ...queuedAgain(how));
       expect((await next())?.machine_id).toBe('wm_box');
     },
   );
@@ -653,7 +664,7 @@ describe('DKT-530 next free machine', () => {
       await step('claim:2', `${how}:2`);
       expect(await next()).toBeNull();
       expect(await waiting(2)).toBe(how === 'refuse' ? 'No capacity for 2' : 'Setup failed on 2');
-      await step('after:10');
+      await step('after:10', ...queuedAgain(how));
       expect(await next()).toMatchObject({ item_id: 'RCP-2', machine_id: 'wm_box' });
     },
   );
@@ -667,8 +678,11 @@ describe('DKT-530 next free machine', () => {
       queue(2);
       await step('claim:2', `${how}:2`);
       expect(await next()).toBeNull();
-      await step('after:10');
+      await step('after:10', ...queuedAgain(how));
       expect((await next())?.machine_id).toBe('wm_twin');
+      // The third try is back in the normal order, whoever looks first.
+      await step('claim:2', `${how}:2`, 'after:10', ...queuedAgain(how));
+      expect((await next())?.machine_id).toBe('wm_box');
     },
   );
 
@@ -692,6 +706,7 @@ describe('DKT-530 next free machine', () => {
         machine_id: twin ? 'wm_twin' : 'wm_box',
       });
       // Nothing else may take what the second try holds.
+      pass();
       expect(newest(9)).toBeUndefined();
     },
   );
@@ -738,7 +753,7 @@ describe('DKT-530 next free machine', () => {
       queue(2);
       for (let attempt = 1; attempt <= 3; attempt++) {
         expect((await next())?.item_id, `try ${attempt}`).toBe('RCP-2');
-        await step('claim:2', 'setup_fail:2', 'after:16');
+        await step('claim:2', 'setup_fail:2', 'after:16', 'pass');
       }
       expect(await next()).toBeNull();
       expect(await waiting(2)).toBe('Three tries failed; waits for its producer');
