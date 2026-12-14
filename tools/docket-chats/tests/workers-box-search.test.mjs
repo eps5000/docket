@@ -1,5 +1,5 @@
 /**
- * DKT-578: exhaustive search over the real box decision function (design v7.13, "How it is checked").
+ * DKT-578: exhaustive search over the real box decision function (design v7.15, "How it is checked").
  *
  * box-search-world.mjs simulates the provider, the remote agent and Docket. Every state that the
  * function and that world can reach within the bounds is visited once, and the rules are judged by
@@ -182,8 +182,9 @@ test('the search and the unknown values reach every row of the table', () => {
   box();
   assert.deepEqual(
     // 17 is for facts nobody foresaw. 7b and 16 only change facts: the decision goes on through the
-    // table and carries the number of the row that acts. Their breaks below show that they work.
-    ROWS.filter((row) => !reached.get(row) && !['7b', '16', '17'].includes(row)),
+    // table and carries the number of the row that acts. 3a only repeats a report, which carries the
+    // row that sent it first. Their breaks below show that they work.
+    ROWS.filter((row) => !reached.get(row) && !['3a', '7b', '16', '17'].includes(row)),
     [],
     'rows never reached',
   );
@@ -361,6 +362,16 @@ const REPEATED = [
   ...['report_starting: done', '@create'],
 ];
 const UNREADABLE = 'list: unreadable from now on';
+/**
+ * No listing is readable, and Docket is down when a runner that was off for so many minutes says
+ * hello. It was told in the first minute that no agent runs, and counts from there.
+ */
+const OUTAGE = (minutes) => [
+  ...['create: refused, no capacity', UNREADABLE, '1 min pass', 'list: unreadable'],
+  ...['RESTART after 0 min', `heartbeat: ${SILENT} from now on`],
+  ...[`heartbeat: ${SILENT}, RESTART after ${minutes} min`, `heartbeat: ${SILENT}`],
+  'Docket answers again',
+];
 const READABLE = 'the listing is right again';
 
 /**
@@ -1232,6 +1243,25 @@ const CASES = [
     ['claim: done', 'the ticket is canceled'],
     { given, more: 1 },
   ]),
+  [
+    'v7.15: nobody can help a start that gets lost in an outage from minute 1 to minute 71',
+    [...OUTAGE(70)],
+    { then: ({ state }) => assert.ok(state.now - START > 70 * MIN) },
+  ],
+  [
+    'v7.15: the same after an outage of 15 minutes, which row 4a can make good',
+    [...OUTAGE(15), 'report_parked: done', 'report_starting: done'],
+    { then: ({ state }) => assert.ok(state.now - START < 40 * MIN) },
+  ],
+  [
+    'v7.15: Docket is down for 70 minutes since the tell about an unknown box',
+    [
+      ...['list: absent', 'create: refused, the name is taken', 'list: present'],
+      ...[`tell: ${SILENT} from now on`, `end_dispatch: ${SILENT}, RESTART after 70 min`],
+      ...[`heartbeat: ${SILENT}`, 'Docket answers again'],
+    ],
+    { world: foreign('hidden'), cancels: 1 },
+  ],
   // mistakes of this search itself
   [
     'world 1: after a deletion report whose answer was lost, a slot without a box has 0 hours',
@@ -2541,6 +2571,14 @@ const BREAKS = [
     wrong: renewsStopped,
     script: askedLong('happened'),
     bounds: { ...QUIET, parks: 1 },
+  },
+  {
+    row: '4a',
+    name: 'a start is not refreshed after an outage of 15 minutes (v7.15)',
+    by: /LOST while its work is still wanted/,
+    wrong: leaveOut(atRow('4a')),
+    script: OUTAGE(15),
+    bounds: QUIET,
   },
   {
     row: '4a',

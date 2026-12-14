@@ -1,6 +1,6 @@
 /**
  * The simulated world for DKT-578's box decision search: one provider, one remote agent and one
- * Docket dispatch, driven only through newBoxRecord and decideBox (design v7.13, Interface).
+ * Docket dispatch, driven only through newBoxRecord and decideBox (design v7.15, Interface).
  *
  * Every rule is judged by what happened in this world. The search compares whole saved records to
  * tell one state from another, and reads one decision from them: whether the function has already
@@ -182,6 +182,7 @@ const memory = (w, now) => ({
     stopDue(w) && now - w._fin.at > MIN,
     w._lossDue,
     w._left,
+    w.srv === 'starting' && w._chance,
   ].map(Boolean),
 
   tell: w._tellAt && [w._tellFact === w._lastFact, tellDue(w) > now ? w._tellAt : 0],
@@ -314,6 +315,8 @@ function call(decide, state, event, found, shapes) {
     after.row !== '1'
   )
     found.push(`the heartbeat after a restart is row ${after.row}, not 1`);
+  if (action && !REPORTS.has(action.kind) && !step && renewable(after.w, now))
+    after.w = { ...after.w, _chance: true };
   if (!action) return after;
   assert.ok(KINDS.has(action.kind), `row ${row}: unknown action ${action.kind}`);
   assert.equal(typeof action.key, 'string', `${action.kind} has a key`);
@@ -634,8 +637,22 @@ function saysFact(w, row, fact, found, now) {
 
 // ---- time ----
 
+const START_LIMIT = 40 * MIN;
+/**
+ * A start is old enough for row 4a, and a report would still reach Docket in time. While the run is
+ * parked, Docket waits longer than 40 minutes. Nobody can help it when Docket was out of reach, or
+ * the runner off, from minute 15 until Docket calls the start lost.
+ */
+const renewable = (w, now) =>
+  w.srv === 'starting' &&
+  w.broken !== 'Docket' &&
+  !w.beatDue &&
+  w.custody &&
+  now - w.seenAt >= 15 * MIN &&
+  (w.run === 'parked' || now - w.seenAt < START_LIMIT);
+
 /** Time passes: the remote watchdog, the loop's own heartbeat and Docket's lost rule. */
-function pass(state, minutes, found, runnerOff = false) {
+function pass(state, minutes, found, runnerOff = false, waits = false) {
   const w = { ...state.w };
   const now = state.now + minutes * MIN;
   if (w.box && !w.stray) w._hours += minutes / 60;
@@ -644,10 +661,15 @@ function pass(state, minutes, found, runnerOff = false) {
   if (w.late === 'soon' && now - w.createEnd >= 30 * MIN) w.late = 'after';
   const down = w.broken === 'Docket'; // it judges nobody either
   if (!runnerOff && !down && w.claimed && !w.beatDue && w.custody && !isOver(w)) beat(w, state.now);
-  const grace = w.srv === 'starting' ? 40 : 2;
+  // Waiting lets the chance go by too, except in the pause after a report without an answer.
+  const ripe = Math.max(state.now, w.seenAt + 15 * MIN);
+  const pausing = w.owed && state.now < w.changedAt + MIN;
+  if (waits && !pausing && ripe < now && renewable(w, ripe)) w._chance = true;
+  const grace = (w.srv === 'starting' ? START_LIMIT : 2 * MIN) / MIN;
   const live = w.srv === 'starting' || w.srv === 'working' || w.srv === 'ending';
   if (live && !down && w.dead && w.run !== 'parked' && now - w.seenAt >= grace * MIN) {
-    if (!runnerOff && !w.reportFailed && w.srv !== 'ending') {
+    const avoidable = w.srv === 'starting' ? w._chance : w.srv !== 'ending';
+    if (!runnerOff && !w.reportFailed && avoidable) {
       if (w.want === 'run') found.push('LOST while its work is still wanted');
       if (w.want === 'park') found.push('LOST although it was only parked');
       if (w.want === 'end' && w._queueable && !w.launch)
@@ -665,6 +687,7 @@ function beat(w, now) {
   if (w.dead === !w.link) return;
   w.dead = !w.link;
   w.seenAt = now;
+  w._chance = false;
 }
 
 /** A wake and the first end start the tries of finish again, also after a definite answer. */
@@ -790,7 +813,7 @@ function answers({ w, step, now }) {
         accept((x) => {
           if (x.srv !== 'parked') return;
           if (x.slot === 'deleted') x.slot = 'reserved';
-          Object.assign(x, { srv: 'starting', seenAt: now });
+          Object.assign(x, { srv: 'starting', seenAt: now, _chance: false });
         });
       }
       break;
@@ -1263,7 +1286,9 @@ function shows(state, found) {
 function wait(decide, state, found, push, send) {
   const { w, next: due, now } = state;
   shows(state, found);
-  if (state.row === '12') found.push('something delays the report "deleted"');
+  // A "deleted" without an answer waits for its pause in the row that sent it first.
+  const repeats = w.owed && w._owedKind === 'report_deleted';
+  if (state.row === '12' && !repeats) found.push('something delays the report "deleted"');
   // The last finish may have started the box again: its stop is due within the longest pause.
   if (state.row === '10' && w.box && launched(w) && stopDue(w))
     if (due === null || due > w._fin.at + 11 * MIN)
@@ -1291,7 +1316,7 @@ function wait(decide, state, found, push, send) {
     return;
   }
   const minutes = (due - now) / MIN;
-  let next = pass(state, minutes, found);
+  let next = pass(state, minutes, found, false, true);
   next.w._disturbed = false;
   if (next.w.link) next = send(next, { type: 'agent', state: 'heard' });
   if (!next.step && !news(next.w)) next = send(next, { type: 'tick' });
