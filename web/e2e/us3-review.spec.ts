@@ -195,7 +195,9 @@ test.describe('the packet screen', () => {
       await expect(page.getByRole('option', { name: /DOC-9/ })).toBeVisible();
       await shoot(page, 'dkt549-picker');
       await page.getByRole('option', { name: /DOC-9/ }).click();
-      await expect(page.locator('[data-move-form]').getByText(/DOC-9 ·/)).toBeVisible();
+      await expect(
+        page.locator('[data-move-form]').getByRole('button', { name: /DOC-9 ·/ }),
+      ).toBeVisible();
       await shoot(page, 'dkt549-move-existing');
       await page.getByRole('radio', { name: 'Create a ticket in DOC' }).click();
     }

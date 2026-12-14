@@ -35,7 +35,9 @@ export function MoveForm({
   });
   const target = lookup.data?.item;
   const allowed = !!target && target.project === project && target.id !== sourceId;
-  const choices = allowed ? target.checklist.human_review : [];
+  const choices = allowed
+    ? target.checklist.human_review.filter((item) => item.state !== 'deferred')
+    : [];
   const search = useQuery({
     queryKey: ['review-move-search', project, term],
     queryFn: () => apiClient['search.get']({ query: { q: term, project } }),
@@ -153,11 +155,6 @@ export function MoveForm({
           {target && !allowed && (
             <div className="field-err" id={`${prefix}-item-error`} role="alert">
               Choose another ticket or epic in {project}.
-            </div>
-          )}
-          {allowed && (
-            <div className="src">
-              {target.id} · {target.title}
             </div>
           )}
           {choices.length > 0 && (

@@ -499,7 +499,11 @@ export function createSearchService(deps: ServiceDeps): SearchService {
         .map((x) => {
           const reviewItemCount = input.project
             ? (
-                sql.prepare('SELECT count(*) AS n FROM hr_items WHERE item_id = ?').get(x.id) as {
+                sql
+                  .prepare(
+                    "SELECT count(*) AS n FROM hr_items WHERE item_id = ? AND state != 'deferred'",
+                  )
+                  .get(x.id) as {
                   n: number;
                 }
               ).n
