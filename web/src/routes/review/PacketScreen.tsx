@@ -455,9 +455,8 @@ function StaleCallout({ data }: { data: ReviewResponse }) {
               ) : (
                 'documents'
               )}
-              , but {agent} reported a newer commit for this{' '}
-              {data.item.type === 'Epic' ? 'epic' : 'ticket'}. What you verify may not match the
-              code.
+              , but work or code changed after it was sent. What you verify may not match the
+              current {data.item.type === 'Epic' ? 'epic' : 'ticket'}.
             </>
           )}
         </span>

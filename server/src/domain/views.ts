@@ -539,6 +539,17 @@ export function openPackets(db: Db, itemIds: string[]): Map<string, OpenPacket> 
     sha: string;
     reported_at: string;
   }[];
+  const completedBuild = new Map(
+    (
+      sql
+        .prepare(
+          `SELECT epic_id, max(closed_at) AS closed_at FROM items WHERE epic_id IN ${list}
+           AND type NOT IN ('Epic', 'Release') AND status = 'done'
+           AND archived_at IS NULL AND closed_at IS NOT NULL GROUP BY epic_id`,
+        )
+        .all(...packetItems) as { epic_id: string; closed_at: string }[]
+    ).map((row) => [row.epic_id, row.closed_at]),
+  );
   const ready = new Map(
     (
       sql
@@ -563,6 +574,7 @@ export function openPackets(db: Db, itemIds: string[]): Map<string, OpenPacket> 
     const criteria_changed = criteria_changed_at !== null;
     const stale =
       criteria_changed ||
+      (completedBuild.has(p.item_id) && ms(completedBuild.get(p.item_id)!) > ms(p.created_at)) ||
       commits.some(
         (c) =>
           (c.item_id === p.item_id || c.epic_id === p.item_id) &&

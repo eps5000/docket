@@ -635,7 +635,7 @@ it('calls an open packet outdated after later Build completion, then follows a f
       checks: [{ text: 'Disposable journey', state: 'pass', evidence: 'Passed in container.' }],
     }),
   );
-  const packet = expectOk(
+  expectOk(
     await h.call('submit_packet', {
       id: epic,
       run_id: runId,
@@ -644,7 +644,10 @@ it('calls an open packet outdated after later Build completion, then follows a f
       how: ['Verify target: docket-dev http://127.0.0.1:7421 version test.'],
       checked: [],
     }),
-  ).structured.packet as { packet_id: string };
+  );
+  const packet = sql().prepare('SELECT id FROM packets WHERE item_id = ?').get(epic) as {
+    id: string;
+  };
   h.server.clock.advance(1_000);
   sql()
     .prepare('UPDATE items SET closed_at = ? WHERE id = ?')
@@ -652,7 +655,7 @@ it('calls an open packet outdated after later Build completion, then follows a f
   reconcile(epic);
   const page = await h.server.request(`/api/review/${epic}`);
   expect(page.status).toBe(200);
-  expect((await page.json()).packet.stale).toBe(true);
+  expect(((await page.json()) as { packet: { stale: boolean } }).packet.stale).toBe(true);
   expect(state(epic).next_action).toMatch(/round 1.*out of date.*withdraw.*new/i);
   const refused = await h.call('submit_packet', {
     id: epic,
@@ -666,9 +669,12 @@ it('calls an open packet outdated after later Build completion, then follows a f
     /round 1.*out of date.*withdraw.*new/i,
   );
   const owner = await ownerApi();
-  expect((await owner(`/api/review/${epic}/refresh`, { packet_id: packet.packet_id })).status).toBe(
-    200,
-  );
+  expect((await owner(`/api/review/${epic}/refresh`, { packet_id: packet.id })).status).toBe(200);
+  expect(
+    sql()
+      .prepare('SELECT text FROM owner_notes WHERE item_id = ? ORDER BY rowid DESC LIMIT 1')
+      .get(epic),
+  ).toMatchObject({ text: expect.stringContaining('Build work finished after round 1') });
   expectOk(
     await h.call('submit_packet', {
       id: epic,

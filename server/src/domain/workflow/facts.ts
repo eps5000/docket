@@ -976,7 +976,12 @@ export function computeFacts(db: Db, itemId: string, now: string, opts: FactOpti
     const currentPacket = latestPacketOf(db, itemId);
     // Completed Build work after the current packet changed what the owner
     // reviewed. Only epics with a human review item need a replacement round.
-    facts.review_bug_closed_since_packet = reviewedBugClosedSincePacket(db, itemId, currentPacket);
+    facts.review_bug_closed_since_packet = reviewedBugClosedSincePacket(
+      db,
+      itemId,
+      currentPacket,
+      item.status,
+    );
     const releaseBoundary = db.sqlite
       .prepare(
         `SELECT
@@ -1004,12 +1009,8 @@ export function computeFacts(db: Db, itemId: string, now: string, opts: FactOpti
       facts.owner_accepted =
         roundOutcome(currentPacket.state, decisions) === 'approved' &&
         decisions.some((decision) => decision.kind === 'approve') &&
-        !!db.sqlite
-          .prepare(
-            `SELECT 1 FROM review_decisions d WHERE d.packet_id = ?
-          AND d.kind = 'approve' AND d.decided_at >= ? LIMIT 1`,
-          )
-          .get(currentPacket.id, releaseBoundary.last_build_at ?? '');
+        releaseBoundary.last_build_at !== null &&
+        currentPacket.created_at >= releaseBoundary.last_build_at;
       if (facts.owner_accepted) {
         const promotion = db.sqlite
           .prepare(

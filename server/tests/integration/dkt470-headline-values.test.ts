@@ -388,7 +388,7 @@ describe('DKT-538 record-specific headline values', () => {
       );
     },
   );
-  it('keeps Update only for the project that builds Docket, independent of repo case', () => {
+  it('keeps production Update out of accepted epic headlines, independent of repo case', () => {
     const now = d.clock.now().toISOString();
     for (const repo of ['EPS5000/DOCKET', 'eps5000/docket']) {
       d.sql

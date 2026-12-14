@@ -119,10 +119,12 @@ export function evaluateFacts(
       floor &&
       !(
         storedStatus === 'review' &&
-        ((facts.owner_accepted && !facts.release_checklist_complete) ||
-          !facts.no_undecided_human_review ||
+        ((facts.all_build_tickets_done &&
+          facts.owner_accepted &&
+          !facts.release_checklist_complete) ||
+          (!facts.no_undecided_human_review && !facts.release_packet_sent) ||
           facts.owner_scope_findings_open ||
-          facts.review_bug_closed_since_packet ||
+          (facts.review_bug_closed_since_packet && !facts.release_packet_sent) ||
           opts.allow_release_reset)
       )
     ) {
@@ -249,9 +251,12 @@ export function evaluate(
           (!row.pass_evidence_at || !lastBuild.at || row.pass_evidence_at < lastBuild.at),
       );
     state.next_owner = 'producer';
-    if (facts.review_bug_closed_since_packet)
-      state.next_action = `Producer: review again what changed in Build and send a new review packet for ${itemId}.`;
-    else if (unsettled) {
+    if (facts.review_bug_closed_since_packet) {
+      const deferred = hrRows(db, itemId).find((row) => row.state === 'deferred');
+      state.next_action = deferred
+        ? `Producer: deferred review item "${deferred.text}" needs a new review packet after Build changed on ${itemId}; include it directly.`
+        : `Producer: review again what changed in Build and send a new review packet for ${itemId}.`;
+    } else if (unsettled) {
       const affected = unsettled.items.flatMap((id) => {
         const exit = openPartialExit(db, id);
         return exit?.exit.left.map((line) => line.item ?? id) ?? [id];
@@ -271,6 +276,33 @@ export function evaluate(
       state.next_action = `Producer: record fresh evidence after Build for check "${stale.text}" on ${itemId}; re-send its pass with evidence.`;
     else if (!facts.checkpoint_named && !facts.release_checklist_complete)
       state.next_action = `Producer: record a passed review-environment or disposable-instance check with evidence after the last Build ticket for ${itemId}.`;
+  }
+  if (
+    item.type === 'Epic' &&
+    !closed &&
+    facts.review_bug_closed_since_packet &&
+    facts.release_packet_sent
+  ) {
+    const packet = db.sqlite
+      .prepare(
+        "SELECT round FROM packets WHERE item_id = ? AND state = 'open' ORDER BY round DESC LIMIT 1",
+      )
+      .get(itemId) as { round: number } | undefined;
+    if (packet) {
+      state.next_owner = 'owner';
+      state.next_action = `Owner: round ${packet.round} is out of date because Build finished after it was sent. Withdraw it and ask the producer to send a new review packet, or decide this round first.`;
+    }
+  }
+  if (item.type === 'Epic' && state.substatus === 'release_checks' && facts.owner_question_open) {
+    const question = db.sqlite
+      .prepare(
+        'SELECT text FROM questions WHERE item_id = ? AND answered_at IS NULL AND withdrawn_at IS NULL ORDER BY created_at, id LIMIT 1',
+      )
+      .get(itemId) as { text: string } | undefined;
+    if (question) {
+      state.next_owner = 'owner';
+      state.next_action = `Owner: answer the open question "${question.text}" on ${itemId}.`;
+    }
   }
   if (item.type === 'Epic' && !facts.all_build_tickets_done && state.substatus === 'building') {
     const open = db.sqlite

@@ -129,8 +129,10 @@ export function reviewedBugClosedSincePacket(
   db: Db,
   epicId: string,
   packet: PacketRow | undefined,
+  epicStatus: string,
 ): boolean {
   return (
+    epicStatus !== 'done' &&
     !!packet &&
     !!db.sqlite.prepare('SELECT 1 FROM hr_items WHERE item_id = ? LIMIT 1').get(epicId) &&
     !!db.sqlite
@@ -466,13 +468,26 @@ export function createPacketsService(deps: ServiceDeps): PacketsService {
     submit(w, input) {
       assertCallerRun(w.db, w.actor, w.now);
       const item = requireItem(w.db, input.id);
+      if (item.type === 'Epic' && item.status === 'done') {
+        throw new ToolError(
+          'validation',
+          `${item.id} is already Done. Finished work cannot be sent for owner review again.`,
+          {
+            details: { reason: 'item_done' },
+          },
+        );
+      }
       // DKT-60 FR-115: work with no code hands off the document versions it is.
       if (input.built_from_documents !== undefined) assertCommitless(w.db, item);
       const open = openPacketOf(w.db, item.id);
       if (open) {
+        const newerBuild =
+          item.type === 'Epic' && reviewedBugClosedSincePacket(w.db, item.id, open, item.status);
         throw new ToolError(
           'validation',
-          `A packet is already open on ${item.id} (round ${open.round}, ${displayId(open.content_hash)}). Wait for the owner's decision; read it with get_review.`,
+          newerBuild
+            ? `Round ${open.round} is out of date because Build finished after it was sent. Ask the owner to withdraw it and send a new review packet, or let the owner decide this round first.`
+            : `A packet is already open on ${item.id} (round ${open.round}, ${displayId(open.content_hash)}). Wait for the owner's decision; read it with get_review.`,
           { details: { reason: 'packet_open', packet_id: open.id, round: open.round } },
         );
       }
@@ -522,9 +537,11 @@ export function createPacketsService(deps: ServiceDeps): PacketsService {
       const all = hrRows(w.db, item.id);
       const reReview =
         builtInRelease &&
-        reviewedBugClosedSincePacket(w.db, item.id, latestPacketOf(w.db, item.id));
+        reviewedBugClosedSincePacket(w.db, item.id, latestPacketOf(w.db, item.id), item.status);
       const eligible = all.filter(
-        (h) => h.state === 'declared' || (reReview && h.state === 'approved'),
+        (h) =>
+          h.state === 'declared' ||
+          (reReview && (h.state === 'approved' || h.state === 'deferred')),
       );
       if (eligible.length === 0) {
         const next =
@@ -553,7 +570,7 @@ export function createPacketsService(deps: ServiceDeps): PacketsService {
           if (!eligible.some((candidate) => candidate.id === h.id)) {
             throw new ToolError(
               'validation',
-              `${id} is ${h.state}; only declared items or approved items needing re-review go into a packet. Leave it out of hr_item_ids.`,
+              `${id} is ${h.state}; only declared items or approved/deferred items needing re-review go into a packet. Leave it out of hr_item_ids.`,
               { details: { fields: { hr_item_ids: `${id} is ${h.state}` } } },
             );
           }
@@ -901,6 +918,8 @@ export function createPacketsService(deps: ServiceDeps): PacketsService {
           { current: { state: packet.state, round: packet.round } },
         );
       }
+      const buildChanged =
+        item.type === 'Epic' && reviewedBugClosedSincePacket(w.db, item.id, packet, item.status);
       const ops: InverseOp[] = [w.update('packets', packet.id, { state: 'withdrawn' })];
       const back = hrRows(w.db, item.id).filter((h) => h.state === 'ready');
       for (const h of back) ops.push(w.update('hr_items', h.id, { state: 'declared' }));
@@ -941,7 +960,9 @@ export function createPacketsService(deps: ServiceDeps): PacketsService {
       }
       const text = packet.criteria_changed_at
         ? 'Please submit a fresh packet; this ticket was split, so its acceptance criteria changed.'
-        : `Please submit a fresh packet; code changed after ${short(packet.built_from_commit)}.`;
+        : buildChanged
+          ? `Please submit a fresh packet; Build work finished after round ${packet.round} was sent.`
+          : `Please submit a fresh packet; code changed after ${short(packet.built_from_commit)}.`;
       const noteId = newId('note', ms(w.now));
       const noteInverse = w.insert('owner_notes', { id: noteId, item_id: item.id, text });
       w.event({
