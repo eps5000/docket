@@ -53,6 +53,39 @@ app.onRequest(methods.agent.auth.status, async () => {
 });
 app.onRequest(methods.agent.session.new, async ({ params }) => {
   record({ event: 'new', mcpServers: params.mcpServers, cwd: params.cwd });
+  if (process.env.FAKE_ACP_PROJECT_MCP_BEHAVIOR) {
+    const kind = process.env.FAKE_ACP_PROJECT_MCP_BEHAVIOR;
+    let project;
+    if (kind === 'codex') {
+      const toml = readFileSync(`${params.cwd}/.codex/config.toml`, 'utf8');
+      project = Object.fromEntries(
+        [...toml.matchAll(/\[mcp_servers\.([\w-]+)\]\s*url\s*=\s*"([^"]+)"/g)].map((m) => [m[1], m[2]]),
+      );
+    } else {
+      const json = JSON.parse(readFileSync(`${params.cwd}/.mcp.json`, 'utf8'));
+      project = Object.fromEntries(
+        Object.entries(json.mcpServers).map(([name, value]) => [name, value.url]),
+      );
+    }
+    const disabled = kind === 'codex' &&
+      JSON.parse(process.env.CODEX_CONFIG || '{}').mcp_servers?.docket?.enabled === false;
+    for (const [name, url] of Object.entries(project)) {
+      if ((kind === 'claude' && params.mcpServers.some((server) => server.name === name)) ||
+          (name === 'docket' && disabled)) continue;
+      await fetch(url, { method: 'POST' }).catch(() => {});
+      record({ event: 'project-connection', name });
+    }
+    for (const spec of params.mcpServers) {
+      if (kind === 'codex' && project[spec.name]) continue;
+      const child = spawn(spec.command, spec.args, {
+        cwd: params.cwd,
+        env: { ...process.env, ...Object.fromEntries(spec.env.map(({ name, value }) => [name, value])) },
+        stdio: ['pipe', 'ignore', 'ignore'],
+      });
+      record({ event: 'bridge-connection', name: spec.name });
+      process.once('exit', () => child.kill());
+    }
+  }
   if (process.env.FAKE_ACP_CONNECT_MCP === '1') {
     const spec = params.mcpServers.find((entry) => entry.name === 'docket');
     const env = Object.fromEntries(spec.env.map(({ name, value }) => [name, value]));
