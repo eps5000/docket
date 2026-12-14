@@ -7,7 +7,7 @@ _Adapted from GitHub Spec Kit 1.4.1.dev0 (`templates/commands/analyze.md`, `temp
 
 You are read-only. Change no ticket, document, check, link or status. Report to the producer in one note.
 
-**Read:** `get_context` on the epic; approved `spec.md`, `plan.md` and prototypes, plus unpinned `workplan.md`; `search_items { epic }` and `get_item` for each ticket; `list_decisions`; the constitution; `dependency_subgraph { id: <epic>, depth: 3 }`; `list_shared_parts`.
+**Read:** `get_context` on the epic; approved `spec.md`, `plan.md` and prototypes, plus unpinned `workplan.md`; `search_items { epic }` and `get_item` for each ticket; `list_decisions`; the constitution; `dependency_subgraph { id: <epic>, depth: 3 }`; `list_shared_parts { project, full: true }` when checking paths or flags.
 
 Use the approved design as the source of truth for every requirement, constraint and outcome. Check that tickets and the work plan cover it without adding an outcome outside it; report any extra outcome as new scope, not a breakdown correction. Work-plan edits and verifier-driven ticket corrections do not reopen design approval. During Build, apply the existing scope test.
 

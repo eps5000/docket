@@ -21060,138 +21060,158 @@
       "parts": {
         "type": "array",
         "items": {
-          "type": "object",
-          "properties": {
-            "key": {
-              "type": "string"
-            },
-            "kind": {
-              "type": "string",
-              "enum": [
-                "table",
-                "model",
-                "endpoint",
-                "file",
-                "other",
-                "agent_file",
-                "workflow",
-                "tool",
-                "budget",
-                "doc"
-              ]
-            },
-            "paths": {
-              "type": "array",
-              "items": {
-                "type": "string"
-              }
-            },
-            "single_writer": {
-              "type": "boolean"
-            },
-            "append_only": {
-              "type": "boolean"
-            },
-            "note": {
-              "type": [
-                "string",
-                "null"
-              ]
-            },
-            "created_by": {
-              "type": "string"
-            },
-            "archived": {
-              "type": "boolean"
-            },
-            "in_flight": {
-              "type": "array",
-              "items": {
-                "type": "object",
-                "properties": {
-                  "id": {
-                    "type": "string"
-                  },
-                  "title": {
-                    "type": "string"
-                  },
-                  "status": {
-                    "type": "string",
-                    "enum": [
-                      "inbox",
-                      "planning",
-                      "ready",
-                      "progress",
-                      "review",
-                      "done",
-                      "canceled"
-                    ]
-                  },
-                  "change": {
-                    "type": "string",
-                    "enum": [
-                      "add",
-                      "change",
-                      "remove"
-                    ]
-                  },
-                  "note": {
-                    "type": [
-                      "string",
-                      "null"
-                    ]
-                  },
-                  "member": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "key": {
+                  "type": "string"
+                },
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "table",
+                    "model",
+                    "endpoint",
+                    "file",
+                    "other",
+                    "agent_file",
+                    "workflow",
+                    "tool",
+                    "budget",
+                    "doc"
+                  ]
+                },
+                "paths": {
+                  "type": "array",
+                  "items": {
                     "type": "string"
                   }
                 },
-                "required": [
-                  "id",
-                  "title",
-                  "status",
-                  "change",
-                  "note"
-                ],
-                "additionalProperties": false
-              }
-            },
-            "lease": {
-              "anyOf": [
-                {
-                  "type": "object",
-                  "properties": {
-                    "item_id": {
-                      "type": "string"
-                    },
-                    "held_until": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "item_id",
-                    "held_until"
-                  ],
-                  "additionalProperties": false
+                "single_writer": {
+                  "type": "boolean"
                 },
-                {
-                  "type": "null"
+                "append_only": {
+                  "type": "boolean"
+                },
+                "note": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "created_by": {
+                  "type": "string"
+                },
+                "archived": {
+                  "type": "boolean"
+                },
+                "in_flight": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string"
+                      },
+                      "title": {
+                        "type": "string"
+                      },
+                      "status": {
+                        "type": "string",
+                        "enum": [
+                          "inbox",
+                          "planning",
+                          "ready",
+                          "progress",
+                          "review",
+                          "done",
+                          "canceled"
+                        ]
+                      },
+                      "change": {
+                        "type": "string",
+                        "enum": [
+                          "add",
+                          "change",
+                          "remove"
+                        ]
+                      },
+                      "note": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "member": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "title",
+                      "status",
+                      "change",
+                      "note"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "lease": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "item_id": {
+                          "type": "string"
+                        },
+                        "held_until": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "item_id",
+                        "held_until"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
                 }
-              ]
+              },
+              "required": [
+                "key",
+                "kind",
+                "paths",
+                "single_writer",
+                "append_only",
+                "note",
+                "created_by",
+                "archived",
+                "in_flight",
+                "lease"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "key": {
+                  "type": "string"
+                },
+                "archived": {
+                  "type": "boolean",
+                  "const": true
+                }
+              },
+              "required": [
+                "key"
+              ],
+              "additionalProperties": false
             }
-          },
-          "required": [
-            "key",
-            "kind",
-            "paths",
-            "single_writer",
-            "append_only",
-            "note",
-            "created_by",
-            "archived",
-            "in_flight",
-            "lease"
-          ],
-          "additionalProperties": false
+          ]
         }
       }
     },

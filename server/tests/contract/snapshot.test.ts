@@ -402,7 +402,7 @@ const INPUTS: Record<string, [string[], string[]]> = {
   get_step: [['id', 'step_id'], []],
   apply_batch: [['operations'], []],
   declare_shared_changes: [['id'], ['changes', 'none', 'new_parts', 'branch', 'branches']],
-  list_shared_parts: [['project'], ['include_archived']],
+  list_shared_parts: [['project'], ['include_archived', 'full']],
   take_lease: [['id', 'part'], []],
   release_lease: [['id', 'part'], []],
   propose_resolution: [
