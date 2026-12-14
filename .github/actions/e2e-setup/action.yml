@@ -4,6 +4,9 @@ inputs:
   packages-only:
     description: Warm the shared browser package cache on main without loading the test image.
     default: 'false'
+  diagnostic-cold:
+    description: Temporarily bypass the apt archive cache for DKT-690 hosted measurement.
+    default: 'false'
 runs:
   using: composite
   steps:
@@ -45,6 +48,7 @@ runs:
       run: echo "date=$(date -u +%Y-%m-%d)" >> "$GITHUB_OUTPUT"
 
     - name: Restore Chromium system package archives
+      if: inputs.diagnostic-cold != 'true'
       uses: actions/cache@v4
       with:
         path: |
@@ -71,8 +75,13 @@ runs:
       run: |
         set -euo pipefail
         log="$RUNNER_TEMP/playwright-install-deps.log"
+        limit=80
+        if ! compgen -G "$RUNNER_TEMP/playwright-apt-archives/*.deb" > /dev/null; then
+          limit=240
+        fi
+        echo "Chromium system libraries: ${limit}-second limit."
         set +e
-        timeout --signal=TERM --kill-after=5s 80s pnpm --filter @docket/web exec playwright install-deps chromium > "$log" 2>&1
+        timeout --signal=TERM --kill-after=5s "${limit}s" pnpm --filter @docket/web exec playwright install-deps chromium > "$log" 2>&1
         status=$?
         set -e
         cat "$log"
@@ -84,7 +93,7 @@ runs:
             fi
           fi
           server=${url#*://}
-          echo "::error::Slow Ubuntu package server ${server:-unknown}: Playwright system libraries exceeded 80 seconds."
+          echo "::error::Slow Ubuntu package server ${server:-unknown}: Playwright system libraries exceeded ${limit} seconds."
           exit 1
         fi
         [ "$status" -eq 0 ] || exit "$status"

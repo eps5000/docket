@@ -1,0 +1,62 @@
+name: DKT-690 cold and restored package limits
+
+on:
+  push:
+    branches: [eps5000/dkt-690-browser-apt-cache]
+
+permissions:
+  contents: read
+
+jobs:
+  cold:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@v5
+      - uses: ./.github/actions/setup
+      - name: Limit Ubuntu downloads to 50 kB/s
+        run: echo 'Acquire::http::Dl-Limit "50";' | sudo tee /etc/apt/apt.conf.d/99docket-test-limit
+      - name: Start timer
+        id: timer
+        run: echo "start=$(date +%s)" >> "$GITHUB_OUTPUT"
+      - name: Install with no apt archive
+        id: install
+        continue-on-error: true
+        uses: ./.github/actions/e2e-setup
+        with:
+          packages-only: 'true'
+          diagnostic-cold: 'true'
+      - name: Measure cold result
+        env:
+          START: ${{ steps.timer.outputs.start }}
+          RESULT: ${{ steps.install.outcome }}
+        run: |
+          elapsed=$(($(date +%s) - START))
+          echo "Cold archive at 50 kB/s: ${elapsed}s, result ${RESULT}"
+          if [ "$RESULT" = failure ]; then
+            test "$elapsed" -ge 235
+            test "$elapsed" -lt 300
+          else
+            test "$elapsed" -lt 240
+          fi
+  restored:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+      - uses: ./.github/actions/setup
+      - name: Limit Ubuntu downloads to 50 kB/s
+        run: echo 'Acquire::http::Dl-Limit "50";' | sudo tee /etc/apt/apt.conf.d/99docket-test-limit
+      - name: Start timer
+        id: timer
+        run: echo "start=$(date +%s)" >> "$GITHUB_OUTPUT"
+      - uses: ./.github/actions/e2e-setup
+        with:
+          packages-only: 'true'
+      - name: Measure restored result
+        env:
+          START: ${{ steps.timer.outputs.start }}
+        run: |
+          elapsed=$(($(date +%s) - START))
+          echo "Restored archive at 50 kB/s: ${elapsed}s"
+          test "$elapsed" -lt 120
