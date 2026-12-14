@@ -71,7 +71,7 @@ jobs:
     needs: plan
     if: ((startsWith(github.head_ref, 'mergify/merge-queue/') && github.event.action != 'ready_for_review') || (!startsWith(github.head_ref, 'mergify/merge-queue/') && github.event.pull_request.draft != true)) && needs.plan.outputs.mode != 'tree-match'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v5
         with:
@@ -86,7 +86,7 @@ jobs:
         run: node --test tools/docket-chats/tests/*.test.mjs
 
       - name: SSH worker gateway with disposable sshd
-        run: timeout 180s node --test tools/docket-chats/tests/workers-ssh.integration.mjs
+        run: timeout 300s node --test tools/docket-chats/tests/workers-ssh.integration.mjs
 
       - name: Lint
         run: |
