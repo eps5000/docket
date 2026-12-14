@@ -1,6 +1,7 @@
 /** DKT-441 owner worker storage routes. No route starts a worker. */
 import { z } from 'zod';
 import { itemId, projectKey } from '../mcp/common.js';
+import { chatId } from './chats.js';
 import { expectedVersion, input, jsonResponse, noInput, ownerMutationOutput } from './common.js';
 import { json, route } from './route.js';
 
@@ -53,6 +54,8 @@ export const workerMachineSchema = z.object({
       until: z.string().nullable(),
     })
     .optional(),
+  /** DKT-452: why the provider's weekly cap starts no new box on this machine, or null. */
+  cap_wait: z.string().nullable().optional(),
   facts: z.record(z.string(), z.unknown()),
   last_seen: z.string().nullable(),
   version: z.number().int(),
@@ -139,6 +142,23 @@ export const workersRoutes = {
               z.object({
                 role: z.string(),
                 item_id: itemId,
+                /** DKT-452: these optional fields are what the Workers rows show. */
+                title: z.string().optional(),
+                /** The producer row's epic chat, when it has one. */
+                chat_id: chatId.nullable().optional(),
+                /** The newest message to this worker, from anyone. */
+                last_message: z
+                  .object({
+                    from: z.enum(['owner', 'producer', 'docket']),
+                    state: z.enum(['queued', 'delivered']),
+                    created_at: z.string(),
+                  })
+                  .nullable()
+                  .optional(),
+                /** How an ended dispatch ended, when its runner said. */
+                end_outcome: z.string().nullable().optional(),
+                /** True when the run's saved workspace is damaged. */
+                workspace_unreadable: z.boolean().optional(),
                 dispatch_id: z.string().nullable(),
                 run_id: z.string().nullable(),
                 machine_id: machineId.nullable(),
@@ -163,6 +183,7 @@ export const workersRoutes = {
         waiting: z.array(
           z.object({
             item_id: itemId,
+            title: z.string().optional(),
             project: z.string(),
             epic: itemId.nullable(),
             role: z.string(),

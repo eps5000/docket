@@ -1,0 +1,5 @@
+{
+  "version": 1,
+  "compatible_reason": "DKT-452 adds optional fields to the Workers response: ticket titles, the producer's chat, the state of the last message to a worker, how a dispatch ended, an unreadable workspace, and a machine's weekly cap wait. Older clients ignore them, and a newer client shows the row without them. No request changes.",
+  "sources": ["api/workers.ts"]
+}
