@@ -21,7 +21,7 @@ export interface ProductionProject {
   waiting: ProductionWaiting[];
 }
 
-const DOCKET_REPO = 'eps5000/docket';
+export const DOCKET_REPO = 'eps5000/docket';
 const DEFER_TITLE = 'Production update deferred: ';
 export const productionDeferTitle = (revision: string) => `${DEFER_TITLE}${revision}`;
 

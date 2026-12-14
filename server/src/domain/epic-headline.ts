@@ -9,7 +9,7 @@ import {
 type State = (typeof EPIC_HEADLINE_STATES)[number];
 
 /** FR-003, from highest priority to lowest. Each group has its own deterministic tie order. */
-const RULE_GROUPS = [
+export const RULE_GROUPS = [
   ['done', 'canceled'],
   ['projpause'],
   ['pick', 'many', 'approve', 'planq', 'gaps', 'tq', 'review', 'stale', 'accepted', 'goahead'],

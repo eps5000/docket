@@ -93,8 +93,9 @@ test('Start planning on an unplanned epic, then follow it to Ready tickets on th
   await expect(page.getByRole('tab', { name: 'Chat' })).toHaveAttribute('aria-selected', 'true');
   await page.getByRole('tab', { name: 'Planning' }).click();
   await expect(section).toContainText('Waiting for a producer.');
-  // DKT-583 adds the headline's sentence for the planning request.
-  await expect(page.locator('[data-section="epic-header"]')).toBeVisible();
+  await expect(page.locator('[data-epic-sentence]')).toHaveText(
+    'You asked for a plan. No agent has picked it up yet.',
+  );
   await expect(section).toContainText(`Your note: ${NOTE}`);
   await expect(page.locator('[data-section="epic-header"] .chip.st-planning')).toBeVisible();
   for (const vp of SIZES) {
@@ -149,6 +150,9 @@ test('Start planning on an unplanned epic, then follow it to Ready tickets on th
     planner,
     { kind: 'approve_planning_set', documents },
     'Approve planning set',
+  );
+  await expect(page.locator('[data-epic-sentence]')).toHaveText(
+    'You approved the plan. Agents are turning it into tickets.',
   );
   const tickets: string[] = [];
   for (const title of ['Synthetic slice one', 'Synthetic slice two']) {
