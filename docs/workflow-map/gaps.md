@@ -80,7 +80,7 @@ These are agreed directions. The map still shows how Docket works today.
 | Who owns an epic | One producer from the planning request to release. A planner works under it. Replacing a producer is rare and gets a root-cause item. | [DKT-572](http://localhost:7420/items/DKT-572) |
 | Planning | A back-and-forth chat, one document at a time. An idle planner closes after 15 minutes, but work it has started carries on. | [DKT-572](http://localhost:7420/items/DKT-572) |
 | Back to Planning | A full reset. Every document approval ends; the owner can approve an unchanged one again as it is. | [DKT-547](http://localhost:7420/items/DKT-547) |
-| Parked and silent agents | Docket never ends a claim by itself. It checks, tells the producer, and the producer decides. | [DKT-569](http://localhost:7420/items/DKT-569), [DKT-573](http://localhost:7420/items/DKT-573) |
+| Parked and silent agents | A missed check-in or a quiet spell never ends a claim. Docket checks the agent and tells the producer, who decides. | [DKT-569](http://localhost:7420/items/DKT-569), [DKT-573](http://localhost:7420/items/DKT-573) |
 | Pull requests | Docket creates the branch and PR and gives them to the agent, not the other way round. | [DKT-604](http://localhost:7420/items/DKT-604) |
 | Release review | Approve, send back, discuss, or move to named later work. Moving an item never holds the release. | [DKT-549](http://localhost:7420/items/DKT-549), [DKT-608](http://localhost:7420/items/DKT-608) |
 | Critical review items | The plan can mark an item "must pass before release". It cannot be moved, and agents cannot remove it. | [DKT-549](http://localhost:7420/items/DKT-549) |
