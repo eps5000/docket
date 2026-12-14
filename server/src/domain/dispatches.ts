@@ -45,6 +45,9 @@ type Dispatch = {
   end_outcome: string | null;
   ended_at: string | null;
   box_state: string | null;
+  box_observed_at: string | null;
+  box_hours: number | null;
+  cost_usd: number | null;
 };
 type Machine = {
   id: string;
@@ -53,9 +56,20 @@ type Machine = {
   config_json: string;
   state: string;
   version: number;
+  slots: number | null;
+  hourly_price_usd: number | null;
+  weekly_cap_usd: number | null;
 };
 
 const hash = (value: string) => createHash('sha256').update(value).digest('hex');
+const boxName = (id: string) => {
+  const name = `docket-${[...id]
+    .map((part) => (part === '_' ? '--' : /[A-Z]/.test(part) ? `-${part.toLowerCase()}` : part))
+    .join('')}`;
+  if (!/^docket-[a-z0-9-]{1,56}$/.test(name))
+    throw new ToolError('validation', 'Invalid box dispatch name.');
+  return name;
+};
 const read = (w: WriteContext): ReadContext => ({ db: w.db, actor: w.actor, now: w.now });
 function dispatch(r: ReadContext, id: string): Dispatch {
   const row = r.db.sqlite.prepare('SELECT * FROM dispatches WHERE id = ?').get(id) as
@@ -68,6 +82,17 @@ function machine(r: ReadContext, id: string | null): Machine | null {
   return r.db.sqlite
     .prepare('SELECT * FROM worker_machines WHERE id = ?')
     .get(id) as Machine | null;
+}
+function boxCapacity(w: WriteContext, selected: Machine) {
+  const provider = (JSON.parse(selected.config_json) as { provider?: string }).provider;
+  return w.db.sqlite
+    .prepare(
+      `SELECT min(m.slots) AS slots, count(d.id) AS used FROM worker_machines m
+     LEFT JOIN dispatches d ON d.machine_id = m.id AND coalesce(d.box_state,'') <> 'deleted'
+       AND (d.state NOT IN ('queued','ended','lost') OR d.box_name IS NOT NULL)
+     WHERE m.kind = 'box' AND json_extract(m.config_json,'$.provider') = ?`,
+    )
+    .get(provider) as { slots: number | null; used: number };
 }
 function view(row: Dispatch) {
   return {
@@ -93,6 +118,8 @@ function view(row: Dispatch) {
     end_reason: row.end_reason,
     end_outcome: row.end_outcome,
     output_sequence: row.output_sequence,
+    box_state: row.box_state,
+    box_observed_at: row.box_observed_at,
   };
 }
 function changed(w: WriteContext, before: Dispatch, after: Dispatch, summary: string): void {
@@ -319,12 +346,22 @@ export const dispatchesService = {
       .get(before.item_id, before.project_key);
     if (held) throw new ToolError('conflict', 'Worker starts are held for this project or epic.');
     const selected = this.machineConfig(read(w), before.machine_id);
+    const box = machine(read(w), before.machine_id);
+    if (box?.kind === 'box') {
+      const capacity = boxCapacity(w, box);
+      if (!capacity.slots || capacity.used >= capacity.slots)
+        throw new ToolError(
+          'conflict',
+          'Box provider is at its slot cap; dispatch remains queued.',
+        );
+    }
     w.update('dispatches', id, {
       state: 'starting',
       runner_id: runner,
       claim_request_hash: requestHash,
       lease_token_hash: hash(token),
       lease_until: new Date(Date.parse(w.now) + LEASE_MS).toISOString(),
+      ...(box?.kind === 'box' ? { box_name: boxName(id), box_state: 'reserved' } : {}),
     });
     const after = dispatch(read(w), id);
     changed(w, before, after, 'Runner claimed dispatch');
@@ -343,8 +380,35 @@ export const dispatchesService = {
         name: row.name,
         kind: row.kind,
         config: JSON.parse(row.config_json) as Record<string, unknown>,
+        slots: row.slots,
+        hourly_price_usd: row.hourly_price_usd,
+        weekly_cap_usd: row.weekly_cap_usd,
       }
     );
+  },
+  requeue(w: WriteContext, id: string, token: string, reason: string) {
+    const before = active(w, id, token);
+    const box = machine(read(w), before.machine_id);
+    if (
+      before.state !== 'starting' ||
+      before.run_id ||
+      (box?.kind === 'box' ? before.box_state !== 'deleted' : !!before.box_name)
+    )
+      throw new ToolError('conflict', 'Only an unstarted dispatch can return to the queue.');
+    w.update('dispatches', id, {
+      state: 'queued',
+      reason: w.maskAgentText(reason),
+      runner_id: null,
+      claim_request_hash: null,
+      lease_token_hash: null,
+      lease_until: null,
+      process_state: null,
+      state_observed_at: null,
+      ...(box?.kind === 'box' ? { box_name: null, box_state: null, box_observed_at: null } : {}),
+    });
+    const after = dispatch(read(w), id);
+    changed(w, before, after, 'Runner returned dispatch to queue');
+    return { dispatch: view(after) };
   },
   state(
     w: WriteContext,
@@ -363,12 +427,44 @@ export const dispatchesService = {
       stalled: ['working', 'waiting', 'parked', 'ending'],
       ending: [],
     };
-    if (before.state === next) return { dispatch: view(before) };
+    if (before.state === next) {
+      if (reason !== undefined && reason !== before.reason) {
+        w.update('dispatches', id, { reason: w.maskAgentText(reason) });
+        const after = dispatch(read(w), id);
+        changed(w, before, after, 'Runner updated worker reason');
+        return { dispatch: view(after) };
+      }
+      return { dispatch: view(before) };
+    }
     if (!allowed[before.state]?.includes(next))
       throw new ToolError('conflict', 'That worker state transition is not allowed.');
+    const selected = machine(read(w), before.machine_id);
+    if (
+      selected?.kind === 'box' &&
+      before.state === 'parked' &&
+      before.box_state === 'deleted' &&
+      next === 'working'
+    )
+      throw new ToolError('conflict', 'Wake a deleted box through starting before work.');
+    if (
+      before.state === 'parked' &&
+      next === 'starting' &&
+      selected?.kind === 'box' &&
+      before.box_state === 'deleted'
+    ) {
+      const capacity = boxCapacity(w, selected);
+      if (!capacity.slots || capacity.used >= capacity.slots)
+        throw new ToolError('conflict', 'Box provider is at its slot cap; wake remains parked.');
+    }
     w.update('dispatches', id, {
       state: next,
       reason: reason ?? before.reason,
+      ...(selected?.kind === 'box' &&
+      before.state === 'parked' &&
+      next === 'starting' &&
+      before.box_state === 'deleted'
+        ? { box_state: 'reserved', box_observed_at: null }
+        : {}),
       // Loss grace starts when the server receives the state report. A host
       // timestamp can describe an older observation but cannot age the proof.
       state_observed_at: w.now,
@@ -500,7 +596,11 @@ export const dispatchesService = {
       end_reason: w.maskAgentText(input.reason),
       end_outcome: input.outcome,
       ended_at: needsGrace ? null : endedAt,
-      cost_usd: input.cost_usd ?? null,
+      cost_usd:
+        input.cost_usd == null && before.box_hours == null
+          ? null
+          : (input.cost_usd ?? 0) +
+            (before.box_hours ?? 0) * (machine(read(w), before.machine_id)?.hourly_price_usd ?? 0),
       lease_until: needsGrace ? before.lease_until : endedAt,
       process_state: needsGrace ? 'exited' : before.process_state,
       state_observed_at: needsGrace ? w.now : before.state_observed_at,
@@ -768,7 +868,13 @@ export const dispatchesService = {
     w: WriteContext,
     id: string,
     token: string,
-    input: { event: string; box_name: string; provider: string; observed_at?: string },
+    input: {
+      event: string;
+      box_name: string;
+      provider: string;
+      observed_at?: string;
+      box_hours?: number;
+    },
   ) {
     const before = dispatch(read(w), id);
     if (
@@ -777,15 +883,13 @@ export const dispatchesService = {
         Buffer.from(before.lease_token_hash, 'hex'),
         Buffer.from(hash(token), 'hex'),
       ) ||
-      (before.state === 'ended'
-        ? !before.ended_at || Date.parse(w.now) - Date.parse(before.ended_at) > 24 * 60 * 60_000
-        : !before.lease_until || before.lease_until <= w.now)
+      (input.event !== 'deleted' &&
+        (['ended', 'lost', 'queued'].includes(before.state) ||
+          !before.lease_until ||
+          before.lease_until <= w.now))
     )
       throw new ToolError('forbidden', 'This runner does not hold the box report lease.');
-    if (
-      input.box_name !== `docket-${id}` ||
-      (before.box_name && before.box_name !== input.box_name)
-    )
+    if (input.box_name !== boxName(id) || (before.box_name && before.box_name !== input.box_name))
       throw new ToolError('forbidden', 'Only the dispatch-owned box can be reported.');
     const selected = machine(read(w), before.machine_id);
     if (
@@ -794,18 +898,43 @@ export const dispatchesService = {
       (JSON.parse(selected.config_json) as { provider?: string }).provider !== input.provider
     )
       throw new ToolError('conflict', 'This dispatch has no matching box provider.');
+    const observedAt = laterOrNow(input.observed_at, w.now);
+    if (before.box_state === 'deleted') {
+      if (input.event !== 'deleted')
+        throw new ToolError('conflict', 'Reserve the next box generation through wake first.');
+      return {
+        box: { dispatch_id: id, name: input.box_name, state: 'deleted', observed_at: observedAt },
+        cleanup_state: 'complete',
+      };
+    }
     if ((input.event === 'created' || input.event === 'failed') && !before.box_name)
       w.update('dispatches', id, {
         box_name: input.box_name,
         box_state: input.event,
-        box_observed_at: laterOrNow(input.observed_at, w.now),
+        box_observed_at: observedAt,
       });
     else if (!before.box_name)
       throw new ToolError('conflict', 'Report box creation before later events.');
-    else
+    else if (input.event === 'created') {
+      if (before.box_state !== 'reserved')
+        throw new ToolError('conflict', 'The previous box has not been deleted.');
+      w.update('dispatches', id, { box_state: 'created', box_observed_at: observedAt });
+    } else if (input.event === 'deleted') {
+      if (before.box_state === 'deleted')
+        throw new ToolError('conflict', 'This box deletion was already reported.');
+      const hours =
+        input.box_hours ??
+        Math.max(0, Date.parse(observedAt) - Date.parse(before.box_observed_at || observedAt)) /
+          3_600_000;
+      const price = selected.hourly_price_usd ?? 0;
+      w.update('dispatches', id, {
+        box_state: 'deleted',
+        box_hours: (before.box_hours ?? 0) + hours,
+        cost_usd: (before.cost_usd ?? 0) + hours * price,
+      });
+    } else
       w.update('dispatches', id, {
         box_state: input.event,
-        box_observed_at: laterOrNow(input.observed_at, w.now),
       });
     const after = dispatch(read(w), id);
     changed(w, before, after, `Runner reported box ${input.event}`);
@@ -814,7 +943,7 @@ export const dispatchesService = {
         dispatch_id: id,
         name: input.box_name,
         state: input.event,
-        observed_at: laterOrNow(input.observed_at, w.now),
+        observed_at: observedAt,
       },
       cleanup_state: input.event === 'deleted' ? 'complete' : 'pending',
     };
