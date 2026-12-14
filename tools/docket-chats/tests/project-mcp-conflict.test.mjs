@@ -104,6 +104,8 @@ async function chatScenario(
       FAKE_ACP_MODE: 'limit',
       FAKE_ACP_LIMIT_FIXTURE: resolve('tools/docket-chats/tests/fixtures/limits/codex.json'),
     });
+  if (journey === 'missing-resume') agent.env.FAKE_ACP_MISSING_RESUME = '1';
+  if (journey === 'retry-recover') agent.env.FAKE_ACP_CONFIG_FAIL_FIRST_TWO = '1';
   const fallbackPreset = (await readPresets()).find((entry) => entry.name === 'Claude');
   const [fallback] = withPresetSignIn(
     [
@@ -216,7 +218,7 @@ async function chatScenario(
     await rm(root, { recursive: true, force: true });
   });
   await runner.runOnce();
-  if (journey === 'resume') await runner.runOnce();
+  if (['resume', 'missing-resume', 'retry-recover'].includes(journey)) await runner.runOnce();
   if (journey === 'restart') {
     await runner.close();
     await rm(marker, { force: true });
@@ -238,6 +240,15 @@ async function chatScenario(
       false,
     );
     assert.equal(runner.activeAgents(), 0);
+  } else if (journey === 'retry-recover') {
+    assert.equal(finished[0].outcome, 'failed');
+    assert.match(finished[0].reason, /Docket connection did not start/);
+    assert.equal(finished[1].outcome, 'ok');
+    assert.deepEqual(
+      events.filter((event) => event.event === 'new').map((event) => event.transport),
+      ['url', 'command', 'url'],
+    );
+    assert.equal(events.filter((event) => event.event === 'prompt').length, 1);
   } else {
     assert.equal(finished[0].outcome, 'ok');
     assert.ok(events.some((event) => event.event === 'bridge-connection'));
@@ -254,6 +265,10 @@ async function chatScenario(
       assert.equal(finished.length, 2);
       assert.equal(finished[1].outcome, 'ok');
       assert.ok(events.some((event) => event.event === 'resume'));
+      if (journey === 'missing-resume') {
+        assert.equal(events.filter((event) => event.event === 'initialize').length, 1);
+        assert.equal(events.filter((event) => event.event === 'new').length, 2);
+      }
     }
   }
   assert.deepEqual(await Promise.all(files.map((file) => readFile(file, 'utf8'))), originals);
@@ -278,6 +293,10 @@ test('Codex refuses an unprovable Docket connection with a plain reason', (t) =>
 for (const journey of ['resume', 'restart'])
   test(`Codex ${journey} keeps its Docket bridge`, (t) =>
     chatScenario(t, { kind: 'codex', journey }));
+test('Codex missing resume starts a fresh session on the same agent', (t) =>
+  chatScenario(t, { kind: 'codex', journey: 'missing-resume', source: 'user' }));
+test('Codex restarts from the first shape after both shapes are refused', (t) =>
+  chatScenario(t, { kind: 'codex', journey: 'retry-recover' }));
 test('Codex usage fallback to Claude keeps the runner bridge', (t) =>
   chatScenario(t, { kind: 'codex', journey: 'fallback' }));
 
