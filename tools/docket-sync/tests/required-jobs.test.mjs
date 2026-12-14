@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import { it } from 'node:test';
-import { collectWith } from '../lib/github.mjs';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { buildMatrix, SHARDS } from '../../../.github/ci/plan.mjs';
+import { collectWith, requiredJob } from '../lib/github.mjs';
 
 const NOW = Date.parse('2026-12-14T12:00:00Z');
 const repo = 'eps5000/docket';
@@ -20,6 +23,50 @@ const queue = {
   body: '',
   commits: { nodes: [{ commit: { statusCheckRollup: { state: 'FAILURE' } } }] },
 };
+
+const ci = readFileSync(
+  fileURLToPath(new URL('../../../.github/workflows/ci.yml', import.meta.url)),
+  'utf8',
+);
+
+function jobBlock(id) {
+  const lines = ci.split('\n');
+  const start = lines.findIndex((line) => line === `  ${id}:`);
+  assert.notEqual(start, -1, `${id} exists in ci.yml`);
+  const end = lines.findIndex((line, index) => index > start && /^  [\w-]+:/.test(line));
+  return lines.slice(start, end < 0 ? undefined : end).join('\n');
+}
+
+function matrixValues(block, key) {
+  const match = block.match(new RegExp(`^        ${key}: \\[([^\\]]+)\\]$`, 'm'));
+  assert.ok(match, `${key} matrix exists in ci.yml`);
+  return match[1].split(',').map((value) => Number(value.trim()));
+}
+
+function renderedJobName(block, values) {
+  const match = block.match(/^    name: (.+)$/m);
+  assert.ok(match, 'job has a name in ci.yml');
+  return match[1].replace(/\$\{\{\s*matrix\.(\w+)\s*\}\}/g, (_, key) => {
+    assert.ok(key in values, `matrix value ${key} is supplied`);
+    return String(values[key]);
+  });
+}
+
+it('recognizes every actual required matrix job name expanded from ci.yml', () => {
+  const integration = jobBlock('server-integration');
+  const contract = jobBlock('contract');
+  const e2e = jobBlock('e2e-shard');
+  const specs = Array.from({ length: SHARDS }, (_, index) => `probe-${index}.spec.ts`);
+  const timings = Object.fromEntries(specs.map((spec) => [spec, 90]));
+  const browserMatrix = buildMatrix(specs, timings, SHARDS);
+  assert.equal(browserMatrix.length, SHARDS);
+  const names = [
+    ...matrixValues(integration, 'part').map((part) => renderedJobName(integration, { part })),
+    ...matrixValues(contract, 'shard').map((shard) => renderedJobName(contract, { shard })),
+    ...browserMatrix.map((row) => renderedJobName(e2e, row)),
+  ];
+  for (const name of names) assert.equal(requiredJob(name), true, name);
+});
 
 async function failedQueueJob(name) {
   const gh = {
