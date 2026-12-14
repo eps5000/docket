@@ -1,5 +1,5 @@
 import { useId, useRef, useState, type KeyboardEvent, type RefObject } from 'react';
-import { QUESTION_FORM, type QuestionEntryItem } from '@docket/shared';
+import { NONE_OF_THESE, QUESTION_FORM, type QuestionEntryItem } from '@docket/shared';
 import { Button, Callout, Chip } from '../../components/kit';
 import { formatClock, isoTitle } from '../../lib/format';
 import { PlanningDocumentLinks } from '../shared/PlanningDocumentLinks';
@@ -169,7 +169,7 @@ export function QuestionStep({
             />
             <span className="q-option-body">
               <span className="q-option-title">
-                <b>None of these</b>
+                <b>{NONE_OF_THESE}</b>
               </span>
               <span className="q-option-line">Say what you want instead, or just say no.</span>
             </span>

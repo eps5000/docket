@@ -4,7 +4,6 @@
  * DKT-653 adds *Only this epic* and DKT-668 changing and `undo`.
  */
 import {
-  NONE_OF_THESE,
   ToolError,
   formatChoice,
   type QuestionChoice,
@@ -15,7 +14,7 @@ import { notImplemented, type ServiceDeps } from '../contracts.js';
 import { onGapsAnswer } from '../epic-readiness.js';
 import { requireItem } from '../model.js';
 import { confirmGrant } from '../owner-grants.js';
-import { choiceField, parseQuestionForm } from '../question-form.js';
+import { choiceField, formatNone, parseQuestionForm, type NoneAnswer } from '../question-form.js';
 import { onPlanningAnswer } from '../workflow/planning-approval.js';
 import { onScopeAnswer, openPendingScopeQuestion } from '../workflow/scope.js';
 import type { InverseOp, Row, WriteContext } from '../write.js';
@@ -96,7 +95,8 @@ const TAKES_NONE: readonly QuestionKind[] = ['plain', 'rule'];
 /**
  * Decision 47: what the owner's answer stores. A picked option is stored both
  * as a choice and as readable text, so text-only clients see it too. "None of
- * these" is stored like a choice, with the owner's text as its note.
+ * these" is no choice: it is stored with a mark of its own (`none`), and its
+ * text says that nothing was chosen, with what the owner wrote.
  */
 function resolveAnswer(
   q: StoredQuestion,
@@ -106,7 +106,7 @@ function resolveAnswer(
     note?: string | undefined;
     none?: true | undefined;
   },
-): { answer: string; choice: QuestionChoice | null } {
+): { answer: string; choice: QuestionChoice | null; none?: NoneAnswer } {
   if (input.none) {
     if (!parseQuestionForm(q.form)?.options.length || !TAKES_NONE.includes(kindOf(q)))
       throw new ToolError(
@@ -114,12 +114,7 @@ function resolveAnswer(
         '“None of these” isn’t an answer to this question. Pick one of its choices or write your own answer.',
         { details: { fields: { none: 'only on an ordinary question with choices' } } },
       );
-    const choice: QuestionChoice = {
-      option: NONE_OF_THESE,
-      recommended: false,
-      note: input.text ?? null,
-    };
-    return { answer: formatChoice(choice), choice };
+    return { answer: formatNone(input.text), choice: null, none: { none: true } };
   }
   if ((input.text === undefined) === (input.option === undefined)) {
     throw new ToolError('validation', 'Pick one of the options or write an answer.', {
@@ -183,7 +178,8 @@ export function save(
       { current: questionView(q) },
     );
   }
-  const { answer, choice } = resolveAnswer(q, input);
+  const { answer, choice, none } = resolveAnswer(q, input);
+  const stored = choice ?? none;
   const questionForm = parseQuestionForm(q.form);
   const proposal = questionForm?.proposed_grant;
   const approving = proposal && choice?.option === proposal.approve_option;
@@ -197,7 +193,7 @@ export function save(
   }
   const inverse = saved(w, q, {
     answer,
-    answer_choice: choice ? JSON.stringify(choice) : null,
+    answer_choice: stored ? JSON.stringify(stored) : null,
     answered_at: w.now,
   });
   const approvalInverses = onPlanningAnswer(

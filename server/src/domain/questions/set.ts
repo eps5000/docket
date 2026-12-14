@@ -5,7 +5,6 @@
  * and DKT-656 what changed while the owner was reading.
  */
 import {
-  NONE_OF_THESE,
   WAITS_FOR_LATER,
   isRuleReach,
   type QuestionEntryItem,
@@ -15,7 +14,7 @@ import {
 import type { ReadContext, ServiceDeps } from '../contracts.js';
 import { requireItem } from '../model.js';
 import { planningDocumentLinks } from '../planning-document-links.js';
-import { parseQuestionChoice, parseQuestionForm } from '../question-form.js';
+import { isNoneAnswer, parseQuestionChoice, parseQuestionForm } from '../question-form.js';
 import { answerRefusal } from './answers.js';
 import { several } from './rules.js';
 import { factsOf, kindOf, stateOf, type StoredQuestion } from './state.js';
@@ -26,12 +25,10 @@ const WORKING_RUNS: readonly string[] = ['open', 'needs_input', 'parked'];
 /** The owner's saved answer, or null. */
 function savedAnswer(q: StoredQuestion): SavedAnswer | null {
   if (q.answered_at === null) return null;
-  const choice = parseQuestionChoice(q.answer_choice);
-  const offered = parseQuestionForm(q.form)?.options ?? [];
   return {
     text: q.answer ?? '',
-    choice,
-    none: choice?.option === NONE_OF_THESE && !offered.some((o) => o.label === NONE_OF_THESE),
+    choice: parseQuestionChoice(q.answer_choice),
+    none: isNoneAnswer(q.answer_choice),
     reach: q.answer_reach ?? q.reach,
     answered_at: q.answered_at,
     given: q.read_by_agent_at !== null,

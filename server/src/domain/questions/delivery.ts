@@ -26,7 +26,7 @@ export interface ReadyAnswer {
   item_id: string;
   question: string;
   answer: string;
-  /** Also "None of these"; null for a free text. */
+  /** Null for a free text and for "None of these", which `answer` says. */
   choice: QuestionChoice | null;
   reach: QuestionReach | null;
   answered_at: string;
