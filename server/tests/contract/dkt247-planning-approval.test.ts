@@ -504,6 +504,49 @@ describe('DKT-626 ordinary questions after planning', () => {
     });
     expect(laterQuestion).toBeTruthy();
   });
+
+  it('holds an owner-returned Planning epic while the question is open and after its answer', async () => {
+    const { id, runId, owner } = await verifiedPlanningEpic();
+    expect(status(id)).toBe('ready');
+    const question = await ordinaryQuestion(id, runId);
+    expect(status(id)).toBe('ready');
+    const version = (
+      h.server.runtime.db.sqlite.prepare('SELECT version FROM items WHERE id = ?').get(id) as {
+        version: number;
+      }
+    ).version;
+    expect(
+      (await owner('PATCH', `/api/items/${id}`, { expected_version: version, status: 'planning' }))
+        .status,
+    ).toBe(200);
+    reconcile();
+    expect(status(id)).toBe('planning');
+    expect(steps(id).find((step) => step.key === 'clarified_spec')).toMatchObject({
+      state: 'blocked',
+      reason: 'Resolve 1 open owner question before continuing.',
+    });
+    expect(steps(id).find((step) => step.key === 'verification')).toMatchObject({
+      state: 'todo',
+      reason: 'Resolve 1 open owner question before verification.',
+    });
+    expect(
+      (
+        await owner('POST', `/api/items/${id}/answer`, {
+          question_id: question,
+          option: 'Use plain wording',
+        })
+      ).status,
+    ).toBe(200);
+    reconcile();
+    expect(status(id)).toBe('planning');
+    expect(
+      h.server.runtime.db.sqlite.prepare('SELECT status_pin FROM items WHERE id = ?').get(id),
+    ).toEqual({ status_pin: 'planning' });
+    expect(steps(id).find((step) => step.key === 'clarified_spec')).toMatchObject({
+      state: 'done',
+      reason: null,
+    });
+  });
 });
 
 describe('DKT-289 planning verification exit', () => {
