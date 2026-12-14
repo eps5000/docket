@@ -1,9 +1,5 @@
 name: Set up a browser job
 description: Chromium (browser cached), the image built once by the image job, and the Jira fixture's certificates.
-inputs:
-  apt-cache-suffix:
-    description: Cache namespace for Chromium system package archives (diagnostics can use a cold namespace).
-    default: normal
 runs:
   using: composite
   steps:
@@ -50,7 +46,7 @@ runs:
         path: |
           ${{ runner.temp }}/playwright-apt-archives
           ${{ runner.temp }}/playwright-apt-lists
-        key: playwright-apt-${{ runner.os }}-noble-${{ steps.playwright.outputs.version }}-${{ steps.apt-cache-date.outputs.date }}-${{ inputs.apt-cache-suffix }}
+        key: playwright-apt-${{ runner.os }}-noble-${{ steps.playwright.outputs.version }}-${{ steps.apt-cache-date.outputs.date }}
 
     - name: Seed the apt package archive
       shell: bash
