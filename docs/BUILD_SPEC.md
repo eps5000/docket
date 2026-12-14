@@ -341,8 +341,9 @@ H13, A16, A17.
 ### 5.6 Packets and decisions
 Decision 13, H04.
 - **`submit_packet`:**
-  - is refused when the item is blocked, when a packet is already open, when there are no declared items (close with `set_status` instead), or when an agent check is `fail` and no gap in the packet mentions it;
-  - creates a round with all `declared` items (or a given subset);
+  - is refused when the item is blocked, when a packet is already open without a later closed Build ticket or while Build remains open, when there are no declared items (close with `set_status` instead), or when an agent check is `fail` and no gap in the packet mentions it;
+  - after a later Build ticket closes and Build is finished again, lets the epic producer atomically withdraw an out-of-date open round with reason `replaced` and send the next one; an owner decision made first still stands, and the owner need not withdraw the old round;
+  - creates a round with all `declared` items by default (or a given subset); deferred items join only when named in `hr_item_ids` after Build changed; checks marked `after_review` may remain open until the owner accepts;
   - sets them to `ready`;
   - stores `built_from_commit`, `how`, `checked` (each with provenance), `gaps` and attachments;
   - moves the item to `review`;

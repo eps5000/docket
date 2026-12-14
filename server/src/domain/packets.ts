@@ -502,7 +502,7 @@ export function createPacketsService(deps: ServiceDeps): PacketsService {
           ops.push(w.update('hr_items', h.id, { state: 'declared' }));
         w.event({
           type: 'packet.withdrawn',
-          summary: `Producer replaced packet round ${open.round} on ${item.id} because Build changed`,
+          summary: `${callerName(w.db, w.actor)} replaced packet round ${open.round} on ${item.id} because Build changed`,
           item_id: item.id,
           project_key: item.project_key,
           data: { packet_id: open.id, round: open.round, reason: 'replaced' },

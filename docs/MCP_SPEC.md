@@ -980,7 +980,7 @@ For a Bug, name the regression test in acceptance criteria and publish a matchin
 **Description:** "Hand finished work to the owner for review once built, checked and every commit reported, with changed_files and branch. The owner must verify without asking you. No code: built_from_documents. Details: docket-review-packet."
 - **Input:**
   - `id`, `built_from_commit` (recorded with `report_commit` if not already) or `built_from_documents: [{ name, version }]` (DKT-60 FR-115, §5.17: document versions on the item, for a Design or Exploration ticket or a Release ticket or epic release whose epic changed no code), `estimate` (for example `"10 min"`);
-  - `hr_item_ids?` (defaults to every declared item);
+  - `hr_item_ids?` (defaults to every declared item; a deferred item is included only when its id is named, after Build has changed);
   - `how: string[]` (1–15 steps). The first starts `Verify target:` and names a URL or `document <name> vN`; it cannot point to the production URL derived from server configuration. A Release ticket or epic release first step names the project's configured Workflow `Review environment`, its URL and candidate version. If that switch is unset, unreadable or explicitly `merge`, packet validation retains the legacy `docket-dev` name requirement. Names match as whole tokens with whitespace normalized, anywhere outside the URL. This packet compatibility fallback does not change the workflow engine's `merge` default for an unset switch;
   - `checked: [{ text, provenance, evidence }]`;
   - `gaps?: string[]`;
@@ -990,13 +990,14 @@ For a Bug, name the regression test in acceptance criteria and publish a matchin
 - **Errors:** `validation`:
   - no declared human review items, so close with `set_status` instead;
   - no first-step verify target, or a production URL;
-  - a packet is already open;
+  - a packet is already open and no Build ticket has closed since it was sent, or Build is still open;
   - a failed agent check exists without a gap explaining it;
   - the item is blocked.
 - **`release_gates`** (decision 67, DKT-155): the item is its epic's Release, or an epic releasing on itself (DKT-151), and one or more gates remain open; as on `set_status`, with "can't move to Review". Review allows checks marked `after_review` and work steps to remain open. Done requires them settled.
 - **Notes:**
   - Submitting doesn't end your run. Usually you call `finish_run` next and stop.
   - On an epic releasing on itself, this submits an epic-level Release packet. The item read exposes each check's `after_review` and the open packet's `verify_target` for the Release tab.
+  - When an epic Build ticket closes after an open round was sent and Build is finished again, the producer's `submit_packet` atomically withdraws that round with reason `replaced` and sends the next round. The new round says which one it replaces. The owner need not withdraw the old round; a decision on it made first still stands. Checks marked `after_review` may remain open until the owner accepts.
 
 #### `get_review`
 **Description:** "Read the owner's review decisions, round by round. 'changes' notes became steps or Bugs (result_ref); approved items stay approved; deferred items aren't verified."

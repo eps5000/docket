@@ -333,7 +333,7 @@ function localHeadline(
   else if (ticketQuestions.length) signals.push('tq');
   if (relatedQuestion) signals.push('goahead');
   if (knownGaps) signals.push(started ? 'tq' : 'gaps');
-  if (packet) signals.push(packet.stale ? 'stale' : 'review');
+  if (packet && state?.next_owner === 'owner') signals.push(packet.stale ? 'stale' : 'review');
   if (fact.unshaped && item.status !== 'inbox' && active && !started && planApprovedForStatus)
     signals.push('unshaped');
   if (pausedOn) signals.push('paused');
@@ -397,7 +397,7 @@ function localHeadline(
         signals.push('tickets');
       break;
     case 'owner_review':
-      if (packet) signals.push(packet.stale ? 'stale' : 'review');
+      if (packet && state?.next_owner === 'owner') signals.push(packet.stale ? 'stale' : 'review');
       break;
     case 'release_checks':
       if (active && !releaseDeploying) signals.push('checks');
@@ -458,7 +458,11 @@ function localHeadline(
     activeAgent: active && !stoppedOn,
     ordinaryWait: hasWait,
     ownerAsk:
-      !!question || !!relatedQuestion || !!ticketQuestions.length || knownGaps > 0 || !!packet,
+      !!question ||
+      !!relatedQuestion ||
+      !!ticketQuestions.length ||
+      knownGaps > 0 ||
+      (!!packet && state?.next_owner === 'owner'),
     actionHref: question
       ? itemPath(question.item_id)
       : relatedQuestion

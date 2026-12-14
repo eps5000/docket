@@ -258,9 +258,26 @@ export function evaluate(
     }
   }
   let specificReleaseAction = false;
-  if (item.type === 'Epic' && state.substatus === 'release_checks') {
-    const defaultAction = state.next_action;
-    const checks = checkRows(db, itemId).filter((row) => !obsoleteProductionSmoke(row.text));
+  // Both Release and an out-of-date open round use this ordered hold list.
+  // A packet may be replaced only after none of these producer actions remain.
+  let releaseHoldAction: string | null | undefined;
+  const firstReleaseHoldAction = (): string | null => {
+    if (releaseHoldAction !== undefined) return releaseHoldAction;
+    const acceptedReview =
+      facts.owner_accepted ||
+      (facts.checkpoint_named &&
+        !!db.sqlite
+          .prepare(
+            `SELECT 1 FROM review_decisions d
+             JOIN packets p ON p.id = d.packet_id
+             WHERE p.item_id = ? AND d.kind = 'approve' LIMIT 1`,
+          )
+          .get(itemId));
+    const checks = checkRows(db, itemId).filter(
+      (row) =>
+        !obsoleteProductionSmoke(row.text) &&
+        (!facts.checkpoint_named || acceptedReview || !row.after_review),
+    );
     const steps = currentSteps(db, itemId).filter(
       (row) => row.state !== 'done' && row.state !== 'skipped',
     );
@@ -270,9 +287,6 @@ export function evaluate(
         : [];
     const unsettled = failed.find((gate) => gate.gate === 'unsettled');
     const midflight = failed.find((gate) => gate.gate === 'midflight_unclassified');
-    const undeclared = !facts.no_undecided_human_review
-      ? hrRows(db, itemId).find((row) => row.state === 'declared')
-      : undefined;
     const unfinished = checks.find((row) => row.state !== 'pass' && row.state !== 'skipped');
     const withoutEvidence = checks.find((row) => row.state === 'pass' && !row.evidence?.trim());
     const lastBuildAt = checks.some((row) => row.state === 'pass' && !!row.evidence?.trim())
@@ -289,23 +303,33 @@ export function evaluate(
           !!row.evidence?.trim() &&
           (!row.pass_evidence_at || !lastBuildAt || row.pass_evidence_at < lastBuildAt),
       );
-    state.next_owner = 'producer';
     if (unsettled) {
       const affected = unsettled.items.flatMap((id) => {
         const exit = openPartialExit(db, id);
         return exit?.exit.left.map((line) => line.item ?? id) ?? [id];
       });
-      state.next_action = `Producer: settle the known gap or partial exit affecting ${[...new Set(affected)].join(', ')} and record how it was resolved before closing ${itemId}.`;
+      releaseHoldAction = `Producer: settle the known gap or partial exit affecting ${[...new Set(affected)].join(', ')} and record how it was resolved before closing ${itemId}.`;
     } else if (midflight)
-      state.next_action = `Producer: record the mid-flight reason for ${midflight.items.join(', ')} before closing ${itemId}.`;
+      releaseHoldAction = `Producer: record the mid-flight reason for ${midflight.items.join(', ')} before closing ${itemId}.`;
     else if (steps.length)
-      state.next_action = `Producer: complete work steps ${steps.map((step) => `"${step.text}"`).join('; ')} for ${itemId}, and record their results.`;
+      releaseHoldAction = `Producer: complete work steps ${steps.map((step) => `"${step.text}"`).join('; ')} for ${itemId}, and record their results.`;
     else if (unfinished)
-      state.next_action = `Producer: complete review-environment check "${unfinished.text}" for ${itemId} and record the result.`;
+      releaseHoldAction = `Producer: complete review-environment check "${unfinished.text}" for ${itemId} and record the result.`;
     else if (withoutEvidence)
-      state.next_action = `Producer: record review-environment evidence for passed check "${withoutEvidence.text}" on ${itemId}.`;
+      releaseHoldAction = `Producer: record review-environment evidence for passed check "${withoutEvidence.text}" on ${itemId}.`;
     else if (stale)
-      state.next_action = `Producer: record fresh evidence after Build for check "${stale.text}" on ${itemId}; re-send its pass with evidence.`;
+      releaseHoldAction = `Producer: record fresh evidence after Build for check "${stale.text}" on ${itemId}; re-send its pass with evidence.`;
+    else releaseHoldAction = null;
+    return releaseHoldAction;
+  };
+  if (item.type === 'Epic' && state.substatus === 'release_checks') {
+    const defaultAction = state.next_action;
+    const undeclared = !facts.no_undecided_human_review
+      ? hrRows(db, itemId).find((row) => row.state === 'declared')
+      : undefined;
+    state.next_owner = 'producer';
+    const holdAction = firstReleaseHoldAction();
+    if (holdAction) state.next_action = holdAction;
     else if (facts.review_bug_closed_since_packet) {
       const deferred = hrRows(db, itemId).find((row) => row.state === 'deferred');
       const open = db.sqlite
@@ -334,26 +358,10 @@ export function evaluate(
       )
       .get(itemId) as { round: number } | undefined;
     if (packet && state.substatus !== 'building') {
-      const unsettled = releaseGates(db, opts.config, {
-        id: itemId,
-        epic_id: null,
-        type: 'Epic',
-      }).find((gate) => gate.gate === 'unsettled');
-      const step = currentSteps(db, itemId).find(
-        (row) => row.state !== 'done' && row.state !== 'skipped',
-      );
-      const check = checkRows(db, itemId).find(
-        (row) =>
-          !obsoleteProductionSmoke(row.text) && row.state !== 'pass' && row.state !== 'skipped',
-      );
       state.next_owner = 'producer';
-      state.next_action = unsettled
-        ? `Producer: settle the known gap or partial exit affecting ${unsettled.items.join(', ')} before replacing round ${packet.round}.`
-        : step
-          ? `Producer: complete work step "${step.text}" for ${itemId}, and record its result before replacing round ${packet.round}.`
-          : check
-            ? `Producer: complete review-environment check "${check.text}" for ${itemId} before replacing round ${packet.round}.`
-            : `Producer: replace out-of-date round ${packet.round} by sending a fresh review packet for ${itemId}; Build changed after it was sent.`;
+      state.next_action =
+        firstReleaseHoldAction() ??
+        `Producer: replace out-of-date round ${packet.round} by sending a fresh review packet for ${itemId}; Build changed after it was sent.`;
     }
   }
   if (item.type === 'Epic' && !facts.all_build_tickets_done && state.substatus === 'building') {

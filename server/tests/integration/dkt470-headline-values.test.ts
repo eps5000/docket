@@ -627,6 +627,7 @@ describe('DKT-538 record-specific headline values', () => {
     const unrelated = epic('Unrelated');
     const waiting = epic('Waiting');
     packet(reviewed, 'epic_batch');
+    forceStatus(d, reviewed, 'review');
     link(reviewed, waiting, 'review_batch');
     const batch = epicHeadlines(d.read(), [reviewed, unrelated, waiting], {
       config: d.server.runtime.config,

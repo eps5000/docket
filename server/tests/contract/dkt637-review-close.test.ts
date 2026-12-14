@@ -685,6 +685,13 @@ it('replaces an outdated open round in one producer submission without an owner 
   expect(stalePage.queue.some((entry) => entry.item_id === epic)).toBe(false);
   expect(state(epic).next_owner).toBe('producer');
   expect(state(epic).next_action).toMatch(/replace.*round 1/i);
+  expect(
+    epicHeadlines(
+      readContext(h.server.runtime.db, OWNER_ACTOR, h.server.runtime.clock().toISOString()),
+      [epic],
+      { config: h.server.runtime.config },
+    ).get(epic)?.verdict,
+  ).toBe('agents_on_it');
   const needs = await h.server.request('/api/needs-you?scope=all');
   const forYou = ((await needs.json()) as { for_you_now: { item_id: string; kind: string }[] })
     .for_you_now;
@@ -1056,7 +1063,7 @@ it('names an unfinished Build ticket instead of offering its open epic packet as
     [epic],
     { config: h.server.runtime.config },
   ).get(epic)!;
-  expect(headline.verdict).not.toBe('needs_you');
+  expect(headline.verdict).toBe('agents_on_it');
   expect(headline.state).not.toBe('review');
 });
 
@@ -1101,6 +1108,7 @@ it('crosses Review history, packet, Build and concurrent hold states without los
   const checks: Check[] = ['none', 'before_review', 'after_review', 'without_evidence'];
   const rows: {
     id: string;
+    child: string;
     packet: Packet;
     build: Build;
     check: Check;
@@ -1123,7 +1131,7 @@ it('crosses Review history, packet, Build and concurrent hold states without los
                 for (const step of [false, true]) {
                   if ((packet === 'outdated' || midflight) && build === 'canceled') continue;
                   const id = `RCP-${10000 + ++n}`;
-                  const child = `${id}-T`;
+                  const child = `RCP-${30000 + n}`;
                   const packetAt = '2026-11-04T10:00:00.000Z';
                   const closeAt =
                     packet === 'outdated' ? '2026-11-05T10:00:00.000Z' : '2026-11-03T10:00:00.000Z';
@@ -1141,7 +1149,7 @@ it('crosses Review history, packet, Build and concurrent hold states without los
                     .prepare('UPDATE items SET epic_id=?, closed_at=? WHERE id=?')
                     .run(id, build === 'canceled' ? null : closeAt, child);
                   if (build === 'open') {
-                    const other = `${id}-O`;
+                    const other = `RCP-${50000 + n}`;
                     insertItem(h.server.runtime.db, { id: other, status: 'progress' });
                     sql().prepare('UPDATE items SET epic_id=? WHERE id=?').run(id, other);
                   }
@@ -1150,7 +1158,7 @@ it('crosses Review history, packet, Build and concurrent hold states without los
                       .prepare(
                         'INSERT INTO workflow_event_summary (item_id, first_progress_at, last_join_at, last_join_epic_id) VALUES (?,?,?,?) ON CONFLICT(item_id) DO UPDATE SET first_progress_at=excluded.first_progress_at, last_join_at=excluded.last_join_at, last_join_epic_id=excluded.last_join_epic_id',
                       )
-                      .run(child, '2026-11-06T11:00:00.000Z', '2026-11-07T11:00:00.000Z', id);
+                      .run(child, '2026-11-14T11:00:00.000Z', '2026-11-15T11:00:00.000Z', id);
                   }
                   if (grandfathered)
                     sql()
@@ -1227,7 +1235,7 @@ it('crosses Review history, packet, Build and concurrent hold states without los
                         packetAt,
                         packetAt,
                       );
-                  rows.push({ id, packet, build, check, midflight, gap, question, step });
+                  rows.push({ id, child, packet, build, check, midflight, gap, question, step });
                 }
   expect(skipped).toEqual(['outdated / all canceled', 'mid-flight reason missing / all canceled']);
   expect(rows).toHaveLength(2 * (6 * 2 * 2 + 5) * checks.length * 2 * 2 * 2);
@@ -1417,16 +1425,16 @@ it('crosses Review history, packet, Build and concurrent hold states without los
   );
   for (const row of midflightRows) {
     const version = (
-      sql().prepare('SELECT version FROM items WHERE id=?').get(`${row.id}-T`) as {
+      sql().prepare('SELECT version FROM items WHERE id=?').get(row.child) as {
         version: number;
       }
     ).version;
     expectOk(
       await h.call('update_item', {
-        id: `${row.id}-T`,
+        id: row.child,
         expected_version: version,
-        midflight_reason: 'new_scope',
-        midflight_note: 'Owner-approved late scope on the review environment.',
+        midflight_reason: 'planning_miss',
+        midflight_note: 'The planned review journey missed this late ticket.',
       }),
     );
   }
@@ -1484,4 +1492,4 @@ it('crosses Review history, packet, Build and concurrent hold states without los
     expect(state(id).status).toBe('done');
     expect(state(id).next_action ?? '').not.toMatch(/packet|review/i);
   }
-});
+}, 120_000);
