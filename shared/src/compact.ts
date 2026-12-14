@@ -2177,7 +2177,7 @@ const RENDERERS: { [N in ToolName]: Renderer<N> } = {
       lines.push('Inactive parts show names only; pass full: true for paths, flags and notes.');
     for (const p of r.parts) {
       if (!('kind' in p)) {
-        lines.push(`- ${p.key}`);
+        lines.push(`- ${join([p.key, p.archived ? 'archived' : null])}`);
         continue;
       }
       lines.push(

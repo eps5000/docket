@@ -2466,7 +2466,11 @@ export function createSharedChangesService(deps: ServiceDeps): SharedChangesServ
         project: input.project,
         parts: namesOnlyWhenIdle
           ? parts.map((part) =>
-              part.lease !== null || part.in_flight.length > 0 ? part : { key: part.key },
+              part.lease !== null || part.in_flight.length > 0
+                ? part
+                : part.archived
+                  ? { key: part.key, archived: true as const }
+                  : { key: part.key },
             )
           : parts,
       };

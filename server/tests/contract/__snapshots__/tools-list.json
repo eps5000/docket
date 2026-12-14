@@ -5889,7 +5889,7 @@
   },
   {
     "name": "list_shared_parts",
-    "description": "List shared part names and live declarations/leases. For large registries pass full: true for paths, flags and notes. Read-only.",
+    "description": "List shared parts and leases; declarations in Ready, In progress or Review. Planning declarations are on their tickets. Use full: true for idle details. Read-only.",
     "inputSchema": {
       "type": "object",
       "properties": {

@@ -5,7 +5,7 @@
 
 ## Declare
 
-- **`list_shared_parts { project }` first,** and name parts by their registered keys (`model:Token`, `table:decks`, `endpoint:POST /decks/{id}/export`, `file:src/…/Snapshot.cs`). Large registries return every name and live claim but only names for idle parts; pass `full: true` when you need an idle part's paths, flags or note. The merged contract also accepts `agent_file:global/<key>` or `agent_file:project/<PROJECT>/<key>`, `workflow:<PROJECT>`, `tool:<name>`, `budget:tool-list` or a skill budget, and `doc:<scope>/<path>#<section>`; old keys stay valid.
+- **`list_shared_parts { project }` first,** and use its registered keys (`model:Token`, `table:decks`, `endpoint:POST /decks/{id}/export`, `file:src/…/Snapshot.cs`). Large lists show every key and active claim, but only a key for an idle part. Use the short result to choose a key or check a claim; pass `full: true` only when you need paths, flags or notes. Keys can also name `agent_file:global/<key>` or `agent_file:project/<PROJECT>/<key>`, `workflow:<PROJECT>`, `tool:<name>`, `budget:tool-list` or a skill budget, and `doc:<scope>/<path>#<section>`; old keys stay valid.
 - **`declare_shared_changes { id, changes: [{ part, change, note }] }`,** with `change` one of `add`, `change` or `remove` and a one-line note. Each call replaces the declaration.
 - **Name the member when you can** (`model:Token.expiresAt`, `table:decks.title`): adding different members runs in parallel, while a bare part means "could touch anything in it" and is sequenced.
 - **Register a missing part** in the same call with `new_parts: [{ key, paths }]`, giving the repo paths that belong to it.

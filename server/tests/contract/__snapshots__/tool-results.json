@@ -21200,6 +21200,10 @@
               "properties": {
                 "key": {
                   "type": "string"
+                },
+                "archived": {
+                  "type": "boolean",
+                  "const": true
                 }
               },
               "required": [

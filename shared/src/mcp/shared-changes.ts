@@ -519,7 +519,9 @@ export const sharedPartRowSchema = sharedPartSchema.extend({
 });
 export type SharedPartRow = z.infer<typeof sharedPartRowSchema>;
 /** A large registry returns keys for idle parts; full: true restores complete rows. */
-export const sharedPartNameSchema = z.object({ key: z.string() });
+export const sharedPartNameSchema = z
+  .object({ key: z.string(), archived: z.literal(true).optional() })
+  .strict();
 export type SharedPartName = z.infer<typeof sharedPartNameSchema>;
 export const listSharedPartsOutput = readOutput({
   project: z.string(),
