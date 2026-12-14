@@ -2,7 +2,7 @@
 import type { EpicEdge, EpicRollup, Problem, ProjectPause, WorkflowState } from '@docket/shared';
 import type { Config } from '../config.js';
 import type { ReadContext } from './contracts.js';
-import { epicEdges } from './epic-edges.js';
+import { epicEdges, type HeadlineEpicEdge } from './epic-edges.js';
 import { unshapedByEpic } from './epic-readiness.js';
 import { epicRollups, rollupFor, stalledEpics } from './epic-rollup.js';
 import { midflightByEpic } from './midflight.js';
@@ -78,7 +78,7 @@ export interface ExistingHeadlineFacts {
 export interface HeadlineReadOptions {
   config: Config;
   index?: BlockIndex;
-  edges?: readonly EpicEdge[];
+  edges?: readonly HeadlineEpicEdge[];
   pauses?: ReadonlyMap<string, ProjectPause>;
   existing?: ReadonlyMap<string, ExistingHeadlineFacts>;
   /** The views closure owns problemSet; call it once over all missing epic rows. */
@@ -131,10 +131,11 @@ export function readHeadlineFacts(
 ): HeadlineFactBatch {
   const { db, now } = context;
   const index = options.index ?? new BlockIndex(db);
-  const edges = options.edges ?? epicEdges(db, {}, { index });
+  const edges = options.edges ?? epicEdges(db, {}, { index, includeMixed: true });
+  const ordinaryEdges = edges.filter((edge) => !edge.mixed);
   const incoming = new Map<string, string[]>();
   for (const edge of edges) {
-    if (edge.cleared) continue;
+    if (edge.cleared || edge.from.startsWith('no-epic:')) continue;
     const list = incoming.get(edge.to) ?? [];
     list.push(edge.from);
     incoming.set(edge.to, list);
@@ -277,7 +278,7 @@ export function readHeadlineFacts(
           .map((problem) => [problem.item_id!, problem.reason]),
       )
     : missingStalledIds.length
-      ? stalledEpics(db, options.config, now, missingStalledIds, edges, states)
+      ? stalledEpics(db, options.config, now, missingStalledIds, ordinaryEdges, states)
       : new Map<string, string>();
   const packetIds = ids.flatMap((id) => [
     id,

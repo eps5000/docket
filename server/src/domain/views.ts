@@ -3287,7 +3287,11 @@ export function createViewsService(
                 ...(input.scope !== 'all' ? { project: input.scope } : {}),
                 ...(input.epic ? { epic: input.epic } : {}),
               },
-              { includeNoEpic: true, index: s.index },
+              {
+                includeNoEpic: true,
+                index: s.index,
+                ...(input.scope === 'all' && !input.epic ? { includeMixed: true } : {}),
+              },
             )
           : null;
       const headlines = epicHeadlines(
@@ -3299,9 +3303,7 @@ export function createViewsService(
           // Project or single-epic Work edges are incomplete across projects.
           ...(input.scope === 'all' && !input.epic && epic_links
             ? {
-                edges: epic_links.filter(
-                  (edge) => !edge.from.startsWith('no-epic:') && !edge.to.startsWith('no-epic:'),
-                ),
+                edges: epic_links.filter((edge) => !edge.to.startsWith('no-epic:')),
               }
             : {}),
           existing: new Map(
@@ -3395,7 +3397,7 @@ export function createViewsService(
           items: [],
           epics: epics.map((epic) => ({ ...epic, rollup: rollupFor(rollups!, epic.id) })),
           no_epic: groups,
-          epic_links: epic_links!,
+          epic_links: epic_links!.filter((edge) => !edge.mixed),
           filter_counts,
           links: [],
           outside: [],

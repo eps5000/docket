@@ -5,7 +5,7 @@ import type { Db } from '../db/client.js';
 import type { EpicEdge } from '@docket/shared';
 import { epicEdges } from './epic-edges.js';
 import { storedExit, type OpenPartialExit, type StoredExit } from './exit-reports.js';
-import { openGaps, storedGaps } from './epic-readiness.js';
+import { canApproveOpenGaps, openGaps, storedGaps } from './epic-readiness.js';
 import { OPEN_STORED_SQL, type ItemRow, type RunRow } from './model.js';
 import { PROBLEM_RESOLVERS } from './needs-you-routing.js';
 import { projectPauses } from './project-pause.js';
@@ -534,6 +534,7 @@ export function epicRollups(
     );
   }
   for (const item of items) {
+    if (!canApproveOpenGaps(item.status)) continue;
     for (const gap of openGaps(storedGaps(item.known_gaps)).filter((g) => !g.approved)) {
       add(
         item.id,

@@ -146,7 +146,7 @@ export function epicHeadlineRows(
   index: BlockIndex,
   packetByItem?: ReadonlyMap<string, PacketSummary>,
 ): Pick<EpicHeadline, 'owner_rows' | 'counts'> {
-  const waitingEpics = epicEdges(context.db, { epic: epicId }, { index })
+  const waitingEpics = epicEdges(context.db, { epic: epicId }, { index, includeMixed: true })
     .filter((edge) => edge.from === epicId && !edge.cleared)
     .map((edge) => edge.to);
   const urgencyByItem = new Map(

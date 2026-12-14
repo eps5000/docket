@@ -3,6 +3,7 @@ import type { EpicRollup, EpicRollupRow } from '@docket/shared';
 import { readHeadlineFacts } from '../../src/domain/epic-headline-facts.js';
 import { RULE_GROUPS } from '../../src/domain/epic-headline.js';
 import { epicHeadlines } from '../../src/domain/epic-headline-read.js';
+import { epicHeadlineWords, type EpicHeadlineValues } from '../../src/domain/headline-words.js';
 import { addProject, declareNone, forceStatus, startDomain, type Domain } from '../us1-helpers.js';
 
 let d: Domain;
@@ -200,6 +201,99 @@ describe('DKT-538 record-specific headline values', () => {
     expect(headline(dependent)).toMatchObject({ state: 'cancelled', at_epic: source });
   });
 
+  it.each([
+    ['Oak', 'ticket-to-epic'],
+    ['Fir', 'epic-to-ticket'],
+    ['Larch', 'ticket-to-epic'],
+    ['Palm', 'epic-to-ticket'],
+  ] as const)('%s %s mixed links clear and cycles reach the holder', (name, kind) => {
+    const source = epic(`${name} source`);
+    const dependent = epic(`${name} dependent`);
+    const sourceTicket = ticket(source);
+    const dependentTicket = ticket(dependent);
+    link(
+      kind === 'ticket-to-epic' ? sourceTicket : source,
+      kind === 'ticket-to-epic' ? dependent : dependentTicket,
+      `mixed_cycle_${name}`,
+    );
+    forceStatus(d, source, 'progress');
+    expect(headline(dependent)).toMatchObject({ state: 'nobody', at_epic: source });
+    link(dependent, source, `mixed_back_${name}`);
+    expect(headline(dependent)).toMatchObject({ state: 'loop', at_epic: source });
+    d.sql.prepare('DELETE FROM links WHERE id = ?').run(`lnk_mixed_back_${name}`);
+    forceStatus(d, kind === 'ticket-to-epic' ? sourceTicket : source, 'done');
+    expect(headline(dependent).state).not.toMatch(/^(nobody|loop|waits|gf215|cancelled)$/);
+  });
+
+  it.each(['Spruce', 'Yew'] as const)('%s waits for a loose ticket by its ticket ID', (name) => {
+    const dependent = epic(`${name} dependent`);
+    ticket(dependent);
+    forceStatus(d, dependent, 'progress');
+    const loose = d.write(d.agent('codex', { label: 'fixture-builder' }), (w, s) =>
+      s.items.create(w, {
+        project: 'AC',
+        type: 'Task',
+        title: `${name} loose`,
+        priority: 2,
+        status: 'planning',
+        acceptance: ['Built'],
+      }),
+    ).id;
+    declareNone(d, loose);
+    forceStatus(d, loose, 'ready');
+    link(loose, dependent, `mixed_loose_${name}`);
+    expect(headline(dependent)).toMatchObject({ state: 'waits', text: `Starts after ${loose}.` });
+    expect(headline(dependent).text).not.toContain('No agent is working on this');
+  });
+  it.each(['Hazel', 'Beech'] as const)(
+    '%s own ticket cannot make its epic wait on itself',
+    (name) => {
+      const parent = epic(`${name} parent`);
+      const child = ticket(parent);
+      link(child, parent, `mixed_self_${name}`);
+      expect(headline(parent).state).toBe('ready');
+      expect(headline(parent).counts.waiting_epics).toBe(0);
+    },
+  );
+  it.each(['Cherry', 'Sequoia'] as const)(
+    '%s mixed wait reaches each read without changing Work graph links',
+    (name) => {
+      addProject(d, 'BX');
+      const upstream = epic(`${name} upstream`, 'BX');
+      const waiting = epic(`${name} waiting`);
+      const blocker = ticket(upstream);
+      ticket(waiting);
+      link(blocker, waiting, `mixed_views_${name}`);
+      const now = d.clock.now().toISOString();
+      d.sql
+        .prepare(
+          'INSERT INTO questions (id,item_id,text,asked_by,created_at,updated_at) VALUES (?,?,?,?,?,?)',
+        )
+        .run(`q_mixed_views_${name}`, upstream, 'Choose the route?', 'fixture', now, now);
+      const own = headline(waiting);
+      expect(own).toMatchObject({ state: 'gf215', at_epic: upstream });
+      const readWork = (scope: string, one?: string) =>
+        d.services.views.work(d.read(), {
+          scope,
+          layout: 'board',
+          level: 'epics',
+          filter_target: 'epics',
+          quick: 'active',
+          ...(one ? { epic: one } : {}),
+        });
+      for (const result of [readWork('all'), readWork('AC'), readWork('AC', waiting)]) {
+        expect(result.epics.find((row) => row.id === waiting)?.headline?.text).toBe(own.text);
+        expect(result.epic_links).toEqual([]);
+      }
+      const roadmap = d.services.views.roadmap(d.read(), {
+        project: 'AC',
+        limit: 20,
+        candidate_limit: 20,
+      });
+      expect(roadmap.ranked.rows.find((row) => row.id === waiting)?.headline?.text).toBe(own.text);
+    },
+  );
+
   it.each(['Ash', 'Birch'] as const)('%s open points count only in Planning', (name) => {
     const parent = epic(`${name} open points`);
     const child = ticket(parent);
@@ -225,21 +319,46 @@ describe('DKT-538 record-specific headline values', () => {
   it.each(['Elm', 'Pine'] as const)('%s says just now for a fresh plan request', (name) => {
     const id = epic(`${name} request`);
     forceStatus(d, id, 'planning');
-    d.sql
-      .prepare('UPDATE items SET type_info = ? WHERE id = ?')
-      .run(
-        JSON.stringify({
-          planning_request: {
-            by: 'owner',
-            at: d.clock.now().toISOString(),
-            picked_up_by: null,
-            picked_up_at: null,
-          },
-        }),
-        id,
-      );
+    d.sql.prepare('UPDATE items SET type_info = ? WHERE id = ?').run(
+      JSON.stringify({
+        planning_request: {
+          by: 'owner',
+          at: d.clock.now().toISOString(),
+          picked_up_by: null,
+          picked_up_at: null,
+        },
+      }),
+      id,
+    );
     expect(headline(id)).toMatchObject({ state: 'asked', detail: 'Asked just now.' });
   });
+  it.each(['Elm', 'Pine'] as const)(
+    '%s first-minute elapsed sentences use whole natural wording',
+    () => {
+      const now = d.clock.now().toISOString();
+      const values = {
+        now,
+        target: 'AC-92',
+        targetTitle: null,
+        targetProject: null,
+        targetSentence: null,
+        quietAt: now,
+        noticeAt: now,
+        askedAt: now,
+        stuckOther: false,
+        waitingEpics: 0,
+      } as EpicHeadlineValues;
+      expect(epicHeadlineWords('asked', values).detail).toBe('Asked just now.');
+      expect(epicHeadlineWords('lastcheck', values).detail).toBe(
+        'The coordinator was told just now.',
+      );
+      expect(epicHeadlineWords('alone', values).detail).toBe('The coordinator was told just now.');
+      expect(epicHeadlineWords('nobody', values).detail).toBe('The coordinator was told just now.');
+      expect(epicHeadlineWords('quiet', values).text).toBe(
+        'The agent on this stopped responding just now.',
+      );
+    },
+  );
   it('keeps Update only for the project that builds Docket, independent of repo case', () => {
     const now = d.clock.now().toISOString();
     for (const repo of ['EPS5000/DOCKET', 'eps5000/docket']) {
@@ -1212,6 +1331,7 @@ function recordScenario(state: (typeof RULE_GROUPS)[number][number]): string {
       return id;
     case 'gaps': {
       const child = ticket(id);
+      forceStatus(d, child, 'planning');
       d.sql
         .prepare('UPDATE items SET known_gaps = ? WHERE id = ?')
         .run(

@@ -34,6 +34,11 @@ export function KnownGapsSection({ data }: { data: ItemDetailResponse }) {
             approves them as your decision: use <b>Approve gaps and move to Ready</b> above.
           </p>
         )}
+        {!shaping && k.open > 0 && (
+          <p className="src" style={{ marginTop: 0 }}>
+            The agents settle these before the release. If they need you, they ask a question.
+          </p>
+        )}
         <ol className="gaplist">
           {k.gaps.map((g) => (
             <li key={g.n} data-gap={g.settled ? 'settled' : 'open'}>

@@ -504,8 +504,15 @@ export function epicHeadlines(
   const { facts, edges, index, titles } = readHeadlineFacts(context, epicIds, options);
   const blockers = new Map<string, string[]>();
   const dependents = new Map<string, string[]>();
+  const looseBlockers = new Map<string, string[]>();
   for (const edge of edges) {
     if (edge.cleared) continue;
+    if (edge.from.startsWith('no-epic:')) {
+      const tickets = looseBlockers.get(edge.to) ?? [];
+      tickets.push(...edge.ticket_pairs.filter((pair) => !pair.cleared).map((pair) => pair.from));
+      looseBlockers.set(edge.to, tickets);
+      continue;
+    }
     if (facts.has(edge.from)) {
       const outgoing = dependents.get(edge.from) ?? [];
       outgoing.push(edge.to);
@@ -537,6 +544,7 @@ export function epicHeadlines(
     resolving.add(id);
     const fact = facts.get(id)!;
     const upstream = blockers.get(id) ?? [];
+    const loose = [...new Set(looseBlockers.get(id) ?? [])].sort();
     const waitingEpics = dependents.get(id) ?? [];
     const rows = buildEpicHeadlineRows({
       epicId: id,
@@ -551,12 +559,25 @@ export function epicHeadlines(
     const own = localHeadline(
       fact,
       waitingEpics.length,
-      upstream.length > 0,
+      upstream.length > 0 || loose.length > 0,
       rows.owner_rows.length,
       rows.owner_rows[0]?.action.href,
       rows.firstOwnerUrgency > 0,
     );
     let result = own;
+    if (
+      loose.length &&
+      !upstream.length &&
+      own.verdict !== 'needs_you' &&
+      !(fact.activeAgent && ['progress', 'review'].includes(fact.item.status)) &&
+      !['done', 'canceled', 'projpause'].includes(own.state)
+    ) {
+      result = classifyEpic({
+        signals: ['waits'],
+        ordinaryWait: true,
+        values: chainValues(fact, { target: loose[0] }),
+      });
+    }
     if (
       upstream.length &&
       own.verdict !== 'needs_you' &&
@@ -725,7 +746,7 @@ export function epicWaitReasons(
         .all(JSON.stringify(ids)) as { id: string; status: string }[]
     ).map((row) => [row.id, row]),
   );
-  const edges = epicEdges(context.db, {}, { index });
+  const edges = epicEdges(context.db, {}, { index, includeMixed: true });
   const headlines = epicHeadlines(context, ids, { config: loadConfig(), edges, index });
   const out = new Map<string, Map<string | null, string>>();
   for (const [epic, entries] of waits) {
