@@ -864,8 +864,17 @@ export type RunCustodyResponse = z.infer<typeof runCustodyResponse>;
 
 // ---- GET /api/search ----
 
-export const searchQuery = input({ q: longText(200) });
+export const searchQuery = input({
+  q: longText(200),
+  /** A ranking hint from the shell; results still cover every project. */
+  project: z
+    .string()
+    .regex(/^[A-Z]{2,5}$/)
+    .optional(),
+  expanded: z.literal('true').optional(),
+});
 export const searchResponse = jsonResponse({
+  total: z.number().int().nonnegative(),
   items: z.array(
     z.object({
       id: z.string(),
