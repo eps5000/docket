@@ -26,6 +26,7 @@ export function EpicMenu({
 }) {
   const { item } = data;
   const readyToMove =
+    data.epic_planning?.steps.length === 4 &&
     data.epic_planning?.steps.every((step) => step.state === 'done') === true &&
     !data.children.some(
       (child) => child.status === 'planning' && child.workflow_state?.flags.pinned,

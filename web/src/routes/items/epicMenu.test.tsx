@@ -76,6 +76,15 @@ function detail(status: string, type = 'Epic', pinned = false): ItemDetailRespon
     },
     children: [],
     activity: [],
+    ...(type === 'Epic' && status === 'planning'
+      ? {
+          epic_planning: {
+            steps: ['clarified_spec', 'technical_plan', 'ticket_breakdown', 'verification'].map(
+              (key) => ({ key, state: 'done' }),
+            ),
+          },
+        }
+      : {}),
   } as unknown as ItemDetailResponse;
 }
 
@@ -148,6 +157,56 @@ describe('epic actions move into one menu', () => {
       params: { id: 'TST-9' },
       body: { expected_version: 4, status: 'ready', approve_gaps: true },
     });
+  });
+
+  it('withholds Ready before approval and verification', () => {
+    const base = detail('planning');
+    showHeader({
+      ...base,
+      item: {
+        ...base.item,
+        workflow_state: { ...base.item.workflow_state!, next_owner: 'owner' },
+      },
+      epic_planning: {
+        ...base.epic_planning!,
+        steps: [
+          {
+            key: 'technical_plan',
+            title: 'Technical plan',
+            state: 'current',
+            reason: 'Approve the current planning set.',
+            evidence: 'Owner approval needed',
+            by: null,
+          },
+        ],
+      },
+    } as ItemDetailResponse);
+    fireEvent.click(screen.getByRole('button', { name: 'More actions' }));
+    expect(screen.queryByRole('menuitem', { name: 'Move to Ready' })).toBeNull();
+  });
+
+  it('withholds Ready until a held child is released', () => {
+    const base = detail('planning');
+    showHeader({
+      ...base,
+      item: {
+        ...base.item,
+        workflow_state: {
+          ...base.item.workflow_state!,
+          next_action:
+            'Owner: TST-10 is held in Planning by you. Use Let Docket set the status on TST-10, then move TST-9 to Ready.',
+        },
+      },
+      children: [
+        {
+          id: 'TST-10',
+          status: 'planning',
+          workflow_state: { flags: { pinned: true } },
+        },
+      ],
+    } as unknown as ItemDetailResponse);
+    fireEvent.click(screen.getByRole('button', { name: 'More actions' }));
+    expect(screen.queryByRole('menuitem', { name: 'Move to Ready' })).toBeNull();
   });
 
   it('returns focus to the menu after Back to Planning closes', () => {
