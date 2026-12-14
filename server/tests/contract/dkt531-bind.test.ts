@@ -310,7 +310,6 @@ describe('DKT-531 a run ID counts as claimed only once the session was opened', 
     }
     return { ...world, ...asked, lease };
   };
-  const note = () => h!.call('add_note', { id: 'RCP-2', text: 'Look at the tests', to: 'worker' });
   const beat = (id: string, lease: string, process_state: string) =>
     host('/agent/workers/heartbeat', {
       runner_id: 'runner',
@@ -333,8 +332,11 @@ describe('DKT-531 a run ID counts as claimed only once the session was opened', 
   });
 
   it.each([false, true])('messages and the idle prompt: opened %s', async (opened) => {
-    const { sql, id, lease } = await open(opened);
-    expect(Boolean((await note()).isError)).toBe(!opened);
+    const { sql, parent, id, lease } = await open(opened);
+    const note = { id: 'RCP-2', text: 'Look at the tests', to: 'worker', run_id: parent };
+    expect(JSON.stringify(await h!.call('add_note', note))).toContain(
+      opened ? 'Noted on RCP-2' : 'no claimed run yet',
+    );
     await beat(id, lease, 'alive');
     expect(
       sql.prepare('SELECT count(*) FROM worker_messages WHERE "from"=\'docket\'').pluck().get(),
@@ -360,6 +362,7 @@ describe('DKT-531 a run ID counts as claimed only once the session was opened', 
     'supervision: opened %s ends the run with the evidence',
     async (opened) => {
       const { sql, parent, run, id, lease } = await open(opened);
+      h!.server.clock.advance(1000);
       await beat(id, lease, 'exited');
       h!.server.clock.advance(3 * 60_000);
       runDispatcherPass(h!.server.runtime.write, h!.server.runtime.config);

@@ -214,6 +214,18 @@ test('SSH machine reports Node, git and ACP readiness, starts a worker at latest
     ).stdout.trim(),
     mainBefore,
   );
+  const requested = { ...dispatch, id: 'dp_ssh_requested', requested_by: 'producer' };
+  const inFolder = async (folder, ...args) =>
+    (await exec('docker', ['exec', host.name, 'git', '-C', folder, ...args])).stdout.trim();
+  const sha = await inFolder('/workspace/checkout', 'rev-parse', 'prefix/' + workspace.branch_hint);
+  const reviewed = await adapter.prepare({
+    dispatch: requested,
+    workspace: { ...workspace, branch_hint: undefined, commit: sha },
+    machine,
+  });
+  assert.equal(reviewed, '/workspace/workers/dp_ssh_requested');
+  assert.equal(await inFolder(reviewed, 'rev-parse', 'HEAD'), sha);
+  assert.equal(await inFolder(reviewed, 'branch', '--show-current'), '');
   const agent = await adapter.start({
     agentConfig: fakeAgent,
     cwd,

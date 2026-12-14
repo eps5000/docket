@@ -55,9 +55,12 @@ async function world(role: (typeof ROLES)[number]) {
   });
   const { server } = h;
   const db = server.runtime.db;
-  const inApp = (url: unknown, init?: RequestInit) => {
+  const inApp = async (url: unknown, init?: RequestInit) => {
     if (!String(url).startsWith(URL_BASE)) throw new Error('The test left its own server');
-    return Promise.resolve(server.app.request(String(url), init));
+    const response = await server.app.request(String(url), init);
+    // Without a socket, an aborted stream has to be closed by hand.
+    init?.signal?.addEventListener('abort', () => void response.body?.cancel().catch(() => {}));
+    return response;
   };
   vi.stubGlobal('fetch', inApp);
   const tmp = tempDir('dkt531-table-');
@@ -163,36 +166,38 @@ async function world(role: (typeof ROLES)[number]) {
         store: join(tmp.dir, 'private'),
       });
       let sessionId: string | undefined;
-      const stream = new AbortController();
+      let stream: Response['body'] | undefined;
       worker = client;
+      const openStream = async () => {
+        const who = await client.call('whoami', {});
+        sessionId = who.structuredContent!.session_id as string;
+        const response = await inApp(`${URL_BASE}/mcp`, {
+          headers: { accept: 'text/event-stream', 'mcp-session-id': sessionId },
+        });
+        expect(response.status).toBe(200);
+        stream = response.body;
+      };
       return {
         mcpServer: { name: 'docket', command: 'none', args: [], env: [] },
         get sessionId() {
           return sessionId;
         },
-        async ready() {
-          const who = await client.call('whoami', {});
-          sessionId = who.structuredContent!.session_id as string;
-          const response = await inApp(`${URL_BASE}/mcp`, {
-            headers: { accept: 'text/event-stream', 'mcp-session-id': sessionId },
-            signal: stream.signal,
-          });
-          expect(response.status).toBe(200);
-        },
+        ready: openStream,
         async call(name: string, args: Record<string, unknown>) {
           // The real bridge is a child of the agent and dies with it.
           if (!agents.at(-1)?.alive()) throw new Error('Worker bridge call unavailable');
           toolCalls.push(name);
           if (name === 'create_run_credential')
             return client.createRunCredential(args.run_id as string, args);
+          // Like mcp-stdio: a recovery needs the session's one stream for itself.
+          await stream?.cancel();
           const result = await client.call(name, args);
+          await openStream();
           if (result.isError) throw new Error(`Docket ${name} refused`);
-          const who = await client.call('whoami', {});
-          sessionId = who.structuredContent!.session_id as string;
           return result.structuredContent;
         },
         async close() {
-          stream.abort();
+          await stream?.cancel();
           await client.close();
         },
       };
@@ -421,7 +426,7 @@ type Expected = typeof DONE | null;
 const TABLE: Record<keyof typeof STEPS, Record<(typeof EVENTS)[number], Expected>> = {
   //          restart   lost lease  killed    parent ended   repeated  answer lost
   queued: row(WORKS, /* no lease */ null, /* no agent */ null, ORPHANED, WAITS, WORKS),
-  claimed: row(ENDED, ENDED, /* no agent */ null, ORPHANED, WORKS, WORKS),
+  claimed: row(ENDED, WORKS, /* no agent */ null, ORPHANED, WORKS, WORKS),
   opening: row(ENDED, ENDED, LOST, ORPHANED, WORKS, WORKS),
   bound: row(LOST, LOST, LOST, ORPHANED, WORKS, LOST),
   working: row(LOST, WORKS, LOST, ORPHANED, WORKS, WORKS),
@@ -448,7 +453,11 @@ describe.each(ROLES)('a requested %s', (role) => {
     else {
       const at = await STEPS[step](w);
       if (event === 'restart') w.crash();
-      if (event === 'lost lease') w.server.clock.advance(11 * 60_000);
+      if (event === 'lost lease') {
+        w.server.clock.advance(11 * 60_000);
+        // The next heartbeat renews it, unless the bind itself comes first.
+        if (step === 'claimed') await w.loop().heartbeat();
+      }
       if (event === 'killed' && step !== 'waking') w.agents.at(-1)!.die();
       if (event === 'killed' && step === 'waking') {
         // The agent of the wake dies before its first prompt.

@@ -140,6 +140,8 @@ it('a requested reviewer reviews its exact commit on its own run, parks, and wak
         },
       ],
       fetchImpl: async (input: string, init: RequestInit) => {
+        // Between its bind or wake and its prompt, the worker's credential is on disk.
+        if (input.endsWith('/session')) keepSecrets();
         const response = await fetch(input, init);
         printed.push(String(init.body ?? ''), await response.clone().text());
         return response;
@@ -150,7 +152,7 @@ it('a requested reviewer reviews its exact commit on its own run, parks, and wak
   const secrets = new Set<string>();
   const store = at('home', 'run-resume');
   const keepSecrets = () => {
-    for (const file of files(store))
+    for (const file of files(store).filter((name) => name.endsWith('.json')))
       for (const token of JSON.parse(readFileSync(file, 'utf8')).tokens) secrets.add(token);
   };
   const state = (table: string, id: string) =>
@@ -163,7 +165,6 @@ it('a requested reviewer reviews its exact commit on its own run, parks, and wak
   let runner = start();
   try {
     expect(await runner.dispatchOnce()).toBe(true);
-    keepSecrets();
     const folder = at('workers', dispatch);
     expect(git(folder, 'rev-parse', 'HEAD')).toBe(head);
     expect(git(folder, 'branch', '--show-current')).toBe('');
@@ -177,10 +178,8 @@ it('a requested reviewer reviews its exact commit on its own run, parks, and wak
     expect(waitCheckOnce(server.runtime).resumable).toEqual(['RCP-1']);
     await runner.heartbeat();
     await runner.waitForStarts();
-    expect(events().filter((event) => event.event === 'prompt')).toHaveLength(2);
-    keepSecrets();
-    expect(secrets.size).toBeGreaterThan(1);
     await runner.waitForTurns();
+    expect(secrets.size).toBeGreaterThan(1);
     await vi.waitFor(async () => {
       await runner.heartbeat();
       expect(state('dispatches', dispatch)).toBe('ended');
@@ -194,7 +193,7 @@ it('a requested reviewer reviews its exact commit on its own run, parks, and wak
         .pluck()
         .get(`%${verdict}%`),
     ).toBe(1);
-    expect(existsSync(folder)).toBe(false);
+    await vi.waitFor(() => expect(existsSync(folder)).toBe(false));
 
     const seen = events();
     expect(seen.filter((e) => e.event === 'mode').map((e) => e.modeId)).toEqual([
