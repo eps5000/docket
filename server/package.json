@@ -10,11 +10,15 @@
     "src/db/migrations"
   ],
   "scripts": {
+    "prebuild": "node ../shared/scripts/generate-compatibility.mjs",
     "build": "tsc -p tsconfig.build.json",
     "start": "node dist/index.js",
     "lint": "eslint .",
+    "pretypecheck": "node ../shared/scripts/generate-compatibility.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
+    "pretest": "node ../shared/scripts/generate-compatibility.mjs",
     "test": "vitest run",
+    "preperf": "node ../shared/scripts/generate-compatibility.mjs",
     "perf": "vitest run --config vitest.perf.config.ts",
     "db:generate": "pnpm --filter @docket/shared build && drizzle-kit generate"
   },
