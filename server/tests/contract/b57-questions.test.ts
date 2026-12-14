@@ -272,7 +272,7 @@ describe('the answer (decision 47)', () => {
     ).toBeNull();
   });
 
-  it('delivers a run answer to its authenticated current lead after explicit takeover', async () => {
+  it('delivers a run answer to the live run that took over, else to the current lead', async () => {
     h = await startHarness();
     const { runId, questionId } = await ask(h);
     const epicLead = h.server.runtime.db.sqlite
@@ -317,8 +317,10 @@ describe('the answer (decision 47)', () => {
     h.server.runtime.db.sqlite
       .prepare('UPDATE runs SET lease_expires_at = ? WHERE id = ?')
       .run('2026-11-05T00:00:00.000Z', epicLead.id);
+    // DKT-550: the run that took over lost its lease, so the answer is the new lead's.
     expect((await owner('GET', `/api/questions/${questionId}/successor`)).body).toMatchObject({
-      status: 'not_session_bound',
+      status: 'routed_to_lead',
+      note: expect.stringContaining(newRun),
       candidates: [],
     });
     expect(
