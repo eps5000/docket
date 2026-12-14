@@ -3,6 +3,7 @@ import { ToolError, type RouteBody } from '@docket/shared';
 import type { ReadContext } from './contracts.js';
 import type { WriteContext } from './write.js';
 import { newId } from './ids.js';
+import { clearProviderHealth } from './provider-health.js';
 
 type MachineInput = RouteBody<'workers.createMachine'>;
 type SettingsInput = RouteBody<'workers.saveSettings'>;
@@ -212,6 +213,8 @@ export const workerMachinesService = {
         current: machineView(before),
       });
     const inverse = w.update('worker_machines', id, values(input));
+    for (const config of [objectJson(before.config_json), input.config as Record<string, unknown>])
+      clearProviderHealth(w, config.provider);
     const after = machineView(machine(read(w), id));
     changed(
       w,
