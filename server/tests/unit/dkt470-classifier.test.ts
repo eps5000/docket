@@ -61,13 +61,13 @@ function liveValues(changes: Partial<EpicHeadlineValues> = {}): EpicHeadlineValu
   };
 }
 
-it('mentions production checks during promoting, not just after the release answer', () => {
+it('describes only review-environment work during a release', () => {
   expect(
     classifyEpic({ signals: ['golive'], values: liveValues({ promoting: false }) }).detail,
   ).toBe('');
   expect(
     classifyEpic({ signals: ['golive'], values: liveValues({ promoting: true }) }).detail,
-  ).toBe('Docket is checking that production works.');
+  ).toBe('They are completing the review environment checks.');
 });
 
 it('uses actual days and the pinned document order in live words', () => {
@@ -247,12 +247,7 @@ const prototype = {
     "You'll get a new review when they're done.",
     '',
   ],
-  accepted: [
-    'Needs you',
-    'Accepted. Press Update to put it live.',
-    'Production still runs the version from Dec 11.',
-    'Open Update',
-  ],
+  accepted: ['Done', 'You accepted it. The work is finished.', '', ''],
   goahead: [
     'Needs you',
     'Built and checked. Release it to production?',
@@ -265,7 +260,12 @@ const prototype = {
     'The coordinator was told 1 hour ago.',
     '',
   ],
-  golive: ['Agents on it', 'Going live now.', 'Docket is checking that production works.', ''],
+  golive: [
+    'Agents on it',
+    'Agents are finishing the release.',
+    'They are completing the review environment checks.',
+    '',
+  ],
   failed: [
     'Stuck',
     'The release failed. Production still runs the version before it.',
@@ -341,6 +341,7 @@ const recordCases = [
     pausedOn: 'AC-27',
     productionAt: '2026-10-04T12:00:00Z',
     releaseAlso: ['AC-13'],
+    acceptedInReview: true,
   }),
   liveValues({
     target: 'XY-73',

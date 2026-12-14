@@ -70,6 +70,43 @@ describe('database client', () => {
     expect(migrationStatus(t.db).applied).toBe(expectedMigrationCount());
   });
 
+  for (const boundary of [
+    '0077_dkt450_worker_boxes',
+    '0078_dkt626_question_events',
+    '0079_dkt306_questions',
+  ]) {
+    it(`applies the DKT-637 pass-time migration after ${boundary}`, () => {
+      const tmp = tempDir('docket-dkt637-migration-order-');
+      try {
+        const prior = priorMigrations(tmp.dir, boundary, true);
+        const db = openDb(join(tmp.dir, 'docket.db'));
+        try {
+          migrate(drizzle(db.sqlite), { migrationsFolder: prior });
+          const columns = () => db.sqlite.pragma('table_info(agent_checks)') as { name: string }[];
+          const hasPassTime = () => columns().some(({ name }) => name === 'pass_evidence_at');
+          const hasQuestionTrigger = () =>
+            !!db.sqlite
+              .prepare(
+                "SELECT 1 FROM sqlite_master WHERE type='trigger' AND name='workflow_planning_summary'",
+              )
+              .get();
+          expect(hasPassTime()).toBe(false);
+          expect(migrationStatus(db).applied).toBe(Number(boundary.slice(0, 4)) + 1);
+          migrateDb(db);
+          expect(migrationStatus(db).applied).toBe(expectedMigrationCount());
+          expect(hasPassTime()).toBe(true);
+          expect(hasQuestionTrigger()).toBe(true);
+          migrateDb(db);
+          expect(migrationStatus(db).applied).toBe(expectedMigrationCount());
+        } finally {
+          db.sqlite.close();
+        }
+      } finally {
+        tmp.cleanup();
+      }
+    });
+  }
+
   it('marks an existing DKT API compatibility ledger append-only on upgrade', () => {
     const tmp = tempDir('docket-append-only-upgrade-');
     try {

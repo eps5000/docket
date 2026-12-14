@@ -16,8 +16,6 @@ const epicRows = [
   ['release_checks', 'progress'],
   ['owner_review', 'review'],
   ['fixing_findings', 'review'],
-  ['promoting', 'review'],
-  ['promote_failed', 'review'],
   ['postmortem_pending', 'done'],
   ['released', 'done'],
   ['canceled', 'canceled'],
@@ -79,8 +77,8 @@ describe('Docket default workflow definition', () => {
   it('matches the runtime review environment default for an unset Workflow switch', () => {
     expect(DOCKET_DEFAULT.switches.review_env).toBe('merge');
   });
-  it('invalidates known tokens for owner-waiting release results', () => {
-    expect(DOCKET_DEFAULT.version).toBe(20);
+  it('invalidates known tokens for release results without a production gate', () => {
+    expect(DOCKET_DEFAULT.version).toBe(22);
   });
 
   it('has plain-language blocker labels for every workflow fact', () => {
@@ -127,8 +125,6 @@ describe('Docket default workflow definition', () => {
       'producer',
       'owner',
       { if: 'owner_bug_findings_open', then: 'implementer', else: 'producer' },
-      'promote_runner',
-      'producer',
       { if: 'owner_question_open', then: 'owner', else: 'producer' },
       null,
       {
@@ -241,6 +237,7 @@ describe('Docket default workflow definition', () => {
           'release_unsettled_none',
           'release_review_checklist_complete',
           'release_checklist_complete',
+          'no_undecided_human_review',
         ].includes(name),
     );
     const winners = new Set<string>();
@@ -254,6 +251,7 @@ describe('Docket default workflow definition', () => {
     bitFor.set('release_unsettled_none', bitFor.get('open_bugs_none')!);
     bitFor.set('release_review_checklist_complete', bitFor.get('open_bugs_none')!);
     bitFor.set('release_checklist_complete', bitFor.get('open_bugs_none')!);
+    bitFor.set('no_undecided_human_review', bitFor.get('open_bugs_none')!);
     const gates = DOCKET_DEFAULT.epic.map((step) => compile(step.when, bitFor));
     for (let mask = 0; mask < 2 ** names.length; mask++) {
       const index = gates.findIndex((gate) => gate(mask));
@@ -263,7 +261,7 @@ describe('Docket default workflow definition', () => {
     expect(winners).toEqual(new Set(epicRows.map(([substatus]) => substatus)));
   }, 20_000);
 
-  it('sends a changed reviewed build to release checks before promotion', () => {
+  it('sends a changed reviewed build to release checks before closing', () => {
     const facts = new Set<FactName>([
       'grandfathered',
       'owner_accepted',
@@ -273,12 +271,13 @@ describe('Docket default workflow definition', () => {
       'release_unsettled_none',
       'release_review_checklist_complete',
       'release_checklist_complete',
+      'no_undecided_human_review',
       'review_bug_closed_since_packet',
     ]);
     const selected = () => DOCKET_DEFAULT.epic.find((step) => matches(step.when, facts))?.substatus;
     expect(selected()).toBe('release_checks');
     facts.delete('review_bug_closed_since_packet');
-    expect(selected()).toBe('promoting');
+    expect(selected()).toBe('postmortem_pending');
   });
 
   it('requires current owner approvals for the legacy Planning engine path', () => {
@@ -304,7 +303,7 @@ describe('Docket default workflow definition', () => {
     ).toBe('approved');
   });
 
-  it('keeps a promotion failure in Review even if a prior smoke pass remains recorded', () => {
+  it('keeps a detached promotion failure outside the epic close rule', () => {
     const facts = new Set<FactName>([
       'owner_accepted',
       'promote_failed',
@@ -318,9 +317,10 @@ describe('Docket default workflow definition', () => {
       'release_unsettled_none',
       'release_review_checklist_complete',
       'release_checklist_complete',
+      'no_undecided_human_review',
     ]);
     const first = DOCKET_DEFAULT.epic.find((step) => matches(step.when, facts));
-    expect(first?.substatus).toBe('promote_failed');
+    expect(first?.substatus).toBe('released');
   });
 
   it('does not deliver a merged Build ticket with missing check evidence or undecided review', () => {

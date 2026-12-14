@@ -39,6 +39,17 @@ export function assertDefinitionReleaseClear(
   // Preserve the established triage refusal, including ticket types, while
   // the definition remains the authority for whether Done is allowed.
   if (to === 'done' && item.type === 'Epic') assertEpicTriaged(db, item);
+  if (to === 'done' && item.type === 'Epic') {
+    const state = evaluate(db, item.id, now, { config });
+    if (state.substatus === 'release_checks' && state.next_action?.includes('check "'))
+      throw new ToolError(
+        'release_gates',
+        `${item.id} cannot move to Done yet: ${state.next_action}`,
+        {
+          details: { reason: 'release_check', next_owner: state.next_owner },
+        },
+      );
+  }
   const failed = releaseGates(db, config, item, undefined, to);
   if (failed.length) {
     const refusal = releaseGatesError(item, failed, to);

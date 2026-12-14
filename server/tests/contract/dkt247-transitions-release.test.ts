@@ -293,7 +293,9 @@ describe('DKT-267 Release writer', () => {
       ).structured.item as { id: string }
     ).id;
     sql().prepare("UPDATE items SET status = 'ready' WHERE id = ?").run(bug);
-    expect(state(epic).substatus).not.toBe('owner_review');
+    expect(state(epic).substatus).toBe('owner_review');
+    expect(state(epic).next_owner).toBe('implementer');
+    expect(state(epic).next_action).toContain(bug);
   });
   it('lets an epic reach Done while its postmortem remains pending', async () => {
     const { epic } = await releaseFixture();
@@ -574,7 +576,7 @@ describe('DKT-267 Release writer', () => {
     },
   );
 
-  it('points a no-review epic without production smoke at the missing release evidence', async () => {
+  it('closes a no-review epic on evidenced Dev checks without production smoke', async () => {
     const { epic, runId } = await releaseFixture();
     sql().prepare('DELETE FROM workflow_grandfathered WHERE epic_id = ?').run(epic);
     expectOk(
@@ -586,9 +588,8 @@ describe('DKT-267 Release writer', () => {
         ],
       }),
     );
-    expect(state(epic).substatus).toBe('release_checks');
-    expect(state(epic).next_action).toContain('"Production smoke"');
-    expect(state(epic).next_action).toContain('commit 2b7dd6b2; deployed version 0.4.1-dev.626');
+    expect(state(epic).status).toBe('done');
+    expect(state(epic).pending_steps ?? []).toEqual([]);
     const packet = await h.call('submit_packet', {
       id: epic,
       run_id: runId,
@@ -599,17 +600,12 @@ describe('DKT-267 Release writer', () => {
     });
     expect(packet.structuredContent).toMatchObject({
       code: 'validation',
-      details: { reason: 'nothing_declared' },
+      details: { reason: 'status' },
     });
     const refusal = packet.content.find((part) => part.type === 'text')?.text;
-    expect(refusal).toContain('"Production smoke"');
-    expect(refusal).toContain('commit 2b7dd6b2; deployed version 0.4.1-dev.626');
+    expect(refusal).not.toContain('Production smoke');
     const manual = await h.call('set_status', { id: epic, status: 'done', run_id: runId });
-    expect(manual.structuredContent).toMatchObject({ code: 'release_gates' });
-    expect(manual.content.find((part) => part.type === 'text')?.text).toContain('Production smoke');
-    expect(manual.content.find((part) => part.type === 'text')?.text).toContain(
-      'merged commit and deployed version or image digest',
-    );
+    expect(manual.structuredContent).not.toMatchObject({ code: 'release_gates' });
   });
 
   it('does not close a no-review epic with failed production smoke', async () => {
@@ -654,7 +650,7 @@ describe('DKT-267 Release writer', () => {
     expect(state(epic).status).not.toBe('done');
   });
 
-  it('does not treat a dev-only check mentioning production as production smoke', async () => {
+  it('accepts a Dev check that mentions a later production Update', async () => {
     const { epic, ticket, runId } = await releaseFixture();
     recordMergedReleaseHead(ticket);
     sql().prepare('DELETE FROM workflow_grandfathered WHERE epic_id = ?').run(epic);
@@ -671,8 +667,10 @@ describe('DKT-267 Release writer', () => {
         ],
       }),
     );
-    expect(status(epic)).toBe('progress');
-    expect(state(epic).status).not.toBe('done');
+    expect(state(epic).status).toBe('done');
+    trigger(epic);
+    expect(status(epic)).toBe('done');
+    expect(state(epic).status).toBe('done');
   });
 
   it.each([
@@ -730,7 +728,7 @@ describe('DKT-267 Release writer', () => {
     expect([status(epic), state(epic).substatus]).toEqual(['review', 'owner_review']);
   });
 
-  it('moves a packet to Review, and acceptance waits in promoting', async () => {
+  it('moves a packet to Review, and acceptance finishes the epic', async () => {
     const { epic, runId } = await releaseFixture();
     const review = expectOk(
       await h.call('declare_human_review', {
@@ -766,7 +764,7 @@ describe('DKT-267 Release writer', () => {
     });
     expect(accepted.status).toBe(200);
     expect(accepted.body.outcome).toBe('progress');
-    expect([status(epic), state(epic).substatus]).toEqual(['review', 'promoting']);
+    expect([status(epic), state(epic).substatus]).toEqual(['done', 'released']);
     const events = sql()
       .prepare(
         "SELECT data FROM events WHERE item_id = ? AND type = 'item.status_changed' ORDER BY seq DESC",
@@ -774,11 +772,11 @@ describe('DKT-267 Release writer', () => {
       .all(epic) as { data: string }[];
     expect(JSON.parse(events[0]!.data)).toMatchObject({
       engine: true,
-      status: { old: 'progress', new: 'review' },
+      status: { old: 'review', new: 'done' },
     });
   });
 
-  it('requires a new owner packet after an agent-filed Review Bug is fixed', async () => {
+  it('keeps an accepted epic done when a later defect is filed', async () => {
     const { epic, ticket, runId } = await releaseFixture();
     sql()
       .prepare('UPDATE workflow_event_summary SET first_progress_at = ? WHERE item_id = ?')
@@ -809,7 +807,7 @@ describe('DKT-267 Release writer', () => {
         })
       ).status,
     ).toBe(200);
-    expect(state(epic).substatus).toBe('promoting');
+    expect(state(epic).substatus).toBe('released');
 
     h.server.clock.advance(1_000);
     const bug = (
@@ -818,7 +816,6 @@ describe('DKT-267 Release writer', () => {
           project: 'RCP',
           type: 'Bug',
           title: 'Agent found an unreviewed defect',
-          epic,
           outcome_md: 'Repair the defect.',
           acceptance: ['Regression test: agent-review-bug.test.ts'],
           shared: 'none',
@@ -840,52 +837,13 @@ describe('DKT-267 Release writer', () => {
         ],
       }),
     );
-    const version = (
-      sql().prepare('SELECT version FROM items WHERE id = ?').get(bug) as {
-        version: number;
-      }
-    ).version;
-    expectOk(
-      await h.call('update_item', {
-        id: bug,
-        expected_version: version,
-        midflight_reason: 'defect',
-        midflight_note: 'Found after the accepted packet.',
-      }),
-    );
-    sql()
-      .prepare("UPDATE items SET status = 'done', closed_at = ? WHERE id = ?")
-      .run(h.server.clock.now().toISOString(), bug);
     trigger(epic);
-    expect(
-      computeFacts(h.server.runtime.db, epic, h.server.runtime.clock().toISOString(), {
-        config: h.server.runtime.config,
-      }).review_bug_closed_since_packet,
-    ).toBe(true);
-    expect(state(epic)).toMatchObject({
-      status: 'progress',
-      substatus: 'release_checks',
-      next_action: expect.stringContaining('send the release packet'),
-    });
-    expectOk(
-      await h.call('submit_packet', {
-        id: epic,
-        run_id: runId,
-        estimate: '5 min',
-        built_from_commit: 'b'.repeat(40),
-        how: ['Verify target: docket-dev http://127.0.0.1:7421 version retest.'],
-        checked: [],
-      }),
-    );
-    expect([status(epic), state(epic).substatus]).toEqual(['review', 'owner_review']);
+    expect([status(epic), state(epic).substatus]).toEqual(['done', 'released']);
     expect(
       sql().prepare('SELECT round, state FROM packets WHERE item_id = ? ORDER BY round').all(epic),
-    ).toEqual([
-      { round: 1, state: 'decided' },
-      { round: 2, state: 'open' },
-    ]);
+    ).toEqual([{ round: 1, state: 'decided' }]);
     expect(sql().prepare('SELECT state FROM hr_items WHERE id = ?').get(review[0]!.id)).toEqual({
-      state: 'ready',
+      state: 'approved',
     });
   });
 
@@ -1324,8 +1282,8 @@ describe('DKT-267 Release writer', () => {
       expect(accepted.status).toBe(200);
       expect([status(bug), status(epic), state(epic).substatus]).toEqual([
         'done',
-        'review',
-        'promoting',
+        'done',
+        'released',
       ]);
     } finally {
       await other.close();

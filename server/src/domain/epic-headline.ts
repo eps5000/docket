@@ -12,7 +12,7 @@ type State = (typeof EPIC_HEADLINE_STATES)[number];
 export const RULE_GROUPS = [
   ['done', 'canceled'],
   ['projpause'],
-  ['pick', 'many', 'approve', 'planq', 'gaps', 'tq', 'review', 'stale', 'accepted', 'goahead'],
+  ['pick', 'many', 'approve', 'planq', 'gaps', 'tq', 'review', 'stale', 'goahead', 'accepted'],
   ['gf215'],
   ['failed', 'cancelled', 'loop'],
   ['nobody'],
@@ -105,15 +105,24 @@ export function classifyEpic(
   log: (message: string) => void = console.warn,
 ): EpicHeadline {
   const candidates = new Set(facts.signals);
-  if (facts.ownerAsk && ![...OWNER_STATES].some((state) => candidates.has(state)))
+  const finishedAcceptance =
+    candidates.has('accepted') && makeHeadline('accepted', facts).verdict === 'done';
+  if (
+    facts.ownerAsk &&
+    ![...OWNER_STATES].some(
+      (state) => candidates.has(state) && !(state === 'accepted' && finishedAcceptance),
+    )
+  )
     candidates.add('many');
   for (const state of STATE_ORDER) {
     if (!candidates.has(state)) continue;
+    if (state === 'accepted' && finishedAcceptance) continue;
     if (state === 'quiet' && (facts.ownerAsk || facts.ordinaryWait)) continue;
     if (SELF_STUCK.has(state) && (facts.activeAgent || facts.ownerAsk || facts.ordinaryWait))
       continue;
     return makeHeadline(state, facts);
   }
+  if (finishedAcceptance) return makeHeadline('accepted', facts);
 
   if (facts.ordinaryWait) return makeHeadline('waits', facts);
   if (facts.activeAgent) return makeHeadline('building', facts);

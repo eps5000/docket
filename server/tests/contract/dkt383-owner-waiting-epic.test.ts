@@ -56,16 +56,13 @@ async function finishedBuild() {
   return { epic, runId };
 }
 
-it('GF-538 keeps producer smoke truthful and identifies a declared prerequisite owner step', async () => {
+it('GF-538 keeps historical production steps outside release waits', async () => {
   const { epic, runId } = await finishedBuild();
   const state = () =>
     evaluate(h.server.runtime.db, epic, h.server.runtime.clock().toISOString(), {
       config: h.server.runtime.config,
     });
-  expect(state()).toMatchObject({
-    substatus: 'release_checks',
-    pending_steps: [{ kind: 'production_smoke', actor: 'producer' }],
-  });
+  expect(state().pending_steps ?? []).toEqual([]);
   expect(state()).not.toHaveProperty('owner_step');
 
   const item = expectOk(await h.call('get_item', { id: epic, view: 'summary' })).structured
@@ -87,18 +84,12 @@ it('GF-538 keeps producer smoke truthful and identifies a declared prerequisite 
       run_id: runId,
     }),
   );
-  expect(state()).toMatchObject({
-    owner_step: {
-      kind: 'release_review',
-      target: 'production_smoke',
-      text: 'Accept the production release.',
-    },
-  });
+  expect(state()).not.toHaveProperty('owner_step');
   const read = expectOk(await h.call('get_item', { id: epic, view: 'summary' })).structured
     .item as {
     workflow_state: { owner_step?: { text: string } };
   };
-  expect(read.workflow_state.owner_step?.text).toBe('Accept the production release.');
+  expect(read.workflow_state.owner_step).toBeUndefined();
 });
 
 it('flags a stale current plan step and names its holder when a finished epic lead is released', async () => {

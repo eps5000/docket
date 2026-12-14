@@ -9,6 +9,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { RELEASE_GATES, type ItemType, type Status } from '@docket/shared';
 import { releaseGates } from '../../src/domain/release.js';
+import { evaluate } from '../../src/domain/workflow/engine.js';
 import { OWNER_ACTOR } from '../../src/domain/write.js';
 import type { Actor } from '../../src/domain/write.js';
 import { legacyRelease } from '../release-helpers.js';
@@ -68,6 +69,12 @@ function startedEpic() {
   ).run_id;
   const producer = d.agent('claude', { label: 'producer', run_id });
   d.write(OWNER_ACTOR, (w, s) => s.items.setStatus(w, { id: epic, status: 'progress' }));
+  const at = d.server.runtime.clock().toISOString();
+  d.sql
+    .prepare(
+      "INSERT INTO agent_checks (id, item_id, position, text, state, evidence, pass_evidence_at, added_by, created_at, updated_at) VALUES (?, ?, 0, 'Integrated journey on review environment', 'pass', 'Review environment journey passed', ?, 'producer', ?, ?)",
+    )
+    .run(`review-check-${epic}`, epic, at, at, at);
   return { epic, a, b, producer };
 }
 const done = (epic: string) =>
@@ -236,7 +243,7 @@ describe('Done closes the epic', () => {
     });
   });
 
-  it("the owner's approval leaves the epic in Review until promotion and smoke", () => {
+  it("the owner's approval closes the epic after review-environment evidence", () => {
     const { epic, producer } = startedEpic();
     emptyPostmortem(d, epic);
     d.write(producer, (w, s) =>
@@ -245,10 +252,10 @@ describe('Done closes the epic', () => {
     d.write(producer, (w, s) => s.packets.submit(w, epicPacket(epic)));
     expect(status(epic)).toBe('review');
     decide(d, epic, 1, approveAll(epic));
-    expect(status(epic)).toBe('review');
+    expect(status(epic)).toBe('done');
   });
 
-  it('approval settles a single owner-review partial exit assigned back to the epic', () => {
+  it('approval settles a single owner-review partial exit and closes the epic', () => {
     const { epic, producer } = startedEpic();
     emptyPostmortem(d, epic);
     d.write(producer, (w, s) =>
@@ -275,7 +282,7 @@ describe('Done closes the epic', () => {
     );
     expect(gates(epic)).toEqual([{ gate: 'unsettled', items: [epic] }]);
     decide(d, epic, 1, approveAll(epic));
-    expect(status(epic)).toBe('review');
+    expect(status(epic)).toBe('done');
   });
 
   it('approval does not settle a partial exit assigned to another ticket', () => {
@@ -297,6 +304,11 @@ describe('Done closes the epic', () => {
       }),
     );
     decide(d, epic, 1, approveAll(epic));
-    expect(status(epic)).toBe('review');
+    expect(status(epic)).toBe('progress');
+    const next = evaluate(d.server.runtime.db, epic, d.server.runtime.clock().toISOString(), {
+      config: d.server.runtime.config,
+    });
+    expect(next.next_owner).toBe('producer');
+    expect(next.next_action).toContain(a);
   });
 });

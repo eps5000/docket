@@ -441,6 +441,7 @@ export function readHeadlineFacts(
       q.answered_at !== null &&
       q.read_by_agent_at === null &&
       q.item_archived_at === null &&
+      items.get(q.epic_id)?.status !== 'done' &&
       !['done', 'canceled'].includes(q.item_status),
   );
   const picks = new Map<string, AnswerPick>();
@@ -497,9 +498,9 @@ export function readHeadlineFacts(
     if (unfinishedSources.has(question.epic_id)) continue;
     let release = false;
     try {
-      release = (JSON.parse(question.owner_steps ?? '[]') as { kind?: string }[]).some(
-        (step) => step.kind === 'release_review',
-      );
+      release = (
+        JSON.parse(question.owner_steps ?? '[]') as { kind?: string; target?: string }[]
+      ).some((step) => step.kind === 'release_review' && step.target !== 'production_smoke');
     } catch {
       /* invalid old steps cannot prove a release question */
     }

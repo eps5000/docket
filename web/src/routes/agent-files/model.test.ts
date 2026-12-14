@@ -187,10 +187,10 @@ describe('Agent files model (B25)', () => {
   });
 });
 
-describe('the Workflow notes starter (DKT-264 default notes 1.1; DKT-60 FR-101, FR-104)', () => {
+describe('the Workflow notes starter (DKT-637 default notes 1.2; DKT-60 FR-101, FR-104)', () => {
   it('is the default notes, opening with the Switches block that reads producer, off, 4', () => {
     const lines = WORKFLOW_STARTER.split(/\r?\n/);
-    expect(lines[0]).toBe('# Workflow (Docket default 1.1)');
+    expect(lines[0]).toBe('# Workflow (Docket default 1.2)');
     const sections = lines.filter((l) => l.startsWith('## '));
     expect(sections[0]).toBe('## Switches');
     for (const heading of [
@@ -219,7 +219,7 @@ describe('the Workflow notes starter (DKT-264 default notes 1.1; DKT-60 FR-101, 
       review_env: 'merge',
       promote_command: null,
       smoke_command: null,
-      production_updates: 'agents',
+      production_updates: 'owner',
     });
     for (const k of ['ready_authority', 'solo_mode', 'epic_run_cap'] as const) {
       expect(parsed[k].source).toBe('notes');

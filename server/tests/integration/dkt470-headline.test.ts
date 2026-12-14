@@ -75,7 +75,7 @@ function releaseStep(id: string): void {
     JSON.stringify([
       {
         kind: 'release_review',
-        target: 'production_smoke',
+        target: 'legacy_release',
         text: 'Release to production.',
         source: 'declared',
       },
@@ -281,7 +281,6 @@ describe('DKT-490 prototype words and actions', () => {
       'quiet',
       'review',
       'stale',
-      'accepted',
       'goahead',
       'failed',
       'projpause',

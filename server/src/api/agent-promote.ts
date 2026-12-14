@@ -11,6 +11,7 @@ import {
   fullAcceptedCommit,
 } from '../domain/workflow/promotion-eligibility.js';
 import { applyTransitions } from '../domain/workflow/transitions.js';
+import { allocateItemId, newId } from '../domain/ids.js';
 import type { Runtime } from '../runtime.js';
 import { errorResponse } from './app.js';
 import { errorBody, safeEqual } from './guards.js';
@@ -128,8 +129,10 @@ export function promoteConfig(runtime: Runtime, c: Context): Response {
     accepted_commit: acceptedCommit,
     code_release: codeRelease,
     promote_command: row.state === 'running' ? switches.promote_command.value : null,
+    // Older installed runners require a nonempty field before starting the deploy.
+    // They never execute this marker: a successful deploy moves directly to passed.
     smoke_command:
-      row.state === 'running' || row.state === 'promoted' ? switches.smoke_command.value : null,
+      row.state === 'running' ? 'DKT637_NO_PRODUCTION_CHECK_UPGRADE_HOST_RUNNER' : null,
   });
 }
 
@@ -141,20 +144,14 @@ function record(w: WriteContext, runtime: Runtime, input: Receipt) {
     .get(input.epic, input.accept_decision_id) as Promotion | undefined;
   if (!row || row.project_key !== item.project_key)
     throw new ToolError('not_found', 'No owner acceptance matches this promotion.');
-  const next = input.ok ? (input.step === 'promote' ? 'promoted' : 'passed') : 'failed';
+  if (input.step !== 'promote')
+    throw new ToolError('validation', 'Production smoke is not an epic verification step.');
+  const next = input.ok ? 'passed' : 'failed';
   if (row.state === next && row.step === input.step && row.log_tail === input.log_tail)
     return { state: row.state, replayed: true };
-  if (
-    !currentPromotionAcceptance(w.db, input.epic, input.accept_decision_id, w.now, runtime.config)
-  )
-    throw new ToolError(
-      'conflict',
-      'This owner acceptance is no longer the current Review promotion.',
-    );
-  if (
-    (input.step === 'promote' && row.state !== 'running') ||
-    (input.step === 'smoke' && row.state !== 'promoted')
-  )
+  // A row that already started is historical deploy work. A later status pin,
+  // cancellation, packet, or project switch stops new commands, not its receipt.
+  if (row.state !== 'running')
     throw new ToolError(
       'conflict',
       'This promotion step is already settled; a host runner cannot retry it.',
@@ -174,6 +171,48 @@ function record(w: WriteContext, runtime: Runtime, input: Receipt) {
     },
     inverse: [inverse],
   });
+  if (!input.ok) {
+    // A detached deploy failure is new work, linked for history without reopening the epic.
+    const bugId = allocateItemId(w.db.sqlite, item.project_key);
+    const bug = w.insert('items', {
+      id: bugId,
+      project_key: item.project_key,
+      type: 'Bug',
+      title: `Investigate failed update for ${item.id}`,
+      description_md: `The agent update after ${item.id} acceptance failed at ${input.step}. ${input.log_tail === 'termination_unconfirmed' ? 'Host process termination could not be confirmed. Inspect the host process and recovery state before another attempt.' : 'Inspect the host report before another attempt.'}`,
+      outcome_md: '',
+      status: 'planning',
+      regression_gate: true,
+      estimate_gate: false,
+      priority: item.priority,
+      epic_id: null,
+      imported: false,
+    });
+    w.event({
+      type: 'item.created',
+      summary: `Update failure opened ${bugId}`,
+      item_id: bugId,
+      project_key: item.project_key,
+      data: { status: 'planning', failed_update_for: item.id },
+      inverse: [bug],
+    });
+    const linkId = newId('lnk', Date.parse(w.now));
+    const link = w.insert('links', {
+      id: linkId,
+      from_id: item.id,
+      to_id: bugId,
+      type: 'relates',
+      created_by: 'agent',
+    });
+    w.event({
+      type: 'link.added',
+      summary: `${item.id} relates to ${bugId}`,
+      item_id: bugId,
+      project_key: item.project_key,
+      data: { link_id: linkId, from: item.id, to: bugId, type: 'relates' },
+      inverse: [link],
+    });
+  }
   applyTransitions(w, [item.id], { event_seq: seq }, w.now, runtime.config);
   return { state: next, replayed: false };
 }

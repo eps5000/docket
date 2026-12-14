@@ -43,8 +43,7 @@ export function submitLabel(
 ): string {
   if (!t.complete) return 'Decide every item first';
   if (t.changes > 0) return `Send back to ${agent}`;
-  if (releaseEngine)
-    return t.deferred > 0 ? 'Record release review' : 'Accept release for promotion';
+  if (releaseEngine) return t.deferred > 0 ? 'Record release review' : 'Accept review';
   if (codePacket)
     return t.deferred > 0 ? `Record review (${t.deferred} deferred)` : 'Approve review';
   if (t.deferred > 0) return `Close ticket (${t.deferred} deferred)`;
@@ -68,7 +67,7 @@ export function outcomeCallout(
   if (data.release_engine)
     return t.deferred > 0
       ? `Records your decision on ${data.packet.display_id}. ${id} stays open with deferred items.`
-      : `Records your decision on ${data.packet.display_id}. ${id} stays in Review until promotion finishes.`;
+      : `Records your acceptance on ${data.packet.display_id}. ${id} finishes when its remaining review checks are complete. The Update is separate.`;
   if (data.packet.built_from_commit) {
     return `Records your decision on ${data.packet.display_id}. If the PR has not merged, ${id} stays open until its merge is recorded.${t.deferred > 0 ? ` ${t.deferred} ${t.deferred === 1 ? 'item is' : 'items are'} deferred, not verified.` : ''}`;
   }
