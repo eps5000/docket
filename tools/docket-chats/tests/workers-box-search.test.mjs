@@ -17,7 +17,7 @@ import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { CANCELED, CI_BOUNDS, IDENTITY, MIN, OWNER_END, OWNER_STOP } from './box-search-world.mjs';
 import { START, WOKEN } from './box-search-world.mjs';
-import { firstState, play, search } from './box-search-world.mjs';
+import { firstState, play, search, unknown } from './box-search-world.mjs';
 
 const FULL = process.env.DOCKET_BOX_SEARCH === 'full';
 // DOCKET_BOX_STATE tests another file with the same interface, for example a scratch copy.
@@ -69,9 +69,9 @@ const MAX_STATES = FULL ? 4_000_000 : CI_BOUNDS.max;
 const foreign = (how) => ({ box: true, foreign: how, work: 'yes' });
 const list = (problems) =>
   problems
-    .slice(0, 12)
+    .slice(0, 20)
     .map(({ name, count, path }) => `\n- ${name} (${count} times)\n    ${path}`)
-    .join('') + (problems.length > 12 ? `\n  and ${problems.length - 12} more` : '');
+    .join('') + (problems.length > 20 ? `\n  and ${problems.length - 20} more` : '');
 const clean = (result, label) =>
   assert.equal(result.problems.length, 0, `${label}:${list(result.problems)}`);
 
@@ -99,7 +99,7 @@ test('every reachable state is safe and leads to closed, at work, parked, or kep
       from: [first],
       bounds: { ...bounds, max: MAX_STATES },
       shapes: keep,
-      oldAnswers: FULL ? 1 : 8,
+      oldAnswers: 8,
       sample: (state, id) => {
         const few = (perRow.get(state.row) ?? 0) + 1;
         perRow.set(state.row, few);
@@ -141,7 +141,7 @@ function unknownValues(decide, seen) {
       seen?.(row);
       const harmful =
         (kind === 'delete' && w.box && (w.work !== 'none' || w.proc || w.foreign)) ||
-        (kind === 'report_deleted' && w.box && !w.stray) ||
+        (kind === 'report_deleted' && w.box && !unknown(w) && !w._missedBox) ||
         (kind === 'launch' && w.proc) ||
         (row === '17' && kind && kind !== 'tell');
       if (harmful) harm.add(`${name} unknown: ${kind} at row ${row}`);
@@ -297,6 +297,13 @@ const HIDDEN = [
   ...[...DIRTY, 'tell: done', BLIND, 'report_deleted: done', 'WAKE'],
   'the listing is right again',
 ];
+
+/** A worker parks with unpushed work while the provider's listing can't be read. */
+const UNSEEN = [
+  ...['launch: done', '10 min pass', 'list: unreadable from now on', 'the worker parks'],
+  'finish: stopped, not clean',
+];
+const DOWN = 'report_starting: no answer, Docket is down from now on';
 
 /**
  * Each case walks to the finding's moment and then searches everything that follows, with `more`
@@ -867,6 +874,37 @@ const CASES = [
     ],
   ],
   [
+    'full size: unreadable listings do not shorten the pauses of a stray box',
+    [
+      ...['list: present', 'delete: done', 'list: absent', 'list: unreadable from now on'],
+      'list: unreadable',
+    ],
+    { world: { box: true, stray: true }, given: true },
+  ],
+  [
+    "full size: the function's own end starts the tries of finish again",
+    [
+      ...['launch: done', 'the box is out of reach from now on'],
+      ...times(6, 'finish: not reached'),
+    ],
+  ],
+  [
+    'full size: the end of the run starts the tries of finish again',
+    [
+      ...['launch: done, RESTART after 70 min', 'finish: not reached from now on'],
+      'the runner reads that the run is over',
+      ...times(3, 'finish: not reached'),
+    ],
+  ],
+  [
+    'full size: a box is stopped at the provider although its listing can not be read',
+    [...UNSEEN, 'stop_box: done'],
+  ],
+  [
+    'full size: a starting without an answer takes no slot for a canceled ticket',
+    [...DELETED, 'WAKE', DOWN, 'the ticket is canceled', 'Docket answers again'],
+  ],
+  [
     'a wake starts the count of launches again',
     [
       ...[...DIRTY, 'WAKE', FAILED, FAILED, 'the owner stops it'],
@@ -1232,6 +1270,23 @@ const hasty = (...rows) =>
   });
 const answers = (note, event, kind) =>
   event.type === 'answer' && note.last?.kind === kind && note.last.key === event.key;
+/** Nothing starts the three tries of finish again, until the next launch. */
+const noMoreTries = noting((note, right, event, now) => {
+  let result = right();
+  if (result.action?.kind === 'launch') note.tries = 0;
+  let time = now;
+  for (let i = 0; i < 8 && (note.tries ?? 0) >= 3; i++) {
+    if (result.action && result.action.kind !== 'finish') break;
+    if (!result.action && !(result.next > time)) break;
+    if (!result.action) result = right({ type: 'tick' }, result.record, (time = result.next));
+    else {
+      const answer = { type: 'answer', key: result.action.key, result: 'unclear' };
+      result = right(answer, result.record, time);
+    }
+  }
+  if (result.action?.kind === 'finish') note.tries = (note.tries ?? 0) + 1;
+  return result;
+});
 const DELETE = ({ key }) => ({ kind: 'delete', key, body: null });
 const THREE = { type: 'want', want: 'end', by: 'docket', reason: 'Three launches used' };
 const inRow = (row, kind) => (result) => atRow(row)(result) && isKind(kind)(result);
@@ -1451,24 +1506,43 @@ const BREAKS = [
     row: '9',
     name: 'a wake does not start the tries of finish again',
     by: /before finish had its three tries/,
-    wrong: noting((note, right, event, now) => {
-      let result = right();
-      if (result.action?.kind === 'launch') note.tries = 0;
-      let time = now;
-      for (let i = 0; i < 8 && (note.tries ?? 0) >= 3; i++) {
-        if (result.action && result.action.kind !== 'finish') break;
-        if (!result.action && !(result.next > time)) break;
-        if (!result.action) result = right({ type: 'tick' }, result.record, (time = result.next));
-        else {
-          const answer = { type: 'answer', key: result.action.key, result: 'unclear' };
-          result = right(answer, result.record, time);
-        }
-      }
-      if (result.action?.kind === 'finish') note.tries = (note.tries ?? 0) + 1;
-      return result;
-    }),
+    wrong: noMoreTries,
     script: ['launch: done', 'the worker parks', 'finish: not reached from now on', '@stop_box'],
     bounds: { ...QUIET, wakes: 1 },
+  },
+  {
+    row: '9',
+    name: "the function's own end does not start the tries of finish again (full size)",
+    by: /before finish had its three tries/,
+    wrong: noMoreTries,
+    script: ['launch: done', 'the box is out of reach from now on', '@stop_box'],
+    bounds: QUIET,
+  },
+  {
+    row: '10',
+    name: 'the provider stop waits for a listing that can be read (full size)',
+    by: /^STUCK/,
+    wrong: noting((note, right, event) => {
+      if (answers(note, event, 'list')) note.blind = event.result !== 'done';
+      const result = right();
+      if (!note.blind || result.action?.kind !== 'stop_box') return result;
+      return right({ type: 'answer', key: result.action.key, result: 'done' }, result.record);
+    }),
+    script: UNSEEN,
+    bounds: QUIET,
+  },
+  {
+    row: '12',
+    name: 'a starting without an answer is repeated after the end (full size)',
+    by: /slot is taken for work that nobody wants/,
+    wrong: noting((note, right, event) => {
+      const starting = note.last?.kind === 'report_starting' && note.last;
+      const result = right();
+      const repeats = starting && event.want === 'end' && result.action?.kind === 'report_deleted';
+      return repeats ? { ...result, action: starting } : result;
+    }),
+    script: [...DELETED, 'WAKE', DOWN],
+    bounds: { ...QUIET, cancels: 1 },
   },
   {
     row: '9',
