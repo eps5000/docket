@@ -167,14 +167,14 @@ export const verdictInputSchema = z
     hr_item_id: objectId,
     kind: reviewKindSchema,
     /**
-     * Required for `changes`, optional for `defer` and `approve`. On an
+     * Required for `changes`, optional for a named move and `approve`. On an
      * approval it's a note for later (owner decision 35): stored on the
      * verdict and posted to the item's agent as an owner note.
      */
     note: text(TEXT_LIMITS.note).optional(),
     /** `changes` only: a checklist item on this ticket, or a new Bug in Ready. */
     into: z.enum(REVIEW_INTO).optional(),
-    /** `defer` only: a test ticket in Inbox, or none. */
+    /** Legacy field on stored defer verdicts; a new move still needs `move`. */
     follow: z.enum(REVIEW_FOLLOW).optional(),
     /** New deferred decisions are moves to named later work. */
     move: reviewMoveInput.optional(),

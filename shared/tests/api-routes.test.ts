@@ -653,7 +653,10 @@ describe('field rules', () => {
     );
     expect(ok({ hr_item_id: 'hr_a', kind: 'changes', note: 'Fix it' })).toBe(false);
     expect(ok({ hr_item_id: 'hr_a', kind: 'changes', note: 'Fix it', into: 'bug' })).toBe(true);
-    expect(ok({ hr_item_id: 'hr_a', kind: 'defer', follow: 'ticket' })).toBe(true);
+    expect(ok({ hr_item_id: 'hr_a', kind: 'defer', follow: 'ticket' })).toBe(false);
+    expect(ok({ hr_item_id: 'hr_a', kind: 'defer', move: {
+      reason: 'Needs a separate phone pass', destination: { create_ticket: true },
+    } })).toBe(true);
     expect(ok({ hr_item_id: 'hr_a', kind: 'approve', follow: 'ticket' })).toBe(false);
   });
 
