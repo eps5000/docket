@@ -26,6 +26,7 @@
 import { openPartialExit, storedExit } from './exit-reports.js';
 import { epicRollups, groupOf, rollupFor, stalledEpics } from './epic-rollup.js';
 import { epicEdges } from './epic-edges.js';
+import type { AnswerPick } from './epic-headline-facts.js';
 import { epicHeadlines, epicWaitReasons, listHeadline } from './epic-headline-read.js';
 import { epicHeadlineRows } from './epic-headline-rows.js';
 import { latestAnswer } from './latest-answer.js';
@@ -2780,6 +2781,8 @@ export function createViewsService(
       return readRoadmap(r, input, deps.config, {
         problemsForMissing: (scope, knownStates) =>
           problemSet(r, 'all', scope, true, knownStates).all,
+        liveSessions,
+        sessionGraceMs: deps.config.liveWindowMs,
       });
     },
 
@@ -3314,6 +3317,8 @@ export function createViewsService(
         {
           config: deps.config,
           index: s.index,
+          liveSessions,
+          sessionGraceMs: deps.config.liveWindowMs,
           // Project or single-epic Work edges are incomplete across projects.
           ...(input.scope === 'all' && !input.epic && epic_links
             ? {
@@ -3786,11 +3791,15 @@ export function createViewsService(
         row.type === 'Epic' && rollupScope && rollup
           ? epicHeadlineRows(r, row.id, rollup, rollupScope.all, rollupScope.s.index, childPackets)
           : undefined;
+      const pickByEpic = new Map<string, AnswerPick>();
       const headline =
         row.type === 'Epic' && rollupScope && rollup
           ? epicHeadlines(r, [row.id], {
               config: deps.config,
               index,
+              liveSessions,
+              sessionGraceMs: deps.config.liveWindowMs,
+              pickByEpic,
               existing: new Map([
                 [
                   row.id,
@@ -3814,6 +3823,14 @@ export function createViewsService(
       return {
         item,
         ...(headline ? { headline: { ...headline, ...headlineRows } } : {}),
+        ...(headline?.state === 'pick' && pickByEpic.has(row.id)
+          ? {
+              answer_pick: {
+                question_id: pickByEpic.get(row.id)!.question_id,
+                item_id: pickByEpic.get(row.id)!.item_id,
+              },
+            }
+          : {}),
         ...(answer ? { latest_answer: answer } : {}),
         ...(questionDocuments ? { documents: [...questionDocuments] } : {}),
         ...(rollup ? { rollup } : {}),

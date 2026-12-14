@@ -341,6 +341,47 @@ export function questionSuccessorCandidates(
   };
 }
 
+/** One owner-choice rule for Needs you and the epic headline. The caller's
+ * set-based question read supplies only possible runless, unread answers; the
+ * live-session check runs only for those rows. Include zero-candidate lost
+ * answers so Needs you can keep its coordinator recovery row. */
+export interface LostAnswerSeed {
+  id: string;
+  item_id: string;
+  answered_at: string | null;
+  read_by_agent_at: string | null;
+  withdrawn_at: string | null;
+  run_id: string | null;
+  asking_session_id: string | null;
+  item_status: string;
+  item_archived_at: string | null;
+}
+
+export function lostAnsweredQuestions<T extends LostAnswerSeed>(
+  db: Db,
+  questions: readonly T[],
+  sessions: readonly LiveQuestionSession[],
+  now: string,
+  graceMs = 120_000,
+): (T & { candidates: number })[] {
+  return questions
+    .filter(
+      (q) =>
+        q.run_id === null &&
+        q.asking_session_id !== null &&
+        q.answered_at !== null &&
+        q.read_by_agent_at === null &&
+        q.withdrawn_at === null &&
+        q.item_archived_at === null &&
+        !['done', 'canceled'].includes(q.item_status),
+    )
+    .flatMap((q) => {
+      const view = questionSuccessorCandidates(db, q.id, sessions, now, graceMs);
+      return view.status === 'lost' ? [{ ...q, candidates: view.candidates.length }] : [];
+    })
+    .sort((a, b) => a.answered_at!.localeCompare(b.answered_at!) || a.id.localeCompare(b.id));
+}
+
 /** A read by another agent cannot consume or reveal the asking run's answer. */
 function recordedCoordinator(run: { orchestrator: string | null } | undefined) {
   if (!run?.orchestrator) return null;
