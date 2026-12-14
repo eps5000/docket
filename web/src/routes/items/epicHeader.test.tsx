@@ -97,6 +97,75 @@ it('keeps the known ID and title with skeleton lines while loading', async () =>
   expect(screen.queryByText('Nothing for you right now.')).toBeNull();
 });
 
+it('shows one connection strip with stale facts and no loading placeholders', () => {
+  const record = records[0];
+  const data = detail(record, {
+    state: 'building',
+    verdict: 'agents_on_it',
+    verdict_word: 'Agents on it',
+    text: 'The harbor export is underway.',
+    detail: '',
+    owner_rows: [],
+    counts: { later: 0, problems: 0, waiting_epics: 0 },
+  });
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <MemoryRouter>
+        <EpicHeader id={record.id} data={data} loadError onRetry={() => {}} />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+  const header = document.querySelector('[data-section="epic-header"]')!;
+  expect(header.textContent).toContain(record.title);
+  expect(header.textContent).toContain('2 of 7 tickets done');
+  expect(header.textContent).toContain('No connection');
+  expect(header.textContent).toContain("Couldn't load this epic.");
+  expect(header.textContent).toContain('Docket isn’t answering. What you see below may be old.');
+  expect(header.querySelectorAll('[role="alert"]')).toHaveLength(1);
+  expect(header.querySelector('[data-skeleton]')).toBeNull();
+  expect(screen.getByRole('button', { name: 'Try again' })).toBeTruthy();
+});
+
+it('shows a single connection strip when no epic data arrived', () => {
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <MemoryRouter>
+        <EpicHeader id="LAB-84" cachedTitle="Hill inventory" loadError onRetry={() => {}} />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+  const header = document.querySelector('[data-section="epic-header"]')!;
+  expect(header.textContent).toContain('Hill inventory');
+  expect(header.textContent).toContain('No connection');
+  expect(header.textContent).not.toContain('What you see below may be old.');
+  expect(header.querySelectorAll('[role="alert"]')).toHaveLength(1);
+  expect(header.querySelector('[data-skeleton]')).toBeNull();
+});
+
+it('keeps Archive in the canceled epic menu', async () => {
+  const record = records[1];
+  const data = detail(record, {
+    state: 'canceled',
+    verdict: 'done',
+    verdict_word: 'Done',
+    text: 'The hill inventory was canceled.',
+    detail: '',
+    owner_rows: [],
+    counts: { later: 0, problems: 0, waiting_epics: 0 },
+  });
+  data.item.status = 'canceled';
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <MemoryRouter>
+        <EpicHeader id={record.id} data={data} />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+  await userEvent.click(screen.getByRole('button', { name: 'More actions' }));
+  expect(screen.getByRole('menuitem', { name: 'Archive' })).toBeTruthy();
+  expect(screen.queryByRole('menuitem', { name: /Cancel item/ })).toBeNull();
+});
+
 it('lets the rows own the actions in many and ticket-question states', () => {
   for (const state of ['many', 'tq'] as const) {
     const record = records[0];

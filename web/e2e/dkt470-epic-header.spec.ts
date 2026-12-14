@@ -5,6 +5,48 @@ import { askForm } from './fixtures/mcp';
 
 useSeededContainer();
 
+test('a known ticket stays a ticket while loading, failing, and missing', async ({ page }) => {
+  await unlock(page.context());
+  await page.addInitScript(() =>
+    sessionStorage.setItem(
+      'docket.tabs',
+      JSON.stringify({
+        tabs: [{ id: 'LAB-61', type: 'Implementation', title: 'Harbor export check' }],
+        lastPage: '/',
+      }),
+    ),
+  );
+  for (const theme of ['light', 'dark'] as const) {
+    await setTheme(page, theme);
+    let status = 503;
+    await page.route('**/api/items/LAB-61*', async (route) => {
+      await new Promise((resolve) => setTimeout(resolve, 450));
+      await route.fulfill({
+        status,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          code: status === 404 ? 'not_found' : 'unavailable',
+          message: 'The requested item is unavailable.',
+        }),
+      });
+    });
+    await page.goto('/items/LAB-61');
+    await expect(page.getByRole('heading', { name: 'Harbor export check' })).toBeVisible();
+    await expect(page.locator('[aria-label="Loading where this epic stands"]')).toHaveCount(0);
+    await expect(page.locator('[data-section="epic-header"]')).toHaveCount(0);
+    await expect(page.getByRole('alert')).toContainText('The requested item is unavailable.');
+    await expect(page.getByRole('alert')).not.toContainText('No connection');
+    await expectAxeClean(page, `failed ticket ${theme}`, { themes: [theme] });
+    status = 404;
+    await page.reload();
+    await expect(page.getByRole('alert')).toContainText('The requested item is unavailable.');
+    await expect(page.getByRole('alert')).not.toContainText('No connection');
+    await expect(page.locator('[data-section="epic-header"]')).toHaveCount(0);
+    await expectAxeClean(page, `missing ticket ${theme}`, { themes: [theme] });
+    await page.unroute('**/api/items/LAB-61*');
+  }
+});
+
 test('an epic shows the server headline and its action in place of repeated status facts', async ({
   page,
 }) => {
