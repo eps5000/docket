@@ -4,7 +4,7 @@
  * this directory and `api/routes/questions.ts` may call `several`
  * (dkt306-switched-off.test.ts holds both). DKT-663 removes the switch.
  */
-import { ToolError, type QuestionReach } from '@docket/shared';
+import { ToolError, type QuestionKind, type QuestionReach } from '@docket/shared';
 import {
   notImplemented,
   type In,
@@ -18,7 +18,7 @@ import { settledQuestion } from '../settled-question.js';
 import type { InverseOp, WriteContext } from '../write.js';
 import { quote } from './answers.js';
 import type { QuestionCaller } from './rights.js';
-import type { StoredQuestion } from './state.js';
+import { factsOf, kindOf, mostUrgent, stateOf, type StoredQuestion } from './state.js';
 
 /** An item can hold several open questions. Off until DKT-663. */
 export function several(deps: Pick<ServiceDeps, 'config'>): boolean {
@@ -50,6 +50,9 @@ export type AcceptedQuestion =
   /** Already decided, with the decision. */
   | { kind: 'settled'; settled: NonNullable<Out<'ask_owner'>['settled']> };
 
+/** An epic has at most one of these open (workplan.md, "The one planning request"). */
+const PLANNING_REQUESTS: readonly QuestionKind[] = ['outcomes', 'approval'];
+
 /** The permissions that apply when it is asked; another set makes it another question. */
 export function grantVersions(
   w: WriteContext,
@@ -72,12 +75,12 @@ export function acceptQuestion(
   const askingSessionId = w.actor.kind === 'agent' ? w.actor.session_id : null;
   const planningForm = input.form;
   const proposedGrant = input.proposed_grant;
-  const open = w.db.sqlite
+  const openOnes = w.db.sqlite
     .prepare(
-      'SELECT * FROM questions WHERE item_id = ? AND answered_at IS NULL AND withdrawn_at IS NULL ORDER BY created_at DESC, id DESC LIMIT 1',
+      'SELECT * FROM questions WHERE item_id = ? AND answered_at IS NULL AND withdrawn_at IS NULL ORDER BY created_at DESC, id DESC',
     )
-    .get(item.id) as StoredQuestion | undefined;
-  if (open) {
+    .all(item.id) as StoredQuestion[];
+  for (const open of openOnes) {
     const oldForm = open.form
       ? (JSON.parse(open.form) as {
           gap?: typeof input.gap;
@@ -111,10 +114,16 @@ export function acceptQuestion(
     ) {
       return { kind: 'existing', question: open };
     }
+  }
+  // With several questions on, only a second planning request is one too many.
+  const inTheWay = several(deps)
+    ? planningForm && openOnes.find((open) => PLANNING_REQUESTS.includes(kindOf(open)))
+    : openOnes[0];
+  if (inTheWay) {
     throw new ToolError(
       'validation',
-      `${item.id} already has an open question: ${quote(open.text)}. Wait for the answer in get_item (open_question), or if it is out of date, retract it with withdraw_decision (question_id, reason).`,
-      { details: { question_id: open.id } },
+      `${item.id} already has an open question: ${quote(inTheWay.text)}. Wait for the answer in get_item (open_question), or if it is out of date, retract it with withdraw_decision (question_id, reason).`,
+      { details: { question_id: inTheWay.id } },
     );
   }
   // An answer the agent hasn't read yet would never be delivered once a newer question
@@ -160,12 +169,17 @@ export function replaced(
   return notImplemented('questions.replaced')();
 }
 
-/** An open question or an unread answer keeps an existing permission from being relied on. */
+/**
+ * An open question or an unread answer keeps an existing permission from being
+ * relied on. A question that can wait doesn't; no question waits before DKT-647.
+ */
 export function holdsPermission(r: ReadContext, itemId: string): boolean {
-  const unresolved = r.db.sqlite
+  const open = mostUrgent(r, itemId);
+  if (open && stateOf(open, factsOf(r, open), r.now).state !== 'waiting') return true;
+  const unread = r.db.sqlite
     .prepare(
-      'SELECT id FROM questions WHERE item_id = ? AND withdrawn_at IS NULL AND (answered_at IS NULL OR read_by_agent_at IS NULL) LIMIT 1',
+      'SELECT id FROM questions WHERE item_id = ? AND withdrawn_at IS NULL AND answered_at IS NOT NULL AND read_by_agent_at IS NULL LIMIT 1',
     )
     .get(itemId) as { id: string } | undefined;
-  return unresolved !== undefined;
+  return unread !== undefined;
 }

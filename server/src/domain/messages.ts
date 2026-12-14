@@ -1,6 +1,11 @@
 /**
  * Questions and owner notes (BUILD_SPEC §5.7): the `messages` service.
  *
+ * DKT-665: this file says when something happens to a question; `questions/`
+ * decides what (§5.77): who may read or withdraw it (`rights`), what a new one
+ * needs (`rules`), saving an answer (`answers`), the run and the relay
+ * (`delivery`), the decision (`records`) and a discussion (`discuss`).
+ *
  * US6 (T120):
  * - `ask_owner` creates an open question (at most one per item) and puts
  *   the asking run in `needs_input`: the run the call names, else the
@@ -45,6 +50,7 @@ import {
   recordRelayAttempt,
   withdrawn,
 } from './questions/delivery.js';
+import { end } from './questions/discuss.js';
 import {
   callingRun,
   mayRead,
@@ -54,7 +60,7 @@ import {
   successorHandle,
   withdrawnBy,
 } from './questions/rights.js';
-import { acceptQuestion, grantVersions, holdsPermission } from './questions/rules.js';
+import { acceptQuestion, grantVersions, holdsPermission, replaced } from './questions/rules.js';
 import type { StoredQuestion } from './questions/state.js';
 import { preparePlanningForm, recordPlanningQuestion } from './workflow/planning-approval.js';
 import { openPendingScopeQuestion, scopeWithdrawalForm } from './workflow/scope.js';
@@ -326,11 +332,25 @@ export function createMessagesService(deps: ServiceDeps): MessagesService {
         form: JSON.stringify(form),
         answer_choice: null,
         mid_epic_cause: midEpicCause,
+        ...accepted.fields,
       });
-      const planningInverse = planningForm
-        ? recordPlanningQuestion(w, item.id, id, planningForm)
-        : null;
-      asked(w, deps, w.require('questions', id) as StoredQuestion);
+      const old = accepted.replace;
+      const agreed = JSON.parse(accepted.fields.agreed ?? '[]') as string[];
+      const inverses = [
+        ...(old
+          ? [
+              ...replaced(w, deps, old, id),
+              ...end(
+                w,
+                deps,
+                { kind: 'question', id: old.id },
+                { kind: 'replaced', by: id, agreed },
+              ),
+            ]
+          : []),
+        ...(planningForm ? [recordPlanningQuestion(w, item.id, id, planningForm)] : []),
+        ...asked(w, deps, w.require('questions', id) as StoredQuestion),
+      ];
       w.event({
         type: 'question.asked',
         summary: `${who} asks: ${quote(input.question, 200)}`,
@@ -341,7 +361,7 @@ export function createMessagesService(deps: ServiceDeps): MessagesService {
           run_id: boundRunId,
           ...(midEpicCause ? { mid_epic_cause: midEpicCause } : {}),
         },
-        inverse: planningInverse ? [questionInverse, planningInverse] : undefined,
+        inverse: inverses.length > 0 ? [questionInverse, ...inverses] : undefined,
         objects: [
           { kind: 'question', id },
           ...(boundRunId ? [{ kind: 'run' as const, id: boundRunId }] : []),
@@ -427,7 +447,10 @@ export function createMessagesService(deps: ServiceDeps): MessagesService {
         withdrawn_reason: reason,
         form: scopeWithdrawalForm(w, q.form),
       });
-      const runInverse = withdrawn(w, deps, q);
+      const inverses = [
+        ...end(w, deps, { kind: 'question', id: q.id }, { kind: 'withdrawn', reason }),
+        ...withdrawn(w, deps, q),
+      ];
       w.event({
         type: 'question.withdrawn',
         summary: closingAnswered
@@ -446,7 +469,7 @@ export function createMessagesService(deps: ServiceDeps): MessagesService {
           { kind: 'question', id: q.id },
           ...(run ? [{ kind: 'run' as const, id: run.id }] : []),
         ],
-        inverse: [questionInverse, ...runInverse],
+        inverse: [questionInverse, ...inverses],
       });
       if (!closingAnswered && item.type === 'Epic' && deps.config.engineWrites.includes('build'))
         openPendingScopeQuestion(w, item.id);

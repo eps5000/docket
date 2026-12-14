@@ -1883,7 +1883,7 @@ For live records, each state's words are filled from typed facts, including coun
 
 ### 5.77 Several owner questions: storage, types and state (DKT-646, epic DKT-306)
 
-Groundwork, switched off: an item can't have a second open question yet, and no reply to an agent or the owner changes. The rest of DKT-306 builds on what is fixed here; DKT-663 turns it on and removes the switch.
+Groundwork (DKT-646, DKT-665), switched off: an item can't have a second open question yet, and no reply to an agent or the owner changes. The rest of DKT-306 builds on what is fixed here; DKT-663 turns it on and removes the switch.
 
 - **The switch.** `DOCKET_SEVERAL_QUESTIONS` (`off`) becomes `config.severalQuestions`. Only `server/src/domain/questions/rules.ts` reads it, and only `server/src/domain/questions/` and `api/routes/questions.ts` ask for it; `dkt306-switched-off.test.ts` fails when another file does. The browser tests' instance sets it on.
 - **Migration 0079** adds columns and changes no existing value except `questions.relay_id`, which it fills with the relay an answer already has: the newest that isn't withdrawn. A question without an answer names none.
@@ -1913,7 +1913,20 @@ Groundwork, switched off: an item can't have a second open question yet, and no 
 | `ticket_unblocked` | The epic left Planning, and nothing blocks its ticket |
 | `no_ticket` | It was put off to `later`, and planning is over |
 
-- **The rest of `server/src/domain/questions/`** has its final signatures and answers `501` until its ticket fills it: the context first, then the service dependencies, then the arguments.
+- **The rules are in `server/src/domain/questions/` (DKT-665).** `messages.ts` says when something happens to a question, and each moment calls its module once, in the transaction of that moment (`dkt306-question-moments.test.ts`). A module that its ticket hasn't filled yet does nothing at a moment and answers `501` on its own route. Every function takes the context first, then the service dependencies, then the arguments.
+
+| Moment | What is called |
+|---|---|
+| An agent asks | `rules.acceptQuestion`: a new one, the one that is open already, "already decided", or a refusal; then `delivery.asked`, which sets the run to `needs_input` |
+| It asks in place of another question | also `rules.replaced`, which closes that one, and `discuss.end` |
+| An agent asks for a permission that exists | `rules.holdsPermission`: a question that can't wait, or an unread answer, holds it |
+| The owner answers | `answers.save`, which calls `discuss.end`, `records.answered` and `delivery.answerIn` (the coordinator's relay) |
+| The owner presses *Undo* on an answer | `records.undone` and `delivery.answerIn`, after the stored change is taken back |
+| A question is withdrawn or dismissed | `rights.mayWithdraw`, `discuss.end` and `delivery.withdrawn`, which sets the run back to `open` |
+| An answer is given to an agent | `rights.mayRead`, then `delivery.give`, which marks it read and sets the run back to `open` |
+| A relay is sent or acknowledged | `delivery.recordRelayAttempt`, `delivery.acknowledgeRelay` |
+
+- **A second open question.** With the switch off, `acceptQuestion` refuses it. The database doesn't, so the check and the insert are in one write transaction, which keeps every other writer out. With the switch on it is stored beside the first, except a second planning request (outcomes or approval): an epic has one of those at a time.
 - **Owner routes** (§7) answer `503 unavailable` while the switch is off. Their bodies and replies, and the optional fields on Needs you, the item, the review, decisions and chat cards, are in `shared/src/questions.ts`. No reply carries those fields until the ticket named beside each one fills it.
 - **`discussion_quiet`** is a problem kind for the producer: a discussion nobody ended for a day. Nothing raises it before DKT-608.
 

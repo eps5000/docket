@@ -32,5 +32,5 @@ export function end(
   _request: DiscussRequest,
   _how: DiscussionEnd,
 ): InverseOp[] {
-  return notImplemented('questions.endDiscussion')();
+  return []; // No discussion can start yet.
 }

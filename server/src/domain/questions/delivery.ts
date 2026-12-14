@@ -78,7 +78,10 @@ export function nextReadyAt(_r: ReadContext, _deps: ServiceDeps, _epicId: string
   return notImplemented('questions.nextReadyAt')();
 }
 
-/** A question was asked: its run may now wait for the owner. Returns what undoing restores. */
+/**
+ * A question was asked: its run may now wait for the owner. Returns what undoing
+ * restores: nothing today, because an agent's question can't be undone.
+ */
 export function asked(
   w: WriteContext,
   _deps: ServiceDeps,
@@ -91,9 +94,13 @@ export function asked(
 
 /**
  * An answer came in, changed or was undone: the state of its run and the
- * coordinator's relay. Returns what undoing restores.
+ * coordinator's relay. The run still waits until it reads the answer (`give`).
+ *
+ * It is called after the answer's own event, so what Undo restores goes with
+ * the event written here, as the relay does; it returns only what no event holds.
  */
 export function answerIn(w: WriteContext, _deps: ServiceDeps, q: StoredQuestion): InverseOp[] {
+  if (q.answered_at === null) return []; // Undone, and its relay went with it.
   const item = requireItem(w.db, q.item_id);
   const askingRun = q.run_id ? getRun(w.db, q.run_id) : undefined;
   const coordinator = recordedCoordinator(askingRun);

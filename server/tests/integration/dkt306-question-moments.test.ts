@@ -211,9 +211,26 @@ describe('each moment calls its module once', () => {
       }),
     );
     const result = () => ask('May I merge it?', { gap });
+    const held = () =>
+      expect(d.fails(lead, () => result(), 'conflict').message).toContain(
+        'An earlier owner question or answer is unresolved.',
+      );
     expect(await calls(() => expect(result()).toHaveProperty('covered'))).toEqual({
       'rules.holdsPermission': 1,
     });
+
+    // An open question holds it, then its answer, until the agent has read that.
+    const id = asked('Which unit?');
+    expect(await calls(held)).toEqual({ 'rules.holdsPermission': 1 });
+    answer(id);
+    held();
+    d.services.messages.markDelivered(d.read(lead), {
+      item_id: 'RCP-17',
+      owner_note_ids: [],
+      question_id: id,
+      delivered_to: 'claude',
+    });
+    expect(result()).toHaveProperty('covered');
   });
 
   it('answered: saved once, recorded once, and the relay is made once', async () => {
@@ -366,6 +383,25 @@ describe('each moment calls its module once', () => {
       other.close();
     }
   });
+});
+
+it('an answer the server can not store yet is refused, not stored without it', () => {
+  start();
+  const id = asked('Which unit?');
+  const row = () => d.row('SELECT * FROM questions WHERE id = ?', id);
+  const before = row();
+  for (const input of [
+    { none: true as const, text: 'Cups.' },
+    { option: 'Per serving', reach: 'epic' as const },
+  ]) {
+    const refusal = d.fails(
+      OWNER_ACTOR,
+      (w, s) => s.questions.answer(w, { question_id: id, expected_version: 1, ...input }),
+      'unavailable',
+    );
+    expect(refusal.message).toMatch(/can't be saved yet\. Nothing was changed\./);
+    expect(row()).toEqual(before);
+  }
 });
 
 describe('with several questions on', () => {

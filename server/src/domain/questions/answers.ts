@@ -1,7 +1,7 @@
 /**
  * Saving an answer (DKT-306): the first one, a changed one, or one narrowed to
- * this epic. DKT-665 moves today's first answer here; DKT-653 adds *Only this
- * epic* and DKT-668 changing.
+ * this epic. Only the first one works; DKT-651 adds *None of these*, DKT-653
+ * *Only this epic* and DKT-668 changing and `undo`.
  */
 import { ToolError, formatChoice, type QuestionChoice, type SaveAnswerInput } from '@docket/shared';
 import { notImplemented, type ServiceDeps } from '../contracts.js';
@@ -13,6 +13,8 @@ import { onPlanningAnswer } from '../workflow/planning-approval.js';
 import { onScopeAnswer, openPendingScopeQuestion } from '../workflow/scope.js';
 import type { InverseOp, Row, WriteContext } from '../write.js';
 import { answerIn } from './delivery.js';
+import { end } from './discuss.js';
+import * as records from './records.js';
 import type { StoredQuestion } from './state.js';
 
 /**
@@ -125,6 +127,11 @@ export function save(
   version: number,
 ): SaveResult {
   assertCurrent(q, version);
+  if (input.none || input.reach !== undefined)
+    throw new ToolError(
+      'unavailable',
+      `${input.none ? '“None of these”' : '“Only this epic”'} can't be saved yet. Nothing was changed.`,
+    );
   const item = requireItem(w.db, q.item_id);
   if (q.withdrawn_at !== null) {
     throw new ToolError(
@@ -165,7 +172,12 @@ export function save(
     parseQuestionForm(q.form)?.form,
     choice,
   );
-  const undoable = [inverse, ...approvalInverses];
+  const undoable = [
+    inverse,
+    ...approvalInverses,
+    ...end(w, deps, { kind: 'question', id: q.id }, { kind: 'answered' }),
+    ...records.answered(w, deps, w.require('questions', q.id) as StoredQuestion),
+  ];
   const answerSeq = w.event({
     type: 'question.answered',
     summary: `You answered ${q.asked_by}'s question.`,
@@ -196,7 +208,7 @@ export function save(
       choice?.note ?? null,
       answerSeq,
     );
-  answerIn(w, deps, w.require('questions', q.id) as StoredQuestion);
+  const kept = answerIn(w, deps, w.require('questions', q.id) as StoredQuestion);
   // Decision 58: "Approve with these gaps" on Docket's question approves them.
   onGapsAnswer(w, deps, item.id, parseQuestionForm(q.form), choice);
   if (item.type === 'Epic' && deps.config.engineWrites.includes('build'))
@@ -204,8 +216,25 @@ export function save(
   return {
     kind: 'first',
     question: w.require('questions', q.id) as StoredQuestion,
-    inverse: undoable,
+    inverse: [...undoable, ...kept],
   };
+}
+
+/**
+ * *Undo* took back what the owner did in `mutationId`: for each answer in it,
+ * its decision and its relay follow. Undo itself already restored the question.
+ */
+export function answersUndone(w: WriteContext, deps: ServiceDeps, mutationId: string): void {
+  const undone = w.db.sqlite
+    .prepare(
+      `SELECT q.* FROM events e JOIN questions q ON q.id = json_extract(e.data, '$.question_id')
+       WHERE e.mutation_id = ? AND e.type = 'question.answered' ORDER BY e.seq`,
+    )
+    .all(mutationId) as StoredQuestion[];
+  for (const question of undone) {
+    records.undone(w, deps, question);
+    answerIn(w, deps, question);
+  }
 }
 
 /** Take the saved answer back, with its decision and its place in a relay, while that is possible. */
