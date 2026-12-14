@@ -49,6 +49,8 @@ import { hasDeclared } from './shared-changes.js';
 import { clearShaping, needsShapingOf } from './shaping.js';
 import { readySnapshot } from './ready-acceptance.js';
 import type { InverseOp, WriteContext } from './write.js';
+import { canDeliverAnswer } from './questions/rights.js';
+import type { StoredQuestion } from './questions/state.js';
 
 // ---- Known gaps: storage ----
 
@@ -291,19 +293,32 @@ interface OpenQuestion {
 }
 
 /** The item's open question, and whether it is the known-gaps one. */
-function questionState(db: Db, id: string) {
-  const open = db.sqlite
+function questionState(w: WriteContext, deps: ServiceDeps, id: string) {
+  const open = w.db.sqlite
     .prepare(
       'SELECT id, form FROM questions WHERE item_id = ? AND answered_at IS NULL AND withdrawn_at IS NULL ORDER BY created_at DESC LIMIT 1',
     )
     .get(id) as OpenQuestion | undefined;
-  const unread = db.sqlite
-    .prepare(
-      'SELECT id FROM questions WHERE item_id = ? AND answered_at IS NOT NULL AND read_by_agent_at IS NULL LIMIT 1',
-    )
-    .get(id) as { id: string } | undefined;
+  const unreadForCaller = (
+    w.db.sqlite
+      .prepare(
+        `SELECT * FROM questions WHERE item_id = ? AND withdrawn_at IS NULL
+         AND answered_at IS NOT NULL AND read_by_agent_at IS NULL`,
+      )
+      .all(id) as StoredQuestion[]
+  ).some((question) =>
+    canDeliverAnswer(
+      w.db,
+      w.actor,
+      question,
+      undefined,
+      w.now,
+      question.asking_session_id ? deps.liveSession?.(question.asking_session_id) : undefined,
+      deps.config.liveWindowMs,
+    ),
+  );
   const isGaps = (q: OpenQuestion) => !!q.form && q.form.includes('"ready_with_gaps"');
-  return { open, gapsAsked: !!open && isGaps(open), unread: !!unread };
+  return { open, gapsAsked: !!open && isGaps(open), unreadForCaller };
 }
 
 /**
@@ -313,15 +328,20 @@ function questionState(db: Db, id: string) {
  */
 export class GapsRefusal extends ToolError {
   readonly recordRejection: (w: WriteContext) => void;
-  constructor(db: Db, item: Pick<ItemRow, 'id' | 'title' | 'project_key'>, gaps: StoredGaps) {
+  constructor(
+    w: WriteContext,
+    deps: ServiceDeps,
+    item: Pick<ItemRow, 'id' | 'title' | 'project_key'>,
+    gaps: StoredGaps,
+  ) {
     const open = openGaps(gaps).map((g) => g.gap);
-    const state = questionState(db, item.id);
+    const state = questionState(w, deps, item.id);
     const n = `${open.length} open known gap${open.length === 1 ? '' : 's'}`;
-    const asks = !state.open && !state.unread;
+    const asks = !state.open && !state.unreadForCaller;
     const tail = state.gapsAsked
       ? `Docket already asked the owner to approve them; the answer arrives in get_item. Leave ${item.id} in Planning until then.`
-      : state.unread
-        ? `Read the owner's latest answer with get_item first, then try again.`
+      : state.unreadForCaller
+        ? `Read the owner's waiting answer with get_item first, then try again.`
         : state.open
           ? `${item.id} has another open question; once the owner answers it, try again and Docket will ask about the gaps.`
           : `Docket asked the owner: “Approve moving ${item.id} to Ready with these gaps?” The answer arrives in get_item, and if they approve, ${item.id} moves to Ready. Until then leave it in Planning, or settle the gaps (update_item known_gaps) and try again.`;
@@ -340,7 +360,7 @@ export class GapsRefusal extends ToolError {
     this.name = 'GapsRefusal';
     this.recordRejection = (w) => {
       if (!asks) return;
-      askAboutGaps(w, item, open);
+      askAboutGaps(w, deps, item, open);
     };
   }
 }
@@ -348,11 +368,12 @@ export class GapsRefusal extends ToolError {
 /** Insert Docket's question for the gaps, as `ask_owner` would, for the caller. */
 function askAboutGaps(
   w: WriteContext,
+  deps: ServiceDeps,
   item: Pick<ItemRow, 'id' | 'title' | 'project_key'>,
   gaps: readonly string[],
 ): void {
-  const state = questionState(w.db, item.id);
-  if (state.open || state.unread) return;
+  const state = questionState(w, deps, item.id);
+  if (state.open || state.unreadForCaller) return;
   const who = callerName(w.db, w.actor);
   const { text, form } = gapsQuestion(item, gaps, who);
   // The asking run or the exact no-claim MCP session (a planner usually has no run).
@@ -391,10 +412,10 @@ function askAboutGaps(
 }
 
 /** Throw `GapsRefusal` when an agent's Planning → Ready move still needs the owner. */
-export function assertGapsApproved(w: WriteContext, item: ItemRow): void {
+export function assertGapsApproved(w: WriteContext, deps: ServiceDeps, item: ItemRow): void {
   const gaps = gapsOf(w.db, item.id);
   if (!gaps || gapsCleared(gaps)) return;
-  throw new GapsRefusal(w.db, item, gaps);
+  throw new GapsRefusal(w, deps, item, gaps);
 }
 
 // ---- Known gaps: the owner's approval ----
@@ -477,13 +498,13 @@ export function approveGaps(
     objects: [{ kind: 'decision', id: record.id }],
   });
   if (engineMove) applyTransitions(w, [item.id], { event_seq: seq }, w.now, deps.config);
-  if (opts.via === 'item_page') answerGapsQuestion(w, item);
+  if (opts.via === 'item_page') answerGapsQuestion(w, deps, item);
   return { decision_id: record.id, moved };
 }
 
 /** Approving on the item page answers Docket's open question about the gaps, so it leaves Needs you. */
-function answerGapsQuestion(w: WriteContext, item: ItemRow): void {
-  const state = questionState(w.db, item.id);
+function answerGapsQuestion(w: WriteContext, deps: ServiceDeps, item: ItemRow): void {
+  const state = questionState(w, deps, item.id);
   if (!state.open || !state.gapsAsked) return;
   const choice = {
     option: GAP_APPROVE_OPTION,

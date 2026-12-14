@@ -230,42 +230,52 @@ function gather(r: ReadContext, deps: ServiceDeps, id: string): Full {
   const pause = projectPause(db, row.project_key);
   const labels = labelsOf(db, row.id);
 
-  const question = sql
+  const questions = sql
     .prepare(
       `SELECT id, run_id, asked_by, asking_session_id, asking_client,
               successor_session_id, successor_client, successor_reviewed_at,
               text, created_at, answer, answered_at, answer_choice FROM questions
        WHERE item_id = ? AND withdrawn_at IS NULL AND (answered_at IS NULL OR read_by_agent_at IS NULL)
-       ORDER BY created_at DESC LIMIT 1`,
+       ORDER BY created_at DESC, id DESC`,
     )
-    .get(row.id) as
-    | {
-        id: string;
-        run_id: string | null;
-        asked_by: string;
-        asking_session_id: string | null;
-        asking_client: string | null;
-        successor_session_id: string | null;
-        successor_client: string | null;
-        successor_reviewed_at: string | null;
-        text: string;
-        created_at: string;
-        answer: string | null;
-        answered_at: string | null;
-        answer_choice: string | null;
-      }
-    | undefined;
-  const answerDeliverable =
-    !!question &&
-    canDeliverAnswer(
-      db,
-      r.actor,
-      { ...question, item_id: row.id },
-      undefined,
-      r.now,
-      question.asking_session_id ? deps.liveSession?.(question.asking_session_id) : undefined,
-      deps.config.liveWindowMs,
+    .all(row.id) as {
+    id: string;
+    run_id: string | null;
+    asked_by: string;
+    asking_session_id: string | null;
+    asking_client: string | null;
+    successor_session_id: string | null;
+    successor_client: string | null;
+    successor_reviewed_at: string | null;
+    text: string;
+    created_at: string;
+    answer: string | null;
+    answered_at: string | null;
+    answer_choice: string | null;
+  }[];
+  // Context does not consume answers, but still shows an agent its answer first.
+  const answerToDeliver = [...questions]
+    .reverse()
+    .find(
+      (candidate) =>
+        candidate.answered_at !== null &&
+        canDeliverAnswer(
+          db,
+          r.actor,
+          { ...candidate, item_id: row.id },
+          undefined,
+          r.now,
+          candidate.asking_session_id ? deps.liveSession?.(candidate.asking_session_id) : undefined,
+          deps.config.liveWindowMs,
+        ),
     );
+  const question =
+    answerToDeliver ??
+    (r.actor.kind === 'owner'
+      ? questions[0]
+      : questions.find((candidate) => candidate.answered_at === null)) ??
+    questions[0];
+  const answerDeliverable = question !== undefined && question === answerToDeliver;
   // Counted, never delivered (§5.15): `get_item` marks them read.
   const notes = sql
     .prepare('SELECT count(*) AS n FROM owner_notes WHERE item_id = ? AND read_by_agent_at IS NULL')

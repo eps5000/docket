@@ -458,9 +458,16 @@ export function planningStepsOf(
 export function assertEpicPlanningReady(
   w: WriteContext,
   epic: ItemRow,
-  options: { skipKnockOns?: boolean } = {},
+  options: { skipKnockOns?: boolean; enginePlanning?: boolean } = {},
 ): void {
-  const steps = planningStepsOf(w.db, epic);
+  const approval = planningApprovalFacts(w.db, epic.id);
+  const steps = planningStepsOf(
+    w.db,
+    epic,
+    approval,
+    !approval.has_rows && usesLegacyPlanningBridge(w.db, epic.id),
+    options.enginePlanning ?? false,
+  );
   const incomplete = steps.find((step) => step.state !== 'done');
   if (!incomplete) {
     if (!options.skipKnockOns) assertEpicTicketKnockOnsReady(w.db, epic.id);
@@ -472,9 +479,10 @@ export function assertEpicPlanningReady(
        AND status IN ('inbox', 'planning') ORDER BY id`,
     )
     .all(epic.id) as { id: string; status: string }[];
+  const reason = incomplete.reason ?? `${incomplete.title} is incomplete (${incomplete.evidence})`;
   throw new ToolError(
     'validation',
-    `${epic.id} cannot move to Ready: ${incomplete.title} is incomplete (${incomplete.evidence}).${unready.length ? ` Tickets still in Inbox or Planning: ${unready.map((t) => `${t.id} (${t.status})`).join(', ')}.` : ''}`,
+    `${epic.id} cannot move to Ready: ${reason.replace(/\.$/, '')}${unready.length ? `. Tickets still in Inbox or Planning: ${unready.map((t) => `${t.id} (${t.status})`).join(', ')}.` : '.'}`,
     {
       details: {
         step: incomplete.key,
