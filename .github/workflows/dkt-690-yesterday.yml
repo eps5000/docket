@@ -32,6 +32,9 @@ jobs:
           sudo apt-get autoclean
           mkdir -p "$RUNNER_TEMP/playwright-apt-archives" "$RUNNER_TEMP/playwright-apt-lists"
           cp /var/cache/apt/archives/*.deb "$RUNNER_TEMP/playwright-apt-archives/"
+          # Prove that a restored archive from an earlier day does not retain obsolete packages.
+          cp "$(find "$RUNNER_TEMP/playwright-apt-archives" -name '*.deb' -print -quit)" \
+            "$RUNNER_TEMP/playwright-apt-archives/docket-obsolete_0.0_all.deb"
           for file in /var/lib/apt/lists/*; do
             [ -f "$file" ] || continue
             case "${file##*/}" in
@@ -75,3 +78,4 @@ jobs:
           packages=$(find "$RUNNER_TEMP/playwright-apt-archives" -maxdepth 1 -name '*.deb' | wc -l)
           echo "Saved archive packages: ${packages}"
           test "$packages" -le 25
+          test ! -e "$RUNNER_TEMP/playwright-apt-archives/docket-obsolete_0.0_all.deb"
