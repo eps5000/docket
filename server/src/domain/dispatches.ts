@@ -16,7 +16,7 @@ import { sanitizeAgentText } from './chats.js';
 import { projectGit } from './project-git.js';
 import { suggestedBranch } from './git-naming.js';
 import { parkInfo } from './recovery-model.js';
-import { projectPause } from './project-pause.js';
+import { projectPause, projectPauses } from './project-pause.js';
 import { BlockIndex, type RunRow } from './model.js';
 import { readyStates } from './next-work.js';
 import { boxCreated, boxDeleted, cloudCapReason, cloudMoney, reserveBox } from './worker-cost.js';
@@ -334,7 +334,8 @@ export const dispatchesService = {
     return { message_id: id, dispatch_id: target.id, state: 'queued' as const };
   },
   wait(r: ReadContext, bindsRuns = false) {
-    const rows = r.db.sqlite
+    const paused = projectPauses(r.db);
+    const queued = r.db.sqlite
       .prepare(
         `SELECT d.* FROM dispatches d
       JOIN projects p ON p.key = d.project_key AND p.deleted_at IS NULL
@@ -350,6 +351,7 @@ export const dispatchesService = {
       ORDER BY d.created_at, d.id`,
       )
       .all(bindsRuns ? 1 : 0) as Dispatch[];
+    const rows = queued.filter((row) => !paused.has(row.project_key));
     const ready = readyStates(
       r.db,
       new BlockIndex(r.db),
@@ -416,6 +418,12 @@ export const dispatchesService = {
       .get(before.project_key) as { started_by: string } | undefined;
     if (starter?.started_by !== 'docket')
       throw new ToolError('conflict', 'Orca starts workers for this project.');
+    const paused = projectPause(w.db, before.project_key);
+    if (paused)
+      throw new ToolError(
+        'conflict',
+        `The owner paused ${before.project_key}: ${paused.reason}. This worker stays queued until the pause ends.`,
+      );
     const openRun =
       before.role === 'implementer' &&
       w.db.sqlite

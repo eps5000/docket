@@ -169,7 +169,10 @@ export function planDispatch(state: DispatchState): DispatchPlan {
   /** Each provider whose trial is taken in this plan, with the dispatch or ticket that took it. */
   const trials = new Map<string, object>();
   const mayTry = (row: DispatchState['active'][number], box: BoxProvider) =>
-    box.trial && !projects.get(row.project)?.held && !epics.get(row.epic ?? '')?.held;
+    box.trial &&
+    !projects.get(row.project)?.held &&
+    !projects.get(row.project)?.paused &&
+    !epics.get(row.epic ?? '')?.held;
   const queued: DispatchState['active'] = [];
   const occupy = (machineId: string | null, by: 1 | -1) => {
     const box = providerOf.get(machineId ?? '');
