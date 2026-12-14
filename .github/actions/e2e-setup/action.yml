@@ -39,13 +39,18 @@ runs:
           esac
         done
 
+    - name: Apt cache date
+      id: apt-cache-date
+      shell: bash
+      run: echo "date=$(date -u +%Y-%m-%d)" >> "$GITHUB_OUTPUT"
+
     - name: Restore Chromium system package archives
       uses: actions/cache@v4
       with:
         path: |
           ${{ runner.temp }}/playwright-apt-archives
           ${{ runner.temp }}/playwright-apt-lists
-        key: playwright-apt-${{ runner.os }}-noble-${{ steps.playwright.outputs.version }}-${{ inputs.apt-cache-suffix }}
+        key: playwright-apt-${{ runner.os }}-noble-${{ steps.playwright.outputs.version }}-${{ steps.apt-cache-date.outputs.date }}-${{ inputs.apt-cache-suffix }}
 
     - name: Seed the apt package archive
       shell: bash

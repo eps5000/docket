@@ -392,6 +392,7 @@ describe('shards', () => {
     assert.match(shard ?? '', /timeout-minutes: 20/);
     assert.match(setup, /Restore Chromium system package archives[\s\S]*?actions\/cache@v4/);
     assert.match(setup, /playwright-apt-lists/);
+    assert.match(setup, /key: playwright-apt-.*steps\.apt-cache-date\.outputs\.date/);
     assert.match(setup, /sudo cp -- .*\.deb \/var\/cache\/apt\/archives\//);
     assert.match(
       setup,
