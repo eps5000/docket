@@ -123,9 +123,8 @@ function localHeadline(
   const packetItemId = fact.packetByItem?.has(item.id)
     ? item.id
     : ([...(fact.packetByItem?.keys() ?? [])][0] ?? item.id);
-  const tickets = fact.children.filter(
-    (child) => child.type !== 'Release' && child.status !== 'canceled' && !child.archived_at,
-  );
+  const countTickets = fact.children.filter((child) => child.status !== 'canceled');
+  const tickets = countTickets.filter((child) => child.type !== 'Release' && !child.archived_at);
   const activeRuns = fact.runs.filter(
     (run) =>
       ['open', 'needs_input', 'parked'].includes(run.state) &&
@@ -220,8 +219,8 @@ function localHeadline(
     targetProject: null,
     targetSentence: null,
     targets: [],
-    doneTickets: tickets.filter((ticket) => ticket.status === 'done').length,
-    totalTickets: tickets.length,
+    doneTickets: countTickets.filter((ticket) => ticket.status === 'done').length,
+    totalTickets: countTickets.length,
     activeTickets: tickets.filter((ticket) => ['progress', 'review'].includes(ticket.status))
       .length,
     unshapedTickets: fact.unshaped,
