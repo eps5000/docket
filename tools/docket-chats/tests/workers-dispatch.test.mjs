@@ -121,7 +121,7 @@ async function harness(t, options = {}) {
       return reply({
         dispatch,
         lease_token: token,
-        machine: { id: 'wm_local', kind: 'local', config: {} },
+        machine: { id: 'wm_local', kind: options.machineKind || 'local', config: {} },
         workspace: {
           repository: root,
           base_ref: 'origin/main',
@@ -311,7 +311,7 @@ async function harness(t, options = {}) {
     bridgePath: 'fake-bridge',
     fetchImpl,
     mcp,
-    machines: { local: adapter },
+    machines: { local: adapter, ssh: adapter },
     bridge: {
       async open() {
         return {
@@ -573,6 +573,15 @@ test('machine adapter bridge supplies the worker session and claim', async (t) =
   assert.ok(h.machineCalls.some((call) => call.method === 'openBridge'));
   assert.ok(h.bridgeCalls.some((call) => call.name === 'claim_lead'));
   assert.ok(h.machineCalls.some((call) => call.method === 'teardown'));
+});
+
+test('SSH worker keeps the docket bridge name when its remote agent lacks the override', async (t) => {
+  const h = await harness(t, { machineKind: 'ssh' });
+  h.config.agents[0].bridge_server_name = 'docket_chats_bridge';
+  await h.loop.dispatchOnce();
+  const events = (await readFile(h.events, 'utf8')).trim().split('\n').map(JSON.parse);
+  const session = events.find((event) => event.event === 'new');
+  assert.equal(session.mcpServers[0].name, 'docket');
 });
 
 test('local adapter exposes the bridge contract with a late session ID', async () => {

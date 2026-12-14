@@ -3,7 +3,7 @@ import { createWorktree, RepositoryError } from './worktree.mjs';
 import { startAgent } from './acp-client.mjs';
 import { checkAgents, signInStep } from './agent-checks.mjs';
 import { allowsPermission, readOnlyMode } from './permissions.mjs';
-import { createBridge } from './bridge.mjs';
+import { createBridge, bridgeServerForAgent } from './bridge.mjs';
 import { earliestReset, nextAgent, usageLimit } from './fallback.mjs';
 import { validateAgentCommand } from './config.mjs';
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
@@ -523,7 +523,7 @@ export function createRunner(options) {
         entry.policy.access = turn.access === 'full' ? 'full' : 'read';
         // No ACP updates belong to this turn before its new prompt is sent.
         entry.updates.current = null;
-        const mcpServers = [entry.bridge.mcpServer];
+        const mcpServers = [bridgeServerForAgent(config, entry.bridge.mcpServer)];
         const savedSession = sessionState[turn.chat_id];
         let sessionModes = entry.modes || savedSession?.modes || null;
         let normalModeId = entry.normalModeId || savedSession?.normalModeId || null;
@@ -541,7 +541,8 @@ export function createRunner(options) {
             step = 'session_resume';
             const resumed = await entry.agent.resumeSession({ sessionId, cwd, mcpServers });
             if (resumed.modes) sessionModes = resumed.modes;
-          } catch {
+          } catch (error) {
+            if (error.docketConnectionFailure) throw error;
             sessionId = null;
           }
         }
@@ -775,18 +776,34 @@ export function createRunner(options) {
               : 'failed';
         reason = promptStalled
           ? 'Agent stopped responding; the turn ended'
-          : outcome === 'signed_out'
-            ? `${agentName} is signed out. ${signInStep(customAgents.get(`${turn.project_key}:${agentName}`) || agents.get(agentName)) || 'Sign in with this agent using its own CLI.'}`
-            : outcome === 'interrupted'
-              ? 'Agent process ended during the turn'
-              : 'Agent turn could not start or complete';
-        if (outcome === 'failed' || outcome === 'signed_out')
+          : step === 'docket_connection' || error.docketConnectionFailure
+            ? "The chat's Docket connection did not start. Check this agent's docket MCP entry and that Docket is running, then retry or switch agents."
+            : step === 'agent_start' && error.startReason
+              ? `${agentName} could not start: ${error.startReason}. Check its agent settings, then retry or switch agents.`
+              : outcome === 'signed_out'
+                ? `${agentName} is signed out. ${signInStep(customAgents.get(`${turn.project_key}:${agentName}`) || agents.get(agentName)) || 'Sign in with this agent using its own CLI.'}`
+                : outcome === 'interrupted'
+                  ? 'Agent process ended during the turn'
+                  : 'Agent turn could not start or complete';
+        if (
+          (outcome === 'failed' || outcome === 'signed_out') &&
+          step !== 'docket_connection' &&
+          !error.docketConnectionFailure
+        )
           enqueue({
             kind: 'line',
             text: MANUAL_SWITCH_LINE,
           });
+        else if (step === 'docket_connection' || error.docketConnectionFailure)
+          enqueue({ kind: 'line', text: `${reason}\n` });
         noteError(promptStalled ? 'prompt_stalled' : step);
-        if (entry && (promptStalled || !entry.agent.alive())) {
+        if (
+          entry &&
+          (promptStalled ||
+            step === 'docket_connection' ||
+            error.docketConnectionFailure ||
+            !entry.agent.alive())
+        ) {
           await closeEntry(turn.chat_id, entry);
           entry = null;
         }
