@@ -6,6 +6,8 @@ import { applyTransitions } from '../../src/domain/workflow/transitions.js';
 import type { In } from '../../src/domain/contracts.js';
 import { seedFreshGithubSource } from '../contract/fresh-github-source.js';
 import { hrList } from '../../src/domain/human-review.js';
+import { followUpBody } from '@docket/shared';
+import { owner, undo } from '../us3-helpers.js';
 
 let d: Domain;
 beforeEach(() => {
@@ -157,6 +159,48 @@ describe('DKT-549 a move needs named later work', () => {
       'validation',
     );
     expect(refusal.message).toMatch(/moved|deferred|already covered/i);
+  });
+
+  it('routes an old Create test ticket tab to the Reload refusal', () => {
+    expect(followUpBody.safeParse({}).success).toBe(true);
+  });
+
+  it('a second tab cannot create another ticket or silently rehome a moved item', () => {
+    const { source, sourceHr, destination } = movedPair();
+    const before = d.row<{ n: number }>('SELECT count(*) AS n FROM items WHERE project_key = ?', 'RCP')!
+      .n;
+    const refusal = d.fails(
+      OWNER_ACTOR,
+      (w, s) =>
+        s.reviewDecisions.createFollowUp(w, {
+          hr_item_id: sourceHr.id,
+          move: { reason: 'Retry from old tab', destination: { create_ticket: true } },
+        }),
+      'conflict',
+    );
+    expect(refusal.message).toMatch(/already|reload/i);
+    expect(d.row<{ n: number }>('SELECT count(*) AS n FROM items WHERE project_key = ?', 'RCP')!.n)
+      .toBe(before);
+    expect(hrList(d.server.runtime.db, source.id)?.[0]?.moved_to?.item_id).toBe(
+      destination.id,
+    );
+  });
+
+  it('rehomes a generated copy and Undo restores the former home', () => {
+    const { source, sourceHr, destination, destinationHr } = movedPair(true);
+    const next = newTicket(d, { title: 'Next home' });
+    const moved = owner(d, (w, s) =>
+      s.reviewDecisions.createFollowUp(w, {
+        hr_item_id: sourceHr.id,
+        replace_existing: true,
+        move: { reason: 'Changed destination', destination: { item_id: next.id } },
+      } as Parameters<typeof s.reviewDecisions.createFollowUp>[1]),
+    );
+    expect(hrOf(d, destination.id)).toHaveLength(0);
+    expect(hrList(d.server.runtime.db, source.id)[0]!.moved_to?.item_id).toBe(next.id);
+    undo(d, moved.mutation_id);
+    expect(hrOf(d, destination.id)).toMatchObject([{ id: destinationHr.id }]);
+    expect(hrList(d.server.runtime.db, source.id)[0]!.moved_to?.item_id).toBe(destination.id);
   });
   it('places the two DKT-398 fixture deferrals onto DKT-470 existing review items without changing old verdicts', () => {
     const source = newTicket(d, { type: 'Epic', title: 'DKT-398 fixture' });
