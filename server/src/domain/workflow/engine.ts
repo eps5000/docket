@@ -28,6 +28,7 @@ import { computeFacts, type FactSet, type PrFactSource, type TicketFactSnapshot 
 import { planningOwnerWaits } from './planning-approval.js';
 import { latestScopeChange, scopeChangeLabel } from './scope-currency.js';
 import { stateSeqs, tokenFor } from './token.js';
+import { lastBuildClose } from './last-build-close.js';
 
 type Step =
   | WorkflowDefinition['epic'][number]
@@ -98,38 +99,39 @@ export function evaluateFacts(
   // A historical Done item can lack today's delivery facts. Its stored close
   // still outranks a Planning fallback; missing evidence remains visible in
   // the facts instead of reassigning the closed item to a planner.
-  if (storedStatus === 'done' && steps[index]?.phase === 'planning') {
+  if (storedStatus === 'done' && ['planning', 'inbox'].includes(steps[index]?.phase ?? '')) {
     const done = steps.findLastIndex((step) => step.status === 'done');
     if (done >= 0) index = done;
   }
   // Existing work predates the planning approval model. Evaluate its present
   // phase forward without inventing a missing planning gate as a regression.
-  if (facts.grandfathered && type === 'Epic') {
+  if (type === 'Epic' && (facts.grandfathered || storedStatus === 'review')) {
+    const reviewReset =
+      storedStatus === 'review' &&
+      (!facts.release_packet_sent ||
+        (facts.all_build_tickets_done &&
+          facts.owner_accepted &&
+          !facts.release_checklist_complete) ||
+        (!facts.no_undecided_human_review && !facts.release_packet_sent) ||
+        facts.owner_scope_findings_open ||
+        (facts.review_bug_closed_since_packet &&
+          (!facts.release_packet_sent || !facts.all_build_tickets_done)) ||
+        ((!facts.release_unsettled_none || !facts.midflight_reasons_set) &&
+          !facts.release_packet_sent) ||
+        opts.allow_release_reset);
     const floor =
       storedStatus === 'done'
         ? 'postmortem_pending'
         : storedStatus === 'review'
-          ? 'owner_review'
+          ? reviewReset
+            ? 'building'
+            : 'owner_review'
           : storedStatus === 'progress'
             ? 'building'
             : storedStatus === 'ready'
               ? 'approved'
               : null;
-    if (
-      floor &&
-      !(
-        storedStatus === 'review' &&
-        ((facts.all_build_tickets_done &&
-          facts.owner_accepted &&
-          !facts.release_checklist_complete) ||
-          (!facts.no_undecided_human_review && !facts.release_packet_sent) ||
-          facts.owner_scope_findings_open ||
-          (facts.review_bug_closed_since_packet && !facts.release_packet_sent) ||
-          ((!facts.release_unsettled_none || !facts.midflight_reasons_set) &&
-            !facts.release_packet_sent) ||
-          opts.allow_release_reset)
-      )
-    ) {
+    if (floor) {
       const floorIndex = steps.findIndex((step) => step.substatus === floor);
       if (index > floorIndex) index = floorIndex;
     }
@@ -221,7 +223,9 @@ export function evaluate(
     owner_waits,
     allow_release_reset: opts.allow_release_reset,
   });
+  let specificReleaseAction = false;
   if (item.type === 'Epic' && state.substatus === 'release_checks') {
+    const defaultAction = state.next_action;
     const checks = checkRows(db, itemId).filter((row) => !obsoleteProductionSmoke(row.text));
     const steps = currentSteps(db, itemId).filter(
       (row) => row.state !== 'done' && row.state !== 'skipped',
@@ -237,12 +241,7 @@ export function evaluate(
       : undefined;
     const unfinished = checks.find((row) => row.state !== 'pass' && row.state !== 'skipped');
     const withoutEvidence = checks.find((row) => row.state === 'pass' && !row.evidence?.trim());
-    const lastBuild = db.sqlite
-      .prepare(
-        `SELECT max(coalesce(closed_at, updated_at)) AS at FROM items
-       WHERE epic_id = ? AND type NOT IN ('Epic', 'Release') AND status = 'done' AND archived_at IS NULL`,
-      )
-      .get(itemId) as { at: string | null };
+    const lastBuildAt = lastBuildClose(db, itemId);
     const stale =
       !facts.checkpoint_named &&
       !facts.release_checklist_complete &&
@@ -250,15 +249,10 @@ export function evaluate(
         (row) =>
           row.state === 'pass' &&
           !!row.evidence?.trim() &&
-          (!row.pass_evidence_at || !lastBuild.at || row.pass_evidence_at < lastBuild.at),
+          (!row.pass_evidence_at || !lastBuildAt || row.pass_evidence_at < lastBuildAt),
       );
     state.next_owner = 'producer';
-    if (facts.review_bug_closed_since_packet) {
-      const deferred = hrRows(db, itemId).find((row) => row.state === 'deferred');
-      state.next_action = deferred
-        ? `Producer: deferred review item "${deferred.text}" needs a new review packet after Build changed on ${itemId}; include it directly.`
-        : `Producer: review again what changed in Build and send a new review packet for ${itemId}.`;
-    } else if (unsettled) {
+    if (unsettled) {
       const affected = unsettled.items.flatMap((id) => {
         const exit = openPartialExit(db, id);
         return exit?.exit.left.map((line) => line.item ?? id) ?? [id];
@@ -268,42 +262,60 @@ export function evaluate(
       state.next_action = `Producer: record the mid-flight reason for ${midflight.items.join(', ')} before closing ${itemId}.`;
     else if (steps.length)
       state.next_action = `Producer: complete work steps ${steps.map((step) => `"${step.text}"`).join('; ')} for ${itemId}, and record their results.`;
-    else if (undeclared)
-      state.next_action = `Producer: send a fresh review packet for declared item "${undeclared.text}" on ${itemId}; the owner then decides it.`;
     else if (unfinished)
       state.next_action = `Producer: complete review-environment check "${unfinished.text}" for ${itemId} and record the result.`;
     else if (withoutEvidence)
       state.next_action = `Producer: record review-environment evidence for passed check "${withoutEvidence.text}" on ${itemId}.`;
     else if (stale)
       state.next_action = `Producer: record fresh evidence after Build for check "${stale.text}" on ${itemId}; re-send its pass with evidence.`;
+    else if (facts.review_bug_closed_since_packet) {
+      const deferred = hrRows(db, itemId).find((row) => row.state === 'deferred');
+      const open = db.sqlite
+        .prepare("SELECT round FROM packets WHERE item_id = ? AND state = 'open' LIMIT 1")
+        .get(itemId) as { round: number } | undefined;
+      state.next_action = open
+        ? `Producer: replace out-of-date round ${open.round} by sending a fresh review packet for ${itemId}; Build changed after it was sent.`
+        : deferred
+          ? `Producer: deferred review item "${deferred.text}" may be reviewed after Build changed on ${itemId}; include its id in the optional hr_item_ids input when sending a new packet.`
+          : `Producer: review again what changed in Build and send a new review packet for ${itemId}.`;
+    } else if (undeclared)
+      state.next_action = `Producer: send a fresh review packet for declared item "${undeclared.text}" on ${itemId}; the owner then decides it.`;
     else if (!facts.checkpoint_named && !facts.release_checklist_complete)
       state.next_action = `Producer: record a passed review-environment or disposable-instance check with evidence after the last Build ticket for ${itemId}.`;
+    specificReleaseAction = state.next_action !== defaultAction;
   }
   if (
     item.type === 'Epic' &&
     !closed &&
     facts.review_bug_closed_since_packet &&
-    facts.release_packet_sent
+    facts.all_build_tickets_done
   ) {
     const packet = db.sqlite
       .prepare(
         "SELECT round FROM packets WHERE item_id = ? AND state = 'open' ORDER BY round DESC LIMIT 1",
       )
       .get(itemId) as { round: number } | undefined;
-    if (packet) {
-      state.next_owner = 'owner';
-      state.next_action = `Owner: round ${packet.round} is out of date because Build finished after it was sent. Withdraw it and ask the producer to send a new review packet, or decide this round first.`;
-    }
-  }
-  if (item.type === 'Epic' && state.substatus === 'release_checks' && facts.owner_question_open) {
-    const question = db.sqlite
-      .prepare(
-        'SELECT text FROM questions WHERE item_id = ? AND answered_at IS NULL AND withdrawn_at IS NULL ORDER BY created_at, id LIMIT 1',
-      )
-      .get(itemId) as { text: string } | undefined;
-    if (question) {
-      state.next_owner = 'owner';
-      state.next_action = `Owner: answer the open question "${question.text}" on ${itemId}.`;
+    if (packet && state.substatus !== 'building') {
+      const unsettled = releaseGates(db, opts.config, {
+        id: itemId,
+        epic_id: null,
+        type: 'Epic',
+      }).find((gate) => gate.gate === 'unsettled');
+      const step = currentSteps(db, itemId).find(
+        (row) => row.state !== 'done' && row.state !== 'skipped',
+      );
+      const check = checkRows(db, itemId).find(
+        (row) =>
+          !obsoleteProductionSmoke(row.text) && row.state !== 'pass' && row.state !== 'skipped',
+      );
+      state.next_owner = 'producer';
+      state.next_action = unsettled
+        ? `Producer: settle the known gap or partial exit affecting ${unsettled.items.join(', ')} before replacing round ${packet.round}.`
+        : step
+          ? `Producer: complete work step "${step.text}" for ${itemId}, and record its result before replacing round ${packet.round}.`
+          : check
+            ? `Producer: complete review-environment check "${check.text}" for ${itemId} before replacing round ${packet.round}.`
+            : `Producer: replace out-of-date round ${packet.round} by sending a fresh review packet for ${itemId}; Build changed after it was sent.`;
     }
   }
   if (item.type === 'Epic' && !facts.all_build_tickets_done && state.substatus === 'building') {
@@ -316,6 +328,25 @@ export function evaluate(
     if (!open) {
       state.next_owner = 'producer';
       state.next_action = `Producer: cancel the epic or add work for ${itemId}; no Build ticket is Done.`;
+    }
+  }
+  if (item.type === 'Epic' && !closed && facts.owner_question_open) {
+    const question = db.sqlite
+      .prepare(
+        'SELECT text FROM questions WHERE item_id = ? AND answered_at IS NULL AND withdrawn_at IS NULL ORDER BY created_at, id LIMIT 1',
+      )
+      .get(itemId) as { text: string } | undefined;
+    if (question) {
+      if (
+        !state.next_action ||
+        state.next_owner === null ||
+        (state.substatus === 'release_checks' && !specificReleaseAction)
+      ) {
+        state.next_owner = 'owner';
+        state.next_action = `Owner: answer the open question "${question.text}" on ${itemId}.`;
+      } else if (state.next_owner !== 'owner') {
+        state.next_action += ` An owner question is also open: "${question.text}".`;
+      }
     }
   }
   if (item.type === 'Epic' && state.substatus === 'release_checks' && state.pending_steps?.length) {

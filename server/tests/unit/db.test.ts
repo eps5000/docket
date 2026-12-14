@@ -78,11 +78,14 @@ describe('database client', () => {
         const db = openDb(join(tmp.dir, 'docket.db'));
         try {
           migrate(drizzle(db.sqlite), { migrationsFolder: prior });
-          const columns = () =>
-            db.sqlite.pragma('table_info(agent_checks)') as { name: string }[];
+          const columns = () => db.sqlite.pragma('table_info(agent_checks)') as { name: string }[];
           const hasPassTime = () => columns().some(({ name }) => name === 'pass_evidence_at');
           const hasQuestionTrigger = () =>
-            !!db.sqlite.prepare("SELECT 1 FROM sqlite_master WHERE type='trigger' AND name='workflow_planning_summary'").get();
+            !!db.sqlite
+              .prepare(
+                "SELECT 1 FROM sqlite_master WHERE type='trigger' AND name='workflow_planning_summary'",
+              )
+              .get();
           expect(hasPassTime()).toBe(false);
           expect(migrationStatus(db).applied).toBe(boundary.startsWith('0077') ? 78 : 79);
           migrateDb(db);

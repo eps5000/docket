@@ -41,6 +41,7 @@ import { COMPAT_SURFACES, resultMode } from './compat.js';
 import { readdirSync, statfsSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { pageWorkflowStates } from './workflow/page-states.js';
+import { lastBuildCloses } from './workflow/last-build-close.js';
 import { readRoadmap, requireRoadmapProject } from './roadmap-read.js';
 import { planningApprovalFacts } from './workflow/planning-approval.js';
 import {
@@ -539,17 +540,7 @@ export function openPackets(db: Db, itemIds: string[]): Map<string, OpenPacket> 
     sha: string;
     reported_at: string;
   }[];
-  const completedBuild = new Map(
-    (
-      sql
-        .prepare(
-          `SELECT epic_id, max(closed_at) AS closed_at FROM items WHERE epic_id IN ${list}
-           AND type NOT IN ('Epic', 'Release') AND status = 'done'
-           AND archived_at IS NULL AND closed_at IS NOT NULL GROUP BY epic_id`,
-        )
-        .all(...packetItems) as { epic_id: string; closed_at: string }[]
-    ).map((row) => [row.epic_id, row.closed_at]),
-  );
+  const completedBuild = lastBuildCloses(db, packetItems);
   const ready = new Map(
     (
       sql
@@ -1978,11 +1969,22 @@ export function createViewsService(
     s: Pick<Scoped, 'db' | 'items'>,
     att: ReturnType<typeof attention>,
   ): ForYouRow[] {
+    const packetStates = pageWorkflowStates(
+      r.db,
+      [...att.packets.keys()].filter((id) => s.items.get(id)?.type === 'Epic'),
+      r.now,
+      deps.config,
+    );
     const documentLinks = planningDocumentLinks(
       r.db,
       [...att.questions.values()].map((q) => ({ itemId: q.item_id, questionId: q.id })),
     );
     const packets: ForYouRow[] = [...att.packets.values()]
+      .filter(
+        (p) =>
+          s.items.get(p.item_id)?.type !== 'Epic' ||
+          packetStates.get(p.item_id)?.next_owner === 'owner',
+      )
       .sort((a, b) => a.created_at.localeCompare(b.created_at))
       .map((p) => ({
         kind: 'packet',

@@ -41,6 +41,7 @@ import { estimateBlocksReady } from '../estimate.js';
 import { githubPrFactsUsable, prUrlKey } from '../sync.js';
 import { planningApprovalFacts, usesLegacyPlanningBridge } from './planning-approval.js';
 import { scopeChangeSeq, scopeChangeSeqs } from './scope-currency.js';
+import { lastBuildClose } from './last-build-close.js';
 
 export type FactSet = Record<FactName, boolean>;
 export type PrFactSource = 'sync' | 'reported' | 'unknown';
@@ -986,15 +987,13 @@ export function computeFacts(db: Db, itemId: string, now: string, opts: FactOpti
       .prepare(
         `SELECT
           EXISTS(SELECT 1 FROM hr_items WHERE item_id = ?) AS has_hr,
-          NOT EXISTS(SELECT 1 FROM hr_items WHERE item_id = ? AND state IN ('declared', 'ready')) AS no_undecided,
-          (SELECT max(coalesce(closed_at, updated_at)) FROM items
-           WHERE epic_id = ? AND type NOT IN ('Epic', 'Release') AND status = 'done' AND archived_at IS NULL) AS last_build_at`,
+          NOT EXISTS(SELECT 1 FROM hr_items WHERE item_id = ? AND state IN ('declared', 'ready')) AS no_undecided`,
       )
-      .get(itemId, itemId, itemId) as {
+      .get(itemId, itemId) as {
       has_hr: number;
       no_undecided: number;
-      last_build_at: string | null;
     };
+    const lastBuildAt = lastBuildClose(db, itemId);
     facts.checkpoint_named = !!releaseBoundary.has_hr;
     facts.no_undecided_human_review = !!releaseBoundary.no_undecided;
     // A decided findings round is not a fresh review packet. A new open round
@@ -1009,8 +1008,8 @@ export function computeFacts(db: Db, itemId: string, now: string, opts: FactOpti
       facts.owner_accepted =
         roundOutcome(currentPacket.state, decisions) === 'approved' &&
         decisions.some((decision) => decision.kind === 'approve') &&
-        releaseBoundary.last_build_at !== null &&
-        currentPacket.created_at >= releaseBoundary.last_build_at;
+        lastBuildAt !== null &&
+        currentPacket.created_at >= lastBuildAt;
       if (facts.owner_accepted) {
         const promotion = db.sqlite
           .prepare(
@@ -1085,9 +1084,9 @@ export function computeFacts(db: Db, itemId: string, now: string, opts: FactOpti
         !obsoleteProductionSmoke(check.text) &&
         check.state === 'pass' &&
         !!check.evidence?.trim() &&
-        releaseBoundary.last_build_at !== null &&
+        lastBuildAt !== null &&
         check.pass_evidence_at !== null &&
-        check.pass_evidence_at >= releaseBoundary.last_build_at,
+        check.pass_evidence_at >= lastBuildAt,
     );
     facts.release_checklist_complete =
       !releaseHolds.some((gate) => gate.gate === 'checklist') &&
