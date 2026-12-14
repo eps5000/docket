@@ -6,7 +6,15 @@
 import { beforeEach, expect, it } from 'vitest';
 import type { QuestionEntryItem, QuestionForm, QuestionSet } from '@docket/shared';
 import { OTHER } from '../shared/QuestionFields';
-import { forgetClosed, keepFormDraft, keepStepDraft, keptFormDraft, keptStepDraft } from './drafts';
+import {
+  forgetClosed,
+  forgetDraft,
+  keepFormDraft,
+  keepStepDraft,
+  keptFormDraft,
+  keptStepDraft,
+  textSoFar,
+} from './drafts';
 import { NONE, initialDraft } from './stepDraft';
 import { openWindow, windowReducer } from './windowState';
 
@@ -121,14 +129,30 @@ it('clears only questions of the set that was read', () => {
   keepStepDraft('RCP-1', A, typed(A, 'a'));
   keepStepDraft('RCP-1', B, typed(B, 'b'));
   keepStepDraft('RCP-9', question('q_other'), typed(A, 'other epic'));
-  forgetClosed(setOf('RCP-1', A));
+  forgetClosed(setOf('RCP-1', A), textSoFar());
   expect([stored('q_a'), stored('q_b'), stored('q_other')].map(Boolean)).toEqual([
     true,
     false,
     true,
   ]);
   // Answered elsewhere, and read because its button was pressed.
-  forgetClosed(setOf('RCP-1', { ...A, version: 2, answer: {} } as QuestionEntryItem));
+  forgetClosed(setOf('RCP-1', { ...A, version: 2, answer: {} } as QuestionEntryItem), textSoFar());
+  expect(stored('q_a')).toBeNull();
+});
+
+it('a read or a save never clears what was written after it started', () => {
+  keepStepDraft('RCP-1', A, typed(A, 'before'));
+  const asOf = textSoFar();
+  // The same text again is not a new one.
+  keepStepDraft('RCP-1', A, typed(A, 'before'));
+  forgetClosed(setOf('RCP-1'), asOf);
+  expect(stored('q_a')).toBeNull();
+  keepStepDraft('RCP-1', A, typed(A, 'after'));
+  forgetClosed(setOf('RCP-1'), asOf);
+  forgetDraft('q_a', asOf);
+  expect(keptStepDraft(A)).toMatchObject({ note: 'after' });
+  // The next read clears it, when the question is really gone.
+  forgetClosed(setOf('RCP-1'), textSoFar());
   expect(stored('q_a')).toBeNull();
 });
 

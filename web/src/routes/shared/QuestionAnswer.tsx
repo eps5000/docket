@@ -19,6 +19,7 @@ import { showToast } from '../../lib/undo';
 import { Discuss } from '../questions/Discuss';
 import { forgetDraft, keepFormDraft, keptFormDraft } from '../questions/drafts';
 import {
+  afterSave,
   openQuestionWindow,
   readQuestionSet,
   showsWindow,
@@ -197,7 +198,11 @@ function ReadFirst({
       giveWay();
       return;
     }
-    void readQuestionSet(itemId, questionId).then((set) => {
+    const read = async () => {
+      const save = afterSave();
+      if (save) await save;
+      if (!opening.isCurrent()) return;
+      const set = await readQuestionSet(itemId, questionId);
       if (!opening.isCurrent()) return;
       if (set && showsWindow(set)) {
         openQuestionWindow(set, questionId);
@@ -207,7 +212,8 @@ function ReadFirst({
       opening.showed();
       latest.current.onRead();
       setDialog({ set });
-    });
+    };
+    void read();
     return opening.end;
   }, [itemId, questionId]);
   return dialog && children(dialog.set);

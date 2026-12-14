@@ -246,16 +246,17 @@
     width: 100%;
     text-overflow: ellipsis;
   }
-  /* The buttons are where toasts stand. Over the title they cover nothing to press, and only
-     the newest shows; an older one is back when the window closes. Errors always show. */
+  /* The buttons are where toasts stand, so here they stand over the title, beside its cross.
+     One with a button (*Undo*, an error) always shows; a plain one only while it is the newest. */
   .tl:has(.dlg.qw) .toasts {
+    gap: 4px;
     top: 12px;
     right: 60px;
     bottom: auto;
     left: 12px;
     justify-items: start;
   }
-  .tl:has(.dlg.qw) .toast:not(.toast-error):has(~ .toast) {
+  .tl:has(.dlg.qw) .toast:not(:has(button)):has(~ .toast) {
     display: none;
   }
 }

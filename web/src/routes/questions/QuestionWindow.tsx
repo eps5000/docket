@@ -12,8 +12,8 @@ import { LastPage } from './LastPage';
 import { QuestionList, QuestionMenu } from './QuestionList';
 import { QuestionStep, type StepError } from './QuestionStep';
 import { StepPanelSlot } from './StepPanel';
-import { forgetDraft, keepStepDraft } from './drafts';
-import { readQuestionSet } from './openQuestions';
+import { forgetDraft, keepStepDraft, textSoFar } from './drafts';
+import { readQuestionSet, saveRuns } from './openQuestions';
 import { initialDraft, stepAnswer } from './stepDraft';
 import { openEntries, openWindow, windowReducer } from './windowState';
 import './questions.css';
@@ -50,7 +50,8 @@ export function QuestionWindow({
   const formId = useId();
   const [state, dispatch] = useReducer(windowReducer, { set: initialSet, openOn }, openWindow);
   const [openedAt] = useState(() => Date.now());
-  const [saving, setSaving] = useState(false);
+  /** The question whose save runs. Its fields can't be changed until it ends. */
+  const [saving, setSaving] = useState<string | null>(null);
   const [error, setError] = useState<(StepError & { id: string }) | null>(null);
   const [editingGrant, setEditingGrant] = useState<string | null>(null);
   const [panel, setPanel] = useState<HTMLElement | null>(null);
@@ -153,21 +154,21 @@ export function QuestionWindow({
   };
 
   /** Run one save about `about`. What fails stays on screen, with what was picked and written. */
-  const run = async (
+  const send = async (
     about: QuestionEntryItem,
     save: () => Promise<Saved>,
     success: string,
     counts = false,
   ) => {
-    if (inFlight.current) return;
     inFlight.current = true;
-    setSaving(true);
+    setSaving(about.id);
+    const asOf = textSoFar();
     setError(null);
     try {
       const result = await save();
       if (counts) {
         sent.current += 1;
-        forgetDraft(about.id);
+        forgetDraft(about.id, asOf);
       }
       toasts.show(withWarnings(success, result.warnings), {
         onUndo: () => void undo(result.mutation_id, about.id),
@@ -191,9 +192,13 @@ export function QuestionWindow({
         });
     } finally {
       inFlight.current = false;
-      setSaving(false);
+      setSaving(null);
       void refresh(about.item_id);
     }
+  };
+
+  const run = (...args: Parameters<typeof send>) => {
+    if (!inFlight.current) saveRuns(send(...args));
   };
 
   const draft = question && (drafts[question.id] ?? initialDraft(question));
@@ -211,7 +216,7 @@ export function QuestionWindow({
           ?.focus();
       return;
     }
-    void run(
+    run(
       question,
       () =>
         apiClient['questions.answer']({
@@ -262,7 +267,7 @@ export function QuestionWindow({
           question={question}
           tickets={set.tickets}
           onPick={(ticketId) =>
-            void run(
+            run(
               question,
               () =>
                 apiClient['questions.later']({
@@ -294,7 +299,7 @@ export function QuestionWindow({
           variant="primary"
           type="submit"
           form={formId}
-          aria-disabled={saving || undefined}
+          aria-disabled={saving !== null || undefined}
           onClick={(event) => {
             if (isRepeat(event)) event.preventDefault();
           }}
@@ -346,7 +351,11 @@ export function QuestionWindow({
                 key={question.id}
                 question={question}
                 draft={draft}
-                onDraft={(value) => dispatch({ type: 'draft', id: question.id, draft: value })}
+                onDraft={(value) => {
+                  if (saving !== question.id)
+                    dispatch({ type: 'draft', id: question.id, draft: value });
+                }}
+                locked={saving === question.id}
                 error={error?.id === question.id ? error : null}
                 change={null}
                 onNext={next}

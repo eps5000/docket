@@ -41,6 +41,15 @@ interface Kept {
 /** What the browser refused to store. It lasts until the page is left. */
 const unstored = new Map<string, Kept>();
 
+/**
+ * When each text was written on this page, as a count and not a time. What an
+ * earlier page left has none, so it counts as older than everything here.
+ */
+const writtenAt = new Map<string, number>();
+let writes = 0;
+/** Take this before a read or a save starts: it must not clear what is typed after it. */
+export const textSoFar = (): number => writes;
+
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === 'object' && !Array.isArray(value);
 const isStringList = (value: unknown): value is string[] =>
@@ -103,8 +112,10 @@ function read(questionId: string): Kept | null {
   }
 }
 
-/** The answer is saved, or the question closed. */
-export function forgetDraft(questionId: string): void {
+/** The answer is saved, or the question closed. With `asOf`, text written after it stays. */
+export function forgetDraft(questionId: string, asOf = writes): void {
+  if ((writtenAt.get(questionId) ?? 0) > asOf) return;
+  writtenAt.delete(questionId);
   unstored.delete(questionId);
   try {
     sessionStorage.removeItem(PREFIX + questionId);
@@ -114,6 +125,8 @@ export function forgetDraft(questionId: string): void {
 }
 
 function write(questionId: string, kept: Kept): void {
+  if (JSON.stringify(read(questionId)) === JSON.stringify(kept)) return;
+  writtenAt.set(questionId, ++writes);
   try {
     sessionStorage.setItem(PREFIX + questionId, JSON.stringify(kept));
     unstored.delete(questionId);
@@ -127,9 +140,11 @@ const sameGrant = (a: GrantProposalFields | undefined, b: GrantProposalFields | 
 
 /**
  * Clears what was typed for questions of this set that are no longer open.
- * `set` is what Docket holds now.
+ * `set` is what Docket held when the read started, and `asOf` is `textSoFar()`
+ * at that moment: the reply can be late and not know a question that was asked
+ * and typed on since.
  */
-export function forgetClosed(set: QuestionSet): void {
+export function forgetClosed(set: QuestionSet, asOf: number): void {
   const now = new Map(set.questions.map((q) => [q.id, q]));
   let stored: string[] = [];
   try {
@@ -142,7 +157,7 @@ export function forgetClosed(set: QuestionSet): void {
   for (const id of new Set([...stored, ...unstored.keys()])) {
     const kept = read(id);
     const question = now.get(id);
-    if (question ? isOver(question, kept) : kept?.set === set.item_id) forgetDraft(id);
+    if (question ? isOver(question, kept) : kept?.set === set.item_id) forgetDraft(id, asOf);
   }
 }
 
