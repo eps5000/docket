@@ -13,6 +13,7 @@
  */
 import { ToolError, type EventType } from '@docket/shared';
 import type { ServiceDeps, UndoService } from './contracts.js';
+import { answersUndone } from './questions/answers.js';
 import { manualStatusMove } from './workflow/transitions.js';
 import {
   OWNER_ACTOR,
@@ -60,8 +61,14 @@ export function undoMutation(
 }
 
 /** The `undo` service (contracts.ts): the undo itself, inside the caller's write. */
-export function createUndoService(_deps: ServiceDeps): UndoService {
-  return { undo: (w, input) => applyUndo(w, input.mutation_id) };
+export function createUndoService(deps: ServiceDeps): UndoService {
+  return {
+    undo(w, input) {
+      const result = applyUndo(w, input.mutation_id);
+      answersUndone(w, deps, input.mutation_id);
+      return result;
+    },
+  };
 }
 
 /** Undo `mutationId` inside an open write (see the header for the rules). */
