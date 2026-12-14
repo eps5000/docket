@@ -1,5 +1,5 @@
 /**
- * DKT-578: exhaustive search over the real box decision function (design v7.11, "How it is checked").
+ * DKT-578: exhaustive search over the real box decision function (design v7.12, "How it is checked").
  *
  * box-search-world.mjs simulates the provider, the remote agent and Docket. Every state that the
  * function and that world can reach within the bounds is visited once, and the rules are judged by
@@ -338,6 +338,25 @@ const REFUSED = [
   ...times(2, 'park_run: fails again'),
 ];
 const CUT = 'prepare: done, RESTART after 0 min';
+/** Docket is down while a wake asks for a new slot. */
+const SILENT = 'no answer, Docket is down';
+const ASKING = [...LOST, 'report_deleted: done', 'WAKE', `report_starting: ${SILENT} from now on`];
+/** The starting has had no answer for 15 minutes, and the last try gets none either. */
+const askedLong = (happened) => [
+  ...[...ASKING, ...times(14, `report_starting: ${SILENT}`), 'Docket answers again'],
+  `report_starting: answer lost, it ${happened}`,
+];
+/** What was sent after the first such label. */
+const since = (trace, label) => trace.slice(trace.indexOf(label) + 1);
+const noStarting =
+  (label) =>
+  ({ state, trace }) => {
+    assert.ok(!sends(since(trace, label), 'report_starting'), trace.join(' > '));
+    assert.ok(sends(since(trace, label), 'report_parked: done'), trace.join(' > '));
+    assert.equal(state.w.srv, 'parked', trace.join(' > '));
+  };
+const UNREADABLE = 'list: unreadable from now on';
+const READABLE = 'the listing is right again';
 
 /**
  * Each case walks to the finding's moment and then searches everything that follows, with `more`
@@ -1153,6 +1172,51 @@ const CASES = [
       },
     },
   ],
+  [
+    'v7.12: Docket is down for 15 minutes after the stop: no slot for a stopped worker',
+    [
+      ...[...ASKING, 'the owner stops it', ...times(15, `report_parked: ${SILENT}`)],
+      ...['Docket answers again', 'report_parked: done'],
+    ],
+    { more: DEEP, then: noStarting('the owner stops it') },
+  ],
+  ...['happened', 'did not happen'].map((happened) => [
+    `v7.12: a starting without an answer for 15 minutes before the stop, it ${happened}`,
+    [...askedLong(happened), 'the owner stops it', 'report_parked: done'],
+    { more: DEEP, then: noStarting('the owner stops it') },
+  ]),
+  ...[
+    ['a refused create', ['create: refused, no capacity', UNREADABLE]],
+    ['a create without an answer', ['create: unclear, it happened', 'delete: done', UNREADABLE]],
+  ].flatMap(([what, [create, ...steps]]) => {
+    const hour = [...steps, ...times(7, 'list: unreadable'), READABLE];
+    const long = ({ state, trace }) => assert.ok(state.now - START > 60 * MIN, trace.join(' > '));
+    return [
+      [
+        `v7.12: over an hour until the box of ${what} is gone keeps the requeue`,
+        [create, ...hour, 'requeue_dispatch: done'],
+        {
+          then: (walk) => {
+            long(walk);
+            assert.ok(count(walk.trace, 'report_starting: done') >= 2, walk.trace.join(' > '));
+            assert.equal(walk.state.w.srv, 'queued', walk.trace.join(' > '));
+          },
+        },
+      ],
+      [
+        `v7.12: the same after ${what} and a cancel is parked once, then ended`,
+        [create, 'the ticket is canceled', ...hour, 'end_dispatch: done'],
+        {
+          then: (walk) => {
+            long(walk);
+            assert.equal(count(walk.trace, 'report_parked: done'), 1, walk.trace.join(' > '));
+            assert.ok(!sends(walk.trace, 'report_starting'), walk.trace.join(' > '));
+            assert.equal(walk.state.w.srv, 'ended', walk.trace.join(' > '));
+          },
+        },
+      ],
+    ];
+  }),
   // mistakes of this search itself
   [
     'world 1: after a deletion report whose answer was lost, a slot without a box has 0 hours',
@@ -1550,6 +1614,17 @@ const inRow = (row, kind) => (result) => atRow(row)(result) && isKind(kind)(resu
 const QUIET = { trouble: 0, parks: 0, wakes: 0, cancels: 0 };
 const ONE = { ...QUIET, trouble: 1 };
 const LIFE = { ...QUIET, parks: 1, wakes: 1 };
+/** Row 4a still renews the starting of a worker that was stopped (v7.11). */
+const renewsStopped = noting((note, right, event, now) => {
+  if (event.type === 'want') note.stopped = event.want !== 'run';
+  const result = right();
+  const { kind, key, body } = result.action ?? {};
+  if (kind === 'report_starting') note.since ??= now;
+  const old = note.since && now - note.since >= 15 * MIN;
+  if (kind !== 'report_parked' || !note.stopped || !old) return result;
+  const action = { kind: 'report_starting', key, body: { ...body, state: 'starting' } };
+  return { ...result, row: '4a', action };
+});
 // `sound`: the script is walked by the right function, and the mistake only comes after it.
 const BREAKS = [
   // One for each rule that came with v6.7 to v7.2. `by` is the finding that must notice it.
@@ -2422,6 +2497,22 @@ const BREAKS = [
     wrong: misread('report_deleted', () => ({ result: 'done' })),
     script: [...PARKED, 'report_deleted: answer lost, it did not happen'],
     bounds: QUIET,
+  },
+  {
+    row: '4a',
+    name: 'a starting is renewed after the stop, and takes a slot (v7.12)',
+    by: /a slot is taken for work that nobody wants/,
+    wrong: renewsStopped,
+    script: [...ASKING, 'the owner stops it', ...times(14, `report_parked: ${SILENT}`)],
+    bounds: QUIET,
+  },
+  {
+    row: '4a',
+    name: 'a starting that was old at the stop is renewed (v7.12)',
+    by: /a starting is sent for work that nobody wants/,
+    wrong: renewsStopped,
+    script: askedLong('happened'),
+    bounds: { ...QUIET, parks: 1 },
   },
   {
     row: '4a',

@@ -1,6 +1,6 @@
 /**
  * The simulated world for DKT-578's box decision search: one provider, one remote agent and one
- * Docket dispatch, driven only through newBoxRecord and decideBox (design v7.11, Interface).
+ * Docket dispatch, driven only through newBoxRecord and decideBox (design v7.12, Interface).
  *
  * Every rule is judged by what happened in this world. The search compares whole saved records to
  * tell one state from another, and reads one decision from them: whether the function has already
@@ -509,6 +509,9 @@ function chosen({ w, step, now, row }, found, shapes) {
       if (w._refusedKey === key) found.push('a refused starting is sent again with its old key');
       if (w.slot === 'deleted' && w.want !== 'run')
         found.push('a slot is taken for work that nobody wants');
+      // Only a ticket that can still go back to the queue must stay in "starting" after its end.
+      if (w.want !== 'run' && !(w._queueable && w.want === 'end' && !w.stopped && !mayHaveRun(w)))
+        found.push('a starting is sent for work that nobody wants');
       if (now < (w._full ?? 0)) found.push('a refused starting is sent again within 10 minutes');
       break;
     case 'park_run':
@@ -649,6 +652,7 @@ function pass(state, minutes, found, runnerOff = false) {
       if (w.want === 'park') found.push('LOST although it was only parked');
       if (w.want === 'end' && w._queueable && !w.launch)
         found.push('LOST before it went back to the queue');
+      else if (w.want === 'end' && w.srv === 'starting') found.push('LOST before its own end');
     }
     w.srv = w.run === 'over' ? 'ended' : 'lost';
     if (w.run === 'open' && w.bound) w.run = 'over';
