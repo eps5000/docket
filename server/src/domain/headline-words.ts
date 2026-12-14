@@ -341,6 +341,9 @@ export interface EpicHeadlineValues {
   noticeAt: string | null;
   quietAt: string | null;
   pausedOn: string | null;
+  pausedReview?: boolean;
+  stoppedOn?: string | null;
+  stoppedMore?: number;
   productionAt: string | null;
   acceptedInReview: boolean;
   releaseAlso: readonly string[];
@@ -583,7 +586,9 @@ export function epicHeadlineWords(state: EpicHeadlineState, v: EpicHeadlineValue
       return base(prototype.text, noticeSentence);
     case 'alone':
       return base(
-        `No agent is working on this${v.waitingEpics ? `, and ${count(v.waitingEpics, 'epic')} ${verb(v.waitingEpics, 'waits', 'wait')} for it` : ''}.`,
+        v.stoppedOn
+          ? `Building has stopped: no agent is working on ${v.stoppedOn}${v.stoppedMore ? ` and ${v.stoppedMore} more` : ''}.`
+          : `No agent is working on this${v.waitingEpics ? `, and ${count(v.waitingEpics, 'epic')} ${verb(v.waitingEpics, 'waits', 'wait')} for it` : ''}.`,
         noticeSentence,
       );
     case 'waits':
@@ -595,7 +600,9 @@ export function epicHeadlineWords(state: EpicHeadlineState, v: EpicHeadlineValue
       );
     case 'paused':
       return base(
-        v.pausedOn ? `Building is paused until ${v.pausedOn} is checked.` : 'Building is paused.',
+        v.pausedOn
+          ? `Building is paused until ${v.pausedOn} is ${v.pausedReview ? 'checked' : 'done'}.`
+          : 'Building is paused.',
         prototype.detail,
       );
     case 'fixing':
