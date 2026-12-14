@@ -79,10 +79,13 @@ describe('the Work speed gate (DKT-670)', () => {
         expect(judge(list.map((s, at) => (at === i ? { ...s, ms: s.ms + 600 } : s))).ok).toBe(true);
   });
 
-  it.each(Object.entries(SLOWER_DOCKET))('fails when Docket is slower by 30 percent: %s', (_, list) => {
-    expect(judge(list)).toMatchObject({ ok: false });
-    expect(judge(list.slice(0, 5)), 'before any extra samples').toMatchObject({ ok: false });
-  });
+  it.each(Object.entries(SLOWER_DOCKET))(
+    'fails when Docket is slower by 30 percent: %s',
+    (_, list) => {
+      expect(judge(list)).toMatchObject({ ok: false });
+      expect(judge(list.slice(0, 5)), 'before any extra samples').toMatchObject({ ok: false });
+    },
+  );
 
   it('fails when every read takes 1,000 ms longer', () => {
     for (const list of [...Object.values(ORDINARY), ...Object.values(SLOW_MACHINE)])
