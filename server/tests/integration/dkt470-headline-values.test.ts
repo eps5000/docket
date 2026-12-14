@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { EpicRollup, EpicRollupRow } from '@docket/shared';
+import { readHeadlineFacts } from '../../src/domain/epic-headline-facts.js';
 import { epicHeadlines } from '../../src/domain/epic-headline-read.js';
 import { addProject, declareNone, forceStatus, startDomain, type Domain } from '../us1-helpers.js';
 
@@ -67,6 +68,20 @@ function packet(item: string, suffix: string): void {
       "INSERT INTO hr_items (id,item_id,position,text,state,added_by,created_at,updated_at) VALUES (?,?,0,'Try the feature','ready','owner',?,?)",
     )
     .run(`hr_${suffix}`, item, now, now);
+}
+
+function approvedReview(item: string, suffix: string): string {
+  packet(item, suffix);
+  const now = d.clock.now().toISOString();
+  const decision = `rd_${suffix}`;
+  d.sql.prepare('UPDATE packets SET state = ? WHERE id = ?').run('decided', `pkt_${suffix}`);
+  d.sql.prepare('UPDATE hr_items SET state = ? WHERE id = ?').run('approved', `hr_${suffix}`);
+  d.sql
+    .prepare(
+      "INSERT INTO review_decisions (id,packet_id,hr_item_id,kind,decided_at,created_at,updated_at) VALUES (?,?,?,'approve',?,?,?)",
+    )
+    .run(decision, `pkt_${suffix}`, `hr_${suffix}`, now, now, now);
+  return decision;
 }
 
 function releaseQuestion(item: string, suffix: string, other?: string): string {
@@ -193,22 +208,11 @@ describe('DKT-538 record-specific headline values', () => {
       });
       expect(headline(id).action).toBeUndefined();
       if (project === 'AC') {
-        packet(id, 'accepted_other');
-        d.sql.prepare("UPDATE packets SET state = 'decided' WHERE id = 'pkt_accepted_other'").run();
-        d.sql
-          .prepare("UPDATE hr_items SET state = 'approved' WHERE id = 'hr_accepted_other'")
-          .run();
-        d.sql
-          .prepare(
-            "INSERT INTO review_decisions (id,packet_id,hr_item_id,kind,decided_at,created_at,updated_at) VALUES ('rd_accepted_other','pkt_accepted_other','hr_accepted_other','approve',?,?,?)",
-          )
-          .run(now, now, now);
-        expect(headline(id)).toMatchObject({
-          state: 'accepted',
-          text: 'Accepted. Update production to put it live.',
-          detail: `Do this where you release ${name}. Docket can't do it for you.`,
-        });
-        expect(headline(id).action).toBeUndefined();
+        approvedReview(id, 'accepted_other');
+        expect(
+          readHeadlineFacts(d.read(), [id], { config: d.server.runtime.config }).facts.get(id)
+            ?.acceptedInReview,
+        ).toBe(true);
       }
     }
   });
@@ -278,6 +282,76 @@ describe('DKT-538 record-specific headline values', () => {
       state: 'planning',
       text: 'An agent is working out the plan.',
     });
+  });
+
+  it('keeps a held Ready epic with an incomplete ticket almost ready', () => {
+    const id = epic('Ready but incomplete');
+    const child = ticket(id);
+    forceStatus(d, child, 'planning');
+    d.write(d.agent('codex', { label: 'fixture-planner' }), (w, s) =>
+      s.runs.claim(w, { id, agent_label: 'fixture-planner' }),
+    );
+    expect(headline(id).state).toBe('unshaped');
+  });
+
+  it('uses the workflow release phase after an approved review', () => {
+    for (const [promotion, expected] of [
+      ['running', 'golive'],
+      ['failed', 'failed'],
+    ] as const) {
+      const id = epic(`${promotion} production`);
+      forceStatus(d, ticket(id), 'done');
+      forceStatus(d, id, 'progress');
+      const decision = approvedReview(id, promotion);
+      const now = d.clock.now().toISOString();
+      d.sql
+        .prepare(
+          'INSERT INTO release_promotions (id,epic_id,project_key,accept_decision_id,state,created_at,updated_at) VALUES (?,?,?,?,?,?,?)',
+        )
+        .run(`pro_${promotion}`, id, 'AC', decision, promotion, now, now);
+      expect(headline(id).state).toBe(expected);
+    }
+  });
+
+  it('never sends an owner Update for a project whose agents update production', () => {
+    const id = epic('Agent production');
+    forceStatus(d, ticket(id), 'done');
+    forceStatus(d, id, 'progress');
+    approvedReview(id, 'agent_update');
+    const now = d.clock.now().toISOString();
+    d.sql
+      .prepare(
+        'INSERT INTO project_workflows (id,project_key,version_no,content_md,author,created_at,updated_at) VALUES (?,?,1,?,?,?,?)',
+      )
+      .run(
+        'wf_agent_update',
+        'AC',
+        '# Workflow\n\n## Switches\n- Production updates: agents\n',
+        'owner',
+        now,
+        now,
+      );
+    expect(headline(id).state).not.toBe('accepted');
+  });
+
+  it('does not treat a mixed review round as accepted', () => {
+    const id = epic('Mixed review');
+    approvedReview(id, 'mixed');
+    const now = d.clock.now().toISOString();
+    d.sql
+      .prepare(
+        "INSERT INTO hr_items (id,item_id,position,text,state,added_by,created_at,updated_at) VALUES ('hr_mixed_changes',?,1,'Try again','ready','owner',?,?)",
+      )
+      .run(id, now, now);
+    d.sql
+      .prepare(
+        "INSERT INTO review_decisions (id,packet_id,hr_item_id,kind,note,decided_at,created_at,updated_at) VALUES ('rd_mixed_changes','pkt_mixed','hr_mixed_changes','changes','Fix it',?,?,?)",
+      )
+      .run(now, now, now);
+    expect(
+      readHeadlineFacts(d.read(), [id], { config: d.server.runtime.config }).facts.get(id)
+        ?.acceptedInReview,
+    ).toBe(false);
   });
   it('keeps an open epic review inside its own batch member and waiting chain', () => {
     const reviewed = epic('Review holder');
