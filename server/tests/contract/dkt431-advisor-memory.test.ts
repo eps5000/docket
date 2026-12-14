@@ -38,6 +38,54 @@ async function request(method: string, path: string, body?: object, host = false
 }
 
 describe('DKT-431 advisor memory and fresh seed', () => {
+  it.each(['advisor', 'planner', 'producer'])(
+    'keeps the run-ID instruction for %s with and without a skill',
+    async (role) => {
+      h = await startHarness({ env: { DOCKET_HOST_RECEIPT_KEY: HOST } });
+      const db = h.server.runtime.db.sqlite;
+      expect(
+        (
+          await request('POST', '/api/chats/ch_a_RCP/messages', {
+            body: 'start',
+            expected_version: 0,
+            idempotency_key: `brief-${role}`,
+          })
+        ).status,
+      ).toBe(200);
+      db.prepare("UPDATE chats SET scope = ?, role = ?, item_id = ? WHERE id = 'ch_a_RCP'").run(
+        role === 'advisor' ? 'advisor' : 'epic',
+        role,
+        role === 'advisor' ? null : 'RCP-1',
+      );
+      const key = `skill:docket-${role}`;
+      const prior = db
+        .prepare('SELECT id, current_version_id FROM agent_files WHERE key = ? LIMIT 1')
+        .get(key) as { id: string; current_version_id: string | null } | undefined;
+      if (prior)
+        db.prepare('UPDATE agent_files SET current_version_id = NULL WHERE id = ?').run(prior.id);
+      const without = await request('GET', '/agent/chats/ch_a_RCP/seed', undefined, true);
+      expect(without.status).toBe(200);
+      expect(without.data.brief_md).toContain('Do not write run IDs in your replies.');
+      const fileId = prior?.id ?? `af_dkt693_${role}`;
+      if (!prior)
+        db.prepare(
+          "INSERT INTO agent_files (id, key, layer, created_at, updated_at) VALUES (?, ?, 'bundled', '2026-12-14T00:00:00Z', '2026-12-14T00:00:00Z')",
+        ).run(fileId, key);
+      const versionId = `afv_dkt693_${role}`;
+      db.prepare(
+        "INSERT INTO agent_file_versions (id, file_id, version_no, content, sha256, author, created_at, updated_at) VALUES (?, ?, 99, 'test skill', ?, 'system', '2026-12-14T00:00:00Z', '2026-12-14T00:00:00Z')",
+      ).run(versionId, fileId, '0'.repeat(64));
+      db.prepare('UPDATE agent_files SET current_version_id = ? WHERE id = ?').run(
+        versionId,
+        fileId,
+      );
+      const withSkill = await request('GET', '/agent/chats/ch_a_RCP/seed', undefined, true);
+      expect(withSkill.status).toBe(200);
+      expect(withSkill.data.role_skill_key).toBe(key);
+      expect(withSkill.data.brief_md).toContain('Do not write run IDs in your replies.');
+    },
+  );
+
   it('versions owner edits, rejects stale and secret-like writes, and permits agent project entries', async () => {
     h = await startHarness({ env: { DOCKET_HOST_RECEIPT_KEY: HOST } });
     const path = '/api/projects/RCP/documents/advisor-memory.md';

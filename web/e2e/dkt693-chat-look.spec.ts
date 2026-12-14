@@ -1,0 +1,415 @@
+import { mkdirSync } from 'node:fs';
+import { expect, expectAxeClean, setTheme, test, useSeededContainer } from './fixtures';
+
+useSeededContainer();
+
+const pictures = 'C:/Users/erics/orca/workspaces/task-lite/_producer/p307/pr693';
+type Variant =
+  | 'messy'
+  | 'switch-wait'
+  | 'failed'
+  | 'interrupted'
+  | 'queued'
+  | 'withdrawn'
+  | 'outcomes'
+  | 'approval'
+  | 'done'
+  | 'no-agent'
+  | 'message-link';
+
+test('epic chat widths, themes, recovery states, and Advisor match the conversation layout', async ({
+  agent,
+  ownerPage: page,
+}) => {
+  const created = await agent.call('create_item', {
+    project: 'RCP',
+    type: 'Epic',
+    title: 'A real-looking chat with documents and decisions',
+    status: 'inbox',
+  });
+  expect(created.isError, created.text).toBe(false);
+  const id = (created.structured.item as { id: string }).id;
+  await page.goto(`/items/${id}?tab=planning`);
+  await page
+    .getByRole('region', { name: 'Planning' })
+    .getByRole('button', { name: 'Start planning' })
+    .click();
+  const chatId = `ch_e_${id}`;
+  let variant: Variant = 'messy';
+  const chat = () => ({
+    id: chatId,
+    project_key: 'RCP',
+    scope: 'epic',
+    item_id: id,
+    role: 'producer',
+    agent: 'Codex',
+    model: null,
+    agent_session_id: null,
+    session_agent: null,
+    status:
+      variant === 'failed'
+        ? 'failed'
+        : variant === 'interrupted'
+          ? 'interrupted'
+          : variant === 'queued'
+            ? 'queued'
+            : 'idle',
+    retry_turn_id: variant === 'failed' ? 'ct_2' : null,
+    wait_reason:
+      variant === 'failed' ? 'Codex is signed out. Run codex login in PowerShell.' : null,
+    totals_json: '{}',
+    cost_usd: 0.31,
+    version: 3,
+    created_at: '',
+    updated_at: '',
+  });
+  const message = (
+    key: string,
+    author: 'owner' | 'agent' | 'docket',
+    kind: 'text' | 'line',
+    body: string,
+    minute: number,
+    turn: string | null = null,
+  ) => ({
+    id: `cm_${key}`,
+    chat_id: chatId,
+    author,
+    kind,
+    body,
+    turn_id: turn,
+    ref_json: null,
+    created_at: new Date(Date.UTC(2026, 11, 14, 3, minute)).toISOString(),
+    ...(turn
+      ? {
+          turn_role: 'producer',
+          turn_agent: 'Codex',
+          turn_model: 'gpt-6',
+          turn_first_agent_message_id: turn === 'ct_1' ? 'cm_agent1' : 'cm_agent2',
+          turn_trigger_json: JSON.stringify(
+            turn === 'ct_1'
+              ? [{ type: 'owner_message' }]
+              : [
+                  {
+                    type: 'wake',
+                    events: [
+                      { item_id: 'RCP-19', reason: 'Run finished' },
+                      { item_id: 'RCP-20', reason: 'Question answered' },
+                    ],
+                  },
+                ],
+          ),
+        }
+      : {}),
+  });
+  const messages = () => {
+    const all = [
+      message(
+        'owner1',
+        'owner',
+        'text',
+        'Please plan this epic.\nKeep the explanation readable.',
+        10,
+      ),
+      message(
+        'agent1',
+        'agent',
+        'text',
+        'I reviewed the current work and found two constraints.\nThe first needs a short experiment.\n\nThe second is already settled in the project rules. '.repeat(
+          4,
+        ),
+        11,
+        'ct_1',
+      ),
+      message(
+        'tool1',
+        'agent',
+        'line',
+        'used tool Docket: get_context\nused tool Docket: get_item',
+        12,
+        'ct_1',
+      ),
+      {
+        ...message(
+          'agent1end',
+          'agent',
+          'text',
+          'I saved the proposed plan and the decision record.',
+          13,
+          'ct_1',
+        ),
+        turn_started_at: '2026-12-14T03:10:00Z',
+        turn_ended_at: '2026-12-14T03:13:00Z',
+        turn_usage_json: '{"input_tokens":1400,"output_tokens":500}',
+        turn_cost_usd: 0.12,
+      },
+      message('owner2', 'owner', 'text', 'Please continue after the ticket finishes.', 20),
+      message(
+        'agent2',
+        'agent',
+        'text',
+        'The ticket is finished. I checked the merged result and updated the plan.',
+        21,
+        'ct_2',
+      ),
+      message('tool2', 'agent', 'line', 'used tool Docket: get_item', 22, 'ct_2'),
+      {
+        ...message(
+          'agent2end',
+          'agent',
+          'text',
+          'The remaining choice is yours.\nI have left the question open.',
+          23,
+          'ct_2',
+        ),
+        turn_started_at: '2026-12-14T03:21:37Z',
+        turn_ended_at: '2026-12-14T03:23:00Z',
+        turn_usage_json: '{"input_tokens":1200,"output_tokens":350}',
+        turn_cost_usd: 0.19,
+      },
+    ];
+    if (variant === 'switch-wait')
+      all.splice(
+        6,
+        0,
+        message(
+          'switch',
+          'agent',
+          'line',
+          'Switching to Claude while Codex is usage limited.\nWaiting for usage reset at 2026-12-15T14:00:00Z.',
+          21,
+          'ct_2',
+        ),
+      );
+    if (variant === 'queued')
+      all.push(message('waiting', 'owner', 'text', 'This message is waiting for its turn.', 24));
+    if (variant === 'interrupted')
+      all.push(
+        message(
+          'interrupted',
+          'docket',
+          'line',
+          'Interrupted. The agent process ended during the turn.',
+          24,
+        ),
+      );
+    return all.reverse();
+  };
+  const cards = () => [
+    {
+      kind: 'document',
+      record_id: 'dv_spec',
+      title: 'spec.md',
+      href: '/documents/dv_spec/view?name=spec.md',
+      source_message_id: 'cm_agent1end',
+      turn_id: 'ct_1',
+      event_seq: 1,
+    },
+    {
+      kind: 'item',
+      record_id: 'RCP-19',
+      title: 'RCP-19 Build the chat',
+      href: '/items/RCP-19',
+      source_message_id: 'cm_agent1end',
+      turn_id: 'ct_1',
+      event_seq: 2,
+    },
+    {
+      kind: 'decision',
+      record_id: 'dec_chat',
+      title: 'Keep the plan small',
+      href: '/items/RCP-19',
+      source_message_id: 'cm_owner1',
+      turn_id: 'ct_1',
+      event_seq: 3,
+      state: 'active',
+    },
+    {
+      kind: variant === 'outcomes' || variant === 'approval' ? 'planning_form' : 'question',
+      record_id: 'q_chat',
+      title:
+        variant === 'outcomes'
+          ? 'Confirm the outcomes'
+          : variant === 'approval'
+            ? 'Approve the planning set'
+            : 'Which option should we choose?',
+      href: `/items/${id}`,
+      source_message_id: 'cm_agent2end',
+      turn_id: 'ct_2',
+      event_seq: 4,
+      state: variant === 'withdrawn' ? 'withdrawn' : 'open',
+    },
+  ];
+  await page.route(`**/api/items/${id}/chat`, (route) =>
+    route.fulfill({
+      json: {
+        chat: chat(),
+        messages: messages(),
+        cards: cards(),
+        next_before: null,
+        cards_next_after: null,
+      },
+    }),
+  );
+  await page.route(`**/api/chats/${chatId}/status`, (route) =>
+    route.fulfill({
+      json: {
+        chat: chat(),
+        unread_count: 0,
+        runner:
+          variant === 'no-agent'
+            ? { version: 'fake', last_seen_at: new Date().toISOString(), agents: [] }
+            : {
+                version: 'fake',
+                last_seen_at: new Date().toISOString(),
+                agents: [
+                  { name: 'Codex', state: 'ready' },
+                  { name: 'Claude', state: 'ready' },
+                ],
+              },
+        default_agent: 'Codex',
+      },
+    }),
+  );
+  await page.route('**/api/needs-you**', async (route) => {
+    const response = await route.fetch();
+    const body = await response.json();
+    body.for_you_now.push({
+      kind: 'question',
+      project: 'RCP',
+      item_id: id,
+      question_id: 'q_chat',
+      asked_by: 'producer',
+      text: 'Which option should we choose?',
+      form:
+        variant === 'outcomes'
+          ? {
+              form: { kind: 'confirm_outcomes', outcomes: 'Ship the small plan.' },
+              options: [{ label: 'Confirm outcomes' }, { label: 'Request changes' }],
+            }
+          : variant === 'approval'
+            ? {
+                form: {
+                  kind: 'approve_planning_set',
+                  documents: [{ name: 'spec.md', document_version_id: 'dv_spec' }],
+                },
+                options: [{ label: 'Approve planning set' }, { label: 'Request changes' }],
+              }
+            : null,
+    });
+    await route.fulfill({ response, json: body });
+  });
+  await page.route('**/api/decisions**', async (route) => {
+    const response = await route.fetch();
+    const body = await response.json();
+    body.items.push({
+      id: 'dec_chat',
+      status: 'active',
+      version: 1,
+      authority: 'agent',
+      chat_provenance: { kind: 'owner_words_via_chat', message_id: 'cm_owner1', chat_id: chatId },
+    });
+    await route.fulfill({ response, json: body });
+  });
+
+  mkdirSync(pictures, { recursive: true });
+  for (const viewport of [
+    { width: 1440, height: 900 },
+    { width: 1920, height: 1080 },
+  ]) {
+    await page.setViewportSize(viewport);
+    for (const theme of ['dark', 'light'] as const) {
+      for (const width of ['Narrow', 'Full width'] as const) {
+        await page.goto(`/items/${id}?tab=chat`);
+        await setTheme(page, theme);
+        const button = page
+          .getByRole('group', { name: 'Chat width' })
+          .getByRole('button', { name: width });
+        await button.click();
+        await expect(button).toHaveAttribute('aria-pressed', 'true');
+        const log = page.getByRole('region', { name: 'Chat messages' });
+        await expect(log.getByText('The remaining choice is yours.')).toBeVisible();
+        const dimensions = await page.evaluate(() => ({
+          page: document.documentElement.scrollWidth,
+          viewport: innerWidth,
+          composer: document.querySelector('.chat-composer')!.getBoundingClientRect().bottom,
+          height: innerHeight,
+          column: document.querySelector('.chat-message-assistant')!.getBoundingClientRect().width,
+        }));
+        expect(dimensions.page).toBeLessThanOrEqual(dimensions.viewport + 1);
+        expect(dimensions.composer).toBeLessThanOrEqual(dimensions.height);
+        if (width === 'Narrow') expect(dimensions.column).toBeLessThanOrEqual(821);
+        else expect(dimensions.column).toBeGreaterThan(820);
+        if (process.env.DKT693_CAPTURE === '1')
+          await page.screenshot({
+            path: `${pictures}/epic-${viewport.width}x${viewport.height}-${theme}-${width === 'Narrow' ? 'narrow' : 'full'}.png`,
+          });
+      }
+    }
+  }
+  await page.reload();
+  await expect(page.getByRole('button', { name: 'Full width' })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+  await expectAxeClean(page, 'DKT-693 epic chat both themes');
+
+  for (const state of [
+    'switch-wait',
+    'failed',
+    'interrupted',
+    'queued',
+    'withdrawn',
+    'outcomes',
+    'approval',
+    'done',
+    'no-agent',
+    'message-link',
+  ] as const) {
+    variant = state;
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(`/items/${id}?tab=chat${state === 'message-link' ? '&message=cm_tool2' : ''}`);
+    await expect(page.getByRole('region', { name: 'Chat messages' })).toBeVisible();
+    if (process.env.DKT693_CAPTURE === '1')
+      await page.screenshot({ path: `${pictures}/state-${state}.png` });
+  }
+
+  variant = 'messy';
+  await page.route('**/api/projects/RCP/chats/advisor', (route) =>
+    route.fulfill({
+      json: {
+        chat: { ...chat(), id: 'ch_a_RCP', scope: 'advisor', item_id: null, role: 'advisor' },
+        messages: messages().map((entry) => ({ ...entry, chat_id: 'ch_a_RCP' })),
+        cards: [],
+        next_before: null,
+        cards_next_after: null,
+      },
+    }),
+  );
+  await page.route('**/api/chats/ch_a_RCP/status', (route) =>
+    route.fulfill({
+      json: {
+        chat: { ...chat(), id: 'ch_a_RCP', scope: 'advisor', item_id: null, role: 'advisor' },
+        unread_count: 0,
+        runner: {
+          version: 'fake',
+          last_seen_at: new Date().toISOString(),
+          agents: [{ name: 'Codex', state: 'ready' }],
+        },
+        default_agent: 'Codex',
+      },
+    }),
+  );
+  await page.goto('/work');
+  await page.locator('.scopebtn').click();
+  await page.getByRole('menuitemradio', { name: 'Recipe App' }).click();
+  await page.getByRole('button', { name: 'Advisor' }).click();
+  const advisor = page.getByRole('complementary', { name: /Advisor · RCP/ });
+  await expect(advisor.getByText(/Knows the whole RCP project/)).toBeVisible();
+  await expect(advisor.getByRole('group', { name: 'Chat width' })).toHaveCount(0);
+  for (const theme of ['dark', 'light'] as const) {
+    await setTheme(page, theme);
+    await expectAxeClean(page, `DKT-693 Advisor ${theme}`, { themes: [theme] });
+    if (process.env.DKT693_CAPTURE === '1')
+      await page.screenshot({ path: `${pictures}/advisor-1440x900-${theme}.png` });
+  }
+});

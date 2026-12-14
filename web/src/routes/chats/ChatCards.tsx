@@ -13,16 +13,6 @@ type ChatRead = Awaited<ReturnType<(typeof apiClient)['chats.epic']>>;
 export type ChatCard = ChatRead['cards'][number];
 type Message = ChatRead['messages'][number];
 
-const labels: Record<ChatCard['kind'], string> = {
-  decision: 'Decision',
-  question: 'Question',
-  planning_form: 'Planning form',
-  owner_step: 'Owner step',
-  document: 'Document',
-  item: 'Ticket',
-  link: 'Link',
-};
-
 /** A card is a projection of its Docket record, never a second copy of that record. */
 export function ChatCards({
   cards,
@@ -33,11 +23,16 @@ export function ChatCards({
   messages: readonly Message[];
   chat: ChatRead['chat'];
 }) {
-  if (!cards.length) return null;
+  const visible = cards.filter(
+    (card) =>
+      !(card.kind === 'item' && card.record_id === chat.item_id) &&
+      !(card.kind === 'document' && /brief-run_/i.test(card.title)),
+  );
+  if (!visible.length) return null;
   const sourceById = new Map(messages.map((message) => [message.id, message]));
   return (
     <div className="chat-record-cards" aria-label="Records from this chat turn">
-      {cards.map((card) => (
+      {visible.map((card) => (
         <ChatCardRow
           key={`${card.turn_id}:${card.kind}:${card.record_id}`}
           card={card}
@@ -58,12 +53,9 @@ function ChatCardRow({
   chat: ChatRead['chat'];
   source?: Message;
 }) {
-  const sourceHref = card.source_message_id
-    ? chat.scope === 'epic' && chat.item_id
-      ? `/items/${encodeURIComponent(chat.item_id)}?tab=chat&message=${encodeURIComponent(card.source_message_id)}`
-      : `/projects/${encodeURIComponent(chat.project_key)}/decisions?advisor=open&message=${encodeURIComponent(card.source_message_id)}`
-    : null;
-  const sourceTime = source?.created_at ? new Date(source.created_at) : null;
+  const openAction =
+    (card.kind === 'question' || card.kind === 'planning_form') &&
+    (card.state == null || card.state === 'open');
   const state =
     card.state === 'superseded'
       ? 'Replaced'
@@ -80,38 +72,52 @@ function ChatCardRow({
               : null;
   return (
     <article
-      className="chat-record-card"
+      className={`chat-record-card${openAction ? ' chat-record-open' : ''}`}
       data-card-kind={card.kind}
       data-record-id={card.record_id}
+      data-source-message-id={source?.id}
     >
       <div className="chat-record-main">
-        <span className="chat-record-label">{labels[card.kind]}</span>
-        {state && (
-          <span className="chat-record-state">
-            {state}
-            {card.state === 'answered' && card.answer ? ':' : ''}
+        {openAction && (
+          <span className="chat-record-label">
+            {card.kind === 'question' ? 'Question for you' : 'Planning form'}
           </span>
         )}
-        {card.state === 'answered' && card.answer && (
-          <span className="chat-record-answer">{card.answer}</span>
+        {card.kind === 'document' && <span>Saved </span>}
+        {card.kind === 'item' && <span>Created </span>}
+        {card.kind === 'decision' && (
+          <span>
+            {state === 'Undone'
+              ? 'Undone: '
+              : state === 'Replaced'
+                ? 'Replaced: '
+                : 'Recorded your decision: '}
+          </span>
+        )}
+        {card.kind === 'question' && !openAction && (
+          <span>
+            {state === 'Answered'
+              ? 'You answered: '
+              : state === 'Withdrawn'
+                ? 'Withdrawn question: '
+                : 'Question: '}
+          </span>
+        )}
+        {card.kind === 'planning_form' && !openAction && (
+          <span>{state === 'Answered' ? 'You approved: ' : 'Planning form: '}</span>
         )}
         <Link to={card.href} className="chat-record-title">
           {card.title}
         </Link>
-        <span className="chat-record-id">{card.record_id}</span>
+        {card.kind === 'item' && !card.title.includes(card.record_id) && (
+          <span className="chat-record-id"> {card.record_id}</span>
+        )}
+        {card.state === 'answered' && card.answer && (
+          <span className="chat-record-answer">{card.answer}</span>
+        )}
       </div>
       <div className="chat-record-bottom">
-        {sourceHref ? (
-          <Link to={sourceHref} className="chat-record-source">
-            From your chat message
-            {sourceTime && Number.isFinite(sourceTime.valueOf())
-              ? ` at ${sourceTime.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}`
-              : ''}
-          </Link>
-        ) : (
-          <span className="chat-record-source">From this chat turn</span>
-        )}
-        {card.kind === 'question' || card.kind === 'planning_form' ? (
+        {openAction ? (
           <QuestionCardAction card={card} chat={chat} />
         ) : card.kind === 'decision' ? (
           <DecisionCardAction card={card} project={chat.project_key} />

@@ -105,14 +105,20 @@ test('planning chat and Advisor read clearly at 1440x900 in both themes', async 
     next_before: null,
     cards_next_after: null,
     messages: [
-      message(
-        chat.id,
-        'cm_5',
-        'agent',
-        'text',
-        `${reply}\n\nHere is the **answer**.\n\n\`\`\`ts\nconst ${'veryLongIdentifier'.repeat(6)} = 1;\n\`\`\`\n\n| Long heading | Wide column |\n| --- | --- |\n| ${'wideCell'.repeat(8)} | value |\n\n| Finding | Next step | Record |\n| --- | --- | --- |\n| The planner reviewed the last owner note and found the requested change. | A shorter answer keeps the record readable inside the chat panel. | The linked ticket holds the complete result for later review. |`,
-        5,
-      ),
+      {
+        ...message(
+          chat.id,
+          'cm_5',
+          'agent',
+          'text',
+          `${reply}\n\nHere is the **answer**.\n\n\`\`\`ts\nconst ${'veryLongIdentifier'.repeat(6)} = 1;\n\`\`\`\n\n| Long heading | Wide column |\n| --- | --- |\n| ${'wideCell'.repeat(8)} | value |\n\n| Finding | Next step | Record |\n| --- | --- | --- |\n| The planner reviewed the last owner note and found the requested change. | A shorter answer keeps the record readable inside the chat panel. | The linked ticket holds the complete result for later review. |`,
+          5,
+        ),
+        turn_started_at: '2026-12-12T00:59:00Z',
+        turn_ended_at: '2026-12-12T01:00:05Z',
+        turn_first_agent_message_id: 'cm_3',
+        turn_agent: 'fake-agent',
+      },
       message(chat.id, 'cm_4', 'agent', 'line', toolLine!, 4),
       message(chat.id, 'cm_3', 'agent', 'line', toolLine!, 3),
     ],
@@ -161,10 +167,11 @@ test('planning chat and Advisor read clearly at 1440x900 in both themes', async 
   const log = page.getByRole('region', { name: 'Chat messages' });
   await expect(log.getByText('answer', { exact: true })).toBeVisible();
   await expect(page.getByRole('combobox', { name: 'Runs on' })).toHaveValue('fake-agent');
-  await expect(log.getByText('Used 2 tools')).toBeVisible();
-  await expect(log.getByText('Answered:')).toBeVisible();
+  await expect(log.getByText(/Planner worked/)).toBeVisible();
+  await expect(log.locator('.chat-turn-work .chat-work-line')).toHaveCount(2);
+  await expect(log.getByText(/You answered:/)).toBeVisible();
   const answer = log.locator('.chat-record-answer');
-  await expect(answer).toHaveCSS('-webkit-line-clamp', '2');
+  await expect(answer).toContainText('Yes');
   await expect(log.getByRole('region', { name: 'Reply table' })).toHaveAttribute('tabindex', '0');
   const planningTable = log.locator('table').nth(1);
   expect(
@@ -196,7 +203,8 @@ test('planning chat and Advisor read clearly at 1440x900 in both themes', async 
   }
   await page.getByRole('button', { name: 'Advisor' }).click();
   const panel = page.getByRole('complementary', { name: /Advisor · RCP/ });
-  await expect(panel.getByText('Used 2 tools')).toBeVisible();
+  await expect(panel.getByText(/Advisor worked/)).toBeVisible();
+  await expect(panel.locator('.chat-turn-work .chat-work-line')).toHaveCount(2);
   const tableRegion = panel.getByRole('region', { name: 'Reply table' });
   expect(await tableRegion.evaluate((element) => element.scrollWidth > element.clientWidth)).toBe(
     true,

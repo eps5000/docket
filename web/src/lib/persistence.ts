@@ -13,6 +13,7 @@
  * | Work's last filter, per project (B43)   | localStorage     |
  * | Overview's time window (decision 43)    | localStorage     |
  * | Map: Hide implied links (decision 60)   | localStorage     |
+ * | Epic chat width (DKT-693)                 | localStorage     |
  *
  * Everything else (filters, layout) lives in the URL query. Work's filter
  * lives there too; the stored one applies only when the URL has none.
@@ -47,6 +48,8 @@ export const STORAGE_KEYS = {
   overviewWindow: 'docket.overviewWindow',
   /** localStorage: `off` when the viewer shows implied links on the map; absent means on (decision 60). */
   mapHideImplied: 'docket.mapHideImplied',
+  /** localStorage: `narrow` | `full`; shared by epic chats in this browser. */
+  chatWidth: 'docket.chatWidth',
 } as const;
 
 export type StorageKey = (typeof STORAGE_KEYS)[keyof typeof STORAGE_KEYS];
@@ -62,6 +65,7 @@ export const STORAGE_AREA: Record<StorageKey, 'session' | 'local'> = {
   'docket.workFilters': 'local',
   'docket.overviewWindow': 'local',
   'docket.mapHideImplied': 'local',
+  'docket.chatWidth': 'local',
 };
 
 function area(key: StorageKey): Storage | null {

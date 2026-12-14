@@ -29,8 +29,16 @@ import { AgentPicker } from './AgentPicker';
 import { ChatStatus } from './ChatStatus';
 import { ChatCards, type ChatCard } from './ChatCards';
 import { useRunnerExpiry } from './useRunnerExpiry';
-import { formatChatCost, formatTurnUsage } from './chatCost';
+import { formatChatCost } from './chatCost';
 import { Markdown } from '../shared/Markdown';
+import { ChatWidth, useChatWidth } from './ChatWidth';
+import {
+  buildTurnWork,
+  isFoldableLine,
+  visibleLineParts,
+  TurnWork,
+  type WorkSummary,
+} from './TurnWork';
 import './chats.css';
 
 type ChatRead = Awaited<ReturnType<(typeof apiClient)['chats.epic']>>;
@@ -103,176 +111,42 @@ function retainLatest(previous: ChatRead | undefined, next: ChatRead): ChatRead 
 }
 
 const StoredMessageContext = createContext(new Map<string, Message>());
-type LineBlock = { kind: 'tools'; lines: string[] } | { kind: 'text'; text: string };
-const LineBlocksContext = createContext(new Map<string, LineBlock[]>());
-
-function isToolLine(line: string): boolean {
-  return line.startsWith('used tool ') || line === 'used a tool';
-}
-
-/** Split runner-written line messages for display without changing stored messages. */
-function groupToolLines(messages: Message[]): Map<string, LineBlock[]> {
-  const blocks = new Map<string, LineBlock[]>();
-  let prior: { turn: string | null; block: Extract<LineBlock, { kind: 'tools' }> } | null = null;
-  for (const message of messages) {
-    if (message.kind !== 'line') {
-      prior = null;
-      continue;
-    }
-    const own: LineBlock[] = [];
-    blocks.set(message.id, own);
-    for (const line of message.body
-      .split(/\r?\n/)
-      .map((part) => part.trim())
-      .filter(Boolean)) {
-      if (isToolLine(line)) {
-        if (prior && prior.turn === message.turn_id && message.turn_id) {
-          prior.block.lines.push(line);
-        } else {
-          const block: Extract<LineBlock, { kind: 'tools' }> = { kind: 'tools', lines: [line] };
-          own.push(block);
-          prior = { turn: message.turn_id, block };
-        }
-      } else {
-        own.push({ kind: 'text', text: line });
-        prior = null;
-      }
-    }
-  }
-  return blocks;
-}
 const RecordCardsContext = createContext<{
   byMessage: Map<string, ChatCard[]>;
   messages: Message[];
   chat: ChatRead['chat'];
   target: string | null;
+  summaries: Map<string, WorkSummary>;
+  folded: Set<string>;
 } | null>(null);
-
-function turnTrigger(json: string | null | undefined): string | null {
-  if (!json) return 'Started by Docket';
-  let triggers: unknown;
-  try {
-    triggers = JSON.parse(json);
-  } catch {
-    return 'Started by Docket';
-  }
-  if (!Array.isArray(triggers)) return 'Started by Docket';
-  const descriptions = triggers.flatMap((trigger: unknown) => {
-    if (!trigger || typeof trigger !== 'object' || !('type' in trigger))
-      return ['Started by Docket'];
-    if (trigger.type === 'owner_message') return ['Your message'];
-    if (trigger.type === 'planning_request') return ['Start planning'];
-    if (trigger.type !== 'wake' || !('events' in trigger) || !Array.isArray(trigger.events))
-      return ['Started by Docket'];
-    const events = trigger.events.flatMap((event: unknown) => {
-      if (!event || typeof event !== 'object') return [];
-      const item = 'item_id' in event && typeof event.item_id === 'string' ? event.item_id : '';
-      const reason =
-        'reason' in event && typeof event.reason === 'string'
-          ? event.reason.replace(/_/g, ' ')
-          : 'type' in event && typeof event.type === 'string'
-            ? event.type.replace(/[._]/g, ' ')
-            : 'Event';
-      return [`${item && !reason.includes(item) ? `${item} ` : ''}${reason}`];
-    });
-    return events.length ? [`Woke for: ${events.join('; ')}`] : ['Started by Docket'];
-  });
-  return descriptions.length ? descriptions.join('; ') : 'Started by Docket';
-}
 
 function ChatMessageRow() {
   const id = useAuiState((state) => state.message.id);
   const role = useAuiState((state) => state.message.role);
   const stored = useContext(StoredMessageContext).get(id);
-  const lineBlocks = useContext(LineBlocksContext);
-  const blocks = lineBlocks.get(id);
   const records = useContext(RecordCardsContext);
-  const chatRole =
-    stored?.turn_role && ['advisor', 'planner', 'producer'].includes(stored.turn_role)
-      ? stored.turn_role
-      : records?.chat.scope === 'advisor'
-        ? 'advisor'
-        : records?.chat.role;
-  const author =
-    stored?.author === 'docket'
-      ? 'Docket'
-      : role === 'user'
-        ? 'You'
-        : chatRole
-          ? `${chatRole[0]!.toUpperCase()}${chatRole.slice(1)}`
-          : 'Agent';
   const when = stored?.created_at ? new Date(stored.created_at) : null;
-  const firstAgentMessage =
-    stored?.author === 'agent' &&
-    stored.turn_id &&
-    stored.id === stored.turn_first_agent_message_id;
-  const trigger = firstAgentMessage ? turnTrigger(stored.turn_trigger_json) : null;
-  const turnMessages = records?.messages.filter(
-    (other) => other.author === 'agent' && other.turn_id && other.turn_id === stored?.turn_id,
-  );
-  const footerTarget =
-    turnMessages?.filter((other) => other.kind === 'text').at(-1) ??
-    turnMessages
-      ?.filter((other) => other.kind === 'line' && lineBlocks.get(other.id)?.length)
-      .at(-1);
-  const footerSource = [...(turnMessages ?? [])].reverse().find((other) => other.turn_ended_at);
-  const finalAgentMessage = stored?.id === footerTarget?.id && !!footerSource;
-  let usage: {
-    used?: number;
-    input_tokens?: number;
-    output_tokens?: number;
-    cost_usd?: number | null;
-  } | null = null;
-  if (finalAgentMessage && footerSource?.turn_usage_json) {
-    try {
-      usage = JSON.parse(footerSource.turn_usage_json) as typeof usage;
-    } catch {
-      /* Stored older turns may have no usage. */
-    }
-  }
-  const duration =
-    footerSource?.turn_started_at && footerSource.turn_ended_at
-      ? Math.max(
-          0,
-          Math.round(
-            (Date.parse(footerSource.turn_ended_at) - Date.parse(footerSource.turn_started_at)) /
-              1000,
-          ),
-        )
-      : null;
-  const footer = finalAgentMessage && (
-    <p className="chat-turn-footer">
-      {footerSource?.turn_agent ?? 'Agent'}
-      {footerSource?.turn_model ? ` · ${footerSource.turn_model}` : ''}
-      {' · '}
-      {formatTurnUsage(usage, footerSource?.turn_cost_usd)}
-      {duration != null && Number.isFinite(duration) ? ` · ${duration} s` : ''}
-    </p>
-  );
+  if (records?.folded.has(id)) return null;
+  const summary = records?.summaries.get(id);
   if (stored?.kind === 'line') {
-    if (!blocks?.length) return null;
+    if (isFoldableLine(stored) && !summary) return null;
     return (
       <MessagePrimitive.Root
         id={`chat-message-${id}`}
         className="chat-message chat-message-line"
         data-message-id={id}
       >
-        {trigger && <span className="chat-message-trigger">{trigger}</span>}
-        {blocks.map((block, index) =>
-          block.kind === 'tools' ? (
-            <details className="chat-tool-group" key={index}>
-              <summary>{`Used ${block.lines.length} ${block.lines.length === 1 ? 'tool' : 'tools'}`}</summary>
-              <ul>
-                {block.lines.map((line, lineIndex) => (
-                  <li key={lineIndex}>{line}</li>
-                ))}
-              </ul>
-            </details>
-          ) : (
-            <span key={index}>{block.text}</span>
-          ),
+        {visibleLineParts(stored).map((line, index) => (
+          <span key={index}>{line}</span>
+        ))}
+        {summary && <TurnWork summary={summary} target={records?.target ?? null} anchorId={id} />}
+        {records && (
+          <ChatCards
+            cards={records.byMessage.get(id) ?? []}
+            messages={records.messages}
+            chat={records.chat}
+          />
         )}
-        {footer}
       </MessagePrimitive.Root>
     );
   }
@@ -282,18 +156,12 @@ function ChatMessageRow() {
       className={`chat-message chat-message-${role}${records?.target === id ? ' chat-message-highlight' : ''}`}
       data-message-id={id}
     >
-      <span className="chat-message-author">{author}</span>
-      {stored?.author === 'agent' && (stored.turn_agent || stored.turn_model) && (
-        <span className="chat-message-agent">
-          {[stored.turn_agent, stored.turn_model].filter(Boolean).join(' · ')}
-        </span>
-      )}
-      {when && Number.isFinite(when.valueOf()) && (
+      {role === 'user' && <span className="chat-message-author">You</span>}
+      {role === 'user' && when && Number.isFinite(when.valueOf()) && (
         <time className="chat-message-time" dateTime={stored!.created_at}>
           {when.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}
         </time>
       )}
-      {trigger && <p className="chat-message-trigger">{trigger}</p>}
       {stored?.author === 'agent' ? (
         <Markdown text={stored.body} chat />
       ) : stored ? (
@@ -301,7 +169,7 @@ function ChatMessageRow() {
       ) : (
         <MessagePrimitive.Parts />
       )}
-      {footer}
+      {summary && <TurnWork summary={summary} target={records?.target ?? null} anchorId={id} />}
       {records && (
         <ChatCards
           cards={records.byMessage.get(id) ?? []}
@@ -345,11 +213,13 @@ function ChatComposer({
   };
   return (
     <ComposerPrimitive.Root className="chat-composer" onSubmit={(event) => event.preventDefault()}>
-      <label htmlFor={inputId}>Message the {role}</label>
+      <label htmlFor={inputId} className="sr">
+        Message the {role}
+      </label>
       <ComposerPrimitive.Input
         id={inputId}
         aria-label={`Message the ${role}`}
-        placeholder="Write a message"
+        placeholder={`Write a message to the ${role}`}
         rows={3}
         submitMode="none"
         onKeyDown={(event) => {
@@ -381,6 +251,9 @@ export function ChatThread({ read, readOnly = false }: { read: ChatRead; readOnl
   const target =
     requestedMessage && /^cm_[A-Za-z0-9]+$/.test(requestedMessage) ? requestedMessage : null;
   const viewRef = useRef<HTMLElement>(null);
+  const logRef = useRef<HTMLDivElement>(null);
+  const [awayFromLatest, setAwayFromLatest] = useState(false);
+  const [width, setWidth] = useChatWidth();
   const [older, setOlder] = useState<Message[]>([]);
   const [extraCards, setExtraCards] = useState<ChatCard[]>([]);
   const [cardCursor, setCardCursor] = useState<number | null | undefined>();
@@ -441,7 +314,7 @@ export function ChatThread({ read, readOnly = false }: { read: ChatRead; readOnl
     // DKT-424 orders by created_at DESC, id DESC; the transcript is ascending.
     return [...byId.values()].sort(compareMessages);
   }, [older, read.messages]);
-  const lineBlocks = useMemo(() => groupToolLines(messages), [messages]);
+  const turnWork = useMemo(() => buildTurnWork(messages, chat.role), [messages, chat.role]);
   const cards = useMemo(() => {
     const byRecord = new Map<string, ChatCard>();
     for (const card of [...extraCards, ...(read.cards ?? [])])
@@ -460,8 +333,7 @@ export function ChatThread({ read, readOnly = false }: { read: ChatRead; readOnl
             message.author === 'agent' &&
             message.kind === 'text',
         );
-      const visible = (message: Message) =>
-        message.kind !== 'line' || Boolean(lineBlocks.get(message.id)?.length);
+      const visible = (message: Message) => !turnWork.folded.has(message.id);
       const attachment =
         agentMessage ??
         messages.find((message) => message.id === card.source_message_id && visible(message)) ??
@@ -472,7 +344,7 @@ export function ChatThread({ read, readOnly = false }: { read: ChatRead; readOnl
       else orphan.push(card);
     }
     return { byMessage, orphan };
-  }, [cards, lineBlocks, messages]);
+  }, [cards, turnWork, messages]);
   useEffect(() => {
     if (!status?.unread_count || !status.latest_agent_message_id) return;
     // The status read can race ahead of the transcript read. Only a reply
@@ -553,6 +425,16 @@ export function ChatThread({ read, readOnly = false }: { read: ChatRead; readOnl
   );
   const role =
     chat.scope === 'advisor' ? 'advisor' : chat.role === 'producer' ? 'producer' : 'planner';
+  const latestAgent = [...messages].reverse().find((message) => message.author === 'agent');
+  const latestTool =
+    latestAgent?.kind === 'line' && isFoldableLine(latestAgent)
+      ? latestAgent.body
+          .trim()
+          .split(/\r?\n/)
+          .filter(Boolean)
+          .at(-1)
+          ?.replace(/^used (?:tool )?/, '')
+      : null;
   const workingAgents = status?.runner?.agents ?? [];
   const defaultAgent = status?.default_agent;
   const working = (state: string) => ['configured', 'ready', 'auth_unknown'].includes(state);
@@ -863,56 +745,72 @@ export function ChatThread({ read, readOnly = false }: { read: ChatRead; readOnl
   return (
     <AssistantRuntimeProvider runtime={runtime}>
       <StoredMessageContext.Provider value={messageById}>
-        <LineBlocksContext.Provider value={lineBlocks}>
-          <RecordCardsContext.Provider value={{ ...recordPlacement, messages, chat, target }}>
-            <section
-              ref={viewRef}
-              className={`chat-view${chat.scope === 'epic' ? ' chat-view-epic' : ''}`}
-              aria-label={chat.scope === 'advisor' ? 'Advisor chat' : 'Epic chat'}
+        <RecordCardsContext.Provider
+          value={{ ...recordPlacement, messages, chat, target, ...turnWork }}
+        >
+          <section
+            ref={viewRef}
+            className={`chat-view${chat.scope === 'epic' ? ' chat-view-epic' : ''}${chat.scope === 'epic' && width === 'full' ? ' chat-view-full' : ''}`}
+            aria-label={chat.scope === 'advisor' ? 'Advisor chat' : 'Epic chat'}
+          >
+            <header
+              className={`chat-heading${status?.chat.status === 'failed' ? ' chat-heading-failed' : ''}`}
             >
-              <header
-                className={`chat-heading${status?.chat.status === 'failed' ? ' chat-heading-failed' : ''}`}
-              >
-                <h2>Chat with the {role}</h2>
-                <span className="chat-total" title="Estimated from reported agent usage">
-                  Chat total: {formatChatCost(status?.chat.cost_usd ?? chat.cost_usd)}
-                </span>
-                {status && (
-                  <>
-                    <ChatStatus
-                      chat={status.chat}
-                      role={role}
-                      runnerRunning={!!status.runner}
-                      onRetry={closed ? undefined : () => void retrySignedOut()}
-                      retryDisabled={
-                        pending ||
-                        !workingAgents.some(
-                          (agent) =>
-                            agent.name === selectedAgent &&
-                            ['ready', 'configured', 'auth_unknown'].includes(agent.state),
-                        )
-                      }
-                    />
-                    <AgentPicker
-                      agents={workingAgents}
-                      value={selectedAgent}
-                      empty={chat.status === 'empty'}
-                      disabled={closed || pending}
-                      reportedSignOutReason={
-                        status.chat.status === 'failed' ? status.chat.wait_reason : null
-                      }
-                      onChange={(agent) => void selectAgent(agent)}
-                    />
-                  </>
-                )}
-              </header>
-              <ThreadPrimitive.Root className="chat-thread">
+              <h2>Chat with the {role}</h2>
+              <p className="chat-scope">
+                {chat.scope === 'epic'
+                  ? 'Plans and runs this epic.'
+                  : `Knows the whole ${chat.project_key} project. Use it any time, also while an epic's chat is working.`}
+              </p>
+              {chat.scope === 'epic' && <ChatWidth value={width} onChange={setWidth} />}
+              {status && (
+                <>
+                  <ChatStatus
+                    chat={status.chat}
+                    role={role}
+                    runnerRunning={!!status.runner}
+                    startedAt={latestAgent?.turn_started_at}
+                    latestTool={latestTool}
+                    onRetry={closed ? undefined : () => void retrySignedOut()}
+                    retryDisabled={
+                      pending ||
+                      !workingAgents.some(
+                        (agent) =>
+                          agent.name === selectedAgent &&
+                          ['ready', 'configured', 'auth_unknown'].includes(agent.state),
+                      )
+                    }
+                  />
+                  <AgentPicker
+                    agents={workingAgents}
+                    value={selectedAgent}
+                    disabled={closed || pending}
+                    reportedSignOutReason={
+                      status.chat.status === 'failed' ? status.chat.wait_reason : null
+                    }
+                    onChange={(agent) => void selectAgent(agent)}
+                  />
+                  {(status.chat.cost_usd ?? chat.cost_usd) != null && (
+                    <span className="chat-total" title="Estimated from reported agent usage">
+                      About {formatChatCost(status.chat.cost_usd ?? chat.cost_usd)} so far
+                    </span>
+                  )}
+                </>
+              )}
+            </header>
+            <ThreadPrimitive.Root className="chat-thread">
+              <div className="chat-log-wrap">
                 <ThreadPrimitive.Viewport
+                  ref={logRef}
                   className="chat-log"
                   role="region"
                   aria-label="Chat messages"
                   tabIndex={0}
                   aria-live="polite"
+                  onScroll={(event) => {
+                    const log = event.currentTarget;
+                    setAwayFromLatest(log.scrollHeight - log.scrollTop - log.clientHeight > 60);
+                  }}
                 >
                   <ThreadPrimitive.LoadEarlier className="btn">
                     Show earlier messages
@@ -938,26 +836,40 @@ export function ChatThread({ read, readOnly = false }: { read: ChatRead; readOnl
                     </Button>
                   )}
                 </ThreadPrimitive.Viewport>
-                {error && (
-                  <p className="chat-error" role="alert">
-                    {error}
-                  </p>
+                {awayFromLatest && (
+                  <Button
+                    className="chat-go-latest"
+                    size="sm"
+                    onClick={() =>
+                      logRef.current?.scrollTo({
+                        top: logRef.current.scrollHeight,
+                        behavior: 'smooth',
+                      })
+                    }
+                  >
+                    Go to latest
+                  </Button>
                 )}
-                {closed ? (
-                  <p className="chat-closed">This epic’s chat is read only.</p>
-                ) : (
-                  <ChatComposer
-                    role={role}
-                    running={stoppable}
-                    pending={pending}
-                    send={send}
-                    stop={stop}
-                  />
-                )}
-              </ThreadPrimitive.Root>
-            </section>
-          </RecordCardsContext.Provider>
-        </LineBlocksContext.Provider>
+              </div>
+              {error && (
+                <p className="chat-error" role="alert">
+                  {error}
+                </p>
+              )}
+              {closed ? (
+                <p className="chat-closed">This epic’s chat is read only.</p>
+              ) : (
+                <ChatComposer
+                  role={role}
+                  running={stoppable}
+                  pending={pending}
+                  send={send}
+                  stop={stop}
+                />
+              )}
+            </ThreadPrimitive.Root>
+          </section>
+        </RecordCardsContext.Provider>
       </StoredMessageContext.Provider>
     </AssistantRuntimeProvider>
   );

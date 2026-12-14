@@ -48,7 +48,8 @@ const agentMessage = (id: string, trigger: unknown, createdAt = '2026-12-12T01:0
   turn_role: undefined as string | undefined,
   turn_trigger_json: JSON.stringify(trigger),
   turn_first_agent_message_id: 'cm_1',
-  turn_ended_at: null,
+  turn_started_at: '2026-12-12T00:59:00Z',
+  turn_ended_at: createdAt,
 });
 
 function show(role: string, messages: ReturnType<typeof agentMessage>[]) {
@@ -83,16 +84,16 @@ afterEach(() => {
 });
 
 it.each(['advisor', 'planner', 'producer'])(
-  'labels %s agent messages with role, agent and model while streaming',
+  'keeps %s role, agent and model in the finished turn line',
   async (role) => {
     show(role, [agentMessage('cm_1', [{ type: 'owner_message', message_id: 'cm_owner' }])]);
     const row = (await screen.findByText('Reply cm_1')).closest('[data-message-id]')!;
-    expect(within(row as HTMLElement).getByText(new RegExp(`^${role}$`, 'i'))).toBeTruthy();
+    expect(within(row as HTMLElement).getByText(new RegExp(`^${role} worked`, 'i'))).toBeTruthy();
     expect(within(row as HTMLElement).getByText('Codex · gpt-6')).toBeTruthy();
   },
 );
 
-it('shows an owner message trigger only on the first agent message of a turn', async () => {
+it('shows an owner message trigger once in the folded turn', async () => {
   const trigger = [{ type: 'owner_message', message_id: 'cm_owner' }];
   show('planner', [
     agentMessage('cm_1', trigger),
@@ -101,7 +102,7 @@ it('shows an owner message trigger only on the first agent message of a turn', a
   await screen.findByText('Reply cm_2');
   expect(screen.getAllByText('Your message')).toHaveLength(1);
   expect(
-    within(document.querySelector('[data-message-id="cm_1"]') as HTMLElement).getByText(
+    within(document.querySelector('[data-message-id="cm_2"]') as HTMLElement).getByText(
       'Your message',
     ),
   ).toBeTruthy();
@@ -137,7 +138,7 @@ it('keeps a planner reply labelled Planner after the chat changes to Producer', 
     },
   ]);
   const row = (await screen.findByText('Reply cm_1')).closest('[data-message-id]')!;
-  expect(within(row as HTMLElement).getByText('Planner')).toBeTruthy();
+  expect(within(row as HTMLElement).getByText(/^Planner worked/)).toBeTruthy();
 });
 
 it('does not move the trigger to a later reply when the page begins mid-turn', async () => {

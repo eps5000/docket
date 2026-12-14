@@ -9,7 +9,7 @@ import { useMemo } from 'react';
  */
 const md = new MarkdownIt({ html: false, linkify: true, breaks: false });
 // Chat replies may contain image syntax, but the chat must not fetch remote content.
-const chatMd = new MarkdownIt({ html: false, linkify: true, breaks: false }).disable('image');
+const chatMd = new MarkdownIt({ html: false, linkify: true, breaks: true }).disable('image');
 
 let hooked = false;
 function purify(html: string): string {

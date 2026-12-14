@@ -145,12 +145,10 @@ test('all seven cards fit the epic chat and source links highlight messages in b
   await expect(page.locator('#chat-message-cm_owner')).toHaveClass(/chat-message-highlight/);
   for (const record of cards) {
     const row = log.locator(`[data-card-kind="${record.kind}"]`);
-    await expect(row).toContainText(record.record_id);
+    await expect(row).toHaveAttribute('data-record-id', record.record_id);
     await expect(row.locator(`a[href="${record.href}"]`)).toBeVisible();
-    await expect(row.getByRole('link', { name: /From your chat message/ })).toHaveAttribute(
-      'href',
-      new RegExp(`message=cm_owner$`),
-    );
+    await expect(row).toHaveAttribute('data-source-message-id', 'cm_owner');
+    await expect(row.getByText(/From your chat message/)).toHaveCount(0);
   }
   const fit = await page.evaluate(() => ({
     width: document.documentElement.scrollWidth,
@@ -403,10 +401,7 @@ test('a scripted planning turn saves spec.md with a card and event linked to the
       `[data-card-kind="document"][data-record-id="${documentCard.record_id}"]`,
     );
     await expect(rendered).toContainText('spec.md');
-    await expect(rendered.getByRole('link', { name: /From your chat message/ })).toHaveAttribute(
-      'href',
-      new RegExp(`message=${messageId}$`),
-    );
+    await expect(rendered).toHaveAttribute('data-source-message-id', messageId);
     const script = [
       "const { DatabaseSync } = require('node:sqlite');",
       "const db = new DatabaseSync('/data/docket.db', { readOnly: true });",

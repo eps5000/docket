@@ -82,6 +82,12 @@ for (const header of ['long', 'short'] as const) {
       turn_model: 'gpt-6',
       turn_trigger_json: JSON.stringify([{ type: 'planning_request' }]),
       turn_first_agent_message_id: 'cm_0',
+      ...(index === 15
+        ? {
+            turn_started_at: '2026-12-12T01:00:00Z',
+            turn_ended_at: '2026-12-12T01:15:00Z',
+          }
+        : {}),
       ref_json: null,
       created_at: new Date(Date.UTC(2026, 11, 12, 1, index)).toISOString(),
     }));
@@ -98,7 +104,7 @@ for (const header of ['long', 'short'] as const) {
     await expect(log).toBeVisible();
     await expect(composer).toBeVisible();
     await expect(log.getByText('Start planning')).toHaveCount(1);
-    await expect(log.getByText('Codex · gpt-6')).toHaveCount(messages.length);
+    await expect(log.getByText('Codex · gpt-6')).toHaveCount(1);
     await expect(page.getByRole('region', { name: 'Across its tickets' })).toHaveCount(0);
     await expect(page.locator('[data-section="epic-header"] [data-epic-headline]')).toBeVisible();
     const fit = await page.evaluate(() => {

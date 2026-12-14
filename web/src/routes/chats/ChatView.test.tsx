@@ -167,7 +167,7 @@ it('shows reported turn tokens and estimated cost, with the chat total in the he
   });
   show();
   await screen.findByText('Costed reply');
-  expect(screen.getByText(/Chat total: est\. \$0\.75/)).toBeTruthy();
+  expect(await screen.findByText(/About est\. \$0\.75 so far/)).toBeTruthy();
   expect(screen.getByText(/150 tokens · est\. \$0\.02/)).toBeTruthy();
 });
 
@@ -188,11 +188,11 @@ it('labels missing turn and chat cost as not reported', async () => {
   });
   show();
   await screen.findByText('Unpriced reply');
-  expect(screen.getByText(/Chat total: cost not reported/)).toBeTruthy();
-  expect(screen.getByText(/Agent · tokens not reported · cost not reported/)).toBeTruthy();
+  expect(screen.queryByText(/About .* so far/)).toBeNull();
+  expect(screen.getByText(/tokens not reported · cost not reported/)).toBeTruthy();
 });
 
-it('shows every record card in the turn with its record and source-message links', async () => {
+it('shows each saved record as a quiet linked line', async () => {
   const cards = [
     { ...card('decision', 'dec_1', 1), href: '/projects/TST/decisions?decision=dec_1' },
     card('question', 'q_1', 2),
@@ -217,28 +217,16 @@ it('shows every record card in the turn with its record and source-message links
   api.decisions.mockResolvedValue({ items: [], next_cursor: null });
   show();
   await screen.findByText('I recorded these.');
-  const labels = [
-    'Decision',
-    'Question',
-    'Planning form',
-    'Owner step',
-    'Document',
-    'Ticket',
-    'Link',
-  ];
   for (const [index, record] of cards.entries()) {
     const row = document.querySelector(`[data-record-id="${record.record_id}"]`);
     expect(row?.getAttribute('data-card-kind')).toBe(record.kind);
-    expect(row?.textContent).toContain(labels[index]);
     expect(row?.textContent).toContain(record.title);
-    expect(row?.textContent).toContain(record.record_id);
+    expect(row?.classList.contains('chat-record-open')).toBe(index === 1 || index === 2);
     const recordLink = screen.getByRole('link', { name: record.title });
     expect(recordLink.getAttribute('href')).toBe(record.href);
     fireEvent.click(recordLink);
     expect(screen.getByTestId('current-location').textContent).toBe(record.href);
-    expect(row?.querySelector<HTMLAnchorElement>('a[href*="message=cm_1"]')?.textContent).toMatch(
-      /From your chat message/,
-    );
+    expect(row?.textContent).not.toContain('From your chat message');
   }
 });
 
@@ -985,8 +973,8 @@ it('shows idle, replying, waiting with reset, and runner off without hiding mess
     next_before: null,
   });
   const client = show();
-  expect(await screen.findByText('Idle')).toBeTruthy();
-  expect(screen.getByText('Kept reply')).toBeTruthy();
+  expect(await screen.findByText('Kept reply')).toBeTruthy();
+  expect(screen.queryByText('Idle')).toBeNull();
   api.status.mockResolvedValue({
     chat: { ...chat, status: 'running' },
     unread_count: 0,
@@ -994,7 +982,7 @@ it('shows idle, replying, waiting with reset, and runner off without hiding mess
     default_agent: null,
   });
   await client.invalidateQueries({ queryKey: queryKeys.chat(chat.id) });
-  expect(await screen.findByText('Planner is replying')).toBeTruthy();
+  expect(await screen.findByText(/Planner is working/)).toBeTruthy();
   api.status.mockResolvedValue({
     chat: {
       ...chat,
@@ -1014,7 +1002,7 @@ it('shows idle, replying, waiting with reset, and runner off without hiding mess
     default_agent: null,
   });
   await client.invalidateQueries({ queryKey: queryKeys.chat(chat.id) });
-  expect(await screen.findByText('Runner not running')).toBeTruthy();
+  expect(await screen.findByText("This chat can't run right now")).toBeTruthy();
   expect(screen.getByText(/Your messages are kept/)).toBeTruthy();
   expect(screen.getByText('Kept reply')).toBeTruthy();
 });
@@ -1085,7 +1073,7 @@ it('picks an agent before the first message and sends it with the empty chat ver
   });
   show();
   const picker = await screen.findByRole<HTMLSelectElement>('combobox', {
-    name: 'Start this chat on',
+    name: 'Runs on',
   });
   fireEvent.change(picker, { target: { value: 'claude' } });
   fireEvent.change(screen.getByRole('textbox', { name: 'Message the planner' }), {
@@ -1246,7 +1234,8 @@ it('refreshes status on chat.updated without a recurring status poll', async () 
       default_agent: null,
     });
   const client = show();
-  expect(await screen.findByText('Idle')).toBeTruthy();
+  expect(await screen.findByText('Chat with the planner')).toBeTruthy();
+  expect(screen.queryByText("This chat can't run right now")).toBeNull();
   expect(
     (
       client.getQueryCache().find({ queryKey: queryKeys.chatStatus(chat.id) })?.options as {
@@ -1258,7 +1247,7 @@ it('refreshes status on chat.updated without a recurring status poll', async () 
     client,
     JSON.stringify({ type: 'chat.updated', objects: [{ kind: 'chat', id: chat.id }] }),
   );
-  expect(await screen.findByText('Runner not running')).toBeTruthy();
+  expect(await screen.findByText("This chat can't run right now")).toBeTruthy();
   expect(api.status).toHaveBeenCalledTimes(2);
 });
 
@@ -1283,6 +1272,8 @@ it('refreshes once when a runner heartbeat expires without another event', async
     });
   show();
   expect(await screen.findByText('Waiting to reply')).toBeTruthy();
-  expect(await screen.findByText('Runner not running', {}, { timeout: 3000 })).toBeTruthy();
+  expect(
+    await screen.findByText("This chat can't run right now", {}, { timeout: 3000 }),
+  ).toBeTruthy();
   expect(api.status).toHaveBeenCalledTimes(2);
 });

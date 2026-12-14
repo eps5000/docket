@@ -1,4 +1,5 @@
 import { Link } from 'react-router';
+import { useEffect, useState } from 'react';
 import { Button } from '../../components/kit';
 
 type Status = {
@@ -28,16 +29,33 @@ export function ChatStatus({
   runnerRunning,
   onRetry,
   retryDisabled = false,
+  startedAt,
+  latestTool,
 }: {
   chat: Status;
   role: string;
   runnerRunning: boolean;
   onRetry?: () => void;
   retryDisabled?: boolean;
+  startedAt?: string | null;
+  latestTool?: string | null;
 }) {
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => {
+    if (chat.status !== 'running' || !startedAt) return;
+    const timer = window.setInterval(() => setNow(Date.now()), 1_000);
+    return () => window.clearInterval(timer);
+  }, [chat.status, startedAt]);
+  const elapsed = startedAt ? Math.max(0, Math.floor((now - Date.parse(startedAt)) / 1_000)) : null;
+  const duration =
+    elapsed != null && Number.isFinite(elapsed)
+      ? elapsed >= 60
+        ? `${Math.floor(elapsed / 60)} min ${elapsed % 60} s`
+        : `${elapsed} s`
+      : null;
   const status =
     chat.status === 'running'
-      ? `${role[0]!.toUpperCase()}${role.slice(1)} is replying`
+      ? `${role[0]!.toUpperCase()}${role.slice(1)} is working${latestTool ? `: ${latestTool}` : ''}${duration ? ` · ${duration}` : ''}`
       : chat.status === 'waiting'
         ? waitText(chat.wait_reason)
         : chat.status === 'interrupted'
@@ -46,15 +64,17 @@ export function ChatStatus({
             ? chat.wait_reason || 'Agent could not complete the turn.'
             : chat.status === 'queued'
               ? 'Waiting to reply'
-              : 'Idle';
+              : null;
   return (
     <>
-      <p
-        className={`chat-status${chat.status === 'failed' ? ' chat-status-failed' : ''}`}
-        aria-live="polite"
-      >
-        {status}
-      </p>
+      {status && (
+        <p
+          className={`chat-status${chat.status === 'failed' ? ' chat-status-failed' : ''}`}
+          aria-live="polite"
+        >
+          {status}
+        </p>
+      )}
       {chat.status === 'failed' && chat.retry_turn_id && onRetry && (
         <Button size="sm" disabled={retryDisabled} onClick={onRetry}>
           Retry with selected agent
@@ -65,7 +85,7 @@ export function ChatStatus({
       )}
       {!runnerRunning && (
         <div className="chat-runner-banner" role="status">
-          <strong>Runner not running</strong>
+          <strong>This chat can't run right now</strong>
           <span>
             Chats need the Docket runner on this PC. Your messages are kept and run when it starts.
           </span>

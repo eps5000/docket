@@ -62,6 +62,46 @@
   color: var(--ink-2);
   font-size: 13px;
 }
+.tl .advisor-panel {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.tl .advisor-panel #advisor-chat-pane {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+.tl .advisor-panel .advisor-tabs {
+  margin: 10px 0 12px;
+}
+.tl .advisor-panel .chat-view {
+  height: 100%;
+  min-height: 0;
+  grid-template-rows: auto minmax(0, 1fr);
+}
+.tl .advisor-panel .chat-heading {
+  display: grid;
+  gap: 8px;
+}
+.tl .advisor-panel .chat-heading h2 {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.tl .advisor-panel .chat-agent-picker {
+  margin-left: 0;
+}
+.tl .advisor-panel .chat-log {
+  padding: 14px 12px 16px;
+  font-size: 13.5px;
+}
+.tl .advisor-panel .chat-message-user .chat-owner-text {
+  max-width: 90%;
+}
 .tl .advisor-panel .chat-log {
   min-height: 220px;
   max-height: min(45vh, 420px);
