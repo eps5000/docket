@@ -1,0 +1,109 @@
+/**
+ * Opening the questions window (DKT-306). The shell shows it
+ * (`QuestionWindowHost`), not the row or banner with the *Answer* button:
+ * that row disappears as soon as its own question is answered, and the window
+ * must stay open for the rest.
+ */
+import { useSyncExternalStore } from 'react';
+import type { QuestionSet } from '@docket/shared';
+import { apiClient } from '../../app/queryClient';
+
+/** Waiting longer than this for the questions is worse than opening today's dialog. */
+const READ_LIMIT_MS = 5000;
+
+/**
+ * The questions of the item's epic, also `openOn` when it is answered already.
+ * Null when they can't be read: several questions are switched off, or Docket
+ * can't be reached.
+ */
+export async function readQuestionSet(
+  itemId: string,
+  openOn?: string,
+): Promise<QuestionSet | null> {
+  const limit = new AbortController();
+  const timer = setTimeout(() => limit.abort(), READ_LIMIT_MS);
+  try {
+    const { set } = await apiClient['questions.set'](
+      { params: { id: itemId }, query: openOn ? { open: openOn } : {} },
+      { signal: limit.signal },
+    );
+    return set ?? null;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * Whether this set needs the window. One question keeps today's dialog, except
+ * a rule, which always has its own step (none can be asked before DKT-647).
+ */
+export const showsWindow = (set: QuestionSet): boolean =>
+  set.can.several && (set.questions.length > 1 || set.questions[0]?.kind === 'rule');
+
+interface OpenWindow {
+  /** Another one for each window, so each starts fresh. */
+  key: number;
+  set: QuestionSet;
+  /** Open on this question; without it, on the first that needs an answer. */
+  openOn?: string;
+}
+
+let open: OpenWindow | null = null;
+let windows = 0;
+const listeners = new Set<() => void>();
+const setOpen = (next: OpenWindow | null) => {
+  open = next;
+  for (const listener of listeners) listener();
+};
+
+/** Opens the window. One that is open stays as it is, with what is typed in it. */
+export const openQuestionWindow = (set: QuestionSet, openOn?: string): void => {
+  if (!open) setOpen({ key: ++windows, set, openOn });
+};
+export const closeQuestionWindow = (): void => setOpen(null);
+
+/** From pressing *Answer* until the window opens, or until today's dialog closes. */
+export interface Opening {
+  /** False once another button was pressed: what was read is thrown away. */
+  isCurrent: () => boolean;
+  /** Today's dialog shows. Nothing replaces it, so nothing typed in it is lost. */
+  showed: () => void;
+  end: () => void;
+}
+
+let opening: { cancel: () => void; shows: boolean } | null = null;
+
+/**
+ * One opening at a time, for every *Answer* button of the page: the last one
+ * pressed wins, and `cancel` tells the one before it. Null while a window or a
+ * dialog is open.
+ */
+export function startOpening(cancel: () => void): Opening | null {
+  if (open || opening?.shows) return null;
+  const before = opening;
+  const mine = { cancel, shows: false };
+  opening = mine;
+  before?.cancel();
+  return {
+    isCurrent: () => opening === mine,
+    showed: () => {
+      mine.shows = true;
+    },
+    end: () => {
+      if (opening === mine) opening = null;
+    },
+  };
+}
+
+export function useQuestionWindow(): OpenWindow | null {
+  return useSyncExternalStore(
+    (listener) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    () => open,
+    () => null,
+  );
+}

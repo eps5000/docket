@@ -1,0 +1,340 @@
+import { useEffect, useId, useReducer, useRef, useState, type MouseEvent } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
+import type { QuestionEntryItem, QuestionSet } from '@docket/shared';
+import { Button, Dialog } from '../../components/kit';
+import { apiClient } from '../../app/queryClient';
+import { isConflict, queryKeys } from '../../lib/api';
+import { showErrorToast, showToast, toasts, undoMutation, withWarnings } from '../../lib/undo';
+import { MISSING_TEXT } from '../shared/QuestionFields';
+import { AnswerLater } from './AnswerLater';
+import { Discuss } from './Discuss';
+import { LastPage } from './LastPage';
+import { QuestionList } from './QuestionList';
+import { QuestionStep, type StepError } from './QuestionStep';
+import { StepPanelSlot } from './StepPanel';
+import { readQuestionSet } from './openQuestions';
+import { initialDraft, stepAnswer } from './stepDraft';
+import { openEntries, openWindow, windowReducer } from './windowState';
+import './questions.css';
+
+type Saved = { mutation_id: string; warnings?: string[]; set: QuestionSet };
+
+const OFFLINE: StepError = {
+  title: 'Docket can’t be reached, so this answer isn’t saved',
+  text: 'What you picked and wrote is still here. Try again in a moment.',
+};
+const CHANGED: StepError = {
+  title: 'This question changed after you opened it, so your answer isn’t saved',
+  text: 'This is the question as it is now. Please choose again. What you wrote is still here.',
+};
+
+/** The second press of a double click must not answer or skip the next question too. */
+const isRepeat = (event: MouseEvent) => event.detail > 1;
+
+/**
+ * Every open question of an epic in one window, one at a time (DKT-306,
+ * UI_SPEC §6.3). Each answer is saved by itself, so closing the window loses
+ * none that was saved.
+ */
+export function QuestionWindow({
+  set: initialSet,
+  openOn,
+  onClose,
+}: {
+  set: QuestionSet;
+  openOn?: string;
+  onClose: () => void;
+}) {
+  const queryClient = useQueryClient();
+  const formId = useId();
+  const [state, dispatch] = useReducer(windowReducer, { set: initialSet, openOn }, openWindow);
+  const [openedAt] = useState(() => Date.now());
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<(StepError & { id: string }) | null>(null);
+  const [editingGrant, setEditingGrant] = useState<string | null>(null);
+  const [panel, setPanel] = useState<HTMLElement | null>(null);
+  const inFlight = useRef(false);
+  const closed = useRef(false);
+  const sent = useRef(0);
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const pageRef = useRef<HTMLDivElement>(null);
+
+  const { set, entries, current, skipped } = state;
+  const index = entries.findIndex((e) => e.question.id === current);
+  const question = entries[index]?.question ?? null;
+  const one = entries.length === 1;
+  const needed = entries.filter((e) => !e.wait && !e.question.closed);
+  const answered = entries.filter((e) => e.question.answer && !e.question.closed).length;
+  const left = openEntries(state);
+
+  // Each step starts at its question: a screen reader says it and the keyboard goes on from it.
+  const latestQuestion = useRef(current);
+  useEffect(() => {
+    latestQuestion.current = current;
+    headingRef.current?.focus({ preventScroll: true });
+    if (pageRef.current) pageRef.current.scrollTop = 0;
+  }, [current, state.visit]);
+  // What went wrong stands above the question.
+  useEffect(() => {
+    if (error && pageRef.current) pageRef.current.scrollTop = 0;
+  }, [error]);
+  useEffect(() => {
+    closed.current = false;
+    return () => {
+      closed.current = true;
+    };
+  }, []);
+
+  const close = () => {
+    // A save that is still on its way says itself how it ended.
+    if (!inFlight.current) {
+      if (sent.current > 0) showToast('Your answers are saved.');
+      else if (left.length > 0) showToast('Nothing was sent.');
+    }
+    onClose();
+  };
+
+  const refresh = (itemId: string) =>
+    Promise.all(
+      [
+        queryKeys.item(itemId),
+        queryKeys.item(set.item_id),
+        queryKeys.family('needsYou'),
+        queryKeys.bootstrap(),
+      ].map((queryKey) => queryClient.invalidateQueries({ queryKey })),
+    );
+
+  const undo = async (mutationId: string, id: string) => {
+    if (!(await undoMutation(mutationId))) return;
+    sent.current = Math.max(0, sent.current - 1);
+    if (closed.current) return;
+    const now = await readQuestionSet(set.item_id, id);
+    if (now) dispatch({ type: 'set', set: now, about: id });
+    // The toast took the focus with it; without one in the window, Esc and Tab do nothing.
+    if (document.activeElement === document.body) headingRef.current?.focus();
+  };
+
+  /** An older version, or no longer open: show the question as it is now. */
+  const showAsItIsNow = async (before: QuestionEntryItem, refusal: string) => {
+    const now = await readQuestionSet(set.item_id, before.id);
+    const after = now?.questions.find((q) => q.id === before.id);
+    if (!now || !after || after.version === before.version) {
+      setError({ id: before.id, title: refusal });
+      return;
+    }
+    dispatch({ type: 'set', set: now, about: before.id });
+    // Start at the question again: the button that had the focus may be gone.
+    dispatch({ type: 'go', to: before.id });
+    if (after.can.answer) setError({ id: before.id, ...CHANGED });
+  };
+
+  /** Run one save about `about`. What fails stays on screen, with what was picked and written. */
+  const run = async (
+    about: QuestionEntryItem,
+    save: () => Promise<Saved>,
+    success: string,
+    counts = false,
+  ) => {
+    if (inFlight.current) return;
+    inFlight.current = true;
+    setSaving(true);
+    setError(null);
+    try {
+      const result = await save();
+      if (counts) sent.current += 1;
+      toasts.show(withWarnings(success, result.warnings), {
+        onUndo: () => void undo(result.mutation_id, about.id),
+      });
+      if (closed.current) return;
+      if (one) onClose();
+      else dispatch({ type: 'done', set: result.set, about: about.id });
+    } catch (err) {
+      if (closed.current || latestQuestion.current !== about.id) {
+        if (err instanceof TypeError) showToast(`${OFFLINE.title}.`, { tone: 'error' });
+        else showErrorToast(err, 'Couldn’t save your answer. Try again.');
+        return;
+      }
+      // `fetch` throws a TypeError when there is no reply at all.
+      if (err instanceof TypeError) setError({ id: about.id, ...OFFLINE });
+      else if (isConflict(err)) await showAsItIsNow(about, err.message);
+      else
+        setError({
+          id: about.id,
+          title: err instanceof Error && err.message ? err.message : 'Couldn’t save. Try again.',
+        });
+    } finally {
+      inFlight.current = false;
+      setSaving(false);
+      void refresh(about.item_id);
+    }
+  };
+
+  const draft = question && (state.drafts[question.id] ?? initialDraft(question));
+  const save = () => {
+    if (!question || !draft || inFlight.current) return;
+    const answer = stepAnswer(question, draft);
+    if ('missing' in answer) {
+      showToast(
+        answer.missing === 'choice'
+          ? 'Pick one of the choices first.'
+          : MISSING_TEXT[answer.missing],
+      );
+      if (answer.missing === 'grant') setEditingGrant(question.id);
+      else
+        pageRef.current
+          ?.querySelector<HTMLElement>(
+            answer.missing === 'choice' ? 'input[type="radio"]' : 'textarea',
+          )
+          ?.focus();
+      return;
+    }
+    void run(
+      question,
+      () =>
+        apiClient['questions.answer']({
+          params: { id: question.id },
+          body: { expected_version: question.version, ...answer.body },
+        }),
+      one ? 'Answer sent.' : 'Answer saved.',
+      true,
+    );
+  };
+
+  const go = (to: string | null) => dispatch({ type: 'go', to });
+  const next = () => dispatch({ type: 'next' });
+  const position = question ? `Question ${index + 1} of ${entries.length}` : 'Your answers';
+  const asks = !!question?.can.answer;
+  /** It is answered or withdrawn, so there is nothing to skip. */
+  const settled = !!question && (!!question.answer || !!question.closed);
+
+  const footer = (
+    <>
+      {!one && question && answered > 0 && (
+        <p className="qw-saved">
+          {answered === 1
+            ? '1 answer saved. The agent gets it when you finish.'
+            : `${answered} answers saved. The agent gets them when you finish.`}
+        </p>
+      )}
+      {!one && (
+        <Button
+          disabled={index === 0}
+          onClick={() => go(entries[(question ? index : entries.length) - 1]!.question.id)}
+        >
+          Back
+        </Button>
+      )}
+      {question?.can.discuss && (
+        <Discuss
+          key={`discuss-${question.id}`}
+          request={{ kind: 'question', id: question.id, version: question.version }}
+          onDone={(now) =>
+            one ? onClose() : dispatch({ type: 'done', set: now, about: question.id })
+          }
+        />
+      )}
+      {question?.can.later && (
+        <AnswerLater
+          key={`later-${question.id}`}
+          question={question}
+          tickets={set.tickets}
+          onPick={(ticketId) =>
+            void run(
+              question,
+              () =>
+                apiClient['questions.later']({
+                  params: { id: question.id },
+                  body: { expected_version: question.version, ticket_id: ticketId },
+                }),
+              `Docket asks you again when ${ticketId} is next.`,
+            )
+          }
+        />
+      )}
+      <span className="qw-space" />
+      {!question && <Button onClick={close}>Close</Button>}
+      {question && one && <Button onClick={close}>{asks ? 'Cancel' : 'Close'}</Button>}
+      {question && !one && (
+        <Button
+          variant={asks ? 'default' : 'primary'}
+          onClick={(event) => {
+            if (isRepeat(event)) return;
+            if (settled) next();
+            else dispatch({ type: 'skip' });
+          }}
+        >
+          {settled ? 'Next question' : 'Skip for now'}
+        </Button>
+      )}
+      {asks && (
+        <Button
+          variant="primary"
+          type="submit"
+          form={formId}
+          aria-disabled={saving || undefined}
+          onClick={(event) => {
+            if (isRepeat(event)) event.preventDefault();
+          }}
+        >
+          {question?.answer ? 'Change my answer' : one ? 'Send answer' : 'Save and next'}
+        </Button>
+      )}
+    </>
+  );
+
+  return (
+    <StepPanelSlot value={panel}>
+      <Dialog
+        title={`${one ? 'Question' : 'Questions'} on ${set.item_id} ${set.title}`}
+        onClose={close}
+        className={one ? 'qw one' : 'qw'}
+        initialFocus={() => headingRef.current}
+        footer={footer}
+      >
+        {!one && (
+          <p className="qw-progress">
+            {position}
+            {needed.length > 0 &&
+              ` · ${needed.filter((e) => e.question.answer).length} of ${needed.length} needed now answered`}
+          </p>
+        )}
+        <div className="qw-main">
+          {!one && <QuestionList entries={entries} current={current} skipped={skipped} onGo={go} />}
+          <div
+            className="qw-page"
+            ref={pageRef}
+            role="region"
+            aria-label={question ? 'Question' : 'Your answers'}
+            tabIndex={0}
+          >
+            {question && draft ? (
+              <QuestionStep
+                key={question.id}
+                question={question}
+                draft={draft}
+                onDraft={(value) => dispatch({ type: 'draft', id: question.id, draft: value })}
+                error={error?.id === question.id ? error : null}
+                change={null}
+                onNext={next}
+                openedAt={openedAt}
+                formId={formId}
+                onSubmit={save}
+                editingGrant={editingGrant === question.id}
+                onEditingGrant={(editing) => setEditingGrant(editing ? question.id : null)}
+                headingRef={headingRef}
+                panelRef={setPanel}
+              />
+            ) : (
+              <LastPage left={left.length} headingRef={headingRef} />
+            )}
+          </div>
+        </div>
+        {!one && (
+          <span className="sr" role="status" aria-live="polite">
+            {position}
+          </span>
+        )}
+      </Dialog>
+    </StepPanelSlot>
+  );
+}
