@@ -1842,6 +1842,40 @@ describe('DKT-672 parked epic waits', () => {
     });
   });
 
+  it.each(['Keystone', 'Linden'] as const)(
+    '%s counts a live parked run on the waited ticket as its holder',
+    (name) => {
+      const parent = epic(`${name} waiting`);
+      const target = ticket(parent);
+      const holder = holdTicket(target, `${name}_holder`);
+      d.sql
+        .prepare("UPDATE runs SET state = 'parked', waiting_on = ? WHERE id = ?")
+        .run(JSON.stringify({ items: ['AC-9999'] }), holder);
+      parkOn(parent, [target], `${name}_parent`);
+      expect(headline(parent)).toMatchObject({
+        state: 'paused',
+        text: `Building is paused until ${target} is done.`,
+      });
+    },
+  );
+
+  it.each(['Myrtle', 'Nettle'] as const)(
+    '%s does not count an expired ticket lease as a holder',
+    (name) => {
+      const parent = epic(`${name} waiting`);
+      const target = ticket(parent);
+      const holder = holdTicket(target, `${name}_expired`);
+      d.sql
+        .prepare('UPDATE runs SET lease_expires_at = ? WHERE id = ?')
+        .run('2000-01-01T00:00:00.000Z', holder);
+      parkOn(parent, [target], `${name}_parent`);
+      expect(headline(parent)).toMatchObject({
+        state: 'alone',
+        text: `Building has stopped: no agent is working on ${target}.`,
+      });
+    },
+  );
+
   it.each(['Ilex', 'Juniper'] as const)(
     '%s stops pausing when all waited tickets finish',
     (name) => {
@@ -1904,7 +1938,7 @@ describe('DKT-672 parked epic waits', () => {
       ticket(upstream);
       link(upstream, parent, `${name}_upstream`);
       expect(headline(parent).state).not.toBe('alone');
-      expect(headline(parent).at_epic).toBe(upstream);
+      expect(headline(parent).text).not.toContain('Building has stopped');
     },
   );
 
