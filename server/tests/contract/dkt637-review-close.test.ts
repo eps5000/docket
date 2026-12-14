@@ -568,6 +568,258 @@ it('does not treat an approval recorded before the last Build close as final acc
   ).toBe(false);
 });
 
+it.each(['Implementation', 'Bug'] as const)(
+  'keeps a grandfathered Review epic in Review when a %s is added during its open packet',
+  async (type) => {
+    const { epic, runId } = await releaseFixture();
+    const review = expectOk(
+      await h.call('declare_human_review', {
+        id: epic,
+        items: ['Review integrated release'],
+        run_id: runId,
+      }),
+    ).structured.human_review as { id: string }[];
+    expectOk(
+      await h.call('set_checks', {
+        id: epic,
+        run_id: runId,
+        checks: [{ text: 'Disposable journey', state: 'pass', evidence: 'Passed in container.' }],
+      }),
+    );
+    expectOk(
+      await h.call('submit_packet', {
+        id: epic,
+        run_id: runId,
+        estimate: '5 min',
+        built_from_commit: 'a'.repeat(40),
+        how: ['Verify target: docket-dev http://127.0.0.1:7421 version test.'],
+        checked: [],
+      }),
+    );
+    expect(storedStatus(epic)).toBe('review');
+    const now = h.server.runtime.clock().toISOString();
+    sql()
+      .prepare(
+        "INSERT INTO items (id,project_key,type,title,status,priority,version,epic_id,created_at,updated_at) VALUES (?,'RCP',?,'New work','planning',2,1,?,?,?)",
+      )
+      .run(`RCP-new-${type}`, type, epic, now, now);
+    reconcile(epic);
+    expect(storedStatus(epic)).toBe('review');
+    const owner = await ownerApi();
+    expect(
+      (
+        await owner(`/api/review/${epic}/decisions`, {
+          round: 1,
+          verdicts: [{ hr_item_id: review[0]!.id, kind: 'approve' }],
+        })
+      ).status,
+    ).toBe(200);
+    reconcile(epic);
+    expect(storedStatus(epic)).toBe('review');
+  },
+);
+
+it('calls an open packet outdated after later Build completion, then follows a fresh-round path', async () => {
+  const { epic, ticket, runId } = await releaseFixture();
+  expectOk(
+    await h.call('declare_human_review', {
+      id: epic,
+      items: ['Review the final Build'],
+      run_id: runId,
+    }),
+  );
+  expectOk(
+    await h.call('set_checks', {
+      id: epic,
+      run_id: runId,
+      checks: [{ text: 'Disposable journey', state: 'pass', evidence: 'Passed in container.' }],
+    }),
+  );
+  const packet = expectOk(
+    await h.call('submit_packet', {
+      id: epic,
+      run_id: runId,
+      estimate: '5 min',
+      built_from_commit: 'a'.repeat(40),
+      how: ['Verify target: docket-dev http://127.0.0.1:7421 version test.'],
+      checked: [],
+    }),
+  ).structured.packet as { packet_id: string };
+  h.server.clock.advance(1_000);
+  sql()
+    .prepare('UPDATE items SET closed_at = ? WHERE id = ?')
+    .run(h.server.clock.now().toISOString(), ticket);
+  reconcile(epic);
+  const page = await h.server.request(`/api/review/${epic}`);
+  expect(page.status).toBe(200);
+  expect((await page.json()).packet.stale).toBe(true);
+  expect(state(epic).next_action).toMatch(/round 1.*out of date.*withdraw.*new/i);
+  const refused = await h.call('submit_packet', {
+    id: epic,
+    run_id: runId,
+    estimate: '5 min',
+    built_from_commit: 'b'.repeat(40),
+    how: ['Verify target: docket-dev http://127.0.0.1:7421 version test.'],
+    checked: [],
+  });
+  expect(refused.content.find((part) => part.type === 'text')?.text).toMatch(
+    /round 1.*out of date.*withdraw.*new/i,
+  );
+  const owner = await ownerApi();
+  expect((await owner(`/api/review/${epic}/refresh`, { packet_id: packet.packet_id })).status).toBe(
+    200,
+  );
+  expectOk(
+    await h.call('submit_packet', {
+      id: epic,
+      run_id: runId,
+      estimate: '5 min',
+      built_from_commit: 'b'.repeat(40),
+      how: ['Verify target: docket-dev http://127.0.0.1:7421 version test.'],
+      checked: [],
+    }),
+  );
+});
+
+it('resubmits deferred review items after later Build completion without redeclaring them', async () => {
+  const { epic, ticket, runId } = await releaseFixture();
+  const review = expectOk(
+    await h.call('declare_human_review', {
+      id: epic,
+      items: ['Review the final Build'],
+      run_id: runId,
+    }),
+  ).structured.human_review as { id: string }[];
+  expectOk(
+    await h.call('set_checks', {
+      id: epic,
+      run_id: runId,
+      checks: [{ text: 'Disposable journey', state: 'pass', evidence: 'Passed in container.' }],
+    }),
+  );
+  expectOk(
+    await h.call('submit_packet', {
+      id: epic,
+      run_id: runId,
+      estimate: '5 min',
+      built_from_commit: 'a'.repeat(40),
+      how: ['Verify target: docket-dev http://127.0.0.1:7421 version test.'],
+      checked: [],
+    }),
+  );
+  const owner = await ownerApi();
+  expect(
+    (
+      await owner(`/api/review/${epic}/decisions`, {
+        round: 1,
+        verdicts: [{ hr_item_id: review[0]!.id, kind: 'defer' }],
+      })
+    ).status,
+  ).toBe(200);
+  h.server.clock.advance(1_000);
+  sql()
+    .prepare('UPDATE items SET closed_at = ? WHERE id = ?')
+    .run(h.server.clock.now().toISOString(), ticket);
+  reconcile(epic);
+  expect(state(epic).next_action).toMatch(/deferred.*new review packet/i);
+  expectOk(
+    await h.call('submit_packet', {
+      id: epic,
+      run_id: runId,
+      estimate: '5 min',
+      built_from_commit: 'b'.repeat(40),
+      how: ['Verify target: docket-dev http://127.0.0.1:7421 version test.'],
+      checked: [],
+    }),
+  );
+  expect(sql().prepare('SELECT state FROM hr_items WHERE id = ?').get(review[0]!.id)).toMatchObject(
+    { state: 'ready' },
+  );
+});
+
+it('never reopens a Done epic for a child completed afterward', async () => {
+  const { epic, ticket, runId } = await releaseFixture();
+  const review = expectOk(
+    await h.call('declare_human_review', {
+      id: epic,
+      items: ['Review final Build'],
+      run_id: runId,
+    }),
+  ).structured.human_review as { id: string }[];
+  expectOk(
+    await h.call('set_checks', {
+      id: epic,
+      run_id: runId,
+      checks: [{ text: 'Disposable journey', state: 'pass', evidence: 'Passed in container.' }],
+    }),
+  );
+  expectOk(
+    await h.call('submit_packet', {
+      id: epic,
+      run_id: runId,
+      estimate: '5 min',
+      built_from_commit: 'a'.repeat(40),
+      how: ['Verify target: docket-dev http://127.0.0.1:7421 version test.'],
+      checked: [],
+    }),
+  );
+  const owner = await ownerApi();
+  expect(
+    (
+      await owner(`/api/review/${epic}/decisions`, {
+        round: 1,
+        verdicts: [{ hr_item_id: review[0]!.id, kind: 'approve' }],
+      })
+    ).status,
+  ).toBe(200);
+  reconcile(epic);
+  expect(storedStatus(epic)).toBe('done');
+  h.server.clock.advance(1_000);
+  sql()
+    .prepare('UPDATE items SET closed_at = ? WHERE id = ?')
+    .run(h.server.clock.now().toISOString(), ticket);
+  reconcile(epic);
+  expect(storedStatus(epic)).toBe('done');
+  expect(state(epic).status).toBe('done');
+  expect(
+    computeFacts(h.server.runtime.db, epic, h.server.runtime.clock().toISOString(), {
+      config: h.server.runtime.config,
+    }).review_bug_closed_since_packet,
+  ).toBe(false);
+  const needs = await h.server.request('/api/needs-you?scope=all');
+  expect(JSON.stringify(await needs.json())).not.toContain(epic);
+  const refused = await h.call('submit_packet', {
+    id: epic,
+    run_id: runId,
+    estimate: '5 min',
+    built_from_commit: 'b'.repeat(40),
+    how: ['Verify target: docket-dev http://127.0.0.1:7421 version test.'],
+    checked: [],
+  });
+  expect(refused.structuredContent).toMatchObject({ code: 'validation' });
+  expect(refused.content.find((part) => part.type === 'text')?.text).toMatch(/already done/i);
+});
+
+it('names the owner and exact question when that is the only remaining release hold', async () => {
+  const { epic, runId } = await releaseFixture();
+  const now = h.server.runtime.clock().toISOString();
+  sql()
+    .prepare(
+      'INSERT INTO questions (id,item_id,text,asked_by,created_at,updated_at) VALUES (?,?,?,?,?,?)',
+    )
+    .run('q_dkt637_only', epic, 'Which review path should we use?', 'producer', now, now);
+  expectOk(
+    await h.call('set_checks', {
+      id: epic,
+      run_id: runId,
+      checks: [{ text: 'Disposable journey', state: 'pass', evidence: 'Passed in container.' }],
+    }),
+  );
+  const next = state(epic);
+  expect(next.next_owner).toBe('owner');
+  expect(next.next_action).toContain('Which review path should we use?');
+});
+
 it('needs every pass evidenced and a no-review pass after the last Build ticket', async () => {
   const { epic, ticket, runId } = await releaseFixture();
   expectOk(

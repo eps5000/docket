@@ -34,4 +34,8 @@ it('states the complete closing rule and drops retired production verification d
   expect(decision).toContain(
     'No open ticket, Bug, work step, owner question, or undecided review item',
   );
+  expect(spec).toContain('packet sent after the last Build ticket closed');
+  expect(mcp).toContain('packet sent after the last Build ticket finished');
+  expect(mcp).not.toContain('still requires `smoke_passed`');
+  expect(mcp).not.toContain('epic is completed and not pinned');
 });
