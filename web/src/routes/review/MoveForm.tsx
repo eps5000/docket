@@ -1,5 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
+import { useEffect, useState } from 'react';
 import { apiClient } from '../../app/queryClient';
+import { CommandPalette, StatusChip, type PaletteGroup } from '../../components/kit';
 import type { Draft } from './decision';
 
 /** The two questions for an owner move, shared by current and earlier rounds. */
@@ -16,6 +18,13 @@ export function MoveForm({
   sourceId: string;
   prefix: string;
 }) {
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [query, setQuery] = useState('');
+  const [term, setTerm] = useState('');
+  useEffect(() => {
+    const timeout = setTimeout(() => setTerm(query.trim()), 150);
+    return () => clearTimeout(timeout);
+  }, [query]);
   const existing = draft.destinationMode === 'existing';
   const destinationId = draft.destinationId.trim().toUpperCase();
   const lookup = useQuery({
@@ -27,6 +36,39 @@ export function MoveForm({
   const target = lookup.data?.item;
   const allowed = !!target && target.project === project && target.id !== sourceId;
   const choices = allowed ? target.checklist.human_review : [];
+  const search = useQuery({
+    queryKey: ['review-move-search', project, term],
+    queryFn: () => apiClient['search.get']({ query: { q: term, project } }),
+    enabled: pickerOpen && term.length > 0,
+    retry: false,
+  });
+  const results = (search.data?.items ?? []).filter(
+    (item) =>
+      item.id !== sourceId &&
+      item.type !== 'Release' &&
+      !item.archived &&
+      item.status !== 'canceled' &&
+      (item.status !== 'done' || (item.review_item_count ?? 0) > 0),
+  );
+  const groups: PaletteGroup[] = [
+    {
+      label: `Tickets and epics in ${project}`,
+      options: results.map((item) => ({
+        key: item.id,
+        label: (
+          <>
+            <span className="mono">{item.id}</span> · {item.title}
+          </>
+        ),
+        meta: <StatusChip status={item.status} />,
+        onSelect: () => onChange({ destinationId: item.id, coveredByHrId: '' }),
+      })),
+    },
+  ];
+  const destinationError =
+    lookup.isError ||
+    (target && !allowed) ||
+    (allowed && target.status === 'done' && !draft.coveredByHrId);
   return (
     <div className="verdict-more" data-move-form="">
       <label className="f" htmlFor={`${prefix}-reason`}>
@@ -67,26 +109,51 @@ export function MoveForm({
       </fieldset>
       {existing && (
         <>
-          <label className="f" htmlFor={`${prefix}-item`}>
-            Ticket or epic ID
-          </label>
-          <input
-            id={`${prefix}-item`}
-            className="input"
-            value={draft.destinationId}
-            onChange={(event) =>
-              onChange({ destinationId: event.target.value.toUpperCase(), coveredByHrId: '' })
-            }
-            placeholder={`${project}-123`}
-          />
+          <div className="f">Ticket or epic</div>
+          <button
+            type="button"
+            className="btn"
+            aria-describedby={destinationError ? `${prefix}-item-error` : undefined}
+            onClick={() => {
+              setQuery('');
+              setPickerOpen(true);
+            }}
+          >
+            {target
+              ? `${target.id} · ${target.title}`
+              : draft.destinationId || 'Search by number or title'}
+          </button>
+          {pickerOpen && (
+            <CommandPalette
+              query={query}
+              onQueryChange={setQuery}
+              groups={groups}
+              onClose={() => setPickerOpen(false)}
+              label={`Choose later work in ${project}`}
+              placeholder="Search by number or title…"
+              status={
+                search.isError
+                  ? 'Search failed. Try again.'
+                  : search.isPending && term
+                    ? 'Searching…'
+                    : !results.length
+                      ? 'No matches.'
+                      : undefined
+              }
+            />
+          )}
           {lookup.isPending && destinationId && (
             <div className="src">Looking up the destination…</div>
           )}
           {lookup.isError && (
-            <div className="field-err">Choose an existing ticket or epic in {project}.</div>
+            <div className="field-err" id={`${prefix}-item-error`} role="alert">
+              Choose an existing ticket or epic in {project}.
+            </div>
           )}
           {target && !allowed && (
-            <div className="field-err">Choose another ticket or epic in {project}.</div>
+            <div className="field-err" id={`${prefix}-item-error`} role="alert">
+              Choose another ticket or epic in {project}.
+            </div>
           )}
           {allowed && (
             <div className="src">
@@ -114,7 +181,7 @@ export function MoveForm({
             </>
           )}
           {allowed && target.status === 'done' && !draft.coveredByHrId && (
-            <div className="field-err">
+            <div className="field-err" id={`${prefix}-item-error`} role="alert">
               A Done destination needs an existing review item that covers this work.
             </div>
           )}

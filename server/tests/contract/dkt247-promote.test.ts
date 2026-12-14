@@ -191,6 +191,148 @@ describe('DKT-262 promotion', () => {
       ).toBe(200);
       expect(state(epic).status).toBe('done');
       expect(acceptedEvent(epic)).toHaveLength(0);
+      const recorded = sql()
+        .prepare(
+          "SELECT summary, data FROM events WHERE item_id = ? AND type = 'review.decided' ORDER BY seq DESC LIMIT 1",
+        )
+        .get(epic) as { summary: string; data: string };
+      expect(JSON.parse(recorded.data)).toMatchObject({ moved: [{ hr_item_id: reviewId }] });
+      if (mode === 'agents')
+        expect(recorded.summary).toContain(
+          'nothing was put into production because nothing was verified here',
+        );
+      expect(
+        sql().prepare('SELECT count(*) AS n FROM release_promotions WHERE epic_id = ?').get(epic),
+      ).toEqual({ n: 0 });
+    },
+  );
+  it.each(['owner', 'agents'] as const)(
+    'DKT-549 approvals across two rounds accept only when the moved item resolves in %s mode',
+    async (mode) => {
+      if (mode === 'owner')
+        sql()
+          .prepare('UPDATE project_workflows SET content_md = ? WHERE id = ?')
+          .run('## Switches\n- Production updates: owner\n', 'wf_promote_agents');
+      const { epic, reviewId, runId } = await fixture();
+      const later = expectOk(
+        await h.call('declare_human_review', {
+          id: epic,
+          run_id: runId,
+          items: ['Try the later path'],
+        }),
+      ).structured.human_review as { id: string }[];
+      const laterId = later.find((row) => row.id !== reviewId)!.id;
+      expect(
+        (
+          await ownerPost(`/api/review/${epic}/decisions`, {
+            round: 1,
+            verdicts: [{ hr_item_id: reviewId, kind: 'approve' }],
+          })
+        ).status,
+      ).toBe(200);
+      expect(acceptedEvent(epic)).toHaveLength(0);
+      expectOk(
+        await h.call('submit_packet', {
+          id: epic,
+          run_id: runId,
+          hr_item_ids: [laterId],
+          estimate: '5 min',
+          built_from_commit: 'a'.repeat(40),
+          how: ['Verify target: docket-dev http://127.0.0.1:7421 version test.'],
+          checked: [],
+        }),
+      );
+      expect(
+        (
+          await ownerPost(`/api/review/${epic}/decisions`, {
+            round: 2,
+            verdicts: [
+              {
+                hr_item_id: laterId,
+                kind: 'defer',
+                move: { reason: 'Later scope', destination: { create_ticket: true } },
+              },
+            ],
+          })
+        ).status,
+      ).toBe(200);
+      expect(state(epic).status).toBe('done');
+      expect(acceptedEvent(epic)).toHaveLength(1);
+      expect(
+        sql().prepare('SELECT count(*) AS n FROM release_promotions WHERE epic_id = ?').get(epic),
+      ).toEqual({ n: mode === 'agents' ? 1 : 0 });
+    },
+  );
+
+  it.each(['owner', 'agents'] as const)(
+    'DKT-549 placement of an earlier bare deferral is the final acceptance act in %s mode',
+    async (mode) => {
+      if (mode === 'owner')
+        sql()
+          .prepare('UPDATE project_workflows SET content_md = ? WHERE id = ?')
+          .run('## Switches\n- Production updates: owner\n', 'wf_promote_agents');
+      const { epic, reviewId } = await fixture();
+      const at = h.server.clock.now().toISOString();
+      sql()
+        .prepare(
+          `INSERT INTO hr_items (id,item_id,text,state,position,added_by,created_at,updated_at)
+        VALUES ('hr_old_bare',?,'Try later path','deferred',2,'owner',?,?)`,
+        )
+        .run(epic, at, at);
+      expect(
+        (
+          await ownerPost(`/api/review/${epic}/decisions`, {
+            round: 1,
+            verdicts: [{ hr_item_id: reviewId, kind: 'approve' }],
+          })
+        ).status,
+      ).toBe(200);
+      expect(acceptedEvent(epic)).toHaveLength(0);
+      expect(
+        (
+          await ownerPost('/api/deferred/hr_old_bare/follow-up', {
+            move: { reason: 'Separate review', destination: { create_ticket: true } },
+          })
+        ).status,
+      ).toBe(200);
+      expect(acceptedEvent(epic)).toHaveLength(1);
+      expect(state(epic).status).toBe('done');
+      expect(
+        sql().prepare('SELECT count(*) AS n FROM release_promotions WHERE epic_id = ?').get(epic),
+      ).toEqual({ n: mode === 'agents' ? 1 : 0 });
+    },
+  );
+  it.each(['owner', 'agents'] as const)(
+    'DKT-549 Undo and redo never emits a second acceptance or promotion in %s mode',
+    async (mode) => {
+      if (mode === 'owner')
+        sql()
+          .prepare('UPDATE project_workflows SET content_md = ? WHERE id = ?')
+          .run('## Switches\n- Production updates: owner\n', 'wf_promote_agents');
+      const { epic, reviewId } = await fixture();
+      const first = await ownerPost(`/api/review/${epic}/decisions`, {
+        round: 1,
+        verdicts: [{ hr_item_id: reviewId, kind: 'approve' }],
+      });
+      expect(first.status).toBe(200);
+      const mutation = ((await first.json()) as { mutation_id: string }).mutation_id;
+      expect((await ownerPost(`/api/mutations/${mutation}/undo`, {})).status).toBe(200);
+      expect(
+        (
+          await ownerPost(`/api/review/${epic}/decisions`, {
+            round: 1,
+            verdicts: [{ hr_item_id: reviewId, kind: 'approve' }],
+          })
+        ).status,
+      ).toBe(200);
+      expect(
+        sql()
+          .prepare(
+            `SELECT count(*) AS n FROM events WHERE item_id = ?
+        AND type = 'epic.release_accepted' AND json_extract(data, '$.undo_of') IS NULL`,
+          )
+          .get(epic),
+      ).toEqual({ n: 1 });
       expect(
         sql().prepare('SELECT count(*) AS n FROM release_promotions WHERE epic_id = ?').get(epic),
       ).toEqual({ n: 0 });

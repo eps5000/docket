@@ -456,12 +456,12 @@ export function createSearchService(deps: ServiceDeps): SearchService {
               .prepare(
                 `SELECT i.id, i.title, i.type, i.status, i.project_key, i.jira_key, i.archived_at
                  FROM items i JOIN projects p ON p.key = i.project_key
-                 WHERE p.deleted_at IS NULL AND (
+                 WHERE p.deleted_at IS NULL AND (? IS NULL OR i.project_key = ?) AND (
                    upper(i.id) = upper(?) OR upper(coalesce(i.jira_key, '')) = upper(?)
                    OR i.id IN (SELECT id FROM search_fts WHERE search_fts MATCH ?))
                  LIMIT 200`,
               )
-              .all(text, text, fts)
+              .all(input.project ?? null, input.project ?? null, text, text, fts)
           : []
       ) as {
         id: string;
@@ -478,6 +478,7 @@ export function createSearchService(deps: ServiceDeps): SearchService {
       const stepOf = new Map<string, StepSourceHit>();
       for (const s of steps) if (!stepOf.has(s.id)) stepOf.set(s.id, s);
       for (const s of stepOf.values()) {
+        if (input.project && s.project_key !== input.project) continue;
         if (!rows.some((x) => x.id === s.id)) rows.push(s);
       }
       // An exact ID or Jira key first, then a step-source match, then the rest.
@@ -496,6 +497,13 @@ export function createSearchService(deps: ServiceDeps): SearchService {
         )
         .slice(0, PALETTE_ITEMS)
         .map((x) => {
+          const reviewItemCount = input.project
+            ? (
+                sql.prepare('SELECT count(*) AS n FROM hr_items WHERE item_id = ?').get(x.id) as {
+                  n: number;
+                }
+              ).n
+            : undefined;
           const step = rank(x) === 0 ? undefined : stepOf.get(x.id);
           return {
             id: x.id,
@@ -505,6 +513,7 @@ export function createSearchService(deps: ServiceDeps): SearchService {
             project: x.project_key,
             jira_key: x.jira_key,
             archived: x.archived_at !== null,
+            ...(reviewItemCount === undefined ? {} : { review_item_count: reviewItemCount }),
             ...(step
               ? {
                   matched: 'step_source' as const,

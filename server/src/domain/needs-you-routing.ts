@@ -1155,7 +1155,12 @@ export function routeNeedsYou(
     // wait until that question is decided; do not count the item twice.
     if (view.for_you_now.some((entry) => entry.item_id === row.id)) continue;
     const state = evaluate(db, row.id, now, { config });
-    if (state.next_owner !== 'owner' || !state.next_action?.includes('move the')) continue;
+    if (
+      state.next_owner !== 'owner' ||
+      state.next_reason !== 'review_placement' ||
+      !state.next_action
+    )
+      continue;
     addOwner({
       id: `ticket:${row.id}`,
       kind: 'review',

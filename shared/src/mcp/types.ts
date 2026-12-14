@@ -105,6 +105,8 @@ export const workflowStateSchema = z.object({
     ])
     .nullable(),
   next_action: z.string().nullable(),
+  /** Machine-readable primary action, used for owner routing without matching sentence text. */
+  next_reason: z.enum(['review_placement']).optional(),
   pending_steps: z
     .array(
       z.object({

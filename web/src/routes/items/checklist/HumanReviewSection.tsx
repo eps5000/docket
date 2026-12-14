@@ -297,6 +297,7 @@ function HumanReviewRow({
                           apiClient['deferred.followUp']({
                             params: { hrId: hr.id },
                             body: {
+                              ...(hr.moved_to ? { replace_existing: true } : {}),
                               move: {
                                 reason: moveDraft.moveReason.trim(),
                                 destination:

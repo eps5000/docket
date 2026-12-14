@@ -183,7 +183,7 @@ describe('human review items', () => {
     );
   });
 
-  it('declaring the text of a deferred item re-declares it instead of adding a duplicate', () => {
+  it('keeps an owner-moved item closed to agents while the owner can request new work with the same words', () => {
     const { t, hr } = handedOff([TWO[0]!]);
     decide(d, t.id, 1, [
       {
@@ -201,12 +201,17 @@ describe('human review items', () => {
         reason: 'Recheck on a phone',
       } as In<'set_status'>),
     );
-    const list = d.write(t2.agent, (w, s) =>
-      s.humanReview.declare(w, { id: t.id, items: [TWO[0]!] }),
+    const refusal = d.fails(
+      t2.agent,
+      (w, s) => s.humanReview.declare(w, { id: t.id, items: [TWO[0]!] }),
+      'review_item_protected',
     );
-    expect(list).toHaveLength(1);
-    expect(list[0]!).toMatchObject({ id: hr[0]!.id, state: 'declared' });
-    expect(list[0]!.last_decision?.kind).toBe('defer');
+    expect(refusal.message).toMatch(/moved by the owner/);
+    const added = owner<{ id: string }>(d, (w, s) =>
+      s.humanReview.ownerAdd(w, { id: t.id, text: TWO[0]! }),
+    );
+    expect(added.id).not.toBe(hr[0]!.id);
+    expect(hrOf(d, t.id).map((item) => item.state)).toEqual(['deferred', 'declared']);
   });
 
   it('declaring on a closed item is refused', () => {

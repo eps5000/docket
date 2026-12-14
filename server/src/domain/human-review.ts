@@ -307,7 +307,7 @@ function editText(w: WriteContext, item: ItemRow, h: HrRow, text: string, who: s
   });
 }
 
-function removeItem(w: WriteContext, item: ItemRow, h: HrRow, who: string): number {
+export function removeItem(w: WriteContext, item: ItemRow, h: HrRow, who: string): number {
   assertReviewDestinationHrCanRemove(w.db, h.id);
   if (hasHistory(w, h.id)) throw historyError(h);
   // DKT-60 FR-107: a pending move of this item has nothing left to move; the card leaves.

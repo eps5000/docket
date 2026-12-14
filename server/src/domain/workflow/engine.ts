@@ -21,7 +21,6 @@ import {
   type ItemRow,
 } from '../model.js';
 import { obsoleteProductionSmoke } from '../production-check.js';
-import { hrRows } from '../human-review.js';
 import { openPartialExit } from '../exit-reports.js';
 import { declaredOwnerSteps } from '../owner-step-requirements.js';
 import { releaseGates } from '../release.js';
@@ -36,6 +35,7 @@ import {
   routinePlanningPin,
 } from './epic-ready.js';
 import { lastBuildClose } from './last-build-close.js';
+import { reviewWorkOf, type ReviewWork } from './review-work.js';
 
 type Step =
   | WorkflowDefinition['epic'][number]
@@ -211,6 +211,7 @@ export function evaluate(
   const prSource: { value: PrFactSource } = { value: 'unknown' };
   const openPr: { value?: string } = {};
   const lastBuild: { value: string | null } = { value: null };
+  const reviewWorkResult: { value: ReviewWork | null } = { value: null };
   const reviewHistory = { value: false };
   const openBuild = { value: false };
   const facts =
@@ -220,6 +221,7 @@ export function evaluate(
       pr_source: prSource,
       open_pr: openPr,
       last_build_close: lastBuild,
+      review_work: reviewWorkResult,
       review_history: reviewHistory,
       open_build: openBuild,
     });
@@ -265,6 +267,18 @@ export function evaluate(
     }
   }
   let specificReleaseAction = false;
+  let placementAction: string | null = null;
+  const releaseReviewWork = () =>
+    (reviewWorkResult.value ??= reviewWorkOf(
+      db,
+      itemId,
+      opts.snapshot ? lastBuildClose(db, itemId) : lastBuild.value,
+      {
+        requiresBuild: true,
+        packetOpen: facts.open_current_packet,
+        packetOutdated: facts.review_bug_closed_since_packet,
+      },
+    ));
   let unplaced: { id: string; text: string }[] | undefined;
   const unplacedReviewCount = () =>
     opts.snapshot?.unplaced_review_count ??
@@ -282,7 +296,7 @@ export function evaluate(
   const firstReleaseHoldAction = (): string | null => {
     if (releaseHoldAction !== undefined) return releaseHoldAction;
     const acceptedReview =
-      facts.owner_accepted ||
+      facts.review_resolved ||
       (facts.checkpoint_named &&
         !!db.sqlite
           .prepare(
@@ -342,9 +356,8 @@ export function evaluate(
   };
   if (item.type === 'Epic' && state.substatus === 'release_checks') {
     const defaultAction = state.next_action;
-    const reviewRows = !facts.no_undecided_human_review ? hrRows(db, itemId) : [];
-    const undeclared = reviewRows.find((row) => row.state === 'declared');
-    unplaced = reviewRows.filter((row) => row.state === 'deferred' && !row.follow_up_item_id);
+    const work = releaseReviewWork();
+    unplaced = work.unplaced;
     state.next_owner = 'producer';
     const holdAction = firstReleaseHoldAction();
     if (holdAction) state.next_action = holdAction;
@@ -358,20 +371,17 @@ export function evaluate(
     ) {
       state.next_owner = 'owner';
       const count = unplacedReviewCount();
-      state.next_action = `Owner: move the ${count} deferred review ${count === 1 ? 'item' : 'items'} on ${itemId} to named later work with a reason; nothing was verified here.`;
-    } else if (facts.review_bug_closed_since_packet) {
-      const deferred = hrRows(db, itemId).find((row) => row.state === 'deferred');
+      state.next_action =
+        placementAction = `Owner: move the ${count} deferred review ${count === 1 ? 'item' : 'items'} on ${itemId} to named later work with a reason; nothing was verified here.`;
+    } else if (work.next === 'producer_replace') {
       const open = db.sqlite
         .prepare("SELECT round FROM packets WHERE item_id = ? AND state = 'open' LIMIT 1")
         .get(itemId) as { round: number } | undefined;
-      state.next_action = open
-        ? `Producer: replace out-of-date round ${open.round} by sending a fresh review packet for ${itemId}; Build changed after it was sent.`
-        : deferred
-          ? `Producer: deferred review item "${deferred.text}" may be reviewed after Build changed on ${itemId}; include its id in the optional hr_item_ids input when sending a new packet.`
-          : `Producer: review again what changed in Build and send a new review packet for ${itemId}.`;
-    } else if (undeclared)
-      state.next_action = `Producer: send a fresh review packet for declared item "${undeclared.text}" on ${itemId}; the owner then decides it.`;
-    else if (!facts.checkpoint_named && !facts.release_checklist_complete)
+      state.next_action = `Producer: replace out-of-date round ${open?.round ?? '?'} by sending a fresh review packet for ${itemId}; Build changed after it was sent.`;
+    } else if (work.next === 'producer_packet') {
+      const next = work.eligible[0]!;
+      state.next_action = `Producer: review again what changed in Build and send a fresh review packet for ${next.state === 'approved' ? 'out-of-date approved' : 'declared'} item "${next.text}" (${next.id}) on ${itemId}; the owner then decides it.`;
+    } else if (!facts.checkpoint_named && !facts.release_checklist_complete)
       state.next_action = `Producer: record a passed review-environment or disposable-instance check with evidence after the last Build ticket for ${itemId}.`;
     specificReleaseAction = state.next_action !== defaultAction;
   }
@@ -386,7 +396,8 @@ export function evaluate(
   ) {
     state.next_owner = 'owner';
     const count = unplacedReviewCount();
-    state.next_action = `Owner: move the ${count} deferred review ${count === 1 ? 'item' : 'items'} on ${itemId} to named later work with a reason; nothing was verified here.`;
+    state.next_action =
+      placementAction = `Owner: move the ${count} deferred review ${count === 1 ? 'item' : 'items'} on ${itemId} to named later work with a reason; nothing was verified here.`;
   }
   if (
     item.type === 'Epic' &&
@@ -431,7 +442,7 @@ export function evaluate(
         !state.next_action ||
         state.next_owner === null ||
         (state.substatus === 'release_checks' && !specificReleaseAction) ||
-        state.next_action.includes('move the')
+        state.next_action === placementAction
       ) {
         state.next_owner = 'owner';
         state.next_action = `Owner: answer the open question "${question.text}" on ${itemId}.`;
@@ -563,6 +574,12 @@ export function evaluate(
   }
   if (item.type !== 'Epic' && item.type !== 'Release')
     state.pr_fact_source = opts.snapshot?.pr_fact_source ?? prSource.value;
+  if (
+    placementAction &&
+    state.next_owner === 'owner' &&
+    state.next_action?.startsWith(placementAction)
+  )
+    state.next_reason = 'review_placement';
   return state;
 }
 

@@ -15,9 +15,13 @@ export function assertReviewDestinationCanClose(
       AND NOT (h.state = 'deferred' AND
         (h.follow_up_item_id IS NOT NULL OR EXISTS
           (SELECT 1 FROM review_item_transfers onward WHERE onward.source_hr_item_id = h.id)))
+    UNION
+    SELECT h.id AS source_hr_item_id, h.item_id AS source_item_id
+    FROM hr_items h WHERE h.follow_up_item_id = ? AND h.state = 'deferred'
+      AND NOT EXISTS (SELECT 1 FROM review_item_transfers t WHERE t.source_hr_item_id = h.id)
     ORDER BY source_item_id, source_hr_item_id`,
     )
-    .all(itemId) as { source_hr_item_id: string; source_item_id: string }[];
+    .all(itemId, itemId) as { source_hr_item_id: string; source_item_id: string }[];
   if (rows.length === 0) return;
   throw new ToolError(
     'conflict',

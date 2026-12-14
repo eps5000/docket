@@ -42,6 +42,7 @@ import { githubPrFactsUsable, prUrlKey } from '../sync.js';
 import { planningApprovalFacts, usesLegacyPlanningBridge } from './planning-approval.js';
 import { scopeChangeSeq, scopeChangeSeqs } from './scope-currency.js';
 import { lastBuildBoundaries } from './last-build-close.js';
+import { reviewWork, type ReviewWork, type ReviewWorkItem } from './review-work.js';
 
 export type FactSet = Record<FactName, boolean>;
 export type PrFactSource = 'sync' | 'reported' | 'unknown';
@@ -256,6 +257,7 @@ export interface FactOptions {
   open_pr?: { value?: string };
   last_build_close?: { value: string | null };
   review_history?: { value: boolean };
+  review_work?: { value: ReviewWork | null };
   open_build?: { value: boolean };
 }
 
@@ -1017,7 +1019,7 @@ export function computeFacts(db: Db, itemId: string, now: string, opts: FactOpti
       : (db.sqlite
           .prepare(
             `
-      SELECT h.state, h.follow_up_item_id, p.created_at AS reviewed_at,
+      SELECT h.id, h.text, h.state, h.follow_up_item_id, p.created_at AS reviewed_at,
         t.id AS transfer_id
       FROM hr_items h
       LEFT JOIN packets p ON p.item_id = h.item_id
@@ -1025,29 +1027,22 @@ export function computeFacts(db: Db, itemId: string, now: string, opts: FactOpti
       LEFT JOIN review_item_transfers t ON t.source_hr_item_id = h.id
       WHERE h.item_id = ?`,
           )
-          .all(itemId) as {
-          state: string;
-          follow_up_item_id: string | null;
-          reviewed_at: string | null;
-          transfer_id: string | null;
-        }[]);
+          .all(itemId) as ReviewWorkItem[]);
+    const work = reviewWork(reviewItems, lastBuildAt, {
+      requiresBuild: true,
+      packetOpen: currentPacket?.state === 'open',
+      packetOutdated: facts.review_bug_closed_since_packet,
+    });
+    if (opts.review_work) opts.review_work.value = work;
     facts.no_undecided_human_review =
       item.status === 'done' ||
-      reviewItems.every(
+      work.items.every(
         (h) =>
           h.state !== 'declared' &&
           h.state !== 'ready' &&
           (h.state !== 'deferred' || !!h.transfer_id || !!h.follow_up_item_id),
       );
-    facts.review_resolved =
-      reviewItems.length > 0 &&
-      currentPacket?.state !== 'open' &&
-      lastBuildAt !== null &&
-      reviewItems.every((h) =>
-        h.state === 'deferred'
-          ? !!h.transfer_id || !!h.follow_up_item_id
-          : h.state === 'approved' && !!h.reviewed_at && h.reviewed_at >= lastBuildAt,
-      );
+    facts.review_resolved = work.resolved;
     // A decided findings round is not a fresh review packet. A new open round
     // is required after its Build tickets finish; withdrawn rounds do not count.
     facts.release_packet_sent = releaseWriter
@@ -1057,18 +1052,14 @@ export function computeFacts(db: Db, itemId: string, now: string, opts: FactOpti
           .get(itemId);
     if (currentPacket) {
       const decisions = decisionsOf(db, currentPacket.id);
-      facts.owner_accepted =
-        roundOutcome(currentPacket.state, decisions) === 'approved' &&
-        decisions.some((decision) => decision.kind === 'approve') &&
-        lastBuildAt !== null &&
-        currentPacket.created_at >= lastBuildAt;
+      facts.owner_accepted = work.resolved && work.currentApprovals.length > 0;
       if (facts.owner_accepted) {
         const promotion = db.sqlite
           .prepare(
-            `SELECT r.state FROM release_promotions r JOIN review_decisions d ON d.id = r.accept_decision_id
-           WHERE r.epic_id = ? AND d.packet_id = ? LIMIT 1`,
+            `SELECT r.state FROM release_promotions r WHERE r.epic_id = ?
+             ORDER BY r.created_at DESC, r.id DESC LIMIT 1`,
           )
-          .get(itemId, currentPacket.id) as { state: string } | undefined;
+          .get(itemId) as { state: string } | undefined;
         facts.promote_running = promotion?.state === 'running' || promotion?.state === 'promoted';
         facts.promote_failed = promotion?.state === 'failed';
         // Promotion success is a deploy receipt, never evidence of an epic check.

@@ -190,7 +190,11 @@ test.describe('the packet screen', () => {
     await shoot(page, 'dkt549-move-new');
     if (out) {
       await page.getByRole('radio', { name: 'Existing ticket or epic in DOC' }).click();
-      await page.getByLabel('Ticket or epic ID').fill('DOC-9');
+      await page.getByRole('button', { name: 'Search by number or title' }).click();
+      await page.getByRole('combobox', { name: 'Search' }).fill('DOC-9');
+      await expect(page.getByRole('option', { name: /DOC-9/ })).toBeVisible();
+      await shoot(page, 'dkt549-picker');
+      await page.getByRole('option', { name: /DOC-9/ }).click();
       await expect(page.locator('[data-move-form]').getByText(/DOC-9 ·/)).toBeVisible();
       await shoot(page, 'dkt549-move-existing');
       await page.getByRole('radio', { name: 'Create a ticket in DOC' }).click();
@@ -367,6 +371,9 @@ test.describe('Needs you', () => {
     const place = deferred.getByRole('link', { name: /Move to later work on/ }).first();
     await expect(place).toBeVisible();
     await place.click();
+    await expect(
+      page.getByText(/Needs a home · deferred earlier without later work/),
+    ).toBeVisible();
     await shoot(page, 'dkt549-earlier-deferral');
     await page.getByRole('button', { name: 'Move to later work' }).click();
     await expect(page.getByLabel(/Why move this/)).toBeVisible();

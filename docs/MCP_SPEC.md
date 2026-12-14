@@ -664,9 +664,9 @@ The format for each tool below:
 - **Output:** `{ nodes: [{ id, title, status, blocked, planned_start, planned_end, date_source: 'entered'|'none', effort }], edges: [{ from, to, type: 'blocks' }], cycles: string[][], at_risk: [{ id, reason }] }`. `at_risk` lists items whose `planned_start` falls before a blocker's `planned_end`, after applying `delay_days` to the root.
 
 #### `deferred_reviews`
-**Description:** "List human review checks the owner deferred, with any follow-up ticket. For cleanup."
+**Description:** "List human review work the owner moved or deferred earlier, with its named home when present. For cleanup."
 - **Input:** `project?`, `cursor?`, `limit?`.
-- **Output:** `{ items: [{ item_id, title, hr_item_id, text, note, deferred_at, follow_up: { id, status }|null }], next_cursor }`.
+- **Output:** `{ items: [{ item_id, title, hr_item_id, text, note, deferred_at, follow_up: { id, status }|null, moved_to?: { item_id, hr_item_id, reason } }], next_cursor }`. A moved item is not verified at its source. An old bare deferral has neither a transfer nor a follow-up; the producer can propose a home and the owner places it.
 
 #### `get_changes`
 **Description:** "Read changes or wait: until production:sha[:seen] or decision:item[:ref]. wait_s holds briefly."
@@ -1559,7 +1559,7 @@ Moving to Ready happens only if the project's workflow lets the agent do it.
 ```
 deferred_reviews { project: "RCP" } → [{ item_id: "RCP-11", text: "Sign in from a second browser…", follow_up: { id: "RCP-29", status: "inbox" } }]
 ```
-Either work the follow-up ticket like any other, or `add_note` on the original with a proposed plan.
+Work a named follow-up like any other. For an earlier bare deferral with no named home, use `update_human_review.propose_later_work` with a reason and same-project destination. The owner confirms or changes that proposal with Move to later work; an agent cannot make the move or re-declare the moved item.
 
 ### 7.10 Recording and following decisions
 ```
@@ -1617,7 +1617,7 @@ The resumed worker calls `claim_lead`, which works on In progress items with no 
 |---|---|
 | Approves every item | `review.decided`; the item is `done` with `closed_by: owner` |
 | Sends back | `review.decided`; the item is `progress` with no lead (`resumable`); new work steps with `from_review`, or new Bug items (Planning, for regression declaration) linked by `relates` |
-| Defers an item | `review.decided`; the item is `deferred`; with a follow-up, a new Implementation ticket in Inbox titled "Verify: …" |
+| Moves an item to later work | `review.decided`; the item is `deferred`, not verified here, with a reason and a link to a named same-project ticket or epic and its review item. A new Implementation ticket in Inbox is available; an old tab's bare Defer is refused with Reload. |
 | Asks for a fresh packet | `packet.withdrawn` and `owner_note.added`; the item is `progress`, `resumable` |
 | Answers a question | `question.answered`; the answer shows in `get_item` once |
 | Leaves a note | `owner_note.added`; it shows in `get_item.unread_owner_notes` once |

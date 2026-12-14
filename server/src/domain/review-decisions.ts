@@ -38,7 +38,7 @@ import {
   type ReviewKeep,
 } from '@docket/shared';
 import type { ReviewDecisionsService, ServiceDeps } from './contracts.js';
-import { hrRows, parseLastDecision, type HrRow } from './human-review.js';
+import { hrRows, parseLastDecision, removeItem, type HrRow } from './human-review.js';
 import { allocateItemId, newId } from './ids.js';
 import {
   BlockIndex,
@@ -64,6 +64,8 @@ import { ESTIMATED_TYPES } from './estimate.js';
 import { fullAcceptedCommit } from './workflow/promotion-eligibility.js';
 import { endChildrenForParent } from './run-children.js';
 import { productionUpdateMode } from './workflow-switches.js';
+import { lastBuildClose } from './workflow/last-build-close.js';
+import { reviewWorkOf } from './workflow/review-work.js';
 
 const BUG_TITLE_MAX = 70;
 const VERIFY_TEXT_MAX = 60;
@@ -115,6 +117,94 @@ class Journal {
 
 export function createReviewDecisionsService(deps: ServiceDeps): ReviewDecisionsService {
   const windows = () => windowsOf(deps.config);
+
+  /** Accept only the owner-approved part of a resolved Epic review, once per approved decision. */
+  function acceptResolvedEpic(w: WriteContext, j: Journal, item: ItemRow): number | null {
+    if (
+      item.type !== 'Epic' ||
+      releaseTicketOf(w.db, item.id) ||
+      !engineWrites(deps.config, 'release')
+    )
+      return null;
+    const lastBuildAt = lastBuildClose(w.db, item.id);
+    const work = reviewWorkOf(w.db, item.id, lastBuildAt, {
+      requiresBuild: true,
+      packetOpen: false,
+      packetOutdated: false,
+    });
+    if (!work.resolved || work.currentApprovals.length === 0) return null;
+    const approval = w.db.sqlite
+      .prepare(
+        `SELECT d.id, p.id AS packet_id, p.built_from_commit
+         FROM review_decisions d JOIN packets p ON p.id = d.packet_id
+         JOIN hr_items h ON h.id = d.hr_item_id
+         WHERE p.item_id = ? AND d.kind = 'approve' AND h.state = 'approved'
+           AND p.round = json_extract(h.last_decision, '$.round')
+           AND p.created_at >= ?
+         ORDER BY d.decided_at DESC, d.id DESC LIMIT 1`,
+      )
+      .get(item.id, lastBuildAt) as
+      { id: string; packet_id: string; built_from_commit: string | null } | undefined;
+    if (!approval) return null;
+    // Acceptance is an epic-level one-time signal. Its history survives Undo,
+    // so a redo or a later placement cannot launch another host deployment.
+    const already = w.db.sqlite
+      .prepare(`SELECT 1 FROM events WHERE item_id = ? AND type = 'epic.release_accepted' LIMIT 1`)
+      .get(item.id);
+    if (already) return null;
+    const agentUpdates = productionUpdateMode(w.db, item.project_key) === 'agents';
+    const acceptedCommit = agentUpdates
+      ? fullAcceptedCommit(w.db, item.id, approval.built_from_commit)
+      : null;
+    const codeRelease = approval.built_from_commit !== null || epicCommitCount(w.db, item.id) > 0;
+    if (agentUpdates && codeRelease && !acceptedCommit)
+      throw new ToolError(
+        'validation',
+        'This code-release Epic packet has no unique full reviewed commit SHA. Submit a fresh packet with the full 40-character SHA before approving the release.',
+        { details: { reason: 'accepted_commit_unresolved' } },
+      );
+    if (agentUpdates)
+      j.add(
+        w.insert('release_promotions', {
+          id: newId('pro', ms(w.now)),
+          epic_id: item.id,
+          project_key: item.project_key,
+          accept_decision_id: approval.id,
+          state: 'running',
+          step: null,
+          log_tail: null,
+        }),
+      );
+    else j.add(w.update('packets', approval.packet_id, { state: 'decided' }));
+    const moved = w.db.sqlite
+      .prepare(
+        `SELECT t.source_hr_item_id AS hr_item_id, t.destination_item_id AS item_id,
+          t.destination_hr_item_id AS destination_hr_item_id, t.reason
+         FROM review_item_transfers t WHERE t.source_item_id = ? ORDER BY t.source_hr_item_id`,
+      )
+      .all(item.id) as {
+      hr_item_id: string;
+      item_id: string;
+      destination_hr_item_id: string;
+      reason: string;
+    }[];
+    return j.event({
+      type: 'epic.release_accepted',
+      summary: moved.length
+        ? `You accepted the verified review work of ${item.id}; ${moved.length} moved item${moved.length === 1 ? ' was' : 's were'} not verified here`
+        : `You accepted the release of ${item.id}`,
+      item_id: item.id,
+      project_key: item.project_key,
+      data: {
+        epic: item.id,
+        accept_decision_id: approval.id,
+        code_release: codeRelease,
+        production_updates: agentUpdates ? 'agents' : 'owner',
+        ...(acceptedCommit ? { accepted_commit: acceptedCommit } : {}),
+        ...(moved.length ? { moved } : {}),
+      },
+    });
+  }
 
   /** A new item from a review decision: the parent's project, epic and priority. */
   function createFromReview(
@@ -437,7 +527,6 @@ export function createReviewDecisionsService(deps: ServiceDeps): ReviewDecisions
       const j = new Journal(w);
       const created: { id: string; kind: 'bug' | 'test_ticket' | 'implementation' }[] = [];
       const counts = { approve: 0, changes: 0, defer: 0 };
-      let acceptDecisionId: string | null = null;
       let stepsAdded = 0;
       /** Notes on approvals (owner decision 35), posted once the verdicts are recorded. */
       const notes: {
@@ -514,7 +603,6 @@ export function createReviewDecisionsService(deps: ServiceDeps): ReviewDecisions
           notes.push({ h, note, keep, decisionId });
         }
         const reviewDecisionId = newId('rd', ms(w.now));
-        if (v.kind === 'approve' && acceptDecisionId === null) acceptDecisionId = reviewDecisionId;
         j.add(
           w.insert('review_decisions', {
             id: reviewDecisionId,
@@ -634,9 +722,23 @@ export function createReviewDecisionsService(deps: ServiceDeps): ReviewDecisions
         counts.defer ? `${counts.defer} deferred, not verified` : null,
       ].filter(Boolean);
       const extraNote = stepsAdded ? ` (${plural(stepsAdded, 'checklist item')} added)` : '';
+      const moved = w.db.sqlite
+        .prepare(
+          `SELECT t.source_hr_item_id AS hr_item_id, t.destination_item_id AS item_id,
+            t.reason FROM review_item_transfers t
+          WHERE t.source_item_id = ? AND t.source_hr_item_id IN
+            (SELECT pi.hr_item_id FROM packet_items pi WHERE pi.packet_id = ?)
+          ORDER BY t.source_hr_item_id`,
+        )
+        .all(item.id, packet.id) as { hr_item_id: string; item_id: string; reason: string }[];
+      const noVerifiedProduction =
+        builtInRelease &&
+        counts.approve === 0 &&
+        counts.defer === ready.length &&
+        productionUpdateMode(w.db, item.project_key) === 'agents';
       const reviewSeq = j.event({
         type: 'review.decided',
-        summary: `You reviewed round ${packet.round} of ${item.id}: ${parts.join(', ')}${extraNote}`,
+        summary: `You reviewed round ${packet.round} of ${item.id}: ${parts.join(', ')}${extraNote}${noVerifiedProduction ? '; nothing was put into production because nothing was verified here' : ''}`,
         item_id: item.id,
         project_key: item.project_key,
         data: {
@@ -644,6 +746,8 @@ export function createReviewDecisionsService(deps: ServiceDeps): ReviewDecisions
           round: packet.round,
           verdicts: input.verdicts.map((v) => ({ hr_item_id: v.hr_item_id, kind: v.kind })),
           created,
+          ...(moved.length ? { moved } : {}),
+          ...(noVerifiedProduction ? { production_update: 'none_not_verified_here' } : {}),
           outcome,
           ...(settlingPartialRunId ? { settles_partial_exit: settlingPartialRunId } : {}),
           ...(kept.length
@@ -718,54 +822,7 @@ export function createReviewDecisionsService(deps: ServiceDeps): ReviewDecisions
         });
       }
 
-      let transitionSeq = reviewSeq;
-      if (
-        builtInRelease &&
-        counts.approve === ready.length &&
-        ready.length > 0 &&
-        acceptDecisionId
-      ) {
-        const agentUpdates = productionUpdateMode(w.db, item.project_key) === 'agents';
-        const acceptedCommit = agentUpdates
-          ? fullAcceptedCommit(w.db, item.id, packet.built_from_commit)
-          : null;
-        const codeRelease = packet.built_from_commit !== null || epicCommitCount(w.db, item.id) > 0;
-        if (agentUpdates && codeRelease && !acceptedCommit)
-          throw new ToolError(
-            'validation',
-            'This code-release Epic packet has no unique full reviewed commit SHA. Submit a fresh packet with the full 40-character SHA before approving the release.',
-            { details: { reason: 'accepted_commit_unresolved' } },
-          );
-        if (agentUpdates)
-          j.add(
-            w.insert('release_promotions', {
-              id: newId('pro', ms(w.now)),
-              epic_id: item.id,
-              project_key: item.project_key,
-              accept_decision_id: acceptDecisionId,
-              state: 'running',
-              step: null,
-              log_tail: null,
-            }),
-          );
-        const acceptance = {
-          type: 'epic.release_accepted',
-          summary: `You accepted the release of ${item.id}`,
-          item_id: item.id,
-          project_key: item.project_key,
-          data: {
-            epic: item.id,
-            accept_decision_id: acceptDecisionId,
-            code_release: codeRelease,
-            production_updates: agentUpdates ? 'agents' : 'owner',
-            ...(acceptedCommit ? { accepted_commit: acceptedCommit } : {}),
-          },
-        } as const;
-        // The review decision event already carries the decision inverses.
-        // Keep the owner-mode acceptance event in the same undoable mutation.
-        if (!agentUpdates) j.add(w.update('packets', packet.id, { state: 'decided' }));
-        transitionSeq = j.event(acceptance);
-      }
+      const transitionSeq = acceptResolvedEpic(w, j, item) ?? reviewSeq;
       const from = item.status;
       if (outcome === 'done' && !builtInRelease) {
         const lead = activeLead(w.db, item.id);
@@ -875,9 +932,20 @@ export function createReviewDecisionsService(deps: ServiceDeps): ReviewDecisions
         );
       const prior = w.db.sqlite
         .prepare(
-          'SELECT id, destination_item_id FROM review_item_transfers WHERE source_hr_item_id = ?',
+          'SELECT id, destination_item_id, destination_hr_item_id FROM review_item_transfers WHERE source_hr_item_id = ?',
         )
-        .get(h.id) as { id: string; destination_item_id: string } | undefined;
+        .get(h.id) as
+        { id: string; destination_item_id: string; destination_hr_item_id: string } | undefined;
+      if (prior && !input.replace_existing)
+        throw new ToolError(
+          'conflict',
+          `${h.id} is already at ${prior.destination_item_id}. Reload to see it, or choose a new home explicitly.`,
+        );
+      if (!prior && input.replace_existing)
+        throw new ToolError(
+          'conflict',
+          `${h.id} has no earlier home to replace. Reload this page.`,
+        );
       if (
         prior &&
         'item_id' in input.move.destination &&
@@ -942,7 +1010,29 @@ export function createReviewDecisionsService(deps: ServiceDeps): ReviewDecisions
         },
         objects: [{ kind: 'item', id: destination.itemId }],
       });
-      applyTransitions(w, [parent.id], { event_seq: seq }, w.now, deps.config);
+      if (prior) {
+        const oldCopy = w.db.sqlite
+          .prepare(
+            `SELECT 1 FROM events WHERE item_id = ? AND type = 'human_review.declared'
+             AND json_extract(data, '$.from_review') = ?
+             AND json_extract(data, '$.hr_item_id') = ? LIMIT 1`,
+          )
+          .get(prior.destination_item_id, h.id, prior.destination_hr_item_id);
+        if (oldCopy) {
+          const old = w.get('hr_items', prior.destination_hr_item_id) as HrRow | undefined;
+          if (old?.state === 'declared') {
+            const oldItem = requireItem(w.db, prior.destination_item_id);
+            removeItem(w, oldItem, old, 'You');
+          } else if (old?.state === 'ready') {
+            throw new ToolError(
+              'conflict',
+              `${old.id} on ${prior.destination_item_id} is in an open packet. Decide or withdraw that packet before choosing another home for ${h.id}.`,
+            );
+          }
+        }
+      }
+      const acceptanceSeq = acceptResolvedEpic(w, j, parent);
+      applyTransitions(w, [parent.id], { event_seq: acceptanceSeq ?? seq }, w.now, deps.config);
       return summaryOf({ db: w.db, windows: windows(), now: w.now }, destination.itemId);
     },
   };

@@ -240,7 +240,11 @@ export const refreshResponse = ownerMutationOutput({ item: itemSummarySchema });
 // ---- POST /api/deferred/:hrId/follow-up ----
 
 export const followUpParams = input({ hrId: objectId });
-export const followUpBody = input({ move: reviewMoveInput });
+// An old tab's empty body reaches the domain's actionable Reload refusal.
+export const followUpBody = input({
+  move: reviewMoveInput.optional(),
+  replace_existing: z.literal(true).optional(),
+});
 export const followUpResponse = ownerMutationOutput({
   /** The new test ticket in Inbox. */
   item: itemSummarySchema,

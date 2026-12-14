@@ -29,6 +29,8 @@ export function CommandPalette({
   groups,
   onClose,
   status,
+  label = 'Search or jump to',
+  placeholder = 'Search items, IDs, labels or views…',
 }: {
   query: string;
   onQueryChange: (q: string) => void;
@@ -36,6 +38,8 @@ export function CommandPalette({
   onClose: () => void;
   /** A line under the results: loading, error or "No matches". */
   status?: ReactNode;
+  label?: string;
+  placeholder?: string;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const listId = useId();
@@ -83,7 +87,7 @@ export function CommandPalette({
         className="dlg pal"
         role="dialog"
         aria-modal="true"
-        aria-label="Search or jump to"
+        aria-label={label}
         tabIndex={-1}
       >
         <input
@@ -94,7 +98,7 @@ export function CommandPalette({
           aria-activedescendant={index >= 0 ? optionId(index) : undefined}
           aria-autocomplete="list"
           aria-label="Search"
-          placeholder="Search items, IDs, labels or views…"
+          placeholder={placeholder}
           autoComplete="off"
           value={query}
           onChange={(e) => {
@@ -129,7 +133,11 @@ export function CommandPalette({
             </div>
           ))}
         </div>
-        {status && <div className="pad muted">{status}</div>}
+        {status && (
+          <div className="pad muted" role="status" aria-live="polite">
+            {status}
+          </div>
+        )}
         <div className="pad src palfoot">↑↓ to move · Enter to open · Esc to close</div>
       </div>
     </div>

@@ -864,7 +864,7 @@ export type RunCustodyResponse = z.infer<typeof runCustodyResponse>;
 
 // ---- GET /api/search ----
 
-export const searchQuery = input({ q: longText(200) });
+export const searchQuery = input({ q: longText(200), project: z.string().max(32).optional() });
 export const searchResponse = jsonResponse({
   items: z.array(
     z.object({
@@ -875,6 +875,8 @@ export const searchResponse = jsonResponse({
       project: z.string(),
       jira_key: z.string().nullable(),
       archived: z.boolean(),
+      /** Present for project-scoped destination search. */
+      review_item_count: z.number().optional(),
       /**
        * B35: why it matched, when not by ID, Jira key or text: `step_source` is a work step
        * whose `source` holds the query (a Jira sub-task's key), named in `step`.

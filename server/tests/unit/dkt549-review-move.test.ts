@@ -81,6 +81,41 @@ describe('DKT-549 a move needs named later work', () => {
     expect(hrOf(d, destination.id)).toHaveLength(1);
   });
 
+  it('names the carried item when a move-to-check approval or approve-all would remove it', () => {
+    const { source, destination, destinationHr } = movedPair();
+    const agent = d.agent('codex');
+    d.write(agent, (w, s) =>
+      s.humanReview.update(w, {
+        id: destination.id,
+        hr_item_id: destinationHr.id,
+        expected_version: destinationHr.version,
+        move_to_check: { check: 'Automated phone check', reason: 'Can automate it.' },
+      } as In<'update_human_review'>),
+    );
+    const move = d.row<{ id: string }>(
+      'SELECT id FROM review_moves WHERE hr_item_id = ? AND state = ?',
+      destinationHr.id,
+      'pending',
+    )!;
+    const refusals = [
+      d.fails(
+        OWNER_ACTOR,
+        (w, s) => s.humanReview.decideMove(w, { moveId: move.id, decision: 'approve' }),
+        'conflict',
+      ),
+      d.fails(
+        OWNER_ACTOR,
+        (w, s) => s.humanReview.approveAllMoves(w, { key: 'RCP', move_ids: [move.id] }),
+        'conflict',
+      ),
+    ];
+    for (const refusal of refusals) {
+      expect(refusal.message).toContain(source.id);
+      expect(refusal.message).toContain(destinationHr.id);
+      expect(refusal.message).toMatch(/Move/);
+    }
+  });
+
   it('does not let an agent reopen the owner’s moved item by re-declaring its text', () => {
     const { source, destination, sourceHr } = movedPair(true);
     const agent = d.agent('codex');
@@ -140,15 +175,42 @@ describe('DKT-549 a move needs named later work', () => {
     const source = newTicket(d);
     const destination = newTicket(d);
     const [review] = declare(d, source, ['Check on another device.']);
-    d.sql.prepare("UPDATE hr_items SET state='deferred', follow_up_item_id=? WHERE id=?")
+    d.sql
+      .prepare("UPDATE hr_items SET state='deferred', follow_up_item_id=? WHERE id=?")
       .run(destination.id, review!.id);
+    const version = d.row<{ version: number }>(
+      'SELECT version FROM items WHERE id = ?',
+      destination.id,
+    )!.version;
     const refusal = d.fails(
       OWNER_ACTOR,
-      (w, s) => s.archive.cancel(w, { id: destination.id }),
+      (w, s) => s.archive.cancel(w, { id: destination.id, expected_version: version }),
       'conflict',
     );
     expect(refusal.message).toContain(source.id);
     expect(refusal.message).toMatch(/Move/);
+  });
+  it('guards agent cancel and bulk archive while a destination still carries moved work', () => {
+    const cancel = movedPair();
+    const cancelError = d.fails(
+      cancel.destination.agent,
+      (w, s) =>
+        s.items.setStatus(w, {
+          id: cancel.destination.id,
+          status: 'canceled',
+          reason: 'No longer planned',
+        } as In<'set_status'>),
+      'conflict',
+    );
+    expect(cancelError.message).toContain(cancel.source.id);
+    const archive = movedPair();
+    forceStatus(d, archive.destination.id, 'done');
+    const archiveError = d.fails(
+      OWNER_ACTOR,
+      (w, s) => s.archive.archiveMany(w, { ids: [archive.destination.id] }),
+      'conflict',
+    );
+    expect(archiveError.message).toContain(archive.source.id);
   });
 
   it('refuses Done on a standalone ticket with a bare old deferral', () => {
@@ -190,14 +252,69 @@ describe('DKT-549 a move needs named later work', () => {
     expect(refusal.message).toMatch(/moved|deferred|already covered/i);
   });
 
+  it('rejects itself, another project, canceled and archived destinations, while accepting a live epic', () => {
+    const { ticket, reviewId } = openReview();
+    const canceled = newTicket(d);
+    forceStatus(d, canceled.id, 'canceled');
+    const archived = newTicket(d);
+    forceStatus(d, archived.id, 'done');
+    d.sql
+      .prepare('UPDATE items SET archived_at=? WHERE id=?')
+      .run(d.server.runtime.clock().toISOString(), archived.id);
+    const other = d.write(OWNER_ACTOR, (w, s) =>
+      s.items.create(w, {
+        project: 'DOC',
+        type: 'Implementation',
+        title: 'Other project',
+        status: 'planning',
+        priority: 2,
+      } as In<'create_item'>),
+    );
+    for (const id of [ticket.id, other.id, canceled.id, archived.id]) {
+      d.fails(
+        OWNER_ACTOR,
+        (w, s) =>
+          s.reviewDecisions.decide(w, {
+            id: ticket.id,
+            round: 1,
+            verdicts: [
+              {
+                hr_item_id: reviewId,
+                kind: 'defer',
+                move: { reason: 'Later scope', destination: { item_id: id } },
+              },
+            ],
+          }),
+        'validation',
+      );
+    }
+    const epic = newTicket(d, { type: 'Epic', title: 'Later epic' });
+    d.write(OWNER_ACTOR, (w, s) =>
+      s.reviewDecisions.decide(w, {
+        id: ticket.id,
+        round: 1,
+        verdicts: [
+          {
+            hr_item_id: reviewId,
+            kind: 'defer',
+            move: { reason: 'Later scope', destination: { item_id: epic.id } },
+          },
+        ],
+      }),
+    );
+    expect(hrList(d.server.runtime.db, ticket.id)[0]!.moved_to?.item_id).toBe(epic.id);
+  });
+
   it('routes an old Create test ticket tab to the Reload refusal', () => {
     expect(followUpBody.safeParse({}).success).toBe(true);
   });
 
   it('a second tab cannot create another ticket or silently rehome a moved item', () => {
     const { source, sourceHr, destination } = movedPair();
-    const before = d.row<{ n: number }>('SELECT count(*) AS n FROM items WHERE project_key = ?', 'RCP')!
-      .n;
+    const before = d.row<{ n: number }>(
+      'SELECT count(*) AS n FROM items WHERE project_key = ?',
+      'RCP',
+    )!.n;
     const refusal = d.fails(
       OWNER_ACTOR,
       (w, s) =>
@@ -208,11 +325,10 @@ describe('DKT-549 a move needs named later work', () => {
       'conflict',
     );
     expect(refusal.message).toMatch(/already|reload/i);
-    expect(d.row<{ n: number }>('SELECT count(*) AS n FROM items WHERE project_key = ?', 'RCP')!.n)
-      .toBe(before);
-    expect(hrList(d.server.runtime.db, source.id)?.[0]?.moved_to?.item_id).toBe(
-      destination.id,
-    );
+    expect(
+      d.row<{ n: number }>('SELECT count(*) AS n FROM items WHERE project_key = ?', 'RCP')!.n,
+    ).toBe(before);
+    expect(hrList(d.server.runtime.db, source.id)?.[0]?.moved_to?.item_id).toBe(destination.id);
   });
 
   it('rehomes a generated copy and Undo restores the former home', () => {

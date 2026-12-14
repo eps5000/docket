@@ -58,6 +58,7 @@ import { applyTransitions, engineWrites } from './workflow/transitions.js';
 import { releaseTicketOf } from './release.js';
 import { assertDefinitionReleaseClear } from './workflow/release-refusal.js';
 import { lastBuildClose } from './workflow/last-build-close.js';
+import { reviewWorkOf } from './workflow/review-work.js';
 
 export interface PacketRow {
   id: string;
@@ -575,12 +576,17 @@ export function createPacketsService(deps: ServiceDeps): PacketsService {
         );
       }
       const all = hrRows(w.db, item.id);
-      const reReview =
-        builtInRelease &&
-        reviewedBugClosedSincePacket(w.db, item.id, latestPacketOf(w.db, item.id), item.status);
-      const eligible = all.filter(
-        (h) => h.state === 'declared' || (reReview && h.state === 'approved'),
+      const work = reviewWorkOf(
+        w.db,
+        item.id,
+        builtInRelease ? lastBuildClose(w.db, item.id) : null,
+        {
+          requiresBuild: builtInRelease,
+          packetOpen: false,
+          packetOutdated: false,
+        },
       );
+      const eligible = all.filter((h) => work.eligible.some((candidate) => candidate.id === h.id));
       if (eligible.length === 0) {
         const next =
           item.type === 'Epic' && engineWrites(deps.config, 'release')

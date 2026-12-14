@@ -1018,13 +1018,7 @@ export interface ReviewDecisionsService {
   /** *Create test ticket* for a deferred item. */
   createFollowUp(
     w: WriteContext,
-    input: {
-      hr_item_id: string;
-      move: {
-        reason: string;
-        destination: { create_ticket: true } | { item_id: string; covered_by_hr_item_id?: string };
-      };
-    },
+    input: { hr_item_id: string } & RouteBody<'deferred.followUp'>,
   ): ItemSummary;
 }
 
