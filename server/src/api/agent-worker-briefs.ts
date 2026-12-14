@@ -6,6 +6,7 @@ import { z } from 'zod';
 import type { Hono } from 'hono';
 import { ToolError } from '@docket/shared';
 import { composeWorkerBrief, type WorkerRole } from '../domain/worker-briefs.js';
+import { checkoutOf, claimedRunSql, requestedBrief } from '../domain/requested-workers.js';
 import type { Runtime } from '../runtime.js';
 import { errorResponse } from './app.js';
 import { errorBody } from './guards.js';
@@ -32,6 +33,8 @@ type DispatchRow = {
   project_key: string;
   role: string;
   run_id: string | null;
+  requested_by: string;
+  claimed_run_id: string | null;
   runner_id: string | null;
   lease_token_hash: string | null;
   lease_until: string | null;
@@ -68,8 +71,11 @@ export function agentWorkerBriefRoutes(app: Hono, runtime: Runtime): void {
       const token = c.req.header('x-docket-dispatch-lease');
       if (!token || !leaseToken.test(token))
         throw new ToolError('forbidden', 'A current dispatch lease is required.');
-      const row = runtime.db.sqlite.prepare('SELECT * FROM dispatches WHERE id = ?').get(id) as
-        DispatchRow | undefined;
+      const row = runtime.db.sqlite
+        .prepare(
+          `SELECT d.*, ${claimedRunSql('d')} AS claimed_run_id FROM dispatches d WHERE d.id = ?`,
+        )
+        .get(id) as DispatchRow | undefined;
       if (!row) throw new ToolError('not_found', 'No dispatch has that ID.');
       const digest = createHash('sha256').update(token).digest();
       if (
@@ -92,6 +98,14 @@ export function agentWorkerBriefRoutes(app: Hono, runtime: Runtime): void {
             .prepare('SELECT workspace, external, brief_document_version_id FROM runs WHERE id = ?')
             .get(row.run_id) as RunRow | undefined)
         : undefined;
+      // Until the bind the stored brief is the request's placeholder, without a folder.
+      if (row.requested_by === 'producer' && !row.claimed_run_id)
+        return c.json({
+          brief: requestedBrief(runtime.db, row, {
+            path: parsed.data.workspace_path,
+            ...checkoutOf(run?.workspace ?? null),
+          }),
+        });
       const briefVersion = row.brief_document_version_id || run?.brief_document_version_id;
       if (briefVersion) {
         const version = runtime.db.sqlite
