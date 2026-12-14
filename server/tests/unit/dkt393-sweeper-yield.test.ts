@@ -5,6 +5,7 @@ import { startDomain } from '../us1-helpers.js';
 describe('DKT-393 recovery sweep responsiveness', () => {
   it('yields the event loop between lease and recovery flag phases', async () => {
     const d = startDomain();
+    d.clock.advance(61 * 60_000); // Give the bounded lease phase a real expired candidate.
     let worker: ReturnType<typeof startSweeper> | undefined;
     try {
       let yielded = false;

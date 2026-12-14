@@ -78,10 +78,42 @@ import {
 } from '../domain/shared-changes.js';
 import { checkProjectWorktrees } from '../domain/worktree-check.js';
 import { applyCheckInAlerts, planCheckInAlerts } from '../domain/check-ins.js';
-import { SYSTEM_ACTOR } from '../domain/write.js';
+import { SYSTEM_ACTOR, type WriteContext } from '../domain/write.js';
+import {
+  clearSweepFailure,
+  pruneRecoveredSweepFailures,
+  recordSweepFailure,
+  type SweepPhase,
+} from '../domain/sweep-failures.js';
 import type { Runtime } from '../runtime.js';
 
 export const SWEEP_MS = 15_000;
+/** A stalled item cannot monopolize a pass after a long time offline. */
+const SWEEP_ITEMS_PER_PHASE = 8;
+const sweepCursors = new WeakMap<Runtime, Map<string, string>>();
+
+function dueIds(
+  runtime: Runtime,
+  phase: string,
+  query: string,
+  limit = SWEEP_ITEMS_PER_PHASE,
+): string[] {
+  const cursors = sweepCursors.get(runtime) ?? new Map<string, string>();
+  sweepCursors.set(runtime, cursors);
+  let cursor = cursors.get(phase) ?? '';
+  const select = runtime.db.sqlite.prepare(query);
+  let rows = select.all(runtime.clock().toISOString(), cursor, limit) as {
+    id: string;
+  }[];
+  if (rows.length === 0 && cursor) {
+    cursor = '';
+    rows = select.all(runtime.clock().toISOString(), cursor, limit) as {
+      id: string;
+    }[];
+  }
+  cursors.set(phase, rows.at(-1)?.id ?? cursor);
+  return rows.map((row) => row.id);
+}
 export const PING_MS = 60_000;
 /** How long a ping may take before it doesn't count. */
 export const PING_TIMEOUT_MS = 10_000;
@@ -103,14 +135,63 @@ export function restartSweep(runtime: Runtime): {
   /** Decision 44: coordinator parks whose deadline passed while Docket was down. */
   unparked: string[];
 } {
-  return runtime.write.run({ actor: SYSTEM_ACTOR, operation: 'sweeper.restart', args: {} }, (w) => {
-    const { ended } = runtime.services.runs.endSilentChildren(w);
-    const { expired: unparked } = runtime.services.runs.expireCoordinatorParks(w);
-    const { kept } = runtime.services.runs.keepOpenRuns(w, {
-      graceMs: runtime.config.restartGraceMs,
-    });
-    return { kept, ended, unparked };
-  }).result;
+  const ended: string[] = [];
+  const unparked: string[] = [];
+  // Boot handles every overdue record before the service opens; the recurring
+  // pass uses its per-phase limit to protect request latency.
+  for (const id of dueIds(
+    runtime,
+    'boot-children',
+    `SELECT id FROM runs WHERE is_lead = 0 AND state IN ('open','needs_input')
+     AND restart_deadline_at <= ? AND id > ? ORDER BY id LIMIT ?`,
+    -1,
+  )) {
+    try {
+      const result = runtime.write.run(
+        { actor: SYSTEM_ACTOR, operation: 'sweeper.restart-child', args: { id } },
+        (w) => runtime.services.runs.endSilentChildren(w, id),
+      ).result;
+      ended.push(...result.ended);
+      clearSweepFailure(runtime.db, 'children', id);
+    } catch {
+      try {
+        recordSweepFailure(runtime.db, 'children', id, runtime.clock().toISOString());
+      } catch {
+        runtime.log('sweeper: child failure bookkeeping unavailable');
+      }
+    }
+  }
+  for (const id of dueIds(
+    runtime,
+    'boot-parks',
+    `SELECT r.id FROM runs r JOIN items i ON i.id = r.item_id
+     WHERE r.state = 'parked' AND r.coordinator_park IS NOT NULL
+       AND json_extract(r.coordinator_park,'$.until') <= ? AND r.id > ?
+       AND i.project_key NOT IN (SELECT project_key FROM decision_records
+         WHERE pauses_project = 1 AND status = 'active')
+     ORDER BY r.id LIMIT ?`,
+    -1,
+  )) {
+    try {
+      const result = runtime.write.run(
+        { actor: SYSTEM_ACTOR, operation: 'sweeper.restart-park', args: { id } },
+        (w) => runtime.services.runs.expireCoordinatorParks(w, id),
+      ).result;
+      unparked.push(...result.expired);
+      clearSweepFailure(runtime.db, 'parks', id);
+    } catch {
+      try {
+        recordSweepFailure(runtime.db, 'parks', id, runtime.clock().toISOString());
+      } catch {
+        runtime.log('sweeper: park failure bookkeeping unavailable');
+      }
+    }
+  }
+  const { kept } = runtime.write.run(
+    { actor: SYSTEM_ACTOR, operation: 'sweeper.restart-keep', args: {} },
+    (w) => runtime.services.runs.keepOpenRuns(w, { graceMs: runtime.config.restartGraceMs }),
+  ).result;
+  return { kept, ended, unparked };
 }
 
 /**
@@ -127,17 +208,108 @@ export function sweepOnce(runtime: Runtime): {
   /** Decision 48: part leases past their stored expiry, now ended. */
   part_leases: string[];
 } {
-  return runtime.write.run({ actor: SYSTEM_ACTOR, operation: 'sweeper.leases', args: {} }, (w) => {
-    // First: a run coming off a park has a fresh lease, so this sweep can't end it.
-    const { expired: unparked } = runtime.services.runs.expireCoordinatorParks(w);
-    const { interrupted } = runtime.services.runs.expireLeases(w);
-    const { ended } = runtime.services.runs.endSilentChildren(w);
-    const { returned } = runtime.services.runs.expireProducerHolds(w);
-    const { ended: part_leases } = expirePartLeases(w);
-    // Chat leases must expire even when the host runner is stopped and never calls /wait.
-    runtime.services.chatTurns.expire(w);
-    return { interrupted, children: ended, returned, unparked, part_leases };
-  }).result;
+  const result = {
+    interrupted: [] as string[],
+    children: [] as string[],
+    returned: [] as string[],
+    unparked: [] as string[],
+    part_leases: [] as string[],
+  };
+  const phase = (
+    name: SweepPhase,
+    query: string,
+    collect: string[],
+    apply: (w: WriteContext, id: string) => string[],
+  ) => {
+    let ids: string[];
+    try {
+      ids = dueIds(runtime, name, query);
+    } catch {
+      runtime.log(`sweeper: ${name} candidate lookup failed`);
+      return;
+    }
+    for (const id of ids) {
+      try {
+        const committed = runtime.write.run(
+          { actor: SYSTEM_ACTOR, operation: `sweeper.${name}`, args: { id } },
+          (w) => apply(w, id),
+        ).result;
+        collect.push(...committed);
+        clearSweepFailure(runtime.db, name, id);
+      } catch (err) {
+        try {
+          const count = recordSweepFailure(runtime.db, name, id, runtime.clock().toISOString());
+          if (count === 1 || count === 2)
+            runtime.log(
+              `sweeper: ${name} cleanup failed (${err && typeof err === 'object' && 'code' in err ? String(err.code) : 'unexpected'})`,
+            );
+        } catch {
+          runtime.log(`sweeper: ${name} cleanup failed; failure bookkeeping unavailable`);
+        }
+      }
+    }
+  };
+  // A park receives a new lease before expired leads are considered. Each
+  // candidate commits on its own, so an invalid item cannot roll back another.
+  phase(
+    'parks',
+    `SELECT r.id FROM runs r JOIN items i ON i.id = r.item_id
+     WHERE r.state = 'parked' AND r.coordinator_park IS NOT NULL
+       AND json_extract(r.coordinator_park, '$.until') <= ? AND r.id > ?
+       AND i.project_key NOT IN (SELECT project_key FROM decision_records
+         WHERE pauses_project = 1 AND status = 'active')
+     ORDER BY r.id LIMIT ?`,
+    result.unparked,
+    (w, id) => runtime.services.runs.expireCoordinatorParks(w, id).expired,
+  );
+  phase(
+    'leases',
+    `SELECT id FROM runs WHERE is_lead = 1 AND state IN ('open','needs_input')
+     AND lease_expires_at IS NOT NULL AND lease_expires_at <= ? AND id > ?
+     ORDER BY id LIMIT ?`,
+    result.interrupted,
+    (w, id) => runtime.services.runs.expireLeases(w, id).interrupted,
+  );
+  phase(
+    'children',
+    `SELECT id FROM runs WHERE is_lead = 0 AND state IN ('open','needs_input')
+     AND restart_deadline_at IS NOT NULL AND restart_deadline_at <= ? AND id > ?
+     ORDER BY id LIMIT ?`,
+    result.children,
+    (w, id) => runtime.services.runs.endSilentChildren(w, id).ended,
+  );
+  phase(
+    'holds',
+    `SELECT id FROM runs WHERE producer_hold_until IS NOT NULL
+     AND producer_hold_until <= ? AND id > ? ORDER BY id LIMIT ?`,
+    result.returned,
+    (w, id) => runtime.services.runs.expireProducerHolds(w, id).returned,
+  );
+  phase(
+    'parts',
+    `SELECT l.id FROM part_leases l JOIN projects p ON p.key = l.project_key
+     WHERE l.ended_at IS NULL AND l.expires_at <= ? AND l.id > ?
+       AND p.deleted_at IS NULL ORDER BY l.id LIMIT ?`,
+    result.part_leases,
+    (w, id) => expirePartLeases(w, id).ended,
+  );
+  // Chat leases must expire even when the host runner is stopped.
+  phase(
+    'chat-turns',
+    `SELECT id FROM chat_turns WHERE state = 'running' AND lease_until <= ?
+     AND id > ? ORDER BY id LIMIT ?`,
+    [],
+    (w, id) => {
+      runtime.services.chatTurns.expire(w, id);
+      return [];
+    },
+  );
+  try {
+    pruneRecoveredSweepFailures(runtime.db, runtime.clock().toISOString());
+  } catch {
+    runtime.log('sweeper: failure bookkeeping unavailable');
+  }
+  return result;
 }
 
 /**

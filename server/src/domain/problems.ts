@@ -51,6 +51,7 @@ import {
   STRICT_SWITCHES,
 } from '@docket/shared';
 import type { Db } from '../db/client.js';
+import { repeatedSweepFailures } from './sweep-failures.js';
 import { currentWorkflow } from './agent-files.js';
 import type { ReadContext, ServiceDeps } from './contracts.js';
 import { newId } from './ids.js';
@@ -1251,6 +1252,41 @@ export function workflowProblems(db: Db, inScope: (project: string | null) => bo
         }),
       });
     }
+  }
+  for (const failure of repeatedSweepFailures(db)) {
+    if (!inScope(failure.project_key)) continue;
+    const item = db.sqlite.prepare('SELECT title FROM items WHERE id = ?').get(failure.item_id) as
+      { title: string } | undefined;
+    if (!item) continue;
+    const action =
+      failure.phase === 'parts'
+        ? 'end its expired part lease'
+        : failure.phase === 'chat-turns'
+          ? 'end its expired chat turn'
+          : failure.phase === 'children'
+            ? 'end its silent child run'
+            : failure.phase === 'parks'
+              ? 'end its coordinator park'
+              : failure.phase === 'holds'
+                ? 'release its producer hold'
+                : 'release its expired lead claim';
+    out.push({
+      ...base,
+      kind: 'cleanup_failed',
+      id: `cleanup_failed:${failure.phase}:${failure.id}`,
+      item_id: failure.item_id,
+      title: item.title,
+      run_id: ['parts', 'chat-turns'].includes(failure.phase) ? null : failure.id,
+      reason: `Docket could not ${action} for ${failure.item_id} twice; this item remains held up`,
+      explanation: {
+        what: `Docket could not ${action} for ${failure.item_id} on repeated passes. That item remains held up; cleanup of other items continues.`,
+        fix: `The Docket coordinator should inspect ${failure.item_id}'s cleanup failure and correct its cause. A successful pass clears this problem.`,
+        who: 'agent',
+        who_text: 'The Docket coordinator',
+      },
+      reached_you: null,
+      observed_at: failure.since,
+    });
   }
   return out;
 }

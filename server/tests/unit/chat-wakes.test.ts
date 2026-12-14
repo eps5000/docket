@@ -2,6 +2,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { createTestServer, type TestServer } from '../integration/harness.js';
 import { createTestDb, insertItem, insertProject, tempDir } from '../helpers.js';
 import { flushDueWakes, reconcileDerivedWakes } from '../../src/domain/chat-wakes.js';
+import { sweepOnce } from '../../src/jobs/sweeper.js';
 import { queueTurn } from '../../src/domain/chat-turns.js';
 import { OWNER_ACTOR, SYSTEM_ACTOR, WritePath } from '../../src/domain/write.js';
 
@@ -95,6 +96,36 @@ it('records only eligible epic wakes and joins an existing queued turn', () => {
   ).run(server.clock.now().toISOString(), server.clock.now().toISOString());
   emit('question.answered', 'RCP-2', OWNER_ACTOR);
   expect(wakes()).toHaveLength(10);
+});
+
+it('batches several expired claims in one sweep into one producer turn', () => {
+  const db = setup();
+  const at = server.clock.now().toISOString();
+  const expired = new Date(server.clock.now().getTime() - 1_000).toISOString();
+  for (const id of ['RCP-4', 'RCP-5']) {
+    insertItem(server.runtime.db, { id, status: 'progress' });
+    db.prepare("UPDATE items SET epic_id = 'RCP-1' WHERE id = ?").run(id);
+    db.prepare(
+      `INSERT INTO runs (id,item_id,client,is_lead,state,last_signal_at,last_signal_kind,lease_expires_at,created_at,updated_at)
+       VALUES (?,?,'codex',1,'open',?,'session',?,?,?)`,
+    ).run(`run_${id}`, id, at, expired, at, at);
+    db.prepare(
+      `INSERT INTO runs (id,item_id,client,is_lead,parent_run_id,state,last_signal_at,last_signal_kind,created_at,updated_at)
+       VALUES (?,?,'codex',0,?,'open',?,'session',?,?)`,
+    ).run(`child_${id}`, id, `run_${id}`, at, at, at);
+  }
+  expect(sweepOnce(server.runtime).interrupted).toEqual(['run_RCP-4', 'run_RCP-5']);
+  expect(
+    db
+      .prepare(
+        "SELECT type FROM events WHERE item_id IN ('RCP-4','RCP-5') AND type IN ('claim.released','run.ended') ORDER BY seq",
+      )
+      .all()
+      .map((row) => (row as { type: string }).type),
+  ).toEqual(['claim.released', 'run.ended', 'claim.released', 'run.ended']);
+  server.clock.advance(60_000);
+  flushDueWakes(server.runtime.write);
+  expect(turns()).toHaveLength(1);
 });
 
 it('records a real derived stale child run only once per quiet episode', () => {

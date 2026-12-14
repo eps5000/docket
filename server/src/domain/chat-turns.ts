@@ -406,10 +406,12 @@ export const chatTurnsService = {
     };
   },
   /** Lease expiry is decided by Docket time, not a runner's clock. */
-  expire(w: WriteContext) {
+  expire(w: WriteContext, turnId?: string) {
     const expired = w.db.sqlite
-      .prepare("SELECT * FROM chat_turns WHERE state = 'running' AND lease_until <= ?")
-      .all(w.now) as TurnRow[];
+      .prepare(
+        "SELECT * FROM chat_turns WHERE state = 'running' AND lease_until <= ? AND (? IS NULL OR id = ?)",
+      )
+      .all(w.now, turnId ?? null, turnId ?? null) as TurnRow[];
     for (const old of expired) {
       const parent = chat(w, old.chat_id);
       w.update('chat_turns', old.id, {

@@ -363,7 +363,11 @@ export function createRunsService(deps: ServiceDeps): RunsService {
       if (item.type === 'Epic' && deps.config.engineWrites.length > 0)
         applyTransitions(w, [item.id], { event_seq: releasedSeq }, w.now, deps.config);
       else if (deps.config.engineWrites.includes('build')) {
-        const inverse = manualStatusMove(w, item.id, 'ready');
+        const inverse = releaseStatusProjection(w, item.id, {
+          status_pin: null,
+          status_pin_at: null,
+          status_pin_by: null,
+        });
         w.event({
           type: 'item.status_changed',
           summary: `Workflow moved ${item.id} from progress to ready after its lease expired`,
@@ -2421,20 +2425,21 @@ export function createRunsService(deps: ServiceDeps): RunsService {
       };
     },
 
-    expireCoordinatorParks(w) {
+    expireCoordinatorParks(w, runId?: string) {
       const due = w.db.sqlite
         .prepare(
           // Decision 53: a paused project's parks wait; they end at the first sweep after it resumes.
           `SELECT r.* FROM runs r JOIN items i ON i.id = r.item_id
            WHERE r.state = 'parked' AND r.coordinator_park IS NOT NULL
              AND json_extract(r.coordinator_park, '$.until') <= ?
+             AND (? IS NULL OR r.id = ?)
              AND i.project_key NOT IN (
                SELECT project_key FROM decision_records
                WHERE pauses_project = 1 AND status = 'active'
              )
            ORDER BY json_extract(r.coordinator_park, '$.until'), r.id`,
         )
-        .all(w.now) as RunRow[];
+        .all(w.now, runId ?? null, runId ?? null) as RunRow[];
       for (const run of due) endCoordinatorPark(w, run);
       return { expired: due.map((r) => r.id) };
     },
@@ -2479,13 +2484,14 @@ export function createRunsService(deps: ServiceDeps): RunsService {
       return { raised };
     },
 
-    expireProducerHolds(w) {
+    expireProducerHolds(w, runId?: string) {
       const due = w.db.sqlite
         .prepare(
           `SELECT * FROM runs WHERE producer_hold_until IS NOT NULL AND producer_hold_until <= ?
+           AND (? IS NULL OR id = ?)
            ORDER BY producer_hold_until, id`,
         )
-        .all(w.now) as RunRow[];
+        .all(w.now, runId ?? null, runId ?? null) as RunRow[];
       const clear = w.db.sqlite.prepare('UPDATE runs SET producer_hold_until = NULL WHERE id = ?');
       const returned: string[] = [];
       for (const run of due) {
@@ -2501,7 +2507,11 @@ export function createRunsService(deps: ServiceDeps): RunsService {
             data: { run_id: run.id, end_reason: 'producer_hold_expired' },
             objects: [{ kind: 'run', id: run.id }],
           });
-          const inverse = manualStatusMove(w, item.id, 'ready');
+          const inverse = releaseStatusProjection(w, item.id, {
+            status_pin: null,
+            status_pin_at: null,
+            status_pin_by: null,
+          });
           w.event({
             type: 'item.status_changed',
             summary: `Workflow moved ${item.id} from progress to ready after its producer hold expired`,
@@ -2534,13 +2544,14 @@ export function createRunsService(deps: ServiceDeps): RunsService {
       r.db.sqlite.transaction(() => signal(r, input.run_id, input.kind)).immediate();
     },
 
-    expireLeases(w) {
+    expireLeases(w, runId?: string) {
       const due = w.db.sqlite
         .prepare(
           `SELECT * FROM runs WHERE is_lead = 1 AND state IN ('open', 'needs_input')
-             AND lease_expires_at IS NOT NULL AND lease_expires_at <= ? ORDER BY lease_expires_at, id`,
+             AND lease_expires_at IS NOT NULL AND lease_expires_at <= ?
+             AND (? IS NULL OR id = ?) ORDER BY lease_expires_at, id`,
         )
-        .all(w.now) as RunRow[];
+        .all(w.now, runId ?? null, runId ?? null) as RunRow[];
       for (const run of due) expire(w, run);
       return { interrupted: due.map((r) => r.id) };
     },
@@ -2573,14 +2584,15 @@ export function createRunsService(deps: ServiceDeps): RunsService {
       return { kept: open.map((r) => r.id) };
     },
 
-    endSilentChildren(w) {
+    endSilentChildren(w, runId?: string) {
       const due = w.db.sqlite
         .prepare(
           `SELECT * FROM runs WHERE is_lead = 0 AND state IN ('open', 'needs_input')
              AND restart_deadline_at IS NOT NULL AND restart_deadline_at <= ?
+             AND (? IS NULL OR id = ?)
            ORDER BY restart_deadline_at, id`,
         )
-        .all(w.now) as RunRow[];
+        .all(w.now, runId ?? null, runId ?? null) as RunRow[];
       for (const run of due) {
         const item = requireItem(w.db, run.item_id);
         w.update('runs', run.id, {
