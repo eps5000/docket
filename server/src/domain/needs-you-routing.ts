@@ -113,6 +113,13 @@ export const PROBLEM_RESOLVERS = {
   readonly ['producer' | 'coordinator' | 'docket', string]
 >;
 
+/** A read-derived problem that can make a hosted producer chat wake. */
+export const producerWakeProblem = (problem: Problem): boolean =>
+  !!problem.item_id &&
+  problem.kind !== 'check_in_overdue' &&
+  problem.kind !== 'missed_pickup' &&
+  PROBLEM_RESOLVERS[problem.kind][0] === 'producer';
+
 const target = (itemId: string | null, problemId?: string) =>
   itemId
     ? `/items/${encodeURIComponent(itemId)}${problemId ? `?problem=${encodeURIComponent(problemId)}` : ''}`

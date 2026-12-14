@@ -626,20 +626,37 @@ export const explain = {
   },
 };
 
+const appendOnlyBareStatements = new WeakMap<Db, ReturnType<Db['sqlite']['prepare']>>();
 /** Existing declarations predate the member rule; inspect only active rows in scope. */
-export function appendOnlyBareProblems(db: Db, scope: string): Problem[] {
-  const rows = db.sqlite
-    .prepare(
-      `SELECT i.id, i.title, i.updated_at, p.key
+export function appendOnlyBareProblems(
+  db: Db,
+  scope: string,
+  itemIds?: readonly string[],
+): Problem[] {
+  if (itemIds && !itemIds.length) return [];
+  let statement = appendOnlyBareStatements.get(db);
+  if (!statement) {
+    statement = db.sqlite.prepare(
+      `SELECT * FROM (SELECT i.id, i.title, i.updated_at, p.key
      FROM shared_parts p JOIN item_shared_changes c INDEXED BY item_shared_changes_part
        ON c.part_key = p.key
      JOIN items i ON i.id = c.item_id AND i.project_key = p.project_key
      WHERE p.append_only = 1 AND p.archived_at IS NULL AND c.member IS NULL
        AND i.status IN ('ready', 'progress', 'review') AND i.archived_at IS NULL
        AND (? = 'all' OR i.project_key = ?)
-     ORDER BY i.updated_at DESC, i.id LIMIT 100`,
-    )
-    .all(scope, scope) as { id: string; title: string; updated_at: string; key: string }[];
+     ORDER BY i.updated_at DESC, i.id LIMIT 100)
+     WHERE (? IS NULL OR id IN (SELECT value FROM json_each(?)))
+     ORDER BY updated_at DESC, id`,
+    );
+    appendOnlyBareStatements.set(db, statement);
+  }
+  const selected = itemIds ? JSON.stringify(itemIds) : null;
+  const rows = statement.all([scope, scope, selected, selected]) as {
+    id: string;
+    title: string;
+    updated_at: string;
+    key: string;
+  }[];
   return rows.map((row) => ({
     kind: 'append_only_bare',
     id: `append_only_bare:${row.id}:${row.key}`,
@@ -710,6 +727,7 @@ export function radarReason(f: RadarFindingRow): string {
  * agent for a day", "Nobody is working on GF-228"). Findings within the
  * grace period whose items have a lead have `reached_you: null`.
  */
+const radarBranchStatements = new WeakMap<Db, ReturnType<Db['sqlite']['prepare']>>();
 export function radarProblems(
   db: Db,
   findings: readonly RadarFindingRow[],
@@ -736,8 +754,12 @@ export function radarProblems(
   const reportedOf = (item: string) => {
     let set = reported.get(item);
     if (!set) {
-      const row = db.sqlite.prepare('SELECT branches FROM items WHERE id = ?').get(item) as
-        { branches: string | null } | undefined;
+      let statement = radarBranchStatements.get(db);
+      if (!statement) {
+        statement = db.sqlite.prepare('SELECT branches FROM items WHERE id = ?');
+        radarBranchStatements.set(db, statement);
+      }
+      const row = statement.get(item) as { branches: string | null } | undefined;
       const list = row?.branches
         ? (JSON.parse(row.branches) as { name: string; removed?: boolean }[])
         : [];

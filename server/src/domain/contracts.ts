@@ -1044,6 +1044,12 @@ export interface SearchService {
 /** The owner's read models (UI_SPEC §6). */
 export interface ViewsService {
   bootstrap(r: ReadContext): BootstrapResponse;
+  /** Problems needed by hosted producer wakes, without building Needs You cards. */
+  producerProblems(
+    r: ReadContext,
+    project: string,
+    hostedEpicIds: readonly string[],
+  ): { problems: Problem[]; nextDeadlineAt: number | null };
   needsYou(
     r: ReadContext,
     input: RouteQuery<'needsYou.get'>,

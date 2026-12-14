@@ -1,14 +1,17 @@
 import { describe, expect, it, vi } from 'vitest';
+import type * as EpicRollup from '../../src/domain/epic-rollup.js';
+import type { Problem } from '@docket/shared';
 import { producerPresence } from '../../src/domain/epic-producer.js';
 import { quietLeadsOf } from '../../src/domain/quiet-lead.js';
 import { startChatWakes } from '../../src/domain/chat-wakes.js';
+import { producerWakeProblem, PROBLEM_RESOLVERS } from '../../src/domain/needs-you-routing.js';
 import { SYSTEM_ACTOR, WritePath } from '../../src/domain/write.js';
 import { createTestDb, insertItem, insertProject, TestClock } from '../helpers.js';
 import { startDomain } from '../us1-helpers.js';
 
 const { stalledCalls } = vi.hoisted(() => ({ stalledCalls: vi.fn() }));
 vi.mock('../../src/domain/epic-rollup.js', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../../src/domain/epic-rollup.js')>();
+  const actual = await importOriginal<typeof EpicRollup>();
   return {
     ...actual,
     stalledEpics: (...args: Parameters<typeof actual.stalledEpics>) => {
@@ -19,6 +22,59 @@ vi.mock('../../src/domain/epic-rollup.js', async (importOriginal) => {
 });
 
 describe('DKT-543 chat output read cost', () => {
+  it('matches full producer problem facts for two hosted epics and an external blocker', async () => {
+    const d = startDomain();
+    try {
+      for (const id of ['RCP-900', 'RCP-901', 'RCP-902', 'RCP-903', 'RCP-904', 'RCP-905'])
+        insertItem(d.server.runtime.db, { id, status: 'progress' });
+      d.sql
+        .prepare("UPDATE items SET type='Epic' WHERE id IN ('RCP-900','RCP-901','RCP-904')")
+        .run();
+      d.sql.prepare("UPDATE items SET epic_id='RCP-900' WHERE id='RCP-902'").run();
+      d.sql
+        .prepare("UPDATE items SET epic_id='RCP-901',status='canceled' WHERE id='RCP-903'")
+        .run();
+      d.sql.prepare("UPDATE items SET epic_id='RCP-904' WHERE id='RCP-905'").run();
+      const at = d.clock.now().toISOString();
+      d.sql
+        .prepare(
+          `INSERT INTO links (id,from_id,to_id,type,created_by,created_at,updated_at)
+         VALUES ('lnk_wake_external','RCP-903','RCP-902','blocks','fixture',?,?)`,
+        )
+        .run(at, at);
+      d.sql
+        .prepare(
+          `INSERT INTO runs (id,item_id,client,is_lead,state,last_signal_at,last_signal_kind,created_at,updated_at)
+         VALUES ('run_wake_failed','RCP-905','codex',1,'failed',?,'report',?,?)`,
+        )
+        .run(at, at, at);
+      const full = d.services.views.needsYou(d.read(), { scope: 'RCP' });
+      const hosted = new Set(['RCP-900', 'RCP-902', 'RCP-904', 'RCP-905']);
+      const facts = (problems: readonly Problem[]) =>
+        problems
+          .filter((p) => producerWakeProblem(p) && !!p.item_id && hosted.has(p.item_id))
+          .map((p) => ({ id: p.id, reason: p.reason, observed_at: p.observed_at }))
+          .sort((a, b) => String(a.id).localeCompare(String(b.id)));
+      const expected = facts([...full.problems, ...(full.agent_problems ?? [])]);
+      const actual = facts(
+        d.services.views.producerProblems(d.read(), 'RCP', ['RCP-900', 'RCP-904']).problems,
+      );
+      expect(actual).toEqual(expected);
+      expect(actual.some((p) => p.id === 'canceled_blocker:lnk_wake_external')).toBe(true);
+      expect(actual.some((p) => p.id === 'failed_run:run_wake_failed')).toBe(true);
+      expect(actual.every((p) => p.id !== 'cross_epic_link:lnk_wake_external')).toBe(true);
+      // The classifier is derived from the exhaustive resolver table. New
+      // problem kinds require a resolver and follow its producer route here.
+      for (const [kind, [route]] of Object.entries(PROBLEM_RESOLVERS)) {
+        const candidate = { kind, item_id: 'RCP-902' } as Problem;
+        expect(producerWakeProblem(candidate)).toBe(
+          route === 'producer' && kind !== 'check_in_overdue' && kind !== 'missed_pickup',
+        );
+      }
+    } finally {
+      await d.cleanup();
+    }
+  });
   it('keeps the stalled-epic Work result through a chat output event', async () => {
     const d = startDomain();
     try {
@@ -89,8 +145,8 @@ describe('DKT-543 chat output read cost', () => {
   it('does not repeat the producer event history scan for a chat output', async () => {
     const d = startDomain();
     try {
-      const epic = d.row<{ id: string }>(
-        "SELECT id FROM items WHERE type='Epic' ORDER BY id LIMIT 1",
+      const epic = d.row<{ id: string; project_key: string }>(
+        "SELECT id,project_key FROM items WHERE type='Epic' ORDER BY id LIMIT 1",
       );
       const at = d.clock.now().toISOString();
       d.sql
@@ -100,14 +156,18 @@ describe('DKT-543 chat output read cost', () => {
       const read = () =>
         producerPresence(d.server.runtime.db, epic.id, d.clock.now().toISOString());
       const fullScans = () =>
-        prepare.mock.calls.filter(([sql]) =>
-          String(sql).includes('SELECT max(at) AS at FROM events WHERE project_key'),
-        ).length;
+        prepare.mock.calls.filter(([sql]) => {
+          const text = String(sql);
+          return (
+            text.includes('SELECT max(at) AS at FROM events WHERE project_key') ||
+            text.includes('GROUP BY normalized_name')
+          );
+        }).length;
       read();
       expect(fullScans()).toBe(1);
 
       d.write(SYSTEM_ACTOR, (w) =>
-        w.event({ type: 'chat.updated', project_key: 'RCP', summary: 'Chat output' }),
+        w.event({ type: 'chat.updated', project_key: epic.project_key, summary: 'Chat output' }),
       );
       d.clock.advance(1_000);
       read();
@@ -118,7 +178,7 @@ describe('DKT-543 chat output read cost', () => {
         w.event({
           type: 'note.added',
           item_id: epic.id,
-          project_key: 'RCP',
+          project_key: epic.project_key,
           summary: 'Producer work',
         }),
       );
@@ -138,7 +198,9 @@ describe('DKT-543 chat output read cost', () => {
       insertProject(temp.db, 'RCP');
       insertProject(temp.db, 'OTHER');
       insertItem(temp.db, { id: 'RCP-1', status: 'progress' });
+      insertItem(temp.db, { id: 'RCP-2', status: 'progress' });
       temp.db.sqlite.prepare("UPDATE items SET type='Epic' WHERE id='RCP-1'").run();
+      temp.db.sqlite.prepare("UPDATE items SET epic_id='RCP-1' WHERE id='RCP-2'").run();
       const at = clock.now().toISOString();
       temp.db.sqlite
         .prepare(
@@ -157,14 +219,60 @@ describe('DKT-543 chat output read cost', () => {
         .run();
 
       const write = new WritePath({ db: temp.db, clock: clock.now });
-      const readProblems = vi.fn((_projects?: readonly string[]) => []);
+      const start = clock.now().getTime();
+      const readProblems = vi.fn((_project: string, _ids: readonly string[]) => ({
+        problems:
+          clock.now().getTime() >= start + 390_000
+            ? [
+                {
+                  id: 'failed_run:clock-only',
+                  kind: 'failed_run',
+                  item_id: 'RCP-2',
+                  run_id: 'run_clock',
+                  reason: 'Clock-only producer problem',
+                  observed_at: new Date(start + 390_000).toISOString(),
+                } as Problem,
+              ]
+            : [],
+        nextDeadlineAt: clock.now().getTime() < start + 90_000 ? start + 90_000 : null,
+      }));
       stop = startChatWakes(write, readProblems);
       expect(readProblems).toHaveBeenCalledTimes(1);
-      expect(readProblems).toHaveBeenLastCalledWith(['RCP']);
+      expect(readProblems).toHaveBeenLastCalledWith('RCP', ['RCP-1']);
 
       clock.advance(30_000);
       vi.advanceTimersByTime(30_000);
       expect(readProblems).toHaveBeenCalledTimes(1);
+
+      write.run({ actor: SYSTEM_ACTOR, operation: 'test.chat-output', args: {} }, (w) =>
+        w.event({ type: 'chat.updated', project_key: 'RCP', summary: 'Output' }),
+      );
+      clock.advance(30_000);
+      vi.advanceTimersByTime(30_000);
+      expect(readProblems).toHaveBeenCalledTimes(1);
+
+      // An unrelated project never enters the read callback.
+      write.run({ actor: SYSTEM_ACTOR, operation: 'test.other-project', args: {} }, (w) =>
+        w.event({ type: 'item.updated', project_key: 'OTHER', summary: 'Other work' }),
+      );
+      clock.advance(30_000);
+      vi.advanceTimersByTime(30_000);
+      expect(readProblems).toHaveBeenCalledTimes(2);
+      expect(
+        readProblems.mock.calls.every(([project, ids]) => project === 'RCP' && ids[0] === 'RCP-1'),
+      ).toBe(true);
+
+      // The clock deadline alone causes a scan on the first 30-second tick.
+      clock.advance(30_000);
+      vi.advanceTimersByTime(30_000);
+      expect(readProblems).toHaveBeenCalledTimes(2);
+
+      clock.advance(300_000);
+      vi.advanceTimersByTime(300_000);
+      expect(readProblems).toHaveBeenCalledTimes(3);
+      expect(temp.db.sqlite.prepare('SELECT count(*) AS n FROM chat_wakes').get()).toEqual({
+        n: 1,
+      });
 
       write.run({ actor: SYSTEM_ACTOR, operation: 'test.problem-change', args: {} }, (w) =>
         w.event({
@@ -176,11 +284,72 @@ describe('DKT-543 chat output read cost', () => {
       );
       clock.advance(30_000);
       vi.advanceTimersByTime(30_000);
-      expect(readProblems).toHaveBeenCalledTimes(2);
+      expect(readProblems).toHaveBeenCalledTimes(4);
     } finally {
       stop?.();
       vi.useRealTimers();
       temp.cleanup();
     }
   });
+
+  it.each(['stale_run', 'stalled_chain'] as const)(
+    'wakes for %s on the first tick after its deadline without an event',
+    (kind) => {
+      const temp = createTestDb();
+      const clock = new TestClock(new Date('2026-11-14T11:00:00.000Z'));
+      const start = clock.now().getTime();
+      let stop: (() => void) | undefined;
+      vi.useFakeTimers();
+      try {
+        insertProject(temp.db, 'RCP');
+        insertItem(temp.db, { id: 'RCP-1', status: 'progress' });
+        insertItem(temp.db, { id: 'RCP-2', status: 'progress' });
+        temp.db.sqlite.prepare("UPDATE items SET type='Epic' WHERE id='RCP-1'").run();
+        temp.db.sqlite.prepare("UPDATE items SET epic_id='RCP-1' WHERE id='RCP-2'").run();
+        const at = clock.now().toISOString();
+        temp.db.sqlite
+          .prepare(
+            "INSERT INTO chats (id,project_key,scope,item_id,role,status,created_at,updated_at) VALUES ('ch_e_RCP-1','RCP','epic','RCP-1','producer','idle',?,?)",
+          )
+          .run(at, at);
+        temp.db.sqlite
+          .prepare(
+            "INSERT INTO runs (id,item_id,client,session_id,is_lead,state,last_signal_at,last_signal_kind,created_at,updated_at) VALUES ('run_hosted','RCP-1','codex','mcp_hosted',1,'open',?,'session',?,?)",
+          )
+          .run(at, at, at);
+        temp.db.sqlite
+          .prepare(
+            "INSERT INTO chat_turns (id,chat_id,trigger_json,agent,state,mcp_session_id) VALUES ('ct_hosted','ch_e_RCP-1','[]','codex','done','mcp_hosted')",
+          )
+          .run();
+        const write = new WritePath({ db: temp.db, clock: clock.now });
+        const problem = {
+          id: `${kind}:probe`,
+          kind,
+          item_id: kind === 'stale_run' ? 'RCP-2' : 'RCP-1',
+          run_id: kind === 'stale_run' ? 'run_child' : null,
+          reason: 'Timed producer problem',
+          observed_at: new Date(start + 60_000).toISOString(),
+        } as Problem;
+        stop = startChatWakes(write, () => ({
+          problems: clock.now().getTime() >= start + 60_000 ? [problem] : [],
+          nextDeadlineAt: clock.now().getTime() < start + 60_000 ? start + 60_000 : null,
+        }));
+        clock.advance(30_000);
+        vi.advanceTimersByTime(30_000);
+        expect(temp.db.sqlite.prepare('SELECT count(*) AS n FROM chat_wakes').get()).toEqual({
+          n: 0,
+        });
+        clock.advance(30_000);
+        vi.advanceTimersByTime(30_000);
+        expect(temp.db.sqlite.prepare('SELECT count(*) AS n FROM chat_wakes').get()).toEqual({
+          n: 1,
+        });
+      } finally {
+        stop?.();
+        vi.useRealTimers();
+        temp.cleanup();
+      }
+    },
+  );
 });

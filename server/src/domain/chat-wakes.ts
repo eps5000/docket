@@ -4,7 +4,7 @@ import type { Problem } from '@docket/shared';
 import type { Db } from '../db/client.js';
 import { projectPause } from './project-pause.js';
 import { queueTurn } from './chat-turns.js';
-import { PROBLEM_RESOLVERS } from './needs-you-routing.js';
+import { producerWakeProblem } from './needs-you-routing.js';
 import { SYSTEM_ACTOR, type EventInput, type WriteContext, type WritePath } from './write.js';
 
 const QUIET_MS = 60_000;
@@ -29,6 +29,7 @@ type WakeState = {
   joining: Set<string>;
   timer: NodeJS.Timeout | null;
   reconcileTimer: NodeJS.Timeout | null;
+  stopScan?: () => void;
   onError?: (error: unknown) => void;
 };
 const states = new WeakMap<Db, WakeState>();
@@ -328,16 +329,7 @@ function derivedKey(w: WriteContext, chatId: string, problem: Problem): string {
 export function reconcileDerivedWakes(write: WritePath, problems: readonly Problem[]): number {
   let recorded = 0;
   for (const problem of problems) {
-    if (!problem.id || !problem.item_id || problem.acknowledged) continue;
-    // Check-in alerts carry their actual route in a durable event. All other
-    // producer problems, including DKT-398's stalled_chain, come from views.
-    if (problem.kind === 'check_in_overdue' || problem.kind === 'missed_pickup') continue;
-    if (
-      problem.kind !== 'stale_run' &&
-      PROBLEM_RESOLVERS[problem.kind]?.[0] !== 'producer' &&
-      String(problem.kind) !== 'stalled_chain'
-    )
-      continue;
+    if (!problem.id || problem.acknowledged || !producerWakeProblem(problem)) continue;
     const result = write.run(
       { actor: SYSTEM_ACTOR, operation: 'chat.wake-derived', args: { problem: problem.id } },
       (w) => {
@@ -450,7 +442,13 @@ export function flushDueWakes(write: WritePath): number {
 /** Install after the runtime's write path is ready; one startup scan recovers pending wakes. */
 export function startChatWakes(
   write: WritePath,
-  readProblems?: () => readonly Problem[],
+  readProblems?: (
+    project: string,
+    hostedEpicIds: readonly string[],
+  ) => {
+    problems: readonly Problem[];
+    nextDeadlineAt: number | null;
+  },
   onError?: (error: unknown) => void,
 ): () => void {
   const state: WakeState = {
@@ -465,26 +463,75 @@ export function startChatWakes(
   states.set(write.db, state);
   schedule(state);
   if (readProblems) {
-    const scan = () => {
+    let lastSeq = -1;
+    let lastScanAt = -Infinity;
+    let nextDeadlineAt: number | null = null;
+    let priorProjects = '';
+    let scanning = false;
+    let stopped = false;
+    const scan = async () => {
+      if (scanning || stopped) return;
+      scanning = true;
       try {
         const hosted = write.db.sqlite
           .prepare(
-            `SELECT 1 FROM chats c JOIN items e ON e.id = c.item_id AND ${ACTIVE_EPIC_SQL}
+            `SELECT DISTINCT c.project_key, e.id AS epic_id FROM chats c JOIN items e ON e.id = c.item_id AND ${ACTIVE_EPIC_SQL}
            JOIN runs r ON r.item_id = e.id AND r.is_lead = 1 AND r.state IN ('open','needs_input','parked')
            JOIN chat_turns t ON t.chat_id = c.id AND t.mcp_session_id = r.session_id
-           WHERE c.scope = 'epic' LIMIT 1`,
+           WHERE c.scope = 'epic' ORDER BY c.project_key, e.id`,
           )
-          .get();
-        if (hosted) reconcileDerivedWakes(write, readProblems());
+          .all() as { project_key: string; epic_id: string }[];
+        const projects = new Map<string, string[]>();
+        for (const row of hosted) {
+          const ids = projects.get(row.project_key) ?? [];
+          ids.push(row.epic_id);
+          projects.set(row.project_key, ids);
+        }
+        const now = write.now().getTime();
+        const seq =
+          (
+            write.db.sqlite
+              .prepare("SELECT max(seq) AS seq FROM events WHERE type <> 'chat.updated'")
+              .get() as { seq: number | null }
+          ).seq ?? 0;
+        const projectKey = hosted.map((row) => `${row.project_key}:${row.epic_id}`).join('\0');
+        if (
+          lastSeq === seq &&
+          priorProjects === projectKey &&
+          now - lastScanAt < 300_000 &&
+          (nextDeadlineAt === null || now < nextDeadlineAt)
+        )
+          return;
+        let deadline: number | null = null;
+        for (const [index, [project, epicIds]] of [...projects].entries()) {
+          if (index) await new Promise<void>((resolve) => setImmediate(resolve));
+          if (stopped) return;
+          const result = readProblems(project, epicIds);
+          reconcileDerivedWakes(write, result.problems);
+          if (result.nextDeadlineAt !== null)
+            deadline =
+              deadline === null ? result.nextDeadlineAt : Math.min(deadline, result.nextDeadlineAt);
+        }
+        lastSeq = seq;
+        lastScanAt = now;
+        nextDeadlineAt = deadline;
+        priorProjects = projectKey;
       } catch (error) {
         onError?.(error);
+      } finally {
+        scanning = false;
       }
     };
-    scan();
-    state.reconcileTimer = setInterval(scan, 30_000);
+    void scan();
+    state.reconcileTimer = setInterval(() => void scan(), 30_000);
     state.reconcileTimer.unref();
+    const priorStop = () => {
+      stopped = true;
+    };
+    state.stopScan = priorStop;
   }
   return () => {
+    state.stopScan?.();
     if (state.timer) clearTimeout(state.timer);
     if (state.reconcileTimer) clearInterval(state.reconcileTimer);
     states.delete(write.db);

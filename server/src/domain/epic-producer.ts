@@ -124,6 +124,53 @@ export function openEpicProducers(db: Db, project: string): EpicProducer[] {
   });
 }
 
+const agentEventCache = new WeakMap<
+  Db,
+  Map<string, { seq: number; byName: Map<string, string> }>
+>();
+
+/** An append-only event cursor keeps chat output from repeating the producer history scan. */
+function lastAgentEvent(db: Db, project: string, name: string): string | null {
+  const seq =
+    (
+      db.sqlite
+        .prepare('SELECT max(seq) AS seq FROM events WHERE project_key = ?')
+        .get(project) as {
+        seq: number | null;
+      }
+    ).seq ?? 0;
+  let projects = agentEventCache.get(db);
+  if (!projects) {
+    projects = new Map();
+    agentEventCache.set(db, projects);
+  }
+  let cached = projects.get(project);
+  if (!cached || seq < cached.seq) {
+    const rows = db.sqlite
+      .prepare(
+        `SELECT ${normSql('label')} AS normalized_name, max(at) AS at FROM events
+         WHERE project_key = ? AND actor_kind = 'agent' AND label IS NOT NULL
+         GROUP BY normalized_name`,
+      )
+      .all(project) as { normalized_name: string; at: string }[];
+    cached = { seq, byName: new Map(rows.map((row) => [row.normalized_name, row.at])) };
+    projects.set(project, cached);
+  } else if (seq > cached.seq) {
+    const rows = db.sqlite
+      .prepare(
+        "SELECT label, at FROM events WHERE project_key = ? AND seq > ? AND actor_kind = 'agent' AND label IS NOT NULL ORDER BY seq",
+      )
+      .all(project, cached.seq) as { label: string; at: string }[];
+    for (const row of rows) {
+      const normalized = normaliseLabel(row.label);
+      const prior = cached.byName.get(normalized);
+      if (!prior || row.at > prior) cached.byName.set(normalized, row.at);
+    }
+    cached.seq = seq;
+  }
+  return cached.byName.get(name) ?? null;
+}
+
 /**
  * The newest sign of life of a recorded producer: its record, a labelled
  * event in the project under its name, or a signal from a run of its session.
@@ -131,13 +178,8 @@ export function openEpicProducers(db: Db, project: string): EpicProducer[] {
 function lastSeen(db: Db, epic: ProducerColumns, now: string, windowMs = producerGraceMs): string {
   const name = normaliseLabel(epic.producer!);
   let seen = epic.producer_at ?? '';
-  const event = db.sqlite
-    .prepare(
-      `SELECT max(at) AS at FROM events WHERE project_key = ? AND actor_kind = 'agent'
-         AND label IS NOT NULL AND ${normSql('label')} = ?`,
-    )
-    .get(epic.project_key, name) as { at: string | null };
-  if (event.at && event.at > seen) seen = event.at;
+  const eventAt = lastAgentEvent(db, epic.project_key, name);
+  if (eventAt && eventAt > seen) seen = eventAt;
   const since = new Date(ms(now) - windowMs).toISOString();
   const runs = db.sqlite
     .prepare(

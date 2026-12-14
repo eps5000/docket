@@ -3,6 +3,7 @@ import { createTestServer, type TestServer } from '../integration/harness.js';
 import { createTestDb, insertItem, insertProject, tempDir } from '../helpers.js';
 import { flushDueWakes, reconcileDerivedWakes } from '../../src/domain/chat-wakes.js';
 import { queueTurn } from '../../src/domain/chat-turns.js';
+import { producerWakeProblem } from '../../src/domain/needs-you-routing.js';
 import { OWNER_ACTOR, SYSTEM_ACTOR, WritePath } from '../../src/domain/write.js';
 
 let server: TestServer;
@@ -103,12 +104,28 @@ it('records a real derived stale child run only once per quiet episode', () => {
   db.prepare(
     "INSERT INTO runs (id,item_id,client,label,session_id,is_lead,state,last_signal_at,last_signal_kind,created_at,updated_at) VALUES ('run_stale_child','RCP-2','codex','child','mcp_child',1,'open',?,'session',?,?)",
   ).run(at, at, at);
+  const before = server.runtime.services.views.producerProblems(
+    { db: server.runtime.db, actor: SYSTEM_ACTOR, now: at },
+    'RCP',
+    ['RCP-1'],
+  );
+  expect(before.nextDeadlineAt).toBeGreaterThan(server.clock.now().getTime());
   server.clock.advance(31 * 60_000);
   const view = server.runtime.services.views.needsYou(
     { db: server.runtime.db, actor: SYSTEM_ACTOR, now: server.clock.now().toISOString() },
     { scope: 'RCP' },
   );
   const problems = [...view.problems, ...(view.agent_problems ?? [])];
+  const focused = server.runtime.services.views.producerProblems(
+    { db: server.runtime.db, actor: SYSTEM_ACTOR, now: server.clock.now().toISOString() },
+    'RCP',
+    ['RCP-1'],
+  );
+  const facts = (rows: typeof problems) =>
+    rows
+      .map((p) => ({ id: p.id, reason: p.reason, observed_at: p.observed_at }))
+      .sort((a, b) => String(a.id).localeCompare(String(b.id)));
+  expect(facts(focused.problems)).toEqual(facts(problems.filter(producerWakeProblem)));
   expect(
     problems.some(
       (problem) => problem.kind === 'stale_run' && problem.run_id === 'run_stale_child',

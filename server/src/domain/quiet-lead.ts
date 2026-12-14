@@ -11,16 +11,28 @@ import { ms, type RunRow } from './model.js';
 const placeholders = (n: number) => `(${Array.from({ length: n }, () => '?').join(', ')})`;
 const ownWriteCache = new WeakMap<
   Db,
-  { changes: number; dataVersion: number; sets: Map<string, Map<string, string>> }
+  { seq: number; dataVersion: number; sets: Map<string, Map<string, string>> }
 >();
 
 function ownWritesOf(db: Db, ids: readonly string[]): Map<string, string> {
-  const changes = (db.sqlite.prepare('SELECT total_changes() AS n').get() as { n: number }).n;
+  const seq =
+    (db.sqlite.prepare('SELECT max(seq) AS seq FROM events').get() as { seq: number | null }).seq ??
+    0;
   const dataVersion = db.sqlite.pragma('data_version', { simple: true }) as number;
   let cache = ownWriteCache.get(db);
-  if (!cache || cache.changes !== changes || cache.dataVersion !== dataVersion) {
-    cache = { changes, dataVersion, sets: new Map() };
+  if (!cache || seq < cache.seq || cache.dataVersion !== dataVersion) {
+    cache = { seq, dataVersion, sets: new Map() };
     ownWriteCache.set(db, cache);
+  } else if (seq > cache.seq) {
+    // Chat output appends events but cannot change a run's own write time.
+    // Only a new run-bound event invalidates these grouped lookups.
+    if (
+      db.sqlite
+        .prepare('SELECT 1 FROM events WHERE seq > ? AND run_id IS NOT NULL LIMIT 1')
+        .get(cache.seq)
+    )
+      cache.sets.clear();
+    cache.seq = seq;
   }
   const key = [...ids].sort().join('\0');
   const prior = cache.sets.get(key);

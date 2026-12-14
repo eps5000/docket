@@ -192,7 +192,7 @@ import {
 import { hostGitFactsFor, hostGitState } from './host-git.js';
 import { checkInRoute, checkInScan, checkInText, type OverdueCheckIn } from './check-ins.js';
 import { quietLeadsOf } from './quiet-lead.js';
-import { routeNeedsYou } from './needs-you-routing.js';
+import { producerWakeProblem, routeNeedsYou } from './needs-you-routing.js';
 import type { LiveQuestionSession } from './contracts.js';
 
 const checkInsOf = (scan: ReturnType<typeof checkInScan>) => ({
@@ -722,6 +722,7 @@ interface ProblemsInput {
   /** DKT-136: lead runs whose declared check-in passed (scoped and routed), and runs quiet as declared. */
   checkIns: OverdueCheckIn[];
   calmRuns: ReadonlySet<string>;
+  wakeOnly?: boolean;
 }
 
 /** `RCP-12, RCP-13`, `the coordinator`, `a person`: what a parked run waits on. */
@@ -1195,12 +1196,15 @@ function problemsOf({
   drift,
   checkIns,
   calmRuns,
+  wakeOnly = false,
 }: ProblemsInput): Problem[] {
   const { index, items, now } = s;
   const base = { related: [] as string[], link_id: null, run_id: null, resource_ids: [] };
   const list: { p: Problem; holds: number }[] = [];
   const holds = (id: string | null) => (id ? index.unblocks(id).length : 0);
-  const push = (p: Problem) => list.push({ p, holds: holds(p.item_id) });
+  const push = (p: Problem) => {
+    if (!wakeOnly || producerWakeProblem(p)) list.push({ p, holds: holds(p.item_id) });
+  };
   const title = (id: string) => items.get(id)?.title ?? null;
   const sql = s.db.sqlite;
   const activeBranches = (item: ItemRow): number => {
@@ -1223,7 +1227,7 @@ function problemsOf({
     }
   };
 
-  const githubTrouble = githubSyncTrouble(s.db, now, s.inScope);
+  const githubTrouble = wakeOnly ? null : githubSyncTrouble(s.db, now, s.inScope);
   if (githubTrouble) {
     push({
       ...base,
@@ -1235,7 +1239,7 @@ function problemsOf({
       explanation: explain.github_sync({ auth: githubTrouble.kind === 'auth' }),
     });
   }
-  for (const trouble of githubMergeQueueTroubles(s.db, now, s.inScope)) {
+  for (const trouble of wakeOnly ? [] : githubMergeQueueTroubles(s.db, now, s.inScope)) {
     push({
       ...base,
       kind: 'merge_queue_failure',
@@ -1251,6 +1255,7 @@ function problemsOf({
   // run: a lead silent past its own check-in is that problem, not a stale run for the owner.
   const overdue = new Set(checkIns.map((o) => o.run.id));
   for (const o of checkIns) {
+    if (wakeOnly) continue;
     const checkIn = checkInText(o, now);
     push({
       ...base,
@@ -1390,9 +1395,9 @@ function problemsOf({
   }
 
   // Work that may be lost or left running ranks before date and link problems.
-  recoveryProblems(s, runs, config, push, base);
+  if (!wakeOnly) recoveryProblems(s, runs, config, push, base);
   // Instructions changed outside Docket: every later agent follows them (decision 30).
-  for (const p of drift) push(p);
+  if (!wakeOnly) for (const p of drift) push(p);
 
   for (const item of items.values()) {
     if (!isOpenStatus(item.status)) continue;
@@ -1456,8 +1461,8 @@ function problemsOf({
   // DKT-239: seek only links touching scoped items through the two endpoint indexes.
   // One problem appears on both tickets through `related` without a global link walk.
   for (const link of crossEpicTicketLinksForTickets(s.db, [...items.keys()])) {
-    const fromInScope = items.has(link.from);
-    const toInScope = items.has(link.to);
+    const fromInScope = wakeOnly ? s.inScope(link.from_project) : items.has(link.from);
+    const toInScope = wakeOnly ? s.inScope(link.to_project) : items.has(link.to);
     if (!fromInScope && !toInScope) continue;
     push({
       ...base,
@@ -1524,7 +1529,7 @@ function problemsOf({
     }
   }
 
-  if (backupError) {
+  if (backupError && !wakeOnly) {
     push({
       ...base,
       kind: 'extra_backup_failed',
@@ -1536,7 +1541,7 @@ function problemsOf({
     });
   }
 
-  if (backupTrouble) {
+  if (backupTrouble && !wakeOnly) {
     const t = backupTrouble;
     const when = (at: string) => new Date(at).toLocaleString('en-US', STAMP);
     const last = t.last_success_at ? when(t.last_success_at) : null;
@@ -1580,12 +1585,17 @@ export function itemProblemsOf(all: readonly Problem[], id: string): Problem[] {
   );
 }
 
+const plannedEndStatements = new WeakMap<Db, ReturnType<Db['sqlite']['prepare']>>();
 function plannedEnd(s: Scoped, id: string): string | null {
   const row = s.items.get(id);
   if (row) return row.planned_end;
   // A blocker in another project (blocking crosses projects).
-  const other = s.db.sqlite.prepare('SELECT planned_end FROM items WHERE id = ?').get(id) as
-    { planned_end: string | null } | undefined;
+  let statement = plannedEndStatements.get(s.db);
+  if (!statement) {
+    statement = s.db.sqlite.prepare('SELECT planned_end FROM items WHERE id = ?');
+    plannedEndStatements.set(s.db, statement);
+  }
+  const other = statement.get(id) as { planned_end: string | null } | undefined;
   return other?.planned_end ?? null;
 }
 
@@ -1603,7 +1613,7 @@ export interface DeferredInfo {
  * Deferred human review items whose follow-up isn't done with its own review
  * approved, or that have no follow-up. Newest first.
  */
-export function deferredOf(s: Scoped): DeferredInfo {
+export function deferredOf(s: Scoped, includeExternalCounts = false): DeferredInfo {
   const rows = (
     s.db.sqlite
       .prepare(
@@ -1623,12 +1633,13 @@ export function deferredOf(s: Scoped): DeferredInfo {
       follow_status: Status | null;
       follow_open: number | null;
     }[]
-  ).filter((h) => s.items.has(h.item_id));
+  ).filter((h) => includeExternalCounts || s.items.has(h.item_id));
   const counts = new Map<string, number>();
   const unverified = new Set<string>();
   const out: DeferredRow[] = [];
   for (const h of rows) {
     counts.set(h.item_id, (counts.get(h.item_id) ?? 0) + 1);
+    if (!s.items.has(h.item_id)) continue;
     const verified = h.follow_status === 'done' && (h.follow_open ?? 0) === 0;
     if (verified) continue;
     unverified.add(h.item_id);
@@ -1842,6 +1853,7 @@ export function createViewsService(
           stalled: Map<string, string>;
           onsets: Map<string, string>;
           states: Map<string, WorkflowState>;
+          leaseDeadlineAt?: string;
         }
       >;
     }
@@ -2017,35 +2029,41 @@ export function createViewsService(
     includeStalled = false,
     knownStates: Map<string, WorkflowState> = new Map(),
     cacheStalls = false,
+    wakeEpicIds?: readonly string[],
   ) {
+    const wakeOnly = wakeEpicIds !== undefined;
+    const stallKey = wakeOnly ? `${scope}:hosted:${[...wakeEpicIds].sort().join(',')}` : scope;
     const s = inScope ?? scoped(r, windows(), scope);
     const runs = scopeRuns(s);
-    const deferred = deferredOf(s);
+    const deferred = deferredOf(s, wakeOnly);
     // Decision 36: overlap questions and undeclared-parts holds are owner questions (a card
     // each, counted as for you); radar findings are Problems ("Heading for a conflict").
-    const shared = needsYouShared(r.db, scope, r.now, deps.config.overlapGraceMs);
+    const shared = needsYouShared(r.db, scope, r.now, deps.config.overlapGraceMs, wakeOnly);
     const own = problemsOf({
       s,
       runs,
       deferredCounts: deferred.counts,
-      backupError: backupError(r),
-      backupTrouble: backupTroubleOf(r),
+      backupError: wakeOnly ? null : backupError(r),
+      backupTrouble: wakeOnly ? null : backupTroubleOf(r),
       config: deps.config,
-      drift: driftProblems(r.db, s.inScope, scope === 'all'),
+      drift: wakeOnly ? [] : driftProblems(r.db, s.inScope, scope === 'all'),
       ...checkInsOf(checkInScan(r.db, r.now, deps.config, new Set(s.items.keys()))),
+      wakeOnly,
     });
     const stalledOnsets = new Map<string, string>();
     let stalled = new Map<string, string>();
     if (includeStalled) {
-      const epicIds = [...s.items.values()]
-        .filter(
-          (item) =>
-            item.type === 'Epic' &&
-            item.archived_at === null &&
-            item.status !== 'done' &&
-            item.status !== 'canceled',
-        )
-        .map((item) => item.id);
+      const epicIds =
+        wakeEpicIds ??
+        [...s.items.values()]
+          .filter(
+            (item) =>
+              item.type === 'Epic' &&
+              item.archived_at === null &&
+              item.status !== 'done' &&
+              item.status !== 'canceled',
+          )
+          .map((item) => item.id);
       const compute = (onsets: Map<string, string>, leaseDeadline?: { at?: string }) =>
         stalledEpics(
           r.db,
@@ -2067,18 +2085,19 @@ export function createViewsService(
         const nowMs = Date.parse(r.now);
         let cached = stalledCache.get(r.db);
         if (!cached || cached.seq !== seq || nowMs >= cached.expiresAt) {
-          // A note cannot change another project's stalled predicate or
-          // workflow state. Keep those scoped results until their original
-          // clock deadline. Multiple events and every other mutation discard
-          // the cached results.
+          // Chat output changes neither the stalled predicate nor workflow
+          // state. A note affects only its project. Keep unaffected scopes
+          // until their original clock deadline, even across many chat posts.
           const nextEvents =
             cached && nowMs < cached.expiresAt && seq > cached.seq
               ? (r.db.sqlite
                   .prepare(
-                    'SELECT project_key, type FROM events WHERE seq > ? ORDER BY seq LIMIT 2',
+                    "SELECT project_key, type FROM events WHERE seq > ? AND type <> 'chat.updated' ORDER BY seq LIMIT 2",
                   )
                   .all(cached.seq) as { project_key: string | null; type: string }[])
               : [];
+          const chatOnly =
+            !!cached && nowMs < cached.expiresAt && seq > cached.seq && !nextEvents.length;
           const noteProject =
             nextEvents.length === 1 && nextEvents[0]!.type === 'note.added'
               ? (nextEvents[0]!.project_key ?? undefined)
@@ -2087,14 +2106,23 @@ export function createViewsService(
           cached = {
             seq,
             // Repeated notes must not keep a clock-dependent result forever.
-            expiresAt: noteProject ? cached!.expiresAt : nowMs + 30_000,
-            scopes: noteProject
-              ? new Map([...priorScopes!].filter(([key]) => key !== 'all' && key !== noteProject))
-              : new Map(),
+            expiresAt: chatOnly || noteProject ? cached!.expiresAt : nowMs + 30_000,
+            scopes: chatOnly
+              ? priorScopes!
+              : noteProject
+                ? new Map(
+                    [...priorScopes!].filter(
+                      ([key]) =>
+                        key !== 'all' &&
+                        key !== noteProject &&
+                        !key.startsWith(`${noteProject}:hosted:`),
+                    ),
+                  )
+                : new Map(),
           };
           stalledCache.set(r.db, cached);
         }
-        let scopedStalls = cached.scopes.get(scope);
+        let scopedStalls = cached.scopes.get(stallKey);
         if (!scopedStalls) {
           const onsets = new Map<string, string>();
           const leaseDeadline: { at?: string } = {};
@@ -2102,8 +2130,9 @@ export function createViewsService(
             stalled: compute(onsets, leaseDeadline),
             onsets,
             states: new Map(knownStates),
+            leaseDeadlineAt: leaseDeadline.at,
           };
-          cached.scopes.set(scope, scopedStalls);
+          cached.scopes.set(stallKey, scopedStalls);
           // A held candidate can become stalled on its run's lease deadline
           // without any committed event. Expire even a cached empty set then.
           if (leaseDeadline.at)
@@ -2159,10 +2188,11 @@ export function createViewsService(
       ...radar,
       ...own,
       ...stalledProblems,
-      ...workflowProblems(r.db, s.inScope),
-      ...appendOnlyBareProblems(r.db, scope),
+      ...(wakeOnly ? [] : workflowProblems(r.db, s.inScope)),
+      ...appendOnlyBareProblems(r.db, scope, wakeOnly ? [...s.items.keys()] : undefined),
       ...promoteProblems(r.db, s.inScope),
     ];
+    if (wakeOnly) all.splice(0, all.length, ...all.filter(producerWakeProblem));
     const runIds = [...new Set(all.map((p) => p.run_id).filter((id): id is string => !!id))];
     const timedRuns = new Map(
       runIds.length
@@ -2243,7 +2273,16 @@ export function createViewsService(
                         : (run?.updated_at ??
                           (p.item_id ? s.items.get(p.item_id)?.updated_at : undefined));
     }
-    return { s, runs, deferred, shared, all };
+    return {
+      s,
+      runs,
+      deferred,
+      shared,
+      all,
+      leaseDeadlineAt: includeStalled
+        ? stalledCache.get(r.db)?.scopes.get(stallKey)?.leaseDeadlineAt
+        : undefined,
+    };
   }
 
   /** Agent problems agents are still handling: in their grace period, with a lead (decision 37). */
@@ -2542,6 +2581,55 @@ export function createViewsService(
   }
 
   return {
+    producerProblems(r, project, hostedEpicIds) {
+      if (!hostedEpicIds.length) return { problems: [], nextDeadlineAt: null };
+      const rows = r.db.sqlite
+        .prepare(
+          `SELECT i.* FROM items i JOIN projects p ON p.key = i.project_key
+         WHERE p.deleted_at IS NULL AND i.project_key = ?
+           AND (i.id IN (SELECT value FROM json_each(?))
+             OR i.epic_id IN (SELECT value FROM json_each(?)))`,
+        )
+        .all(project, JSON.stringify(hostedEpicIds), JSON.stringify(hostedEpicIds)) as ItemRow[];
+      const s: Scoped = {
+        db: r.db,
+        now: r.now,
+        windows: windows(),
+        index: new BlockIndex(r.db),
+        items: new Map(rows.map((row) => [row.id, row])),
+        inScope: (key) => key === project,
+      };
+      const { all, leaseDeadlineAt } = problemSet(
+        r,
+        project,
+        s,
+        true,
+        new Map(),
+        true,
+        hostedEpicIds,
+      );
+      // The quiet clock uses the lead's own last write and Orca presence.
+      // A later event triggers a new scan and moves this deadline as needed.
+      const cutoff = new Date(Date.parse(r.now) - deps.config.staleAfterMs).toISOString();
+      const nextStale = r.db.sqlite
+        .prepare(
+          `SELECT min(max(coalesce((SELECT max(at) FROM events WHERE run_id = r.id), r.created_at),
+                        coalesce(r.orca_presence_at, r.created_at))) AS at
+         FROM runs r JOIN items i ON i.id = r.item_id
+         WHERE r.item_id IN (SELECT value FROM json_each(?)) AND r.is_lead = 1 AND r.state = 'open'
+           AND max(coalesce((SELECT max(at) FROM events WHERE run_id = r.id), r.created_at),
+                   coalesce(r.orca_presence_at, r.created_at)) > ?`,
+        )
+        .get(JSON.stringify([...s.items.keys()]), cutoff) as { at: string | null };
+      const deadlines = [
+        leaseDeadlineAt ? Date.parse(leaseDeadlineAt) : NaN,
+        nextStale.at ? Date.parse(nextStale.at) + deps.config.staleAfterMs : NaN,
+      ].filter((time) => Number.isFinite(time) && time > Date.parse(r.now));
+      return {
+        problems: all.filter((p) => !p.acknowledged && !!p.item_id && s.items.has(p.item_id)),
+        nextDeadlineAt: deadlines.length ? Math.min(...deadlines) : null,
+      };
+    },
     bootstrap(r) {
       const sql = r.db.sqlite;
       const config = deps.config;
