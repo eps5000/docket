@@ -363,6 +363,8 @@ test('answering a question changes the same epic headline without a reload', asy
   await expect(headline).toBeFocused();
   expect(await page.evaluate(() => performance.timeOrigin)).toBe(loadedAt);
   await expect(page.locator('[data-section="your-answers"]')).toBeVisible();
+  const readAnswer = await agent.call('get_item', { id: 'STR-6' });
+  expect(readAnswer.isError, readAnswer.text).toBe(false);
 });
 
 test('every server state fits the epic page in both themes with two independent records', async ({
