@@ -503,7 +503,9 @@ export function epicHeadlineWords(state: EpicHeadlineState, v: EpicHeadlineValue
     case 'accepted':
       return base(
         v.acceptedInReview
-          ? prototype.text
+          ? v.projectBuildsDocket
+            ? prototype.text
+            : 'Accepted. Update production to put it live.'
           : 'Built and checked. Update production to put it live.',
         v.projectBuildsDocket
           ? day(v.productionAt)

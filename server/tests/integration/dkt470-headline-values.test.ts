@@ -192,52 +192,69 @@ describe('DKT-538 record-specific headline values', () => {
         detail: `Do this where you release ${name}. Docket can't do it for you.`,
       });
       expect(headline(id).action).toBeUndefined();
+      if (project === 'AC') {
+        packet(id, 'accepted_other');
+        d.sql.prepare("UPDATE packets SET state = 'decided' WHERE id = 'pkt_accepted_other'").run();
+        d.sql
+          .prepare("UPDATE hr_items SET state = 'approved' WHERE id = 'hr_accepted_other'")
+          .run();
+        d.sql
+          .prepare(
+            "INSERT INTO review_decisions (id,packet_id,hr_item_id,kind,decided_at,created_at,updated_at) VALUES ('rd_accepted_other','pkt_accepted_other','hr_accepted_other','approve',?,?,?)",
+          )
+          .run(now, now, now);
+        d.sql
+          .prepare(
+            "INSERT INTO release_promotions (id,epic_id,project_key,accept_decision_id,state,created_at,updated_at) VALUES ('rp_accepted_other',?,'AC','rd_accepted_other','passed',?,?)",
+          )
+          .run(id, now, now);
+        expect(headline(id)).toMatchObject({
+          state: 'accepted',
+          text: 'Accepted. Update production to put it live.',
+          detail: `Do this where you release ${name}. Docket can't do it for you.`,
+        });
+        expect(headline(id).action).toBeUndefined();
+      }
     }
   });
 
   it('shows a fresh unclaimed planning request before the no-agent warning', () => {
     const id = epic('Plan requested');
     forceStatus(d, id, 'planning');
-    d.sql
-      .prepare('UPDATE items SET type_info = ? WHERE id = ?')
-      .run(
-        JSON.stringify({
-          planning_request: {
-            by: 'owner',
-            at: d.clock.now().toISOString(),
-            picked_up_by: null,
-            picked_up_at: null,
-          },
-        }),
-        id,
-      );
+    d.sql.prepare('UPDATE items SET type_info = ? WHERE id = ?').run(
+      JSON.stringify({
+        planning_request: {
+          by: 'owner',
+          at: d.clock.now().toISOString(),
+          picked_up_by: null,
+          picked_up_at: null,
+        },
+      }),
+      id,
+    );
     expect(headline(id)).toMatchObject({
       state: 'asked',
       text: 'You asked for a plan. No agent has picked it up yet.',
     });
     const old = new Date(d.clock.now().getTime() - 4 * 60 * 60_000).toISOString();
-    d.sql
-      .prepare('UPDATE items SET type_info = ? WHERE id = ?')
-      .run(
-        JSON.stringify({
-          planning_request: { by: 'owner', at: old, picked_up_by: null, picked_up_at: null },
-        }),
-        id,
-      );
+    d.sql.prepare('UPDATE items SET type_info = ? WHERE id = ?').run(
+      JSON.stringify({
+        planning_request: { by: 'owner', at: old, picked_up_by: null, picked_up_at: null },
+      }),
+      id,
+    );
     expect(headline(id)).toMatchObject({ state: 'alone', text: 'No agent is working on this.' });
-    d.sql
-      .prepare('UPDATE items SET type_info = ? WHERE id = ?')
-      .run(
-        JSON.stringify({
-          planning_request: {
-            by: 'owner',
-            at: d.clock.now().toISOString(),
-            picked_up_by: 'planner',
-            picked_up_at: d.clock.now().toISOString(),
-          },
-        }),
-        id,
-      );
+    d.sql.prepare('UPDATE items SET type_info = ? WHERE id = ?').run(
+      JSON.stringify({
+        planning_request: {
+          by: 'owner',
+          at: d.clock.now().toISOString(),
+          picked_up_by: 'planner',
+          picked_up_at: d.clock.now().toISOString(),
+        },
+      }),
+      id,
+    );
     expect(headline(id)).toMatchObject({ state: 'alone', text: 'No agent is working on this.' });
   });
 
