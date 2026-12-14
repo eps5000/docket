@@ -318,3 +318,4 @@ export function limitsOf(waiting: Wait[]): string[] {
   }
   return [...out];
 }
+export const notesOf = (_row: ShownRow) => ({ quote: null, detail: null });

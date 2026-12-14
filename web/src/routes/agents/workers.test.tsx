@@ -71,7 +71,7 @@ afterEach(() => {
  */
 // prettier-ignore
 const ROWS: [string, Row[], string, string | RegExp, string][] = [
-  ['working', [row()], 'Working42 min', 'Running pnpm test (1 min ago)', '~$1.80'],
+  ['working', [row()], 'Working42 min', 'Codex: “Running pnpm test” (1 min ago)', '~$1.80'],
   ['seconds', [row({ elapsed_ms: 59_900, last_output_at: ago(20) })], 'Working59 s', /20 s ago/, '~$1.80'],
   ['an hour', [row({ elapsed_ms: 65 * 60_000, last_output_at: ago(3600) })], 'Working1 h 05 min', 'Wrote to Docket (10 min ago)', '~$1.80'],
   ['days', [row({ elapsed_ms: 49 * 3_600_000, last_write_at: null, last_output_at: ago(90_000) })], 'Working2 d 1 h', /1 d 1 h ago/, '~$1.80'],
@@ -82,11 +82,12 @@ const ROWS: [string, Row[], string, string | RegExp, string][] = [
   ['a box, no tokens', [row({ box_cost_usd: 0.27, agent_tokens: null, agent_cost_usd: null, cost_usd: 0.27 })], 'Working42 min', /pnpm/, '~$0.27all boxtokens not reported'],
   ['a tiny cost', [row({ agent_cost_usd: 0.001, cost_usd: 0.001 })], 'Working42 min', /pnpm/, 'under $0.01'],
   ['tokens without a price', [row({ agent_cost_usd: null, cost_usd: null })], 'Working42 min', /pnpm/, '5,000 tokens, no price'],
-  ['waiting, other words', [row({ state: 'waiting', reason: 'Codex limit until 15:17' })], 'Waiting: Codex limit until 15:1742 min', /pnpm/, '~$1.80'],
-  ['parked on an ID', [row({ state: 'parked', reason: 'RCP-9' })], 'Parked: RCP-942 min', /pnpm/, '~$1.80'],
+  ['a raw reason', [row({ state: 'waiting', reason: 'E_LIMIT', failure: 'E_LIMIT' })], 'Waiting: the reason is in DetailsDetails of RCP-2E_LIMIT42 min', /pnpm/, '~$1.80'],
+  ['parked on an ID', [row({ state: 'parked', reason: 'Run parked', failure: 'Run parked', quote: 'RCP-9' })], 'ParkedCodex: “RCP-9”42 min', /pnpm/, '~$1.80'],
   ['stalled, never heard', [row({state: 'stalled', reason: 'No output or Docket write for 30 minutes', last_output: null, last_output_at: null, last_write_at: null })], 'Stalled: silent over 30 min42 min', 'No output yet', '~$1.80'],
-  ['lost, other words', [row({ state: 'lost', reason: 'Box gone' })], 'Lost42 min', 'Box gone', '~$1.80'],
+  ['lost, other words', [row({ state: 'lost', reason: 'Box gone', failure: 'Box gone' })], 'LostDetails of RCP-2Box gone42 min', 'The reason is in Details', '~$1.80'],
   ['queued again, no history', [row({state: 'queued', reason: null, restarts: 1, run_id: null, elapsed_ms: 10_000, cost_usd: null, agent_cost_usd: null, agent_tokens: null })], 'Starting again (1 of 2)10 s', 'Its last worker was lost', 'None yet'],
+  ['queued again after a failed run', [row({ state: 'ended', end_outcome: 'failed', reason: 'Run failed', failure: 'Run failed' }), row({ state: 'queued', reason: 'Project held', restarts: 1, run_id: null })], 'Starting again (1 of 2): project held42 min', 'Its last worker failed', '~$1.80'],
   ['a state from a newer server', [row({ state: 'on_hold' })], 'On hold42 min', /pnpm/, '~$1.80'],
   ['damaged workspace', [row({ workspace_unreadable: true })], 'Working42 min', /ago\)Its saved workspace can’t be read$/, '~$1.80'],
 ];
@@ -112,9 +113,9 @@ const MACHINES: [string, Partial<Data>, string][] = [
   ['unavailable', { machines: [machine({ state: 'unavailable' })] }, 'This PC this computerNot working · 2 of 2 slots busyMemory 9.1 GB free · load 38% · reported 20 s ago'],
   ['a provider', { machines: [box()] }, 'Namespace cloud boxes · $0.25 an hourWorking · 1 of 1 slots busyThis week ~$3.40 of $20.00 · reported 20 s ago'],
   ['a provider at its cap', { machines: [box({ cap_wait: 'Weekly cloud cap reached ($20.00)' })] }, 'Namespace cloud boxes · $0.25 an hourWeekly cap reached · 1 of 1 slots busyThis week ~$3.40 of $20.00 · reported 20 s ago'],
-  ['a provider without a price', { machines: [box({ hourly_price_usd: null, cap_wait: 'Set an hourly price for namespace' })] }, 'Namespace cloud boxesNeeds an hourly price · 1 of 1 slots busyThis week ~$3.40 of $20.00 · reported 20 s ago'],
-  ['a paused provider', { machines: [box({ health: { state: 'paused', message: 'Quota refused', until: ago(-600) } })] }, `Namespace cloud boxes · $0.25 an hourPaused until ${clock(ago(-600))} · 1 of 1 slots busyQuota refused · this week ~$3.40 of $20.00 · reported 20 s ago`],
-  ['a broken provider', { machines: [box({ health: { state: 'not_working', message: 'Sign-in expired', until: ago(-600) } })] }, `Namespace cloud boxes · $0.25 an hourNot working · 1 of 1 slots busySign-in expired · next try after ${clock(ago(-600))} · this week ~$3.40 of $20.00 · reported 20 s ago`],
+  ['a provider without a price', { machines: [box({ hourly_price_usd: null, cap_wait: 'Set an hourly price for Namespace' })] }, 'Namespace cloud boxesNeeds an hourly price · 1 of 1 slots busyThis week ~$3.40 of $20.00 · reported 20 s ago'],
+  ['a paused provider', { machines: [box({ health: { state: 'paused', message: 'Quota refused', until: ago(-600) } })] }, `Namespace cloud boxes · $0.25 an hourPaused until ${clock(ago(-600))} · 1 of 1 slots busyThe reason is in Details · this week ~$3.40 of $20.00 · reported 20 s agoDetails of NamespaceQuota refused`],
+  ['a broken provider', { machines: [box({ health: { state: 'not_working', message: 'Agent could not start', until: ago(-600) } })] }, `Namespace cloud boxes · $0.25 an hourNot working · 1 of 1 slots busyAgent could not start · next try after ${clock(ago(-600))} · this week ~$3.40 of $20.00 · reported 20 s ago`],
   ['the runner off', { machines: [machine()], runner: { state: 'off', last_seen_at: null } }, 'This PC this computerRunner not running · 2 of 2 slots busyMemory 9.1 GB free · load 38% · reported 20 s ago'],
 ];
 it.each(MACHINES)('machine: %s', async (_name, over, text) => {

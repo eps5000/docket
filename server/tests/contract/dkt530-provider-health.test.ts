@@ -549,11 +549,11 @@ describe('DKT-530 provider health', () => {
     ticket(6);
     pass();
     expect(newest(5)).toBeUndefined();
-    expect(await waiting(5)).toBe('fake is not working: Setup failed on 4');
+    expect(await waiting(5)).toBe('Fake is not working: Setup failed on 4');
     await step('after:15', 'pass');
     expect((await next())?.item_id).toBe('RCP-5');
     expect(newest(6)).toBeUndefined();
-    expect(await waiting(6)).toBe('fake is not working: Setup failed on 4');
+    expect(await waiting(6)).toBe('Fake is not working: Setup failed on 4');
     await step('claim:5');
     expect(newest(6)).toBeUndefined();
     await step('work:5');
@@ -619,8 +619,8 @@ describe('DKT-530 fair waits', () => {
     expect([2, 3, 4].map((n) => newest(n).machine_id)).toEqual(['wm_box', 'wm_box', 'wm_ssh']);
     await step('claim:2', 'refuse:2');
     for (let poll = 0; poll < 3; poll++) expect((await next())?.item_id).toBe('RCP-4');
-    expect(await waiting(2)).toBe('Waits for fake: No capacity for 2');
-    expect(await waiting(3)).toBe('Waits for fake: No capacity for 2');
+    expect(await waiting(2)).toBe('Waits for Fake: No capacity for 2');
+    expect(await waiting(3)).toBe('Waits for Fake: No capacity for 2');
   });
 });
 
@@ -664,7 +664,7 @@ describe('DKT-530 next free machine', () => {
       await step('claim:2', `${how}:2`);
       expect(await next()).toBeNull();
       expect(await waiting(2)).toBe(
-        `Waits for fake: ${how === 'refuse' ? 'No capacity for 2' : 'Setup failed on 2'}`,
+        `Waits for Fake: ${how === 'refuse' ? 'No capacity for 2' : 'Setup failed on 2'}`,
       );
       await step('after:10', ...queuedAgain(how));
       expect(await next()).toMatchObject({ item_id: 'RCP-2', machine_id: 'wm_box' });

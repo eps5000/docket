@@ -28,7 +28,8 @@ const KEY = 'RCP';
 const EPIC = 'RCP-1';
 /** Its one seeded ticket that can start. */
 const LISTS = 'RCP-17';
-const BROKEN = 'Sign-in expired';
+/** The last line of the agent's stderr: no sentence for the owner. */
+const BROKEN = 'model_not_found for run_01KB';
 type Workers = RouteResult<'workers.list'>;
 /** The fields this spec reads of an answer. */
 type Json = {
@@ -367,7 +368,7 @@ test('a day of workers, each state made by the routes that make it in use', asyn
         '7 workers',
         'Idle: wakes on events',
         'Running pnpm test',
-        `Parked: waiting for ${pass} to merge`,
+        `Codex: “Waiting for ${pass} to merge”`,
         'Stalled: stopped without finishing',
         'Its producer was told',
         'tokens not reported',
@@ -462,9 +463,14 @@ test('a day of workers, each state made by the routes that make it in use', asyn
       await host.beat();
       await shows(page, 'provider not working', [
         'Not working',
-        `${BROKEN} · next try after`,
-        `namespace is not working: ${BROKEN}`,
+        'The reason is in Details · next try after',
+        'Namespace is not working: the reason is in Details',
       ]);
+      const raw = section(page).getByText(BROKEN).first();
+      await expect(raw).toBeHidden();
+      await section(page).getByText('Details of Namespace').press('Enter');
+      await expect(raw).toBeVisible();
+      await expectAxeClean(page, 'DKT-452 details open');
     });
 
     await test.step('runner off', async () => {
