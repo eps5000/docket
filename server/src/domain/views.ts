@@ -128,7 +128,6 @@ import {
   loadAcks,
   openResolutions,
   radarProblems,
-  promoteProblems,
   recoveryRoute,
   workflowProblemProject,
   workflowProblems,
@@ -2227,7 +2226,6 @@ export function createViewsService(
       ...stalledProblems,
       ...(wakeOnly ? [] : workflowProblems(r.db, s.inScope)),
       ...appendOnlyBareProblems(r.db, scope, wakeOnly ? [...s.items.keys()] : undefined),
-      ...promoteProblems(r.db, s.inScope),
     ];
     if (wakeOnly) all.splice(0, all.length, ...all.filter(producerWakeProblem));
     const runIds = [...new Set(all.map((p) => p.run_id).filter((id): id is string => !!id))];

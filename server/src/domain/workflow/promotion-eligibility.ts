@@ -30,13 +30,14 @@ export function currentPromotionAcceptance(
   decisionId: string,
   _now: string,
   _config: Config,
+  requireAgentMode = true,
 ): boolean {
   const item = db.sqlite
     .prepare('SELECT type, status, project_key, status_pin FROM items WHERE id = ?')
     .get(epic) as
     { type: string; status: string; project_key: string; status_pin: string | null } | undefined;
-  if (item?.type !== 'Epic' || item.status !== 'done' || item.status_pin) return false;
-  if (productionUpdateMode(db, item.project_key) !== 'agents') return false;
+  if (item?.type !== 'Epic' || item.status === 'canceled' || item.status_pin) return false;
+  if (requireAgentMode && productionUpdateMode(db, item.project_key) !== 'agents') return false;
   const packet = latestPacketOf(db, epic);
   if (!packet || packet.state !== 'decided') return false;
   const decision = db.sqlite

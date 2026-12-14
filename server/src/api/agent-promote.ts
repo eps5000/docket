@@ -129,7 +129,10 @@ export function promoteConfig(runtime: Runtime, c: Context): Response {
     accepted_commit: acceptedCommit,
     code_release: codeRelease,
     promote_command: row.state === 'running' ? switches.promote_command.value : null,
-    smoke_command: null,
+    // Older installed runners require a nonempty field before starting the deploy.
+    // They never execute this marker: a successful deploy moves directly to passed.
+    smoke_command:
+      row.state === 'running' ? 'DKT637_NO_PRODUCTION_CHECK_UPGRADE_HOST_RUNNER' : null,
   });
 }
 
@@ -147,7 +150,14 @@ function record(w: WriteContext, runtime: Runtime, input: Receipt) {
   if (row.state === next && row.step === input.step && row.log_tail === input.log_tail)
     return { state: row.state, replayed: true };
   if (
-    !currentPromotionAcceptance(w.db, input.epic, input.accept_decision_id, w.now, runtime.config)
+    !currentPromotionAcceptance(
+      w.db,
+      input.epic,
+      input.accept_decision_id,
+      w.now,
+      runtime.config,
+      false,
+    )
   )
     throw new ToolError(
       'conflict',
@@ -181,7 +191,7 @@ function record(w: WriteContext, runtime: Runtime, input: Receipt) {
       project_key: item.project_key,
       type: 'Bug',
       title: `Investigate failed update for ${item.id}`,
-      description_md: `The agent update after ${item.id} acceptance failed at ${input.step}. Inspect the host report before another attempt.`,
+      description_md: `The agent update after ${item.id} acceptance failed at ${input.step}. ${input.log_tail === 'termination_unconfirmed' ? 'Host process termination could not be confirmed. Inspect the host process and recovery state before another attempt.' : 'Inspect the host report before another attempt.'}`,
       outcome_md: '',
       status: 'planning',
       regression_gate: true,

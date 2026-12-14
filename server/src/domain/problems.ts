@@ -475,26 +475,6 @@ export const explain = {
     };
   },
 
-  promote_failed(f: {
-    item: string;
-    step: string;
-    terminationUnconfirmed: boolean;
-  }): ProblemExplanation {
-    if (f.terminationUnconfirmed)
-      return {
-        what: `${f.item}'s ${f.step} step timed out and host process termination could not be confirmed. Docket will not retry it.`,
-        fix: 'Inspect the host process tree and recovery state before arranging a new owner-reviewed promotion attempt.',
-        who: 'agent',
-        who_text: 'An agent (the epic producer)',
-      };
-    return {
-      what: `${f.item}'s ${f.step} step failed after the owner's release acceptance. Docket will not retry it.`,
-      fix: 'Inspect the host runner and recovery state, then arrange a new owner-reviewed promotion attempt.',
-      who: 'agent',
-      who_text: 'An agent (the epic producer)',
-    };
-  },
-
   /** DKT-60 FR-206: an existing project's Transition section outlived its Done reconciliation. */
   workflow_transition_stale(f: { project: string; ticket: string }): ProblemExplanation {
     return {
@@ -1311,52 +1291,6 @@ export function workflowProblems(db: Db, inScope: (project: string | null) => bo
     });
   }
   return out;
-}
-
-/** Indexed failed promotion receipts. One current failed attempt makes one producer problem. */
-export function promoteProblems(db: Db, inScope: (project: string | null) => boolean): Problem[] {
-  const rows = db.sqlite
-    .prepare(
-      `SELECT r.epic_id, r.project_key, r.accept_decision_id, r.step, r.log_tail, r.updated_at, i.title
-     FROM release_promotions r JOIN items i ON i.id = r.epic_id
-     JOIN projects p ON p.key = r.project_key
-     WHERE r.state = 'failed' AND p.deleted_at IS NULL
-       AND NOT EXISTS (
-         SELECT 1 FROM release_promotions newer
-         WHERE newer.epic_id = r.epic_id
-           AND (newer.created_at > r.created_at
-             OR (newer.created_at = r.created_at AND newer.id > r.id))
-       )`,
-    )
-    .all() as {
-    epic_id: string;
-    project_key: string;
-    accept_decision_id: string;
-    step: string;
-    log_tail: string | null;
-    updated_at: string;
-    title: string;
-  }[];
-  return rows
-    .filter((row) => inScope(row.project_key))
-    .map((row) => ({
-      kind: 'promote_failed',
-      id: `promote_failed:${row.epic_id}:${row.accept_decision_id}`,
-      item_id: row.epic_id,
-      title: row.title,
-      reason: `${row.epic_id} ${row.step} failed after release acceptance`,
-      related: [],
-      link_id: null,
-      run_id: null,
-      resource_ids: [],
-      explanation: explain.promote_failed({
-        item: row.epic_id,
-        step: row.step,
-        terminationUnconfirmed: row.log_tail === 'termination_unconfirmed',
-      }),
-      reached_you: null,
-      observed_at: row.updated_at,
-    }));
 }
 
 /** The Done reconciliation ticket the project's current notes still name in a Transition section. */

@@ -628,9 +628,10 @@ export function createReviewDecisionsService(deps: ServiceDeps): ReviewDecisions
             ...(acceptedCommit ? { accepted_commit: acceptedCommit } : {}),
           },
         } as const;
-        transitionSeq = agentUpdates
-          ? j.event(acceptance)
-          : w.event({ ...acceptance, inverse: [] });
+        // The review decision event already carries the decision inverses.
+        // Keep the owner-mode acceptance event in the same undoable mutation.
+        if (!agentUpdates) j.add(w.update('packets', packet.id, { state: 'decided' }));
+        transitionSeq = j.event(acceptance);
       }
       const from = item.status;
       if (outcome === 'done' && !builtInRelease) {
