@@ -397,9 +397,14 @@ describe('shards', () => {
     assert.match(setup, /sudo cp -- .*\.deb \/var\/cache\/apt\/archives\//);
     assert.match(setup, /sudo apt-get autoclean/);
     assert.match(setup, /playwright-apt-archives" -maxdepth 1 -type f -name '\*\.deb' -delete/);
+    assert.match(setup, /limit=80/);
     assert.match(
       setup,
-      /timeout --signal=TERM --kill-after=5s 80s pnpm --filter @docket\/web exec playwright install-deps chromium/,
+      /if ! compgen -G "\$RUNNER_TEMP\/playwright-apt-archives\/\*\.deb"[\s\S]*?limit=240/,
+    );
+    assert.match(
+      setup,
+      /timeout --signal=TERM --kill-after=5s "\$\{limit\}s" pnpm --filter @docket\/web exec playwright install-deps chromium/,
     );
     assert.match(setup, /Slow Ubuntu package server/);
     const warm = readFileSync('.github/workflows/browser-cache.yml', 'utf8');
