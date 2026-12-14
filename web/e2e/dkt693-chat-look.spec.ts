@@ -389,9 +389,10 @@ test('epic chat widths, themes, recovery states, and Advisor match the conversat
   await page.getByRole('region', { name: 'Chat messages' }).evaluate((log) => (log.scrollTop = 0));
   if (process.env.DKT693_CAPTURE === '1')
     await page.screenshot({ path: `${pictures}/state-messy-top.png` });
-  await page.locator('.chat-turn-work').first().locator('summary').click();
-  await expect(page.getByText('Docket: get_context')).toBeInViewport();
-  await expect(page.getByText('Docket: get_item')).toBeInViewport();
+  const openedWork = page.locator('.chat-turn-work').first();
+  await openedWork.locator('summary').click();
+  await expect(openedWork.getByText('Docket: get_context')).toBeInViewport();
+  await expect(openedWork.getByText('Docket: get_item')).toBeInViewport();
   if (process.env.DKT693_CAPTURE === '1')
     await page.screenshot({ path: `${pictures}/state-messy-work-open.png` });
   await page.getByRole('button', { name: 'Full width' }).click();
