@@ -269,7 +269,7 @@ function unread(r: ReadContext, row: ChatRow) {
 }
 
 const MESSAGE_COLUMNS = `m.*, t.usage_json AS turn_usage_json, t.cost_usd AS turn_cost_usd,
-  t.agent AS turn_agent, t.model AS turn_model, t.trigger_json AS turn_trigger_json,
+  COALESCE(t.reply_agent,t.agent) AS turn_agent, t.model AS turn_model, t.trigger_json AS turn_trigger_json,
   t.started_at AS turn_started_at, t.ended_at AS turn_ended_at`;
 const chatMessagesFirstPageSql = `SELECT ${MESSAGE_COLUMNS} FROM chat_messages m
     LEFT JOIN chat_turns t ON t.id = m.turn_id WHERE m.chat_id = ?
