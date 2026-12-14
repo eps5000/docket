@@ -163,17 +163,26 @@ export function planDispatch(state: DispatchState): DispatchPlan {
   const parked = new Set<string>();
   const providerOf = new Map(machines.map((m) => [m.id, m.provider]));
   const providerQueue = new Map<string, number>();
-  /** Each provider whose trial is taken, with the queued dispatch that holds it. */
-  const trials = new Map<string, string | null>();
+  /** Queued dispatches on a resting provider: they hold a machine slot only against each other. */
+  const restingUse = new Map<string, number>();
+  const rests = (box: BoxProvider | undefined) => !!box && box.state !== 'working';
+  /** Providers whose trial is taken in this plan. */
+  const trials = new Set<string>();
   const mayTry = (row: DispatchState['active'][number], box: BoxProvider) =>
     box.trial &&
     !row.cap_wait &&
     !projects.get(row.project)?.held &&
     !epics.get(row.epic ?? '')?.held;
   const requeued: DispatchState['active'] = [];
-  const occupy = (machineId: string | null, by = 1) => {
-    add(machineUse, machineId, by);
-    add(providerQueue, providerOf.get(machineId ?? '')?.provider ?? null, by);
+  const occupy = (machineId: string | null) => {
+    const box = providerOf.get(machineId ?? '');
+    if (rests(box)) return add(restingUse, machineId);
+    add(machineUse, machineId);
+    add(providerQueue, box?.provider ?? null);
+  };
+  const spend = (machineId: string | null, boxes: 1 | -1) => {
+    const box = cloud?.machines.find((row) => row.id === machineId);
+    if (box) add(providerSpend, box.provider, boxes * (box.price ?? 0));
   };
   let hostUse = 0;
   for (const row of state.active) {
@@ -191,29 +200,24 @@ export function planDispatch(state: DispatchState): DispatchPlan {
       add(projectUse, row.project);
       add(epicUse, row.epic);
       const box = providerOf.get(row.machine_id ?? '');
-      const resting = row.state === 'queued' && !!box && box.state !== 'working';
       if (row.state !== 'queued') add(machineUse, row.machine_id);
-      else if (!row.cap_wait && !resting) occupy(row.machine_id);
-      if (row.state === 'queued' && box) {
-        if (resting || row.failed_machine_id === row.machine_id) requeued.push(row);
-        // The trial goes to a queued dispatch first, unless something else holds it.
-        if (mayTry(row, box) && !trials.has(box.provider))
-          trials.set(box.provider, row.dispatch_id ?? null);
-      }
+      // These give back their slot, reserved hour and trial, and are placed anew below.
+      else if (rests(box) || row.failed_machine_id) {
+        requeued.push(row);
+        if (!row.cap_wait) spend(row.machine_id, -1);
+      } else if (!row.cap_wait) occupy(row.machine_id);
     }
     for (const part of row.role === 'implementer' ? row.parts : []) {
       const key = `${row.project}\0${part}`;
       if (!occupied.has(key)) occupied.set(key, row.item_id);
     }
   }
-  const restsNoLonger = (other: BoxProvider, own: BoxProvider) =>
-    other.provider === own.provider || (other.state === 'paused' && other.until! <= own.until!);
   const choose = (
     p: DispatchState['projects'][number],
     allowed: string[] | undefined,
     skip: string | null,
-    /** Also accept a resting machine that can start no later than this provider. */
-    resting_as: BoxProvider | null = null,
+    /** Wait for this resting provider instead: choose among its machines. */
+    waitsFor: string | null = null,
   ) => {
     let memory: string | null = null;
     let capReason: string | null = null;
@@ -232,16 +236,14 @@ export function planDispatch(state: DispatchState): DispatchPlan {
         continue;
       }
       const wait = m.provider ? providerWait(m.provider) : null;
-      if (
-        m.provider &&
-        wait &&
-        (!m.provider.trial || trials.has(m.provider.provider)) &&
-        !(resting_as && restsNoLonger(m.provider, resting_as))
-      ) {
+      if (waitsFor) {
+        if (m.provider?.provider !== waitsFor) continue;
+      } else if (m.provider && wait && (!m.provider.trial || trials.has(m.provider.provider))) {
         resting ??= wait;
         continue;
       }
-      if (inUse(machineUse, m.id) >= (m.slots ?? p.total_workers ?? state.host_limit)) continue;
+      const used = inUse(machineUse, m.id) + (waitsFor ? inUse(restingUse, m.id) : 0);
+      if (used >= (m.slots ?? p.total_workers ?? state.host_limit)) continue;
       if (
         m.provider?.slots &&
         m.provider.used + inUse(providerQueue, m.provider.provider) >= m.provider.slots
@@ -272,54 +274,39 @@ export function planDispatch(state: DispatchState): DispatchPlan {
         (invalid ? 'Machine facts need repair' : 'Waiting for a free slot'),
     };
   };
-  const spend = (machineId: string | null, boxes: 1 | -1) => {
-    const box = cloud?.machines.find((row) => row.id === machineId);
-    if (box) add(providerSpend, box.provider, boxes * (box.price ?? 0));
-  };
   const take = (m: DispatchState['machines'][number]) => {
     occupy(m.id);
-    if (m.provider && m.provider.state !== 'working') trials.set(m.provider.provider, null);
     spend(m.id, 1);
   };
   const moves: DispatchPlan['moves'] = [];
+  // Oldest first, on every pass, so none is left behind on a machine that filled up.
   for (const row of requeued) {
     const p = projects.get(row.project);
     if (!p || !row.dispatch_id) continue;
-    const box = providerOf.get(row.machine_id ?? '')!;
-    const counted = !row.cap_wait && box.state === 'working';
-    const holder = trials.get(box.provider);
-    const tries = mayTry(row, box) && (holder === undefined || holder === row.dispatch_id);
-    // Its own slot, reserved hour and trial must not keep it from a better machine.
-    if (counted) occupy(row.machine_id, -1);
-    if (!row.cap_wait) spend(row.machine_id, -1);
-    if (tries) trials.delete(box.provider);
-    // The second try skips the machine that failed; later tries use the normal order.
-    const skip = row.box_failures === 1 ? (row.failed_machine_id ?? null) : null;
-    let { machine } = choose(p, undefined, skip);
-    let resting = false;
-    if (!machine && box.state !== 'working' && row.failed_machine_id === row.machine_id) {
-      // Move while it rests: the runner asks again before the first pass after the pause.
-      machine = choose(p, undefined, skip, box).machine;
-      resting = !!machine;
-    }
-    if (machine && machine.id !== row.machine_id) {
-      if (!resting) take(machine);
-      else {
-        // It keeps no machine slot while it rests.
-        if (!row.cap_wait) spend(machine.id, 1);
-        if (tries) trials.set(box.provider, row.dispatch_id);
-      }
+    const own = providerOf.get(row.machine_id ?? '');
+    // The second try prefers another machine; after that the normal order, the failed one included.
+    const place = (waitsFor: string | null) =>
+      (row.box_failures === 1 && row.failed_machine_id
+        ? choose(p, undefined, row.failed_machine_id, waitsFor).machine
+        : null) ?? choose(p, undefined, null, waitsFor).machine;
+    // It moves within its provider while that rests: the runner asks before the next pass.
+    const machine = place(null) ?? (own && rests(own) ? place(own.provider) : null);
+    const moved = !!machine && machine.id !== row.machine_id;
+    if (moved) {
+      take(machine);
       moves.push({
         dispatch_id: row.dispatch_id,
         item_id: row.item_id,
         project: row.project,
         machine_id: machine.id,
       });
-      continue;
+    } else if (!row.cap_wait) {
+      occupy(row.machine_id);
+      spend(row.machine_id, 1);
     }
-    if (counted) occupy(row.machine_id);
-    if (!row.cap_wait) spend(row.machine_id, 1);
-    if (tries) trials.set(box.provider, row.dispatch_id);
+    const box = moved ? machine.provider : own;
+    // The trial goes to a queued dispatch first, unless something else holds it.
+    if (box && mayTry(row, box)) trials.add(box.provider);
   }
   const ordered = [...state.tickets].sort(
     (a, b) =>
@@ -407,6 +394,7 @@ export function planDispatch(state: DispatchState): DispatchPlan {
     add(projectUse, t.project);
     add(epicUse, t.epic);
     take(chosen!);
+    if (chosen!.provider?.trial) trials.add(chosen!.provider.provider);
     if (t.role === 'implementer')
       for (const part of t.parts) occupied.set(`${t.project}\0${part}`, t.id);
   }
