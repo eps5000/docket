@@ -1,6 +1,6 @@
 /**
  * The simulated world for DKT-578's box decision search: one provider, one remote agent and one
- * Docket dispatch, driven only through newBoxRecord and decideBox (design v7.8, Interface).
+ * Docket dispatch, driven only through newBoxRecord and decideBox (design v7.11, Interface).
  *
  * Every rule is judged by what happened in this world. The search compares whole saved records to
  * tell one state from another, and reads one decision from them: whether the function has already
@@ -64,7 +64,8 @@ const WORLD = {
   listing: '', // what is wrong with the provider's listings: misses (the box), unreadable
   full: false, // the provider has no room
   used: false, // a box of this name was taken as gone although its work was not pushed
-  stopTried: false, // the provider stop was sent since the last launch
+  stopTried: false, // the provider stop was sent since the last launch or answered finish
+  halted: '', // what came of it at the provider: stopped, or "not supported"
   work: 'none', // work that isn't on origin: none, maybe (nobody looked since the agent ran), yes
   createEnd: 0,
   // Docket
@@ -148,6 +149,12 @@ const tellDue = (w) =>
   (w._tellAt ?? 0) + (w.tellFails < 3 || w._list?.at > w._tellAt ? 1 : 10) * MIN;
 /** park_run: every minute, and after three refusals every 10 minutes. `old` is from an earlier wait. */
 const askUntil = ({ n, at, old }) => at + (n >= 3 || old ? 10 : 1) * MIN;
+/** In row 15 the pause of a refused tell comes first: at most 10 minutes more (an accepted gap). */
+const askLimit = ({ w, row }) => {
+  const until = askUntil(w._ask);
+  const tell = row === '15' && w._tells ? w._quiet : 0;
+  return Math.max(until, Math.min(tell, until + 10 * MIN));
+};
 const pausing = (calls, pauses, now) => (until(calls, pauses) > now ? calls.at : null);
 /** The last box is gone, and its slot isn't free yet. */
 const vanished = (w) => w._lostBox && !w.box && w.slot !== 'deleted';
@@ -172,6 +179,7 @@ const memory = (w, now) => ({
     w._owned,
     w._strayShown,
     !!w._missAt,
+    stopDue(w) && now - w._fin.at > MIN,
     w._lossDue,
     w._left,
   ].map(Boolean),
@@ -479,7 +487,7 @@ function chosen({ w, step, now, row }, found, shapes) {
       w._fin = { ...w._fin, n: Math.min((w._fin?.n ?? 0) + 1, 4), at: now };
       break;
     case 'stop_box':
-      if (w.stopTried) found.push('the provider stop is sent twice for one launch');
+      if (w.stopTried) found.push('the provider stop is sent again without a new launch or finish');
       w.stopTried = true;
       if (w.proc) found.push('the box is stopped while its agent runs');
       if (w.foreign) found.push('a box this record never created is stopped');
@@ -659,6 +667,14 @@ function beat(w, now) {
 const tryAgain = (w, flying = false) =>
   w._fin && w.want !== 'end' && !w._fin.self ? { _fin: { n: 0, flying, clean: w._fin.clean } } : {};
 
+/** Carrying out a finish or a launch starts a stopped box again. */
+const startBox = (w) => {
+  if (w.halted === 'stopped') w.halted = '';
+};
+
+/** The last launch or answered finish has had no provider stop yet, and the box is kept. */
+const stopDue = (w) => !w.stopTried && w._fin?.done && !w._fin.clean;
+
 /** The runner learns that the run is over. */
 const runOver = (w) => Object.assign(w, { ...tryAgain(w), overTold: true, want: 'end' });
 /** All tries of finish are used. One that was under way when they started again may count. */
@@ -834,8 +850,9 @@ function answers({ w, step, now }) {
       break;
     }
     case 'stop_box':
-      add('done', 0, 'done');
-      add('not supported', 1, 'refused');
+      if (w.halted !== 'not supported') add('done', 0, 'done', {}, (x) => (x.halted = 'stopped'));
+      if (w.halted !== 'stopped')
+        add('not supported', w.halted ? 0 : 1, 'refused', {}, (x) => (x.halted = 'not supported'));
       break;
     case 'list': {
       const shown = w.box && w.foreign !== 'hidden';
@@ -944,6 +961,7 @@ function createAnswers(w, now, add) {
     Object.assign(x, { box: true, stray: false, reach: true, work: 'none' });
     Object.assign(x, { ready: false, tried: false, foreign: '', _lostBox: false });
     Object.assign(x, { stopTried: false });
+    startBox(x);
   };
   const failed = (why, queueable, box) => (x) => {
     if (box) made(x);
@@ -996,7 +1014,9 @@ function createAnswers(w, now, add) {
 
 function launchAnswers(w, now, add) {
   if (w.run === 'over' || isOver(w) || w.srv === 'ending') {
-    add('refused, the run is over', 0, 'refused', { over: true }, runOver);
+    // It was the runner on the box that refused, so the listings before it say nothing.
+    const over = (x) => Object.assign(runOver(x), { _missAt: 0 });
+    add('refused, the run is over', 0, 'refused', { over: true }, over);
     return;
   }
   const cost = (x) => (x.wakeCost = 'launch');
@@ -1019,9 +1039,13 @@ function launchAnswers(w, now, add) {
   const checks = { reportFailed: false, wakeCost: '', _runKnown: true, _woken: false, _calm: 0 };
   Object.assign(checks, { notice: '', _may: '', _lossDue: false, _lastFact: '', told: '' });
   Object.assign(checks, { _toldKept: false, _cuts: 0, _missAt: 0 });
-  add('done', 0, 'done', { run: 'open' }, (x) => Object.assign(x, started, working, checks));
+  add('done', 0, 'done', { run: 'open' }, (x) => {
+    Object.assign(x, started, working, checks);
+    startBox(x);
+  });
   add('unclear, it happened', 1, 'unclear', {}, (x) => {
     Object.assign(x, started);
+    startBox(x);
     cost(x);
   });
   add('unclear, it did not happen', 1, 'unclear', {}, cost);
@@ -1035,6 +1059,8 @@ function finishAnswers(w, add) {
   if (!w.box || !w.reach) return add('not reached', 0, 'unclear', {}, missed);
   const answered = (work) => (x) => {
     Object.assign(x, { proc: false, link: false, work, signIn: true, _missAt: 0 });
+    startBox(x);
+    x.stopTried = false;
     if (x.run === 'none') x._noRun = true;
     else x._runKnown = true;
     x._fin = { ...x._fin, done: true, sure: true, clean: work === 'none' };
@@ -1049,6 +1075,7 @@ function finishAnswers(w, add) {
   add('not reached', 1, 'unclear', {}, missed);
   add('not reached, but it happened', 1, 'unclear', {}, (x) => {
     missed(x);
+    startBox(x);
     Object.assign(x, { proc: false, link: false });
   });
   add('not reached from now on', 1, 'unclear', {}, (x) => {
@@ -1073,7 +1100,7 @@ LEARNT.push(
   '_fin',
 );
 LEARNT.push('finished', 'notice', '_may', '_lossDue', '_noRun', '_listed', '_toldKept');
-LEARNT.push('_createRefused', '_cuts', '_owned');
+LEARNT.push('_createRefused', '_cuts', '_owned', 'stopTried');
 /**
  * The runner died before it got the answer: it knows no more than before. Facts that an answer can
  * only add are never put back: an accepted deletion report also clears _boxSeen, and a launch uses
@@ -1233,12 +1260,16 @@ function wait(decide, state, found, push, send) {
   const { w, next: due, now } = state;
   shows(state, found);
   if (state.row === '12') found.push('something delays the report "deleted"');
+  // The last finish may have started the box again: its stop is due within the longest pause.
+  if (state.row === '10' && w.box && launched(w) && stopDue(w))
+    if (due === null || due > w._fin.at + 11 * MIN)
+      found.push('a kept box runs on at the provider');
   // A stopped worker's run is asked to park until the answer is no refusal, at most 10 minutes apart.
   const unsure = w.run === 'none' && mayHaveRun(w);
   const asks = w.srv === 'parked' && w.want === 'park' && (w.run === 'open' || unsure);
   const first = ['1', '2', '3a', '4a'].includes(state.row); // something else comes first
   if (asks && !first && w._fin && spent(w._fin) && w.custody)
-    if (due === null || !w._ask || due > askUntil(w._ask))
+    if (due === null || !w._ask || due > askLimit(state))
       found.push('a stopped worker keeps its run open');
   const slow = w._del ? 'stuck' : 'unread';
   const since = w._del ? w.deleting : w.blind;

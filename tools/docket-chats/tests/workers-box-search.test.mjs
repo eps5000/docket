@@ -1,5 +1,5 @@
 /**
- * DKT-578: exhaustive search over the real box decision function (design v7.8, "How it is checked").
+ * DKT-578: exhaustive search over the real box decision function (design v7.11, "How it is checked").
  *
  * box-search-world.mjs simulates the provider, the remote agent and Docket. Every state that the
  * function and that world can reach within the bounds is visited once, and the rules are judged by
@@ -181,7 +181,9 @@ test('an unknown value in the record destroys nothing and is told', () => {
 test('the search and the unknown values reach every row of the table', () => {
   box();
   assert.deepEqual(
-    ROWS.filter((row) => !reached.get(row) && row !== '17'), // 17 is for facts nobody foresaw
+    // 17 is for facts nobody foresaw. 7b and 16 only change facts: the decision goes on through the
+    // table and carries the number of the row that acts. Their breaks below show that they work.
+    ROWS.filter((row) => !reached.get(row) && !['7b', '16', '17'].includes(row)),
     [],
     'rows never reached',
   );
@@ -1126,6 +1128,31 @@ const CASES = [
     [...DIRTY, 'tell: done', 'the ticket is canceled', '@end_dispatch'],
     { then: ({ trace }) => assert.equal(count(trace, 'finish: stopped, not clean'), 2) },
   ],
+  ...[
+    ['the first end', ['the ticket is canceled']],
+    ['a wake', ['WAKE', 'the owner stops it']],
+  ].map(([what, script]) => [
+    `v7.11: the finish that ${what} repeats starts a stopped box, so it is stopped once more`,
+    [...DIRTY, 'stop_box: done', ...script, 'finish: stopped, not clean', 'stop_box: done'],
+    {
+      more: DEEP,
+      then: ({ state }) => assert.equal(state.w.halted, 'stopped'),
+    },
+  ]),
+  [
+    'v7.11: a listing from before a refused launch does not count towards "gone"',
+    [
+      ...[...PARKED, 'finish: stopped and clean', 'list: misses the box from now on', 'WAKE'],
+      ...['@launch', 'Docket gives the ticket away', 'launch: refused, the run is over'],
+      ...['finish: not reached from now on', 'list: absent'],
+    ],
+    {
+      then: ({ state, trace }) => {
+        assert.equal(state.w._missedBox, false, trace.join(' > '));
+        assert.notEqual(state.row, '0', `closed with its box: ${trace.join(' > ')}`);
+      },
+    },
+  ],
   // mistakes of this search itself
   [
     'world 1: after a deletion report whose answer was lost, a slot without a box has 0 hours',
@@ -1881,10 +1908,33 @@ const BREAKS = [
   {
     row: '10',
     name: 'the provider stop is sent twice for one launch',
-    by: /provider stop is sent twice/,
+    by: /provider stop is sent again/,
     wrong: instead(inRow('10', 'tell'), ({ key }) => ({ kind: 'stop_box', key, body: null })),
     script: DIRTY,
     bounds: QUIET,
+  },
+  {
+    row: '10',
+    name: 'the provider stop is sent with every listing (v7.11)',
+    by: /provider stop is sent again/,
+    wrong: instead(inRow('10', 'list'), ({ key }) => ({ kind: 'stop_box', key, body: null })),
+    script: [...DIRTY, 'stop_box: done', 'tell: done'],
+    bounds: QUIET,
+  },
+  {
+    row: '10',
+    name: 'a kept box is not stopped again after the next finish (v7.11)',
+    by: /a kept box runs on at the provider/,
+    wrong: noting((note, right) => {
+      const result = right();
+      const { kind, key } = result.action ?? {};
+      if (kind === 'launch') note.stopped = false;
+      if (kind !== 'stop_box') return result;
+      if (!note.stopped) return ((note.stopped = true), result);
+      return right({ type: 'answer', key, result: 'done' }, result.record);
+    }),
+    script: [...DIRTY, 'stop_box: done', 'tell: done'],
+    bounds: { ...QUIET, cancels: 1 },
   },
   {
     row: '10',
