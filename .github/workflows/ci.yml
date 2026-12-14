@@ -422,8 +422,7 @@ jobs:
           docker rm -f docket-work-perf || true
           docker volume rm docket-work-perf || true
 
-  # Temporary DKT-526 comparison. Both product images use pinned commits;
-  # the four paired jobs alternate order to separate the early-request probe from runner cost.
+  # Temporary DKT-526 exact-head image for DKT-480 hosted acceptance.
   dkt526-probe-images:
     name: DKT-526 probe image ${{ matrix.variant }}
     if: ((startsWith(github.head_ref, 'mergify/merge-queue/') && github.event.action != 'ready_for_review') || (!startsWith(github.head_ref, 'mergify/merge-queue/') && github.event.pull_request.draft != true)) && github.head_ref == 'eps5000/dkt-480-526-paired-probe'
@@ -433,10 +432,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - variant: A
-            sha: 69b4e8e720e3b5efba4a6f2d3a6e67ea5680e1c3
           - variant: B
-            sha: 77eee7c6b9fae52a769111b819269dcaf92ddf8b
+            sha: a31e79c1dc50ea49239b57f94a62074b73bc5c19
     steps:
       - uses: actions/checkout@v5
         with:
@@ -463,24 +460,17 @@ jobs:
           retention-days: 1
           if-no-files-found: error
 
-  dkt526-paired-probe:
-    name: DKT-526 paired probe ${{ matrix.job }} ${{ matrix.order }}
+  # Ten independent first-attempt hosted jobs on one pinned product image and fixture.
+  dkt480-acceptance:
+    name: DKT-480 acceptance ${{ matrix.sample }}
     needs: dkt526-probe-images
     if: ((startsWith(github.head_ref, 'mergify/merge-queue/') && github.event.action != 'ready_for_review') || (!startsWith(github.head_ref, 'mergify/merge-queue/') && github.event.pull_request.draft != true)) && github.head_ref == 'eps5000/dkt-480-526-paired-probe'
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 35
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - job: 1
-            order: AB
-          - job: 2
-            order: BA
-          - job: 3
-            order: AB
-          - job: 4
-            order: BA
+        sample: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
     steps:
       - uses: actions/checkout@v5
         with:
@@ -493,37 +483,72 @@ jobs:
 
       - uses: actions/download-artifact@v5
         with:
-          pattern: docket-probe-*
-          path: ${{ runner.temp }}/probe-images
-          merge-multiple: true
+          name: docket-probe-B
+          path: ${{ runner.temp }}/probe-image
 
-      - name: Load pinned images
+      - name: Load exact-head DKT-526 image
         run: |
-          zstd -dc "$RUNNER_TEMP/probe-images/docket-probe-A.tar.zst" | docker load
-          zstd -dc "$RUNNER_TEMP/probe-images/docket-probe-B.tar.zst" | docker load
-          docker tag docket:probe-A docket:local
-          docker tag docket:probe-B docket:probe-b
+          zstd -dc "$RUNNER_TEMP/probe-image/docket-probe-B.tar.zst" | docker load
+          docker tag docket:probe-B docket:local
+          lscpu | grep -E 'Model name|CPU\(s\)|BogoMIPS'
 
       - name: Generate settled canonical fixture
         env:
           DOCKET_PERF_KEEP: ${{ runner.temp }}/work-scale
         run: pnpm --filter @docket/server exec vitest run --config vitest.perf.config.ts -t 'has the data set|Work complete and unchanged-refetch bytes'
 
-      - name: Measure A and B on one runner
+      - name: Start fixture container
+        run: |
+          docker volume create docket-work-perf
+          docker run --rm --user root \
+            -v "$RUNNER_TEMP/work-scale:/fixture:ro" -v docket-work-perf:/data \
+            --entrypoint sh docket:local -c 'cp -a /fixture/. /data/ && chown -R 10001:10001 /data'
+          docker run -d --name docket-work-perf -p 127.0.0.1:7420:7420 \
+            -v docket-work-perf:/data docket:local
+          for i in $(seq 1 120); do
+            if curl -fsS http://127.0.0.1:7420/healthz; then exit 0; fi
+            sleep 1
+          done
+          docker logs docket-work-perf
+          exit 1
+
+      - name: First-attempt strict and seven-sample gates
         env:
-          DOCKET_PROBE_FIXTURE: ${{ runner.temp }}/work-scale
-          DOCKET_PROBE_ORDER: ${{ matrix.order }}
-          DOCKET_PROBE_JOB: ${{ matrix.job }}
+          DOCKET_E2E_PERF: '1'
+          DOCKET_E2E_NO_START: '1'
+          DOCKET_E2E_KIT: '0'
+        run: |
+          set +e
+          pnpm --filter @docket/web exec playwright test e2e/perf-scale.spec.ts -g 'Work board and list cold first and post-write' --retries=0 2>&1 | tee "$RUNNER_TEMP/dkt480-strict-${{ matrix.sample }}.log"
+          strict=${PIPESTATUS[0]}
+          pnpm --filter @docket/web exec playwright test e2e/perf/canonical-first-layout.spec.ts --retries=0 2>&1 | tee "$RUNNER_TEMP/dkt480-canonical-${{ matrix.sample }}.log"
+          canonical=${PIPESTATUS[0]}
+          echo "DKT480_FIRST_ATTEMPT sample=${{ matrix.sample }} strict=$strict canonical=$canonical"
+          if [ "$strict" -ne 0 ] || [ "$canonical" -ne 0 ]; then exit 1; fi
+
+      - name: One project-scoped Board diagnostic
+        if: matrix.sample == 1
+        continue-on-error: true
+        env:
+          DOCKET_E2E_PERF: '1'
+          DOCKET_E2E_NO_START: '1'
+          DOCKET_E2E_KIT: '0'
         run: |
           set -o pipefail
-          pnpm --filter @docket/web exec node e2e/perf/dkt526-paired-probe.mjs | tee "$RUNNER_TEMP/dkt526-probe-${{ matrix.job }}.log"
+          pnpm --filter @docket/web exec playwright test e2e/perf/dkt480-scoped-view.spec.ts --retries=0 2>&1 | tee "$RUNNER_TEMP/dkt480-scoped-1.log"
 
       - uses: actions/upload-artifact@v5
         if: always()
         with:
-          name: dkt526-probe-log-${{ matrix.job }}
-          path: ${{ runner.temp }}/dkt526-probe-${{ matrix.job }}.log
+          name: dkt480-acceptance-${{ matrix.sample }}
+          path: ${{ runner.temp }}/dkt480-*-${{ matrix.sample }}.log
           retention-days: 14
+
+      - name: Stop fixture container
+        if: always()
+        run: |
+          docker rm -f docket-work-perf || true
+          docker volume rm docket-work-perf || true
 
   # Aggregate checks. `always()` makes them report even when a job they need failed, was
   # cancelled or was skipped; the gate script then fails them. On a draft PR (not a queue

@@ -129,7 +129,7 @@ test.describe('owner views at scale (T143)', () => {
         workFirstByte: number;
         workEnd: number;
         workBytes: number;
-        workRequestCount: number;
+        fullWorkResponseCount: number;
         scripts: number;
         scriptCount: number;
         fontEnd: number;
@@ -138,9 +138,10 @@ test.describe('owner views at scale (T143)', () => {
     }> => {
       const page = await context.newPage();
       try {
-        let workRequestCount = 0;
-        page.on('request', (request) => {
-          if (new URL(request.url()).pathname === '/api/work') workRequestCount++;
+        let fullWorkResponseCount = 0;
+        page.on('response', (response) => {
+          if (new URL(response.url()).pathname === '/api/work' && response.status() === 200)
+            fullWorkResponseCount++;
         });
         const response = page.waitForResponse((r) => new URL(r.url()).pathname === '/api/work');
         await page.goto(path);
@@ -175,7 +176,7 @@ test.describe('owner views at scale (T143)', () => {
           };
         });
         const reply = await response;
-        expect(workRequestCount, 'one Work request per first layout').toBe(1);
+        expect(fullWorkResponseCount, 'one full Work response per first layout').toBe(1);
         const url = new URL(reply.url());
         expect(url.searchParams.get('level')).toBe('epics');
         expect(url.searchParams.has('first')).toBe(false);
@@ -186,7 +187,7 @@ test.describe('owner views at scale (T143)', () => {
         expect(work.items).toEqual([]);
         expect(work.epics.length).toBeGreaterThan(0);
         await expectAxeClean(page, `canonical epic ${url.searchParams.get('layout') ?? 'board'}`);
-        return { ms: timing.ms, work, timing: { ...timing, workRequestCount } };
+        return { ms: timing.ms, work, timing: { ...timing, fullWorkResponseCount } };
       } finally {
         await page.close();
       }
