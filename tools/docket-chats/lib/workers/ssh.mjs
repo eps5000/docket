@@ -20,6 +20,17 @@ const safeLaunch = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,199}$/;
 const safeRunFile = /^run_[A-Za-z0-9_-]{1,96}\.json$/;
 const LAUNCH_ENV = 'DOCKET_LAUNCH_ID'; // as in remote-agent.cjs
 const DOCKET_URL = 'http://127.0.0.1:7420';
+/**
+ * What Git and SSH print when they refuse this repository; that is about the ticket's project.
+ * Anything else (no network, a proxy, a time limit, an unknown text) says nothing about it. The
+ * texts are English on every machine, because the script sets LC_ALL.
+ */
+const GIT_REFUSES = {
+  git_access:
+    /^fatal: Authentication failed for |^fatal: could not read (Username|Password) for |Permission denied \(publickey|^(remote|ERROR): Repository not found|^fatal: repository '.*' (not found|does not exist)$/m,
+  commit_missing: /not our ref|couldn't find remote ref/,
+  branch_open: /already used by worktree|already checked out at/i,
+};
 const isBox = (machine) => machine?.kind === 'box';
 const pause = (ms) => new Promise((done) => setTimeout(done, ms));
 const stoppedError = () => Object.assign(new Error('The step was stopped'), { code: 'stopped' });
@@ -553,9 +564,16 @@ export function createSshAdapter(settings) {
           GIT_ASKPASS:'__docket_git_prompt_disabled__',SSH_ASKPASS:'__docket_git_prompt_disabled__',LC_ALL:'C'};
         const execGit=${execGit.toString()};
         const git=(args)=>execGit(payload.workDir,args,payload.gitTimeoutMs);
-        const accessGit=async(args)=>{try{return await git(args)}catch(error){process.stdout.write('git_access');throw error}};
-        const commitGit=async(args)=>{try{return await git(args)}catch(error){if(error.message!=='Git command timed out')process.stdout.write('commit_missing');throw error}};
-        const branchGit=async(args)=>{try{return await git(args)}catch(error){if(/already used by worktree|already checked out at/i.test(error.gitStderr||''))process.stdout.write('branch_open');throw error}};
+        const refuses=${JSON.stringify(GIT_REFUSES, (_, rule) => (rule instanceof RegExp ? [rule.source, rule.flags] : rule))};
+        const asking=(what,always)=>async(args)=>{try{return await git(args)}catch(error){
+          const late=error.message==='Git command timed out';
+          const refused=!late&&new RegExp(...refuses[what]).test(error.gitStderr||'');
+          if(refused||always(late))process.stdout.write(what+(refused?' refused':''));
+          throw error;
+        }};
+        const accessGit=asking('git_access',()=>true);
+        const commitGit=asking('commit_missing',(late)=>!late);
+        const branchGit=asking('branch_open',()=>false);
         fs.mkdirSync(payload.workDir,{recursive:true,mode:0o700});
         const fresh=!fs.existsSync(payload.cwd+'/.git');
         if(fresh)await accessGit(['clone','--no-checkout','--',payload.repository,payload.cwd]);
@@ -602,19 +620,19 @@ export function createSshAdapter(settings) {
           const reason = `SSH machine ${machine.config.target} is unavailable. Check its connection before retrying.`;
           throw Object.assign(new Error(reason), { startReason: reason });
         }
+        const [what, refused] = (error.remoteOutput || '').split(' ');
         const reason =
-          error.remoteOutput === 'git_access'
+          what === 'git_access'
             ? `SSH worker could not get ${repository}. Check Git access on that machine and its repository setting.`
-            : error.remoteOutput === 'commit_missing'
+            : what === 'commit_missing'
               ? missingCommit(commit, repository)
-              : error.remoteOutput === 'branch_open'
+              : what === 'branch_open'
                 ? `SSH worker branch ${branch} in ${repository} is already open in another folder. Resolve that Git worktree before retrying.`
                 : `SSH worker branch ${branch} in ${repository} could not be prepared. Check its Git worktree before retrying.`;
-        // Git said no. Unlike a machine without an answer, that is about the ticket's project.
-        const refusedByGit = ['git_access', 'commit_missing', 'branch_open'].includes(
-          error.remoteOutput,
-        );
-        throw Object.assign(new Error(reason), { startReason: reason, refusedByGit });
+        throw Object.assign(new Error(reason), {
+          startReason: reason,
+          refusedByGit: refused === 'refused',
+        });
       });
       await installFiles(config, machine, dispatch, {
         'remote-agent.cjs': await readFile(join(here, 'remote-agent.cjs'), 'utf8'),
@@ -706,6 +724,7 @@ export function createSshAdapter(settings) {
         signal?.addEventListener('abort', stopTunnel);
         tunnel.once('exit', () => signal?.removeEventListener('abort', stopTunnel));
         if (signal?.aborted) stopTunnel();
+        let limit;
         const ready = await Promise.race([
           new Promise((resolve, reject) => {
             let line = '';
@@ -722,10 +741,11 @@ export function createSshAdapter(settings) {
             tunnel.once('error', reject);
             tunnel.once('exit', () => reject(new Error('SSH gateway tunnel exited')));
           }),
-          pause(15_000).then(() => {
-            throw new Error('SSH gateway tunnel did not become ready');
+          new Promise((_, reject) => {
+            const late = new Error('SSH gateway tunnel did not become ready');
+            limit = setTimeout(() => reject(late), 15_000);
           }),
-        ]);
+        ]).finally(() => clearTimeout(limit));
         if (
           !Number.isInteger(ready.port) ||
           ready.port < 1 ||

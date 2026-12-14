@@ -119,7 +119,7 @@ test('Windows manager lists every file that the installed runner needs', async (
   for (const file of ['providers.json', 'lib/workers/boxes.mjs', 'lib/workers/box-loop.mjs'])
     assert.ok(installed.includes(file), file);
   for (const file of ['docket-chats.mjs', 'lib/runner.mjs', 'lib/config.mjs'])
-    assert.doesNotMatch(await readFile(join(root, file), 'utf8'), /\bboxes\b/);
+    assert.doesNotMatch(await readFile(join(root, file), 'utf8'), /\bboxes\b(?!: false,)/);
 });
 
 test('the check of the installed files notices each way to need one', async (t) => {

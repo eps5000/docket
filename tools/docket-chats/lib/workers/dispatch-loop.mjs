@@ -10,6 +10,7 @@ import { createMachines, workerPermission } from './machines.mjs';
 import { createWorkerState } from './state.mjs';
 import { createBoxLoop } from './box-loop.mjs';
 
+const NEVER = new AbortController().signal;
 const terminal = new Set(['finished', 'failed', 'interrupted', 'ended']);
 const require = createRequire(import.meta.url);
 const safeId = /^dp_[A-Za-z0-9_]+$/;
@@ -108,7 +109,7 @@ export function createDispatchLoop(options) {
     if (!key) throw new Error('Worker host capability is unavailable');
     return key;
   }
-  async function request(path, body, lease, runsBoxes = boxes?.on()) {
+  async function request(path, body, lease, runsBoxes = boxes?.on(), signal = NEVER) {
     const response = await fetchImpl(root + path, {
       method: body === undefined ? 'GET' : 'POST',
       redirect: 'error',
@@ -121,7 +122,7 @@ export function createDispatchLoop(options) {
         ...(body === undefined ? {} : { 'content-type': 'application/json' }),
       },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-      signal: AbortSignal.timeout(30_000),
+      signal: AbortSignal.any([AbortSignal.timeout(30_000), signal]),
     });
     if (!response.ok) {
       const failure = new Error(`Worker host request refused (${response.status})`);
@@ -423,12 +424,13 @@ export function createDispatchLoop(options) {
       return request(path(entry.id, 'end'), entry.pendingEnd, entry.lease);
     }
   }
-  const claimDispatch = ({ id, offered }) =>
+  const claimDispatch = ({ id, offered, lease }) =>
     request(path(id, 'claim'), {
       runner_id: runnerId,
       idempotency_key: `${runnerId}:${id}`,
-      // An older Docket doesn't name the machine, and refuses a field that it doesn't know.
-      ...(offered ? { machine_id: offered.id } : {}),
+      // An older Docket doesn't name the machine, and refuses a field that it doesn't know. Docket
+      // can also be rolled back later, so the replay of a claim that is held leaves it out.
+      ...(offered && !lease ? { machine_id: offered.id } : {}),
     });
   function observe(entry, session, update) {
     if (session !== entry.acpSessionId) return;

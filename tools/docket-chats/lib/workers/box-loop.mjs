@@ -29,12 +29,20 @@ const CERTAIN = {
 
 /** `host` is what dispatch-loop.mjs shares: its requests, its custody file and the steps of a start. */
 export function createBoxLoop({ options, adapter, clock, state, host }) {
-  const { request, path, persist, readRun, steps } = host;
+  const { path, persist, steps } = host;
   const times = { ...TIMES, ...options.boxTimes };
   const entries = new Map();
   const secrets = [];
   const log = (text) => host.log(maskText(text, secrets));
   const closing = new AbortController();
+  /** Neither has an answer once the runner closes. */
+  const request = (operation, body, lease) =>
+    host.request(operation, body, lease, undefined, closing.signal);
+  const closed = new Promise((_, stop) => {
+    closing.signal.addEventListener('abort', () => stop(new Error('The runner is closing')));
+  });
+  closed.catch(() => {});
+  const readRun = (entry) => Promise.race([host.readRun(entry), closed]);
   const complained = new Set();
   const work = new Set();
   let store = null;
@@ -214,14 +222,20 @@ export function createBoxLoop({ options, adapter, clock, state, host }) {
             await adapter.check({ machine, signal });
             break;
           } catch (error) {
-            if (!signal.aborted && error.code !== 'ssh_unavailable')
-              return fail('The cloud box has no working Node and Git. Add both to its setup.');
+            // Any other answer is one too: its setup may bring Node and Git.
+            if (!signal.aborted && error.code !== 'ssh_unavailable') break;
           }
         await pause(times.pause, undefined, { signal });
       }
       const setup = await commands.setup(name, { signal });
       signal.throwIfAborted();
       if (setup.result !== 'done') return fail('The setup command of the cloud box failed');
+      try {
+        await adapter.check({ machine, signal });
+      } catch (error) {
+        if (signal.aborted || error.code === 'ssh_unavailable') throw error;
+        return fail('The cloud box has no working Node and Git. Add both to its setup.');
+      }
       try {
         entry.cwd = await adapter.prepare({ dispatch, workspace, machine, signal });
       } catch (error) {
@@ -238,10 +252,17 @@ export function createBoxLoop({ options, adapter, clock, state, host }) {
     }
   }
 
-  /** The run as Docket shows it. Nothing, if that can't be read. */
+  function cancel(entry) {
+    if (entry.record.by !== 'ticket') wantEnd(entry, 'Ticket canceled', 'ticket');
+  }
+  /**
+   * The run as Docket shows it. Nothing, if that can't be read. Every end comes right after finish
+   * or the report "deleted", and both look here first: a canceled ticket is the reason of its end.
+   */
   async function runNow(entry) {
     try {
-      const { state: now, over } = await readRun(entry);
+      const { status, state: now, over } = await readRun(entry);
+      if (status === 'canceled') cancel(entry);
       if (over) return { over, finished: now === 'finished' };
       return { run: now === 'parked' ? 'parked' : now ? 'open' : 'none' };
     } catch {
@@ -411,8 +432,10 @@ export function createBoxLoop({ options, adapter, clock, state, host }) {
       const { accepted } = (await request('/agent/workers/heartbeat', body)).workers[0];
       return { result: accepted ? 'done' : 'refused' };
     },
-    report_deleted: (entry, { body }) =>
-      report(entry, '/agent/boxes/events', { ...body, lease_token: entry.lease }),
+    async report_deleted(entry, { body }) {
+      if (!entry.record.ended) await runNow(entry);
+      return report(entry, '/agent/boxes/events', { ...body, lease_token: entry.lease });
+    },
     tell: (entry, { key, body }) =>
       report(entry, path(entry.id, 'state'), {
         ...body,
@@ -455,15 +478,14 @@ export function createBoxLoop({ options, adapter, clock, state, host }) {
     entry.looking = true;
     try {
       const { status, state: now, over } = await readRun(entry);
-      const { want, by, agent } = entry.record;
+      const { want, agent } = entry.record;
       // First the ticket: canceling it ends the run too, and that must not look like a failure.
-      if (status === 'canceled') {
-        if (by !== 'ticket') wantEnd(entry, 'Ticket canceled', 'ticket');
-      } else if (want !== 'run' || agent !== 'running') return;
+      if (status === 'canceled') cancel(entry);
+      else if (want !== 'run' || agent !== 'running') return;
       else if (over) void post(entry, { type: 'run_over', finished: now === 'finished' });
       else if (now === 'parked') wantEnd(entry, PARKED);
       else if (now) {
-        host.scheduleMessages(entry);
+        if (entry.prompted) host.scheduleMessages(entry); // The brief comes first.
         await entry.bridge?.call('heartbeat', { run_id: entry.runId });
       }
     } catch {
@@ -498,7 +520,8 @@ export function createBoxLoop({ options, adapter, clock, state, host }) {
       const entry = enter(one);
       try {
         entry.record = store.read(one.id);
-      } catch {
+      } catch (error) {
+        log(`Box ${entry.name} is left alone until the runner starts again: ${error.message}`);
         entry.stuck = true;
         continue;
       }
@@ -529,7 +552,6 @@ export function createBoxLoop({ options, adapter, clock, state, host }) {
     /** Takes an offered dispatch, and returns after the answer to its claim. False: not this one. */
     async take(dispatch, machine) {
       const { id } = dispatch;
-      if (entries.has(id)) return false;
       const identity = { dispatchId: id, claimAttempt: 1, boxName: boxName(id) };
       try {
         const before = store.read(id);

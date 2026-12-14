@@ -191,6 +191,17 @@ export function planDispatch(state: DispatchState): DispatchPlan {
     const box = cloud?.machines.find((row) => row.id === machineId);
     return cloud && box ? nextBoxReason(cloud, machineId, providerSpend.get(box.provider)) : null;
   };
+  /** Only boxes could take it, and they are off. */
+  const onlyOff = (project: string, allowed?: string[]) => {
+    const able = machines.filter(
+      (m) =>
+        (!m.project || m.project === project) &&
+        (!allowed || allowed.includes(m.id)) &&
+        m.state !== 'not_working' &&
+        !m.invalid_facts,
+    );
+    return able.length > 0 && able.every((m) => m.provider?.off);
+  };
   let hostUse = 0;
   for (const row of state.active) {
     if (row.state === 'queued' && projects.get(row.project)?.started_by === 'orca') continue;
@@ -198,6 +209,11 @@ export function planDispatch(state: DispatchState): DispatchPlan {
     open.add(key);
     if (row.state === 'parked') {
       parked.add(key);
+      continue;
+    }
+    if (row.state === 'queued' && onlyOff(row.project)) {
+      // It can't start, so nothing waits behind it: no limit, no hour under the cap, no files.
+      if (!row.cap_wait) spend(row.machine_id, -1);
       continue;
     }
     if (row.role !== 'producer') {
@@ -227,9 +243,6 @@ export function planDispatch(state: DispatchState): DispatchPlan {
     let capReason: string | null = null;
     let resting: string | null = null;
     let invalid = false;
-    /** Only boxes could take it, and they are off. */
-    let off = false;
-    let other = false;
     for (const m of machines) {
       if (
         (m.project && m.project !== p.key) ||
@@ -242,11 +255,7 @@ export function planDispatch(state: DispatchState): DispatchPlan {
         invalid = true;
         continue;
       }
-      if (m.provider?.off) {
-        off = true;
-        continue;
-      }
-      other = true;
+      if (m.provider?.off) continue;
       const wait = m.provider ? providerWait(m.provider) : null;
       if (waitsFor) {
         if (m.provider?.provider !== waitsFor) continue;
@@ -284,7 +293,7 @@ export function planDispatch(state: DispatchState): DispatchPlan {
         resting ??
         (invalid
           ? 'Machine facts need repair'
-          : off && !other
+          : onlyOff(p.key, allowed)
             ? BOXES_OFF
             : 'Waiting for a free slot'),
     };
