@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync } from 'node:fs';
 import ts from 'typescript';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { API_COMPATIBILITY_HISTORY, API_ROUTES } from '@docket/shared';
+import { API_COMPATIBILITY_HISTORY, API_ROUTES, IDLE_AFTER_MS } from '@docket/shared';
 import { insertItem, insertProject } from '../helpers.js';
 import { createTestServer, type TestServer } from '../integration/harness.js';
 
@@ -149,7 +149,7 @@ it('DKT-452 fields are optional, with a compatibility entry', async () => {
   dispatch('dp_2', 'RCP-2');
   const body = structuredClone(await workers());
   // prettier-ignore
-  const added = ['title', 'chat_id', 'last_message', 'end_outcome', 'workspace_unreadable', 'owner_message', 'producer_told', 'wake_failed', 'ended_at', 'quote', 'failure', 'cap_wait'];
+  const added = ['title', 'chat_id', 'last_message', 'end_outcome', 'workspace_unreadable', 'owner_message', 'producer_told_at', 'ended_at', 'failure', 'cap_wait'];
   for (const row of [...body.groups.flatMap((g) => g.rows), ...body.waiting, ...body.machines])
     for (const key of added) delete (row as Record<string, unknown>)[key];
   delete body.docket_projects;
@@ -291,10 +291,11 @@ type Words = {
     waiting: { item_id: string }[];
   };
   groupSummary(view: object): string;
-  stateOf(row: object, now: number, runnerOff: boolean): { text: string };
+  stateOf(row: object, now: number): { text: string };
   signOf(row: object, now: number): string[];
-  notesOf(row: object): { quote: string | null; detail: string | null };
+  detailOf(row: object): string | null;
   waitText(wait: object, runnerOff: boolean): string;
+  worded(wait: object): { detail: string | null };
   machineOf(machine: object, data: object, now: number): { facts: string };
   say(raw: string): { text: string | null; detail: string | null };
 };
@@ -306,12 +307,11 @@ const words = async () => {
 const [states, later] = readFileSync(at('docs/decisions/DKT-452.md'), 'utf8').split(
   '**What time changes.**',
 ) as [string, string];
-/** What a later read says instead, by case. */
-const CHANGES = new Map(
-  [...later.matchAll(/^\| ([a-z][a-z, -]+) \| (in 10 minutes|on Monday) \| (.+?) \|$/gm)].flatMap(
-    ([, ids, when, then]) =>
-      ids!.split(', ').map((id) => [id, { from: when === 'on Monday' ? 2 : 0, then }] as const),
-  ),
+/** What a later read says instead, by case: the last entry whose time has come. */
+const CHANGES = [
+  ...later.matchAll(/^\| ([a-z][a-z, -]+) \| (in 10 minutes|on Monday) \| (.+?) \|$/gm),
+].flatMap(([, ids, when, then]) =>
+  ids!.split(', ').map((id) => ({ id, from: when === 'on Monday' ? 2 : 0, then: then! })),
 );
 const tables = states
   .split(/\r?\n/)
@@ -384,10 +384,11 @@ function worker(fields: Record<string, unknown> = {}, lead: Record<string, unkno
   });
 }
 const ended = (end_outcome: string, end_reason: string, lead: Record<string, unknown>) =>
-  worker({ state: 'ended', end_outcome, end_reason }, lead);
+  worker({ state: 'ended', end_outcome, end_reason, ended_at: before(1) }, lead);
 const PARKED = () => ({
   state: 'parked',
   parked_reason: 'Waiting for RCP-3 to merge',
+  waiting_on: '{"items":["RCP-3"]}',
   parked_at: before(5),
 });
 const parked = (fields: Record<string, unknown> = {}, lead: Record<string, unknown> = {}) =>
@@ -409,11 +410,6 @@ function stall(told: boolean, item = 'RCP-2') {
   const newest = event('worker.updated', data, before(4), item);
   if (told) wake(newest, 'worker.updated', before(4));
 }
-/** Docket won't start the ticket again by itself: the flag says so, and may wake the producer. */
-function flagged(told: boolean, kind: string, dispatchId = 'dp_1') {
-  const seq = event('run.wait_flagged', { kind, dispatch_id: dispatchId });
-  if (told) wake(seq, 'run.wait_flagged');
-}
 const KNOWN = '{"path":"/w/rcp-2","branch":"rcp-2"}';
 function lostRun(fields: Record<string, unknown>, workspace: string | null) {
   status('RCP-2', 'ready');
@@ -423,25 +419,12 @@ function lostRun(fields: Record<string, unknown>, workspace: string | null) {
 /** A start reason that the page knows, and one that it doesn't: the last line of an agent's stderr. */
 const COMMAND = 'Agent command was not found';
 const STDERR = 'model_not_found for run_01KB at 2026-11-14T11:59:00Z';
-const exhausted = (told: boolean) => {
-  lostRun({ restarts: 2 }, KNOWN);
-  flagged(told, 'worker_restart_exhausted');
-};
-const branchless = (told: boolean) => {
-  lostRun({}, '{"base_ref":"origin/main"}');
-  flagged(told, 'worker_branch_unverified');
-};
 const notSignedIn = {
   state: 'ended',
   end_outcome: 'failed',
   end_reason: COMMAND,
   reason: COMMAND,
-};
-const threeFailed = (told: boolean) => {
-  status('RCP-2', 'ready');
-  for (const n of [4, 3, 2])
-    dispatch(`dp_f${n}`, 'RCP-2', { created_at: before(n), ...notSignedIn });
-  flagged(told, 'worker_start_exhausted', 'dp_f2');
+  ended_at: '2026-11-14T11:59:00.000Z',
 };
 const pause = () =>
   sql()
@@ -475,18 +458,13 @@ const notOpened = { opened: false };
 const onEpic = { item: 'RCP-1' };
 const askedQueued = (fields: Record<string, unknown> | void) =>
   asked({ state: 'queued', reason: 'Requested by the producer', ...fields }, notOpened);
-/** Its child run ended with the loss; that event may wake the producer. */
-function childEnded(told: boolean, item = 'RCP-2') {
-  const data = { run_id: 'run_2', end_reason: 'released', evidence: 'gone' };
-  const seq = event('run.ended', data, now(), item);
-  if (told) wake(seq, 'run.ended');
-}
 const goneAfter = (why: string) => {
   const loss = gone(10);
   return { ...loss, end_reason: `${why}; ${loss.end_reason}` };
 };
 const closed = { state: 'interrupted', end_reason: 'released' };
-const why = { state: 'failed', error: 'The tests need a database' };
+const failure = { state: 'failed', error: 'The tests need a database' };
+const unopened = { state: 'ended', end_reason: 'released', ended_at: '2026-11-14T11:59:00.000Z' };
 /** Its agent reported a failure, and its process went within the grace. */
 const failedThenGone = (how = '') => ({
   ...(how ? goneAfter(how) : gone(10)),
@@ -506,7 +484,6 @@ const QUEUED: Record<string, () => Record<string, unknown> | void> = {
     void sql()
       .prepare("UPDATE worker_settings SET started_by='orca' WHERE project_key='RCP'")
       .run(),
-  'not-ready': () => void status('RCP-2', 'planning'),
   'project-paused': () => void pause(),
   'project-hold': () => void held('project'),
   'epic-hold': () => void held('epic'),
@@ -517,14 +494,9 @@ const QUEUED: Record<string, () => Record<string, unknown> | void> = {
   'runner-off': runnerOff,
   next: () => {},
   refused: () => refusedBox,
-  'refused-full': () => ({ ...full(), ...refusedBox }),
-  'refused-off': () => (runnerOff(), refusedBox),
-  'refused-other': () => (health(1, STDERR), { ...box(), ...refusedBox }),
-  'refused-resting': () => (health(1, STDERR), { ...box(), ...refusedBox, reason: STDERR }),
 };
 const STATES: Record<string, () => unknown> = {
   starting: () => fresh(),
-  'starting-off': () => (runnerOff(), fresh()),
   restarting: () => (earlier(), fresh({ restarts: 1 })),
   retrying: () => {
     earlier(notSignedIn);
@@ -536,23 +508,13 @@ const STATES: Record<string, () => unknown> = {
   },
   waking: () => worker({ state: 'starting' }),
   'waking-again': () => (earlier(), worker({ state: 'starting', restarts: 1 })),
-  'waking-off': () => (runnerOff(), worker({ state: 'starting' })),
   working: () => (held('epic'), worker()),
   'working-new': () => worker({ last_write_at: null }),
   waiting: () => worker({ state: 'waiting', reason: STDERR }),
   parked: () => parked(),
-  'parked-silent': () => parked({}, { parked_reason: null }),
-  'parked-stopped': () => parked({ reason: 'Stopped by owner' }),
+  'parked-other': () => parked({}, { waiting_on: '{"orchestrator":true}' }),
   'parked-ready': () => (parked(), over()),
-  'parked-off': () => (parked(), over(), runnerOff()),
-  'parked-project-hold': () => (parked(), over(), held('project')),
-  'parked-epic-hold': () => (parked(), over(), held('epic')),
-  'parked-paused': () => (parked(), over(), pause()),
   'wake-failed': () => (parked({ reason: COMMAND }), over()),
-  'wake-failed-off': () => (parked({ reason: STDERR }), over(), runnerOff()),
-  'wake-retry': () => (parked({ reason: 'Wake retry pending' }), over()),
-  'wake-retry-paused': () => (parked({ reason: 'Wake retry pending' }), pause()),
-  'wake-retry-off': () => (parked({ reason: 'Wake retry pending' }), over(), runnerOff()),
   'stalled-told': () => (worker(silent()), stall(true)),
   'stalled-untold': () => (worker(silent()), stall(false)),
   'stalled-new': () => (worker({ ...silent(), last_write_at: null }), stall(false)),
@@ -567,19 +529,16 @@ const STATES: Record<string, () => unknown> = {
   },
   ending: () => worker({ state: 'ending' }),
   finished: () => (earlier(), ended('ended', 'Run finished', { state: 'finished' })),
-  failed: () => ended('failed', 'Run failed', why),
-  'failed-silent': () => ended('failed', 'Run failed', { state: 'failed' }),
-  'failed-gone': () => worker(failedThenGone(), why),
-  'failed-gone-silent': () => worker(failedThenGone(), { state: 'failed' }),
-  interrupted: () =>
-    ended('failed', 'Run interrupted', { state: 'interrupted', end_reason: 'owner_released' }),
-  'interrupted-released': () => ended('failed', 'Run interrupted', closed),
+  failed: () => ended('failed', 'Run failed', failure),
+  'failed-gone': () => worker(failedThenGone(), failure),
+  interrupted: () => ended('failed', 'Run interrupted', closed),
   withdrawn: () =>
     fresh({
       state: 'ended',
       end_outcome: 'ended',
       reason: 'Ticket no longer Ready to start',
       end_reason: 'Ticket no longer Ready to start',
+      ended_at: now(),
     }),
   'start-failed': () => fresh(notSignedIn),
   'start-refused': () => {
@@ -587,27 +546,21 @@ const STATES: Record<string, () => unknown> = {
     health(1, STDERR);
     sql().prepare("UPDATE worker_machines SET state = 'not_working'").run();
     sql().prepare(`UPDATE worker_settings SET role_agents_json = '{"implementer":"codex"}'`).run();
-    const failed = { state: 'ended', end_outcome: 'failed', end_reason: STDERR };
-    fresh({ ...box(), ...refusedBox, ...failed });
+    fresh({ ...box(), ...refusedBox, ...notSignedIn, end_reason: STDERR });
   },
-  'retry-queued': () => {
+  'start-failed-thrice': () => {
     status('RCP-2', 'ready');
-    earlier({ ...notSignedIn, end_reason: STDERR });
-    fresh({ state: 'queued', restarts: 1, ...refusedBox, reason: STDERR });
+    for (const n of [4, 3, 2])
+      dispatch(`dp_f${n}`, 'RCP-2', { created_at: before(n), ...notSignedIn });
   },
-  'start-failed-told': () => threeFailed(true),
-  'start-failed-untold': () => threeFailed(false),
   'ended-unsaid': () => worker({ ...gone(10), state: 'ended' }, { state: 'finished' }),
   lost: () => worker(gone(10), closed),
   'lost-old': () =>
     worker({ ...gone(3 * 1440, 2, 'unreachable'), created_at: before(4400) }, closed),
   'lost-box': () => fresh({ ...box(), ...gone(10, 40), created_at: before(60) }),
-  'lost-told': () => exhausted(true),
-  'lost-untold': () => exhausted(false),
-  'lost-branch-told': () => branchless(true),
-  'lost-branch-untold': () => branchless(false),
-  'lost-taken': () => (earlier(), flagged(false, 'worker_lost_not_ready'), run('run_3', 'RCP-2')),
-  'lost-started': () => (earlier(), flagged(false, 'worker_lost_not_ready')),
+  'lost-raw': () => worker(goneAfter(STDERR), closed),
+  'lost-twice': () => lostRun({ restarts: 2 }, KNOWN),
+  'lost-branch': () => lostRun({}, '{"base_ref":"origin/main"}'),
 };
 const ASKED: Record<string, () => unknown> = {
   'asked-queued': () => askedQueued(),
@@ -617,41 +570,21 @@ const ASKED: Record<string, () => unknown> = {
   'asked-project-hold': () => (held('project'), askedQueued()),
   'asked-paused': () => (pause(), askedQueued()),
   'asked-cap': () => askedQueued(box({ hourly_price_usd: 2, weekly_cap_usd: 1 })),
-  'asked-refused': () => askedQueued(refusedBox),
-  'asked-waiting': () => asked({ state: 'waiting', reason: STDERR }),
-  'asked-ending': () => asked({ state: 'ending' }),
-  'asked-wake-failed': () => asked({ state: 'parked', reason: STDERR }, { lead: PARKED() }),
   'asked-starting': () => asked({ state: 'starting' }, notOpened),
   'asked-waking': () => asked({ state: 'starting' }),
   'asked-working': () => asked(),
   'asked-parked': () => asked({ state: 'parked', reason: 'Run parked' }, { lead: PARKED() }),
-  'asked-ready': () => {
-    asked({ state: 'parked', reason: 'Run parked' }, { lead: PARKED() });
-    over();
-    runnerOff();
-  },
-  'asked-stalled-told': () => (asked(silent()), stall(true)),
-  'asked-stalled-untold': () => (asked(silent()), stall(false)),
+  'asked-stalled': () => (asked(silent()), stall(true)),
   'asked-epic-stalled': () => (asked(silent(), onEpic), stall(true, 'RCP-1')),
-  'asked-lost-early': () => (asked(gone(10), notOpened), childEnded(true)),
-  'asked-lost-told': () => (asked(goneAfter('released')), childEnded(true)),
-  'asked-lost-untold': () => (asked(goneAfter('Runner restarted')), childEnded(false)),
-  'asked-epic-lost': () => (asked(gone(10), onEpic), childEnded(true, 'RCP-1')),
-  'asked-failed': () => (
-    asked({ ...notSignedIn, end_reason: STDERR }, notOpened),
-    childEnded(true)
-  ),
-  'asked-gone': () => asked(failedThenGone('Run failed'), { lead: why }),
-  'asked-gone-silent': () => asked(failedThenGone('Run failed'), { lead: { state: 'failed' } }),
-  'asked-withdrawn': () =>
-    asked({ state: 'ended', end_reason: 'released', reason: 'Run ended: released' }, notOpened),
-  'asked-closed': () =>
-    asked({ state: 'ended', end_reason: 'finished', reason: 'Run ended: finished' }, notOpened),
+  'asked-lost-early': () => asked(gone(10), notOpened),
+  'asked-lost': () => asked(goneAfter('Runner restarted')),
+  'asked-epic-lost': () => asked(gone(10), onEpic),
+  'asked-failed': () => asked({ ...notSignedIn, end_reason: STDERR }, notOpened),
+  'asked-withdrawn': () => asked({ ...unopened, reason: 'Run ended: released' }, notOpened),
+  'asked-gone': () => asked(failedThenGone('Run failed'), { lead: failure }),
   'asked-gone-ended': () => asked(failedThenGone('Run interrupted'), { lead: closed }),
-  'asked-canceled': () =>
-    asked({ state: 'ended', end_reason: 'canceled', reason: 'Run ended: canceled' }, notOpened),
   'asked-finished': () =>
-    asked({ state: 'ended', end_outcome: 'ended', end_reason: 'Run finished' }),
+    asked({ state: 'ended', end_outcome: 'ended', end_reason: 'Run finished', ended_at: now() }),
 };
 const MESSAGES: Record<string, () => void> = {
   'owner-queued': () => message('msg_1', 'dp_2', 'owner', 'queued'),
@@ -687,23 +620,18 @@ async function says(id = 'RCP-2') {
   const row = group.rows.find((r) => r.item_id === id);
   const wait = view.waiting.find((w) => w.item_id === id);
   const plain = (text: string) => text.replace(/[A-Z][a-z]{2} \d{1,2} \d\d:\d\d/g, '{time}');
+  const more = (text: string, detail: string | null) => (detail ? `${text} + Details` : text);
   const place = {
-    state: row
-      ? [page.stateOf(row, clock, off).text, page.notesOf(row).quote].filter(Boolean).join(' / ')
-      : '—',
+    state: row ? more(page.stateOf(row, clock).text, page.detailOf(row)) : '—',
     signs: row ? page.signOf(row, clock).map(plain) : ['—'],
     summary: page.groupSummary(group),
-    wait: wait && page.waitText(wait, off),
+    wait: wait && more(page.waitText(wait, off), page.worded(wait).detail),
   };
-  // One ticket says one thing about who acts.
+  // Who must act is decided elsewhere; a producer was told only of a stall that lasts.
   const all = [place.state, ...place.signs, place.summary, place.wait].join(' | ');
-  expect(
-    /needs you/.test(all) && /Its producer was told|waits for its producer/.test(all),
-    all,
-  ).toBe(false);
-  // Docket's own words are never a raw text, and what they leave out is behind Details.
-  expect(all.replace(/“[^”]*”/g, '')).not.toMatch(DIRTY);
-  if (row) expect(!!page.notesOf(row).detail, all).toBe(/Details/.test(place.state + place.signs));
+  expect(all).not.toMatch(/needs? you/i);
+  if (/was told/.test(all)) expect(place.state).toMatch(/^Stalled/);
+  expect(all).not.toMatch(DIRTY);
   return place;
 }
 /** What no sentence of Docket has: an ISO time, an ID or other word with an underscore, evidence. */
@@ -720,8 +648,8 @@ async function laterReads(id: string, item: string) {
     s.clock.advance(wait ?? monday - s.clock.now().getTime());
     sql().prepare('UPDATE chat_runners SET last_seen_at = ?').run(now());
     const place = await says(item);
-    const change = CHANGES.get(id);
-    if (!change || step < change.from) expect(steady(place), `step ${step}`).toBe(first);
+    const change = CHANGES.findLast((c) => c.id === id && step >= c.from);
+    if (!change) expect(steady(place), `step ${step}`).toBe(first);
     else
       expect([place.state, place.wait].filter((text) => text && text !== '—').join(' / ')).toBe(
         change.then === 'gone' ? '' : change.then,
@@ -818,6 +746,22 @@ it.each(tables)('DKT-452 table: $id', async ({ id, first, second, elsewhere }) =
   }
 });
 
+// The page doesn't say who must act on a lost worker, so this shows where the owner does hear of it.
+it('DKT-452 a lost worker whose ticket is In progress becomes a Problem after 3 days', async () => {
+  ticket('RCP-2', 'Print a shopping list');
+  sql().prepare("UPDATE items SET updated_at=? WHERE id='RCP-2'").run(now());
+  worker(gone(10), closed);
+  const problems = async () => {
+    const body = await (await s.request('/api/needs-you?scope=RCP')).json();
+    const { problems } = body as { problems: { id: string }[] };
+    return problems.map(({ id }) => id).filter((id) => id.includes('RCP-2'));
+  };
+  s.clock.advance(IDLE_AFTER_MS - 60_000);
+  expect(await problems()).toEqual([]);
+  s.clock.advance(120_000);
+  expect(await problems()).toEqual(['idle_ticket:RCP-2']);
+});
+
 /** Every text in a file, or in one function of it, that could become a reason, with its blanks filled. */
 function texts(file: string, blank: string, within?: string): string[] {
   const out: string[] = [];
@@ -866,17 +810,10 @@ it('DKT-452 shows no text of the runner or the supervisor raw, in any place', as
     const rows = [
       { ...row, ...told, state: 'ended', end_outcome: 'failed' },
       { ...row, ...told, state: 'ended', end_outcome: 'failed', run_id: null },
-      { ...row, ...told, state: 'parked', wake_failed: true },
-      { ...row, ...told, state: 'waiting' },
       { ...row, ...told, state: 'lost' },
     ];
-    const again = {
-      ...row,
-      reason: `Queued; last start failed: ${raw}`,
-      failure: raw,
-      run_id: null,
-    };
     const wait = { reason: `Fake is not working: ${raw}`, failure: raw };
+    const again = { ...row, ...wait, run_id: null };
     const machine = {
       id: 'm',
       kind: 'box',
@@ -887,12 +824,15 @@ it('DKT-452 shows no text of the runner or the supervisor raw, in any place', as
       health: { message: raw },
     };
     const shown = [...rows, { ...again, state: 'queued', restarts: 1, before: rows[0] }].flatMap(
-      (r) => [page.stateOf(r, 0, false).text, ...page.signOf(r, 0)],
+      (r) => [page.stateOf(r, 0).text, ...page.signOf(r, 0)],
     );
     shown.push(page.waitText(wait, false));
     const data = { runner: { state: 'working' }, weekly_provider_costs: [] };
     shown.push(page.machineOf(machine, data, 0).facts);
     expect(shown.join(' | '), raw).not.toMatch(DIRTY);
+    // What no sentence says stands behind Details, unchanged.
+    const { detail } = page.say(raw);
+    if (detail) expect([detail, page.worded(wait).detail]).toEqual([raw, raw]);
   }
   for (const reason of texts(SERVER[0]!, 'This PC', 'planDispatch'))
     expect(page.waitText({ reason }, false)).not.toMatch(DIRTY);

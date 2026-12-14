@@ -71,7 +71,7 @@ afterEach(() => {
  */
 // prettier-ignore
 const ROWS: [string, Row[], string, string | RegExp, string][] = [
-  ['working', [row()], 'Working42 min', 'Codex: “Running pnpm test” (1 min ago)', '~$1.80'],
+  ['working', [row()], 'Working42 min', 'Running pnpm test (1 min ago)', '~$1.80'],
   ['seconds', [row({ elapsed_ms: 59_900, last_output_at: ago(20) })], 'Working59 s', /20 s ago/, '~$1.80'],
   ['an hour', [row({ elapsed_ms: 65 * 60_000, last_output_at: ago(3600) })], 'Working1 h 05 min', 'Wrote to Docket (10 min ago)', '~$1.80'],
   ['days', [row({ elapsed_ms: 49 * 3_600_000, last_write_at: null, last_output_at: ago(90_000) })], 'Working2 d 1 h', /1 d 1 h ago/, '~$1.80'],
@@ -79,15 +79,16 @@ const ROWS: [string, Row[], string, string | RegExp, string][] = [
   ['only a Docket write', [row({ last_output: null, last_output_at: null })], 'Working42 min', 'Wrote to Docket (10 min ago)', '~$1.80'],
   ['nothing known', [row({elapsed_ms: null, last_output: null, last_output_at: null, last_write_at: null, agent_tokens: null, agent_cost_usd: null, cost_usd: null })], 'Working', 'No sign yet', 'tokens not reported'],
   ['a box', [row({ machine_id: 'wm_box', box_cost_usd: 0.27, agent_cost_usd: 2.1, cost_usd: 2.37 })], 'Working42 min', /pnpm/, '~$2.37box ~$0.27'],
-  ['a box, no tokens', [row({ box_cost_usd: 0.27, agent_tokens: null, agent_cost_usd: null, cost_usd: 0.27 })], 'Working42 min', /pnpm/, '~$0.27all boxtokens not reported'],
+  ['a box, no tokens', [row({ box_cost_usd: 0.27, agent_tokens: null, agent_cost_usd: null, cost_usd: 0.27 })], 'Working42 min', /pnpm/, '~$0.27box ~$0.27tokens not reported'],
   ['a tiny cost', [row({ agent_cost_usd: 0.001, cost_usd: 0.001 })], 'Working42 min', /pnpm/, 'under $0.01'],
   ['tokens without a price', [row({ agent_cost_usd: null, cost_usd: null })], 'Working42 min', /pnpm/, '5,000 tokens, no price'],
-  ['a raw reason', [row({ state: 'waiting', reason: 'E_LIMIT', failure: 'E_LIMIT' })], 'Waiting: the reason is in DetailsDetails of RCP-2E_LIMIT42 min', /pnpm/, '~$1.80'],
-  ['parked on an ID', [row({ state: 'parked', reason: 'Run parked', failure: 'Run parked', quote: 'RCP-9' })], 'ParkedCodex: “RCP-9”42 min', /pnpm/, '~$1.80'],
-  ['stalled, never heard', [row({state: 'stalled', reason: 'No output or Docket write for 30 minutes', last_output: null, last_output_at: null, last_write_at: null })], 'Stalled: silent over 30 min42 min', 'No output yet', '~$1.80'],
-  ['lost, other words', [row({ state: 'lost', reason: 'Box gone', failure: 'Box gone' })], 'LostDetails of RCP-2Box gone42 min', 'The reason is in Details', '~$1.80'],
-  ['queued again, no history', [row({state: 'queued', reason: null, restarts: 1, run_id: null, elapsed_ms: 10_000, cost_usd: null, agent_cost_usd: null, agent_tokens: null })], 'Starting again (1 of 2)10 s', 'Its last worker was lost', 'None yet'],
-  ['queued again after a failed run', [row({ state: 'ended', end_outcome: 'failed', reason: 'Run failed', failure: 'Run failed' }), row({ state: 'queued', reason: 'Project held', restarts: 1, run_id: null })], 'Starting again (1 of 2): project held42 min', 'Its last worker failed', '~$1.80'],
+  ['a raw reason', [row({ state: 'ended', end_outcome: 'failed', reason: 'E_LIMIT', failure: 'E_LIMIT', ended_at: ago(60) })], 'FailedDetails of RCP-2E_LIMIT42 min', /^Ended at \w+ \d+ \d\d:\d\d$/, '~$1.80'],
+  ['parked on two tickets', [row({ state: 'parked', reason: 'On RCP-9, RCP-10' })], 'Parked: on RCP-9, RCP-1042 min', /pnpm/, '~$1.80'],
+  ['lost, other words', [row({ state: 'lost', reason: 'Box gone', failure: 'Box gone', ended_at: ago(60) })], 'LostDetails of RCP-2Box gone42 min', /^Ended at /, '~$1.80'],
+  ['queued again, no history', [row({state: 'queued', reason: null, restarts: 1, run_id: null, elapsed_ms: 10_000, cost_usd: null, agent_cost_usd: null, agent_tokens: null })], 'Starting again (1 of 2)10 s', 'No sign yet', 'tokens not reported'],
+  ['queued again after a raw failure', [row({ state: 'ended', end_outcome: 'failed', reason: 'E_LIMIT', failure: 'E_LIMIT' }), row({ state: 'queued', reason: 'Project held', restarts: 1, run_id: null })], 'Starting again (1 of 2): project heldDetails of RCP-2E_LIMIT42 min', 'Its last start failed', '~$1.80'],
+  ['working after a raw failure', [row({ state: 'ended', end_outcome: 'failed', reason: 'E_LIMIT', failure: 'E_LIMIT' }), row({ restarts: 1 })], 'Working42 min', /pnpm/, '~$1.80'],
+  ['a failure that ends in a word of the sentence', [row({ state: 'queued', reason: 'Namespace is not working: working', failure: 'working', restarts: 1, run_id: null })], 'Starting again (1 of 2): Namespace is not workingDetails of RCP-2working42 min', 'No sign yet', '~$1.80'],
   ['a state from a newer server', [row({ state: 'on_hold' })], 'On hold42 min', /pnpm/, '~$1.80'],
   ['damaged workspace', [row({ workspace_unreadable: true })], 'Working42 min', /ago\)Its saved workspace can’t be read$/, '~$1.80'],
 ];
@@ -109,13 +110,12 @@ const MACHINES: [string, Partial<Data>, string][] = [
   ['this PC', { machines: [machine()] }, 'This PC this computerWorking · 2 of 2 slots busyMemory 9.1 GB free · load 38% · reported 20 s ago'],
   ['an SSH machine', { machines: [machine({ name: 'Home', kind: 'ssh', config: { target: 'homebox', work_dir: '/w' } })] }, 'Home SSH · homeboxWorking · 2 of 2 slots busyMemory 9.1 GB free · load 38% · reported 20 s ago'],
   ['this PC before its first worker', { machines: [machine({ state: 'unknown', used_slots: 0 })] }, 'This PC this computerWorking · 0 of 2 slots busyMemory 9.1 GB free · load 38% · reported 20 s ago'],
-  ['nothing known', { machines: [machine({ name: 'Home', kind: 'ssh', config: { target: 'homebox', work_dir: '/w' }, state: 'unknown', slots: null, used_slots: 0, facts: {}, last_seen: null })] }, 'Home SSH · homeboxNot checked yet · 0 busyMemory unknown · load unknown · no report yet'],
+  ['nothing known', { machines: [machine({ name: 'Home', kind: 'ssh', config: { target: 'homebox', work_dir: '/w' }, state: 'unknown', slots: null, used_slots: 0, facts: {}, last_seen: null })] }, 'Home SSH · homeboxNot checked yet · 0 busyMemory unknown · load unknown'],
   ['unavailable', { machines: [machine({ state: 'unavailable' })] }, 'This PC this computerNot working · 2 of 2 slots busyMemory 9.1 GB free · load 38% · reported 20 s ago'],
   ['a provider', { machines: [box()] }, 'Namespace cloud boxes · $0.25 an hourWorking · 1 of 1 slots busyThis week ~$3.40 of $20.00 · reported 20 s ago'],
   ['a provider at its cap', { machines: [box({ cap_wait: 'Weekly cloud cap reached ($20.00)' })] }, 'Namespace cloud boxes · $0.25 an hourWeekly cap reached · 1 of 1 slots busyThis week ~$3.40 of $20.00 · reported 20 s ago'],
-  ['a provider without a price', { machines: [box({ hourly_price_usd: null, cap_wait: 'Set an hourly price for Namespace' })] }, 'Namespace cloud boxesNeeds an hourly price · 1 of 1 slots busyThis week ~$3.40 of $20.00 · reported 20 s ago'],
-  ['a paused provider', { machines: [box({ health: { state: 'paused', message: 'Quota refused', until: ago(-600) } })] }, `Namespace cloud boxes · $0.25 an hourPaused until ${clock(ago(-600))} · 1 of 1 slots busyThe reason is in Details · this week ~$3.40 of $20.00 · reported 20 s agoDetails of NamespaceQuota refused`],
-  ['a broken provider', { machines: [box({ health: { state: 'not_working', message: 'Agent could not start', until: ago(-600) } })] }, `Namespace cloud boxes · $0.25 an hourNot working · 1 of 1 slots busyAgent could not start · next try after ${clock(ago(-600))} · this week ~$3.40 of $20.00 · reported 20 s ago`],
+  ['a paused provider', { machines: [box({ health: { state: 'paused', message: 'Quota refused', until: ago(-600) } })] }, `Namespace cloud boxes · $0.25 an hourPaused until ${clock(ago(-600))} · 1 of 1 slots busyThis week ~$3.40 of $20.00 · reported 20 s agoDetails of NamespaceQuota refused`],
+  ['a broken provider', { machines: [box({ health: { state: 'not_working', message: 'Agent could not start', until: ago(-600) } })] }, 'Namespace cloud boxes · $0.25 an hourNot working · 1 of 1 slots busyAgent could not start · this week ~$3.40 of $20.00 · reported 20 s ago'],
   ['the runner off', { machines: [machine()], runner: { state: 'off', last_seen_at: null } }, 'This PC this computerRunner not running · 2 of 2 slots busyMemory 9.1 GB free · load 38% · reported 20 s ago'],
 ];
 it.each(MACHINES)('machine: %s', async (_name, over, text) => {
@@ -151,7 +151,7 @@ it('lists an epic under its producer, then standalone tickets, with counts and c
   expect(section.textContent).toContain('3 workers · 1 waiting to start · this week ~$14.60');
   const head = within(screen.getByText('Execution capacity').closest('tr')!);
   expect(head.getByRole('rowheader').textContent).toContain(
-    '2 workers: 1 working · 1 parked · 1 ended this week',
+    '2 workers: 1 working · 1 parked · 1 finished this week',
   );
   expect(head.getAllByRole('cell').map((cell) => cell.textContent)).toEqual([
     'Producer',
@@ -164,7 +164,7 @@ it('lists an epic under its producer, then standalone tickets, with counts and c
   expect(head.getByRole('link', { name: /Open chat/ }).getAttribute('href')).toBe(
     '/items/RCP-1?tab=chat',
   );
-  expect(section.textContent).toContain('1 more open epic without a producer or worker now.');
+  expect(section.textContent).not.toContain('RCP-30');
   expand(/Show the workers of No epic/);
   expect(cells('Loose')[2]).toBe('This PCCodex');
 });
@@ -199,6 +199,8 @@ it('says what holds new starts, once, and keeps each waiting ticket in one place
         { ...wait('RCP-9', limit), until },
         wait('RCP-10', 'Weekly cloud cap reached ($20.00)'),
         wait('RCP-11', 'No working agent for implementers'),
+        wait('RCP-12', 'Set an hourly price for Namespace'),
+        { ...wait('RCP-13', 'Waits for Namespace: E_LIMIT'), failure: 'E_LIMIT' },
       ],
     }),
   );
@@ -216,8 +218,10 @@ it('says what holds new starts, once, and keeps each waiting ticket in one place
     `RCP-9Ticket RCP-9Starts wait for GitHub's limit until ${clock(until)}`,
     'RCP-10Ticket RCP-10Weekly cloud cap reached ($20.00)',
     'RCP-11Ticket RCP-11No working agent for implementers',
+    'RCP-12Ticket RCP-12Set an hourly price for Namespace',
+    'RCP-13Ticket RCP-13Waits for NamespaceDetails of RCP-13E_LIMIT',
   ]);
-  expect(section.textContent).toContain('1 worker · 5 waiting to start');
+  expect(section.textContent).toContain('1 worker · 7 waiting to start');
 });
 
 it('says the runner is off, how to start it, and what waits for it', async () => {
@@ -302,7 +306,7 @@ it('is set up as soon as one shown project starts workers through Docket', async
     }),
   );
   expect(section.querySelector('[data-workers="running"]')).toBeTruthy();
-  expect(section.textContent).toContain('No workers now: 1 lost');
+  expect(section.textContent).toContain('No workers now: 1 lost this week');
 });
 
 async function write(text: string) {
@@ -398,7 +402,7 @@ it('cuts a long text, and a button shows all of it', async () => {
   );
 });
 
-it('says when the producer is off with its runner, and nothing about one outside Docket', async () => {
+it('says when the producer is off with its runner, and names no machine for one outside Docket', async () => {
   const outside = producer({
     item_id: 'RCP-30',
     state: 'working',
@@ -412,7 +416,7 @@ it('says when the producer is off with its runner, and nothing about one outside
     }),
   );
   expect(cells('Execution capacity')[2]).toBe('Runner not running');
-  expect(cells('Other epic').slice(1, 3)).toEqual(['Outside DocketClaude', 'Working']);
+  expect(cells('Other epic').slice(1, 3)).toEqual(['Claude', 'Working']);
 });
 
 it('groups the reads after worker events, and reads nothing in a hidden tab', async () => {
