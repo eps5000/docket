@@ -1,0 +1,295 @@
+import { execFile, spawn } from 'node:child_process';
+import { promisify } from 'node:util';
+import { validateAgentCommand } from '../config.mjs';
+import { maskText } from './box-record.mjs';
+
+// The commands of one cloud box provider, for the actions of the decision core (box-state.mjs).
+// Each call answers done, refused or unclear and nothing else: no retry, no next step.
+// Rules and evidence: docs/decisions/DKT-680.md.
+
+const exec = promisify(execFile);
+const MINUTE = 60_000;
+export const BOX_LIMITS = Object.freeze({
+  create: 8 * MINUTE,
+  reach: MINUTE,
+  setup: 15 * MINUTE,
+  list: MINUTE,
+  stop: 2 * MINUTE,
+  delete: 2 * MINUTE,
+});
+const REQUIRED = ['create', 'reach', 'list', 'delete'];
+const MAX_OUTPUT = 1024 * 1024;
+const END_MS = 10_000; // A stopped call is answered at the latest after this, ended or not.
+const BOX_NAME = /^[a-z0-9][a-z0-9-]{0,62}$/;
+
+// What a provider's CLI prints before an empty JSON list. Exact text, for that provider only.
+const NO_BOXES = new Map([['namespace', 'No devbox available yet. Try running `devbox create`.']]);
+
+// A failure is refused only when its text shows that the provider said no. DOUBT wins over all.
+const DOUBT =
+  /time[ds]?[ -]?out|deadline|time limit|rate.?limit|too many requests|connection|\bconnect|\bdial\b|network|unavailable|reset by peer|\bEOF\b|\bHCS_E_|\bE(?:CONN|TIMEDOUT|HOST|NOTFOUND|AI_AGAIN|PIPE)|cancell?ed|internal (?:server )?error|\bcreated\b/i;
+const REFUSALS = [
+  [
+    'capacity',
+    /\blimit (?:(?:is|was|has been) )?(?:reached|exceeded)\b|\bquota\b.{0,40}\b(?:reached|exceeded|full)\b|\b(?:exceed\w*|over|reached)\b.{0,40}\bquota\b|\b(?:no|out of|insufficient|not enough|at) (?:\w+ )?capacity\b/i,
+  ],
+  [
+    'not_signed_in',
+    /\bnot (?:logged|signed) in\b|\bunauthenticated\b|\bunauthorized\b|\bpermission ?denied\b/i,
+  ],
+  [
+    'name_or_argument',
+    /\balready ?exists\b|\bname\b.{0,100}\b(?:taken|in use)\b|\bname must\b|\binvalid ?argument\b|\binvalid (?:name|size|image|argument|flag|option|value)\b|\bunknown (?:\w+ )?(?:flag|option|command)\b/i,
+  ],
+];
+// A sibling of the list that says there is more than the list shows.
+const NOT_WHOLE = /next|cursor|more|truncat|partial|incomplete|error|warning/i;
+
+/** The same name as the server gives the dispatch (boxName in dispatches.ts). */
+export function boxName(dispatchId) {
+  const name = `docket-${[...String(dispatchId)]
+    .map((part) => (part === '_' ? '--' : /[A-Z]/.test(part) ? `-${part.toLowerCase()}` : part))
+    .join('')}`;
+  if (!/^dp_[A-Za-z0-9_]+$/.test(dispatchId) || !BOX_NAME.test(name))
+    throw new Error('Invalid box dispatch ID');
+  return name;
+}
+
+function validateCommands(config) {
+  if (!config || typeof config !== 'object') throw new Error('Invalid box config');
+  if (typeof config.provider !== 'string' || !config.provider.trim())
+    throw new Error('Invalid box provider');
+  for (const kind of Object.keys(BOX_LIMITS)) {
+    const command = config[kind];
+    if (command === undefined && !REQUIRED.includes(kind)) continue;
+    if (
+      !Array.isArray(command) ||
+      !command.length ||
+      command.some((part) => typeof part !== 'string' || !part || /[\r\n\0]/.test(part))
+    )
+      throw new Error(`Invalid box ${kind} command`);
+    validateAgentCommand({ name: 'box', command: command[0], args: command.slice(1) });
+    // Without the name, a stop or delete could reach every box of the account.
+    if (!['list', 'setup'].includes(kind) && !command.some((part) => part.includes('{name}')))
+      throw new Error(`Box ${kind} command needs the {name} placeholder`);
+  }
+  if (config.stop_keeps_files !== undefined && typeof config.stop_keeps_files !== 'boolean')
+    throw new Error('Box stop_keeps_files must be true or false');
+  return structuredClone(config);
+}
+
+const WINDOWS = process.platform === 'win32';
+/** Living processes as { pid, parent, born }; born only on Windows, where a dead parent's ID can be reused. */
+async function processes() {
+  const { stdout } = WINDOWS
+    ? await exec(
+        'powershell.exe',
+        [
+          '-NoProfile',
+          '-NonInteractive',
+          '-Command',
+          'Get-CimInstance Win32_Process | Where-Object CreationDate | ForEach-Object { "$($_.ProcessId) $($_.ParentProcessId) $(([DateTimeOffset]$_.CreationDate).ToUnixTimeMilliseconds())" }',
+        ],
+        { windowsHide: true, timeout: 8000, maxBuffer: MAX_OUTPUT },
+      )
+    : await exec('ps', ['-A', '-o', 'pid=,ppid='], { timeout: 3000, maxBuffer: MAX_OUTPUT });
+  return stdout
+    .trim()
+    .split('\n')
+    .map((line) => line.trim().split(/\s+/).map(Number))
+    .map(([pid, parent, born = 0]) => ({ pid, parent, born }));
+}
+
+function descendants(all, root, since) {
+  const found = [];
+  let parents = [{ pid: root, born: since }];
+  while (parents.length) {
+    parents = all.filter(
+      (one) =>
+        one.pid !== root &&
+        !found.includes(one) &&
+        parents.some((parent) => one.parent === parent.pid && one.born >= parent.born),
+    );
+    found.push(...parents);
+  }
+  return found.map((one) => one.pid);
+}
+
+const end = (pid) => {
+  try {
+    process.kill(pid, 'SIGKILL');
+  } catch {
+    // Already gone.
+  }
+};
+
+/** Ends the command and everything it started, also when the command itself is gone already. */
+async function endTree(child, since) {
+  const { pid } = child;
+  const gone = () => child.exitCode !== null || child.signalCode !== null;
+  if (WINDOWS && !gone()) {
+    // Fast and whole while the command lives.
+    const ended = await exec('taskkill.exe', ['/PID', String(pid), '/T', '/F'], {
+      windowsHide: true,
+      timeout: 5000,
+    }).then(
+      () => true,
+      () => false,
+    );
+    if (ended) return;
+  }
+  const dead = gone();
+  const all = await processes().catch(() => []);
+  // The ID of a dead command can belong to a stranger by now. Only Windows still names it as the
+  // parent of those it left behind; elsewhere they are in its process group.
+  const ours = dead ? WINDOWS && !all.some((one) => one.pid === pid) : true;
+  if (!WINDOWS) end(-pid);
+  else if (!gone()) child.kill('SIGKILL');
+  if (ours) descendants(all, pid, WINDOWS ? since : 0).forEach(end);
+}
+
+/** Runs one command without a shell. `ended` is exit only if it and all who hold its output are done. */
+function run(argv, { limitMs, signal, drainMs }) {
+  return new Promise((resolve) => {
+    if (signal?.aborted) return resolve({ ended: 'stopped' });
+    const since = Date.now() - 1000;
+    let child;
+    try {
+      child = spawn(argv[0], argv.slice(1), {
+        stdio: ['ignore', 'pipe', 'pipe'],
+        windowsHide: true,
+        detached: !WINDOWS,
+      });
+    } catch {
+      return resolve({ ended: 'not_started' });
+    }
+    const kept = { stdout: [], stderr: [] };
+    const timers = [];
+    let size = 0;
+    let cut = false;
+    let closed = false;
+    let treeEnded = false;
+    let why = null;
+    const settle = () => {
+      timers.forEach(clearTimeout);
+      signal?.removeEventListener('abort', stopped);
+      child.stdout?.destroy();
+      child.stderr?.destroy();
+      child.unref();
+      resolve({
+        ended: why || 'exit',
+        code: child.exitCode,
+        cut,
+        stdout: Buffer.concat(kept.stdout),
+        stderr: Buffer.concat(kept.stderr),
+      });
+    };
+    const stop = async (reason) => {
+      if (why) return;
+      why = reason;
+      timers.push(setTimeout(settle, END_MS));
+      await endTree(child, since);
+      treeEnded = true;
+      if (closed) settle();
+    };
+    const stopped = () => void stop('stopped');
+    for (const name of ['stdout', 'stderr']) {
+      child[name]?.on('error', () => {});
+      child[name]?.on('data', (part) => {
+        size += part.length;
+        if (size > MAX_OUTPUT) cut = true;
+        else kept[name].push(part);
+      });
+    }
+    child.on('error', () => {
+      if (child.pid !== undefined) return;
+      why = 'not_started';
+      settle();
+    });
+    child.on('exit', () => {
+      // Whoever still holds the output may still be at work.
+      timers.push(setTimeout(() => void stop('still_running'), drainMs));
+    });
+    child.on('close', () => {
+      closed = true;
+      if (!why || treeEnded) settle();
+    });
+    if (child.pid === undefined) return;
+    timers.push(setTimeout(() => void stop('limit'), limitMs));
+    signal?.addEventListener('abort', stopped, { once: true });
+  });
+}
+
+/** The names of a whole listing, or null. The list is the JSON array itself or the only one in an object. */
+function listedNames(bytes, provider) {
+  let text;
+  let value;
+  const sentence = NO_BOXES.get(provider);
+  try {
+    text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    const said = sentence !== undefined && text.startsWith(sentence);
+    value = JSON.parse(said ? text.slice(sentence.length) : text);
+    if (said && !(Array.isArray(value) && value.length === 0)) return null;
+  } catch {
+    return null;
+  }
+  if (value && typeof value === 'object' && !Array.isArray(value)) {
+    const lists = Object.values(value).filter(Array.isArray);
+    if (lists.length !== 1) return null;
+    if (Object.entries(value).some(([key, one]) => one && one !== lists[0] && NOT_WHOLE.test(key)))
+      return null;
+    value = lists[0];
+  }
+  if (!Array.isArray(value)) return null;
+  const names = value.map((entry) => (typeof entry === 'string' ? entry : entry?.name));
+  return names.every((name) => typeof name === 'string' && name) ? names : null;
+}
+
+function answerOf(kind, name, provider, call) {
+  const unclear = (why) => ({ result: 'unclear', why });
+  if (call.ended !== 'exit') return unclear(call.ended);
+  if (call.code === null) return unclear('killed');
+  if (call.cut && (kind === 'list' || call.code !== 0)) return unclear('output_cut');
+  if (kind === 'list') {
+    if (call.code !== 0) return unclear('failed');
+    const names = listedNames(call.stdout, provider);
+    return names ? { result: 'done', present: names.includes(name), names } : unclear('not_a_list');
+  }
+  if (call.code === 0) return { result: 'done' };
+  const text = `${call.stderr}\n${call.stdout}`.replaceAll(name, '');
+  const why = !DOUBT.test(text) && REFUSALS.find(([, pattern]) => pattern.test(text))?.[0];
+  if (!why) return unclear('failed');
+  return { result: 'refused', why, ...(kind === 'create' && { capacity: why === 'capacity' }) };
+}
+
+/**
+ * create, reach, setup, list, stop and delete for one machine's config. Each takes the box name and
+ * { limitMs, signal }, and answers { result: done | refused | unclear, why?, ...facts of the core }.
+ * A call that its limit or signal ends is unclear, and its whole process tree ends with it.
+ */
+export function createBoxCommands(
+  config,
+  { log = () => {}, mask = maskText, drainMs = 2000 } = {},
+) {
+  const commands = validateCommands(config);
+  const call = async (kind, name, { limitMs = BOX_LIMITS[kind], signal } = {}) => {
+    if (!Number.isFinite(limitMs) || limitMs <= 0 || limitMs >= 2 ** 31)
+      throw new TypeError('Invalid box time limit');
+    if (typeof name !== 'string' || !BOX_NAME.test(name))
+      return { result: 'refused', why: 'name_or_argument' };
+    if (kind === 'stop' && !(commands.stop && commands.stop_keeps_files === true))
+      return { result: 'refused', why: 'not_marked' };
+    if (!commands[kind]) return { result: 'done' };
+    const argv = commands[kind].map((part) => part.replaceAll('{name}', name));
+    const ran = await run(argv, { limitMs, signal, drainMs });
+    const answer = answerOf(kind, name, commands.provider, ran);
+    if (answer.result === 'unclear') {
+      const text = [ran.stderr, ran.stdout].filter((part) => part?.length).join(' ');
+      log(`Box ${kind} unclear (${answer.why}): ${JSON.stringify(mask(text).slice(0, 300))}`);
+    }
+    return answer;
+  };
+  return Object.fromEntries(
+    Object.keys(BOX_LIMITS).map((kind) => [kind, (name, options) => call(kind, name, options)]),
+  );
+}
