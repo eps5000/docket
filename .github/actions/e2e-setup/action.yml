@@ -66,9 +66,10 @@ runs:
         set -euo pipefail
         log="$RUNNER_TEMP/playwright-install-deps.log"
         set +e
-        timeout --signal=TERM --kill-after=5s 80s pnpm --filter @docket/web exec playwright install-deps chromium 2>&1 | tee "$log"
-        status=${PIPESTATUS[0]}
+        timeout --signal=TERM --kill-after=5s 80s pnpm --filter @docket/web exec playwright install-deps chromium > "$log" 2>&1
+        status=$?
         set -e
+        cat "$log"
         if [ "$status" -eq 124 ] || [ "$status" -eq 137 ]; then
           url=$(sed -nE 's/^.*(Get|Err):[0-9]+ (https?:\/\/[^/[:space:]]+).*/\2/p' "$log" | tail -n 1)
           if [ -z "$url" ] && [ -f /etc/apt/apt-mirrors.txt ]; then
