@@ -5,6 +5,7 @@ import { ORIGIN, parseSetCookies } from '../integration/harness.js';
 import { evaluate } from '../../src/domain/workflow/engine.js';
 import { reconcileWorkflowBatch } from '../../src/jobs/workflow-reconcile.js';
 import { OWNER_ACTOR } from '../../src/domain/write.js';
+import { AGENT_KEY, AGENT_PATH } from '../fixtures/knock-on-files.js';
 
 let h: ContractHarness;
 beforeEach(async () => {
@@ -429,6 +430,68 @@ describe('DKT-669 epic Ready after a hand Planning move', () => {
     );
     expect(result.isError).toBe(true);
     expect(JSON.stringify(result)).toContain(ticket);
+    expect(JSON.stringify(result)).toContain('estimate');
+    expect(row(epic).status).toBe('planning');
+    expect(row(ticket).status).toBe('planning');
+  });
+
+  it('refuses a readiness pass for a checked ticket with a missing knock-on and names it', async () => {
+    const { epic, ticket, runId, owner } = await plannedEpic();
+    expectOk(
+      await h.call('declare_shared_changes', {
+        id: ticket,
+        run_id: runId,
+        changes: [{ part: AGENT_KEY, change: 'change' }],
+        new_parts: [{ key: AGENT_KEY, paths: [AGENT_PATH] }],
+      }),
+    );
+    const verifier = expectOk(
+      await h.call('start_run', { id: epic, parent_run_id: runId, agent_label: 'verifier' }, h.b),
+    ).structured.run_id as string;
+    const refused = await h.call(
+      'add_note',
+      {
+        id: epic,
+        run_id: verifier,
+        text: 'The missing knock-on blocks this check.',
+        readiness: 'pass',
+        tickets: [ticket],
+      },
+      h.b,
+    );
+    expect(refused.isError).toBe(true);
+    expect(JSON.stringify(refused)).toContain(ticket);
+    expect(JSON.stringify(refused)).toContain('Missing computed knock-ons');
+    expect(row(epic).status).toBe('planning');
+    expect(row(ticket).status).toBe('planning');
+    const ownerRefused = await owner('PATCH', `/api/items/${epic}`, {
+      expected_version: row(epic).version,
+      status: 'ready',
+      override_reason: 'Owner accepted the missing knock-on.',
+    });
+    expect(ownerRefused.status).toBe(400);
+    expect(JSON.stringify(ownerRefused.body)).toContain('readiness');
+  });
+
+  it('refuses owner override when a missing knock-on makes the prior pass stale', async () => {
+    const { epic, ticket, runId, owner } = await plannedEpic();
+    pin(epic, '2020-01-01T00:00:00.000Z');
+    await passReadiness(epic, ticket, runId);
+    expectOk(
+      await h.call('declare_shared_changes', {
+        id: ticket,
+        run_id: runId,
+        changes: [{ part: AGENT_KEY, change: 'change' }],
+        new_parts: [{ key: AGENT_KEY, paths: [AGENT_PATH] }],
+      }),
+    );
+    const refused = await owner('PATCH', `/api/items/${epic}`, {
+      expected_version: row(epic).version,
+      status: 'ready',
+      override_reason: 'Owner accepted the missing knock-on.',
+    });
+    expect(refused.status).toBe(400);
+    expect(JSON.stringify(refused.body)).toContain('Readiness is stale');
     expect(row(epic).status).toBe('planning');
     expect(row(ticket).status).toBe('planning');
   });
