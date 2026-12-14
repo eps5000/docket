@@ -93,9 +93,10 @@ test('Start planning on an unplanned epic, then follow it to Ready tickets on th
   await expect(page.getByRole('tab', { name: 'Chat' })).toHaveAttribute('aria-selected', 'true');
   await page.getByRole('tab', { name: 'Planning' }).click();
   await expect(section).toContainText('Waiting for a producer.');
-  await expect(page.locator('[data-section="header"]')).toContainText('next:');
+  // DKT-583 adds the headline's sentence for the planning request.
+  await expect(page.locator('[data-section="epic-header"]')).toBeVisible();
   await expect(section).toContainText(`Your note: ${NOTE}`);
-  await expect(page.locator('[data-section="header"] .chip.st-planning')).toBeVisible();
+  await expect(page.locator('[data-section="epic-header"] .chip.st-planning')).toBeVisible();
   for (const vp of SIZES) {
     await page.setViewportSize({ width: vp.width, height: vp.height });
     await shots(page, `requested-${vp.name}`);
@@ -190,7 +191,7 @@ test('Start planning on an unplanned epic, then follow it to Ready tickets on th
     await expect(section).toContainText('rcp-producer leads this epic’s planning.');
     await expect(section.locator('[data-document]')).toHaveCount(2);
     await expect(section.locator('[data-planning-steps] > li')).toHaveCount(4);
-    await expect(page.locator('[data-section="header"]')).toContainText('next: implementer');
+    await expect(page.locator('[data-section="epic-header"] .chip.st-ready')).toBeVisible();
     await expect(section.locator('[data-planning-step="verification"]')).toContainText(
       'Passed by rcp-verifier',
     );

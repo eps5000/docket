@@ -251,6 +251,7 @@ describe('the service stubs', () => {
     // Decision 37 (B42): findProblem and itemProblems.
     views: [
       'bootstrap',
+      'producerProblems',
       'needsYou',
       'roadmap',
       'ownerActionsForItems',

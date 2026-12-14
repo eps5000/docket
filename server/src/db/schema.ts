@@ -2165,6 +2165,13 @@ export const events = sqliteTable(
       .on(t.item_id, t.seq)
       .where(sql`type = 'item.status_changed' AND json_extract(data, '$.status.new') = 'ready'`),
     index('events_project').on(t.project_key, t.seq),
+    index('events_producer_last_seen')
+      .on(
+        t.project_key,
+        sql`replace(replace(lower(trim(label)), '-', ''), '_', '')`,
+        sql`${t.at} DESC`,
+      )
+      .where(sql`actor_kind = 'agent' AND label IS NOT NULL`),
     check('events_actor_kind', oneOf('actor_kind', ACTOR_KINDS)),
   ],
 );

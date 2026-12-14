@@ -233,7 +233,7 @@ test.describe('Decisions on an epic', () => {
     await expect(sup).toContainText('Saving supersedes “Shopping lists group by aisle”.');
     await sup.getByLabel(/^Title/).fill('Shopping lists group by store section');
     await sup.getByRole('button', { name: 'Save' }).click();
-    await expect(page.getByRole('status')).toContainText('is superseded');
+    await expect(page.locator('.toast')).toContainText('is superseded');
     await expect(row(page, 'Shopping lists group by store section')).toBeVisible();
     await expect(row(page, 'Shopping lists group by aisle')).toHaveCount(0);
     await section(page)

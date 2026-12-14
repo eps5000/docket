@@ -187,14 +187,22 @@ test('an epic with unshaped tickets is Not ready to start on Pick and the item p
     await shots(page, `pick-${vp.name}`);
     await expectAxeClean(page, `pick next epic ${vp.name}`, { include: '.pickepic' });
 
-    // The epic page links each ticket with its status.
-    await page.goto(`/items/${epic}`);
-    const line = page.locator('.epicready-line');
-    await expect(line).toContainText('Not ready to start: 3 unshaped tickets');
-    // Decision 65 may add ", needs shaping" after the status.
-    await expect(line).toContainText('(Inbox');
+    // Details gives each unfinished ticket one linked home.
+    await page.goto(`/items/${epic}?tab=details`);
+    const details = page.getByRole('region', { name: 'Status details' });
+    const unfinished = details.getByRole('heading', { name: 'Tickets that need finishing' });
+    await expect(unfinished).toBeVisible();
+    for (const id of [later, shaped, idea]) {
+      const link = details.getByRole('link', { name: id });
+      await expect(link).toBeVisible();
+      await expect(link.locator('..')).toContainText('Still needs its details.');
+    }
+    await expect(details.getByRole('link', { name: foundation })).toHaveCount(0);
+    await expect(details).not.toContainText('unshaped');
     await shots(page, `epic-${vp.name}`);
-    await expectAxeClean(page, `epic page ${vp.name}`, { include: '[data-section="header"]' });
+    await expectAxeClean(page, `epic page ${vp.name}`, {
+      include: '[data-section="status-details"]',
+    });
   }
 
   // A producer holds it for coordination; the start still names what must be shaped.

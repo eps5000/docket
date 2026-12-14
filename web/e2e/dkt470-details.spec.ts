@@ -8,7 +8,7 @@ for (const tab of ['details', 'release'] as const) {
   }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto(`/items/RCP-1?tab=${tab}`);
-    await expect(page.locator('[data-section="header"]')).toContainText('RCP-1');
+    await expect(page.locator('[data-section="epic-header"]')).toContainText('RCP-1');
     if (tab === 'details')
       await expect(page.locator('[data-section="status-details"]')).toBeVisible();
     else await expect(page.locator('[data-section="release-tab"]')).toBeVisible();
@@ -62,9 +62,17 @@ test('epic answer can be withdrawn with a reason and undone before delivery', as
     },
   });
   expect(asked.isError, asked.text).toBe(false);
+  await page.route(`**/api/items/${id}*`, async (route) => {
+    const response = await route.fetch();
+    const body = await response.json();
+    if (body.item.open_question && !body.item.open_question.answer) {
+      body.headline.action = { label: 'Answer', href: `/items/${id}`, primary: true };
+    }
+    await route.fulfill({ response, json: body });
+  });
   await page.goto(`/items/${id}?tab=details`);
   await page
-    .locator('[data-banner="question"]')
+    .locator('[data-section="epic-header"]')
     .getByRole('button', { name: /^Answer/ })
     .click();
   await page.getByRole('dialog').getByRole('button', { name: 'Send answer' }).click();

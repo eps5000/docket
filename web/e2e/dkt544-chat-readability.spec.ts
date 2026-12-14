@@ -43,7 +43,10 @@ test('planning chat and Advisor read clearly at 1440x900 in both themes', async 
   expect(created.isError, created.text).toBe(false);
   const id = (created.structured.item as { id: string }).id;
   await page.goto(`/items/${id}?tab=planning`);
-  await page.getByRole('button', { name: 'Start planning' }).click();
+  await page
+    .getByRole('region', { name: 'Planning' })
+    .getByRole('button', { name: 'Start planning' })
+    .click();
 
   const updates: { text: string; kind?: string }[] = [];
   const fakeAgent = await startAgent(

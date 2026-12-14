@@ -17,7 +17,10 @@ for (const header of ['long', 'short'] as const) {
     expect(created.isError, created.text).toBe(false);
     const id = (created.structured.item as { id: string }).id;
     await page.goto(`/items/${id}?tab=planning`);
-    await page.getByRole('button', { name: 'Start planning' }).click();
+    await page
+      .getByRole('region', { name: 'Planning' })
+      .getByRole('button', { name: 'Start planning' })
+      .click();
     await expect(page.getByRole('tab', { name: 'Chat' })).toHaveAttribute('aria-selected', 'true');
 
     if (header === 'long') {
@@ -96,9 +99,8 @@ for (const header of ['long', 'short'] as const) {
     await expect(composer).toBeVisible();
     await expect(log.getByText('Start planning')).toHaveCount(1);
     await expect(log.getByText('Codex · gpt-6')).toHaveCount(messages.length);
-    await expect(page.getByRole('region', { name: 'Across its tickets' })).toHaveCount(
-      header === 'long' ? 1 : 0,
-    );
+    await expect(page.getByRole('region', { name: 'Across its tickets' })).toHaveCount(0);
+    await expect(page.locator('[data-section="epic-header"] [data-epic-headline]')).toBeVisible();
     const fit = await page.evaluate(() => {
       const log = document.querySelector<HTMLElement>('.chat-log')!;
       const composer = document.querySelector<HTMLElement>('.chat-composer')!;

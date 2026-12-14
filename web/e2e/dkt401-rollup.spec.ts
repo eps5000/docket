@@ -5,7 +5,7 @@ import { expect, expectAxeClean, setTheme, test, useSeededContainer } from './fi
 
 useSeededContainer();
 
-test('epic and No epic show ticket actions above tabs in both themes at 1440x900', async ({
+test('epic headline and No epic ticket list keep their actions in both themes at 1440x900', async ({
   ownerPage: page,
 }) => {
   test.setTimeout(120_000);
@@ -45,13 +45,13 @@ test('epic and No epic show ticket actions above tabs in both themes at 1440x900
     for (const theme of ['light', 'dark'] as const) {
       await setTheme(page, theme);
       await page.goto('/items/RCP-1');
-      const section = page.getByRole('region', { name: 'Across its tickets' });
+      const section = page.locator('[data-section="epic-header"] [data-epic-headline]');
       await expect(section).toBeVisible();
       const tabRow = page.getByRole('tab', { name: /^Map/ });
       const tabBox = await tabRow.boundingBox();
       expect(tabBox).not.toBeNull();
       expect(tabBox!.y + tabBox!.height).toBeLessThanOrEqual(900);
-      await expect(section.getByRole('link', { name: /Open packet/ }).first()).toHaveAttribute(
+      await expect(section.getByRole('link', { name: /Open review/ }).first()).toHaveAttribute(
         'href',
         /review/,
       );
@@ -60,16 +60,13 @@ test('epic and No epic show ticket actions above tabs in both themes at 1440x900
         1440,
       );
       await section
-        .getByRole('link', { name: /Open packet/ })
+        .getByRole('link', { name: /Open review/ })
         .first()
         .click();
       await expect(page).toHaveURL(/\/review\/RCP-/);
 
       await page.goto('/items/RCP-14');
-      await expect(page.locator('a.epiclink')).toHaveAttribute(
-        'href',
-        '/items/RCP-1#across-tickets',
-      );
+      await expect(page.locator('a.epiclink')).toHaveAttribute('href', '/items/RCP-1');
 
       await page.goto('/projects/RCP/no-epic');
       await expect(page.getByRole('heading', { name: 'No epic' })).toBeVisible();

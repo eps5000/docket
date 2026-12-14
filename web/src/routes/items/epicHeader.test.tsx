@@ -1,0 +1,371 @@
+// @vitest-environment jsdom
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { MemoryRouter } from 'react-router';
+import { afterEach, expect, it, vi } from 'vitest';
+import type { EpicHeadline, ItemDetailResponse } from '@docket/shared';
+import { EPIC_HEADLINE_WORDS } from '../../../../server/src/domain/headline-words';
+import { EpicHeader } from './EpicHeader';
+
+const mocks = vi.hoisted(() => ({ successors: vi.fn() }));
+vi.mock('../../app/queryClient', () => ({
+  apiClient: { 'questionSuccessors.list': mocks.successors },
+}));
+
+afterEach(cleanup);
+
+const records = [
+  { id: 'LAB-61', title: 'Harbor export', done: 2, total: 7, date: 'Jan 19' },
+  { id: 'LAB-84', title: 'Hill inventory', done: 4, total: 9, date: 'Feb 23' },
+] as const;
+
+function detail(record: (typeof records)[number], headline: EpicHeadline): ItemDetailResponse {
+  return {
+    item: {
+      id: record.id,
+      project: 'LAB',
+      type: 'Epic',
+      title: record.title,
+      status: 'progress',
+      priority: 2,
+      version: 4,
+      archived: false,
+      open_question: null,
+      workflow_state: { flags: { pinned: false } },
+      checklist: { work: [], checks: [], human_review: [] },
+      links: { blocked_by: [], blocks: [], relates: [] },
+      labels: [],
+      runs: [],
+    },
+    children: Array.from({ length: record.total }, (_, index) => ({
+      id: `LAB-${100 + index}`,
+      status: index < record.done ? 'done' : 'ready',
+    })),
+    activity: [],
+    headline,
+  } as unknown as ItemDetailResponse;
+}
+
+function show(record: (typeof records)[number], headline: EpicHeadline) {
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <MemoryRouter>
+        <EpicHeader id={record.id} data={detail(record, headline)} />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+  return screen.getByText(headline.text).closest('[data-section="epic-header"]')!;
+}
+
+it('shows two distinct record sets for every state without repeating old status facts', () => {
+  for (const [state, words] of Object.entries(EPIC_HEADLINE_WORDS)) {
+    for (const record of records) {
+      const headline: EpicHeadline = {
+        state: state as EpicHeadline['state'],
+        verdict: words.verdict,
+        verdict_word: words.verdict_word,
+        text: `${record.title}: ${record.done} of ${record.total} tasks reached ${state}.`,
+        detail: `Checked ${record.date} for ${record.id}.`,
+        owner_rows: [],
+        counts: { later: 0, problems: 0, waiting_epics: 0 },
+      };
+      const header = show(record, headline);
+      expect(header.textContent).toContain(record.id);
+      expect(header.textContent).toContain(record.title);
+      expect(header.textContent).toContain(`${record.done} of ${record.total} tickets done`);
+      expect(header.textContent).toContain(headline.text);
+      expect(header.textContent).toContain(headline.detail);
+      expect(header.textContent).toContain(words.verdict_word);
+      expect(header.textContent).not.toContain('Open blockers:');
+      expect(header.textContent).not.toContain('next:');
+      cleanup();
+    }
+  }
+});
+
+it('fills the ticket meter only for work that is done', () => {
+  const record = records[0];
+  const header = show(record, {
+    state: 'building',
+    verdict: 'agents_on_it',
+    verdict_word: 'Agents on it',
+    text: 'The harbor export is underway.',
+    detail: '',
+    owner_rows: [],
+    counts: { later: 0, problems: 0, waiting_epics: 0 },
+  });
+  expect(header.querySelectorAll('.pbar i')).toHaveLength(1);
+  expect(header.querySelector('.pbar .sb-done')?.getAttribute('style')).toContain('28.571');
+});
+
+it('keeps the known ID and title with skeleton lines while loading', async () => {
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <MemoryRouter>
+        <EpicHeader id="LAB-61" cachedTitle="Harbor export" />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+  expect(screen.getByRole('heading', { name: 'Harbor export' })).toBeTruthy();
+  await waitFor(() => expect(screen.getAllByRole('status').length).toBeGreaterThan(0));
+  expect(screen.queryByText('Nothing for you right now.')).toBeNull();
+});
+
+it('shows one connection strip with stale facts and no loading placeholders', () => {
+  const record = records[0];
+  const data = detail(record, {
+    state: 'building',
+    verdict: 'agents_on_it',
+    verdict_word: 'Agents on it',
+    text: 'The harbor export is underway.',
+    detail: '',
+    owner_rows: [],
+    counts: { later: 0, problems: 0, waiting_epics: 0 },
+  });
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <MemoryRouter>
+        <EpicHeader id={record.id} data={data} loadError onRetry={() => {}} />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+  const header = document.querySelector('[data-section="epic-header"]')!;
+  expect(header.textContent).toContain(record.title);
+  expect(header.textContent).toContain('2 of 7 tickets done');
+  expect(header.textContent).toContain('No connection');
+  expect(header.textContent).toContain("Couldn't load this epic.");
+  expect(header.textContent).toContain('Docket isn’t answering. What you see below may be old.');
+  expect(header.querySelectorAll('[role="alert"]')).toHaveLength(1);
+  expect(header.querySelector('[data-skeleton]')).toBeNull();
+  expect(screen.getByRole('button', { name: 'Try again' })).toBeTruthy();
+});
+
+it('shows a single connection strip when no epic data arrived', () => {
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <MemoryRouter>
+        <EpicHeader id="LAB-84" cachedTitle="Hill inventory" loadError onRetry={() => {}} />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+  const header = document.querySelector('[data-section="epic-header"]')!;
+  expect(header.textContent).toContain('Hill inventory');
+  expect(header.textContent).toContain('No connection');
+  expect(header.textContent).not.toContain('What you see below may be old.');
+  expect(header.querySelectorAll('[role="alert"]')).toHaveLength(1);
+  expect(header.querySelector('[data-skeleton]')).toBeNull();
+});
+
+it('keeps Archive in the canceled epic menu', async () => {
+  const record = records[1];
+  const data = detail(record, {
+    state: 'canceled',
+    verdict: 'done',
+    verdict_word: 'Done',
+    text: 'The hill inventory was canceled.',
+    detail: '',
+    owner_rows: [],
+    counts: { later: 0, problems: 0, waiting_epics: 0 },
+  });
+  data.item.status = 'canceled';
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <MemoryRouter>
+        <EpicHeader id={record.id} data={data} />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+  await userEvent.click(screen.getByRole('button', { name: 'More actions' }));
+  expect(screen.getByRole('menuitem', { name: 'Archive' })).toBeTruthy();
+  expect(screen.queryByRole('menuitem', { name: /Cancel item/ })).toBeNull();
+});
+
+it('lets the rows own the actions in many and ticket-question states', () => {
+  for (const state of ['many', 'tq'] as const) {
+    const record = records[0];
+    const headline: EpicHeadline = {
+      state,
+      verdict: 'needs_you',
+      verdict_word: 'Needs you',
+      text: 'Three harbor tasks need you.',
+      detail: '',
+      action: { label: 'Open task', href: '/items/LAB-61', primary: true },
+      owner_rows: [
+        {
+          target: 'LAB-71',
+          text: 'Choose the pier access window.',
+          action: { label: 'Answer', href: '/items/LAB-71' },
+          tickets: 1,
+        },
+      ],
+      counts: { later: 0, problems: 0, waiting_epics: 0 },
+    };
+    show(record, headline);
+    expect(screen.queryByRole('link', { name: 'Open task' })).toBeNull();
+    expect(screen.getByRole('link', { name: 'Answer' })).toBeTruthy();
+    cleanup();
+  }
+});
+
+it('replaces a server headline with the approved pick when a lost session has candidates', async () => {
+  mocks.successors.mockResolvedValue({
+    status: 'lost',
+    candidates: [{ handle: 'a' }, { handle: 'b' }, { handle: 'c' }],
+    note: null,
+  });
+  const record = records[0];
+  const data = detail(record, {
+    state: 'building',
+    verdict: 'agents_on_it',
+    verdict_word: 'Agents on it',
+    text: 'Building the harbor export.',
+    detail: 'No owner step.',
+    owner_rows: [],
+    counts: { later: 1, problems: 0, waiting_epics: 0 },
+  });
+  data.answer_unread = true;
+  data.latest_answer = { question_id: 'q-61', question: 'Which pier?', answer: 'East pier.' };
+  data.latest_question_status = {
+    question_id: 'q-61',
+    answered_at: '2026-01-19T12:00:00.000Z',
+    coordinator: null,
+    relay_state: 'none',
+    relay_attempt_count: 0,
+    relay_acknowledged_at: null,
+    delivered_at: null,
+    read_by_agent_at: null,
+  };
+  render(
+    <QueryClientProvider
+      client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+    >
+      <MemoryRouter>
+        <EpicHeader id={record.id} data={data} />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+  await waitFor(() =>
+    expect(document.querySelector('[data-epic-sentence]')?.textContent).toBe(
+      EPIC_HEADLINE_WORDS.pick.text,
+    ),
+  );
+  expect(
+    screen.getByText('You answered on Jan 19. 3 other agents are on this epic now.'),
+  ).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Choose' })).toBeTruthy();
+  expect(screen.queryByText('Building the harbor export.')).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Choose successor' })).toBeNull();
+  expect(screen.getByText('1 thing for you later')).toBeTruthy();
+});
+
+it('uses the singular candidate words and leaves out an unknown answer date', async () => {
+  mocks.successors.mockResolvedValue({ status: 'lost', candidates: [{ handle: 'a' }] });
+  const record = records[1];
+  const data = detail(record, {
+    state: 'building',
+    verdict: 'agents_on_it',
+    verdict_word: 'Agents on it',
+    text: 'Building the hill inventory.',
+    detail: '',
+    owner_rows: [],
+    counts: { later: 0, problems: 0, waiting_epics: 0 },
+  });
+  data.answer_unread = true;
+  data.latest_answer = { question_id: 'q-84', question: 'Which batch?', answer: 'Batch 5.' };
+  data.latest_question_status = null;
+  render(
+    <QueryClientProvider
+      client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+    >
+      <MemoryRouter>
+        <EpicHeader id={record.id} data={data} />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+  await waitFor(() => expect(screen.getByText('1 other agent is on this epic now.')).toBeTruthy());
+  expect(document.querySelector('[data-epic-headline]')?.textContent).not.toContain(
+    'You answered on',
+  );
+});
+
+it('leaves out an invalid answer date in the successor sentence', async () => {
+  mocks.successors.mockResolvedValue({ status: 'lost', candidates: [{ handle: 'a' }] });
+  const record = records[0];
+  const data = detail(record, {
+    state: 'building',
+    verdict: 'agents_on_it',
+    verdict_word: 'Agents on it',
+    text: 'Building the harbor export.',
+    detail: '',
+    owner_rows: [],
+    counts: { later: 0, problems: 0, waiting_epics: 0 },
+  });
+  data.answer_unread = true;
+  data.latest_answer = { question_id: 'q-61', question: 'Which pier?', answer: 'East pier.' };
+  data.latest_question_status = {
+    question_id: 'q-61',
+    answered_at: 'invalid-date',
+    coordinator: null,
+    relay_state: 'none',
+    relay_attempt_count: 0,
+    relay_acknowledged_at: null,
+    delivered_at: null,
+    read_by_agent_at: null,
+  };
+  render(
+    <QueryClientProvider
+      client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+    >
+      <MemoryRouter>
+        <EpicHeader id={record.id} data={data} />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+  await waitFor(() => expect(screen.getByText('1 other agent is on this epic now.')).toBeTruthy());
+  expect(document.querySelector('[data-epic-headline]')?.textContent).not.toContain(
+    'You answered on',
+  );
+});
+
+it('returns focus to a row action after its answer window closes', async () => {
+  const record = records[0];
+  const data = detail(record, {
+    state: 'tq',
+    verdict: 'needs_you',
+    verdict_word: 'Needs you',
+    text: 'The harbor needs an answer.',
+    detail: '',
+    action: { label: 'Answer', href: `/items/${record.id}`, primary: true },
+    owner_rows: [
+      {
+        target: record.id,
+        text: 'Choose the loading window.',
+        action: { label: 'Answer', href: `/items/${record.id}` },
+        tickets: 1,
+      },
+    ],
+    counts: { later: 0, problems: 0, waiting_epics: 0 },
+  });
+  data.item.open_question = {
+    id: 'q-61',
+    text: 'Which loading window?',
+    asked_at: '2026-01-19T12:00:00.000Z',
+    answer: null,
+  } as ItemDetailResponse['item']['open_question'];
+  data.question_form = null;
+  render(
+    <QueryClientProvider
+      client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+    >
+      <MemoryRouter>
+        <EpicHeader id={record.id} data={data} />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+  const action = screen.getByRole('button', { name: 'Answer' });
+  await userEvent.click(action);
+  expect(screen.getByRole('dialog')).toBeTruthy();
+  await userEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+  await waitFor(() => expect(document.activeElement).toBe(action));
+});

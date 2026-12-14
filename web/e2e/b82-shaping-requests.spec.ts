@@ -139,11 +139,19 @@ test("a story added mid-epic is Needs shaping everywhere; the owner's Move to Re
     await expect(panel).toHaveCount(0);
 
     // The epic page and its map mark it.
-    await page.goto(`/items/${epic.id}`);
-    await expect(page.locator('.epicready-line')).toContainText('Needs shaping: 1');
-    await expect(page.locator('.epicready-line')).toContainText('(Planning, needs shaping)');
+    await page.goto(`/items/${epic.id}?tab=details`);
+    const unfinished = page.getByRole('region', { name: 'Status details' });
+    await expect(
+      unfinished.getByRole('heading', { name: 'Tickets that need finishing' }),
+    ).toBeVisible();
+    const link = unfinished.getByRole('link', { name: id });
+    await expect(link).toBeVisible();
+    await expect(link.locator('..')).toContainText('Still needs its details.');
+    await expect(unfinished).not.toContainText('unshaped');
     await shots(page, `epic-${vp.name}`);
-    await expectAxeClean(page, `epic page ${vp.name}`, { include: '[data-section="header"]' });
+    await expectAxeClean(page, `epic page ${vp.name}`, {
+      include: '[data-section="status-details"]',
+    });
     await page.goto(`/items/${epic.id}?tab=map`);
     const card = page.locator(`.pm-node[data-pid="${id}"]`);
     await expect(card.locator('.pm-shape')).toHaveText('· needs shaping');
@@ -186,6 +194,10 @@ test("a story added mid-epic is Needs shaping everywhere; the owner's Move to Re
   await page.reload();
   await expect(page.locator('[data-section="header"] .chip.st-ready')).toBeVisible();
   await expect(page.locator('.shapechip')).toHaveCount(0);
+  await page.goto(`/items/${epic.id}?tab=details`);
+  await expect(
+    page.locator('[data-section="status-details"]').getByRole('link', { name: id }),
+  ).toHaveCount(0);
   const after = await ok(producer, 'get_digest', { project: 'RCP' });
   expect(after.text).not.toContain(`${id} in ${epic.id}`);
 });

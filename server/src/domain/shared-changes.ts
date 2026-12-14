@@ -2943,6 +2943,7 @@ export function needsYouShared(
   scope: 'all' | string,
   now: string,
   overlapGraceMs: number,
+  radarOnly = false,
 ): {
   overlaps: OverlapRow[];
   overlaps_handled: { count: number; rows: OverlapRow[] };
@@ -2954,6 +2955,19 @@ export function needsYouShared(
   const params = (extra: Record<string, unknown> = {}) =>
     scope === 'all' ? extra : { scope, ...extra };
   const all = (sql: string) => db.sqlite.prepare(sql).all(params()) as Record<string, unknown>[];
+  const radarFindings = () =>
+    all(
+      `SELECT f.* FROM radar_findings f JOIN projects p ON p.key = f.project_key
+     WHERE f.cleared_at IS NULL AND p.deleted_at IS NULL ${inScope} ORDER BY f.seen_at, f.id`,
+    ).map((r) => findingRow(db, r));
+  if (radarOnly)
+    return {
+      overlaps: [],
+      overlaps_handled: { count: 0, rows: [] },
+      design_reviews: [],
+      undeclared_holds: [],
+      radar_findings: radarFindings(),
+    };
   // Decision 39: a sequence Docket set that is still unresolved after the grace period needs a
   // person. It stays Docket's until the owner overrules it or confirms the order.
   const cutoff = new Date(ms(now) - overlapGraceMs).toISOString();
@@ -2988,10 +3002,7 @@ export function needsYouShared(
        JOIN projects p ON p.key = i.project_key
        WHERE h.state = 'open' AND p.deleted_at IS NULL ${inScope} ORDER BY h.created_at, h.id`,
     ).map((r) => holdRow(db, r)),
-    radar_findings: all(
-      `SELECT f.* FROM radar_findings f JOIN projects p ON p.key = f.project_key
-       WHERE f.cleared_at IS NULL AND p.deleted_at IS NULL ${inScope} ORDER BY f.seen_at, f.id`,
-    ).map((r) => findingRow(db, r)),
+    radar_findings: radarFindings(),
   };
 }
 

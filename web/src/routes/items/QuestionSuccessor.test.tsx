@@ -64,6 +64,42 @@ function setup(hasLead = true) {
 }
 
 describe('owner successor picker', () => {
+  it('shows only the choice control in an epic header when a successor is needed', async () => {
+    mocks.list.mockResolvedValue(response);
+    render(
+      <QueryClientProvider
+        client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+      >
+        <QuestionSuccessor itemId="RCP-17" questionId="q_1" compact />
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByRole('button', { name: 'Choose successor' })).toBeTruthy();
+    expect(screen.queryByText(/Asking session lost/)).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Mark answer moot' })).toBeNull();
+  });
+  it('lets the epic headline open the same choice dialog without a second button', async () => {
+    mocks.list.mockResolvedValue(response);
+    const onOpenChange = vi.fn();
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const show = (open: boolean) => (
+      <QueryClientProvider client={client}>
+        <QuestionSuccessor
+          itemId="RCP-17"
+          questionId="q_1"
+          compact
+          open={open}
+          onOpenChange={onOpenChange}
+        />
+      </QueryClientProvider>
+    );
+    const { rerender } = render(show(false));
+    await waitFor(() => expect(mocks.list).toHaveBeenCalledOnce());
+    expect(screen.queryByRole('button', { name: 'Choose successor' })).toBeNull();
+    rerender(show(true));
+    expect(screen.getByRole('dialog', { name: 'Choose a successor session' })).toBeTruthy();
+    await userEvent.click(screen.getByRole('button', { name: 'Close' }));
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+  });
   it('keeps the asking session named while it can still receive the answer', async () => {
     mocks.list.mockResolvedValue({ ...response, status: 'asker_live', candidates: [] });
     setup();
