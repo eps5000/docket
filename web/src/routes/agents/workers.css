@@ -1,0 +1,175 @@
+/* DKT-452: the Workers section on Agents. Kit tokens only. */
+.tl .wk,
+.tl .wk-setup {
+  display: grid;
+  gap: 12px;
+  font-size: 12.5px;
+}
+.tl .wk h4 {
+  font-size: 13px;
+  margin: 0 0 2px;
+}
+.tl .wk h4 .src {
+  font-weight: 400;
+}
+.tl .wk-setup {
+  justify-items: start;
+}
+.tl .wk-setup p,
+.tl .wk-setup ol {
+  margin: 0;
+}
+.tl .wk-hold {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+}
+.tl .wk-ok {
+  color: var(--ok);
+}
+.tl .wk-warn {
+  color: var(--warn);
+}
+.tl .wk-bad {
+  color: var(--bad);
+}
+.tl .wk-mut {
+  color: var(--ink-2);
+}
+.tl .wk-machines {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 10px;
+}
+.tl .wk-machine {
+  max-width: 480px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 8px 12px;
+  overflow-wrap: anywhere;
+}
+.tl .wk-slots {
+  display: flex;
+  gap: 4px;
+  margin: 6px 0;
+}
+.tl .wk-slots i {
+  width: 22px;
+  height: 8px;
+  border: 1px solid var(--ctl);
+  border-radius: 4px;
+  background: var(--panel-2);
+}
+.tl .wk-slots i.busy {
+  background: var(--brand);
+  border-color: var(--brand);
+}
+.tl .wk-table {
+  table-layout: fixed;
+  min-width: 860px;
+}
+.tl .wk-table th:nth-child(1) {
+  width: 26%;
+}
+.tl .wk-table th:nth-child(2) {
+  width: 9%;
+}
+.tl .wk-table th:nth-child(3),
+.tl .wk-table th:nth-child(4) {
+  width: 15%;
+}
+.tl .wk-table th:nth-child(6) {
+  width: 9%;
+}
+.tl .wk-table th:nth-child(7) {
+  width: 92px;
+}
+.tl .wk-table td,
+.tl .wk-table th {
+  vertical-align: top;
+  padding: 6px 8px;
+}
+.tl .wk-table td {
+  overflow-wrap: anywhere;
+}
+.tl .wk-epic th,
+.tl .wk-epic td {
+  background: var(--panel-2);
+}
+.tl .wk-epic th {
+  font-size: 12.5px;
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--ink);
+}
+.tl .wk-epic th .src {
+  font-weight: 400;
+}
+.tl .wk-table td.wk-kid {
+  padding-left: 36px;
+}
+.tl .wk-toggle {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid var(--ctl);
+  border-radius: 6px;
+  background: var(--panel);
+  color: var(--ink);
+  cursor: pointer;
+  line-height: 1;
+}
+.tl .wk-clamp {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+}
+.tl .wk-state {
+  display: inline-flex;
+  gap: 6px;
+  align-items: baseline;
+  font-weight: 600;
+}
+.tl .wk-state::before {
+  content: '';
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--ok);
+}
+.tl .wk-state.wait::before {
+  background: var(--info);
+}
+.tl .wk-state.park::before {
+  background: var(--ink-3);
+}
+.tl .wk-state.start::before {
+  background: var(--brand);
+}
+.tl .wk-state.bad::before {
+  background: var(--warn);
+  border-radius: 1px;
+}
+.tl .wk-waiting {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.tl .wk-waiting li {
+  display: grid;
+  grid-template-columns: 90px minmax(0, 1fr) minmax(0, 340px);
+  gap: 10px;
+  padding: 5px 0;
+  border-bottom: 1px solid var(--line);
+}
+.tl .wk-waiting li:last-child {
+  border-bottom: 0;
+}
+.tl .wk-message {
+  display: block;
+  width: 100%;
+  margin: 6px 0;
+}

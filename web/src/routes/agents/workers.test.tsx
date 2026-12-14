@@ -4,10 +4,10 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import type { RouteResponse } from '@docket/shared';
+import type { RouteResult } from '@docket/shared';
 import { WorkersSection } from './WorkersSection';
 
-type Data = RouteResponse<'workers.list'>;
+type Data = RouteResult<'workers.list'>;
 type Row = Data['groups'][number]['rows'][number];
 type Machine = Data['machines'][number];
 
@@ -200,8 +200,8 @@ const ROWS: [string, Row[], string, string | RegExp, string][] = [
   ['finished', [row({ state: 'ended', end_outcome: 'ended' })], 'Finished42 min', /pnpm/, '~$1.80'],
   ['failed', [row({ state: 'ended', end_outcome: 'failed', reason: 'Run interrupted' })], 'Failed: run interrupted42 min', /pnpm/, '~$1.80'],
   ['ended, unsaid how', [row({ state: 'ended', reason: exited })], 'Ended42 min', /pnpm/, '~$1.80'],
-  ['lost', [row({ state: 'lost', reason: exited })], 'Lost42 min', `Its process exited at ${clock(ago(300))}, then no sign of life for 2 min`, '~$1.80'],
-  ['lost machine', [row({ state: 'lost', reason: gone })], 'Lost42 min', `Its machine stopped answering at ${clock(ago(300))}, then no sign of life for 2 min`, '~$1.80'],
+  ['lost', [row({ state: 'lost', reason: exited })], 'Lost42 min', `Its process exited at ${clock(ago(300))}, with no sign of life after that`, '~$1.80'],
+  ['lost machine', [row({ state: 'lost', reason: gone })], 'Lost42 min', `Its machine stopped answering at ${clock(ago(300))}, with no sign of life after that`, '~$1.80'],
   ['lost, other words', [row({ state: 'lost', reason: 'Box gone' })], 'Lost42 min', 'Box gone', '~$1.80'],
   ['lost for good', [row({ state: 'lost', restarts: 2, reason: exited })], 'Lost: both restarts used42 min', /^Its process exited/, '~$1.80'],
   ['starting again', [lost, row({ state: 'starting', restarts: 1, elapsed_ms: 10_000 })], 'Starting again (1 of 2)10 s', /^Its process exited at/, '~$1.80'],
@@ -230,7 +230,8 @@ it.each(ROWS)('worker row: %s', async (_name, rows, stateText, sign, cost) => {
 const MACHINES: [string, Partial<Data>, string][] = [
   ['this PC', { machines: [machine()] }, 'This PC this computerWorking · 2 of 2 slots busyMemory 9.1 GB free · load 38% · reported 20 s ago'],
   ['an SSH machine', { machines: [machine({ name: 'Home', kind: 'ssh', config: { target: 'homebox', work_dir: '/w' } })] }, 'Home SSH · homeboxWorking · 2 of 2 slots busyMemory 9.1 GB free · load 38% · reported 20 s ago'],
-  ['nothing known', { machines: [machine({ state: 'unknown', slots: null, used_slots: 0, facts: {}, last_seen: null })] }, 'This PC this computerUnknown · 0 busyMemory unknown · load unknown · no report yet'],
+  ['this PC before its first worker', { machines: [machine({ state: 'unknown', used_slots: 0 })] }, 'This PC this computerWorking · 0 of 2 slots busyMemory 9.1 GB free · load 38% · reported 20 s ago'],
+  ['nothing known', { machines: [machine({ name: 'Home', kind: 'ssh', config: { target: 'homebox', work_dir: '/w' }, state: 'unknown', slots: null, used_slots: 0, facts: {}, last_seen: null })] }, 'Home SSH · homeboxNot checked yet · 0 busyMemory unknown · load unknown · no report yet'],
   ['unavailable', { machines: [machine({ state: 'unavailable' })] }, 'This PC this computerNot working · 2 of 2 slots busyMemory 9.1 GB free · load 38% · reported 20 s ago'],
   ['a provider', { machines: [box()] }, 'Namespace cloud boxes · $0.25 an hourWorking · 1 of 1 slots busyThis week ~$3.40 of $20.00 · reported 20 s ago'],
   ['a provider at its cap', { machines: [box({ cap_wait: 'Weekly cloud cap reached ($20.00)' })] }, 'Namespace cloud boxes · $0.25 an hourWeekly cap reached · 1 of 1 slots busyThis week ~$3.40 of $20.00 · reported 20 s ago'],
@@ -280,7 +281,7 @@ it('lists an epic under its producer, then standalone tickets, with counts and c
     'Idle: wakes on events',
     'Wrote to Docket (4 min ago)',
     '~$18.00this week',
-    'Open chat',
+    'Open chat of RCP-1',
   ]);
   expect(head.getByRole('link', { name: /Open chat/ }).getAttribute('href')).toBe(
     '/items/RCP-1?tab=chat',
@@ -401,14 +402,14 @@ it('sends a message to a worker that has a run, keeps the text on an error and r
       groups: [
         group([
           row(),
-          row({ item_id: 'RCP-3', title: 'Starting', state: 'starting', run_id: null }),
+          row({ item_id: 'RCP-3', title: 'Not up yet', state: 'starting', run_id: null }),
         ]),
         noEpic(),
       ],
     }),
   );
   expand(/Show the workers of RCP-1/);
-  expect(cells('Starting')[6]).toBe('');
+  expect(cells('Not up yet')[6]).toBe('');
   const open = screen.getByRole('button', { name: 'Message the worker on RCP-2' });
   open.focus();
   fireEvent.click(open);

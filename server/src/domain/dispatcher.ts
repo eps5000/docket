@@ -2,7 +2,7 @@
 import { createHash } from 'node:crypto';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import type { ItemType } from '@docket/shared';
+import type { ItemType, RouteResult } from '@docket/shared';
 import type { Config } from '../config.js';
 import type { Db } from '../db/client.js';
 import { newId } from './ids.js';
@@ -1079,6 +1079,8 @@ export function runDispatcherPass(write: WritePath, config: Config): DispatchPla
   ).result;
 }
 
+type WorkerRow = RouteResult<'workers.list'>['groups'][number]['rows'][number];
+
 /** The owner view shares the planner's wait reasons and exposes hold versions for owner writes. */
 export function readWorkers(db: Db, config: Config, now: string, project?: string) {
   const state = dispatchState(db, config, now);
@@ -1090,9 +1092,20 @@ export function readWorkers(db: Db, config: Config, now: string, project?: strin
   const costs = workerCosts(db, now);
   const providers = new Map(state.machines.map((m) => [m.id, m.provider]));
   const occupied = new Map<string, number>();
+  // DKT-452: a parked worker has no process; only a kept box still fills its slot.
+  const freed = new Set(
+    (
+      sql
+        .prepare(
+          "SELECT id FROM dispatches WHERE state = 'parked' AND coalesce(box_state, 'deleted') = 'deleted'",
+        )
+        .all() as { id: string }[]
+    ).map((d) => d.id),
+  );
   for (const active of state.active)
     if (
       active.machine_id &&
+      !freed.has(active.dispatch_id ?? '') &&
       !active.cap_wait &&
       !(
         active.state === 'queued' &&
@@ -1108,6 +1121,7 @@ export function readWorkers(db: Db, config: Config, now: string, project?: strin
       return {
         ...m,
         used_slots: occupied.get(m.id) ?? 0,
+        cap_wait: state.cloud ? nextBoxReason(state.cloud, m.id) : null,
         ...(box ? { health: { state: box.state, message: box.message, until: box.until } } : {}),
       };
     });
@@ -1115,29 +1129,105 @@ export function readWorkers(db: Db, config: Config, now: string, project?: strin
     (
       sql
         .prepare(
-          "SELECT item_id, client, state, last_signal_at FROM runs WHERE is_lead = 1 AND state IN ('open','needs_input','parked') AND item_id IN (SELECT id FROM items WHERE type = 'Epic')",
+          "SELECT item_id, client, state, last_signal_at, session_id FROM runs WHERE is_lead = 1 AND state IN ('open','needs_input','parked') AND item_id IN (SELECT id FROM items WHERE type = 'Epic')",
         )
-        .all() as { item_id: string; client: string; state: string; last_signal_at: string }[]
+        .all() as {
+        item_id: string;
+        client: string;
+        state: string;
+        last_signal_at: string;
+        session_id: string | null;
+      }[]
     ).map((r) => [r.item_id, r]),
   );
+  const epicChats = new Map(
+    (
+      sql
+        .prepare(
+          "SELECT id, item_id, coalesce(session_agent, agent) AS agent, model, status FROM chats WHERE scope = 'epic'",
+        )
+        .all() as {
+        id: string;
+        item_id: string;
+        agent: string | null;
+        model: string | null;
+        status: string;
+      }[]
+    ).map((c) => [c.item_id, c]),
+  );
+  const chatRuns = sql.prepare('SELECT 1 FROM chat_turns WHERE chat_id = ? AND mcp_session_id = ?');
+  const thisPc = machines.find((m) => m.kind === 'local')?.id ?? null;
+  /** Docket runs a producer on this PC when its lead run belongs to the epic's chat. */
+  const producerRow = (epicId: string) => {
+    const lead = leadRuns.get(epicId);
+    const chat = epicChats.get(epicId);
+    const inChat = !!chat && !!lead?.session_id && !!chatRuns.get(chat.id, lead.session_id);
+    const busy = !inChat || ['queued', 'running', 'waiting'].includes(chat.status);
+    return {
+      chat_id: chat?.id ?? null,
+      machine_id: inChat ? thisPc : null,
+      agent: (inChat ? chat.agent : null) ?? lead?.client ?? null,
+      model: inChat ? chat.model : null,
+      state: !lead ? 'waiting' : lead.state === 'parked' ? 'parked' : busy ? 'working' : 'idle',
+      last_write_at: lead?.last_signal_at ?? null,
+    };
+  };
   const weekStart = weekStartUtc(now);
-  const weekCosts = new Map<string | null, number>();
-  const finishedWeekEpics = new Set<string>();
-  let totalWeekCost = 0;
-  for (const row of sql
+  const dispatches = sql
     .prepare(
-      `SELECT d.id,d.project_key,d.state,CASE WHEN i.type='Epic' THEN i.id ELSE i.epic_id END AS epic_id
-      FROM dispatches d JOIN items i ON i.id=d.item_id
-      WHERE d.created_at >= ? OR d.ended_at >= ? OR d.state NOT IN ('ended','lost')
-        OR EXISTS (SELECT 1 FROM worker_boxes b WHERE b.dispatch_id=d.id
-                   AND (b.ended_at IS NULL OR b.ended_at >= ?))`,
+      `SELECT d.id, d.item_id, i.title, d.project_key, CASE WHEN i.type = 'Epic' THEN i.id ELSE i.epic_id END AS epic_id, d.role, d.run_id, d.machine_id, d.agent, d.model, d.state, d.reason, d.requested_by, d.end_reason, d.end_outcome,
+        r.parked_reason, m.\`from\` AS message_from, m.state AS message_state, m.created_at AS message_at,
+        CASE WHEN r.workspace IS NULL THEN 0 WHEN NOT json_valid(r.workspace) THEN 1
+          WHEN json_type(r.workspace) <> 'object' THEN 1
+          ELSE coalesce(json_type(r.workspace, '$.path'), 'null') NOT IN ('text', 'null') END AS workspace_unreadable,
+        d.created_at, d.ended_at, d.last_output_at, d.last_write_at, d.restarts, d.box_hours, d.cost_usd, d.box_failures
+    FROM dispatches d JOIN items i ON i.id = d.item_id LEFT JOIN runs r ON r.id = d.run_id
+    LEFT JOIN worker_messages m ON m.id = (SELECT m2.id FROM worker_messages m2
+      WHERE m2.dispatch_id = d.id ORDER BY m2.created_at DESC, m2.id DESC LIMIT 1)
+    WHERE d.state NOT IN ('ended','lost') OR d.created_at >= ? OR d.ended_at >= ?
+      OR EXISTS (SELECT 1 FROM worker_boxes b WHERE b.dispatch_id=d.id
+                 AND (b.ended_at IS NULL OR b.ended_at >= ?))
+    ORDER BY d.created_at, d.id`,
     )
     .all(weekStart, weekStart, weekStart) as {
     id: string;
+    item_id: string;
+    title: string;
     project_key: string;
-    state: string;
     epic_id: string | null;
-  }[]) {
+    role: string;
+    run_id: string | null;
+    machine_id: string | null;
+    agent: string | null;
+    model: string | null;
+    state: string;
+    reason: string;
+    requested_by: string;
+    end_reason: string | null;
+    end_outcome: string | null;
+    parked_reason: string | null;
+    message_from: 'owner' | 'producer' | 'docket' | null;
+    message_state: 'queued' | 'delivered';
+    message_at: string;
+    workspace_unreadable: number;
+    created_at: string;
+    ended_at: string | null;
+    last_output_at: string | null;
+    last_write_at: string | null;
+    restarts: number;
+    box_hours: number | null;
+    cost_usd: number | null;
+    box_failures: number;
+  }[];
+  // DKT-452: outputs are long, so only each ticket and role's newest worker and open ones send theirs.
+  const newest = new Map(dispatches.map((d) => [openKey(d.item_id, d.role), d.id]));
+  const lastOutput = sql
+    .prepare('SELECT substr(last_output, -200) FROM dispatches WHERE id = ?')
+    .pluck();
+  const weekCosts = new Map<string | null, number>();
+  const finishedWeekEpics = new Set<string>();
+  let totalWeekCost = 0;
+  for (const row of dispatches) {
     if (project && row.project_key !== project) continue;
     if (row.epic_id && (row.state === 'ended' || row.state === 'lost'))
       finishedWeekEpics.add(row.epic_id);
@@ -1176,22 +1266,14 @@ export function readWorkers(db: Db, config: Config, now: string, project?: strin
         {
           role: 'producer',
           item_id: e.id,
+          title: e.title,
+          ...producerRow(e.id),
           dispatch_id: null,
           run_id: null,
-          machine_id: null,
-          agent: leadRuns.get(e.id)?.client ?? null,
-          model: null,
-          state:
-            leadRuns.get(e.id)?.state === 'parked'
-              ? 'parked'
-              : leadRuns.has(e.id)
-                ? 'working'
-                : 'waiting',
           reason: null,
           elapsed_ms: null,
           last_output: null,
           last_output_at: null,
-          last_write_at: leadRuns.get(e.id)?.last_signal_at ?? null,
           restarts: 0,
           box_hours: null,
           box_cost_usd: null,
@@ -1199,27 +1281,7 @@ export function readWorkers(db: Db, config: Config, now: string, project?: strin
           agent_cost_usd: null,
           cost_usd: null,
         },
-      ] as {
-        role: string;
-        item_id: string;
-        dispatch_id: string | null;
-        run_id: string | null;
-        machine_id: string | null;
-        agent: string | null;
-        model: string | null;
-        state: string;
-        reason: string | null;
-        elapsed_ms: number | null;
-        last_output: string | null;
-        last_output_at: string | null;
-        last_write_at: string | null;
-        restarts: number;
-        box_hours: number | null;
-        box_cost_usd: number | null;
-        agent_tokens: number | null;
-        agent_cost_usd: number | null;
-        cost_usd: number | null;
-      }[],
+      ] as WorkerRow[],
     }));
   const byEpic = new Map(groups.map((g) => [g.epic_id, g]));
   const noEpic = {
@@ -1235,44 +1297,12 @@ export function readWorkers(db: Db, config: Config, now: string, project?: strin
     ),
     rows: [] as (typeof groups)[number]['rows'],
   };
-  const dispatches = sql
-    .prepare(
-      `SELECT d.id, d.item_id, d.project_key, CASE WHEN i.type = 'Epic' THEN i.id ELSE i.epic_id END AS epic_id, d.role, d.run_id, d.machine_id, d.agent, d.model, d.state, d.reason, d.requested_by,
-        d.created_at, d.ended_at, d.last_output, d.last_output_at, d.last_write_at, d.restarts, d.box_hours, d.cost_usd, d.box_failures
-    FROM dispatches d JOIN items i ON i.id = d.item_id
-    WHERE d.state NOT IN ('ended','lost') OR d.created_at >= ? OR d.ended_at >= ?
-      OR EXISTS (SELECT 1 FROM worker_boxes b WHERE b.dispatch_id=d.id
-                 AND (b.ended_at IS NULL OR b.ended_at >= ?))
-    ORDER BY d.created_at, d.id`,
-    )
-    .all(weekStart, weekStart, weekStart) as {
-    id: string;
-    item_id: string;
-    project_key: string;
-    epic_id: string | null;
-    role: string;
-    run_id: string | null;
-    machine_id: string | null;
-    agent: string | null;
-    model: string | null;
-    state: string;
-    reason: string;
-    requested_by: string;
-    created_at: string;
-    ended_at: string | null;
-    last_output: string | null;
-    last_output_at: string | null;
-    last_write_at: string | null;
-    restarts: number;
-    box_hours: number | null;
-    cost_usd: number | null;
-    box_failures: number;
-  }[];
   for (const d of dispatches) {
     if (project && d.project_key !== project) continue;
     (d.epic_id ? (byEpic.get(d.epic_id)?.rows ?? noEpic.rows) : noEpic.rows).push({
       role: d.role,
       item_id: d.item_id,
+      title: d.title,
       dispatch_id: d.id,
       run_id: d.run_id,
       machine_id: d.machine_id,
@@ -1282,9 +1312,23 @@ export function readWorkers(db: Db, config: Config, now: string, project?: strin
       reason:
         d.state === 'queued' && orcaProjects.has(d.project_key)
           ? 'Orca starts workers for this project'
-          : d.reason,
+          : ((d.state === 'parked'
+              ? d.parked_reason
+              : ['ended', 'lost'].includes(d.state)
+                ? d.end_reason
+                : null) ?? d.reason),
+      end_outcome: d.end_outcome,
+      last_message: d.message_from && {
+        from: d.message_from,
+        state: d.message_state,
+        created_at: d.message_at,
+      },
+      workspace_unreadable: !!d.workspace_unreadable,
       elapsed_ms: Math.max(0, Date.parse(d.ended_at ?? now) - Date.parse(d.created_at)),
-      last_output: d.last_output,
+      last_output:
+        !['ended', 'lost'].includes(d.state) || newest.get(openKey(d.item_id, d.role)) === d.id
+          ? (lastOutput.get(d.id) as string | null)
+          : null,
       last_output_at: d.last_output_at,
       last_write_at: d.last_write_at,
       restarts: d.restarts,
@@ -1305,6 +1349,7 @@ export function readWorkers(db: Db, config: Config, now: string, project?: strin
         : box && (providerWait(box) ?? (providerFull(box) ? 'Waiting for a free slot' : null));
       return {
         item_id: d.item_id,
+        title: d.title,
         project: d.project_key,
         epic: d.epic_id,
         role: d.role,
@@ -1321,6 +1366,7 @@ export function readWorkers(db: Db, config: Config, now: string, project?: strin
                   : 'Queued for a machine')),
       };
     });
+  const titles = new Map(state.tickets.map((t) => [t.id, t.title]));
   const providerCosts = state.cloud?.providers ?? [];
   const lastRunner = sql.prepare('SELECT max(last_seen_at) AS at FROM chat_runners').get() as {
     at: string | null;
@@ -1328,7 +1374,12 @@ export function readWorkers(db: Db, config: Config, now: string, project?: strin
   return {
     machines,
     groups: [...groups, noEpic],
-    waiting: [...queued, ...plan.waits.filter((w) => !project || w.project === project)],
+    waiting: [
+      ...queued,
+      ...plan.waits
+        .filter((w) => !project || w.project === project)
+        .map((w) => ({ ...w, title: titles.get(w.item_id) })),
+    ],
     week_cost_usd: totalWeekCost,
     weekly_provider_costs: providerCosts.map((c) => ({
       machine_id: c.machine_id,

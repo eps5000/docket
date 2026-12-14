@@ -213,7 +213,7 @@ it('DKT-452 says how a worker ended, and sends only the end of a long output', a
   });
   const row = rowOf(await workers(), 'dp_2');
   expect(row).toMatchObject({ end_outcome: 'failed', reason: 'Run interrupted' });
-  expect(row.last_output).toHaveLength(500);
+  expect(row.last_output).toHaveLength(200);
   expect(row.last_output).toMatch(/\nLast line$/);
 });
 

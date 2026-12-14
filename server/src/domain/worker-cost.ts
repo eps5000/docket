@@ -266,6 +266,10 @@ function reported(usageJson: string | null): { tokens: number | null; cost: numb
   }
 }
 
+/** DKT-452: a run's saved path, or null when the saved workspace is damaged or has none. */
+const savedPathSql = `CASE WHEN json_valid(r.workspace) THEN CASE json_type(r.workspace,'$.path')
+    WHEN 'text' THEN json_extract(r.workspace,'$.path') END END`;
+
 /** One row per dispatch. A collector turn belongs to at most one worker session. */
 export function workerCosts(db: Db, now: string): Map<string, WorkerCost> {
   const start = weekStartUtc(now);
@@ -276,7 +280,7 @@ export function workerCosts(db: Db, now: string): Map<string, WorkerCost> {
       `SELECT d.id,d.item_id,d.machine_id,d.created_at,d.ended_at,d.state,
     d.box_name,d.box_state,d.box_observed_at,d.box_hours,d.cost_usd,
     m.hourly_price_usd AS price,json_extract(m.config_json,'$.provider') AS provider,
-    json_extract(r.workspace,'$.path') AS workspace
+    ${savedPathSql} AS workspace
     FROM dispatches d LEFT JOIN worker_machines m ON m.id=d.machine_id
     LEFT JOIN runs r ON r.id=d.run_id
     WHERE d.created_at >= ? OR d.ended_at >= ? OR d.state NOT IN ('ended','lost')
@@ -305,6 +309,18 @@ export function workerCosts(db: Db, now: string): Map<string, WorkerCost> {
     turnsByItem.set(turn.item_id, list);
   }
   const result = new Map<string, WorkerCost>();
+  // DKT-452: one read for all boxes, not one per dispatch.
+  const boxesByDispatch = new Map<string, BoxRow[]>();
+  for (const box of db.sqlite
+    .prepare(
+      `SELECT id,dispatch_id,reserved_at,started_at,ended_at,hours,provider,hourly_price_usd
+       FROM worker_boxes ORDER BY dispatch_id,generation`,
+    )
+    .all() as BoxRow[]) {
+    const list = boxesByDispatch.get(box.dispatch_id) ?? [];
+    list.push(box);
+    boxesByDispatch.set(box.dispatch_id, list);
+  }
   const sessionByDispatch = new Map<string, SessionRow[]>();
   const claimedTurns = new Set<string>();
   const knownSessions = new Set<string>();
@@ -322,12 +338,7 @@ export function workerCosts(db: Db, now: string): Map<string, WorkerCost> {
   for (const row of rows) {
     const itemTurns = turnsByItem.get(row.item_id) ?? [];
     const workspace = row.workspace ? normalizeWorkspace(row.workspace) : null;
-    const ownBoxes = db.sqlite
-      .prepare(
-        `SELECT id,dispatch_id,reserved_at,started_at,ended_at,hours,provider,hourly_price_usd
-         FROM worker_boxes WHERE dispatch_id=? ORDER BY generation`,
-      )
-      .all(row.id) as BoxRow[];
+    const ownBoxes = boxesByDispatch.get(row.id) ?? [];
     const queuedPrice = allowedQueued.has(row.id) ? (row.price ?? 0) : 0;
     const lifetimeHours = ownBoxes.reduce((sum, box) => sum + boxHoursForDisplay(box, now), 0);
     const savedBoxCost = ownBoxes.reduce(
