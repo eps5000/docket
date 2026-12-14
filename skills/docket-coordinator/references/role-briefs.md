@@ -3,6 +3,8 @@
 **Read when:** You brief a producer, planner, takeover, verifier, reviewer or investigator, or a bug's implementer.
 **Don't read when:** You brief an ordinary implementer (§3).
 
+For Docket-started projects, use Docket's stored role brief and skip this Orca briefing page.
+
 Every brief is stored unchanged and re-sent after a crash. It names the environment and the role; Docket holds the item. Never copy the description, acceptance or Workflow notes into it: copies go stale. Each brief names:
 
 - **the item and role,** and the label to claim with;

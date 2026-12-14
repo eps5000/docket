@@ -135,6 +135,11 @@ beforeEach(() => {
   sql().prepare("UPDATE items SET type='Epic', producer='producer' WHERE id='RCP-1'").run();
   sql()
     .prepare(
+      "INSERT INTO runs (id,item_id,client,label,is_lead,state,last_signal_at,last_signal_kind,created_at,updated_at) VALUES ('run_epic','RCP-1','codex','producer',1,'open',?,'session',?,?)",
+    )
+    .run(now(), now(), now());
+  sql()
+    .prepare(
       "UPDATE worker_settings SET started_by='docket', role_agents_json='{" +
         '"implementer":"codex"' +
         "}' WHERE project_key='RCP'",
@@ -235,11 +240,6 @@ describe('DKT-450 weekly cloud money cap', () => {
         "INSERT INTO worker_machines (id,name,kind,config_json,slots,sort,state) VALUES ('wm_local','This PC','local','{}',10,0,'not_working')",
       )
       .run();
-    sql()
-      .prepare(
-        "INSERT INTO runs (id,item_id,client,label,is_lead,state,last_signal_at,last_signal_kind,created_at,updated_at) VALUES ('run_epic','RCP-1','codex','producer',1,'open',?,'session',?,?)",
-      )
-      .run(now(), now(), now());
     ticket('RCP-2');
     ticket('RCP-3');
     dispatch('dp_spent', 'RCP-2', 'wm_box', 'ended', {
@@ -277,11 +277,6 @@ describe('DKT-450 weekly cloud money cap', () => {
         "INSERT INTO worker_machines (id,name,kind,config_json,slots,sort,state) VALUES ('wm_local','This PC','local','{}',1,0,'ready')",
       )
       .run();
-    sql()
-      .prepare(
-        "INSERT INTO runs (id,item_id,client,label,is_lead,state,last_signal_at,last_signal_kind,created_at,updated_at) VALUES ('run_epic','RCP-1','codex','producer',1,'open',?,'session',?,?)",
-      )
-      .run(now(), now(), now());
     ticket('RCP-2');
     ticket('RCP-3');
     ticket('RCP-4');
@@ -839,11 +834,6 @@ describe('DKT-450 weekly cloud money cap', () => {
 
   it('admits only one of two new box starts in one dispatcher pass', () => {
     box('wm_box', 0.25);
-    sql()
-      .prepare(
-        "INSERT INTO runs (id,item_id,client,label,is_lead,state,last_signal_at,last_signal_kind,created_at,updated_at) VALUES ('run_epic','RCP-1','codex','producer',1,'open',?,'session',?,?)",
-      )
-      .run(now(), now(), now());
     pass(); // Register This PC before changing its state.
     sql().prepare("UPDATE worker_machines SET state='not_working' WHERE kind='local'").run();
     ticket('RCP-2');

@@ -711,7 +711,11 @@ export function createDigestService(deps: ServiceDeps): DigestService {
       const ownerCache = new Map<string, ReturnType<typeof evaluate>['next_owner']>();
       return {
         project: input.project,
-        admission: admissionLine,
+        admission: sql
+          .prepare("SELECT 1 FROM worker_settings WHERE project_key=? AND started_by='docket'")
+          .get(input.project)
+          ? `${admissionLine}\nDocket starts this project's workers`
+          : admissionLine,
         ...(pause ? { paused: pausedForCoordinators(input.project, pause) } : {}),
         ...(update ? { agent_files_update: update } : {}),
         ...workflowLines,
