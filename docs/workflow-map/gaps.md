@@ -1,6 +1,6 @@
 # Gaps found by the workflow map
 
-The map shows 115 ways work can go wrong on pages 2 to 8: 36 handled by Docket, 30 that rely on an agent following instructions, and 49 with a gap. Some gaps appear on more than one page. Numbers like F5.5 match the boxes on the [map](docket-workflow.drawio).
+The map shows 115 ways work can go wrong on pages 2 to 8: 39 handled by Docket, 29 that rely on an agent following instructions, and 47 with a gap. Some gaps appear on more than one page. Numbers like F5.5 match the boxes on the [map](docket-workflow.drawio).
 
 Page numbers and findings are from main at `ea65f99c`, 2026-12-13. Ticket status lives in Docket, not here.
 
@@ -8,7 +8,7 @@ Page numbers and findings are from main at `ea65f99c`, 2026-12-13. Ticket status
 
 | Ticket | Priority | Problem | On the map | Way out today |
 | --- | --- | --- | --- | --- |
-| [DKT-545](http://localhost:7420/items/DKT-545) | P1 | One Bug without a regression test line stops the lease clean-up for every project | F3.6, F6.13 | Release the lead on that Bug, or add its regression test line. |
+| [DKT-545](http://localhost:7420/items/DKT-545) | P1 | One Bug without a regression test line stops the lease clean-up for every project | F3.6, F6.13 | Fixed on main, 2026-12-13. |
 | [DKT-546](http://localhost:7420/items/DKT-546) | P1 | An epic in Review that loses its producer cannot be claimed, taken over or handed off | F5.5, F5.12, F6.16, F7.13 | "Ask for a fresh packet" works while the packet is open. With findings being fixed, the owner has to send the epic back to Planning, cancel the Bugs or move them out. |
 | [DKT-547](http://localhost:7420/items/DKT-547) | P1 | Sending an epic back to Planning locks its status, and the old approval still counts | F2.10, F2.11, F7.12 | The owner moves the epic to Ready or clears the status hold. |
 | [DKT-548](http://localhost:7420/items/DKT-548) | P1 | An accepted release can stay at Promoting or Promote failed with no retry and no alert | F5.7, F5.11 | File and finish a Bug on the epic to force a new review round, send the epic back to Planning, or the owner marks it Done. None of these is named in the product. |
@@ -25,7 +25,7 @@ Page numbers and findings are from main at `ea65f99c`, 2026-12-13. Ticket status
 | [DKT-559](http://localhost:7420/items/DKT-559) | P2 | Docket closes a ticket while its worker still holds it or has listed unfinished work | F3.14 | None for the list; it stays only in the run history. The claim waits for the worker to finish or someone to release it. |
 | [DKT-560](http://localhost:7420/items/DKT-560) | P2 | Docket names the wrong next step in four situations | F2.7, F2.8, F3.3, F3.9 | Agents have to work it out from the refusal text or their instructions. |
 | [DKT-561](http://localhost:7420/items/DKT-561) | P3 | A ticket split off during Build lands in Inbox without being flagged for triage | F4.9 | The owner moves it to Planning. |
-| [DKT-562](http://localhost:7420/items/DKT-562) | P3 | If the producer ends its run before the postmortem, only the owner can finish the epic | F5.9 | The owner writes it. Reopening the epic may also work, but that was not tested. |
+| [DKT-562](http://localhost:7420/items/DKT-562) | P3 | If the producer ends its run before the postmortem, only the owner can finish the epic | F5.9, F5.10 | The owner writes it. Reopening the epic may also work, but that was not tested. |
 
 Each ticket has the evidence, a suggested fix and acceptance criteria. Docket marks them Needs shaping until the parts they change are declared.
 
@@ -45,54 +45,93 @@ Each ticket has the evidence, a suggested fix and acceptance criteria. Docket ma
 | [DKT-504](http://localhost:7420/items/DKT-504) | A retried update shows the old result | F8.10 |
 | [DKT-385](http://localhost:7420/items/DKT-385) | A failed reinstall can disable the Update button | F8.14 |
 
-## Not filed, and why
+## Filed during the walkthrough with the owner
 
-| On the map | Problem | Way out today | Why not filed |
+| Ticket | Priority | What it fixes | On the map |
 | --- | --- | --- | --- |
-| F7.16 | Overdue Problems pass from the producer to the coordinator, never to the owner's action list. If there is no running coordinator, nobody is told. | The rows stay visible under Agents are handling, marked escalated. The owner has to look. | Needs the owner's choice. BUILD_SPEC keeps these with agents, so it looks deliberate. |
-| F8.5 | A PR names a Planning ticket that Docket wants to open but that lacks required shared parts. Docket refuses the whole GitHub batch. | Declare the missing parts on the ticket. Settings does not show which ticket caused it, so the owner sees old sync data, not the cause. | Suspected. The refusal was reproduced only by setting the state by hand. |
-| F5.10 | A reviewed Bug closes after the last packet, or a ticket is added, once the epic is already Done but before the postmortem. Docket then calculates that the epic should not be Done. | Owner writes the postmortem, or someone reopens the epic. I did not prove every way a ticket can join a Done epic. | Suspected. Not proven that work can join a Done epic this way. |
-| F7.10 | Only the run that reserved an approval can report what happened. If it ends first, the use stays unresolved. | The owner withdraws the old approval, checks what really happened on the host, then approves again. The refusal doesn't say to withdraw. | Low impact, and the owner can recover it. |
-| not drawn | An older epic misses a status move. The 5-minute catch-up job deliberately skips these epics. | Any workflow event on the epic recomputes it; clearing an owner hold also does. | Low impact. Only affects epics older than the current workflow. |
-| F6.6 | The runner renews the claim every 30 seconds while the agent process is alive, even if the agent does nothing. The claim never expires, the producer can't take over a live holder, and the ticket page hides the release button because the run looks live. The documented owner Stop isn't built on the server. | Docket marks the worker stalled after 30 minutes and wakes a hosted producer once. The producer or owner can send it a message, or the runner can be stopped, which frees the ticket. | Covered by instructions. The owner Stop in BUILD_SPEC is not built; check DKT-453 first. |
-| F8.11 | An update fails after agents or GitHub sync wrote to Docket. | Check merges from that window and link any missing PR from the ticket's run. | Suspected, and only after a failed update. |
+| [DKT-564](http://localhost:7420/items/DKT-564) | P1 | A Problem no agent fixes never reaches the owner | F7.16 |
+| [DKT-566](http://localhost:7420/items/DKT-566) | P1 | A parked agent is not marked ready when the owner answers, or when the ticket it waits for is canceled | F3.15, F3.20, F6.10, F6.11 |
+| [DKT-569](http://localhost:7420/items/DKT-569) | P1 | Parked agents must say when they expect to resume; the producer is told when that passes | F6.9 |
+| [DKT-573](http://localhost:7420/items/DKT-573) | P1 | Docket checks a silent or idle agent itself, then tells the producer what it found | F6.5, F6.6 |
+| [DKT-572](http://localhost:7420/items/DKT-572) | P1 | One producer owns an epic from planning to release, and planning is a conversation | F2.1, F2.15, F6.14 |
+| [DKT-604](http://localhost:7420/items/DKT-604) | P1 | Docket creates the branch and pull request when a ticket is claimed | Prevents F3.8 |
+| [DKT-608](http://localhost:7420/items/DKT-608) | P1 | The owner can choose "Let's discuss" on any request, and outdated requests retire themselves | F7.7 |
+| [DKT-570](http://localhost:7420/items/DKT-570) | P1 | An owner answer is saved as a decision on the ticket or epic that asked | Pages 7 and 10 |
+| [DKT-607](http://localhost:7420/items/DKT-607) | P1 | The result of a production update is refused if a Bug is filed or closed while it runs | F5.8 |
+| [DKT-609](http://localhost:7420/items/DKT-609) | P1 | A ticket is left In progress with nobody on it when its agent finishes without a PR | F6.7 |
+| [DKT-612](http://localhost:7420/items/DKT-612) | P1 | Nobody is told when a PR fails its checks or drops out of the merge queue | F8.1, F8.3 |
+| [DKT-565](http://localhost:7420/items/DKT-565) | P2 | A new agent is blocked by the previous agent's unanswered question | F7.1 |
+| [DKT-571](http://localhost:7420/items/DKT-571) | P2 | Agents get only what changed since they last read, including owner answers | Page 10 |
+| [DKT-598](http://localhost:7420/items/DKT-598) | P2 | Some pull requests are credited to the wrong ticket or to none | F3.8 |
+| [DKT-605](http://localhost:7420/items/DKT-605) | P2 | A ticket says it waits on the owner after its scope question was withdrawn | F4.6 |
+| [DKT-606](http://localhost:7420/items/DKT-606) | P2 | Nobody is told when a late ticket has no reason, and the epic cannot release | F4.1, F5.13 |
+| [DKT-611](http://localhost:7420/items/DKT-611) | P2 | An approved protected action stays unresolved when its agent ends first | F7.10 |
+| [DKT-613](http://localhost:7420/items/DKT-613) | P2 | One refused ticket move can block a whole batch of GitHub updates | F8.5 |
+| [DKT-614](http://localhost:7420/items/DKT-614) | P2 | Recovering from a failed rollback is a list of manual steps | F8.12 |
+
+[DKT-306](http://localhost:7420/items/DKT-306) was also extended: questions asked one at a time, each answered on its own, and questions that can wait until the ticket that needs them is about to start.
+
+## What the owner decided
+
+These are agreed directions. The map still shows how Docket works today.
+
+| Topic | Decision | Ticket |
+| --- | --- | --- |
+| Who owns an epic | One producer from the planning request to release. A planner works under it. Replacing a producer is rare and gets a root-cause item. | [DKT-572](http://localhost:7420/items/DKT-572) |
+| Planning | A back-and-forth chat, one document at a time. An idle planner closes after 15 minutes, but work it has started carries on. | [DKT-572](http://localhost:7420/items/DKT-572) |
+| Back to Planning | A full reset. Every document approval ends; the owner can approve an unchanged one again as it is. | [DKT-547](http://localhost:7420/items/DKT-547) |
+| Parked and silent agents | Docket never ends a claim by itself. It checks, tells the producer, and the producer decides. | [DKT-569](http://localhost:7420/items/DKT-569), [DKT-573](http://localhost:7420/items/DKT-573) |
+| Pull requests | Docket creates the branch and PR and gives them to the agent, not the other way round. | [DKT-604](http://localhost:7420/items/DKT-604) |
+| Release review | Approve, send back, discuss, or move to named later work. Moving an item never holds the release. | [DKT-549](http://localhost:7420/items/DKT-549), [DKT-608](http://localhost:7420/items/DKT-608) |
+| Critical review items | The plan can mark an item "must pass before release". It cannot be moved, and agents cannot remove it. | [DKT-549](http://localhost:7420/items/DKT-549) |
+| Chat | A conversation never counts as approval. | [DKT-608](http://localhost:7420/items/DKT-608) |
+| Problems | If the producer and coordinator miss their limits, the Problem reaches the owner. | [DKT-564](http://localhost:7420/items/DKT-564) |
+
+## Left as they are, and why
+
+| On the map | Problem | Why |
+| --- | --- | --- |
+| F3.2 | A Done ticket still blocks others when the link waits for "merged" and no merged PR is linked | Both projects wait for Done by default, and no open ticket was stuck this way on 2026-12-13. |
+| F4.11 | Only Bugs can start during release review | It keeps new work out of a release the owner is already reviewing. |
+| F5.16 | An old-style Release ticket closes while the epic still has review items open | Docket warns, and the producer can still send a packet. New epics do not use these tickets. |
+| F6.4 | Without the bridge or a saved session, someone has to release the old claim | The installed bridge now reconnects by itself. |
+| not drawn | An older epic misses a status move, and the catch-up job skips it | Low impact. Any workflow event on the epic recomputes it. |
 
 ## Rely on instructions only
 
-Nothing in Docket enforces these. They work while agents follow their skill.
+Nothing in Docket enforces these today. They work while agents follow their skill. A ticket in the first column will change that.
 
 | On the map | What can go wrong |
 | --- | --- |
-| F2.1 | No producer picks it up. It waits until someone starts one. |
+| F2.1 ([DKT-572](http://localhost:7420/items/DKT-572)) | No producer picks it up. It waits until someone starts one. |
 | F2.4 ([DKT-439](http://localhost:7420/items/DKT-439)) | A document changes while your question is open. Approve fails until the planner asks again. |
 | F2.7 ([DKT-560](http://localhost:7420/items/DKT-560)) | Gaps found, but Docket still names the verifier as next. The producer must send it to the planner. |
 | F2.8 ([DKT-560](http://localhost:7420/items/DKT-560)) | An estimate or declaration is missing. Docket skips the move and only writes to the server log. |
-| F2.15 | A pass alone never moves it. You have to move it to Ready. |
-| F3.2 | The other ticket is Done but its merged PR was never linked. This one stays blocked until it is. |
+| F2.15 ([DKT-572](http://localhost:7420/items/DKT-572)) | A pass alone never moves it. You have to move it to Ready. |
+| F3.2 | Only if the link waits for "merged": the other ticket is Done but has no merged PR linked. |
 | F3.3 ([DKT-560](http://localhost:7420/items/DKT-560)) | The epic has no producer. It says "Claim and build", but every claim is refused. |
-| F3.8 | Sync missed the PR and the producer linked it. Only a link from the ticket's own run counts. |
+| F3.8 ([DKT-598](http://localhost:7420/items/DKT-598)) | The PR was credited to the wrong ticket or none. If it never names the ticket, a producer's link does not count. |
 | F3.9 ([DKT-560](http://localhost:7420/items/DKT-560)) | A check has no evidence, but the next step says to confirm the environment. |
-| F3.15 | Waiting on you: your answer does not mark it ready to resume. The agent has to be listening. |
-| F3.20 | Agents parked on this ticket never become ready until they change what they wait for. |
-| F4.1 | Nobody gives a reason. The digest lists it, and the epic cannot release until someone does. |
-| F4.6 | The question was withdrawn, but the ticket still says you must decide. |
+| F3.15 ([DKT-566](http://localhost:7420/items/DKT-566)) | Waiting on you: your answer does not mark it ready to resume. The agent has to be listening. |
+| F3.20 ([DKT-566](http://localhost:7420/items/DKT-566)) | Agents parked on this ticket never become ready until they change what they wait for. |
+| F4.1 ([DKT-606](http://localhost:7420/items/DKT-606)) | Nobody gives a reason. The digest lists it, and the epic cannot release until someone does. |
+| F4.6 ([DKT-605](http://localhost:7420/items/DKT-605)) | The question was withdrawn, but the ticket still says you must decide. |
 | F4.11 | Only Bugs can start in Review. The epic has to return to In progress first. |
-| F5.8 | A Bug closes during promotion. The acceptance no longer counts; review again. |
-| F5.13 | Nobody classifies it. The epic cannot release until someone does. |
+| F5.8 ([DKT-607](http://localhost:7420/items/DKT-607)) | A Bug closes during promotion. The acceptance no longer counts; review again. |
+| F5.13 ([DKT-606](http://localhost:7420/items/DKT-606)) | Nobody classifies it. The epic cannot release until someone does. |
 | F5.16 | The ticket closes while the epic still has review items open. Send a packet for those. |
 | F6.4 | Without the bridge or a saved session, someone has to release the old claim. |
-| F6.5 | Connected but doing nothing. The claim never runs out; the producer gets a "quiet" flag. |
-| F6.6 | A worker Docket started hangs. It keeps the claim, and the page hides the release button. |
-| F6.7 | It finishes with no PR. The ticket stays In progress and Docket does not restart it. |
-| F6.10 | It waits on you or the coordinator. Docket never marks that ready by itself. |
-| F6.11 | It waits on a canceled ticket. It never clears until the agent changes the wait. |
-| F6.14 | Only the name changes. The old claim and its questions stay until someone takes over. |
-| F7.1 | An older question is still open. The new agent cannot ask until you answer or dismiss it. |
-| F7.7 | The gaps changed after you were asked. Your approval is saved but approves nothing. |
-| F8.1 | A check fails. The implementer has to notice and fix it. |
-| F8.3 | A conflict or failed batch drops the PR. Someone has to queue it again. |
-| F8.11 | Suspected: merges from that window may not be sent again. Link them by hand. |
-| F8.12 | Recovery steps have to be done on the host by hand. |
+| F6.5 ([DKT-573](http://localhost:7420/items/DKT-573)) | Connected but doing nothing. The claim never runs out; the producer gets a "quiet" flag. |
+| F6.6 ([DKT-573](http://localhost:7420/items/DKT-573)) | A worker Docket started hangs. It keeps the claim, and the page hides the release button. |
+| F6.7 ([DKT-609](http://localhost:7420/items/DKT-609)) | It finishes with no PR. The ticket stays In progress and Docket does not restart it. |
+| F6.10 ([DKT-566](http://localhost:7420/items/DKT-566)) | It waits on you or the coordinator. Docket never marks that ready by itself. |
+| F6.11 ([DKT-566](http://localhost:7420/items/DKT-566)) | It waits on a canceled ticket. It never clears until the agent changes the wait. |
+| F6.14 ([DKT-572](http://localhost:7420/items/DKT-572)) | Only the name changes. The old claim and its questions stay until someone takes over. |
+| F7.1 ([DKT-565](http://localhost:7420/items/DKT-565)) | An older question is still open. The new agent cannot ask until you answer or dismiss it. |
+| F7.7 ([DKT-608](http://localhost:7420/items/DKT-608)) | The gaps changed after you were asked. Your approval is saved but approves nothing. |
+| F8.1 ([DKT-612](http://localhost:7420/items/DKT-612)) | A check fails. The implementer has to notice and fix it. |
+| F8.3 ([DKT-612](http://localhost:7420/items/DKT-612)) | A conflict or failed batch drops the PR. Someone has to queue it again. |
+| F8.12 ([DKT-614](http://localhost:7420/items/DKT-614)) | Recovery steps have to be done on the host by hand. |
 
 ### Smaller cases left off the diagram
 
@@ -120,8 +159,8 @@ Past lock-ups from Docket's own log, traced on the map. From 2026-11-23 to 2026-
 | An agent lost its connection to Docket while its claim stayed live, so even the same agent was refused. This is the most common stated reason since 2026-12-09 | 2026-12-03 to 12-13 | F6.3, F6.4 | Addressed by the reconnecting bridge in 0.5.0 (DKT-396). Sessions from before it still need a release |
 | Producers released and re-claimed their own epics, 20 times, only to read or send owner answers from a live connection | Mostly 2026-12-07 to 12-08 | F6.4, F7.1, F7.4 | Partly fixed by DKT-295 and DKT-297. The remaining case is [DKT-550](http://localhost:7420/items/DKT-550) |
 | An agent stopped or hit its usage limit while holding the claim | 2026-12-09 and 12-10 | 6.9, F6.9 | Handled, after a wait |
-| DKT-278 takeover refused five times because the old worktree could not be read | 2026-12-13 | F6.15 | [DKT-540](http://localhost:7420/items/DKT-540) |
-| The job that releases expired claims failed 121 times in a row because of DKT-507 | 2026-12-13, 10:59 to 11:29 UTC | F3.6, F6.13 | [DKT-545](http://localhost:7420/items/DKT-545) |
+| DKT-278 takeover refused five times because the old worktree could not be read | 2026-12-13 | F6.15 | Open: [DKT-540](http://localhost:7420/items/DKT-540) |
+| The job that releases expired claims failed 121 times in a row because of DKT-507 | 2026-12-13, 10:59 to 11:29 UTC | F3.6, F6.13 | Fixed in [DKT-545](http://localhost:7420/items/DKT-545) |
 | DKT-359 promotion stayed "running" | Since 2026-12-10 | F5.7 | [DKT-548](http://localhost:7420/items/DKT-548) |
 | Claims refused because another ticket was changing the same part | Throughout | F3.4 | Handled; it works as intended |
 
