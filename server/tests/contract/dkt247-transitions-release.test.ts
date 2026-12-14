@@ -293,7 +293,9 @@ describe('DKT-267 Release writer', () => {
       ).structured.item as { id: string }
     ).id;
     sql().prepare("UPDATE items SET status = 'ready' WHERE id = ?").run(bug);
-    expect(state(epic).substatus).not.toBe('owner_review');
+    expect(state(epic).substatus).toBe('owner_review');
+    expect(state(epic).next_owner).toBe('implementer');
+    expect(state(epic).next_action).toContain(bug);
   });
   it('lets an epic reach Done while its postmortem remains pending', async () => {
     const { epic } = await releaseFixture();

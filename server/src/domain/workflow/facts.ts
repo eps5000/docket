@@ -41,7 +41,7 @@ import { estimateBlocksReady } from '../estimate.js';
 import { githubPrFactsUsable, prUrlKey } from '../sync.js';
 import { planningApprovalFacts, usesLegacyPlanningBridge } from './planning-approval.js';
 import { scopeChangeSeq, scopeChangeSeqs } from './scope-currency.js';
-import { lastBuildClose } from './last-build-close.js';
+import { lastBuildBoundaries } from './last-build-close.js';
 
 export type FactSet = Record<FactName, boolean>;
 export type PrFactSource = 'sync' | 'reported' | 'unknown';
@@ -254,6 +254,9 @@ export interface FactOptions {
   config?: Config;
   pr_source?: { value: PrFactSource };
   open_pr?: { value?: string };
+  last_build_close?: { value: string | null };
+  review_history?: { value: boolean };
+  open_build?: { value: boolean };
 }
 
 export interface TicketFactSnapshot {
@@ -983,19 +986,12 @@ export function computeFacts(db: Db, itemId: string, now: string, opts: FactOpti
       currentPacket,
       item.status,
     );
-    const releaseBoundary = db.sqlite
-      .prepare(
-        `SELECT
-          EXISTS(SELECT 1 FROM hr_items WHERE item_id = ?) AS has_hr,
-          NOT EXISTS(SELECT 1 FROM hr_items WHERE item_id = ? AND state IN ('declared', 'ready')) AS no_undecided`,
-      )
-      .get(itemId, itemId) as {
-      has_hr: number;
-      no_undecided: number;
-    };
-    const lastBuildAt = lastBuildClose(db, itemId);
-    facts.checkpoint_named = !!releaseBoundary.has_hr;
-    facts.no_undecided_human_review = !!releaseBoundary.no_undecided;
+    const releaseBoundary = lastBuildBoundaries(db, [itemId]).get(itemId)!;
+    const lastBuildAt = releaseBoundary.at;
+    if (opts.last_build_close) opts.last_build_close.value = lastBuildAt;
+    if (opts.review_history) opts.review_history.value = releaseBoundary.review_history;
+    facts.checkpoint_named = releaseBoundary.has_hr;
+    facts.no_undecided_human_review = releaseBoundary.no_undecided;
     // A decided findings round is not a fresh review packet. A new open round
     // is required after its Build tickets finish; withdrawn rounds do not count.
     facts.release_packet_sent = releaseWriter
@@ -1056,6 +1052,7 @@ export function computeFacts(db: Db, itemId: string, now: string, opts: FactOpti
       )
       .get(itemId, itemId);
     const release = releaseDetails(db, [itemId]).get(itemId);
+    if (opts.open_build) opts.open_build.value = (release?.left.length ?? 0) > 0;
     facts.legacy_release_ticket = !!releaseTicketOf(db, itemId);
     facts.open_bugs_none = release?.open_bugs.length === 0;
     facts.all_build_tickets_done =

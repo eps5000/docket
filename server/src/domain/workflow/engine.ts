@@ -75,6 +75,8 @@ export interface EvaluateOptions {
   token_seq?: number;
   /** A packet withdrawal explicitly reopens Release checks for this write. */
   allow_release_reset?: boolean;
+  /** A Progress epic previously entered Review and cannot return to planning. */
+  review_history?: boolean;
 }
 
 /** Pure definition evaluator. It never alters stored status. */
@@ -107,7 +109,7 @@ export function evaluateFacts(
   // phase forward without inventing a missing planning gate as a regression.
   if (
     type === 'Epic' &&
-    (facts.grandfathered || storedStatus === 'review' || storedStatus === 'progress')
+    (facts.grandfathered || storedStatus === 'review' || opts.review_history)
   ) {
     const reviewReset =
       storedStatus === 'review' &&
@@ -201,9 +203,19 @@ export function evaluate(
   const definition = opts.definition ?? definitionFor(db, item.project_key);
   const prSource: { value: PrFactSource } = { value: 'unknown' };
   const openPr: { value?: string } = {};
+  const lastBuild: { value: string | null } = { value: null };
+  const reviewHistory = { value: false };
+  const openBuild = { value: false };
   const facts =
     opts.snapshot?.facts ??
-    computeFacts(db, itemId, now, { config: opts.config, pr_source: prSource, open_pr: openPr });
+    computeFacts(db, itemId, now, {
+      config: opts.config,
+      pr_source: prSource,
+      open_pr: openPr,
+      last_build_close: lastBuild,
+      review_history: reviewHistory,
+      open_build: openBuild,
+    });
   const closed = item.status === 'done' || item.status === 'canceled';
   const question_waits = closed
     ? 0
@@ -225,7 +237,26 @@ export function evaluate(
     epic: !!item.epic_id,
     owner_waits,
     allow_release_reset: opts.allow_release_reset,
+    review_history: reviewHistory.value,
   });
+  if (
+    item.type === 'Epic' &&
+    state.substatus === 'owner_review' &&
+    facts.release_packet_sent &&
+    !facts.all_build_tickets_done
+  ) {
+    const openBuild = db.sqlite
+      .prepare(
+        `SELECT id, type, title FROM items WHERE epic_id = ?
+         AND type NOT IN ('Epic', 'Release') AND status NOT IN ('done', 'canceled')
+         AND archived_at IS NULL ORDER BY created_at, id LIMIT 1`,
+      )
+      .get(itemId) as { id: string; type: string; title: string } | undefined;
+    if (openBuild) {
+      state.next_owner = 'implementer';
+      state.next_action = `Implementer: finish open ${openBuild.type} ${openBuild.id} "${openBuild.title}" before the epic review can finish.`;
+    }
+  }
   let specificReleaseAction = false;
   if (item.type === 'Epic' && state.substatus === 'release_checks') {
     const defaultAction = state.next_action;
@@ -244,7 +275,11 @@ export function evaluate(
       : undefined;
     const unfinished = checks.find((row) => row.state !== 'pass' && row.state !== 'skipped');
     const withoutEvidence = checks.find((row) => row.state === 'pass' && !row.evidence?.trim());
-    const lastBuildAt = lastBuildClose(db, itemId);
+    const lastBuildAt = checks.some((row) => row.state === 'pass' && !!row.evidence?.trim())
+      ? opts.snapshot
+        ? lastBuildClose(db, itemId)
+        : lastBuild.value
+      : null;
     const stale =
       !facts.checkpoint_named &&
       !facts.release_checklist_complete &&
@@ -322,12 +357,14 @@ export function evaluate(
     }
   }
   if (item.type === 'Epic' && !facts.all_build_tickets_done && state.substatus === 'building') {
-    const open = db.sqlite
-      .prepare(
-        `SELECT 1 FROM items WHERE epic_id = ? AND type NOT IN ('Epic', 'Release')
-       AND archived_at IS NULL AND status NOT IN ('done', 'canceled') LIMIT 1`,
-      )
-      .get(itemId);
+    const open = opts.snapshot
+      ? db.sqlite
+          .prepare(
+            `SELECT 1 FROM items WHERE epic_id = ? AND type NOT IN ('Epic', 'Release')
+             AND archived_at IS NULL AND status NOT IN ('done', 'canceled') LIMIT 1`,
+          )
+          .get(itemId)
+      : openBuild.value;
     if (!open) {
       state.next_owner = 'producer';
       state.next_action = `Producer: cancel the epic or add work for ${itemId}; no Build ticket is Done.`;
