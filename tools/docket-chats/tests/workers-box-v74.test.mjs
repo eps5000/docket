@@ -367,6 +367,21 @@ test('v7.8: park_run keeps a ten-minute retry after three refusals', () => {
   assert.equal(retry.action?.kind, 'park_run');
 });
 
+test('v7.8: three park refusals do not keep a clean box', () => {
+  const r = fresh({
+    want: 'park', run: 'parking', reason: 'Waiting', by: 'owner',
+    acceptedState: 'parked', acceptedParkReason: 'Waiting',
+    create: 'done', seen: 'present', seenAt: NOW,
+    launch: 'launch-1', agent: 'interrupted', stopTried: true,
+    finish: { launchId: 'launch-1', stopped: true, clean: true, tries: 3 },
+    parkRefusals: 3,
+    pause: { '4b': { park_run: NOW + 10 * MIN } },
+  });
+  const result = go(r);
+  assert.equal(result.row, '11');
+  assert.equal(result.action?.kind, 'delete');
+});
+
 test('v7.8: first end retries a previously definite dirty finish', () => {
   const r = fresh({
     want: 'park', run: 'parked', reason: 'Waiting', by: 'worker',
