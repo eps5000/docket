@@ -261,7 +261,10 @@ function rowsOf(
   epics: readonly EpicRow[],
   index: BlockIndex,
   pauses: ReturnType<typeof projectPauses>,
-  headlineOptions?: Pick<HeadlineReadOptions, 'problemsForMissing'>,
+  headlineOptions?: Pick<
+    HeadlineReadOptions,
+    'problemsForMissing' | 'liveSessions' | 'sessionGraceMs'
+  >,
 ): RoadmapRow[] {
   const states = statesOf(r, config, epics);
   const stalled = config
@@ -523,7 +526,10 @@ export function readRoadmap(
   r: ReadContext,
   query: RoadmapQuery,
   config?: Config,
-  headlineOptions?: Pick<HeadlineReadOptions, 'problemsForMissing'>,
+  headlineOptions?: Pick<
+    HeadlineReadOptions,
+    'problemsForMissing' | 'liveSessions' | 'sessionGraceMs'
+  >,
 ): RoadmapRead {
   const db = r.db;
   const revision = revisionOf(db);

@@ -118,7 +118,6 @@ function localHeadline(
   const questions = fact.questions.filter((q) => !q.answered_at);
   const question = questions.find((q) => q.item_id === item.id);
   const ticketQuestions = questions.filter((q) => q.item_id !== item.id);
-  const answered = fact.questions.find((q) => !!q.answered_at && !q.read_by_agent_at);
   const packet = fact.packetByItem?.get(item.id) ?? [...(fact.packetByItem?.values() ?? [])][0];
   const packetItemId = fact.packetByItem?.has(item.id)
     ? item.id
@@ -270,8 +269,8 @@ function localHeadline(
     ),
     futureReview: fact.futureReview,
     firstOwnerBlocks,
-    answerAt: answered?.answered_at ?? null,
-    otherAgents: Math.max(0, activeRuns.length - 1),
+    answerAt: fact.pick?.answered_at ?? null,
+    otherAgents: fact.pick?.candidates ?? 0,
     askedAt: planningRequestOf(item)?.at ?? null,
     noticeAt,
     quietAt: staleRuns.length
@@ -304,8 +303,7 @@ function localHeadline(
   if (item.status === 'done') signals.push('done');
   if (item.status === 'canceled') signals.push('canceled');
   if (fact.pause) signals.push('projpause');
-  // A run-bound answer is routed by Docket. The headline cannot inspect live
-  // sessions, so it cannot prove the successor check's `lost` result for pick.
+  if (fact.pick) signals.push('pick');
   if (
     (ownerKinds.size > 1 && ownerThings >= 2) ||
     (ownerKinds.has('owner_step') && ownerThings > 0)
@@ -437,13 +435,15 @@ function localHeadline(
     ordinaryWait: hasWait,
     ownerAsk:
       !!question || !!relatedQuestion || !!ticketQuestions.length || knownGaps > 0 || !!packet,
-    actionHref: question
-      ? itemPath(question.item_id)
-      : relatedQuestion
-        ? itemPath(relatedQuestion.item_id)
-        : signals.includes('review')
-          ? `/review/${encodeURIComponent(packetItemId)}`
-          : (firstOwnerAction ?? itemPath(item.id)),
+    actionHref: fact.pick
+      ? itemPath(fact.pick.item_id)
+      : question
+        ? itemPath(question.item_id)
+        : relatedQuestion
+          ? itemPath(relatedQuestion.item_id)
+          : signals.includes('review')
+            ? `/review/${encodeURIComponent(packetItemId)}`
+            : (firstOwnerAction ?? itemPath(item.id)),
     ...(relatedQuestion ? { atEpic: relatedQuestion.item_id } : {}),
     values,
   });

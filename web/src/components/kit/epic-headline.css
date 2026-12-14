@@ -6,7 +6,7 @@
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 10px 12px;
+  padding: 9px 12px;
   border: 1px solid var(--line-2);
   border-left: 4px solid var(--ctl);
   border-radius: 10px;
@@ -102,7 +102,7 @@
   display: flex;
   flex-wrap: wrap;
   gap: 2px 20px;
-  margin-top: 6px;
+  margin-top: 2px;
   color: var(--ink-2);
   font-size: 12.5px;
 }
@@ -113,7 +113,7 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  min-height: 28px;
+  min-height: 24px;
   padding: 4px 0;
   border: 0;
   background: none;

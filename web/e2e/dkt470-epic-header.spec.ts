@@ -437,7 +437,9 @@ test('a two-line question, document links and a waiting epic fit the header in b
   await page.setViewportSize({ width: 1440, height: 900 });
   const asked = await agent.call('ask_owner', {
     id: 'STR-6',
-    ...askForm('Should the northern launch wait for the ridge inventory and the harbor permit review?'),
+    ...askForm(
+      'Should the northern launch wait for the ridge inventory and the harbor permit review?',
+    ),
     gap: {
       kind: 'non_action',
       category: 'product_behavior',
@@ -447,8 +449,16 @@ test('a two-line question, document links and a waiting epic fit the header in b
   });
   expect(asked.isError, asked.text).toBe(false);
   const records = [
-    { theme: 'light', title: 'Choose the evening archive label and marker colors for every dock in the harbor', target: 'STR-19' },
-    { theme: 'dark', title: 'Choose the morning harbor label and marker colors for every dock in the inlet', target: 'STR-28' },
+    {
+      theme: 'light',
+      title: 'Choose the evening archive label and marker colors for every dock in the harbor',
+      target: 'STR-19',
+    },
+    {
+      theme: 'dark',
+      title: 'Choose the morning harbor label and marker colors for every dock in the inlet',
+      target: 'STR-28',
+    },
   ] as const;
   let record: (typeof records)[number] = records[0];
   await page.route('**/api/items/STR-6*', async (route) => {
@@ -469,7 +479,11 @@ test('a two-line question, document links and a waiting epic fit the header in b
       action: { label: 'Answer', href: '/items/STR-6', primary: true },
       owner_rows: [],
       counts: { later: 0, problems: 0, waiting_epics: 1 },
-      entries: { later: [], problems: [], waiting_epics: [{ target: record.target, title: 'Harbor permit' }] },
+      entries: {
+        later: [],
+        problems: [],
+        waiting_epics: [{ target: record.target, title: 'Harbor permit' }],
+      },
     };
     await route.fulfill({ response, json: body });
   });
@@ -488,9 +502,18 @@ test('a two-line question, document links and a waiting epic fit the header in b
     });
     expect(lines, `${record.theme} question lines`).toBeGreaterThan(1.5);
     expect(lines, `${record.theme} question lines`).toBeLessThan(2.5);
-    expect((await header.boundingBox())!.height, `${record.theme} header height`).toBeLessThanOrEqual(225);
+    expect(
+      (await header.boundingBox())!.height,
+      `${record.theme} header height`,
+    ).toBeLessThanOrEqual(225);
     const countTarget = header.locator('.epic-headline-count-button');
     expect((await countTarget.boundingBox())!.height).toBeGreaterThanOrEqual(24);
+    if (captureDir)
+      await page.screenshot({ path: `${captureDir}/answer-pick-compact-${record.theme}.png` });
+    await expectAxeClean(page, `compact epic header ${record.theme}`, {
+      include: '[data-section="epic-header"]',
+      themes: [record.theme],
+    });
   }
 });
 
