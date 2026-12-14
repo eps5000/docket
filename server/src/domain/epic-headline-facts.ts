@@ -367,7 +367,9 @@ export function readHeadlineFacts(
          AND h.state = 'declared'`,
     )
     .all(wanted, wanted, wanted) as { epic_id: string; accepted: number; future: number }[];
-  const acceptedInReview = new Set(reviewRows.filter((row) => row.accepted).map((row) => row.epic_id));
+  const acceptedInReview = new Set(
+    reviewRows.filter((row) => row.accepted).map((row) => row.epic_id),
+  );
   const futureReview = new Set(reviewRows.filter((row) => row.future).map((row) => row.epic_id));
   const facts = new Map<string, HeadlineFact>();
   for (const id of ids) {
