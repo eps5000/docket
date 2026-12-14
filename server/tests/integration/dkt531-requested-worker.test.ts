@@ -2,7 +2,7 @@
  * DKT-531 against a disposable Docket: the real runner, machine adapter, Git,
  * bridge and agent protocol. Only the agent's own thinking is scripted.
  */
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -17,12 +17,15 @@ import { waitCheckOnce } from '../../src/jobs/sweeper.js';
 import { insertItem, insertProject, tempDir } from '../helpers.js';
 import { createTestServer } from './harness.js';
 
+// CI also runs this folder in an image without Git, to audit outbound connections.
+const HAS_GIT = spawnSync('git', ['--version'], { windowsHide: true }).status === 0;
+const test = HAS_GIT ? it : it.skip;
 const files = (folder: string): string[] =>
   readdirSync(folder, { recursive: true, encoding: 'utf8' })
     .map((name) => join(folder, name))
     .filter((path) => statSync(path).isFile());
 
-it('a requested reviewer reviews its exact commit on its own run, parks, and wakes after a runner restart', async () => {
+test('a requested reviewer parks, and wakes after a runner restart', async () => {
   const socket = createServer().listen(0, '127.0.0.1');
   await once(socket, 'listening');
   const { port } = socket.address() as AddressInfo;

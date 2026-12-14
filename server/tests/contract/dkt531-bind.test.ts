@@ -132,6 +132,7 @@ describe('DKT-531 binding a requested run', () => {
       path: '/workers/dp',
       base_ref: 'origin/main',
     });
+    expect(row.workspace).not.toContain('pushed_sha');
     expect(row.brief_document_version_id).not.toBe(placeholder);
     const stored = await host(
       `/agent/dispatches/${id}/brief?workspace_path=/elsewhere`,
@@ -358,6 +359,21 @@ describe('DKT-531 a run ID counts as claimed only once the session was opened', 
     if (!opened) expect(runRow(sql, run).summary).toContain('No folder');
   });
 
+  it('supervision: a worker that ended and then parked its run ends that run too', async () => {
+    const { sql, parent, request } = await setup();
+    const { run, id } = await request();
+    const lease = await claim(id);
+    const { client, session } = await workerSession();
+    await host(`/agent/dispatches/${id}/session`, bindBody(run, session), { lease });
+    await host(`/agent/dispatches/${id}/end`, { outcome: 'ended', reason: 'Closed' }, { lease });
+    const waiting_on = { orchestrator: true };
+    expectOk(await h!.call('park_run', { run_id: run, reason: 'Too late', waiting_on }, client));
+    runDispatcherPass(h!.server.runtime.write, h!.server.runtime.config);
+    expect(sql.prepare('SELECT state FROM dispatches').pluck().get()).toBe('ended');
+    expect(runRow(sql, run)).toMatchObject({ state: 'interrupted', summary: 'Ended: Closed' });
+    expect(runRow(sql, parent).state).toBe('open');
+  });
+
   it.each([false, true])(
     'supervision: opened %s ends the run with the evidence',
     async (opened) => {
@@ -381,6 +397,117 @@ describe('DKT-531 a run ID counts as claimed only once the session was opened', 
       ).toBe(1);
     },
   );
+});
+
+describe('DKT-531 the answer of the producer', () => {
+  /** Requested workers that did their work up to the question, and a working implementer. */
+  async function ticket(item = 'RCP-2') {
+    const world = await setup();
+    const { sql, parent } = world;
+    const now = () => h!.server.clock.now().toISOString();
+    sql
+      .prepare(
+        `INSERT INTO runs (id,item_id,client,label,is_lead,state,last_signal_at,last_signal_kind,created_at,updated_at)
+         VALUES ('run_builder','RCP-2','codex','rcp-2-implementer',1,'open',?,'report',?,?)`,
+      )
+      .run(now(), now(), now());
+    sql
+      .prepare(
+        `INSERT INTO dispatches (id,project_key,item_id,role,run_id,state,reason,requested_by,created_at)
+         VALUES ('dp_builder','RCP','RCP-2','implementer','run_builder','working','Ready','docket',?)`,
+      )
+      .run(now());
+    const worker = async (role: string, waiting_on?: object) => {
+      const { run, id } = await world.request(item, role);
+      const lease = await claim(id);
+      const { client, session } = await workerSession();
+      const body = { ...bindBody(run, session, `acp_${id}`), agent_label: `its-${role}` };
+      expect((await host(`/agent/dispatches/${id}/session`, body, { lease })).status).toBe(200);
+      await host(`/agent/dispatches/${id}/state`, { state: 'working' }, { lease });
+      if (waiting_on) {
+        const park = { run_id: run, reason: 'Which of the two?', waiting_on };
+        expectOk(await h!.call('park_run', park, client));
+        await host(`/agent/dispatches/${id}/state`, { state: 'parked' }, { lease });
+      }
+      h!.server.clock.advance(1000);
+      const wakes = async () => {
+        const workers = [
+          { dispatch_id: id, lease_token: lease, process_state: 'exited', turn_state: 'parked' },
+        ];
+        const beat = { runner_id: 'runner', machines: [], workers };
+        return (await host('/agent/workers/heartbeat', beat)).body.instructions.length as number;
+      };
+      return { id, run, wakes };
+    };
+    const answer = async (text: string) => {
+      const note = { id: item, text, to: 'worker', run_id: parent };
+      const { content } = await h!.call('add_note', note);
+      return content.map((part) => (part as { text: string }).text).join('\n');
+    };
+    const got = (id: string) =>
+      sql
+        .prepare('SELECT body FROM worker_messages WHERE dispatch_id=? ORDER BY created_at,id')
+        .pluck()
+        .all(id);
+    return { ...world, worker, answer, got };
+  }
+  const FOR_PRODUCER = { orchestrator: true };
+
+  it('goes to the workers that wait for it, the longest first, then to the implementer', async () => {
+    const { sql, worker, answer, got } = await ticket();
+    const reviewer = await worker('reviewer', FOR_PRODUCER);
+    const verifier = await worker('verifier', FOR_PRODUCER);
+    const until = new Date(h!.server.clock.now().getTime() + 3_600_000).toISOString();
+    const planner = await worker('planner', { until });
+
+    expect(await answer('First')).toMatch(/^Noted on RCP-2 .* sent to reviewer its-reviewer$/m);
+    expect(await answer('Second')).toContain('sent to verifier its-verifier');
+    expect(await answer('Third')).toContain('sent to implementer rcp-2-implementer');
+    expect([reviewer, verifier, planner].map(({ id }) => got(id))).toEqual([
+      ['First'],
+      ['Second'],
+      [],
+    ]);
+    expect(got('dp_builder')).toEqual(['Third']);
+    expect([await reviewer.wakes(), await verifier.wakes(), await planner.wakes()]).toEqual([
+      1, 1, 0,
+    ]);
+    // The note on the ticket stays what the producer wrote.
+    expect(
+      sql.prepare("SELECT summary FROM events WHERE type='note.added' ORDER BY seq").pluck().all(),
+    ).toEqual(['First', 'Second', 'Third']);
+  });
+
+  it('goes to the implementer when that one waits, or when no one does', async () => {
+    const { sql, worker, answer, got } = await ticket();
+    const reviewer = await worker('reviewer');
+    expect(await answer('Nobody waits')).toContain('sent to implementer');
+    sql
+      .prepare(
+        `UPDATE runs SET state='parked', parked_at='2020-01-01T00:00:00.000Z', waiting_on='{"orchestrator":true}' WHERE id='run_builder'`,
+      )
+      .run();
+    sql.prepare("UPDATE worker_messages SET created_at='2019-01-01T00:00:00.000Z'").run();
+    await worker('verifier', FOR_PRODUCER);
+    expect(await answer('It waits longest')).toContain('sent to implementer');
+    expect(got(reviewer.id)).toEqual([]);
+  });
+
+  it('reaches a worker on the epic itself, and wakes it once the hold is gone', async () => {
+    const { sql, worker, answer } = await ticket('RCP-1');
+    const planner = await worker('planner', FOR_PRODUCER);
+    expect(await answer('Split it')).toContain('sent to planner its-planner');
+    sql.prepare("INSERT INTO worker_epic_holds (item_id,held) VALUES ('RCP-1',1)").run();
+    expect(await planner.wakes()).toBe(0);
+    sql.prepare('UPDATE worker_epic_holds SET held=0').run();
+    expect(await planner.wakes()).toBe(1);
+  });
+
+  it('a reviewer starts with its commit counted as pushed', async () => {
+    const { sql, worker } = await ticket();
+    const { run } = await worker('reviewer');
+    expect(JSON.parse(runRow(sql, run).workspace!)).toMatchObject({ pushed_sha: HEAD });
+  });
 });
 
 it('wakes the producer once when a worker requested on the epic itself ends', async () => {
