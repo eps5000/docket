@@ -315,7 +315,7 @@ describe('shards', () => {
     const workflow = readFileSync('.github/workflows/ci.yml', 'utf8');
     assert.match(
       workflow,
-      /perf-browser:[\s\S]*?playwright test e2e\/perf-scale\.spec\.ts -g 'Work board and list cold first and post-write'[\s\S]*?playwright test e2e\/perf\/canonical-first-layout\.spec\.ts/,
+      /perf-browser:[\s\S]*?lscpu[\s\S]*?playwright test e2e\/perf-scale\.spec\.ts -g 'Work board and list cold first and post-write' --retries=0[\s\S]*?playwright test e2e\/perf\/canonical-first-layout\.spec\.ts --retries=0/,
     );
     assert.ok(GATE_JOBS.e2e.includes('perf-browser'));
   });

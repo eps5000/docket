@@ -413,8 +413,9 @@ jobs:
           DOCKET_E2E_NO_START: '1'
           DOCKET_E2E_KIT: '0'
         run: |
-          pnpm --filter @docket/web exec playwright test e2e/perf-scale.spec.ts -g 'Work board and list cold first and post-write'
-          pnpm --filter @docket/web exec playwright test e2e/perf/canonical-first-layout.spec.ts
+          lscpu | grep -E '^Model name:|^CPU\(s\):'
+          pnpm --filter @docket/web exec playwright test e2e/perf-scale.spec.ts -g 'Work board and list cold first and post-write' --retries=0
+          pnpm --filter @docket/web exec playwright test e2e/perf/canonical-first-layout.spec.ts --retries=0
 
       - name: Stop the fixture container
         if: always()

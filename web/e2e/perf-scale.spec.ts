@@ -15,11 +15,13 @@
  * and TanStack Query, as the owner moves between views). Both must be
  * under 1 s, until the view's own content is on screen.
  */
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page, type Request, type Response } from '@playwright/test';
 import { unlock } from './fixtures/unlock';
 import { expectAxeClean } from './fixtures';
 
 const BUDGET_MS = 1_000;
+const workEtagParts = (etag: string | null) =>
+  etag?.match(/-(\d+)-(\d+)-(\d+)-(\d+)"$/)?.slice(1).map(Number) ?? null;
 /** The Roadmap's first meaningful render: a ranked row and the candidates lane's content. */
 const ROADMAP_READY =
   '[data-roadmap-lane="candidates"]:has([data-roadmap-candidate], [data-roadmap-empty]) >> xpath=preceding::*[@data-roadmap-row][1]';
@@ -133,10 +135,39 @@ test.describe('owner views at scale (T143)', () => {
         scriptCount: number;
         fontEnd: number;
         longTasks: { at: number; ms: number }[];
+        workResponses: {
+          status: number;
+          requestBeforeLayout: boolean;
+          responseBeforeLayout: boolean;
+          conditionalMatchedPrior: boolean;
+          queryMatchedFirst: boolean;
+          etagParts: number[] | null;
+        }[];
       };
     }> => {
       const page = await context.newPage();
       try {
+        const records: { request: Request; requestAt: number; response?: Response; responseAt?: number }[] = [];
+        page.on('request', (request) => {
+          if (new URL(request.url()).pathname === '/api/work')
+            records.push({ request, requestAt: Date.now() });
+        });
+        page.on('response', (reply) => {
+          if (new URL(reply.url()).pathname !== '/api/work') return;
+          const record = records.find((entry) => entry.request === reply.request());
+          if (record) {
+            record.response = reply;
+            record.responseAt = Date.now();
+          }
+        });
+        let responseCount = 0;
+        const secondResponse = page.waitForResponse(
+          (reply) => {
+            if (new URL(reply.url()).pathname !== '/api/work') return false;
+            return ++responseCount === 2;
+          },
+          { timeout: 10_000 },
+        );
         const response = page.waitForResponse((r) => new URL(r.url()).pathname === '/api/work');
         await page.goto(path);
         await page.waitForFunction(
@@ -170,6 +201,11 @@ test.describe('owner views at scale (T143)', () => {
           };
         });
         const reply = await response;
+        const layoutEpoch = await page.evaluate(
+          () =>
+            performance.timeOrigin +
+            (window as typeof window & { __workFirstLayout: number }).__workFirstLayout,
+        );
         const url = new URL(reply.url());
         expect(url.searchParams.get('level')).toBe('epics');
         expect(url.searchParams.has('first')).toBe(false);
@@ -180,7 +216,57 @@ test.describe('owner views at scale (T143)', () => {
         expect(work.items).toEqual([]);
         expect(work.epics.length).toBeGreaterThan(0);
         await expectAxeClean(page, `canonical epic ${url.searchParams.get('layout') ?? 'board'}`);
-        return { ms: timing.ms, work, timing };
+        await secondResponse;
+        await page.waitForTimeout(100);
+        const completed = records.filter((record) => record.response);
+        expect(completed.filter((record) => record.requestAt < layoutEpoch)).toHaveLength(1);
+        expect(
+          completed.filter(
+            (record) => record.response!.status() === 200 && record.responseAt! <= layoutEpoch,
+          ),
+        ).toHaveLength(1);
+        let priorEtag: string | null = null;
+        const firstQuery = new URL(completed[0]!.request.url()).search;
+        const workResponses: {
+          status: number;
+          requestBeforeLayout: boolean;
+          responseBeforeLayout: boolean;
+          conditionalMatchedPrior: boolean;
+          queryMatchedFirst: boolean;
+          etagParts: number[] | null;
+        }[] = [];
+        for (const record of completed) {
+          const conditional = await record.request.headerValue('if-none-match');
+          const etag = await record.response!.headerValue('etag');
+          expect(etag, 'Work response must have a versioned ETag').not.toBeNull();
+          const etagParts = workEtagParts(etag);
+          expect(etagParts).not.toBeNull();
+          const status = record.response!.status();
+          const queryMatchedFirst = new URL(record.request.url()).search === firstQuery;
+          expect(queryMatchedFirst, 'post-layout check must revalidate the same Work query').toBe(true);
+          if (record.requestAt >= layoutEpoch) {
+            expect(conditional, 'post-layout Work check must be conditional').toBe(priorEtag);
+            if (status === 304) expect(etag).toBe(priorEtag);
+            else {
+              expect(status).toBe(200);
+              const priorParts = workEtagParts(priorEtag);
+              expect(
+                etagParts!.some((value, index) => value > (priorParts?.[index] ?? Infinity)),
+                'later 200 needs a newer Work revision or minute',
+              ).toBe(true);
+            }
+          }
+          workResponses.push({
+            status,
+            requestBeforeLayout: record.requestAt < layoutEpoch,
+            responseBeforeLayout: record.responseAt! <= layoutEpoch,
+            conditionalMatchedPrior: conditional !== null && conditional === priorEtag,
+            queryMatchedFirst,
+            etagParts,
+          });
+          priorEtag = etag;
+        }
+        return { ms: timing.ms, work, timing: { ...timing, workResponses } };
       } finally {
         await page.close();
       }
