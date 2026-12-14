@@ -310,6 +310,7 @@ test('Codex on a fake SSH machine opens its runner bridge with the preset and re
     baseUrl: `http://127.0.0.1:${docket.address().port}`,
   });
   t.after(() => adapter.close());
+  const on = control(t, host.name);
   const preset = (await readPresets()).find((entry) => entry.name === 'Codex');
   const savedLocalConfig = process.env.CODEX_CONFIG;
   process.env.CODEX_CONFIG = '{broken locally';
@@ -317,9 +318,14 @@ test('Codex on a fake SSH machine opens its runner bridge with the preset and re
     if (savedLocalConfig === undefined) delete process.env.CODEX_CONFIG;
     else process.env.CODEX_CONFIG = savedLocalConfig;
   });
-  for (const [kind, serverTable, expectedAttempts] of [
+  // A command of the agent in its own session, and what it does when it is asked to stop.
+  const command = (onStop) =>
+    `setsid sh -c "trap '${onStop}' TERM; while :; do sleep 0.1; done" & `;
+  for (const [kind, serverTable, expectedAttempts, start = ''] of [
     ['http', '[mcp_servers.docket]\nurl = "http://127.0.0.1:9/mcp"\n', 1],
     ['command', '[mcp_servers.docket]\ncommand = "node"\n', 2],
+    ['slow', '[mcp_servers.docket]\ncommand = "sh"\n', 2, command('sleep 1; exit')],
+    ['stubborn', '[mcp_servers.docket]\ncommand = "bash"\n', 2, command('')],
     ['both', '[mcp_servers.docket]\nurl = "http://127.0.0.1:9/mcp"\ncommand = "node"\n', 2],
   ]) {
     await mkdir(join(checkout, '.codex'), { recursive: true });
@@ -346,8 +352,8 @@ test('Codex on a fake SSH machine opens its runner bridge with the preset and re
       agent = await adapter.start({
         agentConfig: {
           ...preset,
-          command: 'node',
-          args: ['/repo/tools/docket-chats/tests/fake-agent.mjs'],
+          command: 'sh',
+          args: ['-c', `${start}exec node /repo/tools/docket-chats/tests/fake-agent.mjs`],
           env: {
             FAKE_AGENT_EVENTS: events,
             FAKE_ACP_PROJECT_MCP_BEHAVIOR: 'codex',
@@ -369,6 +375,14 @@ test('Codex on a fake SSH machine opens its runner bridge with the preset and re
         await session();
         await bridge.ready();
         assert.equal(bridge.sessionId, 'codex-ssh-test');
+      }
+      if (start) {
+        const commands = ({ pids, read }, l) =>
+          pids(l).filter((pid) => read(pid, 'cmdline').includes('while')).length;
+        const launch = bridge.mcpServer.env[0].value;
+        await until(async () => (await on(commands, launch)) < 2, 'the end of the first try');
+        assert.equal(await on(commands, launch), 1, 'the first try stops only what is its own');
+        assert.equal(agent.alive(), true);
       }
       const attempts = (await readFile(join(host.root, `codex-${kind}.jsonl`), 'utf8'))
         .trim()
@@ -1149,6 +1163,10 @@ const TABLE = [
 
 // What was done in the clone before finish, and what finish says about the work there.
 const commit = 'echo $PWD > new.txt && git add . && git commit -qm new';
+// A commit in a submodule that only the box has, recorded in a commit of the clone.
+const submodule =
+  'git -c protocol.file.allow=always submodule add -q /srv/origin.git sub' +
+  ` && (cd sub && ${commit}) && git add . && git commit -qm "$PWD"`;
 const WORK = [
   ['nothing', '', true],
   ['a pushed branch', `git switch -qc pushed && ${commit} && git push -q origin pushed`, true],
@@ -1189,6 +1207,42 @@ const WORK = [
     'a worktree that is missing',
     'git worktree add -q ../$PWD2 && rm -r ../$PWD2',
     'worktree_missing',
+  ],
+  [
+    'a rebase in a second worktree that holds a change',
+    `git worktree add -q -b rebased ../$PWD2 && cd ../$PWD2 && ${commit} && git push -q origin rebased` +
+      ' && echo x > file.txt && (git rebase -q --autostash -x false origin/main || true)',
+    'unfinished',
+  ],
+  [
+    'a merge that holds a change',
+    'echo x > file.txt && git fetch -q origin refs/pull/7/head' +
+      ' && git merge -q -s ours --autostash --no-ff --no-commit FETCH_HEAD',
+    'unfinished',
+  ],
+  ['a cherry-pick', 'git cherry-pick HEAD || true', 'unfinished'],
+  [
+    'a revert',
+    'git fetch -q origin refs/pull/7/head && git switch -q --detach FETCH_HEAD && git revert -n HEAD',
+    'unfinished',
+  ],
+  ['a submodule', `${submodule} && git push -q origin HEAD:refs/heads/sub1`, 'submodule'],
+  [
+    'a submodule that was put away',
+    `${submodule} && git push -q origin HEAD:refs/heads/sub2 && git submodule deinit -q -f sub`,
+    'submodule',
+  ],
+  [
+    'a repository inside the clone',
+    `git clone -q /srv/origin.git sub && git add sub && git commit -qm "$PWD" && git push -q origin HEAD:refs/heads/sub3`,
+    'submodule',
+  ],
+  [
+    'a submodule that nobody fetched',
+    'git config -f .gitmodules submodule.sub.path sub && git config -f .gitmodules submodule.sub.url /srv/x' +
+      ' && git add . && git update-index --add --cacheinfo 160000,$(git rev-parse HEAD),sub && mkdir sub' +
+      ' && git commit -qm declared && git push -q origin HEAD:refs/heads/sub4',
+    true,
   ],
   ['another origin', 'git remote set-url origin /srv/seed', 'origin_changed'],
   ['the lock of a Git command', 'touch .git/refs/remotes/origin/main.lock', 'unclear'],
@@ -1413,8 +1467,8 @@ test('a launch on a cloud box', { concurrency: 10, timeout: 120_000 }, async (t)
     await running(x);
     await x.boxCopy(`{"token":"${token(9)}`);
     const broken = await x.finish();
-    assert.deepEqual([broken.stopped, broken.clean], [true, false]);
-    assert.equal(broken.reason, 'credential_not_saved');
+    assert.deepEqual([broken.result, broken.stopped, broken.clean], ['unclear', true, false]);
+    assert.equal(broken.reason, 'credential_not_saved', 'unclear, so that the core asks again');
     assert.equal(await x.pcCopy(), token(1), 'the old copy stays');
     await assert.rejects(
       x.start('normal', `${x.launchId}1`),
@@ -1436,8 +1490,43 @@ test('a launch on a cloud box', { concurrency: 10, timeout: 120_000 }, async (t)
     assert.equal(await x.pcCopy(), null);
     await writeFile(join(x.pc, 'current.json'), '{');
     const unreadable = await x.finish();
-    assert.deepEqual([unreadable.stopped, unreadable.clean], [true, false]);
+    assert.deepEqual([unreadable.result, unreadable.clean], ['unclear', false]);
   });
+
+  await t.test('a finish that is repeated leaves the newer copy of this PC alone', async () => {
+    const x = await box('worker');
+    await running(x);
+    // The credential is saved here, and then the box can't clear its copy or check the work.
+    await x.change(`chmod 500 ${x.folder}`);
+    const first = await x.finish();
+    assert.deepEqual([first.result, first.reason], ['unclear', 'work_not_checked']);
+    assert.equal(await x.pcCopy(), token(2));
+    assert.equal((await x.boxCopy()).token, token(2), 'the box still has its copy');
+    const file = join((await adapter.savedRun(x)).store, `${RUN}.json`);
+    const bound = { ...JSON.parse(await readFile(file, 'utf8')), token: token(5) };
+    await writeFile(file, JSON.stringify(bound));
+    await x.change(`chmod 700 ${x.folder}`);
+    assert.deepEqual(await x.finish(), { ...CLEAN, launch_id: x.launchId });
+    assert.equal(await x.pcCopy(), token(5));
+  });
+
+  await t.test(
+    'a file that Windows holds for a moment is still saved',
+    { skip: process.platform !== 'win32' && 'only Windows refuses to replace an open file' },
+    async () => {
+      const x = await box('worker');
+      await running(x);
+      const open = `$f=[IO.File]::Open('${join(x.pc, 'current.json')}','Open','Read','Read');'held';Start-Sleep 60`;
+      const holder = spawn('powershell', ['-NoProfile', '-Command', open]);
+      await once(holder.stdout, 'data');
+      const answer = x.finish();
+      const saving = async () =>
+        (await readdir(x.pc)).some((name) => /^current\.json\..*tmp$/.test(name));
+      await until(saving, 'the save').finally(() => setTimeout(() => holder.kill(), 300));
+      assert.deepEqual(await answer, { ...CLEAN, launch_id: x.launchId });
+      assert.equal(await x.pcCopy(), token(2));
+    },
+  );
 
   await t.test('the runner is killed', async () => {
     const x = await box('worker');
@@ -1512,7 +1601,14 @@ test('a launch on a cloud box', { concurrency: 10, timeout: 120_000 }, async (t)
       await x.start();
       // Every user may start ssh-agent, and it lets nobody read its memory.
       const hide = `env DOCKET_LAUNCH_ID=${x.launchId} ssh-agent -a ${x.folder}/agent.sock`;
-      await exec('ssh', ['-F', host.config, '-T', x.machine.config.target, hide]);
+      const ssh = ['-F', host.config, '-T', x.machine.config.target];
+      await exec('ssh', [...ssh, hide]);
+      // Codex's second try begins after the hidden process. It ends at once, and only itself.
+      const again = `node ${x.folder}/remote-agent.cjs ${x.folder}/agent.json </dev/null`;
+      await assert.rejects(exec('ssh', [...ssh, `env DOCKET_LAUNCH_ID=${x.launchId} ${again}`]), {
+        code: 1,
+      });
+      assert.equal(x.agent.alive(), true);
       const hidden = await x.finish();
       assert.deepEqual([hidden.result, hidden.stopped, hidden.clean], ['unclear', false, false]);
       assert.equal(await x.pids(), 1, 'all others are stopped');

@@ -2,11 +2,13 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter, once } from 'node:events';
 import { spawn } from 'node:child_process';
-import { mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
+import fs from 'node:fs';
+import { chmod, mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { delimiter, join, resolve } from 'node:path';
 import { PassThrough } from 'node:stream';
-import { createLink } from '../lib/workers/ssh.mjs';
+import { createLink, createSshAdapter } from '../lib/workers/ssh.mjs';
 
 const SECOND = 1000;
 const PONG = '{"docket_link":"pong"}\n';
@@ -74,6 +76,20 @@ test('an answer that waited while this PC was asleep is a lost link', async (t) 
   assert.deepEqual(x.states(), ['link_lost']);
 });
 
+test('the runner goes on asking when the clock of this PC is set back', async (t) => {
+  let monotonic = 0;
+  t.mock.method(performance, 'now', () => monotonic);
+  const x = linked(t);
+  await x.hear(PONG);
+  t.mock.method(Date, 'now', () => -300 * SECOND);
+  monotonic = 10 * SECOND;
+  await x.pass(1);
+  assert.equal(x.pings(), 2);
+  monotonic = 30 * SECOND;
+  await x.pass(1);
+  assert.equal(x.states().at(-1), 'link_lost');
+});
+
 test('only the wrapper says that the agent ended; the end of SSH is a lost link', async (t) => {
   for (const [said, expected] of [
     [EXITED, 'ended'],
@@ -127,5 +143,102 @@ test(
     clearTimeout(late);
     assert.deepEqual([code, signal], [1, null], 'it ended by itself');
     assert.equal((await readdir(join(folder, 'launches'))).length, 1);
+  },
+);
+
+const require = createRequire(import.meta.url);
+const wrapperFile = resolve('tools/docket-chats/lib/workers/remote-agent.cjs');
+const temporary = async (t, name) => {
+  const folder = await mkdtemp(join(tmpdir(), name));
+  t.after(() => rm(folder, { recursive: true, force: true }));
+  return folder;
+};
+
+test(
+  'a question that waited while the box was suspended does not keep the agent',
+  { skip: process.platform !== 'linux' && 'needs /proc' },
+  async (t) => {
+    const folder = await temporary(t, 'docket-late-ping-');
+    const spec = { command: 'sleep', args: ['600'], cwd: folder };
+    await writeFile(join(folder, 'agent.json'), JSON.stringify(spec));
+    await writeFile(join(folder, 'passed'), '0');
+    // Nothing but the question itself can find out here that the time is over.
+    const clock = `const now = Date.now, read = () => require('fs').readFileSync('${folder}/passed');
+      Date.now = () => now() + 1000 * read(); globalThis.setInterval = () => {};`;
+    await writeFile(join(folder, 'clock.cjs'), clock);
+    const args = ['-r', join(folder, 'clock.cjs'), wrapperFile, join(folder, 'agent.json')];
+    const wrapper = spawn(process.execPath, args, {
+      env: { ...process.env, DOCKET_LAUNCH_ID: folder },
+      stdio: ['pipe', 'pipe', 'inherit'],
+    });
+    t.after(() => wrapper.kill('SIGKILL'));
+    let said = '';
+    wrapper.stdout.on('data', (chunk) => (said += chunk));
+    wrapper.stdin.write('{"docket_link":"ping"}\n');
+    await once(wrapper.stdout, 'data');
+    await writeFile(join(folder, 'passed'), '91');
+    const late = setTimeout(() => wrapper.kill('SIGKILL'), 10_000);
+    wrapper.stdin.write('{"docket_link":"ping"}\n');
+    const [, killed] = await once(wrapper, 'exit');
+    clearTimeout(late);
+    assert.equal(killed, null, 'it ended by itself');
+    assert.equal(said.split(PONG).length, 2, 'the late question got no answer');
+  },
+);
+
+test('the box takes the credential of an open launch only, and never under an older tag', async (t) => {
+  const { putCopies, copiesOf, finishLaunch } = require(wrapperFile);
+  const folder = await temporary(t, 'docket-copies-');
+  const address = { proxyPort: 1, proxyKey: 'a'.repeat(64) };
+  await writeFile(join(folder, 'bridge.json'), JSON.stringify(address));
+  await writeFile(join(folder, 'box.json'), JSON.stringify({ generation: 1 }));
+  const files = { 'run_x.json': { run_id: 'run_x', token: 'made-up' } };
+  putCopies({ folder, launchId: 'first', files });
+  const remove = fs.rmSync;
+  t.mock.method(fs, 'rmSync', (path, options) => {
+    if (path.endsWith('resume')) throw new Error('The box stopped here');
+    remove(path, options);
+  });
+  assert.throws(() => putCopies({ folder, launchId: 'second', files }), /stopped here/);
+  assert.deepEqual(copiesOf({ folder, launchId: 'first' }), { tagged: false });
+  fs.rmSync.mock.restore();
+  // Closing comes first in finishLaunch; without /proc it goes no further.
+  await finishLaunch({ folder, launchId: 'third', generation: 1 }).catch(() => {});
+  assert.throws(() => putCopies({ folder, launchId: 'third', files }), /closed/);
+});
+
+// A stand-in for ssh that runs the remote command here. Who keeps its output open, and until when.
+const HOLDERS = {
+  'the last output comes after ssh ended': ['out=$(sh -c "$c"); (sleep 0.3; echo "$out") &', true],
+  'a shared connection on this side stays open': ['sh -c "$c"; sleep 20 &', true],
+  'a program on the machine keeps the session open': ['sh -c "$c"; sleep 20', true],
+  'half an answer': ['echo "\\"done\\""', false],
+  'half an answer that stays open': ['printf "\\"do"; sleep 20 &', false],
+  'ssh fails and something stays open': ['sleep 20 & exit 255', false],
+  'no answer': ['sleep 20 & sleep 20', false],
+};
+test(
+  'an answer over SSH counts when it is complete, and a call always ends',
+  { skip: process.platform === 'win32' && 'the stand-in for ssh is a shell script' },
+  async (t) => {
+    const root = await temporary(t, 'docket-fake-ssh-');
+    const path = process.env.PATH;
+    process.env.PATH = `${root}${delimiter}${path}`;
+    t.after(() => (process.env.PATH = path));
+    const dispatch = { id: 'dp_fake' };
+    const machine = { kind: 'box', config: { target: 'fake', work_dir: root } };
+    const folder = join(root, '.docket-runner', dispatch.id);
+    await mkdir(folder, { recursive: true });
+    await writeFile(join(folder, 'box.json'), JSON.stringify({ generation: 3 }));
+    const adapter = createSshAdapter({ home: root, commandTimeoutMs: 3000 });
+    t.after(() => adapter.close());
+    for (const [name, [script, answered]] of Object.entries(HOLDERS)) {
+      await writeFile(join(root, 'ssh'), `#!/bin/sh\nfor c; do :; done\n${script}\n`);
+      await chmod(join(root, 'ssh'), 0o755);
+      const began = performance.now();
+      const { result } = await adapter.markBox({ dispatch, machine, generation: 3 });
+      assert.equal(result, answered ? 'done' : 'unclear', name);
+      assert.ok(performance.now() - began < (name === 'no answer' ? 5000 : 2900), name);
+    }
   },
 );
