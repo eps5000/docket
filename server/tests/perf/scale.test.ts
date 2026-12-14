@@ -227,6 +227,8 @@ function generate(): void {
   })();
 }
 
+let canonicalFixtureObservedMoves = false;
+
 /** Match the browser fixture: real reconciler moves, then keep 100,000 events. */
 function settleCanonicalFixture(): void {
   let passes = 0;
@@ -249,8 +251,13 @@ function settleCanonicalFixture(): void {
     passes++;
   } while (moves > 0 && passes < 5);
   expect(moves, 'canonical fixture reconciliation converges').toBe(0);
-  expect(totalMoves, 'settled fixture has real status moves').toBeGreaterThan(1_000);
+  if (!canonicalFixtureObservedMoves) {
+    expect(totalMoves, 'settled fixture has real status moves').toBeGreaterThan(1_000);
+    canonicalFixtureObservedMoves = true;
+  }
 
+  // Reconciliation appends real status events. Remove only synthetic filler
+  // events so the retained fixture still has exactly 100,000 event rows.
   const excess = count('events') - EVENTS;
   if (excess > 0) {
     sql()
@@ -308,6 +315,7 @@ afterAll(async () => {
   // DOCKET_PERF_KEEP=<dir>: keep the data set, to time the screens in a browser against it.
   const keep = process.env.DOCKET_PERF_KEEP;
   if (keep && h) {
+    settleCanonicalFixture();
     mkdirSync(keep, { recursive: true });
     sql().prepare('VACUUM INTO ?').run(join(keep, 'docket.db'));
     const paths = h.server.runtime.config.paths;
