@@ -1,0 +1,31 @@
+name: DKT-697 integration headroom diagnostic
+
+on:
+  push:
+    branches: [eps5000/dkt-697-integration-shard]
+
+permissions:
+  contents: read
+
+jobs:
+  integration-part:
+    name: integration part ${{ matrix.part }} of 2
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: ./.github/actions/setup
+      - name: Other integration files
+        if: matrix.part == 1
+        run: pnpm --filter @docket/server exec vitest run tests/integration --exclude tests/integration/routes.test.ts
+      - name: Route contract part
+        env:
+          DOCKET_ROUTE_PART: ${{ matrix.part }}
+        run: pnpm --filter @docket/server exec vitest run tests/integration/routes.test.ts
+      - name: Canonical owner-view performance
+        if: matrix.part == 1
+        run: pnpm --filter @docket/server exec vitest run --config vitest.perf.config.ts -t 'owner views answer in under 1 s'
