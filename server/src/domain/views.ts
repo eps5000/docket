@@ -3690,7 +3690,9 @@ export function createViewsService(
                 qr.state AS relay_state, qr.attempt_count, qr.acknowledged_at
          FROM questions q LEFT JOIN question_relays qr ON qr.question_id = q.id
          WHERE q.item_id = ? AND q.answered_at IS NOT NULL AND q.withdrawn_at IS NULL
-         ORDER BY q.answered_at DESC, q.id DESC LIMIT 1`,
+         ORDER BY (q.read_by_agent_at IS NULL) DESC,
+                  CASE WHEN q.read_by_agent_at IS NULL THEN q.created_at END ASC,
+                  q.answered_at DESC, q.id DESC LIMIT 1`,
         )
         .get(row.id) as
         | {
@@ -3841,7 +3843,7 @@ export function createViewsService(
         activity,
         open_packet,
         from_review,
-        answer_unread: !!question?.answered_at && question.read_by_agent_at === null,
+        answer_unread: answeredQuestion?.read_by_agent_at === null,
         latest_question_status: latestQuestionStatus,
         question_form: question && !question.answered_at ? parseQuestionForm(question.form) : null,
         notes_unread: notes.n,

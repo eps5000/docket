@@ -297,13 +297,8 @@ function questionState(db: Db, id: string) {
       'SELECT id, form FROM questions WHERE item_id = ? AND answered_at IS NULL AND withdrawn_at IS NULL ORDER BY created_at DESC LIMIT 1',
     )
     .get(id) as OpenQuestion | undefined;
-  const unread = db.sqlite
-    .prepare(
-      'SELECT id FROM questions WHERE item_id = ? AND answered_at IS NOT NULL AND read_by_agent_at IS NULL LIMIT 1',
-    )
-    .get(id) as { id: string } | undefined;
   const isGaps = (q: OpenQuestion) => !!q.form && q.form.includes('"ready_with_gaps"');
-  return { open, gapsAsked: !!open && isGaps(open), unread: !!unread };
+  return { open, gapsAsked: !!open && isGaps(open) };
 }
 
 /**
@@ -317,14 +312,12 @@ export class GapsRefusal extends ToolError {
     const open = openGaps(gaps).map((g) => g.gap);
     const state = questionState(db, item.id);
     const n = `${open.length} open known gap${open.length === 1 ? '' : 's'}`;
-    const asks = !state.open && !state.unread;
+    const asks = !state.open;
     const tail = state.gapsAsked
       ? `Docket already asked the owner to approve them; the answer arrives in get_item. Leave ${item.id} in Planning until then.`
-      : state.unread
-        ? `Read the owner's latest answer with get_item first, then try again.`
-        : state.open
-          ? `${item.id} has another open question; once the owner answers it, try again and Docket will ask about the gaps.`
-          : `Docket asked the owner: “Approve moving ${item.id} to Ready with these gaps?” The answer arrives in get_item, and if they approve, ${item.id} moves to Ready. Until then leave it in Planning, or settle the gaps (update_item known_gaps) and try again.`;
+      : state.open
+        ? `${item.id} has another open question; once the owner answers it, try again and Docket will ask about the gaps.`
+        : `Docket asked the owner: “Approve moving ${item.id} to Ready with these gaps?” The answer arrives in get_item, and if they approve, ${item.id} moves to Ready. Until then leave it in Planning, or settle the gaps (update_item known_gaps) and try again.`;
     super(
       'forbidden',
       `${item.id} has ${n}, so moving it to Ready needs the owner's approval. ${tail}`,
@@ -352,7 +345,7 @@ function askAboutGaps(
   gaps: readonly string[],
 ): void {
   const state = questionState(w.db, item.id);
-  if (state.open || state.unread) return;
+  if (state.open) return;
   const who = callerName(w.db, w.actor);
   const { text, form } = gapsQuestion(item, gaps, who);
   // The asking run or the exact no-claim MCP session (a planner usually has no run).

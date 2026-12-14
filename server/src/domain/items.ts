@@ -1798,7 +1798,7 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
       answer_choice: string | null;
     }[];
     // A newer open question must not hide an unread answer from its own agent.
-    const answerToDeliver = questions.find(
+    const answerToDeliver = [...questions].reverse().find(
       (question) =>
         question.answered_at !== null &&
         canDeliverAnswer(

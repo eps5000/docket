@@ -254,19 +254,21 @@ function gather(r: ReadContext, deps: ServiceDeps, id: string): Full {
     answer_choice: string | null;
   }[];
   // Context does not consume answers, but still shows an agent its answer first.
-  const answerToDeliver = questions.find(
-    (candidate) =>
-      candidate.answered_at !== null &&
-      canDeliverAnswer(
-        db,
-        r.actor,
-        { ...candidate, item_id: row.id },
-        undefined,
-        r.now,
-        candidate.asking_session_id ? deps.liveSession?.(candidate.asking_session_id) : undefined,
-        deps.config.liveWindowMs,
-      ),
-  );
+  const answerToDeliver = [...questions]
+    .reverse()
+    .find(
+      (candidate) =>
+        candidate.answered_at !== null &&
+        canDeliverAnswer(
+          db,
+          r.actor,
+          { ...candidate, item_id: row.id },
+          undefined,
+          r.now,
+          candidate.asking_session_id ? deps.liveSession?.(candidate.asking_session_id) : undefined,
+          deps.config.liveWindowMs,
+        ),
+    );
   const question =
     answerToDeliver ??
     (r.actor.kind === 'owner'

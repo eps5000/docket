@@ -120,9 +120,13 @@ export function acceptQuestion(
     ? planningForm && openOnes.find((open) => PLANNING_REQUESTS.includes(kindOf(open)))
     : openOnes[0];
   if (inTheWay) {
+    const ownQuestion = runId !== null && inTheWay.run_id === runId;
+    const next = ownQuestion
+      ? 'Wait for the owner to answer it, or withdraw it with withdraw_decision (question_id, reason) if it is out of date.'
+      : 'Wait for the owner to answer it, or ask its coordinator to retract it with withdraw_decision (question_id, reason) if it is out of date.';
     throw new ToolError(
       'validation',
-      `${item.id} already has an open question: ${quote(inTheWay.text)}. Wait for the owner to answer it, or ask its coordinator to retract it with withdraw_decision (question_id, reason) if it is out of date.`,
+      `${item.id} already has an open question: ${quote(inTheWay.text)}. ${next}`,
       { details: { question_id: inTheWay.id } },
     );
   }
