@@ -1,0 +1,98 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { decideBox, newBoxRecord } from '../lib/workers/box-state.mjs';
+
+const MIN = 60_000;
+const NOW = Date.parse('2026-12-14T12:00:00Z');
+const fresh = (more = {}) =>
+  Object.assign(
+    newBoxRecord({ dispatchId: 'dp_v74', claimAttempt: 1, provider: 'namespace', boxName: 'box-v74' }),
+    { claim: 'accepted', reserved: true, acceptedState: 'starting', startingAt: NOW - 20 * MIN },
+    more,
+  );
+const go = (r, event = { type: 'tick' }, now = NOW) => decideBox(r, event, now);
+const answered = (r, extra = {}, now = NOW) =>
+  go(r, { type: 'answer', key: r.step.key, result: 'done', ...extra }, now);
+
+test('v7.4 finding 1: a starting refresh carries the outstanding unreadable notice', () => {
+  let r = fresh({ unreadableSince: NOW - 70 * MIN, startingAt: NOW - 5 * MIN });
+  r = go(r).record;
+  assert.equal(r.step.kind, 'tell');
+  r = answered(r).record;
+  assert.equal(r.step.kind, 'list');
+  const refreshed = go(r, { type: 'answer', key: r.step.key, result: 'refused' }, NOW + 11 * MIN);
+  assert.equal(refreshed.action?.kind, 'report_parked');
+  assert.match(refreshed.action.body.reason, /listing unreadable/i);
+});
+
+test('v7.4 finding 2: an accepted loss notice is not owed again after a wake', () => {
+  let r = fresh({
+    want: 'park', run: 'parked', create: 'done', launch: 'launch-1', agent: 'interrupted',
+    finish: { launchId: 'launch-1', stopped: true, clean: false, tries: 3 },
+    seen: 'absent', seenAt: NOW, absentSince: NOW - 3 * MIN,
+    acceptedState: 'parked', acceptedParkReason: 'Waiting', reason: 'Waiting',
+  });
+  r = go(r).record;
+  assert.equal(r.step.kind, 'tell');
+  r = answered(r).record;
+  r = go(r, { type: 'want', want: 'run', by: 'owner', reason: 'Wake' }).record;
+  r = Object.assign(r, {
+    want: 'park', reason: 'Waiting again', acceptedState: 'parked',
+    acceptedParkReason: 'Waiting again', run: 'parked', create: 'not_sent',
+    reserved: false, deletedAccepted: true, listedPresent: false, seen: 'unknown',
+    step: null, owed: {}, pause: {},
+  });
+  assert.notEqual(go(r).action?.kind, 'tell');
+});
+
+test('v7.4 finding 3: a listed box after interrupted create ends the unlaunchable wake', () => {
+  const r = fresh({
+    lostWork: true, run: 'parked', create: 'unclear', listedPresent: true,
+    seen: 'present', seenAt: NOW, acceptedState: 'parked', startingAt: NOW,
+  });
+  assert.equal(go(r).record.want, 'end');
+});
+
+test('v7.4 finding 4: cancel during a given-up create still deletes its listed box', () => {
+  const r = fresh({
+    want: 'end', by: 'ticket', reason: 'Canceled', givenUpCreates: ['box-v74'],
+    listedPresent: true, seen: 'present', seenAt: NOW, create: 'not_sent', startingAt: NOW,
+  });
+  assert.equal(go(r).action?.kind, 'delete');
+});
+
+test('v7.4 finding 5: owner park during an unanswered launch remains a park', () => {
+  const r = fresh({
+    create: 'done', prepare: 'done', launch: 'launch-1', agent: 'none',
+    step: { kind: 'launch', key: 'launch-1', row: '7a', body: null, sentAt: NOW - MIN },
+  });
+  const parked = go(r, { type: 'want', want: 'park', by: 'owner', reason: 'Stop' });
+  assert.equal(parked.record.want, 'park');
+  assert.equal(go(parked.record, { type: 'restarted' }).record.want, 'park');
+});
+
+test('v7.4 finding 6: an unanswered park run is released before an owner end', () => {
+  let r = fresh({
+    want: 'park', run: 'held', runBound: true, create: 'done', seen: 'present',
+    launch: 'launch-1', agent: 'running', acceptedState: 'parked',
+    acceptedParkReason: 'Stop', reason: 'Stop',
+  });
+  r = go(r).record;
+  assert.equal(r.step.kind, 'park_run');
+  r = go(r, { type: 'want', want: 'end', by: 'owner', reason: 'End' }).record;
+  r = go(r, { type: 'restarted' }).record;
+  if (r.step?.kind === 'heartbeat') r = answered(r).record;
+  r.agent = 'interrupted';
+  r.finish = { launchId: 'launch-1', stopped: true, clean: false, tries: 3 };
+  assert.equal(go(r).action?.kind, 'release_run');
+});
+
+test('v7.4 finding 7: a refused create reports zero hours for its slot', () => {
+  const r = fresh({
+    want: 'end', create: 'refused_capacity', createAt: NOW - 3 * 60 * MIN,
+    seen: 'absent', seenAt: NOW, absentSince: NOW - 3 * MIN,
+  });
+  const deletion = go(r);
+  assert.equal(deletion.action?.kind, 'report_deleted');
+  assert.equal(deletion.action.body.box_hours, 0);
+});
