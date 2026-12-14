@@ -10,10 +10,10 @@ beforeEach(() => {
 });
 afterEach(() => d.cleanup());
 
-function epic(title: string): string {
+function epic(title: string, project = 'AC'): string {
   const id = d.write(d.agent('codex', { label: 'fixture-producer' }), (w, s) =>
     s.items.create(w, {
-      project: 'AC',
+      project,
       type: 'Epic',
       title,
       priority: 2,
@@ -29,7 +29,7 @@ function epic(title: string): string {
 function ticket(parent: string): string {
   const id = d.write(d.agent('codex', { label: 'fixture-builder' }), (w, s) =>
     s.items.create(w, {
-      project: 'AC',
+      project: parent.split('-')[0]!,
       type: 'Task',
       title: 'A task',
       priority: 2,
@@ -105,6 +105,42 @@ function releaseQuestion(item: string, suffix: string, other?: string): string {
 }
 
 describe('DKT-538 record-specific headline values', () => {
+  it('keeps Update only for the project that builds Docket, independent of repo case', () => {
+    const now = d.clock.now().toISOString();
+    for (const repo of ['EPS5000/DOCKET', 'eps5000/docket']) {
+      d.sql.prepare('INSERT OR REPLACE INTO project_git (project_key, github_repo, branch_rule, created_at, updated_at) VALUES (?,?,?,?,?)').run('AC', repo, 'warn', now, now);
+      const id = epic('Own release');
+      forceStatus(d, ticket(id), 'done');
+      forceStatus(d, id, 'progress');
+      expect(headline(id)).toMatchObject({ state: 'accepted', action: { label: 'Open Update', href: '/settings' } });
+    }
+  });
+
+  it('names each other project and has no Update action or Docket production date', () => {
+    addProject(d, 'BX');
+    d.sql.prepare("UPDATE projects SET name = 'Orchid' WHERE key = 'AC'").run();
+    d.sql.prepare("UPDATE projects SET name = 'Cobalt' WHERE key = 'BX'").run();
+    const now = d.clock.now().toISOString();
+    d.sql.prepare('INSERT INTO project_git (project_key, github_repo, branch_rule, created_at, updated_at) VALUES (?,?,?,?,?)').run('AC', 'example/orchid', 'warn', now, now);
+    for (const [project, name] of [['AC', 'Orchid'], ['BX', 'Cobalt']] as const) {
+      const id = epic('Release', project);
+      forceStatus(d, ticket(id), 'done');
+      forceStatus(d, id, 'progress');
+      expect(headline(id)).toMatchObject({
+        state: 'accepted',
+        text: 'Built and checked. Update production to put it live.',
+        detail: `Do this where you release ${name}. Docket can't do it for you.`,
+      });
+      expect(headline(id).action).toBeUndefined();
+    }
+  });
+
+  it('shows a fresh unclaimed planning request before the no-agent warning', () => {
+    const id = epic('Plan requested');
+    forceStatus(d, id, 'planning');
+    d.sql.prepare('UPDATE items SET type_info = ? WHERE id = ?').run(JSON.stringify({ planning_request: { by: 'owner', at: d.clock.now().toISOString(), picked_up_by: null, picked_up_at: null } }), id);
+    expect(headline(id)).toMatchObject({state: 'asked', text: 'You asked for a plan. No agent has picked it up yet.'});
+  });
   it('keeps an open epic review inside its own batch member and waiting chain', () => {
     const reviewed = epic('Review holder');
     const unrelated = epic('Unrelated');
