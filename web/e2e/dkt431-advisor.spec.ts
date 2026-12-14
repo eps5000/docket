@@ -107,7 +107,10 @@ test('Advisor and epic chats label their own composer and agent picker', async (
   expect(created.isError, created.text).toBe(false);
   const id = (created.structured.item as { id: string }).id;
   await page.goto(`/items/${id}?tab=planning`);
-  await page.getByRole('button', { name: 'Start planning' }).click();
+  await page
+    .getByRole('region', { name: 'Planning' })
+    .getByRole('button', { name: 'Start planning' })
+    .click();
   await expect(page.getByRole('tab', { name: 'Chat' })).toHaveAttribute('aria-selected', 'true');
   await page.getByRole('button', { name: 'Advisor' }).click();
   await expect(page.locator('.chat-view .chat-composer textarea')).toHaveCount(2);
