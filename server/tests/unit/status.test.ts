@@ -287,17 +287,7 @@ describe('epics (FR-005)', () => {
     move(a, 'canceled', claude, 'Dropped.');
     forceStatus(d, b, 'done');
     emptyPostmortem(d, epic);
-    const pendingSmoke = moveFails(epic, 'done', 'release_gates');
-    expect(pendingSmoke.message).toContain('Production smoke');
-    expect(
-      d.write(OWNER_ACTOR, (w, s) =>
-        s.items.setStatus(w, {
-          id: epic,
-          status: 'done',
-          override_reason: 'Owner accepts this synthetic Epic without production smoke.',
-        }),
-      ).status,
-    ).toBe('done');
+    expect(move(epic, 'done', claude).status).toBe('done');
   });
 
   it('cannot be canceled with open children', () => {

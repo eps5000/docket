@@ -55,6 +55,7 @@ import { onItemClosed } from './shared-changes.js';
 import type { InverseOp, WriteContext } from './write.js';
 import { manualStatusMove, ownerManualStatusMove } from './workflow/transitions.js';
 import { endChildrenForParent } from './run-children.js';
+import { obsoleteProductionSmoke } from './production-check.js';
 
 const OPEN: ReadonlySet<Status> = new Set(OPEN_STATUSES);
 const inJson = (ids: readonly string[]) => JSON.stringify(ids);
@@ -288,7 +289,8 @@ export function releaseGates(
     to === 'review'
       ? []
       : currentSteps(db, item.id).filter((s) => s.state !== 'done' && s.state !== 'skipped');
-  const checks = checkRows(db, item.id).filter(
+  const eligibleChecks = checkRows(db, item.id).filter((c) => !obsoleteProductionSmoke(c.text));
+  const checks = eligibleChecks.filter(
     (c) =>
       (c.state !== 'pass' && c.state !== 'skipped' && (to === 'done' || !c.after_review)) ||
       (to === 'done' && c.after_review === 1 && c.state === 'skipped' && !c.evidence?.trim()),

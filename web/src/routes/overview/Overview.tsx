@@ -296,11 +296,6 @@ function RoutedNeedsYouSection({ data }: { data: NeedsYouResponse }) {
       <h2 id="needs-you-title" className="ov-h2" tabIndex={-1}>
         Needs you{actions.length ? ` · ${actions.length}` : ''}
       </h2>
-      {data.production_revision_note && (
-        <p className="src">
-          {data.production_revision_note} No production ask was raised for Docket work.
-        </p>
-      )}
       {otherCount > 0 && (
         <p className="src">
           <Link to={paths.needsYou()} onClick={() => setScope('all')}>
@@ -321,10 +316,6 @@ function RoutedNeedsYouSection({ data }: { data: NeedsYouResponse }) {
             const rows = forYouRows.filter((row) =>
               sources.has(row.kind === 'packet' ? row.packet_id : row.question_id),
             );
-            const productionActions = group.actions.filter(
-              (action) => action.kind === 'production',
-            );
-            const otherActions = group.actions.filter((action) => action.kind !== 'production');
             return (
               <section
                 key={epicLabel(group.epic)}
@@ -338,9 +329,8 @@ function RoutedNeedsYouSection({ data }: { data: NeedsYouResponse }) {
                   <Link to={epicHref(group.epic)}>{epicLabel(group.epic)}</Link> ·{' '}
                   {group.actions.length}
                 </h3>
-                {actionList(productionActions)}
                 {rows.length > 0 && <ForYouNow rows={rows} />}
-                {actionList(otherActions)}
+                {actionList(group.actions)}
               </section>
             );
           })}

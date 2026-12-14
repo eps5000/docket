@@ -10,14 +10,25 @@ import {
 import type { Status } from '@docket/shared';
 import type { Config } from '../../config.js';
 import type { Db } from '../../db/client.js';
-import { activeLead, BlockIndex, requireItem, type ItemRow } from '../model.js';
+import {
+  activeLead,
+  BlockIndex,
+  checkRows,
+  currentSteps,
+  requireItem,
+  type ItemRow,
+} from '../model.js';
+import { obsoleteProductionSmoke } from '../production-check.js';
+import { hrRows } from '../human-review.js';
+import { openPartialExit } from '../exit-reports.js';
 import { declaredOwnerSteps } from '../owner-step-requirements.js';
-import { productionUpdateMode } from '../workflow-switches.js';
+import { releaseGates } from '../release.js';
 import { definitionFor } from './definition-for.js';
 import { computeFacts, type FactSet, type PrFactSource, type TicketFactSnapshot } from './facts.js';
 import { planningOwnerWaits } from './planning-approval.js';
 import { latestScopeChange, scopeChangeLabel } from './scope-currency.js';
 import { stateSeqs, tokenFor } from './token.js';
+import { lastBuildClose } from './last-build-close.js';
 
 type Step =
   | WorkflowDefinition['epic'][number]
@@ -64,8 +75,8 @@ export interface EvaluateOptions {
   token_seq?: number;
   /** A packet withdrawal explicitly reopens Release checks for this write. */
   allow_release_reset?: boolean;
-  /** Per-page switch cache keeps the release-owner lookup to one query per project. */
-  production_updates_cache?: Map<string, 'owner' | 'agents'>;
+  /** A Progress epic previously entered Review and cannot return to planning. */
+  review_history?: boolean;
 }
 
 /** Pure definition evaluator. It never alters stored status. */
@@ -90,32 +101,42 @@ export function evaluateFacts(
   // A historical Done item can lack today's delivery facts. Its stored close
   // still outranks a Planning fallback; missing evidence remains visible in
   // the facts instead of reassigning the closed item to a planner.
-  if (storedStatus === 'done' && steps[index]?.phase === 'planning') {
+  if (storedStatus === 'done' && ['planning', 'inbox'].includes(steps[index]?.phase ?? '')) {
     const done = steps.findLastIndex((step) => step.status === 'done');
     if (done >= 0) index = done;
   }
   // Existing work predates the planning approval model. Evaluate its present
   // phase forward without inventing a missing planning gate as a regression.
-  if (facts.grandfathered && type === 'Epic') {
+  if (
+    type === 'Epic' &&
+    (facts.grandfathered || storedStatus === 'review' || opts.review_history)
+  ) {
+    const reviewReset =
+      storedStatus === 'review' &&
+      (!facts.release_packet_sent ||
+        (facts.all_build_tickets_done &&
+          facts.owner_accepted &&
+          !facts.release_checklist_complete) ||
+        (!facts.no_undecided_human_review && !facts.release_packet_sent) ||
+        facts.owner_scope_findings_open ||
+        (facts.review_bug_closed_since_packet &&
+          (!facts.release_packet_sent || !facts.all_build_tickets_done)) ||
+        ((!facts.release_unsettled_none || !facts.midflight_reasons_set) &&
+          !facts.release_packet_sent) ||
+        opts.allow_release_reset);
     const floor =
       storedStatus === 'done'
         ? 'postmortem_pending'
         : storedStatus === 'review'
-          ? 'owner_review'
+          ? reviewReset
+            ? 'building'
+            : 'owner_review'
           : storedStatus === 'progress'
             ? 'building'
             : storedStatus === 'ready'
               ? 'approved'
               : null;
-    if (
-      floor &&
-      !(
-        storedStatus === 'review' &&
-        (facts.owner_scope_findings_open ||
-          facts.review_bug_closed_since_packet ||
-          opts.allow_release_reset)
-      )
-    ) {
+    if (floor) {
       const floorIndex = steps.findIndex((step) => step.substatus === floor);
       if (index > floorIndex) index = floorIndex;
     }
@@ -175,22 +196,26 @@ export function evaluate(
   now: string,
   opts: Pick<
     EvaluateOptions,
-    | 'config'
-    | 'snapshot'
-    | 'definition'
-    | 'owner_cache'
-    | 'token_seq'
-    | 'allow_release_reset'
-    | 'production_updates_cache'
+    'config' | 'snapshot' | 'definition' | 'owner_cache' | 'token_seq' | 'allow_release_reset'
   > = {},
 ): WorkflowState {
   const item = opts.snapshot?.item ?? requireItem(db, itemId);
   const definition = opts.definition ?? definitionFor(db, item.project_key);
   const prSource: { value: PrFactSource } = { value: 'unknown' };
   const openPr: { value?: string } = {};
+  const lastBuild: { value: string | null } = { value: null };
+  const reviewHistory = { value: false };
+  const openBuild = { value: false };
   const facts =
     opts.snapshot?.facts ??
-    computeFacts(db, itemId, now, { config: opts.config, pr_source: prSource, open_pr: openPr });
+    computeFacts(db, itemId, now, {
+      config: opts.config,
+      pr_source: prSource,
+      open_pr: openPr,
+      last_build_close: lastBuild,
+      review_history: reviewHistory,
+      open_build: openBuild,
+    });
   const closed = item.status === 'done' || item.status === 'canceled';
   const question_waits = closed
     ? 0
@@ -212,7 +237,166 @@ export function evaluate(
     epic: !!item.epic_id,
     owner_waits,
     allow_release_reset: opts.allow_release_reset,
+    review_history: reviewHistory.value,
   });
+  if (
+    item.type === 'Epic' &&
+    state.substatus === 'owner_review' &&
+    facts.release_packet_sent &&
+    !facts.all_build_tickets_done
+  ) {
+    const openBuild = db.sqlite
+      .prepare(
+        `SELECT id, type, title FROM items WHERE epic_id = ?
+         AND type NOT IN ('Epic', 'Release') AND status NOT IN ('done', 'canceled')
+         AND archived_at IS NULL ORDER BY created_at, id LIMIT 1`,
+      )
+      .get(itemId) as { id: string; type: string; title: string } | undefined;
+    if (openBuild) {
+      state.next_owner = 'implementer';
+      state.next_action = `Implementer: finish open ${openBuild.type} ${openBuild.id} "${openBuild.title}" before the epic review can finish.`;
+    }
+  }
+  let specificReleaseAction = false;
+  // Both Release and an out-of-date open round use this ordered hold list.
+  // A packet may be replaced only after none of these producer actions remain.
+  let releaseHoldAction: string | null | undefined;
+  const firstReleaseHoldAction = (): string | null => {
+    if (releaseHoldAction !== undefined) return releaseHoldAction;
+    const acceptedReview =
+      facts.owner_accepted ||
+      (facts.checkpoint_named &&
+        !!db.sqlite
+          .prepare(
+            `SELECT 1 FROM review_decisions d
+             JOIN packets p ON p.id = d.packet_id
+             WHERE p.item_id = ? AND d.kind = 'approve' LIMIT 1`,
+          )
+          .get(itemId));
+    const checks = checkRows(db, itemId).filter(
+      (row) =>
+        !obsoleteProductionSmoke(row.text) &&
+        (!facts.checkpoint_named || acceptedReview || !row.after_review),
+    );
+    const steps = currentSteps(db, itemId).filter(
+      (row) => row.state !== 'done' && row.state !== 'skipped',
+    );
+    const failed =
+      !facts.release_unsettled_none || !facts.midflight_reasons_set
+        ? releaseGates(db, opts.config, { id: itemId, epic_id: null, type: 'Epic' })
+        : [];
+    const unsettled = failed.find((gate) => gate.gate === 'unsettled');
+    const midflight = failed.find((gate) => gate.gate === 'midflight_unclassified');
+    const unfinished = checks.find((row) => row.state !== 'pass' && row.state !== 'skipped');
+    const withoutEvidence = checks.find((row) => row.state === 'pass' && !row.evidence?.trim());
+    const lastBuildAt = checks.some((row) => row.state === 'pass' && !!row.evidence?.trim())
+      ? opts.snapshot
+        ? lastBuildClose(db, itemId)
+        : lastBuild.value
+      : null;
+    const stale =
+      !facts.checkpoint_named &&
+      !facts.release_checklist_complete &&
+      checks.find(
+        (row) =>
+          row.state === 'pass' &&
+          !!row.evidence?.trim() &&
+          (!row.pass_evidence_at || !lastBuildAt || row.pass_evidence_at < lastBuildAt),
+      );
+    if (unsettled) {
+      const affected = unsettled.items.flatMap((id) => {
+        const exit = openPartialExit(db, id);
+        return exit?.exit.left.map((line) => line.item ?? id) ?? [id];
+      });
+      releaseHoldAction = `Producer: settle the known gap or partial exit affecting ${[...new Set(affected)].join(', ')} and record how it was resolved before closing ${itemId}.`;
+    } else if (midflight)
+      releaseHoldAction = `Producer: record the mid-flight reason for ${midflight.items.join(', ')} before closing ${itemId}.`;
+    else if (steps.length)
+      releaseHoldAction = `Producer: complete work steps ${steps.map((step) => `"${step.text}"`).join('; ')} for ${itemId}, and record their results.`;
+    else if (unfinished)
+      releaseHoldAction = `Producer: complete review-environment check "${unfinished.text}" for ${itemId} and record the result.`;
+    else if (withoutEvidence)
+      releaseHoldAction = `Producer: record review-environment evidence for passed check "${withoutEvidence.text}" on ${itemId}.`;
+    else if (stale)
+      releaseHoldAction = `Producer: record fresh evidence after Build for check "${stale.text}" on ${itemId}; re-send its pass with evidence.`;
+    else releaseHoldAction = null;
+    return releaseHoldAction;
+  };
+  if (item.type === 'Epic' && state.substatus === 'release_checks') {
+    const defaultAction = state.next_action;
+    const undeclared = !facts.no_undecided_human_review
+      ? hrRows(db, itemId).find((row) => row.state === 'declared')
+      : undefined;
+    state.next_owner = 'producer';
+    const holdAction = firstReleaseHoldAction();
+    if (holdAction) state.next_action = holdAction;
+    else if (facts.review_bug_closed_since_packet) {
+      const deferred = hrRows(db, itemId).find((row) => row.state === 'deferred');
+      const open = db.sqlite
+        .prepare("SELECT round FROM packets WHERE item_id = ? AND state = 'open' LIMIT 1")
+        .get(itemId) as { round: number } | undefined;
+      state.next_action = open
+        ? `Producer: replace out-of-date round ${open.round} by sending a fresh review packet for ${itemId}; Build changed after it was sent.`
+        : deferred
+          ? `Producer: deferred review item "${deferred.text}" may be reviewed after Build changed on ${itemId}; include its id in the optional hr_item_ids input when sending a new packet.`
+          : `Producer: review again what changed in Build and send a new review packet for ${itemId}.`;
+    } else if (undeclared)
+      state.next_action = `Producer: send a fresh review packet for declared item "${undeclared.text}" on ${itemId}; the owner then decides it.`;
+    else if (!facts.checkpoint_named && !facts.release_checklist_complete)
+      state.next_action = `Producer: record a passed review-environment or disposable-instance check with evidence after the last Build ticket for ${itemId}.`;
+    specificReleaseAction = state.next_action !== defaultAction;
+  }
+  if (
+    item.type === 'Epic' &&
+    !closed &&
+    facts.review_bug_closed_since_packet &&
+    facts.all_build_tickets_done
+  ) {
+    const packet = db.sqlite
+      .prepare(
+        "SELECT round FROM packets WHERE item_id = ? AND state = 'open' ORDER BY round DESC LIMIT 1",
+      )
+      .get(itemId) as { round: number } | undefined;
+    if (packet && state.substatus !== 'building') {
+      state.next_owner = 'producer';
+      state.next_action =
+        firstReleaseHoldAction() ??
+        `Producer: replace out-of-date round ${packet.round} by sending a fresh review packet for ${itemId}; Build changed after it was sent.`;
+    }
+  }
+  if (item.type === 'Epic' && !facts.all_build_tickets_done && state.substatus === 'building') {
+    const open = opts.snapshot
+      ? db.sqlite
+          .prepare(
+            `SELECT 1 FROM items WHERE epic_id = ? AND type NOT IN ('Epic', 'Release')
+             AND archived_at IS NULL AND status NOT IN ('done', 'canceled') LIMIT 1`,
+          )
+          .get(itemId)
+      : openBuild.value;
+    if (!open) {
+      state.next_owner = 'producer';
+      state.next_action = `Producer: cancel the epic or add work for ${itemId}; no Build ticket is Done.`;
+    }
+  }
+  if (item.type === 'Epic' && !closed && facts.owner_question_open) {
+    const question = db.sqlite
+      .prepare(
+        'SELECT text FROM questions WHERE item_id = ? AND answered_at IS NULL AND withdrawn_at IS NULL ORDER BY created_at, id LIMIT 1',
+      )
+      .get(itemId) as { text: string } | undefined;
+    if (question) {
+      if (
+        !state.next_action ||
+        state.next_owner === null ||
+        (state.substatus === 'release_checks' && !specificReleaseAction)
+      ) {
+        state.next_owner = 'owner';
+        state.next_action = `Owner: answer the open question "${question.text}" on ${itemId}.`;
+      } else if (state.next_owner !== 'owner') {
+        state.next_action += ` An owner question is also open: "${question.text}".`;
+      }
+    }
+  }
   if (item.type === 'Epic' && state.substatus === 'release_checks' && state.pending_steps?.length) {
     const pendingKinds = new Set(state.pending_steps.map((step) => step.kind));
     // Ordinary Epic reads already loaded the full item above. A page snapshot
@@ -221,23 +405,10 @@ export function evaluate(
     const ownerStep = declaredOwnerSteps(ownerItem).find(
       (step) =>
         (step.kind === 'release_review' || step.kind === 'owner_decision') &&
+        step.target !== 'production_smoke' &&
         pendingKinds.has(step.target),
     );
     if (ownerStep) state.owner_step = ownerStep;
-    else if (pendingKinds.has('production_smoke')) {
-      let mode = opts.production_updates_cache?.get(item.project_key);
-      if (!mode) {
-        mode = productionUpdateMode(db, item.project_key);
-        opts.production_updates_cache?.set(item.project_key, mode);
-      }
-      if (mode === 'owner')
-        state.owner_step = {
-          kind: 'owner_decision',
-          target: 'production_smoke',
-          text: 'update production',
-          source: 'workflow',
-        };
-    }
   }
   state.token = tokenFor(
     itemId,
@@ -307,7 +478,7 @@ export function evaluate(
         ? `Review and merge or close PR ${openPrIdentity} for ${itemId}`
         : `${state.next_action}. PR ${openPrIdentity} is still open`;
   }
-  state.flags.problems = opts.snapshot?.problems ?? (facts.promote_failed ? 1 : 0);
+  state.flags.problems = opts.snapshot?.problems ?? 0;
   if (state.substatus === 'scope_check') {
     const scope = db.sqlite
       .prepare(

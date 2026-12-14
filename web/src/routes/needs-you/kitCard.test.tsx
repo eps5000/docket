@@ -164,11 +164,11 @@ describe('the Workflow kit section', () => {
     wrap(session());
     expect(kit().getByText('Fresh project: no workflow material found.')).toBeTruthy();
     expect(
-      await kit().findByRole('heading', { name: /Workflow kit · based on Docket default 1\.1/ }),
+      await kit().findByRole('heading', { name: /Workflow kit · based on Docket default 1\.2/ }),
     ).toBeTruthy();
     await waitFor(() =>
       expect(document.querySelector('[data-kit-part="notes"]')!.textContent).toContain(
-        'Docket default 1.1 + 3 project lines',
+        'Docket default 1.2 + 3 project lines',
       ),
     );
     await user.click(kit().getByRole('button', { name: 'Show changes' }));

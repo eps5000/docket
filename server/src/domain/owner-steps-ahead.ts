@@ -7,7 +7,11 @@ import {
   type SharedPartKind,
 } from '@docket/shared';
 import { compareIds } from './links.js';
-import { declaredOwnerSteps, hostInstallTargetsFromParts } from './owner-step-requirements.js';
+import {
+  declaredOwnerSteps,
+  hostInstallTargetsFromParts,
+  obsoleteProductionOwnerStep,
+} from './owner-step-requirements.js';
 import { ownerStepApprovalStates } from './owner-grants.js';
 import type { ItemRow } from './model.js';
 import type { Scoped } from './views.js';
@@ -153,7 +157,9 @@ export function ownerStepsAhead(
     const readyReviewIds = new Set(
       reviewsForItem.filter((row) => row.state === 'ready').map((row) => row.id),
     );
-    const steps = declaredOwnerSteps(item).filter((step) => !readyReviewIds.has(step.target));
+    const steps = declaredOwnerSteps(item).filter(
+      (step) => !readyReviewIds.has(step.target) && !obsoleteProductionOwnerStep(step),
+    );
     const hostTargets = hostInstallTargetsFromParts(partsByItem.get(item.id) ?? []);
     for (const review of reviewsForItem) {
       if (review.state !== 'declared' || (review.kind !== 'release_accept' && item.type !== 'Epic'))
