@@ -209,6 +209,8 @@ test('the ticket: keyboard to another option with a note, and the asking text-on
     await expect(banner.locator('.q-rec')).toContainText('Use their usual portions');
     await banner.getByRole('button', { name: /^Answer/ }).click();
     const dialog = page.getByRole('dialog');
+    // The form opens after Docket read which questions are open (DKT-651).
+    await expect(dialog.getByRole('radio', { name: /Use their usual portions/ })).toBeFocused();
     await page.keyboard.press('ArrowDown');
     await expect(dialog.getByRole('radio', { name: /Keep the original portions/ })).toBeChecked();
     await page.keyboard.press('Tab');

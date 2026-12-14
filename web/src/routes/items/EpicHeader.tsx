@@ -50,6 +50,7 @@ export function EpicHeader({
   const [busy, setBusy] = useState(false);
   const [answerOpen, setAnswerOpen] = useState(false);
   const [answerOpenedAt, setAnswerOpenedAt] = useState(0);
+  const [answerRead, setAnswerRead] = useState(false);
   const [successorOpen, setSuccessorOpen] = useState(false);
   const item = data?.item;
   const children = data?.children.filter((child) => child.status !== 'canceled') ?? [];
@@ -79,6 +80,8 @@ export function EpicHeader({
           headline?.state === 'approve' ||
           headline?.state === 'planq') &&
         action.href.startsWith(`/items/${encodeURIComponent(id)}`)));
+  /** *Answer* was pressed and Docket reads which questions are open. */
+  const answerOpening = answerHere && answerOpen && !answerRead;
   const startHere = headline?.state === 'idea' && !!action;
   const resumeHere = headline?.state === 'projpause' && !!action;
   const localAction = answerHere || startHere || resumeHere || pickHere;
@@ -153,6 +156,7 @@ export function EpicHeader({
       ? (document.activeElement as HTMLElement)
       : null;
     setAnswerOpenedAt(Date.now());
+    setAnswerRead(false);
     setAnswerOpen(true);
   };
   const onAction = () => {
@@ -176,9 +180,11 @@ export function EpicHeader({
       );
     }
   };
-  const closeAnswer = () => {
-    focusAfterAnswer.current = true;
+  const closeAnswer = (_open: boolean, handedOver = false) => {
     setAnswerOpen(false);
+    // The questions window has the focus now, and gives it back itself.
+    if (handedOver) return;
+    focusAfterAnswer.current = true;
     requestAnimationFrame(() => {
       const opener = answerOpener.current;
       (opener?.isConnected
@@ -199,7 +205,12 @@ export function EpicHeader({
   };
 
   return (
-    <div className="tk-head" data-section="epic-header" ref={root}>
+    <div
+      className="tk-head"
+      data-section="epic-header"
+      data-opening={answerOpening || undefined}
+      ref={root}
+    >
       <div className="grow" style={{ minWidth: 0 }}>
         <div className="row" style={{ justifyContent: 'space-between', alignItems: 'flex-start' }}>
           <div className="grow" style={{ minWidth: 0 }}>
@@ -334,7 +345,7 @@ export function EpicHeader({
                 ) : undefined
               }
               onAction={localAction ? onAction : undefined}
-              actionBusy={busy}
+              actionBusy={busy || answerOpening}
               rowAction={(row) =>
                 answerHere &&
                 row.target === id &&
@@ -364,6 +375,7 @@ export function EpicHeader({
             buttonLabel={action?.label ?? 'Answer'}
             open={answerOpen}
             onOpenChange={closeAnswer}
+            onRead={() => setAnswerRead(true)}
             openedAt={answerOpenedAt}
           />
         )}
