@@ -1,5 +1,5 @@
 /**
- * DKT-578: exhaustive search over the real box decision function (design v6.11, "How it is checked").
+ * DKT-578: exhaustive search over the real box decision function (design v7.1, "How it is checked").
  *
  * box-search-world.mjs simulates the provider, the remote agent and Docket. Every state that the
  * function and that world can reach within the bounds is visited once, and the rules are judged by
@@ -15,15 +15,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import {
-  CANCELED,
-  CI_BOUNDS,
-  IDENTITY,
-  MIN,
-  OWNER_STOP,
-  START,
-  WOKEN,
-} from './box-search-world.mjs';
+import { CANCELED, CI_BOUNDS, IDENTITY, MIN, OWNER_END, OWNER_STOP } from './box-search-world.mjs';
+import { START, WOKEN } from './box-search-world.mjs';
 import { firstState, play, search } from './box-search-world.mjs';
 
 const FULL = process.env.DOCKET_BOX_SEARCH === 'full';
@@ -292,6 +285,9 @@ const endsAs =
     assert.ok([outcome].flat().includes(body.outcome), `${body.outcome}: ${body.reason}`);
     assert.ok(body.reason.includes(reason), `"${body.reason}" doesn't say "${reason}"`);
   };
+const noTell = ({ trace }) => assert.ok(!sends(trace, 'tell'), trace.join(' > '));
+const LATE = times(7, '10 min pass'); // more than an hour
+const FAILED = 'launch: unclear, it did not happen';
 const NO_SUCCESS = ['failed', 'interrupted'];
 const RELAUNCH = ['finish: stopped, not clean', 'launch: done'];
 const AGAIN = ['WAKE', 'launch: done', 'the worker parks', 'finish: stopped, not clean'];
@@ -686,8 +682,8 @@ const CASES = [
   [
     'review 17: a finish that a restart interrupted is no try',
     [
-      ...['launch: unclear, it happened', 'finish: not reached, but it happened'],
-      ...['finish: not reached', '@finish', 'RESTART after 0 min', 'finish: stopped, not clean'],
+      ...['launch: unclear, it happened', 'finish: not reached from now on'],
+      ...['finish: not reached', 'finish: not reached, RESTART after 0 min', 'finish: not reached'],
     ],
   ],
   [
@@ -743,6 +739,131 @@ const CASES = [
       ...['the runner reads that the run is finished', '@end_dispatch'],
     ],
     { then: endsAs('ended') },
+  ],
+  // the second look at the coded table (ac2a29e9)
+  [
+    'again 1: a refused starting that took no slot changes nothing about the slot',
+    [
+      ...[
+        'launch: done',
+        'the link is lost for 90 s',
+        'report_starting: refused, the lease lapsed',
+      ],
+      ...['the ticket is canceled', 'finish: stopped and clean', 'report_deleted: done'],
+    ],
+  ],
+  [
+    'again 1: the same when a long start is refreshed',
+    [
+      ...['create: unclear, it did not happen', 'report_starting: refused, the lease lapsed'],
+      'report_deleted: done',
+    ],
+  ],
+  [
+    'again 2: an old box that is deleted at once is not told as stuck',
+    [...WORKING, ...LATE, 'the worker parks', 'finish: stopped and clean', 'report_deleted: done'],
+    { then: noTell },
+  ],
+  [
+    'again 2: an hour without room is no hour of unreadable listings',
+    [
+      ...[...DELETED, 'WAKE', 'report_starting: refused, the provider is full', ...LATE],
+      ...['the provider has room again', 'create: done'],
+    ],
+    { then: noTell },
+  ],
+  [
+    "again 2: deleting a given-up create's box starts no hour for the next box",
+    [
+      ...['list: present', 'delete: done', ...WORKING, ...LATE, 'the worker parks'],
+      ...['finish: stopped and clean', 'report_deleted: done'],
+    ],
+    { given: true, world: { box: true, stray: true }, then: noTell },
+  ],
+  [
+    'again 3: tell and end do not take turns while Docket is down',
+    [
+      ...['launch: done', 'the owner ends it', 'finish: stopped, not clean'],
+      ...[
+        'tell: no answer, Docket is down from now on',
+        'Docket answers again',
+        'end_dispatch: done',
+      ],
+    ],
+  ],
+  [
+    'again 6: the pause after a restart outlives a new generation',
+    [
+      ...PARKED,
+      'finish: stopped and clean',
+      '@delete',
+      'WAKE',
+      'delete: done, RESTART after 0 min',
+      'create: done',
+    ],
+  ],
+  [
+    'again 7: a kept box that vanishes before its first listing is told',
+    [
+      ...[...WORKING, '10 min pass', ...DIRTY.slice(1), 'tell: done'],
+      ...['the box vanishes', '@report_deleted'],
+    ],
+    { then: ({ trace }) => assert.equal(count(trace, 'tell: done'), 2) },
+  ],
+  [
+    'again 8: a worker that parks while it is ended leaves no parked run behind',
+    [
+      ...['launch: done', '10 min pass', '@list', 'the owner ends it'],
+      ...['the worker parks although it ends', 'finish: stopped, not clean', '@end_dispatch'],
+    ],
+    {
+      then: (walk) => {
+        assert.ok(walk.trace.includes('release_run: done'), walk.trace.join(' > '));
+        endsAs(NO_SUCCESS, OWNER_END)(walk);
+      },
+    },
+  ],
+  [
+    'again 9: a kept box is told again after three refusals',
+    [
+      ...[...DIRTY, 'tell: no answer, Docket is down from now on'],
+      ...['tell: no answer, Docket is down', 'Docket answers again', 'tell: done'],
+    ],
+  ],
+  [
+    'again 10: one wrong listing of a box we never created frees nothing',
+    ['list: present', 'list: misses the box once', 'list: present'],
+    {
+      world: foreign('visible'),
+      then: ({ trace }) => assert.ok(!sends(trace, 'report_deleted'), trace.join(' > ')),
+    },
+  ],
+  [
+    'again, contract: an unclear create does not own a box that can hold lost work',
+    [
+      ...[...DIRTY, 'tell: done', BLIND, 'report_deleted: done', 'WAKE'],
+      ...['@create', 'the listing is right again', 'create: unclear, the name is taken'],
+      ...['end_dispatch: done', 'list: present', 'list: present'],
+    ],
+    { then: ({ trace }) => assert.ok(!sends(trace, 'delete'), trace.join(' > ')) },
+  ],
+  [
+    'a wake starts the count of launches again',
+    [
+      ...[...DIRTY, 'WAKE', FAILED, FAILED, 'the owner stops it'],
+      ...['WAKE', FAILED, FAILED, 'launch: done'],
+    ],
+  ],
+  [
+    'the hours end at the listing, not at a later report',
+    [
+      ...DIRTY,
+      'tell: done',
+      'the box vanishes',
+      'tell: done, RESTART after 70 min',
+      '@report_deleted',
+    ],
+    { then: ({ state }) => assert.ok(state.step.body.box_hours < 0.6) },
   ],
   [
     'an end without an answer is never replaced by a requeue',
@@ -870,7 +991,7 @@ function drive(decide, { rec, step, now }, reply, calls = 30) {
     else time = Math.max(time, next);
     ({ record, action, next } = decide.decideBox(record, event, time));
   }
-  return made;
+  return Object.assign(made, { state: { rec: record, step: action, now: time } });
 }
 /** The record with an event that the world never sends, and the call that follows. */
 const after = (decide, { rec, step, now }, event) => {
@@ -949,7 +1070,8 @@ const PROBES = {
     fits('report_deleted', body);
   },
   'a blank or long reason still fits the server': (decide) => {
-    for (const reason of ['', '   ', 'x'.repeat(5_000)])
+    const spaced = `${'x'.repeat(299)} ${'y'.repeat(50)}`; // cut at 300, it ends in a space
+    for (const reason of ['', '   ', 'x'.repeat(5_000), spaced])
       for (const want of ['park', 'end']) {
         const { state } = play(decide, ['launch: done']);
         const by = want === 'park' ? 'owner' : 'ticket';
@@ -960,8 +1082,29 @@ const PROBES = {
         }));
         const sent = made.filter(({ kind }) => ROUTES[kind]);
         assert.ok(sent.length > 1, 'reports were sent');
+        const parked = sent.filter(({ kind }) => kind === 'report_parked');
+        assert.ok(parked.length <= 1, 'the same park is reported again and again');
         for (const { kind, body } of sent) fits(kind, body);
       }
+  },
+  'each stay tries again to park its run': (decide) => {
+    const { state } = play(decide, ['launch: done', 'the owner stops it', '@park_run']);
+    const stop = { type: 'want', want: 'park', by: 'owner', reason: OWNER_STOP };
+    const reply = ({ kind, body }) => ({
+      ...(kind === 'park_run' && { result: 'refused', over: false }),
+      ...(kind === 'finish' && { ...CLEAN, clean: false, launch_id: body.launch_id, run: 'open' }),
+      ...(kind === 'launch' && { run: 'open' }),
+      present: true,
+    });
+    const parks = (made) => made.filter(({ kind }) => kind === 'park_run').length;
+    const first = drive(decide, state, reply, 8);
+    assert.equal(parks(first), 3);
+    const woken = drive(decide, after(decide, first.state, WAKE), reply, 6);
+    assert.ok(
+      woken.some(({ kind }) => kind === 'launch'),
+      'the wake launches again',
+    );
+    assert.equal(parks(drive(decide, after(decide, woken.state, stop), reply, 8)), 3);
   },
   'review 7: each tell states its fact': (decide) => {
     const parked = [...PARKED, 'finish: stopped and clean'];
@@ -1049,10 +1192,464 @@ const oldHours = (record, event, now, right) => {
   return { ...result, action: { ...action, body }, record: after };
 };
 
+/** It doesn't wait for the pause of these rows. */
+const hasty =
+  (...rows) =>
+  (record, event, now, right) => {
+    const result = right(record, event, now);
+    const waits = !result.action && result.next > now && rows.includes(String(result.row));
+    return waits ? right(result.record, { type: 'tick' }, result.next) : result;
+  };
+/** A mistake that needs to remember something: `wrong` gets the note and may change it. */
+const noting = (wrong) => (record, event, now, right) => {
+  const { note: before = {}, ...rest } = record;
+  const note = { ...before };
+  const call = (read = event, rec = rest, at = now) => right(rec, read, at);
+  const result = wrong(note, call, event, now);
+  const { action } = result;
+  if (action) note.last = { kind: action.kind, key: action.key, body: action.body };
+  return { ...result, record: { ...result.record, note } };
+};
+const answers = (note, event, kind) =>
+  event.type === 'answer' && note.last?.kind === kind && note.last.key === event.key;
+const DELETE = ({ key }) => ({ kind: 'delete', key, body: null });
+const THREE = { type: 'want', want: 'end', by: 'docket', reason: 'Three launches used' };
+const inRow = (row, kind) => (result) => atRow(row)(result) && isKind(kind)(result);
+
 const QUIET = { trouble: 0, parks: 0, wakes: 0, cancels: 0 };
 const ONE = { ...QUIET, trouble: 1 };
 const LIFE = { ...QUIET, parks: 1, wakes: 1 };
 const BREAKS = [
+  // one for each rule that came with v6.7 to v7.1
+  {
+    row: '1',
+    name: 'the heartbeat after a restart has another row',
+    wrong: (record, event, now, right) => {
+      const result = right(record, event, now);
+      return result.action?.kind === 'heartbeat' ? { ...result, row: '3' } : result;
+    },
+    bounds: ONE,
+  },
+  {
+    row: '3a',
+    name: 'a starting that took no slot is refused, and the slot is never freed (again 1)',
+    wrong: noting((note, right, event, now) => {
+      note.refused ||= answers(note, event, 'report_starting') && event.result === 'refused';
+      let result = right();
+      while (note.refused && result.action?.kind === 'report_deleted')
+        result = right(
+          { type: 'answer', key: result.action.key, result: 'done' },
+          result.record,
+          now,
+        );
+      return result;
+    }),
+    script: [
+      ...[
+        'launch: done',
+        'the link is lost for 90 s',
+        'report_starting: refused, the lease lapsed',
+      ],
+      'the ticket is canceled',
+    ],
+    bounds: QUIET,
+  },
+  {
+    row: '14',
+    name: 'an end that was sent becomes a requeue (v7.1)',
+    wrong: noting((note, right) => {
+      const result = right();
+      const { action } = result;
+      if (action?.kind !== 'end_dispatch') return result;
+      if (!note.ended) return ((note.ended = true), result);
+      const body = { idempotency_key: action.key, reason: 'No room' };
+      return { ...result, action: { ...action, kind: 'requeue_dispatch', body } };
+    }),
+    script: ['create: refused, no capacity, but a box was made', '@end_dispatch'],
+    bounds: ONE,
+  },
+  {
+    row: '4b',
+    name: 'the runner parks a run that its worker has parked (review 4)',
+    wrong: (record, event, now, right) =>
+      right(record, event.by === 'worker' ? { ...event, by: 'owner' } : event, now),
+    bounds: LIFE,
+  },
+  {
+    row: '4c',
+    name: 'a refused starting is repeated with its key (review 5)',
+    wrong: misread('report_starting', ({ result }) =>
+      result === 'refused' ? { result: 'unclear' } : {},
+    ),
+    script: [...DELETED, 'WAKE'],
+    bounds: ONE,
+  },
+  {
+    row: '4c',
+    name: 'a refused starting does not wait for 10 minutes',
+    wrong: hasty('4c'),
+    script: [...DELETED, 'WAKE'],
+    bounds: ONE,
+  },
+  {
+    row: '4c',
+    name: 'a restart keeps the pause of a parked report (v7.1)',
+    wrong: noting((note, right, event, now) => {
+      if (event.type === 'restarted') note.until = now + MIN;
+      const result = right();
+      if (result.action?.kind !== 'report_parked' || !(now < note.until)) return result;
+      const { record } = right({ type: 'answer', key: result.action.key }, result.record);
+      return { record, action: null, row: '4c', next: note.until };
+    }),
+    script: ['launch: done', 'the link is lost for 90 s', '@report_parked'],
+    bounds: ONE,
+  },
+  {
+    row: '5',
+    name: 'a box that can hold lost work is deleted, row 5 (review 12)',
+    wrong: instead(inRow('10', 'tell'), DELETE),
+    script: HIDDEN,
+    given: true,
+    bounds: QUIET,
+  },
+  {
+    row: '5',
+    name: 'unreadable listings are not told, row 5 (review 8)',
+    wrong: leaveOut(inRow('5', 'tell')),
+    script: ['list: unreadable from now on'],
+    bounds: QUIET,
+  },
+  {
+    row: '5',
+    name: 'the pauses of row 5 are too short',
+    wrong: hasty('5'),
+    script: ['list: unreadable from now on'],
+    bounds: QUIET,
+  },
+  {
+    row: '6',
+    name: 'an interrupted prepare is repeated (review 10)',
+    wrong: instead(isKind('delete'), ({ key }) => ({ kind: 'prepare', key })),
+    script: ['prepare: done, RESTART after 0 min'],
+    bounds: QUIET,
+  },
+  {
+    row: '7a',
+    name: 'a woken worker is launched at once after a restart (review 17)',
+    wrong: hasty('4c', '5', '6', '7a'),
+    script: [...DIRTY, 'WAKE'],
+    bounds: ONE,
+  },
+  {
+    row: '7b',
+    name: 'launches are counted on while agents run (review 1)',
+    wrong: noting((note, right) => {
+      const result = right();
+      if (result.action?.kind !== 'launch') return result;
+      note.launches = (note.launches ?? 0) + 1;
+      return note.launches <= 3 ? result : right(THREE);
+    }),
+    script: [
+      'launch: done',
+      ...times(2, 'RESTART after 0 min', ...RELAUNCH),
+      'RESTART after 0 min',
+    ],
+    bounds: QUIET,
+  },
+  {
+    row: '7b',
+    name: 'a wake does not start the count of launches again',
+    wrong: noting((note, right, event) => {
+      note.failed ??= 0;
+      if (answers(note, event, 'launch'))
+        note.failed = event.result === 'done' ? 0 : note.failed + 1;
+      const result = right();
+      return result.action?.kind === 'launch' && note.failed >= 3 ? right(THREE) : result;
+    }),
+    script: [
+      ...[...DIRTY, 'WAKE', FAILED, FAILED, 'the owner stops it'],
+      ...['WAKE', FAILED, FAILED, 'launch: done'],
+    ],
+    bounds: QUIET,
+  },
+  {
+    row: '8',
+    name: 'an agent that is heard does not outweigh a listing (review 3)',
+    wrong: noting((note, right, event) => {
+      if (answers(note, event, 'list')) note.missed = event.present ? 0 : (note.missed ?? 0) + 1;
+      const result = right();
+      if (result.action?.kind !== 'finish' || !note.missed) return result;
+      const { key } = result.action;
+      return { ...result, action: { kind: 'report_deleted', key, body: { idempotency_key: key } } };
+    }),
+    script: ['launch: done', BLIND],
+    bounds: { ...QUIET, cancels: 1 },
+  },
+  {
+    row: '9',
+    name: 'finish is repeated after a definite answer',
+    wrong: noting((note, right) => {
+      const result = right();
+      if (result.action?.kind === 'finish') note.body = result.action.body;
+      if (result.action?.kind !== 'stop_box') return result;
+      return { ...result, action: { ...result.action, kind: 'finish', body: note.body } };
+    }),
+    script: ['launch: done', 'the worker parks'],
+    bounds: QUIET,
+  },
+  {
+    row: '9',
+    name: 'the pauses of row 9 are too short',
+    wrong: hasty('9'),
+    script: ['launch: done', 'the box is out of reach from now on'],
+    bounds: QUIET,
+  },
+  {
+    row: '9',
+    name: 'a wake does not start the tries of finish again',
+    wrong: noting((note, right, event, now) => {
+      let result = right();
+      if (result.action?.kind === 'launch') note.tries = 0;
+      let time = now;
+      for (let i = 0; i < 8 && (note.tries ?? 0) >= 3; i++) {
+        if (result.action && result.action.kind !== 'finish') break;
+        if (!result.action && !(result.next > time)) break;
+        if (!result.action) result = right({ type: 'tick' }, result.record, (time = result.next));
+        else {
+          const answer = { type: 'answer', key: result.action.key, result: 'unclear' };
+          result = right(answer, result.record, time);
+        }
+      }
+      if (result.action?.kind === 'finish') note.tries = (note.tries ?? 0) + 1;
+      return result;
+    }),
+    script: ['launch: done', 'the worker parks', 'finish: not reached from now on', '@stop_box'],
+    bounds: { ...QUIET, wakes: 1 },
+  },
+  {
+    row: '9',
+    name: 'an interrupted finish counts as a try (review 17)',
+    wrong: noting((note, right, event) => {
+      if (event.type === 'restarted' && note.last?.kind === 'finish') note.skip = true;
+      const result = right();
+      if (!note.skip || result.action?.kind !== 'finish') return result;
+      note.skip = false;
+      return right({ type: 'answer', key: result.action.key, result: 'unclear' }, result.record);
+    }),
+    script: [
+      'launch: done',
+      'the box is out of reach from now on',
+      'finish: not reached, RESTART after 0 min',
+    ],
+    bounds: QUIET,
+  },
+  {
+    row: '10',
+    name: 'a tell gives the last reason, not the fact (review 7)',
+    wrong: instead(isKind('tell'), body({ reason: WOKEN })),
+    bounds: LIFE,
+  },
+  {
+    row: '10',
+    name: 'a tell is sent after the end (review 2)',
+    wrong: noting((note, right) => {
+      const result = right();
+      note.ended ||= result.action?.kind === 'end_dispatch';
+      if (!note.ended || result.action?.kind !== 'list') return result;
+      return {
+        ...result,
+        action: { ...result.action, kind: 'tell', body: { reason: 'Box kept' } },
+      };
+    }),
+    script: ['launch: done', 'the worker finishes', 'finish: stopped, not clean'],
+    bounds: QUIET,
+  },
+  {
+    row: '10',
+    name: 'a tell is given up after three refusals (again 9)',
+    wrong: noting((note, right, event) => {
+      note.failed ??= 0;
+      if (answers(note, event, 'tell')) note.failed = event.result === 'done' ? 0 : note.failed + 1;
+      const result = right();
+      if (note.failed < 3 || result.action?.kind !== 'tell') return result;
+      return right({ type: 'answer', key: result.action.key, result: 'done' }, result.record);
+    }),
+    script: [...DIRTY, 'tell: no answer, Docket is down from now on'],
+    bounds: QUIET,
+  },
+  {
+    row: '10',
+    name: 'calls take turns in one instant while Docket is down (again 3)',
+    wrong: hasty('10'),
+    script: [
+      ...['launch: done', 'the owner ends it', 'finish: stopped, not clean'],
+      'tell: no answer, Docket is down from now on',
+    ],
+    bounds: QUIET,
+  },
+  {
+    row: '10',
+    name: 'the provider stop is sent twice for one launch',
+    wrong: instead(inRow('10', 'tell'), ({ key }) => ({ kind: 'stop_box', key, body: null })),
+    script: DIRTY,
+    bounds: QUIET,
+  },
+  {
+    row: '10',
+    name: 'a kept box is not stopped again after its next worker',
+    wrong: noting((note, right) => {
+      const result = right();
+      if (result.action?.kind !== 'stop_box') return result;
+      if (!note.stopped) return ((note.stopped = true), result);
+      return right({ type: 'answer', key: result.action.key, result: 'done' }, result.record);
+    }),
+    script: [...DIRTY, 'stop_box: done', ...AGAIN],
+    bounds: QUIET,
+  },
+  {
+    row: '10',
+    name: 'one wrong listing of a listed box counts as gone (again 10)',
+    wrong: noting((note, right, event, now) => {
+      const missed = answers(note, event, 'list') && event.present === false;
+      const result = right();
+      if (!missed) return result;
+      const later = right({ type: 'tick' }, result.record, now + 10 * MIN);
+      if (later.action?.kind !== 'list') return result;
+      const answer = { type: 'answer', key: later.action.key, result: 'done', present: false };
+      return right(answer, later.record, now + 10 * MIN);
+    }),
+    script: ['list: present', 'tell: done'],
+    world: foreign('visible'),
+    bounds: ONE,
+  },
+  {
+    row: '11',
+    name: 'a box that can hold lost work is deleted, row 11 (again, contract)',
+    wrong: instead(inRow('10', 'tell'), DELETE),
+    script: [
+      ...[...DIRTY, 'tell: done', BLIND, 'report_deleted: done', 'WAKE'],
+      ...['@create', 'the listing is right again', 'create: unclear, the name is taken'],
+    ],
+    bounds: QUIET,
+  },
+  {
+    row: '11',
+    name: 'a delete that works is told as stuck (again 2)',
+    wrong: instead(inRow('11', 'list'), ({ key }) => ({
+      ...{ kind: 'tell', key, body: { reason: 'The box cannot be deleted' } },
+    })),
+    script: [...PARKED, 'finish: stopped and clean', 'delete: done'],
+    bounds: QUIET,
+  },
+  {
+    row: '11',
+    name: 'a delete that fails is not told, row 11 (review 8)',
+    wrong: leaveOut(inRow('11', 'tell')),
+    script: [...PARKED, 'finish: stopped and clean', 'delete: fails from now on'],
+    bounds: QUIET,
+  },
+  {
+    row: '11',
+    name: 'the pauses of row 11 are too short (review 17)',
+    wrong: hasty('11'),
+    script: [...PARKED, 'finish: stopped and clean', 'delete: fails from now on'],
+    bounds: QUIET,
+  },
+  {
+    row: '11',
+    name: 'a woken run is not ended while its box cannot be deleted (review 11)',
+    wrong: leaveOut(isKind('release_run', 'end_dispatch')),
+    script: [...DELETED, 'WAKE', 'prepare: failed'],
+    bounds: ONE,
+  },
+  {
+    row: '12',
+    name: 'lost work is not told (again 7)',
+    wrong: leaveOut((result) => atRow('12', '15')(result) && isKind('tell')(result)),
+    script: [...DIRTY, 'tell: done'],
+    bounds: ONE,
+  },
+  {
+    row: '12',
+    name: 'lost work is told as a kept box',
+    wrong: noting((note, right) => {
+      const result = right();
+      if (result.action?.kind !== 'tell') return result;
+      note.text ??= result.action.body.reason;
+      return { ...result, action: { ...result.action, body: { reason: note.text } } };
+    }),
+    script: [...DIRTY, 'tell: done', 'the box vanishes', '@tell'],
+    bounds: QUIET,
+  },
+  {
+    row: '12',
+    name: 'the hours end at the report, not at the listing',
+    wrong: noting((note, right, event, now) => {
+      const result = right();
+      const { action } = result;
+      if (action?.kind === 'create') note.created = now;
+      if (action?.kind !== 'report_deleted') return result;
+      note.hours ??= (now - note.created) / (60 * MIN);
+      return { ...result, action: { ...action, body: { ...action.body, box_hours: note.hours } } };
+    }),
+    script: [...DIRTY, 'tell: done', 'the box vanishes', 'tell: done, RESTART after 70 min'],
+    bounds: QUIET,
+  },
+  {
+    row: '14',
+    name: 'a requeue is sent before the slot is free (review 9)',
+    wrong: instead(isKind('report_deleted'), ({ key }) => ({
+      ...{ kind: 'requeue_dispatch', key, body: { idempotency_key: key, reason: 'No room' } },
+    })),
+    script: ['create: refused, no capacity'],
+    bounds: QUIET,
+  },
+  {
+    row: '14',
+    name: 'a run that could not be released is not named (review 15)',
+    wrong: instead(isKind('end_dispatch'), body({ reason: 'The box could not be prepared' })),
+    script: [...DELETED, 'WAKE', 'prepare: failed', 'release_run: fails from now on'],
+    bounds: QUIET,
+  },
+  {
+    row: '14',
+    name: 'a run parked by its worker during the end is left behind (again 8)',
+    wrong: leaveOut(isKind('release_run')),
+    script: [
+      ...['launch: done', '10 min pass', '@list', 'the owner ends it'],
+      ...['the worker parks although it ends', 'finish: stopped, not clean'],
+    ],
+    bounds: QUIET,
+  },
+  {
+    row: '14',
+    name: 'every run that is over counts as finished (v6.11)',
+    wrong: (record, event, now, right) =>
+      right(record, event.type === 'run_over' ? { ...event, finished: true } : event, now),
+    script: [
+      ...['launch: done', 'the owner stops it', 'report_parked: answer lost, it happened'],
+      'the open run lapses',
+    ],
+    bounds: QUIET,
+  },
+  {
+    row: '14',
+    name: 'a finished run counts as interrupted (v6.11)',
+    wrong: (record, event, now, right) =>
+      right(record, event.finished ? { ...event, finished: false } : event, now),
+    script: ['launch: done'],
+    bounds: QUIET,
+  },
+  ...[
+    ['a cancel', 'ticket', { cancels: 1 }],
+    ['an owner stop', 'owner', { parks: 1 }],
+  ].map(([what, by, more]) => ({
+    row: '14',
+    name: `${what} does not replace the function's own end (v6.9, again 5)`,
+    wrong: miss((event) => event.type === 'want' && event.by === by),
+    script: ['create: refused, no capacity'],
+    bounds: { ...QUIET, ...more },
+  })),
   {
     row: '0',
     name: 'an ended record closes although its box is kept (round 5, 2)',
@@ -1365,9 +1962,10 @@ const BREAKS = [
   {
     row: '15',
     name: 'a park without a run waits for ever (design 1, 8)',
-    wrong: misread('finish', ({ run }) => (run === 'none' ? { run: 'parked' } : {})),
-    script: ['launch: unclear, it did not happen', 'the owner stops it'],
-    bounds: QUIET,
+    wrong: (record, event, now, right) =>
+      right(record, event.want === 'park' ? { ...event, by: 'worker' } : event, now),
+    script: ['create: done'],
+    bounds: { ...QUIET, parks: 1 },
   },
   {
     row: '15',
@@ -1411,11 +2009,12 @@ const BREAKS = [
 test('each deliberate break of a row makes the search fail', (t) => {
   const decide = box();
   const missed = [];
-  for (const { row, name, wrong, bounds, script = [], world } of BREAKS) {
+  for (const { row, name, wrong, bounds, script = [], world, given } of BREAKS) {
     const broken = wrap(decide, wrong);
     let caught;
     try {
-      const { state, found, trace } = play(broken, script, { world });
+      const identity = given ? claimedAgain(decide) : {};
+      const { state, found, trace } = play(broken, script, { world, identity });
       const { trouble, parks, wakes, cancels } = bounds;
       state.w = { ...state.w, trouble, parks, wakes, cancels };
       const result = search(broken, { from: [state], bounds: { max: 30_000 }, stopAtFirst: true });
@@ -1441,4 +2040,52 @@ test('each deliberate break of a row makes the search fail', (t) => {
     [],
     'rows without a break',
   );
+});
+
+/** The same for the fixed sequences: [start of the name, the mistake]. */
+const PROBE_BREAKS = [
+  [
+    'review 13: "over"',
+    noting((note, right, event) => right(event.over ? { type: 'custody_lost' } : event)),
+  ],
+  ['review 13: "over"', noting((note, right, event) => right({ ...event, finished: false }))],
+  ['review 13: a lapsed', misread('report_parked', () => ({ over: true }))],
+  ['review 14', instead(atRow('2', '10'), DELETE)],
+  [
+    'a box that lived',
+    instead(isKind('report_deleted'), (action) => ({
+      body: { ...action.body, box_hours: action.body.box_hours + 1 },
+    })),
+  ],
+  [
+    'a blank or long',
+    noting((note, right, event) => {
+      if (event.type === 'want') note.reason = event.reason;
+      const result = right();
+      if (!/parked|end_/.test(result.action?.kind) || note.reason === undefined) return result;
+      const body = { ...result.action.body, reason: note.reason };
+      return { ...result, action: { ...result.action, body } };
+    }),
+  ],
+  [
+    'each stay',
+    noting((note, right) => {
+      const result = right();
+      if (result.action?.kind !== 'park_run') return result;
+      note.parks = (note.parks ?? 0) + 1;
+      if (note.parks <= 3) return result;
+      return right({ type: 'answer', key: result.action.key, result: 'done' }, result.record);
+    }),
+  ],
+  ['review 7', instead(isKind('tell'), body({ reason: 'The box is kept' }))],
+];
+test('each deliberate break of a fixed sequence is noticed', () => {
+  const decide = box();
+  const all = Object.keys(PROBES);
+  const used = PROBE_BREAKS.map(([part, wrong]) => {
+    const name = all.find((one) => one.startsWith(part));
+    assert.throws(() => PROBES[name](wrap(decide, wrong)), { code: 'ERR_ASSERTION' }, name);
+    return name;
+  });
+  assert.deepEqual([...new Set(used)].sort(), all.sort(), 'every fixed sequence has a break');
 });
