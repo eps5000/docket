@@ -54,6 +54,8 @@ async function harness(t, options = {}) {
   let failNextMessageRead = false;
   let failNextMessageAck = false;
   const messageReadGates = [];
+  const snapshotMessageReadGates = [];
+  let snapshotMessageReadStarted = 0;
   let messageAckGate = null;
   let loseNextBeatResponse = false;
   let lostBeat = null;
@@ -88,7 +90,7 @@ async function harness(t, options = {}) {
   const fetchImpl = async (url, init = {}) => {
     const path = new URL(url).pathname;
     const body = init.body ? JSON.parse(init.body) : null;
-    calls.push({ path, body, headers: init.headers });
+    calls.push({ path, url, body, headers: init.headers });
     assert.equal(init.headers['x-docket-host-capability'], 'private-host-capability');
     const reply = (value) => new Response(JSON.stringify(value), { status: 200 });
     if (path === '/agent/dispatches/wait') {
@@ -146,6 +148,11 @@ async function harness(t, options = {}) {
       } else if (failNextMessageRead) {
         failNextMessageRead = false;
         return new Response('{}', { status: 503 });
+      } else if (snapshotMessageReadGates.length) {
+        const snapshot = messages.filter((message) => message.state === 'queued');
+        snapshotMessageReadStarted += 1;
+        await snapshotMessageReadGates.shift()();
+        return reply({ messages: snapshot });
       } else if (messageReadGates.length) {
         await messageReadGates.shift();
       }
@@ -421,6 +428,12 @@ async function harness(t, options = {}) {
       );
       return release;
     },
+    pauseNextMessageReadAfterSnapshot() {
+      let release;
+      snapshotMessageReadGates.push(() => new Promise((resolve) => (release = resolve)));
+      return () => release?.();
+    },
+    snapshotMessageReadStarted: () => snapshotMessageReadStarted,
     pauseNextMessageAck() {
       let release;
       messageAckGate = new Promise((resolve) => {
@@ -665,6 +678,36 @@ test('failed acknowledgment retries without prompting a queued message twice', a
     1,
   );
   assert.equal(h.messages[0].state, 'delivered');
+});
+
+test('a read begun before acknowledgment settles cannot prompt the stale message again', async (t) => {
+  const h = await harness(t);
+  await h.loop.dispatchOnce();
+  await h.loop.waitForTurns();
+  h.queueMessage('msg_race', 'Only one raced prompt');
+  const releaseAck = h.pauseNextMessageAck();
+  await h.loop.heartbeat();
+  await waitFor(
+    () => h.calls.some((call) => new URL(call.url).searchParams.has('ack')),
+    'message acknowledgment',
+  );
+  h.setRunState('parked');
+  await h.loop.heartbeat();
+  const releaseRead = h.pauseNextMessageReadAfterSnapshot();
+  h.wake();
+  const waking = h.loop.heartbeat();
+  await waitFor(() => h.snapshotMessageReadStarted() === 1, 'overlapping message read');
+  releaseAck();
+  await waitFor(() => h.messages[0].state === 'delivered', 'acknowledgment');
+  releaseRead();
+  await waking;
+  await h.loop.waitForTurns();
+  const prompts = (await readFile(h.events, 'utf8')).trim().split('\n').map(JSON.parse);
+  assert.equal(
+    prompts.filter((event) => JSON.stringify(event.prompt || []).includes('Only one raced prompt'))
+      .length,
+    1,
+  );
 });
 
 test('a parked worker replays its local message receipt without a duplicate prompt', async (t) => {
@@ -1243,6 +1286,49 @@ test('failed parked report is still persisted for runner restart and wake', asyn
   await h.loop.heartbeat();
   assert.equal(h.machineCalls.filter((call) => call.method === 'start').length, 2);
 });
+
+test('failed parked report replays its exact body and key after restart before a message wake', async (t) => {
+  const h = await harness(t);
+  await h.loop.dispatchOnce();
+  h.setRunState('parked');
+  h.failParkReport();
+  await h.loop.heartbeat();
+  const failed = h.calls.find(
+    (call) => call.path.endsWith('/state') && call.body?.state === 'parked',
+  );
+  const saved = JSON.parse(await readFile(join(h.root, 'workers', 'state.json'), 'utf8'));
+  assert.deepEqual(saved.claims[0].pendingParkReport, failed.body);
+  await h.restart();
+  h.queueMessage('msg_after_park', 'Wake after parked report');
+  await h.loop.heartbeat();
+  const reports = h.calls.filter(
+    (call) => call.path.endsWith('/state') && call.body?.state === 'parked',
+  );
+  assert.deepEqual(reports[1].body, failed.body);
+  h.wake();
+  await h.loop.heartbeat();
+  await h.loop.waitForTurns();
+  assert.equal(h.machineCalls.filter((call) => call.method === 'start').length, 2);
+});
+
+for (const resumedState of ['open', 'finished']) {
+  test(`a late parked-report replay cannot mark a ${resumedState} run parked`, async (t) => {
+    const h = await harness(t);
+    await h.loop.dispatchOnce();
+    h.setRunState('parked');
+    h.failParkReport();
+    await h.loop.heartbeat();
+    const saved = JSON.parse(await readFile(join(h.root, 'workers', 'state.json'), 'utf8'));
+    assert.equal(saved.claims[0].pendingParkReport?.state, 'parked');
+    h.setRunState(resumedState);
+    await h.loop.heartbeat();
+    assert.equal(
+      h.calls.filter((call) => call.path.endsWith('/state') && call.body?.state === 'parked')
+        .length,
+      1,
+    );
+  });
+}
 
 test('a transient wake failure leaves the parked dispatch and run for retry', async (t) => {
   const h = await harness(t);
