@@ -4,7 +4,10 @@
  * gate itself runs in tests/perf/scale.test.ts.
  */
 import { describe, expect, it } from 'vitest';
-import { COLD_WORK_FIRST_MS, judgeSpeed, type SpeedSample } from '../perf/speed-gate.js';
+import { judgeSpeed, type SpeedSample } from '../perf/speed-gate.js';
+
+/** The first-read limit when these samples were recorded. The live one moves with Docket. */
+const RECORDED_LIMIT_MS = 350;
 
 /** Pair each calibration pass with the read timed after it, both in ms. */
 function samples(calibration: string, reads: string): SpeedSample[] {
@@ -54,7 +57,7 @@ const SLOWER_DOCKET: Record<string, SpeedSample[]> = {
   ),
 };
 
-const judge = (list: readonly SpeedSample[]) => judgeSpeed('Work', list, COLD_WORK_FIRST_MS);
+const judge = (list: readonly SpeedSample[]) => judgeSpeed('Work', list, RECORDED_LIMIT_MS);
 
 describe('the Work speed gate (DKT-670)', () => {
   it.each(Object.entries(ORDINARY))('passes on an ordinary runner: %s', (_, list) => {

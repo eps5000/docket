@@ -25,8 +25,8 @@ export const REFERENCE_PASS_MS = 240;
  * and at least 367 ms in six runs with Docket made 30% slower. The limit sits
  * midway. A read after a write was at most 300 ms in the ordinary runs.
  */
-export const COLD_WORK_FIRST_MS = 350;
-export const COLD_WORK_POST_WRITE_MS = 320;
+export const COLD_WORK_FIRST_MS = 280;
+export const COLD_WORK_POST_WRITE_MS = 260;
 
 /** One read, and the calibration pass timed on the same machine just before it. */
 export interface SpeedSample {
