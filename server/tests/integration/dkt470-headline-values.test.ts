@@ -1713,3 +1713,217 @@ describe('DKT-671 review regressions', () => {
     },
   );
 });
+
+describe('DKT-672 parked epic waits', () => {
+  const parkOn = (id: string, targets: string[], suffix: string) => {
+    const run = holdEpic(id, suffix);
+    d.sql
+      .prepare("UPDATE runs SET state = 'parked', waiting_on = ? WHERE id = ?")
+      .run(JSON.stringify({ items: targets }), run);
+    return run;
+  };
+  const holdTicket = (id: string, suffix: string) =>
+    d.write(d.agent('codex', { label: `fixture-${suffix}` }), (w, s) =>
+      s.runs.claim(w, { id, agent_label: `fixture-${suffix}` }),
+    ).run_id;
+  const workText = (scope: string, id: string, one?: string) =>
+    epicWork(scope, one).epics.find((row) => row.id === id)?.headline?.text;
+
+  it.each([
+    ['Aspen', 'never'],
+    ['Banyan', 'never'],
+    ['Cedar', 'partial'],
+    ['Douglas', 'partial'],
+  ] as const)('%s names an unheld ticket after %s claim history', (name, history) => {
+    const parent = epic(`${name} paused build`);
+    const target = ticket(parent);
+    if (history === 'partial') {
+      const run = holdTicket(target, `${name}_partial`);
+      d.sql
+        .prepare("UPDATE runs SET state = 'finished', exit_report = ? WHERE id = ?")
+        .run(
+          JSON.stringify({
+            outcome: 'partial',
+            left: [{ text: 'Ticket unfinished', why: 'Agent stopped', needs: 'New agent' }],
+          }),
+          run,
+        );
+      forceStatus(d, target, 'progress');
+    }
+    parkOn(parent, [target], `${name}_parent`);
+    const page = headline(parent);
+    expect(page).toMatchObject({
+      state: 'alone',
+      verdict: 'stuck',
+      text: `Building has stopped: no agent is working on ${target}.`,
+    });
+    for (const text of [
+      workText('all', parent),
+      workText('AC', parent),
+      workText('AC', parent, parent),
+    ])
+      expect(text).toBe(page.text);
+    const roadmap = d.services.views.roadmap(d.read(), {
+      project: 'AC',
+      limit: 20,
+      candidate_limit: 20,
+    });
+    expect(roadmap.ranked.rows.find((row) => row.id === parent)?.headline?.text).toBe(page.text);
+  });
+
+  it.each(['Elm', 'Fir'] as const)(
+    '%s waits for a held ticket outside its epic and project',
+    (name) => {
+      addProject(d, 'BX');
+      const parent = epic(`${name} waiting`);
+      ticket(parent);
+      const outside = epic(`${name} outside`, 'BX');
+      const target = ticket(outside);
+      holdTicket(target, `${name}_outside`);
+      parkOn(parent, [target], `${name}_parent`);
+      expect(headline(parent)).toMatchObject({
+        state: 'paused',
+        verdict: 'waiting',
+        text: `Building is paused until ${target} is done.`,
+        detail: 'The same agent carries on after that.',
+      });
+      for (const text of [
+        workText('all', parent),
+        workText('AC', parent),
+        workText('AC', parent, parent),
+      ])
+        expect(text).toBe(headline(parent).text);
+      const roadmap = d.services.views.roadmap(d.read(), {
+        project: 'AC',
+        limit: 20,
+        candidate_limit: 20,
+      });
+      expect(roadmap.ranked.rows.find((row) => row.id === parent)?.headline?.text).toBe(
+        headline(parent).text,
+      );
+    },
+  );
+
+  it.each(['Ginkgo', 'Hickory'] as const)('%s says checked for a held Review ticket', (name) => {
+    const parent = epic(`${name} waiting`);
+    const target = ticket(parent);
+    holdTicket(target, `${name}_review`);
+    forceStatus(d, target, 'review');
+    parkOn(parent, [target], `${name}_parent`);
+    expect(headline(parent)).toMatchObject({
+      state: 'paused',
+      text: `Building is paused until ${target} is checked.`,
+    });
+  });
+
+  it.each(['Irving', 'Jade'] as const)('%s follows a held loose ticket', (name) => {
+    const parent = epic(`${name} waiting`);
+    ticket(parent);
+    const target = looseTicket(`${name} loose`);
+    holdTicket(target, `${name}_loose`);
+    parkOn(parent, [target], `${name}_parent`);
+    expect(headline(parent)).toMatchObject({
+      state: 'paused',
+      text: `Building is paused until ${target} is done.`,
+    });
+  });
+
+  it.each(['Ilex', 'Juniper'] as const)(
+    '%s stops pausing when all waited tickets finish',
+    (name) => {
+      const parent = epic(`${name} waiting`);
+      const target = ticket(parent);
+      parkOn(parent, [target], `${name}_parent`);
+      forceStatus(d, target, 'done');
+      expect(headline(parent).state).not.toBe('paused');
+      expect(headline(parent).text).not.toContain('Building is paused');
+    },
+  );
+
+  it.each(['Koa', 'Larch'] as const)('%s does not call a blocked ticket abandoned', (name) => {
+    const parent = epic(`${name} waiting`);
+    const target = ticket(parent);
+    const blocker = ticket(parent);
+    link(blocker, target, `${name}_target_block`);
+    parkOn(parent, [target], `${name}_parent`);
+    expect(headline(parent)).toMatchObject({ state: 'paused', verdict: 'waiting' });
+  });
+
+  it.each(['Maple', 'Nolan'] as const)(
+    '%s judges every waited ticket and counts idle tickets',
+    (name) => {
+      const parent = epic(`${name} waiting`);
+      const held = ticket(parent);
+      const idle = ticket(parent);
+      const anotherIdle = ticket(parent);
+      holdTicket(held, `${name}_held`);
+      parkOn(parent, [held, anotherIdle, idle], `${name}_parent`);
+      expect(headline(parent)).toMatchObject({
+        state: 'alone',
+        verdict: 'stuck',
+        text: `Building has stopped: no agent is working on ${idle} and 1 more.`,
+      });
+    },
+  );
+
+  it.each(['Olive', 'Pecan'] as const)(
+    '%s keeps a coordinator-only park outside this ticket rule',
+    (name) => {
+      const parent = epic(`${name} coordinator park`);
+      ticket(parent);
+      const run = holdEpic(parent, `${name}_coordinator`);
+      d.sql
+        .prepare("UPDATE runs SET state = 'parked', waiting_on = ? WHERE id = ?")
+        .run(JSON.stringify({ orchestrator: true }), run);
+      expect(headline(parent).state).not.toBe('alone');
+      expect(headline(parent).text).not.toContain('Building has stopped');
+    },
+  );
+
+  it.each(['Quince', 'Rowan'] as const)(
+    '%s leaves an upstream epic wait ahead of the idle-ticket rule',
+    (name) => {
+      const parent = epic(`${name} waiting`);
+      const target = ticket(parent);
+      parkOn(parent, [target], `${name}_parent`);
+      const upstream = epic(`${name} upstream`);
+      ticket(upstream);
+      link(upstream, parent, `${name}_upstream`);
+      expect(headline(parent).state).toBe('nobody');
+      expect(headline(parent).at_epic).toBe(upstream);
+    },
+  );
+
+  it.each(['Spruce', 'Tamarack'] as const)(
+    '%s leaves its owner question ahead of the idle-ticket rule',
+    (name) => {
+      const parent = epic(`${name} waiting`);
+      const target = ticket(parent);
+      parkOn(parent, [target], `${name}_parent`);
+      const now = d.clock.now().toISOString();
+      d.sql
+        .prepare(
+          'INSERT INTO questions (id,item_id,text,asked_by,created_at,updated_at) VALUES (?,?,?,?,?,?)',
+        )
+        .run(`q_${name}_owner`, parent, 'Choose the route?', 'fixture', now, now);
+      expect(headline(parent).verdict).toBe('needs_you');
+      expect(headline(parent).text).not.toContain('Building has stopped');
+    },
+  );
+
+  it.each(['Umbrella', 'Violet'] as const)(
+    '%s leaves a project pause ahead of the idle-ticket rule',
+    (name) => {
+      const parent = epic(`${name} waiting`);
+      const target = ticket(parent);
+      parkOn(parent, [target], `${name}_parent`);
+      const now = d.clock.now().toISOString();
+      d.sql
+        .prepare(
+          "INSERT INTO decision_records (id,project_key,scope_kind,title,decision_md,authority,author,status,pauses_project,created_at,updated_at) VALUES (?, 'AC','project','Pause','Wait','owner','owner','active',1,?,?)",
+        )
+        .run(`dec_${name}_pause`, now, now);
+      expect(headline(parent).state).toBe('projpause');
+    },
+  );
+});
