@@ -384,6 +384,34 @@ describe('shards', () => {
     assert.doesNotMatch(install, /\|\|\s*true/);
     assert.doesNotMatch(install, /continue-on-error:\s*true/);
   });
+
+  it('reuses browser system packages and bounds a slow Ubuntu mirror without extending the shard', () => {
+    const workflow = readFileSync('.github/workflows/ci.yml', 'utf8');
+    const setup = readFileSync('.github/actions/e2e-setup/action.yml', 'utf8');
+    const shard = workflow.split(/^  e2e-shard:\s*$/m)[1]?.split(/^  [a-z][\w-]*:\s*$/m)[0];
+    assert.match(shard ?? '', /timeout-minutes: 20/);
+    assert.match(setup, /Restore Chromium system package archives[\s\S]*?actions\/cache@v4/);
+    assert.match(setup, /playwright-apt-lists/);
+    assert.match(setup, /key: playwright-apt-.*steps\.apt-cache-date\.outputs\.date/);
+    assert.match(setup, /restore-keys: playwright-apt-.*steps\.playwright\.outputs\.version/);
+    assert.match(setup, /sudo cp -- .*\.deb \/var\/cache\/apt\/archives\//);
+    assert.match(setup, /sudo apt-get autoclean/);
+    assert.match(setup, /playwright-apt-archives" -maxdepth 1 -type f -name '\*\.deb' -delete/);
+    assert.match(setup, /limit=80/);
+    assert.match(
+      setup,
+      /if ! compgen -G "\$RUNNER_TEMP\/playwright-apt-archives\/\*\.deb"[\s\S]*?limit=240/,
+    );
+    assert.match(
+      setup,
+      /timeout --signal=TERM --kill-after=5s "\$\{limit\}s" pnpm --filter @docket\/web exec playwright install-deps chromium/,
+    );
+    assert.match(setup, /Slow Ubuntu package server/);
+    const warm = readFileSync('.github/workflows/browser-cache.yml', 'utf8');
+    assert.match(warm, /branches: \[main\]/);
+    assert.match(warm, /runs-on: ubuntu-24\.04/);
+    assert.match(warm, /uses: \.\/\.github\/actions\/e2e-setup[\s\S]*?packages-only: 'true'/);
+  });
 });
 
 describe('event classification', () => {
