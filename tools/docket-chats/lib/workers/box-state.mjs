@@ -1,4 +1,4 @@
-/** DKT-578: the saved facts and the ordered box decision table, design v7.14. */
+/** DKT-578: the saved facts and the ordered box decision table, design v7.15. */
 export const BOX_RECORD_ENUMS = Object.freeze({
   want: ['run', 'park', 'end'],
   run: ['none', 'maybe', 'held', 'parking', 'parked', 'over'],
@@ -697,7 +697,7 @@ export function decideBox(record, event, now) {
     !r.owed.end_dispatch &&
     !r.owed.requeue_dispatch;
   if (refreshStarting || parkOnly || finishRefresh) {
-    if (finishRefresh) return report(r, '4a', 'report_starting', now);
+    if (finishRefresh) return report(r, r.owed.report_starting.row ?? '4a', 'report_starting', now);
     if (parkOnly)
       return report(r, '4a', 'report_parked', now, stateBody(r, 'parked', now, r.reason), r.reason);
     if (!r.owed.report_starting) {
