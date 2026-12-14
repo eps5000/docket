@@ -16,6 +16,7 @@ function liveValues(changes: Partial<EpicHeadlineValues> = {}): EpicHeadlineValu
     live: false,
     canceledReason: null,
     projectName: null,
+    projectBuildsDocket: false,
     projectNote: null,
     target: null,
     targetTitle: null,

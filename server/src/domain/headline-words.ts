@@ -309,6 +309,7 @@ export interface EpicHeadlineValues {
   live: boolean;
   canceledReason: string | null;
   projectName: string | null;
+  projectBuildsDocket: boolean;
   projectNote: string | null;
   target: string | null;
   targetTitle: string | null;
@@ -502,10 +503,16 @@ export function epicHeadlineWords(state: EpicHeadlineState, v: EpicHeadlineValue
     case 'accepted':
       return base(
         v.acceptedInReview
-          ? prototype.text
+          ? v.projectBuildsDocket
+            ? prototype.text
+            : 'Accepted. Update production to put it live.'
           : 'Built and checked. Update production to put it live.',
-        day(v.productionAt) ? `Production still runs the version from ${day(v.productionAt)}.` : '',
-        'Open Update',
+        v.projectBuildsDocket
+          ? day(v.productionAt)
+            ? `Production still runs the version from ${day(v.productionAt)}.`
+            : ''
+          : `Do this where you release ${v.projectName}. Docket can't do it for you.`,
+        v.projectBuildsDocket ? 'Open Update' : undefined,
       );
     case 'goahead':
       return base(

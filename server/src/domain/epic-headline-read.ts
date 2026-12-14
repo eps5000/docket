@@ -35,6 +35,7 @@ function chainValues(
     live: false,
     canceledReason: null,
     projectName: null,
+    projectBuildsDocket: false,
     projectNote: null,
     target: null,
     targetTitle: null,
@@ -122,9 +123,8 @@ function localHeadline(
   const packetItemId = fact.packetByItem?.has(item.id)
     ? item.id
     : ([...(fact.packetByItem?.keys() ?? [])][0] ?? item.id);
-  const tickets = fact.children.filter(
-    (child) => child.type !== 'Release' && child.status !== 'canceled' && !child.archived_at,
-  );
+  const countTickets = fact.children.filter((child) => child.status !== 'canceled');
+  const tickets = countTickets.filter((child) => child.type !== 'Release' && !child.archived_at);
   const activeRuns = fact.runs.filter(
     (run) =>
       ['open', 'needs_input', 'parked'].includes(run.state) &&
@@ -137,6 +137,8 @@ function localHeadline(
       !['done', 'canceled'].includes(run.item_status),
   );
   const active = activeRuns.length > 0;
+  const planApprovedForStatus = item.status !== 'planning' || fact.planningApproved;
+  const ticketsStillBeingMade = item.status === 'planning' || item.status === 'ready';
   const started =
     ['progress', 'review'].includes(item.status) ||
     tickets.some((ticket) => ['progress', 'review', 'done'].includes(ticket.status));
@@ -212,14 +214,15 @@ function localHeadline(
     live: false,
     canceledReason: fact.canceledReason,
     projectName: fact.projectName,
+    projectBuildsDocket: fact.projectBuildsDocket,
     projectNote: fact.pause?.reason ?? null,
     target: null,
     targetTitle: null,
     targetProject: null,
     targetSentence: null,
     targets: [],
-    doneTickets: tickets.filter((ticket) => ticket.status === 'done').length,
-    totalTickets: tickets.length,
+    doneTickets: countTickets.filter((ticket) => ticket.status === 'done').length,
+    totalTickets: countTickets.length,
     activeTickets: tickets.filter((ticket) => ['progress', 'review'].includes(ticket.status))
       .length,
     unshapedTickets: fact.unshaped,
@@ -287,7 +290,8 @@ function localHeadline(
   if (relatedQuestion) signals.push('goahead');
   if (knownGaps) signals.push(started ? 'tq' : 'gaps');
   if (packet) signals.push(packet.stale ? 'stale' : 'review');
-  if (fact.unshaped && item.status !== 'inbox' && active && !started) signals.push('unshaped');
+  if (fact.unshaped && item.status !== 'inbox' && active && !started && planApprovedForStatus)
+    signals.push('unshaped');
   if (pausedOn) signals.push('paused');
   if (
     holdingRuns.length &&
@@ -295,6 +299,12 @@ function localHeadline(
     Date.parse(fact.now) - Date.parse(staleRuns[0]!.last_signal_at) < 24 * 60 * 60_000
   )
     signals.push('quiet');
+  const request = planningRequestOf(item);
+  const freshUnclaimedRequest =
+    item.status === 'planning' &&
+    !!request &&
+    !request.picked_up_by &&
+    Date.parse(fact.now) - Date.parse(request.at) < 4 * 60 * 60_000;
   if (!active && !question && !packet && !hasWait && !fact.pause && item.status !== 'inbox') {
     if (
       tickets.every((ticket) => ticket.status === 'done') &&
@@ -302,11 +312,11 @@ function localHeadline(
     )
       signals.push('lastcheck');
     else if (
-      started ||
-      item.status === 'planning' ||
-      !!fact.stalled ||
-      (planningRequestOf(item) &&
-        Date.parse(fact.now) - Date.parse(planningRequestOf(item)!.at) >= 4 * 60 * 60_000)
+      !freshUnclaimedRequest &&
+      (started ||
+        item.status === 'planning' ||
+        !!fact.stalled ||
+        (request && Date.parse(fact.now) - Date.parse(request.at) >= 4 * 60 * 60_000))
     )
       signals.push('alone');
   }
@@ -315,20 +325,22 @@ function localHeadline(
       if (item.status === 'inbox') signals.push('idea');
       break;
     case 'requested':
-      if (!active && item.status === 'planning' && planningRequestOf(item)) signals.push('asked');
+      if (!active && freshUnclaimedRequest) signals.push('asked');
       break;
     case 'shaping':
-      if (active) signals.push('planning');
+      if (active && !fact.planningApproved) signals.push('planning');
       break;
     case 'breakdown':
     case 'verify':
-      if (active) signals.push('tickets');
+      if (active && ticketsStillBeingMade && planApprovedForStatus && !fact.unshaped)
+        signals.push('tickets');
       break;
     case 'awaiting_approval':
       if (question && approval) signals.push('approve');
       break;
     case 'approved':
-      if (active) signals.push('tickets');
+      if (active && ticketsStillBeingMade && planApprovedForStatus && !fact.unshaped)
+        signals.push('tickets');
       break;
     case 'owner_review':
       if (packet) signals.push(packet.stale ? 'stale' : 'review');
@@ -347,8 +359,8 @@ function localHeadline(
       break;
   }
   if (
-    item.status === 'progress' &&
     tickets.every((ticket) => ticket.status === 'done') &&
+    item.status === 'progress' &&
     state?.substatus === 'release_checks' &&
     state.pending_steps?.some((step) => step.kind === 'production_smoke') &&
     state.owner_step?.kind === 'owner_decision' &&
@@ -385,14 +397,10 @@ function localHeadline(
   )
     signals.push('building');
   if (item.status === 'ready') signals.push(item.status_pin === 'ready' ? 'hand' : 'ready');
-  if (item.status === 'planning' && active) signals.push('planning');
-  if (
-    item.status === 'planning' &&
-    !active &&
-    planningRequestOf(item) &&
-    Date.parse(fact.now) - Date.parse(planningRequestOf(item)!.at) < 4 * 60 * 60_000
-  )
-    signals.push('asked');
+  if (item.status === 'planning' && active && !fact.planningApproved) signals.push('planning');
+  if (item.status === 'planning' && active && fact.planningApproved && !fact.unshaped)
+    signals.push('tickets');
+  if (freshUnclaimedRequest && !active) signals.push('asked');
   if (item.status === 'inbox') signals.push('idea');
   const headline = classifyEpic({
     signals,
@@ -416,7 +424,7 @@ function localHeadline(
       ? itemPath(item.id)
       : headline.state === 'review' || headline.state === 'stale'
         ? `/review/${encodeURIComponent(packetItemId)}`
-        : headline.state === 'accepted'
+        : headline.state === 'accepted' && fact.projectBuildsDocket
           ? '/settings'
           : headline.state === 'failed'
             ? `${itemPath(item.id)}?tab=release`

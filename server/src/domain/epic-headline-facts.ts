@@ -8,9 +8,12 @@ import { epicRollups, rollupFor, stalledEpics } from './epic-rollup.js';
 import { midflightByEpic } from './midflight.js';
 import { BlockIndex, windowsOf, type ItemRow } from './model.js';
 import { projectPauses } from './project-pause.js';
+import { DOCKET_REPO } from './production-pending.js';
 import { releaseDetails } from './release.js';
 import { openPackets, type Scoped } from './views.js';
+import { workflowPageDb } from './workflow/engine.js';
 import { pageWorkflowStates } from './workflow/page-states.js';
+import { planningApprovalFacts, primePlanningApprovalPage } from './workflow/planning-approval.js';
 
 export interface QuestionFact {
   id: string;
@@ -102,6 +105,8 @@ export interface HeadlineFact {
   pause: ReturnType<typeof projectPauses> extends Map<string, infer T> ? T | undefined : never;
   now: string;
   projectName: string | null;
+  projectBuildsDocket: boolean;
+  planningApproved: boolean;
   runs: readonly RunFact[];
   staleAfterMs: number;
   canceledAt: string | null;
@@ -340,11 +345,21 @@ export function readHeadlineFacts(
       relatedByEpic.set(target, list);
     }
   }
-  const projectNames = new Map(
+  const projectFacts = new Map(
     (
-      db.sqlite.prepare('SELECT key, name FROM projects').all() as { key: string; name: string }[]
-    ).map((project) => [project.key, project.name] as const),
+      db.sqlite
+        .prepare(
+          'SELECT p.key, p.name, g.github_repo FROM projects p LEFT JOIN project_git g ON g.project_key = p.key',
+        )
+        .all() as { key: string; name: string; github_repo: string | null }[]
+    ).map((project) => [project.key, project] as const),
   );
+  // Only an active Planning epic needs approval to choose its headline.
+  // Prime the whole set with five fixed queries when one is present.
+  const planningIds = ids.filter((id) => items.get(id)?.status === 'planning' && active.has(id));
+  const planningIdSet = new Set(planningIds);
+  const approvalDb = planningIds.length ? workflowPageDb(db) : null;
+  if (approvalDb) primePlanningApprovalPage(approvalDb, planningIds);
   const canceled = new Map<string, { at: string; reason: string | null; actor_kind: string }>();
   const canceledIds = ids.filter((id) => items.get(id)?.status === 'canceled');
   for (const event of (canceledIds.length
@@ -373,8 +388,15 @@ export function readHeadlineFacts(
   // restores the 33-query reader bound after DKT-538 added the review check.
   const reviewSignals = db.sqlite
     .prepare(
-      `SELECT DISTINCT epic_id, 'accepted' AS kind
-       FROM release_promotions WHERE epic_id IN (SELECT value FROM json_each(?))
+      `SELECT DISTINCT p.item_id AS epic_id, 'accepted' AS kind
+       FROM review_decisions r JOIN packets p ON p.id = r.packet_id
+       WHERE p.item_id IN (SELECT value FROM json_each(?)) AND p.state = 'decided'
+         AND r.kind = 'approve'
+         AND p.round = (SELECT max(latest.round) FROM packets latest WHERE latest.item_id = p.item_id)
+         AND NOT EXISTS (
+           SELECT 1 FROM review_decisions unresolved
+           WHERE unresolved.packet_id = p.id AND unresolved.kind IN ('changes', 'defer')
+         )
        UNION ALL
        SELECT DISTINCT COALESCE(i.epic_id, i.id) AS epic_id, 'future' AS kind
        FROM hr_items h JOIN items i ON i.id = h.item_id
@@ -415,7 +437,13 @@ export function readHeadlineFacts(
       pause:
         existing?.pause === null ? undefined : (existing?.pause ?? pauses.get(item.project_key)),
       now,
-      projectName: projectNames.get(item.project_key) ?? null,
+      projectName: projectFacts.get(item.project_key)?.name ?? null,
+      projectBuildsDocket:
+        projectFacts.get(item.project_key)?.github_repo?.toLowerCase() === DOCKET_REPO,
+      planningApproved:
+        !!approvalDb &&
+        planningIdSet.has(id) &&
+        planningApprovalFacts(approvalDb, id).approval_current,
       runs: runsByEpic.get(id) ?? [],
       staleAfterMs: options.config.staleAfterMs,
       canceledAt: canceled.get(id)?.at ?? null,
