@@ -87,6 +87,7 @@ it('lists a Done Docket epic when only a child has a newer primary PR', () => {
   );
   addItem.run('DKT-100', 'Epic', 'Done epic', 'done', null, NOW, at, at);
   addItem.run('DKT-101', 'Implementation', 'New child', 'done', 'DKT-100', NOW, at, at);
+  d.sql.prepare('UPDATE items SET archived_at = ? WHERE id = ?').run(NOW, 'DKT-101');
   addItem.run('DKT-200', 'Epic', 'Open epic', 'progress', null, null, at, at);
   addItem.run(
     'DKT-201',
