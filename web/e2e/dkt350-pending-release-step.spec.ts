@@ -13,6 +13,7 @@ const pending = {
 
 test('pending production step fits Work and passes axe on item and Work in both themes', async ({
   page,
+  request,
 }) => {
   test.setTimeout(120_000);
   await unlock(page.context());
@@ -82,9 +83,14 @@ test('pending production step fits Work and passes axe on item and Work in both 
   await expect(page.getByRole('main')).toContainText('merged commit and deployed version');
   await expectAxeClean(page, 'pending release ticket');
   await page.goto('/work');
-  const epicCard = page.locator('[data-card="epics"] .epiccard').filter({ hasText: 'RCP-1' });
-  await expect(epicCard).toContainText('Waiting for: Production smoke');
-  await expect(epicCard).toHaveAttribute('title', /merged commit and deployed version/);
+  const epicCard = page.locator('a.epiccard[href="/items/RCP-1?tab=map"]');
+  const work = await request.get('/api/work?scope=RCP&level=epics&layout=board');
+  const body = await work.json();
+  const sentence = body.epics.find((epic: { id: string }) => epic.id === 'RCP-1')?.headline?.text;
+  expect(sentence).toBeTruthy();
+  await expect(epicCard.locator('[data-epic-sentence]')).toHaveText(sentence);
+  await expect(epicCard.locator('[data-epic-signal="waiting"]')).toHaveCount(0);
+  expect(await epicCard.getAttribute('title')).toContain(sentence);
   await expectAxeClean(page, 'pending release Work board');
   await epicCard.scrollIntoViewIfNeeded();
   const epicBounds = await epicCard.boundingBox();

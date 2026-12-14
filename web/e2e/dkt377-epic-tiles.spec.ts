@@ -11,27 +11,34 @@ test.beforeEach(async ({ page }) => {
 });
 
 for (const width of [1440, 1720]) {
-  test(`epic tiles have equal height and three unwrapped lines at ${width}px`, async ({ page }) => {
+  test(`epic titles and sentences fit the tiles at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 });
     await page.goto('/work');
-    const tiles = page.locator('[data-card="epics"] a.epiccard');
+    const tiles = page.locator('[data-card="epics"] a.epiccard:not(.work-loose-tile)');
     await expect(tiles.first()).toBeVisible();
     const geometry = await tiles.evaluateAll((nodes) =>
       nodes.map((node) => {
         const card = node as HTMLElement;
-        const lines = [...card.querySelectorAll<HTMLElement>('[data-epic-line]')];
+        const sentence = card.querySelector<HTMLElement>('[data-epic-sentence]');
         return {
           height: card.getBoundingClientRect().height,
-          lines: lines.length,
-          wrapped: lines.some((line) => line.scrollHeight > line.clientHeight + 1),
+          headline: !!sentence,
+          twoLines: sentence
+            ? sentence.getBoundingClientRect().height <=
+              Number.parseFloat(getComputedStyle(sentence).lineHeight) * 2 + 1
+            : false,
         };
       }),
     );
     expect(geometry.length).toBeGreaterThan(2);
     expect(
-      Math.max(...geometry.map((g) => g.height)) - Math.min(...geometry.map((g) => g.height)),
-    ).toBeLessThanOrEqual(1);
-    expect(geometry.every((g) => g.lines === 3 && !g.wrapped)).toBe(true);
+      geometry.every((g) => g.headline && g.twoLines),
+      JSON.stringify(geometry),
+    ).toBe(true);
+    expect(Math.max(...geometry.map((g) => g.height))).toBeLessThan(180);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+      width,
+    );
     await expectAxeClean(page, `Work compact epic tiles at ${width}px`);
   });
 }

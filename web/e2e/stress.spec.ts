@@ -10,6 +10,7 @@
  *   that step's dialog. An exact item Jira key still ranks first.
  */
 import type { Page } from '@playwright/test';
+import type { WorkResponse } from '@docket/shared';
 import { expect, expectAxeClean, test, unlock, useSeededContainer } from './fixtures';
 
 useSeededContainer();
@@ -41,15 +42,25 @@ test('an epic with no work tickets says so on the card and page', async ({ page 
   await inStress(page, '/work');
   const epics = page.locator('[data-card="epics"]');
   const empty = epics.locator('a.epiccard[href="/items/STR-1?tab=map"]');
-  await expect(empty).toContainText('No tickets · In progress');
+  await expect(empty.locator('[data-epic-line="progress"] > span').last()).toHaveText('No tickets');
   await expect(empty.locator('.pbar')).toHaveCount(0);
-  await expect(epics.locator('a.epiccard[href="/items/STR-6?tab=map"]')).toContainText(
-    'No tickets · Inbox',
+  const response = await page.request.get('/api/work?scope=STR&level=epics&layout=board');
+  expect(response.ok()).toBe(true);
+  const work = (await response.json()) as WorkResponse;
+  const headline = work.epics.find((epic) => epic.id === 'STR-1')?.headline;
+  expect(headline).toBeTruthy();
+  await expect(empty.locator('[data-epic-headline]')).toContainText(headline!.verdict_word);
+  await expect(empty.locator('[data-epic-sentence]')).toHaveText(headline!.text);
+  const inboxEmpty = epics
+    .getByRole('region', { name: 'Inbox' })
+    .locator('a.epiccard[href="/items/STR-6?tab=map"]');
+  await expect(inboxEmpty.locator('[data-epic-line="progress"] > span').last()).toHaveText(
+    'No tickets',
   );
   // An epic with tickets keeps its bar and count.
   const big = epics.locator('a.epiccard[href="/items/STR-3?tab=map"]');
   await expect(big.locator('.pbar')).toHaveCount(1);
-  await expect(big).toContainText(/\d+\/3\d · In progress/);
+  await expect(big.locator('[data-epic-line="progress"] > span').last()).toHaveText(/^\d+\/3\d$/);
   await expectAxeClean(page, 'Epics row with empty epics', { include: '[data-card="epics"]' });
 
   await page.goto('/items/STR-1?tab=details');
