@@ -789,7 +789,11 @@ export function Roadmap() {
                         {c.id}
                       </Link>
                       <span className="rm-title">{c.title}</span>
-                      <span className="rm-cand-state muted">Inbox · not on the roadmap</span>
+                      {c.headline && (
+                        <div className="rm-meta rm-cand-headline">
+                          <EpicHeadline size="row" layout="inline" headline={c.headline} />
+                        </div>
+                      )}
                       <Button
                         size="sm"
                         data-control="add"
