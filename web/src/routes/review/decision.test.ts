@@ -21,7 +21,8 @@ const d = (kinds: (string | undefined)[], extra: Partial<typeof EMPTY_DRAFT> = {
   Object.fromEntries(
     kinds.map((k, i) => [
       items[i]!.hr_item_id,
-      { ...EMPTY_DRAFT, ...extra, ...(k ? { kind: k as 'approve' } : {}) },
+      { ...EMPTY_DRAFT, ...extra, ...(k ? { kind: k as 'approve' } : {}),
+        ...(k === 'defer' ? { moveReason: 'Dedicated later pass' } : {}) },
     ]),
   );
 
@@ -52,8 +53,8 @@ describe('the primary button names the outcome (UI_SPEC §6.4)', () => {
     [[undefined, undefined], 'Decide every item first'],
     [['approve', undefined], 'Decide every item first'],
     [['approve', 'approve'], 'Approve and close ticket'],
-    [['approve', 'defer'], 'Close ticket (1 deferred)'],
-    [['defer', 'defer'], 'Close ticket (2 deferred)'],
+    [['approve', 'defer'], 'Close ticket (1 moved)'],
+    [['defer', 'defer'], 'Close ticket (2 moved)'],
     [['approve', 'changes'], 'Send back to codex'],
     [['defer', 'changes'], 'Send back to codex'],
   ])('%j → %s', (kinds, label) => {
@@ -85,12 +86,12 @@ describe('the callout says exactly what will happen', () => {
   });
   it('changes: back to In progress, and the next round', () => {
     expect(outcomeCallout(tally(items, d(['changes', 'defer'])), data)).toBe(
-      'Each finding becomes a checklist item or a bug. RCP-12 goes back to In progress and you’ll get a round 3 packet. Deferred items stay deferred.',
+      'Each finding becomes a checklist item or a bug. RCP-12 goes back to In progress and you’ll get a round 3 packet. Moved items stay in their named later work.',
     );
   });
-  it('deferred: closes, never as approved', () => {
+  it('moved: closes, never as approved', () => {
     expect(outcomeCallout(tally(items, d(['approve', 'defer'])), data)).toContain(
-      '1 item is recorded as deferred, not verified',
+      '1 item is recorded as not verified here and moved to later work',
     );
   });
   it('nothing until every item is decided', () => {
@@ -105,12 +106,12 @@ describe('verdicts sent to the API', () => {
   });
   it('shapes each verdict for its kind', () => {
     const drafts: Drafts = {
-      hr_a: { kind: 'changes', note: ' Too small ', into: 'bug', follow: 'ticket', keep: 'item' },
-      hr_b: { kind: 'defer', note: '', into: 'checklist', follow: 'none', keep: 'epic' },
+      hr_a: { ...EMPTY_DRAFT, kind: 'changes', note: ' Too small ', into: 'bug' },
+      hr_b: { ...EMPTY_DRAFT, kind: 'defer', moveReason: 'Dedicated pass', destinationMode: 'create' },
     };
     expect(verdictsOf(items, drafts)).toEqual([
       { hr_item_id: 'hr_a', kind: 'changes', note: 'Too small', into: 'bug' },
-      { hr_item_id: 'hr_b', kind: 'defer', follow: 'none' },
+      { hr_item_id: 'hr_b', kind: 'defer', move: { reason: 'Dedicated pass', destination: { create_ticket: true } } },
     ]);
     expect(verdictsOf(items, d(['approve', 'approve']))).toEqual([
       { hr_item_id: 'hr_a', kind: 'approve' },
@@ -149,7 +150,7 @@ describe('toasts and names', () => {
         tally(items, d(['approve', 'defer'])),
         'codex',
       ),
-    ).toBe('RCP-12 closed with 1 deferred. RCP-22 unblocked.');
+    ).toBe('RCP-12 closed with 1 moved to later work. RCP-22 unblocked.');
     expect(
       decidedMessage(
         { outcome: 'progress', unblocked: [], created: [{ id: 'RCP-30', kind: 'bug' }] },

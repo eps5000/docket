@@ -1646,8 +1646,10 @@ export function deferredOf(s: Scoped, includeExternalCounts = false): DeferredIn
       .prepare(
         `SELECT h.id, h.item_id, h.text, h.last_decision, h.follow_up_item_id, h.updated_at,
                 f.status AS follow_status,
+                t.destination_item_id, t.destination_hr_item_id, t.reason AS move_reason,
                 (SELECT count(*) FROM hr_items fh WHERE fh.item_id = f.id AND fh.state <> 'approved') AS follow_open
          FROM hr_items h LEFT JOIN items f ON f.id = h.follow_up_item_id
+         LEFT JOIN review_item_transfers t ON t.source_hr_item_id = h.id
          WHERE h.state = 'deferred'`,
       )
       .all() as {
@@ -1659,6 +1661,9 @@ export function deferredOf(s: Scoped, includeExternalCounts = false): DeferredIn
       updated_at: string;
       follow_status: Status | null;
       follow_open: number | null;
+      destination_item_id: string | null;
+      destination_hr_item_id: string | null;
+      move_reason: string | null;
     }[]
   ).filter((h) => includeExternalCounts || s.items.has(h.item_id));
   const counts = new Map<string, number>();
@@ -1687,6 +1692,9 @@ export function deferredOf(s: Scoped, includeExternalCounts = false): DeferredIn
         h.follow_up_item_id && h.follow_status
           ? { id: h.follow_up_item_id, status: h.follow_status }
           : null,
+      ...(h.destination_item_id && h.destination_hr_item_id && h.move_reason
+        ? { moved_to: { item_id: h.destination_item_id,
+          hr_item_id: h.destination_hr_item_id, reason: h.move_reason } } : {}),
     });
   }
   out.sort(

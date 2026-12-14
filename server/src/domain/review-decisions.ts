@@ -217,16 +217,67 @@ export function createReviewDecisionsService(deps: ServiceDeps): ReviewDecisions
     parent: ItemRow,
     h: HrRow,
     round: number,
+    reason: string,
   ): string {
     return createFromReview(w, j, parent, {
       type: 'Implementation',
       status: 'inbox',
       title: verifyTitle(h.text),
-      description: `Deferred in your human review of ${parent.id} (round ${round}): not verified yet.\n\n> ${h.text}`,
+      description: `Moved from the human review of ${parent.id} (round ${round}): not verified here.\n\nReason: ${reason}\n\n> ${h.text}`,
       fromReview: { item_id: parent.id, round, hr_item_id: h.id },
       carry: h.text,
       summary: (id) => `You created test ticket ${id} for a deferred review item of ${parent.id}`,
     });
+  }
+
+  function destinationForMove(
+    w: WriteContext,
+    j: Journal,
+    parent: ItemRow,
+    h: HrRow,
+    round: number,
+    move: { reason: string; destination: { create_ticket: true } | { item_id: string; covered_by_hr_item_id?: string } },
+    created: { id: string; kind: 'bug' | 'test_ticket' | 'implementation' }[],
+  ): { itemId: string; hrId: string } {
+    if ('create_ticket' in move.destination) {
+      const itemId = followUpTicket(w, j, parent, h, round, move.reason);
+      const carried = hrRows(w.db, itemId)[0];
+      if (!carried) throw new Error(`Moved item ${h.id} was not carried to ${itemId}`);
+      created.push({ id: itemId, kind: 'test_ticket' });
+      return { itemId, hrId: carried.id };
+    }
+    const target = requireItem(w.db, move.destination.item_id);
+    if (target.id === parent.id || target.project_key !== parent.project_key ||
+        target.type === 'Release')
+      throw new ToolError('validation', 'Choose another ticket or epic in the same project for this review item.');
+    if (target.status === 'canceled' || target.archived_at)
+      throw new ToolError('validation', `${target.id} is canceled or archived; choose active later work.`);
+    const existing = hrRows(w.db, target.id);
+    let hrId = move.destination.covered_by_hr_item_id;
+    if (hrId) {
+      if (!existing.some((row) => row.id === hrId))
+        throw new ToolError('validation', `${hrId} is not a review item on ${target.id}.`);
+    } else {
+      if (target.status === 'done')
+        throw new ToolError('validation', `${target.id} is Done; choose the review item that already covers this work or an open destination.`);
+      hrId = newId('hr', ms(w.now));
+      j.add(w.insert('hr_items', {
+        id: hrId, item_id: target.id,
+        position: existing.reduce((max, row) => Math.max(max, row.position), -1) + 1,
+        text: h.text, state: 'declared', added_by: 'owner', version: 1,
+      }));
+      j.event({ type: 'human_review.declared', summary: `You added review work from ${parent.id} to ${target.id}`,
+        item_id: target.id, project_key: target.project_key, data: { hr_item_id: hrId, from_review: h.id } });
+    }
+    if (!w.db.sqlite.prepare("SELECT 1 FROM links WHERE from_id = ? AND to_id = ? AND type = 'relates'")
+      .get(parent.id, target.id)) {
+      const linkId = newId('lnk', ms(w.now));
+      j.add(w.insert('links', { id: linkId, from_id: parent.id, to_id: target.id, type: 'relates', created_by: 'owner' }));
+      j.event({ type: 'link.added', summary: `${parent.id} relates to ${target.id}`,
+        item_id: parent.id, project_key: parent.project_key,
+        data: { link_id: linkId, from: parent.id, to: target.id, type: 'relates' } });
+    }
+    return { itemId: target.id, hrId: hrId! };
   }
 
   return {
@@ -300,6 +351,10 @@ export function createReviewDecisionsService(deps: ServiceDeps): ReviewDecisions
         );
       }
       for (const v of input.verdicts) {
+        if (v.kind === 'defer' && (!v.move || !v.move.reason.trim() || v.follow !== undefined))
+          throw new ToolError('validation',
+            'Reload this page to use Move to later work with a reason and a named ticket or epic.',
+            { details: { fields: { move: 'reason and destination required' } } });
         if (v.kind === 'changes' && !(v.note ?? '').trim()) {
           throw new ToolError(
             'validation',
@@ -343,6 +398,8 @@ export function createReviewDecisionsService(deps: ServiceDeps): ReviewDecisions
 
       for (const h of ready) {
         const v = byId.get(h.id)!;
+        if (v.kind === 'defer' && h.kind === 'release_accept')
+          throw new ToolError('validation', 'This release acceptance must pass before release and cannot move.');
         counts[v.kind] += 1;
         const note = v.note?.trim() || null;
         let resultRef: string | null = null;
@@ -394,10 +451,8 @@ export function createReviewDecisionsService(deps: ServiceDeps): ReviewDecisions
           }
         } else if (v.kind === 'defer') {
           state = 'deferred';
-          if (v.follow === 'ticket') {
-            resultRef = followUpTicket(w, j, item, h, packet.round);
-            created.push({ id: resultRef, kind: 'test_ticket' });
-          }
+          const destination = destinationForMove(w, j, item, h, packet.round, v.move!, created);
+          resultRef = destination.itemId;
         } else if (note) {
           const keep = v.keep ?? 'item';
           const decisionId = keep === 'item' ? null : newId('dec', ms(w.now));
@@ -414,11 +469,22 @@ export function createReviewDecisionsService(deps: ServiceDeps): ReviewDecisions
             kind: v.kind,
             note,
             into: v.kind === 'changes' ? (v.into ?? 'checklist') : null,
-            follow: v.kind === 'defer' ? (v.follow ?? 'none') : null,
+            follow: v.kind === 'defer' ? ('create_ticket' in v.move!.destination ? 'ticket' : 'none') : null,
             result_ref: resultRef,
             decided_at: w.now,
           }),
         );
+        if (v.kind === 'defer') {
+          const destinationHr = 'create_ticket' in v.move!.destination
+            ? hrRows(w.db, resultRef!)[0]!.id
+            : (v.move!.destination.covered_by_hr_item_id ?? hrRows(w.db, resultRef!).at(-1)!.id);
+          j.add(w.insert('review_item_transfers', {
+            id: newId('rtr', ms(w.now)), source_hr_item_id: h.id, source_item_id: item.id,
+            source_decision_id: reviewDecisionId, destination_item_id: resultRef!,
+            destination_hr_item_id: destinationHr, reason: v.move!.reason.trim(),
+            moved_by: 'owner', moved_at: w.now,
+          }));
+        }
         j.add(
           w.update('hr_items', h.id, {
             state,
@@ -676,7 +742,7 @@ export function createReviewDecisionsService(deps: ServiceDeps): ReviewDecisions
         const why =
           outcome === 'done'
             ? counts.defer
-              ? ` after your review (${plural(counts.defer, 'item')} deferred, not verified)`
+              ? ` after your review (${plural(counts.defer, 'item')} moved to later work, not verified here)`
               : ' after your review'
             : anyChanges
               ? ': sent back'
@@ -730,19 +796,27 @@ export function createReviewDecisionsService(deps: ServiceDeps): ReviewDecisions
           { details: { state: h.state } },
         );
       }
-      if (h.follow_up_item_id) {
-        throw new ToolError('conflict', `${h.id} already has test ticket ${h.follow_up_item_id}.`, {
-          current: { follow_up_item_id: h.follow_up_item_id },
-        });
-      }
+      if (!input.move?.reason?.trim() || !input.move.destination)
+        throw new ToolError('validation', 'Reload this page to move the review to named later work with a reason.');
+      if (h.kind === 'release_accept')
+        throw new ToolError('validation', 'This release acceptance must pass before release and cannot move.');
+      const prior = w.db.sqlite.prepare(
+        'SELECT id, destination_item_id FROM review_item_transfers WHERE source_hr_item_id = ?',
+      ).get(h.id) as { id: string; destination_item_id: string } | undefined;
+      if (prior && 'item_id' in input.move.destination &&
+        prior.destination_item_id === input.move.destination.item_id)
+        throw new ToolError('conflict', `${h.id} is already at ${prior.destination_item_id}; choose a new home.`);
+      if (!prior && h.follow_up_item_id)
+        throw new ToolError('conflict', `${h.id} already has named later work. Reload to see it.`);
+      if (parent.status === 'done' && !prior)
+        throw new ToolError('conflict', `${parent.id} is already Done; its old review remains historical.`);
       const last = parseLastDecision(h.last_decision);
       const round = last?.round ?? 0;
       const j = new Journal(w);
-      const id = followUpTicket(w, j, parent, h, round);
+      const destination = destinationForMove(w, j, parent, h, round, input.move, []);
       j.add(
         w.update('hr_items', h.id, {
-          follow_up_item_id: id,
-          last_decision: last ? { ...last, result_ref: id } : last,
+          follow_up_item_id: destination.itemId,
         }),
       );
       const decision = w.db.sqlite
@@ -751,18 +825,32 @@ export function createReviewDecisionsService(deps: ServiceDeps): ReviewDecisions
            WHERE rd.hr_item_id = ? AND rd.kind = 'defer' ORDER BY p.round DESC LIMIT 1`,
         )
         .get(h.id) as { id: string } | undefined;
-      if (decision) {
-        j.add(w.update('review_decisions', decision.id, { follow: 'ticket', result_ref: id }));
+      if (prior) {
+        j.add(w.update('review_item_transfers', prior.id, {
+          destination_item_id: destination.itemId,
+          destination_hr_item_id: destination.hrId,
+          reason: input.move.reason.trim(), moved_by: 'owner', moved_at: w.now,
+        }));
+      } else {
+        j.add(w.insert('review_item_transfers', {
+          id: newId('rtr', ms(w.now)), source_hr_item_id: h.id, source_item_id: parent.id,
+          source_decision_id: decision?.id ?? null,
+          destination_item_id: destination.itemId,
+          destination_hr_item_id: destination.hrId,
+          reason: input.move.reason.trim(), moved_by: 'owner', moved_at: w.now,
+        }));
       }
-      j.event({
+      const seq = j.event({
         type: 'human_review.updated',
-        summary: `You created test ticket ${id} for a deferred review item of ${parent.id}`,
+        summary: `You ${prior ? 'replaced the home of' : 'moved'} a deferred review item of ${parent.id} to ${destination.itemId}; it was not verified here`,
         item_id: parent.id,
         project_key: parent.project_key,
-        data: { hr_item_id: h.id, follow_up_item_id: id },
-        objects: [{ kind: 'item', id }],
+        data: { hr_item_id: h.id, destination_item_id: destination.itemId,
+          destination_hr_item_id: destination.hrId, reason: input.move.reason.trim() },
+        objects: [{ kind: 'item', id: destination.itemId }],
       });
-      return summaryOf({ db: w.db, windows: windows(), now: w.now }, id);
+      applyTransitions(w, [parent.id], { event_seq: seq }, w.now, deps.config);
+      return summaryOf({ db: w.db, windows: windows(), now: w.now }, destination.itemId);
     },
   };
 }

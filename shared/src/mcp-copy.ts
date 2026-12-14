@@ -90,7 +90,7 @@ export const TOOL_DESCRIPTIONS: Record<ToolName, string> = {
   declare_human_review:
     'Declare what the owner must verify by hand before the item can close, one plain instruction each, early. For one PR across an epic, declare on the epic. Details: docket-review-packet.',
   update_human_review:
-    "Edit or remove a human review item you declared. Items in an open packet are locked; owner-added and set-at-Ready items are the owner's: use move_to_check.",
+    "Edit/remove your review item, propose an agent check, or suggest a home for an earlier deferral (propose_later_work). Open packets and protected items are locked.",
   add_note:
     'Note an item. to: producer wakes epic chat; worker queues message. readiness: pass/gaps (epic tickets). scope: pass/fail with scope_reasons on mid-build ticket.',
   put_document:

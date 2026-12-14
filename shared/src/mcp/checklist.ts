@@ -166,14 +166,16 @@ export const updateHumanReviewInput = mutationInput({
   move_to_check: z
     .strictObject({ check: text(TEXT_LIMITS.step), reason: text(TEXT_LIMITS.step) })
     .optional(),
+  /** Suggest why and where an earlier bare deferral should be placed. Owner confirms. */
+  propose_later_work: z.strictObject({ reason: text(TEXT_LIMITS.step), destination_item_id: itemId }).optional(),
 }).superRefine((value, ctx) => {
-  const given = [value.text, value.remove, value.move_to_check].filter((v) => v !== undefined);
+  const given = [value.text, value.remove, value.move_to_check, value.propose_later_work].filter((v) => v !== undefined);
   if (given.length !== 1) {
     ctx.addIssue({
       code: 'custom',
       path: ['text'],
       message:
-        'Pass one of text (edit it), remove: true (remove it) or move_to_check (propose a check).',
+        'Pass one of text (edit it), remove: true (remove it), move_to_check (propose a check), or propose_later_work (suggest a home for an earlier deferral).',
     });
   }
 });

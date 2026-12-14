@@ -66,12 +66,12 @@ Call `submit_packet` with these fields:
 - **The owner sends it back:** it shows up as `resumable`. Claim it again, then call `get_review { id }`.
   - Each "changes" note is already a checklist step, or a new Bug (see `result_ref`).
   - Approved items stay approved.
-  - Leave deferred items alone unless you're doing cleanup.
+  - A moved item stays decided and unverified on this item. If an older bare deferral has no destination, suggest its reason and home with `update_human_review.propose_later_work`; the owner confirms it in the review section.
 - **Fix, then resubmit:**
   1. Fix and report the commits.
   2. Submit a new packet from the new commit.
   3. In `how`, point the owner at what changed since the last round.
-- **A commit after submitting** still gets `report_commit`. For a ticket or a code-only change, the owner may ask for a fresh packet. For an epic whose Build ticket closes after its open packet was sent, finish Build and call `submit_packet` again: Docket replaces that round automatically. Supply `hr_item_ids` only if deferred items should be reviewed again.
+- **A commit after submitting** still gets `report_commit`. For a ticket or a code-only change, the owner may ask for a fresh packet. For an epic whose Build ticket closes after its open packet was sent, finish Build and call `submit_packet` again: Docket replaces that round automatically. Moved review items remain decided and never hold the new round.
 
 ## Don't
 

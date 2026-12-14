@@ -57,6 +57,7 @@ import {
 } from './ready-acceptance.js';
 import { RecoveryReader } from './recovery-model.js';
 import { decidedPacketAwaitsMerge } from './review-merge.js';
+import { assertReviewDestinationCanClose } from './review-transfer-guard.js';
 import {
   BlockIndex,
   EVENT_COLUMNS,
@@ -1427,6 +1428,7 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
         }
       }
       if (to === 'canceled') {
+        assertReviewDestinationCanClose(w.db, item.id, 'cancel');
         // Decision 67: a Release goes only with its epic.
         assertReleaseStays(w.db, item, 'cancel');
         if (agent && !input.reason) {

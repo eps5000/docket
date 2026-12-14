@@ -420,6 +420,9 @@ type HumanReviewItem = { id: string; text: string; state: 'declared'|'ready'|'ap
   locked: boolean; version: number;
   last_decision: { kind: 'approve'|'changes'|'defer'; note: string|null; round: number; at: string; result_ref: string|null } | null;
   follow_up_item_id: string|null;
+  move_proposal?: { reason: string; destination_item_id: string; proposed_by: string };
+  moved_to?: { item_id: string; hr_item_id: string; reason: string };
+  moved_from?: { item_id: string; hr_item_id: string; reason: string }[];
   kind?: 'release_accept' };   // DKT-60 FR-108: a Release's accept item, which agents can't edit, remove or move
 type Run = { run_id: string; parent_run_id: string|null; client: string; label: string|null; is_lead: boolean;
   run_state: RunState; started_at: string; last_signal_at: string; lease_expires_at: string|null;
@@ -938,10 +941,11 @@ For a Bug, name the regression test in acceptance criteria and publish a matchin
 - **Output:** `{ human_review: HumanReviewItem[] }`.
 
 #### `update_human_review`
-**Description:** "Edit or remove a human review item you declared. Items in an open packet are locked; owner-added and set-at-Ready items are the owner's: use move_to_check."
-- **Input:** `id`, `hr_item_id`, `expected_version`, and one of `text?`, `remove?: true` or `move_to_check?: { check, reason }` (each ≤ 500; DKT-60, §5.17).
+**Description:** "Edit/remove your review item, propose an agent check, or suggest a home for an earlier deferral (propose_later_work). Open packets and protected items are locked."
+- **Input:** `id`, `hr_item_id`, `expected_version`, and one of `text?`, `remove?: true`, `move_to_check?: { check, reason }`, or `propose_later_work?: { reason, destination_item_id }` (reason ≤ 500; DKT-549).
 - **Output:** `{ human_review: HumanReviewItem[], review_move? }`. `review_move: { id, hr_item_id, state }` is the pending move `move_to_check` filed.
 - **`move_to_check`** (DKT-60 FR-107; §5.17): proposes moving the item to the agent check `check`, for the owner to approve on Needs you. Approval removes the item and adds the check as a pending agent check, as the owner, in one undoable write. Refused for a Release's accept item.
+- **`propose_later_work`** (DKT-549): on a historical deferred item with no destination, suggests why and an active same-project ticket or epic. It changes no verdict or close gate. The owner sees the proposal in the source review section and confirms or changes it with Move to later work; the resulting transfer links both review items and leaves the source unverified.
 - **Errors:** `forbidden` (owner-added or locked), `review_item_protected` (DKT-60 FR-106: set at Ready, owner-added, or a Release's accept item), `conflict`.
 
 ### 5.6 Evidence
@@ -980,7 +984,7 @@ For a Bug, name the regression test in acceptance criteria and publish a matchin
 **Description:** "Hand finished work to the owner for review once built, checked and every commit reported, with changed_files and branch. The owner must verify without asking you. No code: built_from_documents. Details: docket-review-packet."
 - **Input:**
   - `id`, `built_from_commit` (recorded with `report_commit` if not already) or `built_from_documents: [{ name, version }]` (DKT-60 FR-115, §5.17: document versions on the item, for a Design or Exploration ticket or a Release ticket or epic release whose epic changed no code), `estimate` (for example `"10 min"`);
-  - `hr_item_ids?` (defaults to every declared item; a deferred item is included only when its id is named, after Build has changed);
+  - `hr_item_ids?` (defaults to every declared item; a moved item stays decided and is never added automatically after Build changes);
   - `how: string[]` (1–15 steps). The first starts `Verify target:` and names a URL or `document <name> vN`; it cannot point to the production URL derived from server configuration. A Release ticket or epic release first step names the project's configured Workflow `Review environment`, its URL and candidate version. If that switch is unset, unreadable or explicitly `merge`, packet validation retains the legacy `docket-dev` name requirement. Names match as whole tokens with whitespace normalized, anywhere outside the URL. This packet compatibility fallback does not change the workflow engine's `merge` default for an unset switch;
   - `checked: [{ text, provenance, evidence }]`;
   - `gaps?: string[]`;
