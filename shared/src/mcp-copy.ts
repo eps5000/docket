@@ -103,7 +103,8 @@ export const TOOL_DESCRIPTIONS: Record<ToolName, string> = {
     'Hand finished work to the owner for review once built, checked and every commit reported, with changed_files and branch. The owner must verify without asking you. No code: built_from_documents. Details: docket-review-packet.',
   get_review:
     "Read the owner's review decisions, round by round. 'changes' notes became steps or Bugs (result_ref); approved items stay approved; deferred items aren't verified.",
-  ask_owner: 'Ask owner; read get_item; grant role=agent.',
+  ask_owner:
+    'Ask owner; read get_item. reach project/all needs rule; can_wait: ticket or later; gap: permission, role=agent.',
   ack_question_relay: 'Acknowledge a recorded coordinator relay without reading its answer.',
   record_question_relay_attempt:
     'Relay client: record an idempotent attempt before sending an answer pointer.',
@@ -182,7 +183,7 @@ export const TOOL_SUMMARIES: Record<ToolName, string> = {
   update_check: 'Check {check_id} {state} on {id}',
   declare_human_review: 'Human review on {id} · {count} total',
   update_human_review: 'Human review on {id} · {count} total',
-  add_note: 'Noted on {id} · {at}',
+  add_note: 'Noted on {id} · {at}{sent}',
   put_document: 'Stored {name} v{version_no} · {document_version_id} · {size} bytes',
   link_artifact: 'Linked {kind} {label} on {id}',
   report_commit: 'Recorded {sha} on {id}{pushed}{stale}',

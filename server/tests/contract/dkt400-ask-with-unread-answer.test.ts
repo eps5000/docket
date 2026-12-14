@@ -89,7 +89,7 @@ describe('ask_owner with an unread answer', () => {
       await h.call('ask_owner', { id: 'RCP-17', ...askForm('Which export format?') }, h.a),
       'validation',
     );
-    expect(withoutRun.message).toContain('ask its coordinator to retract it');
+    expect(withoutRun.message).toContain('have its coordinator withdraw it');
     const own = expectToolError(
       await h.call(
         'ask_owner',
@@ -130,8 +130,8 @@ describe('ask_owner with an unread answer', () => {
       ),
       'validation',
     );
-    expect(other.message).toContain('ask its coordinator to retract it');
-    expect(other.message).not.toContain('withdraw it with withdraw_decision');
+    expect(other.message).toContain('have its coordinator withdraw it');
+    expect(other.message).not.toContain(', or withdraw it with withdraw_decision');
   });
 
   it.each([false, true])(
@@ -190,12 +190,14 @@ describe('ask_owner with an unread answer', () => {
   it('delivers several unread answers to their agent oldest first in context and item', async () => {
     h = await startHarness({ env: { DOCKET_SEVERAL_QUESTIONS: 'on' } });
     const first = String(
-      expectOk(await h.call('ask_owner', { id: 'RCP-17', ...askForm('First choice?') })).structured
-        .question_id,
+      expectOk(
+        await h.call('ask_owner', { id: 'RCP-17', ...askForm('First choice?'), reach: 'ticket' }),
+      ).structured.question_id,
     );
     const second = String(
-      expectOk(await h.call('ask_owner', { id: 'RCP-17', ...askForm('Second choice?') })).structured
-        .question_id,
+      expectOk(
+        await h.call('ask_owner', { id: 'RCP-17', ...askForm('Second choice?'), reach: 'ticket' }),
+      ).structured.question_id,
     );
     await answer(first);
     await answer(second);
@@ -214,13 +216,23 @@ describe('ask_owner with an unread answer', () => {
   it('shows an older undelivered answer on the owner page after a newer answer was read', async () => {
     h = await startHarness();
     const first = String(
-      expectOk(await h.call('ask_owner', { id: 'RCP-17', ...askForm('First choice?') }, h.a))
-        .structured.question_id,
+      expectOk(
+        await h.call(
+          'ask_owner',
+          { id: 'RCP-17', ...askForm('First choice?'), reach: 'ticket' },
+          h.a,
+        ),
+      ).structured.question_id,
     );
     await answer(first);
     const second = String(
-      expectOk(await h.call('ask_owner', { id: 'RCP-17', ...askForm('Second choice?') }, h.b))
-        .structured.question_id,
+      expectOk(
+        await h.call(
+          'ask_owner',
+          { id: 'RCP-17', ...askForm('Second choice?'), reach: 'ticket' },
+          h.b,
+        ),
+      ).structured.question_id,
     );
     await answer(second);
     expectOk(await h.call('get_item', { id: 'RCP-17' }, h.b));
@@ -244,12 +256,21 @@ describe('ask_owner with an unread answer', () => {
     h = await startHarness({ env: { DOCKET_SEVERAL_QUESTIONS: 'on' } });
     const first = String(
       expectOk(
-        await h.call('ask_owner', { id: 'RCP-17', ...askForm('Which layout should we use?') }),
+        await h.call('ask_owner', {
+          id: 'RCP-17',
+          ...askForm('Which layout should we use?'),
+          reach: 'ticket',
+        }),
       ).structured.question_id,
     );
     const second = String(
-      expectOk(await h.call('ask_owner', { id: 'RCP-17', ...askForm('Which export format?') }))
-        .structured.question_id,
+      expectOk(
+        await h.call('ask_owner', {
+          id: 'RCP-17',
+          ...askForm('Which export format?'),
+          reach: 'ticket',
+        }),
+      ).structured.question_id,
     );
     await answer(second);
     const response = await h.server.request('/api/items/RCP-17');

@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs';
 import { isAbsolute, resolve } from 'node:path';
 import { createWorktree, execGit, RepositoryError } from '../worktree.mjs';
 import { startAgent } from '../acp-client.mjs';
@@ -34,8 +35,10 @@ export function workerPermission(params, cwd, worktree) {
  * A machine adapter has only prepare({dispatch,workspace,machine}) -> cwd,
  * openBridge({dispatch,machine,worktree,runHome}) ->
  *   {mcpServer,sessionId,call,close,ready?},
- * start({agentConfig,cwd,dispatch,workspace,machine,onUpdate,permissionPolicy}) -> ACP agent,
- * and teardown({agent,bridge,dispatch,workspace,machine,cwd,reason}).
+ * start({agentConfig,cwd,dispatch,workspace,machine,onUpdate,permissionPolicy}) -> ACP agent;
+ *   a machine that checks the paths itself asks permissionPolicy(params,cwd,{pathsChecked:true}) too,
+ * teardown({agent,bridge,dispatch,workspace,machine,cwd,reason}), and optionally
+ * cleanup({dispatch,workspace,machine}) -> 'removed' | 'kept' | 'none' for a requested worker's folder.
  * The dispatch loop owns Docket state and timing;
  * later SSH/box/credential adapters change placement without changing it.
  */
@@ -54,6 +57,7 @@ export function createMachines(config) {
           scope: 'worker',
           item_id: dispatch.item_id,
           project_key: dispatch.project_key,
+          requested: dispatch.requested_by === 'producer',
         });
         return {
           mcpServer: bridge.mcpServer,
@@ -72,6 +76,19 @@ export function createMachines(config) {
         }
         if (!safeBase.test(workspace.base_ref) || workspace.base_ref.includes('..'))
           throw new Error('Worker base ref is invalid');
+        const source = {
+          item_id: dispatch.item_id,
+          project_key: dispatch.project_key,
+          repository: workspace.repository,
+          main_branch: workspace.base_ref.slice(7),
+          scope: 'worker',
+        };
+        // DKT-531: detached at its commit, in a folder of its own, so the ticket's branch stays free.
+        if (dispatch.requested_by === 'producer') {
+          if (workspace.commit && !/^[a-f0-9]{40}$/.test(workspace.commit))
+            throw new Error('Worker commit is invalid');
+          return checkedClone({ ...source, folder: dispatch.id, commit: workspace.commit });
+        }
         const hint = workspace.branch_hint;
         const branch = hint?.replace('<owner>', config.workerBranchOwner || '');
         if (
@@ -82,13 +99,7 @@ export function createMachines(config) {
           branch.endsWith('.')
         )
           throw new Error('Worker branch hint is invalid or needs workerBranchOwner');
-        const cwd = await checkedClone({
-          item_id: dispatch.item_id,
-          project_key: dispatch.project_key,
-          repository: workspace.repository,
-          main_branch: workspace.base_ref.slice(7),
-          scope: 'worker',
-        });
+        const cwd = await checkedClone(source);
         const repoReason = `Worker could not get ${workspace.repository}. Check Git access on this PC and the project's repository setting.`;
         const accessGit = async (...args) => {
           try {
@@ -138,7 +149,7 @@ export function createMachines(config) {
           }
           return cwd;
         } catch (error) {
-          if (error instanceof RepositoryError && error.message === repoReason) throw error;
+          if (error instanceof RepositoryError) throw error;
           const open = /already used by worktree|already checked out at/i.test(
             error.gitStderr || '',
           );
@@ -154,6 +165,21 @@ export function createMachines(config) {
       },
       async teardown({ agent }) {
         await agent?.close();
+      },
+      /** Never with force, and only the folder that prepare made for this very dispatch. */
+      async cleanup({ dispatch, workspace }) {
+        if (dispatch.requested_by !== 'producer') return 'kept';
+        const cwd = resolve(config.workersFolder, dispatch.id);
+        if (!existsSync(cwd)) return 'none';
+        const known = ['--not', '--remotes', ...(workspace.commit ? [workspace.commit] : [])];
+        if (
+          (await git(cwd, 'status', '--porcelain')) ||
+          (await git(cwd, 'rev-list', '--count', 'HEAD', ...known)) !== '0'
+        )
+          return 'kept';
+        const clone = await git(cwd, 'rev-parse', '--path-format=absolute', '--git-common-dir');
+        await (config.gitCommand || execGit)(clone, ['worktree', 'remove', cwd], 300_000);
+        return 'removed';
       },
     },
     ssh: createSshAdapter(config),

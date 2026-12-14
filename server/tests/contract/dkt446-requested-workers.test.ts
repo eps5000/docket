@@ -280,41 +280,18 @@ describe('DKT-446 producer requested workers', () => {
     expect(rows(db)[1]?.state).toBe('ended');
   });
 
-  it('does not offer producer-requested dispatches to a runner before run adoption exists', async () => {
+  it('shows an offered request like any queued worker', async () => {
     const { db, parent } = await setup();
     expectOk(
       await h!.call('start_run', { id: 'RCP-1', parent_run_id: parent, dispatch: 'verifier' }),
     );
-    const read = {
-      db,
-      actor: { kind: 'owner' as const, client: null, label: null },
-      now: h!.server.clock.now().toISOString(),
-    };
-    expect(dispatchesService.wait(read).dispatch).toBeNull();
-    expect(readWorkers(db, h!.server.runtime.config, read.now, 'RCP').waiting).toContainEqual(
-      expect.objectContaining({
-        item_id: 'RCP-1',
-        reason: "Waiting: this runner can't start requested workers yet",
-      }),
+    const now = h!.server.clock.now().toISOString();
+    expect(readWorkers(db, h!.server.runtime.config, now, 'RCP').waiting).toContainEqual(
+      expect.objectContaining({ item_id: 'RCP-1', reason: 'Queued for This PC' }),
     );
-    db.sqlite
-      .prepare("UPDATE dispatches SET reason = 'Custom hold' WHERE requested_by = 'producer'")
-      .run();
-    expect(readWorkers(db, h!.server.runtime.config, read.now, 'RCP').waiting).toContainEqual(
-      expect.objectContaining({ item_id: 'RCP-1', reason: 'Custom hold' }),
-    );
-    const dispatchId = db.sqlite
-      .prepare("SELECT id FROM dispatches WHERE item_id = 'RCP-1'")
-      .get() as { id: string };
-    expect(() =>
-      h!.server.runtime.write.run(
-        { actor: read.actor, operation: 'test.claim-requested-dispatch', args: {} },
-        (w) => dispatchesService.claim(w, dispatchId.id, 'runner', 'request', 'host-secret'),
-      ),
-    ).toThrow(/DKT-531/);
   });
 
-  it('groups an epic worker under its epic, leaves withheld slots free and applies the hold', async () => {
+  it('groups an epic worker under its epic, takes a slot and applies the hold', async () => {
     const { db, parent } = await setup();
     const first = expectOk(
       await h!.call('start_run', {
@@ -328,29 +305,27 @@ describe('DKT-446 producer requested workers', () => {
     expect(view.groups.find((g) => g.epic_id === 'RCP-1')?.rows).toContainEqual(
       expect.objectContaining({ role: 'verifier', run_id: first }),
     );
+    const refused = async (role: string) => {
+      const out = await h!.call('start_run', {
+        id: 'RCP-1',
+        parent_run_id: parent,
+        dispatch: role,
+      });
+      expect(out.content[0]).toMatchObject({ text: expect.stringContaining('free slot') });
+    };
     h!.server.runtime.config.epicRunCap = 1;
-    const epicCap = await h!.call('start_run', {
-      id: 'RCP-1',
-      parent_run_id: parent,
-      dispatch: 'planner',
-    });
-    expectOk(epicCap);
+    await refused('planner');
     h!.server.runtime.config.epicRunCap = 4;
     db.sqlite
       .prepare("UPDATE worker_settings SET total_workers = 1 WHERE project_key = 'RCP'")
       .run();
-    const cap = await h!.call('start_run', {
-      id: 'RCP-1',
-      parent_run_id: parent,
-      dispatch: 'investigator',
-    });
-    expectOk(cap);
+    await refused('investigator');
     db.sqlite
       .prepare("UPDATE worker_settings SET total_workers = NULL WHERE project_key = 'RCP'")
       .run();
     db.sqlite.prepare("INSERT INTO worker_epic_holds (item_id,held) VALUES ('RCP-1',1)").run();
     const read = { db, actor: { kind: 'owner' as const, client: null, label: null }, now };
-    expect(dispatchesService.wait(read).dispatch).toBeNull();
+    expect(dispatchesService.wait(read, true).dispatch).toBeNull();
   });
 
   it('names an already open requested dispatch instead of a slot shortage', async () => {

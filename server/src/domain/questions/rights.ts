@@ -1,11 +1,11 @@
 /**
  * Who may read an answer and who may withdraw a question (DKT-306).
  * DKT-665 moved the rules here. After a takeover the answer goes to the run that
- * took over while it is live, else to the item's current lead (DKT-550);
- * DKT-565 changes who may withdraw.
+ * took over while it is live, else to the item's current lead (DKT-550). Once
+ * the asking run has ended, that lead may also withdraw its question (DKT-565).
  */
 import { createHash } from 'node:crypto';
-import { ToolError } from '@docket/shared';
+import { ToolError, type QuestionKind } from '@docket/shared';
 import type { Db } from '../../db/client.js';
 import type { LiveQuestionSession, ReadContext, ServiceDeps } from '../contracts.js';
 import {
@@ -20,7 +20,7 @@ import {
 } from '../model.js';
 import { namesCoordinator, projectCoordinators } from '../run-activity.js';
 import type { Actor } from '../write.js';
-import type { StoredQuestion } from './state.js';
+import { kindOf, type StoredQuestion } from './state.js';
 
 /** The agent that calls. Its client, label and session are in the context's `actor`. */
 export interface QuestionCaller {
@@ -52,6 +52,35 @@ export function mayRead(
   );
 }
 
+/**
+ * Who asks each kind of question. An agent that takes over decides only about
+ * what an agent asked; Docket's own questions stay with the owner.
+ */
+const ASKED_BY = {
+  plain: 'agent',
+  rule: 'agent',
+  permission: 'agent',
+  outcomes: 'agent',
+  approval: 'agent',
+  scope: 'docket',
+  known_gaps: 'docket',
+} as const satisfies Record<QuestionKind, 'agent' | 'docket'>;
+export const askedBy = (kind: QuestionKind): 'agent' | 'docket' => ASKED_BY[kind];
+
+/** The caller is the item's current lead: its run, its client and its session. */
+function leadsItem(r: ReadContext, itemId: string): boolean {
+  const lead = activeLead(r.db, itemId);
+  return (
+    !!lead &&
+    !leaseExpired(lead, r.now) &&
+    r.actor.kind === 'agent' &&
+    r.actor.run_id === lead.id &&
+    r.actor.client === lead.client &&
+    !!lead.session_id &&
+    r.actor.session_id === lead.session_id
+  );
+}
+
 /** In what role the caller may withdraw `q` or close its answer, if any. */
 function withdrawalRights(r: ReadContext, caller: QuestionCaller, q: StoredQuestion) {
   const closingAnswered = q.answered_at !== null;
@@ -65,6 +94,14 @@ function withdrawalRights(r: ReadContext, caller: QuestionCaller, q: StoredQuest
     !!run &&
     r.actor.run_id === run.id &&
     r.actor.client === run.client;
+  // The stored state says whether the asking run has ended. One that is parked,
+  // silent or past its lease hasn't, until a claim, a takeover or the sweep ends it.
+  const successor =
+    !closingAnswered &&
+    !!run &&
+    !isRunOpen(run.state) &&
+    askedBy(kindOf(q)) === 'agent' &&
+    leadsItem(r, q.item_id);
   const name = caller.coordinator;
   const coordinator =
     r.actor.kind === 'agent' &&
@@ -72,7 +109,7 @@ function withdrawalRights(r: ReadContext, caller: QuestionCaller, q: StoredQuest
     (run
       ? namesCoordinator(r.db, requireItem(r.db, q.item_id).project_key, run, name)
       : projectCoordinators(r.db, requireItem(r.db, q.item_id).project_key).includes(name));
-  return { asker, coordinator, ownerDismiss };
+  return { asker, successor, coordinator, ownerDismiss };
 }
 
 export function mayWithdraw(
@@ -81,8 +118,8 @@ export function mayWithdraw(
   caller: QuestionCaller,
   question: StoredQuestion,
 ): boolean {
-  const { asker, coordinator, ownerDismiss } = withdrawalRights(r, caller, question);
-  return asker || coordinator || ownerDismiss;
+  const { asker, successor, coordinator, ownerDismiss } = withdrawalRights(r, caller, question);
+  return asker || successor || coordinator || ownerDismiss;
 }
 
 /** Who withdrew it, for its history. Only for a caller that `mayWithdraw`. */
@@ -91,9 +128,9 @@ export function withdrawnBy(
   caller: QuestionCaller,
   question: StoredQuestion,
 ): string {
-  const { asker, ownerDismiss } = withdrawalRights(r, caller, question);
-  const name = caller.coordinator;
-  return ownerDismiss ? 'owner' : asker ? callerName(r.db, r.actor) : `${name!} (coordinator)`;
+  const { asker, successor, ownerDismiss } = withdrawalRights(r, caller, question);
+  if (ownerDismiss) return 'owner';
+  return asker || successor ? callerName(r.db, r.actor) : `${caller.coordinator!} (coordinator)`;
 }
 
 export const successorHandle = (questionId: string, sessionId: string) =>

@@ -1804,7 +1804,14 @@ const RENDERERS: { [N in ToolName]: Renderer<N> } = {
   update_human_review: (r, a) =>
     s('update_human_review', { id: str(a.id), count: r.human_review.length }),
   add_note: (r, a, now) =>
-    s('add_note', { id: r.event.item_id ?? str(a.id), at: formatTime(r.event.at, now) }),
+    s('add_note', {
+      id: r.event.item_id ?? str(a.id),
+      at: formatTime(r.event.at, now),
+      sent:
+        r.event.summary.startsWith('sent to ') && a.to === 'worker'
+          ? `${SEP}${r.event.summary}`
+          : '',
+    }),
   put_document: (r, a) => s('put_document', { ...r, name: str(a.name) ?? r.document_id }),
   link_artifact: (r, a) =>
     s('link_artifact', { kind: r.artifact.kind, label: r.artifact.label, id: str(a.id) }),

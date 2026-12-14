@@ -2,6 +2,7 @@ import { isAbsolute, join, parse, relative, resolve, sep } from 'node:path';
 import { lstatSync, realpathSync } from 'node:fs';
 
 const readKinds = new Set(['read', 'search', 'think']);
+const changeKinds = new Set(['edit', 'delete', 'move']);
 const permittedKinds = new Set([
   'read',
   'search',
@@ -49,6 +50,13 @@ export function allowsPermission(access, params, cwd) {
   if (call.locations.some(({ path }) => !inside(path, cwd))) return false;
   if (access === 'full') return true;
   return readKinds.has(call.kind);
+}
+
+/** What a worker may do on any machine: all, all but change files ('check'), or only read. */
+export function allowsKind(access, params) {
+  const kind = params?.toolCall?.kind;
+  if (access === 'read') return readKinds.has(kind);
+  return permittedKinds.has(kind) && !(access === 'check' && changeKinds.has(kind));
 }
 
 export function readOnlyMode(modes) {

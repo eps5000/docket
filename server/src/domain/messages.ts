@@ -17,7 +17,8 @@
  *   stays `needs_input` until the agent reads the answer.
  *
  * Decision 48 (B61): `withdraw` retracts an unanswered question, for the run
- * that asked it, its recorded coordinator or a registered one. It needs a plain
+ * that asked it, its recorded coordinator or a registered one, and, once that
+ * run has ended, for the item's current lead (DKT-565). It needs a plain
  * reason, leaves Needs you at once and stays in the item's history. A withdrawn
  * question is never open and is never delivered: `read_by_agent_at` applies only
  * to answers, as before.
@@ -55,6 +56,7 @@ import {
 } from './questions/rights.js';
 import { acceptQuestion, grantVersions, holdsPermission, replaced } from './questions/rules.js';
 import type { StoredQuestion } from './questions/state.js';
+import { storeQuestion } from './questions/store.js';
 import { withdrawQuestion } from './questions/withdraw.js';
 import { preparePlanningForm, recordPlanningQuestion } from './workflow/planning-approval.js';
 import { openPendingScopeQuestion, scopeWithdrawalForm } from './workflow/scope.js';
@@ -182,6 +184,9 @@ export function createMessagesService(deps: ServiceDeps): MessagesService {
       const lead = !named && w.actor.kind === 'agent' ? activeLead(w.db, item.id) : undefined;
       const askingRun = named ?? lead;
       const askingSessionId = w.actor.kind === 'agent' ? w.actor.session_id : null;
+      // Only a permission question has a gap. The old plain form is ignored here, so
+      // nothing after this can take it for one (DKT-647).
+      const gap = input.gap?.kind === 'action' ? input.gap : undefined;
       const planningForm = input.form
         ? preparePlanningForm(w, deps.config.paths.docs, item.id, input.form)
         : undefined;
@@ -217,13 +222,13 @@ export function createMessagesService(deps: ServiceDeps): MessagesService {
       if (proposedGrant) {
         const proposed = proposedGrant;
         if (
-          input.gap.kind !== 'action' ||
+          !gap ||
           !input.options.some((option) => option.label === proposed.approve_option) ||
           proposed.grant.project !== item.project_key ||
-          proposed.grant.operation !== input.gap.operation ||
-          proposed.grant.target !== input.gap.target ||
-          proposed.grant.environment !== input.gap.environment ||
-          proposed.grant.role !== input.gap.role ||
+          proposed.grant.operation !== gap.operation ||
+          proposed.grant.target !== gap.target ||
+          proposed.grant.environment !== gap.environment ||
+          proposed.grant.role !== gap.role ||
           proposed.grant.scope.kind !== 'item' ||
           proposed.grant.scope.id !== item.id ||
           proposed.grant.descendants.length !== 0 ||
@@ -238,15 +243,15 @@ export function createMessagesService(deps: ServiceDeps): MessagesService {
           );
         }
       }
-      if (input.gap.kind === 'action') {
+      if (gap) {
         const evaluated = evaluateGrant(
           { db: w.db, actor: w.actor, now: w.now },
           {
             item_id: item.id,
-            operation: input.gap.operation,
-            target: input.gap.target,
-            environment: input.gap.environment,
-            role: input.gap.role,
+            operation: gap.operation,
+            target: gap.target,
+            environment: gap.environment,
+            role: gap.role,
           },
         );
         if (evaluated.kind === 'covered') {
@@ -264,7 +269,7 @@ export function createMessagesService(deps: ServiceDeps): MessagesService {
             `Cannot ask for approval while authority is unknown: ${evaluated.reason}`,
           );
         }
-        if (input.gap.uncovered_field !== evaluated.field) {
+        if (gap.uncovered_field !== evaluated.field) {
           throw new ToolError(
             'validation',
             `Current uncovered field is ${evaluated.field}; refresh the grant evaluation.`,
@@ -273,7 +278,7 @@ export function createMessagesService(deps: ServiceDeps): MessagesService {
       }
       const accepted = acceptQuestion(w, deps, {
         item,
-        ask: { ...input, form: planningForm, proposed_grant: proposedGrant },
+        ask: { ...input, gap, form: planningForm, proposed_grant: proposedGrant },
         by: { run: askingRun ?? null },
       });
       if (accepted.kind === 'existing') return { question_id: accepted.question.id };
@@ -296,7 +301,7 @@ export function createMessagesService(deps: ServiceDeps): MessagesService {
       const boundRunId = askingRun?.id ?? null;
       const id = newId('q', ms(w.now));
       const who = callerName(w.db, w.actor);
-      const form: QuestionForm & { gap: typeof input.gap; grant_versions: string[] | null } = {
+      const form: QuestionForm & { grant_versions: string[] | null } = {
         context: input.context,
         why_it_matters: input.why_it_matters,
         options: input.options.map(({ label, description, consequences, recommended }) => ({
@@ -307,12 +312,12 @@ export function createMessagesService(deps: ServiceDeps): MessagesService {
         })),
         recommendation_reason: input.recommendation_reason,
         details: input.details ?? null,
-        gap: input.gap,
+        ...(gap ? { gap } : {}),
         ...(proposedGrant ? { proposed_grant: proposedGrant } : {}),
-        grant_versions: grantVersions(w, item.id, input.gap),
+        grant_versions: grantVersions(w, item.id, gap),
         ...(planningForm ? { form: planningForm } : {}),
       };
-      const questionInverse = w.insert('questions', {
+      const questionInverse = storeQuestion(w, 'agent', {
         id,
         item_id: item.id,
         run_id: boundRunId,
@@ -424,7 +429,7 @@ export function createMessagesService(deps: ServiceDeps): MessagesService {
           'forbidden',
           closingAnswered
             ? 'Only the owner or a named coordinator can close an answered question with no lead.'
-            : 'Only the run that asked this question or its coordinator can withdraw an active question. The owner can dismiss a question after its run ends.',
+            : 'Only the run that asked this question or its coordinator can withdraw an active question. After that run ends, the owner can dismiss it, and so can the item’s current lead unless Docket itself asked it.',
           { details: { question_id: q.id } },
         );
       }
