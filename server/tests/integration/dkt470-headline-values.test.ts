@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { EpicRollup, EpicRollupRow } from '@docket/shared';
 import { readHeadlineFacts } from '../../src/domain/epic-headline-facts.js';
+import { RULE_GROUPS } from '../../src/domain/epic-headline.js';
 import { epicHeadlines } from '../../src/domain/epic-headline-read.js';
 import { addProject, declareNone, forceStatus, startDomain, type Domain } from '../us1-helpers.js';
 
@@ -292,6 +293,18 @@ describe('DKT-538 record-specific headline values', () => {
       s.runs.claim(w, { id, agent_label: 'fixture-planner' }),
     );
     expect(headline(id).state).toBe('unshaped');
+  });
+
+  it('stops saying tickets are being made when the epic enters Build', () => {
+    const id = epic('Planning ended');
+    forceStatus(d, id, 'planning');
+    d.write(d.agent('codex', { label: 'fixture-planner' }), (w, s) =>
+      s.runs.claim(w, { id, agent_label: 'fixture-planner' }),
+    );
+    approvePlanningSet(id, 'build_started');
+    expect(headline(id).state).toBe('tickets');
+    forceStatus(d, id, 'progress');
+    expect(headline(id).state).not.toBe('tickets');
   });
 
   it('uses the workflow release phase after an approved review', () => {
@@ -1052,5 +1065,291 @@ describe('DKT-538 record-specific headline values', () => {
       headline(upstream).text,
     );
     expect(detail.epic_waits?.every((wait) => !!wait.reason)).toBe(true);
+  });
+});
+
+// This table exercises the reader's record paths, never classifyEpic's signal input.
+// The three exceptions are deliberate: a new rule group member without a record case fails.
+const recordExceptions = {
+  pick: 'Only the epic page can decide it because only the successor check sees live sessions.',
+  probs: 'The server keeps the sentence building and shows problems in header counts.',
+  later: 'The server keeps the sentence building and shows later steps in header counts.',
+} as const;
+
+function holdEpic(id: string, suffix: string): string {
+  return d.write(d.agent('codex', { label: `fixture-${suffix}` }), (w, s) =>
+    s.runs.claim(w, { id, agent_label: `fixture-${suffix}` }),
+  ).run_id;
+}
+
+function askEpic(id: string, suffix: string, text = 'Which route?', form?: object): string {
+  const now = d.clock.now().toISOString();
+  const question = `q_table_${suffix}`;
+  d.sql
+    .prepare(
+      'INSERT INTO questions (id,item_id,text,asked_by,form,created_at,updated_at) VALUES (?,?,?,?,?,?,?)',
+    )
+    .run(question, id, text, 'fixture', form ? JSON.stringify(form) : null, now, now);
+  return question;
+}
+
+function promotionRecord(id: string, suffix: string, state: 'running' | 'failed'): void {
+  const decision = approvedReview(id, suffix);
+  const now = d.clock.now().toISOString();
+  d.sql
+    .prepare(
+      'INSERT INTO release_promotions (id,epic_id,project_key,accept_decision_id,state,created_at,updated_at) VALUES (?,?,?,?,?,?,?)',
+    )
+    .run(`pro_${suffix}`, id, 'AC', decision, state, now, now);
+}
+
+function recordScenario(state: (typeof RULE_GROUPS)[number][number]): string {
+  const id = epic(`Record case ${state}`);
+  const now = d.clock.now().toISOString();
+  switch (state) {
+    case 'done':
+    case 'canceled':
+      forceStatus(d, id, state);
+      return id;
+    case 'projpause':
+      d.sql
+        .prepare(
+          "INSERT INTO decision_records (id,project_key,scope_kind,title,decision_md,authority,author,status,pauses_project,created_at,updated_at) VALUES ('dec_table_pause','AC','project','Pause','Wait','owner','owner','active',1,?,?)",
+        )
+        .run(now, now);
+      return id;
+    case 'many':
+      packet(id, 'table_many');
+      askEpic(id, 'many');
+      return id;
+    case 'approve':
+      askEpic(id, 'approve', 'Approve this plan?', { form: { kind: 'approve_planning_set' } });
+      return id;
+    case 'planq':
+      askEpic(id, 'planq');
+      return id;
+    case 'gaps':
+      d.sql
+        .prepare('UPDATE items SET known_gaps = ? WHERE id = ?')
+        .run(
+          JSON.stringify({ gaps: [{ gap: 'Choose a source', settled: null }], approved: null }),
+          id,
+        );
+      return id;
+    case 'tq':
+      askEpic(ticket(id), 'tq');
+      return id;
+    case 'review':
+      packet(id, 'table_review');
+      return id;
+    case 'stale':
+      packet(id, 'table_stale');
+      d.sql
+        .prepare('UPDATE packets SET criteria_changed_at = ? WHERE id = ?')
+        .run(now, 'pkt_table_stale');
+      return id;
+    case 'accepted':
+      forceStatus(d, ticket(id), 'done');
+      forceStatus(d, id, 'progress');
+      return id;
+    case 'goahead':
+      forceStatus(d, ticket(id), 'done');
+      releaseQuestion(id, 'table_goahead');
+      return id;
+    case 'gf215': {
+      const upstream = epic('Record blocker with question');
+      askEpic(upstream, 'gf215');
+      link(upstream, id, 'table_gf215');
+      return id;
+    }
+    case 'failed':
+    case 'golive':
+      forceStatus(d, ticket(id), 'done');
+      holdEpic(id, state);
+      forceStatus(d, id, 'progress');
+      promotionRecord(id, `table_${state}`, state === 'failed' ? 'failed' : 'running');
+      return id;
+    case 'cancelled': {
+      const upstream = epic('Record canceled blocker');
+      forceStatus(d, upstream, 'canceled');
+      link(upstream, id, 'table_cancelled');
+      return id;
+    }
+    case 'loop': {
+      const upstream = epic('Record loop blocker');
+      link(upstream, id, 'table_loop_one');
+      link(id, upstream, 'table_loop_two');
+      return id;
+    }
+    case 'nobody': {
+      const upstream = epic('Record abandoned blocker');
+      forceStatus(d, ticket(upstream), 'progress');
+      forceStatus(d, upstream, 'progress');
+      link(upstream, id, 'table_nobody');
+      return id;
+    }
+    case 'quiet': {
+      const child = ticket(id);
+      forceStatus(d, id, 'progress');
+      const run = d.write(d.agent('codex', { label: 'fixture-quiet' }), (w, s) =>
+        s.runs.claim(w, { id: child, agent_label: 'fixture-quiet' }),
+      ).run_id;
+      const old = new Date(d.clock.now().getTime() - 60 * 60_000).toISOString();
+      d.sql
+        .prepare(
+          "UPDATE runs SET state = 'interrupted', last_signal_at = ?, lease_expires_at = ? WHERE id = ?",
+        )
+        .run(old, old, run);
+      return id;
+    }
+    case 'lastcheck':
+      forceStatus(d, ticket(id), 'done');
+      forceStatus(d, id, 'progress');
+      d.sql
+        .prepare('UPDATE items SET owner_steps = ? WHERE id = ?')
+        .run(
+          JSON.stringify([
+            {
+              kind: 'release_review',
+              target: 'production',
+              text: 'Release it.',
+              source: 'declared',
+            },
+          ]),
+          id,
+        );
+      return id;
+    case 'alone':
+      forceStatus(d, ticket(id), 'progress');
+      forceStatus(d, id, 'progress');
+      return id;
+    case 'gf215b': {
+      const first = epic('First approved release');
+      const second = epic('Second approved release');
+      for (const upstream of [first, second]) {
+        forceStatus(d, ticket(upstream), 'done');
+        forceStatus(d, upstream, 'progress');
+        holdEpic(upstream, upstream);
+        link(upstream, id, `table_${upstream}`);
+      }
+      releaseQuestion(second, 'table_second');
+      d.sql.prepare("DELETE FROM questions WHERE id = 'q_table_second'").run();
+      const question = releaseQuestion(first, 'table_both', second);
+      d.sql
+        .prepare('UPDATE questions SET answer = ?, answer_choice = ?, answered_at = ? WHERE id = ?')
+        .run(
+          'Release now',
+          JSON.stringify({ option: 'Release now', recommended: true, note: null }),
+          now,
+          question,
+        );
+      return id;
+    }
+    case 'waits': {
+      const upstream = epic('Record ordinary blocker');
+      ticket(upstream);
+      link(upstream, id, 'table_waits');
+      return id;
+    }
+    case 'asked':
+      forceStatus(d, id, 'planning');
+      d.sql
+        .prepare('UPDATE items SET type_info = ? WHERE id = ?')
+        .run(
+          JSON.stringify({
+            planning_request: { by: 'owner', at: now, picked_up_by: null, picked_up_at: null },
+          }),
+          id,
+        );
+      return id;
+    case 'paused': {
+      const run = holdEpic(id, 'parked');
+      d.sql
+        .prepare("UPDATE runs SET state = 'parked', waiting_on = ? WHERE id = ?")
+        .run(JSON.stringify({ items: ['AC-9999'] }), run);
+      return id;
+    }
+    case 'planning':
+      forceStatus(d, id, 'planning');
+      holdEpic(id, 'planning');
+      return id;
+    case 'tickets':
+      forceStatus(d, id, 'planning');
+      holdEpic(id, 'tickets');
+      approvePlanningSet(id, 'table_tickets');
+      return id;
+    case 'fixing': {
+      forceStatus(d, ticket(id), 'done');
+      holdEpic(id, 'fixing');
+      forceStatus(d, id, 'progress');
+      approvedReview(id, 'table_fixing');
+      const bug = ticket(id);
+      d.sql.prepare("UPDATE items SET type = 'Bug', status = 'planning' WHERE id = ?").run(bug);
+      d.sql
+        .prepare(
+          "INSERT INTO hr_items (id,item_id,position,text,state,added_by,created_at,updated_at) VALUES ('hr_table_fixing_changes',?,1,'Fix it','ready','owner',?,?)",
+        )
+        .run(id, now, now);
+      d.sql
+        .prepare(
+          "INSERT INTO review_decisions (id,packet_id,hr_item_id,kind,note,\"into\",result_ref,decided_at,created_at,updated_at) VALUES ('rd_table_fixing_changes','pkt_table_fixing','hr_table_fixing_changes','changes','Fix it','bug',?,?,?,?)",
+        )
+        .run(bug, now, now, now);
+      return id;
+    }
+    case 'checks':
+      forceStatus(d, ticket(id), 'done');
+      holdEpic(id, 'checks');
+      forceStatus(d, id, 'progress');
+      return id;
+    case 'bugs': {
+      forceStatus(d, ticket(id), 'done');
+      const bug = ticket(id);
+      d.sql.prepare("UPDATE items SET type = 'Bug', status = 'progress' WHERE id = ?").run(bug);
+      holdEpic(id, 'bugs');
+      forceStatus(d, id, 'progress');
+      return id;
+    }
+    case 'unshaped':
+      forceStatus(d, ticket(id), 'planning');
+      holdEpic(id, 'unshaped');
+      return id;
+    case 'building':
+      ticket(id);
+      holdEpic(id, 'building');
+      forceStatus(d, id, 'progress');
+      return id;
+    case 'ready':
+      return id;
+    case 'hand':
+      d.sql.prepare("UPDATE items SET status_pin = 'ready' WHERE id = ?").run(id);
+      return id;
+    case 'idea':
+      forceStatus(d, id, 'inbox');
+      return id;
+    default:
+      throw new Error(`No record case for ${state}`);
+  }
+}
+
+describe('DKT-583 record reachability of every headline rule', () => {
+  it('keeps only the three documented non-record states', () => {
+    expect(Object.keys(recordExceptions).sort()).toEqual(['later', 'pick', 'probs']);
+  });
+
+  it.each(RULE_GROUPS.flat())('%s comes from records or has a fixed exception', (state) => {
+    const reason = recordExceptions[state as keyof typeof recordExceptions];
+    if (reason) {
+      expect(reason.length).toBeGreaterThan(30);
+      const id = epic(`Exception ${state}`);
+      expect(headline(id).state).not.toBe(state);
+      return;
+    }
+    const id = recordScenario(state);
+    const actual = headline(id).state;
+    expect(actual).not.toBe('pick');
+    expect(actual).not.toBe('probs');
+    expect(actual).not.toBe('later');
+    expect(actual).toBe(state);
   });
 });
