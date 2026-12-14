@@ -15,7 +15,9 @@ describe('DKT-582 producer event read cost', () => {
       insertItem(d.server.runtime.db, { id: 'RCP-2', status: 'progress' });
       insertItem(d.server.runtime.db, { id: 'RCP-3', status: 'progress' });
       d.sql
-        .prepare("UPDATE items SET type='Epic', producer='dkt_582_producer', producer_at='2026-11-01T00:00:00.000Z' WHERE id='RCP-2'")
+        .prepare(
+          "UPDATE items SET type='Epic', producer='dkt_582_producer', producer_at='2026-11-01T00:00:00.000Z' WHERE id='RCP-2'",
+        )
         .run();
       d.sql.prepare("UPDATE items SET epic_id='RCP-2' WHERE id='RCP-3'").run();
       const at = '2026-11-01T00:00:00.000Z';
