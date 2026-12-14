@@ -76,7 +76,10 @@ describe('DKT-422 epic Work layouts', () => {
     const row = within(table).getByRole('row', { name: /STR-6/ });
     expect(within(row).getByText('An earlier epic is being built.')).toBeTruthy();
     expect(within(row).getByText('Waiting')).toBeTruthy();
-    expect(within(table).getByRole('columnheader', { name: 'Headline' })).toBeTruthy();
+    expect(within(table).getByRole('columnheader', { name: 'Where it stands' })).toBeTruthy();
+    expect(within(table).getByRole('row', { name: /No epic/ }).textContent).toContain(
+      'Nothing for you',
+    );
   });
 
   it('shows every epic and the No epic group in Timeline, including undated ones', () => {

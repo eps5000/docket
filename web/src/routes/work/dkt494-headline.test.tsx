@@ -71,9 +71,13 @@ for (const [verdict, word] of cases) {
       expect(tile.querySelector('[data-epic-stalled]')).toBeNull();
       expect(tile.querySelector('[data-epic-signal]')).toBeNull();
       expect(tile.getAttribute('title')).toContain(headline.text);
+      expect(tile.getAttribute('title')).toContain(card.title);
+      expect(tile.querySelector('[data-epic-line="progress"] > span:last-child')?.textContent).toBe(
+        '2/7',
+      );
       expect(tile.querySelector('[data-epic-sentence]')?.getAttribute('tabindex')).toBe('0');
       expect(document.querySelector('[data-layout="list"] th:nth-child(4)')?.textContent).toBe(
-        'Headline',
+        'Where it stands',
       );
       expect(screen.queryByRole('columnheader', { name: 'Waits on' })).toBeNull();
       const row = screen.getByRole('row', { name: new RegExp(card.id) });
@@ -94,6 +98,26 @@ it('does not reserve an empty headline line when an older response has none', ()
   expect(
     screen.getByRole('row', { name: /STR-103/ }).querySelector('[data-epic-headline]'),
   ).toBeNull();
+});
+
+it('shows only No tickets on the second line when a headline has no tickets', () => {
+  const card = {
+    ...epic(5, {
+      verdict: 'not_started',
+      verdict_word: 'Not started',
+      text: 'Planning can begin when the owner asks for it.',
+      at_epic: 'STR-105',
+    }),
+    children: { total: 0, done: 0, by_status: {}, for_you: 0 },
+  } as EpicCard;
+  const { container } = render(
+    <MemoryRouter>
+      <EpicTile epic={card} />
+    </MemoryRouter>,
+  );
+  expect(
+    container.querySelector('[data-epic-line="progress"] > span:last-child')?.textContent,
+  ).toBe('No tickets');
 });
 
 it('keeps the matching filter count without repeating the owner attention signal', () => {

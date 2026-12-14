@@ -27,13 +27,16 @@ test('Start planning changes the same epic sentence on its page, Board and List'
   await page.goto(`/items/${id}?tab=planning`);
   const planning = page.locator('[data-section="epic-planning"]');
   await planning.getByRole('button', { name: 'Start planning' }).click();
-  await expect(page.locator('[data-section="epic-header"] [data-epic-sentence]')).toBeVisible();
+  const expectedSentence = 'You asked for a plan. No agent has picked it up yet.';
+  await expect(page.locator('[data-section="epic-header"] [data-epic-sentence]')).toHaveText(
+    expectedSentence,
+  );
   const reply = await request.get('/api/work?scope=RCP&level=epics&layout=board');
   expect(reply.ok()).toBe(true);
   const work = (await reply.json()) as WorkResponse;
   const headline = work.epics.find((epic) => epic.id === id)?.headline;
   expect(headline).toBeTruthy();
-  expect(headline!.text).not.toBe('');
+  expect(headline!.text).toBe(expectedSentence);
 
   for (const theme of ['light', 'dark'] as const) {
     await setTheme(page, theme);
@@ -43,26 +46,45 @@ test('Start planning changes the same epic sentence on its page, Board and List'
     if (await showAll.count()) await showAll.click();
     const tile = column.locator(`a.epiccard[href="/items/${id}?tab=map"]`);
     await expect(tile.locator('[data-epic-headline]')).toContainText(headline!.verdict_word);
-    await expect(tile.locator('[data-epic-sentence]')).toHaveText(headline!.text);
-    await tile.locator('[data-epic-sentence]').focus();
-    await expect(tile.locator('[data-epic-sentence]')).toBeFocused();
+    await expect(tile.locator('[data-epic-sentence]')).toHaveText(expectedSentence);
+    await expect(tile.locator('[data-epic-line="progress"] > span').last()).toHaveText('No tickets');
+    expect(
+      await tile.locator('.epiccard-title .et').evaluate((element) => getComputedStyle(element).whiteSpace),
+    ).toBe('nowrap');
+    await tile.scrollIntoViewIfNeeded();
+    const tileBounds = await tile.boundingBox();
+    expect(tileBounds).not.toBeNull();
+    expect(tileBounds!.y).toBeGreaterThanOrEqual(0);
+    expect(tileBounds!.y + tileBounds!.height).toBeLessThanOrEqual(900);
     expect(await tile.getAttribute('title')).toContain(headline!.text);
+    expect(await tile.getAttribute('title')).toContain(
+      'Harbor creator workspace with a long export and review path',
+    );
     await expect(tile.locator('[data-epic-stalled], [data-epic-signal]')).toHaveCount(0);
     if (screenshots)
       await page.screenshot({ path: join(screenshots, `dkt494-board-${theme}.png`) });
+    await tile.locator('[data-epic-sentence]').focus();
+    await expect(tile.locator('[data-epic-sentence]')).toBeFocused();
     await expectAxeClean(page, `DKT-494 Board ${theme}`, { themes: [theme] });
 
     await page.goto('/work?layout=list');
     const row = page.locator(`[data-layout="list"] tr[data-row="${id}"]`);
     await expect(row.locator('[data-epic-headline]')).toContainText(headline!.verdict_word);
-    await expect(row.locator('[data-epic-sentence]')).toHaveText(headline!.text);
-    await expect(page.getByRole('columnheader', { name: 'Headline' })).toBeVisible();
+    await expect(row.locator('[data-epic-sentence]')).toHaveText(expectedSentence);
+    await expect(page.getByRole('columnheader', { name: 'Where it stands' })).toBeVisible();
+    const rowHeader = row.locator('th[scope="row"]');
+    expect(await rowHeader.evaluate((element) => getComputedStyle(element).textTransform)).toBe(
+      'none',
+    );
+    expect(await rowHeader.evaluate((element) => getComputedStyle(element).letterSpacing)).toBe(
+      'normal',
+    );
     if (screenshots) await page.screenshot({ path: join(screenshots, `dkt494-list-${theme}.png`) });
     await expectAxeClean(page, `DKT-494 List ${theme}`, { themes: [theme] });
 
     await page.goto(`/items/${id}`);
     await expect(page.locator('[data-section="epic-header"] [data-epic-sentence]')).toHaveText(
-      headline!.text,
+      expectedSentence,
     );
     await page.getByRole('tab', { name: 'Details' }).click();
     await expect(page.getByRole('tab', { name: 'Details' })).toHaveAttribute(

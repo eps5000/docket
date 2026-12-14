@@ -1,6 +1,8 @@
+import { join } from 'node:path';
 import { expect, expectAxeClean, setTheme, test, unlock, useSeededContainer } from './fixtures';
 
 useSeededContainer();
+const screenshots = process.env.DOCKET_E2E_SCREENSHOTS;
 
 test('Gameflow-shaped Board fits the first 900 px with No epic and full columns', async ({
   page,
@@ -81,6 +83,8 @@ test('Gameflow-shaped Board fits the first 900 px with No epic and full columns'
     await setTheme(page, theme);
     const bottom = await panel.evaluate((element) => element.getBoundingClientRect().bottom);
     expect(bottom, `${theme} Board panel bottom`).toBeLessThanOrEqual(900);
+    if (screenshots)
+      await page.screenshot({ path: join(screenshots, `dkt494-gameflow-board-${theme}.png`) });
     await expectAxeClean(page, `Gameflow-shaped Board ${theme}`, { themes: [theme] });
   }
 
@@ -112,6 +116,8 @@ test('Gameflow-shaped Board fits the first 900 px with No epic and full columns'
     expect(
       await list.evaluate((element) => element.getBoundingClientRect().right),
     ).toBeLessThanOrEqual(1440);
+    if (screenshots)
+      await page.screenshot({ path: join(screenshots, `dkt494-gameflow-list-${theme}.png`) });
     await expectAxeClean(page, `Gameflow-shaped List ${theme}`, { themes: [theme] });
   }
 });
