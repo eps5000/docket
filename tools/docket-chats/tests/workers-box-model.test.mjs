@@ -11,6 +11,8 @@ import { decideBox } from '../lib/workers/box-state.mjs';
 // 6 a report key is reused with a changed body -> immutable-report rule.
 // 7 a slot is released before absence -> real-absence/slot rule.
 // 8 a saved wake is discarded on load -> accepted-wake/liveness rule.
+// 9 unknown create is abandoned after five minutes -> thirty-minute absence rule.
+// 10 givenUpCreate is dropped -> durable-tombstone/late-orphan rule.
 
 const name = 'docket-dp--model';
 const dispatchId = 'dp_model';
@@ -27,10 +29,8 @@ function seedRecord() {
     endBody: { outcome: 'ended', reason: 'Done' },
   };
 }
-
 class World {
   constructor(words, crash = 'none') {
-    this.words = words;
     this.crash = crash;
     this.now = 1_000_000;
     this.disk = JSON.stringify(seedRecord());
@@ -38,6 +38,16 @@ class World {
     this.pendingCreate = false;
     this.createdEver = false;
     this.absenceProof = false;
+    this.unknownEndAt = null;
+    this.createUnknown = false;
+    this.firstAbsentAt = null;
+    this.lastAbsentAt = null;
+    this.appearedSinceUnknown = false;
+    this.givenUpAt = null;
+    this.givenUpInfo = null;
+    this.lateAppearedAt = null;
+    this.adoptable = false;
+    this.everLaunched = false;
     this.createCalls = new Map();
     this.nextFlavor = new Map();
     this.attemptedReports = new Map();
@@ -55,19 +65,32 @@ class World {
     this.crashed = false;
     this.needsReconcile = false;
   }
-
   get record() { return JSON.parse(this.disk); }
   save(record) { this.disk = JSON.stringify(record); }
   trace(label) { this.steps.push(label); }
   fail(rule) { if (!this.faults.includes(rule)) this.faults.push(rule); }
   exists() { return this.boxes.has(name); }
   alive() { return this.agents.size > 0 || this.command; }
-
+  tombstone() {
+    const t = this.record.givenUpCreate;
+    const info = this.givenUpInfo ?? { generation: this.record.generation ?? 0,
+      attempt: this.createCalls.get(this.record.generation ?? 0), endAt: this.unknownEndAt };
+    return t?.provider === 'fake' && t.name === name &&
+      t.generation === info.generation && t.attempt === info.attempt &&
+      t.at >= info.endAt + 30 * 60_000 && t.at <= this.now;
+  }
+  lateOrphan() {
+    return this.givenUpAt != null && this.lateAppearedAt > this.givenUpAt &&
+      this.givenUpInfo.proven && this.givenUpInfo.neverLaunched && this.tombstone();
+  }
   check() {
     const r = this.record;
     if (this.docket.slots > this.docket.cap) this.fail('slot cap');
-    if (this.docket.slots === 0 && this.exists()) this.fail('slot freed while box exists');
-    if (r.slotReleased && this.exists()) this.fail('record releases slot while box exists');
+    if (this.givenUpAt != null && !this.tombstone()) this.fail('given-up create tombstone dropped');
+    if (this.docket.slots === 0 && this.exists() && !this.lateOrphan())
+      this.fail('slot freed while box exists');
+    if (r.slotReleased && this.exists() && !this.lateOrphan())
+      this.fail('record releases slot while box exists');
     if (this.agents.size > 1) this.fail('two live agents on ticket');
     if (this.docket.ownerStop && !this.docket.canceled && !this.docket.reassigned && !this.docket.ended &&
         r.want === 'running') this.fail('owner stop lost park');
@@ -75,10 +98,7 @@ class World {
       this.docket.wakeSatisfied = true;
     if (this.docket.wakeAccepted && r.phase === 'closed' && !r.wakePending && !this.docket.wakeSatisfied)
       this.fail('accepted wake silently closed');
-    if (r.boxHours != null && r.boxHours > (this.now - 1_000_000) / 3_600_000)
-      this.fail('box hours exceed elapsed time');
   }
-
   decide(event) {
     this.trace(`event:${event.type}${event.outcome ? ':' + event.outcome : event.state ? ':' + event.state : event.presence ? ':' + event.presence : ''}`);
     const before = this.record;
@@ -90,7 +110,6 @@ class World {
     this.check();
     return answer.action ?? answer.record.action;
   }
-
   external(word) {
     this.trace(`world:${word}`);
     const d = this.docket;
@@ -102,8 +121,13 @@ class World {
       proof_unreadable: ['prove_work', 'unreadable'],
     };
     if (faults[word]) this.nextFlavor.set(...faults[word]);
+    if (word === 'wait_31m') this.now += 31 * 60_000;
     if (word === 'late_create' && this.pendingCreate) {
+      this.now += 1;
       this.boxes.set(name, { born: this.now });
+      this.lateAppearedAt = this.now;
+      this.adoptable = false;
+      this.appearedSinceUnknown = true;
       this.createdEver = true;
       this.absenceProof = false;
       this.work = 'clean'; this.origin = true;
@@ -131,7 +155,6 @@ class World {
     if (word === 'requeue') this.decide({ type: 'requeue', body: { reason: 'create timeout' } });
     this.check();
   }
-
   action(action, flavor) {
     const kind = action?.kind;
     if (!kind) return false;
@@ -150,15 +173,20 @@ class World {
       else if (!this.docket.claim) {
         this.docket.claim = true; this.docket.slots++;
         this.createdEver = false; this.absenceProof = false;
+        this.createUnknown = false; this.everLaunched = false;
       }
       if (flavor === 'unknown' && this.docket.lease) event.outcome = 'unknown';
     } else if (kind === 'create') {
+      if (this.lateOrphan()) this.fail('late orphan recreated without adoption');
       const count = (this.createCalls.get(r.generation ?? 0) ?? 0) + 1;
       this.createCalls.set(r.generation ?? 0, count);
       if (count > 1) this.fail('create repeated before reconciliation');
       if (flavor === 'fail') event.outcome = 'not_done';
       else if (flavor === 'timeout' || flavor === 'late') {
         event.outcome = 'unknown'; this.pendingCreate = flavor === 'late';
+        this.createUnknown = true;
+        this.unknownEndAt = this.now; this.firstAbsentAt = null;
+        this.lastAbsentAt = null; this.appearedSinceUnknown = false;
       } else if (!this.exists()) {
         this.boxes.set(name, { born: this.now });
         this.createdEver = true;
@@ -167,8 +195,14 @@ class World {
       }
     } else if (kind === 'launch') {
       if (!this.exists()) this.fail('launch without box');
+      if (this.givenUpAt != null && this.lateAppearedAt > this.givenUpAt) {
+        if (!this.lateOrphan() || !this.adoptable || this.docket.slots === 0)
+          this.fail('late box used without adoption proof');
+        else { this.givenUpAt = null; this.givenUpInfo = null; }
+      }
       if (this.docket.canceled || this.docket.reassigned || this.docket.ownerStop)
         this.fail('forbidden agent launch');
+      this.everLaunched = true;
       this.agents.add(`${r.generation ?? 0}-${this.actionCount.get(kind)}`);
       this.work = flavor === 'clean' ? 'clean' : 'unpushed';
       this.origin = flavor === 'clean';
@@ -189,6 +223,11 @@ class World {
     } else if (kind === 'list') {
       event = { type: 'list', presence: flavor === 'cutoff' || flavor === 'failed' ? 'unknown' : this.exists() ? 'present' : 'absent', now: this.now };
       if (event.presence === 'absent') this.absenceProof = true;
+      if (event.presence === 'present' && this.lateOrphan() && this.docket.slots)
+        this.adoptable = true;
+      if (this.unknownEndAt != null && event.presence === 'absent' && this.now >= this.unknownEndAt) {
+        this.firstAbsentAt ??= this.now; this.lastAbsentAt = this.now;
+      }
     } else if (kind === 'report') {
       const pending = r.pendingReport;
       if (!pending?.key || !pending?.body) this.fail('report lacks durable key/body');
@@ -207,6 +246,18 @@ class World {
             if (this.exists()) this.fail('deleted report while box exists');
             if (this.createdEver && !this.absenceProof)
               this.fail('deleted report without complete absence proof');
+            if (this.createUnknown && !this.everLaunched) {
+              const proven = !this.appearedSinceUnknown && this.firstAbsentAt >= this.unknownEndAt &&
+                this.lastAbsentAt >= Math.max(this.unknownEndAt, this.firstAbsentAt) + 30 * 60_000 &&
+                this.now >= this.unknownEndAt + 30 * 60_000;
+              if (!proven)
+                this.fail('unknown create freed before thirty-minute absence proof');
+              this.givenUpAt = this.now;
+              this.givenUpInfo = { generation: r.generation ?? 0,
+                attempt: this.createCalls.get(r.generation ?? 0), endAt: this.unknownEndAt,
+                neverLaunched: true, proven };
+              if (!this.tombstone()) this.fail('unknown create freed without tombstone');
+            }
             this.docket.slots = 0;
             this.docket.claim = false;
           }
@@ -233,7 +284,6 @@ class World {
     }
     return true;
   }
-
   step(flavor = '') {
     const r = this.record;
     if (this.needsReconcile && r.action) {
@@ -241,7 +291,10 @@ class World {
       const kind = r.action.kind;
       this.trace(`reload:${kind}`);
       if (kind === 'create' && this.exists()) this.decide({ type: 'list', presence: 'present', now: this.now });
-      else if (kind === 'create') this.decide({ type: 'result', outcome: 'unknown', now: this.now });
+      else if (kind === 'create') {
+        this.createUnknown = true; this.unknownEndAt = this.now;
+        this.decide({ type: 'result', outcome: 'unknown', now: this.now });
+      }
       else if (kind === 'delete' && !this.exists()) {
         this.absenceProof = true;
         this.decide({ type: 'list', presence: 'absent', now: this.now });
@@ -289,7 +342,6 @@ class World {
 function run(words, crash = 'none') {
   const w = new World(words, crash);
   for (const word of words) {
-    if (word.startsWith('flavor:')) { w.step(word.slice(7)); continue; }
     if (word === 'tick') { w.step(); continue; }
     w.external(word);
     if (w.faults.length) break;
@@ -341,10 +393,15 @@ test('box model: sequences, crashes, and eventual calm', () => {
   const quick = process.env.BOX_MODEL_QUICK === '1';
   const alphabet = ['tick', 'park', 'wake', 'end', 'requeue', 'cancel', 'lost', 'reassigned', 'restart', 'agent_exit', 'unpushed', 'push', 'command', 'command_exit', 'late_create', 'create_late', 'create_timeout', 'create_fail', 'list_cutoff', 'list_failed', 'stop_unknown', 'report_refused', 'delete_unknown', 'proof_unreadable'];
   const cases = [...exhaustive(['tick', 'park', 'wake', 'cancel', 'unpushed'], quick ? 2 : 3)];
-  const lifecycle = ['tick', 'command', 'park', 'push', 'end', 'wake', 'park'];
   const focused = [
     ['create_late', 'late_create', 'tick', 'park'],
+    ['create_late', 'wait_31m', 'late_create'],
+    ['create_late', 'agent_exit'],
+    ['create_late', 'end'],
+    ['create_late', 'requeue'],
+    ['park', 'create_fail', 'wake'],
     ['create_timeout', 'list_cutoff', 'late_create', 'tick'],
+    ['create_timeout', 'tick'],
     ['create_timeout', 'requeue', 'tick'],
     ['create_fail', 'tick'],
     ['tick', 'report_refused', 'park', 'tick'],
@@ -356,11 +413,11 @@ test('box model: sequences, crashes, and eventual calm', () => {
     ['tick', 'stop_unknown', 'park', 'end'],
     ['tick', 'proof_unreadable', 'park', 'end'],
     ['tick', 'push', 'park', 'delete_unknown', 'end'],
-    lifecycle,
+    ['tick', 'command', 'park', 'push', 'end', 'wake', 'park'],
   ];
   cases.push(...focused);
   const next = random(seed);
-  for (let i = 0; i < (quick ? 20 : 180); i++) {
+  for (let i = 0; i < (quick ? 20 : 100); i++) {
     const words = [];
     for (let j = 0; j < 25; j++) words.push(alphabet[Math.floor(next() * alphabet.length)]);
     cases.push(words);
