@@ -1,4 +1,4 @@
-/** DKT-578: the saved facts and the ordered box decision table, design v7.1. */
+/** DKT-578: the saved facts and the ordered box decision table, design v7.2. */
 const MIN = 60_000;
 const HOUR = 60 * MIN;
 const KEPT = 'Box kept: work may not be on origin';
@@ -12,6 +12,14 @@ const REPORT_KINDS = new Set([
   'report_deleted',
   'end_dispatch',
   'requeue_dispatch',
+]);
+const DOCKET_KINDS = new Set([
+  ...REPORT_KINDS,
+  'claim',
+  'heartbeat',
+  'park_run',
+  'release_run',
+  'tell',
 ]);
 const safeText = (text) =>
   String(text || 'Box work stopped')
@@ -36,9 +44,21 @@ const setEnd = (r, reason, by = 'docket', force = false) => {
   }
 };
 const pauseUntil = (r, row, kind) => r.pause[row]?.[kind] ?? null;
+const callPause = (r, row, kind, savedRow) =>
+  Math.max(
+    pauseUntil(r, row, kind) ?? 0,
+    pauseUntil(r, savedRow, kind) ?? 0,
+    DOCKET_KINDS.has(kind) ? (pauseUntil(r, 'docket', kind) ?? 0) : 0,
+  );
 function setPause(r, row, kind, until) {
-  (r.pause[row] ??= {})[kind] = until;
+  const pauses = (r.pause[row] ??= {});
+  pauses[kind] = Math.max(pauses[kind] ?? 0, until);
 }
+const listPauseMinutes = (r, row, at) => {
+  if (['2', '8', '10'].includes(row)) return 10;
+  const elapsed = at - (r.listAskedAt ?? at);
+  return elapsed < MIN ? 1 : elapsed < 6 * MIN ? 5 : 10;
+};
 function nextDeadline(r, row, now, until) {
   if (until === null) return null;
   if (
@@ -57,30 +77,37 @@ function nextDeadline(r, row, now, until) {
   if (row === '5' || row === '11') {
     const deleteAt = row === '5' ? r.strayDeleteAt : r.deleteSent;
     const fact = deleteAt !== null ? 'cant_delete' : 'cant_list';
-    const began = deleteAt ?? (r.seen === 'unknown' ? (r.seenAt ?? r.listAskedAt) : null);
+    const began = deleteAt ?? r.unreadableSince;
     if (
       began !== null &&
       r.told !== fact &&
-      (r.tellRefusals[fact] ?? 0) < 3 &&
+      ((r.tellRefusals[fact] ?? 0) < 3 || callPause(r, row, 'tell') > 0) &&
       !r.ended &&
       !r.owed.end_dispatch &&
       !r.owed.requeue_dispatch &&
       r.custody === 'held'
     ) {
-      const due = Math.max(began + HOUR, pauseUntil(r, row, 'tell') ?? 0);
+      const due = Math.max(began + HOUR, callPause(r, row, 'tell'));
       if (due > now) until = Math.min(until, due);
     }
   }
+  const fact = row === '2' ? 'record_unknown' : row === '10' ? 'kept' : null;
+  if (fact && tellEligible(r, fact)) {
+    const due = callPause(r, row, 'tell');
+    if (due > now) until = Math.min(until, due);
+  }
   return until;
 }
-const mayTell = (r, row, now, fact) =>
+const tellEligible = (r, fact) =>
   r.told !== fact &&
-  (r.tellRefusals[fact] ?? 0) < 3 &&
   !r.ended &&
   !r.owed.end_dispatch &&
   !r.owed.requeue_dispatch &&
-  r.custody === 'held' &&
-  (pauseUntil(r, row, 'tell') === null || now >= pauseUntil(r, row, 'tell'));
+  r.custody === 'held';
+const mayTell = (r, row, now, fact) =>
+  tellEligible(r, fact) &&
+  ((r.tellRefusals[fact] ?? 0) < 3 || callPause(r, row, 'tell') > 0) &&
+  now >= callPause(r, row, 'tell');
 function sendTell(r, row, now, fact, reason) {
   const sent = issue(r, row, 'tell', now, { reason });
   if (sent.action) r.step.fact = fact;
@@ -114,6 +141,7 @@ export function newBoxRecord({ dispatchId, claimAttempt, provider, boxName, give
     lostWork: false,
     listedPresent: false,
     listAskedAt: null,
+    unreadableSince: null,
     finished: false,
     finish: { launchId: null, stopped: false, clean: false, tries: 0 },
     lastContact: null,
@@ -142,7 +170,7 @@ export function newBoxRecord({ dispatchId, claimAttempt, provider, boxName, give
 
 function issue(r, row, kind, now, body, repeat = false) {
   const saved = repeat ? r.owed[kind] : undefined;
-  const until = Math.max(pauseUntil(r, row, kind) ?? 0, pauseUntil(r, saved?.row, kind) ?? 0);
+  const until = callPause(r, row, kind, saved?.row);
   if (now < until) return { record: r, action: null, row, next: nextDeadline(r, row, now, until) };
   const key = saved?.key ?? keyFor(r, kind, ++r.seq);
   if (saved) body = saved.body;
@@ -220,9 +248,11 @@ function keepAction(r, row, now, fact = 'kept') {
   if (r.want === 'park' && r.run === 'none') {
     setEnd(r, 'Park has no run', 'docket', true);
   }
-  if (r.launch && stopped(r, now) && !r.stopTried && r.create === 'done' && r.seen === 'present')
-    return issue(r, row, 'stop_box', now);
-  if (fact === 'kept' && r.seen === 'absent') fact = 'work_lost';
+  if (r.launch && stopped(r, now) && !r.stopTried && r.create === 'done' && r.seen === 'present') {
+    const stopping = issue(r, row, 'stop_box', now);
+    if (stopping.action) r.stopTried = true;
+    return stopping;
+  }
   if (mayTell(r, row, now, fact))
     return sendTell(
       r,
@@ -248,12 +278,9 @@ function applyAnswer(r, e, now) {
   r.step = null;
   const done = e.result === 'done',
     refused = e.result === 'refused';
-  if (!done) setPause(r, s.row, s.kind, now + MIN);
-  if (s.kind === 'list') {
-    for (const fact of Object.keys(r.tellRefusals)) {
-      if (r.tellRefusals[fact] >= 3 && now >= (pauseUntil(r, s.row, 'tell') ?? Infinity))
-        r.tellRefusals[fact] = 2;
-    }
+  if (!done) {
+    setPause(r, s.row, s.kind, now + MIN);
+    if (DOCKET_KINDS.has(s.kind)) setPause(r, 'docket', s.kind, now + MIN);
   }
   if (e.over) {
     if (e.finished === true && !r.ended && !r.owed.end_dispatch && !r.owed.requeue_dispatch)
@@ -329,6 +356,7 @@ function applyAnswer(r, e, now) {
       break;
     case 'list':
       if (done) {
+        r.unreadableSince = null;
         r.seen = e.present ? 'present' : 'absent';
         r.seenAt = now;
         if (s.row !== '5') setPause(r, s.row, 'list', now + MIN);
@@ -347,7 +375,7 @@ function applyAnswer(r, e, now) {
           !r.givenUpCreates.includes(r.boxName)
         )
           r.givenUpCreates.push(r.boxName);
-      }
+      } else r.unreadableSince ??= now;
       break;
     case 'create':
       if (done) {
@@ -358,7 +386,9 @@ function applyAnswer(r, e, now) {
       } else {
         r.create = refused ? (e.capacity ? 'refused_capacity' : 'refused_other') : 'unclear';
         if (r.want === 'run' && r.run === 'parked' && refused && e.capacity) {
-          setPause(r, '11', 'delete', now + 10 * MIN);
+          setPause(r, '5', 'create', now + 10 * MIN);
+          setPause(r, '6', 'prepare', now + 10 * MIN);
+          setPause(r, '7a', 'launch', now + 10 * MIN);
         } else if (r.want === 'run' && r.launches === 0) {
           setEnd(
             r,
@@ -421,9 +451,12 @@ function applyAnswer(r, e, now) {
       break;
     case 'tell':
       if (done) r.told = s.fact;
-      if (refused) {
-        r.tellRefusals[s.fact] = (r.tellRefusals[s.fact] ?? 0) + 1;
-        if (r.tellRefusals[s.fact] >= 3) setPause(r, s.row, 'tell', now + 10 * MIN);
+      if (!done) {
+        r.tellRefusals[s.fact] = Math.min(3, (r.tellRefusals[s.fact] ?? 0) + 1);
+        if (r.tellRefusals[s.fact] >= 3) {
+          setPause(r, s.row, 'tell', now + 10 * MIN);
+          setPause(r, 'docket', 'tell', now + 10 * MIN);
+        }
       }
       break;
     case 'stop_box':
@@ -431,16 +464,12 @@ function applyAnswer(r, e, now) {
       break;
   }
   if (s.kind === 'list' && s.row === '5' && r.strayDeleteAt === null) {
-    const elapsed = now - (r.listAskedAt ?? now);
-    setPause(r, '5', 'list', now + (elapsed < MIN ? 1 : elapsed < 6 * MIN ? 5 : 10) * MIN);
+    setPause(r, '5', 'list', now + listPauseMinutes(r, '5', now) * MIN);
   }
   if (s.kind === 'list' && ['2', '8', '10'].includes(s.row))
     setPause(r, s.row, 'list', now + 10 * MIN);
   if (s.kind === 'list' && s.row === '11') {
-    const until =
-      now +
-      (r.create === 'unclear' ? 10 : r.deleteSent ? (now - r.deleteSent < 6 * MIN ? 5 : 10) : 5) *
-        MIN;
+    const until = now + listPauseMinutes(r, '11', now) * MIN;
     setPause(r, '11', 'list', until);
     setPause(r, '11', 'delete', until);
   }
@@ -451,6 +480,13 @@ export function decideBox(record, event, now) {
   // Events change facts only. The table below is the only action selection.
   if (event.type === 'restarted') {
     if (r.step) {
+      if (r.step.kind === 'list')
+        setPause(
+          r,
+          r.step.row,
+          'list',
+          r.step.sentAt + listPauseMinutes(r, r.step.row, r.step.sentAt) * MIN,
+        );
       if (r.step.kind === 'create') {
         r.create = 'unclear';
       }
@@ -471,7 +507,11 @@ export function decideBox(record, event, now) {
       r.interruptedSinceStarting = true;
     }
     if (r.claim === 'accepted') r.beatDue = true;
-    if (r.run === 'parked' && r.want === 'run') setPause(r, '7a', 'launch', now + 10 * MIN);
+    if (r.run === 'parked' && r.want === 'run') {
+      setPause(r, '5', 'create', now + 10 * MIN);
+      setPause(r, '6', 'prepare', now + 10 * MIN);
+      setPause(r, '7a', 'launch', now + 10 * MIN);
+    }
   } else if (event.type === 'answer') applyAnswer(r, event, now);
   else if (event.type === 'custody_lost') {
     r.custody = 'lost';
@@ -640,10 +680,7 @@ export function decideBox(record, event, now) {
   // 5 List before first create and dispose of a given-up name.
   if (r.want === 'run' && r.create === 'not_sent') {
     const slowDelete = r.strayDeleteAt !== null && now - r.strayDeleteAt >= HOUR;
-    const unreadable =
-      r.seen === 'unknown' &&
-      (r.seenAt ?? r.listAskedAt) !== null &&
-      now - (r.seenAt ?? r.listAskedAt) >= HOUR;
+    const unreadable = r.unreadableSince !== null && now - r.unreadableSince >= HOUR;
     if (slowDelete && mayTell(r, '5', now, 'cant_delete'))
       return sendTell(r, '5', now, 'cant_delete', SLOW_DELETE);
     if (!slowDelete && unreadable && mayTell(r, '5', now, 'cant_list'))
@@ -651,7 +688,10 @@ export function decideBox(record, event, now) {
     if (r.strayDeleteAt !== null && gone) {
       r.strayDeleteAt = null;
       r.told = null;
-      delete r.pause['5'];
+      if (r.pause['5']) {
+        delete r.pause['5'].list;
+        delete r.pause['5'].delete;
+      }
     }
     if (
       r.seen === 'present' &&
@@ -673,6 +713,8 @@ export function decideBox(record, event, now) {
       if (creating.action) {
         r.create = 'sent';
         r.createAt = now;
+        r.strayDeleteAt = null;
+        r.listAskedAt = null;
         r.seen = 'unknown';
         r.absentSince = null;
       }
@@ -760,10 +802,7 @@ export function decideBox(record, event, now) {
     }
     const slowDelete = r.deleteSent !== null && now - r.deleteSent >= HOUR;
     const unreadable =
-      r.deleteSent === null &&
-      r.seen === 'unknown' &&
-      (r.seenAt ?? r.listAskedAt) !== null &&
-      now - (r.seenAt ?? r.listAskedAt) >= HOUR;
+      r.deleteSent === null && r.unreadableSince !== null && now - r.unreadableSince >= HOUR;
     if (slowDelete && mayTell(r, '11', now, 'cant_delete'))
       return sendTell(r, '11', now, 'cant_delete', SLOW_DELETE);
     if (unreadable && mayTell(r, '11', now, 'cant_list'))
@@ -789,7 +828,11 @@ export function decideBox(record, event, now) {
   ) {
     if (gone && !safe(r)) {
       r.lostWork = true;
-      if (mayTell(r, '12', now, 'work_lost')) return sendTell(r, '12', now, 'work_lost', VANISHED);
+      if (tellEligible(r, 'work_lost') && (r.tellRefusals.work_lost ?? 0) === 0) {
+        const due = callPause(r, '12', 'tell');
+        if (due > now) return wait(r, '12', due);
+        return sendTell(r, '12', now, 'work_lost', VANISHED);
+      }
     }
     const hours =
       r.createAt === null
@@ -825,12 +868,22 @@ export function decideBox(record, event, now) {
       setPause(r, '15', 'all', now + 1);
       return wait(r, '15', now + 1);
     }
+    if (r.lostWork && mayTell(r, '15', now, 'work_lost'))
+      return sendTell(r, '15', now, 'work_lost', VANISHED);
+    if (r.lostWork && tellEligible(r, 'work_lost')) {
+      const due = callPause(r, '15', 'tell');
+      if (due > now) return wait(r, '15', due);
+    }
     return wait(r, '15');
   }
   // 16 A wake after confirmed deletion begins a new generation.
   if (r.want === 'run' && gone) {
     if (!safe(r)) r.lostWork = true;
-    const wakePause = pauseUntil(r, '7a', 'launch');
+    const wakePauses = {
+      create: pauseUntil(r, '5', 'create'),
+      prepare: pauseUntil(r, '6', 'prepare'),
+      launch: pauseUntil(r, '7a', 'launch'),
+    };
     const identity = {
       dispatchId: r.dispatchId,
       claimAttempt: r.claimAttempt,
@@ -853,7 +906,9 @@ export function decideBox(record, event, now) {
       deletedAccepted: r.deletedAccepted,
       lostWork: r.lostWork,
     });
-    if (wakePause !== null) setPause(r, '7a', 'launch', wakePause);
+    if (wakePauses.create !== null) setPause(r, '5', 'create', wakePauses.create);
+    if (wakePauses.prepare !== null) setPause(r, '6', 'prepare', wakePauses.prepare);
+    if (wakePauses.launch !== null) setPause(r, '7a', 'launch', wakePauses.launch);
     setPause(r, '16', 'all', now + 1);
     return wait(r, '16', now + 1);
   }

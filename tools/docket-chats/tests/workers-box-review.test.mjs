@@ -126,6 +126,7 @@ test('review 8: unreadable listings get an owner notice after one hour', () => {
     create: 'unclear',
     createAt: NOW - 70 * MIN,
     listAskedAt: NOW - 68 * MIN,
+    unreadableSince: NOW - 68 * MIN,
     seen: 'unknown',
     want: 'end',
   });
@@ -506,8 +507,11 @@ test('v7 finding 7: losing an unsafe box changes the notice after hearing its ag
     launch: 'launch-1',
     agent: 'running',
     told: 'kept',
-    want: 'end',
-    by: 'owner',
+    want: 'park',
+    run: 'parked',
+    reason: 'Waiting',
+    acceptedState: 'parked',
+    acceptedParkReason: 'Waiting',
     step: step('list', '8'),
   });
   const heard = go(r, { type: 'agent', state: 'heard' }).record;
@@ -520,8 +524,12 @@ test('v7 finding 7: losing an unsafe box changes the notice after hearing its ag
     stopped: true,
     clean: false,
   });
-  assert.equal(dirty.action?.kind, 'tell');
-  assert.match(dirty.action.body.reason, /vanished|lost/i);
+  assert.notEqual(dirty.action?.kind, 'tell');
+  const listing = go(dirty.record, { type: 'tick' }, NOW + 10 * MIN);
+  assert.equal(listing.action?.kind, 'list');
+  const gone = answer(listing.record, 'done', { present: false }, NOW + 10 * MIN);
+  assert.equal(gone.action?.kind, 'tell');
+  assert.match(gone.action.body.reason, /vanished|lost/i);
 });
 
 test('v7 finding 8: the worker parking a run is saved after an owner end', () => {
@@ -564,9 +572,7 @@ test('v7 finding 9: a kept box is told again after three refusals and a listing'
   const listing = answer(telling.record, 'refused');
   assert.equal(listing.action?.kind, 'list');
   const listed = answer(listing.record, 'done', { present: true });
-  const nextList = go(listed.record, { type: 'tick' }, NOW + 10 * MIN);
-  assert.equal(nextList.action?.kind, 'list');
-  const again = answer(nextList.record, 'done', { present: true }, NOW + 10 * MIN);
+  const again = go(listed.record, { type: 'tick' }, NOW + 10 * MIN);
   assert.equal(again.action?.kind, 'tell');
 });
 
