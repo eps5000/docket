@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import {
   copyFileSync,
   existsSync,
@@ -82,7 +82,10 @@ describe('migration order and renumbering', () => {
   it('keeps the journal gapless, strictly ordered, and matched to SQL files', () => {
     const entries = journalEntries();
     const files = readdirSync(migrationsFolder()).filter((name) => name.endsWith('.sql'));
-    expect(journalErrors(entries, files)).toEqual([]);
+    expect(
+      journalErrors(entries, files),
+      'Migration journal invalid; run node tools/docket-migrations/renumber.mjs',
+    ).toEqual([]);
     expect(
       journalErrors([{ ...entries[0]!, when: entries[1]!.when }, entries[1]!], files),
     ).toContain(`index 1: when ${entries[1]!.when} does not rise`);
@@ -231,6 +234,128 @@ describe('migration order and renumbering', () => {
       remote.cleanup();
     }
   });
+
+  for (const alreadyOpen of [false, true]) {
+    it(`finishes migration work while an unrelated conflict is ${alreadyOpen ? 'already open' : 'new'}`, () => {
+      const tmp = tempDir('docket-renumber-conflict-');
+      const remote = tempDir('docket-renumber-remote-');
+      const migrations = join(tmp.dir, 'server', 'src', 'db', 'migrations');
+      const journal = join(migrations, 'meta', '_journal.json');
+      const conflict = join(tmp.dir, 'shared', 'src', 'mcp-copy.ts');
+      const reference = join(tmp.dir, 'server', 'tests', 'migration-reference.ts');
+      const script = fileURLToPath(
+        new URL('../../../tools/docket-migrations/renumber.mjs', import.meta.url),
+      );
+      const git = (...args: string[]) =>
+        execFileSync('git', args, { cwd: tmp.dir, encoding: 'utf8', stdio: 'pipe' }).trim();
+      const putJournal = (tags: string[]) => {
+        mkdirSync(join(migrations, 'meta'), { recursive: true });
+        writeFileSync(
+          journal,
+          JSON.stringify(
+            {
+              version: '7',
+              dialect: 'sqlite',
+              entries: tags.map((tag, idx) => ({
+                idx,
+                version: '6',
+                when: 1000 + idx,
+                tag,
+                breakpoints: true,
+              })),
+            },
+            null,
+            2,
+          ) + '\n',
+        );
+        for (const tag of tags)
+          if (!existsSync(join(migrations, `${tag}.sql`)))
+            writeFileSync(join(migrations, `${tag}.sql`), `-- ${tag}\n`);
+      };
+      try {
+        git('init', '-b', 'main');
+        git('config', 'user.name', 'Docket test');
+        git('config', 'user.email', '6395599+eps5000@users.noreply.github.com');
+        putJournal(['0000_base', '0001_base']);
+        mkdirSync(join(tmp.dir, 'shared', 'src'), { recursive: true });
+        writeFileSync(conflict, "export const copy = 'base';\n");
+        git('add', '.');
+        git('commit', '-m', 'base');
+        const base = git('rev-parse', 'HEAD');
+        git('switch', '-c', 'feature');
+        putJournal(['0000_base', '0001_base', '0002_branch_first']);
+        mkdirSync(join(tmp.dir, 'server', 'tests'), { recursive: true });
+        writeFileSync(reference, "export const migration = '0002_branch_first.sql';\n");
+        writeFileSync(conflict, "export const copy = 'feature 0002_branch_first';\n");
+        git('add', '.');
+        git('commit', '-m', 'feature migration and copy');
+        const featureHead = git('rev-parse', 'HEAD');
+        git('switch', 'main');
+        putJournal(['0000_base', '0001_base', '0002_main_first']);
+        writeFileSync(conflict, "export const copy = 'main';\n");
+        git('add', '.');
+        git('commit', '-m', 'main migration and copy');
+        execFileSync('git', ['init', '--bare', remote.dir], { stdio: 'pipe' });
+        git('remote', 'add', 'origin', remote.dir);
+        git('push', 'origin', 'main');
+        git('update-ref', 'refs/remotes/origin/main', base);
+        git('switch', 'feature');
+        if (alreadyOpen) {
+          git('fetch', 'origin', 'main');
+          const merge = spawnSync('git', ['merge', '--no-commit', '--no-ff', 'origin/main'], {
+            cwd: tmp.dir,
+            encoding: 'utf8',
+          });
+          expect(merge.status).toBe(1);
+          expect(readFileSync(journal, 'utf8')).toContain('<<<<<<<');
+        }
+
+        const result = spawnSync(process.execPath, [script], {
+          cwd: tmp.dir,
+          encoding: 'utf8',
+        });
+        expect(result.status).toBe(3);
+        expect(result.stdout).toContain('Migration renumbering is done');
+        expect(result.stdout).toContain('shared/src/mcp-copy.ts');
+        expect(result.stdout).toContain('git commit');
+        const entries = (JSON.parse(readFileSync(journal, 'utf8')) as { entries: JournalEntry[] })
+          .entries;
+        expect(entries.map(({ tag }) => tag)).toEqual([
+          '0000_base',
+          '0001_base',
+          '0002_main_first',
+          '0003_branch_first',
+        ]);
+        expect(entries.map(({ when }) => when)).toEqual([1000, 1001, 1002, 1003]);
+        expect(
+          readdirSync(migrations)
+            .filter((name) => name.endsWith('.sql'))
+            .sort(),
+        ).toEqual(entries.map(({ tag }) => `${tag}.sql`).sort());
+        expect(readFileSync(reference, 'utf8')).toContain('0003_branch_first.sql');
+        expect(readFileSync(conflict, 'utf8')).toContain('0003_branch_first');
+        expect(git('diff', '--name-only', '--diff-filter=U')).toBe('shared/src/mcp-copy.ts');
+        expect(git('diff', '--cached', '--name-only')).toContain(
+          'server/tests/migration-reference.ts',
+        );
+        expect(git('rev-parse', 'HEAD')).toBe(featureHead);
+        const firstRun = readFileSync(journal, 'utf8');
+        writeFileSync(conflict, "export const copy = 'resolved';\n");
+        git('add', '--', 'shared/src/mcp-copy.ts');
+        git('commit', '--no-edit');
+        const second = spawnSync(process.execPath, [script], {
+          cwd: tmp.dir,
+          encoding: 'utf8',
+        });
+        expect(second.status).toBe(0);
+        expect(readFileSync(journal, 'utf8')).toBe(firstRun);
+        expect(git('status', '--porcelain')).toBe('');
+      } finally {
+        tmp.cleanup();
+        remote.cleanup();
+      }
+    });
+  }
 });
 
 describe('database client', () => {
