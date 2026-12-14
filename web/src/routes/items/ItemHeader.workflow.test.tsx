@@ -3,7 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { ItemDetailResponse } from '@docket/shared';
+import { TICKET_CLEAR_PIN_LABEL, type ItemDetailResponse } from '@docket/shared';
 import type * as QueryClientModule from '../../app/queryClient';
 import { ItemHeader } from './ItemHeader';
 
@@ -77,7 +77,7 @@ describe('item workflow header', () => {
   it('clears a pinned override through the owner route', async () => {
     api.clearPin.mockResolvedValue({ mutation_id: 'mut_clear' });
     show({});
-    fireEvent.click(screen.getByRole('button', { name: 'Clear pin' }));
+    fireEvent.click(screen.getByRole('button', { name: TICKET_CLEAR_PIN_LABEL }));
     await waitFor(() => expect(api.clearPin).toHaveBeenCalledWith({ params: { id: 'TST-4' } }));
   });
 

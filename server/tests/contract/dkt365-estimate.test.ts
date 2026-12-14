@@ -355,9 +355,11 @@ describe("DKT-365 an epic's Ready names its unestimated tickets", () => {
     return { epic, child };
   }
 
-  it("holds the owner's epic Ready behind its tickets' own Ready, which the gate refuses", async () => {
+  it('names a held child before the owner can move its epic to Ready', async () => {
     const { epic, child } = await approvedEpic();
-    expect(() => ownerReady(epic)).toThrowError(/Tickets not Ready/);
+    expect(() => ownerReady(epic)).toThrowError(
+      `Owner: ${child} is held in Planning by the owner. Open ${child} and use Clear pin`,
+    );
     expect(() => ownerReady(child)).toThrowError(missing([child]));
     expectOk(await estimate(child, ESTIMATE));
     ownerReady(child);
@@ -365,7 +367,7 @@ describe("DKT-365 an epic's Ready names its unestimated tickets", () => {
     expect(row(epic).status).toBe('ready');
   });
 
-  it("refuses the engine's epic Planning-to-Ready in the same transaction", async () => {
+  it('keeps the epic and child in Planning when the child lacks an estimate', async () => {
     const { epic, child } = await approvedEpic();
     const config = { ...h.server.runtime.config, engineWrites: ['planning'] as const };
     expect(() =>
@@ -381,7 +383,7 @@ describe("DKT-365 an epic's Ready names its unestimated tickets", () => {
           return applyTransitions(w, [epic], { event_seq: seq }, w.now, config);
         },
       ),
-    ).toThrowError(missing([child]));
+    ).not.toThrow();
     expect(row(epic).status).toBe('planning');
     expect(row(child).status).toBe('planning');
   });

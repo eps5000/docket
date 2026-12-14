@@ -102,6 +102,69 @@ it('fills the ticket meter only for work that is done', () => {
   expect(header.querySelector('.pbar .sb-done')?.getAttribute('style')).toContain('28.571');
 });
 
+it('does not repeat the owner planning step below its headline', () => {
+  const record = records[0];
+  const data = detail(record, {
+    state: 'building',
+    verdict: 'agents_on_it',
+    verdict_word: 'Agents on it',
+    text: 'The plan needs approval.',
+    detail: '',
+    owner_rows: [],
+    counts: { later: 0, problems: 0, waiting_epics: 0 },
+  });
+  data.item.status = 'planning';
+  data.item.workflow_state = {
+    ...data.item.workflow_state!,
+    next_owner: 'owner',
+  } as ItemDetailResponse['item']['workflow_state'];
+  data.epic_planning = {
+    steps: [
+      { key: 'technical_plan', state: 'current', reason: 'Approve the current planning set.' },
+    ],
+  } as ItemDetailResponse['epic_planning'];
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <MemoryRouter>
+        <EpicHeader id={record.id} data={data} />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+  expect(screen.getByText('The plan needs approval.')).toBeTruthy();
+  expect(screen.queryByText('Owner: Approve the current planning set.')).toBeNull();
+});
+
+it('names a held Planning child and how its owner releases it', () => {
+  const record = records[0];
+  const data = detail(record, {
+    state: 'building',
+    verdict: 'agents_on_it',
+    verdict_word: 'Agents on it',
+    text: 'The plan is ready.',
+    detail: '',
+    owner_rows: [],
+    counts: { later: 0, problems: 0, waiting_epics: 0 },
+  });
+  data.item.status = 'planning';
+  data.item.workflow_state = {
+    ...data.item.workflow_state!,
+    next_action:
+      'Owner: LAB-101 is held in Planning by the owner. Open LAB-101 and use Clear pin, then move LAB-61 to Ready.',
+  } as ItemDetailResponse['item']['workflow_state'];
+  data.children[0]!.status = 'planning';
+  data.children[0]!.workflow_state = {
+    flags: { pinned: true },
+  } as (typeof data.children)[number]['workflow_state'];
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <MemoryRouter>
+        <EpicHeader id={record.id} data={data} />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+  expect(screen.getByText(/LAB-101 is held in Planning by the owner/)).toBeTruthy();
+});
+
 it('keeps the known ID and title with skeleton lines while loading', async () => {
   render(
     <QueryClientProvider client={new QueryClient()}>

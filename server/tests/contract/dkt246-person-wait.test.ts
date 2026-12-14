@@ -240,7 +240,7 @@ describe('DKT-246 person waits', () => {
       h.server.runtime.write.run({ actor: OWNER_ACTOR, operation: 'test', args: {} }, (w) =>
         h.server.runtime.services.items.setStatus(w, { id: epic, status: 'ready' }),
       ),
-    ).toThrow('Verification is incomplete');
+    ).toThrow(exact);
     const readinessRefused = expectToolError(
       await h.call('add_note', {
         id: epic,

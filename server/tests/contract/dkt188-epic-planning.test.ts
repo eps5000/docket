@@ -581,7 +581,7 @@ describe('DKT-188 fixed epic planning', () => {
           { via: 'question', move: true },
         ),
       ),
-    ).toThrow(/cannot move to Ready: Clarified spec is incomplete/);
+    ).toThrow(/cannot move to Ready: Write spec\.md/);
     expect(
       (sql().prepare('SELECT status FROM items WHERE id = ?').get(epic) as ItemRow).status,
     ).toBe('planning');
@@ -664,7 +664,7 @@ describe('DKT-188 fixed epic planning', () => {
     const ticket = await create('Implementation', { epic });
     expect(states()).toEqual(['done', 'done', 'done', 'current']);
     expect(() => owner(epic, 'ready')).toThrow(
-      /Verification.*Tickets still in Inbox or Planning.*planning/,
+      /Move these shaped tickets to Ready, then verify again.*Tickets still in Inbox or Planning.*planning/,
     );
     owner(ticket, 'ready');
     const check = expectOk(

@@ -505,7 +505,7 @@ describe('DKT-626 ordinary questions after planning', () => {
     expect(laterQuestion).toBeTruthy();
   });
 
-  it('holds an owner-returned Planning epic while the question is open and after its answer', async () => {
+  it('keeps an owner-returned epic in Planning through its document approval reset', async () => {
     const { id, runId, owner } = await verifiedPlanningEpic();
     expect(status(id)).toBe('ready');
     const question = await ordinaryQuestion(id, runId);
@@ -541,7 +541,7 @@ describe('DKT-626 ordinary questions after planning', () => {
     expect(status(id)).toBe('planning');
     expect(
       h.server.runtime.db.sqlite.prepare('SELECT status_pin FROM items WHERE id = ?').get(id),
-    ).toEqual({ status_pin: 'planning' });
+    ).toEqual({ status_pin: null });
     expect(steps(id).find((step) => step.key === 'clarified_spec')).toMatchObject({
       state: 'done',
       reason: null,

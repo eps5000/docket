@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import type { ItemDetailResponse } from '@docket/shared';
+import { EPIC_CLEAR_PIN_LABEL, type ItemDetailResponse } from '@docket/shared';
 import { IconButton } from '../../components/kit';
 import { BackToPlanningConfirm } from './BackToPlanning';
 import { CancelConfirm } from './CancelItem';
@@ -25,6 +25,12 @@ export function EpicMenu({
   onClearPin: () => void;
 }) {
   const { item } = data;
+  const readyToMove =
+    data.epic_planning?.steps.length === 4 &&
+    data.epic_planning?.steps.every((step) => step.state === 'done') === true &&
+    !data.children.some(
+      (child) => child.status === 'planning' && child.workflow_state?.flags.pinned,
+    );
   const [menu, setMenu] = useState(false);
   const [confirm, setConfirm] = useState<Confirm>(null);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -105,7 +111,7 @@ export function EpicMenu({
                 Move to Planning
               </button>
             )}
-            {item.status === 'planning' && (
+            {item.status === 'planning' && readyToMove && (
               <button
                 ref={first}
                 type="button"
@@ -139,7 +145,7 @@ export function EpicMenu({
               <div role="group" aria-label="You set this status by hand">
                 <span>You set this status by hand</span>
                 <button type="button" role="menuitem" onClick={() => choose(onClearPin)}>
-                  Let Docket set the status
+                  {EPIC_CLEAR_PIN_LABEL}
                 </button>
               </div>
             )}
