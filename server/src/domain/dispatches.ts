@@ -301,6 +301,8 @@ export const dispatchesService = {
       LEFT JOIN worker_epic_holds h ON h.item_id = CASE WHEN i.type = 'Epic' THEN i.id ELSE i.epic_id END
       WHERE d.state = 'queued' AND d.requested_by != 'producer' AND s.started_by = 'docket'
         AND COALESCE(s.held,0) = 0 AND COALESCE(h.held,0) = 0
+        AND NOT EXISTS (SELECT 1 FROM runs r WHERE r.item_id = d.item_id
+                        AND r.state IN ('open','needs_input','parked'))
       ORDER BY d.created_at, d.id`,
       )
       .all() as Dispatch[];
@@ -352,6 +354,12 @@ export const dispatchesService = {
       .get(before.project_key) as { started_by: string } | undefined;
     if (starter?.started_by !== 'docket')
       throw new ToolError('conflict', 'Orca starts workers for this project.');
+    const openRun = w.db.sqlite
+      .prepare(
+        "SELECT 1 FROM runs WHERE item_id = ? AND state IN ('open','needs_input','parked') LIMIT 1",
+      )
+      .get(before.item_id);
+    if (openRun) throw new ToolError('conflict', 'This ticket has an open run.');
     const held = w.db.sqlite
       .prepare(
         `SELECT 1 FROM worker_settings s
