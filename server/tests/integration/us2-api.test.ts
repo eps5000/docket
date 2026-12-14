@@ -28,6 +28,7 @@ import type { z } from 'zod';
 import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { loadSampleSeed } from '../../src/db/seed/loader.js';
 import { openDb } from '../../src/db/client.js';
+import { PALETTE_EXACT_SQL, PALETTE_FTS_SQL } from '../../src/domain/search.js';
 import { NOW } from '../us1-helpers.js';
 import { TestClock } from '../helpers.js';
 import { createTestServer, parseSetCookies, readUntil, type TestServer } from './harness.js';
@@ -660,6 +661,21 @@ describe('GET /api/agents', () => {
 });
 
 describe('GET /api/search', () => {
+  it('uses indexed item lookups for a bare number, with no items or events scan', () => {
+    for (const [statement, value] of [
+      [PALETTE_EXACT_SQL, 'RCP-307'],
+      [PALETTE_FTS_SQL, '"307"*'],
+    ]) {
+      const plan = sql().prepare(`EXPLAIN QUERY PLAN ${statement}`).all(value) as {
+        detail: string;
+      }[];
+      expect(plan.map((row) => row.detail).join('\n')).not.toMatch(
+        /SCAN (?:TABLE )?(?:items|events|i|e)\b/i,
+      );
+      expect(plan.map((row) => row.detail).join('\n')).toMatch(/SEARCH i USING INDEX/i);
+    }
+  });
+
   it('puts every exact number first across projects and supports case-insensitive compact IDs', async () => {
     const add = sql().prepare(
       `INSERT INTO items (id, project_key, type, title, status, created_at, updated_at)
@@ -673,16 +689,26 @@ describe('GET /api/search', () => {
           project,
           `307 related ${n}`,
           NOW.toISOString(),
-          NOW.toISOString(),
+          new Date(NOW.getTime() - n * 1000).toISOString(),
         );
     }
     const scoped = await get('/api/search?q=307&project=RCP', searchResponse);
     expect(scoped.items.slice(0, 2).map((item) => item.id)).toEqual(['RCP-307', 'DOC-307']);
+    expect(scoped.items.slice(2).map((item) => item.id)).toEqual([
+      'RCP-401',
+      'RCP-402',
+      'RCP-403',
+      'DOC-401',
+      'DOC-402',
+      'DOC-403',
+    ]);
     expect(scoped.items.filter((item) => item.id.endsWith('-307'))).toHaveLength(2);
-    expect(scoped.items.filter((item) => item.id.startsWith('DOC-') && item.id !== 'DOC-307'))
-      .toHaveLength(3);
-    expect(scoped.items.filter((item) => item.id.startsWith('RCP-') && item.id !== 'RCP-307'))
-      .toHaveLength(3);
+    expect(
+      scoped.items.filter((item) => item.id.startsWith('DOC-') && item.id !== 'DOC-307'),
+    ).toHaveLength(3);
+    expect(
+      scoped.items.filter((item) => item.id.startsWith('RCP-') && item.id !== 'RCP-307'),
+    ).toHaveLength(3);
     expect(scoped.total).toBeGreaterThan(scoped.items.length);
     const all = await get('/api/search?q=307', searchResponse);
     expect(all.items.slice(0, 2).map((item) => item.id)).toEqual(['DOC-307', 'RCP-307']);
@@ -697,7 +723,7 @@ describe('GET /api/search', () => {
   });
 
   it('finds items, labels and views', async () => {
-    const r: SearchResponse = await get('/api/search?q=pantry', searchResponse);
+    const r: SearchResponse = await get('/api/search?q=pantry&expanded=true', searchResponse);
     expect(r.items.map((i) => i.id)).toEqual(expect.arrayContaining(['RCP-2', 'RCP-15', 'RCP-25']));
     const ui = await get('/api/search?q=ui', searchResponse);
     expect(ui.labels).toEqual([{ project: 'RCP', name: 'ui-refresh' }]);
