@@ -1291,10 +1291,10 @@ B38 implemented the registry, `declare_shared_changes` and `list_shared_parts`. 
 - **Not retry-safe** (`idempotentHint: false`): pass `idempotency_key` when you might retry.
 
 #### `list_shared_parts`
-**Description:** "List a project's shared parts and in-flight declarations (Ready, In progress or Review). Planning declarations are on their tickets. Includes paths, single-writer status and leases. Read-only."
-- **Input:** `project`, `include_archived?: boolean = false`, plus `run_id?`.
-- **Output:** `{ project, parts: [SharedPart & { in_flight: InFlightChange[], lease: { item_id, held_until } | null }] }` (§4), sorted by key; each part's `in_flight` is sorted by item ID.
-- **Text rendering:** a header line (`Shared parts in GF: 12`), a scope line (`Declarations shown: in flight (Ready, In progress or Review); Planning declarations are on their tickets.`), then one line per part (`- model:Token · single-writer · lease GF-240 until 14:05Z · paths src/Domain/Token.cs · <note>`), with its in-flight declarations indented under it (`GF-240 Token refresh · progress · change · <note>`).
+**Description:** "List shared parts and leases; declarations in Ready, In progress or Review. Planning declarations are on their tickets. Use full: true for idle details. Read-only."
+- **Input:** `project`, `include_archived?: boolean = false`, `full?: boolean = false`, plus `run_id?`.
+- **Output:** `{ project, parts: [...] }`, sorted by key. With at most 100 parts, or with `full: true`, every `parts` row is the former `SharedPart & { in_flight: InFlightChange[], lease: { item_id, held_until } | null }` (§4), and each `in_flight` list is sorted by item ID. Above 100 parts, the default result has those full rows only for parts with a live lease or in-flight declaration; idle rows are `{ key }`, or `{ key, archived: true }` when `include_archived` includes an archived idle part. Every key remains present. `full: true` restores the old structured result byte for byte.
+- **Text rendering:** a header line (`Shared parts in GF: 12`) and a scope line (`Declarations shown: in flight (Ready, In progress or Review); Planning declarations are on their tickets.`). With at most 100 parts, or with `full: true`, the existing full text remains: one line per part (`- model:Token · single-writer · lease GF-240 until 14:05Z · paths src/Domain/Token.cs · <note>`), with its in-flight declarations indented under it (`GF-240 Token refresh · progress · change · <note>`). Above 100 parts, the default text still lists every key in order and gives full detail for parts with a live lease or in-flight declaration. Idle active parts have only a key line; archived idle parts also say `archived`. The text says to pass `full: true` for their paths, flags and notes. `include_archived` still controls which parts appear.
 - **Read-only.**
 - **Errors:** `not_found` (project).
 

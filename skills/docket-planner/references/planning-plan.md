@@ -5,7 +5,7 @@
 
 _Adapted from GitHub Spec Kit 1.4.1.dev0 (`templates/plan-template.md`, `templates/commands/plan.md`), MIT licence, copyright GitHub, Inc.; see `third-party-notices.md`. Changed for Docket._
 
-Read the spec, the constitution, the Workflow notes, `list_decisions { in_scope_of: <epic> }`, `list_shared_parts` and the code you will change. Write `put_document { item_id: <epic>, kind: "planning", name: "plan.md" }`:
+Read the spec, the constitution, the Workflow notes, `list_decisions { in_scope_of: <epic> }`, `list_shared_parts` and the code you will change. Large shared-part lists give every key and live claim; use `full: true` when the plan needs paths or flags of idle parts. Write `put_document { item_id: <epic>, kind: "planning", name: "plan.md" }`:
 
 1. **Summary:** the main requirement and the approach, in 2-3 sentences.
 2. **Technical context:** stack, storage, testing, platform, constraints and scale. Measure current tool and skill budgets from the repo tests and skill files; don't copy an old estimate. Mark each unknown `NEEDS RESEARCH`.

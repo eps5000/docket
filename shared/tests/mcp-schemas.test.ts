@@ -850,6 +850,15 @@ describe('shared changes (MCP_SPEC §5.15; decision 36; B38)', () => {
 
   it('list_shared_parts, take_lease and release_lease', () => {
     expect(ok('list_shared_parts', { project: 'GF' }).include_archived).toBe(false);
+    const parts = getTool('list_shared_parts')!.output;
+    expect(parts.safeParse({ project: 'GF', parts: [{ key: 'model:Idle' }] }).success).toBe(true);
+    expect(
+      parts.safeParse({ project: 'GF', parts: [{ key: 'model:Archived', archived: true }] })
+        .success,
+    ).toBe(true);
+    expect(
+      parts.safeParse({ project: 'GF', parts: [{ key: 'model:Broken', lease: null }] }).success,
+    ).toBe(false);
     ok('take_lease', { id: 'GF-240', part: 'file:src/Snapshot.cs' });
     ok('release_lease', { id: 'GF-240', part: 'file:src/Snapshot.cs' });
     fails('take_lease', { id: 'GF-240' });

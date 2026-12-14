@@ -1,0 +1,5 @@
+{
+  "version": 1,
+  "compatible_reason": "DKT-610 adds an optional full input to list_shared_parts. Existing calls keep the same project and ordered part keys, with every live lease and declaration intact. In registries over 100 parts, idle rows contain only the key by default; callers needing their paths, flags or notes can pass full: true for the former complete reply. Smaller registries and explicit full calls keep the old reply.",
+  "sources": ["mcp/shared-changes.ts"]
+}

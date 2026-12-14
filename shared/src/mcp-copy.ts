@@ -138,7 +138,7 @@ export const TOOL_DESCRIPTIONS: Record<ToolName, string> = {
   declare_shared_changes:
     'Replace shared declaration with typed parts or none: true. Append-only parts need a member and add. Required before Ready; design_impact pauses for owner. Details: docket-worker reference shared-parts.',
   list_shared_parts:
-    "List a project's shared parts and in-flight declarations (Ready, In progress or Review). Planning declarations are on their tickets. Includes paths, single-writer status and leases. Read-only.",
+    'List shared parts and leases; declarations in Ready, In progress or Review. Planning declarations are on their tickets. Use full: true for idle details. Read-only.',
   take_lease:
     'Take the lease on a single-writer part before changing it; call again to renew. It lasts 2 hours. On lease_held, work on something else; never wait in a loop.',
   release_lease: 'Release your lease on a single-writer part as soon as your change is pushed.',
