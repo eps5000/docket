@@ -1,6 +1,6 @@
 /**
  * The simulated world for DKT-578's box decision search: one provider, one remote agent and one
- * Docket dispatch, driven only through newBoxRecord and decideBox (design v6.3, Interface).
+ * Docket dispatch, driven only through newBoxRecord and decideBox (design v7.2, Interface).
  *
  * Every rule is judged by what happened in this world. The search never reads a decision from the
  * saved record: it only compares whole records to tell one state from another.
@@ -162,8 +162,10 @@ const memory = (w, now) => ({
     w._toldLost,
     !!w._missAt,
     w._mayEnd,
+    w._owesLoss,
+    w._left,
   ].map(Boolean),
-  blind: w.blind ? Math.min(OLD, (now - w._readAt) / MIN) : null,
+
   tell: w._tellAt && [w._fact === w._lastFact, tellDue(w) > now ? w._tellAt : 0],
   bad: w._bad?.at === now ? w._bad.kinds : null,
   absent: w._absentAt > w._createAt ? Math.min(OLD, (w._absentAt - w._createAt) / MIN) : null,
@@ -316,7 +318,7 @@ function chosen({ w, step, now, row }, found, shapes) {
       if (now < (w._calm ?? 0)) found.push('a create within 10 minutes of a restart or a refusal');
       Object.assign(w, { _createAt: now, _boxSeen: false, _hours: 0, _missedBox: false });
       Object.assign(w, { _fin: null, _del: null, _list: null, deleting: 0, blind: 0 });
-      Object.assign(w, { _toldLost: false, _missAt: 0 });
+      Object.assign(w, { _toldLost: false, _missAt: 0, _left: false });
       break;
     case 'prepare':
       if (w.tried) found.push('a box is prepared again');
@@ -330,7 +332,6 @@ function chosen({ w, step, now, row }, found, shapes) {
       if (now < until(before, LISTS[at]))
         found.push(`row ${at}: the box is listed before its pause`);
       w._list = { row: at, n: Math.min(before.n + 1, 3), at: now };
-      w._readAt ||= now;
       break;
     }
     case 'launch': {
@@ -400,9 +401,10 @@ function chosen({ w, step, now, row }, found, shapes) {
         found.push('the slot is freed while the box exists');
       const unsafe = w._fin && !w._fin.clean && w._boxSeen;
       w.used ||= !!unsafe;
+      w._left = w.box && !unknown(w);
       if (unsafe && !w._toldLost && !w.endSent && w.custody)
         found.push('the slot is freed before anyone was told that work is lost');
-      Object.assign(w, { deleting: 0, blind: 0, _readAt: 0, _del: null, _list: null });
+      Object.assign(w, { deleting: 0, blind: 0, _del: null, _list: null });
       const hours = body?.box_hours;
       const absent = Math.max(w._absentAt ?? 0, w._createAt || 0);
       const most = w._createAt ? Math.min(YEAR, (absent - w._createAt) / (60 * MIN)) : 0;
@@ -477,11 +479,11 @@ function saysFact(w, row, text, found, now) {
     found.push('a box that exists is told as lost');
   if (fact === 'stuck' && now < w.deleting + 60 * MIN)
     found.push('a box is told as not deleted within an hour of the first delete');
-  if (fact === 'unread' && !(w.blind && now >= w._readAt + 60 * MIN))
+  if (fact === 'unread' && !(w.blind && now >= w.blind + 60 * MIN))
     found.push('listings are told as unreadable without an hour of failures');
   if (fact && w._lastFact === fact) found.push(`the fact "${fact}" is told again`);
   if (fact === 'kept') w._toldKept = true;
-  if (fact === 'lost') w._toldLost = true;
+  if (fact === 'lost') Object.assign(w, { _toldLost: true, _owesLoss: true });
   w._fact = fact;
   if (row === '2') return; // "kept" or "not understood": the design allows both
   if (!fact || !found.texts) return;
@@ -661,6 +663,7 @@ function answers({ w, step, now }) {
         if (!has(x, x._fact))
           x.told = [...x.told.split(' ').filter(Boolean), x._fact].sort().join(' ');
         Object.assign(x, { _lastFact: x._fact, tellFails: 0, _tellAt: 0 });
+        if (x._fact === 'lost') x._owesLoss = false;
       };
       if (!live || w.srv === 'ending') add('refused', 0, 'refused', {}, fails);
       else if (w.broken === 'tell') add('fails again', 0, 'refused', {}, fails);
@@ -686,13 +689,15 @@ function answers({ w, step, now }) {
         // One wrong listing proves nothing; two of them a minute apart are an accepted gap.
         if (!present && shown) x._missedBox ||= !!x._missAt && now - x._missAt >= MIN;
         x._missAt = present ? 0 : x._missAt || now;
-        Object.assign(x, { blind: 0, _readAt: now, ...(!present && { _absentAt: now }) });
+        Object.assign(x, { blind: 0, ...(!present && { _absentAt: now }) });
         if (!present && shown) x.wakeCost ||= 'vanished';
         if (present) x._boxSeen ||= !x.stray && !x.foreign;
         if (present && x.foreign) Object.assign(x, { foreign: 'listed', wakeCost: 'name' });
         // A box that can hold lost work is kept, so the wake can't go on.
         x._strayShown = present && x.stray && x.used;
-        if (x._strayShown) x.wakeCost ||= 'name';
+        // So is a box that wrong listings hid until its slot was freed: the next generation finds an
+        // unknown box under its name.
+        if (x._strayShown || (present && x._left && x.box)) x.wakeCost ||= 'name';
       };
       if (w.listing === 'unreadable') {
         add('unreadable', 0, 'unclear', {}, (x) => (x.blind ||= now));
@@ -878,7 +883,7 @@ function finishAnswers(w, add) {
 
 /** What only an answer tells the runner. The rest of a change happened in the world. */
 const LEARNT = ['want', 'overTold', 'custody', 'wakeCost', 'tellFails', 'told', 'blind'];
-LEARNT.push('_tellAt', '_lastFact', '_readAt', '_missAt', '_missedBox');
+LEARNT.push('_tellAt', '_lastFact', '_missAt', '_missedBox');
 LEARNT.push(
   '_failed',
   '_queueable',
@@ -1163,6 +1168,7 @@ function events(state, deliver) {
       };
     Object.assign(wake, { _sent: false, _calm: 0, _full: 0 });
     Object.assign(wake, { told: '', tellFails: 0, _tellAt: 0, _lastFact: '' });
+    wake._owesLoss = false;
     wake._toldKept = w._toldKept && state.step?.kind === 'tell';
     deliver(
       'WAKE',
@@ -1250,6 +1256,7 @@ export function rests(state) {
   if (w.listing === 'unreadable' && !w.proc && slow) return true;
   if (w.full && w.want === 'run' && w.srv === 'parked' && w.slot === 'deleted') return true;
   if (w.srv === 'working' && w.want === 'run') return w.run === 'open' && w.link;
+  if (w._owesLoss && w.want === 'park' && !told('lost')) return false;
   if (w.want === 'park' && w.srv === 'parked' && w.run === 'parked')
     return kept || ((!w.box || w.stray) && w.slot === 'deleted');
   return kept && settled;
@@ -1342,6 +1349,9 @@ export function search(decide, options = {}) {
       if (names[label[at]]) steps.unshift(names[label[at]]);
     return steps.join(' > ');
   };
+  // stopAtFirst: true stops at the first problem, a pattern at the first one that it matches.
+  const wanted = () =>
+    [...problems.keys()].filter((name) => stopAtFirst === true || stopAtFirst.test(name));
   const note = (name, id) => {
     const known = problems.get(name);
     if (known) known.count++;
@@ -1383,12 +1393,12 @@ export function search(decide, options = {}) {
       edges.to.push(to);
       edges.instant.push(!one.timed && to !== id);
     }
-    if (stopAtFirst && problems.size) break;
+    if (stopAtFirst && wanted().length) break;
   }
   const states = good.length;
   if (queue.length > max)
     note(`more than ${max} states: a saved fact grows without end, or the bound is too low`, -1);
-  else if (!stopAtFirst || !problems.size) {
+  else if (!stopAtFirst || !wanted().length) {
     for (const id of deadEnds(states, good, edges)) note(`STUCK: ${names[about[id]]}`, id);
     for (const id of loops(states, edges)) note(`LOOP without a pause: ${names[about[id]]}`, id);
   }
