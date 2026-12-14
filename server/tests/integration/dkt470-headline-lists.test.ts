@@ -135,39 +135,43 @@ it.each([
   },
 );
 
-it('refreshes a cross-project sentence after an upstream note and claim', () => {
-  const { upstream, waiting } = stalledFixture('River sequence');
-  const sentence = () => work('RCP').epics.find((row) => row.id === waiting)?.headline?.text;
-  const initial = sentence();
-  expect(initial).toBeTruthy();
-  const now = d!.clock.now().toISOString();
-  d!.sql
-    .prepare(
-      'INSERT INTO questions (id,item_id,text,asked_by,created_at,updated_at) VALUES (?,?,?,?,?,?)',
-    )
-    .run('q_river_upstream', upstream, 'Choose the route', 'fixture-producer', now, now);
-  d!.write(SYSTEM_ACTOR, (w) =>
-    w.event({
-      type: 'note.added',
-      item_id: upstream,
-      project_key: 'DOC',
-      summary: 'Upstream note',
-    }),
-  );
-  const afterNote = sentence();
-  expect(afterNote).toBeTruthy();
-  expect(afterNote).not.toBe(initial);
-  d!.sql.prepare('UPDATE questions SET withdrawn_at = ? WHERE id = ?').run(now, 'q_river_upstream');
-  d!.write(d!.agent('codex', { label: 'fixture-producer' }), (w, s) =>
-    s.runs.claim(w, { id: upstream, agent_label: '' }),
-  );
-  const afterClaim = sentence();
-  expect(afterClaim).toBeTruthy();
-  expect(afterClaim).not.toBe(afterNote);
-  expect(work('RCP').epics.find((row) => row.id === waiting)?.headline).toEqual(
-    listHeadline(d!.services.views.itemDetail(d!.read(), { id: waiting }).headline!),
-  );
-});
+it.each(['River sequence', 'Forest sequence'])(
+  'refreshes a cross-project sentence after an upstream note and claim, %s',
+  (name) => {
+    const { upstream, waiting } = stalledFixture(name);
+    const questionId = `q_${upstream}`;
+    const sentence = () => work('RCP').epics.find((row) => row.id === waiting)?.headline?.text;
+    const initial = sentence();
+    expect(initial).toBeTruthy();
+    const now = d!.clock.now().toISOString();
+    d!.sql
+      .prepare(
+        'INSERT INTO questions (id,item_id,text,asked_by,created_at,updated_at) VALUES (?,?,?,?,?,?)',
+      )
+      .run(questionId, upstream, 'Choose the route', 'fixture-producer', now, now);
+    d!.write(SYSTEM_ACTOR, (w) =>
+      w.event({
+        type: 'note.added',
+        item_id: upstream,
+        project_key: 'DOC',
+        summary: 'Upstream note',
+      }),
+    );
+    const afterNote = sentence();
+    expect(afterNote).toBeTruthy();
+    expect(afterNote).not.toBe(initial);
+    d!.sql.prepare('UPDATE questions SET withdrawn_at = ? WHERE id = ?').run(now, questionId);
+    d!.write(d!.agent('codex', { label: 'fixture-producer' }), (w, s) =>
+      s.runs.claim(w, { id: upstream, agent_label: '' }),
+    );
+    const afterClaim = sentence();
+    expect(afterClaim).toBeTruthy();
+    expect(afterClaim).not.toBe(afterNote);
+    expect(work('RCP').epics.find((row) => row.id === waiting)?.headline).toEqual(
+      listHeadline(d!.services.views.itemDetail(d!.read(), { id: waiting }).headline!),
+    );
+  },
+);
 
 it.each([
   ['first', 'Decide the archive plan'],
