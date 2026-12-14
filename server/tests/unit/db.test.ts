@@ -187,9 +187,9 @@ describe('migration order and renumbering', () => {
       git('switch', 'feature');
 
       execFileSync(process.execPath, [script], { cwd: tmp.dir, encoding: 'utf8', stdio: 'pipe' });
-      const tags = (
-        JSON.parse(readFileSync(journal, 'utf8')) as { entries: JournalEntry[] }
-      ).entries.map(({ tag }) => tag);
+      const entries = (JSON.parse(readFileSync(journal, 'utf8')) as { entries: JournalEntry[] })
+        .entries;
+      const tags = entries.map(({ tag }) => tag);
       expect(tags).toEqual([
         '0000_base',
         '0001_base',
@@ -203,6 +203,10 @@ describe('migration order and renumbering', () => {
           .filter((name) => name.endsWith('.sql'))
           .sort(),
       ).toEqual(tags.map((tag) => `${tag}.sql`).sort());
+      expect(entries.map(({ when }) => when)).toEqual([1000, 1001, 1002, 1003, 1004, 1005]);
+      expect(readFileSync(join(migrations, '0004_branch_first.sql'), 'utf8')).toContain(
+        '-- 0004_branch_first',
+      );
       const reference = readFileSync(
         join(tmp.dir, 'server', 'tests', 'migration-reference.ts'),
         'utf8',
