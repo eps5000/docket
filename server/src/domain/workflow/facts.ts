@@ -977,20 +977,21 @@ export function computeFacts(db: Db, itemId: string, now: string, opts: FactOpti
     // A completed Bug after the current packet changed the build the owner
     // reviewed. Only epics with a human review item need a replacement round.
     facts.review_bug_closed_since_packet = reviewedBugClosedSincePacket(db, itemId, currentPacket);
-    facts.checkpoint_named = !!db.sqlite
-      .prepare('SELECT 1 FROM hr_items WHERE item_id = ? LIMIT 1')
-      .get(itemId);
-    facts.no_undecided_human_review = !db.sqlite
+    const releaseBoundary = db.sqlite
       .prepare(
-        "SELECT 1 FROM hr_items WHERE item_id = ? AND state IN ('declared', 'ready') LIMIT 1",
+        `SELECT
+          EXISTS(SELECT 1 FROM hr_items WHERE item_id = ?) AS has_hr,
+          NOT EXISTS(SELECT 1 FROM hr_items WHERE item_id = ? AND state IN ('declared', 'ready')) AS no_undecided,
+          (SELECT max(coalesce(closed_at, updated_at)) FROM items
+           WHERE epic_id = ? AND type NOT IN ('Epic', 'Release') AND status = 'done' AND archived_at IS NULL) AS last_build_at`,
       )
-      .get(itemId);
-    const lastBuild = db.sqlite
-      .prepare(
-        `SELECT max(coalesce(closed_at, updated_at)) AS at FROM items
-        WHERE epic_id = ? AND type NOT IN ('Epic', 'Release') AND status = 'done' AND archived_at IS NULL`,
-      )
-      .get(itemId) as { at: string | null };
+      .get(itemId, itemId, itemId) as {
+      has_hr: number;
+      no_undecided: number;
+      last_build_at: string | null;
+    };
+    facts.checkpoint_named = !!releaseBoundary.has_hr;
+    facts.no_undecided_human_review = !!releaseBoundary.no_undecided;
     // A decided findings round is not a fresh review packet. A new open round
     // is required after its Build tickets finish; withdrawn rounds do not count.
     facts.release_packet_sent = releaseWriter
@@ -1008,7 +1009,7 @@ export function computeFacts(db: Db, itemId: string, now: string, opts: FactOpti
             `SELECT 1 FROM review_decisions d WHERE d.packet_id = ?
           AND d.kind = 'approve' AND d.decided_at >= ? LIMIT 1`,
           )
-          .get(currentPacket.id, lastBuild.at ?? '');
+          .get(currentPacket.id, releaseBoundary.last_build_at ?? '');
       if (facts.owner_accepted) {
         const promotion = db.sqlite
           .prepare(
@@ -1083,7 +1084,7 @@ export function computeFacts(db: Db, itemId: string, now: string, opts: FactOpti
         !obsoleteProductionSmoke(check.text) &&
         check.state === 'pass' &&
         !!check.evidence?.trim() &&
-        check.updated_at >= (lastBuild.at ?? ''),
+        check.updated_at >= (releaseBoundary.last_build_at ?? ''),
     );
     facts.release_checklist_complete =
       !releaseHolds.some((gate) => gate.gate === 'checklist') &&
