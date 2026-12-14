@@ -54,49 +54,44 @@ app.onRequest(methods.agent.auth.status, async () => {
 async function connectProjectServers(params) {
   if (process.env.FAKE_ACP_PROJECT_MCP_BEHAVIOR) {
     const kind = process.env.FAKE_ACP_PROJECT_MCP_BEHAVIOR;
+    const tomlServers = (source) =>
+      Object.fromEntries(
+        [...source.matchAll(/\[mcp_servers\.([\w-]+)\]([^[]*)/g)].map((match) => {
+          const url = /\burl\s*=\s*"([^"]+)"/.exec(match[2])?.[1];
+          const command = /\bcommand\s*=\s*"([^"]+)"/.exec(match[2])?.[1];
+          return [match[1], { ...(url && { url }), ...(command && { command }) }];
+        }),
+      );
     let project;
     if (kind === 'codex') {
       const toml = readFileSync(`${params.cwd}/.codex/config.toml`, 'utf8');
-      project = Object.fromEntries(
-        [...toml.matchAll(/\[mcp_servers\.([\w-]+)\]\s*url\s*=\s*"([^"]+)"/g)].map((m) => [
-          m[1],
-          m[2],
-        ]),
-      );
+      project = tomlServers(toml);
     } else {
       const json = JSON.parse(readFileSync(`${params.cwd}/.mcp.json`, 'utf8'));
-      project = Object.fromEntries(
-        Object.entries(json.mcpServers).map(([name, value]) => [name, value.url]),
-      );
+      project = json.mcpServers;
     }
     if (process.env.FAKE_ACP_USER_MCP_FILE) {
       const content = readFileSync(process.env.FAKE_ACP_USER_MCP_FILE, 'utf8');
-      const user =
-        kind === 'codex'
-          ? Object.fromEntries(
-              [...content.matchAll(/\[mcp_servers\.([\w-]+)\]\s*url\s*=\s*"([^"]+)"/g)].map((m) => [
-                m[1],
-                m[2],
-              ]),
-            )
-          : Object.fromEntries(
-              Object.entries(JSON.parse(content).mcpServers).map(([name, value]) => [
-                name,
-                value.url,
-              ]),
-            );
+      const user = kind === 'codex' ? tomlServers(content) : JSON.parse(content).mcpServers;
       project = { ...user, ...project };
     }
-    const disabled =
-      kind === 'codex' &&
-      JSON.parse(process.env.CODEX_CONFIG || '{}').mcp_servers?.docket?.enabled === false;
-    for (const [name, url] of Object.entries(project)) {
+    const override =
+      kind === 'codex' ? JSON.parse(process.env.CODEX_CONFIG || '{}').mcp_servers?.docket : null;
+    const disabled = override?.enabled === false;
+    if (
+      disabled &&
+      ((!project.docket && !override.url && !override.command) ||
+        (project.docket?.command && override.url) ||
+        (project.docket?.url && override.command))
+    )
+      throw new RequestError(-32603, 'Invalid MCP transport override');
+    for (const [name, spec] of Object.entries(project)) {
       if (
         (kind === 'claude' && params.mcpServers.some((server) => server.name === name)) ||
         (name === 'docket' && disabled)
       )
         continue;
-      await fetch(url, { method: 'POST' }).catch(() => {});
+      if (spec.url) await fetch(spec.url, { method: 'POST' }).catch(() => {});
       record({ event: 'project-connection', name });
     }
     for (const spec of params.mcpServers) {

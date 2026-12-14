@@ -46,7 +46,11 @@ async function chatScenario(
   await writeFile(
     userFile,
     kind === 'codex'
-      ? `[mcp_servers.docket]\nurl = "${url}/user"\n`
+      ? source === 'none' || source === 'stdio-project'
+        ? ''
+        : source === 'stdio-user'
+          ? '[mcp_servers.docket]\ncommand = "node"\nargs = ["server.cjs"]\n'
+          : `[mcp_servers.docket]\nurl = "${url}/user"\n`
       : JSON.stringify({ mcpServers: { docket: { type: 'http', url: `${url}/user` } } }),
   );
   const fallbackUserFile = join(userHome, 'claude-settings.json');
@@ -56,7 +60,7 @@ async function chatScenario(
   );
   await writeFile(
     join(root, '.codex/config.toml'),
-    `${source === 'project' ? `[mcp_servers.docket]\nurl = "${url}/mcp"\n${protectedMode ? 'bearer_token_env_var = "DOCKET_TOKEN"\n' : ''}` : ''}[mcp_servers.other]\nurl = "${url}/other"\n`,
+    `${source === 'project' ? `[mcp_servers.docket]\nurl = "${url}/mcp"\n${protectedMode ? 'bearer_token_env_var = "DOCKET_TOKEN"\n' : ''}` : source === 'stdio-project' ? '[mcp_servers.docket]\ncommand = "node"\nargs = ["server.cjs"]\n' : ''}[mcp_servers.other]\nurl = "${url}/other"\n`,
   );
   await writeFile(
     join(root, '.mcp.json'),
@@ -266,150 +270,170 @@ for (const kind of ['codex', 'claude'])
     chatScenario(t, { kind, source: 'user' }));
 test('custom Codex-like agent fails with a plain Docket connection reason', (t) =>
   chatScenario(t, { kind: 'codex', custom: true }));
+for (const source of ['none', 'stdio-project', 'stdio-user'])
+  test(`Codex chat bridge works with ${source} settings`, (t) =>
+    chatScenario(t, { kind: 'codex', source }));
 for (const journey of ['resume', 'restart'])
   test(`Codex ${journey} keeps its Docket bridge`, (t) =>
     chatScenario(t, { kind: 'codex', journey }));
 test('Codex usage fallback to Claude keeps the runner bridge', (t) =>
   chatScenario(t, { kind: 'codex', journey: 'fallback' }));
 
-test('local Codex worker connects through the same bridge override', async (t) => {
-  const root = await mkdtemp(resolve('tools/docket-chats/tests/.scratch-project-mcp-'));
-  const eventsPath = join(root, 'events.jsonl');
-  const marker = join(root, 'worker-bridge-started');
-  const bridgePath = join(root, 'bridge.cjs');
-  await writeFile(
-    bridgePath,
-    `require('node:fs').writeFileSync(process.env.BRIDGE_MARKER, 'yes'); process.stdin.resume();`,
-  );
-  const connections = [];
-  const server = createServer((req, res) => {
-    connections.push(req.url);
-    res.writeHead(404);
-    res.end();
-  });
-  server.listen(0, '127.0.0.1');
-  await once(server, 'listening');
-  const url = `http://127.0.0.1:${server.address().port}`;
-  await mkdir(join(root, '.codex'));
-  await writeFile(join(root, '.codex/config.toml'), `[mcp_servers.docket]\nurl = "${url}/mcp"\n`);
-  await writeFile(
-    join(root, '.mcp.json'),
-    JSON.stringify({ mcpServers: { docket: { type: 'http', url: `${url}/mcp` } } }),
-  );
-  const preset = (await readPresets()).find((entry) => entry.name === 'Codex');
-  const fakePreset = { ...preset, command: process.execPath, args: [fakeAgent] };
-  const [agentConfig] = withPresetSignIn(
-    [
-      {
-        name: 'Codex',
+for (const source of ['project', 'none', 'stdio-project', 'stdio-user'])
+  test(`local Codex worker bridge works with ${source} settings`, async (t) => {
+    const root = await mkdtemp(resolve('tools/docket-chats/tests/.scratch-project-mcp-'));
+    const eventsPath = join(root, 'events.jsonl');
+    const marker = join(root, 'worker-bridge-started');
+    const bridgePath = join(root, 'bridge.cjs');
+    await writeFile(
+      bridgePath,
+      `require('node:fs').writeFileSync(process.env.BRIDGE_MARKER, 'yes'); process.stdin.resume();`,
+    );
+    const connections = [];
+    const server = createServer((req, res) => {
+      connections.push(req.url);
+      res.writeHead(404);
+      res.end();
+    });
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    const url = `http://127.0.0.1:${server.address().port}`;
+    await mkdir(join(root, '.codex'));
+    const userFile = join(root, 'user-config.toml');
+    await writeFile(
+      userFile,
+      source === 'stdio-user' ? '[mcp_servers.docket]\ncommand = "node"\n' : '',
+    );
+    await writeFile(
+      join(root, '.codex/config.toml'),
+      source === 'project'
+        ? `[mcp_servers.docket]\nurl = "${url}/mcp"\n`
+        : source === 'stdio-project'
+          ? '[mcp_servers.docket]\ncommand = "node"\n'
+          : '',
+    );
+    await writeFile(
+      join(root, '.mcp.json'),
+      JSON.stringify({ mcpServers: { docket: { type: 'http', url: `${url}/mcp` } } }),
+    );
+    const preset = (await readPresets()).find((entry) => entry.name === 'Codex');
+    const fakePreset = { ...preset, command: process.execPath, args: [fakeAgent] };
+    const [agentConfig] = withPresetSignIn(
+      [
+        {
+          name: 'Codex',
+          command: process.execPath,
+          args: [fakeAgent],
+          env: {
+            FAKE_AGENT_EVENTS: eventsPath,
+            FAKE_ACP_PROJECT_MCP_BEHAVIOR: 'codex',
+            FAKE_ACP_USER_MCP_FILE: userFile,
+          },
+        },
+      ],
+      [fakePreset],
+    );
+    let pending = true;
+    const dispatch = {
+      id: 'dp_test',
+      item_id: 'DKT-644',
+      project_key: 'DKT',
+      role: 'implementer',
+      agent: 'Codex',
+      machine_id: 'local',
+    };
+    const reply = (value) => new Response(JSON.stringify(value), { status: 200 });
+    const bridge = {
+      mcpServer: {
+        name: 'docket',
         command: process.execPath,
-        args: [fakeAgent],
-        env: { FAKE_AGENT_EVENTS: eventsPath, FAKE_ACP_PROJECT_MCP_BEHAVIOR: 'codex' },
+        args: [bridgePath],
+        env: [{ name: 'BRIDGE_MARKER', value: marker }],
       },
-    ],
-    [fakePreset],
-  );
-  let pending = true;
-  const dispatch = {
-    id: 'dp_test',
-    item_id: 'DKT-644',
-    project_key: 'DKT',
-    role: 'implementer',
-    agent: 'Codex',
-    machine_id: 'local',
-  };
-  const reply = (value) => new Response(JSON.stringify(value), { status: 200 });
-  const bridge = {
-    mcpServer: {
-      name: 'docket',
-      command: process.execPath,
-      args: [bridgePath],
-      env: [{ name: 'BRIDGE_MARKER', value: marker }],
-    },
-    sessionId: 'worker-bridge',
-    async ready() {
-      for (let n = 0; n < 20; n++) {
-        try {
-          await readFile(marker);
-          return;
-        } catch {
-          await new Promise((done) => setTimeout(done, 25));
+      sessionId: 'worker-bridge',
+      async ready() {
+        for (let n = 0; n < 20; n++) {
+          try {
+            await readFile(marker);
+            return;
+          } catch {
+            await new Promise((done) => setTimeout(done, 25));
+          }
         }
-      }
-      throw new Error('Docket MCP bridge did not start');
-    },
-    async call(name) {
-      if (name === 'claim_lead') return { run_id: 'run_test' };
-      return { run_state: 'live' };
-    },
-    async close() {},
-  };
-  const loop = createDispatchLoop({
-    baseUrl: 'http://127.0.0.1:7420',
-    hostCapability: 'fake',
-    agents: [agentConfig],
-    repository: root,
-    workersFolder: root,
-    home: root,
-    bridgePath,
-    mcp: {
-      async call() {
-        return { structuredContent: {} };
+        throw new Error('Docket MCP bridge did not start');
+      },
+      async call(name) {
+        if (name === 'claim_lead') return { run_id: 'run_test' };
+        return { run_state: 'live' };
       },
       async close() {},
-    },
-    fetchImpl: async (requestUrl) => {
-      const path = new URL(requestUrl).pathname;
-      if (path.endsWith('/wait')) {
-        const value = pending ? dispatch : null;
-        pending = false;
-        return reply({ dispatch: value });
-      }
-      if (path.endsWith('/claim'))
-        return reply({
-          dispatch,
-          lease_token: 'a'.repeat(64),
-          machine: { id: 'local', kind: 'local', config: {} },
-          workspace: {
-            repository: root,
-            base_ref: 'origin/main',
-            branch_hint: 'eps5000/dkt-644-test',
+    };
+    const loop = createDispatchLoop({
+      baseUrl: 'http://127.0.0.1:7420',
+      hostCapability: 'fake',
+      agents: [agentConfig],
+      repository: root,
+      workersFolder: root,
+      home: root,
+      bridgePath,
+      mcp: {
+        async call() {
+          return { structuredContent: {} };
+        },
+        async close() {},
+      },
+      fetchImpl: async (requestUrl) => {
+        const path = new URL(requestUrl).pathname;
+        if (path.endsWith('/wait')) {
+          const value = pending ? dispatch : null;
+          pending = false;
+          return reply({ dispatch: value });
+        }
+        if (path.endsWith('/claim'))
+          return reply({
+            dispatch,
+            lease_token: 'a'.repeat(64),
+            machine: { id: 'local', kind: 'local', config: {} },
+            workspace: {
+              repository: root,
+              base_ref: 'origin/main',
+              branch_hint: 'eps5000/dkt-644-test',
+            },
+          });
+        if (path.endsWith('/brief')) return reply({ brief: 'Worker bridge test' });
+        if (path.endsWith('/session')) return reply({ session: { id: 'ws_test' } });
+        if (path.endsWith('/messages')) return reply({ messages: [] });
+        if (path.endsWith('/output')) return reply({ acknowledged_sequence: 1 });
+        return reply({ dispatch });
+      },
+      machines: {
+        local: {
+          async prepare() {
+            return root;
           },
-        });
-      if (path.endsWith('/brief')) return reply({ brief: 'Worker bridge test' });
-      if (path.endsWith('/session')) return reply({ session: { id: 'ws_test' } });
-      if (path.endsWith('/messages')) return reply({ messages: [] });
-      if (path.endsWith('/output')) return reply({ acknowledged_sequence: 1 });
-      return reply({ dispatch });
-    },
-    machines: {
-      local: {
-        async prepare() {
-          return root;
-        },
-        async openBridge() {
-          return bridge;
-        },
-        async start({ agentConfig: config, cwd, onUpdate, permissionPolicy }) {
-          return startAgent(config, cwd, onUpdate, permissionPolicy);
-        },
-        async teardown({ agent }) {
-          await agent?.close();
+          async openBridge() {
+            return bridge;
+          },
+          async start({ agentConfig: config, cwd, onUpdate, permissionPolicy }) {
+            return startAgent(config, cwd, onUpdate, permissionPolicy);
+          },
+          async teardown({ agent }) {
+            await agent?.close();
+          },
         },
       },
-    },
+    });
+    t.after(async () => {
+      await loop.close();
+      server.close();
+      await rm(root, { recursive: true, force: true });
+    });
+    assert.equal(await loop.dispatchOnce(), true);
+    const events = (await readFile(eventsPath, 'utf8')).trim().split('\n').map(JSON.parse);
+    assert.ok(
+      events.some(
+        (event) => event.event === 'bridge-connection' && event.name === 'docket_chats_bridge',
+      ),
+    );
+    assert.equal(connections.includes('/mcp'), false);
   });
-  t.after(async () => {
-    await loop.close();
-    server.close();
-    await rm(root, { recursive: true, force: true });
-  });
-  assert.equal(await loop.dispatchOnce(), true);
-  const events = (await readFile(eventsPath, 'utf8')).trim().split('\n').map(JSON.parse);
-  assert.ok(
-    events.some(
-      (event) => event.event === 'bridge-connection' && event.name === 'docket_chats_bridge',
-    ),
-  );
-  assert.equal(connections.includes('/mcp'), false);
-});

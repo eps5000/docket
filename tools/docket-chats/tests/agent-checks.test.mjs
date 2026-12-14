@@ -171,6 +171,27 @@ test('Codex preset isolates its bridge and retains other session config', async 
   assert.equal(custom.env, undefined);
 });
 
+test('invalid Codex config makes only Codex unavailable while Claude still starts', async () => {
+  const presets = (await readPresets()).map((preset) => ({
+    ...preset,
+    command: process.execPath,
+    args: [fixture],
+  }));
+  const agents = withPresetSignIn(
+    presets.map((preset) => ({
+      name: preset.name,
+      command: process.execPath,
+      args: [fixture],
+      ...(preset.name === 'Codex' && { env: { CODEX_CONFIG: '{invalid' } }),
+    })),
+    presets,
+  );
+  const states = await checkAgents(agents, resolve('.'));
+  assert.equal(states.find((state) => state.name === 'Codex').state, 'unavailable');
+  assert.equal(states.find((state) => state.name === 'Claude').state, 'ready');
+  assert.match(states.find((state) => state.name === 'Codex').reason, /CODEX_CONFIG/);
+});
+
 test('auth/status timeout and errors are unknown; only method not found can imply ready', async () => {
   for (const [failure, expected] of [
     ['timeout', 'auth_unknown'],
