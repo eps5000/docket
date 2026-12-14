@@ -83,6 +83,15 @@ export function answerIn(
   return notImplemented('questions.answerIn')();
 }
 
+/** A question was withdrawn or dismissed: the state of its run. Returns what undoing restores. */
+export function withdrawn(
+  _w: WriteContext,
+  _deps: ServiceDeps,
+  _question: StoredQuestion,
+): InverseOp[] {
+  return notImplemented('questions.withdrawn')();
+}
+
 /** The coordinator read its relay. It covers every answer that went with it. */
 export function acknowledgeRelay(
   _w: WriteContext,

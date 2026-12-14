@@ -13,7 +13,7 @@ import {
   type ServiceDeps,
 } from '../contracts.js';
 import type { ItemRow } from '../model.js';
-import type { WriteContext } from '../write.js';
+import type { InverseOp, WriteContext } from '../write.js';
 import type { QuestionCaller } from './rights.js';
 import type { StoredQuestion } from './state.js';
 
@@ -50,6 +50,19 @@ export function acceptQuestion(
   _input: AcceptInput,
 ): AcceptedQuestion {
   return notImplemented('questions.acceptQuestion')();
+}
+
+/**
+ * The question `by` was stored and replaces `old`: close `old`. Its discussion,
+ * if any, ends right after this. Returns what undoing restores. DKT-666 fills it.
+ */
+export function replaced(
+  _w: WriteContext,
+  _deps: ServiceDeps,
+  _old: StoredQuestion,
+  _by: string,
+): InverseOp[] {
+  return notImplemented('questions.replaced')();
 }
 
 /** An open question or an unread answer keeps an existing permission from being relied on. */

@@ -4,8 +4,8 @@
  *
  * - Items already for you when the page loads never notify (the real stream).
  * - One notification per new packet or question; nothing else on the item
- *   notifies, and a refused second question doesn't either; a click opens
- *   the packet or the item's question. (The same seq or a burst notifying
+ *   notifies, and a second question right after the first adds none (a burst
+ *   on one item notifies once); a click opens the packet or the item's question. (The same seq or a burst notifying
  *   once is unit-tested in src/lib/notifications.test.ts: a real server never
  *   repeats a seq.)
  * - The tab title reads `(N) Docket`, N being what the owner can act on on
@@ -15,8 +15,8 @@
  *
  * Everything is real: an agent hands off a packet with `submit_packet` (B9)
  * and asks with `ask_owner` (US6, B13) through the MCP helper, and the page
- * hears it on the real `/api/stream`. The question test answers its
- * question in the ticket's banner, so the count is back to 3 afterwards;
+ * hears it on the real `/api/stream`. The question test answers both its
+ * questions, the newest in the ticket's banner, so the count is back to 3 afterwards;
  * the packet tests run last: they add to the "For you now · 3" the earlier
  * tests count.
  */
@@ -35,6 +35,7 @@ import {
   unlock,
   useSeededContainer,
 } from './fixtures/index';
+import { ownerAnswer } from './fixtures/owner';
 
 useSeededContainer();
 
@@ -111,7 +112,7 @@ test.describe('notifications', () => {
     await page.goto('/');
     await expect(page.getByRole('heading', { name: 'For you now · 3' })).toBeVisible();
   });
-  test('one notification per new question; nothing else on the item notifies, nor a refused second question; a click opens the question', async ({
+  test('one notification per new question; nothing else on the item notifies, nor a second question right after it; a click opens the question', async ({
     page,
   }) => {
     await grantNotifications(page.context());
@@ -144,7 +145,7 @@ test.describe('notifications', () => {
       await expect(page).toHaveTitle(await needsYouTitle(page));
       expect(await needsYouTitle(page)).not.toBe(before);
 
-      // A second question while one is open is refused; another note isn't for you.
+      // A second question is stored beside the first (DKT-306); another note isn't for you.
       const second = await agent.call('ask_owner', {
         id: 'RCP-16',
         ...askForm('And for drinks?'),
@@ -155,7 +156,8 @@ test.describe('notifications', () => {
           boundary: 'Owner decision on card display behavior',
         },
       });
-      expect(second.structured).toMatchObject({ code: 'validation' });
+      expect(second.isError, second.text).toBe(false);
+      expect(second.structured.question_id).not.toBe(asked.structured.question_id);
       await agent.call('add_note', { id: 'RCP-16', text: 'Still waiting on rounding.' });
       await page.waitForTimeout(1500);
       expect(await recordedNotifications(page)).toEqual([
@@ -168,11 +170,14 @@ test.describe('notifications', () => {
       await clickNotification(page, 0);
       await expect(page).toHaveURL(/\/items\/RCP-16$/);
 
-      // Answered in the banner, it's no longer for you.
+      // The banner shows the newest. Answered there, the first is still for you; after that, none is.
       const banner = page.locator('[data-banner="question"]');
+      await expect(banner).toContainText('And for drinks?');
       await banner.getByRole('button', { name: /^Answer/ }).click();
       await page.getByRole('dialog').getByRole('button', { name: 'Send answer' }).click();
       await expect(page.locator('.callout.answered')).toBeVisible();
+      expect(await needsYouTitle(page)).not.toBe(before);
+      await ownerAnswer('RCP-16', asked.structured.question_id as string, 'Per serving');
       await expect(page).toHaveTitle(before);
     } finally {
       await agent.close();
