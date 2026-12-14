@@ -171,11 +171,13 @@ export function replaced(
 
 /**
  * An open question or an unread answer keeps an existing permission from being
- * relied on. A question that can wait doesn't; no question waits before DKT-647.
+ * relied on. With the switch on, a question that can wait doesn't. With it off
+ * every open question does, also one that was stored while it was on.
  */
-export function holdsPermission(r: ReadContext, itemId: string): boolean {
+export function holdsPermission(r: ReadContext, deps: ServiceDeps, itemId: string): boolean {
   const open = mostUrgent(r, itemId);
-  if (open && stateOf(open, factsOf(r, open), r.now).state !== 'waiting') return true;
+  if (open && (!several(deps) || stateOf(open, factsOf(r, open), r.now).state !== 'waiting'))
+    return true;
   const unread = r.db.sqlite
     .prepare(
       'SELECT id FROM questions WHERE item_id = ? AND withdrawn_at IS NULL AND answered_at IS NOT NULL AND read_by_agent_at IS NULL LIMIT 1',

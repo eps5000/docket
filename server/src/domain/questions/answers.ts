@@ -175,7 +175,7 @@ export function save(
   const undoable = [
     inverse,
     ...approvalInverses,
-    ...end(w, deps, { kind: 'question', id: q.id }, { kind: 'answered' }),
+    ...end(w, { kind: 'question', id: q.id }, { kind: 'answered' }),
     ...records.answered(w, deps, w.require('questions', q.id) as StoredQuestion),
   ];
   const answerSeq = w.event({

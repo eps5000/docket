@@ -4,6 +4,8 @@
  * DKT-306 change a module without touching `messages.ts`, so a call that goes
  * missing here would leave their rule without effect. All content is synthetic.
  */
+import { readFileSync, readdirSync } from 'node:fs';
+import { join } from 'node:path';
 import Database from 'better-sqlite3';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { In, Services } from '../../src/domain/contracts.js';
@@ -212,7 +214,7 @@ describe('each moment calls its module once', () => {
       'delivery.asked': 1,
     });
     expect(vi.mocked(rules.replaced).mock.lastCall!.slice(2)).toEqual([replace, second]);
-    expect(vi.mocked(discuss.end).mock.lastCall!.slice(2)).toEqual([
+    expect(vi.mocked(discuss.end).mock.lastCall!.slice(1)).toEqual([
       { kind: 'question', id: first },
       { kind: 'replaced', by: second, agreed },
     ]);
@@ -252,7 +254,7 @@ describe('each moment calls its module once', () => {
       'discuss.end': 1,
       'delivery.answerIn': 1,
     });
-    expect(vi.mocked(discuss.end).mock.lastCall!.slice(2)).toEqual([
+    expect(vi.mocked(discuss.end).mock.lastCall!.slice(1)).toEqual([
       { kind: 'question', id },
       { kind: 'answered' },
     ]);
@@ -327,7 +329,7 @@ describe('each moment calls its module once', () => {
         d.write(lead, (w, s) => s.messages.withdraw(w, { question_id: id, reason })),
       ),
     ).toEqual({ 'rights.mayWithdraw': 1, 'discuss.end': 1, 'delivery.withdrawn': 1 });
-    expect(vi.mocked(discuss.end).mock.lastCall!.slice(2)).toEqual([
+    expect(vi.mocked(discuss.end).mock.lastCall!.slice(1)).toEqual([
       { kind: 'question', id },
       { kind: 'withdrawn', reason },
     ]);
@@ -374,7 +376,7 @@ describe('each moment calls its module once', () => {
       ),
     ).toEqual(withdrawals);
     const reason = 'RCP-17 is done; no owner answer is needed.';
-    expect(vi.mocked(discuss.end).mock.lastCall!.slice(-2)).toEqual([
+    expect(vi.mocked(discuss.end).mock.lastCall!.slice(1)).toEqual([
       { kind: 'question', id },
       { kind: 'withdrawn', reason },
     ]);
@@ -418,7 +420,7 @@ describe('each moment calls its module once', () => {
       discussed(id);
       let mutation = '';
       expect(await calls(() => (mutation = cancelTicket()))).toEqual(withdrawals);
-      expect(vi.mocked(discuss.end).mock.lastCall!.slice(-2)).toEqual([
+      expect(vi.mocked(discuss.end).mock.lastCall!.slice(1)).toEqual([
         { kind: 'question', id },
         { kind: 'withdrawn', reason: 'The ticket was closed.' },
       ]);
@@ -537,6 +539,19 @@ describe('a permission, while a question that can wait is open', () => {
     start({ DOCKET_SEVERAL_QUESTIONS: 'on' });
     expect(waiting()()).toHaveProperty('covered');
   });
+});
+
+it('one function withdraws a question', () => {
+  const src = join(import.meta.dirname, '../../src');
+  const writers = readdirSync(src, { recursive: true, encoding: 'utf8' })
+    .map((f) => f.replaceAll('\\', '/'))
+    .filter((f) => f.endsWith('.ts') && !f.startsWith('db/'))
+    .filter((f) =>
+      /withdrawn_reason: (?!question\.)|type: 'question\.withdrawn'/.test(
+        readFileSync(join(src, f), 'utf8'),
+      ),
+    );
+  expect(writers).toEqual(['domain/questions/withdraw.ts']);
 });
 
 it('an answer the server can not store yet is refused, not stored without it', () => {

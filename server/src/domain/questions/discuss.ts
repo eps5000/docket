@@ -25,12 +25,10 @@ export function start(
   notImplemented('questions.startDiscussion')();
 }
 
-/** Does nothing when the request isn't being discussed. Returns what undoing restores. */
-export function end(
-  _w: WriteContext,
-  _deps: ServiceDeps,
-  _request: DiscussRequest,
-  _how: DiscussionEnd,
-): InverseOp[] {
+/**
+ * Does nothing when the request isn't being discussed. Returns what undoing
+ * restores. Takes no `deps`: closing an item has none to give.
+ */
+export function end(_w: WriteContext, _request: DiscussRequest, _how: DiscussionEnd): InverseOp[] {
   return []; // No discussion can start yet.
 }

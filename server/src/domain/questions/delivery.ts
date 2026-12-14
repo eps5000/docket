@@ -133,12 +133,24 @@ export function answerIn(w: WriteContext, _deps: ServiceDeps, q: StoredQuestion)
   return [];
 }
 
-/** A question was withdrawn or dismissed: the state of its run. Returns what undoing restores. */
-export function withdrawn(w: WriteContext, _deps: ServiceDeps, q: StoredQuestion): InverseOp[] {
+/**
+ * A question was withdrawn or dismissed: the state of its run. Returns what
+ * undoing restores. When Docket withdrew it by itself (`automatic`), a run that
+ * still waits for another question or an unread answer keeps waiting. Takes no
+ * `deps`: closing an item has none to give.
+ */
+export function withdrawn(w: WriteContext, q: StoredQuestion, automatic: boolean): InverseOp[] {
   const run = q.run_id ? getRun(w.db, q.run_id) : undefined;
-  const runInverse =
-    run?.state === 'needs_input' ? w.update('runs', run.id, { state: 'open' }) : null;
-  return runInverse ? [runInverse] : [];
+  if (run?.state !== 'needs_input') return [];
+  const waitsForAnother = () =>
+    w.db.sqlite
+      .prepare(
+        `SELECT 1 FROM questions WHERE run_id = ? AND id <> ? AND withdrawn_at IS NULL
+         AND (answered_at IS NULL OR read_by_agent_at IS NULL) LIMIT 1`,
+      )
+      .get(run.id, q.id) !== undefined;
+  if (automatic && waitsForAnother()) return [];
+  return [w.update('runs', run.id, { state: 'open' })];
 }
 
 /** The coordinator read its relay. It covers every answer that went with it. */

@@ -41,15 +41,9 @@ import {
 import type { MessagesService, ServiceDeps } from './contracts.js';
 import { newId } from './ids.js';
 import { evaluateGrant } from './owner-grants.js';
-import { activeLead, assertCallerRun, callerName, getRun, ms, requireItem } from './model.js';
+import { activeLead, assertCallerRun, callerName, ms, requireItem } from './model.js';
 import { questionView, quote, save } from './questions/answers.js';
-import {
-  acknowledgeRelay,
-  asked,
-  give,
-  recordRelayAttempt,
-  withdrawn,
-} from './questions/delivery.js';
+import { acknowledgeRelay, asked, give, recordRelayAttempt } from './questions/delivery.js';
 import { end } from './questions/discuss.js';
 import {
   callingRun,
@@ -62,6 +56,7 @@ import {
 } from './questions/rights.js';
 import { acceptQuestion, grantVersions, holdsPermission, replaced } from './questions/rules.js';
 import type { StoredQuestion } from './questions/state.js';
+import { withdrawQuestion } from './questions/withdraw.js';
 import { preparePlanningForm, recordPlanningQuestion } from './workflow/planning-approval.js';
 import { openPendingScopeQuestion, scopeWithdrawalForm } from './workflow/scope.js';
 
@@ -256,7 +251,7 @@ export function createMessagesService(deps: ServiceDeps): MessagesService {
           },
         );
         if (evaluated.kind === 'covered') {
-          if (holdsPermission(w, item.id)) {
+          if (holdsPermission(w, deps, item.id)) {
             throw new ToolError(
               'conflict',
               'An earlier owner question or answer is unresolved. Deliver or withdraw it before acting on a grant.',
@@ -340,12 +335,7 @@ export function createMessagesService(deps: ServiceDeps): MessagesService {
         ...(old
           ? [
               ...replaced(w, deps, old, id),
-              ...end(
-                w,
-                deps,
-                { kind: 'question', id: old.id },
-                { kind: 'replaced', by: id, agreed },
-              ),
+              ...end(w, { kind: 'question', id: old.id }, { kind: 'replaced', by: id, agreed }),
             ]
           : []),
         ...(planningForm ? [recordPlanningQuestion(w, item.id, id, planningForm)] : []),
@@ -429,7 +419,6 @@ export function createMessagesService(deps: ServiceDeps): MessagesService {
           { current: questionView(q) },
         );
       }
-      const run = q.run_id ? getRun(w.db, q.run_id) : undefined;
       const caller = { run: callingRun(w), coordinator: input.coordinator };
       if (!mayWithdraw(w, deps, caller, q)) {
         throw new ToolError(
@@ -441,35 +430,15 @@ export function createMessagesService(deps: ServiceDeps): MessagesService {
         );
       }
       const who = withdrawnBy(w, caller, q);
-      const questionInverse = w.update('questions', q.id, {
-        withdrawn_at: w.now,
-        withdrawn_by: who,
-        withdrawn_reason: reason,
+      withdrawQuestion(w, q, {
+        by: who,
+        reason,
+        automatic: false,
         form: scopeWithdrawalForm(w, q.form),
-      });
-      const inverses = [
-        ...end(w, deps, { kind: 'question', id: q.id }, { kind: 'withdrawn', reason }),
-        ...withdrawn(w, deps, q),
-      ];
-      w.event({
-        type: 'question.withdrawn',
         summary: closingAnswered
           ? `${who} marked an answered question moot: ${quote(q.text, 200)} Reason: ${reason}`
           : `${who} withdrew a question: ${quote(q.text, 200)} Reason: ${reason}`,
-        item_id: item.id,
-        project_key: item.project_key,
-        data: {
-          question_id: q.id,
-          run_id: q.run_id,
-          withdrawn_by: who,
-          reason,
-          moot: closingAnswered,
-        },
-        objects: [
-          { kind: 'question', id: q.id },
-          ...(run ? [{ kind: 'run' as const, id: run.id }] : []),
-        ],
-        inverse: [questionInverse, ...inverses],
+        data: { run_id: q.run_id, moot: closingAnswered },
       });
       if (!closingAnswered && item.type === 'Epic' && deps.config.engineWrites.includes('build'))
         openPendingScopeQuestion(w, item.id);
