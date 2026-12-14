@@ -263,6 +263,18 @@ export const updaterStatusResponse = jsonResponse({
   /** Every attempt, newest first, including the current attempt. */
   history: z.array(updateAttemptSchema),
   census: updateCensusSchema,
+  /** Passive context beside Update; other projects are recent finished work, not pending deployments. */
+  finished_work: z
+    .array(
+      z.object({
+        project: z.string(),
+        kind: z.enum(['docket', 'recent']).optional(),
+        total: z.number().int(),
+        items: z.array(z.object({ id: z.string(), title: z.string() })),
+      }),
+    )
+    .optional(),
+  finished_work_docket_revision_known: z.boolean().optional(),
 });
 export type UpdaterStatusResponse = z.infer<typeof updaterStatusResponse>;
 

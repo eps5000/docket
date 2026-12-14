@@ -105,6 +105,33 @@ afterEach(() => {
 });
 
 describe('Settings → Updates', () => {
+  it('shows a passive reminder and finished work by project beside Update', async () => {
+    mockStatus(
+      status({
+        finished_work: [
+          { project: 'DKT', total: 1, items: [{ id: 'DKT-10', title: 'Finished Docket fix' }] },
+          { project: 'GF', total: 7, items: [{ id: 'GF-538', title: 'Finished Gameflow epic' }] },
+        ],
+        finished_work_docket_revision_known: true,
+      }),
+    );
+    wrap(<UpdatesCard />);
+    const button = await screen.findByRole('button', { name: 'Update…' });
+    const reminder = button.parentElement!.querySelector('[data-update-reminder]')!;
+    expect(reminder.textContent).toContain(
+      'Update whenever it suits you. Nothing is waiting for it.',
+    );
+    expect(reminder.textContent).toContain('Docket work finished since this version');
+    expect(reminder.textContent).toContain('The newest release may not include all of it yet.');
+    expect(reminder.textContent).toContain('Other projects: finished in the last 14 days');
+    expect(reminder.textContent).toContain('Docket cannot tell what is live in those projects.');
+    expect(reminder.textContent).toContain('DKT (1)');
+    expect(reminder.textContent).toContain('GF (7)');
+    expect(
+      within(reminder as HTMLElement).getByRole('link', { name: 'GF-538 Finished Gameflow epic' }),
+    ).toBeTruthy();
+  });
+
   it('shows the versions, the updater and the last check, with Update… enabled', async () => {
     mockStatus(status());
     wrap(<UpdatesCard />);
@@ -148,6 +175,26 @@ describe('Settings → Updates', () => {
     wrap(<UpdatesCard />);
     expect(await screen.findByText('Docket is up to date.')).toBeTruthy();
     expect(screen.getAllByText('Nothing newer is available.').length).toBe(1);
+    expect(screen.queryByText(/Update production whenever it suits you/)).toBeNull();
+  });
+
+  it('explains when the running Docket version cannot be matched to a synced merge', async () => {
+    mockStatus(
+      status({
+        running: { version: '0.5.0' },
+        finished_work: [
+          { project: 'GF', total: 1, items: [{ id: 'GF-538', title: 'Finished Gameflow epic' }] },
+        ],
+        finished_work_docket_revision_known: false,
+      }),
+    );
+    wrap(<UpdatesCard />);
+    expect(
+      await screen.findByText(
+        /Docket can’t tell which finished work your running version already includes/,
+      ),
+    ).toBeTruthy();
+    expect(screen.getByText(/Other projects: finished in the last 14 days/)).toBeTruthy();
   });
 
   it('a release that needs a newer updater shows the command that updates it', async () => {

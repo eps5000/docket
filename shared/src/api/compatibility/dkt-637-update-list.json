@@ -1,0 +1,5 @@
+{
+  "version": 1,
+  "compatible_reason": "DKT-637 PR 2 adds an optional passive finished_work list to the updater status response. Older clients ignore it; newer clients accept its absence from an older server. It changes no update request or report input.",
+  "sources": ["api/updater.ts"]
+}
