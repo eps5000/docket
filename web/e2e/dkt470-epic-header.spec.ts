@@ -430,6 +430,67 @@ test('every server state fits the epic page in both themes with two independent 
   }
 });
 
+test('a two-line question, document links and a waiting epic fit the header in both themes', async ({
+  agent,
+  ownerPage: page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const asked = await agent.call('ask_owner', {
+    id: 'STR-6',
+    ...askForm('Should the northern launch wait for the ridge inventory and the harbor permit review?'),
+    gap: {
+      kind: 'non_action',
+      category: 'product_behavior',
+      choice: 'Launch order',
+      boundary: 'Owner chooses the order',
+    },
+  });
+  expect(asked.isError, asked.text).toBe(false);
+  const records = [
+    { theme: 'light', title: 'Northern launch', target: 'STR-19' },
+    { theme: 'dark', title: 'Eastern launch', target: 'STR-28' },
+  ] as const;
+  let record: (typeof records)[number] = records[0];
+  await page.route('**/api/items/STR-6*', async (route) => {
+    const response = await route.fetch();
+    const body = await response.json();
+    body.item.title = record.title;
+    body.documents = [
+      { name: 'Launch spec', document_version_id: 'dv_launch_spec', role: 'spec' },
+      { name: 'Launch plan', document_version_id: 'dv_launch_plan', role: 'plan' },
+    ];
+    body.headline = {
+      state: 'planq',
+      verdict: 'needs_you',
+      verdict_word: 'Needs you',
+      text: `Can't start: ${record.target} needs your answer before the ${record.title.toLowerCase()} can begin.`,
+      action: { label: 'Answer', href: '/items/STR-6', primary: true },
+      owner_rows: [],
+      counts: { later: 0, problems: 0, waiting_epics: 1 },
+    };
+    await route.fulfill({ response, json: body });
+  });
+  for (const recordCase of records) {
+    record = recordCase;
+    await setTheme(page, record.theme);
+    await page.goto('/items/STR-6?tab=details');
+    const header = page.locator('[data-section="epic-header"]');
+    await expect(header).toContainText(record.title);
+    await expect(header.locator('.epic-headline-documents')).toContainText('Open first:');
+    await expect(header.locator('.epic-headline-counts')).toContainText('1 epic waits for this');
+    const sentence = header.locator('.epic-headline-sentence');
+    const lines = await sentence.evaluate((element) => {
+      const style = getComputedStyle(element);
+      return element.getBoundingClientRect().height / Number.parseFloat(style.lineHeight);
+    });
+    expect(lines, `${record.theme} question lines`).toBeGreaterThan(1.5);
+    expect(lines, `${record.theme} question lines`).toBeLessThan(2.5);
+    expect((await header.boundingBox())!.height, `${record.theme} header height`).toBeLessThanOrEqual(225);
+    const countTarget = header.locator('.epic-headline-count-button');
+    expect((await countTarget.boundingBox())!.height).toBeGreaterThanOrEqual(24);
+  }
+});
+
 test('three owner rows keep the epic tabs in view in both themes', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await unlock(page.context());
