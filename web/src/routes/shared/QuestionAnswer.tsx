@@ -78,11 +78,25 @@ export function QuestionAnswer({
   const [open, setOpen] = useState(false);
   const [reading, setReading] = useState(false);
   const [openedAt, setOpenedAt] = useState(0);
+  // The question whose answer is on its way. A page can show the next question
+  // before the answer is confirmed here, and that one must not open by itself.
+  const [sending, setSending] = useState<string | null>(null);
+  const latest = useRef({ questionId, sending });
+  useEffect(() => {
+    latest.current = { questionId, sending };
+  });
   const showing = controlledOpen ?? open;
   const close = (handedOver = false) => {
+    setSending(null);
     if (controlledOpen === undefined) setOpen(false);
     else if (handedOver) onOpenChange?.(false, true);
     else onOpenChange?.(false);
+  };
+  const sent = (id: string, saved: boolean) => {
+    const now = latest.current;
+    if (now.sending === id) setSending(null);
+    // Closed meanwhile and opened again for another question: that one stays.
+    if (saved && (now.sending === id || now.questionId === id)) close();
   };
   return (
     <>
@@ -99,34 +113,63 @@ export function QuestionAnswer({
         />
       )}
       {showing && (
-        <ReadFirst
-          itemId={itemId}
-          questionId={questionId}
-          onRead={() => {
-            setReading(false);
-            onRead?.();
-          }}
-          onElsewhere={() => close(true)}
-        >
-          {(set) => (
-            <QuestionDialog
+        <OneQuestion questionId={questionId} sending={sending}>
+          {(swapped) => (
+            <ReadFirst
+              // Another question starts again from its own read, with its own text.
+              // Until then nothing of the old one is there to be sent to it.
+              key={questionId}
               itemId={itemId}
               questionId={questionId}
-              question={question}
-              form={form}
-              set={set}
-              agent={agent}
-              askedAt={askedAt}
-              documents={documents}
-              linkEvidence={linkEvidence}
-              openedAt={controlledOpenedAt ?? openedAt}
-              onClose={() => close()}
-            />
+              onRead={() => {
+                setReading(false);
+                onRead?.();
+              }}
+              onElsewhere={() => close(true)}
+            >
+              {(set) => (
+                <QuestionDialog
+                  itemId={itemId}
+                  questionId={questionId}
+                  question={question}
+                  form={form}
+                  set={set}
+                  agent={agent}
+                  askedAt={askedAt}
+                  documents={documents}
+                  linkEvidence={linkEvidence}
+                  openedAt={controlledOpenedAt ?? openedAt}
+                  swapped={swapped}
+                  onSending={() => setSending(questionId)}
+                  onSent={(saved) => sent(questionId, saved)}
+                  onClose={() => close()}
+                />
+              )}
+            </ReadFirst>
           )}
-        </ReadFirst>
+        </OneQuestion>
       )}
     </>
   );
+}
+
+/**
+ * Mounted while something is open. The page can change the question under it:
+ * then the next one shows, but not while the answer to the old one is sent.
+ */
+function OneQuestion({
+  questionId,
+  sending,
+  children,
+}: {
+  questionId: string;
+  sending: string | null;
+  /** `swapped`: the owner didn't open this question, it took another one's place. */
+  children: (swapped: boolean) => ReactNode;
+}) {
+  const [first] = useState(questionId);
+  if (sending !== null && sending !== questionId) return null;
+  return children(questionId !== first);
 }
 
 /** It keeps the focus and its name while it works; a second press does nothing. */
@@ -259,6 +302,9 @@ function QuestionDialog({
   documents,
   linkEvidence,
   openedAt,
+  swapped,
+  onSending,
+  onSent,
   onClose,
 }: {
   itemId: string;
@@ -271,6 +317,11 @@ function QuestionDialog({
   documents?: readonly PlanningDocumentLink[];
   linkEvidence?: readonly string[];
   openedAt: number;
+  /** It took the place of another question while the owner was answering that one. */
+  swapped: boolean;
+  onSending: () => void;
+  /** The answer is saved, or not. The page can show another question by now. */
+  onSent: (saved: boolean) => void;
   onClose: () => void;
 }) {
   const entry: QuestionEntryItem | null = set?.questions.find((q) => q.id === questionId) ?? null;
@@ -305,6 +356,7 @@ function QuestionDialog({
       return;
     }
     setBusy(true);
+    onSending();
     const res = await steer(
       () =>
         apiClient['items.answer']({
@@ -314,9 +366,8 @@ function QuestionDialog({
       `Answer posted to ${itemId}. Delivery is pending.`,
     );
     setBusy(false);
-    if (!res) return;
-    forgetDraft(questionId);
-    onClose();
+    if (res) forgetDraft(questionId);
+    onSent(res !== null);
   };
 
   const onSubmit = (e: FormEvent) => {
@@ -335,7 +386,12 @@ function QuestionDialog({
       title={question}
       className="q-dialog"
       onClose={onClose}
-      initialFocus={() => checkedRef.current ?? otherRef.current}
+      initialFocus={() =>
+        // A key that was meant for the question before must not answer this one.
+        swapped
+          ? (formRef.current?.closest<HTMLElement>('[role="dialog"]') ?? null)
+          : (checkedRef.current ?? otherRef.current)
+      }
       footer={
         <>
           <span className="src q-foot">
