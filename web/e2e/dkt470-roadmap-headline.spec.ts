@@ -1,5 +1,5 @@
 import { expect, expectAxeClean, setTheme, test, unlock, useSeededContainer } from './fixtures';
-import type { RoadmapRow } from '@docket/shared';
+import type { RoadmapCandidate, RoadmapRow } from '@docket/shared';
 
 useSeededContainer();
 
@@ -80,5 +80,97 @@ test('Roadmap shows both server values for every verdict at 1440 in light and da
       ),
     ).toBeLessThanOrEqual(0);
     await expectAxeClean(page, `Roadmap headlines ${theme}`, { themes: [theme] });
+  }
+});
+
+test('Roadmap candidate rows show server headlines and leave older responses quiet', async ({
+  page,
+}, testInfo) => {
+  test.setTimeout(120_000);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await unlock(page.context());
+  await page.addInitScript(() => localStorage.setItem('docket.notifications', 'off'));
+  const longTitle = `A plain idea with a title that keeps explaining its purpose ${'across the whole roadmap '.repeat(8)}`;
+  const longSentence = `Waiting for the owner to settle an important question ${'before the next agent can carry on '.repeat(8)}`;
+  await page.route('**/api/roadmap?**', async (route) => {
+    const response = await route.fetch();
+    const body = await response.json();
+    body.candidates.rows = [
+      {
+        id: 'HL-IDEA',
+        project: 'HL',
+        title: longTitle,
+        status: 'inbox',
+        rank: null,
+        headline: {
+          verdict: 'not_started',
+          verdict_word: 'Not started',
+          text: 'This is only an idea so far.',
+        },
+      },
+      {
+        id: 'HL-OWNER',
+        project: 'HL',
+        title: 'Owner decision',
+        status: 'inbox',
+        rank: null,
+        headline: { verdict: 'needs_you', verdict_word: 'Needs you', text: longSentence },
+      },
+      {
+        id: 'HL-WAIT',
+        project: 'HL',
+        title: 'Blocked by another epic',
+        status: 'inbox',
+        rank: null,
+        headline: { verdict: 'waiting', verdict_word: 'Waiting', text: 'Starts after HL-7.' },
+      },
+      { id: 'HL-OLD', project: 'HL', title: 'Older response', status: 'inbox', rank: null },
+    ] satisfies RoadmapCandidate[];
+    body.candidates.total = body.candidates.rows.length;
+    body.candidates.next_cursor = null;
+    await route.fulfill({ response, json: body });
+  });
+
+  for (const theme of ['light', 'dark'] as const) {
+    await setTheme(page, theme);
+    await page.goto('/roadmap?project=all');
+    for (const [id, verdict, sentence] of [
+      ['HL-IDEA', 'Not started', 'This is only an idea so far.'],
+      ['HL-OWNER', 'Needs you', longSentence],
+      ['HL-WAIT', 'Waiting', 'Starts after HL-7.'],
+    ] as const) {
+      const row = page.locator(`[data-roadmap-candidate="${id}"]`);
+      await expect(row.locator('[data-epic-headline][data-size="row"]')).toBeVisible();
+      await expect(row.locator('.epic-headline-verdict')).toHaveText(verdict);
+      await expect(row.locator('[data-epic-sentence]')).toHaveText(sentence);
+      await expect(row).not.toContainText('Inbox · not on the roadmap');
+    }
+    const older = page.locator('[data-roadmap-candidate="HL-OLD"]');
+    await expect(older.locator('[data-epic-headline]')).toHaveCount(0);
+    await expect(older).not.toContainText('Inbox · not on the roadmap');
+    const title = page.locator('[data-roadmap-candidate="HL-IDEA"] .rm-title');
+    await expect(title).toHaveAttribute('title', longTitle);
+    await title.focus();
+    await expect(title).toBeFocused();
+    const ownerHeadline = page.locator('[data-roadmap-candidate="HL-OWNER"] .rm-cand-headline');
+    await expect(ownerHeadline).toHaveAttribute('title', longSentence);
+    const sentence = ownerHeadline.locator('[data-epic-sentence]');
+    const clippedHeight = await sentence.evaluate((element) => element.clientHeight);
+    expect(await sentence.evaluate((element) => element.scrollHeight)).toBeGreaterThan(
+      clippedHeight,
+    );
+    await ownerHeadline.focus();
+    await expect(ownerHeadline).toBeFocused();
+    expect(await sentence.evaluate((element) => element.clientHeight)).toBeGreaterThan(
+      clippedHeight,
+    );
+    expect(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      ),
+    ).toBeLessThanOrEqual(0);
+    await expectAxeClean(page, `Roadmap candidates ${theme}`, { themes: [theme] });
+    await ownerHeadline.evaluate((element) => (element as HTMLElement).blur());
+    await page.screenshot({ path: testInfo.outputPath(`roadmap-candidates-${theme}.png`) });
   }
 });

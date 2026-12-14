@@ -169,8 +169,58 @@ it.each([
     expect(read.candidates).toMatchObject({ total: 1, rows: [{ id, headline: expected }] });
     if (holder) expect(read.ranked.rows).toHaveLength(project === 'all' ? 1 : 0);
   }
+  for (const layout of ['board', 'list'] as const) {
+    const work = d.services.views.work(d.read(), {
+      scope: 'GF',
+      layout,
+      level: 'epics',
+      filter_target: 'epics',
+      quick: 'active',
+    });
+    expect(work.epics.find((row) => row.id === id)?.headline).toEqual(expected);
+  }
   if (kind === 'waits') expect(expected.verdict).toBe('waiting');
   if (kind === 'canceled') expect(expected.text).toContain('which was canceled');
+});
+
+it('uses a fixed number of headline statements for one or 100 candidates beside a ranked row', () => {
+  epic('GF', 'Ranked Harbor');
+  for (let n = 0; n < 100; n++) candidate('GF', `Idea ${n}`);
+  const statements = (candidate_limit: number) => {
+    const context = d.read();
+    let count = 0;
+    const sqlite = new Proxy(context.db.sqlite, {
+      get(target, prop) {
+        if (prop === 'prepare')
+          return (sql: string) => {
+            const statement = target.prepare(sql);
+            return new Proxy(statement, {
+              get(prepared, operation) {
+                const value = Reflect.get(prepared, operation);
+                if (typeof value !== 'function') return value;
+                return (...args: unknown[]) => {
+                  if (operation === 'get' || operation === 'all' || operation === 'run') count++;
+                  return (value as (...args: unknown[]) => unknown).apply(prepared, args);
+                };
+              },
+            });
+          };
+        const value = Reflect.get(target, prop);
+        return typeof value === 'function' ? value.bind(target) : value;
+      },
+    });
+    const read = d.services.views.roadmap(
+      { ...context, db: { ...context.db, sqlite } },
+      { project: 'GF', limit: 1, candidate_limit },
+    );
+    expect(read.ranked.rows).toHaveLength(1);
+    expect(read.candidates.rows).toHaveLength(candidate_limit);
+    expect(read.candidates.rows.every((row) => !!row.headline)).toBe(true);
+    return count;
+  };
+  const one = statements(1);
+  const hundred = statements(100);
+  expect(hundred).toBe(one);
 });
 
 it('keeps the agent Roadmap read byte for byte unchanged while owner candidates gain headlines', () => {

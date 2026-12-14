@@ -1,0 +1,5 @@
+{
+  "version": 1,
+  "compatible_reason": "DKT-678 adds an optional epic headline to Roadmap candidate rows. Older clients ignore it, and the updated Roadmap leaves the sentence empty when an older server omits it. Agent-facing Roadmap reads retain their existing response shape.",
+  "sources": ["api/roadmap-read.ts"]
+}
