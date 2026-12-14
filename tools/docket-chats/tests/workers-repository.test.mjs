@@ -212,9 +212,187 @@ test('Git child never receives interactive sign-in settings and times out with a
   const hang = join(root, 'hang.cjs');
   await writeFile(
     hang,
-    "require('node:child_process').spawn(process.execPath,['-e','setTimeout(()=>{},1000)'],{stdio:'inherit'});\n",
+    "const fs=require('node:fs');const child=require('node:child_process').spawn(process.execPath,['-e','setInterval(()=>{},1000)'],{stdio:'inherit'});fs.writeFileSync(process.argv[2],String(child.pid));\n",
   );
   const began = Date.now();
-  await assert.rejects(execGit(root, [hang], 100, process.execPath), /Git command timed out/);
+  const pidFile = join(root, 'git-child-pid');
+  await assert.rejects(
+    execGit(root, [hang, pidFile], 100, process.execPath),
+    /Git command timed out/,
+  );
   assert.ok(Date.now() - began < 3_000);
+  const childPid = Number(await readFile(pidFile, 'utf8'));
+  t.after(() => {
+    try {
+      process.kill(childPid, 'SIGKILL');
+    } catch {}
+  });
+  let alive = true;
+  for (let i = 0; i < 40 && alive; i++) {
+    try {
+      process.kill(childPid, 0);
+    } catch {
+      alive = false;
+    }
+    if (alive) await new Promise((done) => setTimeout(done, 25));
+  }
+  assert.equal(alive, false, 'Git descendant survived the time limit');
+});
+
+test('a marked half-made worker folder gives its own reason and preserves files', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'docket-worker-incomplete-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const docket = await fixtureRepository(root, 'docket');
+  const workersFolder = join(root, 'workers');
+  const target = join(workersFolder, 'DKT-1');
+  await mkdir(join(workersFolder, '.repositories'), { recursive: true });
+  await mkdir(target);
+  await writeFile(join(target, 'uncommitted.txt'), 'keep');
+  const marker = join(
+    workersFolder,
+    '.repositories',
+    `.creating-${createHash('sha256').update(target).digest('hex')}`,
+  );
+  await writeFile(marker, '');
+  const machine = createMachines({ repository: docket.checkout, workersFolder }).local;
+  await assert.rejects(
+    machine.prepare({
+      dispatch: { item_id: 'DKT-1', project_key: 'DKT' },
+      workspace: {
+        repository: docket.origin,
+        base_ref: 'origin/main',
+        branch_hint: 'eps5000/dkt-1',
+      },
+    }),
+    /incomplete|half-made/,
+  );
+  assert.equal(await readFile(join(target, 'uncommitted.txt'), 'utf8'), 'keep');
+});
+
+test('a missing remote worker branch is distinct from a failed remote probe', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'docket-worker-branch-probe-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const docket = await fixtureRepository(root, 'docket');
+  const workersFolder = join(root, 'workers');
+  const machine = createMachines({ repository: docket.checkout, workersFolder }).local;
+  const workspace = {
+    repository: docket.origin,
+    base_ref: 'origin/main',
+    branch_hint: 'eps5000/dkt-2',
+  };
+  await machine.prepare({
+    dispatch: { item_id: 'DKT-1', project_key: 'DKT' },
+    workspace: { ...workspace, branch_hint: 'eps5000/dkt-1' },
+  });
+  await rename(docket.origin, `${docket.origin}-offline`);
+  await assert.rejects(
+    machine.prepare({ dispatch: { item_id: 'DKT-2', project_key: 'DKT' }, workspace }),
+    /docket|repository/i,
+  );
+  assert.equal((await readdir(workersFolder)).includes('DKT-2'), false);
+});
+
+test('a new worker branch has no main upstream and plain push cannot update main', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'docket-worker-no-track-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const docket = await fixtureRepository(root, 'docket');
+  const machine = createMachines({
+    repository: docket.checkout,
+    workersFolder: join(root, 'workers'),
+  }).local;
+  const cwd = await machine.prepare({
+    dispatch: { item_id: 'DKT-1', project_key: 'DKT' },
+    workspace: { repository: docket.origin, base_ref: 'origin/main', branch_hint: 'eps5000/dkt-1' },
+  });
+  await exec('git', ['-C', cwd, 'config', 'push.default', 'upstream']);
+  await writeFile(join(cwd, 'worker.txt'), 'commit');
+  await exec('git', ['-C', cwd, 'config', 'user.name', 'Fixture']);
+  await exec('git', ['-C', cwd, 'config', 'user.email', 'fixture@example.invalid']);
+  await exec('git', ['-C', cwd, 'add', '.']);
+  await exec('git', ['-C', cwd, 'commit', '-m', 'worker']);
+  const before = (
+    await exec('git', ['--git-dir', docket.origin, 'rev-parse', 'refs/heads/main'])
+  ).stdout.trim();
+  await assert.rejects(exec('git', ['-C', cwd, 'push']));
+  assert.equal(
+    (await exec('git', ['--git-dir', docket.origin, 'rev-parse', 'refs/heads/main'])).stdout.trim(),
+    before,
+  );
+});
+
+test('a resumed worker uses the checked clone without a second fetch', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'docket-worker-resume-fetch-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const docket = await fixtureRepository(root, 'docket');
+  const machine = createMachines({
+    repository: docket.checkout,
+    workersFolder: join(root, 'workers'),
+  }).local;
+  const args = {
+    dispatch: { item_id: 'DKT-1', project_key: 'DKT' },
+    workspace: { repository: docket.origin, base_ref: 'origin/main', branch_hint: 'eps5000/dkt-1' },
+  };
+  const cwd = await machine.prepare(args);
+  await rename(docket.origin, `${docket.origin}-offline`);
+  assert.equal(await machine.prepare(args), cwd);
+});
+
+test('a failed worker-branch fetch cannot silently start from main', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'docket-worker-branch-fetch-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const docket = await fixtureRepository(root, 'docket');
+  const other = await fixtureRepository(root, 'other');
+  const workersFolder = join(root, 'workers');
+  const workspace = {
+    repository: other.origin,
+    base_ref: 'origin/main',
+    branch_hint: 'eps5000/dkt-2',
+  };
+  const normal = createMachines({ repository: docket.checkout, workersFolder }).local;
+  await normal.prepare({
+    dispatch: { item_id: 'DKT-1', project_key: 'DKT' },
+    workspace: { ...workspace, branch_hint: 'eps5000/dkt-1' },
+  });
+  await exec('git', ['-C', other.checkout, 'switch', '-c', 'eps5000/dkt-2']);
+  await writeFile(join(other.checkout, 'worker.txt'), 'pushed');
+  await exec('git', ['-C', other.checkout, 'add', '.']);
+  await exec('git', ['-C', other.checkout, 'commit', '-m', 'worker']);
+  await exec('git', ['-C', other.checkout, 'push', '-u', 'origin', 'eps5000/dkt-2']);
+  const machine = createMachines({
+    repository: docket.checkout,
+    workersFolder,
+    gitCommand: (cwd, args, timeout) => {
+      if (args.join(' ') === 'fetch origin eps5000/dkt-2') throw new Error('branch fetch refused');
+      return execGit(cwd, args, timeout);
+    },
+  }).local;
+  await assert.rejects(
+    machine.prepare({ dispatch: { item_id: 'DKT-2', project_key: 'DKT' }, workspace }),
+    /docket|repository/i,
+  );
+});
+
+test('a timed-out fast-forward merge stops the worker start', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'docket-worker-merge-timeout-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const docket = await fixtureRepository(root, 'docket');
+  const workersFolder = join(root, 'workers');
+  const args = {
+    dispatch: { item_id: 'DKT-1', project_key: 'DKT' },
+    workspace: { repository: docket.origin, base_ref: 'origin/main', branch_hint: 'eps5000/dkt-1' },
+  };
+  await createMachines({ repository: docket.checkout, workersFolder }).local.prepare(args);
+  await writeFile(join(docket.checkout, 'new-main.txt'), 'main');
+  await exec('git', ['-C', docket.checkout, 'add', '.']);
+  await exec('git', ['-C', docket.checkout, 'commit', '-m', 'new main']);
+  await exec('git', ['-C', docket.checkout, 'push', 'origin', 'main']);
+  const machine = createMachines({
+    repository: docket.checkout,
+    workersFolder,
+    gitCommand: (cwd, command, timeout) => {
+      if (command.includes('merge')) throw new Error('Git command timed out');
+      return execGit(cwd, command, timeout);
+    },
+  }).local;
+  await assert.rejects(machine.prepare(args), /timed out|docket|repository/i);
 });

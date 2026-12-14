@@ -126,6 +126,7 @@ test('SSH machine reports Node, git and ACP readiness, starts a worker at latest
   const adapter = createSshAdapter({
     sshConfigPath: host.config,
     home: host.root,
+    repository: '/workspace/missing-configured.git',
     bridgePath: join(host.root, 'bridge.cjs'),
     baseUrl: 'http://127.0.0.1:7420',
     workerBranchOwner: 'eps5000',
@@ -150,6 +151,54 @@ test('SSH machine reports Node, git and ACP readiness, starts a worker at latest
       await exec('ssh', ['-F', host.config, '-T', 'docket-test', 'cat', `${cwd}/marker.txt`])
     ).stdout.trim(),
     'latest main',
+  );
+  const mainBefore = (
+    await exec('docker', [
+      'exec',
+      host.name,
+      'git',
+      '--git-dir',
+      '/workspace/origin.git',
+      'rev-parse',
+      'refs/heads/main',
+    ])
+  ).stdout.trim();
+  await exec('docker', ['exec', host.name, 'git', '-C', cwd, 'config', 'push.default', 'upstream']);
+  await exec('docker', ['exec', host.name, 'git', '-C', cwd, 'config', 'user.name', 'SSH Test']);
+  await exec('docker', [
+    'exec',
+    host.name,
+    'git',
+    '-C',
+    cwd,
+    'config',
+    'user.email',
+    'ssh@example.invalid',
+  ]);
+  await exec('docker', [
+    'exec',
+    host.name,
+    'node',
+    '-e',
+    "require('node:fs').writeFileSync(process.argv[1],'worker')",
+    `${cwd}/worker.txt`,
+  ]);
+  await exec('docker', ['exec', host.name, 'git', '-C', cwd, 'add', '.']);
+  await exec('docker', ['exec', host.name, 'git', '-C', cwd, 'commit', '-m', 'worker']);
+  await assert.rejects(exec('docker', ['exec', host.name, 'git', '-C', cwd, 'push']));
+  assert.equal(
+    (
+      await exec('docker', [
+        'exec',
+        host.name,
+        'git',
+        '--git-dir',
+        '/workspace/origin.git',
+        'rev-parse',
+        'refs/heads/main',
+      ])
+    ).stdout.trim(),
+    mainBefore,
   );
   const agent = await adapter.start({
     agentConfig: fakeAgent,
@@ -314,14 +363,18 @@ test('fake SSH Git has no sign-in prompt and bounds authentication and hung star
   await writeFile(
     wrapper,
     `#!/usr/bin/env node\nconst fs=require('node:fs');\n` +
-      `fs.appendFileSync('/workspace/git-observations.jsonl',JSON.stringify({prompt:process.env.GIT_TERMINAL_PROMPT,interactive:process.env.GCM_INTERACTIVE,askpass:process.env.GIT_ASKPASS})+'\\n');\n` +
       `const mode=fs.readFileSync('/workspace/git-mode','utf8');\n` +
-      `if(mode==='hang')setInterval(()=>{},1000);\n` +
-      `if(mode==='auth'){process.stderr.write('authentication required\\n');process.exit(128)}\n` +
-      `const result=require('node:child_process').spawnSync('/usr/bin/git',process.argv.slice(2),{stdio:'inherit'});process.exit(result.status||0);\n`,
+      `fs.appendFileSync('/workspace/git-observations.jsonl',JSON.stringify({mode,prompt:process.env.GIT_TERMINAL_PROMPT,interactive:process.env.GCM_INTERACTIVE,askpass:process.env.GIT_ASKPASS})+'\\n');\n` +
+      `if(mode==='hang'){const child=require('node:child_process').spawn(process.execPath,['-e','setInterval(()=>{},1000)'],{stdio:'ignore'});fs.writeFileSync('/workspace/git-child-pid',String(child.pid));setInterval(()=>{},1000)}\n` +
+      `else if(mode==='auth'){process.stderr.write('authentication required\\n');process.exit(128)}\n` +
+      `else {const result=require('node:child_process').spawnSync('/usr/bin/git',process.argv.slice(2),{stdio:'inherit'});process.exit(result.status||0)}\n`,
   );
   await exec('docker', ['exec', host.name, 'cp', '/workspace/git-wrapper', '/usr/local/bin/git']);
   await exec('docker', ['exec', host.name, 'chmod', '+x', '/usr/local/bin/git']);
+  assert.equal(
+    (await exec('ssh', ['-F', host.config, '-T', 'docket-test', 'command -v git'])).stdout.trim(),
+    '/usr/local/bin/git',
+  );
   const machine = {
     id: 'wm_ssh',
     kind: 'ssh',
@@ -341,15 +394,43 @@ test('fake SSH Git has no sign-in prompt and bounds authentication and hung star
   for (const mode of ['auth', 'hang']) {
     await writeFile(join(host.root, 'git-mode'), mode);
     const started = Date.now();
-    await assert.rejects(
-      adapter.prepare({
+    const failure = await adapter
+      .prepare({
         dispatch: { id: `dp_${mode}`, item_id: 'DKT-634', project_key: 'DKT' },
         workspace,
         machine,
-      }),
-      /SSH worker could not get \/workspace\/origin\.git/,
+      })
+      .then(
+        () => null,
+        (error) => error,
+      );
+    const observed = (
+      await readFile(join(host.root, 'git-observations.jsonl'), 'utf8').catch(() => '')
+    )
+      .trim()
+      .split('\n')
+      .filter(Boolean)
+      .map(JSON.parse);
+    assert.ok(
+      observed.some((entry) => entry.mode === mode),
+      `${mode} wrapper was not called`,
     );
+    assert.ok(failure, `${mode} start resolved after calling the fake Git`);
+    assert.match(failure.message, /SSH worker could not get \/workspace\/origin\.git/);
     assert.ok(Date.now() - started < 10_000);
+    if (mode === 'hang') {
+      const childPid = Number(await readFile(join(host.root, 'git-child-pid'), 'utf8'));
+      let alive = true;
+      for (let i = 0; i < 40 && alive; i++) {
+        try {
+          await exec('docker', ['exec', host.name, 'kill', '-0', String(childPid)]);
+        } catch {
+          alive = false;
+        }
+        if (alive) await new Promise((done) => setTimeout(done, 25));
+      }
+      assert.equal(alive, false, 'remote Git child survived the time limit');
+    }
   }
   const observations = (await readFile(join(host.root, 'git-observations.jsonl'), 'utf8'))
     .trim()
@@ -361,6 +442,31 @@ test('fake SSH Git has no sign-in prompt and bounds authentication and hung star
     assert.equal(observed.interactive, 'never');
     assert.equal(observed.askpass, '__docket_git_prompt_disabled__');
   }
+});
+
+test('an offline SSH machine keeps its machine reason separate from Git access', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'docket-ssh-offline-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const adapter = createSshAdapter({
+    sshConfigPath: join(root, 'missing-ssh-config'),
+    home: root,
+    gitTimeoutMs: 100,
+  });
+  t.after(() => adapter.close());
+  await assert.rejects(
+    adapter.prepare({
+      dispatch: { id: 'dp_offline', project_key: 'DKT' },
+      workspace: {
+        repository: '/workspace/origin.git',
+        base_ref: 'origin/main',
+        branch_hint: 'eps5000/dkt-634',
+      },
+      machine: { config: { target: 'docket-test', work_dir: '/workspace/workers' } },
+    }),
+    (error) =>
+      /SSH machine|offline|unavailable/i.test(error.startReason) &&
+      !/Git access/.test(error.startReason),
+  );
 });
 
 test('remote bridge uses the keyed gateway and removes the private run credential at dispatch end', async (t) => {
