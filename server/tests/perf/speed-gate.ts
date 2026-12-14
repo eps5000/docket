@@ -20,13 +20,13 @@
 export const REFERENCE_PASS_MS = 240;
 
 /**
- * The Work page's limits. The higher of a run's two first reads (Board and
- * List) was at most 330 ms in 26 ordinary hosted runs on six processor types,
- * and at least 367 ms in six runs with Docket made 30% slower. The limit sits
- * midway. A read after a write was at most 300 ms in the ordinary runs.
+ * The Work page's limits, each midway between ordinary runs and runs with Docket
+ * made 30% slower. The higher of a run's Board and List results, over 14
+ * ordinary and six slowed hosted runs: first read at most 255 ms and at least
+ * 291 ms; read after a write at most 231 ms and at least 270 ms.
  */
-export const COLD_WORK_FIRST_MS = 280;
-export const COLD_WORK_POST_WRITE_MS = 260;
+export const COLD_WORK_FIRST_MS = 270;
+export const COLD_WORK_POST_WRITE_MS = 250;
 
 /** One read, and the calibration pass timed on the same machine just before it. */
 export interface SpeedSample {
