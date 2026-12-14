@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
@@ -47,6 +47,28 @@ function undoUnknown(headers: Record<string, string>) {
 }
 
 describe('every /api route requires an owner session', () => {
+  it('never keeps an old pre-app Work script after an Update', async () => {
+    writeFileSync(join(s.dataDir, '..', 'web', 'work-early.js'), '/* fresh */');
+    const res = await s.request('/work-early.js');
+    expect(res.status).toBe(200);
+    expect(res.headers.get('cache-control')).toBe('no-store');
+  });
+
+  it('marks Work HTML eligible only with a valid protected owner session', async () => {
+    writeFileSync(
+      join(s.dataDir, '..', 'web', 'index.html'),
+      '<!doctype html><meta name="docket-early-work-auth" content="__DOCKET_EARLY_WORK_AUTH__">',
+    );
+    expect(await (await s.request('/work')).text()).toContain('content="no"');
+    const { cookie } = await unlock();
+    expect(await (await s.request('/work', { headers: { cookie } })).text()).toContain(
+      'content="yes"',
+    );
+    expect(
+      await (await s.request('/work', { headers: { cookie: 'docket_owner=invalid' } })).text(),
+    ).toContain('content="no"');
+  });
+
   it.each([
     ['GET', '/api/stream'],
     ['GET', '/api/bootstrap'],
@@ -267,6 +289,22 @@ describe('lock', () => {
 });
 
 describe('sliding 30-day expiry', () => {
+  it('leaves the refresh for the first API read after the Work HTML', async () => {
+    writeFileSync(
+      join(s.dataDir, '..', 'web', 'index.html'),
+      '<!doctype html><meta name="docket-early-work-auth" content="__DOCKET_EARLY_WORK_AUTH__">',
+    );
+    const { cookie } = await unlock();
+    s.clock.advance(61_000);
+    const html = await s.request('/work', { headers: { cookie } });
+    expect(html.status).toBe(200);
+    expect(await html.text()).toContain('content="yes"');
+    expect(parseSetCookies(html).docket_owner).toBeUndefined();
+    const api = await s.request('/api/bootstrap', { headers: { cookie } });
+    expect(api.status).toBe(200);
+    expect(parseSetCookies(api).docket_owner?.attributes).toContain('Max-Age=2592000');
+  });
+
   it('keeps a session alive while it is used, and ends it after 30 idle days', async () => {
     const { cookie, csrf } = await unlock();
     const day = 24 * 60 * 60 * 1000;

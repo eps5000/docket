@@ -17,7 +17,7 @@ import {
   workFilterFromParams,
   workFilterToParams,
   type WorkFilter,
-} from '@docket/shared';
+} from '../../../../shared/src/work-filter.js';
 import { readJson, STORAGE_KEYS, writeJson } from '../../lib/persistence';
 
 /** The URL parameters the filter owns. */
