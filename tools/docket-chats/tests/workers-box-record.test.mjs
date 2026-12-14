@@ -664,13 +664,30 @@ test('retry lets go of an unusable file that somebody removed, but not of a miss
   await rm(path(boxes[0]));
   const problems = await store.retry(NOW + 3);
   assert.deepEqual(
-    problems.map((problem) => problem.reason),
-    ['unreadable'],
+    problems.map((problem) => [join(dir, problem.file), problem.reason]).sort(),
+    [
+      [path(boxes[0]), 'removed'],
+      [path(boxes[1]), 'unreadable'],
+    ].sort(),
   );
   await store.begin(boxes[0]);
   assert.equal(store.read(boxes[0].dispatchId).claim, 'not_sent');
   await assert.rejects(store.begin(boxes[1]), /record_unavailable/);
   assert.equal(reported.length, 2);
+});
+
+test('retry names the box it let go when the store knew it', async (t) => {
+  const { dir, boxes, path } = await seeded(t, 'known');
+  const { store } = await opened(t, dir, {
+    decide: () => {
+      throw new Error('puts the box aside');
+    },
+  });
+  await store.start(NOW + 1);
+  await rm(path(boxes[0]));
+  const [{ reason, dispatchId, boxName }] = await store.retry(NOW + 2);
+  assert.deepEqual([reason, dispatchId, boxName], ['removed', 'dp_known', 'box-known']);
+  assert.deepEqual(await store.retry(NOW + 3), []);
 });
 
 test('retry tries a held file once, and takes the box back when it is free', async (t) => {

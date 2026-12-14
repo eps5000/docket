@@ -8,7 +8,14 @@ const [folder, command, ...rest] = process.argv.slice(2);
 const note = (file, line) => appendFileSync(join(folder, file), `${line}\n`);
 const stay = () => setInterval(() => {}, 1000);
 
-if (command === 'child') {
+if (command === 'lost') {
+  // Starts a child that holds the output, then ends, so that nothing names the child's origin.
+  const child = spawn(process.execPath, [process.argv[1], folder, 'child', '0'], {
+    stdio: 'inherit',
+    detached: true,
+  });
+  child.unref();
+} else if (command === 'child') {
   // rest: how many more generations to start, each holding or leaving the output.
   note('pids', process.pid);
   if (Number(rest[0]) > 0) {
@@ -25,6 +32,20 @@ if (command === 'child') {
   if (plan.base64) await say(process.stdout, Buffer.from(plan.base64, 'base64'));
   if (plan.err) await say(process.stderr, plan.err);
   if (plan.flood) await say(process[plan.flood], 'x'.repeat(2 * 1024 * 1024));
+  const started = () => {
+    try {
+      return readFileSync(join(folder, 'pids'), 'utf8').trim().split('\n').length;
+    } catch {
+      return 0;
+    }
+  };
+  if (plan.lost) {
+    const between = spawn(process.execPath, [process.argv[1], folder, 'lost'], {
+      stdio: 'inherit',
+    });
+    await new Promise((done) => between.on('exit', done));
+    while (!started()) await new Promise((done) => setTimeout(done, 20));
+  }
   if (plan.children) {
     const child = spawn(
       process.execPath,
@@ -33,13 +54,6 @@ if (command === 'child') {
       { stdio: 'inherit', detached: process.platform === 'win32' },
     );
     child.unref();
-    const started = () => {
-      try {
-        return readFileSync(join(folder, 'pids'), 'utf8').trim().split('\n').length;
-      } catch {
-        return 0;
-      }
-    };
     while (started() < plan.children) await new Promise((done) => setTimeout(done, 20));
   }
   if (plan.then === 'hang') {

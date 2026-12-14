@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { getEventListeners } from 'node:events';
 import { existsSync } from 'node:fs';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -46,6 +47,9 @@ async function provider(t, plan = {}, changes = {}, options = {}) {
   };
 }
 
+const turns = async (count) => {
+  for (let turn = 0; turn < count; turn++) await new Promise((done) => setImmediate(done));
+};
 const alive = (pid) => {
   try {
     process.kill(Number(pid), 0);
@@ -99,21 +103,20 @@ const ANSWERS = [
   ...all('cannot be started', {}, unclear, { missing: true }),
   ...[
     ['no slot left (real)', LIMIT_REACHED, true],
-    ['quota used up', 'Error: you have exceeded your CPU quota\n', true],
-    ['no machine free', 'No capacity in region ord\n', true],
+    ['the code for used up', 'rpc error: code = ResourceExhausted desc = no slot\n', true],
+    ['an instance limit', 'Instance limit has been reached\n', true],
     [
       'the name is taken (real)',
       `rpc error: code = AlreadyExists desc = failed to create devbox: devbox name "${NAME}" already exists (rid=m8)\n`,
       false,
     ],
     ['the name is too long (real)', 'name must be at most 63 characters\n', false],
-    ['a bad size (real)', 'invalid size "zz", expected one of: s, m, l, xl\n', false],
     [
       'a bad image (real)',
       'rpc error: code = InvalidArgument desc = could not pull base image (rid=vt)\n',
       false,
     ],
-    ['a bad option', 'unknown flag: --nope\n', false],
+    ['no right to do it', 'rpc error: code = PermissionDenied desc = not a member\n', false],
   ].map(([does, err, capacity]) => ({
     command: 'create',
     does: `exit 1, ${does}`,
@@ -127,7 +130,26 @@ const ANSWERS = [
       'a code that only looks like capacity',
       'rpc error: code = ResourceExhausted desc = grpc: received message larger than max\n',
     ],
-    ['a box was made before it failed', 'created the box, then: permission denied\n'],
+    ['a box was made before it failed', 'created the box\nrpc error: code = Unauthenticated\n'],
+    ['the same in colour', '\x1b[32mcreated\x1b[0m\nrpc error: code = Unauthenticated\n'],
+    [
+      'it waited for the box',
+      'failed while waiting for instance readiness: rpc error: code = Unauthenticated desc = token expired\n',
+    ],
+    ['the box was ready', 'box is ready\nrpc error: code = PermissionDenied\n'],
+    ['the box started', 'started\nrpc error: code = PermissionDenied\n'],
+    ['the box booted', 'booted\nrpc error: code = InvalidArgument\n'],
+    ['SSH came after the box', 'failed to configure SSH: code = AlreadyExists\n'],
+    ['setup came after the box', 'failed to set up the box: code = InvalidArgument\n'],
+    ['a file it may not open', 'open /home/me/.config/cli: permission denied\n'],
+    ['a file that is there already', 'mkdir /home/me/.cli: file already exists\n'],
+    ['a file it cannot write', 'write /home/me/.cli/state: invalid argument\n'],
+    ['a full disk', 'write /home/me/.cli/state: disk quota exceeded\n'],
+    ['a limit of tries', 'retry limit reached\n'],
+    ['a limit of memory', 'instance memory limit exceeded\n'],
+    ['a plain word', 'unauthorized\n'],
+    ['quota in unknown words', 'Error: you have exceeded your CPU quota\n'],
+    ['a bad size (real)', 'invalid size "zz", expected one of: s, m, l, xl\n'],
   ].map(([does, err]) => ({
     command: 'create',
     does: `exit 1, ${does}`,
@@ -137,9 +159,16 @@ const ANSWERS = [
   {
     command: 'create',
     does: 'exit 1, only the box name holds a telling word',
-    name: 'docket-quota-exceeded',
-    plan: { exit: 1, err: 'could not finish docket-quota-exceeded\n' },
+    name: 'docket-box',
+    plan: { exit: 1, err: 'docket-box limit reached\n' },
     expected: unclear,
+  },
+  {
+    command: 'create',
+    does: 'killed after a refusal text',
+    plan: { err: LIMIT_REACHED, then: 'die' },
+    // Windows gives a killed process exit code 1, like any failure; the provider did say no.
+    expected: process.platform === 'win32' ? no : unclear,
   },
   {
     command: 'create',
@@ -158,7 +187,7 @@ const ANSWERS = [
     ['a list of names with our box', JSON.stringify([NAME]), { present: true, names: [NAME] }],
     ['a list without our box', boxFor('other', `${NAME}b`), { present: false }],
     ['an empty list', '[\n]\n', { present: false, names: [] }],
-    ['one list inside an object', `{"boxes":${boxFor(NAME)},"total":1}`, { present: true }],
+    ['one list inside an object', `{"boxes":${boxFor(NAME)}}`, { present: true }],
     ['an empty list inside an object', '{"boxes":[]}', { present: false }],
   ].map(([does, out, facts]) => ({
     command: 'list',
@@ -180,13 +209,31 @@ const ANSWERS = [
     ['an entry whose name is not text', '[{"name":7}]'],
     ['an entry that is a list', '[["a"]]'],
     ['a list with a next page', '{"boxes":[],"next_page_token":"abc"}'],
-    ['a list that says it is not whole', '{"boxes":[],"truncated":true}'],
+    ['a next page deeper inside', '{"boxes":[],"meta":{"pagination":{"next_page":2}}}'],
+    ['a next link', '{"boxes":[],"links":{"pages":{"next":"https://example.invalid/2"}}}'],
+    ['a total above the list', '{"boxes":[],"total":5}'],
+    ['page 1 of 3', '{"boxes":[],"page":1,"pages":3}'],
+    ['no success', '{"success":false,"boxes":[]}'],
+    ['any other field', '{"boxes":[],"region":"ord"}'],
     ['another provider’s "no boxes" sentence', `${EMPTY}\n[\n]\n`],
   ].map(([does, out]) => ({
     command: 'list',
     does: `exit 0, ${does}`,
     plan: { out },
     expected: unclear,
+  })),
+  ...[
+    ['could not reach region fra1, list is incomplete', unclear],
+    ['rpc error: code = Unavailable', unclear],
+    ['partial answer', unclear],
+    ['2 boxes failed to load', unclear],
+    ['\x1b[31merror\x1b[0m reading one box', unclear],
+    ['A new version of the CLI is available: 0.0.217', { result: 'done', present: false }],
+  ].map(([err, expected]) => ({
+    command: 'list',
+    does: `exit 0, a list, and on stderr: ${JSON.stringify(err)}`,
+    plan: { out: boxFor('other'), err: `${err}\n` },
+    expected,
   })),
   {
     command: 'list',
@@ -248,7 +295,8 @@ test('every provider answer is done, refused or unclear, and any doubt is unclea
         if (answer.result !== 'done') assert.match(answer.why, /^[a-z_]+$/);
         assert.equal('capacity' in answer, row.command === 'create' && answer.result === 'refused');
         assert.equal('present' in answer, row.command === 'list' && answer.result === 'done');
-        assert.equal(log.length, answer.result === 'unclear' ? 1 : 0);
+        assert.equal(log.length, answer.result === 'done' ? 0 : 1);
+        assert.equal(getEventListeners(control.signal, 'abort').length, 0);
         assert.deepEqual(await allGone(await lines('pids')), [], 'a process of the call lives on');
         if (!row.missing)
           assert.deepEqual(await lines('calls'), [
@@ -285,17 +333,52 @@ test('a call that is stopped ends its whole process tree within seconds', async 
   }
 });
 
-test('create stops after 8 minutes when no other limit is given', async (t) => {
-  const { boxes, dir } = await provider(t, { then: 'hang' });
+test('each command stops at its own limit when no other is given, create after 8 minutes', async (t) => {
+  for (const [command, minutes] of Object.entries({
+    create: 8,
+    reach: 1,
+    setup: 15,
+    list: 1,
+    stop: 2,
+    delete: 2,
+  })) {
+    const { boxes, dir } = await provider(t, { then: 'hang' });
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    let answer;
+    const answering = boxes[command](NAME).then((value) => (answer = value));
+    while (!existsSync(join(dir, 'ready'))) await turns(1);
+    t.mock.timers.tick(minutes * 60_000 - 1);
+    await turns(50);
+    assert.equal(answer, undefined, command);
+    t.mock.timers.tick(1);
+    assert.equal((await answering).why, 'limit', command);
+    t.mock.timers.reset();
+  }
+});
+
+test('a child that nobody can find holds up a stopped call for 10 seconds, no longer', async (t) => {
+  const { boxes, dir, lines } = await provider(t, { lost: true, then: 'hang' });
+  const control = new AbortController();
   t.mock.timers.enable({ apis: ['setTimeout'] });
   let answer;
-  const answering = boxes.create(NAME).then((value) => (answer = value));
-  while (!existsSync(join(dir, 'ready'))) await new Promise((done) => setImmediate(done));
-  t.mock.timers.tick(8 * 60_000 - 1);
-  for (let turn = 0; turn < 50; turn++) await new Promise((done) => setImmediate(done));
+  const answering = boxes.create(NAME, { signal: control.signal }).then((one) => (answer = one));
+  while (!existsSync(join(dir, 'ready'))) await turns(1);
+  const [child, command] = await lines('pids');
+  control.abort();
+  while (alive(command)) await turns(1);
+  t.mock.timers.tick(9_999);
+  await turns(50);
   assert.equal(answer, undefined);
   t.mock.timers.tick(1);
-  assert.equal((await answering).why, 'limit');
+  assert.deepEqual(await answering, { result: 'unclear', why: 'stopped' });
+  assert.ok(alive(child), 'the known gap: nothing names where this process came from');
+});
+
+test('list answers the names alone when no box is asked for', async (t) => {
+  const { boxes } = await provider(t, { out: boxFor('other', NAME) });
+  const whole = { result: 'done', names: ['other', NAME] };
+  assert.deepEqual(await boxes.list(), whole);
+  assert.deepEqual(await boxes.list(undefined, { limitMs: 60_000 }), whole);
 });
 
 test('a call whose stop signal came first starts nothing, and a senseless limit is an error', async (t) => {
@@ -329,6 +412,7 @@ test('a name that is no box name is refused before anything starts', async (t) =
   const { boxes, lines } = await provider(t);
   for (const name of ['', '-x', 'a b', 'A', '{name}', '--force', 'a'.repeat(64), undefined, null])
     for (const command of COMMANDS) {
+      if (command === 'list' && name === undefined) continue;
       const answer = await boxes[command](name);
       assert.equal(answer.result, 'refused', `${command} ${name}`);
       assert.equal(answer.why, 'name_or_argument');
@@ -349,6 +433,25 @@ test('an unclear answer logs the unexpected text, masked and short', async (t) =
   assert.match(log[0], /^Box list unclear \(not_a_list\): .*No boxes here, \[masked secret\]/);
   assert.doesNotMatch(log[0], /ghp_|\n/);
   assert.ok(log[0].length < 500);
+});
+
+test('a refusal logs its text too, and a log or mask that fails never changes the answer', async (t) => {
+  const refused = await provider(t, { exit: 1, err: LIMIT_REACHED });
+  await refused.boxes.create(NAME);
+  assert.match(refused.log[0], /^Box create refused \(capacity\): .*devbox limit reached/);
+  const broken = () => {
+    throw new Error('disk full');
+  };
+  const raw = [];
+  for (const options of [
+    { log: broken },
+    { log: async () => broken() },
+    { mask: broken, log: (line) => raw.push(line) },
+  ]) {
+    const { boxes } = await provider(t, { exit: 1, err: LIMIT_REACHED }, {}, options);
+    assert.equal((await boxes.create(NAME)).capacity, true);
+  }
+  assert.deepEqual(raw, [], 'a text that could not be masked is not logged');
 });
 
 test('a config that cannot work is an error before any call', () => {
