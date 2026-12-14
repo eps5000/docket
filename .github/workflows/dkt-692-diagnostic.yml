@@ -1,0 +1,15 @@
+name: DKT-692 diagnostic
+
+on:
+  push:
+    branches: [eps5000/dkt-692-first-try-guard]
+
+permissions:
+  contents: read
+
+jobs:
+  regression:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - run: node --test .github/ci/flaky-confirm.test.mjs
