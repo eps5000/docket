@@ -530,6 +530,10 @@ const STATES: Record<string, () => unknown> = {
     earlier(notSignedIn);
     fresh({ restarts: 1 });
   },
+  'retrying-raw': () => {
+    earlier({ ...notSignedIn, end_reason: STDERR });
+    fresh({ restarts: 1 });
+  },
   waking: () => worker({ state: 'starting' }),
   'waking-again': () => (earlier(), worker({ state: 'starting', restarts: 1 })),
   'waking-off': () => (runnerOff(), worker({ state: 'starting' })),
