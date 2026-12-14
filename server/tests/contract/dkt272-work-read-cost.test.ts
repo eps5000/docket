@@ -345,6 +345,7 @@ describe('DKT-272 Work projection budget', () => {
 
   it('uses a fixed statement budget for the projected Work page', () => {
     let statements = 0;
+    const workflowPages: { ids: number; statements: number }[] = [];
     const plans: string[] = [];
     const explained = new Set<string>();
     const originalPage = pageStates.pageWorkflowStates;
@@ -382,7 +383,10 @@ describe('DKT-272 Work projection budget', () => {
             };
           },
         });
-        return originalPage({ ...db, sqlite: proxy }, ids, now, config);
+        const before = statements;
+        const result = originalPage({ ...db, sqlite: proxy }, ids, now, config);
+        workflowPages.push({ ids: ids.length, statements: statements - before });
+        return result;
       });
     try {
       const work = h.server.runtime.services.views.work(
@@ -397,7 +401,15 @@ describe('DKT-272 Work projection budget', () => {
       // must not make Work's read cost grow with historical completed work.
       expect(work.epics.filter((epic) => epic.status === 'done').length).toBeGreaterThanOrEqual(50);
       expect(spy.mock.calls[0]![1].length).toBeLessThanOrEqual(65);
-      expect(statements).toBeLessThanOrEqual(230);
+      // DKT-528's true headlines add 2 progress epics (90 executed statements)
+      // and 11 planning epics that hold others with no live run or owner ask
+      // (519 statements for stalled-chain evaluation). Closed epics add none.
+      // The old projected page uses 223 of its 230-statement allowance.
+      expect(workflowPages.map((page) => page.ids)).toEqual([65, 2, 11]);
+      expect(workflowPages[0]!.statements).toBeLessThanOrEqual(230);
+      expect(workflowPages[1]!.statements).toBeLessThanOrEqual(90);
+      expect(workflowPages[2]!.statements).toBeLessThanOrEqual(519);
+      expect(statements).toBeLessThanOrEqual(230 + 90 + 519);
       expect(plans.filter((detail) => /\bSCAN (?:items|events)\b/i.test(detail))).toEqual([]);
       expect(plans.some((detail) => detail.includes('artifacts_reported_pr'))).toBe(true);
     } finally {
