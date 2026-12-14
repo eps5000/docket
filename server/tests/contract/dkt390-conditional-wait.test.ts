@@ -104,6 +104,25 @@ describe('DKT-390 conditional waits', () => {
     expect(await resumed.text()).toContain('changed decision_ref=q_wait390');
   });
 
+  it('returns an unread answer before a later open question for an unpinned item wait', async () => {
+    h = await startHarness();
+    const sql = h.server.runtime.db.sqlite;
+    const now = new Date().toISOString();
+    sql.prepare(
+      `INSERT INTO questions (id,item_id,text,asked_by,answer,answered_at,created_at,updated_at)
+       VALUES ('q_ready390','RCP-14','First choice?','test','Yes',?,?,?)`,
+    ).run(now, now, now);
+    sql.prepare(
+      `INSERT INTO questions (id,item_id,text,asked_by,created_at,updated_at)
+       VALUES ('q_open390','RCP-14','Second choice?','test',?,?)`,
+    ).run(now, now);
+    const result = await h.server.request(
+      '/agent/changes/wait?until_decision=RCP-14&timeout_s=0&format=text',
+    );
+    expect(result.status).toBe(200);
+    expect(await result.text()).toContain('changed decision_ref=q_ready390');
+  });
+
   it('exposes the same bounded condition through the MCP wait tool', async () => {
     h = await startHarness();
     const runtime = h.server.runtime as typeof h.server.runtime & { appCommit: string | null };

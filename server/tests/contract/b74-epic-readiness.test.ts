@@ -11,6 +11,7 @@ import { OWNER_ACTOR } from '../../src/domain/write.js';
 import { bugRegressionOf } from '../../src/domain/bug-regression.js';
 import { releaseGates } from '../../src/domain/release.js';
 import { computeFacts } from '../../src/domain/workflow/facts.js';
+import { askForm } from '../helpers.js';
 import {
   expectOk,
   expectToolError,
@@ -47,6 +48,29 @@ beforeEach(async () => {
 afterEach(() => h.close());
 
 describe('known gaps over MCP (decision 58)', () => {
+  it('asks about known gaps despite another agent having an unread answer', async () => {
+    const id = await create('Task');
+    expectOk(await h.call('declare_shared_changes', { id, none: true }));
+    expectOk(await h.call('update_item', {
+      id, expected_version: version(id), known_gaps: [{ gap: GAPS[0]! }],
+    }));
+    const earlier = String(
+      expectOk(await h.call('ask_owner', { id, ...askForm('Which layout?') }, h.b))
+        .structured.question_id,
+    );
+    owner((w) => h.server.runtime.services.messages.answer(w, {
+      id, question_id: earlier, text: 'Compact layout.',
+    }));
+    const refusal = expectToolError(await h.call('set_status', { id, status: 'ready' }), 'forbidden');
+    expect(refusal.message).toContain('Docket asked the owner');
+    const questions = sql().prepare(
+      'SELECT id, answered_at, read_by_agent_at FROM questions WHERE item_id = ? ORDER BY created_at, id',
+    ).all(id) as { id: string; answered_at: string | null; read_by_agent_at: string | null }[];
+    expect(questions).toHaveLength(2);
+    expect(questions[0]).toMatchObject({ id: earlier, read_by_agent_at: null });
+    expect(questions[1]).toMatchObject({ answered_at: null });
+  });
+
   it('appends two known gaps in one update_item call', async () => {
     const id = await create('Bug');
     const run_id = expectOk(await h.call('claim_lead', { id, agent_label: 'bug-fixer' })).structured

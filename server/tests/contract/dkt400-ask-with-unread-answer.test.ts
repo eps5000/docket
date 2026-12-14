@@ -26,7 +26,138 @@ function readAt(question_id: string): string | null {
   ).read_by_agent_at;
 }
 
+async function grantMetadataRead(): Promise<void> {
+  const source = await h!.server.request('/api/items/RCP-17/notes', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ text: 'Authorize one synthetic metadata read.' }),
+  });
+  expect(source.status, await source.clone().text()).toBe(200);
+  const sourceId = ((await source.json()) as { note: { id: string } }).note.id;
+  const sourceSeq = (
+    h!.server.runtime.db.sqlite
+      .prepare("SELECT seq FROM events WHERE type = 'owner_note.added' AND json_extract(data, '$.note_id') = ?")
+      .get(sourceId) as { seq: number }
+  ).seq;
+  const grant = await h!.server.request('/api/grants', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      project: 'RCP',
+      scope: { kind: 'item', id: 'RCP-17' },
+      descendants: [],
+      source_event_seq: sourceSeq,
+      source_version: 1,
+      source_ref: sourceId,
+      source_kind: 'instruction',
+      operation: 'read_metadata',
+      target: 'host:synthetic',
+      environment: 'synthetic',
+      role: 'agent',
+      required_outcome: 'One bounded synthetic metadata read.',
+      red_lines: [],
+      delegated_choices: [],
+      owner_only_choices: ['delete'],
+      max_uses: 1,
+      expires_at: new Date(h!.server.clock.now().getTime() + 3_600_000).toISOString(),
+    }),
+  });
+  expect(grant.status, await grant.clone().text()).toBe(200);
+}
+
 describe('ask_owner with an unread answer', () => {
+  it.each([false, true])(
+    'keeps a run waiting and its grant held after reading Q1 with Q2 answered = %s',
+    async (answerSecond) => {
+      h = await startHarness();
+      await grantMetadataRead();
+      const run_id = String(
+        expectOk(await h.call('claim_lead', { id: 'RCP-17', agent_label: 'asking agent' }))
+          .structured.run_id,
+      );
+      const first = String(
+        expectOk(
+          await h.call('ask_owner', {
+            id: 'RCP-17', run_id, ...askForm('Which layout should we use?'),
+          }),
+        ).structured.question_id,
+      );
+      await answer(first);
+      const second = String(
+        expectOk(
+          await h.call('ask_owner', {
+            id: 'RCP-17', run_id, ...askForm('Which export format?'),
+          }),
+        ).structured.question_id,
+      );
+      const read = expectOk(await h.call('get_item', { id: 'RCP-17', run_id })).structured.item as {
+        open_question: { id: string };
+      };
+      expect(read.open_question.id).toBe(first);
+      if (answerSecond) await answer(second);
+      expect(readAt(second)).toBeNull();
+      expectToolError(
+        await h.call('reserve_grant_action', {
+          item_id: 'RCP-17', run_id,
+          operation: 'read_metadata', target: 'host:synthetic',
+          environment: 'synthetic', role: 'agent',
+          action_key: `read-with-q2-${answerSecond ? 'answered' : 'open'}`,
+        }),
+        'forbidden',
+      );
+      const state = h.server.runtime.db.sqlite
+        .prepare('SELECT state FROM runs WHERE id = ?')
+        .get(run_id) as { state: string };
+      expect(state.state).toBe('needs_input');
+    },
+  );
+
+  it('delivers several unread answers to their agent oldest first in context and item', async () => {
+    h = await startHarness({ env: { DOCKET_SEVERAL_QUESTIONS: 'on' } });
+    const first = String(
+      expectOk(await h.call('ask_owner', { id: 'RCP-17', ...askForm('First choice?') }))
+        .structured.question_id,
+    );
+    const second = String(
+      expectOk(await h.call('ask_owner', { id: 'RCP-17', ...askForm('Second choice?') }))
+        .structured.question_id,
+    );
+    await answer(first);
+    await answer(second);
+    const context = expectOk(await h.call('get_context', { id: 'RCP-17' })).structured
+      .context as { item: { open_question: { id: string } } };
+    expect(context.item.open_question.id).toBe(first);
+    const delivered = expectOk(await h.call('get_item', { id: 'RCP-17' })).structured
+      .item as { open_question: { id: string } };
+    expect(delivered.open_question.id).toBe(first);
+    expect(readAt(first)).not.toBeNull();
+    expect(readAt(second)).toBeNull();
+  });
+
+  it('shows an older undelivered answer on the owner page after a newer answer was read', async () => {
+    h = await startHarness();
+    const first = String(
+      expectOk(await h.call('ask_owner', { id: 'RCP-17', ...askForm('First choice?') }, h.a))
+        .structured.question_id,
+    );
+    await answer(first);
+    const second = String(
+      expectOk(await h.call('ask_owner', { id: 'RCP-17', ...askForm('Second choice?') }, h.b))
+        .structured.question_id,
+    );
+    await answer(second);
+    expectOk(await h.call('get_item', { id: 'RCP-17' }, h.b));
+    expect(readAt(first)).toBeNull();
+    expect(readAt(second)).not.toBeNull();
+    const response = await h.server.request('/api/items/RCP-17');
+    expect(response.status).toBe(200);
+    const page = (await response.json()) as {
+      answer_unread: boolean;
+      latest_question_status: { question_id: string; delivered_at: string | null };
+    };
+    expect(page.answer_unread).toBe(true);
+    expect(page.latest_question_status).toMatchObject({ question_id: first, delivered_at: null });
+  });
   it('keeps the newest answered question visible to the owner when another question is open', async () => {
     h = await startHarness({ env: { DOCKET_SEVERAL_QUESTIONS: 'on' } });
     const first = String(

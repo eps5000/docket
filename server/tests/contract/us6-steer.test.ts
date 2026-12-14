@@ -302,7 +302,7 @@ describe('flow §7.5: question round trip', () => {
       ...askForm('And the day too?'),
     });
     expect(again.structured.question_id).toBe(second.structured.question_id);
-    expect(runState(runId)).toBe('open');
+    expect(runState(runId)).toBe('needs_input');
     const needs = (await owner('GET', '/api/needs-you?scope=all')).body;
     expect(forYou(needs)).toContainEqual(
       expect.objectContaining({ kind: 'question', item_id: 'RCP-17', text: 'And the day too?' }),
