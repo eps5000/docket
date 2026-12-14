@@ -980,6 +980,17 @@ export function computeFacts(db: Db, itemId: string, now: string, opts: FactOpti
     facts.checkpoint_named = !!db.sqlite
       .prepare('SELECT 1 FROM hr_items WHERE item_id = ? LIMIT 1')
       .get(itemId);
+    facts.no_undecided_human_review = !db.sqlite
+      .prepare(
+        "SELECT 1 FROM hr_items WHERE item_id = ? AND state IN ('declared', 'ready') LIMIT 1",
+      )
+      .get(itemId);
+    const lastBuild = db.sqlite
+      .prepare(
+        `SELECT max(coalesce(closed_at, updated_at)) AS at FROM items
+        WHERE epic_id = ? AND type NOT IN ('Epic', 'Release') AND status = 'done' AND archived_at IS NULL`,
+      )
+      .get(itemId) as { at: string | null };
     // A decided findings round is not a fresh review packet. A new open round
     // is required after its Build tickets finish; withdrawn rounds do not count.
     facts.release_packet_sent = releaseWriter
@@ -989,7 +1000,15 @@ export function computeFacts(db: Db, itemId: string, now: string, opts: FactOpti
           .get(itemId);
     if (currentPacket) {
       const decisions = decisionsOf(db, currentPacket.id);
-      facts.owner_accepted = roundOutcome(currentPacket.state, decisions) === 'approved';
+      facts.owner_accepted =
+        roundOutcome(currentPacket.state, decisions) === 'approved' &&
+        decisions.some((decision) => decision.kind === 'approve') &&
+        !!db.sqlite
+          .prepare(
+            `SELECT 1 FROM review_decisions d WHERE d.packet_id = ?
+          AND d.kind = 'approve' AND d.decided_at >= ? LIMIT 1`,
+          )
+          .get(currentPacket.id, lastBuild.at ?? '');
       if (facts.owner_accepted) {
         const promotion = db.sqlite
           .prepare(
@@ -1056,24 +1075,32 @@ export function computeFacts(db: Db, itemId: string, now: string, opts: FactOpti
     });
     facts.release_unsettled_none = !releaseHolds.some((gate) => gate.gate === 'unsettled');
     const checks = checkRows(db, itemId);
+    const passEvidenceComplete = checks
+      .filter((check) => !obsoleteProductionSmoke(check.text) && check.state === 'pass')
+      .every((check) => !!check.evidence?.trim());
     const reviewEvidence = checks.some(
       (check) =>
-        !obsoleteProductionSmoke(check.text) && check.state === 'pass' && !!check.evidence?.trim(),
+        !obsoleteProductionSmoke(check.text) &&
+        check.state === 'pass' &&
+        !!check.evidence?.trim() &&
+        check.updated_at >= (lastBuild.at ?? ''),
     );
     facts.release_checklist_complete =
       !releaseHolds.some((gate) => gate.gate === 'checklist') &&
+      passEvidenceComplete &&
       (!releaseWriter || facts.checkpoint_named || reviewEvidence);
     // Review ignores unfinished steps and checks explicitly deferred until
     // after review. Reuse the first gate evaluation and read only its checklist
     // for this narrower fact, rather than recomputing every epic release gate.
     facts.release_review_checklist_complete =
       facts.release_checklist_complete ||
-      checks
-        .filter((check) => !obsoleteProductionSmoke(check.text))
-        .every(
-          (check) =>
-            check.state === 'pass' || check.state === 'skipped' || check.after_review === 1,
-        );
+      (passEvidenceComplete &&
+        checks
+          .filter((check) => !obsoleteProductionSmoke(check.text))
+          .every(
+            (check) =>
+              check.state === 'pass' || check.state === 'skipped' || check.after_review === 1,
+          ));
     const resources = opts.config ? remainingTicketResources(db, opts.config, itemId) : null;
     facts.resources_cleared = resources?.length === 0;
     if (item.status === 'done' || item.status === 'canceled') {

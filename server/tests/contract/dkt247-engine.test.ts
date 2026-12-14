@@ -26,6 +26,7 @@ const releaseReady: FactName[] = [
   'release_unsettled_none',
   'release_review_checklist_complete',
   'release_checklist_complete',
+  'no_undecided_human_review',
 ];
 
 const epicCases: { step: string; status: string; owner: string | null; facts: FactName[] }[] = [

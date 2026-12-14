@@ -1111,6 +1111,7 @@ export function workStepsOf(
 export interface CheckRow {
   id: string;
   item_id: string;
+  updated_at: string;
   position: number;
   text: string;
   state: 'todo' | 'pass' | 'fail' | 'skipped';

@@ -113,6 +113,7 @@ export const DOCKET_DEFAULT: WorkflowDefinition = {
           all(
             RELEASE_CLEAR,
             not('owner_question_open'),
+            'no_undecided_human_review',
             not('terminal_cleanup_pending'),
             any(not('checkpoint_named'), 'owner_accepted'),
             'postmortem_recorded',
@@ -125,6 +126,7 @@ export const DOCKET_DEFAULT: WorkflowDefinition = {
             'grandfathered',
             'item_done',
             not('owner_question_open'),
+            'no_undecided_human_review',
             not('terminal_cleanup_pending'),
             'open_bugs_none',
           ),
@@ -140,6 +142,8 @@ export const DOCKET_DEFAULT: WorkflowDefinition = {
       when: all(
         planningExited,
         RELEASE_CLEAR,
+        not('owner_question_open'),
+        'no_undecided_human_review',
         any(not('checkpoint_named'), 'owner_accepted'),
         'open_bugs_none',
         'midflight_reasons_set',

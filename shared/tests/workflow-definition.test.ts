@@ -237,6 +237,7 @@ describe('Docket default workflow definition', () => {
           'release_unsettled_none',
           'release_review_checklist_complete',
           'release_checklist_complete',
+          'no_undecided_human_review',
         ].includes(name),
     );
     const winners = new Set<string>();
@@ -250,6 +251,7 @@ describe('Docket default workflow definition', () => {
     bitFor.set('release_unsettled_none', bitFor.get('open_bugs_none')!);
     bitFor.set('release_review_checklist_complete', bitFor.get('open_bugs_none')!);
     bitFor.set('release_checklist_complete', bitFor.get('open_bugs_none')!);
+    bitFor.set('no_undecided_human_review', bitFor.get('open_bugs_none')!);
     const gates = DOCKET_DEFAULT.epic.map((step) => compile(step.when, bitFor));
     for (let mask = 0; mask < 2 ** names.length; mask++) {
       const index = gates.findIndex((gate) => gate(mask));
@@ -269,6 +271,7 @@ describe('Docket default workflow definition', () => {
       'release_unsettled_none',
       'release_review_checklist_complete',
       'release_checklist_complete',
+      'no_undecided_human_review',
       'review_bug_closed_since_packet',
     ]);
     const selected = () => DOCKET_DEFAULT.epic.find((step) => matches(step.when, facts))?.substatus;
@@ -314,6 +317,7 @@ describe('Docket default workflow definition', () => {
       'release_unsettled_none',
       'release_review_checklist_complete',
       'release_checklist_complete',
+      'no_undecided_human_review',
     ]);
     const first = DOCKET_DEFAULT.epic.find((step) => matches(step.when, facts));
     expect(first?.substatus).toBe('released');

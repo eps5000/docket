@@ -96,12 +96,21 @@ it('an ordinary unfinished review check still holds the epic', async () => {
 
 it('keeps the DKT-360 owner exception and its status-only Undo for a real review check', async () => {
   const { epic, run_id } = await fixture();
-  expectOk(await h.call('set_checks', { id: epic, run_id, checks: [
-    { text: 'Review environment accessibility check', state: 'todo' },
-  ] }));
-  const version = (h.server.runtime.db.sqlite.prepare('SELECT version FROM items WHERE id = ?').get(epic) as { version: number }).version;
+  expectOk(
+    await h.call('set_checks', {
+      id: epic,
+      run_id,
+      checks: [{ text: 'Review environment accessibility check', state: 'todo' }],
+    }),
+  );
+  const version = (
+    h.server.runtime.db.sqlite.prepare('SELECT version FROM items WHERE id = ?').get(epic) as {
+      version: number;
+    }
+  ).version;
   const unlock = await h.server.app.request(`${ORIGIN}/api/session/unlock`, {
-    method: 'POST', headers: { 'content-type': 'application/json' },
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ key: h.server.runtime.secrets.ownerKey() }),
   });
   const cookies = parseSetCookies(unlock);
@@ -110,22 +119,34 @@ it('keeps the DKT-360 owner exception and its status-only Undo for a real review
     'x-docket-csrf': cookies.docket_csrf!.value,
     'content-type': 'application/json',
   };
-  const agent = await h.call('set_status', { id: epic, status: 'done', run_id,
-    override_reason: 'Agent bypass' });
+  const agent = await h.call('set_status', {
+    id: epic,
+    status: 'done',
+    run_id,
+    override_reason: 'Agent bypass',
+  });
   expect(agent.structuredContent).toMatchObject({ code: 'forbidden' });
   const accepted = await h.server.app.request(`${ORIGIN}/api/items/${epic}`, {
-    method: 'PATCH', headers,
-    body: JSON.stringify({ expected_version: version, status: 'done',
-      override_reason: 'Owner accepts a review-check exception.' }),
+    method: 'PATCH',
+    headers,
+    body: JSON.stringify({
+      expected_version: version,
+      status: 'done',
+      override_reason: 'Owner accepts a review-check exception.',
+    }),
   });
   expect(accepted.status, await accepted.clone().text()).toBe(200);
   const mutation = ((await accepted.json()) as { mutation_id: string }).mutation_id;
-  expect(h.server.runtime.db.sqlite.prepare('SELECT status FROM items WHERE id = ?').get(epic))
-    .toEqual({ status: 'done' });
+  expect(
+    h.server.runtime.db.sqlite.prepare('SELECT status FROM items WHERE id = ?').get(epic),
+  ).toEqual({ status: 'done' });
   const undo = await h.server.app.request(`${ORIGIN}/api/mutations/${mutation}/undo`, {
-    method: 'POST', headers, body: '{}',
+    method: 'POST',
+    headers,
+    body: '{}',
   });
   expect(undo.status).toBe(200);
-  expect(h.server.runtime.db.sqlite.prepare('SELECT status FROM items WHERE id = ?').get(epic))
-    .toEqual({ status: 'progress' });
+  expect(
+    h.server.runtime.db.sqlite.prepare('SELECT status FROM items WHERE id = ?').get(epic),
+  ).toEqual({ status: 'progress' });
 });
