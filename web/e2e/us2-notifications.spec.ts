@@ -177,7 +177,7 @@ test.describe('notifications', () => {
       await page.getByRole('dialog').getByRole('button', { name: 'Send answer' }).click();
       await expect(page.locator('.callout.answered')).toBeVisible();
       expect(await needsYouTitle(page)).not.toBe(before);
-      await ownerAnswer('RCP-16', asked.structured.question_id as string, 'Per serving');
+      await ownerAnswer('RCP-16', asked.structured.question_id as string, 'In the URL');
       await expect(page).toHaveTitle(before);
     } finally {
       await agent.close();
