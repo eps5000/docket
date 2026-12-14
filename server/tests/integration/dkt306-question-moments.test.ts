@@ -547,7 +547,7 @@ it('one function withdraws a question', () => {
     .map((f) => f.replaceAll('\\', '/'))
     .filter((f) => f.endsWith('.ts') && !f.startsWith('db/'))
     .filter((f) =>
-      /withdrawn_reason: (?!question\.)|type: 'question\.withdrawn'/.test(
+      /update\('questions',[^;]*withdrawn_at|type: 'question\.withdrawn'/.test(
         readFileSync(join(src, f), 'utf8'),
       ),
     );
