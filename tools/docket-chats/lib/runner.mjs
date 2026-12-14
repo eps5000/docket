@@ -423,6 +423,12 @@ export function createRunner(options) {
             });
         }, options.leaseRenewMs ?? LEASE_RENEW_MS);
         worktreeTimer.unref?.();
+        let setupTimedOut = false;
+        const setupTimer = setTimeout(() => {
+          setupTimedOut = true;
+          clearInterval(worktreeTimer);
+        }, options.setupTimeoutMs ?? 600_000);
+        setupTimer.unref?.();
         let folder;
         try {
           folder = await worktree(turn, {
@@ -438,11 +444,21 @@ export function createRunner(options) {
           });
         } finally {
           clearInterval(worktreeTimer);
+          clearTimeout(setupTimer);
           if (renewingWorktree) await renewingWorktree;
         }
+        if (setupTimedOut)
+          throw new RepositoryError(
+            `${turn.project_name || turn.project_key}'s chat code setup took too long. Check Git access on this PC, then try again.`,
+          );
         if (abandoned) throw new DocketError('lease_lost');
         const cwd = typeof folder === 'string' ? folder : folder.cwd;
-        if (folder.notice)
+        if (folder.noticeKind === 'moved')
+          enqueue({
+            kind: 'line',
+            text: `The old ${folder.oldFolderName} chat folder was moved or deleted. This chat now uses ${folder.newFolderName} in your chats folder.\n`,
+          });
+        else if (folder.notice)
           enqueue({
             kind: 'line',
             text: `This chat's old folder had the wrong repository. ${folder.oldFolderName} in your chats folder was left in place; a new folder has ${folder.projectName}'s code.\n`,

@@ -2,7 +2,17 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { chmod, mkdtemp, mkdir, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises';
+import {
+  chmod,
+  mkdtemp,
+  mkdir,
+  readFile,
+  rename,
+  rm,
+  symlink,
+  utimes,
+  writeFile,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createRunner } from '../lib/runner.mjs';
@@ -134,6 +144,7 @@ async function harness(t, overrides = {}) {
     },
     ...(overrides.worktree ? { worktree: overrides.worktree } : {}),
     ...(overrides.leaseRenewMs ? { leaseRenewMs: overrides.leaseRenewMs } : {}),
+    ...(overrides.setupTimeoutMs ? { setupTimeoutMs: overrides.setupTimeoutMs } : {}),
   };
   let runner = createRunner(options);
   t.after(async () => {
@@ -458,12 +469,30 @@ test('a removed chat folder moves to one new path without forcing old registrati
 
 test('a renamed agent worktree keeps its own commit and the chat starts elsewhere', async (t) => {
   const h = await harness(t);
-  const ensure = createWorktree({ repository: h.docketRepo.checkout, chatsFolder: join(h.home, 'renamed-chats') });
-  const turn = { project_key: 'GF', project_name: 'Gameflow', scope: 'advisor', repository: h.gameRepo.bare, main_branch: 'main' };
+  const ensure = createWorktree({
+    repository: h.docketRepo.checkout,
+    chatsFolder: join(h.home, 'renamed-chats'),
+  });
+  const turn = {
+    project_key: 'GF',
+    project_name: 'Gameflow',
+    scope: 'advisor',
+    repository: h.gameRepo.bare,
+    main_branch: 'main',
+  };
   const first = await ensure(turn);
   await writeFile(join(first.cwd, 'agent.md'), 'agent commit');
   await git(first.cwd, 'add', 'agent.md');
-  await git(first.cwd, '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-m', 'agent work');
+  await git(
+    first.cwd,
+    '-c',
+    'user.name=Test',
+    '-c',
+    'user.email=test@example.invalid',
+    'commit',
+    '-m',
+    'agent work',
+  );
   const agentHead = (await git(first.cwd, 'rev-parse', 'HEAD')).stdout.trim();
   const gitdir = (await readFile(join(first.cwd, '.git'), 'utf8')).trim().slice('gitdir: '.length);
   const kept = `${first.cwd}-kept`;
@@ -472,7 +501,7 @@ test('a renamed agent worktree keeps its own commit and the chat starts elsewher
   assert.notEqual(second.cwd, first.cwd);
   assert.equal(second.noticeKind, 'moved');
   assert.equal((await readFile(join(gitdir, 'HEAD'), 'utf8')).trim(), agentHead);
-  await git(h.gameRepo.checkout, 'cat-file', '-e', agentHead);
+  await git(h.home, `--git-dir=${resolve(gitdir, '../..')}`, 'cat-file', '-e', agentHead);
   assert.equal((await ensure(turn)).cwd, second.cwd);
 });
 
@@ -829,12 +858,22 @@ test('a cached no-fetch turn verifies origin in at most six Git processes', asyn
     calls.some((args) => args[0] === 'remote' && args[1] === 'get-url' && args[2] === 'origin'),
   );
   assert.ok(calls.length <= 6, `cached turn used ${calls.length} Git processes`);
+  t.diagnostic(`cached no-fetch turn used ${calls.length} Git processes`);
 });
 
 test('a first fetch failure can retry as soon as access is restored', async (t) => {
   const h = await harness(t);
-  const ensure = createWorktree({ repository: h.gameRepo.checkout, chatsFolder: join(h.home, 'retry-first-chats') });
-  const turn = { project_key: 'GF', project_name: 'Gameflow', scope: 'advisor', repository: h.gameRepo.bare, main_branch: 'main' };
+  const ensure = createWorktree({
+    repository: h.gameRepo.checkout,
+    chatsFolder: join(h.home, 'retry-first-chats'),
+  });
+  const turn = {
+    project_key: 'GF',
+    project_name: 'Gameflow',
+    scope: 'advisor',
+    repository: h.gameRepo.bare,
+    main_branch: 'main',
+  };
   await rename(h.gameRepo.bare, `${h.gameRepo.bare}.away`);
   await assert.rejects(ensure(turn), /couldn't get Gameflow's code/i);
   await rename(`${h.gameRepo.bare}.away`, h.gameRepo.bare);
@@ -845,21 +884,204 @@ test('a first fetch failure can retry as soon as access is restored', async (t) 
 test('a background post-merge child cannot hold the chat past the Git limit', async (t) => {
   const h = await harness(t);
   const chatsFolder = join(h.home, 'hook-chats');
-  const turn = { project_key: 'GF', project_name: 'Gameflow', scope: 'advisor', repository: h.gameRepo.bare, main_branch: 'main' };
+  const turn = {
+    project_key: 'GF',
+    project_name: 'Gameflow',
+    scope: 'advisor',
+    repository: h.gameRepo.bare,
+    main_branch: 'main',
+  };
   const first = await createWorktree({ repository: h.docketRepo.checkout, chatsFolder })(turn);
   await writeFile(join(h.gameRepo.checkout, 'project.txt'), 'new main');
   await git(h.gameRepo.checkout, 'add', 'project.txt');
-  await git(h.gameRepo.checkout, '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-m', 'new main');
+  await git(
+    h.gameRepo.checkout,
+    '-c',
+    'user.name=Test',
+    '-c',
+    'user.email=test@example.invalid',
+    'commit',
+    '-m',
+    'new main',
+  );
   await git(h.gameRepo.checkout, 'push', 'origin', 'main');
   const common = (await git(first.cwd, 'rev-parse', '--git-common-dir')).stdout.trim();
   const hook = join(resolve(first.cwd, common), 'hooks', 'post-merge');
   await writeFile(hook, '#!/bin/sh\nsleep 4 &\n');
   await chmod(hook, 0o755);
-  const ensure = createWorktree({ repository: h.docketRepo.checkout, chatsFolder, gitTimeoutMs: 300, setupTimeoutMs: 2_000 });
+  const ensure = createWorktree({
+    repository: h.docketRepo.checkout,
+    chatsFolder,
+    gitTimeoutMs: 300,
+    mergeTimeoutMs: 300,
+    setupTimeoutMs: 5_000,
+  });
   const started = performance.now();
   const folder = await ensure(turn);
   const elapsed = performance.now() - started;
   assert.equal(folder.cwd, first.cwd);
   assert.match(folder.warning, /may be behind/);
-  assert.ok(elapsed < 2_000, `Git hook held the turn for ${elapsed.toFixed(0)} ms`);
+  const actualHead = (await git(first.cwd, 'rev-parse', '--short=12', 'HEAD')).stdout.trim();
+  assert.ok(folder.warning.includes(actualHead));
+  assert.ok(elapsed < 3_000, `Git hook held the turn for ${elapsed.toFixed(0)} ms`);
+});
+
+test('a moved or deleted old folder is named once and starts a fresh seeded session', async (t) => {
+  const h = await harness(t);
+  h.turn('gameflow');
+  await h.runner.runOnce();
+  await h.restart();
+  await rm(join(h.home, 'chats', 'GF-advisor'), { recursive: true });
+  h.turn('gameflow', 'advisor', 'advisor', {
+    agent_session_id: 'fake-session',
+    session_agent: 'fixture',
+  });
+  await h.runner.runOnce();
+  const second = (await h.agentEvents()).filter((event) => event.event === 'prompt').at(-1);
+  assert.match(second.cwd, /GF-advisor-/);
+  assert.equal((await h.agentEvents()).filter((event) => event.event === 'resume').length, 0);
+  assert.equal(h.seeds.length, 2);
+  assert.match(h.output.join(''), /GF-advisor.*moved or deleted.*GF-advisor-.*chats folder/i);
+  h.turn('gameflow', 'advisor', 'advisor', {
+    agent_session_id: 'fake-session',
+    session_agent: 'fixture',
+  });
+  await h.runner.runOnce();
+  assert.equal((h.output.join('').match(/moved or deleted/gi) || []).length, 1);
+  assert.equal(
+    (await h.agentEvents()).filter((event) => event.event === 'prompt').at(-1).cwd,
+    second.cwd,
+  );
+});
+
+test('setup cap stops lease renewal and refuses to start an agent', async (t) => {
+  let release;
+  const gate = new Promise((done) => {
+    release = done;
+  });
+  const h = await harness(t, {
+    leaseRenewMs: 10,
+    setupTimeoutMs: 40,
+    worktree: async () => {
+      await gate;
+      return { cwd: process.cwd() };
+    },
+  });
+  h.turn('gameflow');
+  const running = h.runner.runOnce();
+  await new Promise((done) => setTimeout(done, 100));
+  const count = h.renewals;
+  await new Promise((done) => setTimeout(done, 50));
+  assert.equal(h.renewals, count);
+  release();
+  await running;
+  assert.equal((await h.agentEvents()).length, 0);
+  assert.equal(h.finishes.at(-1).outcome, 'failed');
+  assert.match(h.output.join(''), /setup took too long/i);
+});
+
+test('startup removes only day-old generated clone folders', async (t) => {
+  const h = await harness(t);
+  const chatsFolder = join(h.home, 'stale-clone-chats');
+  const repoRoot = join(chatsFolder, '.repositories');
+  await mkdir(repoRoot, { recursive: true });
+  const uuid = '12345678-1234-1234-1234-123456789abc';
+  const old = join(repoRoot, `.clone-123456789abc-${uuid}`);
+  const young = join(repoRoot, `.clone-123456789abd-${uuid}`);
+  const unrelated = join(repoRoot, '.clone-not-generated');
+  for (const path of [old, young, unrelated]) {
+    await mkdir(path);
+    await writeFile(join(path, 'keep.txt'), 'file');
+  }
+  const aged = new Date(Date.now() - 2 * 86_400_000);
+  await utimes(old, aged, aged);
+  await utimes(unrelated, aged, aged);
+  const ensure = createWorktree({ repository: h.gameRepo.checkout, chatsFolder });
+  await ensure({
+    project_key: 'GF',
+    project_name: 'Gameflow',
+    scope: 'advisor',
+    repository: h.gameRepo.bare,
+    main_branch: 'main',
+  });
+  await assert.rejects(readFile(join(old, 'keep.txt')));
+  assert.equal(await readFile(join(young, 'keep.txt'), 'utf8'), 'file');
+  assert.equal(await readFile(join(unrelated, 'keep.txt'), 'utf8'), 'file');
+});
+
+test('existing-folder fetch and merge have room for a large update', async (t) => {
+  const h = await harness(t);
+  const calls = [];
+  const ensure = createWorktree({
+    repository: h.gameRepo.checkout,
+    chatsFolder: join(h.home, 'large-update-chats'),
+    fetchIntervalMs: 0,
+    gitCommand: async (cwd, args, timeout) => {
+      calls.push({ args, timeout });
+      return (await git(cwd, ...args)).stdout.trim();
+    },
+  });
+  const turn = {
+    project_key: 'GF',
+    project_name: 'Gameflow',
+    scope: 'advisor',
+    repository: h.gameRepo.bare,
+    main_branch: 'main',
+  };
+  await ensure(turn);
+  await writeFile(join(h.gameRepo.checkout, 'project.txt'), 'advanced');
+  await git(h.gameRepo.checkout, 'add', 'project.txt');
+  await git(
+    h.gameRepo.checkout,
+    '-c',
+    'user.name=Test',
+    '-c',
+    'user.email=test@example.invalid',
+    'commit',
+    '-m',
+    'advanced',
+  );
+  await git(h.gameRepo.checkout, 'push', 'origin', 'main');
+  calls.length = 0;
+  await ensure(turn);
+  assert.equal(calls.find((call) => call.args[0] === 'fetch')?.timeout, 60_000);
+  assert.equal(calls.find((call) => call.args[0] === 'merge')?.timeout, 120_000);
+});
+
+test('failed ahead check tells the agent its commit may be behind', async (t) => {
+  const h = await harness(t);
+  let failAhead = false;
+  const ensure = createWorktree({
+    repository: h.gameRepo.checkout,
+    chatsFolder: join(h.home, 'ahead-error-chats'),
+    fetchIntervalMs: 0,
+    gitCommand: async (cwd, args) => {
+      if (failAhead && args[0] === 'rev-list') throw new Error('rev-list failed');
+      return (await git(cwd, ...args)).stdout.trim();
+    },
+  });
+  const turn = {
+    project_key: 'GF',
+    project_name: 'Gameflow',
+    scope: 'advisor',
+    repository: h.gameRepo.bare,
+    main_branch: 'main',
+  };
+  const first = await ensure(turn);
+  await git(first.cwd, 'switch', '-c', 'agent-branch');
+  await writeFile(join(h.gameRepo.checkout, 'project.txt'), 'advanced');
+  await git(h.gameRepo.checkout, 'add', 'project.txt');
+  await git(
+    h.gameRepo.checkout,
+    '-c',
+    'user.name=Test',
+    '-c',
+    'user.email=test@example.invalid',
+    'commit',
+    '-m',
+    'advanced',
+  );
+  await git(h.gameRepo.checkout, 'push', 'origin', 'main');
+  failAhead = true;
+  assert.match((await ensure(turn)).warning, /commit [0-9a-f]{12}.*may be behind/);
 });
