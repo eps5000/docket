@@ -712,7 +712,13 @@ export function dispatchState(db: Db, config: Config, now: string): DispatchStat
   const lost = lostDispatches(db);
   const active = sql
     .prepare(
-      `SELECT d.id,d.item_id, d.project_key, CASE WHEN i.type = 'Epic' THEN i.id ELSE i.epic_id END AS epic_id, d.role, d.state, d.machine_id, d.requested_by, d.box_failures, d.failed_machine_id, lost.machine_id AS lost_machine_id, lost.process_state = 'unreachable' AS lost_unreachable FROM dispatches d JOIN items i ON i.id = d.item_id LEFT JOIN dispatches lost ON d.state = 'queued' AND d.requested_by = 'producer' AND d.restarts > 0 AND lost.id = (SELECT p.id FROM dispatches p WHERE p.item_id = d.item_id AND p.role = d.role AND p.state = 'lost' AND p.restarts = d.restarts - 1 ORDER BY p.ended_at DESC, p.id DESC LIMIT 1) WHERE d.state NOT IN ('ended','lost') ORDER BY d.created_at, d.id`,
+      `SELECT d.id,d.item_id, d.project_key, CASE WHEN i.type = 'Epic' THEN i.id ELSE i.epic_id END AS epic_id, d.role, d.state, d.machine_id, d.requested_by, d.box_failures, d.failed_machine_id, lost.machine_id AS lost_machine_id, lost.process_state = 'unreachable' AS lost_unreachable
+       FROM dispatches d JOIN items i ON i.id = d.item_id
+       LEFT JOIN dispatches lost ON d.state = 'queued' AND d.requested_by = 'producer' AND d.restarts > 0
+         AND lost.id = (SELECT p.id FROM dispatches p WHERE p.project_key = d.project_key AND p.state = 'lost'
+           AND p.item_id = d.item_id AND p.role = d.role AND p.restarts = d.restarts - 1
+           ORDER BY p.ended_at DESC, p.id DESC LIMIT 1)
+       WHERE d.state NOT IN ('ended','lost') ORDER BY d.created_at, d.id`,
     )
     .all() as DbActive[];
   const openRuns = sql

@@ -258,8 +258,6 @@ export function restartRequestedRun(
     agent: string | null;
     machine_id: string | null;
     restarts: number;
-    box_failures: number;
-    failed_machine_id: string | null;
   },
 ): string | null {
   const run = w.db.sqlite
@@ -320,8 +318,6 @@ export function restartRequestedRun(
     brief_document_version_id: brief,
     requested_by: 'producer',
     restarts,
-    box_failures: lost.box_failures,
-    failed_machine_id: lost.failed_machine_id,
     created_at: w.now,
   });
   w.event({

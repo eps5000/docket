@@ -32,7 +32,6 @@ export function endQueuedDispatchForRun(w: WriteContext, runId: string, reason: 
     .all(runId) as (Parameters<typeof settleBoxStart>[1] & {
     item_id: string;
     project_key: string;
-    lease_until: string | null;
   })[];
   for (const row of rows) {
     w.update('dispatches', row.id, {
@@ -40,7 +39,6 @@ export function endQueuedDispatchForRun(w: WriteContext, runId: string, reason: 
       ended_at: w.now,
       end_reason: reason,
       reason: `Run ended: ${reason}`,
-      lease_until: row.lease_until && w.now,
       ...settleBoxStart(w, row, 'other'),
     });
     w.event({

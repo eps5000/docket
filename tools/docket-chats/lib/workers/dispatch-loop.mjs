@@ -253,8 +253,9 @@ export function createDispatchLoop(options) {
    * In the background: a hanging answer must not hold the shared heartbeat.
    */
   function scheduleAcknowledgment(entry) {
+    // Docket takes at most 50 in one call; the next heartbeat sends the rest.
     const ids = (entry.messageReceipts || []).slice(0, 50);
-    if (!ids.length || entry.agent || entry.starting || entry.acknowledging) return;
+    if (!ids.length || entry.agent || entry.acknowledging) return;
     entry.acknowledging = acknowledgeMessages(
       entry,
       ids.map((id) => ({ id })),

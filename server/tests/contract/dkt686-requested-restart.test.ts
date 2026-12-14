@@ -179,6 +179,31 @@ describe('DKT-686 a lost requested worker', () => {
     expect(told(sql)).toHaveLength(wakes);
   });
 
+  it('leaves a run alone that an older Docket ended without its claimed dispatch', async () => {
+    const { sql, run, id, lease } = await open(false);
+    sql.prepare("UPDATE runs SET state='interrupted',end_reason='released' WHERE id=?").run(run);
+    await lose(id, lease);
+    expect(dispatches(sql)).toMatchObject([{ id, state: 'lost' }]);
+    expect(ended(sql, run)).toEqual([]);
+  });
+
+  it('asks for nothing when an older Docket ended the producer without this worker', async () => {
+    const { sql, parent, run, id, lease } = await open(true);
+    sql.prepare("UPDATE runs SET state='finished',end_reason='finished' WHERE id=?").run(parent);
+    await lose(id, lease);
+    expect(dispatches(sql)).toMatchObject([{ id, state: 'lost' }]);
+    expect(ended(sql, run)).toHaveLength(1);
+  });
+
+  it('keeps the dispatch of a worker that finished until its runner reports the end', async () => {
+    const { sql, run, id, lease, worker } = await open(true);
+    const done = { run_id: run, result: 'finished', summary: 'Checked' };
+    expectOk(await h!.call('finish_run', done, worker));
+    expect(dispatches(sql)).toMatchObject([{ id, state: 'starting' }]);
+    expect((await end('ended')(id, lease)).status).toBe(200);
+    expect(dispatches(sql)).toMatchObject([{ id, state: 'ended', end_outcome: 'ended' }]);
+  });
+
   it('loses and asks again in one write: a fault leaves nothing half done', async () => {
     const { sql, run, id, lease } = await open(true);
     sql.exec(

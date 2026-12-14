@@ -905,6 +905,31 @@ for (const restarted of [false, true])
     assert.equal((await readFile(h.events, 'utf8')).split('Answered before the park').length, 2);
   });
 
+test('a parked worker acknowledges at most 50 messages in one call', async (t) => {
+  const h = await harness(t);
+  await h.loop.dispatchOnce();
+  h.setRunState('parked');
+  await h.loop.heartbeat();
+  for (let i = 0; i < 51; i++) h.queueMessage(`msg_${i}`, `Message ${i}`);
+  h.setRunState('open');
+  h.wake();
+  h.failNextMessageAck();
+  await h.loop.heartbeat();
+  await h.loop.waitForTurns();
+  h.setRunState('parked');
+  const before = h.calls.length;
+  for (let i = 0; i < 3; i++) {
+    await h.loop.heartbeat();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  const acks = h.calls.slice(before).filter((call) => call.url.includes('?ack='));
+  assert.deepEqual(
+    acks.map((call) => new URL(call.url).searchParams.get('ack').split(',').length),
+    [50, 1],
+  );
+  assert.ok(h.messages.every((message) => message.state === 'delivered'));
+});
+
 test('a failed queued-message read cannot stop a parked worker wake', async (t) => {
   const h = await harness(t);
   assert.equal(await h.loop.dispatchOnce(), true);

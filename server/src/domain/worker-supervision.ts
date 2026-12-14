@@ -33,7 +33,6 @@ type Worker = {
   machine_id: string | null;
   start_open: number;
   box_failures: number;
-  failed_machine_id: string | null;
   machine_kind: string | null;
   run_state: string | null;
   run_workspace: string | null;
@@ -75,7 +74,7 @@ export function superviseWorkers(
       `SELECT d.id,d.project_key,d.item_id,d.role,d.agent,d.requested_by,d.run_id,d.state,d.turn_state,
               d.process_state,d.state_observed_at,d.end_outcome,d.end_reason,
               d.last_output_at,d.last_write_at,d.created_at,d.restarts,
-              d.machine_id,d.start_open,d.box_failures,d.failed_machine_id,
+              d.machine_id,d.start_open,d.box_failures,
               (SELECT kind FROM worker_machines WHERE id = d.machine_id) AS machine_kind,
               (SELECT MAX(s.started_at) FROM worker_sessions s WHERE s.dispatch_id = d.id)
                 AS activity_started_at,
