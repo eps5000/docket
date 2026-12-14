@@ -956,7 +956,13 @@ const firstKey = (schema: unknown): string | null => {
 
 // ---- The checks ----
 
-describe.each(ROUTE_IDS)('%s', (id) => {
+const routePart = Number(process.env.DOCKET_ROUTE_PART ?? 0);
+if (![0, 1, 2].includes(routePart)) throw new Error('DOCKET_ROUTE_PART must be 1 or 2');
+const routeIds = routePart
+  ? ROUTE_IDS.filter((_, index) => index % 2 === routePart - 1)
+  : ROUTE_IDS;
+
+describe.each(routeIds)('%s', (id) => {
   const route = API_ROUTES[id];
   const label = routeLabel(route);
 
@@ -1236,13 +1242,13 @@ describe('the B2 guards cover the new routes', () => {
 
 afterAll(() => {
   const checks: Check[] = ['exists', '401', '403', '400 query', '400 body', '400 param', 'valid'];
-  const rows = ROUTE_IDS.map(
+  const rows = routeIds.map(
     (id) =>
       `| ${routeLabel(API_ROUTES[id])} | ${checks.map((c) => results.get(id)?.[c] ?? '—').join(' | ')} |`,
   );
   console.log(
     [
-      `Route contract: ${ROUTE_IDS.length} routes`,
+      `Route contract: ${routeIds.length} of ${ROUTE_IDS.length} routes`,
       `| Route | ${checks.join(' | ')} |`,
       `|---|${checks.map(() => '---').join('|')}|`,
       ...rows,

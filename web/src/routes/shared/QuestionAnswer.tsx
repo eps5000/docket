@@ -1,32 +1,39 @@
-import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import {
-  GRANT_ROLE,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type FormEvent,
+  type KeyboardEvent,
+  type ReactNode,
+} from 'react';
+import {
   grantProposalFields,
-  QUESTION_FORM,
-  TEXT_LIMITS,
   type GrantProposalFields,
   type PlanningDocumentLink,
+  type QuestionEntryItem,
   type QuestionForm,
 } from '@docket/shared';
 import { Button, Dialog, DialogCancel } from '../../components/kit';
 import { apiClient } from '../../app/queryClient';
 import { showToast } from '../../lib/undo';
-import { paths } from '../../lib/paths';
-import { formatClock, isoTitle } from '../../lib/format';
-import { HelpLink } from '../../help/HelpLink';
-import { PlanningDocumentLinks } from './PlanningDocumentLinks';
+import { Discuss } from '../questions/Discuss';
+import {
+  openQuestionWindow,
+  readQuestionSet,
+  showsWindow,
+  startOpening,
+} from '../questions/openQuestions';
+import {
+  MISSING_TEXT,
+  OTHER,
+  QuestionFields,
+  answerFields,
+  recommendedOption,
+  type Draft,
+} from './QuestionFields';
 import { useSteer } from './steer';
 import './question-answer.css';
-
-/** "Something else" in the option group: never a real option's label, because it isn't text. */
-const OTHER = Symbol('something else');
-type Picked = string | typeof OTHER;
-
-interface Draft {
-  picked: Picked;
-  note: string;
-  other: string;
-}
 
 const draftKey = (questionId: string) => `docket.question-answer.${questionId}`;
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -90,13 +97,15 @@ function restoreDraft(
   }
 }
 
-export const recommendedOption = (form: QuestionForm) =>
-  form.options.find((o) => o.recommended) ?? form.options[0]!;
+/** How long *Answer* shows no sign of work while the questions are read. */
+const OPENING_DELAY_MS = 200;
 
 /**
  * The plain question's action (decision 47; UI_SPEC §6.1, §6.3): the
- * recommended option and *Answer*, which opens the dialog. The draft lives
- * here, so closing the dialog by accident doesn't lose what the owner typed.
+ * recommended option and *Answer*. It first reads what is open on the epic
+ * (DKT-306): several questions open the questions window, one opens the answer
+ * dialog. The draft lives here, so closing the dialog by accident doesn't lose
+ * what the owner typed.
  */
 export function QuestionAnswer({
   itemId,
@@ -110,6 +119,7 @@ export function QuestionAnswer({
   buttonLabel,
   open: controlledOpen,
   onOpenChange,
+  onRead,
   openedAt: controlledOpenedAt,
 }: {
   itemId: string;
@@ -124,17 +134,25 @@ export function QuestionAnswer({
   buttonLabel: string;
   /** A page header may supply the trigger and control the same dialog. */
   open?: boolean;
-  onOpenChange?: (open: boolean) => void;
+  /**
+   * `handedOver`: nothing opened here, because the questions window did or
+   * another *Answer* button was pressed. The focus belongs there now.
+   */
+  onOpenChange?: (open: boolean, handedOver?: boolean) => void;
+  /** The questions are read: the trigger no longer has to show that it is working. */
+  onRead?: () => void;
   openedAt?: number;
 }) {
   const [open, setOpen] = useState(false);
+  const [reading, setReading] = useState(false);
   const [openedAt, setOpenedAt] = useState(0);
   const [restored] = useState(() => restoreDraft(questionId, form));
   const [draft, setDraft] = useState<Draft>(restored.draft);
   const [grant, setGrant] = useState<GrantProposalFields | undefined>(restored.grant);
   const showing = controlledOpen ?? open;
-  const close = () => {
+  const close = (handedOver = false) => {
     if (controlledOpen === undefined) setOpen(false);
+    else if (handedOver) onOpenChange?.(false, true);
     else onOpenChange?.(false);
   };
   useEffect(() => {
@@ -153,48 +171,143 @@ export function QuestionAnswer({
   return (
     <>
       {controlledOpen === undefined && (
-        <Button
-          size="sm"
-          variant="primary"
-          aria-label={buttonLabel}
+        <AnswerButton
+          label={buttonLabel}
+          reading={reading}
           onClick={() => {
+            if (open) return;
             setOpenedAt(Date.now());
+            setReading(true);
             setOpen(true);
           }}
-        >
-          Answer
-        </Button>
+        />
       )}
       {showing && (
-        <QuestionDialog
+        <ReadFirst
           itemId={itemId}
           questionId={questionId}
-          question={question}
-          form={form}
-          agent={agent}
-          askedAt={askedAt}
-          documents={documents}
-          linkEvidence={linkEvidence}
-          draft={draft}
-          onDraft={setDraft}
-          grant={grant}
-          onGrant={setGrant}
-          openedAt={controlledOpenedAt ?? openedAt}
-          onClose={close}
-          onSent={() => {
-            try {
-              sessionStorage.removeItem(draftKey(questionId));
-            } catch {
-              // The answer was sent; storage cleanup is best effort.
-            }
-            close();
+          onRead={() => {
+            setReading(false);
+            onRead?.();
           }}
-        />
+          onElsewhere={() => close(true)}
+        >
+          {(entry) => (
+            <QuestionDialog
+              itemId={itemId}
+              questionId={questionId}
+              question={question}
+              form={form}
+              entry={entry}
+              agent={agent}
+              askedAt={askedAt}
+              documents={documents}
+              linkEvidence={linkEvidence}
+              draft={draft}
+              onDraft={setDraft}
+              grant={grant}
+              onGrant={setGrant}
+              openedAt={controlledOpenedAt ?? openedAt}
+              onClose={() => close()}
+              onSent={() => {
+                try {
+                  sessionStorage.removeItem(draftKey(questionId));
+                } catch {
+                  // The answer was sent; storage cleanup is best effort.
+                }
+                close();
+              }}
+            />
+          )}
+        </ReadFirst>
       )}
     </>
   );
 }
 
+/** It keeps the focus and its name while it works; a second press does nothing. */
+function AnswerButton({
+  label,
+  reading,
+  onClick,
+}: {
+  label: string;
+  reading: boolean;
+  onClick: () => void;
+}) {
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    if (!reading) return;
+    const timer = setTimeout(() => setSlow(true), OPENING_DELAY_MS);
+    return () => {
+      clearTimeout(timer);
+      setSlow(false);
+    };
+  }, [reading]);
+  return (
+    <Button
+      size="sm"
+      variant="primary"
+      aria-label={slow ? `Opening… ${label}` : label}
+      aria-busy={reading || undefined}
+      aria-disabled={reading || undefined}
+      onClick={onClick}
+    >
+      {slow ? 'Opening…' : 'Answer'}
+    </Button>
+  );
+}
+
+/**
+ * Reads the questions once and decides what opens. The server refuses the read
+ * while several questions are switched off, so the page needs no field for the
+ * switch; then, and when Docket can't be reached, today's dialog opens. When
+ * another *Answer* button is pressed first, that one opens and this one doesn't.
+ */
+function ReadFirst({
+  itemId,
+  questionId,
+  onRead,
+  onElsewhere,
+  children,
+}: {
+  itemId: string;
+  questionId: string;
+  onRead: () => void;
+  /** Nothing opens here: the questions window did, or another button was pressed. */
+  onElsewhere: () => void;
+  children: (entry: QuestionEntryItem | null) => ReactNode;
+}) {
+  const [dialog, setDialog] = useState<{ entry: QuestionEntryItem | null } | null>(null);
+  const latest = useRef({ onRead, onElsewhere });
+  useEffect(() => {
+    latest.current = { onRead, onElsewhere };
+  });
+  useEffect(() => {
+    const giveWay = () => {
+      latest.current.onRead();
+      latest.current.onElsewhere();
+    };
+    const opening = startOpening(giveWay);
+    if (!opening) {
+      giveWay();
+      return;
+    }
+    void readQuestionSet(itemId, questionId).then((set) => {
+      if (!opening.isCurrent()) return;
+      if (set && showsWindow(set)) {
+        openQuestionWindow(set, questionId);
+        giveWay();
+        return;
+      }
+      opening.showed();
+      latest.current.onRead();
+      setDialog({ entry: set?.questions.find((q) => q.id === questionId) ?? null });
+    });
+    return opening.end;
+  }, [itemId, questionId]);
+  return dialog && children(dialog.entry);
+}
 /** "Recommended: Per serving", under the question on the row and the banner. */
 export function RecommendedLine({ form }: { form: QuestionForm }) {
   return (
@@ -229,6 +342,7 @@ function QuestionDialog({
   questionId,
   question,
   form,
+  entry,
   agent,
   askedAt,
   documents,
@@ -245,6 +359,7 @@ function QuestionDialog({
   questionId: string;
   question: string;
   form: QuestionForm | null;
+  entry: QuestionEntryItem | null;
   agent: string;
   askedAt?: string;
   documents?: readonly PlanningDocumentLink[];
@@ -258,45 +373,28 @@ function QuestionDialog({
   onSent: () => void;
 }) {
   const formId = useId();
-  const groupName = useId();
-  const noteId = useId();
-  const otherId = useId();
   const otherRef = useRef<HTMLTextAreaElement>(null);
   const checkedRef = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
   const [editingGrant, setEditingGrant] = useState(false);
-  const grantDetailsId = useId();
   const steer = useSteer(itemId);
-  const isOther = draft.picked === OTHER;
-  const approving = !!form?.proposed_grant && draft.picked === form.proposed_grant.approve_option;
-  const grantWarningLines = approving && grant ? grantWarnings(grant, itemId, openedAt) : [];
 
   const send = async () => {
     if (busy) return;
-    const other = draft.other.trim();
-    if (isOther && !other) {
-      showToast('Write your answer first.');
-      otherRef.current?.focus();
+    const answer = answerFields(form, draft, grant);
+    if ('missing' in answer) {
+      showToast(MISSING_TEXT[answer.missing]);
+      if (answer.missing === 'answer') otherRef.current?.focus();
+      else setEditingGrant(true);
       return;
     }
-    const note = draft.note.trim();
-    if (approving && !grantProposalFields.safeParse(grant).success) {
-      setEditingGrant(true);
-      showToast('Review the grant fields and enter valid exact values before approving.');
-      return;
-    }
-    const body =
-      !form || isOther
-        ? { question_id: questionId, text: other }
-        : {
-            question_id: questionId,
-            option: draft.picked as string,
-            ...(note ? { note } : {}),
-            ...(approving && grant ? { grant } : {}),
-          };
     setBusy(true);
     const res = await steer(
-      () => apiClient['items.answer']({ params: { id: itemId }, body }),
+      () =>
+        apiClient['items.answer']({
+          params: { id: itemId },
+          body: { question_id: questionId, ...answer.fields },
+        }),
       `Answer posted to ${itemId}. Delivery is pending.`,
     );
     setBusy(false);
@@ -325,6 +423,12 @@ function QuestionDialog({
           <span className="src q-foot">
             After sending, check this item for delivery. The coordinator handles the relay.
           </span>
+          {entry?.can.discuss && (
+            <Discuss
+              request={{ kind: 'question', id: entry.id, version: entry.version }}
+              onDone={onClose}
+            />
+          )}
           <DialogCancel onClick={onClose}>Cancel</DialogCancel>
           <Button type="submit" form={formId} variant="primary" disabled={busy}>
             Send answer
@@ -333,496 +437,26 @@ function QuestionDialog({
       }
     >
       <form id={formId} onSubmit={onSubmit}>
-        <p className="q-text">
-          {agent} asked
-          {askedAt && (
-            <>
-              {' '}
-              at{' '}
-              <time dateTime={askedAt} title={isoTitle(askedAt)}>
-                {formatClock(askedAt)}
-              </time>
-            </>
-          )}
-          .
-        </p>
-        <PlanningDocumentLinks itemId={itemId} documents={documents} />
-        {linkEvidence?.map((evidence) => (
-          <p className="q-text" key={evidence}>
-            Link check: {evidence}
-          </p>
-        ))}
-        <HelpLink anchor="item.question" />
-        {form && (
-          <>
-            <h3 className="q-head">Background</h3>
-            <p className="q-text">{form.context}</p>
-          </>
-        )}
-        {form?.form?.kind === 'confirm_outcomes' && (
-          <>
-            <h3 className="q-head">Outcomes to confirm</h3>
-            <p className="q-text">{form.form.outcomes}</p>
-          </>
-        )}
-        {form?.form?.kind === 'approve_planning_set' && (
-          <>
-            <h3 className="q-head">Planning set</h3>
-            <ul className="q-text">
-              {form.form.documents.map((doc) => (
-                <li key={doc.name}>
-                  <a
-                    href={paths.planningDocument(doc.document_version_id, doc.name)}
-                    target="_blank"
-                    rel="noreferrer"
-                  >
-                    {doc.name}
-                  </a>
-                </li>
-              ))}
-            </ul>
-            {form.form.diff && (
-              <>
-                <h3 className="q-head">Changed lines since your approval</h3>
-                <pre className="q-text q-diff">{form.form.diff}</pre>
-                <p className="q-text">
-                  {form.form.full_versions?.map((version) => {
-                    const versionId = /^\/api\/documents\/(dv_[A-Za-z0-9_-]+)\/content$/.exec(
-                      version.url,
-                    )?.[1];
-                    const name = version.name.replace(/ (approved|current)$/, '');
-                    return (
-                      <span key={version.url}>
-                        {versionId ? (
-                          <a
-                            href={paths.planningDocument(versionId, name)}
-                            target="_blank"
-                            rel="noreferrer"
-                          >
-                            {version.name}
-                          </a>
-                        ) : (
-                          version.name
-                        )}{' '}
-                      </span>
-                    );
-                  })}
-                </p>
-              </>
-            )}
-          </>
-        )}
-        {/* Decision 58: the gaps Docket asks you to approve, one per line. */}
-        {form?.ready_with_gaps && (
-          <>
-            <h3 className="q-head">Known gaps</h3>
-            <ol className="q-text q-gaps" data-q-gaps="">
-              {form.ready_with_gaps.gaps.map((g) => (
-                <li key={g}>{g}</li>
-              ))}
-            </ol>
-          </>
-        )}
-        {form && (
-          <>
-            <h3 className="q-head">Why this matters</h3>
-            <p className="q-text">{form.why_it_matters}</p>
-          </>
-        )}
-        {form?.gap?.kind === 'action' && (
-          <p className="q-text" data-question-boundary="action">
-            Uncovered field: {form.gap.uncovered_field}. Boundary: {form.gap.operation} on{' '}
-            {form.gap.target} in {form.gap.environment} as {form.gap.role}.
-          </p>
-        )}
-        {form?.gap?.kind === 'non_action' && (
-          <p className="q-text" data-question-boundary="non-action">
-            Uncovered choice: {form.gap.choice}. Boundary: {form.gap.boundary}.
-          </p>
-        )}
-
-        {form && (
-          <fieldset className="q-options">
-            <legend className="q-head">Your choice</legend>
-            {form.options.map((o) => {
-              const checked = draft.picked === o.label;
-              return (
-                <label key={o.label} className={checked ? 'q-option on' : 'q-option'}>
-                  <input
-                    ref={checked ? checkedRef : undefined}
-                    type="radio"
-                    name={groupName}
-                    checked={checked}
-                    onChange={() => onDraft({ ...draft, picked: o.label })}
-                  />
-                  <span className="q-option-body">
-                    <span className="q-option-title">
-                      <b>{o.label}</b>
-                      {o.recommended && <span className="q-rec-tag">Recommended</span>}
-                    </span>
-                    <span className="q-option-line">{o.description}</span>
-                    <span className="q-option-line">
-                      <b>If you choose this:</b> {o.consequences}
-                    </span>
-                    {o.recommended && (
-                      <span className="q-option-line">
-                        <b>Why it’s recommended:</b> {form.recommendation_reason}
-                      </span>
-                    )}
-                  </span>
-                </label>
-              );
-            })}
-            <label className={isOther ? 'q-option on' : 'q-option'}>
-              <input
-                ref={isOther ? checkedRef : undefined}
-                type="radio"
-                name={groupName}
-                checked={isOther}
-                onChange={() => onDraft({ ...draft, picked: OTHER })}
-              />
-              <span className="q-option-body">
-                <span className="q-option-title">
-                  <b>Something else</b>
-                </span>
-                <span className="q-option-line">Write your own answer instead.</span>
-              </span>
-            </label>
-          </fieldset>
-        )}
-
-        {approving && grant && (
-          <div className="q-grant-intro">
-            <p className="q-grant-summary">{grantSummary(grant)}</p>
-            {grantWarningLines.length > 0 && (
-              <p className="q-grant-warning" role="alert">
-                Wider authority: {grantWarningLines.join('; ')}. Confirm these edits are intentional
-                before sending.
-              </p>
-            )}
-            <p className="q-grant-help">
-              You can approve this grant as shown, or edit its exact limits.
-            </p>
-            <Button
-              type="button"
-              variant="default"
-              aria-expanded={editingGrant}
-              aria-controls={grantDetailsId}
-              onClick={() => setEditingGrant((open) => !open)}
-            >
-              Edit details
-            </Button>
-            <div id={grantDetailsId}>
-              {editingGrant && (
-                <GrantAnswerEditor grant={grant} onChange={onGrant} onKeyDown={sendOnCtrlEnter} />
-              )}
-            </div>
-          </div>
-        )}
-
-        {isOther ? (
-          <>
-            <label className="f" htmlFor={otherId}>
-              Your answer
-            </label>
-            <textarea
-              id={otherId}
-              ref={otherRef}
-              className="input"
-              value={draft.other}
-              maxLength={TEXT_LIMITS.question}
-              onChange={(e) => onDraft({ ...draft, other: e.target.value })}
-              onKeyDown={sendOnCtrlEnter}
-            />
-          </>
-        ) : (
-          <>
-            <label className="f" htmlFor={noteId}>
-              Add a note (optional)
-            </label>
-            <textarea
-              id={noteId}
-              className="input"
-              value={draft.note}
-              maxLength={QUESTION_FORM.note}
-              onChange={(e) => onDraft({ ...draft, note: e.target.value })}
-              onKeyDown={sendOnCtrlEnter}
-            />
-          </>
-        )}
-
-        {form?.details && (
-          <details className="q-details">
-            <summary>Technical details</summary>
-            <div className="q-text mono">{form.details}</div>
-          </details>
-        )}
+        <QuestionFields
+          itemId={itemId}
+          agent={agent}
+          askedAt={askedAt}
+          documents={documents}
+          linkEvidence={linkEvidence}
+          form={form}
+          entry={entry}
+          draft={draft}
+          onDraft={onDraft}
+          grant={grant}
+          onGrant={onGrant}
+          openedAt={openedAt}
+          editingGrant={editingGrant}
+          onEditingGrant={setEditingGrant}
+          checkedRef={checkedRef}
+          otherRef={otherRef}
+          onKeyDown={sendOnCtrlEnter}
+        />
       </form>
     </Dialog>
-  );
-}
-
-const splitLines = (value: string) =>
-  value
-    .split('\n')
-    .map((line) => line.trim())
-    .filter(Boolean);
-const grantWarnings = (grant: GrantProposalFields, itemId: string, openedAt: number) =>
-  [
-    grant.scope.kind !== 'item' || grant.scope.id !== itemId || grant.descendants.length > 0
-      ? 'scope extends beyond this item'
-      : null,
-    grant.max_uses > 1 ? 'more than one use' : null,
-    Date.parse(grant.expires_at) > openedAt + 30 * 86_400_000
-      ? 'expiry is more than 30 days away'
-      : null,
-  ].filter(Boolean);
-
-function grantSummary(grant: GrantProposalFields) {
-  const display = (value: string) => value.trim() || '(missing)';
-  const words = (value: string) => display(value.replaceAll('_', ' '));
-  const role = words(grant.role);
-  const article = /^[aeiou]/i.test(role) ? 'An' : 'A';
-  const operation = words(grant.operation);
-  const scope =
-    grant.scope.kind === 'project'
-      ? `across project ${display(grant.project)}`
-      : `for ${grant.scope.kind} ${display(grant.scope.id ?? '')}`;
-  const descendants = grant.descendants.length
-    ? ` and ${grant.descendants.length} descendant ${grant.descendants.length === 1 ? 'item' : 'items'}`
-    : '';
-  const expires = new Date(grant.expires_at);
-  const until = Number.isNaN(expires.getTime())
-    ? display(grant.expires_at)
-    : new Intl.DateTimeFormat('en-US', {
-        year: 'numeric',
-        month: 'long',
-        day: 'numeric',
-        hour: 'numeric',
-        minute: '2-digit',
-        timeZone: 'UTC',
-        timeZoneName: 'short',
-      }).format(expires);
-  const redLines = grant.red_lines.map(
-    (line) =>
-      `it may never ${words(line.operation)}${line.target !== undefined ? ` on ${display(line.target)}` : ''}${line.environment !== undefined ? ` in ${display(line.environment)}` : ''}`,
-  );
-  const ownerOnly = grant.owner_only_choices.length
-    ? [`you decide: ${grant.owner_only_choices.map(words).join(', ')}`]
-    : [];
-  return `${article} ${role} may ${operation} on ${display(grant.target)} only in ${display(grant.environment)} ${scope}${descendants} ${grant.max_uses === 1 ? 'once' : `up to ${grant.max_uses} times`} until ${until}${[...redLines, ...ownerOnly].map((limit) => `; ${limit}`).join('')}.`;
-}
-/** The proposal is visible and editable before the same answer confirms it. */
-function GrantAnswerEditor({
-  grant,
-  onChange,
-  onKeyDown,
-}: {
-  grant: GrantProposalFields;
-  onChange: (grant: GrantProposalFields) => void;
-  onKeyDown: (event: KeyboardEvent) => void;
-}) {
-  const update = (patch: Partial<GrantProposalFields>) => onChange({ ...grant, ...patch });
-  const updateRedLine = (index: number, patch: Partial<GrantProposalFields['red_lines'][number]>) =>
-    update({
-      red_lines: grant.red_lines.map((line, i) => (i === index ? { ...line, ...patch } : line)),
-    });
-  return (
-    <fieldset className="q-grant-fields" onKeyDown={onKeyDown}>
-      <legend className="q-head">Typed grant to confirm with this answer</legend>
-      <p className="q-text">These exact fields will be sent with your answer.</p>
-      <div className="q-grant-grid">
-        <label>
-          Project
-          <input
-            className="input"
-            value={grant.project}
-            onChange={(e) => update({ project: e.target.value })}
-            required
-          />
-        </label>
-        <label>
-          Scope
-          <select
-            className="input"
-            value={grant.scope.kind}
-            onChange={(e) =>
-              update({
-                scope: {
-                  kind: e.target.value as GrantProposalFields['scope']['kind'],
-                  id: e.target.value === 'project' ? null : grant.scope.id,
-                },
-              })
-            }
-          >
-            <option value="item">Item</option>
-            <option value="epic">Epic</option>
-            <option value="project">Project</option>
-          </select>
-        </label>
-        {grant.scope.kind !== 'project' && (
-          <label>
-            Scope ID
-            <input
-              className="input"
-              value={grant.scope.id ?? ''}
-              onChange={(e) => update({ scope: { ...grant.scope, id: e.target.value } })}
-              required
-            />
-          </label>
-        )}
-        <label>
-          Exact operation
-          <input
-            className="input"
-            value={grant.operation}
-            onChange={(e) => update({ operation: e.target.value })}
-            required
-          />
-        </label>
-        <label>
-          Exact target
-          <input
-            className="input"
-            value={grant.target}
-            onChange={(e) => update({ target: e.target.value })}
-            required
-          />
-        </label>
-        <label>
-          Environment
-          <input
-            className="input"
-            value={grant.environment}
-            onChange={(e) => update({ environment: e.target.value })}
-            required
-          />
-        </label>
-        <label>
-          Role
-          <select
-            className="input"
-            value={grant.role === GRANT_ROLE ? GRANT_ROLE : ''}
-            onChange={() => update({ role: GRANT_ROLE })}
-            required
-          >
-            <option value="" disabled>
-              Select role
-            </option>
-            <option value={GRANT_ROLE}>Agent</option>
-          </select>
-        </label>
-        <label>
-          Use limit
-          <input
-            className="input"
-            type="number"
-            min={1}
-            max={100}
-            value={grant.max_uses}
-            onChange={(e) => update({ max_uses: Number(e.target.value) })}
-            required
-          />
-        </label>
-        <label>
-          Expires (ISO date and time)
-          <input
-            className="input"
-            value={grant.expires_at}
-            onChange={(e) => update({ expires_at: e.target.value })}
-            required
-          />
-        </label>
-        <label className="q-grant-wide">
-          Required outcome
-          <textarea
-            className="input"
-            value={grant.required_outcome}
-            onChange={(e) => update({ required_outcome: e.target.value })}
-            required
-          />
-        </label>
-        <label className="q-grant-wide">
-          Descendant item IDs (one per line)
-          <textarea
-            className="input"
-            defaultValue={grant.descendants.join('\n')}
-            onChange={(e) => update({ descendants: splitLines(e.target.value) })}
-          />
-        </label>
-        <div className="q-grant-wide q-grant-redlines">
-          <span>Red lines</span>
-          {grant.red_lines.map((line, index) => (
-            <div className="q-grant-redline" key={index}>
-              <label>
-                Red line {index + 1} operation
-                <input
-                  className="input"
-                  value={line.operation}
-                  onChange={(e) => updateRedLine(index, { operation: e.target.value })}
-                  required
-                />
-              </label>
-              <label>
-                Red line {index + 1} target (optional)
-                <input
-                  className="input"
-                  value={line.target ?? ''}
-                  onChange={(e) => updateRedLine(index, { target: e.target.value || undefined })}
-                />
-              </label>
-              <label>
-                Red line {index + 1} environment (optional)
-                <input
-                  className="input"
-                  value={line.environment ?? ''}
-                  onChange={(e) =>
-                    updateRedLine(index, { environment: e.target.value || undefined })
-                  }
-                />
-              </label>
-              <Button
-                type="button"
-                variant="default"
-                onClick={() => update({ red_lines: grant.red_lines.filter((_, i) => i !== index) })}
-              >
-                Remove red line {index + 1}
-              </Button>
-            </div>
-          ))}
-          <Button
-            type="button"
-            variant="default"
-            onClick={() => update({ red_lines: [...grant.red_lines, { operation: '' }] })}
-          >
-            Add red line
-          </Button>
-        </div>
-        <label className="q-grant-wide">
-          Delegated routine choices (one per line)
-          <textarea
-            className="input"
-            defaultValue={grant.delegated_choices.join('\n')}
-            onChange={(e) => update({ delegated_choices: splitLines(e.target.value) })}
-          />
-        </label>
-        <label className="q-grant-wide">
-          Owner-only choices (one per line)
-          <textarea
-            className="input"
-            defaultValue={grant.owner_only_choices.join('\n')}
-            onChange={(e) => update({ owner_only_choices: splitLines(e.target.value) })}
-          />
-        </label>
-        <label className="q-grant-wide">
-          Supersedes grant ID (optional)
-          <input
-            className="input"
-            value={grant.supersedes_id ?? ''}
-            onChange={(e) => update({ supersedes_id: e.target.value || null })}
-          />
-        </label>
-      </div>
-    </fieldset>
   );
 }

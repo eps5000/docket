@@ -90,7 +90,7 @@ function setup(
 
 const open = async (user: ReturnType<typeof userEvent.setup>) => {
   await user.click(screen.getByRole('button', { name: 'Answer codex on RCP-17' }));
-  return screen.getByRole('dialog');
+  return screen.findByRole('dialog');
 };
 
 describe('the answer dialog', () => {
@@ -114,7 +114,7 @@ describe('the answer dialog', () => {
     const { rerender } = render(renderAnswer(false));
     expect(screen.queryByRole('button', { name: 'Answer on RCP-17' })).toBeNull();
     rerender(renderAnswer(true));
-    expect(screen.getByRole('dialog')).toBeTruthy();
+    expect(await screen.findByRole('dialog')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Close' }));
     expect(onOpenChange).toHaveBeenCalledWith(false);
   });

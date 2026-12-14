@@ -17,7 +17,7 @@ import { applicableGrants } from '../owner-grants.js';
 import { settledQuestion } from '../settled-question.js';
 import type { InverseOp, WriteContext } from '../write.js';
 import { quote } from './answers.js';
-import type { QuestionCaller } from './rights.js';
+import { mayWithdraw, type QuestionCaller } from './rights.js';
 import { factsOf, kindOf, mostUrgent, stateOf, type StoredQuestion } from './state.js';
 
 /** An item can hold several open questions. Off until DKT-663. */
@@ -120,10 +120,9 @@ export function acceptQuestion(
     ? planningForm && openOnes.find((open) => PLANNING_REQUESTS.includes(kindOf(open)))
     : openOnes[0];
   if (inTheWay) {
-    const ownQuestion = w.actor.run_id !== null && inTheWay.run_id === w.actor.run_id;
-    const next = ownQuestion
+    const next = mayWithdraw(w, deps, by, inTheWay)
       ? 'Wait for the owner to answer it, or withdraw it with withdraw_decision (question_id, reason, run_id) if it is out of date.'
-      : 'Wait for the owner to answer it, or ask its coordinator to retract it with withdraw_decision (question_id, reason) if it is out of date.';
+      : 'Wait for the owner to answer it, or have its coordinator withdraw it with withdraw_decision (question_id, reason, coordinator) if it is out of date.';
     throw new ToolError(
       'validation',
       `${item.id} already has an open question: ${quote(inTheWay.text)}. ${next}`,

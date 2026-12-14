@@ -1,17 +1,166 @@
 /**
  * What one answer window shows (DKT-306): the open questions of an epic and
  * its tickets, needed now first, then those that can wait, each group in the
- * order asked. DKT-651 reads it; DKT-653 and DKT-656 add to it.
+ * order asked. DKT-651 reads it; DKT-653 adds what a rule affects and replaces,
+ * and DKT-656 what changed while the owner was reading.
  */
-import type { QuestionSet } from '@docket/shared';
-import { notImplemented, type ReadContext, type ServiceDeps } from '../contracts.js';
+import {
+  WAITS_FOR_LATER,
+  isRuleReach,
+  type QuestionEntryItem,
+  type QuestionSet,
+  type SavedAnswer,
+} from '@docket/shared';
+import type { ReadContext, ServiceDeps } from '../contracts.js';
+import { requireItem } from '../model.js';
+import { planningDocumentLinks } from '../planning-document-links.js';
+import { isNoneAnswer, parseQuestionChoice, parseQuestionForm } from '../question-form.js';
+import { answerRefusal } from './answers.js';
+import { several } from './rules.js';
+import { factsOf, kindOf, stateOf, type StoredQuestion } from './state.js';
 
-/** `openOn`: also this question, when it is answered (with its answer) or closed (with why). */
+/** A run in one of these states can still get its answer itself. */
+const WORKING_RUNS: readonly string[] = ['open', 'needs_input', 'parked'];
+
+/** The owner's saved answer, or null. */
+function savedAnswer(q: StoredQuestion): SavedAnswer | null {
+  if (q.answered_at === null) return null;
+  return {
+    text: q.answer ?? '',
+    choice: parseQuestionChoice(q.answer_choice),
+    none: isNoneAnswer(q.answer_choice),
+    reach: q.answer_reach ?? q.reach,
+    answered_at: q.answered_at,
+    given: q.read_by_agent_at !== null,
+  };
+}
+
+function entry(
+  r: ReadContext,
+  q: StoredQuestion & { item_title: string },
+  documents: QuestionEntryItem['documents'],
+): QuestionEntryItem {
+  const sql = r.db.sqlite;
+  const form = parseQuestionForm(q.form);
+  const kind = kindOf(q);
+  const { state, reason } = stateOf(q, factsOf(r, q), r.now);
+  const titleOf = (id: string) =>
+    (sql.prepare('SELECT title FROM items WHERE id = ?').get(id) as { title: string } | undefined)
+      ?.title ?? null;
+  const asker = q.run_id
+    ? (sql.prepare('SELECT state FROM runs WHERE id = ?').get(q.run_id) as
+        { state: string } | undefined)
+    : undefined;
+  const refusal = answerRefusal(q);
+  return {
+    id: q.id,
+    version: q.revision,
+    item_id: q.item_id,
+    item_title: q.item_title,
+    kind,
+    state,
+    needed_reason: reason,
+    text: q.text,
+    form,
+    ...(documents ? { documents } : {}),
+    asked_by: q.asked_by,
+    asked_at: q.created_at,
+    asker_gone: !!asker && !WORKING_RUNS.includes(asker.state),
+    reach: q.reach,
+    rule: isRuleReach(q.reach) ? { text: q.rule ?? '', affected: [], replaces: null } : null,
+    waits_for:
+      q.waits_for === null
+        ? null
+        : q.waits_for === WAITS_FOR_LATER
+          ? { item_id: null, title: null }
+          : { item_id: q.waits_for, title: titleOf(q.waits_for) },
+    discussion:
+      q.discussion_at === null ? null : { started_at: q.discussion_at, text: q.discussion_text },
+    agreed: q.agreed ? (JSON.parse(q.agreed) as string[]) : [],
+    replaces: q.replaces_id,
+    answer: savedAnswer(q),
+    closed:
+      q.withdrawn_at === null
+        ? null
+        : {
+            at: q.withdrawn_at,
+            by: q.withdrawn_by ?? '',
+            reason: q.withdrawn_reason ?? '',
+            replaced_by:
+              (
+                sql.prepare('SELECT id FROM questions WHERE replaces_id = ?').get(q.id) as
+                  { id: string } | undefined
+              )?.id ?? null,
+          },
+    can: {
+      answer: refusal === null,
+      answer_refusal: refusal,
+      only_epic: false, // DKT-653
+      recommendation:
+        refusal === null && kind === 'plain' && !!form?.options.some((o) => o.recommended),
+      later: false, // DKT-655
+      discuss: false, // DKT-608
+    },
+  };
+}
+
+/**
+ * The set of `itemId`'s epic, or of the ticket itself without one. `openOn`:
+ * also this question of it, when it is answered (with its answer) or closed
+ * (with why).
+ */
 export function questionSet(
-  _r: ReadContext,
-  _deps: ServiceDeps,
-  _itemId: string,
-  _openOn?: string,
+  r: ReadContext,
+  deps: ServiceDeps,
+  itemId: string,
+  openOn?: string,
 ): QuestionSet {
-  return notImplemented('questions.questionSet')();
+  const sql = r.db.sqlite;
+  const item = requireItem(r.db, itemId);
+  const top = item.type !== 'Epic' && item.epic_id ? requireItem(r.db, item.epic_id) : item;
+  const rows = sql
+    .prepare(
+      `SELECT q.*, i.title AS item_title FROM questions q JOIN items i ON i.id = q.item_id
+       WHERE (i.id = @top OR i.epic_id = @top)
+         AND ((q.answered_at IS NULL AND q.withdrawn_at IS NULL) OR q.id = @openOn)
+       ORDER BY q.created_at, q.id`,
+    )
+    .all({ top: top.id, openOn: openOn ?? null }) as (StoredQuestion & { item_title: string })[];
+  const documents = planningDocumentLinks(
+    r.db,
+    rows.map((q) => ({ itemId: q.item_id, questionId: q.id })),
+  );
+  const questions = rows.map((q) => {
+    const links = documents.get(q.id);
+    return entry(r, q, links && [...links]);
+  });
+  const unsent = sql
+    .prepare(
+      `SELECT q.* FROM questions q JOIN items i ON i.id = q.item_id
+       WHERE (i.id = @top OR i.epic_id = @top) AND q.answered_at IS NOT NULL
+         AND q.withdrawn_at IS NULL AND q.read_by_agent_at IS NULL`,
+    )
+    .all({ top: top.id }) as StoredQuestion[];
+  const nextReadyAt = unsent
+    .map((q) => stateOf(q, factsOf(r, q), r.now))
+    .filter((status) => !status.ready)
+    .map((status) => status.ready_at!)
+    .sort()[0];
+  const waiting = (q: QuestionEntryItem) => Number(q.state === 'waiting');
+  return {
+    item_id: top.id,
+    title: top.title,
+    project: top.project_key,
+    questions: questions.sort((a, b) => waiting(a) - waiting(b)),
+    tickets: sql
+      .prepare(
+        `SELECT id AS item_id, title FROM items
+         WHERE epic_id = ? AND archived_at IS NULL AND status IN ('inbox', 'planning', 'ready')
+         ORDER BY created_at, id`,
+      )
+      .all(top.id) as QuestionSet['tickets'],
+    can: { several: several(deps), later: false, discuss: false },
+    unsent: unsent.length,
+    next_ready_at: nextReadyAt ?? null,
+  };
 }
