@@ -233,6 +233,90 @@ test('an epic shows the server headline and its action in place of repeated stat
   await expect(header).not.toContainText('northern launch');
 });
 
+test('the page uses the live action labels, places and button styles', async ({ page }) => {
+  await unlock(page.context());
+  const cases = [
+    { state: 'idea', label: 'Start planning', href: '/items/STR-6', primary: true, local: true },
+    { state: 'gaps', label: 'Review open points', href: '/items/STR-21', primary: true },
+    { state: 'quiet', label: 'Hand over', href: '/items/STR-6?tab=activity', primary: false },
+    { state: 'stale', label: 'Open review', href: '/review/STR-21', primary: false },
+    { state: 'accepted', label: 'Open Update', href: '/settings', primary: true },
+    { state: 'failed', label: 'See what failed', href: '/items/STR-6?tab=release', primary: false },
+    {
+      state: 'projpause',
+      label: 'Resume Stress',
+      href: '/items/STR-6',
+      primary: false,
+      local: true,
+    },
+    { state: 'many', label: 'Open task', href: '/items/STR-21', primary: true, row: 'View ticket' },
+    { state: 'tq', label: 'Answer', href: '/items/STR-21', primary: true, row: 'Answer' },
+  ] as const;
+  let current: EpicHeadline;
+  await page.route('**/api/items/STR-6*', async (route) => {
+    const response = await route.fetch();
+    const body = await response.json();
+    body.item.title = 'Harbor routing';
+    body.headline = current;
+    await route.fulfill({ response, json: body });
+  });
+  for (const theme of ['light', 'dark'] as const) {
+    await setTheme(page, theme);
+    for (const action of cases) {
+      const words = EPIC_HEADLINE_WORDS[action.state];
+      current = {
+        state: action.state,
+        verdict: words.verdict,
+        verdict_word: words.verdict_word,
+        text: `Harbor routing needs the ${action.state} step.`,
+        detail: '',
+        action: { label: action.label, href: action.href, primary: action.primary },
+        owner_rows:
+          'row' in action
+            ? [
+                {
+                  target: 'STR-21',
+                  text: 'Choose the pier route.',
+                  action: { label: action.row, href: '/items/STR-21' },
+                  tickets: 1,
+                },
+              ]
+            : [],
+        counts: { later: 0, problems: 0, waiting_epics: 0 },
+      };
+      await page.goto('/items/STR-6?tab=details');
+      const header = page.locator('[data-section="epic-header"]');
+      if ('row' in action) {
+        await expect(header.locator('.epic-headline-actions')).toHaveCount(0);
+        const rowAction = header.locator('.epic-headline-owner-list a.btn');
+        await expect(rowAction).toHaveText(action.row);
+        await expect(rowAction).toHaveAttribute('href', '/items/STR-21');
+        await expect(rowAction).toHaveClass(/primary/);
+      } else if ('local' in action) {
+        const button = header.locator('.epic-headline-actions button');
+        await expect(button).toHaveText(action.label);
+        if (action.primary) await expect(button).toHaveClass(/primary/);
+        else await expect(button).not.toHaveClass(/primary/);
+        const path =
+          action.state === 'idea'
+            ? '/api/items/STR-6/planning-request'
+            : '/api/projects/STR/resume';
+        await page.route(`**${path}`, (route) => route.abort());
+        const request = page.waitForRequest((request) => request.url().endsWith(path));
+        await button.click();
+        expect((await request).method()).toBe('POST');
+        await page.unroute(`**${path}`);
+      } else {
+        const link = header.locator('.epic-headline-actions a');
+        await expect(link).toHaveText(action.label);
+        await expect(link).toHaveAttribute('href', action.href);
+        if (action.primary) await expect(link).toHaveClass(/primary/);
+        else await expect(link).not.toHaveClass(/primary/);
+      }
+    }
+  }
+});
+
 test('answering a question changes the same epic headline without a reload', async ({
   agent,
   ownerPage: page,

@@ -289,6 +289,45 @@ it('uses the singular candidate words and leaves out an unknown answer date', as
   );
 });
 
+it('leaves out an invalid answer date in the successor sentence', async () => {
+  mocks.successors.mockResolvedValue({ status: 'lost', candidates: [{ handle: 'a' }] });
+  const record = records[0];
+  const data = detail(record, {
+    state: 'building',
+    verdict: 'agents_on_it',
+    verdict_word: 'Agents on it',
+    text: 'Building the harbor export.',
+    detail: '',
+    owner_rows: [],
+    counts: { later: 0, problems: 0, waiting_epics: 0 },
+  });
+  data.answer_unread = true;
+  data.latest_answer = { question_id: 'q-61', question: 'Which pier?', answer: 'East pier.' };
+  data.latest_question_status = {
+    question_id: 'q-61',
+    answered_at: 'invalid-date',
+    coordinator: null,
+    relay_state: 'none',
+    relay_attempt_count: 0,
+    relay_acknowledged_at: null,
+    delivered_at: null,
+    read_by_agent_at: null,
+  };
+  render(
+    <QueryClientProvider
+      client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+    >
+      <MemoryRouter>
+        <EpicHeader id={record.id} data={data} />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+  await waitFor(() => expect(screen.getByText('1 other agent is on this epic now.')).toBeTruthy());
+  expect(document.querySelector('[data-epic-headline]')?.textContent).not.toContain(
+    'You answered on',
+  );
+});
+
 it('returns focus to a row action after its answer window closes', async () => {
   const record = records[0];
   const data = detail(record, {
