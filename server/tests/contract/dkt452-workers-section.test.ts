@@ -1,4 +1,5 @@
 /** DKT-452: what GET /api/workers adds for the Workers section, and what it must survive. */
+import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { API_COMPATIBILITY_HISTORY, API_ROUTES } from '@docket/shared';
 import { insertItem, insertProject } from '../helpers.js';
@@ -300,4 +301,276 @@ it('DKT-452 runs as many queries for 40 tickets as for 2, and sends two workers 
   const many = await read();
   expect(many.rows).toHaveLength(80);
   expect(many.queries).toBe(few.queries);
+});
+
+/**
+ * The state tables of docs/decisions/DKT-452.md, run from the database to the words: each case
+ * makes its state, GET /api/workers answers, and the page's own model words the answer.
+ */
+type Words = {
+  viewOf(data: object): { groups: { group: object; rows: { item_id: string }[] }[] };
+  stateOf(row: object, now: number, runnerOff: boolean): { text: string };
+  signOf(row: object, group: object, now: number): string[];
+  waitText(wait: object, runnerOff: boolean): string;
+};
+const at = (file: string) => new URL(`../../../${file}`, import.meta.url);
+const tables = readFileSync(at('docs/decisions/DKT-452.md'), 'utf8')
+  .split(/\r?\n/)
+  .filter((line) => /^\| [a-z][a-z-]* +\|/.test(line))
+  .map((line) => line.split('|').map((cell) => cell.trim()))
+  .map(([, id, , first, second]) => ({ id: id!, first: first!, second: second! }));
+
+const before = (minutes: number) =>
+  new Date(s.clock.now().getTime() - minutes * 60_000).toISOString();
+const gone = (minutes: number, silent = 2, how = 'exited') => ({
+  state: 'lost',
+  end_reason: `${how} reported at ${before(minutes + silent)}; grace after latest evidence ${before(minutes + silent)}`,
+  ended_at: before(minutes),
+});
+const status = (id: string, value: string) =>
+  sql().prepare('UPDATE items SET status = ? WHERE id = ?').run(value, id);
+const held = (table: string) =>
+  table === 'epic'
+    ? sql().prepare("INSERT INTO worker_epic_holds (item_id,held) VALUES ('RCP-1',1)").run()
+    : sql().prepare("UPDATE worker_settings SET held=1 WHERE project_key='RCP'").run();
+function box(fields: Record<string, unknown> = {}) {
+  const row = { slots: 2, hourly_price_usd: 0.25, weekly_cap_usd: 20, ...fields };
+  sql()
+    .prepare(
+      "INSERT INTO worker_machines (id,name,kind,config_json,sort,state,slots,hourly_price_usd,weekly_cap_usd) VALUES ('wm_box','Boxes','box',?,1,'ready',?,?,?)",
+    )
+    .run(
+      '{"provider":"fake","create":["f"],"reach":["f"],"list":["f"],"delete":["f"]}',
+      row.slots,
+      row.hourly_price_usd,
+      row.weekly_cap_usd,
+    );
+  return { machine_id: 'wm_box' };
+}
+const health = (failures: number, text: string) =>
+  sql()
+    .prepare(
+      "INSERT INTO worker_provider_health (provider,failures,message,last_failure_at) VALUES ('fake',?,?,?)",
+    )
+    .run(failures, text, now());
+function event(type: string, data: object, when = now()) {
+  return Number(
+    sql()
+      .prepare(
+        "INSERT INTO events (at,actor_kind,project_key,item_id,type,summary,data,mutation_id) VALUES (?,'system','RCP','RCP-2',?,'x',?,'mut_x')",
+      )
+      .run(when, type, JSON.stringify(data)).lastInsertRowid,
+  );
+}
+function wake(seq: number, type: string, when = now()) {
+  sql()
+    .prepare(
+      "INSERT INTO chat_wakes (id,chat_id,event_cursor,reason,event_type,at) VALUES (?,'ch_e_RCP-1',?,?,?,?)",
+    )
+    .run(`cw_${seq}`, seq, type === 'worker.updated' ? 'worker_stalled' : 'x', type, when);
+}
+/** The ticket's worker, with a run that wrote to Docket a minute ago. */
+function worker(fields: Record<string, unknown> = {}, lead: Record<string, unknown> = {}) {
+  run('run_2', 'RCP-2', lead);
+  dispatch('dp_2', 'RCP-2', {
+    run_id: 'run_2',
+    created_at: before(42),
+    last_write_at: before(1),
+    ...fields,
+  });
+}
+const parked = (fields: Record<string, unknown> = {}, lead: Record<string, unknown> = {}) =>
+  worker(
+    { state: 'parked', reason: 'Run parked', ...fields },
+    {
+      state: 'parked',
+      parked_reason: 'Waiting for RCP-3 to merge',
+      parked_at: before(5),
+      ...lead,
+    },
+  );
+const over = () => event('run.resume_ready', { run_id: 'run_2', dispatch_id: 'dp_2' });
+const earlier = (fields: Record<string, unknown> = {}) =>
+  dispatch('dp_1', 'RCP-2', { created_at: before(60), run_id: null, ...gone(10), ...fields });
+const fresh = (fields: Record<string, unknown> = {}) =>
+  dispatch('dp_2', 'RCP-2', { state: 'starting', created_at: before(1), ...fields });
+const silent = { state: 'stalled', reason: 'No output or Docket write for 30 minutes' };
+const exhausted = () => {
+  earlier({ restarts: 2 });
+  return event('run.wait_flagged', { kind: 'worker_restart_exhausted', dispatch_id: 'dp_1' });
+};
+
+/** What makes a queued start wait; the same for a first start and for a restart. */
+const QUEUED: Record<string, () => Record<string, unknown> | void> = {
+  orca: () =>
+    void sql()
+      .prepare("UPDATE worker_settings SET started_by='orca' WHERE project_key='RCP'")
+      .run(),
+  'not-ready': () => void status('RCP-2', 'planning'),
+  'project-hold': () => void held('project'),
+  'epic-hold': () => void held('epic'),
+  cap: () => box({ hourly_price_usd: 2, weekly_cap_usd: 1 }),
+  refused: () => ({ ...box(), box_failures: 1, reason: 'No capacity' }),
+  resting: () => (health(1, 'Quota refused'), box()),
+  broken: () => (health(3, 'Sign-in expired'), box()),
+  full: () => {
+    ticket('RCP-9', 'Other');
+    dispatch('dp_9', 'RCP-9', { ...box({ slots: 1 }), box_name: 'docket-9', box_state: 'created' });
+    return { machine_id: 'wm_box' };
+  },
+  'runner-off': () => void sql().prepare('DELETE FROM chat_runners').run(),
+  next: () => {},
+};
+const STATES: Record<string, () => unknown> = {
+  starting: () => fresh(),
+  restarting: () => (earlier(), fresh({ restarts: 1 })),
+  retrying: () => {
+    earlier({ state: 'ended', end_outcome: 'failed', end_reason: 'Codex is not signed in' });
+    fresh({ restarts: 1 });
+  },
+  waking: () => worker({ state: 'starting' }),
+  working: () => (held('project'), worker()),
+  waiting: () => worker({ state: 'waiting', reason: 'Waiting for its producer' }),
+  parked: () => parked(),
+  'parked-silent': () => parked({}, { parked_reason: null }),
+  'parked-ready': () => (parked(), over()),
+  'parked-project-hold': () => (parked(), over(), held('project')),
+  'parked-epic-hold': () => (parked(), over(), held('epic')),
+  'parked-paused': () => {
+    parked();
+    over();
+    sql()
+      .prepare(
+        "INSERT INTO decision_records (id,project_key,scope_kind,title,decision_md,authority,author,pauses_project,created_at,updated_at) VALUES ('dec_1','RCP','project','Pause','Pause','owner','owner',1,?,?)",
+      )
+      .run(now(), now());
+  },
+  'wake-failed': () => (parked({ reason: 'Codex is not signed in' }), over()),
+  'wake-retry': () => (parked({ reason: 'Wake retry pending' }), over()),
+  'stalled-told': () => {
+    worker({ ...silent, last_write_at: before(34) });
+    wake(
+      event('worker.updated', { dispatch: { id: 'dp_2' } }, before(4)),
+      'worker.updated',
+      before(4),
+    );
+  },
+  'stalled-untold': () => {
+    // Its producer was told of an earlier stall, not of this one.
+    worker({ ...silent, last_write_at: before(34) });
+    wake(
+      event('worker.updated', { dispatch: { id: 'dp_2' } }, before(90)),
+      'worker.updated',
+      before(90),
+    );
+  },
+  'stalled-turn': () =>
+    worker({ state: 'stalled', reason: 'Turn ended again without finish or park' }),
+  ending: () => worker({ state: 'ending' }),
+  finished: () => worker({ state: 'ended', end_outcome: 'ended', end_reason: 'Run finished' }),
+  failed: () => worker({ state: 'ended', end_outcome: 'failed', end_reason: 'Run interrupted' }),
+  withdrawn: () =>
+    fresh({
+      state: 'ended',
+      end_outcome: 'ended',
+      reason: 'Ticket no longer Ready to start',
+      end_reason: 'Ticket no longer Ready to start',
+    }),
+  'start-failed': () =>
+    fresh({ state: 'ended', end_outcome: 'failed', end_reason: 'Codex is not signed in' }),
+  'ended-unsaid': () => worker({ ...gone(10), state: 'ended' }),
+  lost: () => worker(gone(10)),
+  'lost-old': () => worker({ ...gone(3 * 1440, 2, 'unreachable'), created_at: before(4400) }),
+  'lost-box': () => fresh({ ...box(), ...gone(10, 40), created_at: before(60) }),
+  'lost-told': () => wake(exhausted(), 'run.wait_flagged'),
+  'lost-untold': () => exhausted(),
+};
+const MESSAGES: Record<string, () => void> = {
+  'owner-queued': () => message('msg_1', 'dp_2', 'owner', 'queued'),
+  'owner-delivered': () => message('msg_1', 'dp_2', 'owner', 'delivered'),
+  'owner-then-docket': () => {
+    message('msg_1', 'dp_2', 'owner', 'queued', before(3));
+    message('msg_2', 'dp_2', 'docket', 'queued', before(2));
+  },
+  'owner-then-delivered': () => {
+    message('msg_1', 'dp_2', 'owner', 'queued', before(3));
+    message('msg_2', 'dp_2', 'docket', 'delivered', before(2));
+  },
+  'earlier-worker': () => (earlier(), message('msg_1', 'dp_1', 'owner', 'queued', before(12))),
+  'earlier-then-new': () => {
+    earlier();
+    message('msg_1', 'dp_1', 'owner', 'queued', before(12));
+    message('msg_2', 'dp_2', 'owner', 'delivered', before(2));
+  },
+  producer: () => message('msg_1', 'dp_2', 'producer', 'queued'),
+  'too-late': () => {
+    sql().prepare("UPDATE dispatches SET state='ended', end_outcome='ended' WHERE id='dp_2'").run();
+    message('msg_1', 'dp_2', 'owner', 'queued');
+  },
+};
+/** The ticket's State, its Last sign of life, and its line in Waiting to start. */
+async function says(id = 'RCP-2') {
+  const path = at('web/src/routes/agents/workersModel.ts').href;
+  const words = (await import(path)) as Words;
+  const body = await workers();
+  const clock = s.clock.now().getTime();
+  const off = body.runner.state === 'off';
+  const group = words.viewOf(body).groups.find((g) => g.rows.some((row) => row.item_id === id));
+  const row = group?.rows.find((r) => r.item_id === id);
+  const wait = body.waiting.find((w) => w.item_id === id);
+  const plain = (text: string) => text.replace(/[A-Z][a-z]{2} \d{1,2} \d\d:\d\d/g, '{time}');
+  return {
+    state: row && words.stateOf(row, clock, off).text,
+    signs: row && words.signOf(row, group!.group, clock).map(plain),
+    wait: wait && words.waitText(wait, off),
+  };
+}
+
+it('DKT-452 makes every case of the state tables', () => {
+  expect(tables.map((row) => row.id).sort()).toEqual(
+    [QUEUED, STATES, MESSAGES].flatMap((cases) => Object.keys(cases)).sort(),
+  );
+});
+it.each(tables)('DKT-452 table: $id', async ({ id, first, second }) => {
+  ticket('RCP-2', 'Print a shopping list', id in QUEUED ? 'ready' : 'progress');
+  sql().prepare("INSERT INTO chat_runners VALUES ('r','1','[]',?,?,?)").run(now(), now(), now());
+  sql()
+    .prepare(
+      "INSERT INTO chats (id,project_key,scope,item_id,role,status,created_at,updated_at) VALUES ('ch_e_RCP-1','RCP','epic','RCP-1','producer','idle',?,?)",
+    )
+    .run(now(), now());
+  if (id in QUEUED) {
+    const fields = { state: 'queued', reason: 'Ready, free slot', ...QUEUED[id]!() };
+    fresh(fields);
+    expect(await says()).toEqual({ wait: first });
+    sql().prepare("UPDATE dispatches SET restarts = 1 WHERE id = 'dp_2'").run();
+    earlier();
+    expect((await says()).state).toBe(second);
+  } else if (id in STATES) {
+    STATES[id]!();
+    const { state, signs } = await says();
+    expect([state, signs!.join(' / ')]).toEqual([first, second]);
+  } else {
+    worker();
+    MESSAGES[id]!();
+    expect((await says()).signs!.slice(1).join(' / ')).toBe(first);
+  }
+});
+
+it('DKT-452 names the projects that Docket starts workers for, and when a limit ends', async () => {
+  insertProject(s.runtime.db, 'DOC');
+  ticket('RCP-2', 'Print a shopping list', 'ready');
+  const all = async () =>
+    (await (await s.request('/api/workers')).json()) as Record<string, unknown>;
+  expect((await all()).docket_projects).toEqual(['RCP']);
+  sql().prepare("UPDATE worker_settings SET started_by='orca'").run();
+  expect((await all()).docket_projects).toEqual([]);
+  sql().prepare("UPDATE worker_settings SET started_by='docket'").run();
+  const reset = before(-30);
+  sql()
+    .prepare(
+      "INSERT INTO capacity_facts (id,kind,key,value_json,reset_at,observed_at) VALUES ('cf_1','github','core','{\"remaining\":10}',?,?)",
+    )
+    .run(reset, now());
+  expect((await workers()).waiting[0]).toMatchObject({ item_id: 'RCP-2', until: reset });
 });

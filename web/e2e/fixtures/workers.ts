@@ -102,6 +102,7 @@ export function workersFixture(now: number) {
     week_cost_usd: 14.6,
     weekly_provider_costs: [{ machine_id: 'wm_box', provider: 'namespace', cost_usd: 3.4 }],
     runner: { state: 'working', last_seen_at: ago(5) },
+    docket_projects: ['RCP'],
     ...over,
   });
   const wait = (item_id: string, reason: string, title = `Ticket ${item_id}`) => ({

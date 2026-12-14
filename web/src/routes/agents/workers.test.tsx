@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
 /** DKT-452: every state of the Workers section, as the owner reads it. */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { workersFixture } from '../../../e2e/fixtures/workers';
+import { applyChange } from '../../app/useLiveStream';
 import { WorkersSection } from './WorkersSection';
 import type { Row, Workers as Data } from './workersModel';
 
@@ -16,6 +17,8 @@ const api = vi.hoisted(() => ({
   'chats.settings': vi.fn(),
 }));
 const shell = vi.hoisted(() => ({ scope: 'RCP' }));
+const undo = vi.hoisted(() => ({ showErrorToast: vi.fn() }));
+vi.mock('../../lib/undo', async (load) => ({ ...(await load<object>()), ...undo }));
 vi.mock('../../app/queryClient', () => ({ apiClient: api }));
 vi.mock('../../app/ShellState', () => ({ useShell: () => shell }));
 
@@ -26,16 +29,16 @@ const S = { started_by: 'docket', held: false, version: 3, role_agents: { implem
 
 const { ago, row, producer, machine, box, group, noEpic, data, wait } = workersFixture(NOW);
 
+let client: QueryClient;
 async function show(value: Data, settings: object = S) {
   api['workers.list'].mockResolvedValue(value);
   api['workers.settings'].mockResolvedValue({ settings });
   api['chats.settings'].mockResolvedValue({
     runner: { agents: [{ name: 'Claude', signed_in: true }, { name: 'Codex' }] },
   });
+  client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
-    <QueryClientProvider
-      client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
-    >
+    <QueryClientProvider client={client}>
       <MemoryRouter>
         <WorkersSection />
       </MemoryRouter>
@@ -62,10 +65,10 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-const exited = `exited reported at ${ago(300)}; grace after latest evidence ${ago(300)}`;
-const gone = `unreachable reported at ${ago(300)}; grace after latest evidence ${ago(300)}`;
-const lost = row({ state: 'lost', reason: exited, dispatch_id: 'dp_before' });
-/** One worker's row: what it is, its State, its Last sign of life and its Cost. */
+/**
+ * One worker's row: what it is, its State, its Last sign of life and its Cost. Every state's
+ * sentence is in docs/decisions/DKT-452.md, which the contract test runs; here are the odd values.
+ */
 // prettier-ignore
 const ROWS: [string, Row[], string, string | RegExp, string][] = [
   ['working', [row()], 'Working42 min', 'Running pnpm test (1 min ago)', '~$1.80'],
@@ -79,31 +82,13 @@ const ROWS: [string, Row[], string, string | RegExp, string][] = [
   ['a box, no tokens', [row({ box_cost_usd: 0.27, agent_tokens: null, agent_cost_usd: null, cost_usd: 0.27 })], 'Working42 min', /pnpm/, '~$0.27all boxtokens not reported'],
   ['a tiny cost', [row({ agent_cost_usd: 0.001, cost_usd: 0.001 })], 'Working42 min', /pnpm/, 'under $0.01'],
   ['tokens without a price', [row({ agent_cost_usd: null, cost_usd: null })], 'Working42 min', /pnpm/, '5,000 tokens, no price'],
-  ['starting', [row({state: 'starting', run_id: null, elapsed_ms: 10_000, last_output: null, last_output_at: null, last_write_at: null, agent_tokens: null, agent_cost_usd: null, cost_usd: null })], 'Starting10 s', 'No sign yet', 'None yet'],
-  ['waiting', [row({ state: 'waiting', reason: 'Waiting for its producer' })], 'Waiting for its producer42 min', /pnpm/, '~$1.80'],
   ['waiting, other words', [row({ state: 'waiting', reason: 'Codex limit until 15:17' })], 'Waiting: Codex limit until 15:1742 min', /pnpm/, '~$1.80'],
-  ['parked', [row({ state: 'parked', reason: 'Waiting for RCP-9 to merge' })], 'Parked: waiting for RCP-9 to merge42 min', /pnpm/, '~$1.80'],
   ['parked on an ID', [row({ state: 'parked', reason: 'RCP-9' })], 'Parked: RCP-942 min', /pnpm/, '~$1.80'],
-  ['parked, no reason', [row({ state: 'parked', reason: 'Run parked' })], 'Parked42 min', /pnpm/, '~$1.80'],
-  ['stalled', [row({state: 'stalled', reason: 'No output or Docket write for 30 minutes', last_output_at: ago(2040), last_write_at: null })], 'Stalled: silent 34 min42 min', 'Running pnpm test (34 min ago)Its producer was told', '~$1.80'],
-  ['stalled, never heard', [row({state: 'stalled', reason: 'No output or Docket write for 30 minutes', last_output: null, last_output_at: null, last_write_at: null })], 'Stalled: silent over 30 min42 min', 'No sign yetIts producer was told', '~$1.80'],
-  ['stalled turn', [row({ state: 'stalled', reason: 'Turn ended again without finish or park' })], 'Stalled: stopped without finishing42 min', /Its producer was told$/, '~$1.80'],
-  ['ending', [row({ state: 'ending' })], 'Ending42 min', /pnpm/, '~$1.80'],
-  ['finished', [row({ state: 'ended', end_outcome: 'ended' })], 'Finished42 min', /pnpm/, '~$1.80'],
-  ['failed', [row({ state: 'ended', end_outcome: 'failed', reason: 'Run interrupted' })], 'Failed: run interrupted42 min', /pnpm/, '~$1.80'],
-  ['ended, unsaid how', [row({ state: 'ended', reason: exited })], 'Ended42 min', /pnpm/, '~$1.80'],
-  ['lost', [row({ state: 'lost', reason: exited })], 'Lost42 min', `Its process exited at ${clock(ago(300))}, then no sign of life for 2 min`, '~$1.80'],
-  ['lost machine', [row({ state: 'lost', reason: gone })], 'Lost42 min', `Its machine stopped answering at ${clock(ago(300))}, then no sign of life for 2 min`, '~$1.80'],
+  ['stalled, never heard', [row({state: 'stalled', reason: 'No output or Docket write for 30 minutes', last_output: null, last_output_at: null, last_write_at: null })], 'Stalled: silent over 30 min42 min', 'No sign yet', '~$1.80'],
   ['lost, other words', [row({ state: 'lost', reason: 'Box gone' })], 'Lost42 min', 'Box gone', '~$1.80'],
-  ['lost for good', [row({ state: 'lost', restarts: 2, reason: exited })], 'Lost: both restarts used42 min', /^Its process exited/, '~$1.80'],
-  ['starting again', [lost, row({ state: 'starting', restarts: 1, elapsed_ms: 10_000 })], 'Starting again (1 of 2)10 s', /^Its process exited at/, '~$1.80'],
-  ['queued again', [lost, row({ state: 'queued', restarts: 2, elapsed_ms: 10_000 })], 'Starting again (2 of 2)10 s', /^Its process exited at/, '~$1.80'],
   ['queued again, no history', [row({state: 'queued', restarts: 1, run_id: null, elapsed_ms: 10_000, cost_usd: null, agent_cost_usd: null, agent_tokens: null })], 'Starting again (1 of 2)10 s', 'Its last worker was lost', 'None yet'],
   ['a state from a newer server', [row({ state: 'on_hold' })], 'On hold42 min', /pnpm/, '~$1.80'],
   ['damaged workspace', [row({ workspace_unreadable: true })], 'Working42 min', /ago\)Its saved workspace can’t be read$/, '~$1.80'],
-  ['message queued', [row({ last_message: { from: 'owner', state: 'queued', created_at: ago(5) } })], 'Working42 min', /Your message is queued$/, '~$1.80'],
-  ['message delivered', [row({ last_message: { from: 'producer', state: 'delivered', created_at: ago(5) } })], 'Working42 min', /Its producer’s message was delivered$/, '~$1.80'],
-  ['message too late', [row({state: 'ended', end_outcome: 'ended', last_message: { from: 'owner', state: 'queued', created_at: ago(5) } })], 'Finished42 min', /Your message was not delivered$/, '~$1.80'],
 ];
 it.each(ROWS)('worker row: %s', async (_name, rows, stateText, sign, cost) => {
   await show(data({ machines: [machine(), box()], groups: [group(rows), noEpic()] }));
@@ -195,6 +180,8 @@ it('shows 20 workers of a large group, then all of them', async () => {
 });
 
 it('says what holds new starts, once, and keeps each waiting ticket in one place', async () => {
+  const until = '2026-12-14T15:17:00.000Z';
+  const limit = "Starts wait for GitHub's limit until 15:17 UTC";
   const section = await show(
     data({
       groups: [
@@ -207,15 +194,15 @@ it('says what holds new starts, once, and keeps each waiting ticket in one place
       waiting: [
         wait('RCP-2', 'Worker parked'),
         wait('RCP-7', 'Queued for This PC'),
-        wait('RCP-8', "Starts wait for GitHub's limit until 15:17 UTC"),
-        wait('RCP-9', "Starts wait for GitHub's limit until 15:17 UTC"),
+        { ...wait('RCP-8', limit), until },
+        { ...wait('RCP-9', limit), until },
         wait('RCP-10', 'Weekly cloud cap reached ($20.00)'),
         wait('RCP-11', 'No working agent for implementers'),
       ],
     }),
   );
   expect(within(section).getByRole('status').textContent).toBe(
-    'Some new starts wait. GitHub’s API limit is low until 15:17 UTC. Weekly cloud cap reached ($20.00); running boxes finish their tickets. No working agent for implementers.',
+    `Some new starts wait. GitHub’s API limit is low until ${clock(until)}. Weekly cloud cap reached ($20.00); running boxes finish their tickets. No working agent for implementers.`,
   );
   const list = within(section).getByRole('list', { name: 'Waiting to start' });
   expect(
@@ -224,8 +211,8 @@ it('says what holds new starts, once, and keeps each waiting ticket in one place
       .map((li) => li.textContent),
   ).toEqual([
     'RCP-7Ticket RCP-7Queued for This PC',
-    "RCP-8Ticket RCP-8Starts wait for GitHub's limit until 15:17 UTC",
-    "RCP-9Ticket RCP-9Starts wait for GitHub's limit until 15:17 UTC",
+    `RCP-8Ticket RCP-8Starts wait for GitHub's limit until ${clock(until)}`,
+    `RCP-9Ticket RCP-9Starts wait for GitHub's limit until ${clock(until)}`,
     'RCP-10Ticket RCP-10Weekly cloud cap reached ($20.00)',
     'RCP-11Ticket RCP-11No working agent for implementers',
   ]);
@@ -255,6 +242,7 @@ it('says what is missing while a project is not set up', async () => {
     machines: [],
     groups: [group([]), noEpic()],
     waiting: [wait('RCP-7', orca), wait('RCP-8', orca)],
+    docket_projects: [],
   });
   const section = await show(value, { ...S, started_by: 'orca' });
   await waitFor(() => expect(section.textContent).toContain('Agents signed in: Claude'));
@@ -273,6 +261,8 @@ it('holds and lifts new starts for the chosen project only', async () => {
   api['workers.holdProject'].mockResolvedValue({ mutation_id: 'mut_1' });
   await show(data());
   const hold = await screen.findByRole('checkbox', { name: 'Hold new starts for RCP' });
+  // The settings can't be read again after the write: the box keeps what was saved.
+  api['workers.settings'].mockRejectedValue(new Error('offline'));
   fireEvent.click(hold);
   expect(hold).toHaveProperty('checked', true);
   await waitFor(() =>
@@ -281,47 +271,160 @@ it('holds and lifts new starts for the chosen project only', async () => {
       body: { held: true, expected_version: 3, idempotency_key: expect.any(String) },
     }),
   );
+  await waitFor(() => expect(api['workers.settings']).toHaveBeenCalledTimes(2));
+  await act(async () => {});
+  expect(hold).toHaveProperty('checked', true);
   cleanup();
   shell.scope = 'all';
   await show(data());
   expect(screen.queryByRole('checkbox')).toBeNull();
 });
 
-it('sends a message to a worker that has a run, keeps the text on an error and returns focus', async () => {
-  api['workers.message']
-    .mockRejectedValueOnce(new Error('No open worker'))
-    .mockResolvedValue({ mutation_id: 'mut_2' });
-  await show(
+it('offers no hold while Orca starts the workers', async () => {
+  await show(data(), { ...S, started_by: 'orca' });
+  await waitFor(() => expect(api['workers.settings']).toHaveBeenCalled());
+  await act(async () => {});
+  expect(screen.queryByRole('checkbox')).toBeNull();
+});
+
+it('is set up as soon as one shown project starts workers through Docket', async () => {
+  shell.scope = 'all';
+  const lost = row({ state: 'lost', item_id: 'RCP-3', title: 'Gone' });
+  const section = await show(
     data({
-      groups: [
-        group([
-          row(),
-          row({ item_id: 'RCP-3', title: 'Not up yet', state: 'starting', run_id: null }),
-        ]),
-        noEpic(),
-      ],
+      docket_projects: ['RCP'],
+      groups: [group([lost]), noEpic()],
+      waiting: [{ ...wait('DOC-7', 'Orca starts workers for this project'), project: 'DOC' }],
     }),
   );
+  expect(section.querySelector('[data-workers="running"]')).toBeTruthy();
+  expect(section.textContent).toContain('No workers now: 1 lost');
+});
+
+async function write(text: string) {
   expand(/Show the workers of RCP-1/);
-  expect(cells('Not up yet')[6]).toBe('');
   const open = screen.getByRole('button', { name: 'Message the worker on RCP-2' });
   open.focus();
   fireEvent.click(open);
   const dialog = screen.getByRole('dialog', { name: 'Message the worker on RCP-2' });
-  const send = within(dialog).getByRole('button', { name: 'Send' });
+  const box = within(dialog).getByRole('textbox');
+  fireEvent.change(box, { target: { value: text } });
+  return { open, dialog, box, send: within(dialog).getByRole('button', { name: 'Send' }) };
+}
+const keys = () => api['workers.message'].mock.calls.map(([call]) => call.body.idempotency_key);
+
+it('sends a message to a worker that has a run, keeps the text on an error and returns focus', async () => {
+  api['workers.message']
+    .mockRejectedValueOnce(new Error('No open worker'))
+    .mockRejectedValueOnce(new Error('No answer'))
+    .mockResolvedValue({ mutation_id: 'mut_2' });
+  const early = row({ item_id: 'RCP-3', title: 'Not up yet', state: 'starting', run_id: null });
+  await show(data({ groups: [group([row(), early]), noEpic()] }));
+  const { open, dialog, box, send } = await write(' ');
+  expect(cells('Not up yet')[6]).toBe('');
   expect(send).toHaveProperty('disabled', true);
-  fireEvent.change(within(dialog).getByRole('textbox'), {
-    target: { value: ' Cover a paused project. ' },
-  });
+  fireEvent.change(box, { target: { value: ' Cover a paused project. ' } });
   fireEvent.click(send);
   expect((await within(dialog).findByRole('alert')).textContent).toContain('No open worker');
   fireEvent.click(send);
+  await waitFor(() => expect(keys()).toHaveLength(2));
+  expect((await within(dialog).findByRole('alert')).textContent).toContain('No answer');
+  // An unchanged message keeps its key; an edited one is another message.
+  fireEvent.change(box, { target: { value: 'Cover two paused projects.' } });
+  fireEvent.click(send);
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  const [first, second, third] = keys();
+  expect([second === first, third === first]).toEqual([true, false]);
   expect(api['workers.message']).toHaveBeenLastCalledWith({
     params: { id: 'dp_RCP-2_working' },
-    body: { text: 'Cover a paused project.', idempotency_key: expect.any(String) },
+    body: { text: 'Cover two paused projects.', idempotency_key: third },
   });
   expect(document.activeElement).toBe(open);
+});
+
+it('keeps the dialog and its text when a reload fails, and when the worker is gone', async () => {
+  await show(data());
+  const { box } = await write('Cover a paused project.');
+  api['workers.list'].mockRejectedValue(new Error('offline'));
+  await act(() => client.refetchQueries());
+  await screen.findByText('offline');
+  expect(box).toHaveProperty('value', 'Cover a paused project.');
+  api['workers.list'].mockResolvedValue(data({ groups: [group([]), noEpic()] }));
+  await act(() => client.refetchQueries());
+  expect(screen.getByRole('dialog').contains(box)).toBe(true);
+  expect(box).toHaveProperty('value', 'Cover a paused project.');
+});
+
+it('shows a refusal that arrives after the dialog was closed', async () => {
+  let refuse = (_error: Error) => {};
+  api['workers.message'].mockReturnValue(new Promise((_, reject) => (refuse = reject)));
+  await show(data());
+  const { dialog, send } = await write('Cover a paused project.');
+  fireEvent.click(send);
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+  expect(screen.queryByRole('dialog')).toBeNull();
+  await act(async () => refuse(new Error('This worker has ended.')));
+  expect(undo.showErrorToast).toHaveBeenCalledWith(new Error('This worker has ended.'));
+});
+
+it('moves focus to the first row that Show all adds', async () => {
+  const ids = Array.from({ length: 25 }, (_, n) => `RCP-${n + 100}`);
+  await show(
+    data({
+      groups: [group(ids.map((item_id) => row({ item_id, title: 'Job' }))), noEpic()],
+      waiting: ids.map((id) => wait(id.replace('-1', '-2'), 'Project held')),
+    }),
+  );
+  expand(/Show the workers of RCP-1/);
+  expand(/Show all 25 workers/);
+  expect(document.activeElement?.textContent).toBe('RCP-120');
+  expand(/Show all 25 waiting/);
+  expect(document.activeElement?.textContent).toBe('RCP-220');
+});
+
+it('cuts a long text, and a button shows all of it', async () => {
+  const text = `Last output ${'word '.repeat(40)}`.trim();
+  await show(data({ groups: [group([row({ last_output: text })]), noEpic()] }));
+  expand(/Show the workers of RCP-1/);
+  const more = screen.getByRole('button', { name: 'Show all of it' });
+  expect(more.getAttribute('aria-expanded')).toBe('false');
+  fireEvent.click(more);
+  expect(screen.getByRole('button', { name: 'Show less' }).getAttribute('aria-expanded')).toBe(
+    'true',
+  );
+});
+
+it('says when the producer is off with its runner, and nothing about one outside Docket', async () => {
+  const outside = producer({
+    item_id: 'RCP-30',
+    state: 'working',
+    machine_id: null,
+    chat_id: null,
+  });
+  await show(
+    data({
+      runner: { state: 'off', last_seen_at: null },
+      groups: [group([]), group([], { epic_id: 'RCP-30', title: 'Other epic', rows: [outside] })],
+    }),
+  );
+  expect(cells('Execution capacity')[2]).toBe('Runner not running');
+  expect(cells('Other epic').slice(1, 3)).toEqual(['Outside DocketClaude', 'Working']);
+});
+
+it('groups the reads after worker events, and reads nothing in a hidden tab', async () => {
+  vi.useFakeTimers();
+  const invalidateQueries = vi.fn(async () => {});
+  const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+  const change = JSON.stringify({ seq: 1, type: 'worker.updated', objects: [], for_you: false });
+  for (let n = 0; n < 12; n++) applyChange({ invalidateQueries }, change);
+  vi.advanceTimersByTime(60_000);
+  expect(invalidateQueries).not.toHaveBeenCalled();
+  hidden.mockReturnValue(false);
+  document.dispatchEvent(new Event('visibilitychange'));
+  for (let n = 0; n < 12; n++) applyChange({ invalidateQueries }, change);
+  vi.advanceTimersByTime(2000);
+  expect(invalidateQueries).toHaveBeenCalledOnce();
+  hidden.mockRestore();
 });
 
 it('keeps an epic readable when nothing runs and no machine is known', async () => {
