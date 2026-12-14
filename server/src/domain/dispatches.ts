@@ -10,6 +10,7 @@ import { suggestedBranch } from './git-naming.js';
 import { parkInfo } from './recovery-model.js';
 import { projectPause } from './project-pause.js';
 import type { RunRow } from './model.js';
+import { boxCreated, boxDeleted, cloudCapReason, cloudMoney, reserveBox } from './worker-cost.js';
 
 const LEASE_MS = 10 * 60_000;
 const IDLE_PROMPT = 'Your turn ended. Finish the run, park it with what you wait for, or continue.';
@@ -48,6 +49,7 @@ type Dispatch = {
   box_observed_at: string | null;
   box_hours: number | null;
   cost_usd: number | null;
+  created_at: string;
 };
 type Machine = {
   id: string;
@@ -290,7 +292,7 @@ export const dispatchesService = {
     return { message_id: id, dispatch_id: target.id, state: 'queued' as const };
   },
   wait(r: ReadContext) {
-    const row = r.db.sqlite
+    const rows = r.db.sqlite
       .prepare(
         `SELECT d.* FROM dispatches d
       JOIN projects p ON p.key = d.project_key AND p.deleted_at IS NULL
@@ -298,9 +300,15 @@ export const dispatchesService = {
       LEFT JOIN items i ON i.id = d.item_id
       LEFT JOIN worker_epic_holds h ON h.item_id = CASE WHEN i.type = 'Epic' THEN i.id ELSE i.epic_id END
       WHERE d.state = 'queued' AND d.requested_by != 'producer' AND COALESCE(s.held,0) = 0 AND COALESCE(h.held,0) = 0
-      ORDER BY d.created_at, d.id LIMIT 1`,
+      ORDER BY d.created_at, d.id`,
       )
-      .get() as Dispatch | undefined;
+      .all() as Dispatch[];
+    const money = cloudMoney(r.db, r.now);
+    const row = rows.find(
+      (candidate) =>
+        !candidate.machine_id ||
+        !cloudCapReason(r.db, r.now, candidate.machine_id, candidate.id, money),
+    );
     return { dispatch: row ? view(row) : null, wait_reason: row ? null : 'No queued dispatch' };
   },
   claim(w: WriteContext, id: string, runner: string, request: string, hostKey: string) {
@@ -348,12 +356,22 @@ export const dispatchesService = {
     const selected = this.machineConfig(read(w), before.machine_id);
     const box = machine(read(w), before.machine_id);
     if (box?.kind === 'box') {
+      const cap = cloudCapReason(w.db, w.now, box.id, id);
+      if (cap) throw new ToolError('conflict', cap);
       const capacity = boxCapacity(w, box);
       if (!capacity.slots || capacity.used >= capacity.slots)
         throw new ToolError(
           'conflict',
           'Box provider is at its slot cap; dispatch remains queued.',
         );
+      reserveBox(
+        w.db,
+        w.now,
+        id,
+        box.id,
+        (JSON.parse(box.config_json) as { provider: string }).provider,
+        box.hourly_price_usd,
+      );
     }
     w.update('dispatches', id, {
       state: 'starting',
@@ -452,9 +470,19 @@ export const dispatchesService = {
       selected?.kind === 'box' &&
       before.box_state === 'deleted'
     ) {
+      const cap = cloudCapReason(w.db, w.now, selected.id, id);
+      if (cap) throw new ToolError('conflict', cap);
       const capacity = boxCapacity(w, selected);
       if (!capacity.slots || capacity.used >= capacity.slots)
         throw new ToolError('conflict', 'Box provider is at its slot cap; wake remains parked.');
+      reserveBox(
+        w.db,
+        w.now,
+        id,
+        selected.id,
+        (JSON.parse(selected.config_json) as { provider: string }).provider,
+        selected.hourly_price_usd,
+      );
     }
     w.update('dispatches', id, {
       state: next,
@@ -582,14 +610,44 @@ export const dispatchesService = {
     const needsGrace = run && ['open', 'needs_input'].includes(run.state);
     const session = w.db.sqlite
       .prepare(
-        'SELECT id FROM worker_sessions WHERE dispatch_id = ? AND ended_at IS NULL ORDER BY started_at DESC LIMIT 1',
+        'SELECT id,usage_json FROM worker_sessions WHERE dispatch_id = ? ORDER BY (ended_at IS NULL) DESC, started_at DESC LIMIT 1',
       )
-      .get(id) as { id: string } | undefined;
+      .get(id) as { id: string; usage_json: string | null } | undefined;
+    const priorUsage =
+      before.end_outcome && session?.usage_json
+        ? (JSON.parse(session.usage_json) as Record<string, unknown>)
+        : {};
+    const previousAgentCost = typeof priorUsage.cost_usd === 'number' ? priorUsage.cost_usd : 0;
+    const agentCost =
+      input.cost_usd ??
+      (typeof input.usage?.cost_usd === 'number' ? input.usage.cost_usd : null) ??
+      (before.end_outcome ? previousAgentCost : null);
+    const usage =
+      input.usage || agentCost !== null || Object.keys(priorUsage).length
+        ? JSON.stringify({
+            ...priorUsage,
+            ...(input.usage ?? {}),
+            ...(agentCost !== null ? { cost_usd: agentCost } : {}),
+          })
+        : null;
     if (session)
       w.update('worker_sessions', session.id, {
         ended_at: endedAt,
         end_reason: input.outcome,
-        usage_json: input.usage ? JSON.stringify(input.usage) : null,
+        usage_json: usage,
+      });
+    else if (usage)
+      w.insert('worker_sessions', {
+        id: newId('ws'),
+        dispatch_id: id,
+        agent: before.agent ?? 'unknown',
+        model: before.model,
+        acp_session_id: null,
+        mcp_session_id: null,
+        started_at: before.created_at,
+        ended_at: endedAt,
+        end_reason: input.outcome,
+        usage_json: usage,
       });
     w.update('dispatches', id, {
       state: needsGrace ? 'ending' : 'ended',
@@ -597,10 +655,9 @@ export const dispatchesService = {
       end_outcome: input.outcome,
       ended_at: needsGrace ? null : endedAt,
       cost_usd:
-        input.cost_usd == null && before.box_hours == null
+        before.cost_usd == null && agentCost == null
           ? null
-          : (input.cost_usd ?? 0) +
-            (before.box_hours ?? 0) * (machine(read(w), before.machine_id)?.hourly_price_usd ?? 0),
+          : (before.cost_usd ?? 0) - previousAgentCost + (agentCost ?? 0),
       lease_until: needsGrace ? before.lease_until : endedAt,
       process_state: needsGrace ? 'exited' : before.process_state,
       state_observed_at: needsGrace ? w.now : before.state_observed_at,
@@ -907,6 +964,19 @@ export const dispatchesService = {
         cleanup_state: 'complete',
       };
     }
+    // A pre-table or damaged dispatch must still accept its provider's deletion report.
+    const openBox = w.db.sqlite
+      .prepare('SELECT id FROM worker_boxes WHERE dispatch_id=? AND ended_at IS NULL')
+      .get(id);
+    if (!openBox)
+      reserveBox(
+        w.db,
+        before.box_observed_at ?? before.created_at,
+        id,
+        selected.id,
+        input.provider,
+        selected.hourly_price_usd,
+      );
     if ((input.event === 'created' || input.event === 'failed') && !before.box_name)
       w.update('dispatches', id, {
         box_name: input.box_name,
@@ -926,16 +996,24 @@ export const dispatchesService = {
         input.box_hours ??
         Math.max(0, Date.parse(observedAt) - Date.parse(before.box_observed_at || observedAt)) /
           3_600_000;
-      const price = selected.hourly_price_usd ?? 0;
+      const reserved = w.db.sqlite
+        .prepare(
+          'SELECT hourly_price_usd AS price FROM worker_boxes WHERE dispatch_id=? AND ended_at IS NULL',
+        )
+        .get(id) as { price: number | null } | undefined;
+      const price = reserved?.price ?? 0;
       w.update('dispatches', id, {
         box_state: 'deleted',
+        box_observed_at: observedAt,
         box_hours: (before.box_hours ?? 0) + hours,
         cost_usd: (before.cost_usd ?? 0) + hours * price,
       });
+      boxDeleted(w.db, id, observedAt, hours);
     } else
       w.update('dispatches', id, {
         box_state: input.event,
       });
+    if (input.event === 'created') boxCreated(w.db, id, observedAt);
     const after = dispatch(read(w), id);
     changed(w, before, after, `Runner reported box ${input.event}`);
     return {

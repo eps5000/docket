@@ -280,7 +280,9 @@ describe('DKT-443 host dispatch API', () => {
 
   it('replays only the same runner claim and tracks only its configured box through end cleanup', async () => {
     server.runtime.db.sqlite
-      .prepare("UPDATE worker_machines SET kind = 'box', config_json = ? WHERE id = 'wm_test'")
+      .prepare(
+        "UPDATE worker_machines SET kind = 'box', hourly_price_usd = 1, weekly_cap_usd = 100, config_json = ? WHERE id = 'wm_test'",
+      )
       .run(
         JSON.stringify({
           provider: 'fake',
@@ -527,7 +529,9 @@ describe('DKT-443 host dispatch API', () => {
 
   it('records a failed box creation for the dispatch-owned name', async () => {
     server.runtime.db.sqlite
-      .prepare("UPDATE worker_machines SET kind='box', config_json=? WHERE id='wm_test'")
+      .prepare(
+        "UPDATE worker_machines SET kind='box', hourly_price_usd=1, weekly_cap_usd=100, config_json=? WHERE id='wm_test'",
+      )
       .run(JSON.stringify({ provider: 'fake' }));
     const token = await claim();
     const failed = await call('POST', '/agent/boxes/events', {

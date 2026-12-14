@@ -1,0 +1,465 @@
+/** DKT-450: cloud money is box time only. Agent usage is display data. */
+import { estimateCost, normalizeWorkspace } from '@docket/shared';
+import type { Db } from '../db/client.js';
+
+export function weekStartUtc(now: string): string {
+  const week = new Date(now);
+  week.setUTCDate(week.getUTCDate() - ((week.getUTCDay() + 6) % 7));
+  week.setUTCHours(0, 0, 0, 0);
+  return week.toISOString();
+}
+
+type BoxRow = {
+  id: string;
+  dispatch_id: string;
+  reserved_at: string;
+  started_at: string | null;
+  ended_at: string | null;
+  hours: number | null;
+  provider: string;
+  hourly_price_usd: number | null;
+};
+
+function boxRows(db: Db, start: string): BoxRow[] {
+  return db.sqlite
+    .prepare(
+      `SELECT id,dispatch_id,reserved_at,started_at,ended_at,hours,provider,hourly_price_usd
+       FROM worker_boxes WHERE ended_at IS NULL
+       UNION ALL
+       SELECT id,dispatch_id,reserved_at,started_at,ended_at,hours,provider,hourly_price_usd
+       FROM worker_boxes WHERE ended_at >= ?`,
+    )
+    .all(start) as BoxRow[];
+}
+
+function boxHours(row: BoxRow, now: string, minimum: boolean): number {
+  const hours = row.ended_at
+    ? (row.hours ?? 0)
+    : Math.max(0, Date.parse(now) - Date.parse(row.started_at ?? row.reserved_at)) / 3_600_000;
+  return minimum ? Math.max(1, hours) : hours;
+}
+
+function boxHoursForDisplay(row: BoxRow, now: string): number {
+  return boxHours(row, now, row.ended_at === null);
+}
+
+export type CloudMoney = {
+  providers: { provider: string; cap: number | null; spent: number; machine_id: string }[];
+  machines: { id: string; provider: string; price: number | null }[];
+  queued: string[];
+  denied: string[];
+  missingPrice: string[];
+};
+
+/** Bounded to boxes still open or deleted this week, across projects and machines. */
+export function cloudMoney(db: Db, now: string): CloudMoney {
+  const start = weekStartUtc(now);
+  const providers = new Map<string, CloudMoney['providers'][number]>();
+  const machines = db.sqlite
+    .prepare(
+      `SELECT id,json_extract(config_json,'$.provider') AS provider,
+    hourly_price_usd AS price,weekly_cap_usd AS cap FROM worker_machines WHERE kind='box'`,
+    )
+    .all() as { id: string; provider: string; price: number | null; cap: number | null }[];
+  for (const machine of machines) {
+    const prior = providers.get(machine.provider);
+    if (prior)
+      prior.cap =
+        prior.cap === null
+          ? machine.cap
+          : machine.cap === null
+            ? prior.cap
+            : Math.min(prior.cap, machine.cap);
+    else
+      providers.set(machine.provider, {
+        provider: machine.provider,
+        cap: machine.cap,
+        spent: 0,
+        machine_id: machine.id,
+      });
+  }
+  for (const row of boxRows(db, start)) {
+    const prior = providers.get(row.provider);
+    if (!prior) continue;
+    prior.spent += boxHours(row, now, true) * (row.hourly_price_usd ?? 0);
+  }
+  const queued = db.sqlite
+    .prepare(
+      `SELECT d.id,d.created_at,json_extract(m.config_json,'$.provider') AS provider,
+        m.hourly_price_usd AS price FROM dispatches d
+       JOIN worker_machines m ON m.id=d.machine_id
+       WHERE d.state='queued' AND m.kind='box'`,
+    )
+    .all() as { id: string; created_at: string; provider: string; price: number | null }[];
+  queued.sort((a, b) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id));
+  const denied: string[] = [];
+  const missingPrice: string[] = [];
+  for (const row of queued) {
+    const provider = providers.get(row.provider);
+    if (!provider) continue;
+    if (provider.cap !== null && row.price === null) {
+      denied.push(row.id);
+      missingPrice.push(row.id);
+    } else if (provider.cap !== null && provider.spent + (row.price ?? 0) > provider.cap + 1e-9)
+      denied.push(row.id);
+    else provider.spent += row.price ?? 0;
+  }
+  return {
+    providers: [...providers.values()],
+    machines: machines.map(({ id, provider, price }) => ({ id, provider, price })),
+    queued: queued.map((row) => row.id),
+    denied,
+    missingPrice,
+  };
+}
+
+export function nextBoxReason(money: CloudMoney, machineId: string, spent?: number): string | null {
+  const machine = money.machines.find((row) => row.id === machineId);
+  if (!machine) return null;
+  const provider = money.providers.find((row) => row.provider === machine.provider);
+  if (!provider || provider.cap === null) return null;
+  if (machine.price === null) return `Set an hourly price for ${provider.provider}`;
+  if ((spent ?? provider.spent) + machine.price > provider.cap + 1e-9)
+    return `Weekly cloud cap reached ($${provider.cap.toFixed(2)})`;
+  return null;
+}
+
+export function cloudCapReason(
+  db: Db,
+  now: string,
+  machineId: string,
+  claiming?: string,
+  snapshot?: CloudMoney,
+): string | null {
+  const money = snapshot ?? cloudMoney(db, now);
+  if (claiming && money.queued.includes(claiming)) {
+    if (!money.denied.includes(claiming)) return null;
+    const machine = money.machines.find((row) => row.id === machineId);
+    if (!machine) return null;
+    const provider = money.providers.find((row) => row.provider === machine.provider);
+    if (!provider || provider.cap === null) return null;
+    return money.missingPrice.includes(claiming)
+      ? `Set an hourly price for ${provider.provider}`
+      : `Weekly cloud cap reached ($${provider.cap.toFixed(2)})`;
+  }
+  return nextBoxReason(money, machineId);
+}
+
+/** Called inside the claim or wake transaction, after cap and slot admission. */
+export function reserveBox(
+  db: Db,
+  now: string,
+  dispatchId: string,
+  machineId: string,
+  provider: string,
+  price: number | null,
+): void {
+  const next = db.sqlite
+    .prepare('SELECT coalesce(max(generation),0)+1 AS n FROM worker_boxes WHERE dispatch_id=?')
+    .get(dispatchId) as { n: number };
+  db.sqlite
+    .prepare(
+      `INSERT INTO worker_boxes
+       (id,dispatch_id,generation,provider,machine_id,hourly_price_usd,reserved_at,created_at,updated_at)
+       VALUES (?,?,?,?,?,?,?,?,?)`,
+    )
+    .run(
+      `wb_${dispatchId}_${next.n}`,
+      dispatchId,
+      next.n,
+      provider,
+      machineId,
+      price,
+      now,
+      now,
+      now,
+    );
+}
+
+export function boxCreated(db: Db, dispatchId: string, at: string): void {
+  const result = db.sqlite
+    .prepare(
+      `UPDATE worker_boxes SET started_at=coalesce(started_at,?),updated_at=?,version=version+1
+       WHERE dispatch_id=? AND ended_at IS NULL`,
+    )
+    .run(at, at, dispatchId);
+  if (result.changes !== 1) throw new Error('Missing reserved box row');
+}
+
+export function boxDeleted(db: Db, dispatchId: string, at: string, hours: number): void {
+  const result = db.sqlite
+    .prepare(
+      `UPDATE worker_boxes SET ended_at=?,hours=?,updated_at=?,version=version+1
+       WHERE dispatch_id=? AND ended_at IS NULL`,
+    )
+    .run(at, hours, at, dispatchId);
+  if (result.changes !== 1) throw new Error('Missing reserved box row');
+}
+
+type WorkerRow = {
+  id: string;
+  item_id: string;
+  machine_id: string | null;
+  created_at: string;
+  ended_at: string | null;
+  state: string;
+  box_name: string | null;
+  box_state: string | null;
+  box_observed_at: string | null;
+  box_hours: number | null;
+  cost_usd: number | null;
+  price: number | null;
+  provider: string | null;
+  workspace: string | null;
+};
+type SessionRow = {
+  id: string;
+  dispatch_id: string;
+  acp_session_id: string | null;
+  mcp_session_id: string | null;
+  started_at: string;
+  ended_at: string | null;
+  model: string | null;
+  usage_json: string | null;
+};
+type TurnRow = {
+  key: string;
+  item_id: string;
+  session_id: string;
+  workspace: string;
+  at: string;
+  model: string | null;
+  fresh_input: number;
+  cached_input: number;
+  cache_write: number;
+  cache_write_1h: number;
+  output: number;
+};
+export type WorkerCost = {
+  box_hours: number | null;
+  box_cost_usd: number | null;
+  agent_tokens: number | null;
+  agent_cost_usd: number | null;
+  cost_usd: number | null;
+  week_cost_usd: number;
+};
+
+function reported(usageJson: string | null): { tokens: number | null; cost: number | null } {
+  if (!usageJson) return { tokens: null, cost: null };
+  try {
+    const u = JSON.parse(usageJson) as Record<string, unknown>;
+    const input = typeof u.input_tokens === 'number' ? u.input_tokens : null;
+    const output = typeof u.output_tokens === 'number' ? u.output_tokens : null;
+    return {
+      tokens:
+        input !== null || output !== null
+          ? (input ?? 0) + (output ?? 0)
+          : typeof u.total_tokens === 'number'
+            ? u.total_tokens
+            : null,
+      cost: typeof u.cost_usd === 'number' ? u.cost_usd : null,
+    };
+  } catch {
+    return { tokens: null, cost: null };
+  }
+}
+
+/** One row per dispatch. A collector turn belongs to at most one worker session. */
+export function workerCosts(db: Db, now: string): Map<string, WorkerCost> {
+  const start = weekStartUtc(now);
+  const cloud = cloudMoney(db, now);
+  const allowedQueued = new Set(cloud.queued.filter((id) => !cloud.denied.includes(id)));
+  const rows = db.sqlite
+    .prepare(
+      `SELECT d.id,d.item_id,d.machine_id,d.created_at,d.ended_at,d.state,
+    d.box_name,d.box_state,d.box_observed_at,d.box_hours,d.cost_usd,
+    m.hourly_price_usd AS price,json_extract(m.config_json,'$.provider') AS provider,
+    json_extract(r.workspace,'$.path') AS workspace
+    FROM dispatches d LEFT JOIN worker_machines m ON m.id=d.machine_id
+    LEFT JOIN runs r ON r.id=d.run_id
+    WHERE d.created_at >= ? OR d.ended_at >= ? OR d.state NOT IN ('ended','lost')
+       OR EXISTS (SELECT 1 FROM worker_boxes b WHERE b.dispatch_id=d.id
+                  AND (b.ended_at IS NULL OR b.ended_at >= ?))
+    ORDER BY d.created_at,d.id`,
+    )
+    .all(start, start, start) as WorkerRow[];
+  if (!rows.length) return new Map();
+  const oldest = rows[0]!.created_at;
+  const sessions = db.sqlite
+    .prepare(
+      'SELECT id,dispatch_id,acp_session_id,mcp_session_id,started_at,ended_at,model,usage_json FROM worker_sessions WHERE started_at >= ?',
+    )
+    .all(oldest) as SessionRow[];
+  const turns = db.sqlite
+    .prepare(
+      `SELECT key,item_id,session_id,workspace,at,model,fresh_input,cached_input,cache_write,
+    cache_write_1h,output FROM usage_turns WHERE link='ticket' AND item_id IS NOT NULL AND at >= ?`,
+    )
+    .all(oldest) as TurnRow[];
+  const turnsByItem = new Map<string, TurnRow[]>();
+  for (const turn of turns) {
+    const list = turnsByItem.get(turn.item_id) ?? [];
+    list.push(turn);
+    turnsByItem.set(turn.item_id, list);
+  }
+  const result = new Map<string, WorkerCost>();
+  const sessionByDispatch = new Map<string, SessionRow[]>();
+  const claimedTurns = new Set<string>();
+  const knownSessions = new Set<string>();
+  for (const row of db.sqlite
+    .prepare('SELECT acp_session_id,mcp_session_id FROM worker_sessions')
+    .all() as { acp_session_id: string | null; mcp_session_id: string | null }[]) {
+    if (row.acp_session_id) knownSessions.add(row.acp_session_id);
+    if (row.mcp_session_id) knownSessions.add(row.mcp_session_id);
+  }
+  for (const session of sessions) {
+    const list = sessionByDispatch.get(session.dispatch_id) ?? [];
+    list.push(session);
+    sessionByDispatch.set(session.dispatch_id, list);
+  }
+  for (const row of rows) {
+    const itemTurns = turnsByItem.get(row.item_id) ?? [];
+    const workspace = row.workspace ? normalizeWorkspace(row.workspace) : null;
+    const ownBoxes = db.sqlite
+      .prepare(
+        `SELECT id,dispatch_id,reserved_at,started_at,ended_at,hours,provider,hourly_price_usd
+         FROM worker_boxes WHERE dispatch_id=? ORDER BY generation`,
+      )
+      .all(row.id) as BoxRow[];
+    const queuedPrice = allowedQueued.has(row.id) ? (row.price ?? 0) : 0;
+    const lifetimeHours = ownBoxes.reduce((sum, box) => sum + boxHoursForDisplay(box, now), 0);
+    const savedBoxCost = ownBoxes.reduce(
+      (sum, box) => sum + boxHoursForDisplay(box, now) * (box.hourly_price_usd ?? 0),
+      0,
+    );
+    const weeklyBoxCost = ownBoxes.reduce(
+      (sum, box) =>
+        sum +
+        (box.ended_at === null || box.ended_at >= start
+          ? boxHours(box, now, true) * (box.hourly_price_usd ?? 0)
+          : 0),
+      queuedPrice,
+    );
+    const hasBoxCost = ownBoxes.length > 0 || allowedQueued.has(row.id);
+    const hours = hasBoxCost ? lifetimeHours + (allowedQueued.has(row.id) ? 1 : 0) : null;
+    const boxCost = hasBoxCost ? savedBoxCost + queuedPrice : null;
+    let tokens = 0;
+    let agentCost = 0;
+    let weeklyAgentCost = 0;
+    let hasTokens = false;
+    let hasCost = false;
+    const ownSessions = sessionByDispatch.get(row.id) ?? [];
+    const sessionGroups = new Map<string, SessionRow[]>();
+    for (const session of ownSessions) {
+      const key = session.acp_session_id ? `acp:${session.acp_session_id}` : `row:${session.id}`;
+      const group = sessionGroups.get(key) ?? [];
+      group.push(session);
+      sessionGroups.set(key, group);
+    }
+    for (const group of sessionGroups.values()) {
+      const reports = group.map((session) => reported(session.usage_json));
+      const report = {
+        tokens: reports.findLast((value) => value.tokens !== null)?.tokens ?? null,
+        cost: reports.findLast((value) => value.cost !== null)?.cost ?? null,
+      };
+      const matched = itemTurns.filter(
+        (turn) =>
+          turn.item_id === row.item_id &&
+          !claimedTurns.has(turn.key) &&
+          group.some(
+            (session) =>
+              (session.acp_session_id && turn.session_id === session.acp_session_id) ||
+              (session.mcp_session_id && turn.session_id === session.mcp_session_id) ||
+              (workspace &&
+                turn.workspace === workspace &&
+                !knownSessions.has(turn.session_id) &&
+                turn.at >= session.started_at &&
+                (!session.ended_at || turn.at <= session.ended_at)),
+          ),
+      );
+      for (const turn of matched) {
+        claimedTurns.add(turn.key);
+      }
+      const collectorTokens = matched.reduce(
+        (sum, turn) => sum + turn.fresh_input + turn.cached_input + turn.cache_write + turn.output,
+        0,
+      );
+      const collectorCosts = matched.map((turn) => estimateCost(turn.model, turn).usd);
+      const collectorCost = collectorCosts.reduce<number>((sum, cost) => sum + (cost ?? 0), 0);
+      if (report.tokens !== null || matched.length) {
+        tokens += report.tokens ?? collectorTokens;
+        hasTokens = true;
+      }
+      if (report.cost !== null || collectorCosts.some((cost) => cost !== null)) {
+        agentCost += report.cost ?? collectorCost;
+        const ending = group.reduce(
+          (latest, session) =>
+            (session.ended_at ?? session.started_at) > latest
+              ? (session.ended_at ?? session.started_at)
+              : latest,
+          '',
+        );
+        weeklyAgentCost +=
+          report.cost !== null
+            ? ending >= start
+              ? report.cost
+              : 0
+            : matched.reduce(
+                (sum, turn, index) => sum + (turn.at >= start ? (collectorCosts[index] ?? 0) : 0),
+                0,
+              );
+        hasCost = true;
+      }
+    }
+    const unmatched = itemTurns.filter(
+      (turn) =>
+        turn.item_id === row.item_id &&
+        !claimedTurns.has(turn.key) &&
+        !knownSessions.has(turn.session_id) &&
+        workspace !== null &&
+        turn.workspace === workspace &&
+        turn.at >= row.created_at &&
+        (!row.ended_at || turn.at <= row.ended_at),
+    );
+    let unmatchedHasCost = false;
+    for (const turn of unmatched) {
+      claimedTurns.add(turn.key);
+      tokens += turn.fresh_input + turn.cached_input + turn.cache_write + turn.output;
+      const cost = estimateCost(turn.model, turn).usd;
+      if (cost !== null) {
+        agentCost += cost;
+        if (turn.at >= start) weeklyAgentCost += cost;
+        unmatchedHasCost = true;
+      }
+    }
+    if (unmatched.length) {
+      hasTokens = true;
+      hasCost ||= unmatchedHasCost;
+    }
+    // A host end can report cost without first binding a session.
+    if (!hasCost && row.cost_usd !== null) {
+      const inferred = Math.max(
+        0,
+        row.cost_usd -
+          ownBoxes.reduce(
+            (sum, box) => sum + (box.ended_at ? (box.hours ?? 0) * (box.hourly_price_usd ?? 0) : 0),
+            0,
+          ),
+      );
+      if (inferred > 1e-9) {
+        agentCost = inferred;
+        if ((row.ended_at ?? now) >= start) weeklyAgentCost = inferred;
+        hasCost = true;
+      }
+    }
+    result.set(row.id, {
+      box_hours: hours,
+      box_cost_usd: boxCost,
+      agent_tokens: hasTokens ? tokens : null,
+      agent_cost_usd: hasCost ? agentCost : null,
+      cost_usd: boxCost === null && !hasCost ? null : (boxCost ?? 0) + agentCost,
+      week_cost_usd: weeklyBoxCost + weeklyAgentCost,
+    });
+  }
+  return result;
+}

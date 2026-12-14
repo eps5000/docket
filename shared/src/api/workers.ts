@@ -143,6 +143,9 @@ export const workersRoutes = {
                 last_write_at: z.string().nullable(),
                 restarts: z.number().int().nonnegative(),
                 box_hours: z.number().nullable(),
+                box_cost_usd: z.number().nullable(),
+                agent_tokens: z.number().nullable(),
+                agent_cost_usd: z.number().nullable(),
                 cost_usd: z.number().nullable(),
               }),
             ),
@@ -158,7 +161,9 @@ export const workersRoutes = {
           }),
         ),
         week_cost_usd: z.number(),
-        weekly_provider_costs: z.array(z.object({ machine_id: machineId, cost_usd: z.number() })),
+        weekly_provider_costs: z.array(
+          z.object({ machine_id: machineId, provider: z.string(), cost_usd: z.number() }),
+        ),
         runner: z.object({
           state: z.enum(['working', 'off']),
           last_seen_at: z.string().nullable(),
