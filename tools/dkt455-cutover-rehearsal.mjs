@@ -2,7 +2,7 @@
 // DKT-455: run only inside an offline disposable container with a database copy.
 import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
-import { realpathSync, statSync } from 'node:fs';
+import { readFileSync, realpathSync, statSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -432,6 +432,7 @@ export async function rehearse(file, project, asOf, deps) {
   }
 }
 async function main() {
+  const started = process.hrtime.bigint();
   const [path, project, asOf] = process.argv.slice(2);
   if (
     process.env.DKT455_REHEARSAL_CONTAINER !== '1' ||
@@ -478,9 +479,22 @@ async function main() {
     process.stdout.write(
       JSON.stringify({ rule: 'local_machine_bootstrap', ...result.local_machine_bootstrap }) + '\n',
     );
+  let peakMemoryBytes = process.resourceUsage().maxRSS * 1024;
+  try {
+    peakMemoryBytes = Number(readFileSync('/sys/fs/cgroup/memory.peak', 'utf8').trim());
+  } catch {
+    /* cgroup v1 uses the process peak instead. */
+  }
   process.stdout.write(
-    JSON.stringify({ status: result.status, rules: result.rules, counts: result.counts ?? {} }) +
-      '\n',
+    JSON.stringify({
+      status: result.status,
+      rules: result.rules,
+      counts: {
+        ...result.counts,
+        peak_memory_bytes: peakMemoryBytes,
+        elapsed_ms: Number((process.hrtime.bigint() - started) / 1_000_000n),
+      },
+    }) + '\n',
   );
   if (result.status !== 'pass') process.exitCode = 1;
 }
