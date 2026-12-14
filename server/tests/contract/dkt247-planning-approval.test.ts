@@ -510,7 +510,7 @@ describe('DKT-289 planning verification exit', () => {
     expect(facts(id).verifier_pass_current).toBe(true);
   });
 
-  it('invalidates the pass for an ordinary owner question after approval', async () => {
+  it('keeps the pass for an ordinary owner question after approval', async () => {
     const { id, runId, owner } = await verifiedPlanningEpic();
     expect(facts(id).verifier_pass_current).toBe(true);
     expectOk(await h.call('get_item', { id, run_id: runId }));
@@ -539,10 +539,10 @@ describe('DKT-289 planning verification exit', () => {
         })
       ).status,
     ).toBe(200);
-    expect(facts(id).verifier_pass_current).toBe(false);
+    expect(facts(id).verifier_pass_current).toBe(true);
     expect(
       evaluate(h.server.runtime.db, id, h.server.runtime.clock().toISOString()).substatus,
-    ).toBe('verify');
+    ).toBe('approved');
   });
 
   it('keeps a pass stale when a covered ticket changes', async () => {
