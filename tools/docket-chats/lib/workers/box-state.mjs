@@ -334,8 +334,7 @@ function applyAnswer(r, e, now) {
     if (s.kind === 'tell' && s.fact === r.notice.fact) r.notice.accepted = true;
   }
   if (!done) {
-    setPause(r, s.row, s.kind, now + MIN);
-    if (DOCKET_KINDS.has(s.kind)) setPause(r, 'docket', s.kind, now + MIN);
+    setPause(r, DOCKET_KINDS.has(s.kind) ? 'docket' : s.row, s.kind, now + MIN);
   }
   if (e.over) runOver(r, e.finished);
   if (done && REPORT_KINDS.has(s.kind)) delete r.owed[s.kind];
@@ -461,6 +460,7 @@ function applyAnswer(r, e, now) {
         r.launches = 0;
         r.prepares = 0;
         r.notice = { fact: null, accepted: false };
+        r.tellRefusals = {};
         r.runBound = e.run === 'open';
         r.acceptedState = 'working';
       }
@@ -488,7 +488,6 @@ function applyAnswer(r, e, now) {
       if (!done) {
         r.tellRefusals[s.fact] = Math.min(3, (r.tellRefusals[s.fact] ?? 0) + 1);
         if (r.tellRefusals[s.fact] >= 3) {
-          setPause(r, s.row, 'tell', now + 10 * MIN);
           setPause(r, 'docket', 'tell', now + 10 * MIN);
         }
       }
@@ -764,8 +763,6 @@ export function decideBox(record, event, now) {
       r.launch = launched.action.key;
       if (r.run === 'none') r.run = 'maybe';
       r.launches++;
-      r.notice = { fact: null, accepted: false };
-      r.tellRefusals = {};
       r.stopTried = false;
       r.lastContact = now;
       r.finish = { launchId: null, stopped: false, clean: false, tries: 0 };
