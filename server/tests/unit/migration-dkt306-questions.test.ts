@@ -57,14 +57,23 @@ function question(db: Db, id: string, item: string, more: Record<string, unknown
   );
 }
 
-const relay = (db: Db, id: string, questionId: string, coordinator: string, at = TS) =>
+const LATER = '2026-12-02T00:00:00.000Z';
+
+const relay = (
+  db: Db,
+  id: string,
+  questionId: string,
+  coordinator: string,
+  { at = TS, state = 'pending' }: { at?: string; state?: string } = {},
+) =>
   run(
     db,
     `INSERT INTO question_relays (id, question_id, coordinator, state, attempt_count, version, created_at, updated_at)
-     VALUES (?, ?, ?, 'pending', 0, 1, ?, ?)`,
+     VALUES (?, ?, ?, ?, 0, 1, ?, ?)`,
     id,
     questionId,
     coordinator,
+    state,
     at,
     at,
   );
@@ -117,7 +126,7 @@ describe('migration dkt306_questions', () => {
     });
     question(db, 'q_gone', 'RCP-4', { withdrawn_at: TS, withdrawn_by: 'owner' });
     relay(db, 'qrl_old', 'q_relayed', 'first-coordinator');
-    relay(db, 'qrl_new', 'q_relayed', 'second-coordinator', '2026-12-02T00:00:00.000Z');
+    relay(db, 'qrl_new', 'q_relayed', 'second-coordinator', { at: LATER });
     run(
       db,
       `INSERT INTO packets (id, item_id, round, content_hash, created_by, state, version, created_at, updated_at)
@@ -159,6 +168,65 @@ describe('migration dkt306_questions', () => {
       .prepare('SELECT id FROM questions WHERE answered_at IS NULL AND withdrawn_at IS NULL')
       .all();
     expect(open).toEqual([{ id: 'q_open' }]);
+  });
+
+  it.each<[string, 'answered' | 'open' | 'withdrawn', [string, string, string][], string | null]>([
+    ['no relay', 'answered', [], null],
+    ['a pending one', 'answered', [['qrl_a', 'pending', TS]], 'qrl_a'],
+    ['an acknowledged one', 'answered', [['qrl_a', 'acknowledged', TS]], 'qrl_a'],
+    ['only a withdrawn one', 'answered', [['qrl_a', 'withdrawn', TS]], null],
+    [
+      'a withdrawn one newer than the acknowledged one',
+      'answered',
+      [
+        ['qrl_a', 'acknowledged', TS],
+        ['qrl_b', 'withdrawn', LATER],
+      ],
+      'qrl_a',
+    ],
+    [
+      'a withdrawn one newer than the pending one',
+      'answered',
+      [
+        ['qrl_a', 'pending', TS],
+        ['qrl_b', 'withdrawn', LATER],
+      ],
+      'qrl_a',
+    ],
+    [
+      'two that count: the newest',
+      'answered',
+      [
+        ['qrl_b', 'acknowledged', TS],
+        ['qrl_a', 'pending', LATER],
+      ],
+      'qrl_a',
+    ],
+    ['a pending one left over without an answer', 'open', [['qrl_a', 'pending', TS]], null],
+    [
+      'an acknowledged one left over without an answer',
+      'open',
+      [['qrl_a', 'acknowledged', TS]],
+      null,
+    ],
+    [
+      'one left over on a question withdrawn unanswered',
+      'withdrawn',
+      [['qrl_a', 'pending', TS]],
+      null,
+    ],
+  ])('names the relay of the current answer: %s', (_name, state, relays, named) => {
+    insertItem(db, { id: 'RCP-5' });
+    question(db, 'q_case', 'RCP-5', {
+      ...(state === 'answered' ? { answer: 'Grams.', answered_at: TS } : {}),
+      ...(state === 'withdrawn' ? { withdrawn_at: TS, withdrawn_by: 'owner' } : {}),
+    });
+    for (const [id, relayState, at] of relays)
+      relay(db, id, 'q_case', `coordinator-${id}`, { at, state: relayState });
+    migrateDb(db);
+    expect(db.sqlite.prepare("SELECT relay_id FROM questions WHERE id = 'q_case'").get()).toEqual({
+      relay_id: named,
+    });
   });
 
   it('lets an item have several open questions and an answer a second relay', () => {

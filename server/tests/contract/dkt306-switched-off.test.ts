@@ -305,6 +305,29 @@ describe('kept up to date before the switch', () => {
     expect(stored()).toMatchObject({ answer: null, relay_id: null });
   });
 
+  it.each(['pending', 'acknowledged', 'withdrawn'])(
+    'a %s relay left over from before is never the relay of a new answer',
+    (state) => {
+      const at = d.clock.now().toISOString();
+      d.sql
+        .prepare(
+          `INSERT INTO question_relays (id, question_id, coordinator, state, attempt_count, version, created_at, updated_at)
+           VALUES ('qrl_left_over', ?, 'codex', ?, 0, 1, ?, ?)`,
+        )
+        .run(questionId, state, at, at);
+      const first = answer('Grams.');
+      const relay = relays().find((id) => id !== 'qrl_left_over');
+      expect(relay).toBeDefined();
+      expect(stored().relay_id).toBe(relay);
+      undoMutation(d.server.runtime.write, first);
+      expect(stored()).toMatchObject({ answer: null, relay_id: null });
+
+      d.sql.prepare('UPDATE runs SET orchestrator = NULL WHERE id = ?').run(lead.run_id);
+      answer('Ounces.');
+      expect(stored()).toMatchObject({ answer: 'Ounces.', relay_id: null });
+    },
+  );
+
   it('an answer without a relay has no relay_id', () => {
     d.sql.prepare('UPDATE runs SET orchestrator = NULL WHERE id = ?').run(lead.run_id);
     answer('Grams.');
