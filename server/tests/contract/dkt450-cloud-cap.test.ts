@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { insertItem, insertProject } from '../helpers.js';
 import { createTestServer, type TestServer } from '../integration/harness.js';
-import { readWorkers, runDispatcherPass } from '../../src/domain/dispatcher.js';
+import { runDispatcherPass } from '../../src/domain/dispatcher.js';
 
 const capability = 'host_test_capability_1234567890123456';
 let s: TestServer;
@@ -71,7 +71,13 @@ async function post(path: string, body: Record<string, unknown>, lease?: string)
     },
     body: JSON.stringify({ idempotency_key: `cap-${++requestNo}`, ...body }),
   });
-  return { status: response.status, body: (await response.json()) as Record<string, any> };
+  return {
+    status: response.status,
+    body: (await response.json()) as {
+      lease_token?: string;
+      error?: { message: string };
+    },
+  };
 }
 
 beforeEach(() => {
@@ -109,7 +115,7 @@ describe('DKT-450 weekly cloud money cap', () => {
       post('/agent/dispatches/dp_b/claim', { runner_id: 'runner-b' }),
     ]);
     expect(attempts.map((a) => a.status).sort()).toEqual([200, 409]);
-    expect(attempts.find((a) => a.status === 409)?.body.error.message).toBe(
+    expect(attempts.find((a) => a.status === 409)?.body.error?.message).toBe(
       'Weekly cloud cap reached ($1.00)',
     );
     expect(
@@ -145,14 +151,23 @@ describe('DKT-450 weekly cloud money cap', () => {
       headers: { 'x-docket-host-capability': capability },
     });
     expect(await next.json()).toMatchObject({ dispatch: { id: 'dp_local' } });
+    const workers = (await s.request('/api/workers').then((r) => r.json())) as {
+      waiting: { item_id: string; reason: string }[];
+    };
+    expect(workers.waiting).toContainEqual(
+      expect.objectContaining({
+        item_id: 'RCP-3',
+        reason: 'Weekly cloud cap reached ($1.00)',
+      }),
+    );
+    expect((await post('/agent/dispatches/dp_wait/claim', { runner_id: 'runner' })).status).toBe(
+      409,
+    );
+    s.clock.current = new Date('2026-12-13T23:59:59.000Z');
     expect((await post('/agent/dispatches/dp_wait/claim', { runner_id: 'runner' })).status).toBe(
       409,
     );
     s.clock.current = new Date('2026-12-14T00:00:00.000Z');
-    expect((await post('/agent/dispatches/dp_wait/claim', { runner_id: 'runner' })).status).toBe(
-      409,
-    );
-    s.clock.current = new Date('2026-12-15T00:00:00.000Z');
     expect((await post('/agent/dispatches/dp_wait/claim', { runner_id: 'runner' })).status).toBe(
       200,
     );
@@ -166,6 +181,180 @@ describe('DKT-450 weekly cloud money cap', () => {
     expect((await post('/agent/dispatches/dp_raise/claim', { runner_id: 'runner' })).status).toBe(
       200,
     );
+  });
+
+  it('queues a waiting cloud ticket by itself on the next pass after the week turns or cap rises', () => {
+    box('wm_box');
+    sql()
+      .prepare(
+        "INSERT INTO worker_machines (id,name,kind,config_json,slots,sort,state) VALUES ('wm_local','This PC','local','{}',10,0,'not_working')",
+      )
+      .run();
+    sql()
+      .prepare(
+        "INSERT INTO runs (id,item_id,client,label,is_lead,state,last_signal_at,last_signal_kind,created_at,updated_at) VALUES ('run_epic','RCP-1','codex','producer',1,'open',?,'session',?,?)",
+      )
+      .run(now(), now(), now());
+    ticket('RCP-2');
+    ticket('RCP-3');
+    dispatch('dp_spent', 'RCP-2', 'wm_box', 'ended', {
+      box_state: 'deleted',
+      box_hours: 4,
+      cost_usd: 1,
+    });
+    sql().prepare("UPDATE items SET status='done' WHERE id='RCP-2'").run();
+    expect(pass().waits).toContainEqual(
+      expect.objectContaining({ item_id: 'RCP-3', reason: 'Weekly cloud cap reached ($1.00)' }),
+    );
+    expect(
+      sql().prepare("SELECT count(*) AS n FROM dispatches WHERE item_id='RCP-3'").get(),
+    ).toEqual({ n: 0 });
+    s.clock.current = new Date('2026-12-14T00:00:00.000Z');
+    expect(pass().starts).toContainEqual(
+      expect.objectContaining({ item_id: 'RCP-3', machine_id: 'wm_box' }),
+    );
+    ticket('RCP-4');
+    sql().prepare("UPDATE worker_machines SET weekly_cap_usd=0.25 WHERE id='wm_box'").run();
+    expect(pass().waits).toContainEqual(
+      expect.objectContaining({ item_id: 'RCP-4', reason: 'Weekly cloud cap reached ($0.25)' }),
+    );
+    sql().prepare("UPDATE worker_machines SET weekly_cap_usd=0.50 WHERE id='wm_box'").run();
+    expect(pass().starts).toContainEqual(
+      expect.objectContaining({ item_id: 'RCP-4', machine_id: 'wm_box' }),
+    );
+  });
+
+  it('does not let a cap-blocked queued box occupy a worker slot ahead of local work', () => {
+    box('wm_box');
+    sql().prepare("UPDATE worker_settings SET total_workers=1 WHERE project_key='RCP'").run();
+    sql()
+      .prepare(
+        "INSERT INTO worker_machines (id,name,kind,config_json,slots,sort,state) VALUES ('wm_local','This PC','local','{}',1,0,'ready')",
+      )
+      .run();
+    sql()
+      .prepare(
+        "INSERT INTO runs (id,item_id,client,label,is_lead,state,last_signal_at,last_signal_kind,created_at,updated_at) VALUES ('run_epic','RCP-1','codex','producer',1,'open',?,'session',?,?)",
+      )
+      .run(now(), now(), now());
+    ticket('RCP-2');
+    ticket('RCP-3');
+    ticket('RCP-4');
+    dispatch('dp_spent', 'RCP-2', 'wm_box', 'ended', {
+      box_state: 'deleted',
+      box_hours: 4,
+      cost_usd: 1,
+    });
+    sql().prepare("UPDATE items SET status='done' WHERE id='RCP-2'").run();
+    dispatch('dp_blocked', 'RCP-3', 'wm_box');
+    expect(pass().starts).toContainEqual(
+      expect.objectContaining({ item_id: 'RCP-4', machine_id: 'wm_local' }),
+    );
+  });
+
+  it('checks a parked deleted-box wake in its transaction while SSH starts pass freely', async () => {
+    box('wm_box');
+    sql()
+      .prepare(
+        "INSERT INTO worker_machines (id,name,kind,config_json,slots,sort) VALUES ('wm_ssh','SSH','ssh','{}',10,1)",
+      )
+      .run();
+    ticket('RCP-2');
+    ticket('RCP-3');
+    ticket('RCP-4');
+    dispatch('dp_spent', 'RCP-2', 'wm_box', 'ended', {
+      box_state: 'deleted',
+      box_hours: 3,
+      cost_usd: 0.75,
+    });
+    dispatch('dp_wake', 'RCP-3', 'wm_box');
+    const claim = await post('/agent/dispatches/dp_wake/claim', { runner_id: 'runner' });
+    expect(claim.status).toBe(200);
+    const lease = claim.body.lease_token as string;
+    expect((await post('/agent/dispatches/dp_wake/state', { state: 'parked' }, lease)).status).toBe(
+      200,
+    );
+    expect(
+      (
+        await post('/agent/boxes/events', {
+          dispatch_id: 'dp_wake',
+          lease_token: lease,
+          box_name: 'docket-dp--wake',
+          provider: 'fake',
+          event: 'deleted',
+          box_hours: 0.25,
+        })
+      ).status,
+    ).toBe(200);
+    expect(
+      (await post('/agent/dispatches/dp_wake/state', { state: 'starting' }, lease)).status,
+    ).toBe(409);
+    dispatch('dp_ssh', 'RCP-4', 'wm_ssh');
+    expect((await post('/agent/dispatches/dp_ssh/claim', { runner_id: 'runner' })).status).toBe(
+      200,
+    );
+    sql().prepare("UPDATE worker_machines SET weekly_cap_usd=1.25 WHERE id='wm_box'").run();
+    expect(
+      (await post('/agent/dispatches/dp_wake/state', { state: 'starting' }, lease)).status,
+    ).toBe(200);
+  });
+
+  it('serializes two deleted-box wakes against the last cap slot', async () => {
+    box('wm_box', 2);
+    ticket('RCP-2');
+    ticket('RCP-3');
+    dispatch('dp_a', 'RCP-2', 'wm_box');
+    dispatch('dp_b', 'RCP-3', 'wm_box');
+    const a = await post('/agent/dispatches/dp_a/claim', { runner_id: 'runner-a' });
+    const b = await post('/agent/dispatches/dp_b/claim', { runner_id: 'runner-b' });
+    const aLease = a.body.lease_token as string;
+    const bLease = b.body.lease_token as string;
+    for (const [id, lease] of [
+      ['dp_a', aLease],
+      ['dp_b', bLease],
+    ] as const) {
+      expect((await post(`/agent/dispatches/${id}/state`, { state: 'parked' }, lease)).status).toBe(
+        200,
+      );
+      expect(
+        (
+          await post('/agent/boxes/events', {
+            dispatch_id: id,
+            lease_token: lease,
+            box_name: `docket-${id.replaceAll('_', '--')}`,
+            provider: 'fake',
+            event: 'deleted',
+            box_hours: 0,
+          })
+        ).status,
+      ).toBe(200);
+    }
+    sql().prepare("UPDATE worker_machines SET weekly_cap_usd=0.25 WHERE id='wm_box'").run();
+    const wakes = await Promise.all([
+      post('/agent/dispatches/dp_a/state', { state: 'starting' }, aLease),
+      post('/agent/dispatches/dp_b/state', { state: 'starting' }, bLease),
+    ]);
+    expect(wakes.map((wake) => wake.status).sort()).toEqual([200, 409]);
+    expect(
+      sql().prepare("SELECT count(*) AS n FROM dispatches WHERE state='starting'").get(),
+    ).toEqual({ n: 1 });
+  });
+
+  it('shares the lowest provider cap across machines and projects', async () => {
+    box('wm_box', 1);
+    box('wm_other', 0.75);
+    insertProject(s.runtime.db, 'DKT');
+    insertItem(s.runtime.db, { id: 'DKT-1', status: 'ready' });
+    ticket('RCP-2');
+    dispatch('dp_prior', 'DKT-1', 'wm_other', 'ended', {
+      box_state: 'deleted',
+      box_hours: 3,
+      cost_usd: 0.75,
+    });
+    dispatch('dp_next', 'RCP-2', 'wm_box');
+    const denied = await post('/agent/dispatches/dp_next/claim', { runner_id: 'runner' });
+    expect(denied.status).toBe(409);
+    expect(denied.body.error?.message).toBe('Weekly cloud cap reached ($0.75)');
   });
 
   it('counts box hours on deleted reports before and after end, once per report', async () => {
@@ -189,7 +378,12 @@ describe('DKT-450 weekly cloud money cap', () => {
       (
         await post(
           '/agent/dispatches/dp_cost/end',
-          { outcome: 'ended', reason: 'Done', cost_usd: 3 },
+          {
+            outcome: 'ended',
+            reason: 'Done',
+            cost_usd: 3,
+            usage: { input_tokens: 10, output_tokens: 5, cost_usd: 3 },
+          },
           lease,
         )
       ).status,
@@ -197,6 +391,43 @@ describe('DKT-450 weekly cloud money cap', () => {
     expect(
       sql().prepare("SELECT box_hours,cost_usd FROM dispatches WHERE id='dp_cost'").get(),
     ).toMatchObject({ box_hours: 2, cost_usd: 3.5 });
+    expect(
+      (
+        (await s.request('/api/workers').then((r) => r.json())) as {
+          groups: { rows: { dispatch_id: string | null; agent_tokens: number | null }[] }[];
+        }
+      ).groups
+        .flatMap((g) => g.rows)
+        .find((r) => r.dispatch_id === 'dp_cost')?.agent_tokens,
+    ).toBe(15);
+
+    ticket('RCP-3');
+    dispatch('dp_late', 'RCP-3', 'wm_box');
+    const late = await post('/agent/dispatches/dp_late/claim', { runner_id: 'runner' });
+    const lateLease = late.body.lease_token as string;
+    expect(
+      (
+        await post(
+          '/agent/dispatches/dp_late/end',
+          { outcome: 'ended', reason: 'Done', cost_usd: 1 },
+          lateLease,
+        )
+      ).status,
+    ).toBe(200);
+    const deletion = () =>
+      post('/agent/boxes/events', {
+        dispatch_id: 'dp_late',
+        lease_token: lateLease,
+        box_name: 'docket-dp--late',
+        provider: 'fake',
+        event: 'deleted',
+        box_hours: 1,
+      });
+    expect((await deletion()).status).toBe(200);
+    expect((await deletion()).status).toBe(200);
+    expect(
+      sql().prepare("SELECT box_hours,cost_usd FROM dispatches WHERE id='dp_late'").get(),
+    ).toMatchObject({ box_hours: 1, cost_usd: 1.25 });
   });
 
   it('shows worker, epic and provider cost while agent spend never changes the box cap', async () => {
@@ -217,13 +448,24 @@ describe('DKT-450 weekly cloud money cap', () => {
           "}',?,?)",
       )
       .run(now(), now(), now());
+    sql()
+      .prepare(
+        `INSERT INTO usage_turns (key,project_key,item_id,link,client,session_id,at,workspace,model,fresh_input,cached_input,cache_write,cache_write_1h,output,received_at)
+      VALUES ('turn-1','RCP','RCP-2','ticket','codex','session-1',?,'/fake','gpt-6.2-sol',100,0,0,0,20,?)`,
+      )
+      .run(now(), now());
     const response = await s.request('/api/workers');
     expect(response.status).toBe(200);
-    const body = (await response.json()) as any;
+    const body = (await response.json()) as {
+      groups: {
+        epic_id: string | null;
+        week_cost_usd: number;
+        rows: { dispatch_id: string | null }[];
+      }[];
+      weekly_provider_costs: { provider: string; cost_usd: number }[];
+    };
     expect(
-      body.groups
-        .find((g: any) => g.epic_id === 'RCP-1')
-        .rows.find((r: any) => r.dispatch_id === 'dp_cost'),
+      body.groups.find((g) => g.epic_id === 'RCP-1')?.rows.find((r) => r.dispatch_id === 'dp_cost'),
     ).toMatchObject({
       box_hours: 2,
       box_cost_usd: 0.5,
@@ -231,9 +473,9 @@ describe('DKT-450 weekly cloud money cap', () => {
       agent_cost_usd: 50,
       cost_usd: 50.5,
     });
-    expect(body.groups.find((g: any) => g.epic_id === 'RCP-1').week_cost_usd).toBe(50.5);
+    expect(body.groups.find((g) => g.epic_id === 'RCP-1')?.week_cost_usd).toBe(50.75);
     expect(body.weekly_provider_costs).toContainEqual(
-      expect.objectContaining({ provider: 'fake', cost_usd: 0.5 }),
+      expect.objectContaining({ provider: 'fake', cost_usd: 0.75 }),
     );
     expect((await post('/agent/dispatches/dp_next/claim', { runner_id: 'runner' })).status).toBe(
       200,
