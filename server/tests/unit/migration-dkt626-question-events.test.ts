@@ -3,6 +3,7 @@ import { fileURLToPath } from 'node:url';
 import Database from 'better-sqlite3';
 import { describe, expect, it } from 'vitest';
 import { READINESS_PLANNING_CHANGE_SQL, SHAPE_CHANGE_SQL } from '../../src/domain/readiness.js';
+import { readinessPlanningFallbackSql } from '../../src/domain/epic-planning.js';
 
 const migration = (name: string) =>
   fileURLToPath(new URL(`../../src/db/migrations/${name}.sql`, import.meta.url));
@@ -67,6 +68,16 @@ describe('DKT-626 question event migration', () => {
         shape: (db.prepare(SHAPE_CHANGE_SQL).get('EP-NEW') as { seq: number | null }).seq ?? 0,
       });
       const aligned = () => expect(current()).toEqual(queryCursors());
+      const fallbackCursor = () =>
+        (
+          db
+            .prepare(
+              `SELECT coalesce(max(e.seq), 0) AS seq FROM events e
+               WHERE e.item_id = ? AND e.type IN ('document.added', 'question.asked', 'question.answered', 'question.withdrawn')
+                 AND e.seq > ? AND ${readinessPlanningFallbackSql()}`,
+            )
+            .get('EP-NEW', 0) as { seq: number }
+        ).seq;
 
       db.prepare('INSERT INTO questions VALUES (?, ?, ?)').run('Q-PLAIN', 'EP-NEW', '{}');
       event('question.asked', { question_id: 'Q-PLAIN' });
@@ -74,6 +85,7 @@ describe('DKT-626 question event migration', () => {
       event('question.withdrawn', { question_id: 'Q-PLAIN' });
       aligned();
       expect(current()).toEqual({ planning: 0, shape: 0 });
+      expect(fallbackCursor()).toBe(0);
 
       db.prepare('INSERT INTO questions VALUES (?, ?, ?)').run(
         'Q-OUTCOMES',
@@ -84,6 +96,7 @@ describe('DKT-626 question event migration', () => {
       aligned();
       event('question.answered', { question_id: 'Q-OUTCOMES' });
       aligned();
+      expect(fallbackCursor()).toBeLessThan(current().planning);
       db.prepare('INSERT INTO questions VALUES (?, ?, ?)').run(
         'Q-APPROVAL',
         'EP-NEW',
@@ -92,8 +105,10 @@ describe('DKT-626 question event migration', () => {
       event('question.asked', { question_id: 'Q-APPROVAL' });
       event('question.answered', { question_id: 'Q-APPROVAL' });
       aligned();
+      expect(fallbackCursor()).toBeLessThan(current().planning);
       event('question.withdrawn', { question_id: 'Q-APPROVAL' });
       aligned();
+      expect(fallbackCursor()).toBe(current().planning);
       const afterApproval = current();
 
       db.prepare('UPDATE questions SET form = ? WHERE id = ?').run('{}', 'Q-APPROVAL');
@@ -109,10 +124,51 @@ describe('DKT-626 question event migration', () => {
       aligned();
       event('document.added', { kind: 'planning' });
       aligned();
-      event('item.updated', { changed: { title: { old: 'A', new: 'B' } } });
-      aligned();
+      expect(fallbackCursor()).toBe(current().planning);
+      for (const type of [
+        'shared.declared',
+        'checks.updated',
+        'check.updated',
+        'human_review.declared',
+        'human_review.updated',
+        'human_review.removed',
+      ]) {
+        event(type, {});
+        aligned();
+      }
+      for (const field of [
+        'title',
+        'description_md',
+        'outcome_md',
+        'acceptance',
+        'type',
+        'epic_id',
+        'known_gaps',
+        'effort',
+        'rollout',
+      ]) {
+        event('item.updated', { changed: { [field]: { old: 'A', new: 'B' } } });
+        aligned();
+      }
       event('link.added', { type: 'blocks' });
       aligned();
+      event('link.removed', { type: 'blocks' });
+      aligned();
+      db.prepare("INSERT INTO links VALUES ('L-BLOCK', 'blocks')").run();
+      event('link.updated', { link_id: 'L-BLOCK' });
+      aligned();
+      event('item.split', { moved: ['EP-NEW'] });
+      aligned();
+      const unchanged = current();
+      event('document.added', { kind: 'planning', readiness_shape_change: 0 });
+      aligned();
+      event('document.added', { kind: 'claim' });
+      aligned();
+      event('link.added', { type: 'relates' });
+      aligned();
+      event('item.split', { moved: [] });
+      aligned();
+      expect(current()).toEqual(unchanged);
     } finally {
       db.close();
     }

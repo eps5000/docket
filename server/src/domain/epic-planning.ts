@@ -52,6 +52,13 @@ import { cancelQueuedPlanningTurn } from './chat-leads.js';
 const PLANNABLE = new Set(['inbox', 'planning']);
 const AT_LEAST_READY = ['ready', 'progress', 'review', 'done'];
 
+/** The substantive cursor behind a planning-form answer, shared with migration coverage. */
+export const readinessPlanningFallbackSql = () => `${READINESS_PLANNING_CHANGE_SQL}
+  AND NOT (e.type = 'question.answered' AND EXISTS (
+    SELECT 1 FROM questions q WHERE q.id = json_extract(e.data, '$.question_id')
+      AND CASE WHEN json_valid(q.form) THEN json_extract(q.form, '$.form.kind') ELSE NULL END
+        IN ('approve_planning_set', 'confirm_outcomes')))`;
+
 /** The stored request, withdrawn or not; null when the epic never had one. */
 function storedRequest(row: Pick<ItemRow, 'type_info'>): StoredPlanningRequest | null {
   return typeInfoOf(row.type_info ?? null)?.planning_request ?? null;
@@ -207,14 +214,20 @@ export function planningStepsOf(
     .all(epic.id) as { name: string; version_no: number }[];
   const spec = docs.find((d) => d.name === 'spec.md');
   const plan = docs.find((d) => d.name === 'plan.md');
-  const openQuestions = (
-    db.sqlite
-      .prepare(
-        `SELECT count(*) AS n FROM questions WHERE item_id = ?
-         AND answered_at IS NULL AND withdrawn_at IS NULL`,
-      )
-      .get(epic.id) as { n: number }
-  ).n;
+  const questions = db.sqlite
+    .prepare(
+      `SELECT count(*) AS open_count,
+                coalesce(sum(CASE WHEN i.status IN ('inbox', 'planning')
+                  OR CASE WHEN json_valid(q.form) THEN json_extract(q.form, '$.form.kind')
+                    ELSE NULL END IN ('confirm_outcomes', 'approve_planning_set')
+                  THEN 1 ELSE 0 END), 0) AS blocking_count
+         FROM questions q JOIN items i ON i.id = q.item_id
+         WHERE q.item_id = ? AND q.answered_at IS NULL AND q.withdrawn_at IS NULL`,
+    )
+    .get(epic.id) as { open_count: number; blocking_count: number };
+  // An ordinary question holds planning only while this epic is in Inbox or
+  // Planning. Planning forms still hold the steps at every status.
+  const blockingQuestions = questions.blocking_count;
   const tickets = db.sqlite
     .prepare(
       `SELECT id, title, status, version FROM items WHERE epic_id = ?
@@ -264,11 +277,7 @@ export function planningStepsOf(
            FROM events e INDEXED BY events_item_type_seq
            LEFT JOIN documents d ON d.id = json_extract(e.data, '$.document_id')
            WHERE e.item_id = ? AND e.type IN ('document.added', 'question.asked', 'question.answered', 'question.withdrawn')
-             AND e.seq > ? AND ${READINESS_PLANNING_CHANGE_SQL}
-             AND NOT (e.type = 'question.answered' AND EXISTS (
-               SELECT 1 FROM questions q WHERE q.id = json_extract(e.data, '$.question_id')
-                 AND CASE WHEN json_valid(q.form) THEN json_extract(q.form, '$.form.kind') ELSE NULL END
-                   IN ('approve_planning_set', 'confirm_outcomes')))`,
+             AND e.seq > ? AND ${readinessPlanningFallbackSql()}`,
         )
         .get(epic.id, noteSeq) as {
         seq: number | null;
@@ -308,7 +317,7 @@ export function planningStepsOf(
     tickets.every((t) => readiness.tickets.some((r) => r.id === t.id && r.current));
   const verificationDone =
     !!spec &&
-    openQuestions === 0 &&
+    blockingQuestions === 0 &&
     breakdownDone &&
     !!readiness &&
     coversAll &&
@@ -327,8 +336,8 @@ export function planningStepsOf(
   const scopeCause = staleTicket ? latestScopeChange(db, staleTicket.id, null, noteSeq) : null;
   const verificationReason = !spec
     ? 'Write spec.md before verification.'
-    : openQuestions > 0
-      ? `Resolve ${openQuestions} open owner question${openQuestions === 1 ? '' : 's'} before verification.`
+    : blockingQuestions > 0
+      ? `Resolve ${blockingQuestions} open owner question${blockingQuestions === 1 ? '' : 's'} before verification.`
       : !breakdownDone
         ? 'Finish the ticket breakdown before verification.'
         : !enginePlanning && notReady.length > 0
@@ -363,17 +372,19 @@ export function planningStepsOf(
     {
       key: 'clarified_spec',
       done:
-        !!spec && openQuestions === 0 && (!approvalRequired || approval.owner_outcomes_confirmed),
-      blocked: openQuestions > 0,
+        !!spec &&
+        blockingQuestions === 0 &&
+        (!approvalRequired || approval.owner_outcomes_confirmed),
+      blocked: blockingQuestions > 0,
       reason: !spec
         ? 'Write spec.md.'
-        : openQuestions > 0
-          ? `Resolve ${openQuestions} open owner question${openQuestions === 1 ? '' : 's'} before continuing.`
+        : blockingQuestions > 0
+          ? `Resolve ${blockingQuestions} open owner question${blockingQuestions === 1 ? '' : 's'} before continuing.`
           : approvalRequired && !approval.owner_outcomes_confirmed
             ? 'Ask the owner to confirm the outcomes.'
             : null,
       evidence: spec
-        ? `spec.md v${spec.version_no}; ${openQuestions === 0 ? 'no open owner questions' : `${openQuestions} open owner question${openQuestions === 1 ? '' : 's'}`}`
+        ? `spec.md v${spec.version_no}; ${questions.open_count === 0 ? 'no open owner questions' : `${questions.open_count} open owner question${questions.open_count === 1 ? '' : 's'}`}`
         : 'spec.md is missing',
     },
     {

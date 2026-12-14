@@ -436,13 +436,27 @@ describe('DKT-626 ordinary questions after planning', () => {
     });
     expect(facts(id).verifier_pass_current).toBe(true);
     expectOk(await h.call('claim_lead', { id: tickets[0], agent_label: 'builder' }, h.b));
-    expect((await owner('POST', `/api/items/${id}/answer`, { question_id: question, option: 'Use plain wording' })).status).toBe(200);
+    const afterClaim = [id, ...tickets].map(status);
+    expect(
+      (
+        await owner('POST', `/api/items/${id}/answer`, {
+          question_id: question,
+          option: 'Use plain wording',
+        })
+      ).status,
+    ).toBe(200);
     reconcile();
-    expect(status(id)).toBe('ready');
+    expect([id, ...tickets].map(status)).toEqual(afterClaim);
     const withdrawn = await ordinaryQuestion(id, runId);
-    expectOk(await h.call('withdraw_question', { question_id: withdrawn, run_id: runId, reason: 'Wording settled.' }));
+    expectOk(
+      await h.call('withdraw_decision', {
+        question_id: withdrawn,
+        run_id: runId,
+        reason: 'Wording settled.',
+      }),
+    );
     reconcile();
-    expect(status(id)).toBe('ready');
+    expect([id, ...tickets].map(status)).toEqual(afterClaim);
     expect(facts(id).verifier_pass_current).toBe(true);
   });
 
@@ -461,18 +475,27 @@ describe('DKT-626 ordinary questions after planning', () => {
       state: 'todo',
       reason: 'Resolve 1 open owner question before verification.',
     });
-    expect((await planning.owner('POST', `/api/items/${planning.id}/answer`, { question_id: question, option: 'Use plain wording' })).status).toBe(200);
+    expect(
+      (
+        await planning.owner('POST', `/api/items/${planning.id}/answer`, {
+          question_id: question,
+          option: 'Use plain wording',
+        })
+      ).status,
+    ).toBe(200);
     reconcile();
     expect(status(planning.id)).toBe('ready');
     const laterQuestion = await ordinaryQuestion(planning.id, planning.runId);
     expect(status(planning.id)).toBe('ready');
-    expectOk(await h.call('put_document', {
-      item_id: planning.id,
-      name: 'workplan.md',
-      kind: 'planning',
-      content_text: '# Revised work plan',
-      run_id: planning.runId,
-    }));
+    expectOk(
+      await h.call('put_document', {
+        item_id: planning.id,
+        name: 'workplan.md',
+        kind: 'planning',
+        content_text: '# Revised work plan',
+        run_id: planning.runId,
+      }),
+    );
     reconcile();
     expect(status(planning.id)).toBe('planning');
     expect(steps(planning.id).find((step) => step.key === 'clarified_spec')).toMatchObject({
