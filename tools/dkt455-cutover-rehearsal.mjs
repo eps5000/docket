@@ -317,7 +317,7 @@ function waitCategory(reason) {
   if (reason.startsWith('Waiting for a free slot')) return 'free_slot';
   if (reason.startsWith('Producer review:')) return 'producer_review';
   if (reason.startsWith('Restarted twice')) return 'restart_limit';
-  if (reason.startsWith('Could not start three times')) return 'start_limit';
+  if (reason.startsWith('Three tries failed')) return 'start_limit';
   const fixed = {
     'Orca starts workers for this project': 'orca_starts',
     'Worker parked': 'worker_parked',
