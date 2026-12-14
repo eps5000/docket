@@ -1,6 +1,6 @@
 /**
  * The simulated world for DKT-578's box decision search: one provider, one remote agent and one
- * Docket dispatch, driven only through newBoxRecord and decideBox (design v7.7, Interface).
+ * Docket dispatch, driven only through newBoxRecord and decideBox (design v7.8, Interface).
  *
  * Every rule is judged by what happened in this world. The search compares whole saved records to
  * tell one state from another, and reads one decision from them: whether the function has already
@@ -146,6 +146,8 @@ const until = ({ n, at }, pauses) => (at && n ? at + pauses[Math.min(n, 3) - 1] 
 /** When a tell without a good answer may be repeated: after three tries, with the next listing. */
 const tellDue = (w) =>
   (w._tellAt ?? 0) + (w.tellFails < 3 || w._list?.at > w._tellAt ? 1 : 10) * MIN;
+/** park_run: every minute, and after three refusals every 10 minutes. `old` is from an earlier wait. */
+const askUntil = ({ n, at, old }) => at + (n >= 3 || old ? 10 : 1) * MIN;
 const pausing = (calls, pauses, now) => (until(calls, pauses) > now ? calls.at : null);
 /** The last box is gone, and its slot isn't free yet. */
 const vanished = (w) => w._lostBox && !w.box && w.slot !== 'deleted';
@@ -166,7 +168,6 @@ const memory = (w, now) => ({
     w._noRun,
     w._listed,
     w._lossSet,
-    w._parked && w.run === 'open',
     w._createRefused,
     w._owned,
     w._strayShown,
@@ -182,6 +183,7 @@ const memory = (w, now) => ({
   absent: w._absentAt > w._createAt ? Math.min(OLD, (w._absentAt - w._createAt) / MIN) : null,
   calm: w._calm > now ? w._calm : null,
   quiet: w._tells && [w._tells, w._quiet > now ? w._quiet : 0],
+  ask: w._ask && (w.want === 'park' || askUntil(w._ask) > now) && [w._ask, askUntil(w._ask) > now],
   finish: w._fin && [
     w._fin.n,
     w._fin.done,
@@ -470,8 +472,7 @@ function chosen({ w, step, now, row }, found, shapes) {
       if (body?.launch_id !== w.launch) found.push('finish asks about another launch');
       if (w.link) Object.assign(w, { link: false, heardAt: now });
       // When the function itself gives up, the first end starts the tries again.
-      if (spent(w._fin) && mayGiveUp(w))
-        w._fin = { n: 0, self: true, clean: w._fin.clean, sure: w._fin.sure };
+      if (spent(w._fin) && mayGiveUp(w)) w._fin = { n: 0, self: true, clean: w._fin.clean };
       if (w._fin?.done) found.push('finish is repeated after a definite answer');
       else if (w._fin?.n >= 3) found.push('finish is tried a fourth time');
       else if (w._fin && now < until(w._fin, TRIES)) found.push('finish is tried before its pause');
@@ -503,7 +504,13 @@ function chosen({ w, step, now, row }, found, shapes) {
       if (now < (w._full ?? 0)) found.push('a refused starting is sent again within 10 minutes');
       break;
     case 'park_run':
-      w._parked = true;
+      // Only a refusal must wait for 10 minutes, and only the third and later ones.
+      if (
+        w._ask &&
+        !w._ask.free &&
+        now < w._ask.at + (w._ask.refused && w._ask.n >= 3 ? 10 : 1) * MIN
+      )
+        found.push('park_run is sent before its pause');
       if (w.run === 'parked' && w.waits) found.push("park_run overwrites the worker's own wait");
       break;
     case 'report_deleted': {
@@ -553,7 +560,7 @@ function chosen({ w, step, now, row }, found, shapes) {
       const kept = w.box && !unknown(w) && !w._missedBox && w._fin && w.work !== 'none';
       // Its own end also starts the tries again.
       const first = w.want === 'run' && !w._fin?.self;
-      if (kept && (!spent(w._fin) || first) && !w._fin.sure)
+      if (kept && (first || (!spent(w._fin) && !w._fin.sure)))
         found.push('the ticket is ended before finish had its three tries');
       if (kept && !w._toldKept && !w.endSent && !(w._quiet > now))
         found.push('the ticket is ended before anyone was told that its box is kept');
@@ -648,11 +655,9 @@ function beat(w, now) {
   w.seenAt = now;
 }
 
-/** A wake and the first end start the tries of finish again. */
+/** A wake and the first end start the tries of finish again, also after a definite answer. */
 const tryAgain = (w, flying = false) =>
-  w._fin && w.want !== 'end' && !w._fin.self
-    ? { _fin: { n: 0, flying, clean: w._fin.clean, sure: w._fin.sure } }
-    : {};
+  w._fin && w.want !== 'end' && !w._fin.self ? { _fin: { n: 0, flying, clean: w._fin.clean } } : {};
 
 /** The runner learns that the run is over. */
 const runOver = (w) => Object.assign(w, { ...tryAgain(w), overTold: true, want: 'end' });
@@ -1033,7 +1038,8 @@ function finishAnswers(w, add) {
     if (x.run === 'none') x._noRun = true;
     else x._runKnown = true;
     x._fin = { ...x._fin, done: true, sure: true, clean: work === 'none' };
-    if (x.run === 'over') runOver(x);
+    // The answer that ends the run is also the newest one about the box.
+    if (x.run === 'over') runOver(x)._fin.sure = true;
   };
   const facts = { launch_id: w.launch, stopped: true, run: w.run };
   if (w.work !== 'yes')
@@ -1111,6 +1117,8 @@ export function successors(decide, state, found, shapes) {
       // Pauses are saved, but a restart may start them again. An interrupted call is no try.
       for (const name of ['_fin', '_del', '_list'])
         if (next.w[name]) next.w[name] = { ...next.w[name], at: 0 };
+      if (next.w._ask) next.w._ask = { ...next.w._ask, free: true };
+      if (step?.kind === 'park_run') next.w._ask = { n: 0, ...w._ask, at: next.now, free: true };
       // The third prepare that a restart cut off counts as failed.
       if (step?.kind === 'prepare') next.w._cuts = (w._cuts ?? 0) + 1;
       if (next.w._cuts >= 3) Object.assign(next.w, { _failed: true, wakeCost: 'prepare' });
@@ -1134,6 +1142,11 @@ export function successors(decide, state, found, shapes) {
       if (step.kind !== 'list') next.w.changedAt = next.now;
       if (step.kind === 'release_run' && one.result === 'refused' && !one.facts.over)
         next.w.releaseFails = Math.min(3, w.releaseFails + 1);
+      if (step.kind === 'park_run') {
+        const refused = one.result === 'refused';
+        const n = Math.min(3, (w._ask && !w._ask.old ? w._ask.n : 0) + (refused ? 1 : 0));
+        next.w._ask = { n, at: next.now, refused };
+      }
       if (one.result === 'done') {
         if (step.key === next.w.owed) next.w.owed = '';
         if (step.kind === 'claim') next.w.claimed = true;
@@ -1179,7 +1192,11 @@ export function successors(decide, state, found, shapes) {
     if (after.step || !still()) push('', after, true);
     else {
       Object.assign(state, { idle: true, next: after.next, row: after.row });
-      if (!news(w) && state.row !== '0') wait(decide, state, found, push, send);
+      if (!news(w) && state.row !== '0') {
+        wait(decide, state, found, push, send);
+        if (w.srv === 'parked' && w.run === 'open' && w.want === 'park')
+          push('the open run lapses', { ...state, w: { ...w, run: 'over' } }, true, true);
+      }
     }
     if (w.trouble > 0 && state.row !== '0' && !bored)
       restarts({ ...state, w: { ...w, trouble: w.trouble - 1 } }, 'RESTART');
@@ -1216,12 +1233,13 @@ function wait(decide, state, found, push, send) {
   const { w, next: due, now } = state;
   shows(state, found);
   if (state.row === '12') found.push('something delays the report "deleted"');
-  if (w.srv === 'parked' && w.run === 'open' && w.want === 'park') {
-    const tried = w._fin?.done || spent(w._fin);
-    if (state.row !== '4b' && tried && (!w._parked || (w.signIn && w.broken !== 'park_run')))
+  // A stopped worker's run is asked to park until the answer is no refusal, at most 10 minutes apart.
+  const unsure = w.run === 'none' && mayHaveRun(w);
+  const asks = w.srv === 'parked' && w.want === 'park' && (w.run === 'open' || unsure);
+  const first = ['1', '2', '3a', '4a'].includes(state.row); // something else comes first
+  if (asks && !first && w._fin && spent(w._fin) && w.custody)
+    if (due === null || !w._ask || due > askUntil(w._ask))
       found.push('a stopped worker keeps its run open');
-    push('the open run lapses', { ...state, w: { ...w, run: 'over' } }, true, true);
-  }
   const slow = w._del ? 'stuck' : 'unread';
   const since = w._del ? w.deleting : w.blind;
   const row = ['5', '11'].includes(state.row); // elsewhere something else comes first, for minutes
@@ -1304,6 +1322,9 @@ function events(decide, state, deliver) {
     const back = { broken: '', seenAt: w.dead ? state.now : w.seenAt };
     deliver('Docket answers again', change(back), [], true);
   }
+  // A bound: park_run works again right after a refusal that starts the long pauses.
+  if (w.broken === 'park_run' && w._ask?.n >= 3 && w._ask.at === state.now)
+    deliver('Docket accepts park_run again', change({ broken: '' }), []);
   if (w.box && !w.proc && !w.link && ((w.endSent && isOver(w)) || !w.custody)) {
     const gone = { box: false, work: 'none', stray: false, foreign: '', _lostBox: true };
     deliver('the owner removes the kept box', change(gone), []);
@@ -1319,7 +1340,8 @@ function events(decide, state, deliver) {
     const none = gaveUp || !mayHaveRun(w);
     const stop = { parks: w.parks - 1, want: none ? 'end' : 'park', stopped: none };
     if (none && !gaveUp) Object.assign(stop, again);
-    stop._parked = false;
+    // The pause of the last call may outlive a wake, but the three quick tries start again.
+    stop._ask = w._ask && { ...w._ask, old: true, free: true };
     if (none && !w.endSent) stop._asked = OWNER_STOP;
     // The function may just have given up by itself, which starts the tries again.
     if (!stop._fin && spent(w._fin) && !w._fin.self)
@@ -1327,6 +1349,7 @@ function events(decide, state, deliver) {
         ...w._fin,
         n: 0,
         done: false,
+        sure: false,
         self: true,
         flying: state.step?.kind === 'finish',
       };
@@ -1371,6 +1394,7 @@ function events(decide, state, deliver) {
         ...w._fin,
         n: 0,
         done: false,
+        sure: false,
         self: false,
         flying: state.step?.kind === 'finish',
       };
@@ -1378,7 +1402,7 @@ function events(decide, state, deliver) {
     // Only work lost is still to be told.
     const lost = w.notice === 'lost' ? 'lost' : '';
     Object.assign(wake, { notice: lost, _may: lost, told: has(w, lost || '-') ? lost : '' });
-    Object.assign(wake, { tellFails: 0, _tellAt: 0, _cuts: 0, _parked: false });
+    Object.assign(wake, { tellFails: 0, _tellAt: 0, _cuts: 0 });
     if (!lost) wake._lastFact = '';
     wake._toldKept = w._toldKept && state.step?.kind === 'tell';
     const woken = change({ ...wake, _missed: 0 });
