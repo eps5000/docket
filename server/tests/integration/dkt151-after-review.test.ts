@@ -154,7 +154,12 @@ describe('DKT-155 after-review release gates', () => {
           id,
           mode: 'patch',
           checks: [
-            { text: 'CI passed', state: 'pass', provenance: 'agent' },
+            {
+              text: 'CI passed',
+              state: 'pass',
+              evidence: 'CI run on review build',
+              provenance: 'agent',
+            },
             {
               text: 'Review environment check after review',
               after_review: true,
@@ -403,7 +408,14 @@ describe('DKT-155 after-review release gates', () => {
       s.checklist.setChecks(w, {
         id: plain.id,
         mode: 'patch',
-        checks: [{ text: 'CI passed', state: 'pass', provenance: 'agent' }],
+        checks: [
+          {
+            text: 'CI passed',
+            state: 'pass',
+            evidence: 'CI run on review build',
+            provenance: 'agent',
+          },
+        ],
       }),
     );
     d.write(plain.producer, (w, s) => s.items.setStatus(w, { id: plain.id, status: 'done' }));
