@@ -86,6 +86,16 @@ describe('DKT-455 cutover', () => {
     expect(sql().prepare('SELECT state FROM dispatches WHERE id=?').get(queued.id)).toEqual({
       state: 'queued',
     });
+    sql().prepare("UPDATE worker_settings SET started_by='docket' WHERE project_key='RCP'").run();
+    expect(dispatchesService.wait(read()).dispatch).toBeNull();
+    expect(() =>
+      server.runtime.write.run(
+        { actor: SYSTEM_ACTOR, operation: 'test.claim-over-orca-run', args: {} },
+        (w) => dispatchesService.claim(w, queued.id, 'runner', 'stale-wait', 'host-secret'),
+      ),
+    ).toThrow('open run');
+    sql().prepare("UPDATE runs SET state='finished' WHERE id=?").run(claim.run_id);
+    expect(dispatchesService.wait(read()).dispatch?.id).toBe(queued.id);
   });
 
   it.each([false, true])(
