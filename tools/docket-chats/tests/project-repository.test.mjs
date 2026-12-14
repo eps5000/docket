@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { mkdtemp, mkdir, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdtemp, mkdir, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createRunner } from '../lib/runner.mjs';
@@ -434,7 +434,7 @@ test('an unreadable existing chat origin starts no agent process on that turn', 
   );
 });
 
-test('a removed chat folder is re-registered at its own path', async (t) => {
+test('a removed chat folder moves to one new path without forcing old registration', async (t) => {
   const h = await harness(t);
   const ensure = createWorktree({
     repository: h.docketRepo.checkout,
@@ -450,8 +450,30 @@ test('a removed chat folder is re-registered at its own path', async (t) => {
   const first = await ensure(turn);
   await rm(first.cwd, { recursive: true });
   const second = await ensure(turn);
-  assert.equal(second.cwd, first.cwd);
+  assert.notEqual(second.cwd, first.cwd);
+  assert.equal(second.noticeKind, 'moved');
+  assert.equal((await ensure(turn)).cwd, second.cwd);
   assert.equal(await readFile(join(second.cwd, 'project.txt'), 'utf8'), 'gameflow');
+});
+
+test('a renamed agent worktree keeps its own commit and the chat starts elsewhere', async (t) => {
+  const h = await harness(t);
+  const ensure = createWorktree({ repository: h.docketRepo.checkout, chatsFolder: join(h.home, 'renamed-chats') });
+  const turn = { project_key: 'GF', project_name: 'Gameflow', scope: 'advisor', repository: h.gameRepo.bare, main_branch: 'main' };
+  const first = await ensure(turn);
+  await writeFile(join(first.cwd, 'agent.md'), 'agent commit');
+  await git(first.cwd, 'add', 'agent.md');
+  await git(first.cwd, '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-m', 'agent work');
+  const agentHead = (await git(first.cwd, 'rev-parse', 'HEAD')).stdout.trim();
+  const gitdir = (await readFile(join(first.cwd, '.git'), 'utf8')).trim().slice('gitdir: '.length);
+  const kept = `${first.cwd}-kept`;
+  await rename(first.cwd, kept);
+  const second = await ensure(turn);
+  assert.notEqual(second.cwd, first.cwd);
+  assert.equal(second.noticeKind, 'moved');
+  assert.equal((await readFile(join(gitdir, 'HEAD'), 'utf8')).trim(), agentHead);
+  await git(h.gameRepo.checkout, 'cat-file', '-e', agentHead);
+  assert.equal((await ensure(turn)).cwd, second.cwd);
 });
 
 test('a chat folder without a Git index is not handed to the agent', async (t) => {
@@ -730,10 +752,20 @@ test('linked parents use real Git roots while a linked chat folder itself is ref
   const linked = join(h.home, 'linked-home');
   await symlink(h.home, linked, process.platform === 'win32' ? 'junction' : 'dir');
   const linkedCheckout = join(h.home, 'linked-checkout');
-  await symlink(h.gameRepo.checkout, linkedCheckout, process.platform === 'win32' ? 'junction' : 'dir');
+  await symlink(
+    h.gameRepo.checkout,
+    linkedCheckout,
+    process.platform === 'win32' ? 'junction' : 'dir',
+  );
   const chatsFolder = join(linked, 'linked-chats');
   const ensure = createWorktree({ repository: linkedCheckout, chatsFolder });
-  const turn = { project_key: 'GF', project_name: 'Gameflow', scope: 'advisor', repository: h.gameRepo.bare, main_branch: 'main' };
+  const turn = {
+    project_key: 'GF',
+    project_name: 'Gameflow',
+    scope: 'advisor',
+    repository: h.gameRepo.bare,
+    main_branch: 'main',
+  };
   const first = await ensure(turn);
   assert.equal(await readFile(join(first.cwd, 'project.txt'), 'utf8'), 'gameflow');
   assert.equal((await ensure(turn)).cwd, first.cwd);
@@ -758,7 +790,13 @@ test('an interrupted checkout before .git exists uses a new folder on the next t
       return (await git(cwd, ...args)).stdout.trim();
     },
   });
-  const turn = { project_key: 'GF', project_name: 'Gameflow', scope: 'advisor', repository: h.gameRepo.bare, main_branch: 'main' };
+  const turn = {
+    project_key: 'GF',
+    project_name: 'Gameflow',
+    scope: 'advisor',
+    repository: h.gameRepo.bare,
+    main_branch: 'main',
+  };
   await assert.rejects(ensure(turn), /could not be opened/i);
   const partial = join(chatsFolder, 'GF-advisor');
   const second = await ensure(turn);
@@ -777,10 +815,51 @@ test('a cached no-fetch turn verifies origin in at most six Git processes', asyn
       return (await git(cwd, ...args)).stdout.trim();
     },
   });
-  const turn = { project_key: 'GF', project_name: 'Gameflow', scope: 'advisor', repository: h.gameRepo.bare, main_branch: 'main' };
+  const turn = {
+    project_key: 'GF',
+    project_name: 'Gameflow',
+    scope: 'advisor',
+    repository: h.gameRepo.bare,
+    main_branch: 'main',
+  };
   await ensure(turn);
   calls.length = 0;
   await ensure(turn);
-  assert.ok(calls.some((args) => args[0] === 'remote' && args[1] === 'get-url' && args[2] === 'origin'));
+  assert.ok(
+    calls.some((args) => args[0] === 'remote' && args[1] === 'get-url' && args[2] === 'origin'),
+  );
   assert.ok(calls.length <= 6, `cached turn used ${calls.length} Git processes`);
+});
+
+test('a first fetch failure can retry as soon as access is restored', async (t) => {
+  const h = await harness(t);
+  const ensure = createWorktree({ repository: h.gameRepo.checkout, chatsFolder: join(h.home, 'retry-first-chats') });
+  const turn = { project_key: 'GF', project_name: 'Gameflow', scope: 'advisor', repository: h.gameRepo.bare, main_branch: 'main' };
+  await rename(h.gameRepo.bare, `${h.gameRepo.bare}.away`);
+  await assert.rejects(ensure(turn), /couldn't get Gameflow's code/i);
+  await rename(`${h.gameRepo.bare}.away`, h.gameRepo.bare);
+  const folder = await ensure(turn);
+  assert.equal(await readFile(join(folder.cwd, 'project.txt'), 'utf8'), 'gameflow');
+});
+
+test('a background post-merge child cannot hold the chat past the Git limit', async (t) => {
+  const h = await harness(t);
+  const chatsFolder = join(h.home, 'hook-chats');
+  const turn = { project_key: 'GF', project_name: 'Gameflow', scope: 'advisor', repository: h.gameRepo.bare, main_branch: 'main' };
+  const first = await createWorktree({ repository: h.docketRepo.checkout, chatsFolder })(turn);
+  await writeFile(join(h.gameRepo.checkout, 'project.txt'), 'new main');
+  await git(h.gameRepo.checkout, 'add', 'project.txt');
+  await git(h.gameRepo.checkout, '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-m', 'new main');
+  await git(h.gameRepo.checkout, 'push', 'origin', 'main');
+  const common = (await git(first.cwd, 'rev-parse', '--git-common-dir')).stdout.trim();
+  const hook = join(resolve(first.cwd, common), 'hooks', 'post-merge');
+  await writeFile(hook, '#!/bin/sh\nsleep 4 &\n');
+  await chmod(hook, 0o755);
+  const ensure = createWorktree({ repository: h.docketRepo.checkout, chatsFolder, gitTimeoutMs: 300, setupTimeoutMs: 2_000 });
+  const started = performance.now();
+  const folder = await ensure(turn);
+  const elapsed = performance.now() - started;
+  assert.equal(folder.cwd, first.cwd);
+  assert.match(folder.warning, /may be behind/);
+  assert.ok(elapsed < 2_000, `Git hook held the turn for ${elapsed.toFixed(0)} ms`);
 });
