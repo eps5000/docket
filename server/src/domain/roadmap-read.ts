@@ -259,10 +259,14 @@ function rowsOf(
   r: ReadContext,
   config: Config | undefined,
   epics: readonly EpicRow[],
+  candidateIds: readonly string[],
   index: BlockIndex,
   pauses: ReturnType<typeof projectPauses>,
-  headlineOptions?: Pick<HeadlineReadOptions, 'problemsForMissing'>,
-): RoadmapRow[] {
+  headlineOptions?: Pick<
+    HeadlineReadOptions,
+    'problemsForMissing' | 'liveSessions' | 'sessionGraceMs'
+  >,
+): { rows: RoadmapRow[]; headlines: ReturnType<typeof epicHeadlines> } {
   const states = statesOf(r, config, epics);
   const stalled = config
     ? stalledEpics(
@@ -299,17 +303,13 @@ function rowsOf(
   );
   const headlines =
     config && headlineOptions
-      ? epicHeadlines(
-          r,
-          epics.map((epic) => epic.id),
-          {
-            config,
-            index,
-            pauses,
-            existing,
-            ...headlineOptions,
-          },
-        )
+      ? epicHeadlines(r, [...epics.map((epic) => epic.id), ...candidateIds], {
+          config,
+          index,
+          pauses,
+          existing,
+          ...headlineOptions,
+        })
       : new Map();
   const producers = producersOf(r.db, epics);
   const progress = progressOf(r.db, index, epics);
@@ -343,7 +343,7 @@ function rowsOf(
       .all(JSON.stringify(blockerIds)) as { id: string; title: string }[])
       titles.set(t.id, t.title);
   }
-  return rows.map(({ e, block }) => {
+  const ranked: RoadmapRow[] = rows.map(({ e, block }) => {
     const state = workflowOf(states, e.id);
     const links = (index.blockers.get(e.id) ?? []).filter((l) =>
       block.blocked_by.includes(l.from_id),
@@ -389,6 +389,7 @@ function rowsOf(
       unknown: state ? [] : ['workflow_state'],
     };
   });
+  return { rows: ranked, headlines };
 }
 
 // ---- The selector ----
@@ -523,7 +524,10 @@ export function readRoadmap(
   r: ReadContext,
   query: RoadmapQuery,
   config?: Config,
-  headlineOptions?: Pick<HeadlineReadOptions, 'problemsForMissing'>,
+  headlineOptions?: Pick<
+    HeadlineReadOptions,
+    'problemsForMissing' | 'liveSessions' | 'sessionGraceMs'
+  >,
 ): RoadmapRead {
   const db = r.db;
   const revision = revisionOf(db);
@@ -554,25 +558,41 @@ export function readRoadmap(
   );
   const page = fetched.slice(0, query.limit);
   const last = page[page.length - 1];
+  const candidates = candidatePage(
+    db,
+    project,
+    query.candidate_limit,
+    candidateCursor ? { at: candidateCursor[2] as string, id: candidateCursor[3] as string } : null,
+    revision,
+  );
+  const ranked = rowsOf(
+    r,
+    config,
+    page,
+    candidates.rows.map((candidate) => candidate.id),
+    index,
+    pauses,
+    headlineOptions,
+  );
 
   return {
     revision,
     project,
     ranked: {
       total,
-      rows: rowsOf(r, config, page, index, pauses, headlineOptions),
+      rows: ranked.rows,
       next_cursor:
         fetched.length > query.limit && last ? encode(['r', revision, last.rank, project]) : null,
     },
-    candidates: candidatePage(
-      db,
-      project,
-      query.candidate_limit,
-      candidateCursor
-        ? { at: candidateCursor[2] as string, id: candidateCursor[3] as string }
-        : null,
-      revision,
-    ),
+    candidates: {
+      ...candidates,
+      rows: candidates.rows.map((candidate) => ({
+        ...candidate,
+        ...(ranked.headlines.has(candidate.id)
+          ? { headline: listHeadline(ranked.headlines.get(candidate.id)!) }
+          : {}),
+      })),
+    },
     next_to_start: selectNext(r, config, project, index, pauses),
   };
 }

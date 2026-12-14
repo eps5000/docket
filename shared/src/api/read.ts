@@ -723,6 +723,8 @@ export const itemDetailResponse = jsonResponse({
     .optional(),
   /** DKT-306: the questions of this epic or ticket, and its answers (optional; filled by DKT-659). */
   questions: itemQuestionsSchema.optional(),
+  /** The server-chosen lost answer shown in this epic's headline. */
+  answer_pick: z.strictObject({ question_id: z.string(), item_id: z.string() }).optional(),
   /** Decision 47: the open question's answer dialog content; null on an older question. */
   question_form: questionFormSchema.nullable().optional(),
   /** Exact planning-document versions linked from an open epic question. */

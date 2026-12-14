@@ -21,6 +21,9 @@ let request = 0;
 beforeEach(() => {
   server = createTestServer({ env: { DOCKET_HOST_RECEIPT_KEY: capability } });
   insertProject(server.runtime.db, 'RCP');
+  server.runtime.db.sqlite
+    .prepare("UPDATE worker_settings SET started_by = 'docket' WHERE project_key = 'RCP'")
+    .run();
   insertItem(server.runtime.db, { id: 'RCP-1', status: 'ready' });
   server.runtime.db.sqlite
     .prepare(

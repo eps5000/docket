@@ -15,6 +15,7 @@ const candidateName = (candidate: Candidate) =>
 /** Owner's recovery control for an answered no-claim or no-lead question. */
 export function QuestionSuccessor({
   itemId,
+  epicId,
   questionId,
   hasLead = true,
   compact = false,
@@ -22,6 +23,8 @@ export function QuestionSuccessor({
   onOpenChange,
 }: {
   itemId: string;
+  /** Refresh the epic headline too when its chosen question came from a ticket. */
+  epicId?: string;
   questionId: string;
   hasLead?: boolean;
   /** The epic header keeps the delivery explanation under Details. */
@@ -68,6 +71,9 @@ export function QuestionSuccessor({
       setBusy(false);
       await Promise.all([
         qc.invalidateQueries({ queryKey: queryKeys.item(itemId) }),
+        ...(epicId && epicId !== itemId
+          ? [qc.invalidateQueries({ queryKey: queryKeys.item(epicId) })]
+          : []),
         qc.invalidateQueries({ queryKey: queryKeys.questionSuccessors(itemId, questionId) }),
         qc.invalidateQueries({ queryKey: queryKeys.family('needsYou') }),
         qc.invalidateQueries({ queryKey: queryKeys.bootstrap() }),
@@ -171,6 +177,9 @@ export function QuestionSuccessor({
       setBusy(false);
       await Promise.all([
         qc.invalidateQueries({ queryKey: queryKeys.item(itemId) }),
+        ...(epicId && epicId !== itemId
+          ? [qc.invalidateQueries({ queryKey: queryKeys.item(epicId) })]
+          : []),
         qc.invalidateQueries({ queryKey: queryKeys.questionSuccessors(itemId, questionId) }),
         qc.invalidateQueries({ queryKey: queryKeys.family('needsYou') }),
         qc.invalidateQueries({ queryKey: queryKeys.bootstrap() }),

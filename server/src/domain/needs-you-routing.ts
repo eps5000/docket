@@ -9,7 +9,7 @@ import { cleanupDetail, currentCleanupRecord } from './resource-cleanup.js';
 import { heldResourceTriage } from './held-resource-triage.js';
 import { sessionFingerprint } from './epic-producer.js';
 import { projectCoordinators } from './model.js';
-import { questionSuccessorCandidates } from './messages.js';
+import { lostAnsweredQuestions } from './messages.js';
 import type { LiveQuestionSession } from './contracts.js';
 
 type OwnerAction = NonNullable<NeedsYouResponse['owner_actions']>[number];
@@ -736,7 +736,9 @@ export function routeNeedsYou(
   // live destination. With no destination, recovery belongs to the coordinator.
   const lostQuestions = db.sqlite
     .prepare(
-      `SELECT q.id, q.item_id, q.created_at, i.project_key
+      `SELECT q.id, q.item_id, q.created_at, i.project_key, q.answered_at,
+             q.read_by_agent_at, q.withdrawn_at, q.run_id, q.asking_session_id,
+             i.status AS item_status, i.archived_at AS item_archived_at
      FROM questions q JOIN items i ON i.id = q.item_id
      WHERE q.run_id IS NULL AND q.asking_session_id IS NOT NULL
        AND q.answered_at IS NOT NULL AND q.read_by_agent_at IS NULL
@@ -749,13 +751,23 @@ export function routeNeedsYou(
     item_id: string;
     created_at: string;
     project_key: string;
+    answered_at: string;
+    read_by_agent_at: null;
+    withdrawn_at: null;
+    run_id: null;
+    asking_session_id: string;
+    item_status: string;
+    item_archived_at: null;
   }[];
-  for (const q of lostQuestions) {
-    if (scope !== 'all' && q.project_key !== scope) continue;
-    const view = questionSuccessorCandidates(db, q.id, liveSessions, now, sessionGraceMs);
-    if (view.status !== 'lost') continue;
+  for (const q of lostAnsweredQuestions(
+    db,
+    lostQuestions.filter((q) => scope === 'all' || q.project_key === scope),
+    liveSessions,
+    now,
+    sessionGraceMs,
+  )) {
     const id = `ticket:${q.item_id}`;
-    if (view.candidates.length) {
+    if (q.candidates) {
       addOwner({
         id,
         kind: 'question',

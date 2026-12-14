@@ -105,6 +105,7 @@ export type RoadmapRow = z.infer<typeof roadmapRowSchema>;
 
 /** An unarchived Inbox epic with no rank. */
 export const roadmapCandidateSchema = z.object({
+  headline: epicListHeadlineSchema.optional(),
   id: z.string(),
   project: z.string(),
   title: z.string(),

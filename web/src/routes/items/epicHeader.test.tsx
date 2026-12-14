@@ -13,7 +13,10 @@ vi.mock('../../app/queryClient', () => ({
   apiClient: { 'questionSuccessors.list': mocks.successors },
 }));
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.clearAllMocks();
+});
 
 const records = [
   { id: 'LAB-61', title: 'Harbor export', done: 2, total: 7, date: 'Jan 19' },
@@ -208,34 +211,24 @@ it('lets the rows own the actions in many and ticket-question states', () => {
   }
 });
 
-it('replaces a server headline with the approved pick when a lost session has candidates', async () => {
+it('opens the server-selected ticket question without rewriting the headline', async () => {
   mocks.successors.mockResolvedValue({
     status: 'lost',
-    candidates: [{ handle: 'a' }, { handle: 'b' }, { handle: 'c' }],
+    candidates: [{ handle: 'a' }],
     note: null,
   });
   const record = records[0];
   const data = detail(record, {
-    state: 'building',
-    verdict: 'agents_on_it',
-    verdict_word: 'Agents on it',
-    text: 'Building the harbor export.',
-    detail: 'No owner step.',
+    state: 'pick',
+    verdict: 'needs_you',
+    verdict_word: 'Needs you',
+    text: EPIC_HEADLINE_WORDS.pick.text,
+    detail: 'You answered on Jan 19. 1 other agent is on this epic now.',
+    action: { label: 'Choose', href: '/items/LAB-101', primary: true },
     owner_rows: [],
     counts: { later: 1, problems: 0, waiting_epics: 0 },
   });
-  data.answer_unread = true;
-  data.latest_answer = { question_id: 'q-61', question: 'Which pier?', answer: 'East pier.' };
-  data.latest_question_status = {
-    question_id: 'q-61',
-    answered_at: '2026-01-19T12:00:00.000Z',
-    coordinator: null,
-    relay_state: 'none',
-    relay_attempt_count: 0,
-    relay_acknowledged_at: null,
-    delivered_at: null,
-    read_by_agent_at: null,
-  };
+  data.answer_pick = { question_id: 'q-61', item_id: 'LAB-101' };
   render(
     <QueryClientProvider
       client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
@@ -245,21 +238,18 @@ it('replaces a server headline with the approved pick when a lost session has ca
       </MemoryRouter>
     </QueryClientProvider>,
   );
-  await waitFor(() =>
-    expect(document.querySelector('[data-epic-sentence]')?.textContent).toBe(
-      EPIC_HEADLINE_WORDS.pick.text,
-    ),
+  expect(document.querySelector('[data-epic-sentence]')?.textContent).toBe(
+    EPIC_HEADLINE_WORDS.pick.text,
   );
   expect(
-    screen.getByText('You answered on Jan 19. 3 other agents are on this epic now.'),
+    screen.getByText('You answered on Jan 19. 1 other agent is on this epic now.'),
   ).toBeTruthy();
   expect(screen.getByRole('button', { name: 'Choose' })).toBeTruthy();
-  expect(screen.queryByText('Building the harbor export.')).toBeNull();
-  expect(screen.queryByRole('button', { name: 'Choose successor' })).toBeNull();
+  await waitFor(() => expect(mocks.successors).toHaveBeenCalledWith({ params: { id: 'q-61' } }));
   expect(screen.getByText('1 thing for you later')).toBeTruthy();
 });
 
-it('uses the singular candidate words and leaves out an unknown answer date', async () => {
+it('keeps an older server response quiet when it has no answer choice pointer', async () => {
   mocks.successors.mockResolvedValue({ status: 'lost', candidates: [{ handle: 'a' }] });
   const record = records[1];
   const data = detail(record, {
@@ -273,7 +263,6 @@ it('uses the singular candidate words and leaves out an unknown answer date', as
   });
   data.answer_unread = true;
   data.latest_answer = { question_id: 'q-84', question: 'Which batch?', answer: 'Batch 5.' };
-  data.latest_question_status = null;
   render(
     <QueryClientProvider
       client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
@@ -283,36 +272,24 @@ it('uses the singular candidate words and leaves out an unknown answer date', as
       </MemoryRouter>
     </QueryClientProvider>,
   );
-  await waitFor(() => expect(screen.getByText('1 other agent is on this epic now.')).toBeTruthy());
-  expect(document.querySelector('[data-epic-headline]')?.textContent).not.toContain(
-    'You answered on',
-  );
+  expect(screen.getByText('Building the hill inventory.')).toBeTruthy();
+  expect(screen.queryByRole('button', { name: 'Choose' })).toBeNull();
+  expect(mocks.successors).not.toHaveBeenCalled();
 });
 
-it('leaves out an invalid answer date in the successor sentence', async () => {
+it.each(['done', 'projpause'] as const)('does not put a choice over %s', async (state) => {
   mocks.successors.mockResolvedValue({ status: 'lost', candidates: [{ handle: 'a' }] });
   const record = records[0];
   const data = detail(record, {
-    state: 'building',
-    verdict: 'agents_on_it',
-    verdict_word: 'Agents on it',
-    text: 'Building the harbor export.',
-    detail: '',
+    state,
+    verdict: state === 'done' ? 'done' : 'needs_you',
+    verdict_word: state === 'done' ? 'Done' : 'Needs you',
+    text: `Server says ${state}.`,
+    detail: 'Server detail.',
     owner_rows: [],
     counts: { later: 0, problems: 0, waiting_epics: 0 },
   });
-  data.answer_unread = true;
-  data.latest_answer = { question_id: 'q-61', question: 'Which pier?', answer: 'East pier.' };
-  data.latest_question_status = {
-    question_id: 'q-61',
-    answered_at: 'invalid-date',
-    coordinator: null,
-    relay_state: 'none',
-    relay_attempt_count: 0,
-    relay_acknowledged_at: null,
-    delivered_at: null,
-    read_by_agent_at: null,
-  };
+  data.answer_pick = { question_id: 'q-61', item_id: 'LAB-101' };
   render(
     <QueryClientProvider
       client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
@@ -322,10 +299,9 @@ it('leaves out an invalid answer date in the successor sentence', async () => {
       </MemoryRouter>
     </QueryClientProvider>,
   );
-  await waitFor(() => expect(screen.getByText('1 other agent is on this epic now.')).toBeTruthy());
-  expect(document.querySelector('[data-epic-headline]')?.textContent).not.toContain(
-    'You answered on',
-  );
+  expect(screen.getByText(`Server says ${state}.`)).toBeTruthy();
+  expect(screen.queryByRole('button', { name: 'Choose' })).toBeNull();
+  expect(mocks.successors).not.toHaveBeenCalled();
 });
 
 it('returns focus to a row action after its answer window closes', async () => {

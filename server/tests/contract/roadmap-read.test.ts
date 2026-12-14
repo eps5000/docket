@@ -283,6 +283,11 @@ describe('global ranked read (FR-004)', () => {
         title: 'Epic GF-4',
         status: c.status,
         rank: null,
+        headline: {
+          verdict: 'not_started',
+          verdict_word: 'Not started',
+          text: 'This is only an idea so far.',
+        },
       })),
       next_cursor: null,
     });
