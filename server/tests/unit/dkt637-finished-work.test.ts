@@ -4,6 +4,7 @@ import { runningDocketRevision } from '../../src/domain/production-pending.js';
 import { addProject, startDomain, type Domain } from '../us1-helpers.js';
 
 let d: Domain;
+const NOW = '2026-12-14T12:00:00Z';
 beforeEach(() => {
   d = startDomain({ seed: false });
   addProject(d, 'DKT');
@@ -40,10 +41,14 @@ it('shows finished Docket work beside Update only after its merged PR is newer t
   expect(runningDocketRevision(d.server.runtime.db, `1.0.0+g${'a'.repeat(7)}`).revision).toBe(
     'a'.repeat(40),
   );
-  expect(finishedWork(d.server.runtime.db, `1.0.0+g${'a'.repeat(7)}`)).toMatchObject([
-    { project: 'DKT', total: 1, items: [{ id: 'DKT-2' }] },
-  ]);
-  expect(finishedWork(d.server.runtime.db, 'unknown')).toEqual([]);
+  expect(finishedWork(d.server.runtime.db, `1.0.0+g${'a'.repeat(7)}`, NOW)).toMatchObject({
+    docket_revision_known: true,
+    groups: [{ project: 'DKT', total: 1, items: [{ id: 'DKT-2' }] }],
+  });
+  expect(finishedWork(d.server.runtime.db, 'unknown', NOW)).toMatchObject({
+    docket_revision_known: false,
+    groups: [],
+  });
 });
 
 it('resolves an exact published release commit without guessing from an ambiguous short version', () => {
@@ -60,6 +65,14 @@ it('resolves an exact published release commit without guessing from an ambiguou
   expect(runningDocketRevision(d.server.runtime.db, '1.0.0', 'a'.repeat(40)).revision).toBe(
     'a'.repeat(40),
   );
+  expect(finishedWork(d.server.runtime.db, '0.5.0', NOW, 'a'.repeat(40))).toMatchObject({
+    docket_revision_known: true,
+    groups: [],
+  });
+  expect(finishedWork(d.server.runtime.db, '0.5.0', NOW, 'c'.repeat(40))).toMatchObject({
+    docket_revision_known: false,
+    groups: [],
+  });
 });
 
 it('shows recent Done work from other projects with a bounded per-project list and no release claim', () => {
@@ -74,14 +87,36 @@ it('shows recent Done work from other projects with a bounded per-project list a
     "INSERT INTO items (id,project_key,type,title,status,priority,version,closed_at,created_at,updated_at) VALUES (?,'GF','Implementation',?,'done',2,1,?,?,?)",
   );
   for (let n = 1; n <= 7; n++) {
-    const day = `2026-12-${String(n).padStart(2, '0')}T00:00:00Z`;
+    const day = `2026-12-${String(n + 6).padStart(2, '0')}T00:00:00Z`;
     insert.run(`GF-${n}`, `Finished ${n}`, day, at, at);
   }
-  expect(finishedWork(d.server.runtime.db, 'unknown')).toMatchObject([
-    {
-      project: 'GF',
-      total: 7,
-      items: [{ id: 'GF-7' }, { id: 'GF-6' }, { id: 'GF-5' }, { id: 'GF-4' }, { id: 'GF-3' }],
-    },
+  insert.run('GF-8', 'Old work', '2026-11-29T00:00:00Z', at, at);
+  expect(finishedWork(d.server.runtime.db, 'unknown', NOW)).toMatchObject({
+    docket_revision_known: false,
+    groups: [
+      {
+        project: 'GF',
+        total: 7,
+        items: [{ id: 'GF-7' }, { id: 'GF-6' }, { id: 'GF-5' }, { id: 'GF-4' }, { id: 'GF-3' }],
+      },
+    ],
+  });
+});
+
+it('lists completed epics and standalone tickets, without listing their child tickets', () => {
+  addProject(d, 'GF');
+  const insert = d.sql.prepare(
+    "INSERT INTO items (id,project_key,type,title,status,priority,version,epic_id,closed_at,created_at,updated_at) VALUES (?,'GF',?,? ,?,2,1,?,?,?,?)",
+  );
+  for (const [id, type, status, epic] of [
+    ['GF-1', 'Epic', 'done', null],
+    ['GF-2', 'Implementation', 'done', 'GF-1'],
+    ['GF-3', 'Epic', 'progress', null],
+    ['GF-4', 'Implementation', 'done', 'GF-3'],
+    ['GF-5', 'Implementation', 'done', null],
+  ] as const)
+    insert.run(id, type, id, status, epic, NOW, NOW, NOW);
+  expect(finishedWork(d.server.runtime.db, 'unknown', NOW).groups).toMatchObject([
+    { project: 'GF', total: 2, items: [{ id: 'GF-5' }, { id: 'GF-1' }] },
   ]);
 });
