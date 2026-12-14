@@ -351,7 +351,7 @@ function localHeadline(
   if (
     !active &&
     !question &&
-    !packet &&
+    (!packet || state?.next_owner !== 'owner') &&
     !hasWait &&
     !fact.pause &&
     item.status !== 'inbox' &&

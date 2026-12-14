@@ -70,7 +70,11 @@ describe('database client', () => {
     expect(migrationStatus(t.db).applied).toBe(expectedMigrationCount());
   });
 
-  for (const boundary of ['0077_dkt450_worker_boxes', '0078_dkt626_question_events']) {
+  for (const boundary of [
+    '0077_dkt450_worker_boxes',
+    '0078_dkt626_question_events',
+    '0079_dkt306_questions',
+  ]) {
     it(`applies the DKT-637 pass-time migration after ${boundary}`, () => {
       const tmp = tempDir('docket-dkt637-migration-order-');
       try {
@@ -87,7 +91,7 @@ describe('database client', () => {
               )
               .get();
           expect(hasPassTime()).toBe(false);
-          expect(migrationStatus(db).applied).toBe(boundary.startsWith('0077') ? 78 : 79);
+          expect(migrationStatus(db).applied).toBe(Number(boundary.slice(0, 4)) + 1);
           migrateDb(db);
           expect(migrationStatus(db).applied).toBe(expectedMigrationCount());
           expect(hasPassTime()).toBe(true);

@@ -120,6 +120,13 @@ export const PROBLEM_ROWS: Record<
     tone: 'bad',
     actions: [{ label: 'Inspect', kind: 'link', to: onBanner('activity'), banner: true }],
   },
+  // DKT-306: a talk about a question or review that nobody ended for a day.
+  discussion_quiet: {
+    help: 'item.question',
+    icon: 'pause',
+    tone: 'warn',
+    actions: [{ label: 'Open', kind: 'link', to: onBanner('activity'), banner: true }],
+  },
   wait_missing_wake: {
     help: 'problems.wait_missing_wake',
     icon: 'pause',

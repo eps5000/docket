@@ -180,6 +180,16 @@ describe('loadConfig', () => {
     ).toBe(false);
   });
 
+  it('DOCKET_SEVERAL_QUESTIONS is off by default and takes on, off, true or false (DKT-646)', () => {
+    expect(loadConfig({}).severalQuestions).toBe(false);
+    expect(loadConfig({ DOCKET_SEVERAL_QUESTIONS: 'on' }).severalQuestions).toBe(true);
+    expect(loadConfig({ DOCKET_SEVERAL_QUESTIONS: ' True ' }).severalQuestions).toBe(true);
+    expect(loadConfig({ DOCKET_SEVERAL_QUESTIONS: 'false' }).severalQuestions).toBe(false);
+    expect(() => loadConfig({ DOCKET_SEVERAL_QUESTIONS: 'yes' })).toThrow(
+      /DOCKET_SEVERAL_QUESTIONS/,
+    );
+  });
+
   it('DOCKET_TEXT_ONLY_CLIENTS=none gives every client structured results', () => {
     expect(loadConfig({ DOCKET_TEXT_ONLY_CLIENTS: 'none' }).textOnlyClients).toEqual([]);
     expect(loadConfig({ DOCKET_TEXT_ONLY_CLIENTS: 'NONE' }).textOnlyClients).toEqual([]);

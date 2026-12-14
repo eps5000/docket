@@ -35,6 +35,16 @@ import {
   type TestServer,
 } from './harness.js';
 
+/** DKT-306: answer "not available" while several questions are switched off. */
+const SWITCHED_OFF: readonly RouteId[] = [
+  'questions.set',
+  'questions.answer',
+  'questions.undo',
+  'questions.sendNow',
+  'questions.later',
+  'questions.discuss',
+];
+
 /**
  * Routes that already work, and must keep their behaviour, not answer 501:
  * B2's, quick capture, which calls `items.create` (US1, B7) like `create_item`,
@@ -533,6 +543,20 @@ const VALID: Record<RouteId, Req> = {
     body: { question_id: 'q_1', text: 'Per serving.' },
   },
   'questions.dismiss': { params: { id: 'q_1' }, body: {} },
+  'questions.set': { params: { id: 'RCP-14' } },
+  'questions.answer': {
+    params: { id: 'q_1' },
+    body: { expected_version: 1, option: 'Per serving' },
+  },
+  'questions.undo': { params: { id: 'q_1' }, body: { expected_version: 1 } },
+  'questions.sendNow': { params: { id: 'RCP-14' }, body: {} },
+  'questions.later': {
+    params: { id: 'q_1' },
+    body: { expected_version: 1, ticket_id: 'RCP-15' },
+  },
+  'questions.discuss': {
+    body: { request: { kind: 'question', id: 'q_1' }, expected_version: 1 },
+  },
   'items.split': {
     params: { id: 'RCP-14' },
     body: {
@@ -1096,6 +1120,14 @@ describe.each(ROUTE_IDS)('%s', (id) => {
       return;
     }
     const err = await errorOf(res);
+    if (SWITCHED_OFF.includes(id)) {
+      expect(res.status, label).toBe(503);
+      expect(err.code).toBe('unavailable');
+      expect(err.message).toContain('is not available yet. Nothing was changed.');
+      record(id, 'exists', 'yes');
+      record(id, 'valid', '503 not available (switched off)');
+      return;
+    }
     expect(res.status, `${label}: ${JSON.stringify(err)}`).toBe(501);
     expect(err).toEqual({ code: 'unavailable', message: `Not implemented yet: ${label}` });
     record(id, 'exists', 'yes');

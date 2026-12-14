@@ -36,6 +36,7 @@ import { importRoutes } from './routes/import.js';
 import { onboardingRoutes } from './routes/onboarding.js';
 import { sharedRoutes } from './routes/shared.js';
 import { planningRoutes } from './routes/planning.js';
+import { questionsRoutes } from './routes/questions.js';
 import { readRoutes } from './routes/read.js';
 import { recoveryRoutes } from './routes/recovery.js';
 import { resourceRegisterRoutes } from './routes/resource-register.js';
@@ -144,6 +145,7 @@ export function createApiApp(deps: ApiDeps): Hono<ApiEnv> {
   depsRoutes(api, routeDeps);
   decisionsRoutes(api, routeDeps);
   steerRoutes(api, routeDeps);
+  questionsRoutes(api, routeDeps);
   planningRoutes(api, routeDeps);
   timelineRoutes(api, routeDeps);
   importRoutes(api, routeDeps);

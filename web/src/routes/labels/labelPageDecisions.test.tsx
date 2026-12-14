@@ -39,6 +39,9 @@ let failPage2: boolean;
 let pausePage2: boolean;
 let releasePage2: (() => void) | undefined;
 
+/** The page moves focus on a frame. Frames come late here, so a check that doesn't wait fails. */
+const FRAME_MS = 60;
+
 beforeEach(() => {
   decisionCursors = [];
   pageDecisions = decisions;
@@ -48,6 +51,10 @@ beforeEach(() => {
   releasePage2 = undefined;
   sessionStorage.clear();
   localStorage.clear();
+  vi.stubGlobal('requestAnimationFrame', (run: FrameRequestCallback) =>
+    window.setTimeout(() => run(performance.now()), FRAME_MS),
+  );
+  vi.stubGlobal('cancelAnimationFrame', (id: number) => window.clearTimeout(id));
   vi.stubGlobal(
     'fetch',
     vi.fn(async (url: string) => {
@@ -234,6 +241,8 @@ describe('label page decisions', () => {
       expect(document.activeElement).toBe(title);
       releasePage2?.();
       await screen.findByText('Decision 30');
+      // The page decides on its own frame, asked for before this one.
+      await new Promise(requestAnimationFrame);
       expect(document.activeElement).toBe(title);
       expect(title).toHaveProperty('value', 'Draft title');
     },
@@ -291,11 +300,42 @@ describe('label page decisions', () => {
     failPage2 = false;
     await user.click(screen.getByRole('button', { name: 'Retry' }));
     await screen.findByText('Decision 30');
-    expect(document.activeElement).toBe(
-      screen.getByRole('button', { name: 'Load more decisions' }),
+    await waitFor(() =>
+      expect(document.activeElement).toBe(
+        screen.getByRole('button', { name: 'Load more decisions' }),
+      ),
     );
     expect(decisionCursors).toEqual([null, 'page_2', 'page_2']);
   });
+
+  // React Query draws new rows from a timer, so a browser frame can come before them (DKT-685).
+  it.each([
+    { last: 'active', focus: 'the first new record' },
+    { last: 'withdrawn', focus: 'the inactive toggle' },
+  ] as const)(
+    'focuses $focus when a frame comes before the new rows are drawn',
+    async ({ last }) => {
+      vi.stubGlobal('requestAnimationFrame', (run: FrameRequestCallback) => {
+        queueMicrotask(() => run(performance.now()));
+        return 0;
+      });
+      pageDecisions = [
+        ...decisions.slice(0, 25),
+        ...decisions.slice(25).map((record) => ({ ...record, status: last })),
+      ];
+      const user = userEvent.setup();
+      renderAt('/labels/RCP/launch');
+      await screen.findByText('Decision 25');
+      await user.click(screen.getByRole('button', { name: 'Load more decisions' }));
+      await waitFor(() =>
+        expect(document.activeElement).toBe(
+          last === 'active'
+            ? document.querySelector('[data-decision="dec_26"]')
+            : screen.getByRole('button', { name: /^Show retired, withdrawn and superseded/ }),
+        ),
+      );
+    },
+  );
 
   it('guards Retry against repeated clicks while its page is loading', async () => {
     failPage2 = true;

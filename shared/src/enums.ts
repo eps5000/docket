@@ -355,6 +355,13 @@ export type DecisionStatus = (typeof DECISION_STATUSES)[number];
 
 export const DECISION_SCOPE_KINDS = ['project', 'epic', 'label', 'item'] as const;
 export type DecisionScopeKind = (typeof DECISION_SCOPE_KINDS)[number];
+/**
+ * DKT-306: the places a decision can apply to. `all` is every project: stored on a project
+ * record with `all_projects`, so the allowed scope kinds stay as they are. No tool takes it
+ * yet; DKT-570 adds it to the decision tools.
+ */
+export const DECISION_PLACES = [...DECISION_SCOPE_KINDS, 'all'] as const;
+export type DecisionPlace = (typeof DECISION_PLACES)[number];
 
 /**
  * DKT-60 FR-406: where an agent's decision came from. `relayed` records an
@@ -749,6 +756,16 @@ export const EVENT_TYPES = [
   'question.answered',
   // Decision 48 (B61): the asker or a coordinator retracted an unanswered question
   'question.withdrawn',
+  // DKT-306. Nothing writes these yet. A changed answer carries `from`, `to` and `given` (an
+  // agent already had the old one)
+  'question.answer_changed',
+  // The owner pressed *Send these now*
+  'question.answers_sent',
+  // The ticket a question waits for was set: by *Answer later*, or by the agent that asked
+  'question.wait_set',
+  // *Let's discuss*, on a question or a review
+  'question.discussion_started',
+  'packet.discussion_started',
   'owner_note.added',
   'note.added',
   'producer_note.added',

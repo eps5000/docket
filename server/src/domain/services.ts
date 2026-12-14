@@ -32,6 +32,7 @@ import { createOnboardingService } from './onboarding.js';
 import { createPacketsService } from './packets.js';
 import { createProblemsService } from './problems.js';
 import { createProjectsService } from './projects.js';
+import { createQuestionsService } from './questions/service.js';
 import { createRecoveryService } from './recovery.js';
 import { createResourceRegisterService } from './resource-register.js';
 import { createReviewDecisionsService } from './review-decisions.js';
@@ -139,6 +140,7 @@ export function createServices(
     decisions: createDecisionsService(full),
     context: createContextService(full),
     messages: createMessagesService(full),
+    questions: createQuestionsService(full),
     documents: createDocumentsService(full),
     archive: createArchiveService(full),
     projects: createProjectsService(full),

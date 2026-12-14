@@ -213,6 +213,13 @@ const EXPECTED = [
   'GET /api/push-target',
   'POST /api/push-target/test',
   'POST /api/questions/:id/dismiss',
+  // DKT-306: several questions, answered one at a time.
+  'GET /api/items/:id/questions',
+  'POST /api/items/:id/questions/send',
+  'POST /api/questions/:id/answer',
+  'POST /api/questions/:id/undo',
+  'POST /api/questions/:id/later',
+  'POST /api/questions/discuss',
   'POST /api/questions/:id/successor',
   'GET /api/questions/:id/successor',
   'GET /install/:token',
@@ -292,7 +299,7 @@ describe('the route table', () => {
     const labels = ROUTE_IDS.map((id) => routeLabel(API_ROUTES[id]));
     expect(new Set(labels).size).toBe(labels.length);
     expect([...labels].sort()).toEqual([...EXPECTED].sort());
-    expect(labels).toHaveLength(200);
+    expect(labels).toHaveLength(206);
   });
 
   it('puts each route in a known group, and every group has a route', () => {

@@ -156,6 +156,8 @@ describe('DKT-543 chat output read cost', () => {
         'stalled_chain',
         // Kept in the API kind union for old clients; failed deploys now create a Bug.
         'promote_failed',
+        // Declared by DKT-646; nothing raises it before DKT-608.
+        'discussion_quiet',
       ]);
       const producerKinds = Object.entries(PROBLEM_RESOLVERS)
         .filter(([kind, [route]]) => route === 'producer' && !itemlessOrEvented.has(kind))

@@ -37,6 +37,7 @@ export const PROBLEM_HEADLINE_TITLES = {
   promote_failed: 'The latest update did not reach its destination.',
   check_in_overdue: 'An agent missed its promised check-in.',
   missed_pickup: 'Nobody picked up the next assignment.',
+  discussion_quiet: 'A discussion with you has been quiet for a day.',
 } as const satisfies Record<Problem['kind'], string>;
 
 export const PROBLEM_HANDLER_WORDS = {
