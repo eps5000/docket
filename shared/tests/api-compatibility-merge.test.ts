@@ -37,6 +37,9 @@ function fixture() {
   return { repo, base: git(repo, 'rev-parse', 'HEAD') };
 }
 
+const missingEntry = (source: string) =>
+  `No compatibility entry classifies ${source}; add shared/src/api/compatibility/dkt-<ticket>.json with sources including ${source} in the commit that changes it`;
+
 it('merges independent API classifications in both orders and rejects an unclassified change', () => {
   const { repo, base } = fixture();
   for (const [branch, source] of [
@@ -75,7 +78,7 @@ it('merges independent API classifications in both orders and rejects an unclass
   git(repo, 'add', '.');
   git(repo, 'commit', '-qm', 'missing classification');
   expect(verifyCompatibilityChanges(repo, base)).toContain(
-    'No compatibility entry classifies api/a.ts',
+    missingEntry('api/a.ts'),
   );
 });
 
@@ -123,7 +126,7 @@ it('does not let one entry cover an unrelated concurrent edit to the same source
   git(repo, 'checkout', '-qb', 'merged-same-file', 'classified');
   git(repo, 'merge', '--no-ff', '-qm', 'merge unclassified', 'unclassified-same-file');
   expect(verifyCompatibilityChanges(repo, base)).toContain(
-    'No compatibility entry classifies api/a.ts',
+    missingEntry('api/a.ts'),
   );
 });
 
@@ -172,5 +175,50 @@ it('rejects a later entry for an unchanged source but accepts another change to 
   write(repo, source, 'export const a = 2;\n');
   git(repo, 'add', '.');
   git(repo, 'commit', '--amend', '--no-edit', '-q');
+  expect(verifyCompatibilityChanges(repo, base)).toEqual([]);
+});
+
+it('accepts a contract source edited then restored in later commit', () => {
+  const { repo, base } = fixture();
+  git(repo, 'checkout', '-qb', 'restored', base);
+  write(repo, 'shared/src/api/a.ts', 'export const a = 1;\n');
+  git(repo, 'add', '.');
+  git(repo, 'commit', '-qm', 'temporary edit');
+  write(repo, 'shared/src/api/a.ts', 'export const a = 0;\n');
+  git(repo, 'add', '.');
+  git(repo, 'commit', '-qm', 'restore original');
+  expect(git(repo, 'diff', '--name-only', base, 'HEAD', '--', 'shared/src')).toBe('');
+  expect(verifyCompatibilityChanges(repo, base)).toEqual([]);
+});
+
+it('still rejects an unclassified net change spread over multiple commits', () => {
+  const { repo, base } = fixture();
+  git(repo, 'checkout', '-qb', 'spread', base);
+  write(repo, 'shared/src/api/a.ts', 'export const a = 1;\n');
+  git(repo, 'add', '.');
+  git(repo, 'commit', '-qm', 'first part');
+  write(repo, 'shared/src/api/a.ts', 'export const a = 2;\n');
+  git(repo, 'add', '.');
+  git(repo, 'commit', '-qm', 'second part');
+  expect(verifyCompatibilityChanges(repo, base)).toContain(missingEntry('api/a.ts'));
+});
+
+it('accepts one classified net change alongside an unrelated edit then restore', () => {
+  const { repo, base } = fixture();
+  git(repo, 'checkout', '-qb', 'mixed', base);
+  write(repo, 'shared/src/api/a.ts', 'export const a = 1;\n');
+  write(
+    repo,
+    'shared/src/api/compatibility/a.json',
+    JSON.stringify({ version: 1, compatible_reason: 'additive', sources: ['api/a.ts'] }),
+  );
+  git(repo, 'add', '.');
+  git(repo, 'commit', '-qm', 'classified A');
+  write(repo, 'shared/src/api/b.ts', 'export const b = 1;\n');
+  git(repo, 'add', '.');
+  git(repo, 'commit', '-qm', 'temporary B');
+  write(repo, 'shared/src/api/b.ts', 'export const b = 0;\n');
+  git(repo, 'add', '.');
+  git(repo, 'commit', '-qm', 'restore B');
   expect(verifyCompatibilityChanges(repo, base)).toEqual([]);
 });
