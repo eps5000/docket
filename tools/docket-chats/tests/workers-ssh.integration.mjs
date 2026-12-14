@@ -4,12 +4,14 @@ import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import ts from 'typescript';
 import { createSshAdapter } from '../lib/workers/ssh.mjs';
+import { readPresets } from '../lib/agent-checks.mjs';
+import { bridgeServerForAgent } from '../lib/bridge.mjs';
 
 const exec = promisify(execFile);
 const fixture = resolve('tools/docket-chats/tests/fixtures/sshd');
@@ -99,6 +101,12 @@ test('SSH machine reports Node, git and ACP readiness, starts a worker at latest
   await exec('git', ['-C', checkout, 'add', '.']);
   await exec('git', ['-C', checkout, 'commit', '-m', 'latest']);
   await exec('git', ['-C', checkout, 'push', '-u', 'origin', 'main']);
+  await exec('git', ['-C', checkout, 'switch', '-c', 'prefix/eps5000/dkt-448-ssh-gateway']);
+  await writeFile(join(checkout, 'marker.txt'), 'wrong suffix branch');
+  await exec('git', ['-C', checkout, 'add', '.']);
+  await exec('git', ['-C', checkout, 'commit', '-m', 'suffix']);
+  await exec('git', ['-C', checkout, 'push', 'origin', 'prefix/eps5000/dkt-448-ssh-gateway']);
+  await exec('git', ['-C', checkout, 'switch', 'main']);
   await exec('ssh', [
     '-F',
     host.config,
@@ -119,11 +127,12 @@ test('SSH machine reports Node, git and ACP readiness, starts a worker at latest
     name: 'fake',
     command: 'node',
     args: ['/repo/tools/docket-chats/tests/fake-agent.mjs'],
-    env: { FAKE_AGENT_EVENTS: '/workspace/agent-events.jsonl' },
+    env: { FAKE_AGENT_EVENTS: '/workspace/agent-events.jsonl', CODEX_CONFIG: '{"pc_only":true}' },
   };
   const adapter = createSshAdapter({
     sshConfigPath: host.config,
     home: host.root,
+    repository: '/workspace/missing-configured.git',
     bridgePath: join(host.root, 'bridge.cjs'),
     baseUrl: 'http://127.0.0.1:7420',
     workerBranchOwner: 'eps5000',
@@ -134,6 +143,14 @@ test('SSH machine reports Node, git and ACP readiness, starts a worker at latest
   assert.match(facts.node, /^v22\./);
   assert.match(facts.git, /^git version /);
   assert.equal(facts.agents.fake, 'ready');
+  const checkEvents = (await readFile(join(host.root, 'agent-events.jsonl'), 'utf8'))
+    .trim()
+    .split('\n')
+    .map(JSON.parse);
+  assert.equal(
+    checkEvents.find((event) => event.event === 'initialize')?.codexConfigPresent,
+    false,
+  );
   const dispatch = { id: 'dp_ssh_test', item_id: 'DKT-448', project_key: 'DKT' };
   const workspace = {
     repository: '/workspace/origin.git',
@@ -149,6 +166,54 @@ test('SSH machine reports Node, git and ACP readiness, starts a worker at latest
     ).stdout.trim(),
     'latest main',
   );
+  const mainBefore = (
+    await exec('docker', [
+      'exec',
+      host.name,
+      'git',
+      '--git-dir',
+      '/workspace/origin.git',
+      'rev-parse',
+      'refs/heads/main',
+    ])
+  ).stdout.trim();
+  await exec('docker', ['exec', host.name, 'git', '-C', cwd, 'config', 'push.default', 'upstream']);
+  await exec('docker', ['exec', host.name, 'git', '-C', cwd, 'config', 'user.name', 'SSH Test']);
+  await exec('docker', [
+    'exec',
+    host.name,
+    'git',
+    '-C',
+    cwd,
+    'config',
+    'user.email',
+    'ssh@example.invalid',
+  ]);
+  await exec('docker', [
+    'exec',
+    host.name,
+    'node',
+    '-e',
+    "require('node:fs').writeFileSync(process.argv[1],'worker')",
+    `${cwd}/worker.txt`,
+  ]);
+  await exec('docker', ['exec', host.name, 'git', '-C', cwd, 'add', '.']);
+  await exec('docker', ['exec', host.name, 'git', '-C', cwd, 'commit', '-m', 'worker']);
+  await assert.rejects(exec('docker', ['exec', host.name, 'git', '-C', cwd, 'push']));
+  assert.equal(
+    (
+      await exec('docker', [
+        'exec',
+        host.name,
+        'git',
+        '--git-dir',
+        '/workspace/origin.git',
+        'rev-parse',
+        'refs/heads/main',
+      ])
+    ).stdout.trim(),
+    mainBefore,
+  );
   const agent = await adapter.start({
     agentConfig: fakeAgent,
     cwd,
@@ -158,6 +223,17 @@ test('SSH machine reports Node, git and ACP readiness, starts a worker at latest
     onUpdate: () => {},
     permissionPolicy: () => true,
   });
+  const remoteAgent = JSON.parse(
+    (
+      await exec('docker', [
+        'exec',
+        host.name,
+        'cat',
+        '/workspace/workers/.docket-runner/dp_ssh_test/agent.json',
+      ])
+    ).stdout,
+  );
+  assert.equal(Object.hasOwn(remoteAgent.env, 'CODEX_CONFIG'), false);
   const session = await agent.newSession({ cwd, mcpServers: [] });
   await agent.prompt({ sessionId: session.sessionId, prompt: [{ type: 'text', text: 'test' }] });
   assert.equal(agent.alive(), true);
@@ -170,6 +246,258 @@ test('SSH machine reports Node, git and ACP readiness, starts a worker at latest
   }
   assert.equal(agent.alive(), false);
   await adapter.teardown({ agent, dispatch, workspace, machine, cwd, reason: 'lost' });
+});
+
+test('Codex on a fake SSH machine opens its runner bridge with the preset and retry', async (t) => {
+  const host = await sshd(t);
+  const origin = join(host.root, 'origin.git');
+  const checkout = join(host.root, 'checkout');
+  await exec('git', ['init', '--bare', origin]);
+  await exec('git', ['init', '-b', 'main', checkout]);
+  await exec('git', ['-C', checkout, 'config', 'user.name', 'SSH Test']);
+  await exec('git', ['-C', checkout, 'config', 'user.email', 'ssh@example.invalid']);
+  await exec('git', ['-C', checkout, 'remote', 'add', 'origin', origin]);
+  await exec('git', ['-C', checkout, 'config', 'core.autocrlf', 'false']);
+  const source = await readFile(resolve('server/src/domain/mcp-client-script.ts'), 'utf8');
+  const compiled = ts.transpileModule(source, {
+    compilerOptions: { module: ts.ModuleKind.ESNext },
+  }).outputText;
+  const generated = await import(
+    `data:text/javascript;base64,${Buffer.from(compiled).toString('base64')}`
+  );
+  const bridgePath = join(host.root, 'bridge.cjs');
+  await writeFile(bridgePath, generated.mcpClientScript());
+  const docket = createServer(async (req, res) => {
+    res.writeHead(200, { 'content-type': 'application/json', 'mcp-session-id': 'codex-ssh-test' });
+    if (req.method === 'GET') return res.end('data: {}\n\n');
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    const rpc = JSON.parse(Buffer.concat(chunks).toString());
+    const result =
+      rpc.method === 'initialize'
+        ? { protocolVersion: '2025-03-26' }
+        : rpc.params?.name === 'whoami'
+          ? { structuredContent: { session_id: 'codex-ssh-test' } }
+          : { structuredContent: { ok: true } };
+    res.end(JSON.stringify({ jsonrpc: '2.0', id: rpc.id, result }));
+  });
+  docket.listen(0, '127.0.0.1');
+  await once(docket, 'listening');
+  t.after(() => docket.close());
+  const machine = {
+    id: 'wm_ssh',
+    kind: 'ssh',
+    config: { target: 'docket-test', work_dir: '/workspace/workers' },
+  };
+  const adapter = createSshAdapter({
+    sshConfigPath: host.config,
+    home: host.root,
+    bridgePath,
+    baseUrl: `http://127.0.0.1:${docket.address().port}`,
+  });
+  t.after(() => adapter.close());
+  const preset = (await readPresets()).find((entry) => entry.name === 'Codex');
+  const savedLocalConfig = process.env.CODEX_CONFIG;
+  process.env.CODEX_CONFIG = '{broken locally';
+  t.after(() => {
+    if (savedLocalConfig === undefined) delete process.env.CODEX_CONFIG;
+    else process.env.CODEX_CONFIG = savedLocalConfig;
+  });
+  for (const [kind, serverTable, expectedAttempts] of [
+    ['http', '[mcp_servers.docket]\nurl = "http://127.0.0.1:9/mcp"\n', 1],
+    ['command', '[mcp_servers.docket]\ncommand = "node"\n', 2],
+    ['both', '[mcp_servers.docket]\nurl = "http://127.0.0.1:9/mcp"\ncommand = "node"\n', 2],
+  ]) {
+    await mkdir(join(checkout, '.codex'), { recursive: true });
+    await writeFile(join(checkout, '.codex', 'config.toml'), serverTable);
+    await exec('git', ['-C', checkout, 'add', '.']);
+    await exec('git', ['-C', checkout, 'commit', '-m', `configure ${kind}`]);
+    await exec('git', ['-C', checkout, 'push', '-u', 'origin', 'main']);
+    const dispatch = { id: `dp_codex_${kind}`, item_id: 'DKT-634', project_key: 'DKT' };
+    const workspace = {
+      repository: '/workspace/origin.git',
+      base_ref: 'origin/main',
+      branch_hint: `eps5000/dkt-634-${kind}`,
+    };
+    const cwd = await adapter.prepare({ dispatch, workspace, machine });
+    const bridge = await adapter.openBridge({
+      dispatch,
+      machine,
+      worktree: cwd,
+      runHome: host.root,
+    });
+    const events = `/workspace/codex-${kind}.jsonl`;
+    let agent;
+    try {
+      agent = await adapter.start({
+        agentConfig: {
+          ...preset,
+          command: 'node',
+          args: ['/repo/tools/docket-chats/tests/fake-agent.mjs'],
+          env: {
+            FAKE_AGENT_EVENTS: events,
+            FAKE_ACP_PROJECT_MCP_BEHAVIOR: 'codex',
+            FAKE_ACP_CONNECT_MCP: '1',
+          },
+        },
+        cwd,
+        dispatch,
+        workspace,
+        machine,
+        onUpdate: () => {},
+        permissionPolicy: () => true,
+      });
+      const session = () =>
+        agent.newSession({ cwd, mcpServers: [bridgeServerForAgent(preset, bridge.mcpServer)] });
+      if (kind === 'both')
+        await assert.rejects(session(), (error) => error.docketConnectionFailure === true);
+      else {
+        await session();
+        await bridge.ready();
+        assert.equal(bridge.sessionId, 'codex-ssh-test');
+      }
+      const attempts = (await readFile(join(host.root, `codex-${kind}.jsonl`), 'utf8'))
+        .trim()
+        .split('\n')
+        .map(JSON.parse)
+        .filter((entry) => entry.event === 'new');
+      assert.equal(attempts.length, expectedAttempts);
+      assert.equal(attempts.at(-1).mcpServers[0].name, 'docket_chats_bridge');
+    } finally {
+      await agent?.close().catch(() => {});
+      await bridge.close().catch(() => {});
+      await adapter.teardown({ dispatch, machine, reason: 'ended' }).catch(() => {});
+    }
+  }
+});
+
+test('fake SSH Git has no sign-in prompt and bounds authentication and hung starts', async (t) => {
+  const host = await sshd(t);
+  const origin = join(host.root, 'origin.git');
+  const checkout = join(host.root, 'checkout');
+  await exec('git', ['init', '--bare', origin]);
+  await exec('git', ['init', '-b', 'main', checkout]);
+  await exec('git', ['-C', checkout, 'config', 'user.name', 'SSH Test']);
+  await exec('git', ['-C', checkout, 'config', 'user.email', 'ssh@example.invalid']);
+  await exec('git', ['-C', checkout, 'remote', 'add', 'origin', origin]);
+  await writeFile(join(checkout, 'marker.txt'), 'main');
+  await exec('git', ['-C', checkout, 'add', '.']);
+  await exec('git', ['-C', checkout, 'commit', '-m', 'main']);
+  await exec('git', ['-C', checkout, 'push', '-u', 'origin', 'main']);
+  const wrapper = join(host.root, 'git-wrapper');
+  await writeFile(
+    wrapper,
+    `#!/usr/bin/env node\nconst fs=require('node:fs');\n` +
+      `const mode=fs.readFileSync('/workspace/git-mode','utf8');\n` +
+      `fs.appendFileSync('/workspace/git-observations.jsonl',JSON.stringify({mode,prompt:process.env.GIT_TERMINAL_PROMPT,interactive:process.env.GCM_INTERACTIVE,askpass:process.env.GIT_ASKPASS})+'\\n');\n` +
+      `if(mode==='hang'){const child=require('node:child_process').spawn(process.execPath,['-e','setInterval(()=>{},1000)'],{stdio:'ignore'});fs.writeFileSync('/workspace/git-child-pid',String(child.pid));setInterval(()=>{},1000)}\n` +
+      `else if(mode==='auth'){process.stderr.write('authentication required\\n');process.exit(128)}\n` +
+      `else if(mode==='branch'&&process.argv.includes('switch')){process.stderr.write("fatal: 'eps5000/dkt-634-git' is already used by worktree at '/workspace/other'\\n");process.exit(128)}\n` +
+      `else {const result=require('node:child_process').spawnSync('/usr/bin/git',process.argv.slice(2),{stdio:'inherit'});process.exit(result.status||0)}\n`,
+  );
+  await exec('docker', ['exec', host.name, 'cp', '/workspace/git-wrapper', '/usr/local/bin/git']);
+  await exec('docker', ['exec', host.name, 'chmod', '+x', '/usr/local/bin/git']);
+  assert.equal(
+    (await exec('ssh', ['-F', host.config, '-T', 'docket-test', 'command -v git'])).stdout.trim(),
+    '/usr/local/bin/git',
+  );
+  const machine = {
+    id: 'wm_ssh',
+    kind: 'ssh',
+    config: { target: 'docket-test', work_dir: '/workspace/workers' },
+  };
+  const adapter = createSshAdapter({
+    sshConfigPath: host.config,
+    home: host.root,
+    gitTimeoutMs: 700,
+  });
+  t.after(() => adapter.close());
+  const workspace = {
+    repository: '/workspace/origin.git',
+    base_ref: 'origin/main',
+    branch_hint: 'eps5000/dkt-634-git',
+  };
+  for (const mode of ['auth', 'hang', 'branch']) {
+    await writeFile(join(host.root, 'git-mode'), mode);
+    const started = Date.now();
+    const failure = await adapter
+      .prepare({
+        dispatch: { id: `dp_${mode}`, item_id: 'DKT-634', project_key: 'DKT' },
+        workspace,
+        machine,
+      })
+      .then(
+        () => null,
+        (error) => error,
+      );
+    const observed = (
+      await readFile(join(host.root, 'git-observations.jsonl'), 'utf8').catch(() => '')
+    )
+      .trim()
+      .split('\n')
+      .filter(Boolean)
+      .map(JSON.parse);
+    assert.ok(
+      observed.some((entry) => entry.mode === mode),
+      `${mode} wrapper was not called`,
+    );
+    assert.ok(failure, `${mode} start resolved after calling the fake Git`);
+    assert.match(
+      failure.message,
+      mode === 'branch'
+        ? /branch eps5000\/dkt-634-git.*already open in another folder/i
+        : /SSH worker could not get \/workspace\/origin\.git/,
+    );
+    assert.ok(Date.now() - started < 10_000);
+    if (mode === 'hang') {
+      const childPid = Number(await readFile(join(host.root, 'git-child-pid'), 'utf8'));
+      let alive = true;
+      for (let i = 0; i < 40 && alive; i++) {
+        try {
+          await exec('docker', ['exec', host.name, 'kill', '-0', String(childPid)]);
+        } catch {
+          alive = false;
+        }
+        if (alive) await new Promise((done) => setTimeout(done, 25));
+      }
+      assert.equal(alive, false, 'remote Git child survived the time limit');
+    }
+  }
+  const observations = (await readFile(join(host.root, 'git-observations.jsonl'), 'utf8'))
+    .trim()
+    .split('\n')
+    .map(JSON.parse);
+  assert.ok(observations.length >= 2);
+  for (const observed of observations) {
+    assert.equal(observed.prompt, '0');
+    assert.equal(observed.interactive, 'never');
+    assert.equal(observed.askpass, '__docket_git_prompt_disabled__');
+  }
+});
+
+test('an offline SSH machine keeps its machine reason separate from Git access', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'docket-ssh-offline-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const adapter = createSshAdapter({
+    sshConfigPath: join(root, 'missing-ssh-config'),
+    home: root,
+    gitTimeoutMs: 100,
+  });
+  t.after(() => adapter.close());
+  await assert.rejects(
+    adapter.prepare({
+      dispatch: { id: 'dp_offline', project_key: 'DKT' },
+      workspace: {
+        repository: '/workspace/origin.git',
+        base_ref: 'origin/main',
+        branch_hint: 'eps5000/dkt-634',
+      },
+      machine: { config: { target: 'docket-test', work_dir: '/workspace/workers' } },
+    }),
+    (error) =>
+      /SSH machine|offline|unavailable/i.test(error.startReason) &&
+      !/Git access/.test(error.startReason),
+  );
 });
 
 test('remote bridge uses the keyed gateway and removes the private run credential at dispatch end', async (t) => {
