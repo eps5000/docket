@@ -1,0 +1,339 @@
+/**
+ * Several questions are stored but switched off (DKT-646): no reply of an agent
+ * or the owner changes, the new routes refuse, one place reads the switch, and
+ * the fields that are kept up to date already (`relay_id`, `revision`) are
+ * right. All content is synthetic.
+ */
+import { readFileSync, readdirSync } from 'node:fs';
+import { join } from 'node:path';
+import { undoMutation } from '../../src/domain/undo.js';
+import { OWNER_ACTOR, type Actor } from '../../src/domain/write.js';
+import type { In } from '../../src/domain/contracts.js';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { askForm } from '../helpers.js';
+import { ORIGIN, parseSetCookies } from '../integration/harness.js';
+import { startDomain, type Domain } from '../us1-helpers.js';
+import { expectConflict, startHarness, textOf, type ContractHarness } from './harness.js';
+
+describe('the switch', () => {
+  const src = join(import.meta.dirname, '../../src');
+  const files = readdirSync(src, { recursive: true, encoding: 'utf8' })
+    .map((f) => f.replaceAll('\\', '/'))
+    .filter((f) => f.endsWith('.ts'))
+    .map((f) => ({ f, text: readFileSync(join(src, f), 'utf8') }));
+  const using = (pattern: RegExp) =>
+    files
+      .filter(({ text }) => pattern.test(text))
+      .map(({ f }) => f)
+      .sort();
+
+  it('is read in one place', () => {
+    expect(using(/DOCKET_SEVERAL_QUESTIONS/)).toEqual(['config.ts']);
+    expect(using(/severalQuestions/)).toEqual([
+      'api/routes/questions.ts',
+      'config.ts',
+      'domain/questions/rules.ts',
+    ]);
+    // The route file only names it in its comment.
+    expect(using(/\.severalQuestions/)).toEqual(['domain/questions/rules.ts']);
+  });
+
+  it('is asked for only by the questions directory and its routes', () => {
+    const askers = using(/\bseveral\(/).filter((f) => !f.startsWith('domain/questions/'));
+    // contracts.ts declares it on the service the routes call.
+    expect(askers).toEqual(['api/routes/questions.ts', 'domain/contracts.ts']);
+  });
+});
+
+type Json = Record<string, unknown>;
+
+async function ownerApi(h: ContractHarness) {
+  const req = (path: string, init?: RequestInit) =>
+    Promise.resolve(h.server.app.request(`${ORIGIN}${path}`, init));
+  const cookies = parseSetCookies(
+    await req('/api/session/unlock', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ key: h.server.runtime.secrets.ownerKey() }),
+    }),
+  );
+  const csrf = cookies.docket_csrf!.value;
+  const cookie = `docket_owner=${cookies.docket_owner!.value}; docket_csrf=${csrf}`;
+  return async (method: string, path: string, body?: unknown) => {
+    const res = await req(path, {
+      method,
+      headers: { cookie, 'x-docket-csrf': csrf, 'content-type': 'application/json' },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
+    return { status: res.status, body: JSON.parse(await res.text()) as Json };
+  };
+}
+
+describe('with the switch off', () => {
+  let h: ContractHarness;
+  let owner: Awaited<ReturnType<typeof ownerApi>>;
+  let runId: string;
+  let decisionId: string;
+  const sql = () => h.server.runtime.db.sqlite;
+  const ids = (query: string) => (sql().prepare(query).all() as { id: string }[]).map((r) => r.id);
+
+  /** An open question, an answered one, a packet in review, a planned epic and decisions. */
+  beforeEach(async () => {
+    h = await startHarness();
+    owner = await ownerApi(h);
+    const claim = await h.call('claim_lead', { id: 'RCP-17', agent_label: 'orca-w3' });
+    runId = /\brun_(?!id\b)[0-9A-Za-z]+/.exec(textOf(claim))![0];
+    const asked = await h.call('ask_owner', {
+      id: 'RCP-17',
+      run_id: runId,
+      ...askForm('Should recipe cards show nutrition per serving?'),
+    });
+    expect(asked.isError ?? false, textOf(asked)).toBe(false);
+    const [answered] = ids("SELECT id FROM questions WHERE item_id = 'DOC-4'");
+    expect(
+      (
+        await owner('POST', `/api/items/DOC-4/answer`, {
+          question_id: answered,
+          text: 'Per serving.',
+        })
+      ).status,
+    ).toBe(200);
+    const published = await h.call('publish_decision', {
+      project: 'RCP',
+      scope: { kind: 'epic', id: 'RCP-1' },
+      title: 'Units are stored metric',
+      decision: 'Store g and ml; convert on display.',
+    });
+    decisionId = /\bdec_[0-9A-Za-z]+/.exec(textOf(published))![0];
+  });
+  afterEach(() => h.close());
+
+  /** What an agent and the owner read today, as text. */
+  async function replies(): Promise<Record<string, string>> {
+    const out: Record<string, string> = {};
+    const agentReads: [string, Json][] = [
+      ['get_item', { id: 'RCP-17' }],
+      ['get_item', { id: 'DOC-4' }],
+      ['get_item', { id: 'RCP-1' }],
+      ['get_context', { id: 'RCP-17', budget: 'large' }],
+      ['get_context', { id: 'DOC-4', budget: 'large' }],
+      ['get_review', { id: 'RCP-12' }],
+      ['list_decisions', { project: 'RCP' }],
+      ['get_digest', { project: 'RCP' }],
+      ['get_changes', {}],
+      ['search_items', { project: 'RCP', filter: 'waiting_for_review' }],
+      ['recovery_report', { include_briefs: true }],
+    ];
+    for (const [tool, args] of agentReads) {
+      const res = await h.call(tool, args);
+      expect(res.isError ?? false, `${tool}: ${textOf(res)}`).toBe(false);
+      out[`${tool} ${JSON.stringify(args)}`] = JSON.stringify(res);
+    }
+    for (const path of [
+      '/api/bootstrap',
+      '/api/needs-you',
+      '/api/work',
+      '/api/overview',
+      '/api/items/RCP-17',
+      '/api/items/DOC-4',
+      '/api/items/RCP-12',
+      '/api/items/RCP-1',
+      '/api/items/DOC-4/activity',
+      '/api/review/RCP-12',
+      '/api/decisions?project=RCP',
+      '/api/projects/RCP/chats/advisor',
+    ]) {
+      const res = await owner('GET', path);
+      expect(res.status, `${path}: ${JSON.stringify(res.body)}`).toBe(200);
+      out[path] = JSON.stringify(res.body);
+    }
+    // Refusing an out-of-date change sends the stored decision back.
+    const agentConflict = await h.call('set_decision_build', {
+      decision_id: decisionId,
+      building_ticket_id: 'RCP-17',
+      expected_version: 99,
+    });
+    expect(expectConflict(agentConflict).current).toMatchObject({ id: decisionId });
+    out['decision conflict, agent'] = JSON.stringify(agentConflict);
+    for (const [change, body] of [
+      ['build', { building_ticket_id: 'RCP-17', expected_version: 99 }],
+      ['confirm', { expected_version: 99 }],
+      ['withdraw', { reason: 'No longer applies.', expected_version: 99 }],
+    ] as const) {
+      const res = await owner('POST', `/api/decisions/${decisionId}/${change}`, body);
+      expect(res.status, change).toBe(409);
+      expect((res.body.error as Json).current).toMatchObject({ id: decisionId });
+      out[`decision conflict, ${change}`] = JSON.stringify(res.body);
+    }
+    return out;
+  }
+
+  it('what the new columns hold changes no reply to an agent or the owner', async () => {
+    await replies(); // Reading delivers the answer and notes, once.
+    const before = await replies();
+    const now = h.server.clock.now().toISOString();
+    const [question] = ids("SELECT id FROM questions WHERE item_id = 'DOC-4'");
+    const filled = [
+      sql()
+        .prepare(
+          `UPDATE questions SET reach = 'all', rule = 'A new rule', rule_replaces = 'An old rule',
+             waits_for = 'RCP-12', replaces_id = ?, agreed = '["Agreed"]', discussion_at = ?,
+             discussion_text = 'Discussed', answer_ready_at = ?, answer_reach = 'epic',
+             decision_id = ?, revision = 7`,
+        )
+        .run(question, now, now, decisionId),
+      sql()
+        .prepare(
+          `UPDATE packets SET discussion_at = ?, discussion_text = 'Discussed', agreed = '["Agreed"]'`,
+        )
+        .run(now),
+      sql().prepare('UPDATE decision_records SET question_id = ?, all_projects = 1').run(question),
+    ];
+    for (const { changes } of filled) expect(changes).toBeGreaterThan(0);
+    expect(await replies()).toEqual(before);
+    for (const [read, text] of Object.entries(before))
+      expect(
+        text.match(
+          /question_groups|discussion|\\?"agreed|all_projects|question_id\\?":null|answer_ready|rule_replaces|waits_for|discussion_quiet/g,
+        ),
+        read,
+      ).toBeNull();
+  });
+
+  it('the new routes refuse and store nothing', async () => {
+    const [open] = ids('SELECT id FROM questions WHERE answered_at IS NULL');
+    const stored = () =>
+      JSON.stringify([
+        sql().prepare('SELECT * FROM questions ORDER BY id').all(),
+        sql().prepare('SELECT count(*) AS n FROM events').get(),
+      ]);
+    const before = stored();
+    const calls: [string, string, Json?][] = [
+      ['GET', '/api/items/RCP-17/questions'],
+      ['POST', `/api/questions/${open}/answer`, { text: 'Yes.', expected_version: 1 }],
+      ['POST', `/api/questions/${open}/undo`, { expected_version: 1 }],
+      ['POST', '/api/items/RCP-17/questions/send', {}],
+      ['POST', `/api/questions/${open}/later`, { ticket_id: 'RCP-12', expected_version: 1 }],
+      [
+        'POST',
+        '/api/questions/discuss',
+        { request: { kind: 'question', id: open }, expected_version: 1 },
+      ],
+    ];
+    for (const [method, path, body] of calls) {
+      const res = await owner(method, path, body);
+      expect(res.status, `${path}: ${JSON.stringify(res.body)}`).toBe(503);
+      expect(res.body.error).toMatchObject({
+        code: 'unavailable',
+        message:
+          'Answering several questions in one window is not available yet. Nothing was changed.',
+      });
+    }
+    expect(stored()).toBe(before);
+  });
+
+  it('a second open question is still refused, though the database allows it', async () => {
+    const second = await h.call('ask_owner', {
+      id: 'RCP-17',
+      run_id: runId,
+      ...askForm('And for drinks?'),
+    });
+    expect(textOf(second)).toContain('already has an open question');
+    expect(
+      ids("SELECT id FROM questions WHERE item_id = 'RCP-17' AND answered_at IS NULL"),
+    ).toHaveLength(1);
+  });
+});
+
+describe('kept up to date before the switch', () => {
+  let d: Domain;
+  let lead: Actor;
+  let questionId: string;
+  beforeEach(() => {
+    d = startDomain();
+    const actor = d.agent('claude');
+    const { run_id } = d.write(actor, (w, s) =>
+      s.runs.claim(w, { id: 'RCP-17', agent_label: 'orca-w5' } as In<'claim_lead'>),
+    );
+    lead = { ...actor, run_id };
+    d.sql.prepare("UPDATE projects SET coordinators = '[\"codex\"]' WHERE key = 'RCP'").run();
+    d.sql
+      .prepare('UPDATE runs SET orchestrator = ? WHERE id = ?')
+      .run(
+        JSON.stringify({ name: 'codex', dispatch_id: 'ctx_synthetic', session_id: 'sess-codex' }),
+        run_id,
+      );
+    questionId = (
+      d.write(lead, (w, s) =>
+        s.messages.askOwner(w, { id: 'RCP-17', ...askForm('Which unit?'), run_id }),
+      ) as { question_id: string }
+    ).question_id;
+  });
+  afterEach(() => d.cleanup());
+
+  const stored = () =>
+    d.row<{ relay_id: string | null; revision: number; answer: string | null }>(
+      'SELECT relay_id, revision, answer FROM questions WHERE id = ?',
+      questionId,
+    );
+  const relays = () =>
+    d
+      .rows<{ id: string }>('SELECT id FROM question_relays WHERE question_id = ?', questionId)
+      .map((r) => r.id);
+  const answer = (text: string) =>
+    d.server.runtime.write.run({ actor: OWNER_ACTOR, operation: 'test', args: {} }, (w) =>
+      d.services.messages.answer(w, { id: 'RCP-17', question_id: questionId, text }),
+    ).mutation_id;
+
+  it('relay_id names the relay that carries the answer, also after Undo and another answer', () => {
+    expect(stored().relay_id).toBeNull();
+    const first = answer('Grams.');
+    const [firstRelay] = relays();
+    expect(stored()).toMatchObject({ answer: 'Grams.', relay_id: firstRelay });
+
+    undoMutation(d.server.runtime.write, first);
+    expect(relays()).toEqual([]);
+    expect(stored()).toMatchObject({ answer: null, relay_id: null });
+
+    const second = answer('Ounces.');
+    const [secondRelay, ...rest] = relays();
+    expect(rest).toEqual([]);
+    expect(secondRelay).not.toBe(firstRelay);
+    expect(stored()).toMatchObject({ answer: 'Ounces.', relay_id: secondRelay });
+
+    undoMutation(d.server.runtime.write, second);
+    expect(stored()).toMatchObject({ answer: null, relay_id: null });
+  });
+
+  it('an answer without a relay has no relay_id', () => {
+    d.sql.prepare('UPDATE runs SET orchestrator = NULL WHERE id = ?').run(lead.run_id);
+    answer('Grams.');
+    expect(relays()).toEqual([]);
+    expect(stored().relay_id).toBeNull();
+  });
+
+  it('only a saved answer and its undo raise the revision, and it never comes back', () => {
+    expect(stored().revision).toBe(1);
+    const first = answer('Grams.');
+    expect(stored().revision).toBe(2);
+
+    undoMutation(d.server.runtime.write, first);
+    expect(stored().revision).toBe(3);
+    answer('Ounces.');
+    expect(stored().revision).toBe(4);
+
+    // Sending the answer and reading it change nothing the owner saw.
+    const [relay] = relays();
+    d.write(d.agent('docket-relay'), (w, s) =>
+      s.messages.recordRelayAttempt(w, {
+        relay_id: relay!,
+        attempt_key: 'attempt-one',
+        dispatch_id: 'ctx_synthetic',
+      }),
+    );
+    const r = d.read(lead);
+    const { delivery } = d.services.items.get(r, { id: 'RCP-17' } as In<'get_item'>);
+    d.services.messages.markDelivered(r, delivery!);
+    expect(stored().revision).toBe(4);
+  });
+});
