@@ -1822,7 +1822,9 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
     );
     const openQuestion =
       answerToDeliver ??
-      questions.find((question) => question.answered_at === null) ??
+      (r.actor.kind === 'owner'
+        ? questions[0]
+        : questions.find((question) => question.answered_at === null)) ??
       questions[0];
     const answerDeliverable = openQuestion !== undefined && openQuestion === answerToDeliver;
     // The owner may revisit the answer they wrote. Only the authenticated

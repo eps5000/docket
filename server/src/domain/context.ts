@@ -269,7 +269,9 @@ function gather(r: ReadContext, deps: ServiceDeps, id: string): Full {
   );
   const question =
     answerToDeliver ??
-    questions.find((candidate) => candidate.answered_at === null) ??
+    (r.actor.kind === 'owner'
+      ? questions[0]
+      : questions.find((candidate) => candidate.answered_at === null)) ??
     questions[0];
   const answerDeliverable = question !== undefined && question === answerToDeliver;
   // Counted, never delivered (§5.15): `get_item` marks them read.

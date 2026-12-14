@@ -27,6 +27,31 @@ function readAt(question_id: string): string | null {
 }
 
 describe('ask_owner with an unread answer', () => {
+  it('keeps the newest answered question visible to the owner when another question is open', async () => {
+    h = await startHarness({ env: { DOCKET_SEVERAL_QUESTIONS: 'on' } });
+    const first = String(
+      expectOk(
+        await h.call('ask_owner', { id: 'RCP-17', ...askForm('Which layout should we use?') }),
+      ).structured.question_id,
+    );
+    const second = String(
+      expectOk(await h.call('ask_owner', { id: 'RCP-17', ...askForm('Which export format?') }))
+        .structured.question_id,
+    );
+    await answer(second);
+    const response = await h.server.request('/api/items/RCP-17');
+    expect(response.status).toBe(200);
+    const owner = (await response.json()) as {
+      item: { open_question: { id: string; answer: string | null } };
+    };
+    expect(owner.item.open_question).toMatchObject({
+      id: second,
+      answer: 'Use the compact layout.',
+    });
+    expect(readAt(second)).toBeNull();
+    expect(first).not.toBe(second);
+  });
+
   it('accepts a second agent on the same item and delivers the earlier answer only to its asker', async () => {
     h = await startHarness();
     const run_id = String(
