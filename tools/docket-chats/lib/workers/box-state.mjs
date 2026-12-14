@@ -499,6 +499,7 @@ function applyAnswer(r, e, now) {
       }
       if (done && e.launch_id === r.launch && e.stopped) {
         r.finish = { launchId: r.launch, stopped: true, clean: !!e.clean, tries: 3 };
+        r.lastContact = null;
         if (r.agent !== 'ended') r.agent = 'interrupted';
         if (e.run === 'over') runOver(r, e.finished);
         setPause(r, '9', 'finish', now + MIN);
