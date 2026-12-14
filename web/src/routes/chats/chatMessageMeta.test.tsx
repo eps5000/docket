@@ -89,7 +89,7 @@ it.each(['advisor', 'planner', 'producer'])(
     show(role, [agentMessage('cm_1', [{ type: 'owner_message', message_id: 'cm_owner' }])]);
     const row = (await screen.findByText('Reply cm_1')).closest('[data-message-id]')!;
     expect(within(row as HTMLElement).getByText(new RegExp(`^${role} worked`, 'i'))).toBeTruthy();
-    expect(within(row as HTMLElement).getByText('Codex · gpt-6')).toBeTruthy();
+    expect(within(row as HTMLElement).getByText(/Ran on Codex gpt-6/)).toBeTruthy();
   },
 );
 

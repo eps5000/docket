@@ -167,8 +167,8 @@ it('shows reported turn tokens and estimated cost, with the chat total in the he
   });
   show();
   await screen.findByText('Costed reply');
-  expect(await screen.findByText(/About est\. \$0\.75 so far/)).toBeTruthy();
-  expect(screen.getByText(/150 tokens · est\. \$0\.02/)).toBeTruthy();
+  expect(await screen.findByText(/About \$0\.75 so far/)).toBeTruthy();
+  expect(screen.getByText(/150 tokens, about \$0\.02/)).toBeTruthy();
 });
 
 it('labels missing turn and chat cost as not reported', async () => {
@@ -189,7 +189,7 @@ it('labels missing turn and chat cost as not reported', async () => {
   show();
   await screen.findByText('Unpriced reply');
   expect(screen.queryByText(/About .* so far/)).toBeNull();
-  expect(screen.getByText(/tokens not reported · cost not reported/)).toBeTruthy();
+  expect(screen.getByText(/tokens not reported, cost not reported/)).toBeTruthy();
 });
 
 it('shows each saved record as a quiet linked line', async () => {

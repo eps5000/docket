@@ -1,4 +1,3 @@
-import { Link } from 'react-router';
 import { useEffect, useState } from 'react';
 import { Button } from '../../components/kit';
 
@@ -26,7 +25,6 @@ function waitText(reason: string | null | undefined): string {
 export function ChatStatus({
   chat,
   role,
-  runnerRunning,
   onRetry,
   onStop,
   retryDisabled = false,
@@ -35,7 +33,6 @@ export function ChatStatus({
 }: {
   chat: Status;
   role: string;
-  runnerRunning: boolean;
   onRetry?: () => void;
   onStop?: () => void;
   retryDisabled?: boolean;
@@ -73,7 +70,7 @@ export function ChatStatus({
             : chat.status === 'queued'
               ? 'Waiting to reply'
               : null;
-  if (!status && runnerRunning) return null;
+  if (!status) return null;
   return (
     <div className="chat-status-area">
       {status && (
@@ -84,7 +81,7 @@ export function ChatStatus({
           >
             {status}
           </p>
-          {chat.status === 'running' && onStop && (
+          {(chat.status === 'running' || chat.status === 'queued') && onStop && (
             <Button size="sm" onClick={onStop}>
               Stop reply
             </Button>
@@ -92,20 +89,11 @@ export function ChatStatus({
         </div>
       )}
       {chat.status === 'failed' && chat.retry_turn_id && onRetry && (
-        <Button size="sm" disabled={retryDisabled} onClick={onRetry}>
-          Retry with selected agent
-        </Button>
-      )}
-      {chat.status === 'failed' && chat.retry_turn_id && onRetry && (
-        <span className="src">Choose another working agent, then retry.</span>
-      )}
-      {!runnerRunning && (
-        <div className="chat-runner-banner" role="status">
-          <strong>This chat can't run right now</strong>
-          <span>
-            Chats need the Docket runner on this PC. Your messages are kept and run when it starts.
-          </span>
-          <Link to="/settings#chats">How to start it</Link>
+        <div className="chat-status-row">
+          <span className="src">Choose another working agent, then retry.</span>
+          <Button size="sm" disabled={retryDisabled} onClick={onRetry}>
+            Retry with selected agent
+          </Button>
         </div>
       )}
     </div>

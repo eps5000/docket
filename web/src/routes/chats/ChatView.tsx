@@ -27,6 +27,7 @@ import { queryKeys } from '../../lib/api';
 import { handleMutationError, toastSuccess } from '../../lib/undo';
 import { AgentPicker } from './AgentPicker';
 import { ChatStatus } from './ChatStatus';
+import { ChatAvailability } from './ChatAvailability';
 import { ChatCards, type ChatCard } from './ChatCards';
 import { useRunnerExpiry } from './useRunnerExpiry';
 import { formatChatCost } from './chatCost';
@@ -157,11 +158,6 @@ function ChatMessageRow() {
       data-message-id={id}
     >
       {role === 'user' && <span className="chat-message-author">You</span>}
-      {role === 'user' && when && Number.isFinite(when.valueOf()) && (
-        <time className="chat-message-time" dateTime={stored!.created_at}>
-          {when.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}
-        </time>
-      )}
       {summary && <TurnWork summary={summary} target={records?.target ?? null} anchorId={id} />}
       {stored?.author === 'agent' ? (
         <Markdown text={stored.body} chat />
@@ -169,6 +165,11 @@ function ChatMessageRow() {
         <span className="chat-owner-text">{stored.body}</span>
       ) : (
         <MessagePrimitive.Parts />
+      )}
+      {role === 'user' && when && Number.isFinite(when.valueOf()) && (
+        <time className="chat-message-time" dateTime={stored!.created_at}>
+          {when.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}
+        </time>
       )}
       {records && (
         <ChatCards
@@ -220,8 +221,13 @@ function ChatComposer({
         id={inputId}
         aria-label={`Message the ${role}`}
         placeholder={`Write a message to the ${role}`}
-        rows={3}
+        rows={1}
         submitMode="none"
+        onInput={(event) => {
+          const input = event.currentTarget;
+          input.style.height = 'auto';
+          input.style.height = `${Math.min(200, input.scrollHeight)}px`;
+        }}
         onKeyDown={(event) => {
           if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
             event.preventDefault();
@@ -426,6 +432,9 @@ export function ChatThread({ read, readOnly = false }: { read: ChatRead; readOnl
   const role =
     chat.scope === 'advisor' ? 'advisor' : chat.role === 'producer' ? 'producer' : 'planner';
   const latestAgent = [...messages].reverse().find((message) => message.author === 'agent');
+  const interruptedRecorded = messages.some(
+    (message) => message.author === 'docket' && /^Interrupted\b/.test(message.body),
+  );
   const latestTool =
     latestAgent?.kind === 'line' && isFoldableLine(latestAgent)
       ? latestAgent.body
@@ -762,22 +771,19 @@ export function ChatThread({ read, readOnly = false }: { read: ChatRead; readOnl
               </p>
               {chat.scope === 'epic' && <ChatWidth value={width} onChange={setWidth} />}
               {status && (
-                <>
-                  <AgentPicker
-                    agents={workingAgents}
-                    value={selectedAgent}
-                    disabled={closed || pending}
-                    reportedSignOutReason={
-                      status.chat.status === 'failed' ? status.chat.wait_reason : null
-                    }
-                    onChange={(agent) => void selectAgent(agent)}
-                  />
+                <div className="chat-agent-controls">
                   {(status.chat.cost_usd ?? chat.cost_usd) != null && (
                     <span className="chat-total" title="Estimated from reported agent usage">
                       About {formatChatCost(status.chat.cost_usd ?? chat.cost_usd)} so far
                     </span>
                   )}
-                </>
+                  <AgentPicker
+                    agents={workingAgents}
+                    value={selectedAgent}
+                    disabled={closed || pending}
+                    onChange={(agent) => void selectAgent(agent)}
+                  />
+                </div>
               )}
             </header>
             <ThreadPrimitive.Root className="chat-thread">
@@ -817,25 +823,17 @@ export function ChatThread({ read, readOnly = false }: { read: ChatRead; readOnl
                       Show more records
                     </Button>
                   )}
-                  {status && (
-                    <ChatStatus
-                      chat={status.chat}
-                      role={role}
-                      runnerRunning={!!status.runner}
-                      startedAt={latestAgent?.turn_started_at}
-                      latestTool={latestTool}
-                      onStop={closed ? undefined : () => void stop()}
-                      onRetry={closed ? undefined : () => void retrySignedOut()}
-                      retryDisabled={
-                        pending ||
-                        !workingAgents.some(
-                          (agent) =>
-                            agent.name === selectedAgent &&
-                            ['ready', 'configured', 'auth_unknown'].includes(agent.state),
-                        )
-                      }
-                    />
-                  )}
+                  {status &&
+                    status.chat.status !== 'failed' &&
+                    !(status.chat.status === 'interrupted' && interruptedRecorded) && (
+                      <ChatStatus
+                        chat={status.chat}
+                        role={role}
+                        startedAt={latestAgent?.turn_started_at}
+                        latestTool={latestTool}
+                        onStop={closed ? undefined : () => void stop()}
+                      />
+                    )}
                 </ThreadPrimitive.Viewport>
                 {awayFromLatest && (
                   <Button
@@ -857,12 +855,42 @@ export function ChatThread({ read, readOnly = false }: { read: ChatRead; readOnl
                   {error}
                 </p>
               )}
+              {status &&
+                (status.chat.status === 'failed' ||
+                  !status.runner ||
+                  !workingAgents.some((agent) =>
+                    ['ready', 'configured', 'auth_unknown'].includes(agent.state),
+                  ) ||
+                  workingAgents.some((agent) => agent.state === 'signed_out')) && (
+                  <div className="chat-outside-state">
+                    {status.chat.status === 'failed' && (
+                      <ChatStatus
+                        chat={status.chat}
+                        role={role}
+                        onRetry={closed ? undefined : () => void retrySignedOut()}
+                        retryDisabled={
+                          pending ||
+                          !workingAgents.some(
+                            (agent) =>
+                              agent.name === selectedAgent &&
+                              ['ready', 'configured', 'auth_unknown'].includes(agent.state),
+                          )
+                        }
+                      />
+                    )}
+                    <ChatAvailability
+                      runnerRunning={!!status.runner}
+                      agents={workingAgents}
+                      reportedSignOutReason={status.chat.wait_reason}
+                    />
+                  </div>
+                )}
               {closed ? (
                 <p className="chat-closed">This epic’s chat is read only.</p>
               ) : (
                 <ChatComposer
                   role={role}
-                  running={stoppable && status?.chat.status !== 'running'}
+                  running={stoppable && (!status || status.chat.status === 'idle')}
                   pending={pending}
                   send={send}
                   stop={stop}

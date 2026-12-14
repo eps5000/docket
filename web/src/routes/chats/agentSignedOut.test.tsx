@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, expect, it, vi } from 'vitest';
 import { AgentPicker } from './AgentPicker';
 import { ChatStatus } from './ChatStatus';
+import { ChatAvailability } from './ChatAvailability';
 import { ChatSettings } from '../settings/ChatSettings';
 
 const api = vi.hoisted(() => ({ settings: vi.fn(), costs: vi.fn() }));
@@ -57,16 +58,25 @@ it('shows the same signed-out reason on the Settings agent row', async () => {
 
 it('keeps a signed-out agent visible but unavailable with its preset sign-in step', () => {
   render(
-    <AgentPicker
-      agents={[
-        { name: 'Claude', state: 'signed_out', sign_in: 'Run claude auth login in PowerShell.' },
-        { name: 'Codex', state: 'ready' },
-      ]}
-      value="Codex"
-      empty={false}
-      disabled={false}
-      onChange={() => undefined}
-    />,
+    <>
+      <AgentPicker
+        agents={[
+          { name: 'Claude', state: 'signed_out', sign_in: 'Run claude auth login in PowerShell.' },
+          { name: 'Codex', state: 'ready' },
+        ]}
+        value="Codex"
+        empty={false}
+        disabled={false}
+        onChange={() => undefined}
+      />
+      <ChatAvailability
+        runnerRunning
+        agents={[
+          { name: 'Claude', state: 'signed_out', sign_in: 'Run claude auth login in PowerShell.' },
+          { name: 'Codex', state: 'ready' },
+        ]}
+      />
+    </>,
   );
   const signedOut = screen.getByRole<HTMLOptionElement>('option', { name: /Claude.*signed out/i });
   expect(signedOut.disabled).toBe(true);
@@ -84,7 +94,6 @@ it('names a signed-out agent in the failed turn and its next step', () => {
         wait_reason: 'Claude is signed out. Run claude auth login in PowerShell.',
       }}
       role="producer"
-      runnerRunning={true}
     />,
   );
   expect(screen.getByText(/Claude is signed out.*claude auth login/)).toBeTruthy();
@@ -102,7 +111,6 @@ it('offers a retry and a general step for a custom agent', () => {
         value="Other"
         empty={false}
         disabled={false}
-        reportedSignOutReason="Mine is signed out. Sign in with this agent using its own CLI."
         onChange={() => undefined}
       />
       <ChatStatus
@@ -112,7 +120,6 @@ it('offers a retry and a general step for a custom agent', () => {
           wait_reason: 'Mine is signed out. Sign in with this agent using its own CLI.',
         }}
         role="producer"
-        runnerRunning={true}
         onRetry={retry}
       />
     </>,
@@ -127,19 +134,27 @@ it('offers a retry and a general step for a custom agent', () => {
 
 it('keeps other signed-out agents visible and points to sign-in when none works', () => {
   render(
-    <AgentPicker
-      agents={[
-        { name: 'Mine', state: 'signed_out' },
-        { name: 'Other', state: 'signed_out', sign_in: 'Run other login in PowerShell.' },
-      ]}
-      value=""
-      empty={false}
-      disabled={false}
-      reportedSignOutReason="Mine is signed out. Sign in with this agent using its own CLI."
-      onChange={() => undefined}
-    />,
+    <>
+      <AgentPicker
+        agents={[
+          { name: 'Mine', state: 'signed_out' },
+          { name: 'Other', state: 'signed_out', sign_in: 'Run other login in PowerShell.' },
+        ]}
+        value=""
+        empty={false}
+        disabled={false}
+        onChange={() => undefined}
+      />
+      <ChatAvailability
+        runnerRunning
+        agents={[
+          { name: 'Mine', state: 'signed_out' },
+          { name: 'Other', state: 'signed_out', sign_in: 'Run other login in PowerShell.' },
+        ]}
+      />
+    </>,
   );
-  expect(screen.queryByText(/Mine is signed out/)).toBeNull();
+  expect(screen.getByText(/Mine is signed out/)).toBeTruthy();
   expect(screen.getByText(/Other is signed out/)).toBeTruthy();
   expect(screen.getByText(/No working agent. Sign in to one/)).toBeTruthy();
 });
@@ -149,7 +164,6 @@ it('does not offer retry or its hint when retry is unavailable', () => {
     <ChatStatus
       chat={{ status: 'failed', retry_turn_id: 'ct_1', wait_reason: 'Mine is signed out.' }}
       role="producer"
-      runnerRunning={true}
     />,
   );
   expect(screen.queryByRole('button', { name: 'Retry with selected agent' })).toBeNull();

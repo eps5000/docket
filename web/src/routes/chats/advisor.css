@@ -72,6 +72,13 @@
   min-height: 0;
   grid-template-rows: auto minmax(0, 1fr);
 }
+.tl .advisor-panel .chat-thread {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr);
+  grid-auto-rows: auto;
+  gap: 10px;
+  min-height: 0;
+}
 .tl .advisor-panel .chat-heading {
   display: grid;
   gap: 8px;
@@ -83,14 +90,14 @@
   overflow: hidden;
   clip-path: inset(50%);
 }
-.tl .advisor-panel .chat-agent-picker {
+.tl .advisor-panel .chat-agent-controls {
   margin-left: 0;
 }
 .tl .advisor-panel .chat-log {
   padding: 14px 12px 16px;
   font-size: 13.5px;
-  min-height: 220px;
-  max-height: min(45vh, 420px);
+  min-height: 0;
+  max-height: none;
 }
 .tl .advisor-panel .chat-message-user .chat-owner-text {
   max-width: 90%;

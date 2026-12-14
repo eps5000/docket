@@ -360,8 +360,8 @@ it('formats only agent replies and groups consecutive stored tool lines without 
   expect(screen.getByText('Switching to Codex while Claude is usage limited')).toBeTruthy();
   expect(document.querySelectorAll('.chat-turn-work')).toHaveLength(1);
   fireEvent.click(document.querySelector('.chat-turn-work > summary')!);
-  expect(screen.getByText('used tool mcp.docket.get_item')).toBeTruthy();
-  expect(screen.getByText('used tool mcp.docket.get_context')).toBeTruthy();
+  expect(screen.getByText('mcp.docket.get_item')).toBeTruthy();
+  expect(screen.getByText('mcp.docket.get_context')).toBeTruthy();
   expect(document.querySelectorAll('.chat-work-line')).toHaveLength(3);
 });
 

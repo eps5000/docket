@@ -47,7 +47,21 @@ function parts(message: Message): { tools: string[]; visible: string[] } {
 }
 
 export function visibleLineParts(message: Message): string[] {
-  return parts(message).visible;
+  return parts(message).visible.map((line) => {
+    const reset =
+      /^Waiting for usage reset at (\d{4}-\d\d-\d\dT[\d:.]+(?:Z|[+-]\d\d:\d\d))\.?$/.exec(line);
+    if (!reset) return line;
+    const date = new Date(reset[1]!);
+    return Number.isFinite(date.valueOf())
+      ? `Waiting for usage reset on ${date.toLocaleString(undefined, {
+          month: 'short',
+          day: 'numeric',
+          hour: 'numeric',
+          minute: '2-digit',
+          timeZoneName: 'short',
+        })}.`
+      : line;
+  });
 }
 
 /** Only known runner tool lines are folded. Every unfamiliar stored line remains visible. */
@@ -137,7 +151,8 @@ function duration(start: string | null | undefined, end: string | null | undefin
   if (!start || !end) return null;
   const seconds = Math.max(0, Math.round((Date.parse(end) - Date.parse(start)) / 1_000));
   if (!Number.isFinite(seconds)) return null;
-  return seconds >= 60 ? `${Math.floor(seconds / 60)} min ${seconds % 60} s` : `${seconds} s`;
+  if (seconds < 60) return `${seconds} s`;
+  return `${Math.floor(seconds / 60)} min${seconds % 60 ? ` ${seconds % 60} s` : ''}`;
 }
 
 export function TurnWork({
@@ -172,7 +187,7 @@ export function TurnWork({
     <details ref={details} className="chat-turn-work">
       <summary>
         <span>
-          {role} worked{worked ? ` for ${worked}` : ''},{' '}
+          {role} worked{worked ? ` for ${worked}` : ''}{' '}
           {Number.isFinite(when.valueOf())
             ? when.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
             : ''}
@@ -191,12 +206,18 @@ export function TurnWork({
             data-message-id={line.id}
           >
             <span className={`chat-work-line chat-work-${line.kind}`}>
-              {line.kind === 'progress' ? <Markdown text={line.text} chat /> : line.text}
+              {line.kind === 'progress' ? (
+                <Markdown text={line.text} chat />
+              ) : (
+                line.text.replace(/^used (?:tool )?/, '')
+              )}
             </span>
           </span>
         ))}
-        <span>{[source.turn_agent, source.turn_model].filter(Boolean).join(' · ')}</span>
-        <span>{formatTurnUsage(usage, source.turn_cost_usd)}</span>
+        <span>
+          Ran on {[source.turn_agent, source.turn_model].filter(Boolean).join(' ') || 'an agent'},{' '}
+          {formatTurnUsage(usage, source.turn_cost_usd)}.
+        </span>
       </div>
     </details>
   );

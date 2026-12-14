@@ -104,7 +104,7 @@ for (const header of ['long', 'short'] as const) {
     await expect(log).toBeVisible();
     await expect(composer).toBeVisible();
     await expect(log.getByText('Start planning')).toHaveCount(1);
-    await expect(log.getByText('Codex · gpt-6')).toHaveCount(1);
+    await expect(log.getByText(/Ran on Codex gpt-6/)).toHaveCount(1);
     await expect(page.getByRole('region', { name: 'Across its tickets' })).toHaveCount(0);
     await expect(page.locator('[data-section="epic-header"] [data-epic-headline]')).toBeVisible();
     const fit = await page.evaluate(() => {

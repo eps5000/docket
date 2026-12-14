@@ -6,14 +6,12 @@ export function AgentPicker({
   agents,
   value,
   disabled,
-  reportedSignOutReason,
   onChange,
 }: {
   agents: Agent[];
   value: string;
   empty?: boolean;
   disabled: boolean;
-  reportedSignOutReason?: string | null;
   onChange: (agent: string) => void;
 }) {
   const selectId = useId();
@@ -39,25 +37,6 @@ export function AgentPicker({
           </option>
         ))}
       </select>
-      {agents
-        .filter(
-          (agent) =>
-            agent.state === 'signed_out' &&
-            !reportedSignOutReason?.startsWith(`${agent.name} is signed out.`),
-        )
-        .map((agent) => (
-          <span key={agent.name} className="src">
-            {agent.name} is signed out.{' '}
-            {agent.sign_in || 'Sign in with this agent using its own CLI.'}
-          </span>
-        ))}
-      {!working.length && (
-        <span>
-          {agents.some((agent) => agent.state === 'signed_out')
-            ? 'No working agent. Sign in to one, or add one in Settings > Chats.'
-            : 'No working agent. Add one in Settings > Chats.'}
-        </span>
-      )}
     </div>
   );
 }

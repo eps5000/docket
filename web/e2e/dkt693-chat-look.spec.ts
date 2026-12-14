@@ -15,7 +15,8 @@ type Variant =
   | 'approval'
   | 'done'
   | 'no-agent'
-  | 'message-link';
+  | 'message-link'
+  | 'planner';
 
 test('epic chat widths, themes, recovery states, and Advisor match the conversation layout', async ({
   agent,
@@ -47,7 +48,7 @@ test('epic chat widths, themes, recovery states, and Advisor match the conversat
     project_key: 'RCP',
     scope: 'epic',
     item_id: id,
-    role: 'producer',
+    role: variant === 'planner' ? 'planner' : 'producer',
     agent: 'Codex',
     model: null,
     agent_session_id: null,
@@ -87,7 +88,7 @@ test('epic chat widths, themes, recovery states, and Advisor match the conversat
     created_at: new Date(Date.UTC(2026, 11, 14, 3, minute)).toISOString(),
     ...(turn
       ? {
-          turn_role: 'producer',
+          turn_role: variant === 'planner' ? 'planner' : 'producer',
           turn_agent: 'Codex',
           turn_model: 'gpt-6',
           turn_first_agent_message_id: turn === 'ct_1' ? 'cm_agent1' : 'cm_agent2',
@@ -139,7 +140,7 @@ test('epic chat widths, themes, recovery states, and Advisor match the conversat
           'agent1end',
           'agent',
           'text',
-          'I saved the proposed plan and the decision record.',
+          'I saved the proposed plan and the decision record.\n\n- Keep the first slice small.\n- Check the open dependency before build.\n- Ask the owner about the unresolved choice.',
           13,
           'ct_1',
         ),
@@ -345,6 +346,31 @@ test('epic chat widths, themes, recovery states, and Advisor match the conversat
         expect(dimensions.composer).toBeLessThanOrEqual(dimensions.height);
         if (width === 'Narrow') expect(dimensions.column).toBeLessThanOrEqual(821);
         else expect(dimensions.column).toBeGreaterThan(820);
+        if (viewport.width === 1440 && theme === 'dark' && width === 'Narrow') {
+          const firstTurn = log
+            .locator('.chat-message-assistant')
+            .filter({ hasText: 'I saved the proposed plan' });
+          const order = await firstTurn.evaluate((row) =>
+            Boolean(
+              row
+                .querySelector('.chat-turn-work')!
+                .compareDocumentPosition(row.querySelector('.md')!) &
+              Node.DOCUMENT_POSITION_FOLLOWING,
+            ),
+          );
+          expect(order, 'folded work comes before the final reply').toBe(true);
+          const tops = await page
+            .locator('.chat-heading')
+            .evaluate((header) =>
+              ['h2', '.seg', '.chat-agent-controls'].map(
+                (selector) => header.querySelector(selector)!.getBoundingClientRect().top,
+              ),
+            );
+          expect(
+            Math.max(...tops) - Math.min(...tops),
+            'header controls stay on one row',
+          ).toBeLessThan(12);
+        }
         if (process.env.DKT693_CAPTURE === '1')
           await page.screenshot({
             path: `${pictures}/epic-${viewport.width}x${viewport.height}-${theme}-${width === 'Narrow' ? 'narrow' : 'full'}.png`,
@@ -399,20 +425,29 @@ test('epic chat widths, themes, recovery states, and Advisor match the conversat
     'done',
     'no-agent',
     'message-link',
+    'planner',
   ] as const) {
     variant = state;
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto(`/items/${id}?tab=chat${state === 'message-link' ? '&message=cm_tool2' : ''}`);
     const log = page.getByRole('region', { name: 'Chat messages' });
     await expect(log).toBeVisible();
-    if (state === 'switch-wait') await expect(log.getByText(/Switching to Claude/)).toBeVisible();
+    if (state === 'switch-wait') {
+      await expect(log.getByText(/Switching to Claude/)).toBeVisible();
+      await expect(log.getByText(/Waiting for usage reset on/)).toBeVisible();
+      await expect(log.getByText(/2026-12-15T14:00:00Z/)).toHaveCount(0);
+    }
     if (state === 'failed')
-      await expect(log.getByRole('button', { name: 'Retry with selected agent' })).toBeVisible();
+      await expect(page.getByRole('button', { name: 'Retry with selected agent' })).toBeVisible();
     if (state === 'interrupted')
       await expect(
         log.getByText('Interrupted. The agent process ended during the turn.'),
       ).toBeVisible();
-    if (state === 'queued') await expect(log.getByText('Waiting to reply')).toBeVisible();
+    if (state === 'interrupted') await expect(log.getByText(/Interrupted/)).toHaveCount(1);
+    if (state === 'queued') {
+      await expect(log.getByText('Waiting to reply')).toBeVisible();
+      await expect(log.getByRole('button', { name: 'Stop reply' })).toBeVisible();
+    }
     if (state === 'withdrawn') await expect(log.getByText(/Withdrawn question/)).toBeVisible();
     if (state === 'outcomes')
       await expect(log.getByRole('button', { name: 'Confirm outcomes' })).toBeVisible();
@@ -420,9 +455,29 @@ test('epic chat widths, themes, recovery states, and Advisor match the conversat
       await expect(log.getByRole('button', { name: 'Approve planning set' })).toBeVisible();
     if (state === 'done')
       await expect(page.getByText('This epic’s chat is read only.')).toBeVisible();
-    if (state === 'no-agent')
-      await expect(log.getByText("This chat can't run right now")).toBeVisible();
+    if (state === 'no-agent') {
+      const block = page.locator('.chat-outside-state');
+      await expect(block.getByText("This chat can't run right now")).toBeVisible();
+      await log.evaluate((element) => (element.scrollTop = 0));
+      await expect(block).toBeInViewport();
+      expect(await block.evaluate((element) => element.closest('.chat-log'))).toBeNull();
+    }
     if (state === 'message-link') await expect(log.locator('.chat-turn-work[open]')).toBeVisible();
+    if (state === 'planner')
+      await expect(page.getByRole('heading', { name: 'Chat with the planner' })).toBeVisible();
+    if (state === 'failed') {
+      const tops = await page
+        .locator('.chat-heading')
+        .evaluate((header) =>
+          ['h2', '.seg', '.chat-agent-controls'].map(
+            (selector) => header.querySelector(selector)!.getBoundingClientRect().top,
+          ),
+        );
+      expect(
+        Math.max(...tops) - Math.min(...tops),
+        'failed header controls stay on one row',
+      ).toBeLessThan(12);
+    }
     if (process.env.DKT693_CAPTURE === '1')
       await page.screenshot({ path: `${pictures}/state-${state}.png` });
   }
@@ -432,7 +487,11 @@ test('epic chat widths, themes, recovery states, and Advisor match the conversat
     route.fulfill({
       json: {
         chat: { ...chat(), id: 'ch_a_RCP', scope: 'advisor', item_id: null, role: 'advisor' },
-        messages: messages().map((entry) => ({ ...entry, chat_id: 'ch_a_RCP' })),
+        messages: messages().map((entry) => ({
+          ...entry,
+          chat_id: 'ch_a_RCP',
+          ...(entry.author === 'agent' ? { turn_role: 'advisor' } : {}),
+        })),
         cards: [],
         next_before: null,
         cards_next_after: null,
@@ -459,7 +518,18 @@ test('epic chat widths, themes, recovery states, and Advisor match the conversat
   await page.getByRole('button', { name: 'Advisor' }).click();
   const advisor = page.getByRole('complementary', { name: /Advisor · RCP/ });
   await expect(advisor.getByText(/Knows the whole RCP project/)).toBeVisible();
+  await expect(advisor.getByText(/Advisor worked for/).first()).toBeVisible();
   await expect(advisor.getByRole('group', { name: 'Chat width' })).toHaveCount(0);
+  const panelFit = await advisor.evaluate((panel) => {
+    const log = panel.querySelector('.chat-log')!.getBoundingClientRect();
+    const composer = panel.querySelector('.chat-composer')!.getBoundingClientRect();
+    return {
+      lowerGap: panel.getBoundingClientRect().bottom - composer.bottom,
+      listGap: composer.top - log.bottom,
+    };
+  });
+  expect(panelFit.lowerGap, 'Advisor composer reaches the panel bottom').toBeLessThanOrEqual(24);
+  expect(panelFit.listGap, 'Advisor list and composer have space').toBeGreaterThanOrEqual(8);
   for (const theme of ['dark', 'light'] as const) {
     await setTheme(page, theme);
     await expectAxeClean(page, `DKT-693 Advisor ${theme}`, { themes: [theme] });

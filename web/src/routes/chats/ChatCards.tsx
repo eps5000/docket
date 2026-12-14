@@ -255,7 +255,8 @@ function DecisionCardAction({ card, project: chatProject }: { card: ChatCard; pr
   return (
     <Button
       size="sm"
-      variant="primary"
+      variant="ghost"
+      className="chat-record-link"
       disabled={busy}
       aria-label={`${action} ${card.record_id}`}
       onClick={() => {
