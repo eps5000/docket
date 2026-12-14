@@ -57,6 +57,16 @@ function messageTarget(
     throw new ToolError('conflict', 'This worker dispatch has no claimed run yet.');
   return target;
 }
+/** A dispatch's worker by role and label. */
+export function workerName(w: WriteContext, id: string): string {
+  return w.db.sqlite
+    .prepare(
+      `SELECT d.role || ' ' || COALESCE(r.label, r.id) FROM dispatches d
+       JOIN runs r ON r.id = d.run_id WHERE d.id = ?`,
+    )
+    .pluck()
+    .get(id) as string;
+}
 const IDLE_PROMPT = 'Your turn ended. Finish the run, park it with what you wait for, or continue.';
 type Dispatch = {
   id: string;
@@ -256,16 +266,6 @@ function workspace(r: ReadContext, row: Dispatch) {
 }
 
 export const dispatchesService = {
-  /** A dispatch's worker by role and label. */
-  workerName(w: WriteContext, id: string): string {
-    return w.db.sqlite
-      .prepare(
-        `SELECT d.role || ' ' || COALESCE(r.label, r.id) FROM dispatches d
-         JOIN runs r ON r.id = d.run_id WHERE d.id = ?`,
-      )
-      .pluck()
-      .get(id) as string;
-  },
   assertProducerMessage(w: WriteContext, itemId: string) {
     messageTarget(w, itemId);
     // A worker can also be asked for on the epic itself.

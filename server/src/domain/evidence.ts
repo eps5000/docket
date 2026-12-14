@@ -34,7 +34,7 @@ import { readinessTargets, recordReadiness, scopeTarget } from './readiness.js';
 import { applyTransitions, engineWrites } from './workflow/transitions.js';
 import { openScopeQuestion, withdrawScopeQuestionAfterPass } from './workflow/scope.js';
 import { storedWorkspace, type StoredWorkspace } from './recovery-model.js';
-import { dispatchesService } from './dispatches.js';
+import { dispatchesService, workerName } from './dispatches.js';
 import type { WriteContext } from './write.js';
 
 type ReceiptKind = 'check' | 'run' | 'commit' | 'artifact' | 'github-pr' | 'github-action';
@@ -369,7 +369,7 @@ export function createEvidenceService(deps: ServiceDeps): EvidenceService {
         .prepare(`SELECT ${EVENT_COLUMNS} FROM ${EVENT_FROM} WHERE e.seq = ?`)
         .get(seq) as StoredEvent;
       // The producer wrote to "the worker"; the answer says which one that was.
-      if (sent) row.summary = `sent to ${dispatchesService.workerName(w, sent)}`;
+      if (sent) row.summary = `sent to ${workerName(w, sent)}`;
       return eventRow(row);
     },
 
