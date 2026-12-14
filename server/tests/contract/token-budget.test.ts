@@ -128,8 +128,15 @@ export const BEFORE_TEXT = 12_990;
 /** DKT-446: start_run dispatch/head_sha and its short copy move tools/list
  * 12,718 -> 12,767 text (+49), 17,133 -> 17,182 structured (+49).
  * Caps rise to the exact measured catalogs after trimming the description. */
-const STRUCTURED_BUDGET = 17_182;
-const TEXT_BUDGET = 12_767;
+/** DKT-647 (docs/decisions/DKT-647.md): ask_owner gains reach, rule, can_wait, replaces
+ * and agreed. The plain half of gap and the lengths of its permission fields go, which
+ * pays for them. Measured against main bdaedc3f: text-only 12,766 → 12,756 (-10),
+ * structured 17,181 → 17,171 (-10); ask_owner alone 539 → 529. Both caps fall to one
+ * token under that main, so the list stays shorter than before (SC-006 of DKT-306) and
+ * 9 tokens are left for the rest of the epic. */
+const STRUCTURED_BUDGET = 17_180;
+const TEXT_BUDGET = 12_765;
+const ASK_OWNER_STRUCTURED_MAX = 529;
 /** DKT-254 T93, after DKT-206: project_override and proposal_id plus trimmed
  * copy move text 12,600 → 12,594 and structured 17,000 → 17,001. Caps unchanged. */
 /** DKT-328: owner-only set_status override and its event type add 13 tokens to
@@ -270,6 +277,11 @@ describe('tool definition budgets (decision 40)', () => {
     expect(size(text)).toBeLessThanOrEqual(TEXT_BUDGET);
     expect(size(codex)).toBe(size(text));
     expect(size(codex)).toBeLessThanOrEqual(STRUCTURED_BUDGET);
+  });
+
+  it(`ask_owner costs at most ${ASK_OWNER_STRUCTURED_MAX} tokens (DKT-647)`, () => {
+    const tool = structured.find((t) => t.name === 'ask_owner');
+    expect(tokens(JSON.stringify(tool))).toBeLessThanOrEqual(ASK_OWNER_STRUCTURED_MAX);
   });
 
   it(`no tool costs more than ${PER_TOOL_CAP} tokens`, () => {
