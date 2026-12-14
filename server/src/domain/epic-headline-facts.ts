@@ -167,28 +167,38 @@ export function readHeadlineFacts(
   }
   const ids = [...all].sort();
   const wanted = JSON.stringify(ids);
-  // The epic run's waiting_on list is the first hop. Read the holder of each
-  // ticket in this same run statement, even when that ticket is outside scope.
+  // Read the holder of every ticket waited on by a live run in this epic or
+  // one of its tickets. A waited-for epic can be held through its child runs.
   const runs = db.sqlite
     .prepare(
-      `SELECT r.id, r.item_id, COALESCE(i.epic_id, i.id) AS epic_id,
+      `WITH waited(id) AS (
+         SELECT DISTINCT waiting.value FROM runs owner
+         JOIN items oi ON oi.id = owner.item_id,
+           json_each(CASE WHEN json_valid(owner.waiting_on) THEN owner.waiting_on ELSE '{}' END, '$.items') waiting
+         WHERE (oi.id IN (SELECT value FROM json_each(?)) OR oi.epic_id IN (SELECT value FROM json_each(?)))
+           AND owner.state = 'parked' AND oi.status NOT IN ('done', 'canceled')
+           AND (owner.lease_expires_at IS NULL OR owner.lease_expires_at > ?)
+           AND waiting.type = 'text'
+       )
+       SELECT r.id, r.item_id, COALESCE(i.epic_id, i.id) AS epic_id,
               r.state, r.last_signal_at, r.lease_expires_at, r.waiting_on, i.status AS item_status
        FROM runs r JOIN items i ON i.id = r.item_id
        WHERE (i.id IN (SELECT value FROM json_each(?)) OR i.epic_id IN (SELECT value FROM json_each(?))
               OR i.id IN (SELECT value FROM json_each(?))
-              OR i.id IN (
-                SELECT waiting.value FROM runs owner,
-                  json_each(CASE WHEN json_valid(owner.waiting_on) THEN owner.waiting_on ELSE '{}' END, '$.items') waiting
-                WHERE owner.item_id IN (SELECT value FROM json_each(?)) AND owner.state = 'parked'
-                  AND waiting.type = 'text'
-              ))
+              OR i.id IN (SELECT id FROM waited) OR i.epic_id IN (SELECT id FROM waited))
        ORDER BY r.last_signal_at DESC`,
     )
-    .all(wanted, wanted, looseWanted, wanted) as RunFact[];
+    .all(wanted, wanted, now, wanted, wanted, looseWanted) as RunFact[];
   const epicIdSet = new Set(ids);
   const waitedIds = new Set<string>();
   for (const run of runs) {
-    if (run.state !== 'parked' || !epicIdSet.has(run.item_id)) continue;
+    if (
+      run.state !== 'parked' ||
+      !epicIdSet.has(run.epic_id) ||
+      ['done', 'canceled'].includes(run.item_status) ||
+      (run.lease_expires_at !== null && run.lease_expires_at <= now)
+    )
+      continue;
     try {
       const items = (JSON.parse(run.waiting_on ?? '{}') as { items?: unknown }).items;
       if (Array.isArray(items))
@@ -235,19 +245,28 @@ export function readHeadlineFacts(
   const items = new Map<string, ItemRow>();
   const looseItems = new Map<string, ItemRow>();
   const children = new Map<string, ItemRow[]>();
+  const childIds = new Map<string, Set<string>>();
   const waitedItems = new Map<string, ItemRow>();
   for (const [id, fact] of options.existing ?? []) {
     if (!all.has(id)) continue;
     if (fact.item) items.set(id, fact.item);
-    if (fact.children) children.set(id, [...fact.children]);
+    if (fact.children) {
+      children.set(id, [...fact.children]);
+      childIds.set(id, new Set(fact.children.map((child) => child.id)));
+    }
   }
   for (const row of rows) {
     if (row.type === 'Epic') items.set(row.id, row);
     if (looseIdSet.has(row.id)) looseItems.set(row.id, row);
     if (waitedIds.has(row.id)) waitedItems.set(row.id, row);
     if (row.epic_id && all.has(row.epic_id)) {
+      const seen = childIds.get(row.epic_id) ?? new Set<string>();
       const list = children.get(row.epic_id) ?? [];
-      list.push(row);
+      if (!seen.has(row.id)) {
+        list.push(row);
+        seen.add(row.id);
+      }
+      childIds.set(row.epic_id, seen);
       children.set(row.epic_id, list);
     }
   }
@@ -302,7 +321,11 @@ export function readHeadlineFacts(
       ([id, item]) =>
         [
           id,
-          { status: item.status, held: heldItems.has(id), blocked: index.state(id, now).blocked },
+          {
+            status: item.status,
+            held: heldItems.has(id) || (item.type === 'Epic' && active.has(id)),
+            blocked: index.state(id, now).blocked,
+          },
         ] as const,
     ),
   );

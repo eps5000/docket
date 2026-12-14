@@ -201,19 +201,23 @@ function localHeadline(
   let pausedReview = false;
   let stoppedOn: string | null = null;
   let stoppedMore = 0;
-  const epicRuns = activeRuns.filter((run) => run.item_id === item.id);
-  if (epicRuns.length && epicRuns.every((run) => run.state === 'parked')) {
+  if (activeRuns.length && activeRuns.every((run) => run.state === 'parked')) {
     const targets = new Set<string>();
-    for (const run of epicRuns) {
+    let everyRunWaitsOnItems = true;
+    for (const run of activeRuns) {
       try {
         const items = (JSON.parse(run.waiting_on ?? '{}') as { items?: unknown }).items;
-        if (Array.isArray(items))
-          for (const id of items) if (typeof id === 'string') targets.add(id);
+        if (!Array.isArray(items) || !items.some((id) => typeof id === 'string')) {
+          everyRunWaitsOnItems = false;
+          break;
+        }
+        for (const id of items) if (typeof id === 'string') targets.add(id);
       } catch {
-        /* Invalid old wait data has no ticket to judge. */
+        everyRunWaitsOnItems = false;
+        break;
       }
     }
-    const unfinished = [...targets]
+    const unfinished = (everyRunWaitsOnItems ? [...targets] : [])
       .filter((id) => !['done', 'canceled'].includes(fact.waitedFor.get(id)?.status ?? ''))
       .sort();
     const unheld = unfinished.filter((id) => {
