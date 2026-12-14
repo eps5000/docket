@@ -18,7 +18,10 @@ test('planning approval opens rendered spec while keeping the draft answer', asy
   const epic = (created.structured.item as { id: string }).id;
 
   await page.goto(`/items/${epic}?tab=planning`);
-  await page.getByRole('button', { name: 'Start planning' }).click();
+  await page
+    .getByRole('region', { name: 'Planning' })
+    .getByRole('button', { name: 'Start planning' })
+    .click();
   const claimed = await agent.call('claim_lead', { id: epic, agent_label: 'planning-producer' });
   expect(claimed.isError, claimed.text).toBe(false);
   const leadRun = claimed.structured.run_id as string;
