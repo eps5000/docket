@@ -71,7 +71,7 @@ jobs:
     needs: plan
     if: ((startsWith(github.head_ref, 'mergify/merge-queue/') && github.event.action != 'ready_for_review') || (!startsWith(github.head_ref, 'mergify/merge-queue/') && github.event.pull_request.draft != true)) && needs.plan.outputs.mode != 'tree-match'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v5
         with:
@@ -86,7 +86,7 @@ jobs:
         run: node --test tools/docket-chats/tests/*.test.mjs
 
       - name: SSH worker gateway with disposable sshd
-        run: timeout 180s node --test tools/docket-chats/tests/workers-ssh.integration.mjs
+        run: timeout 300s node --test tools/docket-chats/tests/workers-ssh.integration.mjs
 
       - name: Lint
         run: |
@@ -130,11 +130,15 @@ jobs:
         run: pnpm --filter @docket/server exec vitest run tests/unit
 
   server-integration:
-    name: server integration tests
+    name: server integration tests (${{ matrix.part }}/2)
     needs: plan
     if: ((startsWith(github.head_ref, 'mergify/merge-queue/') && github.event.action != 'ready_for_review') || (!startsWith(github.head_ref, 'mergify/merge-queue/') && github.event.pull_request.draft != true)) && needs.plan.outputs.mode != 'tree-match'
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2]
     steps:
       - uses: actions/checkout@v5
         with:
@@ -142,12 +146,23 @@ jobs:
 
       - uses: ./.github/actions/setup
 
-      # On the host, where git and the shells exist: the sealed run below skips those tests.
-      - name: Vitest (server integration)
+      # The route matrix is the long file. Part 1 runs the other integration
+      # files concurrently with its route half; part 2 runs the remaining routes.
+      - name: Integration files and first route half
+        if: matrix.part == 1
+        env:
+          DOCKET_ROUTE_PART: '1'
         run: pnpm --filter @docket/server exec vitest run tests/integration
+
+      - name: Second route half
+        if: matrix.part == 2
+        env:
+          DOCKET_ROUTE_PART: '2'
+        run: pnpm --filter @docket/server exec vitest run tests/integration/routes.test.ts
 
       # DKT-320: keep the canonical owner-view red line visible on hosted CI.
       - name: Canonical owner-view performance
+        if: matrix.part == 2
         run: pnpm --filter @docket/server exec vitest run --config vitest.perf.config.ts -t 'owner views answer in under 1 s'
 
   contract:

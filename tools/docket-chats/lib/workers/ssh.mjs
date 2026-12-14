@@ -1,11 +1,13 @@
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
+import { mkdir, open, readFile, readdir, rm } from 'node:fs/promises';
+import { PassThrough } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import { dirname, join, posix, win32 } from 'node:path';
 import { once } from 'node:events';
 import { startAgent } from '../acp-client.mjs';
 import { execGit } from '../worktree.mjs';
+import { renameHeld } from './box-record.mjs';
 import { createGateway } from './gateway.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -14,6 +16,11 @@ const safeId = /^dp_[A-Za-z0-9_]+$/;
 const safeRef = /^origin\/[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$/;
 const safeBranch = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$/;
 const githubRepository = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
+const safeLaunch = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,199}$/;
+const safeRunFile = /^run_[A-Za-z0-9_-]{1,96}\.json$/;
+const LAUNCH_ENV = 'DOCKET_LAUNCH_ID'; // as in remote-agent.cjs
+const DOCKET_URL = 'http://127.0.0.1:7420';
+const isBox = (machine) => machine?.kind === 'box';
 const pause = (ms) => new Promise((done) => setTimeout(done, ms));
 
 function placement(machine) {
@@ -32,9 +39,9 @@ function placement(machine) {
   return { target, workDir: workDir.replace(/[\\/]+$/, ''), path };
 }
 
-function remoteNodeCommand(script, configPath) {
+function remoteNodeCommand(script, configPath, launchId) {
   const encoded = Buffer.from(JSON.stringify({ script, configPath })).toString('base64');
-  return `node -e "const p=JSON.parse(Buffer.from(process.argv[1],'base64'));process.argv[2]=p.configPath;require(p.script)" ${encoded}`;
+  return `${launchId ? `env ${LAUNCH_ENV}=${launchId} ` : ''}node -e "const p=JSON.parse(Buffer.from(process.argv[1],'base64'));process.argv[2]=p.configPath;require(p.script)" ${encoded}`;
 }
 
 function sshArgs(config, machine, command, reverse) {
@@ -61,30 +68,47 @@ function sshArgs(config, machine, command, reverse) {
   ];
 }
 
-function remoteCommand(config, machine, source, payload = {}, timeout = 30_000) {
+/** The remote script ends with this line and its exit code. Without it an answer isn't complete. */
+const END = /\n#docket-end:(\d+)\n$/;
+
+/**
+ * Runs a script on the machine. Its end is the line above, not the end of ssh: a program on either
+ * side that keeps the output open can hold ssh or its pipes back for as long as it likes.
+ */
+function remoteCommand(config, machine, source, payload = {}, timeout) {
   const args = sshArgs(config, machine, 'node -');
-  const input = `const payload=JSON.parse(Buffer.from('${Buffer.from(JSON.stringify(payload)).toString('base64')}','base64'));\n(async()=>{${source}\n})().catch(()=>{process.exitCode=1});\n`;
+  const input = `const payload=JSON.parse(Buffer.from('${Buffer.from(JSON.stringify(payload)).toString('base64')}','base64'));\nprocess.once('beforeExit',(code)=>process.stdout.write('\\n#docket-end:'+code+'\\n'));\n(async()=>{${source}\n})().catch(()=>{process.exitCode=1});\n`;
   return new Promise((resolve, reject) => {
-    const child = spawn('ssh', args, { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
+    const child = spawn('ssh', args, { stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true });
     let stdout = '';
-    const timer = setTimeout(() => child.kill(), timeout);
-    child.stdout.on('data', (chunk) => {
-      stdout += chunk;
-      if (stdout.length > 65_536) child.kill();
-    });
-    child.stderr.resume();
-    child.once('error', reject);
-    child.once('exit', (code) => {
+    let settled = false;
+    const settle = (exitCode) => {
+      if (settled) return;
+      settled = true;
       clearTimeout(timer);
-      if (code === 0) resolve(stdout.trim());
-      else
-        reject(
-          Object.assign(new Error('SSH machine command failed'), {
-            code: code === 255 || code === null ? 'ssh_unavailable' : 'remote_command_failed',
-            remoteOutput: stdout.trim(),
-          }),
-        );
+      child.stdout.destroy();
+      // ssh normally ends by itself now.
+      setTimeout(() => child.kill(), 1000).unref();
+      const end = END.exec(stdout);
+      const output = (end ? stdout.slice(0, end.index) : stdout).trim();
+      if (end?.[1] === '0') return resolve(output);
+      const lost = !end && (exitCode === 255 || exitCode === null);
+      reject(
+        Object.assign(new Error('SSH machine command failed'), {
+          code: lost ? 'ssh_unavailable' : 'remote_command_failed',
+          remoteOutput: output,
+        }),
+      );
+    };
+    const timer = setTimeout(() => settle(null), timeout || config.commandTimeoutMs || 30_000);
+    child.stdout.setEncoding('utf8').on('data', (chunk) => {
+      stdout += chunk;
+      if (END.test(stdout.slice(-40)) || stdout.length > 65_536) settle(null);
     });
+    child.once('error', () => settle(null));
+    child.once('close', settle);
+    // Output can still come after ssh ended, but not for long.
+    child.once('exit', (code) => setTimeout(() => settle(code), 1000).unref());
     child.stdin.on('error', () => {});
     child.stdin.end(input);
   });
@@ -203,9 +227,222 @@ async function checkPermission(config, machine, cwd, params) {
   }
 }
 
+/**
+ * The link to one launch's wrapper, inside the agent's own stream. Reports heard for each answer and
+ * then one of link_lost (no answer for lostMs, or SSH ended) and ended (the wrapper said so).
+ */
+export function createLink({ launchId, onLink = () => {}, pingMs = 10_000, lostMs = 30_000 }) {
+  let early = []; // Nothing is reported before the launch has answered.
+  const report = (state) => {
+    const event = { launch_id: launchId, state };
+    if (early) early.push(event);
+    else onLink(event);
+  };
+  return {
+    open() {
+      const waiting = early || [];
+      early = null;
+      waiting.forEach(onLink);
+    },
+    wire(child) {
+      const stdout = new PassThrough();
+      let over = false;
+      // Either clock may say that the time is over: one stands still in sleep, one can be set back.
+      const clocks = () => [Date.now(), performance.now()];
+      const passed = (since, ms) => clocks().some((now, i) => now - since[i] >= ms);
+      let heardAt = clocks();
+      let askedAt = [-Infinity, -Infinity];
+      let rest = '';
+      const end = (state) => {
+        if (over) return;
+        over = true;
+        clearInterval(timer);
+        if (state) report(state);
+      };
+      const beat = () => {
+        if (passed(heardAt, lostMs)) return end('link_lost');
+        if (!passed(askedAt, pingMs)) return;
+        askedAt = clocks();
+        child.stdin.write('{"docket_link":"ping"}\n');
+      };
+      const timer = setInterval(beat, Math.min(1000, pingMs / 2));
+      child.stdin.on('error', () => {});
+      child.stdout.setEncoding('utf8').on('data', (chunk) => {
+        if (!chunk.includes('\n')) return void (rest += chunk);
+        const lines = (rest + chunk).split('\n');
+        rest = lines.pop();
+        for (const line of lines) {
+          if (!line.startsWith('{"docket_link":')) stdout.write(line + '\n');
+          else if (line === '{"docket_link":"exited"}') end('ended');
+          else if (over) continue;
+          else if (passed(heardAt, lostMs)) end('link_lost');
+          else {
+            heardAt = clocks();
+            report('heard');
+          }
+        }
+      });
+      child.stdout.on('end', () => stdout.end());
+      child.once('close', () => end('link_lost'));
+      beat();
+      return { stdout, stop: () => end() };
+    },
+  };
+}
+
+/** A parse error would quote the text, and a run credential may be nowhere in an error. */
+function parseRun(text) {
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw new Error('A saved run is unreadable');
+  }
+}
+
+/**
+ * This PC's copy of the run credential of one box dispatch. Renaming current.json makes a new copy
+ * valid, so a crash leaves the old copy or the new one. Outside a launch it is the only valid copy.
+ */
+function runCopies(config, dispatch) {
+  if (!safeId.test(dispatch?.id || '')) throw new Error('Invalid box dispatch');
+  const url = (config.baseUrl || DOCKET_URL).replace(/\/+$/, '').replace(/\/mcp$/, '');
+  const folder = join(config.home, 'workers', 'box-runs', dispatch.id);
+  const current = join(folder, 'current.json');
+  async function write(file, value) {
+    const temporary = `${file}.${randomUUID()}.tmp`;
+    try {
+      const handle = await open(temporary, 'wx', 0o600);
+      try {
+        await handle.writeFile(JSON.stringify(value));
+        await handle.sync();
+      } finally {
+        await handle.close();
+      }
+      await renameHeld(temporary, file);
+    } catch {
+      await rm(temporary, { force: true }).catch(() => {});
+      throw new Error('This PC could not save the run');
+    }
+  }
+  async function read() {
+    let record;
+    try {
+      record = JSON.parse(await readFile(current, 'utf8'));
+    } catch (error) {
+      if (error.code === 'ENOENT') return { launches: [], saved: null, store: null, run_id: null };
+      throw new Error('The run saved on this PC is unreadable');
+    }
+    if (!Array.isArray(record?.launches) || !(record.store === null || /^copy-/.test(record.store)))
+      throw new Error('The run saved on this PC is unreadable');
+    return record;
+  }
+  async function save(record, launchId, files) {
+    const copies = Object.entries(files).map(([name, bytes]) => {
+      const copy = parseRun(Buffer.from(bytes, 'base64').toString('utf8'));
+      if (!safeRunFile.test(name) || copy.run_id !== name.slice(0, -5))
+        throw new Error('Wrong run');
+      return copy;
+    });
+    const store = copies.length ? `copy-${randomUUID()}` : null;
+    if (store) await mkdir(join(folder, store), { recursive: true, mode: 0o700 });
+    for (const copy of copies)
+      await write(join(folder, store, `${copy.run_id}.json`), { ...copy, url });
+    // Runs that the worker opened for its helpers lie beside its own.
+    const own = copies.filter((copy) => copy.item_id === dispatch.item_id);
+    const run =
+      copies.find((copy) => copy.run_id === record.run_id) ||
+      [own, copies].find((some) => some.length === 1)?.[0];
+    const next = { ...record, saved: launchId, store, run_id: run?.run_id ?? null };
+    await write(current, next);
+    for (const name of await readdir(folder))
+      if (name.startsWith('copy-') && name !== store)
+        await rm(join(folder, name), { recursive: true, force: true }).catch(() => {});
+    return next;
+  }
+  return {
+    folder,
+    url,
+    read,
+    save,
+    async begin(record, launchId) {
+      await mkdir(folder, { recursive: true, mode: 0o700 });
+      const next = { ...record, launches: [...record.launches, launchId] };
+      await write(current, next);
+      return next;
+    },
+    /** After a launch has stopped: takes over what the box changed, once. Throws if that fails. */
+    async settle(record, launchId, box) {
+      if (record.saved === launchId) return record;
+      const known = record.launches.includes(launchId);
+      if (box.tagged)
+        return save(known ? record : await this.begin(record, launchId), launchId, box.files);
+      // The box never got a copy for this launch, so nothing there can have changed ours.
+      if (known) {
+        const next = { ...record, saved: launchId };
+        await write(current, next);
+        return next;
+      }
+      if (record.saved !== (record.launches.at(-1) ?? null))
+        throw new Error('An earlier launch is not saved');
+      return record;
+    },
+    async files(record) {
+      if (!record.store) return {};
+      const files = {};
+      for (const name of await readdir(join(folder, record.store)))
+        if (safeRunFile.test(name))
+          files[name] = parseRun(await readFile(join(folder, record.store, name), 'utf8'));
+      return files;
+    },
+  };
+}
+
+/** Runs one of the box functions of remote-agent.cjs there. An error never carries its output. */
+async function onBox(config, machine, dispatch, call, payload = {}, timeout) {
+  const source = await readFile(join(here, 'remote-agent.cjs'), 'utf8');
+  try {
+    return await remoteJson(
+      config,
+      machine,
+      `
+      const {spawn,execFileSync}=require('node:child_process');
+      const gitEnv={...process.env,GIT_TERMINAL_PROMPT:'0',GCM_INTERACTIVE:'never',LC_ALL:'C',
+        GIT_ASKPASS:'__docket_git_prompt_disabled__',SSH_ASKPASS:'__docket_git_prompt_disabled__',
+        GIT_OPTIONAL_LOCKS:'0'};
+      const execGit=${execGit.toString()};
+      const box={exports:{}};
+      new Function('module','require',payload.source)(box,require);
+      process.stdout.write(JSON.stringify(await box.exports.${call}(payload,execGit)));
+    `,
+      { ...payload, folder: privateDir(machine, dispatch), source: source.replace(/^#!.*/, '') },
+      timeout,
+    );
+  } catch {
+    throw new Error('The box gave no readable answer');
+  }
+}
+
 export function createSshAdapter(config) {
-  const gateway = createGateway({ baseUrl: config.baseUrl || 'http://127.0.0.1:7420' });
+  const gateway = createGateway({ baseUrl: config.baseUrl || DOCKET_URL });
   const bridgeStates = new Map();
+  const launchOf = (machine, dispatch, launchId) => {
+    const id =
+      launchId ??
+      (isBox(machine) ? null : (bridgeStates.get(dispatch.id)?.launchId ?? `ssh_${randomUUID()}`));
+    if (!safeLaunch.test(id || '')) throw new Error('Invalid launch ID');
+    return id;
+  };
+  // One at a time for each dispatch: a finish that overtakes another would save what is no longer there.
+  const turns = new Map();
+  const inTurn = (dispatch, work) => {
+    const turn = (turns.get(dispatch.id) ?? Promise.resolve()).then(work);
+    turns.set(
+      dispatch.id,
+      turn.catch(() => {}),
+    );
+    return turn;
+  };
+  const linkLimits = { pingMs: config.linkPingMs, lostMs: config.linkLostMs };
   return {
     async check({ machine, agents = [] }) {
       const versions = await remoteJson(
@@ -234,6 +471,7 @@ export function createSshAdapter(config) {
               cwd: placement(machine).workDir,
             }),
           });
+          const launchId = `check_${randomUUID()}`;
           started = await startAgent(
             {
               command: 'ssh',
@@ -243,11 +481,14 @@ export function createSshAdapter(config) {
                 remoteNodeCommand(
                   placement(machine).path.join(folder, 'remote-agent.cjs'),
                   placement(machine).path.join(folder, 'agent.json'),
+                  launchId,
                 ),
               ),
             },
             config.home || process.cwd(),
             () => {},
+            undefined,
+            { wire: createLink({ launchId, ...linkLimits }).wire },
           );
           states[agent.name] = 'ready';
         } catch {
@@ -347,8 +588,17 @@ export function createSshAdapter(config) {
       });
       return cwd;
     },
-    async openBridge({ dispatch, machine }) {
+    /** Writes on a prepared box which generation it is. finish works only on that one. */
+    async markBox({ dispatch, machine, generation }) {
+      const { workDir, path: remotePath } = placement(machine);
+      const cwd = remotePath.join(workDir, dispatch.id);
+      const payload = { cwd, generation };
+      const result = await onBox(config, machine, dispatch, 'markBox', payload).catch(() => null);
+      return { result: ['done', 'refused'].includes(result) ? result : 'unclear' };
+    },
+    async openBridge({ dispatch, machine, launchId }) {
       const { path: remotePath } = placement(machine);
+      const launch = launchOf(machine, dispatch, launchId);
       const folder = privateDir(machine, dispatch);
       const previous = await remoteJson(
         config,
@@ -464,14 +714,15 @@ export function createSshAdapter(config) {
         let sessionId = null;
         let closed = false;
         let closing = null;
-        const state = { preserve: false };
+        const state = { preserve: isBox(machine), launchId: launch };
         bridgeStates.set(dispatch.id, state);
         const sessionFile = remotePath.join(folder, 'session.json');
         const mcpServer = {
           name: 'docket',
           command: 'node',
           args: [remotePath.join(folder, 'remote-bridge.cjs')],
-          env: [],
+          // Agents don't hand their whole environment to an MCP server.
+          env: [{ name: LAUNCH_ENV, value: launch }],
         };
         const bridge = {
           mcpServer,
@@ -562,7 +813,7 @@ export function createSshAdapter(config) {
         tunnel?.kill();
         await gate.close();
         bridgeStates.delete(dispatch.id);
-        if (previous) {
+        if (previous || isBox(machine)) {
           await remoteCommand(
             config,
             machine,
@@ -582,13 +833,39 @@ export function createSshAdapter(config) {
         throw error;
       }
     },
-    async start({ agentConfig, cwd, dispatch, machine, onUpdate }) {
+    /** On a box a failed start says nothing about the agent: finish has to prove that it stopped. */
+    async start({ agentConfig, cwd, dispatch, machine, onUpdate, launchId, onLink }) {
       const folder = privateDir(machine, dispatch);
+      const launch = launchOf(machine, dispatch, launchId);
+      const bridged = bridgeStates.get(dispatch.id);
+      if (bridged && bridged.launchId !== launch)
+        throw new Error('The Docket bridge belongs to another launch');
       if (!agentConfig?.command || !Array.isArray(agentConfig.args || []))
         throw new Error('Invalid SSH ACP command');
       const { CODEX_CONFIG: _localCodexConfig, ...remoteAgentEnv } = agentConfig.env || {};
       const agentJson = (env) =>
-        JSON.stringify({ command: agentConfig.command, args: agentConfig.args || [], env, cwd });
+        JSON.stringify({
+          command: agentConfig.command,
+          args: agentConfig.args || [],
+          env,
+          cwd,
+          watchdog_ms: config.watchdogMs,
+        });
+      const bringCopies = async () => {
+        const copies = runCopies(config, dispatch);
+        let record = await copies.read();
+        if (record.launches.includes(launch)) throw new Error('This launch was already started');
+        const last = record.launches.at(-1);
+        if (last && record.saved !== last) {
+          // The last finish didn't get this far; the box may hold a newer copy than this PC.
+          const box = await onBox(config, machine, dispatch, 'copiesOf', { launchId: last });
+          record = await copies.settle(record, last, box);
+        }
+        record = await copies.begin(record, launch);
+        const files = await copies.files(record);
+        await onBox(config, machine, dispatch, 'putCopies', { launchId: launch, files });
+      };
+      if (isBox(machine)) await inTurn(dispatch, bringCopies);
       await installFiles(config, machine, dispatch, {
         'agent.json': agentJson(remoteAgentEnv),
         'remote-agent.cjs': await readFile(join(here, 'remote-agent.cjs'), 'utf8'),
@@ -596,8 +873,10 @@ export function createSshAdapter(config) {
       const remoteCommandPath = remoteNodeCommand(
         placement(machine).path.join(folder, 'remote-agent.cjs'),
         placement(machine).path.join(folder, 'agent.json'),
+        launch,
       );
-      return startAgent(
+      const link = createLink({ launchId: launch, onLink, ...linkLimits });
+      const agent = await startAgent(
         {
           command: 'ssh',
           args: sshArgs(config, machine, remoteCommandPath),
@@ -620,11 +899,66 @@ export function createSshAdapter(config) {
                 });
               }
             : undefined,
+          wire: link.wire,
         },
       );
+      link.open();
+      return agent;
+    },
+    /**
+     * Ends a launch on its box: no process of it is left or can still start, its run credential is
+     * back on this PC, and all work is on origin. clean says that all three are proven.
+     */
+    async finish({ dispatch, machine, launchId, generation }) {
+      const launch = launchOf(machine, dispatch, launchId);
+      if (!isBox(machine) || !Number.isSafeInteger(generation)) throw new Error('Invalid box');
+      const facts = { launch_id: launch, stopped: false, clean: false, run_id: null };
+      const early = await inTurn(dispatch, async () => {
+        const copies = runCopies(config, dispatch);
+        const record = await copies.read().catch(() => null);
+        const box = await onBox(config, machine, dispatch, 'finishLaunch', {
+          launchId: launch,
+          generation,
+          take: !!record && record.saved !== launch,
+          graceMs: config.stopGraceMs,
+          limitMs: config.stopLimitMs,
+        }).catch(() => null);
+        if (box?.other_box) return { result: 'refused', reason: 'other_box' };
+        if (!box?.stopped) return { result: 'unclear', reason: 'not_proven_stopped' };
+        facts.stopped = true;
+        if (record?.launches.includes(launch) && record.launches.at(-1) !== launch)
+          return { result: 'done', reason: 'newer_launch' };
+        try {
+          facts.run_id = (await copies.settle(record, launch, box)).run_id;
+        } catch {
+          return { result: 'unclear', reason: 'credential_not_saved' };
+        }
+      });
+      if (early) return { ...early, ...facts };
+      const gitTimeoutMs = config.finishGitTimeoutMs || 120_000;
+      const limit = 2 * gitTimeoutMs + 60_000;
+      const asked = { launchId: launch, gitTimeoutMs };
+      const work = await onBox(config, machine, dispatch, 'workState', asked, limit).catch(
+        () => null,
+      );
+      if (!work || work.unclear) return { result: 'unclear', ...facts, reason: 'work_not_checked' };
+      return {
+        result: 'done',
+        ...facts,
+        clean: work.clean === true,
+        ...(work.reason && { reason: work.reason }),
+      };
+    },
+    /** Where this PC can use a box worker's run while no launch runs: options for the Docket client. */
+    async savedRun({ dispatch }) {
+      const copies = runCopies(config, dispatch);
+      const { store, run_id } = await copies.read();
+      return store ? { run_id, url: copies.url, store: join(copies.folder, store) } : null;
     },
     async teardown({ agent, dispatch, machine, reason }) {
-      const preserve = ['parked', 'stopped', 'closing', 'wake retry'].includes(reason);
+      // On a box the private folder goes with the box: finish needs it, and the run is in it.
+      const preserve =
+        isBox(machine) || ['parked', 'stopped', 'closing', 'wake retry'].includes(reason);
       const state = bridgeStates.get(dispatch.id);
       if (state) state.preserve = preserve;
       try {

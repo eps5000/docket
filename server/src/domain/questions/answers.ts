@@ -1,21 +1,27 @@
 /**
  * Saving an answer (DKT-306): the first one, a changed one, or one narrowed to
- * this epic. Only the first one works; DKT-651 adds *None of these*, DKT-653
- * *Only this epic* and DKT-668 changing and `undo`.
+ * this epic. Only the first one works, also as *None of these* (DKT-651);
+ * DKT-653 adds *Only this epic* and DKT-668 changing and `undo`.
  */
-import { ToolError, formatChoice, type QuestionChoice, type SaveAnswerInput } from '@docket/shared';
+import {
+  ToolError,
+  formatChoice,
+  type QuestionChoice,
+  type QuestionKind,
+  type SaveAnswerInput,
+} from '@docket/shared';
 import { notImplemented, type ServiceDeps } from '../contracts.js';
 import { onGapsAnswer } from '../epic-readiness.js';
 import { requireItem } from '../model.js';
 import { confirmGrant } from '../owner-grants.js';
-import { choiceField, parseQuestionForm } from '../question-form.js';
+import { choiceField, formatNone, parseQuestionForm, type NoneAnswer } from '../question-form.js';
 import { onPlanningAnswer } from '../workflow/planning-approval.js';
 import { onScopeAnswer, openPendingScopeQuestion } from '../workflow/scope.js';
 import type { InverseOp, Row, WriteContext } from '../write.js';
 import { answerIn } from './delivery.js';
 import { end } from './discuss.js';
 import * as records from './records.js';
-import type { StoredQuestion } from './state.js';
+import { kindOf, type StoredQuestion } from './state.js';
 
 /**
  * Store a changed answer or question and raise its `revision`, the version the
@@ -74,14 +80,42 @@ export const questionView = (q: StoredQuestion) => ({
   ...choiceField(q.answer_choice),
 });
 
+/** Why the owner can't save an answer to `q`; null when they can. The window shows it. */
+export function answerRefusal(
+  q: Pick<StoredQuestion, 'withdrawn_at' | 'answered_at'>,
+): string | null {
+  if (q.withdrawn_at !== null) return 'This question was withdrawn. It no longer needs an answer.';
+  if (q.answered_at !== null) return 'You already answered this question.';
+  return null;
+}
+
+/** The other kinds need one of their own choices, because something happens with it. */
+const TAKES_NONE: readonly QuestionKind[] = ['plain', 'rule'];
+
 /**
  * Decision 47: what the owner's answer stores. A picked option is stored both
- * as a choice and as readable text, so text-only clients see it too.
+ * as a choice and as readable text, so text-only clients see it too. "None of
+ * these" is no choice: it is stored with a mark of its own (`none`), and its
+ * text says that nothing was chosen, with what the owner wrote.
  */
 function resolveAnswer(
   q: StoredQuestion,
-  input: { text?: string | undefined; option?: string | undefined; note?: string | undefined },
-): { answer: string; choice: QuestionChoice | null } {
+  input: {
+    text?: string | undefined;
+    option?: string | undefined;
+    note?: string | undefined;
+    none?: true | undefined;
+  },
+): { answer: string; choice: QuestionChoice | null; none?: NoneAnswer } {
+  if (input.none) {
+    if (!parseQuestionForm(q.form)?.options.length || !TAKES_NONE.includes(kindOf(q)))
+      throw new ToolError(
+        'validation',
+        '“None of these” isn’t an answer to this question. Pick one of its choices or write your own answer.',
+        { details: { fields: { none: 'only on an ordinary question with choices' } } },
+      );
+    return { answer: formatNone(input.text), choice: null, none: { none: true } };
+  }
   if ((input.text === undefined) === (input.option === undefined)) {
     throw new ToolError('validation', 'Pick one of the options or write an answer.', {
       details: { fields: { text: 'pass text or option (one of the two)' } },
@@ -127,11 +161,8 @@ export function save(
   version: number,
 ): SaveResult {
   assertCurrent(q, version);
-  if (input.none || input.reach !== undefined)
-    throw new ToolError(
-      'unavailable',
-      `${input.none ? '“None of these”' : '“Only this epic”'} can't be saved yet. Nothing was changed.`,
-    );
+  if (input.reach !== undefined)
+    throw new ToolError('unavailable', "“Only this epic” can't be saved yet. Nothing was changed.");
   const item = requireItem(w.db, q.item_id);
   if (q.withdrawn_at !== null) {
     throw new ToolError(
@@ -147,7 +178,8 @@ export function save(
       { current: questionView(q) },
     );
   }
-  const { answer, choice } = resolveAnswer(q, input);
+  const { answer, choice, none } = resolveAnswer(q, input);
+  const stored = choice ?? none;
   const questionForm = parseQuestionForm(q.form);
   const proposal = questionForm?.proposed_grant;
   const approving = proposal && choice?.option === proposal.approve_option;
@@ -161,7 +193,7 @@ export function save(
   }
   const inverse = saved(w, q, {
     answer,
-    answer_choice: choice ? JSON.stringify(choice) : null,
+    answer_choice: stored ? JSON.stringify(stored) : null,
     answered_at: w.now,
   });
   const approvalInverses = onPlanningAnswer(

@@ -207,3 +207,9 @@
   margin: 6px 0 0;
   font-size: 12px;
 }
+/* *Answer* while the questions are read: it keeps the focus and does nothing twice. */
+.tl .btn[aria-busy='true'],
+.tl [data-opening] .btn[aria-disabled='true'] {
+  opacity: 0.7;
+  cursor: progress;
+}

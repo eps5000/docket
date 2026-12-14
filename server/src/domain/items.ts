@@ -30,6 +30,8 @@ import {
   engineWrites,
   ownerStatusPinFields,
   ownerManualStatusMove,
+  reconcileEpicReady,
+  assertEpicReadyChildren,
 } from './workflow/transitions.js';
 import { manualStatusMove } from './workflow/transitions.js';
 import { assertBugRegressionDone, assertBugRegressionReady } from './bug-regression.js';
@@ -1005,8 +1007,14 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
         }
         // The Ready gate (decision 36): undeclared items need the owner's reason.
         if (to === 'ready' && before.type === 'Epic')
-          assertEpicPlanningReady(w, before, { skipKnockOns: !!input.override_reason });
-        if (to === 'ready' && !input.override_reason) assertReadyGate(w.db, before, true);
+          assertEpicPlanningReady(w, before, {
+            skipKnockOns: !!input.override_reason,
+            enginePlanning: engineWrites(deps.config, 'planning'),
+          });
+        if (to === 'ready' && before.type === 'Epic')
+          assertEpicReadyChildren(w, before.id, { skipKnockOns: !!input.override_reason });
+        if (to === 'ready' && before.type !== 'Epic' && !input.override_reason)
+          assertReadyGate(w.db, before, true);
         if (to === 'ready' && before.type !== 'Epic' && !input.override_reason)
           assertKnockOnsReady(w.db, [before], 'ready', undefined, true);
         // Decision 58: open known gaps move to Ready only with the owner's approval.
@@ -1054,7 +1062,7 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
         if (to === 'ready') Object.assign(set, clearShaping(w.db, before.id));
         move = { from, to };
       }
-      if (input.status !== undefined) {
+      if (input.status !== undefined && !move) {
         const pinFields = ownerStatusPinFields(w, before.id, input.status, deps.config);
         if (pinFields) {
           Object.assign(set, pinFields);
@@ -1135,11 +1143,19 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
           );
         return itemText(w, before.id);
       }
-      inverse.push(
-        move
-          ? manualStatusMove(w, before.id, move.to, set, input.override_reason)
-          : w.update('items', before.id, set),
-      );
+      if (move)
+        inverse.push(
+          ...ownerManualStatusMove(
+            w,
+            before.id,
+            move.to,
+            deps.config,
+            set,
+            undefined,
+            input.override_reason,
+          ),
+        );
+      else inverse.push(w.update('items', before.id, set));
       if (edited) {
         const parts: string[] = [];
         if (texts.length > 0) parts.push(`edited the ${joinWords(texts)}`);
@@ -1181,7 +1197,7 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
         const overrideKind = hasDeclared(w.db, before.id)
           ? ' with an explicit Ready override'
           : ' without declaring its shared changes';
-        w.event({
+        const statusSeq = w.event({
           type: 'item.status_changed',
           summary: `You moved ${before.id} from ${move.from} to ${move.to}${override ? `${overrideKind}: ${override}` : ''}`,
           item_id: before.id,
@@ -1192,6 +1208,10 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
           },
           inverse: edited ? [touch] : inverse,
         });
+        if (move.to === 'ready' && before.type === 'Epic')
+          reconcileEpicReady(w, before.id, { event_seq: statusSeq }, w.now, deps.config, {
+            verifyReadyChildren: true,
+          });
       }
       if (midflightSeq || pendingPostmortemSeq)
         applyTransitions(
@@ -1227,7 +1247,9 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
         data: { fields: ['status_pin'] },
         inverse: cutoverInverse ? [inverse, cutoverInverse] : [inverse],
       });
-      applyTransitions(w, [item.id], { event_seq: seq }, w.now, deps.config);
+      if (item.type === 'Epic')
+        reconcileEpicReady(w, item.id, { event_seq: seq }, w.now, deps.config);
+      else applyTransitions(w, [item.id], { event_seq: seq }, w.now, deps.config);
       return itemText(w, item.id);
     },
 
@@ -1297,13 +1319,18 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
       // Giving up work (progress → ready) isn't gated: the item was Ready before.
       if (from === 'planning' && to === 'ready') {
         // DKT-148: the owner's epic Ready decision precedes ticket gap handling.
-        if (item.type === 'Epic') assertEpicPlanningReady(w, item);
+        if (item.type === 'Epic')
+          assertEpicPlanningReady(w, item, {
+            enginePlanning: engineWrites(deps.config, 'planning'),
+          });
+        if (item.type === 'Epic')
+          assertEpicReadyChildren(w, item.id, { skipKnockOns: !!input.override_reason });
         if (item.type !== 'Epic' && w.actor.kind === 'agent')
           assertNoCrossEpicTicketLinks(w.db, item);
         assertReadyGate(w.db, item);
         if (item.type !== 'Epic') assertKnockOnsReady(w.db, [item]);
         // Decision 58: open known gaps need the owner's approval; the refusal asks for it.
-        if (w.actor.kind !== 'owner') assertGapsApproved(w, item);
+        if (w.actor.kind !== 'owner') assertGapsApproved(w, deps, item);
         if (!input.override_reason) assertBugRegressionReady(w.db, item.id);
         // DKT-60 FR-303, FR-304: the Ready switch, then a current pass by someone else.
         assertReadyAllowed(w, item);
@@ -1533,7 +1560,7 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
         ownerItemPageDonePatch.has(w) && item.type === 'Bug' && to === 'done' && !agent;
       const ownerEpicDoneUndo =
         ownerItemPageDonePatch.has(w) && item.type === 'Epic' && to === 'done' && !agent;
-      w.event({
+      const statusSeq = w.event({
         type: 'item.status_changed',
         summary: `${who} moved ${item.id} from ${from} to ${to}${input.reason ? `: ${input.reason}` : ''}`,
         item_id: item.id,
@@ -1556,6 +1583,10 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
         // inverse contains the previous stored status and exact pin fields.
         ...(ownerBugDoneUndo || ownerEpicDoneUndo ? { inverse: statusInverse } : {}),
       });
+      if (to === 'ready' && item.type === 'Epic')
+        reconcileEpicReady(w, item.id, { event_seq: statusSeq }, w.now, deps.config, {
+          verifyReadyChildren: true,
+        });
       // B41: the close's branch joins the item's reported branches.
       if (to === 'done') addReportedBranch(w, item.id, input.branch);
       // Decision 36: Done and canceled end the item's leases and its overlaps.
@@ -1679,14 +1710,20 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
       // The label action is another owner route into Ready. Check every epic
       // before writing any item so a mixed label moves atomically or refuses.
       for (const match of matches) {
-        if (match.type === 'Epic') assertEpicPlanningReady(w, requireItem(w.db, match.id));
+        if (match.type === 'Epic') {
+          assertEpicPlanningReady(w, requireItem(w.db, match.id), {
+            enginePlanning: engineWrites(deps.config, 'planning'),
+          });
+          assertEpicReadyChildren(w, match.id);
+        }
       }
+      let lastStatusSeq: number | null = null;
       for (const id of ids) {
         const inverse = ownerManualStatusMove(w, id, 'ready', deps.config, {
           ...clearShaping(w.db, id),
           ...readySnapshot(w, id),
         });
-        w.event({
+        lastStatusSeq = w.event({
           type: 'item.status_changed',
           summary: `You moved ${id} from planning to ready (#${input.name})`,
           item_id: id,
@@ -1694,6 +1731,12 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
           data: { status: { old: 'planning', new: 'ready' }, label: input.name },
           inverse,
         });
+      }
+      for (const match of matches) {
+        if (match.type === 'Epic')
+          reconcileEpicReady(w, match.id, { event_seq: lastStatusSeq! }, w.now, deps.config, {
+            verifyReadyChildren: true,
+          });
       }
       return ids;
     },
@@ -1774,53 +1817,59 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
     const wanted = (key: string) =>
       !input.fields || input.fields.includes(key as never) || key === 'id' || key === 'version';
 
-    const openQuestion = sql
+    const questions = sql
       .prepare(
         `SELECT id, run_id, asked_by, asking_session_id, asking_client,
                 successor_session_id, successor_client, successor_reviewed_at,
                 text, created_at, answer, answered_at, answer_choice FROM questions
          WHERE item_id = ? AND withdrawn_at IS NULL AND (answered_at IS NULL OR read_by_agent_at IS NULL)
-         ORDER BY created_at DESC, id DESC LIMIT 1`,
+         ORDER BY created_at DESC, id DESC`,
       )
-      .get(row.id) as
-      | {
-          id: string;
-          run_id: string | null;
-          asked_by: string;
-          asking_session_id: string | null;
-          asking_client: string | null;
-          successor_session_id: string | null;
-          successor_client: string | null;
-          successor_reviewed_at: string | null;
-          text: string;
-          created_at: string;
-          answer: string | null;
-          answered_at: string | null;
-          answer_choice: string | null;
-        }
-      | undefined;
-    const answerDeliverable =
-      !!openQuestion &&
-      canDeliverAnswer(
-        db,
-        r.actor,
-        {
-          run_id: openQuestion.run_id,
-          item_id: row.id,
-          asked_by: openQuestion.asked_by,
-          asking_session_id: openQuestion.asking_session_id,
-          asking_client: openQuestion.asking_client,
-          successor_session_id: openQuestion.successor_session_id,
-          successor_client: openQuestion.successor_client,
-          successor_reviewed_at: openQuestion.successor_reviewed_at,
-        },
-        input.coordinator_dispatch_id,
-        now,
-        openQuestion.asking_session_id
-          ? deps.liveSession?.(openQuestion.asking_session_id)
-          : undefined,
-        deps.config.liveWindowMs,
-      );
+      .all(row.id) as {
+      id: string;
+      run_id: string | null;
+      asked_by: string;
+      asking_session_id: string | null;
+      asking_client: string | null;
+      successor_session_id: string | null;
+      successor_client: string | null;
+      successor_reviewed_at: string | null;
+      text: string;
+      created_at: string;
+      answer: string | null;
+      answered_at: string | null;
+      answer_choice: string | null;
+    }[];
+    // A newer open question must not hide an unread answer from its own agent.
+    const answerToDeliver = [...questions].reverse().find(
+      (question) =>
+        question.answered_at !== null &&
+        canDeliverAnswer(
+          db,
+          r.actor,
+          {
+            run_id: question.run_id,
+            item_id: row.id,
+            asked_by: question.asked_by,
+            asking_session_id: question.asking_session_id,
+            asking_client: question.asking_client,
+            successor_session_id: question.successor_session_id,
+            successor_client: question.successor_client,
+            successor_reviewed_at: question.successor_reviewed_at,
+          },
+          input.coordinator_dispatch_id,
+          now,
+          question.asking_session_id ? deps.liveSession?.(question.asking_session_id) : undefined,
+          deps.config.liveWindowMs,
+        ),
+    );
+    const openQuestion =
+      answerToDeliver ??
+      (r.actor.kind === 'owner'
+        ? questions[0]
+        : questions.find((question) => question.answered_at === null)) ??
+      questions[0];
+    const answerDeliverable = openQuestion !== undefined && openQuestion === answerToDeliver;
     // The owner may revisit the answer they wrote. Only the authenticated
     // asking agent can receive and consume its one-time delivery receipt.
     const answerVisible = r.actor.kind === 'owner' || answerDeliverable;

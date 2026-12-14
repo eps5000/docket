@@ -1,16 +1,21 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { EpicHeadline, ItemDetailResponse } from '@docket/shared';
 import { EPIC_HEADLINE_WORDS } from '../../../../server/src/domain/headline-words';
+import type * as openQuestions from '../questions/openQuestions';
 import { EpicHeader } from './EpicHeader';
 
-const mocks = vi.hoisted(() => ({ successors: vi.fn() }));
+const mocks = vi.hoisted(() => ({ successors: vi.fn(), set: vi.fn(), open: vi.fn() }));
 vi.mock('../../app/queryClient', () => ({
-  apiClient: { 'questionSuccessors.list': mocks.successors },
+  apiClient: { 'questionSuccessors.list': mocks.successors, 'questions.set': mocks.set },
+}));
+vi.mock('../questions/openQuestions', async (original) => ({
+  ...(await original<typeof openQuestions>()),
+  openQuestionWindow: mocks.open,
 }));
 
 afterEach(() => {
@@ -100,6 +105,69 @@ it('fills the ticket meter only for work that is done', () => {
   });
   expect(header.querySelectorAll('.pbar i')).toHaveLength(1);
   expect(header.querySelector('.pbar .sb-done')?.getAttribute('style')).toContain('28.571');
+});
+
+it('does not repeat the owner planning step below its headline', () => {
+  const record = records[0];
+  const data = detail(record, {
+    state: 'building',
+    verdict: 'agents_on_it',
+    verdict_word: 'Agents on it',
+    text: 'The plan needs approval.',
+    detail: '',
+    owner_rows: [],
+    counts: { later: 0, problems: 0, waiting_epics: 0 },
+  });
+  data.item.status = 'planning';
+  data.item.workflow_state = {
+    ...data.item.workflow_state!,
+    next_owner: 'owner',
+  } as ItemDetailResponse['item']['workflow_state'];
+  data.epic_planning = {
+    steps: [
+      { key: 'technical_plan', state: 'current', reason: 'Approve the current planning set.' },
+    ],
+  } as ItemDetailResponse['epic_planning'];
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <MemoryRouter>
+        <EpicHeader id={record.id} data={data} />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+  expect(screen.getByText('The plan needs approval.')).toBeTruthy();
+  expect(screen.queryByText('Owner: Approve the current planning set.')).toBeNull();
+});
+
+it('names a held Planning child and how its owner releases it', () => {
+  const record = records[0];
+  const data = detail(record, {
+    state: 'building',
+    verdict: 'agents_on_it',
+    verdict_word: 'Agents on it',
+    text: 'The plan is ready.',
+    detail: '',
+    owner_rows: [],
+    counts: { later: 0, problems: 0, waiting_epics: 0 },
+  });
+  data.item.status = 'planning';
+  data.item.workflow_state = {
+    ...data.item.workflow_state!,
+    next_action:
+      'Owner: LAB-101 is held in Planning by the owner. Open LAB-101 and use Clear pin, then move LAB-61 to Ready.',
+  } as ItemDetailResponse['item']['workflow_state'];
+  data.children[0]!.status = 'planning';
+  data.children[0]!.workflow_state = {
+    flags: { pinned: true },
+  } as (typeof data.children)[number]['workflow_state'];
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <MemoryRouter>
+        <EpicHeader id={record.id} data={data} />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+  expect(screen.getByText(/LAB-101 is held in Planning by the owner/)).toBeTruthy();
 });
 
 it('keeps the known ID and title with skeleton lines while loading', async () => {
@@ -344,4 +412,62 @@ it('returns focus to a row action after its answer window closes', async () => {
   expect(screen.getByRole('dialog')).toBeTruthy();
   await userEvent.click(screen.getByRole('button', { name: 'Cancel' }));
   await waitFor(() => expect(document.activeElement).toBe(action));
+});
+
+it('the answer button shows that the questions are read, and hands over to the questions window', async () => {
+  const record = records[0];
+  const data = detail(record, {
+    state: 'tq',
+    verdict: 'needs_you',
+    verdict_word: 'Needs you',
+    text: 'The harbor needs an answer.',
+    detail: '',
+    action: undefined,
+    owner_rows: [
+      {
+        target: record.id,
+        text: 'Choose the loading window.',
+        action: { label: 'Answer', href: `/items/${record.id}` },
+        tickets: 1,
+      },
+    ],
+    counts: { later: 0, problems: 0, waiting_epics: 0 },
+  } as EpicHeadline);
+  data.item.open_question = {
+    id: 'q-61',
+    text: 'Which loading window?',
+    asked_at: '2026-01-19T12:00:00.000Z',
+    answer: null,
+  } as ItemDetailResponse['item']['open_question'];
+  const set = { can: { several: true }, questions: [{ id: 'q-61' }, { id: 'q-62' }] };
+  let answer = (_: unknown) => {};
+  mocks.set.mockReturnValue(
+    new Promise((resolve) => {
+      answer = resolve;
+    }),
+  );
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <MemoryRouter>
+        <EpicHeader id={record.id} data={data} />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+  const action = screen.getByRole('button', { name: 'Answer' });
+  await userEvent.click(action);
+  await userEvent.click(action);
+  expect(action.getAttribute('aria-disabled')).toBe('true');
+  await act(async () => answer({ set }));
+  expect(mocks.set).toHaveBeenCalledTimes(1);
+  expect(mocks.open).toHaveBeenCalledExactlyOnceWith(set, 'q-61');
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(action.getAttribute('aria-disabled')).toBe('false');
+  // The window has the focus; the header doesn't take it back.
+  (document.activeElement as HTMLElement).blur();
+  await new Promise((resolve) => requestAnimationFrame(resolve));
+  expect(document.activeElement).toBe(document.body);
+  // Pressing it again opens the window again.
+  mocks.set.mockResolvedValue({ set });
+  await userEvent.click(action);
+  await waitFor(() => expect(mocks.open).toHaveBeenCalledTimes(2));
 });

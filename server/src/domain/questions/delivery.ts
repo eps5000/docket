@@ -26,7 +26,7 @@ export interface ReadyAnswer {
   item_id: string;
   question: string;
   answer: string;
-  /** Also "None of these"; null for a free text. */
+  /** Null for a free text and for "None of these", which `answer` says. */
   choice: QuestionChoice | null;
   reach: QuestionReach | null;
   answered_at: string;
@@ -58,7 +58,7 @@ export function give(
       'id' | 'run_id'
     >;
     sql.prepare('UPDATE questions SET read_by_agent_at = ? WHERE id = ?').run(r.now, q.id);
-    if (q.run_id) {
+    if (q.run_id && !stillWaits(r, q.run_id)) {
       sql
         .prepare(
           "UPDATE runs SET state = 'open', updated_at = ? WHERE id = ? AND state = 'needs_input'",
@@ -137,7 +137,7 @@ export function answerIn(w: WriteContext, _deps: ServiceDeps, q: StoredQuestion)
  * Whether a run still waits for the owner: a question it asked is open, or the
  * answer to one is unread. DKT-650 decides here which open questions count.
  */
-function stillWaits(w: WriteContext, runId: string): boolean {
+function stillWaits(w: Pick<WriteContext, 'db'>, runId: string): boolean {
   const waitsFor = w.db.sqlite
     .prepare(
       `SELECT 1 FROM questions WHERE run_id = ? AND withdrawn_at IS NULL

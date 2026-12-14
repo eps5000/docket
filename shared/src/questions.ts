@@ -36,8 +36,8 @@ export const isRuleReach = (reach: QuestionReach | null): boolean =>
   (RULE_REACHES as readonly (QuestionReach | null)[]).includes(reach);
 
 /**
- * "None of these", stored as the picked option so every client reads it. It is
- * never one of the agent's own choices.
+ * The name of the owner's built-in answer. Only a label: an agent's option can
+ * have the same name, so nothing goes by it. The answer itself is `none: true`.
  */
 export const NONE_OF_THESE = 'None of these';
 
@@ -114,11 +114,14 @@ export const questionRuleSchema = z.object({
 });
 
 export const savedAnswerSchema = z.object({
-  /** Readable by itself: a picked choice reads "Chose: <label>". */
+  /**
+   * Readable by itself: a picked choice reads "Chose: <label>", and "None of
+   * these" reads "None of the offered options was chosen."
+   */
   text: z.string(),
-  /** The picked choice, also "None of these"; null for a free text. */
+  /** The picked choice; null for a free text and for "None of these". */
   choice: questionChoiceSchema.nullable(),
-  /** The choice is "None of these". */
+  /** The owner answered with the built-in "None of these", not with an option. */
   none: z.boolean(),
   /** How far the answer applies; smaller than the question's reach after "Only this epic". */
   reach: questionReachSchema.nullable(),
