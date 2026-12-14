@@ -332,6 +332,38 @@ describe('DKT-449 box host contract', () => {
     );
   });
 
+  it('shares a provider slot cap across two box machines', async () => {
+    server.runtime.db.sqlite
+      .prepare("UPDATE worker_machines SET slots = 1 WHERE id = 'wm_box'")
+      .run();
+    const config = server.runtime.db.sqlite
+      .prepare("SELECT config_json FROM worker_machines WHERE id = 'wm_box'")
+      .get() as { config_json: string };
+    server.runtime.db.sqlite
+      .prepare(
+        "INSERT INTO worker_machines (id,name,kind,config_json,slots,sort,hourly_price_usd) VALUES ('wm_box2','Box 2','box',?,1,1,0.24)",
+      )
+      .run(config.config_json);
+    insertItem(server.runtime.db, { id: 'RCP-2', status: 'ready' });
+    server.runtime.db.sqlite
+      .prepare(
+        "INSERT INTO dispatches (id,project_key,item_id,role,machine_id,agent,state,reason,requested_by,created_at) VALUES ('dp_second','RCP','RCP-2','implementer','wm_box2','codex','queued','Ready','docket',?)",
+      )
+      .run(server.clock.now().toISOString());
+
+    const first = await claim();
+    expect((await post('/agent/dispatches/dp_second/claim', { runner_id: 'other' })).status).toBe(
+      409,
+    );
+    expect(
+      server.runtime.db.sqlite.prepare("SELECT state FROM dispatches WHERE id = 'dp_second'").get(),
+    ).toMatchObject({ state: 'queued' });
+    expect((await reportDeleted(first)).status).toBe(200);
+    expect((await post('/agent/dispatches/dp_second/claim', { runner_id: 'other' })).status).toBe(
+      200,
+    );
+  });
+
   it('reserves a free slot on wake and retains it until a deleted report', async () => {
     server.runtime.db.sqlite
       .prepare("UPDATE worker_machines SET slots = 1 WHERE id = 'wm_box'")
