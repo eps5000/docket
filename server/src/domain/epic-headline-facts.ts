@@ -1,11 +1,12 @@
 /** Set-based inputs for the epic headline. Callers supply facts they have already read. */
 import type { EpicEdge, EpicRollup, Problem, ProjectPause, WorkflowState } from '@docket/shared';
 import type { Config } from '../config.js';
-import type { ReadContext } from './contracts.js';
+import type { LiveQuestionSession, ReadContext } from './contracts.js';
 import { epicEdges, type HeadlineEpicEdge } from './epic-edges.js';
 import { unshapedByEpic } from './epic-readiness.js';
 import { epicRollups, rollupFor, stalledEpics } from './epic-rollup.js';
 import { midflightByEpic } from './midflight.js';
+import { lostAnsweredQuestions } from './messages.js';
 import { BlockIndex, windowsOf, type ItemRow } from './model.js';
 import { projectPauses } from './project-pause.js';
 import { DOCKET_REPO } from './production-pending.js';
@@ -27,6 +28,17 @@ export interface QuestionFact {
   form: string | null;
   answer_choice: string | null;
   created_at: string;
+  asking_session_id: string | null;
+  withdrawn_at: string | null;
+  item_status: string;
+  item_archived_at: string | null;
+}
+
+export interface AnswerPick {
+  question_id: string;
+  item_id: string;
+  answered_at: string;
+  candidates: number;
 }
 
 /** A declared release step can coexist with unrelated owner questions. */
@@ -55,6 +67,17 @@ interface RunFact {
   lease_expires_at: string | null;
   waiting_on: string | null;
   item_status: string;
+}
+
+/** A parked run is still holding its work; an open run is working only while
+ * it has signaled recently. Quiet reporting keeps the broader run set. */
+export function isWorkingRun(run: RunFact, now: string, staleAfterMs: number): boolean {
+  return (
+    ['open', 'needs_input', 'parked'].includes(run.state) &&
+    !['done', 'canceled'].includes(run.item_status) &&
+    (run.lease_expires_at === null || run.lease_expires_at > now) &&
+    (run.state === 'parked' || Date.parse(run.last_signal_at) > Date.parse(now) - staleAfterMs)
+  );
 }
 
 export interface ExistingHeadlineFacts {
@@ -86,6 +109,10 @@ export interface HeadlineReadOptions {
     scope: Scoped,
     knownStates: Map<string, WorkflowState>,
   ) => readonly Problem[];
+  liveSessions?: () => readonly LiveQuestionSession[];
+  sessionGraceMs?: number;
+  /** The item page reuses the headline's chosen question for its local dialog. */
+  pickByEpic?: Map<string, AnswerPick>;
 }
 
 export interface HeadlineFact {
@@ -118,6 +145,7 @@ export interface HeadlineFact {
   releaseStepsLeft: number;
   acceptedInReview: boolean;
   futureReview: boolean;
+  pick?: AnswerPick;
 }
 
 export interface HeadlineFactBatch {
@@ -310,11 +338,7 @@ export function readHeadlineFacts(
     const list = runsByEpic.get(run.epic_id) ?? [];
     list.push(run);
     runsByEpic.set(run.epic_id, list);
-    if (
-      ['open', 'needs_input', 'parked'].includes(run.state) &&
-      !['done', 'canceled'].includes(run.item_status) &&
-      (run.lease_expires_at === null || run.lease_expires_at > now)
-    ) {
+    if (isWorkingRun(run, now, options.config.staleAfterMs)) {
       active.add(run.epic_id);
       heldItems.add(run.item_id);
     }
@@ -392,7 +416,8 @@ export function readHeadlineFacts(
     .prepare(
       `SELECT q.id, q.item_id, COALESCE(i.epic_id, i.id) AS epic_id, q.text,
               q.answered_at, q.read_by_agent_at, q.run_id, q.successor_reviewed_at,
-              q.form, q.answer_choice, q.created_at
+              q.form, q.answer_choice, q.created_at, q.asking_session_id,
+              q.withdrawn_at, i.status AS item_status, i.archived_at AS item_archived_at
        FROM questions q JOIN items i ON i.id = q.item_id
        WHERE (i.id IN (SELECT value FROM json_each(?)) OR i.epic_id IN (SELECT value FROM json_each(?))
               OR i.id IN (SELECT value FROM json_each(?))
@@ -408,6 +433,35 @@ export function readHeadlineFacts(
   for (const id of waitedIds) {
     const target = waitedFor.get(id);
     if (target && ownerWaitIds.has(id)) waitedFor.set(id, { ...target, needsYou: true });
+  }
+  const possiblePicks = questions.filter(
+    (q) =>
+      q.run_id === null &&
+      q.asking_session_id !== null &&
+      q.answered_at !== null &&
+      q.read_by_agent_at === null &&
+      q.item_archived_at === null &&
+      !['done', 'canceled'].includes(q.item_status),
+  );
+  const picks = new Map<string, AnswerPick>();
+  if (possiblePicks.length && options.liveSessions) {
+    for (const answer of lostAnsweredQuestions(
+      db,
+      possiblePicks,
+      options.liveSessions(),
+      now,
+      options.sessionGraceMs,
+    )) {
+      if (!answer.candidates || picks.has(answer.epic_id)) continue;
+      const pick = {
+        question_id: answer.id,
+        item_id: answer.item_id,
+        answered_at: answer.answered_at!,
+        candidates: answer.candidates,
+      };
+      picks.set(answer.epic_id, pick);
+      options.pickByEpic?.set(answer.epic_id, pick);
+    }
   }
   const questionsByEpic = new Map<string, QuestionFact[]>();
   for (const question of questions) {
@@ -535,7 +589,8 @@ export function readHeadlineFacts(
       workflowState: existing?.workflowState ?? states.get(id),
       questions: questionsByEpic.get(id) ?? [],
       relatedReleaseQuestions: relatedByEpic.get(id) ?? [],
-      activeAgent: existing?.activeAgent ?? active.has(id),
+      // The supplied activity flag may count a quiet but leased run.
+      activeAgent: active.has(id),
       stalled: existing?.stalled !== undefined ? existing.stalled : (stalled.get(id) ?? null),
       release: existing?.release ?? releases.get(id)!,
       unshaped: existing?.unshaped ?? unshaped.get(id)?.length ?? 0,
@@ -565,6 +620,7 @@ export function readHeadlineFacts(
       releaseStepsLeft: releaseStepsLeft.get(id) ?? 0,
       acceptedInReview: acceptedInReview.has(id),
       futureReview: futureReview.has(id),
+      ...(picks.has(id) ? { pick: picks.get(id)! } : {}),
     });
   }
   const looseTickets = new Map(
