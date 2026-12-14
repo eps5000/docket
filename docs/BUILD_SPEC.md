@@ -1886,7 +1886,7 @@ For live records, each state's words are filled from typed facts, including coun
 Groundwork, switched off: an item can't have a second open question yet, and no reply to an agent or the owner changes. The rest of DKT-306 builds on what is fixed here; DKT-663 turns it on and removes the switch.
 
 - **The switch.** `DOCKET_SEVERAL_QUESTIONS` (`off`) becomes `config.severalQuestions`. Only `server/src/domain/questions/rules.ts` reads it, and only `server/src/domain/questions/` and `api/routes/questions.ts` ask for it; `dkt306-switched-off.test.ts` fails when another file does. The browser tests' instance sets it on.
-- **Migration 0079** adds columns and changes no existing value except `questions.relay_id`, which it fills with the relay an answer already has (the newest).
+- **Migration 0079** adds columns and changes no existing value except `questions.relay_id`, which it fills with the relay an answer already has: the newest that isn't withdrawn. A question without an answer names none.
   - `questions`: `reach`, `rule`, `rule_replaces`, `waits_for` (a ticket or `later`), `replaces_id`, `agreed`, `discussion_at`, `discussion_text`, `answer_ready_at`, `answer_reach`, `decision_id`, `relay_id`, `revision`.
   - `packets`: `discussion_at`, `discussion_text`, `agreed`. `decision_records`: `question_id`, `all_projects`.
   - `questions_one_open` and `question_relays_question_coordinator` are ordinary indexes now, with the same names: an item can hold several open questions, and a changed answer gets another relay. Until the switch goes, the questions service refuses the second open question.

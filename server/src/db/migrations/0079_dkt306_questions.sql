@@ -23,8 +23,12 @@ DROP INDEX `questions_one_open`;--> statement-breakpoint
 CREATE INDEX `questions_one_open` ON `questions` (`item_id`) WHERE "answered_at" IS NULL AND "withdrawn_at" IS NULL;--> statement-breakpoint
 DROP INDEX `question_relays_question_coordinator`;--> statement-breakpoint
 CREATE INDEX `question_relays_question_coordinator` ON `question_relays` (`question_id`,`coordinator`);--> statement-breakpoint
--- The newest, should a question ever have had two coordinators.
+-- The relay of the answer a question has now: the newest that isn't withdrawn. A question
+-- without an answer names none. Neither does one whose relays are all withdrawn: undoing an
+-- answer deletes its relay and the next answer gets a pending one, so a withdrawn relay never
+-- belongs to the current answer.
 UPDATE `questions` SET `relay_id` = (
-  SELECT r.`id` FROM `question_relays` r WHERE r.`question_id` = `questions`.`id`
+  SELECT r.`id` FROM `question_relays` r
+  WHERE r.`question_id` = `questions`.`id` AND r.`state` <> 'withdrawn'
   ORDER BY r.`created_at` DESC, r.`id` DESC LIMIT 1
-) WHERE `id` IN (SELECT `question_id` FROM `question_relays`);
+) WHERE `answered_at` IS NOT NULL;
