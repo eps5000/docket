@@ -113,6 +113,7 @@ import {
   type PushTargetResponse,
   type PushTargetTestResponse,
   type Question,
+  type QuestionSet,
   type Resource,
   type ReviewResponse,
   type ReviewMoveDecideResponse,
@@ -121,6 +122,7 @@ import {
   type RouteParams,
   type RouteQuery,
   type RouteResult,
+  type SaveAnswerInput,
   type SearchResponse,
   type SettingsResponse,
   type StepResponse,
@@ -1220,6 +1222,27 @@ export interface MessagesService {
   ): { relay_id: string; attempt_count: number; state: 'pending' | 'acknowledged' | 'withdrawn' };
 }
 
+/**
+ * Several questions, answered one at a time (DKT-306): what the owner's window
+ * reads and saves. Every save replies with the new set. The rules are in
+ * `questions/`; agents keep using `MessagesService`.
+ */
+export interface QuestionsService {
+  /** Whether several questions are on; only `api/routes/questions.ts` asks. */
+  several(): boolean;
+  set(r: ReadContext, input: { item_id: string; open?: string | undefined }): QuestionSet;
+  /** The first answer, a changed one, or one narrowed to this epic. */
+  answer(w: WriteContext, input: { question_id: string } & SaveAnswerInput): QuestionSet;
+  undo(w: WriteContext, input: { question_id: string; expected_version: number }): QuestionSet;
+  /** `item_id`: the epic, or a ticket without one. */
+  sendNow(w: WriteContext, input: { item_id: string }): QuestionSet;
+  putOff(
+    w: WriteContext,
+    input: { question_id: string; expected_version: number; ticket_id: string },
+  ): QuestionSet;
+  discuss(w: WriteContext, input: RouteBody<'questions.discuss'>): QuestionSet;
+}
+
 /** Documents (§5.10): immutable versions, sha256, limits, preview formats. */
 export interface DocumentsService {
   /** `put_document` (≤ 25 MB inline). */
@@ -1391,6 +1414,8 @@ export interface Services {
   decisions: DecisionsService;
   context: ContextService;
   messages: MessagesService;
+  /** DKT-306: the owner's window for several questions (questions/service.ts). */
+  questions: QuestionsService;
   documents: DocumentsService;
   archive: ArchiveService;
   projects: ProjectsService;

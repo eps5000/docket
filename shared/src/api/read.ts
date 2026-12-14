@@ -41,6 +41,12 @@ import { epicMidflightSchema } from '../midflight.js';
 import { epicPostmortemSchema } from '../postmortem.js';
 import { ticketActualsSchema } from './estimates.js';
 import { epicPlanningSchema } from '../epic-planning.js';
+import {
+  decisionSourceFields,
+  itemQuestionsSchema,
+  questionDiscussionSchema,
+  questionGroupSchema,
+} from '../questions.js';
 import { crossEpicTicketLinkSchema } from '../mcp/digest.js';
 import { problemAckSchema, problemExplanationSchema, resolutionRowSchema } from './problems.js';
 import { reviewMoveRowSchema } from './review.js';
@@ -196,6 +202,9 @@ export const PROBLEM_KINDS = [
   // DKT-136: a declared check-in passed with no word from the run, and a handoff nobody picked up
   'check_in_overdue',
   'missed_pickup',
+  // DKT-306: a talk about a question or a review that nobody ended for a day. Nothing raises it
+  // until DKT-608
+  'discussion_quiet',
 ] as const;
 
 /** DKT-60 FR-306: a ticket added mid-flight and readied by its creator, for the owner. */
@@ -287,6 +296,8 @@ export const ownerActionSchema = z.object({
   epic: ownerEpicSchema.optional(),
   workflow_state: workflowStateSchema.optional(),
   resource_decision: z.object({ resource_id: z.string(), triage_seq: z.number().int() }).optional(),
+  /** DKT-306: how many questions this one entry stands for; it counts as 1 without it. */
+  count: z.number().int().optional(),
 });
 export type OwnerAction = z.infer<typeof ownerActionSchema>;
 export const handledByOthersSchema = z.object({
@@ -314,6 +325,8 @@ export const needsYouResponse = jsonResponse({
   owner_actions: z.array(ownerActionSchema).optional(),
   handled_by_others: z.array(handledByOthersSchema).optional(),
   for_you_now: z.array(forYouRowSchema),
+  /** DKT-306: one entry per epic with its questions (optional; filled by DKT-659). */
+  question_groups: z.array(questionGroupSchema).optional(),
   problems: z.array(problemSchema),
   deferred: z.array(deferredRowSchema),
   planning_queue: z.array(itemSummarySchema),
@@ -414,7 +427,8 @@ export function needsYouProblemActor(problem: Problem): 'owner' | 'agent' {
 
 /** The sidebar, tab title and owner metric count only decisions the owner owes. */
 export function ownerNeedsYouCount(view: NeedsYouResponse): number {
-  if (view.owner_actions) return view.owner_actions.length;
+  if (view.owner_actions)
+    return view.owner_actions.reduce((sum, action) => sum + (action.count ?? 1), 0);
   return (
     needsYouCount(view) - view.problems.filter((p) => needsYouProblemActor(p) === 'agent').length
   );
@@ -644,7 +658,7 @@ export const itemDetailResponse = jsonResponse({
     }),
   ),
   /** Active and inactive records in scope, owner first (UI_SPEC §6.3.5). */
-  decisions: z.array(decisionRecordSchema),
+  decisions: z.array(decisionRecordSchema.extend(decisionSourceFields)),
   /** The Checklist history dialog. */
   plan_history: z.array(planVersionSchema),
   /** The Activity tab, newest first. */
@@ -661,6 +675,8 @@ export const itemDetailResponse = jsonResponse({
       estimate: z.string().nullable(),
       /** First packet step's staged verify target for the epic Release tab. */
       verify_target: z.string().nullable(),
+      /** DKT-306: the owner is discussing this review (optional; filled by DKT-659). */
+      discussion: questionDiscussionSchema.optional(),
     })
     .nullable(),
   /** "Created from your human review of RCP-12 (…)": set on Bugs and follow-ups made by a review decision. */
@@ -695,6 +711,8 @@ export const itemDetailResponse = jsonResponse({
     .strictObject({ question_id: z.string(), question: z.string(), answer: z.string() })
     .nullable()
     .optional(),
+  /** DKT-306: the questions of this epic or ticket, and its answers (optional; filled by DKT-659). */
+  questions: itemQuestionsSchema.optional(),
   /** The server-chosen lost answer shown in this epic's headline. */
   answer_pick: z.strictObject({ question_id: z.string(), item_id: z.string() }).optional(),
   /** Decision 47: the open question's answer dialog content; null on an older question. */

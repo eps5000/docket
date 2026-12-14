@@ -10,7 +10,7 @@ import { lostAnsweredQuestions } from './messages.js';
 import { BlockIndex, windowsOf, type ItemRow } from './model.js';
 import { projectPauses } from './project-pause.js';
 import { DOCKET_REPO } from './production-pending.js';
-import { releaseDetails } from './release.js';
+import { compareKeys, releaseDetails } from './release.js';
 import { openPackets, type Scoped } from './views.js';
 import { workflowPageDb } from './workflow/engine.js';
 import { pageWorkflowStates } from './workflow/page-states.js';
@@ -596,11 +596,14 @@ export function readHeadlineFacts(
       release: existing?.release ?? releases.get(id)!,
       unshaped: existing?.unshaped ?? unshaped.get(id)?.length ?? 0,
       midflight: existing?.midflight ?? midflight.get(id)?.added.length ?? 0,
+      // The headline opens the first of these: the epic's own, else the oldest ticket's.
       packetByItem: new Map(
-        [id, ...(children.get(id) ?? []).map((child) => child.id)].flatMap((itemId) => {
-          const packet = packets.get(itemId) ?? existing?.packetByItem?.get(itemId);
-          return packet ? [[itemId, packet] as const] : [];
-        }),
+        [id, ...(children.get(id) ?? []).map((child) => child.id)]
+          .flatMap((itemId) => {
+            const packet = packets.get(itemId) ?? existing?.packetByItem?.get(itemId);
+            return packet ? [[itemId, packet] as const] : [];
+          })
+          .sort(([x], [y]) => Number(y === id) - Number(x === id) || compareKeys(x, y)),
       ),
       pause:
         existing?.pause === null ? undefined : (existing?.pause ?? pauses.get(item.project_key)),

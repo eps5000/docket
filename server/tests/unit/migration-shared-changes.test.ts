@@ -180,6 +180,10 @@ describe('0010_shared_changes', () => {
           criteria_changed_at: null,
           // 0037 (DKT-60): a commit packet.
           built_from_documents: null,
+          // 0079 (DKT-646): not discussed.
+          discussion_at: null,
+          discussion_text: null,
+          agreed: null,
         })),
       );
       expect(all(migrated, 'projects')).toEqual(

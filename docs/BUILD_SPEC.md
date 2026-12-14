@@ -123,6 +123,7 @@ Environment variables, with defaults:
 | `DOCKET_TEXT_ONLY_CLIENTS` | `claude-code,codex-mcp-client` | MCP clients whose sessions get text-only tool results (MCP_SPEC §3 Results; owner decision 28): exact `clientInfo.name`s, comma-separated, ignoring case. `none` gives every client structured results. The default is the name Claude Code sends. |
 | `DOCKET_SEED` | (unset) | `sample` loads the sample data into an empty database. |
 | `DOCKET_SEED_STRESS` | `0` | Tests only (B35). With `DOCKET_SEED=sample`, `1` also loads the stress project `STR` (§8). The e2e instance and CI set it. |
+| `DOCKET_SEVERAL_QUESTIONS` | `off` | Tests only (DKT-646, §5.77). `on` lets an item have several open questions at once, as far as that is built. The e2e instance and CI set it; DKT-663 removes it. |
 | `TZ` | host TZ | Display time zone. Storage is always UTC. |
 
 `docker/compose.yaml` publishes `127.0.0.1:7420:7420` only (O02), mounts the named volume `docket-data:/data` (plus a commented-out, opt-in bind mount for the extra backup folder, e.g. `~/DocketBackups:/backups-extra`), sets `restart: unless-stopped`, and has a healthcheck on `/healthz`.
@@ -1879,6 +1880,44 @@ An epic is stuck in itself only with no active agent, current owner ask or ordin
 
 For live records, each state's words are filled from typed facts, including counts, dates, project names, question forms, review packets, runs and release steps. A missing value omits its clause or second line. An “agent is” sentence requires a run still holding the epic or an unfinished ticket. A build that has started with no such run is Stuck; an untouched epic is Not started. Singular and plural follow the actual counts. The epic page gives a dependent epic its upstream release sentence only for an open release go-ahead; other upstream owner work says the upstream epic needs the owner and repeats that epic's own sentence. A related release question may cover another named epic. Every `epic_waits` entry uses the blocking epic's own sentence as its reason, including links between tickets; canceled and cycle reasons keep their fixed words. The headline and its verdict word travel together.
 
+<a id="dkt646"></a>
+
+### 5.77 Several owner questions: storage, types and state (DKT-646, epic DKT-306)
+
+Groundwork, switched off: an item can't have a second open question yet, and no reply to an agent or the owner changes. The rest of DKT-306 builds on what is fixed here; DKT-663 turns it on and removes the switch.
+
+- **The switch.** `DOCKET_SEVERAL_QUESTIONS` (`off`) becomes `config.severalQuestions`. Only `server/src/domain/questions/rules.ts` reads it, and only `server/src/domain/questions/` and `api/routes/questions.ts` ask for it; `dkt306-switched-off.test.ts` fails when another file does. The browser tests' instance sets it on.
+- **Migration 0079** adds columns and changes no existing value except `questions.relay_id`, which it fills with the relay an answer already has: the newest that isn't withdrawn. A question without an answer names none.
+  - `questions`: `reach`, `rule`, `rule_replaces`, `waits_for` (a ticket or `later`), `replaces_id`, `agreed`, `discussion_at`, `discussion_text`, `answer_ready_at`, `answer_reach`, `decision_id`, `relay_id`, `revision`.
+  - `packets`: `discussion_at`, `discussion_text`, `agreed`. `decision_records`: `question_id`, `all_projects`.
+  - `questions_one_open` and `question_relays_question_coordinator` are ordinary indexes now, with the same names: an item can hold several open questions, and a changed answer gets another relay. Until the switch goes, the questions service refuses the second open question.
+  - A deleted question, decision or relay clears the new references to it.
+- **`revision`** is the question's version: the owner's window sends it back, and an answer to an older one is refused. Only a saved change of the question or its answer raises it (`saved` in `questions/answers.ts`), so sending, reading or relaying an answer never makes an open window out of date. Undo raises it again instead of going back. The API calls it `version`.
+- **`answer_reach`** stays empty while the answer has the reach the question asked for; a value means the owner narrowed it.
+- **`relay_id`** always names the relay that carries the current answer. Undo clears it, and the next answer gets its own.
+- **The state of a question** comes from `stateOf` in `questions/state.ts`, from stored facts and the time; nothing stores it. The first row that fits wins.
+
+| State | When |
+|---|---|
+| `closed` | It was withdrawn or replaced |
+| `answered` | It has an answer. The answer is ready for the agent 2 minutes after the owner's last answer on the epic, or as soon as the owner sends it |
+| `discussion` | The owner started a discussion. It is quiet after 24 hours |
+| `waiting` | It waits for a ticket that isn't next yet, or for `later` while the epic is planned |
+| `needed` | Anything else. A question that waited also says why it's needed now |
+
+| Why a question that waited is needed now | When |
+|---|---|
+| `ticket_canceled` | Its ticket was canceled |
+| `ticket_left_epic` | Its ticket is gone or belongs to another epic |
+| `ticket_done`, `ticket_started` | Its ticket is Done, or is In progress or in Review |
+| `ticket_next` | Every ticket that still blocks it is In progress, in Review or Done but not yet merged or deployed |
+| `ticket_unblocked` | The epic left Planning, and nothing blocks its ticket |
+| `no_ticket` | It was put off to `later`, and planning is over |
+
+- **The rest of `server/src/domain/questions/`** has its final signatures and answers `501` until its ticket fills it: the context first, then the service dependencies, then the arguments.
+- **Owner routes** (§7) answer `503 unavailable` while the switch is off. Their bodies and replies, and the optional fields on Needs you, the item, the review, decisions and chat cards, are in `shared/src/questions.ts`. No reply carries those fields until the ticket named beside each one fills it.
+- **`discussion_quiet`** is a problem kind for the producer: a discussion nobody ended for a day. Nothing raises it before DKT-608.
+
 ## 6. MCP tool contract
 
 **Overview only.** [MCP_SPEC.md](MCP_SPEC.md) is authoritative for the server instructions, every tool's description text, input and output schemas, error messages and worked flows. It defines 51 tools (`get_digest` from decision 40 and `propose_resolution` from decision 37 bring it from 48; 38, plus `get_step` from decision 33, plus `get_agent_files` and `propose_agent_file_change` from decision 30, `onboard_project` and `finish_onboarding` from decision 31, `apply_batch` from decision 34, and `declare_shared_changes`, `list_shared_parts`, `take_lease` and `release_lease` from decision 36), and one prompt (`onboard`), including `unlink_items`, `update_check` and `update_human_review`, which are paired with their siblings below.
@@ -1985,6 +2024,7 @@ Every `/api` route requires the owner session (§3), except its documented host-
 | `POST /api/items/:id/notes` `{text}` | Note for the agent |
 | `POST /api/items/:id/answer` `{question_id, text}` | Answer a question |
 | `POST /api/questions/:id/dismiss` `{ reason? }` | Owner dismisses an unanswered question whose asking run has ended, retaining the historical default reason when omitted; or marks an answered, unread no-lead question moot with a required reason. Records owner and time, returns an undoable mutation. |
+| `GET /api/items/:id/questions?open` · `POST /api/items/:id/questions/send` `{}` · `POST /api/questions/:id/answer` `{expected_version, …}` · `POST /api/questions/:id/undo` `{expected_version}` · `POST /api/questions/:id/later` `{expected_version, ticket_id}` · `POST /api/questions/discuss` `{request: {kind, id}, expected_version, text?}` | The questions window (DKT-306, §5.77): read the set, save or change an answer, take it back, send the answers now, put a question off, start a discussion. Each reply is the new `set`. `503` until it's switched on |
 | `GET /api/questions/:id/successor` | Owner-only lost-session status, asking client/label/since and live candidates with opaque question-scoped handles, client/label/item/connected since (§5.7) |
 | `POST /api/questions/:id/successor` `{handle}` | Owner reviews a currently live candidate for a lost no-claim question; undoable until the answer is read, never a grant (§5.7) |
 | `POST /api/items/:id/split` `{expected_version, type, title, move, copy?, relation, also?}` | Split a ticket (decision 48; undoable) |

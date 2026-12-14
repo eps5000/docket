@@ -71,6 +71,7 @@ import {
   REVIEW_MOVE_STATES,
   USAGE_CLIENTS,
   USAGE_LINKS,
+  QUESTION_REACHES,
 } from '@docket/shared';
 import { sql, type SQL } from 'drizzle-orm';
 import {
@@ -1091,6 +1092,11 @@ export const packets = sqliteTable(
      * Release whose epic changed no code); null for a commit packet.
      */
     built_from_documents: text('built_from_documents', { mode: 'json' }),
+    /** DKT-306: *Let's discuss* on this review: when, and what the owner wrote. */
+    discussion_at: text('discussion_at'),
+    discussion_text: text('discussion_text'),
+    /** DKT-306: what was agreed in the talk about the packet before: a JSON array of sentences. */
+    agreed: text('agreed'),
     version: version(),
     ...timestamps,
   },
@@ -1259,16 +1265,55 @@ export const questions = sqliteTable(
     withdrawn_at: text('withdrawn_at'),
     withdrawn_by: text('withdrawn_by'),
     withdrawn_reason: text('withdrawn_reason'),
+    // DKT-306: several questions at once. Null on every question asked before it.
+    /** How far the answer applies; null: not recorded. `project` and `all` set a rule. */
+    reach: text('reach', { enum: QUESTION_REACHES }),
+    /** The rule in one sentence. */
+    rule: text('rule'),
+    /** What the rule replaces: a decision (`dec_…`) or a rule question that is still open (`q_…`). */
+    rule_replaces: text('rule_replaces'),
+    /** The ticket it waits for, or `later` while no ticket exists yet; null: needed now. */
+    waits_for: text('waits_for'),
+    /** The question this one replaced. */
+    replaces_id: text('replaces_id').references((): AnySQLiteColumn => questions.id, {
+      onDelete: 'set null',
+    }),
+    /** What was agreed in a talk before it was asked again: a JSON array of sentences. */
+    agreed: text('agreed'),
+    /** *Let's discuss*: when, and what the owner wrote. */
+    discussion_at: text('discussion_at'),
+    discussion_text: text('discussion_text'),
+    /** Set by *Send*; null: two minutes after the owner's last answer on the epic. */
+    answer_ready_at: text('answer_ready_at'),
+    /** Only when the owner chose a smaller reach than the question asked; null: `reach` holds. */
+    answer_reach: text('answer_reach', { enum: QUESTION_REACHES }),
+    /** The decision its answer wrote. */
+    decision_id: text('decision_id').references((): AnySQLiteColumn => decision_records.id, {
+      onDelete: 'set null',
+    }),
+    /** The relay its answer went with to the coordinator. */
+    relay_id: text('relay_id').references((): AnySQLiteColumn => question_relays.id, {
+      onDelete: 'set null',
+    }),
+    /**
+     * The version the owner's window reads and sends back. Not called `version`, because the
+     * write path raises that on every update. Only `saved` (questions/answers.ts) raises this,
+     * and only for a changed answer or question; being sent, read or relayed doesn't.
+     */
+    revision: integer('revision').notNull().default(1),
     ...timestamps,
   },
   (t) => [
     index('questions_item').on(t.item_id),
-    // At most one open question per item (FR-022). A withdrawn question isn't open.
-    uniqueIndex('questions_one_open')
+    // An item's open questions; several since DKT-306 (the rule for one is in the service while
+    // the switch is off). Two reads ask for this index by name.
+    index('questions_one_open')
       .on(t.item_id)
       .where(sql.raw(`"answered_at" IS NULL AND "withdrawn_at" IS NULL`)),
     check('questions_text', lenBetween('text', 1, QUESTION_MAX)),
     check('questions_answer', maxLen('answer', NOTE_MAX)),
+    check('questions_reach', nullOrOneOf('reach', QUESTION_REACHES)),
+    check('questions_answer_reach', nullOrOneOf('answer_reach', QUESTION_REACHES)),
   ],
 );
 
@@ -2338,6 +2383,12 @@ export const decision_records = sqliteTable(
      */
     provenance: text('provenance', { enum: DECISION_PROVENANCES }),
     relayed_from: text('relayed_from'),
+    /** DKT-306: the question whose answer wrote this record. */
+    question_id: text('question_id').references((): AnySQLiteColumn => questions.id, {
+      onDelete: 'set null',
+    }),
+    /** DKT-306: this project record applies to every project. */
+    all_projects: integer('all_projects', { mode: 'boolean' }).notNull().default(false),
     version: version(),
     ...timestamps,
   },
@@ -2461,7 +2512,8 @@ export const question_relays = sqliteTable(
     version: version(),
     ...timestamps,
   },
-  (t) => [uniqueIndex('question_relays_question_coordinator').on(t.question_id, t.coordinator)],
+  // DKT-306: a changed answer gets a new relay, so this isn't unique.
+  (t) => [index('question_relays_question_coordinator').on(t.question_id, t.coordinator)],
 );
 
 /**

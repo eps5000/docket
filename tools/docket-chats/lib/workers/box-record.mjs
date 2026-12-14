@@ -1,12 +1,13 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { createServer } from 'node:net';
-import { mkdir, open, readFile, readdir, realpath, rename, unlink } from 'node:fs/promises';
+import { access, mkdir, open, readFile, readdir, realpath, rename, unlink } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { BOX_RECORD_ENUMS, decideBox, newBoxRecord } from './box-state.mjs';
 
 export const BOX_RECORD_VERSION = 1;
 // Any change to these saved facts or their values needs a new version and a conversion.
+const DISPATCH = /^dp_[A-Za-z0-9_]+$/;
 const FILE = /^box-[a-f0-9]{64}\.json$/;
 const TEMP =
   /^box-[a-f0-9]{64}\.json\.[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}\.tmp$/;
@@ -94,6 +95,8 @@ const plain = (value) =>
   Object.getPrototypeOf(value) === Object.prototype;
 const integer = (value) => Number.isSafeInteger(value) && value >= 0;
 const time = (value) => typeof value === 'number' && Number.isFinite(value);
+// How often a file that another program holds is tried: 100 times, about 3 seconds on Windows.
+const HELD_TRIES = 100;
 const fail = (code) => {
   throw new BoxRecordError(code);
 };
@@ -108,13 +111,12 @@ export class BoxRecordError extends Error {
 }
 
 export function boxRecordPath(dir, dispatchId) {
-  if (typeof dispatchId !== 'string' || !/^dp_[A-Za-z0-9_]+$/.test(dispatchId))
-    fail('invalid_identity');
+  if (typeof dispatchId !== 'string' || !DISPATCH.test(dispatchId)) fail('invalid_identity');
   const digest = createHash('sha256').update(dispatchId).digest('hex');
   return join(resolve(dir), `box-${digest}.json`);
 }
 
-function maskText(text, knownSecrets) {
+export function maskText(text, knownSecrets = []) {
   let masked = text;
   for (const value of knownSecrets) {
     if (typeof value !== 'string' || value.trim().length < 16) continue;
@@ -172,7 +174,7 @@ function validateRecord(record, knownSecrets = []) {
   )
     fail('invalid_fields');
   if (
-    !/^dp_[A-Za-z0-9_]+$/.test(record.dispatchId) ||
+    !DISPATCH.test(record.dispatchId) ||
     !integer(record.claimAttempt) ||
     typeof record.provider !== 'string' ||
     !record.provider ||
@@ -293,21 +295,23 @@ function validateEnvelope(envelope, knownSecrets) {
   return envelope;
 }
 
-async function readEnvelope(file, knownSecrets = []) {
+async function readEnvelope(file, knownSecrets = [], tries = HELD_TRIES) {
   let bytes;
-  for (let attempt = 0; ; attempt++) {
+  for (let attempt = 1; ; attempt++) {
     try {
       bytes = await readFile(file, 'utf8');
       break;
     } catch (error) {
       if (error.code === 'ENOENT') throw error;
-      if (!['EPERM', 'EACCES', 'EBUSY'].includes(error.code) || attempt >= 99) fail('unreadable');
+      if (!['EPERM', 'EACCES', 'EBUSY'].includes(error.code) || attempt >= tries)
+        fail('unreadable');
       await delay(20);
     }
   }
   let envelope;
   try {
-    envelope = JSON.parse(bytes);
+    // A text saved before its secret was known is masked as it would be on saving.
+    envelope = maskReasons(JSON.parse(bytes), knownSecrets);
   } catch {
     fail('unreadable');
   }
@@ -331,7 +335,7 @@ export async function readBoxRecord(dir, dispatchId) {
   return structuredClone(envelope.record);
 }
 
-async function saveEnvelope(file, envelope, onStage) {
+async function saveEnvelope(file, envelope, onStage, tries = HELD_TRIES) {
   const temporary = `${file}.${randomUUID()}.tmp`;
   let handle;
   let replaced = false;
@@ -343,7 +347,7 @@ async function saveEnvelope(file, envelope, onStage) {
     await onStage?.('flush');
     await handle.close();
     handle = null;
-    for (let attempt = 0; ; attempt++) {
+    for (let attempt = 1; ; attempt++) {
       try {
         await rename(temporary, file);
         replaced = true;
@@ -352,7 +356,7 @@ async function saveEnvelope(file, envelope, onStage) {
         if (
           process.platform !== 'win32' ||
           !['EPERM', 'EACCES', 'EBUSY'].includes(error.code) ||
-          attempt >= 99
+          attempt >= tries
         )
           throw error;
         await delay(20);
@@ -419,6 +423,7 @@ export async function openBoxStore(
   const records = new Map();
   const aside = new Set();
   const reported = new Map();
+  const known = new Map(); // Which box a put-aside file was, when its text could still say it.
   const secrets = [...knownSecrets];
   let started = false;
   let closed = false;
@@ -438,6 +443,9 @@ export async function openBoxStore(
     ...(record && { dispatchId: record.dispatchId, boxName: record.boxName }),
   });
   const reportProblem = (file, reason, record) => {
+    // A file can hold the copy of another box, which may be at work.
+    if (DISPATCH.test(record?.dispatchId) && fileFor(record.dispatchId) === file)
+      known.set(file, record);
     const problem = problemFor(file, reason, record);
     if (reported.get(file) !== reason) {
       reported.set(file, reason);
@@ -449,7 +457,7 @@ export async function openBoxStore(
     }
     return problem;
   };
-  const persist = async (file, envelope, quarantineInvalid = true) => {
+  const persist = async (file, envelope, { quarantineInvalid = true, tries } = {}) => {
     try {
       validateEnvelope(envelope, secrets);
     } catch (error) {
@@ -461,7 +469,7 @@ export async function openBoxStore(
       throw error;
     }
     try {
-      await saveEnvelope(file, envelope, onStage);
+      await saveEnvelope(file, envelope, onStage, tries);
     } catch (error) {
       if (error.saveMayHaveCommitted) {
         records.delete(file);
@@ -498,7 +506,7 @@ export async function openBoxStore(
       reportFailure(box, action);
     }
   };
-  const apply = async (file, envelope, event, now) => {
+  const apply = async (file, envelope, event, now, tries) => {
     const before = envelope.record;
     const masked =
       event?.reason === undefined
@@ -536,7 +544,7 @@ export async function openBoxStore(
       throw error;
     }
     const updated = { version: BOX_RECORD_VERSION, record: decision.record };
-    await persist(file, updated);
+    await persist(file, updated, { tries });
     if (decision.action)
       handoff(
         { dispatchId: before.dispatchId, provider: before.provider, boxName: before.boxName },
@@ -572,25 +580,25 @@ export async function openBoxStore(
             problems.push(reportProblem(file, error.code, error.record));
           }
         }
-        let openCount = 0;
+        let saveFailed = false;
         let savedOpen = 0;
         for (const [file, envelope] of loaded) {
           try {
             if (envelope.record.closed) records.set(file, envelope);
             else {
-              openCount++;
               await apply(file, envelope, { type: 'restarted' }, now);
               savedOpen++;
             }
           } catch (error) {
             if (!(error instanceof BoxRecordError)) throw error;
+            if (error.code === 'save_failed') saveFailed = true;
             records.delete(file);
             aside.add(file);
             problems.push(reportProblem(file, error.reportReason || error.code, envelope.record));
           }
         }
         started = true;
-        if (openCount > 0 && savedOpen === 0) fail('no_box_saved');
+        if (saveFailed && savedOpen === 0) fail('no_box_saved');
         return problems;
       });
     },
@@ -634,31 +642,44 @@ export async function openBoxStore(
           boxName,
           givenUpCreates,
         });
-        await persist(file, { version: BOX_RECORD_VERSION, record }, false);
+        await persist(file, { version: BOX_RECORD_VERSION, record }, { quarantineInvalid: false });
         return structuredClone(record);
       });
     },
-    retry(now) {
+    /**
+     * Takes put-aside boxes back, all of them or only the one of this dispatch. Stop its calls first.
+     * Reason `removed` in the answer: the file is gone and the store no longer knows this box.
+     */
+    retry(now, dispatchId) {
       return serial(async () => {
         ensureOpen();
+        const only = dispatchId === undefined ? null : fileFor(dispatchId);
         const problems = [];
-        for (const file of [...aside].sort()) {
+        for (const file of [...aside].filter((one) => !only || one === only).sort()) {
           let envelope;
           try {
-            envelope = await readEnvelope(file, secrets);
+            envelope = await readEnvelope(file, secrets, 1);
             if (fileFor(envelope.record.dispatchId) !== file) fail('identity_mismatch');
             if (envelope.record.closed) {
               records.set(file, envelope);
               aside.delete(file);
               reported.delete(file);
             } else {
-              await apply(file, envelope, { type: 'restarted' }, now);
+              await apply(file, envelope, { type: 'restarted' }, now, 1);
             }
           } catch (error) {
             if (error.code === 'ENOENT') {
               records.delete(file);
-              aside.add(file);
-              problems.push(reportProblem(file, 'unreadable'));
+              // Somebody removed this one file. With the whole folder away, the box is still ours.
+              const folderThere = await access(folder).then(
+                () => true,
+                () => false,
+              );
+              if (folderThere) {
+                aside.delete(file);
+                reported.delete(file);
+                problems.push(problemFor(file, 'removed', known.get(file)));
+              } else problems.push(reportProblem(file, 'unreadable'));
               continue;
             }
             if (!(error instanceof BoxRecordError)) throw error;

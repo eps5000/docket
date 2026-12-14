@@ -21,7 +21,13 @@
  *   lines routes to a governance owner action. Historical acknowledgement
  *   and grouped-review fields remain stored without a migration.
  */
-import { ToolError, type DecisionRecord, type DecisionScopeKind, LIMITS } from '@docket/shared';
+import {
+  LIMITS,
+  ToolError,
+  isToolError,
+  type DecisionRecord,
+  type DecisionScopeKind,
+} from '@docket/shared';
 import type { Db } from '../db/client.js';
 import { type DecisionsService, type ReadContext, type ServiceDeps } from './contracts.js';
 import { newId } from './ids.js';
@@ -29,7 +35,13 @@ import { callerName } from './model.js';
 import { decisionBuildState, type BuildKind } from './decision-retirement.js';
 import { buildLinkVersionBumps } from './decision-provenance.js';
 import { ownerDecisionProvenance } from './decision-source-index.js';
-import { ownerMessageInChat, runningChatTurn, type InverseOp, type WriteContext } from './write.js';
+import {
+  ownerMessageInChat,
+  runningChatTurn,
+  type InverseOp,
+  type Row,
+  type WriteContext,
+} from './write.js';
 import {
   applicableGrants,
   grantHistory,
@@ -383,8 +395,16 @@ const ownerOnly = (what: string) =>
 export function createDecisionsService(_deps: ServiceDeps): DecisionsService {
   /** The record, or `not_found`; `conflict` with `current` on a stale expected version. */
   function load(w: WriteContext, id: string, expected?: number): DecisionDbRow {
-    const row = w.checkVersion('decision_records', id, expected);
-    return row as unknown as DecisionDbRow;
+    try {
+      return w.checkVersion('decision_records', id, expected) as unknown as DecisionDbRow;
+    } catch (err) {
+      // This refusal sends the stored row back: leave out what DKT-646 added to it.
+      if (!isToolError(err) || !err.current) throw err;
+      const current = { ...(err.current as Row) };
+      delete current.question_id;
+      delete current.all_projects;
+      throw new ToolError(err.code, err.message, { current });
+    }
   }
 
   function mustBeActive(db: Db, row: DecisionDbRow, verb: string): void {

@@ -128,6 +128,9 @@ describe('0014_project_decision_review', () => {
           // 0038 (DKT-60): no provenance on existing records.
           provenance: null,
           relayed_from: null,
+          // 0079 (DKT-646): no question behind it, and this project only.
+          question_id: null,
+          all_projects: 0,
         })),
       );
       expect(migrated.sqlite.pragma('foreign_key_check')).toEqual([]);
