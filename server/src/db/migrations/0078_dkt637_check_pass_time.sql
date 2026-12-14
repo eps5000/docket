@@ -10,7 +10,10 @@ SET `pass_evidence_at` = (
         AND json_extract(e.data, '$.check_id') = agent_checks.id
         AND json_extract(e.data, '$.state.new') = 'pass')
       OR (e.type = 'checks.updated'
-        AND json_extract(e.data, '$.changed."' || agent_checks.id || '".state') = 'pass')
+        AND (
+          json_extract(e.data, '$.changed."' || agent_checks.id || '".state') = 'pass'
+          OR trim(coalesce(json_extract(e.data, '$.changed."' || agent_checks.id || '".evidence'), '')) <> ''
+        ))
     )
   ORDER BY e.seq DESC LIMIT 1
 )
