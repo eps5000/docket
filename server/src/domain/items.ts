@@ -30,6 +30,9 @@ import {
   engineWrites,
   ownerStatusPinFields,
   ownerManualStatusMove,
+  reconcileEpicReady,
+  heldEpicPlanningChild,
+  heldEpicPlanningChildAction,
 } from './workflow/transitions.js';
 import { manualStatusMove } from './workflow/transitions.js';
 import { assertBugRegressionDone, assertBugRegressionReady } from './bug-regression.js';
@@ -1006,7 +1009,12 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
         // The Ready gate (decision 36): undeclared items need the owner's reason.
         if (to === 'ready' && before.type === 'Epic')
           assertEpicPlanningReady(w, before, { skipKnockOns: !!input.override_reason });
-        if (to === 'ready' && !input.override_reason) assertReadyGate(w.db, before, true);
+        if (to === 'ready' && before.type === 'Epic') {
+          const held = heldEpicPlanningChild(w.db, before.id);
+          if (held) throw new ToolError('validation', heldEpicPlanningChildAction(before.id, held));
+        }
+        if (to === 'ready' && before.type !== 'Epic' && !input.override_reason)
+          assertReadyGate(w.db, before, true);
         if (to === 'ready' && before.type !== 'Epic' && !input.override_reason)
           assertKnockOnsReady(w.db, [before], 'ready', undefined, true);
         // Decision 58: open known gaps move to Ready only with the owner's approval.
@@ -1054,7 +1062,7 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
         if (to === 'ready') Object.assign(set, clearShaping(w.db, before.id));
         move = { from, to };
       }
-      if (input.status !== undefined) {
+      if (input.status !== undefined && !move) {
         const pinFields = ownerStatusPinFields(w, before.id, input.status, deps.config);
         if (pinFields) {
           Object.assign(set, pinFields);
@@ -1135,11 +1143,19 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
           );
         return itemText(w, before.id);
       }
-      inverse.push(
-        move
-          ? manualStatusMove(w, before.id, move.to, set, input.override_reason)
-          : w.update('items', before.id, set),
-      );
+      if (move)
+        inverse.push(
+          ...ownerManualStatusMove(
+            w,
+            before.id,
+            move.to,
+            deps.config,
+            set,
+            undefined,
+            input.override_reason,
+          ),
+        );
+      else inverse.push(w.update('items', before.id, set));
       if (edited) {
         const parts: string[] = [];
         if (texts.length > 0) parts.push(`edited the ${joinWords(texts)}`);
@@ -1181,7 +1197,7 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
         const overrideKind = hasDeclared(w.db, before.id)
           ? ' with an explicit Ready override'
           : ' without declaring its shared changes';
-        w.event({
+        const statusSeq = w.event({
           type: 'item.status_changed',
           summary: `You moved ${before.id} from ${move.from} to ${move.to}${override ? `${overrideKind}: ${override}` : ''}`,
           item_id: before.id,
@@ -1192,6 +1208,8 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
           },
           inverse: edited ? [touch] : inverse,
         });
+        if (move.to === 'ready' && before.type === 'Epic')
+          reconcileEpicReady(w, before.id, { event_seq: statusSeq }, w.now, deps.config);
       }
       if (midflightSeq || pendingPostmortemSeq)
         applyTransitions(
@@ -1227,7 +1245,9 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
         data: { fields: ['status_pin'] },
         inverse: cutoverInverse ? [inverse, cutoverInverse] : [inverse],
       });
-      applyTransitions(w, [item.id], { event_seq: seq }, w.now, deps.config);
+      if (item.type === 'Epic')
+        reconcileEpicReady(w, item.id, { event_seq: seq }, w.now, deps.config);
+      else applyTransitions(w, [item.id], { event_seq: seq }, w.now, deps.config);
       return itemText(w, item.id);
     },
 

@@ -460,7 +460,14 @@ export function assertEpicPlanningReady(
   epic: ItemRow,
   options: { skipKnockOns?: boolean } = {},
 ): void {
-  const steps = planningStepsOf(w.db, epic);
+  const approval = planningApprovalFacts(w.db, epic.id);
+  const steps = planningStepsOf(
+    w.db,
+    epic,
+    approval,
+    !approval.has_rows && usesLegacyPlanningBridge(w.db, epic.id),
+    true,
+  );
   const incomplete = steps.find((step) => step.state !== 'done');
   if (!incomplete) {
     if (!options.skipKnockOns) assertEpicTicketKnockOnsReady(w.db, epic.id);
@@ -474,7 +481,7 @@ export function assertEpicPlanningReady(
     .all(epic.id) as { id: string; status: string }[];
   throw new ToolError(
     'validation',
-    `${epic.id} cannot move to Ready: ${incomplete.title} is incomplete (${incomplete.evidence}).${unready.length ? ` Tickets still in Inbox or Planning: ${unready.map((t) => `${t.id} (${t.status})`).join(', ')}.` : ''}`,
+    `${epic.id} cannot move to Ready: ${incomplete.reason ?? `${incomplete.title} is incomplete (${incomplete.evidence})`}${unready.length ? ` Tickets still in Inbox or Planning: ${unready.map((t) => `${t.id} (${t.status})`).join(', ')}.` : '.'}`,
     {
       details: {
         step: incomplete.key,

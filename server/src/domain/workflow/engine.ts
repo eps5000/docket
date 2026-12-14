@@ -28,6 +28,11 @@ import { computeFacts, type FactSet, type PrFactSource, type TicketFactSnapshot 
 import { planningOwnerWaits } from './planning-approval.js';
 import { latestScopeChange, scopeChangeLabel } from './scope-currency.js';
 import { stateSeqs, tokenFor } from './token.js';
+import {
+  heldEpicPlanningChild,
+  heldEpicPlanningChildAction,
+  routinePlanningPin,
+} from './epic-ready.js';
 import { lastBuildClose } from './last-build-close.js';
 
 type Step =
@@ -491,6 +496,28 @@ export function evaluate(
       if (change)
         state.next_action = `Scope pass voided by a change to ${scopeChangeLabel(change)} at ${change.at}; re-check scope for ${itemId}`;
     }
+  }
+  if (item.type === 'Epic' && item.status === 'planning' && state.status === 'ready') {
+    const held = heldEpicPlanningChild(db, item.id);
+    if (held) {
+      state.next_owner = 'owner';
+      state.next_action = heldEpicPlanningChildAction(item.id, held);
+    }
+  }
+  const pinnedItem = facts.owner_pin
+    ? opts.snapshot
+      ? requireItem(db, itemId)
+      : (item as ItemRow)
+    : null;
+  if (pinnedItem?.status_pin && routinePlanningPin(db, pinnedItem)) state.flags.pinned = false;
+  else if (pinnedItem?.status_pin) {
+    const by =
+      pinnedItem.status_pin_by === 'owner' ? 'you' : (pinnedItem.status_pin_by ?? 'the owner');
+    const held = `${item.id} is held at ${item.status} by ${by}. Use Let Docket set the status to release the hold.`;
+    state.next_action = state.flags.disagrees
+      ? `Owner: ${held}`
+      : `${state.next_action ?? ''} ${held}`.trim();
+    if (state.flags.disagrees) state.next_owner = 'owner';
   }
   if (item.type !== 'Epic' && item.type !== 'Release')
     state.pr_fact_source = opts.snapshot?.pr_fact_source ?? prSource.value;
