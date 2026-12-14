@@ -54,6 +54,13 @@ function createClient(options = {}) {
       try { fs.unlinkSync(temporary); } catch (cause) { if (cause.code !== 'ENOENT') throw cause; }
     }
   };
+  // DKT-531: a requested worker's way back to the run that Docket made for it. It is saved before
+  // Docket hears of it, and only its digest leaves this store.
+  const createRunCredential = (runId, owner = {}) => withCredentialLock(runId, () => {
+    const secret = crypto.randomBytes(32).toString('base64url');
+    saveCredential(runId, secret, owner.agent_label, session, null, owner.item_id);
+    return { digest: hash('docket/run-resume/v1\0' + runId + '\0' + secret) };
+  });
   const forgetCredential = (runId) => {
     try { fs.unlinkSync(credentialPath(runId)); } catch (cause) { if (cause.code !== 'ENOENT') throw cause; }
   };
@@ -227,7 +234,7 @@ function createClient(options = {}) {
       return rpc('tools/list', {});
     }
   }
-  return { call, list, rebind, close, credentialPath };
+  return { call, list, rebind, close, credentialPath, createRunCredential };
 }
 
 module.exports = createClient;

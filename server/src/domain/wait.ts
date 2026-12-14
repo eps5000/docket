@@ -871,7 +871,9 @@ export function planWaitCheck(db: Db, now: string): WaitChange[] {
     .prepare(
       `SELECT r.*, i.project_key AS project_key FROM runs r
        JOIN items i ON i.id = r.item_id JOIN projects p ON p.key = i.project_key
-       WHERE r.is_lead = 1 AND p.deleted_at IS NULL AND (r.state = 'parked' OR r.wait_flags IS NOT NULL)
+       WHERE (r.is_lead = 1 OR EXISTS (SELECT 1 FROM dispatches d WHERE d.run_id = r.id
+              AND d.requested_by = 'producer' AND d.state = 'parked'))
+         AND p.deleted_at IS NULL AND (r.state = 'parked' OR r.wait_flags IS NOT NULL)
        ORDER BY r.created_at, r.id`,
     )
     .all() as (RunRow & { project_key: string })[];
@@ -893,7 +895,8 @@ export function planWaitCheck(db: Db, now: string): WaitChange[] {
     let resumeAt = stored.resume_key;
 
     if (run.state === 'parked') {
-      const conditions = reader.conditions(run);
+      // DKT-531: a requested worker's run only resumes; its producer watches the lead.
+      const conditions = run.is_lead === 1 ? reader.conditions(run) : new Map<string, never>();
       for (const [key, c] of conditions) {
         const had = stored.flags[key];
         if (had) flags[key] = { kind: had.kind, on: had.on, since: had.since, step: c.step };

@@ -34,6 +34,10 @@ export function createBridge({ bridgePath, home, baseUrl = 'http://127.0.0.1:742
             name: 'DOCKET_CLIENT',
             value: turn.scope === 'advisor' ? `advisor-${turn.project_key}` : 'docket-worker',
           },
+          // DKT-531: the producer's bridge on this PC already keeps a credential for the same run.
+          ...(turn.requested
+            ? [{ name: 'DOCKET_RESUME_DIR', value: resolve(home, 'run-resume') }]
+            : []),
         ],
       };
       return {

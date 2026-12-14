@@ -194,8 +194,6 @@ export function planDispatch(state: DispatchState): DispatchPlan {
       parked.add(key);
       continue;
     }
-    // DKT-531 will start these workers; until then they are withheld, not occupying slots.
-    if (row.requested_by === 'producer' && row.state === 'queued') continue;
     if (row.role !== 'producer') {
       hostUse++;
       add(projectUse, row.project);
@@ -1310,15 +1308,13 @@ export function readWorkers(db: Db, config: Config, now: string, project?: strin
         role: d.role,
         reason: orcaProjects.has(d.project_key)
           ? 'Orca starts workers for this project'
-          : d.requested_by === 'producer'
-            ? d.reason
-            : (cap ??
-              boxWait ??
-              (d.reason === 'Runner not connected'
-                ? d.reason
-                : d.machine_id
-                  ? `Queued for ${state.machines.find((m) => m.id === d.machine_id)?.name ?? 'a machine'}`
-                  : 'Queued for a machine')),
+          : (cap ??
+            boxWait ??
+            (d.reason === 'Runner not connected'
+              ? d.reason
+              : d.machine_id
+                ? `Queued for ${state.machines.find((m) => m.id === d.machine_id)?.name ?? 'a machine'}`
+                : 'Queued for a machine')),
       };
     });
   const providerCosts = state.cloud?.providers ?? [];

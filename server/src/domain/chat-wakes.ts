@@ -293,7 +293,11 @@ export function projectWakeEvent(w: WriteContext, input: EventInput, cursor: num
     return;
   if (
     epic.id === input.item_id &&
-    ['run.ended', 'run.parked', 'run.finished_partly'].includes(input.type)
+    ['run.ended', 'run.parked', 'run.finished_partly'].includes(input.type) &&
+    // DKT-531: a worker that the producer requested on the epic itself is not its own run.
+    !w.db.sqlite
+      .prepare("SELECT 1 FROM dispatches WHERE run_id = ? AND requested_by = 'producer'")
+      .get(input.data?.run_id ?? null)
   )
     return;
   if (projectPause(w.db, epic.project) || !hasHostedLead(w, epic.id, state)) return;
