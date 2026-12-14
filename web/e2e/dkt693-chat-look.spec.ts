@@ -359,6 +359,35 @@ test('epic chat widths, themes, recovery states, and Advisor match the conversat
   );
   await expectAxeClean(page, 'DKT-693 epic chat both themes');
 
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await setTheme(page, 'dark');
+  await page.getByRole('button', { name: 'Narrow' }).click();
+  await page.getByRole('region', { name: 'Chat messages' }).evaluate((log) => (log.scrollTop = 0));
+  if (process.env.DKT693_CAPTURE === '1')
+    await page.screenshot({ path: `${pictures}/state-messy-top.png` });
+  await page.locator('.chat-turn-work').first().locator('summary').click();
+  if (process.env.DKT693_CAPTURE === '1')
+    await page.screenshot({ path: `${pictures}/state-messy-work-open.png` });
+  await page.getByRole('button', { name: 'Full width' }).click();
+  const second = await agent.call('create_item', {
+    project: 'RCP',
+    type: 'Epic',
+    title: 'Another epic shares the chat width preference',
+    status: 'inbox',
+  });
+  expect(second.isError, second.text).toBe(false);
+  const secondId = (second.structured.item as { id: string }).id;
+  await page.goto(`/items/${secondId}?tab=planning`);
+  await page
+    .getByRole('region', { name: 'Planning' })
+    .getByRole('button', { name: 'Start planning' })
+    .click();
+  await page.goto(`/items/${secondId}?tab=chat`);
+  await expect(page.getByRole('button', { name: 'Full width' })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+
   for (const state of [
     'switch-wait',
     'failed',

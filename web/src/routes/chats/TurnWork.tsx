@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react';
+import { Markdown } from '../shared/Markdown';
 import { formatTurnUsage } from './chatCost';
 
 type Message = {
@@ -19,7 +20,7 @@ type Message = {
   created_at: string;
 };
 
-type WorkLine = { id: string; text: string };
+type WorkLine = { id: string; text: string; kind: 'tool' | 'progress' };
 export type WorkSummary = {
   source: Message;
   lines: WorkLine[];
@@ -105,13 +106,15 @@ export function buildTurnWork(
   for (const turn of turns.values()) {
     const source = [...turn].reverse().find((message) => message.turn_ended_at);
     if (!source) continue;
-    const lines = turn.flatMap((message) =>
-      parts(message).tools.map((text) => ({ id: message.id, text })),
-    );
     const target =
       [...turn].reverse().find((message) => message.kind === 'text') ??
       [...turn].reverse().find((message) => parts(message).tools.length);
     if (!target) continue;
+    const lines = turn.flatMap((message): WorkLine[] => {
+      if (message.kind === 'text' && message.id !== target.id)
+        return [{ id: message.id, text: message.body, kind: 'progress' }];
+      return parts(message).tools.map((text) => ({ id: message.id, text, kind: 'tool' }));
+    });
     const role = source.turn_role ?? chatRole;
     const firstId = turn.find(
       (message) => message.turn_first_agent_message_id,
@@ -124,7 +127,8 @@ export function buildTurnWork(
       trigger: first ? turnTrigger(first.turn_trigger_json ?? source.turn_trigger_json) : null,
     });
     for (const message of turn)
-      if (message.id !== target.id && isFoldableLine(message)) folded.add(message.id);
+      if (message.id !== target.id && (isFoldableLine(message) || message.kind === 'text'))
+        folded.add(message.id);
   }
   return { summaries, folded };
 }
@@ -186,7 +190,9 @@ export function TurnWork({
             }
             data-message-id={line.id}
           >
-            <span className="chat-work-line">{line.text}</span>
+            <span className={`chat-work-line chat-work-${line.kind}`}>
+              {line.kind === 'progress' ? <Markdown text={line.text} chat /> : line.text}
+            </span>
           </span>
         ))}
         <span>{[source.turn_agent, source.turn_model].filter(Boolean).join(' · ')}</span>

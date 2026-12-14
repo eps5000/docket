@@ -42,13 +42,19 @@ export function ChatStatus({
   startedAt?: string | null;
   latestTool?: string | null;
 }) {
-  const [now, setNow] = useState(Date.now());
+  const [now, setNow] = useState<number | null>(null);
   useEffect(() => {
     if (chat.status !== 'running' || !startedAt) return;
-    const timer = window.setInterval(() => setNow(Date.now()), 1_000);
-    return () => window.clearInterval(timer);
+    const tick = () => setNow(Date.now());
+    const initial = window.setTimeout(tick, 0);
+    const timer = window.setInterval(tick, 1_000);
+    return () => {
+      window.clearTimeout(initial);
+      window.clearInterval(timer);
+    };
   }, [chat.status, startedAt]);
-  const elapsed = startedAt ? Math.max(0, Math.floor((now - Date.parse(startedAt)) / 1_000)) : null;
+  const elapsed =
+    startedAt && now ? Math.max(0, Math.floor((now - Date.parse(startedAt)) / 1_000)) : null;
   const duration =
     elapsed != null && Number.isFinite(elapsed)
       ? elapsed >= 60
@@ -67,8 +73,9 @@ export function ChatStatus({
             : chat.status === 'queued'
               ? 'Waiting to reply'
               : null;
+  if (!status && runnerRunning) return null;
   return (
-    <>
+    <div className="chat-status-area">
       {status && (
         <div className="chat-status-row">
           <p
@@ -101,6 +108,6 @@ export function ChatStatus({
           <Link to="/settings#chats">How to start it</Link>
         </div>
       )}
-    </>
+    </div>
   );
 }

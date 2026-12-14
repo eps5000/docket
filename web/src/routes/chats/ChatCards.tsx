@@ -80,7 +80,7 @@ function ChatCardRow({
       <div className="chat-record-main">
         {openAction && (
           <span className="chat-record-label">
-            {card.kind === 'question' ? 'Question for you' : 'Planning form'}
+            {card.kind === 'question' ? 'Needs your answer' : 'Planning form'}
           </span>
         )}
         {card.kind === 'document' && <span>Saved </span>}

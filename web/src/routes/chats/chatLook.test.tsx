@@ -4,6 +4,7 @@ import { render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import { expect, it, vi } from 'vitest';
 import { ChatView } from './ChatView';
+import { buildTurnWork, visibleLineParts } from './TurnWork';
 
 const api = vi.hoisted(() => ({
   read: vi.fn(),
@@ -86,4 +87,39 @@ it('shows plain replies, one folded turn, and a persistent width switch', async 
   expect(
     document.querySelector('.chat-message-assistant')?.classList.contains('chat-message-boxed'),
   ).toBe(false);
+});
+
+it('folds known tools and preceding agent progress while leaving switches and unknown lines visible', () => {
+  const base = {
+    author: 'agent',
+    turn_id: 'ct_1',
+    created_at: '2026-12-14T03:23:00Z',
+  };
+  const messages = [
+    { ...base, id: 'progress', kind: 'text', body: 'Checking the plan.' },
+    { ...base, id: 'tool', kind: 'line', body: 'used tool Docket: get_item' },
+    { ...base, id: 'switch', kind: 'line', body: 'Switching to Claude while Codex is limited.' },
+    {
+      ...base,
+      id: 'mixed',
+      kind: 'line',
+      body: 'used tool Docket: get_context\nAn unfamiliar notice.',
+    },
+    {
+      ...base,
+      id: 'final',
+      kind: 'text',
+      body: 'The answer is ready.',
+      turn_ended_at: '2026-12-14T03:23:00Z',
+    },
+  ];
+  const work = buildTurnWork(messages, 'producer');
+  expect([...work.folded]).toEqual(['progress', 'tool']);
+  expect(work.summaries.get('final')?.lines.map((line) => line.id)).toEqual([
+    'progress',
+    'tool',
+    'mixed',
+  ]);
+  expect(visibleLineParts(messages[2]!)).toEqual(['Switching to Claude while Codex is limited.']);
+  expect(visibleLineParts(messages[3]!)).toEqual(['An unfamiliar notice.']);
 });

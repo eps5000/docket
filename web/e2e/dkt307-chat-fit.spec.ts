@@ -74,15 +74,15 @@ for (const header of ['long', 'short'] as const) {
     const messages = Array.from({ length: 16 }, (_, index) => ({
       id: `cm_${index}`,
       chat_id: chat.id,
-      author: 'agent',
+      author: index === 0 ? 'agent' : 'owner',
       kind: 'text',
       body: `Message ${index + 1}: ${'A stored answer in the epic chat. '.repeat(8)}`,
-      turn_id: 'ct_1',
+      turn_id: index === 0 ? 'ct_1' : null,
       turn_agent: 'Codex',
       turn_model: 'gpt-6',
       turn_trigger_json: JSON.stringify([{ type: 'planning_request' }]),
       turn_first_agent_message_id: 'cm_0',
-      ...(index === 15
+      ...(index === 0
         ? {
             turn_started_at: '2026-12-12T01:00:00Z',
             turn_ended_at: '2026-12-12T01:15:00Z',

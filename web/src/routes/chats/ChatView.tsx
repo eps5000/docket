@@ -162,6 +162,7 @@ function ChatMessageRow() {
           {when.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}
         </time>
       )}
+      {summary && <TurnWork summary={summary} target={records?.target ?? null} anchorId={id} />}
       {stored?.author === 'agent' ? (
         <Markdown text={stored.body} chat />
       ) : stored ? (
@@ -169,7 +170,6 @@ function ChatMessageRow() {
       ) : (
         <MessagePrimitive.Parts />
       )}
-      {summary && <TurnWork summary={summary} target={records?.target ?? null} anchorId={id} />}
       {records && (
         <ChatCards
           cards={records.byMessage.get(id) ?? []}
@@ -753,9 +753,7 @@ export function ChatThread({ read, readOnly = false }: { read: ChatRead; readOnl
             className={`chat-view${chat.scope === 'epic' ? ' chat-view-epic' : ''}${chat.scope === 'epic' && width === 'full' ? ' chat-view-full' : ''}`}
             aria-label={chat.scope === 'advisor' ? 'Advisor chat' : 'Epic chat'}
           >
-            <header
-              className={`chat-heading${status?.chat.status === 'failed' ? ' chat-heading-failed' : ''}`}
-            >
+            <header className="chat-heading">
               <h2>Chat with the {role}</h2>
               <p className="chat-scope">
                 {chat.scope === 'epic'

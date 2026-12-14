@@ -319,7 +319,7 @@ it('refreshes card pages already loaded when the chat read changes', async () =>
   fireEvent.click(await screen.findByRole('button', { name: 'Show more records' }));
   await waitFor(() =>
     expect(document.querySelector('[data-record-id="q_late"]')?.textContent).toContain(
-      'Question for you',
+      'Needs your answer',
     ),
   );
   state = 'answered';
