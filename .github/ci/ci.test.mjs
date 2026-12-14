@@ -391,6 +391,7 @@ describe('shards', () => {
     const shard = workflow.split(/^  e2e-shard:\s*$/m)[1]?.split(/^  [a-z][\w-]*:\s*$/m)[0];
     assert.match(shard ?? '', /timeout-minutes: 20/);
     assert.match(setup, /Restore Chromium system package archives[\s\S]*?actions\/cache@v4/);
+    assert.match(setup, /playwright-apt-lists/);
     assert.match(setup, /sudo cp -- .*\.deb \/var\/cache\/apt\/archives\//);
     assert.match(
       setup,
