@@ -78,7 +78,7 @@ export function epicEdges(
   const derivedFrom = options.includeMixed ? headlineFrom : fromGroup;
   const derivedTo = options.includeMixed ? headlineTo : toGroup;
   const derivedBoundary = options.includeMixed
-    ? `${derivedFrom} <> ${derivedTo} AND (a.type = 'Epic' OR b.type = 'Epic' OR (a.epic_id IS NOT NULL AND b.epic_id IS NOT NULL))`
+    ? `${derivedFrom} <> ${derivedTo} AND (a.type = 'Epic' OR b.type = 'Epic' OR ${options.includeNoEpic ? '1' : '(a.epic_id IS NOT NULL AND b.epic_id IS NOT NULL)'})`
     : groupBoundary;
   const derivedKinds = options.includeMixed
     ? "(a.type <> 'Epic' OR b.type <> 'Epic')"

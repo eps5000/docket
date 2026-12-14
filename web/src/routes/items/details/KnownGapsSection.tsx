@@ -34,7 +34,7 @@ export function KnownGapsSection({ data }: { data: ItemDetailResponse }) {
             approves them as your decision: use <b>Approve gaps and move to Ready</b> above.
           </p>
         )}
-        {!shaping && k.open > 0 && (
+        {!shaping && item.status !== 'canceled' && k.open > 0 && (
           <p className="src" style={{ marginTop: 0 }}>
             The agents settle these before the release. If they need you, they ask a question.
           </p>

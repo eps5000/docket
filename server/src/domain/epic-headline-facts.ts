@@ -121,6 +121,10 @@ export interface HeadlineFactBatch {
   edges: readonly EpicEdge[];
   index: BlockIndex;
   titles: ReadonlyMap<string, string>;
+  looseTickets: ReadonlyMap<
+    string,
+    { item: ItemRow; needsYou: boolean; question: string | null; activeAgent: boolean }
+  >;
 }
 
 /** Every query here takes an ID set. No recursive query or one-epic reader is called. */
@@ -133,6 +137,17 @@ export function readHeadlineFacts(
   const index = options.index ?? new BlockIndex(db);
   const edges = options.edges ?? epicEdges(db, {}, { index, includeMixed: true });
   const ordinaryEdges = edges.filter((edge) => !edge.mixed);
+  const looseIds = [
+    ...new Set(
+      edges
+        .filter((edge) => !edge.cleared && edge.from.startsWith('no-epic:'))
+        .flatMap((edge) =>
+          edge.ticket_pairs.filter((pair) => !pair.cleared).map((pair) => pair.from),
+        ),
+    ),
+  ];
+  const looseIdSet = new Set(looseIds);
+  const looseWanted = JSON.stringify(looseIds);
   const incoming = new Map<string, string[]>();
   for (const edge of edges) {
     if (edge.cleared || edge.from.startsWith('no-epic:')) continue;
@@ -151,7 +166,11 @@ export function readHeadlineFacts(
   }
   const ids = [...all].sort();
   const dependentIds = [
-    ...new Set(edges.filter((edge) => !edge.cleared && all.has(edge.from)).map((edge) => edge.to)),
+    ...new Set(
+      edges
+        .filter((edge) => !edge.cleared && all.has(edge.from) && !edge.to.startsWith('no-epic:'))
+        .map((edge) => edge.to),
+    ),
   ];
   const titles = new Map(
     dependentIds.length
@@ -165,15 +184,21 @@ export function readHeadlineFacts(
   const missingItems = ids.filter((id) => !options.existing?.get(id)?.item);
   const missingChildren = ids.filter((id) => !options.existing?.get(id)?.children);
   const rows =
-    missingItems.length || missingChildren.length
+    missingItems.length || missingChildren.length || looseIds.length
       ? (db.sqlite
           .prepare(
             `SELECT * FROM items WHERE id IN (SELECT value FROM json_each(?))
-             OR epic_id IN (SELECT value FROM json_each(?))`,
+             OR epic_id IN (SELECT value FROM json_each(?))
+             OR id IN (SELECT value FROM json_each(?))`,
           )
-          .all(JSON.stringify(missingItems), JSON.stringify(missingChildren)) as ItemRow[])
+          .all(
+            JSON.stringify(missingItems),
+            JSON.stringify(missingChildren),
+            looseWanted,
+          ) as ItemRow[])
       : [];
   const items = new Map<string, ItemRow>();
+  const looseItems = new Map<string, ItemRow>();
   const children = new Map<string, ItemRow[]>();
   for (const [id, fact] of options.existing ?? []) {
     if (!all.has(id)) continue;
@@ -182,6 +207,7 @@ export function readHeadlineFacts(
   }
   for (const row of rows) {
     if (row.type === 'Epic') items.set(row.id, row);
+    if (looseIdSet.has(row.id)) looseItems.set(row.id, row);
     if (row.epic_id && all.has(row.epic_id)) {
       const list = children.get(row.epic_id) ?? [];
       list.push(row);
@@ -224,10 +250,11 @@ export function readHeadlineFacts(
       `SELECT r.id, r.item_id, COALESCE(i.epic_id, i.id) AS epic_id,
               r.state, r.last_signal_at, r.lease_expires_at, r.waiting_on, i.status AS item_status
        FROM runs r JOIN items i ON i.id = r.item_id
-       WHERE (i.id IN (SELECT value FROM json_each(?)) OR i.epic_id IN (SELECT value FROM json_each(?)))
+       WHERE (i.id IN (SELECT value FROM json_each(?)) OR i.epic_id IN (SELECT value FROM json_each(?))
+              OR i.id IN (SELECT value FROM json_each(?)))
        ORDER BY r.last_signal_at DESC`,
     )
-    .all(wanted, wanted) as RunFact[];
+    .all(wanted, wanted, looseWanted) as RunFact[];
   const runsByEpic = new Map<string, RunFact[]>();
   const active = new Set<string>();
   for (const run of runs) {
@@ -280,12 +307,15 @@ export function readHeadlineFacts(
     : missingStalledIds.length
       ? stalledEpics(db, options.config, now, missingStalledIds, ordinaryEdges, states)
       : new Map<string, string>();
-  const packetIds = ids.flatMap((id) => [
-    id,
-    ...(options.existing?.get(id)?.packetByItem
-      ? []
-      : (children.get(id) ?? []).map((child) => child.id)),
-  ]);
+  const packetIds = [
+    ...looseIds,
+    ...ids.flatMap((id) => [
+      id,
+      ...(options.existing?.get(id)?.packetByItem
+        ? []
+        : (children.get(id) ?? []).map((child) => child.id)),
+    ]),
+  ];
   const packets = packetIds.length ? openPackets(db, packetIds) : new Map();
   const questions = db.sqlite
     .prepare(
@@ -293,11 +323,12 @@ export function readHeadlineFacts(
               q.answered_at, q.read_by_agent_at, q.run_id, q.successor_reviewed_at,
               q.form, q.answer_choice, q.created_at
        FROM questions q JOIN items i ON i.id = q.item_id
-       WHERE (i.id IN (SELECT value FROM json_each(?)) OR i.epic_id IN (SELECT value FROM json_each(?)))
+       WHERE (i.id IN (SELECT value FROM json_each(?)) OR i.epic_id IN (SELECT value FROM json_each(?))
+              OR i.id IN (SELECT value FROM json_each(?)))
          AND q.withdrawn_at IS NULL
        ORDER BY q.created_at DESC, q.id DESC`,
     )
-    .all(wanted, wanted) as QuestionFact[];
+    .all(wanted, wanted, looseWanted) as QuestionFact[];
   const questionsByEpic = new Map<string, QuestionFact[]>();
   for (const question of questions) {
     const list = questionsByEpic.get(question.epic_id) ?? [];
@@ -455,5 +486,19 @@ export function readHeadlineFacts(
       futureReview: futureReview.has(id),
     });
   }
-  return { facts, edges, index, titles };
+  const looseTickets = new Map(
+    [...looseItems].map(([id, item]) => {
+      const question = questionsByEpic.get(id)?.find((q) => !q.answered_at)?.text ?? null;
+      return [
+        id,
+        {
+          item,
+          needsYou: !!question || packets.has(id),
+          question,
+          activeAgent: active.has(id),
+        },
+      ] as const;
+    }),
+  );
+  return { facts, edges, index, titles, looseTickets };
 }
