@@ -475,6 +475,25 @@ export function invalidateOnDocumentChange(
   };
 }
 
+/** Returning an epic to Planning ends its current document approval. The
+ * outcome confirmation remains in history; a new packet must approve the
+ * planning documents before the epic can become Ready again. */
+export function resetPlanningSetOnReturn(w: WriteContext, epicId: string): InverseOp | null {
+  const row = w.db.sqlite
+    .prepare(
+      `SELECT id FROM planning_approvals INDEXED BY planning_approvals_latest_approved_set
+       WHERE epic_id = ? AND kind = 'set' AND approved_at IS NOT NULL
+       AND invalidated_at IS NULL ORDER BY created_at DESC, id DESC LIMIT 1`,
+    )
+    .get(epicId) as { id: string } | undefined;
+  return row
+    ? w.update('planning_approvals', row.id, {
+        invalidated_at: w.now,
+        invalidated_reason: 'Returned to Planning by owner',
+      })
+    : null;
+}
+
 /** Submission is a write, so the facts turn from shaping to awaiting approval immediately. */
 export function recordPlanningQuestion(
   w: WriteContext,

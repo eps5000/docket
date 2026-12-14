@@ -9,6 +9,14 @@ import { evaluateFacts } from './engine.js';
 import { computeFacts } from './facts.js';
 import { definitionFor } from './definition-for.js';
 import { withWorkflowStatusWrite } from './status-write-marker.js';
+import {
+  epicPlanningChildren,
+  heldEpicPlanningChild,
+  heldEpicPlanningChildAction,
+  routinePlanningPin,
+} from './epic-ready.js';
+export { heldEpicPlanningChild, heldEpicPlanningChildAction } from './epic-ready.js';
+import { resetPlanningSetOnReturn } from './planning-approval.js';
 import { midflightTicketOf } from '../midflight.js';
 import { cutoverBlocksTransition } from './cutover.js';
 import { assertEpicTicketKnockOnsReady, assertKnockOnsReady } from '../readiness.js';
@@ -78,6 +86,55 @@ export function ownerStatusPinFields(
     status_pin_at: pin ? w.now : null,
     status_pin_by: pin ? 'owner' : null,
   };
+}
+
+export function reconcileEpicReady(
+  w: WriteContext,
+  epicId: string,
+  cause: { event_seq: number } | { reconcile_reason: 'startup' | 'periodic' },
+  now: string,
+  config: Config,
+  options: { verifyReadyChildren?: boolean } = {},
+) {
+  const before = requireItem(w.db, epicId);
+  const children = epicPlanningChildren(w.db, epicId);
+  const result = applyTransitions(w, [epicId, ...children], cause, now, config);
+  if (
+    (before.status === 'planning' || options.verifyReadyChildren) &&
+    requireItem(w.db, epicId).status === 'ready'
+  ) {
+    const left = children.filter((id) => requireItem(w.db, id).status === 'planning');
+    if (left.length) {
+      const reasons = left.map((id) => {
+        const next = evaluate(w.db, id, now, { config }).next_action;
+        return `${id}: ${next ?? 'check its Ready gates'}`;
+      });
+      throw new ToolError(
+        'validation',
+        `${epicId} cannot move to Ready while checked tickets remain in Planning: ${reasons.join('; ')}.`,
+        { details: { tickets: left } },
+      );
+    }
+  }
+  return result;
+}
+
+/** Every owner route into Ready checks the same child gates before writing. */
+export function assertEpicReadyChildren(
+  w: WriteContext,
+  epicId: string,
+  options: { skipKnockOns?: boolean } = {},
+): void {
+  const held = heldEpicPlanningChild(w.db, epicId);
+  if (held) throw new ToolError('validation', heldEpicPlanningChildAction(epicId, held));
+  assertEpicTicketsEstimated(w.db, epicId);
+  const children = epicPlanningChildren(w.db, epicId);
+  for (const id of children) assertBugRegressionReady(w.db, id);
+  if (!options.skipKnockOns)
+    assertKnockOnsReady(
+      w.db,
+      children.map((id) => requireItem(w.db, id)),
+    );
 }
 
 export function assertEngineOwnedStatusMove(
@@ -228,8 +285,24 @@ export function applyTransitions(
   const moved: { id: string; from: Status; to: Status }[] = [];
   const registryCache: Parameters<typeof assertKnockOnsReady>[3] = new Map();
   for (const id of new Set(itemIds)) {
-    const item = requireItem(w.db, id);
+    let item = requireItem(w.db, id);
     if (item.type === 'Release') continue;
+    if (item.status_pin && routinePlanningPin(w.db, item)) {
+      const inverse = w.update('items', id, {
+        status_pin: null,
+        status_pin_at: null,
+        status_pin_by: null,
+      });
+      w.event({
+        type: 'item.updated',
+        summary: `Workflow released the routine Planning pin on ${id}`,
+        item_id: id,
+        project_key: item.project_key,
+        data: { fields: ['status_pin'], routine_planning: true },
+        inverse: [inverse],
+      });
+      item = requireItem(w.db, id);
+    }
     if (item.status_pin || item.status === 'canceled' || item.status === 'done') continue;
     const state = evaluate(w.db, id, now, {
       config,
@@ -263,6 +336,7 @@ export function applyTransitions(
     if (firstReady && estimateMissing(item)) continue;
     if (from === 'planning' && to === 'ready') {
       if (item.type === 'Epic') {
+        if (heldEpicPlanningChild(w.db, id)) continue;
         assertEpicTicketKnockOnsReady(w.db, item.id, registryCache);
         assertEpicTicketsEstimated(w.db, item.id);
       } else assertKnockOnsReady(w.db, [item], 'ready', registryCache);
@@ -338,7 +412,15 @@ export function ownerManualStatusMove(
   group?: Group,
   overrideReason?: string,
 ): InverseOp[] {
+  const before = requireItem(w.db, id);
+  const from = before.status;
+  const approvalReset =
+    before.type === 'Epic' && to === 'planning' && from !== 'inbox'
+      ? resetPlanningSetOnReturn(w, id)
+      : null;
   const moved = manualStatusMove(w, id, to, otherFields, overrideReason);
+  if (from === 'inbox' && to === 'planning') return [moved];
   const pin = ownerStatusPinFields(w, id, to, config, group);
-  return pin ? [moved, w.update('items', id, pin)] : [moved];
+  const inverse = approvalReset ? [approvalReset, moved] : [moved];
+  return pin ? [...inverse, w.update('items', id, pin)] : inverse;
 }
