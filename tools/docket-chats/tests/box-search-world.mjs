@@ -12,6 +12,7 @@ import assert from 'node:assert/strict';
 export const MIN = 60_000;
 export const START = Date.parse('2026-12-14T08:00:00.000Z');
 export const OWNER_STOP = 'Stopped by the owner';
+export const OWNER_END = 'Ended by the owner';
 export const WORKER_PARK = 'Waiting for a review';
 export const WOKEN = 'The review is done';
 export const CANCELED = 'The ticket was canceled';
@@ -25,6 +26,7 @@ const REPORTS = new Set([
   'requeue_dispatch',
 ]);
 const RUN_CALLS = new Set(['park_run', 'release_run']);
+const DOWN = 15; // minutes that Docket is down at most
 const YEAR = 8_760; // the most box hours that Docket accepts
 const KINDS = new Set([
   ...REPORTS,
@@ -60,7 +62,7 @@ const WORLD = {
   tried: false, // a prepare was sent to this box; it may still be running
   listing: '', // what is wrong with the provider's listings: misses (the box), unreadable
   full: false, // the provider has no room
-  used: false, // an agent was launched under this box name
+  used: false, // a box of this name was taken as gone although its work was not pushed
   stopTried: false, // the provider stop was sent since the last launch
   work: 'none', // work that isn't on origin: none, maybe (nobody looked since the agent ran), yes
   createEnd: 0,
@@ -85,10 +87,11 @@ const WORLD = {
   releaseFails: 0,
   endSent: false, // an end or requeue was sent
   waits: false, // the worker parked its own run, with what it waits for
-  told: '', // the facts that were told, or dropped after three refusals: kept, lost, slow
-  tellFails: 0,
+  told: '', // the facts that were told since the last wake or launch: kept, lost, stuck, unread
+  tellFails: 0, // tries of the last tell without a good answer
   changedAt: START, // when anything but a listing last happened
-  limbo: 0, // since when the box could not be settled
+  deleting: 0, // since the first delete of this box
+  blind: 0, // since the first listing for a deletion or a create that could not be read
   wakeCost: '', // a real failure since the wake, which may end the run
   reportFailed: false,
   launch: '',
@@ -100,7 +103,8 @@ const WORLD = {
   ok_report_deleted: '',
   ok_end_dispatch: '',
   ok_requeue_dispatch: '',
-  broken: '', // a call that fails from now on
+  broken: '', // a call that fails from now on, or "Docket" while it doesn't answer at all
+  faultAt: 0, // when the last lasting fault began: full, listing or Docket
   // what is left of the bounds
   trouble: 0,
   parks: 0,
@@ -136,6 +140,9 @@ const TRIES = [1, 4, 4];
 const STEPS = [1, 5, 10];
 const LISTS = { 5: STEPS, 11: STEPS, 10: [10, 10, 10] };
 const until = ({ n, at }, pauses) => (at && n ? at + pauses[Math.min(n, 3) - 1] * MIN : 0);
+/** When a tell without a good answer may be repeated: after three tries, with the next listing. */
+const tellDue = (w) =>
+  (w._tellAt ?? 0) + (w.tellFails < 3 || w._list?.at > w._tellAt ? 1 : 10) * MIN;
 const pausing = (calls, pauses, now) => (until(calls, pauses) > now ? calls.at : null);
 /**
  * The "_" fields that a later check reads. Without them, the first path to a state would hide what
@@ -147,12 +154,25 @@ const memory = (w, now) => ({
   hours: w._boxSeen ? Math.min(OLD, Math.round(w._hours * 600) / 10) : null,
   flags: [w._runKnown, w._woken, w._failed, w._queueable, w._lostBox].map(Boolean),
   missed: w._missed ?? 0,
-  fooled: [w._missedBox, w._sent, w._toldKept, w._strayShown].map(Boolean),
+  fooled: [
+    w._missedBox,
+    w._sent,
+    w._toldKept,
+    w._strayShown,
+    w._toldLost,
+    !!w._missAt,
+    w._mayEnd,
+  ].map(Boolean),
+  blind: w.blind ? Math.min(OLD, (now - w._readAt) / MIN) : null,
+  tell: w._tellAt && [w._fact === w._lastFact, tellDue(w) > now ? w._tellAt : 0],
+  bad: w._bad?.at === now ? w._bad.kinds : null,
   absent: w._absentAt > w._createAt ? Math.min(OLD, (w._absentAt - w._createAt) / MIN) : null,
   calm: w._calm > now ? w._calm : null,
   finish: w._fin && [
     w._fin.n,
     w._fin.done,
+    w._fin.clean,
+    w._fin.sure,
     w._fin.self,
     w._fin.flying,
     pausing(w._fin, TRIES, now),
@@ -202,9 +222,12 @@ export function encode({ rec, w, step, now }, whole = false) {
   // Times that nothing reads any more don't make a new state.
   const world = { ...w };
   if (w.late !== 'soon') world.createEnd = 0;
+  if (!w.full && !w.listing && w.broken !== 'Docket') world.faultAt = 0;
   if (!w.proc || w.link) world.heardAt = 0;
   if (!w.dead || isOver(w) || w.srv === 'parked') world.seenAt = 0;
-  if (has(w, 'slow') || w.endSent || !w.custody) world.limbo = 0;
+  const silent = w.endSent || !w.custody;
+  if (silent || has(w, 'stuck')) world.deleting = 0;
+  if (silent || has(w, 'unread')) world.blind = 0;
   let raw = `${walk(rec, '')}|${walk(step, '')}|`;
   for (const key of WORLD_KEYS) raw += `${walk(world[key], key)},`;
   if (whole) raw += walk(memory(w, now), '');
@@ -279,6 +302,9 @@ function chosen({ w, step, now, row }, found, shapes) {
   const anew = kind === 'finish' && spent(w._fin) && mayGiveUp(w);
   if (w._lastKind === again && w._lastAt === now && !w._disturbed && !anew)
     found.push(`${kind} repeated without a pause`);
+  else if (w._bad?.at === now && w._bad.kinds.includes(again) && !w._disturbed && !anew)
+    found.push(`${kind} repeated in the instant in which it failed`);
+  if (w._disturbed) w._bad = null;
   Object.assign(w, { _lastKind: again, _lastAt: now, _disturbed: false });
 
   if ((kind === 'prepare' || kind === 'launch') && w.foreign)
@@ -289,7 +315,8 @@ function chosen({ w, step, now, row }, found, shapes) {
       if (w.slot !== 'reserved') found.push('a box is created without a slot');
       if (now < (w._calm ?? 0)) found.push('a create within 10 minutes of a restart or a refusal');
       Object.assign(w, { _createAt: now, _boxSeen: false, _hours: 0, _missedBox: false });
-      Object.assign(w, { _fin: null, _del: null, _list: null, limbo: 0 });
+      Object.assign(w, { _fin: null, _del: null, _list: null, deleting: 0, blind: 0 });
+      Object.assign(w, { _toldLost: false, _missAt: 0 });
       break;
     case 'prepare':
       if (w.tried) found.push('a box is prepared again');
@@ -303,7 +330,7 @@ function chosen({ w, step, now, row }, found, shapes) {
       if (now < until(before, LISTS[at]))
         found.push(`row ${at}: the box is listed before its pause`);
       w._list = { row: at, n: Math.min(before.n + 1, 3), at: now };
-      if (at !== '10') w.limbo ||= now;
+      w._readAt ||= now;
       break;
     }
     case 'launch': {
@@ -317,8 +344,16 @@ function chosen({ w, step, now, row }, found, shapes) {
         found.push('a launch continues a run that does not exist');
       if (now < (w._calm ?? 0)) found.push('a launch within 10 minutes of a restart');
       w._keys = [...w._keys, key];
-      Object.assign(w, { launch: key, used: true, stopTried: false, told: '', tellFails: 0 });
-      Object.assign(w, { limbo: 0, _missed: 0, _sent: true, _fin: { n: 0 }, _list: null });
+      Object.assign(w, { launch: key, stopTried: false, told: '', tellFails: 0 });
+      Object.assign(w, {
+        _tellAt: 0,
+        _lastFact: '',
+        _toldLost: false,
+        _missed: 0,
+        _sent: true,
+        _fin: { n: 0 },
+        _list: null,
+      });
       w._toldKept = false;
       break;
     }
@@ -326,7 +361,8 @@ function chosen({ w, step, now, row }, found, shapes) {
       if (body?.launch_id !== w.launch) found.push('finish asks about another launch');
       if (w.link) Object.assign(w, { link: false, heardAt: now });
       // When the function itself gives up, the first end starts the tries again.
-      if (spent(w._fin) && mayGiveUp(w)) w._fin = { n: 0, self: true };
+      if (spent(w._fin) && mayGiveUp(w))
+        w._fin = { n: 0, self: true, clean: w._fin.clean, sure: w._fin.sure };
       if (w._fin?.done) found.push('finish is repeated after a definite answer');
       else if (w._fin?.n >= 3) found.push('finish is tried a fourth time');
       else if (w._fin && now < until(w._fin, TRIES)) found.push('finish is tried before its pause');
@@ -341,12 +377,11 @@ function chosen({ w, step, now, row }, found, shapes) {
     case 'delete': {
       if (w.box && w.proc) found.push('the box is deleted while its agent runs');
       if (w.box && w.work !== 'none') found.push('DELETED UNPUSHED WORK');
-      if (w.box && w.stray && w.used && !w._createAt)
-        found.push('a box under the name of an earlier agent is deleted');
+      if (w.box && w.stray && w.used) found.push('a stray box that can hold lost work is deleted');
       const at = row === '5' ? '5' : '11';
       const before = w._del?.row === at ? w._del : { n: 0 };
       if (now < until(before, STEPS)) found.push(`row ${at}: the box is deleted before its pause`);
-      if (!before.n) w.limbo = now;
+      w.deleting ||= now;
       Object.assign(w, { _del: { row: at, n: Math.min(before.n + 1, 3), at: now }, _list: null });
       break;
     }
@@ -354,8 +389,7 @@ function chosen({ w, step, now, row }, found, shapes) {
       if (w._refusedKey === key) found.push('a refused starting is sent again with its old key');
       if (w.slot === 'deleted' && w.want !== 'run')
         found.push('a slot is taken for work that nobody wants');
-      if (w.slot === 'deleted' && now < (w._full ?? 0))
-        found.push('a slot is asked for again within 10 minutes');
+      if (now < (w._full ?? 0)) found.push('a refused starting is sent again within 10 minutes');
       break;
     case 'park_run':
       if (w.run === 'parked' && w.waits) found.push("park_run overwrites the worker's own wait");
@@ -364,7 +398,11 @@ function chosen({ w, step, now, row }, found, shapes) {
       if (w.box && !unknown(w) && w.link) found.push('the slot is freed while its agent runs');
       else if (w.box && !unknown(w) && !w._missedBox)
         found.push('the slot is freed while the box exists');
-      Object.assign(w, { limbo: 0, _del: null, _list: null });
+      const unsafe = w._fin && !w._fin.clean && w._boxSeen;
+      w.used ||= !!unsafe;
+      if (unsafe && !w._toldLost && !w.endSent && w.custody)
+        found.push('the slot is freed before anyone was told that work is lost');
+      Object.assign(w, { deleting: 0, blind: 0, _readAt: 0, _del: null, _list: null });
       const hours = body?.box_hours;
       const absent = Math.max(w._absentAt ?? 0, w._createAt || 0);
       const most = w._createAt ? Math.min(YEAR, (absent - w._createAt) / (60 * MIN)) : 0;
@@ -382,10 +420,11 @@ function chosen({ w, step, now, row }, found, shapes) {
     case 'tell':
       if (typeof body?.reason !== 'string' || !body.reason.trim() || body.reason.length > 300)
         found.push('a tell has no usable reason');
-      else saysFact(w, row, body.reason, found);
+      else saysFact(w, row, body.reason, found, now);
       if (w.endSent || !w.custody) found.push('a tell after the end, or without custody');
-      if (w._tellText !== body?.reason) Object.assign(w, { _tellText: body?.reason, tellFails: 0 });
-      else if (w.tellFails >= 3) found.push('a refused tell is sent a fourth time');
+      if (w._tellText !== body?.reason)
+        Object.assign(w, { _tellText: body?.reason, tellFails: 0, _tellAt: 0 });
+      else if (w._tellAt && now < tellDue(w)) found.push('a refused tell is sent before its pause');
       break;
     case 'end_dispatch': {
       const good = body?.outcome === 'ended';
@@ -400,7 +439,7 @@ function chosen({ w, step, now, row }, found, shapes) {
         found.push("the end doesn't say that the run could not be released");
       // The record can still count on this box: nothing misled it, and no finish settled it.
       const kept = w.box && !unknown(w) && !w._missedBox && w._fin && w.work !== 'none';
-      if (kept && !spent(w._fin))
+      if (kept && !spent(w._fin) && !w._fin.sure && !w._mayEnd)
         found.push('the ticket is ended before finish had its three tries');
       if (kept && !w._toldKept)
         found.push('the ticket is ended before anyone was told that its box is kept');
@@ -429,16 +468,22 @@ function chosen({ w, step, now, row }, found, shapes) {
 }
 
 /** A tell states the fact, in one fixed text of its own, and never the last reason. */
-function saysFact(w, row, text, found) {
-  if ([OWNER_STOP, WORKER_PARK, WOKEN, CANCELED].some((reason) => text.includes(reason)))
+function saysFact(w, row, text, found, now) {
+  if ([OWNER_STOP, OWNER_END, WORKER_PARK, WOKEN, CANCELED].some((reason) => text.includes(reason)))
     found.push('a tell repeats the last reason instead of the fact');
-  // Either fact will do when both the deletion and the listings fail, or neither does any more.
-  const slow = !w._del === !w.listing ? null : w._del ? 'not deleted' : 'not readable';
-  const fact = { 2: 'kept', 10: 'kept', 15: 'lost', 5: slow, 11: slow }[row];
-  if (fact === 'lost' && w.box && !w.stray) found.push('a box that exists is told as lost');
+  const slow = w._del ? 'stuck' : 'unread';
+  const fact = { 2: 'kept', 5: slow, 10: 'kept', 11: slow, 12: 'lost', 15: 'lost' }[row];
+  if (fact === 'lost' && w.box && !w.stray && !w._missedBox)
+    found.push('a box that exists is told as lost');
+  if (fact === 'stuck' && now < w.deleting + 60 * MIN)
+    found.push('a box is told as not deleted within an hour of the first delete');
+  if (fact === 'unread' && !(w.blind && now >= w._readAt + 60 * MIN))
+    found.push('listings are told as unreadable without an hour of failures');
+  if (fact && w._lastFact === fact) found.push(`the fact "${fact}" is told again`);
   if (fact === 'kept') w._toldKept = true;
-  w._fact = fact === 'kept' || fact === 'lost' ? fact : 'slow';
-  if (w._fact === 'slow') w.limbo = 0;
+  if (fact === 'lost') w._toldLost = true;
+  w._fact = fact;
+  if (row === '2') return; // "kept" or "not understood": the design allows both
   if (!fact || !found.texts) return;
   const { texts } = found;
   if (!texts.has(fact)) texts.set(fact, text);
@@ -457,10 +502,11 @@ function pass(state, minutes, found, runnerOff = false) {
   if (w.link && !runnerOff) w.heardAt = now;
   if (w.proc && now - w.heardAt >= 1.5 * MIN) w.proc = false;
   if (w.late === 'soon' && now - w.createEnd >= 30 * MIN) w.late = 'after';
-  if (!runnerOff && w.claimed && !w.beatDue && w.custody && !isOver(w)) beat(w, state.now);
+  const down = w.broken === 'Docket'; // it judges nobody either
+  if (!runnerOff && !down && w.claimed && !w.beatDue && w.custody && !isOver(w)) beat(w, state.now);
   const grace = w.srv === 'starting' ? 40 : 2;
   const live = w.srv === 'starting' || w.srv === 'working' || w.srv === 'ending';
-  if (live && w.dead && w.run !== 'parked' && now - w.seenAt >= grace * MIN) {
+  if (live && !down && w.dead && w.run !== 'parked' && now - w.seenAt >= grace * MIN) {
     if (!runnerOff && !w.reportFailed && w.srv !== 'ending') {
       if (w.want === 'run') found.push('LOST while its work is still wanted');
       if (w.want === 'park') found.push('LOST although it was only parked');
@@ -482,7 +528,9 @@ function beat(w, now) {
 
 /** A wake and the first end start the tries of finish again. */
 const tryAgain = (w, flying = false) =>
-  w._fin && w.want !== 'end' && !w._fin.self ? { _fin: { n: 0, flying } } : {};
+  w._fin && w.want !== 'end' && !w._fin.self
+    ? { _fin: { n: 0, flying, clean: w._fin.clean, sure: w._fin.sure } }
+    : {};
 
 /** The runner learns that the run is over. */
 const runOver = (w) => Object.assign(w, { ...tryAgain(w), overTold: true, want: 'end' });
@@ -515,6 +563,19 @@ function answers({ w, step, now }) {
     done(change);
     if (!w.broken) add('fails from now on', 1, 'refused', {}, (x) => (x.broken = kind));
   };
+  const fails = (x) => Object.assign(x, { tellFails: Math.min(3, x.tellFails + 1), _tellAt: now });
+  if (REPORTS.has(kind) || RUN_CALLS.has(kind) || ['claim', 'heartbeat', 'tell'].includes(kind)) {
+    const unheard = (x) => kind === 'tell' && fails(x);
+    if (w.broken === 'Docket') {
+      add('no answer, Docket is down', 0, 'unclear', {}, unheard);
+      return out;
+    }
+    if (!w.broken)
+      add('no answer, Docket is down from now on', 1, 'unclear', {}, (x) => {
+        x.broken = 'Docket';
+        unheard(x);
+      });
+  }
   const known = w[`ok_${kind}`] === key;
   const accept = (change) =>
     done((x) => {
@@ -554,6 +615,8 @@ function answers({ w, step, now }) {
         const noRoom = (x) => Object.assign(x, { full: true, _full: now + 10 * MIN });
         if (taken) add('refused, the provider is full', w.full ? 0 : 1, 'refused', {}, noRoom);
         if (taken && w.full) break;
+        const lapsed = (x) => (x._full = now + 10 * MIN);
+        if (!known) add('refused, the lease lapsed', 1, 'refused', { over: false }, lapsed);
         accept((x) => {
           if (x.srv !== 'parked') return;
           if (x.slot === 'deleted') x.slot = 'reserved';
@@ -597,10 +660,7 @@ function answers({ w, step, now }) {
       const told = (x) => {
         if (!has(x, x._fact))
           x.told = [...x.told.split(' ').filter(Boolean), x._fact].sort().join(' ');
-      };
-      const fails = (x) => {
-        x.tellFails = Math.min(3, x.tellFails + 1);
-        if (x.tellFails === 3) told(x);
+        Object.assign(x, { _lastFact: x._fact, tellFails: 0, _tellAt: 0 });
       };
       if (!live || w.srv === 'ending') add('refused', 0, 'refused', {}, fails);
       else if (w.broken === 'tell') add('fails again', 0, 'refused', {}, fails);
@@ -623,22 +683,30 @@ function answers({ w, step, now }) {
     case 'list': {
       const shown = w.box && w.foreign !== 'hidden';
       const seen = (present) => (x) => {
-        if (!present) Object.assign(x, { _absentAt: now, _missedBox: x._missedBox || shown });
+        // One wrong listing proves nothing; two of them a minute apart are an accepted gap.
+        if (!present && shown) x._missedBox ||= !!x._missAt && now - x._missAt >= MIN;
+        x._missAt = present ? 0 : x._missAt || now;
+        Object.assign(x, { blind: 0, _readAt: now, ...(!present && { _absentAt: now }) });
         if (!present && shown) x.wakeCost ||= 'vanished';
         if (present) x._boxSeen ||= !x.stray && !x.foreign;
         if (present && x.foreign) Object.assign(x, { foreign: 'listed', wakeCost: 'name' });
-        // A box under the name of an earlier agent is kept, so the wake can't go on.
+        // A box that can hold lost work is kept, so the wake can't go on.
         x._strayShown = present && x.stray && x.used;
         if (x._strayShown) x.wakeCost ||= 'name';
       };
       if (w.listing === 'unreadable') {
-        add('unreadable', 0, 'unclear');
+        add('unreadable', 0, 'unclear', {}, (x) => (x.blind ||= now));
         break;
       }
       const present = shown && w.listing !== 'misses';
       add(present ? 'present' : 'absent', 0, 'done', { present }, seen(present));
       if (w.listing) break;
-      add('unreadable from now on', 1, 'unclear', {}, (x) => (x.listing = 'unreadable'));
+      add('unreadable from now on', 1, 'unclear', {}, (x) => {
+        x.listing = 'unreadable';
+        x.blind ||= now;
+      });
+      if (shown && w.foreign)
+        add('misses the box once', 1, 'done', { present: false }, seen(false));
       if (shown && !w.foreign)
         add('misses the box from now on', 1, 'done', { present: false }, (x) => {
           x.listing = 'misses';
@@ -687,20 +755,31 @@ function withFinished(w, one) {
   const { facts, change, label } = one;
   if (!facts.over && facts.run !== 'over') return [one];
   const no = { ...one, facts: { ...facts, finished: false } };
-  if (w.finished !== 'unread') return [no];
+  // The runner could not read the run's state, so it passes the answer on without "over".
+  const { run, ...rest } = facts;
+  delete rest.over;
+  const silent = (x) => {
+    change?.(x);
+    const _fin = run ? { ...w._fin, done: true, sure: true, clean: facts.clean } : w._fin;
+    Object.assign(x, { overTold: w.overTold, want: w.want, _fin });
+  };
+  const bare = { ...one, label: `${label}, its state unknown`, cost: 1, facts: rest };
+  const blank = w.want === 'end' ? [] : [{ ...bare, change: silent }];
+  if (w.finished !== 'unread') return [no, ...blank];
   const learn = (x) => {
     change?.(x);
     x.finished = w.stopped || w.endSent ? 'too late' : 'known';
   };
   return [
     no,
+    ...blank,
     { ...one, label: `${label}, finished`, facts: { ...facts, finished: true }, change: learn },
   ];
 }
 
 function createAnswers(w, now, add) {
   const made = (x) => {
-    Object.assign(x, { box: true, stray: false, reach: true, work: 'none', told: '' });
+    Object.assign(x, { box: true, stray: false, reach: true, work: 'none' });
     Object.assign(x, { ready: false, tried: false, foreign: '', _lostBox: false });
     Object.assign(x, { stopTried: false });
   };
@@ -711,6 +790,7 @@ function createAnswers(w, now, add) {
   };
   if (w.box) {
     add('refused, the name is taken', 0, 'refused', { capacity: false }, failed('name', false));
+    if (!w.foreign) add('unclear, the name is taken', 1, 'unclear', {}, failed('name', true), 8);
     return;
   }
   const create = (x) => {
@@ -775,7 +855,7 @@ function finishAnswers(w, add) {
   if (!w.box || !w.reach) return add('not reached', 0, 'unclear', {}, missed);
   const answered = (work) => (x) => {
     Object.assign(x, { proc: false, link: false, work, signIn: true, _runKnown: true });
-    x._fin = { ...x._fin, done: true };
+    x._fin = { ...x._fin, done: true, sure: true, clean: work === 'none' };
     if (x.run === 'over') runOver(x);
   };
   const facts = { launch_id: w.launch, stopped: true, run: w.run };
@@ -797,7 +877,8 @@ function finishAnswers(w, add) {
 // ---- everything that can happen next ----
 
 /** What only an answer tells the runner. The rest of a change happened in the world. */
-const LEARNT = ['want', 'overTold', 'custody', 'wakeCost', 'tellFails', 'told'];
+const LEARNT = ['want', 'overTold', 'custody', 'wakeCost', 'tellFails', 'told', 'blind'];
+LEARNT.push('_tellAt', '_lastFact', '_readAt', '_missAt', '_missedBox');
 LEARNT.push(
   '_failed',
   '_queueable',
@@ -817,6 +898,12 @@ LEARNT.push('finished');
 function unlearn(w, before) {
   for (const name of LEARNT) w[name] = before[name];
   for (const name of ['_boxSeen', '_runKnown', 'signIn']) w[name] &&= before[name];
+}
+
+/** Remembers when a lasting fault begins, and forgets it when nothing is wrong. */
+function faulty(w, before, now) {
+  const down = (one) => [one.full, one.listing, one.broken === 'Docket'].filter(Boolean).length;
+  if (down(w) > down(before)) w.faultAt = now;
 }
 
 /** What the runner's own heartbeat tells it, before it does anything else that takes time. */
@@ -860,6 +947,7 @@ export function successors(decide, state, found, shapes) {
       let next = { ...state, w: { ...w, trouble: w.trouble - one.cost } };
       if (one.minutes) next = pass(next, one.minutes, found);
       one.change?.(next.w);
+      faulty(next.w, w, next.now);
       next.w._lastKey = step.key;
       if (step.kind !== 'list') next.w.changedAt = next.now;
       if (step.kind === 'release_run' && one.result === 'refused' && !one.facts.over)
@@ -869,6 +957,10 @@ export function successors(decide, state, found, shapes) {
         if (step.kind === 'claim') next.w.claimed = true;
         if (step.kind === 'heartbeat') next.w.beatDue = false;
       } else if (REPORTS.has(step.kind)) next.w.reportFailed = true;
+      if (one.result !== 'done' && step.kind !== 'launch') {
+        const kinds = w._bad?.at === next.now ? w._bad.kinds : [];
+        next.w._bad = { at: next.now, kinds: [...new Set([...kinds, w._lastKind])].sort() };
+      }
       // A refused starting is dropped; row 4c sends a new one with a new key.
       if (step.kind === 'report_starting' && one.result === 'refused')
         Object.assign(next.w, { _refusedKey: step.key, owed: '' });
@@ -880,8 +972,7 @@ export function successors(decide, state, found, shapes) {
       // The runner dies during the call: the answer is lost, whatever happened. One case is an
       // accepted gap: when the listing missed a box that was never ours and the refusal is lost as
       // well, nothing tells that box from our own create without an answer.
-      // The same goes for the box of an earlier agent that wrong listings had hidden.
-      const lostRefusal = /name is taken/.test(one.label) && (w.foreign || (w.stray && w.used));
+      const lostRefusal = /name is taken/.test(one.label) && w.foreign;
       if (
         w.trouble > 0 &&
         !bored &&
@@ -890,11 +981,11 @@ export function successors(decide, state, found, shapes) {
       ) {
         const crashed = { ...state, w: { ...w } };
         one.change?.(crashed.w);
+        faulty(crashed.w, w, state.now);
         unlearn(crashed.w, w);
         crashed.w.trouble = w.trouble - 1;
         if (step.kind === 'create') crashed.w.createEnd = state.now;
         if (step.kind === 'list') crashed.w.foreign = w.foreign; // the record never learnt of it
-        if (step.kind === 'list') crashed.w._missedBox = w._missedBox;
         restarts(crashed, `${one.label}, RESTART`);
       }
     }
@@ -931,15 +1022,17 @@ function wait(decide, state, found, push, send) {
       found.push('a stopped worker keeps its run open');
     push('the open run lapses', { ...state, w: { ...w, run: 'over' } }, true, true);
   }
-  const waited = w.limbo ? (now - w.limbo) / MIN : 0;
+  const slow = w._del ? 'stuck' : 'unread';
+  const since = w._del ? w.deleting : w.blind;
   const row = ['5', '11'].includes(state.row); // elsewhere something else comes first, for minutes
-  if (row && waited > 71 && !has(w, 'slow') && !w.endSent && w.custody && !isOver(w))
+  const tried = has(w, slow) || (w._fact === slow && w.tellFails);
+  if (row && since && now - since > 71 * MIN && !tried && !w.endSent && w.custody && !isOver(w))
     found.push('nobody is told that a box could not be settled for an hour');
   // Just before the time it names, or a day later if it names none, there is still nothing to do.
   const early = due === null ? now + 24 * 60 * MIN : due - 1_000;
   if (early > now && decide.decideBox(state.rec, { type: 'tick' }, early).action)
     found.push(`row ${state.row}: a tick does something before the next time it names`);
-  if (due === null) return;
+  if (due === null || (w.broken === 'Docket' && now - w.faultAt >= DOWN * MIN)) return;
   if (due <= now) {
     found.push(`row ${state.row}: due now, but a tick does nothing`);
     return;
@@ -958,8 +1051,8 @@ function wait(decide, state, found, push, send) {
  */
 function dull(w, now) {
   const quiet = (now - w.changedAt) / MIN;
-  if (quiet <= 10.5 || quiet >= 60) return false;
-  const works = w.link && w.want === 'run';
+  if (quiet <= 1.5 || quiet >= 60) return false;
+  const works = quiet > 10.5 && w.link && w.want === 'run';
   const waits = w.want === 'park' && w.srv === 'parked' && w.run === 'parked';
   const over = !w.proc && (w.ended || !w.custody);
   return works || (waits && (w.box ? has(w, 'kept') : w.slot === 'deleted')) || (over && w.box);
@@ -998,8 +1091,16 @@ function events(state, deliver) {
     const box = { late: '', box: true, reach: true, work: 'none', stray };
     deliver(stray ? 'a box of a given-up create appears' : 'the late box appears', change(box), []);
   }
-  if (w.listing) deliver('the listing is right again', change({ listing: '' }), []);
-  if (w.full) deliver('the provider has room again', change({ full: false }), []);
+  // A bound: a lasting fault ends at once, after one more listing or after an hour; Docket is down
+  // for a minute or for a quarter of an hour.
+  const lasted = (state.now - w.faultAt) / MIN;
+  const ends = lasted <= 1.5 || (lasted >= 9.5 && lasted <= 12) || lasted >= 60;
+  if (w.listing && ends) deliver('the listing is right again', change({ listing: '' }), []);
+  if (w.full && ends) deliver('the provider has room again', change({ full: false }), []);
+  if (w.broken === 'Docket' && (lasted <= 1.5 || lasted >= DOWN)) {
+    const back = { broken: '', seenAt: w.dead ? state.now : w.seenAt };
+    deliver('Docket answers again', change(back), [], true);
+  }
   if (w.box && !w.proc && !w.link && ((w.endSent && isOver(w)) || !w.custody)) {
     const gone = { box: false, work: 'none', stray: false, foreign: '', _lostBox: true };
     deliver('the owner removes the kept box', change(gone), []);
@@ -1010,9 +1111,17 @@ function events(state, deliver) {
     const none = !w.launch; // a park while no run exists counts as an end
     const stop = { parks: w.parks - 1, want: none ? 'end' : 'park', stopped: none };
     if (none && !w.endSent) stop._asked = OWNER_STOP;
+    // While a launch has no good answer, the runner knows of no run: either reading is right.
+    stop._mayEnd = !none && !w._runKnown;
     // The function may just have given up by itself, which starts the tries again.
     if (spent(w._fin) && !w._fin.self)
-      stop._fin = { n: 0, self: true, flying: state.step?.kind === 'finish' };
+      stop._fin = {
+        ...w._fin,
+        n: 0,
+        done: false,
+        self: true,
+        flying: state.step?.kind === 'finish',
+      };
     deliver('the owner stops it', change({ ...stop, _reason: OWNER_STOP }), [
       want('park', 'owner', OWNER_STOP),
     ]);
@@ -1029,16 +1138,32 @@ function events(state, deliver) {
       overTold: true,
       ...again,
     };
-    // An owner stop without a run may have become an end already, and the first one stays.
-    const stays = w.want === 'park' && !['open', 'parked'].includes(w.run);
+    // An owner stop may have become an end already (without a run, or after the function gave
+    // up), and the first one stays.
+    const stays =
+      w.want === 'park' && (w._fin?.self || w._mayEnd || !['open', 'parked'].includes(w.run));
     if (!w.endSent && !stays) cancel._asked = CANCELED;
     deliver('the ticket is canceled', change(cancel), [want('end', 'ticket', CANCELED)]);
+    if (w.run === 'open' && w.want !== 'end') {
+      const stop = { ...cancel, run: 'open', overTold: false };
+      if (!stays) stop._asked = OWNER_END;
+      deliver('the owner ends it', change(stop), [want('end', 'owner', OWNER_END)]);
+    }
   }
   if (live && w.srv === 'parked' && w.run === 'parked' && w.want === 'park' && w.wakes > 0) {
     const wakeCost = w._lostBox && w.slot !== 'deleted' ? 'vanished' : w._strayShown ? 'name' : '';
     const wake = { wakes: w.wakes - 1, want: 'run', _woken: true, wakeCost, _failed: false };
-    if (w._fin) wake._fin = { n: 0, flying: state.step?.kind === 'finish' };
+    if (w._fin)
+      wake._fin = {
+        ...w._fin,
+        n: 0,
+        done: false,
+        self: false,
+        flying: state.step?.kind === 'finish',
+      };
     Object.assign(wake, { _sent: false, _calm: 0, _full: 0 });
+    Object.assign(wake, { told: '', tellFails: 0, _tellAt: 0, _lastFact: '' });
+    wake._toldKept = w._toldKept && state.step?.kind === 'tell';
     deliver(
       'WAKE',
       change({ ...wake, _missed: 0, ...(w.link && { link: false, heardAt: state.now }) }),
@@ -1051,6 +1176,12 @@ function events(state, deliver) {
       const park = { parks: w.parks - 1, want: 'park', run: 'parked', _reason: WORKER_PARK };
       park.waits = true;
       deliver('the worker parks', change(park), [want('park', 'worker', WORKER_PARK)]);
+    }
+    if (w.run === 'open' && w.want === 'end' && w.parks > 0) {
+      const park = { parks: w.parks - 1, run: 'parked', waits: true };
+      deliver('the worker parks although it ends', change(park), [
+        want('park', 'worker', WORKER_PARK),
+      ]);
     }
     if (w.run === 'open') {
       const ended = { type: 'agent', state: 'ended' };
@@ -1110,11 +1241,13 @@ export function rests(state) {
   if (row === '0') return settled && (unknown(w) || (!w.box && w.slot !== 'reserved'));
   if (!state.idle) return false;
   // After our end, or without custody, Docket tells the owner from the box state (DKT-527).
-  const told = (fact) => has(w, fact) || w.endSent || !w.custody;
+  const deaf = w.broken === 'tell' && w.tellFails >= 3; // it goes on trying, every 10 minutes
+  const told = (fact) => has(w, fact) || deaf || w.endSent || !w.custody;
+  const slow = told('stuck') || told('unread');
   const launched = w._fin && !w.stray && !w.foreign;
   const kept = w.box && told('kept') && (w.stopTried || !launched);
-  if (w.broken === 'delete' && w.box && !w.proc && told('slow')) return true;
-  if (w.listing === 'unreadable' && !w.proc && told('slow')) return true;
+  if (w.broken === 'delete' && w.box && !w.proc && slow) return true;
+  if (w.listing === 'unreadable' && !w.proc && slow) return true;
   if (w.full && w.want === 'run' && w.srv === 'parked' && w.slot === 'deleted') return true;
   if (w.srv === 'working' && w.want === 'run') return w.run === 'open' && w.link;
   if (w.want === 'park' && w.srv === 'parked' && w.run === 'parked')
