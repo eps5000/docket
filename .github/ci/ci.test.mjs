@@ -384,6 +384,20 @@ describe('shards', () => {
     assert.doesNotMatch(install, /\|\|\s*true/);
     assert.doesNotMatch(install, /continue-on-error:\s*true/);
   });
+
+  it('reuses browser system packages and bounds a slow Ubuntu mirror without extending the shard', () => {
+    const workflow = readFileSync('.github/workflows/ci.yml', 'utf8');
+    const setup = readFileSync('.github/actions/e2e-setup/action.yml', 'utf8');
+    const shard = workflow.split(/^  e2e-shard:\s*$/m)[1]?.split(/^  [a-z][\w-]*:\s*$/m)[0];
+    assert.match(shard ?? '', /timeout-minutes: 20/);
+    assert.match(setup, /Restore Chromium system package archives[\s\S]*?actions\/cache@v4/);
+    assert.match(setup, /sudo cp -- .*\.deb \/var\/cache\/apt\/archives\//);
+    assert.match(
+      setup,
+      /timeout --signal=TERM --kill-after=5s 80s pnpm --filter @docket\/web exec playwright install-deps chromium/,
+    );
+    assert.match(setup, /Slow Ubuntu package server/);
+  });
 });
 
 describe('event classification', () => {

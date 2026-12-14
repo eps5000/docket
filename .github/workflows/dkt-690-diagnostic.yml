@@ -1,0 +1,23 @@
+name: DKT-690 diagnostic
+
+on:
+  push:
+    branches:
+      - eps5000/dkt-690-browser-apt-cache
+
+jobs:
+  baseline:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v5
+      - uses: ./.github/actions/setup
+      - name: Existing CI guards
+        run: node --test .github/ci/ci.test.mjs
+      - name: Baseline Chromium system package install
+        if: always()
+        run: |
+          start=$(date +%s)
+          pnpm --filter @docket/web exec playwright install-deps chromium
+          echo "Baseline install-deps seconds: $(($(date +%s) - start))"
+          echo "Archive bytes after install: $(du -sb /var/cache/apt/archives | cut -f1)"
