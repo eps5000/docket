@@ -256,6 +256,11 @@ const WORKING = ['launch: done'];
 const PARKED = [...WORKING, 'the worker parks', 'report_parked: done'];
 const DIRTY = [...PARKED, 'finish: stopped, not clean'];
 const DELETED = [...PARKED, 'finish: stopped and clean', 'report_deleted: done'];
+/** A box that lived for 20 minutes is deleted; then a slot is taken and given back without a box. */
+const twoSlots = (restart = '') => [
+  ...[...WORKING, '10 min pass', '10 min pass', 'the worker parks', 'finish: stopped and clean'],
+  ...[`report_deleted: done${restart}`, 'WAKE', 'report_starting: done', 'the ticket is canceled'],
+];
 const WAKE = { type: 'want', want: 'run', by: 'docket', reason: 'The review is done' };
 
 /**
@@ -503,6 +508,12 @@ const CASES = [
     'search 9: stopping the old agent for a wake does not end its run',
     [...PARKED, 'WAKE', 'finish: stopped and clean', 'launch: done'],
   ],
+  // mistakes of this search itself
+  [
+    'world 1: after a deletion report whose answer was lost, a slot without a box has 0 hours',
+    [...twoSlots(', RESTART after 70 min'), '@report_deleted'],
+    { then: ({ state }) => assert.equal(state.step.body.box_hours, 0) },
+  ],
 ];
 
 for (const [name, script, { world, more = 0, then } = {}] of CASES)
@@ -647,6 +658,17 @@ const atRow =
   ({ row }) =>
     rows.includes(String(row));
 const body = (fields) => (action) => ({ body: { ...action.body, ...fields } });
+
+/** It sends the hours of the last box again for a slot that had no box. */
+const oldHours = (record, event, now, right) => {
+  const { hours = 0, ...rest } = record;
+  const { action, ...result } = right(rest, event, now);
+  if (action?.kind !== 'report_deleted')
+    return { ...result, action, record: { ...result.record, hours } };
+  const body = { ...action.body, box_hours: Math.max(hours, action.body.box_hours) };
+  const after = { ...result.record, hours: body.box_hours };
+  return { ...result, action: { ...action, body }, record: after };
+};
 
 const QUIET = { trouble: 0, parks: 0, wakes: 0, cancels: 0 };
 const ONE = { ...QUIET, trouble: 1 };
@@ -907,6 +929,20 @@ const BREAKS = [
     name: 'box hours are always 0 (round 5, 8)',
     wrong: instead(isKind('report_deleted'), body({ box_hours: 0 })),
     bounds: LIFE,
+  },
+  {
+    row: '12',
+    name: 'a slot without a box gets the hours of the last box',
+    wrong: oldHours,
+    script: twoSlots(),
+    bounds: QUIET,
+  },
+  {
+    row: '12',
+    name: 'a slot without a box gets the hours of the last box, after a lost answer',
+    wrong: oldHours,
+    script: twoSlots(', RESTART after 70 min'),
+    bounds: QUIET,
   },
   {
     row: '12',
