@@ -588,6 +588,70 @@ describe('with several questions on', () => {
     expect(open()).toHaveLength(2);
   });
 
+  describe('of two open questions', () => {
+    let first = '';
+    let second = '';
+    beforeEach(() => {
+      first = asked('Which unit?');
+      second = asked('And for drinks?');
+    });
+    const withdraw = (id: string) =>
+      d.write(lead, (w, s) =>
+        s.messages.withdraw(w, { question_id: id, reason: 'The recipe already says it.' }),
+      );
+
+    it('withdrawing one keeps its run waiting, and the last one lets it go on', () => {
+      withdraw(first);
+      expect(open()).toEqual(['And for drinks?']);
+      expect(runState()).toBe('needs_input');
+      withdraw(second);
+      expect(runState()).toBe('open');
+    });
+
+    it('withdrawing the other one first is the same', () => {
+      withdraw(second);
+      expect(runState()).toBe('needs_input');
+      withdraw(first);
+      expect(runState()).toBe('open');
+    });
+
+    it('withdrawing one while the answer to the other is unread keeps its run waiting', () => {
+      answer(first);
+      withdraw(second);
+      expect(runState()).toBe('needs_input');
+    });
+
+    it('the owner can dismiss each after the run ended, which stays ended, also after Undo', async () => {
+      const undo = await undoButton();
+      d.write(lead, (w, s) =>
+        s.runs.release(w, { id: 'RCP-17', run_id: lead.run_id!, reason: 'Stopping.' } as never),
+      );
+      const ended = runState();
+      expect(['open', 'needs_input', 'parked']).not.toContain(ended);
+      const dismiss = (id: string) =>
+        owner((w, s) => s.messages.withdraw(w, { question_id: id, reason: '' })).mutation_id;
+      dismiss(first);
+      expect(open()).toEqual(['And for drinks?']);
+      const mutation = dismiss(second);
+      expect(open()).toEqual([]);
+      expect(runState()).toBe(ended);
+      await undo(mutation);
+      expect(open()).toEqual(['And for drinks?']);
+      expect(runState()).toBe(ended);
+    });
+
+    it('both withdrawn with their item let the run go on, and Undo takes both back', async () => {
+      const undo = await undoButton();
+      d.sql.prepare("UPDATE items SET status = 'done' WHERE id = 'RCP-17'").run();
+      const { mutation_id } = owner((w, s) => s.archive.archive(w, { id: 'RCP-17' }));
+      expect(open()).toEqual([]);
+      expect(runState()).toBe('open');
+      await undo(mutation_id);
+      expect(open()).toEqual(['Which unit?', 'And for drinks?']);
+      expect(runState()).toBe('needs_input');
+    });
+  });
+
   it('an epic still has at most one open planning request', () => {
     d.sql.prepare("UPDATE items SET status = 'planning' WHERE id = 'RCP-1'").run();
     const producer = d.agent('claude'); // Leads the epic, through its own session.
