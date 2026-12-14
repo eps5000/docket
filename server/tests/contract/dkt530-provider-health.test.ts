@@ -1,0 +1,811 @@
+/** DKT-530: provider health, next-machine placement, fair waits and $0 refusals through the host API. */
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { runDispatcherPass } from '../../src/domain/dispatcher.js';
+import { OWNER_ACTOR } from '../../src/domain/write.js';
+import { createRuntime } from '../../src/runtime.js';
+import { insertItem, insertProject } from '../helpers.js';
+import { createTestServer, type TestServer } from '../integration/harness.js';
+
+const capability = 'host_test_capability_1234567890123456';
+const MINUTE = 60_000;
+type Health = { state: string; message: string | null; until: string | null };
+type Workers = {
+  machines: {
+    id: string;
+    state: string;
+    used_slots?: number;
+    version: number;
+    health?: Health | null;
+  }[];
+  waiting: { item_id: string; reason: string }[];
+  weekly_provider_costs: { provider: string; cost_usd: number }[];
+};
+let s: TestServer;
+let requestNo = 0;
+let lastFailure = 0;
+let leases: Map<string, { id: string; lease: string; provider?: string }>;
+const sql = () => s.runtime.db.sqlite;
+const now = () => s.clock.now().toISOString();
+const pass = () => runDispatcherPass(s.runtime.write, s.runtime.config);
+const id = (ticket: string | number) => `RCP-${ticket}`;
+const boxName = (dispatch: string) =>
+  `docket-${dispatch.replaceAll('_', '--').replaceAll(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)}`;
+
+function boxConfig(provider = 'fake') {
+  return { provider, create: ['x'], reach: ['x'], list: ['x'], delete: ['x'] };
+}
+function machine(
+  name: string,
+  kind: 'local' | 'ssh' | 'box',
+  sort: number,
+  { provider = 'fake', slots = 10, cap = 100 } = {},
+) {
+  const config =
+    kind === 'box'
+      ? boxConfig(provider)
+      : kind === 'ssh'
+        ? { target: name, work_dir: '/work' }
+        : {};
+  sql()
+    .prepare(
+      "INSERT INTO worker_machines (id,name,kind,config_json,slots,sort,state,hourly_price_usd,weekly_cap_usd) VALUES (?,?,?,?,?,?,'ready',?,?)",
+    )
+    .run(
+      `wm_${name}`,
+      name,
+      kind,
+      JSON.stringify(config),
+      slots,
+      sort,
+      kind === 'box' ? 0.25 : null,
+      kind === 'box' ? cap : null,
+    );
+}
+/** Without a local machine of its own, a pass would add This PC and start the work there. */
+function noLocal() {
+  machine('local', 'local', 99);
+  sql().prepare("UPDATE worker_machines SET state='not_working' WHERE id='wm_local'").run();
+}
+function ticket(n: number) {
+  insertItem(s.runtime.db, { id: id(n), status: 'ready' });
+  sql().prepare("UPDATE items SET epic_id='RCP-1' WHERE id=?").run(id(n));
+}
+const status = (n: number, value: string) =>
+  sql().prepare('UPDATE items SET status=? WHERE id=?').run(value, id(n));
+function queue(...numbers: number[]) {
+  for (const n of numbers) {
+    ticket(n);
+    pass();
+    s.clock.advance(1_000);
+  }
+}
+async function post(path: string, body: Record<string, unknown>, lease?: string) {
+  const response = await s.request(path, {
+    method: 'POST',
+    headers: {
+      'x-docket-host-capability': capability,
+      'content-type': 'application/json',
+      ...(lease ? { 'x-docket-dispatch-lease': lease } : {}),
+    },
+    body: JSON.stringify({ idempotency_key: `health-${++requestNo}`, ...body }),
+  });
+  const reply = (await response.json()) as Record<string, unknown>;
+  expect(response.status, `${path} ${JSON.stringify(reply)}`).toBe(200);
+  return reply;
+}
+async function next() {
+  const response = await s.request('/agent/dispatches/wait', {
+    headers: { 'x-docket-host-capability': capability },
+  });
+  expect(response.status).toBe(200);
+  const body = (await response.json()) as {
+    dispatch: { id: string; item_id: string; machine_id: string } | null;
+  };
+  return body.dispatch;
+}
+const workers = async () => (await (await s.request('/api/workers')).json()) as Workers;
+const shownMachine = async (name = 'box') =>
+  (await workers()).machines.find((m) => m.id === `wm_${name}`);
+const health = async (name = 'box') => (await shownMachine(name))?.health;
+const waiting = async (n: number) =>
+  (await workers()).waiting.find((row) => row.item_id === id(n))?.reason;
+const newest = (n: number) =>
+  sql()
+    .prepare(
+      'SELECT id,state,machine_id,reason FROM dispatches WHERE item_id=? ORDER BY rowid DESC LIMIT 1',
+    )
+    .get(id(n)) as { id: string; state: string; machine_id: string; reason: string };
+
+/** What a runner reports, in its real order: the box is deleted before its dispatch ends. */
+const runner = {
+  async claim(n: string) {
+    const dispatch = newest(Number(n));
+    const claim = (await post(`/agent/dispatches/${dispatch.id}/claim`, {
+      runner_id: 'runner',
+    })) as { lease_token: string; machine: { config: { provider?: string } } };
+    leases.set(n, {
+      id: dispatch.id,
+      lease: claim.lease_token,
+      provider: claim.machine.config.provider,
+    });
+  },
+  async box(n: string, event: string, box_hours?: number) {
+    const held = leases.get(n)!;
+    if (!held.provider) return;
+    await post('/agent/boxes/events', {
+      dispatch_id: held.id,
+      lease_token: held.lease,
+      box_name: boxName(held.id),
+      provider: held.provider,
+      event,
+      ...(box_hours === undefined ? {} : { box_hours }),
+    });
+  },
+  async state(n: string, state: string) {
+    const held = leases.get(n)!;
+    await post(`/agent/dispatches/${held.id}/state`, { state }, held.lease);
+  },
+  async end(n: string, outcome: string, reason = `${outcome} on ${n}`) {
+    const held = leases.get(n)!;
+    await post(`/agent/dispatches/${held.id}/end`, { outcome, reason }, held.lease);
+    if (outcome === 'failed') lastFailure = s.clock.now().getTime();
+  },
+  async refuse(n: string) {
+    const held = leases.get(n)!;
+    await runner.box(n, 'deleted', 0);
+    await post(
+      `/agent/dispatches/${held.id}/requeue`,
+      { reason: `No capacity for ${n}` },
+      held.lease,
+    );
+    lastFailure = s.clock.now().getTime();
+  },
+  async box_gone(n: string) {
+    await runner.box(n, 'deleted', 0);
+  },
+  async create_fail(n: string) {
+    await runner.box(n, 'deleted', 0);
+    await runner.end(n, 'failed', `Create failed on ${n}`);
+  },
+  async setup_fail(n: string) {
+    await runner.box(n, 'created');
+    await runner.box(n, 'reachable');
+    await runner.box(n, 'deleted', 0.1);
+    await runner.end(n, 'failed', `Setup failed on ${n}`);
+  },
+  async work(n: string) {
+    await runner.box(n, 'created');
+    await runner.state(n, 'working');
+  },
+  /** A parked worker whose deleted box is made again, but whose credentials can't be restored. */
+  async restore_fail(n: string) {
+    await runner.state(n, 'parked');
+    await runner.box(n, 'deleted', 0.1);
+    await runner.state(n, 'starting');
+    await runner.box(n, 'created');
+    await runner.box(n, 'deleted', 0.1);
+    await runner.end(n, 'failed', `Restore failed on ${n}`);
+  },
+  async heartbeat() {
+    await post('/agent/workers/heartbeat', {
+      runner_id: 'runner',
+      machines: [{ id: 'wm_box', state: 'ready', facts: { load: 0.1 } }],
+      workers: [],
+    });
+  },
+  async edit() {
+    const response = await s.request('/api/worker-machines/wm_box', {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        name: 'box',
+        kind: 'box',
+        config: boxConfig(),
+        slots: 10,
+        sort: 0,
+        hourly_price_usd: 0.25,
+        weekly_cap_usd: 100,
+        expected_version: (await shownMachine())!.version,
+        idempotency_key: `edit-${++requestNo}`,
+      }),
+    });
+    expect(response.status).toBe(200);
+  },
+};
+
+/** `verb:ticket[:value]`, or `after:minutes` since the last failure. The dispatcher runs after each. */
+async function step(...specs: string[]) {
+  for (const spec of specs) {
+    const [verb, a = '', b = ''] = spec.split(':');
+    if (verb === 'after') s.clock.current = new Date(lastFailure + Number(a) * MINUTE);
+    else {
+      await (runner[verb as keyof typeof runner] as (n: string, value: string) => Promise<void>)(
+        a,
+        b || (undefined as unknown as string),
+      );
+      s.clock.advance(1_000);
+    }
+    pass();
+  }
+}
+
+beforeEach(() => {
+  s = createTestServer({
+    env: {
+      DOCKET_HOST_RECEIPT_KEY: capability,
+      DOCKET_RUN_ADMISSION: '20',
+      DOCKET_EPIC_RUN_CAP: '20',
+    },
+  });
+  // A Monday, so a long sequence stays inside one budget week.
+  s.clock.current = new Date('2026-12-14T01:00:00.000Z');
+  leases = new Map();
+  insertProject(s.runtime.db, 'RCP');
+  insertItem(s.runtime.db, { id: 'RCP-1', status: 'progress' });
+  sql().prepare("UPDATE items SET type='Epic', producer='producer' WHERE id='RCP-1'").run();
+  sql()
+    .prepare(
+      "INSERT INTO runs (id,item_id,client,label,is_lead,state,last_signal_at,last_signal_kind,created_at,updated_at) VALUES ('run_epic','RCP-1','codex','producer',1,'open',?,'session',?,?)",
+    )
+    .run(now(), now(), now());
+  sql()
+    .prepare(
+      "UPDATE worker_settings SET started_by='docket', total_workers=20, role_agents_json=? WHERE project_key='RCP'",
+    )
+    .run(JSON.stringify({ implementer: 'codex' }));
+});
+afterEach(async () => s.cleanup());
+
+const stopped = ['claim:2', 'claim:3', 'claim:4', 'create_fail:2', 'refuse:3', 'setup_fail:4'];
+const setup4 = { health: 'not_working', message: 'Setup failed on 4' } as const;
+/** Tickets 2 to 7 wait in that order for one box machine. `next` is the one a runner gets. */
+const sequences: {
+  name: string;
+  steps: string[];
+  health: 'working' | 'paused' | 'not_working';
+  message?: string;
+  next: number | null;
+}[] = [
+  { name: 'nothing happened', steps: [], health: 'working', next: 2 },
+  {
+    name: 'one failed create pauses the provider',
+    steps: ['claim:2', 'create_fail:2'],
+    health: 'paused',
+    message: 'Create failed on 2',
+    next: null,
+  },
+  {
+    name: 'just before ten minutes after a refusal',
+    steps: ['claim:2', 'refuse:2', 'after:9.99'],
+    health: 'paused',
+    message: 'No capacity for 2',
+    next: null,
+  },
+  {
+    name: 'ten minutes after a refusal, the refused one keeps its place',
+    steps: ['claim:2', 'refuse:2', 'after:10'],
+    health: 'working',
+    next: 2,
+  },
+  {
+    name: 'ten minutes after a failed start, the new try queues behind the others',
+    steps: ['claim:2', 'setup_fail:2', 'after:10'],
+    health: 'working',
+    next: 3,
+  },
+  {
+    name: 'another worker working does not end the pause after a refusal',
+    steps: ['claim:2', 'claim:3', 'refuse:2', 'work:3'],
+    health: 'paused',
+    message: 'No capacity for 2',
+    next: null,
+  },
+  {
+    name: 'two failures, a success and a failure are one in a row',
+    steps: [
+      ...['claim:2', 'claim:3', 'claim:4', 'claim:5'],
+      ...['create_fail:2', 'refuse:3', 'work:4', 'setup_fail:5', 'after:10'],
+    ],
+    health: 'working',
+    next: 3,
+  },
+  {
+    name: 'a failed create, a refusal and a failed setup in a row stop it',
+    steps: stopped,
+    ...setup4,
+    next: null,
+  },
+  {
+    name: 'a runner heartbeat does not clear it',
+    steps: [...stopped, 'heartbeat'],
+    ...setup4,
+    next: null,
+  },
+  {
+    name: 'it outlasts the ten-minute pause',
+    steps: [...stopped, 'after:10', 'heartbeat', 'after:14.99'],
+    ...setup4,
+    next: null,
+  },
+  {
+    name: 'after fifteen minutes the oldest waiting dispatch is the trial',
+    steps: [...stopped, 'after:15'],
+    ...setup4,
+    next: 3,
+  },
+  {
+    name: 'nobody else starts while the trial runs',
+    steps: [...stopped, 'after:15', 'claim:3'],
+    ...setup4,
+    next: null,
+  },
+  {
+    name: 'a trial whose box is already deleted blocks the others until it ends',
+    steps: [...stopped, 'after:15', 'claim:3', 'box_gone:3'],
+    ...setup4,
+    next: null,
+  },
+  {
+    name: 'a failed trial restarts the fifteen minutes',
+    steps: [...stopped, 'after:15', 'claim:3', 'refuse:3', 'after:14.99'],
+    health: 'not_working',
+    message: 'No capacity for 3',
+    next: null,
+  },
+  {
+    name: 'the next trial comes fifteen minutes after the failed one',
+    steps: [...stopped, 'after:15', 'claim:3', 'refuse:3', 'after:15'],
+    health: 'not_working',
+    message: 'No capacity for 3',
+    next: 3,
+  },
+  {
+    name: 'a trial that worked clears it',
+    steps: [...stopped, 'after:15', 'claim:3', 'work:3'],
+    health: 'working',
+    next: 5,
+  },
+  {
+    name: 'an interrupted trial lets the next one try',
+    steps: [...stopped, 'after:15', 'claim:3', 'end:3:interrupted'],
+    ...setup4,
+    next: 5,
+  },
+  {
+    name: 'a trial that parked before it worked lets the next one try',
+    steps: [...stopped, 'after:15', 'claim:3', 'state:3:parked'],
+    ...setup4,
+    next: 5,
+  },
+  {
+    name: 'an owner edit clears it at once',
+    steps: [...stopped, 'edit'],
+    health: 'working',
+    next: 3,
+  },
+  {
+    name: 'an owner edit resets the count',
+    steps: ['claim:2', 'claim:3', 'claim:4', 'refuse:2', 'refuse:3', 'edit', 'refuse:4'],
+    health: 'paused',
+    message: 'No capacity for 4',
+    next: null,
+  },
+  {
+    name: 'an earlier start that works clears it, but the ten-minute pause stays',
+    steps: ['claim:5', ...stopped, 'work:5'],
+    health: 'paused',
+    message: 'Setup failed on 4',
+    next: null,
+  },
+  {
+    name: 'an earlier start that fails later restarts the fifteen minutes',
+    steps: ['claim:5', ...stopped, 'after:8', 'setup_fail:5', 'after:14.99'],
+    health: 'not_working',
+    message: 'Setup failed on 5',
+    next: null,
+  },
+  {
+    name: 'an earlier start still open does not keep the trial back',
+    steps: ['claim:5', ...stopped, 'after:15'],
+    ...setup4,
+    next: 3,
+  },
+  {
+    name: 'a failed credential restore counts',
+    steps: [
+      ...['claim:2', 'claim:3', 'claim:4', 'work:4'],
+      ...['refuse:2', 'refuse:3', 'restore_fail:4'],
+    ],
+    health: 'not_working',
+    message: 'Restore failed on 4',
+    next: null,
+  },
+  {
+    name: 'a failure after the worker worked does not count',
+    steps: [
+      ...['claim:2', 'claim:3', 'claim:4', 'claim:5', 'work:5'],
+      ...['refuse:2', 'refuse:3', 'end:5:failed'],
+    ],
+    health: 'paused',
+    message: 'No capacity for 3',
+    next: null,
+  },
+  {
+    name: 'a worker taking its next turn does not reset the count',
+    steps: [
+      ...['claim:5', 'work:5', 'state:5:waiting', 'claim:2', 'claim:3', 'claim:4'],
+      ...['refuse:2', 'refuse:3', 'state:5:working', 'refuse:4'],
+    ],
+    health: 'not_working',
+    message: 'No capacity for 4',
+    next: null,
+  },
+  {
+    name: 'an ended or interrupted start neither counts nor resets',
+    steps: [
+      ...['claim:2', 'claim:3', 'claim:4', 'claim:5', 'claim:6'],
+      ...['refuse:2', 'refuse:3', 'end:4:interrupted', 'end:5:ended', 'refuse:6'],
+    ],
+    health: 'not_working',
+    message: 'No capacity for 6',
+    next: null,
+  },
+];
+
+describe('DKT-530 provider health', () => {
+  it.each(sequences)('$name', async ({ steps, health: state, message, next: who }) => {
+    noLocal();
+    machine('box', 'box', 0);
+    queue(2, 3, 4, 5, 6, 7);
+    await step(...steps);
+    const shown = await shownMachine();
+    expect(shown?.health?.state).toBe(state);
+    expect(shown?.health?.message ?? null).toBe(message ?? null);
+    // The runner's own observation stays its own fact.
+    expect(shown?.state).toBe('ready');
+    for (let poll = 0; poll < 3; poll++)
+      expect((await next())?.item_id ?? null).toBe(who === null ? null : id(who));
+    const restarted = createRuntime({
+      dataDir: s.dataDir,
+      clock: s.clock.now,
+      env: { DOCKET_DRIFT_CHECK_INTERVAL: 'off' },
+      log: () => {},
+    });
+    try {
+      const view = restarted.services.workerMachines.workers({
+        db: restarted.db,
+        actor: OWNER_ACTOR,
+        now: now(),
+      }) as Workers;
+      expect(view.machines.find((m) => m.id === 'wm_box')?.health).toEqual(shown?.health);
+    } finally {
+      await restarted.close();
+    }
+  });
+
+  it('queues no ticket on a provider that is not working, then exactly one as the trial', async () => {
+    noLocal();
+    machine('box', 'box', 0);
+    queue(2, 3, 4);
+    await step(...stopped);
+    for (const n of [2, 3, 4]) status(n, 'done');
+    ticket(5);
+    s.clock.advance(1_000);
+    ticket(6);
+    pass();
+    expect(newest(5)).toBeUndefined();
+    expect(await waiting(5)).toBe('fake is not working: Setup failed on 4');
+    await step('after:15');
+    expect((await next())?.item_id).toBe('RCP-5');
+    expect(newest(6)).toBeUndefined();
+    expect(await waiting(6)).toBe('fake is not working: Setup failed on 4');
+    await step('claim:5');
+    expect(newest(6)).toBeUndefined();
+    await step('work:5');
+    expect((await next())?.item_id).toBe('RCP-6');
+  });
+
+  it('a held dispatch does not keep the trial from another ticket', async () => {
+    noLocal();
+    machine('box', 'box', 0);
+    insertItem(s.runtime.db, { id: 'RCP-20', status: 'progress' });
+    sql().prepare("UPDATE items SET type='Epic' WHERE id='RCP-20'").run();
+    queue(2, 3, 4, 5);
+    await step(...stopped);
+    for (const n of [2, 3, 4]) status(n, 'done');
+    sql().prepare("UPDATE items SET epic_id='RCP-20' WHERE id='RCP-5'").run();
+    sql()
+      .prepare(
+        "INSERT INTO worker_epic_holds (item_id,held,created_at,updated_at) VALUES ('RCP-20',1,?,?)",
+      )
+      .run(now(), now());
+    ticket(6);
+    await step('after:15');
+    expect((await next())?.item_id).toBe('RCP-6');
+  });
+
+  it('counts failures per provider across its machines', async () => {
+    noLocal();
+    machine('box', 'box', 0, { slots: 4 });
+    machine('twin', 'box', 1, { slots: 4 });
+    machine('other', 'box', 2, { provider: 'other' });
+    queue(2, 3, 4);
+    sql().prepare("UPDATE dispatches SET machine_id='wm_twin' WHERE item_id='RCP-3'").run();
+    await step('claim:2', 'claim:3', 'claim:4', 'setup_fail:2', 'setup_fail:3', 'setup_fail:4');
+    expect((await health('twin'))?.state).toBe('not_working');
+    expect((await health('box'))?.state).toBe('not_working');
+    expect((await health('other'))?.state).toBe('working');
+    expect(await health('local')).toBeUndefined();
+  });
+});
+
+describe('DKT-530 fair waits', () => {
+  it('passes over a dispatch waiting for a full provider and keeps the order of the rest', async () => {
+    noLocal();
+    machine('box', 'box', 0, { slots: 1 });
+    machine('ssh', 'ssh', 1);
+    queue(2, 3, 4, 5);
+    // Ticket 3 was queued for the box as well; its one slot goes to ticket 2.
+    sql().prepare("UPDATE dispatches SET machine_id='wm_box' WHERE item_id='RCP-3'").run();
+    await step('claim:2');
+    for (let poll = 0; poll < 3; poll++) expect((await next())?.item_id).toBe('RCP-4');
+    expect(await waiting(3)).toBe('Waiting for a free slot');
+    await step('claim:4');
+    expect((await next())?.item_id).toBe('RCP-5');
+    await step('work:2', 'box_gone:2', 'end:2:ended');
+    expect((await next())?.item_id).toBe('RCP-3');
+  });
+
+  it('a refusal while Docket counts a free slot passes the turn to the next dispatch', async () => {
+    noLocal();
+    machine('box', 'box', 0, { slots: 2 });
+    machine('ssh', 'ssh', 1, { slots: 1 });
+    queue(2, 3, 4);
+    expect([2, 3, 4].map((n) => newest(n).machine_id)).toEqual(['wm_box', 'wm_box', 'wm_ssh']);
+    await step('claim:2', 'refuse:2');
+    for (let poll = 0; poll < 3; poll++) expect((await next())?.item_id).toBe('RCP-4');
+    expect(await waiting(2)).toBe('No capacity for 2');
+    expect(await waiting(3)).toBe('Waits for fake: No capacity for 2');
+  });
+});
+
+describe('DKT-530 next free machine', () => {
+  it.each(['refuse', 'create_fail', 'setup_fail'])(
+    '%s is placed once more on the next free machine with its plain reason',
+    async (how) => {
+      noLocal();
+      machine('box', 'box', 0);
+      machine('other', 'box', 1, { provider: 'other' });
+      queue(2);
+      const reason = how === 'refuse' ? /^No capacity for 2$/ : /^(Create|Setup) failed on 2$/;
+      await step('claim:2', `${how}:2`);
+      expect(newest(2)).toMatchObject({ state: 'queued', machine_id: 'wm_other' });
+      expect((await next())?.machine_id).toBe('wm_other');
+      expect(await waiting(2)).toMatch(reason);
+      // The second machine fails too: back to the queue, then the normal machine order.
+      await step('claim:2', `${how}:2`);
+      expect(await next()).toBeNull();
+      expect(await waiting(2)).toMatch(reason);
+      await step('after:10');
+      expect((await next())?.machine_id).toBe('wm_box');
+    },
+  );
+
+  it.each(['refuse', 'setup_fail'])(
+    '%s waits for the same machine after the pause when no other can take it',
+    async (how) => {
+      noLocal();
+      machine('box', 'box', 0);
+      machine('full', 'box', 1, { provider: 'other', slots: 1 });
+      queue(2);
+      ticket(9);
+      status(9, 'done');
+      // A kept box whose dispatch ended still fills the other provider.
+      sql()
+        .prepare(
+          "INSERT INTO dispatches (id,project_key,item_id,role,machine_id,agent,state,reason,requested_by,created_at,box_name,box_state) VALUES ('dp_kept','RCP','RCP-9','verifier','wm_full','codex','ended','Kept','docket',?,'docket-dp--kept','setup')",
+        )
+        .run(now());
+      await step('claim:2', `${how}:2`);
+      expect(await next()).toBeNull();
+      expect(await waiting(2)).toBe(how === 'refuse' ? 'No capacity for 2' : 'Setup failed on 2');
+      await step('after:10');
+      expect(await next()).toMatchObject({ item_id: 'RCP-2', machine_id: 'wm_box' });
+    },
+  );
+
+  it.each(['refuse', 'setup_fail'])(
+    'after %s the second try skips the failed machine, not its recovered provider',
+    async (how) => {
+      noLocal();
+      machine('box', 'box', 0);
+      machine('twin', 'box', 1);
+      queue(2);
+      await step('claim:2', `${how}:2`);
+      expect(await next()).toBeNull();
+      await step('after:10');
+      expect((await next())?.machine_id).toBe('wm_twin');
+    },
+  );
+
+  it('a waiting dispatch keeps its worker slot, not its machine slot', async () => {
+    noLocal();
+    machine('box', 'box', 0);
+    queue(2);
+    expect((await shownMachine())?.used_slots).toBe(1);
+    await step('claim:2', 'refuse:2');
+    expect((await shownMachine())?.used_slots).toBe(0);
+    sql().prepare("UPDATE worker_settings SET total_workers=1 WHERE project_key='RCP'").run();
+    ticket(3);
+    pass();
+    expect(newest(3)).toBeUndefined();
+    expect(await waiting(3)).toBe('Waiting for a free slot');
+  });
+
+  it.each(['local', 'ssh', 'box'] as const)(
+    'three failed starts of one ticket on %s wait for its producer',
+    async (kind) => {
+      if (kind !== 'local') noLocal();
+      machine(kind, kind, 0);
+      queue(2);
+      for (let attempt = 1; attempt <= 3; attempt++) {
+        expect((await next())?.item_id, `try ${attempt}`).toBe('RCP-2');
+        await step('claim:2', 'setup_fail:2', 'after:16');
+      }
+      expect(await next()).toBeNull();
+      expect(await waiting(2)).toBe('Three tries failed; waits for its producer');
+      expect(
+        sql().prepare("SELECT count(*) AS n FROM dispatches WHERE item_id='RCP-2'").get(),
+      ).toEqual({ n: 3 });
+    },
+  );
+
+  it('a requeue is not one of the three failed tries', async () => {
+    noLocal();
+    machine('box', 'box', 0);
+    queue(2);
+    for (let attempt = 1; attempt <= 5; attempt++) {
+      expect((await next())?.item_id, `try ${attempt}`).toBe('RCP-2');
+      await step('claim:2', 'refuse:2', 'after:16');
+    }
+    expect((await next())?.item_id).toBe('RCP-2');
+  });
+});
+
+describe('DKT-530 refusals cost nothing', () => {
+  it('eighty refused tries leave the week at $0, with at least ten minutes between them', async () => {
+    noLocal();
+    machine('box', 'box', 0, { cap: 0.25 });
+    queue(2);
+    for (let attempt = 1; attempt <= 80; attempt++) {
+      expect((await next())?.item_id, `try ${attempt}`).toBe('RCP-2');
+      await step('claim:2', 'refuse:2', 'after:9.99');
+      expect(await next(), `pause ${attempt}`).toBeNull();
+      await step('after:15');
+    }
+    const spent = async () => (await workers()).weekly_provider_costs[0]?.cost_usd;
+    // The queued dispatch reserves its hour; the eighty closed boxes add nothing.
+    expect(await spent()).toBe(0.25);
+    status(2, 'planning');
+    pass();
+    expect(await spent()).toBe(0);
+    expect(
+      sql().prepare('SELECT count(*) AS n, sum(hours) AS hours FROM worker_boxes').get(),
+    ).toEqual({ n: 80, hours: 0 });
+  }, 60_000);
+});
+
+describe('DKT-530 lost worker message', () => {
+  const lostBranch = 'eps5000/rcp-2-lost';
+  function run(name: string, state: string, dispatchId?: string) {
+    sql()
+      .prepare(
+        "INSERT INTO runs (id,item_id,client,label,is_lead,state,last_signal_at,last_signal_kind,workspace,orchestrator,created_at,updated_at) VALUES (?,'RCP-2','codex','worker',1,?,?,'report',?,?,?,?)",
+      )
+      .run(
+        name,
+        state,
+        now(),
+        JSON.stringify({
+          path: 'C:/work/rcp-2',
+          branch: name === 'run_lost' ? lostBranch : 'eps5000/rcp-2-other',
+        }),
+        dispatchId ? JSON.stringify({ name: 'docket', dispatch_id: dispatchId }) : null,
+        now(),
+        now(),
+      );
+    s.clock.advance(1_000);
+  }
+  function dispatch(
+    name: string,
+    state: string,
+    fields: { run?: string; outcome?: string; reason?: string } = {},
+  ) {
+    sql()
+      .prepare(
+        "INSERT INTO dispatches (id,project_key,item_id,role,run_id,machine_id,agent,state,reason,requested_by,restarts,end_outcome,created_at,ended_at) VALUES (?,'RCP','RCP-2','implementer',?,'wm_local','codex',?,?,'docket',0,?,?,?)",
+      )
+      .run(
+        name,
+        fields.run ?? null,
+        state,
+        fields.reason ?? name,
+        fields.outcome ?? null,
+        now(),
+        now(),
+      );
+    s.clock.advance(1_000);
+  }
+  const boundLoss = () => {
+    run('run_lost', 'interrupted');
+    dispatch('dp_lost', 'lost', { run: 'run_lost' });
+  };
+  const unboundLoss = (state = 'open') => {
+    dispatch('dp_lost', 'lost');
+    run('run_lost', state, 'dp_lost');
+  };
+  const staleTakeover = () =>
+    dispatch('dp_stale', 'ended', {
+      outcome: 'ended',
+      reason: 'Ticket no longer Ready to start',
+    });
+  const failedTakeover = () => dispatch('dp_failed', 'ended', { outcome: 'failed' });
+
+  it.each<{ name: string; seed: (() => void)[]; flagged: boolean }>([
+    { name: 'a claimed but unbound worker was lost', seed: [unboundLoss], flagged: true },
+    { name: 'its takeover ended as stale', seed: [boundLoss, staleTakeover], flagged: true },
+    { name: 'its takeover failed to start', seed: [boundLoss, failedTakeover], flagged: true },
+    {
+      name: 'an unbound loss, then a failed and a stale takeover',
+      seed: [unboundLoss, failedTakeover, staleTakeover],
+      flagged: true,
+    },
+    {
+      name: 'its takeover works',
+      seed: [boundLoss, () => dispatch('dp_take', 'working')],
+      flagged: false,
+    },
+    {
+      name: 'its takeover finished',
+      seed: [
+        boundLoss,
+        () => run('run_take', 'finished'),
+        () => dispatch('dp_take', 'ended', { run: 'run_take', outcome: 'ended' }),
+      ],
+      flagged: false,
+    },
+    {
+      name: 'an older lead is open, after a stale takeover',
+      seed: [() => run('run_manual', 'open'), boundLoss, staleTakeover],
+      flagged: false,
+    },
+    {
+      name: 'an older lead is open beside an unbound loss',
+      seed: [() => run('run_manual', 'open'), () => unboundLoss('interrupted')],
+      flagged: false,
+    },
+    {
+      name: 'a newer lead ended after a failed takeover',
+      seed: [boundLoss, failedTakeover, () => run('run_manual', 'finished')],
+      flagged: false,
+    },
+    {
+      name: 'a newer lead ended after an unbound loss',
+      seed: [() => unboundLoss('interrupted'), () => run('run_manual', 'finished')],
+      flagged: false,
+    },
+  ])('$name: one message $flagged', ({ seed, flagged }) => {
+    machine('local', 'local', 0);
+    ticket(2);
+    status(2, 'review');
+    for (const add of seed) add();
+    pass();
+    pass();
+    const flags = sql()
+      .prepare("SELECT summary FROM events WHERE item_id='RCP-2' AND type='run.wait_flagged'")
+      .all() as { summary: string }[];
+    expect(flags.map((flag) => flag.summary.split('. ')[0])).toEqual(
+      flagged ? [`Worker lost on RCP-2; branch ${lostBranch}`] : [],
+    );
+  });
+});
