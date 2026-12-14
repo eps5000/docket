@@ -350,6 +350,42 @@ test('v7.7: no-run park answer preserves the owner stop reason', () => {
   assert.equal(noRun.record.by, 'owner');
 });
 
+test('v7.8: park_run keeps a ten-minute retry after three refusals', () => {
+  const r = fresh({
+    want: 'park', run: 'held', reason: 'Waiting', by: 'owner',
+    acceptedState: 'parked', acceptedParkReason: 'Waiting',
+    startingAt: NOW, parkRefusals: 3, reserved: false, deletedAccepted: true,
+    pause: { '4b': { park_run: NOW + 10 * MIN } },
+    launch: 'launch-1', agent: 'interrupted',
+    finish: { launchId: 'launch-1', stopped: true, clean: false, tries: 3 },
+    seen: 'absent', seenAt: NOW, absentSince: NOW - 3 * MIN,
+  });
+  const waiting = go(r);
+  assert.equal(waiting.action, null);
+  assert.equal(waiting.next, NOW + 10 * MIN);
+  const retry = go(waiting.record, { type: 'tick' }, NOW + 10 * MIN);
+  assert.equal(retry.action?.kind, 'park_run');
+});
+
+test('v7.8: first end retries a previously definite dirty finish', () => {
+  const r = fresh({
+    want: 'park', run: 'parked', reason: 'Waiting', by: 'worker',
+    acceptedState: 'parked', acceptedParkReason: 'Waiting',
+    create: 'done', seen: 'present', seenAt: NOW, startingAt: NOW,
+    launch: 'launch-1', agent: 'interrupted', stopTried: true,
+    finish: { launchId: 'launch-1', stopped: true, clean: false, tries: 3 },
+    notice: { fact: 'kept', accepted: true },
+  });
+  const ended = go(r, { type: 'want', want: 'end', by: 'owner', reason: 'End' });
+  assert.equal(ended.action?.kind, 'finish');
+  const missed = go(ended.record, {
+    type: 'answer', key: ended.action.key, result: 'refused',
+  });
+  assert.equal(missed.record.finish.tries, 1);
+  const retry = go(missed.record, { type: 'tick' }, NOW + MIN);
+  assert.equal(retry.action?.kind, 'finish');
+});
+
 test('v7.4 finding 6: an unanswered park run is released before an owner end', () => {
   let r = fresh({
     want: 'park',
