@@ -257,6 +257,7 @@ export function createSshAdapter(config) {
     },
     async prepare({ dispatch, workspace, machine }) {
       const { workDir, path: remotePath } = placement(machine);
+      const gitTimeoutMs = config.gitTimeoutMs || 600_000;
       const branch = workspace?.branch_hint?.replace('<owner>', config.workerBranchOwner || '');
       const repository = workspace?.repository;
       const repositoryName =
@@ -288,7 +289,7 @@ export function createSshAdapter(config) {
         machine,
         `
         const fs=require('node:fs');const cp=require('node:child_process');
-        const git=(args)=>cp.execFileSync('git',args,{encoding:'utf8',timeout:600000,
+        const git=(args)=>cp.execFileSync('git',args,{encoding:'utf8',timeout:payload.gitTimeoutMs,
           env:{...process.env,GIT_TERMINAL_PROMPT:'0',GCM_INTERACTIVE:'never',
             GIT_ASKPASS:'__docket_git_prompt_disabled__',SSH_ASKPASS:'__docket_git_prompt_disabled__'}}).trim();
         fs.mkdirSync(payload.workDir,{recursive:true,mode:0o700});
@@ -318,8 +319,9 @@ export function createSshAdapter(config) {
           repository: cloneUrl,
           base: workspace.base_ref.slice(7),
           branch,
+          gitTimeoutMs,
         },
-        660_000,
+        gitTimeoutMs + 60_000,
       ).catch(() => {
         throw Object.assign(
           new Error(

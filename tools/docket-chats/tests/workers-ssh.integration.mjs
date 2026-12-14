@@ -297,6 +297,72 @@ test('Codex on a fake SSH machine opens its runner bridge with the preset and re
   }
 });
 
+test('fake SSH Git has no sign-in prompt and bounds authentication and hung starts', async (t) => {
+  const host = await sshd(t);
+  const origin = join(host.root, 'origin.git');
+  const checkout = join(host.root, 'checkout');
+  await exec('git', ['init', '--bare', origin]);
+  await exec('git', ['init', '-b', 'main', checkout]);
+  await exec('git', ['-C', checkout, 'config', 'user.name', 'SSH Test']);
+  await exec('git', ['-C', checkout, 'config', 'user.email', 'ssh@example.invalid']);
+  await exec('git', ['-C', checkout, 'remote', 'add', 'origin', origin]);
+  await writeFile(join(checkout, 'marker.txt'), 'main');
+  await exec('git', ['-C', checkout, 'add', '.']);
+  await exec('git', ['-C', checkout, 'commit', '-m', 'main']);
+  await exec('git', ['-C', checkout, 'push', '-u', 'origin', 'main']);
+  const wrapper = join(host.root, 'git-wrapper');
+  await writeFile(
+    wrapper,
+    `#!/usr/bin/env node\nconst fs=require('node:fs');\n` +
+      `fs.appendFileSync('/workspace/git-observations.jsonl',JSON.stringify({prompt:process.env.GIT_TERMINAL_PROMPT,interactive:process.env.GCM_INTERACTIVE,askpass:process.env.GIT_ASKPASS})+'\\n');\n` +
+      `const mode=fs.readFileSync('/workspace/git-mode','utf8');\n` +
+      `if(mode==='hang')setInterval(()=>{},1000);\n` +
+      `if(mode==='auth'){process.stderr.write('authentication required\\n');process.exit(128)}\n` +
+      `const result=require('node:child_process').spawnSync('/usr/bin/git',process.argv.slice(2),{stdio:'inherit'});process.exit(result.status||0);\n`,
+  );
+  await exec('docker', ['exec', host.name, 'cp', '/workspace/git-wrapper', '/usr/local/bin/git']);
+  await exec('docker', ['exec', host.name, 'chmod', '+x', '/usr/local/bin/git']);
+  const machine = {
+    id: 'wm_ssh',
+    kind: 'ssh',
+    config: { target: 'docket-test', work_dir: '/workspace/workers' },
+  };
+  const adapter = createSshAdapter({
+    sshConfigPath: host.config,
+    home: host.root,
+    gitTimeoutMs: 700,
+  });
+  t.after(() => adapter.close());
+  const workspace = {
+    repository: '/workspace/origin.git',
+    base_ref: 'origin/main',
+    branch_hint: 'eps5000/dkt-634-git',
+  };
+  for (const mode of ['auth', 'hang']) {
+    await writeFile(join(host.root, 'git-mode'), mode);
+    const started = Date.now();
+    await assert.rejects(
+      adapter.prepare({
+        dispatch: { id: `dp_${mode}`, item_id: 'DKT-634', project_key: 'DKT' },
+        workspace,
+        machine,
+      }),
+      /SSH worker could not get \/workspace\/origin\.git/,
+    );
+    assert.ok(Date.now() - started < 10_000);
+  }
+  const observations = (await readFile(join(host.root, 'git-observations.jsonl'), 'utf8'))
+    .trim()
+    .split('\n')
+    .map(JSON.parse);
+  assert.ok(observations.length >= 2);
+  for (const observed of observations) {
+    assert.equal(observed.prompt, '0');
+    assert.equal(observed.interactive, 'never');
+    assert.equal(observed.askpass, '__docket_git_prompt_disabled__');
+  }
+});
+
 test('remote bridge uses the keyed gateway and removes the private run credential at dispatch end', async (t) => {
   const host = await sshd(t);
   const origin = join(host.root, 'origin.git');
