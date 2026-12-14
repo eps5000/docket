@@ -177,7 +177,7 @@ export const submitPacketInput = mutationInput({
     .optional(),
   /** For example "10 min". */
   estimate: text(LIMITS.estimate),
-  /** Defaults to every declared item. */
+  /** Defaults to every declared or stale-approved item. Moved items stay decided. */
   hr_item_ids: z.array(objectId).min(1).optional(),
   how: z.array(packetLine).min(1).max(LIMITS.packet_how_max),
   checked: z
