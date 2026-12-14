@@ -331,8 +331,22 @@ describe('DKT-538 record-specific headline values', () => {
     d.sql.prepare("UPDATE items SET type = 'Bug' WHERE id = ?").run(child);
     forceStatus(d, child, 'progress');
     forceStatus(d, id, 'done');
-    expect(headline(id)).toMatchObject({ state: 'bugs', verdict: 'agents_on_it' });
+    expect(headline(id)).toMatchObject({ state: 'bugs', verdict: 'stuck' });
     expect(headline(id).text).toContain('bug');
+    expect(headline(id).text).toContain('No agent is fixing');
+    expect(d.sql.prepare('SELECT status FROM items WHERE id = ?').get(id)).toEqual({
+      status: 'done',
+    });
+  });
+
+  it('names an open Implementation ticket on a stored Done epic', () => {
+    const id = epic('Finished release with later work');
+    const child = ticket(id);
+    forceStatus(d, child, 'progress');
+    forceStatus(d, id, 'done');
+    expect(headline(id).text).toContain(child);
+    expect(headline(id).text).toContain('No agent is working');
+    expect(headline(id).verdict).toBe('stuck');
     expect(d.sql.prepare('SELECT status FROM items WHERE id = ?').get(id)).toEqual({
       status: 'done',
     });

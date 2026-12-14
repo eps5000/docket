@@ -455,7 +455,7 @@ describe('DKT-262 promotion', () => {
       ).status,
     ).toBe(200);
   });
-  it('serves no command and rejects a receipt after the owner cancels an accepted epic', async () => {
+  it('serves no new command but accepts a started deploy failure after the owner cancels an epic', async () => {
     h.server.runtime.write.run({ actor: OWNER_ACTOR, operation: 'test-notes', args: {} }, (w) =>
       saveWorkflowEdit(w, {
         project: 'RCP',
@@ -492,14 +492,21 @@ describe('DKT-262 promotion', () => {
     expect(
       (
         await result(
-          { epic, accept_decision_id: decision, ok: true, step: 'promote', log_tail: 'exit_0' },
+          { epic, accept_decision_id: decision, ok: false, step: 'promote', log_tail: 'exit_1' },
           { 'x-docket-host-capability': CAPABILITY },
         )
       ).status,
-    ).toBe(409);
+    ).toBe(200);
+    expect(
+      sql()
+        .prepare(
+          "SELECT count(*) AS n FROM items WHERE type = 'Bug' AND title LIKE 'Investigate failed update%'",
+        )
+        .get(),
+    ).toEqual({ n: 1 });
   });
 
-  it('refuses an old decision after a newer packet supersedes it', async () => {
+  it('serves no new command but accepts a started deploy receipt after a newer packet', async () => {
     const { epic, reviewId } = await fixture();
     expect(
       (
@@ -534,10 +541,10 @@ describe('DKT-262 promotion', () => {
           { 'x-docket-host-capability': CAPABILITY },
         )
       ).status,
-    ).toBe(409);
+    ).toBe(200);
   });
 
-  it('does not serve commands while the owner pins the epic status', async () => {
+  it('does not serve commands while pinned, but accepts a started deploy receipt', async () => {
     h.server.runtime.write.run({ actor: OWNER_ACTOR, operation: 'test-notes', args: {} }, (w) =>
       saveWorkflowEdit(w, {
         project: 'RCP',
@@ -581,7 +588,7 @@ describe('DKT-262 promotion', () => {
           { 'x-docket-host-capability': CAPABILITY },
         )
       ).status,
-    ).toBe(409);
+    ).toBe(200);
   });
   it('uses the saved review-environment switch and keeps a missing switch on merge', () => {
     expect(reviewEnvFor(h.server.runtime.db, 'RCP')).toBe('merge');
