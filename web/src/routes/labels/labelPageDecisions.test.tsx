@@ -308,6 +308,35 @@ describe('label page decisions', () => {
     expect(decisionCursors).toEqual([null, 'page_2', 'page_2']);
   });
 
+  // React Query draws new rows from a timer, so a browser frame can come before them (DKT-685).
+  it.each([
+    { last: 'active', focus: 'the first new record' },
+    { last: 'withdrawn', focus: 'the inactive toggle' },
+  ] as const)(
+    'focuses $focus when a frame comes before the new rows are drawn',
+    async ({ last }) => {
+      vi.stubGlobal('requestAnimationFrame', (run: FrameRequestCallback) => {
+        queueMicrotask(() => run(performance.now()));
+        return 0;
+      });
+      pageDecisions = [
+        ...decisions.slice(0, 25),
+        ...decisions.slice(25).map((record) => ({ ...record, status: last })),
+      ];
+      const user = userEvent.setup();
+      renderAt('/labels/RCP/launch');
+      await screen.findByText('Decision 25');
+      await user.click(screen.getByRole('button', { name: 'Load more decisions' }));
+      await waitFor(() =>
+        expect(document.activeElement).toBe(
+          last === 'active'
+            ? document.querySelector('[data-decision="dec_26"]')
+            : screen.getByRole('button', { name: /^Show retired, withdrawn and superseded/ }),
+        ),
+      );
+    },
+  );
+
   it('guards Retry against repeated clicks while its page is loading', async () => {
     failPage2 = true;
     const user = userEvent.setup();

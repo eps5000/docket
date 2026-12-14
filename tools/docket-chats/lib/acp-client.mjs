@@ -304,15 +304,21 @@ function docketConfigRefusal(error) {
   );
 }
 
-export async function startAgent(config, cwd, onUpdate, permissionPolicy = () => false) {
+export async function startAgent(
+  config,
+  cwd,
+  onUpdate,
+  permissionPolicy = () => false,
+  options = {},
+) {
   if (!config.config_env_json) return startAgentProcess(config, cwd, onUpdate, permissionPolicy);
+  const startVariant = async (override) => {
+    const variant = agentConfigVariant(config, override);
+    await options.prepareVariant?.(variant);
+    return startAgentProcess(variant, cwd, onUpdate, permissionPolicy);
+  };
   let variant = 0;
-  let agent = await startAgentProcess(
-    agentConfigVariant(config, config.config_env_json),
-    cwd,
-    onUpdate,
-    permissionPolicy,
-  );
+  let agent = await startVariant(config.config_env_json);
   const session = async (method, params) => {
     try {
       return await agent[method](params);
@@ -324,12 +330,7 @@ export async function startAgent(config, cwd, onUpdate, permissionPolicy = () =>
       await agent.close();
       variant = 1;
       try {
-        agent = await startAgentProcess(
-          agentConfigVariant(config, config.config_env_json_fallback),
-          cwd,
-          onUpdate,
-          permissionPolicy,
-        );
+        agent = await startVariant(config.config_env_json_fallback);
         return await agent[method](params);
       } catch (fallbackError) {
         if (docketConfigRefusal(fallbackError)) fallbackError.docketConnectionFailure = true;

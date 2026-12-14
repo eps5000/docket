@@ -1,13 +1,10 @@
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
 import { isAbsolute, resolve } from 'node:path';
-import { createWorktree } from '../worktree.mjs';
+import { createWorktree, execGit, RepositoryError } from '../worktree.mjs';
 import { startAgent } from '../acp-client.mjs';
 import { allowsPermission } from '../permissions.mjs';
 import { createBridge } from '../bridge.mjs';
 import { createSshAdapter } from './ssh.mjs';
 
-const exec = promisify(execFile);
 const safeBranch = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$/;
 const safeBase = /^origin\/[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$/;
 
@@ -33,17 +30,6 @@ export function workerPermission(params, cwd, worktree) {
   return allowsPermission('full', params, cwd);
 }
 
-function repositoryMatches(expected, remote) {
-  if (!expected || !remote) return false;
-  if (isAbsolute(expected)) return resolve(expected) === resolve(remote);
-  const normalized = remote
-    .replace(/\\/g, '/')
-    .replace(/^git@github\.com:/, 'github.com/')
-    .replace(/^https?:\/\//, '')
-    .replace(/\.git$/, '');
-  return normalized === expected || normalized.endsWith(`/${expected}`);
-}
-
 /**
  * A machine adapter has only prepare({dispatch,workspace,machine}) -> cwd,
  * openBridge({dispatch,machine,worktree,runHome}) ->
@@ -54,6 +40,13 @@ function repositoryMatches(expected, remote) {
  * later SSH/box/credential adapters change placement without changing it.
  */
 export function createMachines(config) {
+  const git = (cwd, ...args) => (config.gitCommand || execGit)(cwd, args, 60_000);
+  // One checked source and cache for every local worker repository.
+  const checkedClone = createWorktree({
+    repository: config.repository,
+    chatsFolder: config.workersFolder,
+    gitCommand: config.gitCommand || execGit,
+  });
   return {
     local: {
       async openBridge({ dispatch }) {
@@ -73,14 +66,10 @@ export function createMachines(config) {
         };
       },
       async prepare({ dispatch, workspace }) {
-        const remote = (
-          await exec('git', ['remote', 'get-url', 'origin'], {
-            cwd: config.repository,
-            windowsHide: true,
-          })
-        ).stdout.trim();
-        if (!repositoryMatches(workspace.repository, remote))
-          throw new Error('Worker repository does not match dispatch');
+        if (!workspace?.repository) {
+          const reason = `${dispatch.project_key || 'This project'} has no repository set. Set its GitHub repository in Settings.`;
+          throw Object.assign(new Error(reason), { startReason: reason });
+        }
         if (!safeBase.test(workspace.base_ref) || workspace.base_ref.includes('..'))
           throw new Error('Worker base ref is invalid');
         const hint = workspace.branch_hint;
@@ -93,55 +82,72 @@ export function createMachines(config) {
           branch.endsWith('.')
         )
           throw new Error('Worker branch hint is invalid or needs workerBranchOwner');
-        const worktree = createWorktree({
-          repository: config.repository,
-          chatsFolder: config.workersFolder,
-          baseRef: workspace.base_ref,
+        const cwd = await checkedClone({
+          item_id: dispatch.item_id,
+          project_key: dispatch.project_key,
+          repository: workspace.repository,
+          main_branch: workspace.base_ref.slice(7),
+          scope: 'worker',
         });
-        const cwd = await worktree({ item_id: dispatch.item_id, scope: 'worker' });
-        await exec('git', ['fetch', 'origin', workspace.base_ref.slice(7)], {
-          cwd,
-          windowsHide: true,
-        });
-        const current = (
-          await exec('git', ['branch', '--show-current'], { cwd, windowsHide: true })
-        ).stdout.trim();
-        if (!current) {
-          const dirty = (
-            await exec('git', ['status', '--porcelain'], { cwd, windowsHide: true })
-          ).stdout.trim();
-          const ahead = Number(
-            (
-              await exec('git', ['rev-list', '--count', `${workspace.base_ref}..HEAD`], {
-                cwd,
-                windowsHide: true,
-              })
-            ).stdout.trim(),
-          );
-          if (dirty || ahead) throw new Error('Detached worker worktree has local work');
-          await exec('git', ['reset', '--hard', workspace.base_ref], { cwd, windowsHide: true });
-          const existing = (
-            await exec('git', ['branch', '--list', branch], { cwd, windowsHide: true })
-          ).stdout.trim();
-          await exec('git', existing ? ['switch', branch] : ['switch', '-c', branch], {
-            cwd,
-            windowsHide: true,
-          });
-        } else if (current !== branch) throw new Error('Worker worktree has a different branch');
-        const dirty = (
-          await exec('git', ['status', '--porcelain'], { cwd, windowsHide: true })
-        ).stdout.trim();
-        if (!dirty) {
+        const repoReason = `Worker could not get ${workspace.repository}. Check Git access on this PC and the project's repository setting.`;
+        const accessGit = async (...args) => {
           try {
-            await exec('git', ['merge', '--ff-only', workspace.base_ref], {
-              cwd,
-              windowsHide: true,
-            });
+            return await git(cwd, ...args);
           } catch {
-            /* Preserve agent commits if the branch has diverged. */
+            throw new RepositoryError(repoReason);
           }
+        };
+        try {
+          const current = await git(cwd, 'branch', '--show-current');
+          if (!current) {
+            const dirty = await git(cwd, 'status', '--porcelain');
+            const ahead = Number(
+              await git(cwd, 'rev-list', '--count', `${workspace.base_ref}..HEAD`),
+            );
+            if (dirty || ahead)
+              throw new RepositoryError('Detached worker worktree has local work');
+            await git(cwd, 'reset', '--hard', workspace.base_ref);
+            const existing = await git(cwd, 'branch', '--list', branch);
+            if (!existing) {
+              const remote = await accessGit(
+                'ls-remote',
+                '--heads',
+                'origin',
+                `refs/heads/${branch}`,
+              );
+              if (remote) await accessGit('fetch', 'origin', branch);
+              await git(
+                cwd,
+                'switch',
+                '--no-track',
+                '-c',
+                branch,
+                remote ? `origin/${branch}` : workspace.base_ref,
+              );
+            } else await git(cwd, 'switch', branch);
+          } else if (current !== branch)
+            throw new RepositoryError('Worker worktree has a different branch');
+          const dirty = await git(cwd, 'status', '--porcelain');
+          if (!dirty) {
+            try {
+              await git(cwd, 'merge', '--ff-only', workspace.base_ref);
+            } catch (error) {
+              if (/timed out/i.test(error.message)) throw error;
+              /* Preserve agent commits if the branch has diverged. */
+            }
+          }
+          return cwd;
+        } catch (error) {
+          if (error instanceof RepositoryError && error.message === repoReason) throw error;
+          const open = /already used by worktree|already checked out at/i.test(
+            error.gitStderr || '',
+          );
+          throw new RepositoryError(
+            open
+              ? `Worker branch ${branch} in ${workspace.repository} is already open in another folder. Resolve that Git worktree before retrying.`
+              : `Worker branch ${branch} in ${workspace.repository} could not be prepared. Check its Git worktree before retrying.`,
+          );
         }
-        return cwd;
       },
       start({ agentConfig, cwd, onUpdate, permissionPolicy }) {
         return startAgent(agentConfig, cwd, onUpdate, permissionPolicy);
