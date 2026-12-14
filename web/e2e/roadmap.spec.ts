@@ -1450,7 +1450,11 @@ async function realJourney(page: Page, agent: McpAgent) {
   expect((await ids()).slice(-3)).toEqual([c, a, b]);
   const item = await api.get(`/api/items/${c}`);
   expect(((await item.json()) as { item: { status: string } }).item.status).toBe('inbox');
-  await expect(rowOf(page, c)).toContainText('Committed · Planning not started');
+  const promotedHeadline = rowOf(page, c).locator('[data-epic-headline][data-size="row"]');
+  await expect(promotedHeadline.locator('.epic-headline-verdict')).toHaveText('Not started');
+  await expect(promotedHeadline.locator('[data-epic-sentence]')).toHaveText(
+    'This is only an idea so far.',
+  );
 
   // stale-refusal: another owner tab moves A first; the page's next move is refused, then retried.
   const r2 = await read();
