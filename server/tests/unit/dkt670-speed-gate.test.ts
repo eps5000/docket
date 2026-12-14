@@ -4,7 +4,10 @@
  * gate itself runs in tests/perf/scale.test.ts.
  */
 import { describe, expect, it } from 'vitest';
-import { COLD_WORK_FIRST_MS, judgeSpeed, type SpeedSample } from '../perf/speed-gate.js';
+import { judgeSpeed, type SpeedSample } from '../perf/speed-gate.js';
+
+/** The first-read limit when the samples below were recorded. The live one moves with Docket. */
+const RECORDED_LIMIT_MS = 350;
 
 /** Pair each calibration pass with the read timed after it, both in ms. */
 function samples(calibration: string, reads: string): SpeedSample[] {
@@ -54,7 +57,52 @@ const SLOWER_DOCKET: Record<string, SpeedSample[]> = {
   ),
 };
 
-const judge = (list: readonly SpeedSample[]) => judgeSpeed('Work', list, COLD_WORK_FIRST_MS);
+/**
+ * After Work stopped reading its tickets twice, with the limits chosen then
+ * (runs 49293603115 and 49295748797).
+ */
+const LATER_LIMITS = { first: 290, postWrite: 280 };
+
+/**
+ * The highest of 34 ordinary runs, on an AMD 9V45: about 20% above others on
+ * that processor with the same calibration, in all four reads.
+ */
+const ODD_MACHINE: [string, number, SpeedSample[]][] = [
+  [
+    'Board, first read',
+    LATER_LIMITS.first,
+    samples('193 184 182 198 183 189 188 177 179 171', '337 224 220 217 213 221 215 214 208 204'),
+  ],
+  [
+    'Board, after a write',
+    LATER_LIMITS.postWrite,
+    samples('193 184 182 198 183 189 188 177 179 171', '234 213 195 208 257 230 198 204 197 203'),
+  ],
+  [
+    'List, first read',
+    LATER_LIMITS.first,
+    samples('215 194 190 186 199 218 173 178 186 173', '254 214 253 206 221 246 224 226 266 203'),
+  ],
+  [
+    'List, after a write',
+    LATER_LIMITS.postWrite,
+    samples('215 194 190 186 199 218 173 178 186 173', '214 194 216 209 194 195 205 201 204 196'),
+  ],
+];
+
+/** Docket made 30% slower: List first reads on two other processors. */
+const LATER_SLOWER_DOCKET: Record<string, SpeedSample[]> = {
+  'AMD 7763': samples(
+    '245 254 244 242 258 243 230 226 229 233',
+    '365 320 329 309 322 375 295 287 295 287',
+  ),
+  'Intel 6975P-C': samples(
+    '160 163 161 159 161 160 154 151 151 154',
+    '253 201 207 203 199 198 205 197 197 204',
+  ),
+};
+
+const judge = (list: readonly SpeedSample[]) => judgeSpeed('Work', list, RECORDED_LIMIT_MS);
 
 describe('the Work speed gate (DKT-670)', () => {
   it.each(Object.entries(ORDINARY))('passes on an ordinary runner: %s', (_, list) => {
@@ -84,6 +132,20 @@ describe('the Work speed gate (DKT-670)', () => {
     (_, list) => {
       expect(judge(list)).toMatchObject({ ok: false });
       expect(judge(list.slice(0, 5)), 'before any extra samples').toMatchObject({ ok: false });
+    },
+  );
+
+  it.each(ODD_MACHINE)(
+    'passes on the odd machine the calibration does not see: %s',
+    (_, limit, list) => {
+      expect(judgeSpeed('Work', list, limit)).toMatchObject({ ok: true });
+    },
+  );
+
+  it.each(Object.entries(LATER_SLOWER_DOCKET))(
+    'fails when the faster Docket is slower by 30 percent: %s',
+    (_, list) => {
+      expect(judgeSpeed('Work', list, LATER_LIMITS.first)).toMatchObject({ ok: false });
     },
   );
 
