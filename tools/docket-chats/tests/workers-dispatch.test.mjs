@@ -50,6 +50,8 @@ async function harness(t, options = {}) {
   const goneIds = new Set();
   let loseClaimResponse = false;
   let failParkReport = false;
+  let rejectNextParkReport = null;
+  let parkReportGate = null;
   let failBrief = false;
   let failNextMessageRead = false;
   let failNextMessageAck = false;
@@ -200,6 +202,11 @@ async function harness(t, options = {}) {
       return reply({ session: { id: 'ws_test' } });
     }
     if (path.endsWith('/state') || path.endsWith('/end')) {
+      if (path.endsWith('/state') && body.state === 'parked' && parkReportGate) {
+        const gate = parkReportGate;
+        parkReportGate = null;
+        await gate;
+      }
       if (path.endsWith('/end') && endGate) {
         const gate = endGate;
         endGate = null;
@@ -209,6 +216,11 @@ async function harness(t, options = {}) {
       if (path.endsWith('/state') && body.state === 'parked' && failParkReport) {
         failParkReport = false;
         return new Response('{}', { status: 503 });
+      }
+      if (path.endsWith('/state') && body.state === 'parked' && rejectNextParkReport) {
+        const status = rejectNextParkReport;
+        rejectNextParkReport = null;
+        return new Response('{}', { status });
       }
       if (path.endsWith('/end') && failEnd) return new Response('{}', { status: 503 });
       if (leaseExpired) return new Response('{}', { status: 409 });
@@ -409,6 +421,14 @@ async function harness(t, options = {}) {
     },
     failParkReport: () => {
       failParkReport = true;
+    },
+    rejectNextParkReport: (status) => {
+      rejectNextParkReport = status;
+    },
+    pauseNextParkReport() {
+      let release;
+      parkReportGate = new Promise((resolve) => (release = resolve));
+      return () => release();
     },
     failBrief: () => {
       failBrief = true;
@@ -1309,6 +1329,103 @@ test('failed parked report replays its exact body and key after restart before a
   await h.loop.heartbeat();
   await h.loop.waitForTurns();
   assert.equal(h.machineCalls.filter((call) => call.method === 'start').length, 2);
+  const prompts = (await readFile(h.events, 'utf8')).trim().split('\n').map(JSON.parse);
+  assert.equal(
+    prompts.filter((event) =>
+      JSON.stringify(event.prompt || []).includes('Wake after parked report'),
+    ).length,
+    1,
+  );
+});
+
+test('parked report intent is durable before the request and clears after acceptance', async (t) => {
+  const h = await harness(t);
+  await h.loop.dispatchOnce();
+  h.setRunState('parked');
+  const release = h.pauseNextParkReport();
+  const beat = h.loop.heartbeat();
+  await waitFor(
+    () => h.calls.some((call) => call.path.endsWith('/state') && call.body?.state === 'parked'),
+    'parked report request',
+  );
+  const requestBody = h.calls.find(
+    (call) => call.path.endsWith('/state') && call.body?.state === 'parked',
+  ).body;
+  const saved = JSON.parse(await readFile(join(h.root, 'workers', 'state.json'), 'utf8'));
+  assert.deepEqual(saved.claims[0].pendingParkReport, requestBody);
+  release();
+  await beat;
+  const accepted = JSON.parse(await readFile(join(h.root, 'workers', 'state.json'), 'utf8'));
+  assert.equal(accepted.claims[0].pendingParkReport, null);
+});
+
+test('failed parked report retries on the next heartbeat with the same key', async (t) => {
+  const h = await harness(t);
+  await h.loop.dispatchOnce();
+  h.setRunState('parked');
+  h.failParkReport();
+  await h.loop.heartbeat();
+  const first = h.calls.find(
+    (call) => call.path.endsWith('/state') && call.body?.state === 'parked',
+  ).body;
+  await h.loop.heartbeat();
+  const reports = h.calls.filter(
+    (call) => call.path.endsWith('/state') && call.body?.state === 'parked',
+  );
+  assert.equal(reports.length, 2);
+  assert.deepEqual(reports[1].body, first);
+  await h.loop.heartbeat();
+  assert.equal(
+    h.calls.filter((call) => call.path.endsWith('/state') && call.body?.state === 'parked').length,
+    2,
+  );
+});
+
+test('a final parked-report refusal is not retried', async (t) => {
+  const h = await harness(t);
+  await h.loop.dispatchOnce();
+  h.setRunState('parked');
+  h.rejectNextParkReport(400);
+  await h.loop.heartbeat();
+  await h.loop.heartbeat();
+  const reports = h.calls.filter(
+    (call) => call.path.endsWith('/state') && call.body?.state === 'parked',
+  );
+  assert.equal(reports.length, 1);
+});
+
+test('wake retries do not send another accepted parked report', async (t) => {
+  const h = await harness(t);
+  await h.loop.dispatchOnce();
+  h.setRunState('parked');
+  await h.loop.heartbeat();
+  h.setResumeHeartbeatState('parked');
+  h.wake();
+  await h.loop.heartbeat();
+  h.advance(61_000);
+  await h.loop.heartbeat();
+  assert.equal(
+    h.calls.filter((call) => call.path.endsWith('/state') && call.body?.state === 'parked').length,
+    1,
+  );
+});
+
+test('owner stop replays a failed parked report with its first key', async (t) => {
+  const h = await harness(t);
+  await h.loop.dispatchOnce();
+  h.failParkReport();
+  h.stop();
+  await assert.rejects(h.loop.heartbeat(), /503/);
+  const first = h.calls.find(
+    (call) => call.path.endsWith('/state') && call.body?.state === 'parked',
+  ).body;
+  h.setRunState('parked');
+  await h.loop.heartbeat();
+  const reports = h.calls.filter(
+    (call) => call.path.endsWith('/state') && call.body?.state === 'parked',
+  );
+  assert.equal(reports.length, 2);
+  assert.deepEqual(reports[1].body, first);
 });
 
 for (const resumedState of ['open', 'finished']) {
