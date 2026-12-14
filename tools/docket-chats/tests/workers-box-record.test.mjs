@@ -1,13 +1,18 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { mkdtemp, open, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { newBoxRecord } from '../lib/workers/box-state.mjs';
+import { decideBox, newBoxRecord } from '../lib/workers/box-state.mjs';
 import { boxRecordPath, openBoxStore, readBoxRecord } from '../lib/workers/box-record.mjs';
 
 const NOW = Date.parse('2026-12-14T08:00:00Z');
+const within = (promise) =>
+  Promise.race([
+    promise,
+    new Promise((_, reject) => setTimeout(() => reject(new Error('timed out')), 2000)),
+  ]);
 const identity = (name, claimAttempt = 7) => ({
   dispatchId: `dp_${name}`,
   claimAttempt,
@@ -160,37 +165,99 @@ test('only one process owns the store and rename works with an open Windows read
   await second.close();
 });
 
-test('concurrent events serialize behind the first saved action and its send', async (t) => {
+test('a slow send does not hold either box or the next event', async (t) => {
   const dir = await folder(t);
-  const id = identity('serial');
+  const a = identity('slow_a');
+  const b = identity('slow_b');
   let release;
   const held = new Promise((done) => {
     release = done;
   });
-  const store = await openBoxStore(dir, { send: async () => held });
-  t.after(() =>
-    store.close().catch((error) => {
-      if (error.code !== 'ENOENT') throw error;
-    }),
+  const sent = [];
+  const store = await openBoxStore(dir, {
+    send: async (box, action) => {
+      sent.push([box.dispatchId, action.kind]);
+      if (box.dispatchId === a.dispatchId) return held;
+    },
+  });
+  await store.start(NOW);
+  await store.begin(a);
+  await store.begin(b);
+  await within(store.advance(a.dispatchId, { type: 'tick' }, NOW));
+  await within(
+    store.advance(
+      a.dispatchId,
+      { type: 'want', want: 'end', by: 'ticket', reason: 'Canceled' },
+      NOW + 1,
+    ),
   );
+  await within(store.advance(b.dispatchId, { type: 'tick' }, NOW + 2));
+  assert.equal((await readBoxRecord(dir, a.dispatchId)).want, 'end');
+  assert.equal((await readBoxRecord(dir, b.dispatchId)).claim, 'sent');
+  assert.deepEqual(sent, [
+    [a.dispatchId, 'claim'],
+    [b.dispatchId, 'claim'],
+  ]);
+  release();
+  await store.close();
+});
+
+test('a send can feed its own answer back through advance', async (t) => {
+  const dir = await folder(t);
+  const id = identity('feedback');
+  let answered;
+  const answerReady = new Promise((done) => {
+    answered = done;
+  });
+  let store;
+  store = await openBoxStore(dir, {
+    send: async (_, action) => {
+      if (action.kind !== 'claim') return;
+      await store.advance(
+        id.dispatchId,
+        { type: 'answer', key: action.key, result: 'done' },
+        NOW + 1,
+      );
+      answered();
+    },
+  });
   await store.start(NOW);
   await store.begin(id);
-  const first = store.advance(id.dispatchId, { type: 'tick' }, NOW);
-  const second = store.advance(
-    id.dispatchId,
-    {
-      type: 'want',
-      want: 'end',
-      by: 'ticket',
-      reason: 'Canceled',
+  await within(store.advance(id.dispatchId, { type: 'tick' }, NOW));
+  await within(answerReady);
+  assert.equal((await readBoxRecord(dir, id.dispatchId)).claim, 'accepted');
+  await store.close();
+});
+
+test('a rejected send is reported and leaves both boxes usable', async (t) => {
+  const dir = await folder(t);
+  const a = identity('reject_a');
+  const b = identity('reject_b');
+  const failures = [];
+  const store = await openBoxStore(dir, {
+    send: async (box) => {
+      if (box.dispatchId === a.dispatchId) throw new Error('offline');
     },
-    NOW + 1,
+    reportSendFailure: async (problem) => failures.push(problem),
+  });
+  await store.start(NOW);
+  await store.begin(a);
+  await store.begin(b);
+  const first = await within(store.advance(a.dispatchId, { type: 'tick' }, NOW));
+  await within(store.advance(b.dispatchId, { type: 'tick' }, NOW + 1));
+  await within(
+    store.advance(
+      a.dispatchId,
+      { type: 'want', want: 'end', by: 'ticket', reason: 'Canceled' },
+      NOW + 2,
+    ),
   );
-  await new Promise((done) => setTimeout(done, 20));
-  assert.equal((await readBoxRecord(dir, id.dispatchId)).want, 'run');
-  release();
-  await Promise.all([first, second]);
-  assert.equal((await readBoxRecord(dir, id.dispatchId)).want, 'end');
+  await new Promise((done) => setImmediate(done));
+  assert.equal(failures.length, 1);
+  assert.equal(failures[0].box.dispatchId, a.dispatchId);
+  assert.equal(failures[0].key, first.action.key);
+  assert.equal((await readBoxRecord(dir, b.dispatchId)).claim, 'sent');
+  await store.close();
 });
 
 test('an error after rename sends nothing and requires a fresh store before another event', async (t) => {
@@ -322,4 +389,139 @@ test('accepted requeue permits only a higher attempt carrying every given-up cre
     store.begin({ ...identity('requeue', 9), givenUpCreates: [id.boxName] }),
     /requeue/i,
   );
+});
+
+test('legacy lock leftovers cannot shut the store, including an empty lock and a reused pid', async (t) => {
+  for (const contents of ['', JSON.stringify({ pid: process.pid, nonce: 'old-boot' })]) {
+    const dir = await folder(t);
+    await writeFile(join(dir, '.box-writer.lock'), contents);
+    await writeFile(join(dir, '.box-writer.lock.reclaim'), 'orphan');
+    const store = await within(openBoxStore(dir, { send: async () => {} }));
+    await store.start(NOW);
+    await store.close();
+  }
+});
+
+test('a killed real owner releases its lock, and two starters racing after a stale lock yield one winner', async (t) => {
+  const dir = await folder(t);
+  const module = JSON.stringify(new URL('../lib/workers/box-record.mjs', import.meta.url).href);
+  const owner = spawn(process.execPath, [
+    '--input-type=module',
+    '-e',
+    `
+    import { openBoxStore } from ${module};
+    await openBoxStore(process.argv[1], { send: async () => {} });
+    console.log('ready'); setInterval(() => {}, 1000);
+  `,
+    dir,
+  ]);
+  await within(
+    new Promise((done, reject) => {
+      owner.stdout.once('data', done);
+      owner.once('error', reject);
+    }),
+  );
+  owner.kill('SIGKILL');
+  await new Promise((done) => owner.once('exit', done));
+  const reopened = await within(openBoxStore(dir, { send: async () => {} }));
+  await reopened.start(NOW);
+  await reopened.close();
+  await writeFile(join(dir, '.box-writer.lock'), '');
+  await writeFile(join(dir, '.box-writer.lock.reclaim'), 'orphan');
+  const contender = `
+    import { openBoxStore } from ${module};
+    try {
+      const store = await openBoxStore(process.argv[1], { send: async () => {} });
+      console.log('winner'); await new Promise((done) => setTimeout(done, 800)); await store.close();
+    } catch { console.log('blocked'); }
+  `;
+  const run = () =>
+    new Promise((done, reject) => {
+      const child = spawn(process.execPath, ['--input-type=module', '-e', contender, dir]);
+      let output = '';
+      child.stdout.on('data', (chunk) => {
+        output += chunk;
+      });
+      child.once('error', reject);
+      child.once('exit', () => done(output.trim()));
+    });
+  const outcomes = await Promise.all([run(), run()]);
+  assert.deepEqual(outcomes.sort(), ['blocked', 'winner']);
+});
+
+test('a decision fault quarantines only its box and a disk failure releases the lock on close', async (t) => {
+  const dir = await folder(t);
+  const bad = identity('impossible');
+  const good = identity('possible');
+  const seed = await openBoxStore(dir, { send: async () => {} });
+  await seed.start(NOW);
+  await seed.begin(bad);
+  await seed.begin(good);
+  await seed.close();
+  const reported = [];
+  const sent = [];
+  const store = await openBoxStore(dir, {
+    decide: (record, event, now) => {
+      if (record.dispatchId === bad.dispatchId) throw new Error('impossible but well typed');
+      return decideBox(record, event, now);
+    },
+    reportUnusable: async (problem) => reported.push(problem),
+    send: async (box) => sent.push(box.dispatchId),
+  });
+  const problems = await store.start(NOW + 1);
+  assert.equal(problems.length, 1);
+  assert.equal(reported.length, 1);
+  assert.deepEqual(sent, [good.dispatchId]);
+  assert.throws(() => store.read(bad.dispatchId), /unavailable/);
+  await assert.rejects(store.advance(bad.dispatchId, { type: 'tick' }, NOW + 2), /unavailable/);
+  await store.close();
+  const disk = await openBoxStore(dir, {
+    send: async () => {},
+    onStage: () => {
+      const error = new Error('disk failed');
+      error.code = 'EIO';
+      throw error;
+    },
+  });
+  await assert.rejects(disk.start(NOW + 3), /disk failed/);
+  await disk.close();
+  const after = await openBoxStore(dir, { send: async () => {} });
+  await after.close();
+});
+
+test('start checks every file before sending an action', async (t) => {
+  const dir = await folder(t);
+  const choices = ['load_a', 'load_b'].map((name) => identity(name));
+  choices.sort((a, b) =>
+    boxRecordPath(dir, a.dispatchId).localeCompare(boxRecordPath(dir, b.dispatchId)),
+  );
+  const [good, bad] = choices;
+  const seed = await openBoxStore(dir, { send: async () => {} });
+  await seed.start(NOW);
+  await seed.begin(good);
+  await seed.begin(bad);
+  await seed.close();
+  await writeFile(boxRecordPath(dir, bad.dispatchId), '{broken');
+  const reported = [];
+  const store = await openBoxStore(dir, {
+    reportUnusable: async (problem) => reported.push(problem),
+    send: async () => assert.equal(reported.length, 1, 'later file was not checked yet'),
+  });
+  await store.start(NOW + 1);
+  await store.close();
+});
+
+test('start removes only its own orphan temporary files', async (t) => {
+  const dir = await folder(t);
+  const id = identity('tmp');
+  const own = `${boxRecordPath(dir, id.dispatchId)}.123e4567-e89b-12d3-a456-426614174000.tmp`;
+  const other = join(dir, 'owner-notes.tmp');
+  const lookalike = `${boxRecordPath(dir, id.dispatchId)}.not-a-uuid.tmp`;
+  for (const file of [own, other, lookalike]) await writeFile(file, 'keep?');
+  const store = await openBoxStore(dir, { send: async () => {} });
+  await store.start(NOW);
+  await store.close();
+  await assert.rejects(readFile(own), /ENOENT/);
+  assert.equal(await readFile(other, 'utf8'), 'keep?');
+  assert.equal(await readFile(lookalike, 'utf8'), 'keep?');
 });
