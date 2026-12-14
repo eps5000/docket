@@ -15,6 +15,7 @@ import { workerMachinesService } from './worker-machines.js';
 import {
   cloudCapReason,
   cloudMoney,
+  LEFT_ALONE,
   nextBoxReason,
   weekDispatches,
   workerCosts,
@@ -261,11 +262,10 @@ export function planDispatch(state: DispatchState): DispatchPlan {
         capReason ??= cap;
         continue;
       }
-      return { machine: m, resting: null, reason: '' };
+      return { machine: m, reason: '' };
     }
     return {
       machine: null,
-      resting,
       reason:
         capReason ??
         memory ??
@@ -391,7 +391,7 @@ export function planDispatch(state: DispatchState): DispatchPlan {
       let found = choose(p, t.machine_ids, skip);
       if (!found.machine && skip) found = choose(p, t.machine_ids, null);
       chosen = found.machine;
-      if (!chosen) reason = (found.reason === found.resting ? retry?.reason : null) ?? found.reason;
+      if (!chosen) reason = found.reason;
     }
     if (reason) {
       waits.push({ item_id: t.id, project: t.project, epic: t.epic, role: t.role, reason });
@@ -1096,13 +1096,13 @@ const STUCK: Record<string, string> = {
   'Restarted twice; waits for its producer': 'Restarted twice',
   'Producer review: lost worker has no verified workspace': 'The lost worker left no known branch',
 };
-/** Why a requested worker's run ended before it began (DKT-531). */
-const WITHDRAWN: Record<string, string> = {
-  released: "Its producer's run ended",
-  owner_released: 'You withdrew it',
-  canceled: 'It was canceled',
+/** Who or what ended a worker's run. */
+const RUN_ENDED: Record<string, string> = {
+  owner_released: 'You ended its run',
+  canceled: 'Its ticket was canceled',
   finished: 'No longer needed',
-  service_restart: 'Docket restarted first',
+  service_restart: 'Docket restarted',
+  lease_expired: 'Docket heard nothing from it for too long',
 };
 /** A ticket's workers that may hold an undelivered message: two restarts and their failed starts. */
 const RECENT_WORKERS = 6;
@@ -1113,13 +1113,7 @@ const WOKE = 'EXISTS (SELECT 1 FROM chat_wakes c WHERE c.event_cursor = e.seq)';
 /** The owner view shares the planner's wait reasons and exposes hold versions for owner writes. */
 export function readWorkers(db: Db, config: Config, now: string, project?: string) {
   const state = dispatchState(db, config, now);
-  // Without the old failure of a box, a ticket's wait is what it waits for now.
-  const plan = planDispatch({
-    ...state,
-    tickets: state.tickets.map((t) =>
-      t.box_retry ? { ...t, box_retry: { ...t.box_retry, reason: null } } : t,
-    ),
-  });
+  const plan = planDispatch(state);
   const orcaProjects = new Set(
     state.projects.filter((p) => p.started_by === 'orca').map((p) => p.key),
   );
@@ -1206,11 +1200,16 @@ export function readWorkers(db: Db, config: Config, now: string, project?: strin
       last_write_at: lead?.last_signal_at ?? null,
     };
   };
-  // DKT-452: of each ticket and role, the newest worker and the one before it. Only the newest is open.
-  const latest = new Map<string, string[]>();
-  for (const d of week) {
-    const key = openKey(d.item_id, d.role);
-    latest.set(key, [...(latest.get(key) ?? []).slice(1 - RECENT_WORKERS), d.id]);
+  // DKT-452: of each ticket and role, the newest worker and the one before it, whatever their week.
+  const latest = new Map<string, string[]>(week.map((d) => [openKey(d.item_id, d.role), []]));
+  const ofItems = sql
+    .prepare(
+      'SELECT id, item_id, role FROM dispatches WHERE item_id IN (SELECT value FROM json_each(?)) ORDER BY created_at, id',
+    )
+    .all(JSON.stringify([...new Set(week.map((d) => d.item_id))])) as typeof week;
+  for (const d of ofItems) {
+    const ids = latest.get(openKey(d.item_id, d.role));
+    if (ids?.push(d.id) === RECENT_WORKERS + 1) ids.shift();
   }
   const shown = [...latest.values()].flatMap((ids) =>
     ids.slice(-2).map((id) => ({ id, newest: id === ids.at(-1), recent: ids })),
@@ -1218,7 +1217,8 @@ export function readWorkers(db: Db, config: Config, now: string, project?: strin
   const dispatches = sql
     .prepare(
       `SELECT d.id, d.item_id, i.title, d.project_key, CASE WHEN i.type = 'Epic' THEN i.id ELSE i.epic_id END AS epic_id, d.role, ${claimedRunSql('d')} AS run_id, d.machine_id, d.agent, d.model, d.state, d.reason, d.requested_by, d.end_reason, d.end_outcome,
-        r.parked_reason, r.state = 'parked' AND EXISTS (SELECT 1 FROM events e
+        CASE WHEN d.state = 'parked' THEN r.parked_reason ELSE substr(r.error, 1, 300) END AS quote,
+        r.end_reason AS run_end_reason, r.state = 'parked' AND EXISTS (SELECT 1 FROM events e
           WHERE e.item_id = d.item_id AND e.type = 'run.resume_ready' AND e.at >= coalesce(r.parked_at, r.updated_at)
             AND json_extract(e.data, '$.run_id') = r.id) AS resume_ready,
         CASE WHEN NOT x.value ->> '$.newest' THEN NULL
@@ -1226,15 +1226,12 @@ export function readWorkers(db: Db, config: Config, now: string, project?: strin
             SELECT ${WOKE} FROM events e WHERE e.item_id = d.item_id AND e.type = 'worker.updated'
               AND json_extract(e.data, '$.wake_reason') = 'worker_stalled'
               AND json_extract(e.data, '$.dispatch.id') = d.id ORDER BY e.seq DESC LIMIT 1), 0)
-          WHEN d.requested_by = 'producer' THEN CASE
-            WHEN d.state IN ('ended', 'lost') AND i.status NOT IN ('done', 'canceled') THEN (
-              SELECT ${WOKE} FROM events e WHERE e.item_id = d.item_id AND e.type = 'run.ended'
-                AND json_extract(e.data, '$.run_id') = d.run_id
-                AND json_extract(e.data, '$.evidence') IS NOT NULL ORDER BY e.seq DESC LIMIT 1) END
-          WHEN d.state IN ('ended', 'lost') AND i.status IN ('ready', 'progress', 'review')
-            AND NOT EXISTS (SELECT 1 FROM runs o WHERE o.item_id = d.item_id AND o.is_lead = 1
-              AND o.state IN ('open', 'needs_input', 'parked'))
-          THEN (SELECT ${WOKE} FROM events e
+          WHEN d.state NOT IN ('ended', 'lost') OR NOT (${LEFT_ALONE}) THEN NULL
+          WHEN d.requested_by = 'producer' THEN (
+            SELECT ${WOKE} FROM events e WHERE e.item_id = d.item_id AND e.type = 'run.ended'
+              AND json_extract(e.data, '$.run_id') = d.run_id
+              AND json_extract(e.data, '$.evidence') IS NOT NULL ORDER BY e.seq DESC LIMIT 1)
+          ELSE (SELECT ${WOKE} FROM events e
             WHERE e.item_id = d.item_id AND e.type = 'run.wait_flagged'
               AND json_extract(e.data, '$.dispatch_id') = d.id ORDER BY e.seq DESC LIMIT 1) END AS producer_told,
         o.created_at AS owner_at, o.dispatch_id AS owner_dispatch, o.state AS owner_state, m.id AS message_id, o.id AS owner_id,
@@ -1268,7 +1265,8 @@ export function readWorkers(db: Db, config: Config, now: string, project?: strin
     requested_by: string;
     end_reason: string | null;
     end_outcome: string | null;
-    parked_reason: string | null;
+    quote: string | null;
+    run_end_reason: string | null;
     resume_ready: number | null;
     producer_told: number | null;
     owner_at: string;
@@ -1326,51 +1324,92 @@ export function readWorkers(db: Db, config: Config, now: string, project?: strin
   const heldEpics = new Set(state.epics.filter((e) => e.held).map((e) => e.id));
   type Dispatch = (typeof dispatches)[number];
   const holdOf = (d: Dispatch) =>
-    projectOf.get(d.project_key)?.held
-      ? 'Project held'
-      : heldEpics.has(d.epic_id ?? '')
-        ? 'Epic held'
-        : null;
+    projectOf.get(d.project_key)?.paused
+      ? 'Project paused'
+      : projectOf.get(d.project_key)?.held
+        ? 'Project held'
+        : heldEpics.has(d.epic_id ?? '')
+          ? 'Epic held'
+          : null;
+  /** A reason, and the part of it that the runner wrote: the page never shows that part raw. */
+  type Reason = { reason: string; failure?: string };
+  const boxWaits = new Map(
+    [...providers.values()].flatMap((box) => {
+      const reason = box && providerWait(box);
+      return reason ? [[reason, { reason, failure: box.message ?? undefined }] as const] : [];
+    }),
+  );
   /**
    * What a queued dispatch waits for now, in the order in which the runner's queue checks.
-   * Behind a wait for the machine follows why its last start failed, unless the wait says so.
+   * Behind a wait for the machine follows why its last start failed.
    */
-  const queueReason = (d: Dispatch): string => {
-    if (orcaProjects.has(d.project_key)) return 'Orca starts workers for this project';
+  const queueReason = (d: Dispatch): Reason => {
+    if (orcaProjects.has(d.project_key)) return { reason: 'Orca starts workers for this project' };
     if (d.requested_by === 'docket' && d.role === 'implementer' && !titles.has(d.item_id))
-      return STALE_QUEUE_REASON;
+      return { reason: STALE_QUEUE_REASON };
     const cap = d.machine_id ? cloudCapReason(db, now, d.machine_id, d.id, state.cloud) : null;
     const limit = holdOf(d) ?? cap;
-    if (limit) return limit;
+    if (limit) return { reason: limit };
     const box = providers.get(d.machine_id ?? '');
     const wait =
       box && (providerWait(box) ?? (providerFull(box) ? 'Waiting for a free slot' : null));
     const on = state.machines.find((m) => m.id === d.machine_id)?.name ?? 'a machine';
     const waits = wait ?? (runnerOn ? `Queued for ${on}` : 'Runner not connected');
+    // Why its provider rests is the newer failure.
+    const resting = boxWaits.get(waits);
+    if (resting) return resting;
     const failure = d.box_failures ? d.reason.replace(/^Takeover on [^:]+: /, '') : '';
-    return !failure || START_PLAIN.includes(failure) || waits.includes(failure)
-      ? waits
-      : `${waits}; last start failed: ${failure}`;
+    return !failure || START_PLAIN.includes(failure)
+      ? { reason: waits }
+      : { reason: `${waits}; last start failed: ${failure}`, failure };
   };
   const wakeFailed = (d: Dispatch) =>
     d.state === 'parked' &&
     ![...PARKED_PLAIN, 'Wake retry pending', 'Stopped by owner'].includes(d.reason);
-  const parkReason = (d: Dispatch): string => {
+  const parkReason = (d: Dispatch): Reason & { quote?: string | null } => {
     // Only the runner can wake it.
     const off = runnerOn ? null : 'waits for the runner';
     const again = d.reason === 'Wake retry pending';
     if (!again && !PARKED_PLAIN.includes(d.reason))
-      return off && wakeFailed(d) ? `${off}; last wake failed: ${d.reason}` : d.reason;
-    if (!again && !d.resume_ready) return d.parked_reason ?? d.reason;
-    const held =
-      holdOf(d) ?? (projectOf.get(d.project_key)?.paused ? 'Project paused' : null) ?? off;
+      return {
+        reason: off && wakeFailed(d) ? `${off}; last wake failed: ${d.reason}` : d.reason,
+        failure: d.reason,
+      };
+    if (!again && !d.resume_ready)
+      return { reason: 'Run parked', failure: 'Run parked', quote: d.quote };
+    const held = holdOf(d) ?? off;
     const next = again ? 'Docket tries to wake it again' : 'Docket wakes it next';
-    return `Ready to go on, ${held?.replace(/^(Project|Epic)/, (word) => word.toLowerCase()) ?? next}`;
+    return {
+      reason: `Ready to go on, ${held?.replace(/^(Project|Epic)/, (word) => word.toLowerCase()) ?? next}`,
+    };
   };
-  const endReason = (d: Dispatch) =>
-    d.requested_by === 'producer' && d.reason.startsWith('Run ended: ')
-      ? (WITHDRAWN[d.end_reason ?? ''] ?? 'Its run ended first')
-      : d.end_reason;
+  const endReason = (d: Dispatch): Reason & { quote?: string | null; end_outcome?: string } => {
+    // DKT-531: a requested worker whose run ended before it began.
+    if (d.requested_by === 'producer' && d.reason.startsWith('Run ended: '))
+      return {
+        reason:
+          d.end_reason === 'released'
+            ? "Its producer's run ended"
+            : (RUN_ENDED[d.end_reason ?? ''] ?? 'Its run ended first'),
+      };
+    if (d.end_reason === 'Run interrupted')
+      return {
+        reason: RUN_ENDED[d.run_end_reason ?? ''] ?? 'Its claim was released',
+        end_outcome: 'interrupted',
+      };
+    const reason = d.end_reason ?? d.reason;
+    if (reason.startsWith('Run interrupted;'))
+      return { reason, failure: reason, end_outcome: 'interrupted' };
+    return { reason, failure: reason, quote: d.end_outcome === 'failed' ? d.quote : null };
+  };
+  const reasonOf = (d: Dispatch) =>
+    d.state === 'queued'
+      ? queueReason(d)
+      : d.state === 'parked'
+        ? parkReason(d)
+        : ['ended', 'lost'].includes(d.state)
+          ? endReason(d)
+          : { reason: d.reason, failure: d.state === 'waiting' ? d.reason : undefined };
   const groups = epics
     .filter((e) => !project || e.project_key === project)
     .map((e) => ({
@@ -1428,12 +1467,6 @@ export function readWorkers(db: Db, config: Config, now: string, project?: strin
       agent: d.agent,
       model: d.model,
       state: d.state,
-      reason:
-        d.state === 'queued'
-          ? queueReason(d)
-          : d.state === 'parked'
-            ? parkReason(d)
-            : ((['ended', 'lost'].includes(d.state) ? endReason(d) : null) ?? d.reason),
       wake_failed: runnerOn && wakeFailed(d),
       producer_told: d.producer_told === null ? null : !!d.producer_told,
       owner_message:
@@ -1442,6 +1475,7 @@ export function readWorkers(db: Db, config: Config, now: string, project?: strin
           : null,
       ended_at: d.ended_at,
       end_outcome: d.end_outcome,
+      ...reasonOf(d),
       last_message: d.message_from && {
         from: d.message_from,
         state: d.message_state,
@@ -1471,14 +1505,27 @@ export function readWorkers(db: Db, config: Config, now: string, project?: strin
       project: d.project_key,
       epic: d.epic_id,
       role: d.role,
-      reason: queueReason(d),
+      ...queueReason(d),
     }));
-  // The newest worker of a ticket is its last one here.
-  const told = new Map(dispatches.map((d) => [openKey(d.item_id, d.role), d.producer_told]));
-  const waitReason = (w: DispatchPlan['waits'][number]) =>
+  // Of the worker that the flag names, also when a later one was withdrawn.
+  const told = new Map(
+    sql
+      .prepare(
+        `SELECT x.value, (SELECT ${WOKE} FROM events e WHERE e.item_id = x.value AND e.type = 'run.wait_flagged'
+          AND json_extract(e.data, '$.dispatch_id') IS NOT NULL ORDER BY e.seq DESC LIMIT 1) FROM json_each(?) x`,
+      )
+      .raw()
+      .all(JSON.stringify(plan.waits.filter((w) => STUCK[w.reason]).map((w) => w.item_id))) as [
+      string,
+      number | null,
+    ][],
+  );
+  const waitReason = (w: DispatchPlan['waits'][number]): Reason =>
     STUCK[w.reason]
-      ? `${STUCK[w.reason]}; ${told.get(openKey(w.item_id, w.role)) === 0 ? 'needs you' : 'waits for its producer'}`
-      : w.reason;
+      ? {
+          reason: `${STUCK[w.reason]}; ${told.get(w.item_id) === 0 ? 'needs you' : 'waits for its producer'}`,
+        }
+      : (boxWaits.get(w.reason) ?? { reason: w.reason });
   const providerCosts = state.cloud?.providers ?? [];
   const github = state.facts.find(
     (f) => f.kind === 'github' && validLimit(f, now) && (f.remaining ?? 500) < 500,
@@ -1492,7 +1539,7 @@ export function readWorkers(db: Db, config: Config, now: string, project?: strin
         .filter((w) => !project || w.project === project)
         .map((w) => ({
           ...w,
-          reason: waitReason(w),
+          ...waitReason(w),
           title: titles.get(w.item_id),
           ...(github && w.reason.startsWith("Starts wait for GitHub's limit")
             ? { until: github.reset_at }

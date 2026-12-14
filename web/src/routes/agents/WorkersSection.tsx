@@ -31,6 +31,7 @@ import {
   limitsOf,
   machineOf,
   money,
+  notesOf,
   roleName,
   signOf,
   stateOf,
@@ -43,6 +44,7 @@ import {
   type Wait,
   type Workers,
 } from './workersModel';
+import { worded } from './workerReasons';
 import './workers.css';
 
 const LIMIT = 20;
@@ -273,7 +275,7 @@ function Running({ data, now, onMessage }: RunningProps) {
 }
 
 function MachineCard({ machine, data, now }: { machine: Machine; data: Workers; now: number }) {
-  const { kind, state, slots, facts } = machineOf(machine, data, now);
+  const { kind, state, slots, facts, detail } = machineOf(machine, data, now);
   return (
     <div className="card wk-machine" data-machine={machine.id}>
       <h4>
@@ -290,6 +292,7 @@ function MachineCard({ machine, data, now }: { machine: Machine; data: Workers; 
         </div>
       )}
       <div className="src">{facts}</div>
+      <Details text={detail} of={machine.name} />
     </div>
   );
 }
@@ -305,6 +308,19 @@ function Long({ text }: { text: string }) {
         {open ? 'Show less' : 'Show all of it'}
       </button>
     </>
+  );
+}
+
+/** A raw text that Docket has no plain words for. */
+function Details({ text, of }: { text: string | null | undefined; of: string }) {
+  if (!text) return null;
+  return (
+    <details className="src">
+      <summary>
+        Details<span className="sr"> of {of}</span>
+      </summary>
+      {text}
+    </details>
   );
 }
 
@@ -335,6 +351,7 @@ function MachineCell({ row, context, none }: { row: Row; context: Context; none:
 
 function StateCell({ row, context }: { row: Row; context: Context }) {
   const { text, dot } = stateOf(row, context.now, context.runnerOff);
+  const { quote, detail } = notesOf(row);
   return (
     <td>
       <span className={`wk-state ${dot}`}>
@@ -342,6 +359,12 @@ function StateCell({ row, context }: { row: Row; context: Context }) {
           <Long text={text} />
         </span>
       </span>
+      {quote && (
+        <div>
+          <Long text={quote} />
+        </div>
+      )}
+      <Details text={detail} of={row.item_id} />
       {row.elapsed_ms !== null && <div className="src">{duration(row.elapsed_ms)}</div>}
     </td>
   );
@@ -526,7 +549,10 @@ function WaitingList({ waiting, runnerOff }: { waiting: Wait[]; runnerOff: boole
                 {wait.title}
                 {wait.role !== 'implementer' && ` · ${roleName(wait.role)}`}
               </span>
-              <span className="src">{waitText(wait, runnerOff)}</span>
+              <div className="src">
+                {waitText(wait, runnerOff)}
+                <Details text={worded(wait).detail} of={wait.item_id} />
+              </div>
             </li>
           ))}
         </ul>

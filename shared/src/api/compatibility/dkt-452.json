@@ -1,5 +1,5 @@
 {
   "version": 1,
-  "compatible_reason": "DKT-452 adds optional fields to the Workers response: ticket titles, the producer's chat, the state of the last message to a worker, how a dispatch ended, an unreadable workspace, a failed wake, whether the producer was told, the owner's undelivered message, a machine's weekly cap wait, when a limit ends, and the projects that Docket starts workers for. Older clients ignore them, and a newer client shows the row without them. No request changes.",
+  "compatible_reason": "DKT-452 adds optional fields to the Workers response: ticket titles, the producer's chat, the state of the last message to a worker, how a dispatch ended, an unreadable workspace, a failed wake, whether the producer was told, the owner's undelivered message, a machine's weekly cap wait, when a limit ends, which part of a reason the runner wrote, the agent's own reason, and the projects that Docket starts workers for. Older clients ignore them, and a newer client shows the row without them. No request changes.",
   "sources": ["api/workers.ts"]
 }

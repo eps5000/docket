@@ -115,12 +115,16 @@ export function cloudMoney(db: Db, now: string): CloudMoney {
   };
 }
 
+/** "Namespace", as its machine is called. */
+export const providerName = ({ provider }: { provider: string }) =>
+  provider.charAt(0).toUpperCase() + provider.slice(1);
+
 export function nextBoxReason(money: CloudMoney, machineId: string, spent?: number): string | null {
   const machine = money.machines.find((row) => row.id === machineId);
   if (!machine) return null;
   const provider = money.providers.find((row) => row.provider === machine.provider);
   if (!provider || provider.cap === null) return null;
-  if (machine.price === null) return `Set an hourly price for ${provider.provider}`;
+  if (machine.price === null) return `Set an hourly price for ${providerName(provider)}`;
   if ((spent ?? provider.spent) + machine.price > provider.cap + 1e-9)
     return `Weekly cloud cap reached ($${provider.cap.toFixed(2)})`;
   return null;
@@ -141,7 +145,7 @@ export function cloudCapReason(
     const provider = money.providers.find((row) => row.provider === machine.provider);
     if (!provider || provider.cap === null) return null;
     return money.missingPrice.includes(claiming)
-      ? `Set an hourly price for ${provider.provider}`
+      ? `Set an hourly price for ${providerName(provider)}`
       : `Weekly cloud cap reached ($${provider.cap.toFixed(2)})`;
   }
   return nextBoxReason(money, machineId);
@@ -273,7 +277,15 @@ function reported(usageJson: string | null): { tokens: number | null; cost: numb
 const savedPathSql = `CASE WHEN json_valid(r.workspace) THEN CASE json_type(r.workspace,'$.path')
     WHEN 'text' THEN json_extract(r.workspace,'$.path') END END`;
 
-/** Every dispatch that is open, or that was created, ended or had a box this week; oldest first. */
+/** Nobody works on the ticket `i` of the ended dispatch `d`, and nobody closed it. */
+export const LEFT_ALONE = `CASE WHEN d.requested_by = 'producer' THEN i.status NOT IN ('done', 'canceled')
+  ELSE i.status IN ('ready', 'progress', 'review') AND NOT EXISTS (SELECT 1 FROM runs o
+    WHERE o.item_id = d.item_id AND o.is_lead = 1 AND o.state IN ('open', 'needs_input', 'parked')) END`;
+
+/**
+ * Every dispatch that is open, or that was created, ended or had a box this week; oldest first.
+ * DKT-452: a ticket's last worker that was lost or failed stays, whatever its week, until somebody acts.
+ */
 export function weekDispatches(db: Db, start: string): WeekDispatch[] {
   return db.sqlite
     .prepare(
@@ -289,6 +301,8 @@ export function weekDispatches(db: Db, start: string): WeekDispatch[] {
     WHERE d.created_at >= ? OR d.ended_at >= ? OR d.state NOT IN ('ended','lost')
        OR EXISTS (SELECT 1 FROM worker_boxes b WHERE b.dispatch_id=d.id
                   AND (b.ended_at IS NULL OR b.ended_at >= ?))
+       OR ((d.state='lost' OR d.end_outcome='failed') AND i.archived_at IS NULL AND ${LEFT_ALONE}
+         AND d.id IN (SELECT id FROM (SELECT id,max(created_at||id) FROM dispatches GROUP BY item_id,role)))
     ORDER BY d.created_at,d.id`,
     )
     .all(start, start, start) as WeekDispatch[];

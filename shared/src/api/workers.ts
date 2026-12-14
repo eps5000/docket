@@ -176,6 +176,10 @@ export const workersRoutes = {
                 model: z.string().nullable(),
                 state: z.string(),
                 reason: z.string().nullable(),
+                /** The part of `reason` that the runner wrote: evidence, not a sentence of Docket. */
+                failure: z.string().optional(),
+                /** Why it parked or failed, in its agent's own words. */
+                quote: z.string().nullable().optional(),
                 elapsed_ms: z.number().nullable(),
                 last_output: z.string().nullable(),
                 last_output_at: z.string().nullable(),
@@ -198,6 +202,7 @@ export const workersRoutes = {
             epic: itemId.nullable(),
             role: z.string(),
             reason: z.string(),
+            failure: z.string().optional(),
             /** When the limit in `reason` ends. */
             until: z.string().nullable().optional(),
           }),
