@@ -241,6 +241,8 @@ describe('label page decisions', () => {
       expect(document.activeElement).toBe(title);
       releasePage2?.();
       await screen.findByText('Decision 30');
+      // The page decides on its own frame, asked for before this one.
+      await new Promise(requestAnimationFrame);
       expect(document.activeElement).toBe(title);
       expect(title).toHaveProperty('value', 'Draft title');
     },
@@ -298,8 +300,10 @@ describe('label page decisions', () => {
     failPage2 = false;
     await user.click(screen.getByRole('button', { name: 'Retry' }));
     await screen.findByText('Decision 30');
-    expect(document.activeElement).toBe(
-      screen.getByRole('button', { name: 'Load more decisions' }),
+    await waitFor(() =>
+      expect(document.activeElement).toBe(
+        screen.getByRole('button', { name: 'Load more decisions' }),
+      ),
     );
     expect(decisionCursors).toEqual([null, 'page_2', 'page_2']);
   });
