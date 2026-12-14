@@ -136,6 +136,21 @@ describe('DKT-549 a move needs named later work', () => {
     ).not.toThrow();
   });
 
+  it('keeps a legacy follow-up destination from disappearing until the review is rehomed', () => {
+    const source = newTicket(d);
+    const destination = newTicket(d);
+    const [review] = declare(d, source, ['Check on another device.']);
+    d.sql.prepare("UPDATE hr_items SET state='deferred', follow_up_item_id=? WHERE id=?")
+      .run(destination.id, review!.id);
+    const refusal = d.fails(
+      OWNER_ACTOR,
+      (w, s) => s.archive.cancel(w, { id: destination.id }),
+      'conflict',
+    );
+    expect(refusal.message).toContain(source.id);
+    expect(refusal.message).toMatch(/Move/);
+  });
+
   it('refuses a moved or deferred review item as an existing coverage destination', () => {
     const { source, destination, sourceHr, destinationHr } = movedPair();
     submit(d, destination);
