@@ -430,6 +430,93 @@ test('every server state fits the epic page in both themes with two independent 
   }
 });
 
+test('a two-line question, document links and a waiting epic fit the header in both themes', async ({
+  agent,
+  ownerPage: page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const asked = await agent.call('ask_owner', {
+    id: 'STR-6',
+    ...askForm(
+      'Should the northern launch wait for the ridge inventory and the harbor permit review?',
+    ),
+    gap: {
+      kind: 'non_action',
+      category: 'product_behavior',
+      choice: 'Launch order',
+      boundary: 'Owner chooses the order',
+    },
+  });
+  expect(asked.isError, asked.text).toBe(false);
+  const records = [
+    {
+      theme: 'light',
+      title: 'Choose the evening archive label and marker colors for every dock in the harbor',
+      target: 'STR-19',
+    },
+    {
+      theme: 'dark',
+      title: 'Choose the morning harbor label and marker colors for every dock in the inlet',
+      target: 'STR-28',
+    },
+  ] as const;
+  let record: (typeof records)[number] = records[0];
+  await page.route('**/api/items/STR-6*', async (route) => {
+    const response = await route.fetch();
+    const body = await response.json();
+    body.item.title = record.title;
+    body.documents = [
+      { name: 'Launch spec', document_version_id: 'dv_launch_spec', role: 'spec' },
+      { name: 'Launch plan', document_version_id: 'dv_launch_plan', role: 'plan' },
+      { name: 'Launch prototype', document_version_id: 'dv_launch_prototype', role: 'prototype' },
+    ];
+    body.headline = {
+      state: 'planq',
+      verdict: 'needs_you',
+      verdict_word: 'Needs you',
+      text: 'Planning needs your answer.',
+      detail: `“Which marker should identify the evening archive when ${record.target} is closed, the ordinary label is too narrow, the color is unavailable, and the card must stay clear from the far end of the pier?”`,
+      action: { label: 'Answer', href: '/items/STR-6', primary: true },
+      owner_rows: [],
+      counts: { later: 0, problems: 0, waiting_epics: 1 },
+      entries: {
+        later: [],
+        problems: [],
+        waiting_epics: [{ target: record.target, title: 'Harbor permit' }],
+      },
+    };
+    await route.fulfill({ response, json: body });
+  });
+  for (const recordCase of records) {
+    record = recordCase;
+    await setTheme(page, record.theme);
+    await page.goto('/items/STR-6?tab=details');
+    const header = page.locator('[data-section="epic-header"]');
+    await expect(header).toContainText(record.title);
+    await expect(header.locator('.epic-headline-documents')).toContainText('Open first:');
+    await expect(header.locator('.epic-headline-counts')).toContainText('1 epic waits for this');
+    const detail = header.locator('.epic-headline-detail');
+    const lines = await detail.evaluate((element) => {
+      const style = getComputedStyle(element);
+      return element.getBoundingClientRect().height / Number.parseFloat(style.lineHeight);
+    });
+    expect(lines, `${record.theme} question lines`).toBeGreaterThan(1.5);
+    expect(lines, `${record.theme} question lines`).toBeLessThan(2.5);
+    expect(
+      (await header.boundingBox())!.height,
+      `${record.theme} header height`,
+    ).toBeLessThanOrEqual(225);
+    const countTarget = header.locator('.epic-headline-count-button');
+    expect((await countTarget.boundingBox())!.height).toBeGreaterThanOrEqual(24);
+    if (captureDir)
+      await page.screenshot({ path: `${captureDir}/answer-pick-compact-${record.theme}.png` });
+    await expectAxeClean(page, `compact epic header ${record.theme}`, {
+      include: '[data-section="epic-header"]',
+      themes: [record.theme],
+    });
+  }
+});
+
 test('three owner rows keep the epic tabs in view in both themes', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await unlock(page.context());

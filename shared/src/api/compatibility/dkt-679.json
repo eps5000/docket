@@ -1,0 +1,5 @@
+{
+  "version": 1,
+  "compatible_reason": "DKT-679 adds an optional answer_pick pointer to the epic owner page read. Older clients ignore it; agents' get_item read does not gain the field.",
+  "sources": ["api/read.ts"]
+}
