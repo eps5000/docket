@@ -307,6 +307,14 @@ function liveLease(db: Db, project: string, key: string, now: string) {
 
 function agentPart(db: Db, row: PartRow, now: string): SharedPartRow {
   const lease = liveLease(db, row.project_key, row.key, now);
+  return partForAgent(row, lease, inFlightFor(db, row.project_key, row.key));
+}
+
+function partForAgent(
+  row: PartRow,
+  lease: ReturnType<typeof liveLease>,
+  inFlight: InFlightChange[],
+): SharedPartRow {
   return {
     key: row.key,
     kind: row.kind,
@@ -316,7 +324,7 @@ function agentPart(db: Db, row: PartRow, now: string): SharedPartRow {
     note: row.note,
     created_by: row.created_by,
     archived: row.archived_at !== null,
-    in_flight: inFlightFor(db, row.project_key, row.key),
+    in_flight: inFlight,
     lease: lease ? { item_id: lease.item_id, held_until: lease.expires_at } : null,
   };
 }
@@ -2396,7 +2404,69 @@ export function createSharedChangesService(deps: ServiceDeps): SharedChangesServ
            ${input.include_archived ? '' : 'AND archived_at IS NULL'} ORDER BY key`,
         )
         .all(input.project) as PartRow[];
-      return { project: input.project, parts: rows.map((row) => agentPart(r.db, row, r.now)) };
+      const leases = r.db.sqlite
+        .prepare(
+          `SELECT id, part_key, item_id, run_id, expires_at FROM part_leases
+           WHERE project_key = ? AND ended_at IS NULL AND expires_at > ?`,
+        )
+        .all(input.project, r.now) as (NonNullable<ReturnType<typeof liveLease>> & {
+        part_key: string;
+      })[];
+      const leaseByKey = new Map(leases.map((lease) => [lease.part_key, lease]));
+
+      // Global targets see declarations in every project; all other targets see
+      // only this project's declarations. Keep the same SQL ordering as inFlightFor.
+      const hasGlobal = rows.some((row) => isGlobalTarget(row.key));
+      const declarations = r.db.sqlite
+        .prepare(
+          `SELECT i.project_key, i.id, i.title, i.status,
+                  c.part_key, c.change, c.note, c.member
+           FROM item_shared_changes c JOIN items i ON i.id = c.item_id
+           WHERE (i.project_key = @project OR @global = 1)
+             AND i.status IN ${statusSql(IN_FLIGHT_STATUSES)}
+             AND NOT (i.type = 'Epic' AND c.declared_by = 'docket')
+             AND i.archived_at IS NULL
+           ORDER BY length(i.id), i.id, c.part_key`,
+        )
+        .all({ project: input.project, global: hasGlobal ? 1 : 0 }) as {
+        project_key: string;
+        part_key: string;
+        id: string;
+        title: string;
+        status: Status;
+        change: SharedChange;
+        note: string | null;
+        member: string | null;
+      }[];
+      const declarationsByKey = new Map<
+        string,
+        { project: string; change: InFlightChange }[]
+      >();
+      for (const { project_key, part_key, member, ...change } of declarations) {
+        const inFlight = member === null ? change : { ...change, member };
+        // The old predicate matches an exact key even when member is set, and
+        // also matches its registered base when the suffix equals member.
+        const base = baseOf({ part_key, member });
+        const keys =
+          member !== null && part_key === `${base}.${member}` ? [part_key, base] : [part_key];
+        for (const key of new Set(keys)) {
+          const list = declarationsByKey.get(key) ?? [];
+          list.push({ project: project_key, change: inFlight });
+          declarationsByKey.set(key, list);
+        }
+      }
+      return {
+        project: input.project,
+        parts: rows.map((row) =>
+          partForAgent(
+            row,
+            leaseByKey.get(row.key),
+            (declarationsByKey.get(row.key) ?? [])
+              .filter(({ project }) => project === row.project_key || isGlobalTarget(row.key))
+              .map(({ change }) => change),
+          ),
+        ),
+      };
     },
 
     ownerList(r, input) {
