@@ -527,6 +527,7 @@ const STATES: Record<string, () => unknown> = {
     });
     stall(true);
   },
+  'stalled-before': () => (worker(), stall(true)),
   ending: () => worker({ state: 'ending' }),
   finished: () => (earlier(), ended('ended', 'Run finished', { state: 'finished' })),
   failed: () => ended('failed', 'Run failed', failure),

@@ -30,6 +30,8 @@ const EPIC = 'RCP-1';
 const LISTS = 'RCP-17';
 /** The last line of the agent's stderr: no sentence for the owner. */
 const BROKEN = 'model_not_found for run_01KB';
+/** The server closes an idle connection; a request that just reused it is sent again. */
+const maxRetries = 2;
 type Workers = RouteResult<'workers.list'>;
 /** The fields this spec reads of an answer. */
 type Json = {
@@ -51,6 +53,7 @@ function runner(page: Page) {
   const workers = new Map<string, { lease_token: string; state: object }>();
   const post = async (path: string, data: object, header: Record<string, string> = {}) => {
     const response = await page.request.post(path, {
+      maxRetries,
       data: { idempotency_key: randomUUID(), ...data },
       headers: { 'x-docket-host-capability': HOST_KEY, ...header },
     });
@@ -68,6 +71,7 @@ function runner(page: Page) {
     async beat(id?: string, state: object = {}) {
       const agent = { name: 'codex', state: 'configured', signed_in: true };
       await page.request.post('/agent/chats/runner-heartbeat', {
+        maxRetries,
         data: { version: 'dkt452-e2e', agents: [agent] },
         headers: { 'x-docket-host-capability': HOST_KEY },
       });
@@ -115,7 +119,7 @@ function runner(page: Page) {
   };
 }
 const read = async (page: Page) =>
-  (await (await page.request.get(`/api/workers?project=${KEY}`)).json()) as Workers;
+  (await (await page.request.get(`/api/workers?project=${KEY}`, { maxRetries })).json()) as Workers;
 
 /** An owner's write from the open page. */
 async function owner(page: Page, method: string, path: string, body: object) {
