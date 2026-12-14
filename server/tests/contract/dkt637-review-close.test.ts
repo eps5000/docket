@@ -422,6 +422,8 @@ it('DKT-549 re-reviews only approved items after more Build work, leaving moved 
     .run(epic);
   reconcile(epic);
   expect(storedStatus(epic)).not.toBe('done');
+  expect(state(epic).next_action).toContain('Try the journey');
+  expect(state(epic).next_action).not.toContain(review[1]!.id);
   expectOk(
     await h.call('submit_packet', {
       id: epic,
@@ -438,6 +440,123 @@ it('DKT-549 re-reviews only approved items after more Build work, leaving moved 
     )
     .all(epic) as { hr_item_id: string }[];
   expect(included.map((row) => row.hr_item_id)).toEqual([review[0]!.id]);
+});
+
+it('DKT-549 can re-review an approval from round one after a partial second round', async () => {
+  const { epic, runId } = await releaseFixture();
+  const review = expectOk(
+    await h.call('declare_human_review', {
+      id: epic,
+      run_id: runId,
+      items: ['Try the integrated journey', 'Try the export'],
+    }),
+  ).structured.human_review as { id: string }[];
+  const packetArgs = {
+    id: epic,
+    run_id: runId,
+    estimate: '5 min',
+    built_from_commit: 'a'.repeat(40),
+    how: ['Verify target: docket-dev http://127.0.0.1:7421 version test.'],
+    checked: [],
+  };
+  expectOk(await h.call('submit_packet', packetArgs));
+  const owner = await ownerApi();
+  expect(
+    (
+      await owner(`/api/review/${epic}/decisions`, {
+        round: 1,
+        verdicts: [
+          { hr_item_id: review[0]!.id, kind: 'approve' },
+          { hr_item_id: review[1]!.id, kind: 'changes', into: 'bug', note: 'Fix export' },
+        ],
+      })
+    ).status,
+  ).toBe(200);
+  const bug = sql()
+    .prepare("SELECT id FROM items WHERE epic_id = ? AND type = 'Bug' ORDER BY created_at DESC LIMIT 1")
+    .get(epic) as { id: string };
+  h.server.clock.advance(1_000);
+  sql()
+    .prepare("UPDATE items SET status = 'done', closed_at = ? WHERE id = ?")
+    .run(h.server.clock.now().toISOString(), bug.id);
+  reconcile(epic);
+  expectOk(
+    await h.call('submit_packet', {
+      ...packetArgs,
+      built_from_commit: 'b'.repeat(40),
+      hr_item_ids: [review[1]!.id],
+    }),
+  );
+  const roundTwo = sql()
+    .prepare(`SELECT pi.hr_item_id FROM packet_items pi JOIN packets p ON p.id = pi.packet_id
+      WHERE p.item_id = ? AND p.round = 2`)
+    .all(epic) as { hr_item_id: string }[];
+  expect(roundTwo.map((row) => row.hr_item_id)).toEqual([review[1]!.id]);
+  expect(
+    (
+      await owner(`/api/review/${epic}/decisions`, {
+        round: 2,
+        verdicts: [{ hr_item_id: review[1]!.id, kind: 'approve' }],
+      })
+    ).status,
+  ).toBe(200);
+  reconcile(epic);
+  expect(storedStatus(epic)).not.toBe('done');
+  expect(state(epic).next_action).toContain('Try the integrated journey');
+  expectOk(await h.call('submit_packet', { ...packetArgs, built_from_commit: 'c'.repeat(40) }));
+  const roundThree = sql()
+    .prepare(`SELECT pi.hr_item_id FROM packet_items pi JOIN packets p ON p.id = pi.packet_id
+      WHERE p.item_id = ? AND p.round = 3`)
+    .all(epic) as { hr_item_id: string }[];
+  expect(roundThree.map((row) => row.hr_item_id)).toEqual([review[0]!.id]);
+});
+
+it('DKT-549 names the after-review check after every review item moved', async () => {
+  const { epic, runId } = await releaseFixture();
+  const [review] = expectOk(
+    await h.call('declare_human_review', {
+      id: epic,
+      run_id: runId,
+      items: ['Try the mobile journey'],
+    }),
+  ).structured.human_review as { id: string }[];
+  expectOk(
+    await h.call('set_checks', {
+      id: epic,
+      run_id: runId,
+      checks: [{ text: 'Record the follow-up journey', after_review: true }],
+    }),
+  );
+  expectOk(
+    await h.call('submit_packet', {
+      id: epic,
+      run_id: runId,
+      estimate: '5 min',
+      built_from_commit: 'a'.repeat(40),
+      how: ['Verify target: docket-dev http://127.0.0.1:7421 version test.'],
+      checked: [],
+    }),
+  );
+  const owner = await ownerApi();
+  expect(
+    (
+      await owner(`/api/review/${epic}/decisions`, {
+        round: 1,
+        verdicts: [
+          {
+            hr_item_id: review!.id,
+            kind: 'defer',
+            move: { reason: 'Separate work', destination: { create_ticket: true } },
+          },
+        ],
+      })
+    ).status,
+  ).toBe(200);
+  reconcile(epic);
+  expect(storedStatus(epic)).not.toBe('done');
+  expect(state(epic).next_owner).toBe('producer');
+  expect(state(epic).next_action).toContain('Record the follow-up journey');
+  expect(state(epic).next_action).not.toMatch(/send.*packet/i);
 });
 
 it('moves an epic waiting only on historical Production smoke without passing that check', async () => {
