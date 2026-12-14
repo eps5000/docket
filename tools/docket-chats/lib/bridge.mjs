@@ -7,6 +7,10 @@ import { createRequire } from 'node:module';
 const proxy = resolve(dirname(fileURLToPath(import.meta.url)), 'mcp-stdio.cjs');
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 
+export function bridgeServerForAgent(config, server) {
+  return config.bridge_server_name ? { ...server, name: config.bridge_server_name } : server;
+}
+
 export function createBridge({ bridgePath, home, baseUrl = 'http://127.0.0.1:7420' }) {
   if (!bridgePath) throw new Error('DKT-396 bridge path is required');
   const script = resolve(bridgePath);

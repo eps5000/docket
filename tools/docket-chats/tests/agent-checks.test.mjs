@@ -136,6 +136,41 @@ test('an exact older installed preset gains its step without changing custom com
   assert.equal(merged[2].cost_resets_on_process_start, undefined);
 });
 
+test('Codex preset isolates its bridge and retains other session config', async () => {
+  const presets = await readPresets();
+  const codex = presets.find((entry) => entry.name === 'Codex');
+  const [shipped, custom] = withPresetSignIn(
+    [
+      {
+        name: codex.name,
+        command: codex.command,
+        args: codex.args,
+        env: {
+          CODEX_CONFIG: JSON.stringify({
+            features: { example: true },
+            mcp_servers: {
+              other: { url: 'http://127.0.0.1:1/mcp' },
+              docket: { url: 'http://127.0.0.1:2/mcp' },
+            },
+          }),
+        },
+      },
+      { name: 'Codex', command: 'my-agent', args: ['--acp'] },
+    ],
+    presets,
+  );
+  assert.equal(shipped.bridge_server_name, 'docket_chats_bridge');
+  assert.deepEqual(JSON.parse(shipped.env.CODEX_CONFIG), {
+    features: { example: true },
+    mcp_servers: {
+      other: { url: 'http://127.0.0.1:1/mcp' },
+      docket: { url: 'http://127.0.0.1:2/mcp', enabled: false },
+    },
+  });
+  assert.equal(custom.bridge_server_name, undefined);
+  assert.equal(custom.env, undefined);
+});
+
 test('auth/status timeout and errors are unknown; only method not found can imply ready', async () => {
   for (const [failure, expected] of [
     ['timeout', 'auth_unknown'],

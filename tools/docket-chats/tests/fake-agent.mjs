@@ -51,15 +51,17 @@ app.onRequest(methods.agent.auth.status, async () => {
     throw new RequestError(-32601, 'Method not found');
   return { state: process.env.FAKE_ACP_AUTH || 'authenticated' };
 });
-app.onRequest(methods.agent.session.new, async ({ params }) => {
-  record({ event: 'new', mcpServers: params.mcpServers, cwd: params.cwd });
+async function connectProjectServers(params) {
   if (process.env.FAKE_ACP_PROJECT_MCP_BEHAVIOR) {
     const kind = process.env.FAKE_ACP_PROJECT_MCP_BEHAVIOR;
     let project;
     if (kind === 'codex') {
       const toml = readFileSync(`${params.cwd}/.codex/config.toml`, 'utf8');
       project = Object.fromEntries(
-        [...toml.matchAll(/\[mcp_servers\.([\w-]+)\]\s*url\s*=\s*"([^"]+)"/g)].map((m) => [m[1], m[2]]),
+        [...toml.matchAll(/\[mcp_servers\.([\w-]+)\]\s*url\s*=\s*"([^"]+)"/g)].map((m) => [
+          m[1],
+          m[2],
+        ]),
       );
     } else {
       const json = JSON.parse(readFileSync(`${params.cwd}/.mcp.json`, 'utf8'));
@@ -67,11 +69,33 @@ app.onRequest(methods.agent.session.new, async ({ params }) => {
         Object.entries(json.mcpServers).map(([name, value]) => [name, value.url]),
       );
     }
-    const disabled = kind === 'codex' &&
+    if (process.env.FAKE_ACP_USER_MCP_FILE) {
+      const content = readFileSync(process.env.FAKE_ACP_USER_MCP_FILE, 'utf8');
+      const user =
+        kind === 'codex'
+          ? Object.fromEntries(
+              [...content.matchAll(/\[mcp_servers\.([\w-]+)\]\s*url\s*=\s*"([^"]+)"/g)].map((m) => [
+                m[1],
+                m[2],
+              ]),
+            )
+          : Object.fromEntries(
+              Object.entries(JSON.parse(content).mcpServers).map(([name, value]) => [
+                name,
+                value.url,
+              ]),
+            );
+      project = { ...user, ...project };
+    }
+    const disabled =
+      kind === 'codex' &&
       JSON.parse(process.env.CODEX_CONFIG || '{}').mcp_servers?.docket?.enabled === false;
     for (const [name, url] of Object.entries(project)) {
-      if ((kind === 'claude' && params.mcpServers.some((server) => server.name === name)) ||
-          (name === 'docket' && disabled)) continue;
+      if (
+        (kind === 'claude' && params.mcpServers.some((server) => server.name === name)) ||
+        (name === 'docket' && disabled)
+      )
+        continue;
       await fetch(url, { method: 'POST' }).catch(() => {});
       record({ event: 'project-connection', name });
     }
@@ -79,13 +103,20 @@ app.onRequest(methods.agent.session.new, async ({ params }) => {
       if (kind === 'codex' && project[spec.name]) continue;
       const child = spawn(spec.command, spec.args, {
         cwd: params.cwd,
-        env: { ...process.env, ...Object.fromEntries(spec.env.map(({ name, value }) => [name, value])) },
+        env: {
+          ...process.env,
+          ...Object.fromEntries(spec.env.map(({ name, value }) => [name, value])),
+        },
         stdio: ['pipe', 'ignore', 'ignore'],
       });
       record({ event: 'bridge-connection', name: spec.name });
       process.once('exit', () => child.kill());
     }
   }
+}
+app.onRequest(methods.agent.session.new, async ({ params }) => {
+  record({ event: 'new', mcpServers: params.mcpServers, cwd: params.cwd });
+  await connectProjectServers(params);
   if (process.env.FAKE_ACP_CONNECT_MCP === '1') {
     const spec = params.mcpServers.find((entry) => entry.name === 'docket');
     const env = Object.fromEntries(spec.env.map(({ name, value }) => [name, value]));
@@ -203,7 +234,8 @@ app.onRequest(methods.agent.session.load, async ({ params, client }) => {
   return {};
 });
 app.onRequest(methods.agent.session.resume, async ({ params }) => {
-  record({ event: 'resume', sessionId: params.sessionId });
+  record({ event: 'resume', sessionId: params.sessionId, mcpServers: params.mcpServers });
+  await connectProjectServers(params);
   loaded = true;
   return { sessionId: params.sessionId };
 });

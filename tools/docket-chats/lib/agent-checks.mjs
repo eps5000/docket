@@ -27,6 +27,22 @@ export async function readPresets() {
   return JSON.parse(await readFile(presetsPath, 'utf8'));
 }
 
+function mergeJson(base, override) {
+  const result = { ...base };
+  for (const [key, value] of Object.entries(override)) {
+    result[key] =
+      value && typeof value === 'object' && !Array.isArray(value)
+        ? mergeJson(
+            result[key] && typeof result[key] === 'object' && !Array.isArray(result[key])
+              ? result[key]
+              : {},
+            value,
+          )
+        : value;
+  }
+  return result;
+}
+
 /** Existing runner configs keep their commands; exact shipped presets inherit adapter facts. */
 export function withPresetSignIn(agents, presets) {
   return agents.map((agent) => {
@@ -37,10 +53,27 @@ export function withPresetSignIn(agents, presets) {
         JSON.stringify(candidate.args || []) === JSON.stringify(agent.args || []),
     );
     if (!preset) return agent;
-    const withCost =
+    let withCost =
       preset.cost_resets_on_process_start === true
         ? { ...agent, cost_resets_on_process_start: true }
         : agent;
+    if (preset.bridge_server_name)
+      withCost = { ...withCost, bridge_server_name: preset.bridge_server_name };
+    if (preset.config_env_json) {
+      const env = { ...withCost.env };
+      for (const [key, override] of Object.entries(preset.config_env_json)) {
+        let original = {};
+        try {
+          if (env[key] ?? process.env[key]) original = JSON.parse(env[key] ?? process.env[key]);
+        } catch {
+          throw new Error(`${key} is not valid JSON`);
+        }
+        if (!original || typeof original !== 'object' || Array.isArray(original))
+          throw new Error(`${key} must be a JSON object`);
+        env[key] = JSON.stringify(mergeJson(original, override));
+      }
+      withCost = { ...withCost, env };
+    }
     if (!signInStep(preset)) return withCost;
     const legacy = ['Run claude auth login in PowerShell.', 'Run codex login in PowerShell.'];
     if (withCost.sign_in && !legacy.includes(withCost.sign_in)) return withCost;
