@@ -70,7 +70,7 @@ describe('DKT-265 Ready authority and engine epic transitions', () => {
 
   it('keeps the epic Planning-to-Ready evidence gate', async () => {
     const epic = await create('Epic');
-    expect(() => ownerMove(epic, 'ready')).toThrow(/Clarified spec/);
+    expect(() => ownerMove(epic, 'ready')).toThrow(/Write spec\.md/);
     expect(status(epic)).toBe('planning');
     expectToolError(await h.call('set_status', { id: epic, status: 'ready' }), 'engine_owned');
   });

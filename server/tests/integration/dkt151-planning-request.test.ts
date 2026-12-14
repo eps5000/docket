@@ -113,7 +113,7 @@ describe('Start planning (FR-001, FR-002)', () => {
     const id = epic('planning');
     expect(() =>
       write(OWNER_ACTOR, (w) => s.runtime.services.items.setStatus(w, { id, status: 'ready' })),
-    ).toThrow(/Clarified spec/);
+    ).toThrow(/Write spec\.md/);
     expect(status(id)).toBe('planning');
   });
 
@@ -138,7 +138,7 @@ describe('Start planning (FR-001, FR-002)', () => {
       step: 'clarified_spec',
       unready_tickets: [{ id: ticket, status: 'planning' }],
     });
-    expect(response.body.error.message).toContain('Clarified spec');
+    expect(response.body.error.message).toContain('Write spec.md');
     expect(response.body.error.message).toContain(`${ticket} (planning)`);
     expect(status(id)).toBe('planning');
     const override = await call('PATCH', `/api/items/${id}`, {

@@ -580,7 +580,7 @@ describe('labels', () => {
       (w, s) => s.items.moveLabelToReady(w, { project: 'RCP', name: 'ui-refresh' }),
       'validation',
     );
-    expect(err.message).toContain('RCP-1 cannot move to Ready: Clarified spec is incomplete');
+    expect(err.message).toContain('RCP-1 cannot move to Ready: Write spec.md');
     expect(err.message).toContain('Tickets still in Inbox or Planning:');
     expect(err.message).toContain('RCP-23 (planning)');
     expect(item('RCP-1').status).toBe('planning');

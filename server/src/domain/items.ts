@@ -1008,7 +1008,10 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
         }
         // The Ready gate (decision 36): undeclared items need the owner's reason.
         if (to === 'ready' && before.type === 'Epic')
-          assertEpicPlanningReady(w, before, { skipKnockOns: !!input.override_reason });
+          assertEpicPlanningReady(w, before, {
+            skipKnockOns: !!input.override_reason,
+            enginePlanning: engineWrites(deps.config, 'planning'),
+          });
         if (to === 'ready' && before.type === 'Epic') {
           const held = heldEpicPlanningChild(w.db, before.id);
           if (held) throw new ToolError('validation', heldEpicPlanningChildAction(before.id, held));
@@ -1317,7 +1320,10 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
       // Giving up work (progress → ready) isn't gated: the item was Ready before.
       if (from === 'planning' && to === 'ready') {
         // DKT-148: the owner's epic Ready decision precedes ticket gap handling.
-        if (item.type === 'Epic') assertEpicPlanningReady(w, item);
+        if (item.type === 'Epic')
+          assertEpicPlanningReady(w, item, {
+            enginePlanning: engineWrites(deps.config, 'planning'),
+          });
         if (item.type !== 'Epic' && w.actor.kind === 'agent')
           assertNoCrossEpicTicketLinks(w.db, item);
         assertReadyGate(w.db, item);
@@ -1699,7 +1705,10 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
       // The label action is another owner route into Ready. Check every epic
       // before writing any item so a mixed label moves atomically or refuses.
       for (const match of matches) {
-        if (match.type === 'Epic') assertEpicPlanningReady(w, requireItem(w.db, match.id));
+        if (match.type === 'Epic')
+          assertEpicPlanningReady(w, requireItem(w.db, match.id), {
+            enginePlanning: engineWrites(deps.config, 'planning'),
+          });
       }
       for (const id of ids) {
         const inverse = ownerManualStatusMove(w, id, 'ready', deps.config, {
