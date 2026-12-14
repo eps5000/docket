@@ -347,6 +347,105 @@ describe('DKT-549 a move needs named later work', () => {
     expect(hrOf(d, destination.id)).toMatchObject([{ id: destinationHr.id }]);
     expect(hrList(d.server.runtime.db, source.id)[0]!.moved_to?.item_id).toBe(destination.id);
   });
+  it('rehomes a generated copy on a new ticket without leaving live review behind', () => {
+    const source = newTicket(d);
+    const [h] = declare(d, source, ['Try the later path.']);
+    submit(d, source);
+    const first = owner(d, (w, s) =>
+      s.reviewDecisions.decide(w, {
+        id: source.id,
+        round: 1,
+        verdicts: [
+          {
+            hr_item_id: h!.id,
+            kind: 'defer',
+            move: { reason: 'Later review', destination: { create_ticket: true } },
+          },
+        ],
+      }),
+    );
+    const oldHome = first.created[0]!.id;
+    const next = newTicket(d);
+    owner(d, (w, s) =>
+      s.reviewDecisions.createFollowUp(w, {
+        hr_item_id: h!.id,
+        replace_existing: true,
+        move: { reason: 'A better home', destination: { item_id: next.id } },
+      }),
+    );
+    expect(
+      hrOf(d, oldHome).filter((row) => row.state === 'declared' || row.state === 'ready'),
+    ).toHaveLength(0);
+    expect(hrList(d.server.runtime.db, source.id)[0]!.moved_to?.item_id).toBe(next.id);
+  });
+
+  it('supersedes a generated copy with withdrawn packet history when its source is rehomed', () => {
+    const { source, destination, sourceHr, destinationHr } = movedPair(true);
+    submit(d, destination);
+    d.sql.prepare("UPDATE packets SET state='withdrawn' WHERE item_id=?").run(destination.id);
+    d.sql.prepare("UPDATE hr_items SET state='declared' WHERE id=?").run(destinationHr.id);
+    const next = newTicket(d);
+    owner(d, (w, s) =>
+      s.reviewDecisions.createFollowUp(w, {
+        hr_item_id: sourceHr.id,
+        replace_existing: true,
+        move: { reason: 'A better home', destination: { item_id: next.id } },
+      }),
+    );
+    expect(hrOf(d, destination)).toMatchObject([
+      { id: destinationHr.id, state: 'deferred', follow_up_item_id: next.id },
+    ]);
+    expect(hrList(d.server.runtime.db, source.id)[0]!.moved_to?.item_id).toBe(next.id);
+  });
+
+  it('lets a completed legacy follow-up close and lets the owner rehome an open one', () => {
+    const source = newTicket(d);
+    const old = newTicket(d);
+    const [h] = declare(d, source, ['Try the later path.']);
+    const [copy] = declare(d, old, [h!.text]);
+    d.sql
+      .prepare("UPDATE hr_items SET state='deferred', follow_up_item_id=? WHERE id=?")
+      .run(old.id, h!.id);
+    d.sql.prepare("UPDATE hr_items SET state='approved' WHERE id=?").run(copy!.id);
+    d.sql
+      .prepare('UPDATE items SET from_review=? WHERE id=?')
+      .run(JSON.stringify({ item_id: source.id, round: 1, hr_item_id: h!.id }), old.id);
+    const version = d.row<{ version: number }>(
+      'SELECT version FROM items WHERE id=?',
+      old.id,
+    )!.version;
+    expect(() =>
+      d.write(OWNER_ACTOR, (w, s) =>
+        s.archive.cancel(w, { id: old.id, expected_version: version, reason: 'Finished' }),
+      ),
+    ).not.toThrow();
+
+    const secondSource = newTicket(d);
+    const openOld = newTicket(d);
+    const [second] = declare(d, secondSource, ['Check on a different device.']);
+    declare(d, openOld, [second!.text]);
+    d.sql
+      .prepare("UPDATE hr_items SET state='deferred', follow_up_item_id=? WHERE id=?")
+      .run(openOld.id, second!.id);
+    d.sql
+      .prepare('UPDATE items SET from_review=? WHERE id=?')
+      .run(
+        JSON.stringify({ item_id: secondSource.id, round: 1, hr_item_id: second!.id }),
+        openOld.id,
+      );
+    const next = newTicket(d);
+    owner(d, (w, s) =>
+      s.reviewDecisions.createFollowUp(w, {
+        hr_item_id: second!.id,
+        replace_existing: true,
+        move: { reason: 'New place', destination: { item_id: next.id } },
+      }),
+    );
+    expect(hrList(d.server.runtime.db, secondSource.id)[0]!.moved_to?.item_id).toBe(next.id);
+    expect(hrOf(d, openOld).every((row) => row.state !== 'declared' && row.state !== 'ready')).toBe(
+      true,
+    );
+  });
   it('places the two DKT-398 fixture deferrals onto DKT-470 existing review items without changing old verdicts', () => {
     const source = newTicket(d, { type: 'Epic', title: 'DKT-398 fixture' });
     const target = newTicket(d, { type: 'Epic', title: 'DKT-470 fixture' });

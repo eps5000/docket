@@ -303,7 +303,7 @@ describe('DKT-262 promotion', () => {
     },
   );
   it.each(['owner', 'agents'] as const)(
-    'DKT-549 Undo and redo never emits a second acceptance or promotion in %s mode',
+    'DKT-549 Undo and reapproval replaces the undone acceptance in %s mode',
     async (mode) => {
       if (mode === 'owner')
         sql()
@@ -328,16 +328,98 @@ describe('DKT-262 promotion', () => {
       expect(
         sql()
           .prepare(
-            `SELECT count(*) AS n FROM events WHERE item_id = ?
-        AND type = 'epic.release_accepted' AND json_extract(data, '$.undo_of') IS NULL`,
+            `SELECT count(*) AS n FROM events e WHERE e.item_id = ?
+        AND e.type = 'epic.release_accepted' AND json_extract(e.data, '$.undo_of') IS NULL
+        AND NOT EXISTS (SELECT 1 FROM events u WHERE json_extract(u.data, '$.undo_of') = e.mutation_id)`,
           )
           .get(epic),
       ).toEqual({ n: 1 });
       expect(
         sql().prepare('SELECT count(*) AS n FROM release_promotions WHERE epic_id = ?').get(epic),
-      ).toEqual({ n: 0 });
+      ).toEqual({ n: mode === 'agents' ? 1 : 0 });
     },
   );
+  it('accepts a later reviewed Build decision after an earlier promotion failed', async () => {
+    const { epic, ticket, reviewId, runId } = await fixture(true);
+    const check = (
+      expectOk(
+        await h.call('set_checks', {
+          id: epic,
+          run_id: runId,
+          checks: [{ text: 'Check the shared Dev result after acceptance', after_review: true }],
+        }),
+      ).structured.checks as { id: string }[]
+    )[0]!;
+    expectOk(
+      await h.call('submit_packet', {
+        id: epic,
+        run_id: runId,
+        estimate: '5 min',
+        built_from_commit: 'a'.repeat(40),
+        how: ['Verify target: docket-dev http://127.0.0.1:7421 version test.'],
+        checked: [],
+      }),
+    );
+    expect(
+      (
+        await ownerPost(`/api/review/${epic}/decisions`, {
+          round: 1,
+          verdicts: [{ hr_item_id: reviewId, kind: 'approve' }],
+        })
+      ).status,
+    ).toBe(200);
+    const first = JSON.parse(acceptedEvent(epic)[0]!.data).accept_decision_id as string;
+    expect(
+      (
+        await result(
+          {
+            epic,
+            accept_decision_id: first,
+            ok: false,
+            step: 'promote',
+            log_tail: 'fixture failure',
+          },
+          { 'x-docket-host-capability': CAPABILITY },
+        )
+      ).status,
+    ).toBe(200);
+    sql().prepare("UPDATE items SET status='progress', closed_at=NULL WHERE id=?").run(ticket);
+    h.server.clock.advance(1_000);
+    sql()
+      .prepare("UPDATE items SET status='done', closed_at=? WHERE id=?")
+      .run(h.server.clock.now().toISOString(), ticket);
+    expectOk(
+      await h.call('update_check', {
+        id: epic,
+        run_id: runId,
+        check_id: check.id,
+        state: 'pass',
+        evidence: 'Shared Dev result checked after the newer Build.',
+      }),
+    );
+    expectOk(
+      await h.call('submit_packet', {
+        id: epic,
+        run_id: runId,
+        estimate: '5 min',
+        built_from_commit: 'b'.repeat(40),
+        how: ['Verify target: docket-dev http://127.0.0.1:7421 version test.'],
+        checked: [],
+      }),
+    );
+    expect(
+      (
+        await ownerPost(`/api/review/${epic}/decisions`, {
+          round: 2,
+          verdicts: [{ hr_item_id: reviewId, kind: 'approve' }],
+        })
+      ).status,
+    ).toBe(200);
+    expect(acceptedEvent(epic)).toHaveLength(2);
+    expect(
+      sql().prepare('SELECT count(*) AS n FROM release_promotions WHERE epic_id=?').get(epic),
+    ).toEqual({ n: 2 });
+  });
   it.each([
     ['owner', '# Workflow\n\n## Switches\n- Production updates: owner\n'],
     ['missing line', '# Workflow\n\n## Switches\n- Ready authority: producer\n'],
