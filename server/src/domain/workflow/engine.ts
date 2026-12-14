@@ -105,7 +105,10 @@ export function evaluateFacts(
   }
   // Existing work predates the planning approval model. Evaluate its present
   // phase forward without inventing a missing planning gate as a regression.
-  if (type === 'Epic' && (facts.grandfathered || storedStatus === 'review')) {
+  if (
+    type === 'Epic' &&
+    (facts.grandfathered || storedStatus === 'review' || storedStatus === 'progress')
+  ) {
     const reviewReset =
       storedStatus === 'review' &&
       (!facts.release_packet_sent ||

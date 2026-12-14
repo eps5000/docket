@@ -1112,6 +1112,7 @@ it('crosses Review history, packet, Build and concurrent hold states without los
             }
   expect(skipped).toEqual(['outdated / all canceled']);
   expect(rows).toHaveLength(2 * 6 * 3 * 2 * 2 * 2 - 2 * 2 * 2 * 2);
+  for (const row of rows) reconcile(row.id);
   const needsResponse = await h.server.request('/api/needs-you?scope=RCP');
   expect(needsResponse.status).toBe(200);
   const needs = (await needsResponse.json()) as {
@@ -1125,6 +1126,13 @@ it('crosses Review history, packet, Build and concurrent hold states without los
     const entries = needs.for_you_now.filter((entry) => entry.item_id === row.id);
     expect(storedStatus(row.id), row.id).not.toMatch(/^(planning|ready)$/);
     expect(next.status, row.id).not.toMatch(/^(planning|ready)$/);
+    if (next.status === 'done') {
+      expect(storedStatus(row.id), row.id).toBe('done');
+      expect(next.next_owner, row.id).not.toBe('owner');
+      expect(next.next_action ?? '', row.id).not.toMatch(/packet|review|release/i);
+      expect(entries, row.id).toEqual([]);
+      continue;
+    }
     expect(next.next_owner, row.id).toBeTruthy();
     expect(next.next_action, row.id).toBeTruthy();
     if (row.question) {
