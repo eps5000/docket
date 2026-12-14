@@ -9,7 +9,7 @@
  */
 import type { QueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
-import { keysForChange, type StreamChange } from '../lib/api';
+import { keysForChange, queryKeys, type StreamChange } from '../lib/api';
 
 export type StreamStatus = 'idle' | 'connecting' | 'open' | 'error';
 
@@ -33,6 +33,41 @@ export interface StreamHandlers {
 }
 
 /**
+ * EventSource has no first-message cursor: without Last-Event-ID the server starts
+ * at its current end. Revalidate an early Work response once after its first
+ * layout, using fetchWork's ETag (usually a 304), to close that gap.
+ */
+export function syncEarlyWorkOnOpen(queryClient: QueryClient): void {
+  if (!window.__docketEarlyWorkNeedsSync || location.pathname !== '/work') return;
+  delete window.__docketEarlyWorkNeedsSync;
+  const cache = queryClient.getQueryCache();
+  let unsubscribe = () => {};
+  const stop = () => {
+    unsubscribe();
+    window.clearTimeout(deadline);
+  };
+  const check = () => {
+    if (location.pathname !== '/work') return stop();
+    const active = cache
+      .findAll({ queryKey: queryKeys.work() })
+      .filter((query) => query.getObserversCount() > 0);
+    if (!active.length || active.some((query) => query.state.fetchStatus === 'fetching')) return;
+    stop();
+    if (!active.some((query) => query.state.status === 'success')) return;
+    // The query is settled, then two frames let React paint the first result.
+    window.requestAnimationFrame(() =>
+      window.requestAnimationFrame(() => {
+        if (location.pathname === '/work')
+          void queryClient.invalidateQueries({ queryKey: queryKeys.work(), refetchType: 'active' });
+      }),
+    );
+  };
+  unsubscribe = cache.subscribe(check);
+  const deadline = window.setTimeout(stop, 10_000);
+  check();
+}
+
+/**
  * Keep one stream open while `enabled` (the owner session is unlocked).
  * `EventSource` reconnects on its own and resumes with `Last-Event-ID`.
  */
@@ -46,7 +81,10 @@ export function useLiveStream(
   useEffect(() => {
     if (!enabled || typeof EventSource === 'undefined') return;
     const source = new EventSource('/api/stream');
-    const onOpen = () => setStatus('open');
+    const onOpen = () => {
+      setStatus('open');
+      syncEarlyWorkOnOpen(queryClient);
+    };
     const onError = () => setStatus('error');
     const onMessage = (e: MessageEvent<string>) => {
       applyChange(queryClient, e.data);

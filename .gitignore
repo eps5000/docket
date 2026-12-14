@@ -30,3 +30,4 @@ docker/jira-fixture/certs/
 
 # The image manifest scripts/release-manifest.mjs writes (docs/RELEASING.md).
 /release.json
+web/public/work-early.js

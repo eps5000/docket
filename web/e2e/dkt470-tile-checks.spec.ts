@@ -2,7 +2,15 @@
 import { join } from 'node:path';
 import type { Page } from '@playwright/test';
 import type { WorkResponse } from '@docket/shared';
-import { expect, expectAxeClean, setTheme, test, unlock, useSeededContainer } from './fixtures';
+import {
+  expect,
+  expectAxeClean,
+  passNonSuccess,
+  setTheme,
+  test,
+  unlock,
+  useSeededContainer,
+} from './fixtures';
 
 useSeededContainer();
 
@@ -33,6 +41,7 @@ async function rcpWork(page: Page, change: (epic: WorkResponse['epics'][number])
   await page.context().addInitScript(() => sessionStorage.setItem('docket.scope', 'RCP'));
   await page.route('**/api/work?**', async (route) => {
     const response = await route.fetch();
+    if (await passNonSuccess(route, response)) return;
     const body = (await response.json()) as WorkResponse;
     const epic = body.epics.find((row) => row.id === 'RCP-1');
     if (!epic) throw new Error('RCP-1 missing from Work fixture');
