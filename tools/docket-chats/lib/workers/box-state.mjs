@@ -431,6 +431,7 @@ function applyAnswer(r, e, now) {
       break;
     case 'list':
       if (done) {
+        r.listAskedAt = null;
         r.unreadableSince = null;
         r.seen = e.present ? 'present' : 'absent';
         r.seenAt = now;
