@@ -33,7 +33,8 @@ const MIN = 60_000;
 const ANSWER = 'Use the smaller scope.';
 const REASON = 'The scope changed, so this no longer matters.';
 const MAY_WITHDRAW = 'withdraw it with withdraw_decision (question_id, reason, run_id)';
-const OTHERS = 'ask its coordinator to retract it';
+const OTHERS =
+  'have its coordinator withdraw it with withdraw_decision (question_id, reason, coordinator)';
 
 let h: ContractHarness;
 let next: Client;
@@ -427,6 +428,21 @@ describe('DKT-565 a question that is not the caller’s to withdraw', () => {
     await finish(first.oldRun, h.b);
     expectOk(await withdraw(second, undefined, h.a, { coordinator: 'orca-main' }));
     expect(stored(second).withdrawn_by).toBe('orca-main (coordinator)');
+  });
+
+  it('the call that the refusal names for a coordinator works as it says', async () => {
+    sql().prepare("UPDATE projects SET coordinators = ? WHERE key = 'RCP'").run('["orca-main"]');
+    const { questionId } = await askedOwner(TICKET);
+    const refused = expectValidation(await ask(TICKET, undefined, h.a));
+    const [, tool, fields] = /(withdraw_decision) \(([^)]*)\)/.exec(refused.message)!;
+    const values: Record<string, unknown> = {
+      question_id: refused.details!.question_id,
+      reason: REASON,
+      coordinator: 'orca-main',
+    };
+    const args = Object.fromEntries(fields!.split(', ').map((name) => [name, values[name]]));
+    expectOk(await h.call(tool!, args, h.a));
+    expect(stored(questionId).withdrawn_by).toBe('orca-main (coordinator)');
   });
 
   it('Undo of the owner’s own dismissal brings the question back for the new lead', async () => {
