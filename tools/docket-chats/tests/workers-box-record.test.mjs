@@ -690,6 +690,27 @@ test('retry names the box it let go when the store knew it', async (t) => {
   assert.deepEqual(await store.retry(NOW + 3), []);
 });
 
+test('retry never names a working box for a file that held its copy', async (t) => {
+  const { dir, boxes, path } = await seeded(t, 'mine', 'copied', 'bad_id');
+  const copy = await readFile(path(boxes[1]), 'utf8');
+  await writeFile(path(boxes[0]), copy);
+  await writeFile(path(boxes[2]), copy.replace('"dp_copied"', '"no dispatch"'));
+  const { store } = await opened(t, dir);
+  assert.equal((await store.start(NOW + 1)).length, 2);
+  assert.equal((await store.retry(NOW + 2)).length, 2);
+  await rm(path(boxes[0]));
+  await rm(path(boxes[2]));
+  const removed = await store.retry(NOW + 3);
+  assert.deepEqual(
+    removed.map((problem) => [problem.reason, problem.dispatchId, problem.boxName]),
+    [
+      ['removed', undefined, undefined],
+      ['removed', undefined, undefined],
+    ],
+  );
+  assert.equal(store.read('dp_copied').claim, 'sent');
+});
+
 test('retry tries a held file once, and takes the box back when it is free', async (t) => {
   const { dir, boxes, path } = await seeded(t, 'held');
   const { store, sent } = await opened(t, dir, {

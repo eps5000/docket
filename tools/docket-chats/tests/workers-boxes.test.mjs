@@ -74,7 +74,9 @@ const except = (rows, command, expected) =>
   rows.map((row) => (row.command === command ? { ...row, expected } : row));
 const SIGNED_OUT = '{"error":{"message":"not logged in, run `devbox login` to authenticate"}}\n';
 const LIMIT_REACHED =
-  'rpc error: code = ResourceExhausted desc = failed to create devbox: per-user devbox limit reached (3). Remove unused devboxes, then retry (rid=in7qasi0)\n';
+  'rpc error: code = ResourceExhausted desc = failed to create devbox: per-user devbox limit reached (3). Remove unused devboxes or ask your Namespace administrator to increase the limit, then retry (rid=in7qasi0lnpvtf5b6699pho10g)\n';
+const NAME_TAKEN = `rpc error: code = AlreadyExists desc = failed to create devbox: devbox name "${NAME}" already exists (rid=m8tbfrmfjftu1871455qj1rpok)\n`;
+const NAMESPACE = { config: { provider: 'namespace' } };
 
 // What the provider did, and the answer the core gets. The texts marked "real" come from devbox 0.0.216.
 const ANSWERS = [
@@ -88,11 +90,17 @@ const ANSWERS = [
     unclear,
   ),
   ...all('exit 1, timed out', { exit: 1, err: 'HCS_E_CONNECTION_TIMEOUT\n' }, unclear),
-  ...except(all('exit 1, not signed in (real)', { exit: 1, err: SIGNED_OUT }, no), 'list', unclear),
+  ...except(
+    all('exit 1, namespace: not signed in (real)', { exit: 1, err: SIGNED_OUT }, no, NAMESPACE),
+    'list',
+    unclear,
+  ),
+  ...all('exit 1, the same text from another provider', { exit: 1, err: SIGNED_OUT }, unclear),
   ...all(
-    'exit 1, a refusal in output that was cut off',
+    'exit 1, namespace: a refusal in output that was cut off',
     { exit: 1, err: SIGNED_OUT, flood: 'stderr' },
     unclear,
+    NAMESPACE,
   ),
   ...all('no answer until the limit', { out: boxFor(NAME), then: 'hang' }, unclear, {
     limitMs: 1500,
@@ -102,71 +110,81 @@ const ANSWERS = [
   ...all('exit 0 while its child still writes', { out: boxFor(NAME), children: 1 }, unclear),
   ...all('cannot be started', {}, unclear, { missing: true }),
   ...[
-    ['no slot left (real)', LIMIT_REACHED, true],
-    ['the code for used up', 'rpc error: code = ResourceExhausted desc = no slot\n', true],
-    ['an instance limit', 'Instance limit has been reached\n', true],
-    [
-      'the name is taken (real)',
-      `rpc error: code = AlreadyExists desc = failed to create devbox: devbox name "${NAME}" already exists (rid=m8)\n`,
-      false,
-    ],
-    ['the name is too long (real)', 'name must be at most 63 characters\n', false],
-    [
-      'a bad image (real)',
-      'rpc error: code = InvalidArgument desc = could not pull base image (rid=vt)\n',
-      false,
-    ],
-    ['no right to do it', 'rpc error: code = PermissionDenied desc = not a member\n', false],
-  ].map(([does, err, capacity]) => ({
+    ['no slot left (real)', { err: LIMIT_REACHED }, true],
+    ['no slot left, on stdout', { out: LIMIT_REACHED }, true],
+    ['the name is taken (real)', { err: NAME_TAKEN }, false],
+    ['the same in colour', { err: `\x1b[31m${NAME_TAKEN.trim()}\x1b[0m\r\n` }, false],
+    ['the name is too long (real)', { err: 'name must be at most 63 characters\n' }, false],
+  ].map(([does, plan, capacity]) => ({
     command: 'create',
-    does: `exit 1, ${does}`,
-    plan: { exit: 1, err },
+    does: `exit 1, namespace: ${does}`,
+    plan: { exit: 1, ...plan },
+    ...NAMESPACE,
     expected: { result: 'refused', capacity },
   })),
+  // Every other text of the same provider is unclear: the box may exist already.
   ...[
-    ['a time limit, not a quota', 'time limit exceeded while creating\n'],
-    ['too many requests', 'rate limit exceeded\n'],
-    [
-      'a code that only looks like capacity',
-      'rpc error: code = ResourceExhausted desc = grpc: received message larger than max\n',
-    ],
-    ['a box was made before it failed', 'created the box\nrpc error: code = Unauthenticated\n'],
-    ['the same in colour', '\x1b[32mcreated\x1b[0m\nrpc error: code = Unauthenticated\n'],
-    [
-      'it waited for the box',
-      'failed while waiting for instance readiness: rpc error: code = Unauthenticated desc = token expired\n',
-    ],
-    ['the box was ready', 'box is ready\nrpc error: code = PermissionDenied\n'],
-    ['the box started', 'started\nrpc error: code = PermissionDenied\n'],
-    ['the box booted', 'booted\nrpc error: code = InvalidArgument\n'],
-    ['SSH came after the box', 'failed to configure SSH: code = AlreadyExists\n'],
-    ['setup came after the box', 'failed to set up the box: code = InvalidArgument\n'],
-    ['a file it may not open', 'open /home/me/.config/cli: permission denied\n'],
-    ['a file that is there already', 'mkdir /home/me/.cli: file already exists\n'],
-    ['a file it cannot write', 'write /home/me/.cli/state: invalid argument\n'],
-    ['a full disk', 'write /home/me/.cli/state: disk quota exceeded\n'],
-    ['a limit of tries', 'retry limit reached\n'],
-    ['a limit of memory', 'instance memory limit exceeded\n'],
-    ['a plain word', 'unauthorized\n'],
-    ['quota in unknown words', 'Error: you have exceeded your CPU quota\n'],
-    ['a bad size (real)', 'invalid size "zz", expected one of: s, m, l, xl\n'],
-  ].map(([does, err]) => ({
+    `${LIMIT_REACHED}${LIMIT_REACHED}`,
+    `Creating devbox...\n${LIMIT_REACHED}`,
+    `${LIMIT_REACHED}Some other line\n`,
+    `failed to activate devbox: ${LIMIT_REACHED}`,
+    LIMIT_REACHED.replace('\n', ' and more\n'),
+    LIMIT_REACHED.replace('per-user devbox', 'retry'),
+    NAME_TAKEN.replace(NAME, 'docket-other'),
+    `created\n${NAME_TAKEN}`,
+    `\x1b[32mcreated\x1b[0m\n${SIGNED_OUT}`,
+    `failed to activate devbox: ${SIGNED_OUT}`,
+    'host name must be at most 63 characters\n',
+    'failed to activate devbox: rpc error: code = ResourceExhausted desc = no machine\n',
+    'failed to activate devbox: rpc error: code = PermissionDenied desc = no\n',
+    'failed to activate devbox: rpc error: code = Unauthenticated desc = token expired\n',
+    'Devbox is running\nrpc error: code = PermissionDenied desc = no\n',
+    'provisioned\nrpc error: code = Unauthenticated desc = token expired\n',
+    'failed to clone repository: rpc error: code = PermissionDenied desc = no\n',
+    'rpc error: code = ResourceExhausted desc = stream terminated by RST_STREAM with error code: ENHANCE_YOUR_CALM\n',
+    'rpc error: code = ResourceExhausted desc = grpc: received message after decompression larger than max (5 vs. 4)\n',
+    'rpc error: code = ResourceExhausted desc = grpc: received message larger than max\n',
+    'rpc error: code = ResourceExhausted desc = no slot\n',
+    'rpc error: code = PermissionDenied desc = not a member\n',
+    'rpc error: code = Unauthenticated desc = token expired\n',
+    'rpc error: code = InvalidArgument desc = could not pull base image (rid=vt)\n',
+    'failed while waiting for instance readiness: rpc error: code = Unauthenticated desc = token expired\n',
+    'failed to setup SSH: open .ssh/config: permission denied\n',
+    'failed to set up the box: code = InvalidArgument\n',
+    'box is ready\nrpc error: code = PermissionDenied\n',
+    'started\nrpc error: code = PermissionDenied\n',
+    'booted\nrpc error: code = InvalidArgument\n',
+    'mkdir /home/me/.cli: file already exists\n',
+    'write /home/me/.cli/state: invalid argument\n',
+    'write /home/me/.cli/state: disk quota exceeded\n',
+    'Instance limit has been reached\n',
+    'retry limit reached\n',
+    'instance memory limit exceeded\n',
+    'time limit exceeded while creating\n',
+    'rate limit exceeded\n',
+    'created the box\nunauthorized\n',
+    'unauthorized\n',
+    'Error: you have exceeded your CPU quota\n',
+    'invalid size "zz", expected one of: s, m, l, xl\n',
+    "name must contain only letters, digits or '-'\n",
+  ].map((err) => ({
     command: 'create',
-    does: `exit 1, ${does}`,
+    does: `exit 1, namespace: ${JSON.stringify(err.replaceAll(LIMIT_REACHED, '<no slot left>\n'))}`,
+    plan: { exit: 1, err },
+    ...NAMESPACE,
+    expected: unclear,
+  })),
+  ...[LIMIT_REACHED, NAME_TAKEN, 'name must be at most 63 characters\n'].map((err) => ({
+    command: 'create',
+    does: `exit 1, a provider without known answers: ${JSON.stringify(err)}`,
     plan: { exit: 1, err },
     expected: unclear,
   })),
   {
     command: 'create',
-    does: 'exit 1, only the box name holds a telling word',
-    name: 'docket-box',
-    plan: { exit: 1, err: 'docket-box limit reached\n' },
-    expected: unclear,
-  },
-  {
-    command: 'create',
-    does: 'killed after a refusal text',
+    does: 'namespace: killed after a refusal text',
     plan: { err: LIMIT_REACHED, then: 'die' },
+    ...NAMESPACE,
     // Windows gives a killed process exit code 1, like any failure; the provider did say no.
     expected: process.platform === 'win32' ? no : unclear,
   },
@@ -215,6 +233,9 @@ const ANSWERS = [
     ['page 1 of 3', '{"boxes":[],"page":1,"pages":3}'],
     ['no success', '{"success":false,"boxes":[]}'],
     ['any other field', '{"boxes":[],"region":"ord"}'],
+    ['only errors', '{"errors":["region down"]}'],
+    ['no errors, and no list', '{"errors":[]}'],
+    ['only warnings', '{"Warnings":[]}'],
     ['another provider’s "no boxes" sentence', `${EMPTY}\n[\n]\n`],
   ].map(([does, out]) => ({
     command: 'list',
@@ -228,6 +249,11 @@ const ANSWERS = [
     ['partial answer', unclear],
     ['2 boxes failed to load', unclear],
     ['\x1b[31merror\x1b[0m reading one box', unclear],
+    ['unable to read region fra1', unclear],
+    ['cannot read region fra1', unclear],
+    ['region fra1 skipped', unclear],
+    ['region fra1 is missing from this list', unclear],
+    ['Warning: old data', unclear],
     ['A new version of the CLI is available: 0.0.217', { result: 'done', present: false }],
   ].map(([err, expected]) => ({
     command: 'list',
@@ -440,7 +466,7 @@ test('an unclear answer logs the unexpected text, masked and short', async (t) =
 });
 
 test('a refusal logs its text too, and a log or mask that fails never changes the answer', async (t) => {
-  const refused = await provider(t, { exit: 1, err: LIMIT_REACHED });
+  const refused = await provider(t, { exit: 1, err: LIMIT_REACHED }, NAMESPACE.config);
   await refused.boxes.create(NAME);
   assert.match(refused.log[0], /^Box create refused \(capacity\): .*devbox limit reached/);
   const broken = () => {
@@ -452,7 +478,7 @@ test('a refusal logs its text too, and a log or mask that fails never changes th
     { log: async () => broken() },
     { mask: broken, log: (line) => raw.push(line) },
   ]) {
-    const { boxes } = await provider(t, { exit: 1, err: LIMIT_REACHED }, {}, options);
+    const { boxes } = await provider(t, { exit: 1, err: LIMIT_REACHED }, NAMESPACE.config, options);
     assert.equal((await boxes.create(NAME)).capacity, true);
   }
   assert.deepEqual(raw, [], 'a text that could not be masked is not logged');
