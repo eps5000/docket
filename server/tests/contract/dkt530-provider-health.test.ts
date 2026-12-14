@@ -1,6 +1,10 @@
 /** DKT-530: provider health, next-machine placement, fair waits and $0 refusals through the host API. */
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { NON_READY_LOSS_WAKE_SQL, runDispatcherPass } from '../../src/domain/dispatcher.js';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  lostDispatches,
+  NON_READY_LOSS_WAKE_SQL,
+  runDispatcherPass,
+} from '../../src/domain/dispatcher.js';
 import { BOX_PROVIDERS_SQL, OPEN_TRIAL_SQL } from '../../src/domain/provider-health.js';
 import { OWNER_ACTOR } from '../../src/domain/write.js';
 import { createRuntime } from '../../src/runtime.js';
@@ -187,11 +191,22 @@ const runner = {
     await runner.box(n, 'deleted', 0.1);
     await runner.end(n, 'failed', `Restore failed on ${n}`);
   },
-  async heartbeat() {
+  /** With a ticket, the heartbeat also renews the lease of its worker. */
+  async heartbeat(n: string) {
+    const held = leases.get(n);
     await post('/agent/workers/heartbeat', {
       runner_id: 'runner',
       machines: [{ id: 'wm_box', state: 'ready', facts: { load: 0.1 } }],
-      workers: [],
+      workers: held
+        ? [
+            {
+              dispatch_id: held.id,
+              lease_token: held.lease,
+              process_state: 'alive',
+              turn_state: 'running',
+            },
+          ]
+        : [],
     });
   },
   async edit() {
@@ -261,7 +276,8 @@ const stopped = ['claim:2', 'claim:3', 'claim:4', 'create_fail:2', 'refuse:3', '
 const setup4 = 'not_working: Setup failed on 4';
 /**
  * Tickets 2 to 7 wait in that order for one box machine. `shows` is the provider's
- * health and message; `next` is the ticket a runner gets.
+ * health and message; `next` is the ticket a runner gets. Every row also runs with a
+ * second machine of the same provider, where only the second try changes machines.
  */
 const sequences: { name: string; steps: string[]; shows: string; next: number | null }[] = [
   { name: 'nothing happened', steps: [], shows: 'working', next: 2 },
@@ -337,6 +353,36 @@ const sequences: { name: string; steps: string[]; shows: string; next: number | 
   {
     name: 'a trial whose box is already deleted blocks the others until it ends',
     steps: [...stopped, 'after:15', 'claim:3', 'box_gone:3'],
+    shows: setup4,
+    next: null,
+  },
+  ...['ending', 'waiting', 'stalled'].map((state) => ({
+    name: `a trial that is ${state} before it worked still blocks the others`,
+    steps: [...stopped, 'after:15', 'claim:3', `state:3:${state}`],
+    shows: setup4,
+    next: null,
+  })),
+  {
+    name: 'a trial that ended after ending lets the next one try',
+    steps: [...stopped, 'after:15', 'claim:3', 'state:3:ending', 'end:3:interrupted'],
+    shows: setup4,
+    next: 5,
+  },
+  {
+    name: 'a silent trial blocks the others until its lease ends',
+    steps: [...stopped, 'after:15', 'claim:3', 'after:24.99'],
+    shows: setup4,
+    next: null,
+  },
+  {
+    name: 'a trial whose runner never comes back lets the next one try',
+    steps: [...stopped, 'after:15', 'claim:3', 'after:25'],
+    shows: setup4,
+    next: 5,
+  },
+  {
+    name: 'a trial whose runner still reports blocks the others',
+    steps: [...stopped, 'after:15', 'claim:3', 'after:24', 'heartbeat:3', 'after:33'],
     shows: setup4,
     next: null,
   },
@@ -439,9 +485,15 @@ const sequences: { name: string; steps: string[]; shows: string; next: number | 
 ];
 
 describe('DKT-530 provider health', () => {
-  it.each(sequences)('$name', async ({ steps, shows, next: who }) => {
+  it.each(
+    sequences.flatMap((row) => [
+      { ...row, twin: false },
+      { ...row, name: `${row.name} (two machines)`, twin: true },
+    ]),
+  )('$name', async ({ steps, shows, next: who, twin }) => {
     noLocal();
     machine('box', 'box', 0);
+    if (twin) machine('twin', 'box', 1);
     queue(2, 3, 4, 5, 6, 7);
     await step(...steps);
     const shown = await shownMachine();
@@ -451,6 +503,12 @@ describe('DKT-530 provider health', () => {
     expect(shown?.state).toBe('ready');
     for (let poll = 0; poll < 3; poll++)
       expect((await next())?.item_id ?? null).toBe(who === null ? null : id(who));
+    if (who !== null) {
+      const { failures } = sql()
+        .prepare('SELECT box_failures AS failures FROM dispatches WHERE id=?')
+        .get((await next())!.id) as { failures: number };
+      expect((await next())?.machine_id).toBe(twin && failures === 1 ? 'wm_twin' : 'wm_box');
+    }
     const restarted = createRuntime({
       dataDir: s.dataDir,
       clock: s.clock.now,
@@ -615,6 +673,30 @@ describe('DKT-530 next free machine', () => {
   );
 
   it.each([
+    { what: 'trial', refused: [2, 3, 4], cap: 100, after: 15, twin: true },
+    { what: 'trial', refused: [2, 3, 4], cap: 100, after: 15, twin: false },
+    { what: 'last hour under the cap', refused: [2], cap: 0.25, after: 10, twin: true },
+    { what: 'last hour under the cap', refused: [2], cap: 0.25, after: 10, twin: false },
+  ])(
+    'a second try keeps its own $what (another machine of the provider: $twin)',
+    async ({ refused, cap, after, twin }) => {
+      noLocal();
+      machine('box', 'box', 0, { cap });
+      if (twin) machine('twin', 'box', 1, { cap });
+      queue(...refused);
+      await step(...refused.map((n) => `claim:${n}`), ...refused.map((n) => `refuse:${n}`));
+      ticket(9);
+      await step(`after:${after}`);
+      expect(await next()).toMatchObject({
+        item_id: 'RCP-2',
+        machine_id: twin ? 'wm_twin' : 'wm_box',
+      });
+      // Nothing else may take what the second try holds.
+      expect(newest(9)).toBeUndefined();
+    },
+  );
+
+  it.each([
     { name: 'fails there too', steps: ['setup_fail:2'] },
     { name: 'works there and fails later', steps: ['work:2', 'end:2:failed'] },
   ])('after a second try on SSH $name, the normal machine order applies', async ({ steps }) => {
@@ -691,6 +773,23 @@ it('DKT-530 reads provider health through indexes, never through events', () => 
     ).map((row) => row.detail);
     expect(plan.filter((row) => /\bSCAN (?:d|e|b|own|other|r)\b/.test(row))).toEqual([]);
   }
+});
+
+it('DKT-530 reads past dispatches once, not once for every past run', () => {
+  const prepare = vi.spyOn(sql(), 'prepare');
+  lostDispatches(s.runtime.db);
+  const query = prepare.mock.calls[0]![0];
+  prepare.mockRestore();
+  const rows = sql().prepare(`EXPLAIN QUERY PLAN ${query}`).all() as {
+    id: number;
+    parent: number;
+    detail: string;
+  }[];
+  const repeated = (row: (typeof rows)[number]): boolean => {
+    const parent = rows.find((r) => r.id === row.parent);
+    return !!parent && (/^CORRELATED/.test(parent.detail) || repeated(parent));
+  };
+  expect(rows.filter((row) => /^SCAN/.test(row.detail) && repeated(row))).toEqual([]);
 });
 
 describe('DKT-530 refusals cost nothing', () => {
