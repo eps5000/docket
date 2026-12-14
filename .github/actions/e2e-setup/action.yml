@@ -4,9 +4,6 @@ inputs:
   packages-only:
     description: Warm the shared browser package cache on main without loading the test image.
     default: 'false'
-  diagnostic-cold:
-    description: Temporarily bypass the apt archive cache for DKT-690 hosted measurement.
-    default: 'false'
 runs:
   using: composite
   steps:
@@ -48,7 +45,6 @@ runs:
       run: echo "date=$(date -u +%Y-%m-%d)" >> "$GITHUB_OUTPUT"
 
     - name: Restore Chromium system package archives
-      if: inputs.diagnostic-cold != 'true'
       uses: actions/cache@v4
       with:
         path: |
