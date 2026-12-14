@@ -58,4 +58,18 @@ describe('first-try browser failure confirmation', () => {
       [{ file: 'e2e/occasional.spec.ts', title: 'fails only once' }],
     );
   });
+
+  it('keeps A green and names B when only B fails once in A’s confirmation file', () => {
+    const first = report(
+      spec('e2e/paired.spec.ts', 'a-id', 'A', 'flaky', ['failed', 'passed']),
+      spec('e2e/paired.spec.ts', 'b-id', 'B', 'expected', ['passed']),
+    );
+    const second = report(
+      spec('e2e/paired.spec.ts', 'a-id', 'A', 'expected', ['passed']),
+      spec('e2e/paired.spec.ts', 'b-id', 'B', 'unexpected', ['failed']),
+    );
+    const result = classifyConfirmation(firstTryFlakes(first), second);
+    assert.deepEqual(result.repeated, []);
+    assert.deepEqual(result.occasional.map((test) => test.title), ['A', 'B']);
+  });
 });
