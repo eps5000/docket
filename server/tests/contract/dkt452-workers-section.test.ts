@@ -443,6 +443,12 @@ const threeFailed = (told: boolean) => {
     dispatch(`dp_f${n}`, 'RCP-2', { created_at: before(n), ...notSignedIn });
   flagged(told, 'worker_start_exhausted', 'dp_f2');
 };
+const pause = () =>
+  sql()
+    .prepare(
+      "INSERT INTO decision_records (id,project_key,scope_kind,title,decision_md,authority,author,pauses_project,created_at,updated_at) VALUES ('dec_1','RCP','project','Pause','Pause','owner','owner',1,?,?)",
+    )
+    .run(now(), now());
 const runnerOff = () => void sql().prepare('DELETE FROM chat_runners').run();
 /** A worker that the producer asked for. Its run is there from the start, its session may not be. */
 function asked(
@@ -526,18 +532,11 @@ const STATES: Record<string, () => unknown> = {
   'parked-off': () => (parked(), over(), runnerOff()),
   'parked-project-hold': () => (parked(), over(), held('project')),
   'parked-epic-hold': () => (parked(), over(), held('epic')),
-  'parked-paused': () => {
-    parked();
-    over();
-    sql()
-      .prepare(
-        "INSERT INTO decision_records (id,project_key,scope_kind,title,decision_md,authority,author,pauses_project,created_at,updated_at) VALUES ('dec_1','RCP','project','Pause','Pause','owner','owner',1,?,?)",
-      )
-      .run(now(), now());
-  },
+  'parked-paused': () => (parked(), over(), pause()),
   'wake-failed': () => (parked({ reason: 'Codex is not signed in' }), over()),
   'wake-failed-off': () => (parked({ reason: 'Codex is not signed in' }), over(), runnerOff()),
   'wake-retry': () => (parked({ reason: 'Wake retry pending' }), over()),
+  'wake-retry-paused': () => (parked({ reason: 'Wake retry pending' }), pause()),
   'wake-retry-off': () => (parked({ reason: 'Wake retry pending' }), over(), runnerOff()),
   'stalled-told': () => (worker(silent()), stall(true)),
   'stalled-untold': () => (worker(silent()), stall(false)),
@@ -566,6 +565,7 @@ const STATES: Record<string, () => unknown> = {
     status('RCP-2', 'ready');
     health(1, 'No capacity');
     sql().prepare("UPDATE worker_machines SET state = 'not_working'").run();
+    sql().prepare(`UPDATE worker_settings SET role_agents_json = '{"implementer":"codex"}'`).run();
     const failed = { state: 'ended', end_outcome: 'failed', end_reason: 'No capacity' };
     fresh({ ...box(), ...refusedBox, ...failed });
   },

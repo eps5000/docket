@@ -196,7 +196,7 @@ it('says what holds new starts, once, and keeps each waiting ticket in one place
         wait('RCP-7', 'Queued for This PC'),
         { ...wait('RCP-8', limit), until },
         { ...wait('RCP-9', limit), until },
-        wait('RCP-10', 'Weekly cloud cap reached ($20.00); last start failed: No capacity'),
+        wait('RCP-10', 'Weekly cloud cap reached ($20.00)'),
         wait('RCP-11', 'No working agent for implementers'),
       ],
     }),
@@ -213,7 +213,7 @@ it('says what holds new starts, once, and keeps each waiting ticket in one place
     'RCP-7Ticket RCP-7Queued for This PC',
     `RCP-8Ticket RCP-8Starts wait for GitHub's limit until ${clock(until)}`,
     `RCP-9Ticket RCP-9Starts wait for GitHub's limit until ${clock(until)}`,
-    'RCP-10Ticket RCP-10Weekly cloud cap reached ($20.00); last start failed: No capacity',
+    'RCP-10Ticket RCP-10Weekly cloud cap reached ($20.00)',
     'RCP-11Ticket RCP-11No working agent for implementers',
   ]);
   expect(section.textContent).toContain('1 worker · 5 waiting to start');
@@ -223,7 +223,10 @@ it('says the runner is off, how to start it, and what waits for it', async () =>
   const section = await show(
     data({
       runner: { state: 'off', last_seen_at: null },
-      waiting: [wait('RCP-7', 'Queued for This PC'), wait('RCP-8', 'Waits for RCP-2 (same files)')],
+      waiting: [
+        wait('RCP-7', 'Runner not connected'),
+        wait('RCP-8', 'Waits for RCP-2 (same files)'),
+      ],
     }),
   );
   expect(within(section).getByRole('status').textContent).toMatch(

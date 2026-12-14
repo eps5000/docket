@@ -619,7 +619,7 @@ describe('DKT-530 fair waits', () => {
     expect([2, 3, 4].map((n) => newest(n).machine_id)).toEqual(['wm_box', 'wm_box', 'wm_ssh']);
     await step('claim:2', 'refuse:2');
     for (let poll = 0; poll < 3; poll++) expect((await next())?.item_id).toBe('RCP-4');
-    expect(await waiting(2)).toBe('No capacity for 2');
+    expect(await waiting(2)).toBe('Waits for fake: No capacity for 2');
     expect(await waiting(3)).toBe('Waits for fake: No capacity for 2');
   });
 });
@@ -632,7 +632,7 @@ describe('DKT-530 next free machine', () => {
       machine('box', 'box', 0);
       machine('other', 'box', 1, { provider: 'other' });
       queue(2);
-      const reason = how === 'refuse' ? /^No capacity for 2$/ : /^(Create|Setup) failed on 2$/;
+      const reason = how === 'refuse' ? /: No capacity for 2$/ : /: (Create|Setup) failed on 2$/;
       await step('claim:2', `${how}:2`);
       expect(newest(2)).toMatchObject({ state: 'queued', machine_id: 'wm_other' });
       expect((await next())?.machine_id).toBe('wm_other');
@@ -663,7 +663,9 @@ describe('DKT-530 next free machine', () => {
         .run(now());
       await step('claim:2', `${how}:2`);
       expect(await next()).toBeNull();
-      expect(await waiting(2)).toBe(how === 'refuse' ? 'No capacity for 2' : 'Setup failed on 2');
+      expect(await waiting(2)).toBe(
+        `Waits for fake: ${how === 'refuse' ? 'No capacity for 2' : 'Setup failed on 2'}`,
+      );
       await step('after:10', ...queuedAgain(how));
       expect(await next()).toMatchObject({ item_id: 'RCP-2', machine_id: 'wm_box' });
     },
@@ -954,7 +956,7 @@ describe('DKT-530 next free machine', () => {
         await step('claim:2', 'setup_fail:2', 'after:16', 'pass');
       }
       expect(await next()).toBeNull();
-      expect(await waiting(2)).toBe('Three tries failed; waits for its producer');
+      expect(await waiting(2)).toBe('Three tries failed; needs you');
       expect(
         sql().prepare("SELECT count(*) AS n FROM dispatches WHERE item_id='RCP-2'").get(),
       ).toEqual({ n: 3 });

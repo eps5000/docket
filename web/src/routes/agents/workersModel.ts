@@ -42,7 +42,9 @@ export const money = (usd: number) =>
   usd > 0 && usd < 0.01 ? formatUsd(usd) : `~${formatUsd(usd)}`;
 
 export const isOpen = (row: Row) => !ENDED.includes(row.state);
-const restarting = (row: Row) => row.restarts > 0 && ['queued', 'starting'].includes(row.state);
+/** Queued or starting after a loss or a failed start, and not yet back on its run. */
+const restarting = (row: Row) =>
+  row.restarts > 0 && !row.run_id && ['queued', 'starting'].includes(row.state);
 /** Withdrawn, or failed, before it had a run. */
 const neverRan = (row: Row) => row.state === 'ended' && !row.run_id;
 const keyOf = (row: { item_id: string; role: string }) => `${row.item_id} ${row.role}`;
@@ -123,15 +125,27 @@ const lastSignAt = (row: Row) =>
     .at(-1) ?? null;
 
 /** The State column: its word, and the dot beside it. */
-export function stateOf(row: Row, now: number, runnerOff: boolean): { text: string; dot: string } {
+export function stateOf(
+  row: ShownRow,
+  now: number,
+  runnerOff: boolean,
+): { text: string; dot: string } {
   const producer = row.role === 'producer' && !row.dispatch_id;
   const reason = row.reason?.trim() || null;
   if (producer && runnerOff && row.machine_id) return { text: 'Runner not running', dot: 'park' };
   const because = (word: string) => (reason ? `${word}: ${inline(reason)}` : word);
+  const started = (word: string) => ({
+    text: runnerOff ? `${word}: waits for the runner` : word,
+    dot: 'start',
+  });
   if (restarting(row)) {
     const again = `Starting again (${row.restarts} of ${MAX_RESTARTS})`;
-    const why = row.state === 'queued' && reason && inline(waitText({ reason }, runnerOff));
-    return { text: why ? `${again}: ${why}` : again, dot: 'start' };
+    if (row.state === 'starting') return started(again);
+    const why = reason && inline(waitText({ reason }, runnerOff));
+    // The last sign of life already says why its last start failed.
+    const wait =
+      row.before?.state === 'ended' ? why?.replace(/; last start failed: .*$/s, '') : why;
+    return { text: wait ? `${again}: ${wait}` : again, dot: 'start' };
   }
   switch (row.state) {
     case 'idle':
@@ -141,7 +155,7 @@ export function stateOf(row: Row, now: number, runnerOff: boolean): { text: stri
     case 'queued':
     case 'starting':
       // Only a worker that comes back from a park has its run already.
-      return { text: row.run_id ? 'Waking up' : 'Starting', dot: 'start' };
+      return started(row.run_id ? 'Waking up' : 'Starting');
     case 'waiting': {
       if (producer) return { text: 'No producer now', dot: 'park' };
       const why = reason && reason !== 'Agent started' ? reason : null;
@@ -176,13 +190,17 @@ export function stateOf(row: Row, now: number, runnerOff: boolean): { text: stri
   }
 }
 
-const LOSS = /^(exited|unreachable) reported at (\S+?); grace after latest evidence (\S+)/;
+/** Docket's text of a loss; for a requested worker, how its agent ended may come first. */
+const LOSS =
+  /^(?:(.+); )?(exited|unreachable) reported at (\S+?); grace after latest evidence (\S+)/;
 function lossText(row: Row): string {
   const found = LOSS.exec(row.reason ?? '');
   if (!found) return row.reason || 'Docket heard nothing more from it';
-  const what = found[1] === 'exited' ? 'Its process exited' : 'Its machine stopped answering';
-  const silent = row.ended_at && duration(Date.parse(row.ended_at) - Date.parse(found[3]!));
-  return `${what} at ${formatStamp(found[2]!)}${silent ? `, then no sign of life for ${silent}` : ''}`;
+  const [, how, kind, at, until] = found;
+  const what = kind === 'exited' ? 'Its process exited' : 'Its machine stopped answering';
+  const why = how && how !== 'released' ? ` (${how})` : '';
+  const silent = row.ended_at && duration(Date.parse(row.ended_at) - Date.parse(until!));
+  return `${what} at ${formatStamp(at!)}${why}${silent ? `, then no sign of life for ${silent}` : ''}`;
 }
 function beforeText(row: Row | undefined): string {
   if (!row) return 'Its last worker was lost';
@@ -196,7 +214,7 @@ export function signOf(row: ShownRow, now: number): string[] {
   if (restarting(row)) lines.push(beforeText(row.before));
   else if (row.state === 'lost' || (row.state === 'ended' && LOSS.test(row.reason ?? '')))
     lines.push(lossText(row));
-  else if (!at) lines.push(output || 'No sign yet');
+  else if (!at) lines.push(output || (row.state === 'stalled' ? 'No output yet' : 'No sign yet'));
   else if (at === row.last_output_at) lines.push(`${output || 'Output'} (${ago(at, now)})`);
   else lines.push(`Wrote to Docket (${ago(at, now)})`);
   if (typeof row.producer_told === 'boolean')
@@ -278,14 +296,15 @@ export function machineOf(machine: Machine, data: Workers, now: number) {
   };
 }
 
-export const ORCA_STARTS = 'Orca starts workers for this project';
-/** With the runner off, "a free slot" and "queued" both wait for the runner. */
-export const waitText = ({ reason, until }: Pick<Wait, 'reason' | 'until'>, runnerOff: boolean) =>
-  runnerOff && /^(Queued for|Waiting for a free slot|Runner not connected)/.test(reason)
-    ? 'Waits for the runner'
-    : until
-      ? reason.replace(/ until .*$/, ` until ${formatClock(until)}`)
-      : reason;
+/** With the runner off, a free slot waits for the runner too. */
+export function waitText(
+  { reason, until }: Pick<Wait, 'reason' | 'until'>,
+  runnerOff: boolean,
+): string {
+  if (until) return reason.replace(/ until .*$/, ` until ${formatClock(until)}`);
+  const forRunner = /^(Waiting for a free slot|Runner not connected)/;
+  return runnerOff ? reason.replace(forRunner, 'Waits for the runner') : reason;
+}
 /** The limits that hold starts now, one sentence each. */
 export function limitsOf(waiting: Wait[]): string[] {
   const out = new Set<string>();

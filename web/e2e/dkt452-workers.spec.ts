@@ -139,11 +139,12 @@ async function owner(page: Page, method: string, path: string, body: object) {
 /** The section fits, also with a wide font and larger text, and axe is clean in both themes. */
 async function check(page: Page, name: string, view: string) {
   // Fonts differ per system: the wide one is what Linux shows, and it once cut off a button.
-  for (const [font, size] of [
-    ['Verdana, "DejaVu Sans"', 1],
-    ['', 1.5],
-    ['', 1],
+  for (const [width, font, size] of [
+    [1000, 'Verdana, "DejaVu Sans"', 1],
+    [1440, 'Verdana, "DejaVu Sans"', 1.5],
+    [1440, '', 1],
   ] as const) {
+    await page.setViewportSize({ width, height: 900 });
     const found = await page.evaluate(
       ([font, size]) => {
         document.querySelector<HTMLElement>('.tl')!.style.setProperty('--sans', font);
@@ -160,25 +161,30 @@ async function check(page: Page, name: string, view: string) {
         const cut = [...document.querySelectorAll('#workers .btn')].filter((button) => {
           const box = button.parentElement!.getBoundingClientRect();
           const own = button.getBoundingClientRect();
-          return own.right > box.right + 1 || button.scrollWidth > button.clientWidth + 1;
+          // No sideways scroll to reach a button.
+          const edge = Math.min(box.right, table?.getBoundingClientRect().right ?? Infinity);
+          return own.right > edge + 1 || button.scrollWidth > button.clientWidth + 1;
         });
         return {
           page: Math.max(0, document.documentElement.scrollWidth - innerWidth),
-          // Larger text may scroll the table inside its own frame.
-          table: table && size === 1 ? table.scrollWidth - table.clientWidth : 0,
+          table: table ? table.scrollWidth - table.clientWidth : 0,
           cut: cut.map((button) => button.textContent),
-          broken: [...document.querySelectorAll('[data-worker] td:nth-child(2)')].filter(
-            (cell) => lines(cell) > 1,
-          ).length,
+          broken: [
+            ...document.querySelectorAll(
+              '[data-worker] td:nth-child(2), #workers td:nth-child(6) > div',
+            ),
+          ]
+            .filter((cell) => /^(~\$|\w+$)/.test(cell.textContent!) && lines(cell) > 1)
+            .map((cell) => cell.textContent),
         };
       },
       [font, size] as const,
     );
-    expect(found, `${name}, ${view}, ${font} ${size}`).toEqual({
+    expect(found, `${name}, ${view}, ${width} ${font} ${size}`).toEqual({
       page: 0,
       table: 0,
       cut: [],
-      broken: 0,
+      broken: [],
     });
   }
   await expectAxeClean(page, `DKT-452 ${name}, ${view}`);
@@ -338,6 +344,9 @@ test('a day of workers, each state made by the routes that make it in use', asyn
     // The first turn that ends gets a reminder from Docket; the second one is a stall.
     for (const turn_state of ['idle', 'running', 'idle'])
       await host.beat(stalled.dispatch, { turn_state });
+    // Its next write to Docket comes after the stall and changes nothing that the row says.
+    await call('heartbeat', { run_id: stalled.run_id });
+    await host.beat(stalled.dispatch, { last_write_at: new Date().toISOString() });
     await machine('This PC', { slots: 4 });
     const boxed = await ticket('Box provider adapter');
     await ownerReady(boxed);
@@ -366,9 +375,14 @@ test('a day of workers, each state made by the routes that make it in use', asyn
         `Waits for ${pass} (same files)`,
       ]);
       await expect(section(page)).not.toContainText('No producer was told');
-      await page.setViewportSize({ width: 600, height: 900 });
+      await page.setViewportSize({ width: 390, height: 900 });
       const wide = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
       expect(wide).toBeLessThanOrEqual(0);
+      const heading = (await section(page)
+        .getByRole('button', { name: /^Workers/ })
+        .boundingBox())!;
+      const hold = (await section(page).locator('.wk-hold').boundingBox())!;
+      expect(hold.y).toBeGreaterThanOrEqual(heading.y + heading.height);
       await page.setViewportSize({ width: 1440, height: 900 });
     });
 
@@ -397,6 +411,11 @@ test('a day of workers, each state made by the routes that make it in use', asyn
       await host.messages(working.dispatch, `?ack=${message!.id}`);
       await expect(row).toContainText('Your message was delivered');
     });
+
+    // Its process is gone now, so that the two minutes until it is lost pass beside the next steps.
+    await mortal.close();
+    await host.beat(dying.dispatch, { process_state: 'exited' });
+    host.gone(dying.dispatch);
 
     await test.step('limits reached', async () => {
       await machine('Namespace', { slots: 4, weekly_cap_usd: 0.1 });
@@ -441,12 +460,14 @@ test('a day of workers, each state made by the routes that make it in use', asyn
         (await read(page)).machines.find((m) => m.name === 'Namespace')?.health?.state;
       await expect.poll(state).toBe('not_working');
       await host.beat();
-      await shows(page, 'provider not working', ['Not working', `${BROKEN} · next try after`]);
+      await shows(page, 'provider not working', [
+        'Not working',
+        `${BROKEN} · next try after`,
+        `namespace is not working: ${BROKEN}`,
+      ]);
     });
 
-    await test.step('runner off, with a worker whose process is gone', async () => {
-      await mortal.close();
-      await host.beat(dying.dispatch, { process_state: 'exited' });
+    await test.step('runner off', async () => {
       const off = async () => (await read(page)).runner.state;
       await expect.poll(off, { timeout: 120_000, intervals: [5_000] }).toBe('off');
       await shows(page, 'runner off', [
@@ -466,7 +487,6 @@ test('a day of workers, each state made by the routes that make it in use', asyn
       await expect
         .poll(again, { timeout: 240_000, intervals: [5_000] })
         .toEqual(['lost 0', 'queued 1', 'Runner not connected']);
-      host.gone(dying.dispatch);
       await page.goto('/agents');
       await page.getByRole('button', { name: 'Show the workers of No epic' }).click();
       const row = rowOf(page, 'Scale a recipe');

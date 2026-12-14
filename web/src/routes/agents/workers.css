@@ -39,7 +39,7 @@
 }
 .tl .wk-machines {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr));
   gap: 10px;
 }
 .tl .wk-machine {
@@ -65,21 +65,20 @@
 .tl .wk-table {
   min-width: 100%;
 }
+/* Narrow enough that the buttons need no sideways scroll at 1000px or with larger text. */
 .tl .wk-table th:nth-child(1) {
-  min-width: 16em;
+  min-width: 11em;
 }
-.tl .wk-table :is(td, th):nth-child(2) {
+/* A role and an amount stay in one piece. */
+.tl .wk-table :is(td, th):is(:nth-child(2), :nth-child(6)) {
   overflow-wrap: normal;
 }
 .tl .wk-table th:nth-child(3),
 .tl .wk-table th:nth-child(4) {
-  min-width: 11em;
+  min-width: 7em;
 }
 .tl .wk-table th:nth-child(5) {
-  min-width: 15em;
-}
-.tl .wk-table th:nth-child(6) {
-  min-width: 7em;
+  min-width: 10em;
 }
 /* As wide as its button. */
 .tl .wk-table :is(td, th):last-child:not([colspan]) {
@@ -153,6 +152,15 @@
   border-bottom: 1px solid var(--line);
 }
 @media (max-width: 700px) {
+  .tl .sechead:has(.wk-hold) {
+    flex-wrap: wrap;
+  }
+  .tl .sechead:has(.wk-hold) .sectog {
+    flex-basis: 100%;
+  }
+  .tl .wk-hold {
+    margin-left: 30px;
+  }
   .tl .wk-waiting li {
     grid-template-columns: 1fr;
     gap: 0;

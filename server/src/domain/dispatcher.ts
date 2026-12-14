@@ -24,6 +24,7 @@ import {
 import { composeWorkerBrief } from './worker-briefs.js';
 import { superviseWorkers, verifiedWorkerWorkspace } from './worker-supervision.js';
 import { workerLossSql } from './dispatches.js';
+import { claimedRunSql } from './requested-workers.js';
 import { boxProviders, providerFull, providerWait, type BoxProvider } from './provider-health.js';
 
 export interface DispatchState {
@@ -1087,13 +1088,38 @@ const PARKED_PLAIN = [
   'Turn ended again without finish or park',
   'No output or Docket write for 30 minutes',
 ];
+/** A queued dispatch's reason before any start of it failed. */
+const START_PLAIN = ['Ready, free slot', 'Runner not connected'];
+/** Docket starts these tickets no more by itself. Who acts depends on whether the producer was told. */
+const STUCK: Record<string, string> = {
+  [FAILED_START_WAIT]: 'Three tries failed',
+  'Restarted twice; waits for its producer': 'Restarted twice',
+  'Producer review: lost worker has no verified workspace': 'The lost worker left no known branch',
+};
+/** Why a requested worker's run ended before it began (DKT-531). */
+const WITHDRAWN: Record<string, string> = {
+  released: "Its producer's run ended",
+  owner_released: 'You withdrew it',
+  canceled: 'It was canceled',
+  finished: 'No longer needed',
+  service_restart: 'Docket restarted first',
+};
 /** A ticket's workers that may hold an undelivered message: two restarts and their failed starts. */
 const RECENT_WORKERS = 6;
+
+/** Whether event `e` woke a producer's chat. */
+const WOKE = 'EXISTS (SELECT 1 FROM chat_wakes c WHERE c.event_cursor = e.seq)';
 
 /** The owner view shares the planner's wait reasons and exposes hold versions for owner writes. */
 export function readWorkers(db: Db, config: Config, now: string, project?: string) {
   const state = dispatchState(db, config, now);
-  const plan = planDispatch(state);
+  // Without the old failure of a box, a ticket's wait is what it waits for now.
+  const plan = planDispatch({
+    ...state,
+    tickets: state.tickets.map((t) =>
+      t.box_retry ? { ...t, box_retry: { ...t.box_retry, reason: null } } : t,
+    ),
+  });
   const orcaProjects = new Set(
     state.projects.filter((p) => p.started_by === 'orca').map((p) => p.key),
   );
@@ -1191,19 +1217,24 @@ export function readWorkers(db: Db, config: Config, now: string, project?: strin
   );
   const dispatches = sql
     .prepare(
-      `SELECT d.id, d.item_id, i.title, d.project_key, CASE WHEN i.type = 'Epic' THEN i.id ELSE i.epic_id END AS epic_id, d.role, d.run_id, d.machine_id, d.agent, d.model, d.state, d.reason, d.requested_by, d.end_reason, d.end_outcome,
+      `SELECT d.id, d.item_id, i.title, d.project_key, CASE WHEN i.type = 'Epic' THEN i.id ELSE i.epic_id END AS epic_id, d.role, ${claimedRunSql('d')} AS run_id, d.machine_id, d.agent, d.model, d.state, d.reason, d.requested_by, d.end_reason, d.end_outcome,
         r.parked_reason, r.state = 'parked' AND EXISTS (SELECT 1 FROM events e
           WHERE e.item_id = d.item_id AND e.type = 'run.resume_ready' AND e.at >= coalesce(r.parked_at, r.updated_at)
             AND json_extract(e.data, '$.run_id') = r.id) AS resume_ready,
-        CASE WHEN NOT x.value ->> '$.newest' THEN NULL WHEN d.state = 'stalled' THEN EXISTS (
-            SELECT 1 FROM chat_wakes c CROSS JOIN events e ON e.seq = c.event_cursor
-            WHERE c.chat_id = 'ch_e_' || i.epic_id AND c.reason = 'worker_stalled'
-              AND c.at >= max(d.created_at, coalesce(d.last_output_at, ''), coalesce(d.last_write_at, ''))
-              AND json_extract(e.data, '$.dispatch.id') = d.id)
+        CASE WHEN NOT x.value ->> '$.newest' THEN NULL
+          WHEN d.state = 'stalled' THEN coalesce((
+            SELECT ${WOKE} FROM events e WHERE e.item_id = d.item_id AND e.type = 'worker.updated'
+              AND json_extract(e.data, '$.wake_reason') = 'worker_stalled'
+              AND json_extract(e.data, '$.dispatch.id') = d.id ORDER BY e.seq DESC LIMIT 1), 0)
+          WHEN d.requested_by = 'producer' THEN CASE
+            WHEN d.state IN ('ended', 'lost') AND i.status NOT IN ('done', 'canceled') THEN (
+              SELECT ${WOKE} FROM events e WHERE e.item_id = d.item_id AND e.type = 'run.ended'
+                AND json_extract(e.data, '$.run_id') = d.run_id
+                AND json_extract(e.data, '$.evidence') IS NOT NULL ORDER BY e.seq DESC LIMIT 1) END
           WHEN d.state IN ('ended', 'lost') AND i.status IN ('ready', 'progress', 'review')
             AND NOT EXISTS (SELECT 1 FROM runs o WHERE o.item_id = d.item_id AND o.is_lead = 1
               AND o.state IN ('open', 'needs_input', 'parked'))
-          THEN (SELECT EXISTS (SELECT 1 FROM chat_wakes c WHERE c.event_cursor = e.seq) FROM events e
+          THEN (SELECT ${WOKE} FROM events e
             WHERE e.item_id = d.item_id AND e.type = 'run.wait_flagged'
               AND json_extract(e.data, '$.dispatch_id') = d.id ORDER BY e.seq DESC LIMIT 1) END AS producer_told,
         o.created_at AS owner_at, o.dispatch_id AS owner_dispatch, o.state AS owner_state, m.id AS message_id, o.id AS owner_id,
@@ -1211,7 +1242,7 @@ export function readWorkers(db: Db, config: Config, now: string, project?: strin
         CASE WHEN r.workspace IS NULL THEN 0 WHEN NOT json_valid(r.workspace) THEN 1
           WHEN json_type(r.workspace) <> 'object' THEN 1
           ELSE coalesce(json_type(r.workspace, '$.path'), 'null') NOT IN ('text', 'null') END AS workspace_unreadable,
-        d.created_at, d.ended_at, substr(d.last_output, -200) AS last_output, d.last_output_at, d.last_write_at, d.restarts, d.box_failures
+        d.created_at, d.ended_at, substr(d.last_output, -200) AS last_output, d.last_output_at, r.last_signal_at, d.last_write_at, d.restarts, d.box_failures
     FROM json_each(?) x CROSS JOIN dispatches d ON d.id = x.value ->> '$.id' JOIN items i ON i.id = d.item_id
     LEFT JOIN runs r ON r.id = d.run_id
     LEFT JOIN worker_messages o ON o.id = (SELECT m3.id FROM json_each(x.value, '$.recent') w
@@ -1253,6 +1284,7 @@ export function readWorkers(db: Db, config: Config, now: string, project?: strin
     ended_at: string | null;
     last_output: string | null;
     last_output_at: string | null;
+    last_signal_at: string | null;
     last_write_at: string | null;
     restarts: number;
     box_failures: number;
@@ -1299,32 +1331,46 @@ export function readWorkers(db: Db, config: Config, now: string, project?: strin
       : heldEpics.has(d.epic_id ?? '')
         ? 'Epic held'
         : null;
-  /** What a queued dispatch waits for now, in the order in which the runner's queue checks. */
+  /**
+   * What a queued dispatch waits for now, in the order in which the runner's queue checks.
+   * Behind a wait for the machine follows why its last start failed, unless the wait says so.
+   */
   const queueReason = (d: Dispatch): string => {
     if (orcaProjects.has(d.project_key)) return 'Orca starts workers for this project';
     if (d.requested_by === 'docket' && d.role === 'implementer' && !titles.has(d.item_id))
       return STALE_QUEUE_REASON;
-    const hold = holdOf(d);
-    if (hold || d.requested_by === 'producer') return hold ?? d.reason;
     const cap = d.machine_id ? cloudCapReason(db, now, d.machine_id, d.id, state.cloud) : null;
+    const limit = holdOf(d) ?? cap;
+    if (limit) return limit;
     const box = providers.get(d.machine_id ?? '');
     const wait =
       box && (providerWait(box) ?? (providerFull(box) ? 'Waiting for a free slot' : null));
-    const blocked = cap ?? (d.box_failures ? d.reason : wait);
-    if (blocked) return blocked;
-    if (!runnerOn) return 'Runner not connected';
     const on = state.machines.find((m) => m.id === d.machine_id)?.name ?? 'a machine';
-    return `Queued for ${on}`;
+    const waits = wait ?? (runnerOn ? `Queued for ${on}` : 'Runner not connected');
+    const failure = d.box_failures ? d.reason.replace(/^Takeover on [^:]+: /, '') : '';
+    return !failure || START_PLAIN.includes(failure) || waits.includes(failure)
+      ? waits
+      : `${waits}; last start failed: ${failure}`;
   };
+  const wakeFailed = (d: Dispatch) =>
+    d.state === 'parked' &&
+    ![...PARKED_PLAIN, 'Wake retry pending', 'Stopped by owner'].includes(d.reason);
   const parkReason = (d: Dispatch): string => {
-    if (d.reason === 'Wake retry pending') return 'Docket tries to wake it again';
-    if (!PARKED_PLAIN.includes(d.reason)) return d.reason;
-    if (!d.resume_ready) return d.parked_reason ?? d.reason;
-    const why =
-      holdOf(d) ??
-      (projectOf.get(d.project_key)?.paused ? 'Project paused' : 'Docket wakes it next');
-    return `Ready to go on, ${why.replace(/^(Project|Epic)/, (word) => word.toLowerCase())}`;
+    // Only the runner can wake it.
+    const off = runnerOn ? null : 'waits for the runner';
+    const again = d.reason === 'Wake retry pending';
+    if (!again && !PARKED_PLAIN.includes(d.reason))
+      return off && wakeFailed(d) ? `${off}; last wake failed: ${d.reason}` : d.reason;
+    if (!again && !d.resume_ready) return d.parked_reason ?? d.reason;
+    const held =
+      holdOf(d) ?? (projectOf.get(d.project_key)?.paused ? 'Project paused' : null) ?? off;
+    const next = again ? 'Docket tries to wake it again' : 'Docket wakes it next';
+    return `Ready to go on, ${held?.replace(/^(Project|Epic)/, (word) => word.toLowerCase()) ?? next}`;
   };
+  const endReason = (d: Dispatch) =>
+    d.requested_by === 'producer' && d.reason.startsWith('Run ended: ')
+      ? (WITHDRAWN[d.end_reason ?? ''] ?? 'Its run ended first')
+      : d.end_reason;
   const groups = epics
     .filter((e) => !project || e.project_key === project)
     .map((e) => ({
@@ -1387,10 +1433,8 @@ export function readWorkers(db: Db, config: Config, now: string, project?: strin
           ? queueReason(d)
           : d.state === 'parked'
             ? parkReason(d)
-            : ((['ended', 'lost'].includes(d.state) ? d.end_reason : null) ?? d.reason),
-      wake_failed:
-        d.state === 'parked' &&
-        ![...PARKED_PLAIN, 'Wake retry pending', 'Stopped by owner'].includes(d.reason),
+            : ((['ended', 'lost'].includes(d.state) ? endReason(d) : null) ?? d.reason),
+      wake_failed: runnerOn && wakeFailed(d),
       producer_told: d.producer_told === null ? null : !!d.producer_told,
       owner_message:
         d.owner_state === 'queued' && d.owner_id !== d.message_id
@@ -1407,7 +1451,10 @@ export function readWorkers(db: Db, config: Config, now: string, project?: strin
       elapsed_ms: Math.max(0, Date.parse(d.ended_at ?? now) - Date.parse(d.created_at)),
       last_output: d.last_output,
       last_output_at: d.last_output_at,
-      last_write_at: d.last_write_at,
+      // Until the runner reports a first sign, the run's own: its claim was a write to Docket.
+      last_write_at:
+        d.last_write_at ??
+        (d.run_id && !d.last_output_at && d.state !== 'stalled' ? d.last_signal_at : null),
       restarts: d.restarts,
       box_hours: costs.get(d.id)?.box_hours ?? null,
       box_cost_usd: costs.get(d.id)?.box_cost_usd ?? null,
@@ -1426,6 +1473,12 @@ export function readWorkers(db: Db, config: Config, now: string, project?: strin
       role: d.role,
       reason: queueReason(d),
     }));
+  // The newest worker of a ticket is its last one here.
+  const told = new Map(dispatches.map((d) => [openKey(d.item_id, d.role), d.producer_told]));
+  const waitReason = (w: DispatchPlan['waits'][number]) =>
+    STUCK[w.reason]
+      ? `${STUCK[w.reason]}; ${told.get(openKey(w.item_id, w.role)) === 0 ? 'needs you' : 'waits for its producer'}`
+      : w.reason;
   const providerCosts = state.cloud?.providers ?? [];
   const github = state.facts.find(
     (f) => f.kind === 'github' && validLimit(f, now) && (f.remaining ?? 500) < 500,
@@ -1439,6 +1492,7 @@ export function readWorkers(db: Db, config: Config, now: string, project?: strin
         .filter((w) => !project || w.project === project)
         .map((w) => ({
           ...w,
+          reason: waitReason(w),
           title: titles.get(w.item_id),
           ...(github && w.reason.startsWith("Starts wait for GitHub's limit")
             ? { until: github.reset_at }
