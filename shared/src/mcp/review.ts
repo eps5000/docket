@@ -13,6 +13,7 @@ import {
   REVIEW_FOLLOW,
   REVIEW_INTO,
 } from '../enums.js';
+import { QUESTION_REACHES, WAITS_FOR_LATER } from '../questions.js';
 import {
   commitSha,
   cursor,
@@ -277,7 +278,28 @@ export const askOwnerInput = mutationInput({
     .max(QUESTION_FORM.options_max),
   recommendation_reason: text(QUESTION_FORM.recommendation_reason),
   details: text(QUESTION_FORM.details).optional(),
-  gap: ownerGapSchema,
+  /**
+   * DKT-306: how far the answer applies. Optional here because it is required
+   * only with several questions on; the service refuses a question without it then.
+   */
+  reach: z.enum(QUESTION_REACHES).optional(),
+  /** Only with a reach of `project` or `all`; `replaces` is a decision or an open rule question. */
+  rule: z
+    .strictObject({ text: text(QUESTION_FORM.rule), replaces: objectId.optional() })
+    .optional(),
+  /** The ticket of the epic that needs the answer, or `later` while planning. */
+  can_wait: z
+    .string()
+    .trim()
+    .refine((value) => value === WAITS_FOR_LATER || itemId.safeParse(value).success, {
+      error: `Expected a ticket ID like RCP-14, or "${WAITS_FOR_LATER}".`,
+    })
+    .optional(),
+  /** The question this one replaces, and what was agreed about it (DKT-666). */
+  replaces: objectId.optional(),
+  agreed: z.array(text(QUESTION_FORM.agreed)).max(QUESTION_FORM.agreed_max).optional(),
+  /** Only on a question that asks permission for an action. */
+  gap: ownerGapSchema.optional(),
   /** Full shape is checked by the service; keep the tools/list definition bounded. */
   proposed_grant: z.any().optional(),
   form: planningFormInputSchema.optional(),
