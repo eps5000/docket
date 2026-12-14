@@ -200,15 +200,39 @@ function localHeadline(
       Date.parse(fact.now) - Date.parse(run.last_signal_at) >= fact.staleAfterMs,
   );
   let pausedOn: string | null = null;
+  let pausedReview = false;
+  let stoppedOn: string | null = null;
+  let stoppedMore = 0;
   if (activeRuns.length && activeRuns.every((run) => run.state === 'parked')) {
-    const targets = activeRuns.map((run) => {
+    const targets = new Set<string>();
+    let everyRunWaitsOnItems = true;
+    for (const run of activeRuns) {
       try {
-        return (JSON.parse(run.waiting_on ?? '{}') as { items?: string[] }).items?.[0] ?? null;
+        const items = (JSON.parse(run.waiting_on ?? '{}') as { items?: unknown }).items;
+        if (!Array.isArray(items) || !items.some((id) => typeof id === 'string')) {
+          everyRunWaitsOnItems = false;
+          break;
+        }
+        for (const id of items) if (typeof id === 'string') targets.add(id);
       } catch {
-        return null;
+        everyRunWaitsOnItems = false;
+        break;
       }
+    }
+    const unfinished = (everyRunWaitsOnItems ? [...targets] : [])
+      .filter((id) => !['done', 'canceled'].includes(fact.waitedFor.get(id)?.status ?? ''))
+      .sort();
+    const unheld = unfinished.filter((id) => {
+      const target = fact.waitedFor.get(id);
+      return !!target && !target.held && !target.blocked && !target.needsYou;
     });
-    if (targets[0] && targets.every((target) => target === targets[0])) pausedOn = targets[0];
+    if (unheld.length) {
+      stoppedOn = unheld[0]!;
+      stoppedMore = unheld.length - 1;
+    } else if (unfinished.length) {
+      pausedOn = unfinished[0]!;
+      pausedReview = fact.waitedFor.get(pausedOn)?.status === 'review';
+    }
   }
   const values: EpicHeadlineValues = {
     now: fact.now,
@@ -272,6 +296,9 @@ function localHeadline(
           .at(-1)!
       : null,
     pausedOn,
+    pausedReview,
+    stoppedOn,
+    stoppedMore,
     productionAt: null,
     acceptedInReview: fact.acceptedInReview,
     epicDone: item.status === 'done',
@@ -310,6 +337,7 @@ function localHeadline(
   if (fact.unshaped && item.status !== 'inbox' && active && !started && planApprovedForStatus)
     signals.push('unshaped');
   if (pausedOn) signals.push('paused');
+  if (stoppedOn) signals.push('alone');
   if (
     holdingRuns.length &&
     staleRuns.length === holdingRuns.length &&
@@ -427,7 +455,7 @@ function localHeadline(
   const headline = classifyEpic({
     signals,
     status: item.status,
-    activeAgent: active,
+    activeAgent: active && !stoppedOn,
     ordinaryWait: hasWait,
     ownerAsk:
       !!question || !!relatedQuestion || !!ticketQuestions.length || knownGaps > 0 || !!packet,
