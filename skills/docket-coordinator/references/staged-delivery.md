@@ -25,7 +25,7 @@ Stage promptly: tickets held behind a merged overlap can wait until its ticket i
 
 ## Production reserved to the owner
 
-- **Never deploy production, and never wait for it.** Finished work closes on staging evidence. Docket raises the owner's production ask where the Workflow computes one; don't relay it in chat or repeat it in notes.
+- **Never deploy production, and never wait for it.** Finished work closes on review-environment evidence. The owner sees an informational reminder and finished work beside Update; it never enters Needs you or blocks development.
 - **Never stop, reset or reuse** the production or staging instance or their data volumes. Test on a disposable instance on a free port, and stop what you start.
 - **A worker that asks you to deploy production:** answer that production is the owner's, and have it finish on staging.
 - **The owner reviews a release on staging:** the packet's first step names the staging environment, its address and the candidate version (`docket-review-packet`).

@@ -38,13 +38,16 @@ const retainedRules: [string, RegExp][] = [
   ['bug regression', /\*\*Bug:\*\*.*expected and actual.*severity.*regression check/],
   [
     'legacy release',
-    /\*\*Legacy Release ticket:\*\*.*journeys.*deploy.*smoke.*New epics release on themselves/,
+    /\*\*Legacy Release ticket:\*\*.*journeys.*review-environment checks.*New epics release on themselves/,
   ],
   [
     'existing planning tickets',
     /\*\*Existing planning tickets:\*\*.*preserve history.*epic Ready.*epic_not_ready/,
   ],
-  ['criteria ownership', /\*\*Acceptance criteria\*\*.*finishable.*deploy or switch.*known gap/],
+  [
+    'criteria ownership',
+    /\*\*Acceptance criteria\*\*.*review environment.*disposable instance.*production version/,
+  ],
   ['agent checks', /\*\*Agent checks\*\*.*verifiable.*evidence/],
   [
     'human review',
@@ -101,7 +104,7 @@ const retainedRules: [string, RegExp][] = [
   ['relayed decisions', /relayed owner instruction.*unverified.*owner confirms/],
   [
     'release ownership',
-    /new epic releases on itself.*integrated journeys.*Workflow review environment.*after-review.*owner acceptance/,
+    /new epic releases on itself.*integrated journeys.*Workflow review environment.*after-review.*production testing/,
   ],
   ['midflight', /ticket added after Build starts.*mid-flight reason.*planning_gap.*execution_miss/],
   ['postmortem', /After Done.*producer writes the epic postmortem.*planning miss.*lesson/],

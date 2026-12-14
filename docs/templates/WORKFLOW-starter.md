@@ -1,4 +1,4 @@
-# Workflow (Docket default 1.1)
+# Workflow (Docket default 1.2)
 
 Rules. See the constitution (`<path, set at onboarding>`) and `docket-*` skills; owner decisions resolve conflicts.
 
@@ -12,12 +12,12 @@ Docket reads these lines. Values: owner, producer or planners; off or on; 1 to 2
 
 ## Lifecycle and gates
 
-- **Inbox:** an idea or report anyone may file. The owner selects Start planning on an epic; new tickets in a running epic wait here for producer triage.
-- **Planning:** on the epic producer run, Clarify always asks the owner; the owner confirms outcomes. Shape the spec, plan and prototype as one set for one owner approval, then break down and verify tickets. Docket computes the next_action.
+- **Inbox:** an idea or report anyone may file. The owner starts epic planning; new tickets in a running epic await producer triage.
+- **Planning:** on the epic producer run, Clarify always asks the owner; the owner confirms outcomes. Shape spec, plan and prototype for one approval, then break down and verify tickets. Docket computes the next_action.
 - **Ready:** shaped, checked and claimable. Docket moves the epic and Build tickets together after verification. No ticket starts before the epic is Ready; the first claim starts Build.
 - **In progress:** one named owner holds a live claim. A parked run is still In progress.
-- **Review:** a declared human-review packet is with the owner; release checks marked `after_review` and work steps may remain open until Done.
-- **Done:** every acceptance criterion has agent-check evidence; human review and partial exits are settled. For code, the PR is merged, deployed where required and its journey checked. The epic postmortem follows after Done.
+- **Review:** a review packet is with the owner; checks marked `after_review` and work steps may remain open until Done.
+- **Done:** every acceptance criterion has agent-check evidence on the review environment or a disposable instance; human review and partial exits are settled. For code, the PR is merged and its journey checked. Production never holds Done. The epic postmortem follows after Done.
 - **Canceled:** requires a reason; a Release can't be canceled alone.
 
 ## What planning produces
@@ -25,34 +25,34 @@ Docket reads these lines. Values: owner, producer or planners; off or on; 1 to 2
 - **Epic:** outcome, boundary, owner red lines, agent discretion, spec, plan and prototype set, decisions, breakdown, readiness and release checks. Put shared changes in one early ticket; thin slices own their files.
 - **Exploration:** question, time box and decision fed. Closes with findings and a recommendation linked to tickets using them.
 - **Design:** decision or document to produce. Owner approval, when needed, is human review sent as a packet naming the document versions to review.
-- **Implementation:** outcome, 2-6 criteria, closing evidence at Ready, declared shared changes (or none), real links. A shared-environment deploy or cutover others await is its own rollout ticket.
+- **Implementation:** outcome, 2-6 criteria, closing evidence at Ready, shared changes (or none), links. A shared-environment deploy others await is its own rollout ticket.
 - **Bug:** steps, expected and actual result, evidence, severity; a reproducible fix carries a regression check.
-- **Legacy Release ticket:** journeys, deploy, smoke; review if reason below. New epics release on themselves.
+- **Legacy Release ticket:** integrated journeys and review-environment checks; review if needed. New epics release on themselves.
 - **Existing planning tickets:** preserve history; an open one waits for epic Ready (`epic_not_ready`).
 
 ## Acceptance, agent checks and human review
 
-- **Acceptance criteria** must be finishable by their ticket. One needing another ticket's deploy or switch belongs there or is a known gap.
+- **Acceptance criteria** finish on a review environment or disposable instance. No ticket or epic depends on a production version, even under approved plans.
 - **Agent checks** (`set_checks`) hold verifiable steps and evidence.
-- **Human review** holds owner-only judgment: substantial UI, a relatively complex feature or personal risk, in that order. No reason means no review, including for an epic release. A moved step becomes an agent check. Declared items stay protected.
+- **Human review** holds owner-only judgment: substantial UI, complex feature or personal risk, in that order. No reason means no review, including for an epic release. A moved step becomes an agent check. Declared items stay protected.
 - **No silent gaps.** Record unfixed, deferred or accepted issues on their ticket with why or when settled; explain false findings.
 - **Agents never remove** owner-set criteria or human review to close a ticket. Move them to a ticket that can do them or report a partial exit. A proposed review move names its replacement agent check for owner decision.
 
 ## Scope and Ready
 
-- **Scope is the owner's.** During Build, a verifier checks a non-bug ticket against the approved design's letter, spirit, clarity, pain and future options. A reversible addition within its letter and spirit proceeds; only a failure of either reaches the owner (add, defer or drop). Bugs skip the scope test: the producer writes them up and dispatches an implementer, never fixes them.
+- **Scope is the owner's.** During Build, a verifier checks a non-bug ticket against the approved design's letter, spirit, clarity, pain and future options. A reversible addition within its letter and spirit proceeds; a failure reaches the owner (add, defer or drop). Bugs skip the scope test: the producer writes them up and dispatches an implementer, never fixes them.
 - **Ready authority** (Switches): for standalone tickets, `producer` lets its producer ready a checked ticket; `owner` reserves Ready; `planners` also allows planners. Docket owns epic-member transitions.
-- **Readiness check:** a read-only verifier who didn't write the ticket checks outcome, criteria, evidence, review, shared changes, links, outputs, size, questions and gaps. One note records pass or gaps. For Exploration check question, time box and decision fed. The creator never readies alone.
+- **Readiness check:** a read-only verifier who didn't write the ticket checks outcome, criteria, evidence, review, shared changes, links, outputs, size, questions and gaps. Record pass or gaps. For Exploration check question, time box and decision fed. The creator does not ready alone.
 
 ## Roles and limits
 
 - **Owner:** sets outcomes and scope, makes irreversible and product calls, performs declared human review.
-- **Producer:** owns one epic. Shapes through planners, dispatches and runs its release. Does not implement or investigate tickets, add scope or act on another epic. *Solo mode* requires `Solo mode: on`.
+- **Producer:** owns one epic. Shapes through planners, dispatches and runs its release. Does not implement or investigate tickets, add scope or act on another epic. *Solo mode* needs `Solo mode: on`.
 - **Planner:** shapes tickets in Planning. Doesn't implement; readies only if Ready authority allows.
 - **Implementer:** owns one ticket and worktree through merge, deploy and Done. Fixes review findings, stays in declared files and asks for a split past a day. Within the approved plan, decide reversible Build choices without asking.
 - **Verifier:** read-only. Reviews exact head, deployed build or ticket readiness. Reports to implementer or producer; may file an Inbox bug. Changes no code, claim, status, check or label.
 - **Investigator:** reproduces a bug for the producer, collects red evidence and recommends triage. Does not fix, ready, reprioritise or close it.
-- **Coordinator:** dispatch, recovery, scarce shared resources and relays across epics. Does not produce epics, implement or answer for the owner.
+- **Coordinator:** dispatch, recovery, shared resources and relays across epics. Does not produce epics, implement or answer for the owner.
 
 ## Size and work in progress
 
@@ -89,13 +89,13 @@ Docket reads these lines. Values: owner, producer or planners; off or on; 1 to 2
 
 ## Release and epic close
 
-- An epic with an active legacy Release ticket closes through it; a new epic releases on itself. The producer records coverage, integrated journeys, deploy and smoke there. For owner review, stage in the Workflow review environment; submit a packet with after-review checks open until Done. Production waits for owner acceptance.
+- An epic with a legacy Release closes through it; a new epic releases on itself. Record integrated journeys on the Workflow review environment or a disposable instance. For owner review, submit a packet; after-review checks remain open until Done. No agent asks for production testing or a release decision. The owner updates production; report failure and file later defects as new Bugs.
 - Every ticket added after Build starts gets a mid-flight reason. Owner questions during Build are tagged `planning_gap` or `execution_miss`.
 - After Done, the producer writes the epic postmortem: deferrals, mid-flight summary and up to 5 lessons. Each planning miss gets a lesson or reason. Rule lessons become proposals.
 
 ## Project specifics (fill in)
 
-- **Planning documents:** small fixes none; user-facing features a short spec; data or contract changes a technical design. Stored with `put_document` (kind planning).
+- **Planning documents:** small fixes none; features a short spec; data or contract changes a technical design. Stored with `put_document` (kind planning).
 - **Branches:** one per ticket, named with the ticket key; PRs against `main`.
 - **Checks to run:** `<commands>`.
 - **Merge and deploy:** `<merge queue or none; batching; CI on draft PRs; environments; who deploys>`. Open PRs for review; without a queue, merge main, rerun checks and merge green.
