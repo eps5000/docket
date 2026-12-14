@@ -20,7 +20,138 @@ function openReview() {
   return { ticket, reviewId: hrOf(d, ticket.id)[0]!.id };
 }
 
+function movedPair(keepSourceOpen = false) {
+  const source = newTicket(d);
+  const destination = newTicket(d, { title: 'Later review work' });
+  const [sourceHr] = declare(d, source, ['Try the result on a phone.']);
+  submit(d, source);
+  if (keepSourceOpen) {
+    const at = d.server.runtime.clock().toISOString();
+    seedFreshGithubSource(d.server.runtime.db, at);
+    d.sql
+      .prepare(`INSERT INTO github_prs
+        (id, repo, number, title, head_branch, state, ci, opened_at, remote_updated_at, created_at, updated_at)
+        VALUES ('example/repo#550', 'example/repo', 550, 'Later review', 'test', 'open', 'passed', ?, ?, ?, ?) `)
+      .run(at, at, at, at);
+    d.sql
+      .prepare(`INSERT INTO github_pr_links
+        (id, pr_id, item_id, kind, created_at, updated_at)
+        VALUES ('gpl_dkt550', 'example/repo#550', ?, 'primary', ?, ?) `)
+      .run(source.id, at, at);
+  }
+  d.write(OWNER_ACTOR, (w, s) =>
+    s.reviewDecisions.decide(w, {
+      id: source.id,
+      round: 1,
+      verdicts: [
+        {
+          hr_item_id: sourceHr!.id,
+          kind: 'defer',
+          move: { reason: 'Later pass', destination: { item_id: destination.id } },
+        },
+      ],
+    }),
+  );
+  return { source, destination, sourceHr: sourceHr!, destinationHr: hrOf(d, destination.id)[0]! };
+}
+
 describe('DKT-549 a move needs named later work', () => {
+  it('deletes a project containing moved review work without a foreign-key error', () => {
+    movedPair();
+    expect(() =>
+      d.write(OWNER_ACTOR, (w, s) => s.projects.delete(w, { key: 'RCP', confirm_key: 'RCP' })),
+    ).not.toThrow();
+  });
+
+  it('names the source and Move control when removing a destination review item', () => {
+    const { source, destination, destinationHr } = movedPair();
+    const refusal = d.fails(
+      OWNER_ACTOR,
+      (w, s) =>
+        s.humanReview.ownerRemove(w, { id: destination.id, hrId: destinationHr.id }),
+      'conflict',
+    );
+    expect(refusal.message).toContain(source.id);
+    expect(refusal.message).toMatch(/Move/);
+    expect(hrOf(d, destination.id)).toHaveLength(1);
+  });
+
+  it('does not let an agent reopen the owner’s moved item by re-declaring its text', () => {
+    const { source, destination, sourceHr } = movedPair(true);
+    const agent = d.agent('codex');
+    const refusal = d.fails(
+      agent,
+      (w, s) => s.humanReview.declare(w, { id: source.id, items: [sourceHr.text] }),
+      'review_item_protected',
+    );
+    expect(refusal.message).toContain(destination.id);
+    expect(hrOf(d, source.id)[0]).toMatchObject({ state: 'deferred' });
+    expect(d.rows('SELECT * FROM review_item_transfers WHERE source_hr_item_id = ?', sourceHr.id))
+      .toHaveLength(1);
+  });
+
+  it('keeps a newly created later-work ticket outside its source epic', () => {
+    const epic = newTicket(d, { type: 'Epic', title: 'Source epic' });
+    const source = newTicket(d, { epic: epic.id });
+    const [h] = declare(d, source, ['Try accessibility on a phone.']);
+    submit(d, source);
+    const result = d.write(OWNER_ACTOR, (w, s) =>
+      s.reviewDecisions.decide(w, {
+        id: source.id,
+        round: 1,
+        verdicts: [
+          {
+            hr_item_id: h!.id,
+            kind: 'defer',
+            move: { reason: 'Separate scope', destination: { create_ticket: true } },
+          },
+        ],
+      }),
+    );
+    const created = result.created.find((item) => item.kind === 'test_ticket')!;
+    expect(d.row<{ epic_id: string | null }>('SELECT epic_id FROM items WHERE id = ?', created.id))
+      .toMatchObject({ epic_id: null });
+  });
+
+  it('allows archiving a destination after its moved review was approved there', () => {
+    const { destination } = movedPair();
+    submit(d, destination);
+    const [h] = hrOf(d, destination.id);
+    d.write(OWNER_ACTOR, (w, s) =>
+      s.reviewDecisions.decide(w, {
+        id: destination.id,
+        round: 1,
+        verdicts: [{ hr_item_id: h!.id, kind: 'approve' }],
+      }),
+    );
+    expect(() => d.write(OWNER_ACTOR, (w, s) => s.archive.archive(w, { id: destination.id })))
+      .not.toThrow();
+  });
+
+  it('refuses a moved or deferred review item as an existing coverage destination', () => {
+    const { source, destination, sourceHr, destinationHr } = movedPair();
+    submit(d, destination);
+    const refusal = d.fails(
+      OWNER_ACTOR,
+      (w, s) =>
+        s.reviewDecisions.decide(w, {
+          id: destination.id,
+          round: 1,
+          verdicts: [
+            {
+              hr_item_id: destinationHr.id,
+              kind: 'defer',
+              move: {
+                reason: 'Try back at source',
+                destination: { item_id: source.id, covered_by_hr_item_id: sourceHr.id },
+              },
+            },
+          ],
+        }),
+      'validation',
+    );
+    expect(refusal.message).toMatch(/moved|deferred|already covered/i);
+  });
   it('places the two DKT-398 fixture deferrals onto DKT-470 existing review items without changing old verdicts', () => {
     const source = newTicket(d, { type: 'Epic', title: 'DKT-398 fixture' });
     const target = newTicket(d, { type: 'Epic', title: 'DKT-470 fixture' });
