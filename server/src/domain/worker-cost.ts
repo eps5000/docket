@@ -24,7 +24,10 @@ function boxRows(db: Db, start: string): BoxRow[] {
   return db.sqlite
     .prepare(
       `SELECT id,dispatch_id,reserved_at,started_at,ended_at,hours,provider,hourly_price_usd
-       FROM worker_boxes WHERE ended_at IS NULL OR ended_at >= ?`,
+       FROM worker_boxes WHERE ended_at IS NULL
+       UNION ALL
+       SELECT id,dispatch_id,reserved_at,started_at,ended_at,hours,provider,hourly_price_usd
+       FROM worker_boxes WHERE ended_at >= ?`,
     )
     .all(start) as BoxRow[];
 }
