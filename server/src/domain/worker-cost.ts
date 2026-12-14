@@ -198,9 +198,12 @@ export function boxDeleted(db: Db, dispatchId: string, at: string, hours: number
   if (result.changes !== 1) throw new Error('Missing reserved box row');
 }
 
-type WorkerRow = {
+export type WeekDispatch = {
   id: string;
   item_id: string;
+  project_key: string;
+  epic_id: string | null;
+  role: string;
   machine_id: string | null;
   created_at: string;
   ended_at: string | null;
@@ -270,25 +273,36 @@ function reported(usageJson: string | null): { tokens: number | null; cost: numb
 const savedPathSql = `CASE WHEN json_valid(r.workspace) THEN CASE json_type(r.workspace,'$.path')
     WHEN 'text' THEN json_extract(r.workspace,'$.path') END END`;
 
-/** One row per dispatch. A collector turn belongs to at most one worker session. */
-export function workerCosts(db: Db, now: string): Map<string, WorkerCost> {
-  const start = weekStartUtc(now);
-  const cloud = cloudMoney(db, now);
-  const allowedQueued = new Set(cloud.queued.filter((id) => !cloud.denied.includes(id)));
-  const rows = db.sqlite
+/** Every dispatch that is open, or that was created, ended or had a box this week; oldest first. */
+export function weekDispatches(db: Db, start: string): WeekDispatch[] {
+  return db.sqlite
     .prepare(
-      `SELECT d.id,d.item_id,d.machine_id,d.created_at,d.ended_at,d.state,
+      `SELECT d.id,d.item_id,d.project_key,d.role,
+    CASE WHEN i.type='Epic' THEN i.id ELSE i.epic_id END AS epic_id,
+    d.machine_id,d.created_at,d.ended_at,d.state,
     d.box_name,d.box_state,d.box_observed_at,d.box_hours,d.cost_usd,
     m.hourly_price_usd AS price,json_extract(m.config_json,'$.provider') AS provider,
     ${savedPathSql} AS workspace
-    FROM dispatches d LEFT JOIN worker_machines m ON m.id=d.machine_id
+    FROM dispatches d JOIN items i ON i.id=d.item_id
+    LEFT JOIN worker_machines m ON m.id=d.machine_id
     LEFT JOIN runs r ON r.id=d.run_id
     WHERE d.created_at >= ? OR d.ended_at >= ? OR d.state NOT IN ('ended','lost')
        OR EXISTS (SELECT 1 FROM worker_boxes b WHERE b.dispatch_id=d.id
                   AND (b.ended_at IS NULL OR b.ended_at >= ?))
     ORDER BY d.created_at,d.id`,
     )
-    .all(start, start, start) as WorkerRow[];
+    .all(start, start, start) as WeekDispatch[];
+}
+
+/** One row per dispatch. A collector turn belongs to at most one worker session. */
+export function workerCosts(
+  db: Db,
+  now: string,
+  rows = weekDispatches(db, weekStartUtc(now)),
+): Map<string, WorkerCost> {
+  const start = weekStartUtc(now);
+  const cloud = cloudMoney(db, now);
+  const allowedQueued = new Set(cloud.queued.filter((id) => !cloud.denied.includes(id)));
   if (!rows.length) return new Map();
   const oldest = rows[0]!.created_at;
   const sessions = db.sqlite

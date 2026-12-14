@@ -266,3 +266,44 @@ it('DKT-452 reads no event history', async () => {
     ).toEqual([]);
   }
 });
+
+it('DKT-452 runs as many queries for 40 tickets as for 2, and sends two workers a ticket', async () => {
+  const statement = Object.getPrototypeOf(sql().prepare('SELECT 1')) as Record<
+    'all' | 'get',
+    () => unknown
+  >;
+  const read = async () => {
+    const spies = [vi.spyOn(statement, 'all'), vi.spyOn(statement, 'get')];
+    const body = await workers();
+    const queries = spies.reduce((sum, spy) => sum + spy.mock.calls.length, 0);
+    for (const spy of spies) spy.mockRestore();
+    return { queries, rows: body.groups.flatMap((g) => g.rows).filter((r) => r.dispatch_id) };
+  };
+  const add = (n: number) => {
+    const epic = `RCP-${n + 500}`;
+    insertItem(s.runtime.db, { id: epic, title: epic, status: 'progress' });
+    sql().prepare("UPDATE items SET type='Epic' WHERE id=?").run(epic);
+    ticket(`RCP-${n}`, 'Work', n % 2 ? 'ready' : 'progress', epic);
+    run(`run_${n}`, `RCP-${n}`);
+    for (let k = 1; k <= 5; k++)
+      dispatch(`dp_${n}_${k}`, `RCP-${n}`, {
+        run_id: `run_${n}`,
+        created_at: new Date(s.clock.now().getTime() - (6 - k) * 60_000).toISOString(),
+        ...(k < 5 ? { state: 'ended', ended_at: now() } : {}),
+      });
+    message(`msg_${n}`, `dp_${n}_5`, 'owner', 'queued');
+  };
+  for (const n of [10, 11]) add(n);
+  const few = await read();
+  expect(few.rows.map((r) => r.dispatch_id).sort()).toEqual([
+    'dp_10_4',
+    'dp_10_5',
+    'dp_11_4',
+    'dp_11_5',
+  ]);
+  expect(few.queries).toBeGreaterThan(5);
+  for (let n = 12; n < 50; n++) add(n);
+  const many = await read();
+  expect(many.rows).toHaveLength(80);
+  expect(many.queries).toBe(few.queries);
+});

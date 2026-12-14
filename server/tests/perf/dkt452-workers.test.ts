@@ -79,5 +79,6 @@ it('DKT-452 answers GET /api/workers within its limit at 300 tickets of 20 runs'
   console.log(
     `DKT-452 GET /api/workers: middle ${times[3]!.toFixed(0)} ms, range ${times[0]!.toFixed(0)}-${times[6]!.toFixed(0)} ms, ${(bytes / 1e6).toFixed(1)} MB`,
   );
+  expect(bytes).toBeLessThan(1_000_000);
   expect(times[3]).toBeLessThan(LIMIT_MS);
 });

@@ -1,6 +1,7 @@
 /** DKT-452: what the Workers section says. Pure words; each fact is said once. */
 import type { RouteResult } from '@docket/shared';
 import { formatClock, plural } from '../../lib/format';
+import { formatUsd } from '../usage/usageText';
 
 export type Workers = RouteResult<'workers.list'>;
 export type Group = Workers['groups'][number];
@@ -43,7 +44,7 @@ const ago = (at: string, now: number) => {
   return ms < 1000 ? 'just now' : `${duration(ms)} ago`;
 };
 export const money = (usd: number) =>
-  usd > 0 && usd < 0.005 ? 'under $0.01' : `~$${usd.toFixed(2)}`;
+  usd > 0 && usd < 0.01 ? formatUsd(usd) : `~${formatUsd(usd)}`;
 
 export const isOpen = (row: Row) => !ENDED.includes(row.state);
 const restarting = (row: Row) => row.restarts > 0 && ['queued', 'starting'].includes(row.state);
@@ -224,7 +225,7 @@ export function machineOf(machine: Machine, data: Workers, now: number) {
   const { kind, health, facts } = machine;
   const target = 'target' in machine.config ? machine.config.target : null;
   const price = machine.hourly_price_usd;
-  const detail = kind === 'ssh' ? target : price !== null && `$${price.toFixed(2)} an hour`;
+  const detail = kind === 'ssh' ? target : price !== null && `${formatUsd(price)} an hour`;
   const cap = machine.cap_wait;
   const until = health?.until ? formatClock(health.until) : null;
   let state = { text: 'Working', tone: 'ok' };
@@ -246,7 +247,7 @@ export function machineOf(machine: Machine, data: Workers, now: number) {
     if (health?.message) parts.push(health.message);
     if (health?.state === 'not_working' && until) parts.push(`next try after ${until}`);
     const spent = data.weekly_provider_costs.find((c) => c.machine_id === machine.id)?.cost_usd;
-    const of = machine.weekly_cap_usd === null ? '' : ` of $${machine.weekly_cap_usd.toFixed(2)}`;
+    const of = machine.weekly_cap_usd === null ? '' : ` of ${formatUsd(machine.weekly_cap_usd)}`;
     parts.push(`this week ${money(spent ?? 0)}${of}`);
   } else {
     const { free_memory_mb: free, load } = facts;

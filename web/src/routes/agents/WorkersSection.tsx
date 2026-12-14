@@ -8,7 +8,15 @@ import { Link } from 'react-router';
 import { apiClient } from '../../app/queryClient';
 import { QueryState } from '../../app/QueryState';
 import { useShell } from '../../app/ShellState';
-import { Button, Callout, Dialog, DialogCancel, EmptyState, Section } from '../../components/kit';
+import {
+  Button,
+  Callout,
+  Dialog,
+  DialogCancel,
+  EmptyState,
+  IconButton,
+  Section,
+} from '../../components/kit';
 import { queryKeys } from '../../lib/api';
 import { plural } from '../../lib/format';
 import { paths } from '../../lib/paths';
@@ -143,7 +151,7 @@ function NotSetUp({ data, project }: { data: Workers; project: string | undefine
     .filter((agent) => agent.signed_in && (!agent.project_key || agent.project_key === project))
     .map((agent) => agentName(agent.name));
   return (
-    <div className="wk-setup" data-workers="not-set-up">
+    <div className="stack wk" data-workers="not-set-up">
       <p>Docket starts workers here once it has a machine and an agent to use.</p>
       <ol>
         <li>
@@ -167,7 +175,7 @@ function NotSetUp({ data, project }: { data: Workers; project: string | undefine
           {project ? 'it' : 'a project'} to Docket in Settings, Workers.
         </li>
       </ol>
-      <Link className="btn" to={paths.settings()}>
+      <Link className="btn sm" to={paths.settings()}>
         Open Settings
       </Link>
     </div>
@@ -186,7 +194,7 @@ function Running({
   const runnerOff = data.runner.state === 'off';
   const limits = limitsOf(view.waiting);
   return (
-    <div className="wk" data-workers="running">
+    <div className="stack wk" data-workers="running">
       {runnerOff ? (
         <Callout tone="warn" role="status">
           <strong>Runner not running.</strong> Workers need the Docket runner on this PC. Running
@@ -328,16 +336,13 @@ function EpicGroup({
       <tr className="wk-epic">
         <th scope="rowgroup">
           {rows.length > 0 && (
-            <button
-              type="button"
-              className="wk-toggle"
+            <IconButton
+              icon="chev"
               aria-expanded={open}
               aria-controls={id}
               aria-label={`${open ? 'Hide' : 'Show'} the workers of ${name}`}
               onClick={() => setOpen(!open)}
-            >
-              <span aria-hidden="true">{open ? '▾' : '▸'}</span>
-            </button>
+            />
           )}{' '}
           {group.epic_id && <Link to={paths.item(group.epic_id)}>{group.epic_id}</Link>}{' '}
           <span className="ltitle">{group.title}</span>

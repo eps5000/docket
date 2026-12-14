@@ -1,9 +1,13 @@
 /* DKT-452: the Workers section on Agents. Kit tokens only. */
-.tl .wk,
-.tl .wk-setup {
-  display: grid;
-  gap: 12px;
+.tl .wk {
+  justify-items: start;
   font-size: 12.5px;
+}
+.tl .wk > * {
+  width: 100%;
+}
+.tl .wk > .btn {
+  width: auto;
 }
 .tl .wk h4 {
   font-size: 13px;
@@ -12,11 +16,7 @@
 .tl .wk h4 .src {
   font-weight: 400;
 }
-.tl .wk-setup {
-  justify-items: start;
-}
-.tl .wk-setup p,
-.tl .wk-setup ol {
+.tl .wk > :is(p, ol) {
   margin: 0;
 }
 .tl .wk-hold {
@@ -33,9 +33,6 @@
 }
 .tl .wk-bad {
   color: var(--bad);
-}
-.tl .wk-mut {
-  color: var(--ink-2);
 }
 .tl .wk-machines {
   display: grid;
@@ -109,16 +106,14 @@
 .tl .wk-table td.wk-kid {
   padding-left: 36px;
 }
-.tl .wk-toggle {
+.tl .wk-epic .iconbtn {
+  display: inline-grid;
+  vertical-align: middle;
   width: 24px;
   height: 24px;
-  padding: 0;
-  border: 1px solid var(--ctl);
-  border-radius: 6px;
-  background: var(--panel);
-  color: var(--ink);
-  cursor: pointer;
-  line-height: 1;
+}
+.tl .wk-epic .iconbtn[aria-expanded='false'] svg {
+  transform: rotate(-90deg);
 }
 .tl .wk-clamp {
   display: -webkit-box;
