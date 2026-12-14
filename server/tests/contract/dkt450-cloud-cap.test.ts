@@ -913,6 +913,7 @@ describe('DKT-450 weekly cloud money cap', () => {
       dispatch_id: 'dp_repair', lease_token: lease, box_name: 'docket-dp--repair',
       provider: 'fake', event: 'created',
     })).status).toBe(200);
+    sql().prepare("DELETE FROM worker_boxes WHERE dispatch_id='dp_repair'").run();
     expect((await post('/agent/boxes/events', {
       dispatch_id: 'dp_repair', lease_token: lease, box_name: 'docket-dp--repair',
       provider: 'fake', event: 'deleted', box_hours: 2,
