@@ -187,8 +187,19 @@ interface FormInput {
   rule?: { text: string } | undefined;
 }
 
-/** A sentence ends and another one starts; "e.g. Grams" and "v22.12" are no end. */
-const SECOND_SENTENCE = /(?<!\b(?:e\.g|i\.e|etc|vs))[.!?]["'”’)]*\s+\p{Lu}/u;
+/** Short forms whose full stop ends no sentence. */
+const SHORT_FORM =
+  /(?<![\p{L}\p{N}])(e\.g|i\.e|a\.m|p\.m|etc|vs|cf|approx|max|min|avg|no|incl|excl|st|dr|mr|mrs|ms|prof)\./giu;
+
+/**
+ * A sentence ends and another one starts, also with a small letter. After a closing quote or
+ * bracket, or after dots, a small letter goes on with the same sentence.
+ */
+const SECOND_SENTENCE = /[.!?]["'”’)]*\s+\p{Lu}|(?<!\.)[.!?]\s+\p{L}/u;
+
+/** A help for the agent, not a guarantee: the owner reads the rule itself. */
+const isOneSentence = (text: string) =>
+  !/[\r\n]/.test(text) && !SECOND_SENTENCE.test(text.replace(SHORT_FORM, '$1'));
 
 /** The rules a schema can't state: one sentence, one recommendation, no internals. */
 export function checkQuestionForm(value: FormInput, ctx: z.core.$RefinementCtx<FormInput>): void {
@@ -215,7 +226,7 @@ export function checkQuestionForm(value: FormInput, ctx: z.core.$RefinementCtx<F
   plain(['recommendation_reason'], value.recommendation_reason);
   if (value.rule) {
     const rule = value.rule.text;
-    if (/[\r\n]/.test(rule) || SECOND_SENTENCE.test(rule))
+    if (!isOneSentence(rule))
       issue(['rule', 'text'], 'must be one sentence: the rule itself. Put the rest in context');
     plain(['rule', 'text'], rule);
   }
