@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { OWNER_ACTOR } from '../../src/domain/write.js';
-import { startDomain, type Domain } from '../us1-helpers.js';
+import { forceStatus, startDomain, type Domain } from '../us1-helpers.js';
 import { declare, hrOf, newTicket, statusOf, submit } from '../us3-helpers.js';
 import { applyTransitions } from '../../src/domain/workflow/transitions.js';
 import type { In } from '../../src/domain/contracts.js';
@@ -149,6 +149,20 @@ describe('DKT-549 a move needs named later work', () => {
     );
     expect(refusal.message).toContain(source.id);
     expect(refusal.message).toMatch(/Move/);
+  });
+
+  it('refuses Done on a standalone ticket with a bare old deferral', () => {
+    const source = newTicket(d);
+    const [review] = declare(d, source, ['Check on another device.']);
+    forceStatus(d, source.id, 'progress');
+    d.sql.prepare("UPDATE hr_items SET state='deferred' WHERE id=?").run(review!.id);
+    const refusal = d.fails(
+      OWNER_ACTOR,
+      (w, s) => s.items.setStatus(w, { id: source.id, status: 'done' } as In<'set_status'>),
+      'validation',
+    );
+    expect(refusal.message).toMatch(/move|later work/i);
+    expect(statusOf(d, source.id).status).toBe('progress');
   });
 
   it('refuses a moved or deferred review item as an existing coverage destination', () => {
