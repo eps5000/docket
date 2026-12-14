@@ -132,6 +132,7 @@ describe('migration order and renumbering', () => {
 
   it('renumbers branch migrations after main takes their numbers and updates references', () => {
     const tmp = tempDir('docket-renumber-');
+    const remote = tempDir('docket-renumber-remote-');
     const migrations = join(tmp.dir, 'server', 'src', 'db', 'migrations');
     const journal = join(migrations, 'meta', '_journal.json');
     const script = fileURLToPath(
@@ -170,6 +171,7 @@ describe('migration order and renumbering', () => {
       putJournal(['0000_base', '0001_base']);
       git('add', '.');
       git('commit', '-m', 'base');
+      const base = git('rev-parse', 'HEAD');
       git('switch', '-c', 'feature');
       putJournal(['0000_base', '0001_base', '0002_branch_first', '0003_branch_second']);
       mkdirSync(join(tmp.dir, 'server', 'tests'), { recursive: true });
@@ -183,7 +185,10 @@ describe('migration order and renumbering', () => {
       putJournal(['0000_base', '0001_base', '0002_main_first', '0003_main_second']);
       git('add', '.');
       git('commit', '-m', 'main migrations');
-      git('update-ref', 'refs/remotes/origin/main', 'HEAD');
+      execFileSync('git', ['init', '--bare', remote.dir], { stdio: 'pipe' });
+      git('remote', 'add', 'origin', remote.dir);
+      git('push', 'origin', 'main');
+      git('update-ref', 'refs/remotes/origin/main', base);
       git('switch', 'feature');
 
       execFileSync(process.execPath, [script], { cwd: tmp.dir, encoding: 'utf8', stdio: 'pipe' });
@@ -220,6 +225,7 @@ describe('migration order and renumbering', () => {
       expect(readFileSync(journal, 'utf8')).toBe(firstRun);
     } finally {
       tmp.cleanup();
+      remote.cleanup();
     }
   });
 });
