@@ -1,5 +1,14 @@
-import { copyFileSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  writeFileSync,
+} from 'node:fs';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { drizzle } from 'drizzle-orm/better-sqlite3';
 import { migrate } from 'drizzle-orm/better-sqlite3/migrator';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -40,6 +49,171 @@ function priorMigrations(target: string, boundary: string, includeBoundary = fal
   writeFileSync(join(prior, 'meta', '_journal.json'), JSON.stringify(journal));
   return prior;
 }
+
+type JournalEntry = { idx: number; when: number; tag: string };
+
+function journalEntries(): JournalEntry[] {
+  return (
+    JSON.parse(readFileSync(join(migrationsFolder(), 'meta', '_journal.json'), 'utf8')) as {
+      entries: JournalEntry[];
+    }
+  ).entries;
+}
+
+function journalErrors(entries: JournalEntry[], sqlFiles: string[]): string[] {
+  const errors: string[] = [];
+  const tags = new Set<string>();
+  for (const [index, entry] of entries.entries()) {
+    if (entry.idx !== index) errors.push(`index ${index}: idx ${entry.idx}`);
+    if (!entry.tag.startsWith(`${String(index).padStart(4, '0')}_`))
+      errors.push(`index ${index}: tag ${entry.tag}`);
+    if (index > 0 && entry.when <= entries[index - 1]!.when)
+      errors.push(`index ${index}: when ${entry.when} does not rise`);
+    if (tags.has(entry.tag)) errors.push(`duplicate tag ${entry.tag}`);
+    tags.add(entry.tag);
+  }
+  const listed = new Set(entries.map(({ tag }) => `${tag}.sql`));
+  for (const file of sqlFiles) if (!listed.has(file)) errors.push(`unlisted SQL file ${file}`);
+  for (const file of listed) if (!sqlFiles.includes(file)) errors.push(`missing SQL file ${file}`);
+  return errors;
+}
+
+describe('migration order and renumbering', () => {
+  it('keeps the journal gapless, strictly ordered, and matched to SQL files', () => {
+    const entries = journalEntries();
+    const files = readdirSync(migrationsFolder()).filter((name) => name.endsWith('.sql'));
+    expect(journalErrors(entries, files)).toEqual([]);
+    expect(
+      journalErrors([{ ...entries[0]!, when: entries[1]!.when }, entries[1]!], files),
+    ).toContain(`index 1: when ${entries[1]!.when} does not rise`);
+    expect(journalErrors([{ ...entries[0]!, idx: 1 }], files)).toContain('index 0: idx 1');
+    expect(journalErrors([{ ...entries[0]!, tag: '0001_wrong' }], files)).toContain(
+      'index 0: tag 0001_wrong',
+    );
+    expect(journalErrors(entries, files.slice(1))).toContain(`missing SQL file ${files[0]}`);
+  });
+
+  it('applies every later migration when upgrading from each of the last three', () => {
+    const entries = journalEntries();
+    expect(entries.length).toBeGreaterThan(3);
+    for (const boundaryIndex of [entries.length - 4, entries.length - 3, entries.length - 2]) {
+      const tmp = tempDir('docket-last-three-migrations-');
+      try {
+        const prior = priorMigrations(tmp.dir, entries[boundaryIndex]!.tag, true);
+        const db = openDb(join(tmp.dir, 'docket.db'));
+        try {
+          migrate(drizzle(db.sqlite), { migrationsFolder: prior });
+          expect(migrationStatus(db).applied).toBe(boundaryIndex + 1);
+          migrateDb(db);
+          expect(migrationStatus(db)).toEqual({
+            current: true,
+            applied: entries.length,
+            expected: entries.length,
+          });
+          const applied = db.sqlite
+            .prepare('SELECT created_at FROM __drizzle_migrations ORDER BY created_at, id')
+            .all() as { created_at: number }[];
+          expect(applied.map(({ created_at }) => created_at)).toEqual(
+            entries.map(({ when }) => when),
+          );
+        } finally {
+          db.sqlite.close();
+        }
+      } finally {
+        tmp.cleanup();
+      }
+    }
+  });
+
+  it('renumbers branch migrations after main takes their numbers and updates references', () => {
+    const tmp = tempDir('docket-renumber-');
+    const migrations = join(tmp.dir, 'server', 'src', 'db', 'migrations');
+    const journal = join(migrations, 'meta', '_journal.json');
+    const script = fileURLToPath(
+      new URL('../../../tools/docket-migrations/renumber.mjs', import.meta.url),
+    );
+    const git = (...args: string[]) =>
+      execFileSync('git', args, { cwd: tmp.dir, encoding: 'utf8', stdio: 'pipe' }).trim();
+    const putJournal = (tags: string[]) => {
+      mkdirSync(join(migrations, 'meta'), { recursive: true });
+      writeFileSync(
+        journal,
+        JSON.stringify(
+          {
+            version: '7',
+            dialect: 'sqlite',
+            entries: tags.map((tag, idx) => ({
+              idx,
+              version: '6',
+              when: 1000 + idx,
+              tag,
+              breakpoints: true,
+            })),
+          },
+          null,
+          2,
+        ) + '\n',
+      );
+      for (const tag of tags)
+        if (!existsSync(join(migrations, `${tag}.sql`)))
+          writeFileSync(join(migrations, `${tag}.sql`), `-- ${tag}\n`);
+    };
+    try {
+      git('init', '-b', 'main');
+      git('config', 'user.name', 'Docket test');
+      git('config', 'user.email', '6395599+eps5000@users.noreply.github.com');
+      putJournal(['0000_base', '0001_base']);
+      git('add', '.');
+      git('commit', '-m', 'base');
+      git('switch', '-c', 'feature');
+      putJournal(['0000_base', '0001_base', '0002_branch_first', '0003_branch_second']);
+      mkdirSync(join(tmp.dir, 'server', 'tests'), { recursive: true });
+      writeFileSync(
+        join(tmp.dir, 'server', 'tests', 'migration-reference.ts'),
+        "const first = '0002_branch_first.sql'; const second = '0003_branch_second';\n",
+      );
+      git('add', '.');
+      git('commit', '-m', 'feature migrations');
+      git('switch', 'main');
+      putJournal(['0000_base', '0001_base', '0002_main_first', '0003_main_second']);
+      git('add', '.');
+      git('commit', '-m', 'main migrations');
+      git('update-ref', 'refs/remotes/origin/main', 'HEAD');
+      git('switch', 'feature');
+
+      execFileSync(process.execPath, [script], { cwd: tmp.dir, encoding: 'utf8', stdio: 'pipe' });
+      const tags = (
+        JSON.parse(readFileSync(journal, 'utf8')) as { entries: JournalEntry[] }
+      ).entries.map(({ tag }) => tag);
+      expect(tags).toEqual([
+        '0000_base',
+        '0001_base',
+        '0002_main_first',
+        '0003_main_second',
+        '0004_branch_first',
+        '0005_branch_second',
+      ]);
+      expect(
+        readdirSync(migrations)
+          .filter((name) => name.endsWith('.sql'))
+          .sort(),
+      ).toEqual(tags.map((tag) => `${tag}.sql`).sort());
+      const reference = readFileSync(
+        join(tmp.dir, 'server', 'tests', 'migration-reference.ts'),
+        'utf8',
+      );
+      expect(reference).toContain('0004_branch_first.sql');
+      expect(reference).toContain('0005_branch_second');
+      expect(reference).not.toContain('0002_branch_first');
+      expect(reference).not.toContain('0003_branch_second');
+      const firstRun = readFileSync(journal, 'utf8');
+      execFileSync(process.execPath, [script], { cwd: tmp.dir, encoding: 'utf8', stdio: 'pipe' });
+      expect(readFileSync(journal, 'utf8')).toBe(firstRun);
+    } finally {
+      tmp.cleanup();
+    }
+  });
+});
 
 describe('database client', () => {
   it('keeps migration SQL in LF, so its hash matches on every checkout', () => {
