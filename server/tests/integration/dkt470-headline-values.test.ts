@@ -1820,7 +1820,9 @@ describe('DKT-672 parked epic waits', () => {
 
   it.each(['Ginkgo', 'Hickory'] as const)('%s says checked for a held Review ticket', (name) => {
     const parent = epic(`${name} waiting`);
-    const target = ticket(parent);
+    ticket(parent);
+    const outside = epic(`${name} review holder`);
+    const target = ticket(outside);
     holdTicket(target, `${name}_review`);
     forceStatus(d, target, 'review');
     parkOn(parent, [target], `${name}_parent`);
@@ -1846,7 +1848,9 @@ describe('DKT-672 parked epic waits', () => {
     '%s counts a live parked run on the waited ticket as its holder',
     (name) => {
       const parent = epic(`${name} waiting`);
-      const target = ticket(parent);
+      ticket(parent);
+      const outside = epic(`${name} parked holder`);
+      const target = ticket(outside);
       const holder = holdTicket(target, `${name}_holder`);
       d.sql
         .prepare("UPDATE runs SET state = 'parked', waiting_on = ? WHERE id = ?")
@@ -1901,7 +1905,8 @@ describe('DKT-672 parked epic waits', () => {
     '%s judges every waited ticket and counts idle tickets',
     (name) => {
       const parent = epic(`${name} waiting`);
-      const held = ticket(parent);
+      const outside = epic(`${name} held work`);
+      const held = ticket(outside);
       const idle = ticket(parent);
       const anotherIdle = ticket(parent);
       holdTicket(held, `${name}_held`);
@@ -1910,6 +1915,92 @@ describe('DKT-672 parked epic waits', () => {
         state: 'alone',
         verdict: 'stuck',
         text: `Building has stopped: no agent is working on ${idle} and 1 more.`,
+      });
+    },
+  );
+
+  it.each(['Oak', 'Pine'] as const)(
+    '%s keeps Building while a worker builds the producer waited-for ticket',
+    (name) => {
+      const parent = epic(`${name} active work`);
+      const target = ticket(parent);
+      ticket(parent);
+      holdTicket(target, `${name}_building`);
+      forceStatus(d, target, 'progress');
+      parkOn(parent, [target], `${name}_parent`);
+      expect(headline(parent)).toMatchObject({
+        state: 'building',
+        text: 'Being built: 1 ticket in progress.',
+      });
+    },
+  );
+
+  it.each(['Quartz', 'Redwood'] as const)(
+    '%s keeps Building when one ticket is active and another waits its turn',
+    (name) => {
+      const parent = epic(`${name} active work`);
+      const activeTicket = ticket(parent);
+      const nextTicket = ticket(parent);
+      holdTicket(activeTicket, `${name}_building`);
+      forceStatus(d, activeTicket, 'progress');
+      parkOn(parent, [activeTicket, nextTicket], `${name}_parent`);
+      expect(headline(parent)).toMatchObject({
+        state: 'building',
+        text: 'Being built: 1 ticket in progress.',
+      });
+    },
+  );
+
+  it.each(['Sequoia', 'Teak'] as const)(
+    '%s follows a parked ticket worker to its unheld waited-for ticket',
+    (name) => {
+      const parent = epic(`${name} parked workers`);
+      const target = ticket(parent);
+      const outside = epic(`${name} outside wait`);
+      const finalWait = ticket(outside);
+      const worker = holdTicket(target, `${name}_worker`);
+      d.sql
+        .prepare("UPDATE runs SET state = 'parked', waiting_on = ? WHERE id = ?")
+        .run(JSON.stringify({ items: [finalWait] }), worker);
+      parkOn(parent, [target], `${name}_parent`);
+      expect(headline(parent)).toMatchObject({
+        state: 'alone',
+        text: `Building has stopped: no agent is working on ${finalWait}.`,
+      });
+    },
+  );
+
+  it.each(['Umber', 'Vine'] as const)(
+    '%s keeps the existing headline when a ticket worker parks on the coordinator',
+    (name) => {
+      const parent = epic(`${name} coordinator wait`);
+      const target = ticket(parent);
+      forceStatus(d, target, 'progress');
+      const worker = holdTicket(target, `${name}_worker`);
+      d.sql
+        .prepare("UPDATE runs SET state = 'parked', waiting_on = ? WHERE id = ?")
+        .run(JSON.stringify({ orchestrator: true }), worker);
+      parkOn(parent, [target], `${name}_parent`);
+      expect(headline(parent)).toMatchObject({
+        state: 'building',
+        text: 'Being built: 1 ticket in progress.',
+      });
+    },
+  );
+
+  it.each(['Willow', 'Yew'] as const)(
+    '%s counts a waited-for epic as held by a live child run',
+    (name) => {
+      const parent = epic(`${name} waiting`);
+      ticket(parent);
+      const outside = epic(`${name} outside epic`);
+      const workerTicket = ticket(outside);
+      holdTicket(workerTicket, `${name}_worker`);
+      forceStatus(d, outside, 'progress');
+      parkOn(parent, [outside], `${name}_parent`);
+      expect(headline(parent)).toMatchObject({
+        state: 'paused',
+        text: `Building is paused until ${outside} is done.`,
       });
     },
   );
