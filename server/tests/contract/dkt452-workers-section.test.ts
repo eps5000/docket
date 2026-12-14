@@ -149,9 +149,14 @@ it('DKT-452 fields are optional, with a compatibility entry', async () => {
     delete row.last_message;
     delete row.end_outcome;
     delete row.workspace_unreadable;
+    delete row.owner_message;
+    delete row.producer_told;
+    delete row.wake_failed;
+    delete row.ended_at;
   }
   for (const row of body.waiting) delete row.title;
   for (const machine of body.machines) delete machine.cap_wait;
+  delete body.docket_projects;
   expect(API_ROUTES['workers.list'].response.schema.safeParse(body).success).toBe(true);
   expect(
     API_COMPATIBILITY_HISTORY.some(
@@ -310,7 +315,7 @@ it('DKT-452 runs as many queries for 40 tickets as for 2, and sends two workers 
 type Words = {
   viewOf(data: object): { groups: { group: object; rows: { item_id: string }[] }[] };
   stateOf(row: object, now: number, runnerOff: boolean): { text: string };
-  signOf(row: object, group: object, now: number): string[];
+  signOf(row: object, now: number): string[];
   waitText(wait: object, runnerOff: boolean): string;
 };
 const at = (file: string) => new URL(`../../../${file}`, import.meta.url);
@@ -521,7 +526,7 @@ async function says(id = 'RCP-2') {
   const plain = (text: string) => text.replace(/[A-Z][a-z]{2} \d{1,2} \d\d:\d\d/g, '{time}');
   return {
     state: row && words.stateOf(row, clock, off).text,
-    signs: row && words.signOf(row, group!.group, clock).map(plain),
+    signs: row && words.signOf(row, clock).map(plain),
     wait: wait && words.waitText(wait, off),
   };
 }
@@ -540,6 +545,7 @@ it.each(tables)('DKT-452 table: $id', async ({ id, first, second }) => {
     )
     .run(now(), now());
   if (id in QUEUED) {
+    run('run_epic', 'RCP-1', { client: 'docket-chats' });
     const fields = { state: 'queued', reason: 'Ready, free slot', ...QUEUED[id]!() };
     fresh(fields);
     expect(await says()).toEqual({ wait: first });
@@ -559,6 +565,7 @@ it.each(tables)('DKT-452 table: $id', async ({ id, first, second }) => {
 
 it('DKT-452 names the projects that Docket starts workers for, and when a limit ends', async () => {
   insertProject(s.runtime.db, 'DOC');
+  run('run_epic', 'RCP-1');
   ticket('RCP-2', 'Print a shopping list', 'ready');
   const all = async () =>
     (await (await s.request('/api/workers')).json()) as Record<string, unknown>;

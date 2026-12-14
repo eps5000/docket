@@ -3,7 +3,8 @@
  * producer, and the tickets waiting to start with why. `workersModel.ts` has the words.
  */
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { Link } from 'react-router';
 import { apiClient } from '../../app/queryClient';
 import { QueryState } from '../../app/QueryState';
@@ -30,13 +31,11 @@ import {
   limitsOf,
   machineOf,
   money,
-  ORCA_STARTS,
   roleName,
   signOf,
   stateOf,
   viewOf,
   waitText,
-  type Group,
   type Machine,
   type Row,
   type ShownRow,
@@ -47,9 +46,21 @@ import {
 import './workers.css';
 
 const LIMIT = 20;
+const LONG = 90;
 const RUNNER_HELP = '/settings#chats';
-/** What every row needs to say where it runs and how long ago. */
-type Context = { machines: Machine[]; now: number; runnerOff: boolean };
+/** What every row needs to say where it runs and how long ago, and to write to its worker. */
+type Context = {
+  machines: Machine[];
+  now: number;
+  runnerOff: boolean;
+  onMessage: (row: Row) => void;
+};
+/** Shows the rest of a list and puts the focus on the first link that this adds. */
+function showAll(setAll: (all: boolean) => void, listId: string, rows: string) {
+  flushSync(() => setAll(true));
+  const added = document.getElementById(listId)?.querySelectorAll(rows)[LIMIT];
+  added?.querySelector('a')?.focus();
+}
 
 export function WorkersSection() {
   const { scope } = useShell();
@@ -66,10 +77,15 @@ export function WorkersSection() {
   }).data?.settings;
   const data = query.data;
   const view = data && viewOf(data);
-  const orca = project
-    ? settings?.started_by === 'orca'
-    : !!data?.waiting.length && data.waiting.every((wait) => wait.reason === ORCA_STARTS);
-  const notSetUp = !!view && !view.open && orca;
+  const notSetUp = !!view && !view.open && data.docket_projects?.length === 0;
+  // Above the rows, so that a failed reload or a finished worker can't close it.
+  const [writing, setWriting] = useState<Row | null>(null);
+  const body = useRef<HTMLDivElement>(null);
+  const close = () => {
+    flushSync(() => setWriting(null));
+    // The button that opened it may be gone with its row.
+    if (document.activeElement === document.body) body.current?.focus();
+  };
   const waiting = view?.waiting.length ?? 0;
   return (
     <Section
@@ -83,18 +99,24 @@ export function WorkersSection() {
           : `${plural(view.open, 'worker')} · ${waiting} waiting to start · this week ${money(data.week_cost_usd)}`)
       }
       extraHead={
-        project && settings && <HoldStarts key={project} project={project} settings={settings} />
+        project &&
+        settings?.started_by === 'docket' && (
+          <HoldStarts key={project} project={project} settings={settings} />
+        )
       }
     >
-      <QueryState query={query}>
-        {(d) =>
-          notSetUp ? (
-            <NotSetUp data={d} project={project} />
-          ) : (
-            <Running data={d} now={query.dataUpdatedAt} />
-          )
-        }
-      </QueryState>
+      <div ref={body} tabIndex={-1}>
+        <QueryState query={query}>
+          {(d) =>
+            notSetUp ? (
+              <NotSetUp data={d} project={project} />
+            ) : (
+              <Running data={d} now={query.dataUpdatedAt} onMessage={setWriting} />
+            )
+          }
+        </QueryState>
+      </div>
+      {writing && <MessageDialog row={writing} onClose={close} />}
     </Section>
   );
 }
@@ -102,11 +124,13 @@ export function WorkersSection() {
 type HoldState = { held: boolean; version: number };
 function HoldStarts({ project, settings }: { project: string; settings: HoldState }) {
   const client = useQueryClient();
-  // The choice shows at once; the saved hold replaces it when the write is done.
-  const [choice, setChoice] = useState<boolean | null>(null);
+  // The choice shows at once, and until settings newer than the ones it changed are read.
+  const [choice, setChoice] = useState<HoldState | null>(null);
+  const [saving, setSaving] = useState(false);
   const change = async (held: boolean) => {
-    if (choice !== null) return;
-    setChoice(held);
+    if (saving) return;
+    setChoice({ held, version: settings.version });
+    setSaving(true);
     try {
       await runOwnerMutation(
         () =>
@@ -120,18 +144,18 @@ function HoldStarts({ project, settings }: { project: string; settings: HoldStat
           }),
         { success: held ? `Held new starts for ${project}` : `New starts allowed for ${project}` },
       );
-      await client.invalidateQueries({ queryKey: queryKeys.workers() });
     } catch (error) {
-      showErrorToast(error);
-    } finally {
       setChoice(null);
+      showErrorToast(error);
     }
+    await client.invalidateQueries({ queryKey: queryKeys.workers() });
+    setSaving(false);
   };
   return (
     <label className="wk-hold">
       <input
         type="checkbox"
-        checked={choice ?? settings.held}
+        checked={choice?.version === settings.version ? choice.held : settings.held}
         onChange={(event) => void change(event.target.checked)}
       />
       Hold new starts for {project}
@@ -180,7 +204,8 @@ function NotSetUp({ data, project }: { data: Workers; project: string | undefine
   );
 }
 
-function Running({ data, now }: { data: Workers; now: number }) {
+type RunningProps = { data: Workers; now: number; onMessage: Context['onMessage'] };
+function Running({ data, now, onMessage }: RunningProps) {
   const view = viewOf(data);
   const runnerOff = data.runner.state === 'off';
   const limits = limitsOf(view.waiting);
@@ -229,7 +254,7 @@ function Running({ data, now }: { data: Workers; now: number }) {
               <EpicGroup
                 key={group.group.epic_id ?? 'none'}
                 view={group}
-                context={{ machines: data.machines, now, runnerOff }}
+                context={{ machines: data.machines, now, runnerOff, onMessage }}
               />
             ))}
           </table>
@@ -269,14 +294,26 @@ function MachineCard({ machine, data, now }: { machine: Machine; data: Workers; 
   );
 }
 
+/** A text over about three lines is cut, and a button shows the rest. */
+function Long({ text }: { text: string }) {
+  const [open, setOpen] = useState(false);
+  if (text.length <= LONG) return text;
+  return (
+    <>
+      {open ? text : `${text.slice(0, LONG).trimEnd()}…`}{' '}
+      <button type="button" className="linkbtn" aria-expanded={open} onClick={() => setOpen(!open)}>
+        {open ? 'Show less' : 'Show all of it'}
+      </button>
+    </>
+  );
+}
+
 /** The first line is the fact; the rest are smaller notes under it. */
 function Lines({ lines }: { lines: (string | null | undefined)[] }) {
   const [first, ...rest] = lines.filter((line): line is string => !!line);
   return (
     <>
-      <div className="wk-clamp" title={first && first.length > 90 ? first : undefined}>
-        {first}
-      </div>
+      <div>{first && <Long text={first} />}</div>
       {rest.map((line) => (
         <div key={line} className="src">
           {line}
@@ -301,8 +338,8 @@ function StateCell({ row, context }: { row: Row; context: Context }) {
   return (
     <td>
       <span className={`wk-state ${dot}`}>
-        <span className="wk-clamp" title={text.length > 60 ? text : undefined}>
-          {text}
+        <span>
+          <Long text={text} />
         </span>
       </span>
       {row.elapsed_ms !== null && <div className="src">{duration(row.elapsed_ms)}</div>}
@@ -343,7 +380,7 @@ function EpicGroup({ view, context }: { view: View; context: Context }) {
             />
             <StateCell row={producer} context={context} />
             <td>
-              <Lines lines={signOf(producer, group, context.now)} />
+              <Lines lines={signOf(producer, context.now)} />
             </td>
           </>
         ) : (
@@ -363,13 +400,11 @@ function EpicGroup({ view, context }: { view: View; context: Context }) {
       {open &&
         rows
           .slice(0, all ? undefined : LIMIT)
-          .map((row) => (
-            <WorkerRow key={row.dispatch_id} row={row} group={group} context={context} />
-          ))}
+          .map((row) => <WorkerRow key={row.dispatch_id} row={row} context={context} />)}
       {open && !all && rows.length > LIMIT && (
         <tr>
           <td colSpan={7} className="wk-kid">
-            <Button size="sm" onClick={() => setAll(true)}>
+            <Button size="sm" onClick={() => showAll(setAll, id, '[data-worker]')}>
               Show all {rows.length} workers
             </Button>
           </td>
@@ -379,8 +414,7 @@ function EpicGroup({ view, context }: { view: View; context: Context }) {
   );
 }
 
-function WorkerRow({ row, group, context }: { row: ShownRow; group: Group; context: Context }) {
-  const [writing, setWriting] = useState(false);
+function WorkerRow({ row, context }: { row: ShownRow; context: Context }) {
   const canWrite = row.run_id && isOpen(row) && !['queued', 'ending'].includes(row.state);
   return (
     <tr data-worker={row.item_id} data-state={row.state}>
@@ -392,7 +426,7 @@ function WorkerRow({ row, group, context }: { row: ShownRow; group: Group; conte
       <MachineCell row={row} context={context} none="No machine yet" />
       <StateCell row={row} context={context} />
       <td>
-        <Lines lines={signOf(row, group, context.now)} />
+        <Lines lines={signOf(row, context.now)} />
       </td>
       <td>
         <Lines lines={costOf(row)} />
@@ -402,12 +436,11 @@ function WorkerRow({ row, group, context }: { row: ShownRow; group: Group; conte
           <Button
             size="sm"
             aria-label={`Message the worker on ${row.item_id}`}
-            onClick={() => setWriting(true)}
+            onClick={() => context.onMessage(row)}
           >
             Message
           </Button>
         )}
-        {writing && <MessageDialog row={row} onClose={() => setWriting(false)} />}
       </td>
     </tr>
   );
@@ -417,7 +450,13 @@ function MessageDialog({ row, onClose }: { row: Row; onClose: () => void }) {
   const client = useQueryClient();
   const id = useId();
   const [text, setText] = useState('');
-  const [key] = useState(() => crypto.randomUUID());
+  // A repeated send of the same text is one message; an edited text is another.
+  const sent = useRef({ text: '', key: '' });
+  const closed = useRef(false);
+  useEffect(() => {
+    closed.current = false;
+    return () => void (closed.current = true);
+  }, []);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const body = text.trim();
@@ -425,15 +464,17 @@ function MessageDialog({ row, onClose }: { row: Row; onClose: () => void }) {
     if (!body || sending) return;
     setSending(true);
     setError(null);
+    if (sent.current.text !== body) sent.current = { text: body, key: crypto.randomUUID() };
     try {
-      const sent = await apiClient['workers.message']({
+      const { mutation_id } = await apiClient['workers.message']({
         params: { id: row.dispatch_id! },
-        body: { text: body, idempotency_key: key },
+        body: { text: body, idempotency_key: sent.current.key },
       });
-      toastSuccess(`Message queued for the worker on ${row.item_id}`, sent.mutation_id);
+      toastSuccess(`Message queued for the worker on ${row.item_id}`, mutation_id);
       void client.invalidateQueries({ queryKey: queryKeys.workers() });
-      onClose();
+      if (!closed.current) onClose();
     } catch (cause) {
+      if (closed.current) return showErrorToast(cause);
       setError(cause instanceof Error ? cause.message : 'The message was not sent.');
       setSending(false);
     }
@@ -477,7 +518,7 @@ function WaitingList({ waiting, runnerOff }: { waiting: Wait[]; runnerOff: boole
     <div>
       <h4 id={id}>Waiting to start</h4>
       {waiting.length ? (
-        <ul className="wk-waiting" aria-labelledby={id}>
+        <ul className="wk-waiting" id={`${id}-list`} aria-labelledby={id}>
           {waiting.slice(0, all ? undefined : LIMIT).map((wait) => (
             <li key={`${wait.item_id} ${wait.role}`}>
               <Link to={paths.item(wait.item_id)}>{wait.item_id}</Link>
@@ -485,7 +526,7 @@ function WaitingList({ waiting, runnerOff }: { waiting: Wait[]; runnerOff: boole
                 {wait.title}
                 {wait.role !== 'implementer' && ` · ${roleName(wait.role)}`}
               </span>
-              <span className="src">{waitText(wait.reason, runnerOff)}</span>
+              <span className="src">{waitText(wait, runnerOff)}</span>
             </li>
           ))}
         </ul>
@@ -493,7 +534,7 @@ function WaitingList({ waiting, runnerOff }: { waiting: Wait[]; runnerOff: boole
         <EmptyState text="No tickets are waiting to start." />
       )}
       {!all && waiting.length > LIMIT && (
-        <Button size="sm" onClick={() => setAll(true)}>
+        <Button size="sm" onClick={() => showAll(setAll, `${id}-list`, 'li')}>
           Show all {waiting.length} waiting
         </Button>
       )}

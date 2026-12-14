@@ -13,6 +13,22 @@ import { keysForChange, queryKeys, type StreamChange } from '../lib/api';
 
 export type StreamStatus = 'idle' | 'connecting' | 'open' | 'error';
 
+const GROUP_MS = 800;
+const pending = new Map<Pick<QueryClient, 'invalidateQueries'>, number>();
+/**
+ * DKT-452: busy workers send many changes a minute, and the Workers list is one large read. Their
+ * changes share one read, and a hidden tab reads once when it is seen again.
+ */
+function invalidateWorkers(client: Pick<QueryClient, 'invalidateQueries'>) {
+  if (pending.has(client)) return;
+  const read = () => {
+    if (document.hidden) return document.addEventListener('visibilitychange', read, { once: true });
+    pending.delete(client);
+    void client.invalidateQueries({ queryKey: queryKeys.workers() });
+  };
+  pending.set(client, window.setTimeout(read, GROUP_MS));
+}
+
 /** Apply one stream message: invalidate its keys. Returns the keys, for tests. */
 export function applyChange(queryClient: Pick<QueryClient, 'invalidateQueries'>, data: string) {
   let change: StreamChange;
@@ -23,7 +39,10 @@ export function applyChange(queryClient: Pick<QueryClient, 'invalidateQueries'>,
   }
   if (!change || typeof change.type !== 'string' || !Array.isArray(change.objects)) return [];
   const keys = keysForChange(change);
-  for (const queryKey of keys) void queryClient.invalidateQueries({ queryKey });
+  const workers = JSON.stringify(queryKeys.workers());
+  for (const queryKey of keys)
+    if (JSON.stringify(queryKey) === workers) invalidateWorkers(queryClient);
+    else void queryClient.invalidateQueries({ queryKey });
   return keys;
 }
 

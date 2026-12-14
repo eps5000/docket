@@ -86,7 +86,7 @@ const ROWS: [string, Row[], string, string | RegExp, string][] = [
   ['parked on an ID', [row({ state: 'parked', reason: 'RCP-9' })], 'Parked: RCP-942 min', /pnpm/, '~$1.80'],
   ['stalled, never heard', [row({state: 'stalled', reason: 'No output or Docket write for 30 minutes', last_output: null, last_output_at: null, last_write_at: null })], 'Stalled: silent over 30 min42 min', 'No sign yet', '~$1.80'],
   ['lost, other words', [row({ state: 'lost', reason: 'Box gone' })], 'Lost42 min', 'Box gone', '~$1.80'],
-  ['queued again, no history', [row({state: 'queued', restarts: 1, run_id: null, elapsed_ms: 10_000, cost_usd: null, agent_cost_usd: null, agent_tokens: null })], 'Starting again (1 of 2)10 s', 'Its last worker was lost', 'None yet'],
+  ['queued again, no history', [row({state: 'queued', reason: null, restarts: 1, run_id: null, elapsed_ms: 10_000, cost_usd: null, agent_cost_usd: null, agent_tokens: null })], 'Starting again (1 of 2)10 s', 'Its last worker was lost', 'None yet'],
   ['a state from a newer server', [row({ state: 'on_hold' })], 'On hold42 min', /pnpm/, '~$1.80'],
   ['damaged workspace', [row({ workspace_unreadable: true })], 'Working42 min', /ago\)Its saved workspace can’t be read$/, '~$1.80'],
 ];
@@ -413,17 +413,21 @@ it('says when the producer is off with its runner, and nothing about one outside
 
 it('groups the reads after worker events, and reads nothing in a hidden tab', async () => {
   vi.useFakeTimers();
-  const invalidateQueries = vi.fn(async () => {});
+  const invalidateQueries = vi.fn(async (_filters?: { queryKey?: readonly unknown[] }) => {});
+  const client = { invalidateQueries };
+  const reads = () =>
+    invalidateQueries.mock.calls.filter(([read]) => read?.queryKey?.at(-1) === 'workers').length;
   const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
   const change = JSON.stringify({ seq: 1, type: 'worker.updated', objects: [], for_you: false });
-  for (let n = 0; n < 12; n++) applyChange({ invalidateQueries }, change);
+  for (let n = 0; n < 12; n++) applyChange(client, change);
   vi.advanceTimersByTime(60_000);
-  expect(invalidateQueries).not.toHaveBeenCalled();
+  expect(reads()).toBe(0);
   hidden.mockReturnValue(false);
   document.dispatchEvent(new Event('visibilitychange'));
-  for (let n = 0; n < 12; n++) applyChange({ invalidateQueries }, change);
+  expect(reads()).toBe(1);
+  for (let n = 0; n < 12; n++) applyChange(client, change);
   vi.advanceTimersByTime(2000);
-  expect(invalidateQueries).toHaveBeenCalledOnce();
+  expect(reads()).toBe(2);
   hidden.mockRestore();
 });
 

@@ -155,6 +155,16 @@ export const workersRoutes = {
                   })
                   .nullable()
                   .optional(),
+                /** The owner's newest message while undelivered, also one to an earlier worker. */
+                owner_message: z
+                  .object({ created_at: z.string(), earlier: z.boolean() })
+                  .nullable()
+                  .optional(),
+                /** Whether a wake told the producer of what needs it now; null when nothing does. */
+                producer_told: z.boolean().nullable().optional(),
+                /** True when the worker stays parked because its wake failed; `reason` says why. */
+                wake_failed: z.boolean().optional(),
+                ended_at: z.string().nullable().optional(),
                 /** How an ended dispatch ended, when its runner said. */
                 end_outcome: z.string().nullable().optional(),
                 /** True when the run's saved workspace is damaged. */
@@ -188,8 +198,12 @@ export const workersRoutes = {
             epic: itemId.nullable(),
             role: z.string(),
             reason: z.string(),
+            /** When the limit in `reason` ends. */
+            until: z.string().nullable().optional(),
           }),
         ),
+        /** DKT-452: the shown projects that Docket starts workers for. */
+        docket_projects: z.array(projectKey).optional(),
         week_cost_usd: z.number(),
         weekly_provider_costs: z.array(
           z.object({ machine_id: machineId, provider: z.string(), cost_usd: z.number() }),
