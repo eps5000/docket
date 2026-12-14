@@ -87,7 +87,11 @@ runs:
         mkdir -p "$RUNNER_TEMP/playwright-apt-lists"
         for file in /var/lib/apt/lists/*; do
           [ -f "$file" ] || continue
-          cp -- "$file" "$RUNNER_TEMP/playwright-apt-lists/"
+          case "${file##*/}" in
+            *_Packages*|*_InRelease|*_Release|*_Sources*)
+              cp -- "$file" "$RUNNER_TEMP/playwright-apt-lists/"
+              ;;
+          esac
         done
 
     - name: Download the image
