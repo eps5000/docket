@@ -51,6 +51,10 @@ async function harness(t, options = {}) {
   let loseClaimResponse = false;
   let failParkReport = false;
   let rejectNextParkReport = null;
+  let loseNextParkReportResponse = false;
+  let loseNextWorkingReportResponse = false;
+  let failNextRunRead = false;
+  const acceptedParkKeys = new Set();
   let parkReportGate = null;
   let failBrief = false;
   let failNextMessageRead = false;
@@ -222,6 +226,17 @@ async function harness(t, options = {}) {
         rejectNextParkReport = null;
         return new Response('{}', { status });
       }
+      if (path.endsWith('/state') && body.state === 'parked') {
+        acceptedParkKeys.add(body.idempotency_key);
+        if (loseNextParkReportResponse) {
+          loseNextParkReportResponse = false;
+          throw new Error('parked report response lost');
+        }
+      }
+      if (path.endsWith('/state') && body.state === 'working' && loseNextWorkingReportResponse) {
+        loseNextWorkingReportResponse = false;
+        throw new Error('working report response lost');
+      }
       if (path.endsWith('/end') && failEnd) return new Response('{}', { status: 503 });
       if (leaseExpired) return new Response('{}', { status: 409 });
       return reply({
@@ -236,10 +251,15 @@ async function harness(t, options = {}) {
       mcpCalls.push({ name, args });
       if (name === 'whoami') return { structuredContent: { session_id: 'mcp-coordinator' } };
       if (name === 'claim_lead') return { structuredContent: { run_id: 'run_test' } };
-      if (name === 'get_item')
+      if (name === 'get_item') {
+        if (failNextRunRead) {
+          failNextRunRead = false;
+          throw new Error('run read failed');
+        }
         return {
           structuredContent: { item: { runs: [{ run_id: 'run_test', run_state: runState }] } },
         };
+      }
       if (name === 'heartbeat') return { structuredContent: { run_state: 'live' } };
       throw new Error(`Unknown fake MCP call ${name}`);
     },
@@ -425,6 +445,16 @@ async function harness(t, options = {}) {
     rejectNextParkReport: (status) => {
       rejectNextParkReport = status;
     },
+    loseNextParkReportResponse: () => {
+      loseNextParkReportResponse = true;
+    },
+    loseNextWorkingReportResponse: () => {
+      loseNextWorkingReportResponse = true;
+    },
+    failNextRunRead: () => {
+      failNextRunRead = true;
+    },
+    acceptedParkCount: () => acceptedParkKeys.size,
     pauseNextParkReport() {
       let release;
       parkReportGate = new Promise((resolve) => (release = resolve));
@@ -727,6 +757,29 @@ test('a read begun before acknowledgment settles cannot prompt the stale message
     prompts.filter((event) => JSON.stringify(event.prompt || []).includes('Only one raced prompt'))
       .length,
     1,
+  );
+});
+
+test('acknowledged-message filter expires entries after the read window', async (t) => {
+  const h = await harness(t);
+  await h.loop.dispatchOnce();
+  await h.loop.waitForTurns();
+  h.queueMessage('msg_old_ack', 'Old acknowledged message');
+  await h.loop.heartbeat();
+  await h.loop.waitForTurns();
+  h.advance(61_000);
+  h.queueMessage('msg_new_ack', 'New acknowledged message');
+  await h.loop.heartbeat();
+  await h.loop.waitForTurns();
+  h.messages[0].state = 'queued';
+  await h.loop.heartbeat();
+  await h.loop.waitForTurns();
+  const prompts = (await readFile(h.events, 'utf8')).trim().split('\n').map(JSON.parse);
+  assert.equal(
+    prompts.filter((event) =>
+      JSON.stringify(event.prompt || []).includes('Old acknowledged message'),
+    ).length,
+    2,
   );
 });
 
@@ -1336,6 +1389,65 @@ test('failed parked report replays its exact body and key after restart before a
     ).length,
     1,
   );
+});
+
+test('restart observes an unreported parked run and reports it before a message wake', async (t) => {
+  const h = await harness(t);
+  await h.loop.dispatchOnce();
+  h.setRunState('parked');
+  await h.restart();
+  await h.loop.heartbeat();
+  assert.equal(h.acceptedParkCount(), 1);
+  h.queueMessage('msg_restart_park', 'Wake after restart park');
+  h.wake();
+  await h.loop.heartbeat();
+  await h.loop.waitForTurns();
+  assert.equal(h.machineCalls.filter((call) => call.method === 'start').length, 2);
+});
+
+test('second park after wake uses a new parked-report key', async (t) => {
+  const h = await harness(t);
+  await h.loop.dispatchOnce();
+  h.setRunState('parked');
+  await h.loop.heartbeat();
+  h.setRunState('open');
+  h.wake();
+  await h.loop.heartbeat();
+  h.setRunState('parked');
+  await h.loop.heartbeat();
+  assert.equal(h.acceptedParkCount(), 2);
+});
+
+test('lost first park response cannot suppress the next park after working', async (t) => {
+  const h = await harness(t);
+  await h.loop.dispatchOnce();
+  h.setRunState('parked');
+  h.loseNextParkReportResponse();
+  await h.loop.heartbeat();
+  assert.equal(h.acceptedParkCount(), 1);
+  h.setRunState('open');
+  h.failNextRunRead();
+  h.wake();
+  await h.loop.heartbeat();
+  h.setRunState('parked');
+  await h.loop.heartbeat();
+  assert.equal(h.acceptedParkCount(), 2);
+});
+
+test('wake failure after working reports parked immediately while the run is open', async (t) => {
+  const h = await harness(t);
+  await h.loop.dispatchOnce();
+  h.setRunState('parked');
+  await h.loop.heartbeat();
+  h.setRunState('open');
+  h.loseNextWorkingReportResponse();
+  h.wake();
+  await h.loop.heartbeat();
+  assert.equal(h.acceptedParkCount(), 2);
+  const reports = h.calls.filter(
+    (call) => call.path.endsWith('/state') && call.body?.state === 'parked',
+  );
+  assert.equal(reports.at(-1).body.reason, 'Wake retry pending');
 });
 
 test('parked report intent is durable before the request and clears after acceptance', async (t) => {
