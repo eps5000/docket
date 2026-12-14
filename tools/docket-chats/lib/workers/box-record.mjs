@@ -66,7 +66,7 @@ const ENUMS = {
   run: ['none', 'maybe', 'held', 'parking', 'parked', 'over'],
   custody: ['held', 'lost'],
   claim: ['not_sent', 'sent', 'accepted', 'refused'],
-  create: ['not_sent', 'done', 'refused_capacity', 'refused_other', 'unclear'],
+  create: ['not_sent', 'sent', 'done', 'refused_capacity', 'refused_other', 'unclear'],
   prepare: ['not_tried', 'done', 'failed'],
   agent: ['none', 'running', 'interrupted', 'ended'],
   seen: ['present', 'absent', 'unknown'],
