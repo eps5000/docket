@@ -406,14 +406,47 @@ export function createRunner(options) {
           customAgents.get(`${turn.project_key}:${agentName}`) || agents.get(agentName);
         step = 'agent_start';
         if (!config) throw new Error('Agent is not configured');
-        const folder = await worktree(turn);
+        let renewingWorktree = null;
+        const worktreeTimer = setInterval(() => {
+          if (renewingWorktree || abandoned) return;
+          renewingWorktree = retry(() => docket.renew(turn.id))
+            .catch((error) => {
+              if (
+                error instanceof DocketError &&
+                ['lease_lost', 'retry_exhausted'].includes(error.code)
+              )
+                abandon(error);
+              else noteError('lease_renew_failed');
+            })
+            .finally(() => {
+              renewingWorktree = null;
+            });
+        }, options.leaseRenewMs ?? LEASE_RENEW_MS);
+        worktreeTimer.unref?.();
+        let folder;
+        try {
+          folder = await worktree(turn, {
+            onCloneStart: async (project) => {
+              enqueue({
+                kind: 'line',
+                text: `Getting ${project}'s code for the first time. This can take a minute.\n`,
+              });
+              await outputChain;
+              if (abandoned) throw new DocketError('lease_lost');
+              if (outputFailure) throw outputFailure;
+            },
+          });
+        } finally {
+          clearInterval(worktreeTimer);
+          if (renewingWorktree) await renewingWorktree;
+        }
+        if (abandoned) throw new DocketError('lease_lost');
         const cwd = typeof folder === 'string' ? folder : folder.cwd;
         if (folder.notice)
           enqueue({
             kind: 'line',
-            text: `This chat's old folder had the wrong repository. It was left in place; a new folder has ${folder.projectName}'s code.\n`,
+            text: `This chat's old folder had the wrong repository. ${folder.oldFolderName} in your chats folder was left in place; a new folder has ${folder.projectName}'s code.\n`,
           });
-        if (folder.warning) enqueue({ kind: 'line', text: folder.warning });
         worktreeWarning = folder.warning || null;
         entry = active.get(turn.chat_id);
         if (entry && (entry.name !== agentName || entry.cwd !== cwd || !entry.agent.alive())) {

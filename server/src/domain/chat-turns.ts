@@ -575,6 +575,14 @@ export const chatTurnsService = {
       unregisterChatSession(w.db, old.mcp_session_id, w.now);
     return { registered: true };
   },
+  renew(w: WriteContext, id: string, leaseToken: string) {
+    const old = running(w, turn(w, id), leaseToken);
+    if (Date.parse(old.lease_until!) - Date.parse(w.now) <= LEASE_MS / 2) {
+      w.update('chat_turns', id, { lease_until: lease(w.now) });
+      event(w, chat(w, old.chat_id), old, turn(w, id), 'Chat turn lease renewed');
+    }
+    return { renewed: true };
+  },
   output(
     w: WriteContext,
     id: string,

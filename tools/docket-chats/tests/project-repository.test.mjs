@@ -368,7 +368,10 @@ test('a plain child of another checkout cannot stand in for its own repository r
   assert.notEqual(resolve(folder.cwd, chatCommon), resolve(h.docketRepo.checkout, parentCommon));
   assert.equal(
     resolve(folder.cwd).replaceAll('\\', '/').toLowerCase(),
-    (await git(folder.cwd, 'rev-parse', '--show-toplevel')).stdout.trim().replaceAll('\\', '/').toLowerCase(),
+    (await git(folder.cwd, 'rev-parse', '--show-toplevel')).stdout
+      .trim()
+      .replaceAll('\\', '/')
+      .toLowerCase(),
   );
 });
 
@@ -376,7 +379,13 @@ test('a damaged chat Git origin fails closed and stays in place for recovery', a
   const h = await harness(t);
   const chats = join(h.home, 'damaged-chats');
   const ensure = createWorktree({ repository: h.docketRepo.checkout, chatsFolder: chats });
-  const turn = { project_key: 'GF', project_name: 'Gameflow', scope: 'advisor', repository: h.gameRepo.bare, main_branch: 'main' };
+  const turn = {
+    project_key: 'GF',
+    project_name: 'Gameflow',
+    scope: 'advisor',
+    repository: h.gameRepo.bare,
+    main_branch: 'main',
+  };
   const original = await ensure(turn);
   await rename(join(original.cwd, '.git'), join(original.cwd, '.git.saved'));
   await assert.rejects(ensure(turn), /could not be verified|cannot be verified/i);
@@ -386,14 +395,64 @@ test('a damaged chat Git origin fails closed and stays in place for recovery', a
   assert.equal(recovered.notice, false);
 });
 
+test('an unreadable existing chat origin starts no agent process on that turn', async (t) => {
+  const h = await harness(t, { fallback: ['backup'] });
+  h.turn('gameflow');
+  await h.runner.runOnce();
+  const promptCount = (await h.agentEvents()).filter((event) => event.event === 'prompt').length;
+  const folder = join(h.home, 'chats', 'GF-advisor');
+  await rename(join(folder, '.git'), join(folder, '.git.saved'));
+  h.turn('gameflow', 'advisor', 'advisor', {
+    agent_session_id: 'fake-session',
+    session_agent: 'fixture',
+  });
+  await h.runner.runOnce();
+  assert.equal(h.finishes.at(-1).outcome, 'failed');
+  assert.match(h.output.join(''), /origin could not be verified/i);
+  assert.equal(
+    (await h.agentEvents()).filter((event) => event.event === 'prompt').length,
+    promptCount,
+  );
+});
+
 test('a removed chat folder is re-registered at its own path', async (t) => {
   const h = await harness(t);
-  const ensure = createWorktree({ repository: h.docketRepo.checkout, chatsFolder: join(h.home, 'removed-chats') });
-  const turn = { project_key: 'GF', project_name: 'Gameflow', scope: 'advisor', repository: h.gameRepo.bare, main_branch: 'main' };
+  const ensure = createWorktree({
+    repository: h.docketRepo.checkout,
+    chatsFolder: join(h.home, 'removed-chats'),
+  });
+  const turn = {
+    project_key: 'GF',
+    project_name: 'Gameflow',
+    scope: 'advisor',
+    repository: h.gameRepo.bare,
+    main_branch: 'main',
+  };
   const first = await ensure(turn);
   await rm(first.cwd, { recursive: true });
   const second = await ensure(turn);
   assert.equal(second.cwd, first.cwd);
+  assert.equal(await readFile(join(second.cwd, 'project.txt'), 'utf8'), 'gameflow');
+});
+
+test('a chat folder without a Git index is not handed to the agent', async (t) => {
+  const h = await harness(t);
+  const ensure = createWorktree({
+    repository: h.docketRepo.checkout,
+    chatsFolder: join(h.home, 'no-index-chats'),
+  });
+  const turn = {
+    project_key: 'GF',
+    project_name: 'Gameflow',
+    scope: 'advisor',
+    repository: h.gameRepo.bare,
+    main_branch: 'main',
+  };
+  const first = await ensure(turn);
+  const index = (await git(first.cwd, 'rev-parse', '--git-path', 'index')).stdout.trim();
+  await rm(resolve(first.cwd, index));
+  const second = await ensure(turn);
+  assert.notEqual(second.cwd, first.cwd);
   assert.equal(await readFile(join(second.cwd, 'project.txt'), 'utf8'), 'gameflow');
 });
 
@@ -405,16 +464,32 @@ test('a non-detached symbolic-ref error never causes a merge', async (t) => {
     chatsFolder: join(h.home, 'symbolic-chats'),
     fetchIntervalMs: 0,
     gitCommand: async (cwd, args) => {
-      if (failSymbolic && args[0] === 'symbolic-ref') throw Object.assign(new Error('timed out'), { code: 128 });
+      if (failSymbolic && args[0] === 'symbolic-ref')
+        throw Object.assign(new Error('timed out'), { code: 128 });
       return (await git(cwd, ...args)).stdout.trim();
     },
   });
-  const turn = { project_key: 'GF', project_name: 'Gameflow', scope: 'advisor', repository: h.gameRepo.bare, main_branch: 'main' };
+  const turn = {
+    project_key: 'GF',
+    project_name: 'Gameflow',
+    scope: 'advisor',
+    repository: h.gameRepo.bare,
+    main_branch: 'main',
+  };
   const first = await ensure(turn);
   const oldHead = (await git(first.cwd, 'rev-parse', 'HEAD')).stdout.trim();
   await writeFile(join(h.gameRepo.checkout, 'project.txt'), 'new');
   await git(h.gameRepo.checkout, 'add', 'project.txt');
-  await git(h.gameRepo.checkout, '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-m', 'new');
+  await git(
+    h.gameRepo.checkout,
+    '-c',
+    'user.name=Test',
+    '-c',
+    'user.email=test@example.invalid',
+    'commit',
+    '-m',
+    'new',
+  );
   await git(h.gameRepo.checkout, 'push', 'origin', 'main');
   failSymbolic = true;
   assert.match((await ensure(turn)).warning, /may be behind/);
@@ -425,15 +500,43 @@ test('a clean chat folder keeps an ignored agent file when main begins tracking 
   const h = await harness(t);
   await writeFile(join(h.gameRepo.checkout, '.gitignore'), 'agent-secret.txt\n');
   await git(h.gameRepo.checkout, 'add', '.gitignore');
-  await git(h.gameRepo.checkout, '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-m', 'ignore');
+  await git(
+    h.gameRepo.checkout,
+    '-c',
+    'user.name=Test',
+    '-c',
+    'user.email=test@example.invalid',
+    'commit',
+    '-m',
+    'ignore',
+  );
   await git(h.gameRepo.checkout, 'push', 'origin', 'main');
-  const ensure = createWorktree({ repository: h.docketRepo.checkout, chatsFolder: join(h.home, 'ignored-chats'), fetchIntervalMs: 0 });
-  const turn = { project_key: 'GF', project_name: 'Gameflow', scope: 'advisor', repository: h.gameRepo.bare, main_branch: 'main' };
+  const ensure = createWorktree({
+    repository: h.docketRepo.checkout,
+    chatsFolder: join(h.home, 'ignored-chats'),
+    fetchIntervalMs: 0,
+  });
+  const turn = {
+    project_key: 'GF',
+    project_name: 'Gameflow',
+    scope: 'advisor',
+    repository: h.gameRepo.bare,
+    main_branch: 'main',
+  };
   const first = await ensure(turn);
   await writeFile(join(first.cwd, 'agent-secret.txt'), 'agent work');
   await writeFile(join(h.gameRepo.checkout, 'agent-secret.txt'), 'main work');
   await git(h.gameRepo.checkout, 'add', '-f', 'agent-secret.txt');
-  await git(h.gameRepo.checkout, '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-m', 'track');
+  await git(
+    h.gameRepo.checkout,
+    '-c',
+    'user.name=Test',
+    '-c',
+    'user.email=test@example.invalid',
+    'commit',
+    '-m',
+    'track',
+  );
   await git(h.gameRepo.checkout, 'push', 'origin', 'main');
   assert.match((await ensure(turn)).warning, /may be behind/);
   assert.equal(await readFile(join(first.cwd, 'agent-secret.txt'), 'utf8'), 'agent work');
@@ -554,9 +657,24 @@ test('projects sharing a repository fetch their own main branch', async (t) => {
   await git(h.docketRepo.checkout, 'checkout', '-b', 'release');
   await writeFile(join(h.docketRepo.checkout, 'project.txt'), 'release');
   await git(h.docketRepo.checkout, 'add', 'project.txt');
-  await git(h.docketRepo.checkout, '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-m', 'release');
+  await git(
+    h.docketRepo.checkout,
+    '-c',
+    'user.name=Test',
+    '-c',
+    'user.email=test@example.invalid',
+    'commit',
+    '-m',
+    'release',
+  );
   await git(h.docketRepo.checkout, 'push', 'origin', 'release');
-  const folder = await ensure({ ...turn, project_key: 'D2', scope: 'epic', item_id: 'D2-1', main_branch: 'release' });
+  const folder = await ensure({
+    ...turn,
+    project_key: 'D2',
+    scope: 'epic',
+    item_id: 'D2-1',
+    main_branch: 'release',
+  });
   assert.equal(await readFile(join(folder.cwd, 'project.txt'), 'utf8'), 'release');
 });
 

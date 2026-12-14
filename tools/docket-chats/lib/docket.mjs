@@ -97,6 +97,7 @@ export function createDocket({
       return result;
     },
     session: (id, body) => request(turnPath(id, 'session'), body, held(id)),
+    renew: (id) => request(turnPath(id, 'renew'), {}, held(id)),
     output: (id, body) => request(turnPath(id, 'output'), body, held(id)),
     async finish(id, body) {
       const result = await request(
