@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { createServer } from 'node:net';
-import { mkdir, open, readFile, readdir, rename, unlink } from 'node:fs/promises';
+import { mkdir, open, readFile, readdir, realpath, rename, unlink } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { decideBox, newBoxRecord } from './box-state.mjs';
@@ -63,7 +63,7 @@ const ROWS = new Set([
 ]);
 const ENUMS = {
   want: ['run', 'park', 'end'],
-  run: ['none', 'held', 'parked', 'over'],
+  run: ['none', 'maybe', 'held', 'parking', 'parked', 'over'],
   custody: ['held', 'lost'],
   claim: ['not_sent', 'sent', 'accepted', 'refused'],
   create: ['not_sent', 'done', 'refused_capacity', 'refused_other', 'unclear'],
@@ -244,6 +244,17 @@ function validateRecord(record, knownSecrets = []) {
         )
           fail('invalid_pause');
       }
+    } else if (key === 'notice') {
+      if (
+        !plain(value) ||
+        Object.keys(value).length !== 2 ||
+        !['fact', 'accepted'].every((field) => field in value) ||
+        ![null, 'kept', 'work_lost', 'cant_delete', 'cant_list', 'record_unknown'].includes(
+          value.fact,
+        ) ||
+        typeof value.accepted !== 'boolean'
+      )
+        fail('invalid_notice');
     } else if (key === 'tellRefusals') {
       if (!plain(value) || Object.values(value).some((count) => !integer(count) || count > 3))
         fail('invalid_tell_refusals');
@@ -251,12 +262,6 @@ function validateRecord(record, knownSecrets = []) {
       if (value !== null && !time(value)) fail('invalid_type');
     } else if (key === 'launch') {
       if (value !== null && typeof value !== 'string') fail('invalid_type');
-    } else if (key === 'told') {
-      if (
-        value !== null &&
-        !['record_unknown', 'kept', 'work_lost', 'cant_delete', 'cant_list'].includes(value)
-      )
-        fail('invalid_type');
     } else if (ENUMS[key]) {
       if (!ENUMS[key].includes(value)) fail('invalid_value');
     } else if (typeof example === 'boolean') {
@@ -384,8 +389,10 @@ export async function openBoxStore(
   } = {},
 ) {
   if (typeof send !== 'function') throw new TypeError('send callback is required');
-  const folder = resolve(dir);
-  await mkdir(folder, { recursive: true, mode: 0o700 });
+  const requested = resolve(dir);
+  await mkdir(requested, { recursive: true, mode: 0o700 });
+  const canonical = await realpath(requested);
+  const folder = process.platform === 'win32' ? canonical.toLowerCase() : canonical;
   const unlock = await lockStore(folder);
   const records = new Map();
   let started = false;

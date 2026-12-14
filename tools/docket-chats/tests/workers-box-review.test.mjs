@@ -263,7 +263,7 @@ test('review 17: a restart after wake pauses before another launch', () => {
     reason: 'Review done',
   }).record;
   const afterRestart = go(woke, { type: 'restarted' });
-  assert.equal(afterRestart.record.pause['7a']?.launch, NOW + 10 * MIN);
+  assert.equal(afterRestart.record.pause['16']?.all, NOW + 10 * MIN);
   assert.equal(afterRestart.action?.kind, 'heartbeat');
   assert.notEqual(answer(afterRestart.record).action?.kind, 'launch');
 });
@@ -342,7 +342,7 @@ test('review minor: an unsafe agent is revisited when its watchdog can stop it',
     finish: { launchId: null, stopped: false, clean: false, tries: 3 },
     lastContact: NOW - 2 * MIN,
     stopTried: true,
-    told: 'kept',
+    notice: { fact: 'kept', accepted: true },
     want: 'end',
   });
   const next = go(r);
@@ -494,7 +494,7 @@ test('v7 finding 6: restart after wake delays launch on a parked run', () => {
   });
   const woke = go(r, { type: 'want', want: 'run', by: 'docket', reason: 'Review done' }).record;
   const restarted = go(woke, { type: 'restarted' });
-  assert.equal(restarted.record.pause['7a']?.launch, NOW + 10 * MIN);
+  assert.equal(restarted.record.pause['16']?.all, NOW + 10 * MIN);
   assert.equal(restarted.action?.kind, 'heartbeat');
   assert.notEqual(answer(restarted.record).action?.kind, 'launch');
 });
@@ -506,12 +506,12 @@ test('v7 finding 7: losing an unsafe box changes the notice after hearing its ag
     seenAt: NOW - 11 * MIN,
     launch: 'launch-1',
     agent: 'running',
-    told: 'kept',
+    notice: { fact: 'kept', accepted: true },
     want: 'park',
     run: 'parked',
     reason: 'Waiting',
     acceptedState: 'parked',
-    acceptedParkReason: 'Waiting',
+    acceptedParkReason: 'Box kept: work may not be on origin; Waiting',
     step: step('list', '8'),
   });
   const heard = go(r, { type: 'agent', state: 'heard' }).record;
@@ -529,8 +529,11 @@ test('v7 finding 7: losing an unsafe box changes the notice after hearing its ag
   assert.notEqual(stoppedBox.action?.kind, 'tell');
   const listing = go(stoppedBox.record, { type: 'tick' }, NOW + 10 * MIN);
   assert.equal(listing.action?.kind, 'list');
-  const gone = answer(listing.record, 'done', { present: false }, NOW + 10 * MIN);
-  assert.equal(gone.action?.kind, 'tell');
+  const firstAbsence = answer(listing.record, 'done', { present: false }, NOW + 10 * MIN);
+  const confirming = go(firstAbsence.record, { type: 'tick' }, NOW + 20 * MIN);
+  assert.equal(confirming.action?.kind, 'list');
+  const gone = answer(confirming.record, 'done', { present: false }, NOW + 20 * MIN);
+  assert.ok(['tell', 'report_parked'].includes(gone.action?.kind));
   assert.match(gone.action.body.reason, /vanished|lost/i);
 });
 
@@ -565,8 +568,9 @@ test('v7 finding 9: a kept box is told again after three refusals and a listing'
     want: 'park',
     run: 'parked',
     acceptedState: 'parked',
-    acceptedParkReason: 'Waiting',
+    acceptedParkReason: 'Box kept: work may not be on origin; Waiting',
     reason: 'Waiting',
+    notice: { fact: 'kept', accepted: false },
     tellRefusals: { kept: 2 },
   });
   const telling = go(r);

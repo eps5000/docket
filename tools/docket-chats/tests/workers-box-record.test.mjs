@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { mkdtemp, open, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, open, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { decideBox, newBoxRecord } from '../lib/workers/box-state.mjs';
@@ -413,6 +413,19 @@ test('legacy lock leftovers cannot shut the store, including an empty lock and a
     const store = await within(openBoxStore(dir, { send: async () => {} }));
     await store.start(NOW);
     await store.close();
+  }
+});
+
+test('writer lock uses the real folder path, including another spelling and a junction', async (t) => {
+  const dir = await folder(t);
+  const alias = `${dir}-alias`;
+  await symlink(dir, alias, process.platform === 'win32' ? 'junction' : 'dir');
+  t.after(() => rm(alias, { force: true }));
+  const owner = await openBoxStore(dir, { send: async () => {} });
+  t.after(() => owner.close());
+  await assert.rejects(openBoxStore(alias, { send: async () => {} }), /writer|lock/i);
+  if (process.platform === 'win32') {
+    await assert.rejects(openBoxStore(dir.toUpperCase(), { send: async () => {} }), /writer|lock/i);
   }
 });
 

@@ -6,7 +6,12 @@ const MIN = 60_000;
 const NOW = Date.parse('2026-12-14T12:00:00Z');
 const fresh = (more = {}) =>
   Object.assign(
-    newBoxRecord({ dispatchId: 'dp_v74', claimAttempt: 1, provider: 'namespace', boxName: 'box-v74' }),
+    newBoxRecord({
+      dispatchId: 'dp_v74',
+      claimAttempt: 1,
+      provider: 'namespace',
+      boxName: 'box-v74',
+    }),
     { claim: 'accepted', reserved: true, acceptedState: 'starting', startingAt: NOW - 20 * MIN },
     more,
   );
@@ -27,43 +32,77 @@ test('v7.4 finding 1: a starting refresh carries the outstanding unreadable noti
 
 test('v7.4 finding 2: an accepted loss notice is not owed again after a wake', () => {
   let r = fresh({
-    want: 'park', run: 'parked', create: 'done', launch: 'launch-1', agent: 'interrupted',
+    want: 'park',
+    run: 'parked',
+    create: 'done',
+    launch: 'launch-1',
+    agent: 'interrupted',
     finish: { launchId: 'launch-1', stopped: true, clean: false, tries: 3 },
-    seen: 'absent', seenAt: NOW, absentSince: NOW - 3 * MIN,
-    acceptedState: 'parked', acceptedParkReason: 'Waiting', reason: 'Waiting',
+    seen: 'absent',
+    seenAt: NOW,
+    absentSince: NOW - 3 * MIN,
+    acceptedState: 'parked',
+    acceptedParkReason: 'Waiting',
+    reason: 'Waiting',
   });
   r = go(r).record;
   assert.equal(r.step.kind, 'tell');
   r = answered(r).record;
   r = go(r, { type: 'want', want: 'run', by: 'owner', reason: 'Wake' }).record;
   r = Object.assign(r, {
-    want: 'park', reason: 'Waiting again', acceptedState: 'parked',
-    acceptedParkReason: 'Waiting again', run: 'parked', create: 'not_sent',
-    reserved: false, deletedAccepted: true, listedPresent: false, seen: 'unknown',
-    step: null, owed: {}, pause: {},
+    want: 'park',
+    reason: 'Waiting again',
+    acceptedState: 'parked',
+    acceptedParkReason: 'Waiting again',
+    run: 'parked',
+    create: 'not_sent',
+    reserved: false,
+    deletedAccepted: true,
+    listedPresent: false,
+    seen: 'unknown',
+    step: null,
+    owed: {},
+    pause: {},
   });
   assert.notEqual(go(r).action?.kind, 'tell');
 });
 
 test('v7.4 finding 3: a listed box after interrupted create ends the unlaunchable wake', () => {
   const r = fresh({
-    lostWork: true, run: 'parked', create: 'unclear', listedPresent: true,
-    seen: 'present', seenAt: NOW, acceptedState: 'parked', startingAt: NOW,
+    lostWork: true,
+    run: 'parked',
+    create: 'unclear',
+    listedPresent: true,
+    seen: 'present',
+    seenAt: NOW,
+    acceptedState: 'parked',
+    startingAt: NOW,
   });
   assert.equal(go(r).record.want, 'end');
 });
 
 test('v7.4 finding 4: cancel during a given-up create still deletes its listed box', () => {
   const r = fresh({
-    want: 'end', by: 'ticket', reason: 'Canceled', givenUpCreates: ['box-v74'],
-    listedPresent: true, seen: 'present', seenAt: NOW, create: 'not_sent', startingAt: NOW,
+    want: 'end',
+    by: 'ticket',
+    reason: 'Canceled',
+    givenUpCreates: ['box-v74'],
+    listedPresent: true,
+    seen: 'present',
+    seenAt: NOW,
+    create: 'not_sent',
+    startingAt: NOW,
   });
   assert.equal(go(r).action?.kind, 'delete');
 });
 
 test('v7.4 finding 5: owner park during an unanswered launch remains a park', () => {
   const r = fresh({
-    create: 'done', prepare: 'done', launch: 'launch-1', agent: 'none',
+    create: 'done',
+    prepare: 'done',
+    launch: 'launch-1',
+    agent: 'none',
+    run: 'maybe',
     step: { kind: 'launch', key: 'launch-1', row: '7a', body: null, sentAt: NOW - MIN },
   });
   const parked = go(r, { type: 'want', want: 'park', by: 'owner', reason: 'Stop' });
@@ -71,11 +110,77 @@ test('v7.4 finding 5: owner park during an unanswered launch remains a park', ()
   assert.equal(go(parked.record, { type: 'restarted' }).record.want, 'park');
 });
 
+test('v7.6: launch sent from no run records maybe before its answer', () => {
+  const r = fresh({
+    create: 'done',
+    prepare: 'done',
+    seen: 'present',
+    seenAt: NOW,
+    startingAt: NOW,
+  });
+  const sent = go(r);
+  assert.equal(sent.action?.kind, 'launch');
+  assert.equal(sent.record.run, 'maybe');
+});
+
+test('v7.6: parking repeats after an unclear answer and an explicit no-run answer ends a park', () => {
+  let r = fresh({
+    want: 'park',
+    run: 'parking',
+    acceptedState: 'parked',
+    acceptedParkReason: 'Stop',
+    reason: 'Stop',
+    startingAt: NOW,
+    launch: 'launch-1',
+    agent: 'interrupted',
+    finish: { launchId: 'launch-1', stopped: true, clean: false, tries: 3 },
+  });
+  const first = go(r);
+  assert.equal(first.action?.kind, 'park_run');
+  r = go(first.record, { type: 'answer', key: first.action.key, result: 'unclear' }).record;
+  const repeated = go(r, { type: 'tick' }, NOW + MIN);
+  assert.equal(repeated.action?.kind, 'park_run');
+  const none = go(
+    repeated.record,
+    {
+      type: 'answer',
+      key: repeated.action.key,
+      result: 'done',
+      run: 'none',
+    },
+    NOW + MIN,
+  );
+  assert.equal(none.record.want, 'end');
+});
+
+test('v7.4: an older accepted state report cannot erase a current notice', () => {
+  const r = fresh({
+    notice: { fact: 'cant_list', accepted: true },
+    step: {
+      kind: 'report_starting',
+      key: 'old-starting',
+      row: '4a',
+      body: { state: 'starting', reason: 'Preparing box' },
+      sentAt: NOW - MIN,
+    },
+    startingAt: NOW,
+  });
+  const answeredOld = go(r, { type: 'answer', key: 'old-starting', result: 'done' });
+  assert.equal(answeredOld.record.notice.accepted, false);
+});
+
 test('v7.4 finding 6: an unanswered park run is released before an owner end', () => {
   let r = fresh({
-    want: 'park', run: 'held', runBound: true, create: 'done', seen: 'present',
-    launch: 'launch-1', agent: 'running', acceptedState: 'parked',
-    acceptedParkReason: 'Stop', reason: 'Stop',
+    want: 'park',
+    run: 'held',
+    runBound: true,
+    create: 'done',
+    seen: 'present',
+    launch: 'launch-1',
+    agent: 'running',
+    acceptedState: 'parked',
+    acceptedParkReason: 'Stop',
+    reason: 'Stop',
   });
   r = go(r).record;
   assert.equal(r.step.kind, 'park_run');
@@ -84,13 +189,20 @@ test('v7.4 finding 6: an unanswered park run is released before an owner end', (
   if (r.step?.kind === 'heartbeat') r = answered(r).record;
   r.agent = 'interrupted';
   r.finish = { launchId: 'launch-1', stopped: true, clean: false, tries: 3 };
+  r.step = null;
+  r.stopTried = true;
+  r.notice = { fact: 'kept', accepted: true };
   assert.equal(go(r).action?.kind, 'release_run');
 });
 
 test('v7.4 finding 7: a refused create reports zero hours for its slot', () => {
   const r = fresh({
-    want: 'end', create: 'refused_capacity', createAt: NOW - 3 * 60 * MIN,
-    seen: 'absent', seenAt: NOW, absentSince: NOW - 3 * MIN,
+    want: 'end',
+    create: 'refused_capacity',
+    createAt: NOW - 3 * 60 * MIN,
+    seen: 'absent',
+    seenAt: NOW,
+    absentSince: NOW - 3 * MIN,
   });
   const deletion = go(r);
   assert.equal(deletion.action?.kind, 'report_deleted');
