@@ -883,6 +883,20 @@ export function createPacketsService(deps: ServiceDeps): PacketsService {
         mime: string;
         caption: string | null;
       }[];
+      const submittedEvent = db.sqlite
+        .prepare(
+          `SELECT json_extract(data, '$.replaces_round') AS replaces_round FROM events
+           WHERE item_id = ? AND type = 'packet.submitted'
+             AND json_extract(data, '$.packet_id') = ? ORDER BY seq DESC LIMIT 1`,
+        )
+        .get(item.id, packet.id) as { replaces_round: number | null } | undefined;
+      const withdrawnEvent = db.sqlite
+        .prepare(
+          `SELECT json_extract(data, '$.reason') AS reason FROM events
+           WHERE item_id = ? AND type = 'packet.withdrawn'
+             AND json_extract(data, '$.packet_id') = ? ORDER BY seq DESC LIMIT 1`,
+        )
+        .get(item.id, packet.id) as { reason: string | null } | undefined;
       const index = new BlockIndex(db);
       return {
         item: summaryOf({ db, windows: windows(), now: r.now, index }, item.id),
@@ -913,6 +927,12 @@ export function createPacketsService(deps: ServiceDeps): PacketsService {
           estimate: packet.estimate ?? '',
           created_by: packet.created_by,
           created_at: packet.created_at,
+          ...(submittedEvent?.replaces_round == null
+            ? {}
+            : { replaces_round: submittedEvent.replaces_round }),
+          ...(withdrawnEvent?.reason === 'replaced' || withdrawnEvent?.reason === 'fresh_packet'
+            ? { withdrawn_reason: withdrawnEvent.reason }
+            : {}),
           items: packetItems(db, packet.id).map((pi) => {
             const d = byHr.get(pi.hr_item_id);
             return {

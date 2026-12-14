@@ -695,10 +695,14 @@ it('replaces an outdated open round in one producer submission without an owner 
   expect(replacement.structured.round).toBe(2);
   const current = await h.server.request(`/api/review/${epic}`);
   expect(current.status).toBe(200);
-  expect(((await current.json()) as { packet: { replaces_round?: number } }).packet.replaces_round).toBe(1);
+  expect(
+    ((await current.json()) as { packet: { replaces_round?: number } }).packet.replaces_round,
+  ).toBe(1);
   const previous = await h.server.request(`/api/review/${epic}?round=1`);
   expect(previous.status).toBe(200);
-  expect(((await previous.json()) as { packet: { withdrawn_reason?: string } }).packet.withdrawn_reason).toBe('replaced');
+  expect(
+    ((await previous.json()) as { packet: { withdrawn_reason?: string } }).packet.withdrawn_reason,
+  ).toBe('replaced');
   expect(sql().prepare('SELECT state FROM packets WHERE id = ?').get(packet.id)).toMatchObject({
     state: 'withdrawn',
   });
