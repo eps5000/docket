@@ -138,11 +138,23 @@ export const checkParams = input({ id: itemId, checkId: objectId });
 
 // ---- Human review items ----
 
-export const addHumanReviewBody = input({ text: text(TEXT_LIMITS.step) });
+export const addHumanReviewBody = input({
+  text: text(TEXT_LIMITS.step),
+  must_pass_reason: text(TEXT_LIMITS.step).optional(),
+});
 export const humanReviewParams = input({ id: itemId, hrId: objectId });
 export const updateHumanReviewBody = input({
   expected_version: expectedVersion,
-  text: text(TEXT_LIMITS.step),
+  text: text(TEXT_LIMITS.step).optional(),
+  must_pass_before_release: z.boolean().optional(),
+  must_pass_reason: text(TEXT_LIMITS.step).optional(),
+}).superRefine((value, ctx) => {
+  if ((value.text === undefined) === (value.must_pass_before_release === undefined))
+    ctx.addIssue({ code: 'custom', path: ['text'], message: 'Change the text or the Must pass mark.' });
+  if (value.must_pass_before_release === true && !value.must_pass_reason)
+    ctx.addIssue({ code: 'custom', path: ['must_pass_reason'], message: 'Give a reason for Must pass before release.' });
+  if (value.must_pass_before_release !== true && value.must_pass_reason !== undefined)
+    ctx.addIssue({ code: 'custom', path: ['must_pass_reason'], message: 'Only a Must pass mark takes a reason.' });
 });
 export const removeHumanReviewBody = input({ expected_version: expectedVersion.optional() });
 export const humanReviewResponse = ownerMutationOutput({ hr_item: humanReviewItemSchema });

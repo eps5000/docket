@@ -66,6 +66,8 @@ export interface HrRow {
   move_proposal: string | null;
   /** DKT-60 FR-108: `release_accept` on a Release's accept item. */
   kind?: HrItemKind | null;
+  must_pass_before_release: number;
+  must_pass_reason: string | null;
   version: number;
   created_at: string;
   updated_at: string;
@@ -120,6 +122,8 @@ export function hrView(h: HrRow): HumanReviewItem {
     version: h.version,
     last_decision: parseLastDecision(h.last_decision),
     follow_up_item_id: h.follow_up_item_id,
+    must_pass_before_release: Boolean(h.must_pass_before_release),
+    must_pass_reason: h.must_pass_reason,
     ...(proposal ? { move_proposal: proposal } : {}),
     ...(h.kind ? { kind: h.kind } : {}),
   };
@@ -228,7 +232,7 @@ function historyError(h: HrRow): ToolError {
 function addItems(
   w: WriteContext,
   item: ItemRow,
-  texts: string[],
+  texts: (string | { text: string; must_pass_reason: string })[],
   by: string,
 ): { ids: string[]; seq: number } {
   openForReview(item);
@@ -238,7 +242,8 @@ function addItems(
   const added: string[] = [];
   const redeclared: string[] = [];
   for (const raw of texts) {
-    const text = raw.trim();
+    const text = (typeof raw === 'string' ? raw : raw.text).trim();
+    const mustPassReason = typeof raw === 'string' ? null : raw.must_pass_reason.trim();
     const deferred = rows.find(
       (r) => r.state === 'deferred' && r.text.trim() === text && !redeclared.includes(r.id),
     );
@@ -254,6 +259,11 @@ function addItems(
           `${deferred.id} was moved by the owner to ${transfer.destination_item_id}. The agent cannot reopen it; ask the owner to add new review work if needed.`,
         );
       if (!transfer) {
+        if (mustPassReason)
+          throw new ToolError(
+            'validation',
+            `${deferred.id} was decided in an earlier round; declare a new Must pass item instead.`,
+          );
         ops.push(w.update('hr_items', deferred.id, { state: 'declared' }));
         redeclared.push(deferred.id);
         continue;
@@ -270,6 +280,8 @@ function addItems(
         text,
         state: 'declared',
         added_by: by,
+        must_pass_before_release: Boolean(mustPassReason),
+        must_pass_reason: mustPassReason,
         version: 1,
       }),
     );
@@ -278,7 +290,7 @@ function addItems(
   const who = by === 'owner' ? 'You' : by;
   const parts = [
     added.length > 0
-      ? `declared ${added.length === 1 ? `human review ${quote(texts[0]!.trim())}` : `${added.length} human review items`}`
+      ? `declared ${added.length === 1 ? `human review ${quote((typeof texts[0] === 'string' ? texts[0] : texts[0]!.text).trim())}` : `${added.length} human review items`}`
       : null,
     redeclared.length > 0
       ? `re-declared ${redeclared.length} deferred item${redeclared.length === 1 ? '' : 's'}`
@@ -327,7 +339,7 @@ export function removeItem(w: WriteContext, item: ItemRow, h: HrRow, who: string
 
 // ---- Protection (DKT-60 FR-106) ----
 
-export type ProtectedWhy = 'release_accept' | 'set_at_ready' | 'owner_added';
+export type ProtectedWhy = 'release_accept' | 'set_at_ready' | 'owner_added' | 'must_pass';
 
 /**
  * Did `h`'s ticket move to Ready after `h` was declared (any Ready move, by
@@ -353,6 +365,7 @@ function readiedSinceDeclared(db: Db, h: HrRow): boolean {
 
 /** Why an agent may not remove or reword `h`, or null when it may (subject to authorship). */
 export function protectedWhy(db: Db, h: HrRow): ProtectedWhy | null {
+  if (h.must_pass_before_release) return 'must_pass';
   if (h.kind === 'release_accept') return 'release_accept';
   if (h.added_by === 'owner') return 'owner_added';
   if (readiedSinceDeclared(db, h)) return 'set_at_ready';
@@ -367,7 +380,9 @@ function protectedError(
 ): ToolError {
   const verb = action === 'reword' ? 'change' : action;
   const message =
-    why === 'release_accept'
+    why === 'must_pass'
+      ? `${h.id} on ${item.id} is marked Must pass before release, so an agent cannot ${verb}, reword or unmark it. Ask the owner to change the plan's mark.`
+      : why === 'release_accept'
       ? `${h.id} on ${item.id} is the Release's accept-or-defer item, so only the owner can ${verb} it. Leave it for the owner to decide in this ticket's packet.`
       : `${h.id} on ${item.id} ${why === 'owner_added' ? 'was added by the owner' : 'was set when the ticket was readied'}, so only the owner can ${verb} it. To propose moving it, pass move_to_check with the agent check that replaces it.`;
   return new ToolError('review_item_protected', message, {
@@ -375,7 +390,9 @@ function protectedError(
       hr_item_id: h.id,
       why,
       ways_forward:
-        why === 'release_accept' ? ['submit_packet', 'ask_owner'] : ['move_to_check', 'ask_owner'],
+        why === 'must_pass' || why === 'release_accept'
+          ? ['submit_packet', 'ask_owner']
+          : ['move_to_check', 'ask_owner'],
     },
   });
 }
@@ -466,6 +483,7 @@ function fileMove(
   openForReview(item);
   if (h.state === 'ready') throw lockedError(h);
   if (h.state !== 'declared') throw decidedError(h);
+  if (h.must_pass_before_release) throw protectedError(item, h, 'must_pass', 'move');
   if (hasHistory(w, h.id)) {
     throw new ToolError(
       'validation',
@@ -538,6 +556,7 @@ function approveMove(deps: ServiceDeps, w: WriteContext, m: MoveRow): string {
   }
   if (h.state === 'ready') throw lockedError(h);
   if (h.state !== 'declared') throw decidedError(h);
+  if (h.must_pass_before_release) throw protectedError(item, h, 'must_pass', 'move');
   if (hasHistory(w, h.id)) throw historyError(h);
   const check = deps.services().checklist.ownerAddCheck(w, { id: item.id, text: m.check_text });
   const inverse = w.update('review_moves', m.id, {
@@ -679,6 +698,7 @@ export function createHumanReviewService(deps: ServiceDeps): HumanReviewService 
       const action = input.move_to_check ? 'move' : input.remove ? 'remove' : 'reword';
       // DKT-60 FR-106, FR-107: the accept item never moves; anything else may be proposed.
       if (h.kind === 'release_accept') throw protectedError(item, h, 'release_accept', action);
+      if (h.must_pass_before_release) throw protectedError(item, h, 'must_pass', action);
       if (input.move_to_check) {
         fileMove(w, item, h, input.move_to_check);
         return hrList(w.db, item.id);
@@ -709,7 +729,12 @@ export function createHumanReviewService(deps: ServiceDeps): HumanReviewService 
       const {
         ids: [id],
         seq,
-      } = addItems(w, item, [input.text], 'owner');
+      } = addItems(
+        w,
+        item,
+        [input.must_pass_reason ? { text: input.text, must_pass_reason: input.must_pass_reason } : input.text],
+        'owner',
+      );
       if (deps.config.engineWrites.includes('build'))
         applyTransitions(w, [item.id], { event_seq: seq }, w.now, deps.config);
       return hrView(w.require('hr_items', id!) as unknown as HrRow);
@@ -720,7 +745,21 @@ export function createHumanReviewService(deps: ServiceDeps): HumanReviewService 
       const h = requireHr(w, item.id, input.hrId, input.expected_version);
       if (h.state === 'ready') throw lockedError(h);
       if (h.state !== 'declared') throw decidedError(h);
-      editText(w, item, h, input.text.trim(), 'You');
+      if (input.must_pass_before_release !== undefined) {
+        const reason = input.must_pass_before_release ? input.must_pass_reason!.trim() : null;
+        const inverse = w.update('hr_items', h.id, {
+          must_pass_before_release: input.must_pass_before_release,
+          must_pass_reason: reason,
+        });
+        w.event({
+          type: 'human_review.updated',
+          summary: `You ${input.must_pass_before_release ? 'marked' : 'unmarked'} human review ${quote(h.text)} on ${item.id} ${input.must_pass_before_release ? 'Must pass before release' : 'as Must pass before release'}`,
+          item_id: item.id,
+          project_key: item.project_key,
+          data: { hr_item_id: h.id, must_pass_before_release: input.must_pass_before_release, reason },
+          inverse: [inverse],
+        });
+      } else editText(w, item, h, input.text!.trim(), 'You');
       return hrView(w.require('hr_items', h.id) as unknown as HrRow);
     },
 
