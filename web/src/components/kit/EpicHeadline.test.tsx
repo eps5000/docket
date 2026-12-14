@@ -108,6 +108,39 @@ describe('EpicHeadline (DKT-491)', () => {
     expect(screen.getAllByRole('link', { name: 'Review the plan' })).toHaveLength(1);
   });
 
+  it('uses the server action label for an in-page button and preserves focus while saving', async () => {
+    const onAction = vi.fn();
+    const headline = {
+      ...base,
+      action: { label: 'Start planning', href: '/items/DKT-432', primary: true },
+    };
+    const { rerender } = render(
+      <EpicHeadline size="page" headline={headline} onAction={onAction} />,
+    );
+    const button = screen.getByRole('button', { name: 'Start planning' });
+    button.focus();
+    await userEvent.keyboard('{Enter}');
+    expect(onAction).toHaveBeenCalledOnce();
+    rerender(<EpicHeadline size="page" headline={headline} onAction={onAction} actionBusy />);
+    expect(button).toBe(document.activeElement);
+    expect(button.getAttribute('aria-disabled')).toBe('true');
+    expect(screen.queryByRole('link', { name: 'Start planning' })).toBeNull();
+  });
+
+  it('turns only a selected owner row into an in-page button', async () => {
+    const onAnswer = vi.fn();
+    render(
+      <EpicHeadline
+        size="page"
+        headline={base}
+        rowAction={(row) => (row.target === 'DKT-431' ? onAnswer : undefined)}
+      />,
+    );
+    expect(screen.getByRole('link', { name: 'Open review' })).toBeTruthy();
+    await userEvent.click(screen.getByRole('button', { name: 'Answer' }));
+    expect(onAnswer).toHaveBeenCalledOnce();
+  });
+
   it('shows three owner rows first, then Show all for the fourth; later stays in its count', () => {
     render(<EpicHeadline size="page" headline={base} />);
     expect(screen.getAllByTestId('epic-owner-row')).toHaveLength(3);
@@ -194,6 +227,29 @@ describe('EpicHeadline (DKT-491)', () => {
     const ownerActions = [...container.querySelectorAll('.epic-headline-owner-list li .btn')];
     expect(ownerActions[0]!.classList.contains('primary')).toBe(true);
     expect(ownerActions[1]!.classList.contains('primary')).toBe(false);
+  });
+
+  it('shows a canceled state as neutral with the dashed circle at every size', () => {
+    const canceled: EpicHeadlineWithEntries = {
+      ...base,
+      state: 'canceled',
+      verdict: 'done',
+      verdict_word: 'Closed',
+      text: 'The pier move was canceled.',
+    };
+    for (const size of ['page', 'tile', 'row'] as const) {
+      const { container, unmount } = render(<EpicHeadline size={size} headline={canceled} />);
+      expect(container.querySelector('.epic-headline-verdict-neutral')).toBeTruthy();
+      expect(container.querySelector('.epic-headline-verdict-ok')).toBeNull();
+      expect(
+        container.querySelector('.epic-headline-verdict svg circle[stroke-dasharray]'),
+      ).toBeTruthy();
+      if (size === 'page')
+        expect(container.querySelector('.epic-headline-strip')?.getAttribute('data-verdict')).toBe(
+          'canceled',
+        );
+      unmount();
+    }
   });
 
   it('opens a full-width count with plain entries, a linked target, and a bold problem title', () => {

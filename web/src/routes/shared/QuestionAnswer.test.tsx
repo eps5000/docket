@@ -94,6 +94,30 @@ const open = async (user: ReturnType<typeof userEvent.setup>) => {
 };
 
 describe('the answer dialog', () => {
+  it('supports an external trigger without adding a second Answer button', async () => {
+    const onOpenChange = vi.fn();
+    const client = createAppQueryClient();
+    const renderAnswer = (open: boolean) => (
+      <QueryClientProvider client={client}>
+        <QuestionAnswer
+          itemId="RCP-17"
+          questionId="q_1"
+          question="Which layout?"
+          form={form}
+          agent="codex"
+          buttonLabel="Answer on RCP-17"
+          open={open}
+          onOpenChange={onOpenChange}
+        />
+      </QueryClientProvider>
+    );
+    const { rerender } = render(renderAnswer(false));
+    expect(screen.queryByRole('button', { name: 'Answer on RCP-17' })).toBeNull();
+    rerender(renderAnswer(true));
+    expect(screen.getByRole('dialog')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+  });
   it('shows the whole question, asker, time, recommendation, link check and help', async () => {
     const user = setup(form, {
       askedAt: '2026-12-02T10:00:00.000Z',

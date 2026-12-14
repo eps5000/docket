@@ -123,7 +123,10 @@ test('all seven cards fit the epic chat and source links highlight messages in b
   expect(created.isError, created.text).toBe(false);
   const epicId = (created.structured.item as { id: string }).id;
   await page.goto(`/items/${epicId}?tab=planning`);
-  await page.getByRole('button', { name: 'Start planning' }).click();
+  await page
+    .getByRole('region', { name: 'Planning' })
+    .getByRole('button', { name: 'Start planning' })
+    .click();
   const cards = [
     card('decision', 'dec_1', 1, `/items/${epicId}?tab=details`),
     card('question', 'q_1', 2, `/items/${epicId}`),

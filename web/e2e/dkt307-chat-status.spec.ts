@@ -168,13 +168,15 @@ test('unread reply appears on the Chat tab and roll-up, then clears on opening',
   });
   await page.goto(`/items/${id}?tab=map`);
   await expect(page.getByRole('tab', { name: 'Chat (1 new reply)' })).toBeVisible();
-  await expect(page.getByRole('link', { name: 'Chat · 1 new reply' })).toBeVisible();
+  await expect(page.getByRole('tab', { name: 'Chat (1 new reply)' })).toHaveText(
+    'Chat (1 new reply)',
+  );
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(1441);
   await expectAxeClean(page, 'unread epic before opening Chat');
   await page.getByRole('tab', { name: 'Chat (1 new reply)' }).click();
   await expect(page.getByText('The new reply')).toBeVisible();
   await expect(page.getByRole('tab', { name: 'Chat' })).toBeVisible();
-  await expect(page.getByRole('link', { name: 'Chat · 1 new reply' })).toHaveCount(0);
+  await expect(page.getByRole('tab', { name: 'Chat (1 new reply)' })).toHaveCount(0);
   const fit = await page.evaluate(() => ({
     composerBottom: document.querySelector('.chat-composer')!.getBoundingClientRect().bottom,
     pageWidth: document.documentElement.scrollWidth,

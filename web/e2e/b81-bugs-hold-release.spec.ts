@@ -79,11 +79,11 @@ test('the map keeps unlinked bugs left, with no Release column', async ({ page }
 });
 
 test('the epic names the bugs, and canceling one requires a reason', async ({ page }) => {
-  await page.goto('/items/RCP-1');
-  const line = page.locator('[data-release="none"]');
-  await expect(line).toContainText('Waiting on 2 bugs');
-  await expect(line.getByRole('link', { name: 'RCP-17' })).toBeVisible();
-  await expect(line.getByRole('link', { name: chainBug })).toBeVisible();
+  await page.goto('/items/RCP-1?tab=release');
+  const bugs = page.getByRole('region', { name: 'Tickets and bugs' });
+  await expect(bugs.getByRole('heading', { name: 'Open bugs' })).toBeVisible();
+  await expect(bugs.getByRole('link', { name: 'RCP-17' })).toBeVisible();
+  await expect(bugs.getByRole('link', { name: chainBug })).toBeVisible();
 
   await page.goto('/items/RCP-17');
   await expect(page.locator('[data-bug-holds="RCP-1"]')).toContainText('holds RCP-1’s release');

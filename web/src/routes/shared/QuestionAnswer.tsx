@@ -108,6 +108,9 @@ export function QuestionAnswer({
   documents,
   linkEvidence,
   buttonLabel,
+  open: controlledOpen,
+  onOpenChange,
+  openedAt: controlledOpenedAt,
 }: {
   itemId: string;
   questionId: string;
@@ -119,12 +122,21 @@ export function QuestionAnswer({
   linkEvidence?: readonly string[];
   /** The button's accessible name; it must contain "Answer". */
   buttonLabel: string;
+  /** A page header may supply the trigger and control the same dialog. */
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
+  openedAt?: number;
 }) {
   const [open, setOpen] = useState(false);
   const [openedAt, setOpenedAt] = useState(0);
   const [restored] = useState(() => restoreDraft(questionId, form));
   const [draft, setDraft] = useState<Draft>(restored.draft);
   const [grant, setGrant] = useState<GrantProposalFields | undefined>(restored.grant);
+  const showing = controlledOpen ?? open;
+  const close = () => {
+    if (controlledOpen === undefined) setOpen(false);
+    else onOpenChange?.(false);
+  };
   useEffect(() => {
     try {
       sessionStorage.setItem(
@@ -140,18 +152,20 @@ export function QuestionAnswer({
   }, [questionId, draft, grant]);
   return (
     <>
-      <Button
-        size="sm"
-        variant="primary"
-        aria-label={buttonLabel}
-        onClick={() => {
-          setOpenedAt(Date.now());
-          setOpen(true);
-        }}
-      >
-        Answer
-      </Button>
-      {open && (
+      {controlledOpen === undefined && (
+        <Button
+          size="sm"
+          variant="primary"
+          aria-label={buttonLabel}
+          onClick={() => {
+            setOpenedAt(Date.now());
+            setOpen(true);
+          }}
+        >
+          Answer
+        </Button>
+      )}
+      {showing && (
         <QuestionDialog
           itemId={itemId}
           questionId={questionId}
@@ -165,15 +179,15 @@ export function QuestionAnswer({
           onDraft={setDraft}
           grant={grant}
           onGrant={setGrant}
-          openedAt={openedAt}
-          onClose={() => setOpen(false)}
+          openedAt={controlledOpenedAt ?? openedAt}
+          onClose={close}
           onSent={() => {
             try {
               sessionStorage.removeItem(draftKey(questionId));
             } catch {
               // The answer was sent; storage cleanup is best effort.
             }
-            setOpen(false);
+            close();
           }}
         />
       )}
