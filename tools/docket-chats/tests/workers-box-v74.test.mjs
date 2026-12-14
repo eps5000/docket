@@ -187,6 +187,26 @@ test('v7.6: a lost launch preserves the work-lost notice until an agent really r
   assert.equal(done.record.notice.fact, null);
 });
 
+test('v7.7 row 4d: a contradictory listed box still reports an owner stop', () => {
+  const r = fresh({
+    run: 'parked', want: 'run', create: 'sent', seen: 'unknown',
+    startingAt: NOW,
+    step: { kind: 'create', key: 'create-1', row: '5', body: null, sentAt: NOW - MIN },
+  });
+  const refused = go(r, {
+    type: 'answer', key: 'create-1', result: 'refused', capacity: true,
+  });
+  assert.equal(refused.action?.kind, 'list');
+  const park = go(refused.record, {
+    type: 'want', want: 'park', by: 'owner', reason: 'Stopped by owner',
+  });
+  const listed = go(park.record, {
+    type: 'answer', key: refused.action.key, result: 'done', present: true,
+  });
+  assert.equal(listed.action?.kind, 'report_parked');
+  assert.match(listed.action.body.reason, /Stopped by owner/);
+});
+
 test('v7.4 finding 6: an unanswered park run is released before an owner end', () => {
   let r = fresh({
     want: 'park',
