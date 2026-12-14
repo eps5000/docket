@@ -274,9 +274,7 @@ function UpdatesBody({ d }: { d: UpdaterStatusResponse }) {
         )}
         <div data-update-reminder="">
           {d.newest && (
-            <p className="src">
-              Update production whenever it suits you. Finished work is complete without it.
-            </p>
+            <p className="src">Update whenever it suits you. Nothing is waiting for it.</p>
           )}
           {(docketWork.length > 0 ||
             recentWork.length > 0 ||
@@ -289,6 +287,7 @@ function UpdatesBody({ d }: { d: UpdaterStatusResponse }) {
               ) : docketWork.length > 0 ? (
                 <>
                   <h4 className="github-h4">Docket work finished since this version</h4>
+                  <p className="src">The newest release may not include all of it yet.</p>
                   {workGroups(docketWork)}
                 </>
               ) : null}

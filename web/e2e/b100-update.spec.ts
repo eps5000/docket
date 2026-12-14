@@ -142,7 +142,7 @@ test('DKT-637 shows the three Update-list states in both themes', async ({ page 
     project: 'DKT',
     kind: 'docket',
     total: 2,
-    items: [{ id: 'DKT-101', title: 'Finished Docket epic' }],
+    items: [{ id: 'DKT-100', title: 'Done epic with merged PRs on its child tickets' }],
   };
   const recent = {
     project: 'GF',
@@ -161,8 +161,13 @@ test('DKT-637 shows the three Update-list states in both themes', async ({ page 
   const c = card(page);
 
   await page.goto('/settings');
-  await expect(c.getByText('Update whenever it suits you. Nothing is waiting for it.')).toBeVisible();
+  await expect(
+    c.getByText('Update whenever it suits you. Nothing is waiting for it.'),
+  ).toBeVisible();
   await expect(c.getByText('Docket work finished since this version')).toBeVisible();
+  await expect(
+    c.getByRole('link', { name: 'DKT-100 Done epic with merged PRs on its child tickets' }),
+  ).toBeVisible();
   await expect(c.getByText('Other projects: finished in the last 14 days')).toBeVisible();
   const recentLink = c.getByRole('link', { name: /GF-201 Investigate why/ });
   expect(
@@ -176,7 +181,9 @@ test('DKT-637 shows the three Update-list states in both themes', async ({ page 
   current = { ...current, newest: null, available: [] };
   await page.reload();
   await expect(c.getByText('Docket is up to date.')).toBeVisible();
-  await expect(c.getByText('Update whenever it suits you. Nothing is waiting for it.')).toHaveCount(0);
+  await expect(c.getByText('Update whenever it suits you. Nothing is waiting for it.')).toHaveCount(
+    0,
+  );
   await shoot(page, 'dkt637-up-to-date', c);
 
   current = {

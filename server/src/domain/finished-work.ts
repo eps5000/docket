@@ -22,6 +22,14 @@ export function finishedWork(db: Db, version: string, now: string, releaseCommit
              WHERE l.item_id = i.id AND l.kind = 'primary' AND lower(pr.repo) = ?
                AND pr.state = 'merged' AND pr.merged_at IS NOT NULL
                AND julianday(pr.merged_at) > julianday(?)
+           )) OR (? IS NOT NULL AND lower(g.github_repo) = ? AND i.type = 'Epic' AND EXISTS (
+             SELECT 1 FROM items child
+             JOIN github_pr_links l ON l.item_id = child.id
+             JOIN github_prs pr ON pr.id = l.pr_id
+             WHERE child.epic_id = i.id AND child.archived_at IS NULL
+               AND l.kind = 'primary' AND lower(pr.repo) = ?
+               AND pr.state = 'merged' AND pr.merged_at IS NOT NULL
+               AND julianday(pr.merged_at) > julianday(?)
            )))
        )
        SELECT id, title, project, kind, total FROM finished WHERE position <= 5
@@ -31,6 +39,10 @@ export function finishedWork(db: Db, version: string, now: string, releaseCommit
       DOCKET_REPO,
       DOCKET_REPO,
       recentSince,
+      running.merged_at,
+      DOCKET_REPO,
+      DOCKET_REPO,
+      running.merged_at,
       running.merged_at,
       DOCKET_REPO,
       DOCKET_REPO,

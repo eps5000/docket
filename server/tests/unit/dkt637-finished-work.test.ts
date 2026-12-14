@@ -77,14 +77,33 @@ it('resolves an exact published release commit without guessing from an ambiguou
 
 it('lists a Done Docket epic when only a child has a newer primary PR', () => {
   const at = '2026-12-01T00:00:00Z';
-  d.sql.prepare("INSERT OR REPLACE INTO project_git (project_key,github_repo,branch_rule,created_at,updated_at) VALUES ('DKT','eps5000/docket','warn',?,?)").run(at, at);
-  const addItem = d.sql.prepare("INSERT INTO items (id,project_key,type,title,status,priority,version,epic_id,closed_at,created_at,updated_at) VALUES (?,'DKT',?,?,?,2,1,?,?,?,?)");
+  d.sql
+    .prepare(
+      "INSERT OR REPLACE INTO project_git (project_key,github_repo,branch_rule,created_at,updated_at) VALUES ('DKT','eps5000/docket','warn',?,?)",
+    )
+    .run(at, at);
+  const addItem = d.sql.prepare(
+    "INSERT INTO items (id,project_key,type,title,status,priority,version,epic_id,closed_at,created_at,updated_at) VALUES (?,'DKT',?,?,?,2,1,?,?,?,?)",
+  );
   addItem.run('DKT-100', 'Epic', 'Done epic', 'done', null, NOW, at, at);
   addItem.run('DKT-101', 'Implementation', 'New child', 'done', 'DKT-100', NOW, at, at);
   addItem.run('DKT-200', 'Epic', 'Open epic', 'progress', null, null, at, at);
-  addItem.run('DKT-201', 'Implementation', 'New child of open epic', 'done', 'DKT-200', NOW, at, at);
-  const addPr = d.sql.prepare("INSERT INTO github_prs (id,repo,number,title,head_branch,state,draft,merged_sha,base_branch,default_branch,merged_at,ci,opened_at,remote_updated_at,created_at,updated_at) VALUES (?,'eps5000/docket',?,?, 'main','merged',0,?,'main','main',?,'passed',?,?,?,?)");
-  const link = d.sql.prepare("INSERT INTO github_pr_links (id,pr_id,item_id,kind,created_at,updated_at) VALUES (?,?,?,'primary',?,?)");
+  addItem.run(
+    'DKT-201',
+    'Implementation',
+    'New child of open epic',
+    'done',
+    'DKT-200',
+    NOW,
+    at,
+    at,
+  );
+  const addPr = d.sql.prepare(
+    "INSERT INTO github_prs (id,repo,number,title,head_branch,state,draft,merged_sha,base_branch,default_branch,merged_at,ci,opened_at,remote_updated_at,created_at,updated_at) VALUES (?,'eps5000/docket',?,?, 'main','merged',0,?,'main','main',?,'passed',?,?,?,?)",
+  );
+  const link = d.sql.prepare(
+    "INSERT INTO github_pr_links (id,pr_id,item_id,kind,created_at,updated_at) VALUES (?,?,?,'primary',?,?)",
+  );
   for (const [number, id, sha, merged] of [
     [1, 'DKT-101', 'a'.repeat(40), '2026-12-01T10:00:00Z'],
     [2, 'DKT-101', 'b'.repeat(40), '2026-12-02T10:00:00Z'],
@@ -164,4 +183,47 @@ it('bounds the finished-work response on a 5,000-item project', () => {
   expect(result.groups[0]!.items[0]!.id).toBe('GF-999');
   expect(elapsed).toBeLessThan(2_000);
   console.info(`DKT-637 finished-work query: ${elapsed.toFixed(1)} ms for 5,000 items`);
+});
+
+it('bounds Docket finished-work lookup across 5,000 epics and children with child PRs', () => {
+  const at = '2026-12-01T00:00:00Z';
+  d.sql
+    .prepare(
+      "INSERT OR REPLACE INTO project_git (project_key,github_repo,branch_rule,created_at,updated_at) VALUES ('DKT','eps5000/docket','warn',?,?)",
+    )
+    .run(at, at);
+  const item = d.sql.prepare(
+    "INSERT INTO items (id,project_key,type,title,status,priority,version,epic_id,closed_at,created_at,updated_at) VALUES (?,'DKT',?,?,?,2,1,?,?,?,?)",
+  );
+  const pr = d.sql.prepare(
+    "INSERT INTO github_prs (id,repo,number,title,head_branch,state,draft,merged_sha,base_branch,default_branch,merged_at,ci,opened_at,remote_updated_at,created_at,updated_at) VALUES (?,'eps5000/docket',?,?, 'main','merged',0,?,'main','main',?,'passed',?,?,?,?)",
+  );
+  const link = d.sql.prepare(
+    "INSERT INTO github_pr_links (id,pr_id,item_id,kind,created_at,updated_at) VALUES (?,?,?,'primary',?,?)",
+  );
+  const baseline = 'a'.repeat(40);
+  pr.run('pr-baseline', 1, 'Baseline', baseline, at, at, at, at, at);
+  d.sql.transaction(() => {
+    for (let n = 0; n < 1_000; n++) {
+      const epic = `DKT-${10_000 + n}`;
+      item.run(epic, 'Epic', epic, 'done', null, NOW, at, at);
+      for (let child = 0; child < 4; child++) {
+        const id = `DKT-${20_000 + n * 4 + child}`;
+        item.run(id, 'Implementation', id, 'done', epic, NOW, at, at);
+        if (child === 0) {
+          const prId = `pr-${n}`;
+          pr.run(prId, n + 2, id, (n + 1).toString(16).padStart(40, '0'), NOW, at, at, at, at);
+          link.run(`link-${n}`, prId, id, at, at);
+        }
+      }
+    }
+  })();
+  const start = performance.now();
+  const result = finishedWork(d.server.runtime.db, '0.5.0', NOW, baseline);
+  const elapsed = performance.now() - start;
+  expect(result.groups).toMatchObject([{ project: 'DKT', kind: 'docket', total: 1_000 }]);
+  expect(result.groups[0]!.items).toHaveLength(5);
+  expect(result.groups[0]!.items[0]!.id).toBe('DKT-10999');
+  expect(elapsed).toBeLessThan(2_000);
+  console.info(`DKT-637 Docket child-PR query: ${elapsed.toFixed(1)} ms for 5,000 items`);
 });
