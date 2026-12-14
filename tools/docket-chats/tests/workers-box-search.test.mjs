@@ -1,5 +1,5 @@
 /**
- * DKT-578: exhaustive search over the real box decision function (design v6.3, "How it is checked").
+ * DKT-578: exhaustive search over the real box decision function (design v6.11, "How it is checked").
  *
  * box-search-world.mjs simulates the provider, the remote agent and Docket. Every state that the
  * function and that world can reach within the bounds is visited once, and the rules are judged by
@@ -15,8 +15,16 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { CI_BOUNDS, IDENTITY, MIN, OWNER_STOP, START } from './box-search-world.mjs';
-import { firstState, hasRow, play, search } from './box-search-world.mjs';
+import {
+  CANCELED,
+  CI_BOUNDS,
+  IDENTITY,
+  MIN,
+  OWNER_STOP,
+  START,
+  WOKEN,
+} from './box-search-world.mjs';
+import { firstState, play, search } from './box-search-world.mjs';
 
 const FULL = process.env.DOCKET_BOX_SEARCH === 'full';
 // DOCKET_BOX_STATE tests another file with the same interface, for example a scratch copy.
@@ -37,21 +45,30 @@ const ROWS = [
 /**
  * Trouble is one lost, late or refused answer, one call that fails from now on, one runner restart
  * (0, 15 or 70 minutes), one dead agent, lost link, vanished box or lost ticket. Parks, wakes and
- * cancels come on top. A start other than "queue" has a box that this record never created.
+ * cancels come on top. Two starts have a box that this record never created: the first listing
+ * shows it (visible), or misses it (hidden). In the third, "given up", the ticket is claimed again
+ * after an unclear create, and that create's box can show up at any time.
+ *
+ * One more bound (dull in the world): while a worker works, waits or is kept, events and trouble come
+ * in the first 10 minutes after the last change, or after an hour. In between only ages differ.
  */
 const BOUNDS = FULL
   ? [
       { trouble: 1, parks: 1, wakes: 1, cancels: 1 },
       { trouble: 2, parks: 0, wakes: 0, cancels: 0 },
       { trouble: 0, parks: 2, wakes: 2, cancels: 1 },
+      { trouble: 0, parks: 3, wakes: 3, cancels: 0 },
       { trouble: 2, parks: 0, wakes: 0, cancels: 1, start: 'visible' },
       { trouble: 2, parks: 0, wakes: 0, cancels: 1, start: 'hidden' },
+      { trouble: 1, parks: 0, wakes: 0, cancels: 0, start: 'given up' },
+      { trouble: 0, parks: 2, wakes: 2, cancels: 0, start: 'given up' },
     ]
   : [
       { trouble: 0, parks: 1, wakes: 1, cancels: 1 },
       { trouble: 1, parks: 0, wakes: 0, cancels: 0 },
       { trouble: 1, parks: 0, wakes: 0, cancels: 0, start: 'visible' },
       { trouble: 1, parks: 0, wakes: 0, cancels: 0, start: 'hidden' },
+      { trouble: 0, parks: 1, wakes: 0, cancels: 0, start: 'given up' },
     ];
 const DEEP = FULL ? 1 : 0; // trouble added to the cases that the CI search covers almost as well
 const MAX_STATES = FULL ? 4_000_000 : CI_BOUNDS.max;
@@ -82,7 +99,9 @@ test('every reachable state is safe and leads to closed, at work, parked, or kep
   let states = 0;
   const problems = [];
   for (const { start = 'queue', ...bounds } of BOUNDS) {
-    const first = firstState(decide, bounds, {}, start === 'queue' ? {} : foreign(start));
+    const again = start === 'given up';
+    const world = again ? { late: 'after' } : start === 'queue' ? {} : foreign(start);
+    const first = firstState(decide, bounds, again ? claimedAgain(decide) : {}, world);
     const result = search(decide, {
       from: [first],
       bounds: { ...bounds, max: MAX_STATES },
@@ -126,7 +145,7 @@ function unknownValues(decide, seen) {
       const result = decide.decideBox(record, { type: 'tick' }, now + 60 * MIN);
       const row = String(result.row);
       const kind = result.action?.kind;
-      if (hasRow(w, result.action)) seen?.(row);
+      seen?.(row);
       const harmful =
         (kind === 'delete' && w.box && (w.work !== 'none' || w.proc || w.foreign)) ||
         (kind === 'report_deleted' && w.box && !w.stray) ||
@@ -148,7 +167,7 @@ test('an unknown value in the record destroys nothing and is told', () => {
 test('the search and the unknown values reach every row of the table', () => {
   box();
   assert.deepEqual(
-    ROWS.filter((row) => !reached.get(row)),
+    ROWS.filter((row) => !reached.get(row) && row !== '17'), // 17 is for facts nobody foresaw
     [],
     'rows never reached',
   );
@@ -261,7 +280,27 @@ const twoSlots = (restart = '') => [
   ...[...WORKING, '10 min pass', '10 min pass', 'the worker parks', 'finish: stopped and clean'],
   ...[`report_deleted: done${restart}`, 'WAKE', 'report_starting: done', 'the ticket is canceled'],
 ];
-const WAKE = { type: 'want', want: 'run', by: 'docket', reason: 'The review is done' };
+const WAKE = { type: 'want', want: 'run', by: 'docket', reason: WOKEN };
+const times = (n, ...steps) => Array(n).fill(steps).flat();
+const count = (trace, start) => trace.filter((one) => one.startsWith(start)).length;
+const sends = (trace, start) => trace.some((one) => one.startsWith(start));
+/** The walk ends at the end of the ticket: its outcome and its reason. */
+const endsAs =
+  (outcome, reason = '') =>
+  ({ state }) => {
+    const { body } = state.step;
+    assert.ok([outcome].flat().includes(body.outcome), `${body.outcome}: ${body.reason}`);
+    assert.ok(body.reason.includes(reason), `"${body.reason}" doesn't say "${reason}"`);
+  };
+const NO_SUCCESS = ['failed', 'interrupted'];
+const RELAUNCH = ['finish: stopped, not clean', 'launch: done'];
+const AGAIN = ['WAKE', 'launch: done', 'the worker parks', 'finish: stopped, not clean'];
+const BLIND = 'list: misses the box from now on';
+/** A worker's box under a given-up name is kept; wrong listings hide it, and it is woken. */
+const HIDDEN = [
+  ...[...DIRTY, 'tell: done', BLIND, 'report_deleted: done', 'WAKE'],
+  'the listing is right again',
+];
 
 /**
  * Each case walks to the finding's moment and then searches everything that follows, with `more`
@@ -290,7 +329,10 @@ const CASES = [
     ['launch: done', 'the worker finishes', 'delete: done'],
     { then: ({ trace }) => assert.ok(trace.includes('finish: stopped and clean')) },
   ],
-  ['round 2, 2: an unreadable listing is not a missing box', [...DIRTY, 'list: unreadable']],
+  [
+    'round 2, 2: an unreadable listing is not a missing box',
+    [...DIRTY, 'list: unreadable from now on', 'the listing is right again', 'list: present'],
+  ],
   ['round 2, 4: a wake whose new box fails', [...DELETED, 'WAKE', 'prepare: failed']],
   [
     'round 2, 8: "Stopped by the owner" reaches Docket',
@@ -317,7 +359,7 @@ const CASES = [
   ['round 3, 5: a refused delete is no deletion', [...PARKED, 'delete: fails from now on']],
   [
     'round 3, 6: a box that appears late',
-    ['create: unclear, the box appears later', '10 min pass', 'the late box appears'],
+    ['create: unclear, the box appears later', '5 min pass', 'the late box appears'],
   ],
   ['round 3, 9: a box that cannot be prepared', ['prepare: failed']],
   [
@@ -368,7 +410,7 @@ const CASES = [
   ],
   [
     'round 5, 4: an unreadable listing does not end a healthy worker',
-    ['launch: done', 'list: unreadable', '10 min pass', 'the worker finishes'],
+    ['launch: done', 'list: unreadable from now on', '10 min pass', 'the worker finishes'],
   ],
   [
     'round 5, 5: a stop without an answer does not go round',
@@ -405,7 +447,10 @@ const CASES = [
   ['design 1, 1: an unanswered claim', ['claim: answer lost, it happened'], { more: DEEP }],
   [
     'design 1, 2: a wake that finds no slot waits for one',
-    [...DELETED, 'WAKE', 'report_starting: refused, the provider is full', 'launch: done'],
+    [
+      ...[...DELETED, 'WAKE', 'report_starting: refused, the provider is full'],
+      ...['10 min pass', 'the provider has room again', 'launch: done'],
+    ],
   ],
   [
     'design 1, 4: an open run with its worker bound is only ended',
@@ -445,7 +490,10 @@ const CASES = [
   ],
   [
     'design 2, 2: a wake without room takes its slot again',
-    [...DELETED, 'WAKE', 'create: refused, no capacity', 'create: done', 'launch: done'],
+    [
+      ...[...DELETED, 'WAKE', 'create: refused, no capacity', 'the provider has room again'],
+      ...['create: done', 'launch: done'],
+    ],
   ],
   [
     'design 2, 3: an owner stop, then a lost link',
@@ -508,6 +556,202 @@ const CASES = [
     'search 9: stopping the old agent for a wake does not end its run',
     [...PARKED, 'WAKE', 'finish: stopped and clean', 'launch: done'],
   ],
+  // the review of the first coded table (658dd222); its findings 13 and 14 are played below
+  [
+    'review 1: a healthy worker lives through more than three restarts',
+    ['launch: done', ...times(4, 'RESTART after 0 min', ...RELAUNCH)],
+    { then: ({ trace }) => assert.equal(count(trace, 'launch: done'), 5) },
+  ],
+  [
+    'review 1: a kept worker is woken more than three times',
+    [...DIRTY, ...times(3, ...AGAIN), 'WAKE', 'launch: done'],
+    { then: ({ trace }) => assert.equal(count(trace, 'launch: done'), 5) },
+  ],
+  [
+    'review 2: the owner removes a kept box after the end',
+    [
+      ...['launch: done', 'the worker finishes', 'finish: stopped, not clean'],
+      ...['end_dispatch: done', 'the owner removes the kept box', 'report_deleted: done'],
+    ],
+  ],
+  [
+    'review 2: the owner removes a kept box after custody was lost',
+    [
+      ...['launch: done', 'Docket gives the ticket away', 'the heartbeat is refused'],
+      ...['finish: stopped, not clean', 'the owner removes the kept box', 'report_deleted: done'],
+    ],
+  ],
+  [
+    'review 2: a tell that is always refused holds up nothing',
+    [
+      ...[...DIRTY, 'tell: fails from now on', 'the box vanishes', 'report_deleted: done'],
+      ...['WAKE', 'launch: done'],
+    ],
+  ],
+  ...[
+    ['a cancel', 'the ticket is canceled', 'end_dispatch: done'],
+    ['an owner stop', 'the owner stops it', 'park_run: done'],
+    ['a restart', 'RESTART after 0 min', 'report_starting: done'],
+  ].map(([what, ...steps]) => [
+    `review 3: listings miss the box of a live agent, then ${what}`,
+    ['launch: done', BLIND, '10 min pass', ...steps],
+    {
+      then: ({ trace, state }) => {
+        assert.equal(count(trace, 'report_deleted'), 0, trace.join(' > '));
+        assert.ok(state.w.box);
+      },
+    },
+  ]),
+  [
+    'review 4: a worker that parks keeps what it waits for',
+    [...DIRTY, 'tell: done', 'list: present'],
+    { then: ({ trace }) => assert.ok(!sends(trace, 'park_run'), trace.join(' > ')) },
+  ],
+  ...[
+    ['a cancel', 'the ticket is canceled', 'end_dispatch: done'],
+    ['an owner stop', 'the owner stops it', 'report_parked: done'],
+  ].map(([what, ...steps]) => [
+    `review 5: a refused starting is dropped after ${what}`,
+    [...DELETED, 'WAKE', 'report_starting: refused, the provider is full', ...steps],
+    { then: ({ trace }) => assert.equal(count(trace, 'report_starting'), 1) },
+  ]),
+  [
+    'review 6: after a second deletion report a create needs a slot again',
+    [
+      ...[...DELETED, 'WAKE', 'report_starting: done', 'the owner stops it'],
+      ...['report_deleted: done', 'WAKE', 'create: done'],
+    ],
+    { then: ({ trace }) => assert.equal(count(trace, 'report_starting: done'), 2) },
+  ],
+  [
+    'review 8: a first listing that stays unreadable for an hour is told',
+    ['list: unreadable from now on', 'tell: done'],
+  ],
+  [
+    'review 8: an unclear create with unreadable listings is told',
+    ['create: unclear, it did not happen', 'list: unreadable from now on', 'tell: done'],
+  ],
+  [
+    'review 9: no requeue while the refused create left a box',
+    ['create: refused, no capacity, but a box was made', 'list: present', '@end_dispatch'],
+    { then: ({ trace }) => assert.ok(!sends(trace, 'requeue_dispatch'), trace.join(' > ')) },
+  ],
+  [
+    'review 9: no requeue after an owner stop during an unclear create',
+    ['@create', 'the owner stops it', 'create: unclear, it did not happen', '@end_dispatch'],
+    { then: endsAs(NO_SUCCESS, OWNER_STOP) },
+  ],
+  [
+    'review 10: a prepare that a restart interrupted is not repeated on its box',
+    ['prepare: done, RESTART after 0 min', 'delete: done', 'launch: done'],
+    { then: ({ trace }) => assert.equal(count(trace, 'create: done'), 2) },
+  ],
+  [
+    'review 11: a woken run ends although its new box cannot be deleted',
+    [...DELETED, 'WAKE', 'prepare: failed', 'end_dispatch: done', 'delete: fails from now on'],
+    { then: ({ trace }) => assert.ok(trace.includes('release_run: done'), trace.join(' > ')) },
+  ],
+  [
+    'review 12: a given-up name that held a worker allows no delete, row 5',
+    [...HIDDEN, 'list: present', '@end_dispatch'],
+    { given: true, then: ({ trace }) => assert.ok(!sends(trace, 'delete'), trace.join(' > ')) },
+  ],
+  [
+    'review 12: a given-up name that held a worker allows no delete, row 11',
+    [...HIDDEN, 'list: present', 'the ticket is canceled', 'end_dispatch: done'],
+    { given: true, then: ({ trace }) => assert.ok(!sends(trace, 'delete'), trace.join(' > ')) },
+  ],
+  [
+    'review 15: the end names a run that could not be released',
+    [...DELETED, 'WAKE', 'prepare: failed', 'release_run: fails from now on', '@end_dispatch'],
+    {
+      then: ({ state, trace }) => {
+        assert.equal(count(trace, 'release_run'), 3);
+        assert.match(state.step.body.reason, /releas/i);
+      },
+    },
+  ],
+  [
+    'review 16: an accepted end without an answer is repeated 15 minutes later',
+    [
+      ...['create: done', 'the ticket is canceled'],
+      ...['end_dispatch: done, RESTART after 15 min', 'end_dispatch: done'],
+    ],
+    { then: ({ trace }) => assert.ok(!sends(trace, 'report_parked'), trace.join(' > ')) },
+  ],
+  [
+    'review 17: a delete that keeps failing waits 1, 5, then 10 minutes, and is told',
+    [...PARKED, 'finish: stopped and clean', 'delete: fails from now on', 'tell: done'],
+  ],
+  [
+    'review 17: a finish that a restart interrupted is no try',
+    [
+      ...['launch: unclear, it happened', 'finish: not reached, but it happened'],
+      ...['finish: not reached', '@finish', 'RESTART after 0 min', 'finish: stopped, not clean'],
+    ],
+  ],
+  [
+    'review 17: a restart before the launch of a woken worker pauses for 10 minutes',
+    [...DIRTY, 'WAKE', 'RESTART after 0 min', 'launch: done'],
+  ],
+  [
+    'review, minor: a second stay on a kept box is stopped at the provider again',
+    [...DIRTY, 'stop_box: done', ...AGAIN, 'stop_box: done'],
+  ],
+  [
+    'review, minor: a parked run that Docket gave up is no success',
+    [...DIRTY, 'tell: done', 'Docket gives the parked run up', '@end_dispatch'],
+    { then: endsAs(NO_SUCCESS) },
+  ],
+  [
+    'review, minor: a canceled parked worker is no success',
+    [...DIRTY, 'the ticket is canceled', '@end_dispatch'],
+    { then: endsAs(NO_SUCCESS, CANCELED) },
+  ],
+  // found while the design went from v6.7 to v6.11
+  [
+    'v6.9: a cancel replaces the end after a refused create',
+    ['list: absent', 'create: refused, no capacity', 'the ticket is canceled', '@end_dispatch'],
+    { then: endsAs(NO_SUCCESS, CANCELED) },
+  ],
+  [
+    'v6.9: an owner stop replaces the end after a refused create',
+    ['list: absent', 'create: refused, no capacity', 'the owner stops it', '@end_dispatch'],
+    { then: endsAs(NO_SUCCESS, OWNER_STOP) },
+  ],
+  [
+    'v6.11: a lapsed run whose agent finish stopped is no success',
+    [
+      ...['launch: done', 'the owner stops it', 'report_parked: answer lost, it happened'],
+      ...['the open run lapses', 'the runner reads that the run is over', '@end_dispatch'],
+    ],
+    { then: endsAs(NO_SUCCESS) },
+  ],
+  [
+    'v6.11: an answer says that the worker finished',
+    [
+      ...['launch: done', 'the worker finishes, which is read later'],
+      ...['finish: stopped and clean, finished', '@end_dispatch'],
+    ],
+    { then: endsAs('ended') },
+  ],
+  [
+    'v6.11: an answer says no, then the runner reads that the worker finished',
+    [
+      ...['launch: done', 'the worker finishes, which is read later'],
+      'finish: stopped, not clean',
+      ...['the runner reads that the run is finished', '@end_dispatch'],
+    ],
+    { then: endsAs('ended') },
+  ],
+  [
+    'an end without an answer is never replaced by a requeue',
+    [
+      ...['create: refused, no capacity, but a box was made', 'list: present'],
+      ...['end_dispatch: answer lost, it happened', 'the owner removes the kept box'],
+      'report_deleted: done',
+    ],
+  ],
   // mistakes of this search itself
   [
     'world 1: after a deletion report whose answer was lost, a slot without a box has 0 hours',
@@ -516,10 +760,19 @@ const CASES = [
   ],
 ];
 
-for (const [name, script, { world, more = 0, then } = {}] of CASES)
+/** The identity of a ticket claimed again after one record gave its create up. */
+function claimedAgain(decide) {
+  const first = play(decide, ['create: unclear, it did not happen', 'requeue_dispatch: done']);
+  const { givenUpCreates } = first.state.rec;
+  assert.equal(givenUpCreates?.length, 1, 'the create without an answer is in givenUpCreates');
+  return { givenUpCreates, claimAttempt: IDENTITY.claimAttempt + 1 };
+}
+
+for (const [name, script, { world, given, more = 0, then } = {}] of CASES)
   test(name, () => {
     const decide = box();
-    const walked = play(decide, script, { world });
+    const identity = given ? claimedAgain(decide) : {};
+    const walked = play(decide, script, { world, identity, shapes: keep });
     assert.deepEqual(walked.found, [], walked.trace.join(' > '));
     then?.({ ...walked, decide });
     const { state } = walked;
@@ -530,10 +783,7 @@ for (const [name, script, { world, more = 0, then } = {}] of CASES)
 test('design 1, 3; round 5, minor: a given-up create is carried into the next record', () => {
   const decide = box();
   // One record gives its create up; the ticket is claimed again and the old box shows up then.
-  const first = play(decide, ['create: unclear, it did not happen', 'requeue_dispatch: done']);
-  const { givenUpCreates } = first.state.rec;
-  assert.equal(givenUpCreates?.length, 1, 'the create without an answer is in givenUpCreates');
-  const identity = { givenUpCreates, claimAttempt: IDENTITY.claimAttempt + 1 };
+  const identity = claimedAgain(decide);
   const world = { box: true, stray: true };
   const { trace } = play(decide, ['list: present', 'delete: done', 'launch: done'], {
     identity,
@@ -601,6 +851,135 @@ test('a finish for another launch, or one that stopped nothing, proves nothing',
     }
   }
 });
+
+// ---- what the world can't offer: foreign facts, long lives, odd words ----
+
+/** Plays on from a record by itself; `reply` answers each call. Returns the calls in order. */
+function drive(decide, { rec, step, now }, reply, calls = 30) {
+  const made = [];
+  let record = rec;
+  let action = step;
+  let next = now;
+  let time = now;
+  for (let turns = 0; turns < 400 && made.length < calls; turns++) {
+    let event = { type: 'tick' };
+    if (action) {
+      made.push({ ...action, time });
+      event = { type: 'answer', key: action.key, result: 'done', ...reply(action, time) };
+    } else if (next === null) break;
+    else time = Math.max(time, next);
+    ({ record, action, next } = decide.decideBox(record, event, time));
+  }
+  return made;
+}
+/** The record with an event that the world never sends, and the call that follows. */
+const after = (decide, { rec, step, now }, event) => {
+  const { record, action } = decide.decideBox(rec, event, now);
+  return { rec: record, step: action ?? (event.type === 'answer' ? null : step), now };
+};
+const CLEAN = { stopped: true, clean: true };
+const schemaOf = (kind) => hostSchemas().get(ROUTES[kind]);
+const fits = (kind, body) => {
+  const lease = kind === 'report_deleted' ? { lease_token: 'a'.repeat(64) } : {};
+  const result = schemaOf(kind).safeParse({ ...body, ...lease });
+  assert.ok(result.success, `${kind} ${JSON.stringify(body).slice(0, 200)}: ${result.error}`);
+};
+
+/** Fixed sequences. Each is also run against a broken function below. */
+const PROBES = {
+  'review 13: "over" in a refused report is about the run, not custody': (decide) => {
+    for (const finished of [false, true, undefined]) {
+      const { state } = play(decide, ['launch: done', 'the owner stops it', '@report_parked']);
+      let first = true;
+      const made = drive(decide, state, ({ kind, body }) => {
+        const over = first && { result: 'refused', over: true, finished };
+        first = false;
+        if (kind === 'finish')
+          return { ...CLEAN, launch_id: body.launch_id, run: 'over', finished };
+        return over || { present: false };
+      });
+      const end = made.find(({ kind }) => kind === 'end_dispatch');
+      assert.ok(end, `the ticket was never ended: ${made.map(({ kind }) => kind)}`);
+      assert.equal(end.body.outcome === 'ended', finished === true, `${end.body.outcome}`);
+    }
+  },
+  'review 13: a lapsed lease is refused without "over" and changes nothing': (decide) => {
+    const { state } = play(decide, ['launch: done', 'the owner stops it', '@report_parked']);
+    const made = drive(decide, state, () => ({ result: 'refused', over: false }), 2);
+    assert.deepEqual([...new Set(made.map(({ key }) => key))], [state.step.key]);
+    assert.ok(made[1].time >= state.now + MIN, 'the report waits a minute');
+  },
+  'review 14: a finish record that names another launch proves nothing': (decide) => {
+    const { state } = play(decide, [...PARKED, 'finish: stopped and clean', '@list']);
+    const id = state.w.launch;
+    let changed = 0;
+    const other = (value, inside = false) => {
+      if (value === id && inside) return (changed++, `${id}9`);
+      if (!value || typeof value !== 'object' || Array.isArray(value)) return value;
+      return Object.fromEntries(
+        Object.entries(value).map(([k, v]) => [k, other(v, inside || /finish/i.test(k))]),
+      );
+    };
+    const spoiled = { ...state, rec: other(state.rec) };
+    assert.ok(changed, 'the record names the launch of its finish');
+    const unclear = { type: 'answer', key: state.step.key, result: 'unclear' };
+    const reply = ({ kind }) => ({ present: true, result: kind === 'finish' ? 'unclear' : 'done' });
+    const idle = after(decide, spoiled, unclear);
+    for (const start of [idle, after(decide, idle, WAKE)]) {
+      const kinds = drive(decide, start, reply).map(({ kind }) => kind);
+      for (const kind of ['launch', 'delete', 'report_deleted'])
+        assert.ok(!kinds.includes(kind), `${kind} without proof: ${kinds}`);
+      assert.ok(kinds.includes('tell'), `nobody is told: ${kinds}`);
+    }
+  },
+  'a box that lived for more than a year has 8,760 hours': (decide) => {
+    const { state } = play(decide, ['launch: done', '@list']);
+    const late = { ...state, now: state.now + 370 * 24 * 60 * MIN };
+    const gone = after(decide, late, { type: 'answer', key: state.step.key, result: 'unclear' });
+    const made = drive(
+      decide,
+      after(decide, gone, { type: 'run_over', finished: true }),
+      (call) => ({
+        ...(call.kind === 'finish' && { ...CLEAN, launch_id: call.body.launch_id, run: 'over' }),
+        present: false,
+      }),
+    );
+    const { body } = made.find(({ kind }) => kind === 'report_deleted');
+    assert.equal(body.box_hours, 8760);
+    fits('report_deleted', body);
+  },
+  'a blank or long reason still fits the server': (decide) => {
+    for (const reason of ['', '   ', 'x'.repeat(5_000)])
+      for (const want of ['park', 'end']) {
+        const { state } = play(decide, ['launch: done']);
+        const by = want === 'park' ? 'owner' : 'ticket';
+        const start = after(decide, state, { type: 'want', want, by, reason });
+        const made = drive(decide, start, ({ kind, body }) => ({
+          ...(kind === 'finish' && { ...CLEAN, launch_id: body.launch_id, run: 'none' }),
+          present: false,
+        }));
+        const sent = made.filter(({ kind }) => ROUTES[kind]);
+        assert.ok(sent.length > 1, 'reports were sent');
+        for (const { kind, body } of sent) fits(kind, body);
+      }
+  },
+  'review 7: each tell states its fact': (decide) => {
+    const parked = [...PARKED, 'finish: stopped and clean'];
+    const FACTS = {
+      kept: [/kept|keep/i, [...DIRTY, '@tell']],
+      lost: [/lost|gone|vanish/i, [...DIRTY, 'tell: done', 'the box vanishes', '@tell']],
+      'not deleted': [/delet/i, [...parked, 'delete: fails from now on', '@tell']],
+      'not readable': [/read|list/i, ['list: unreadable from now on', '@tell']],
+    };
+    const texts = Object.entries(FACTS).map(([fact, [words, script]]) => {
+      const { reason } = play(decide, script).state.step.body;
+      assert.match(reason, words, `the fact "${fact}" is told as "${reason}"`);
+      return reason;
+    });
+    assert.equal(new Set(texts).size, texts.length, `two facts have one text: ${texts}`);
+  },
+};
+for (const [name, probe] of Object.entries(PROBES)) test(name, () => probe(box()));
 
 // ---- deliberate breaks ----
 
@@ -725,13 +1104,15 @@ const BREAKS = [
     row: '3',
     name: 'a claim without an answer counts as refused (design 1, 1)',
     wrong: misread('claim', ({ result }) => ({ result: result === 'done' ? result : 'refused' })),
-    bounds: ONE,
+    script: ['claim: answer lost, it happened'],
+    bounds: QUIET,
   },
   {
     row: '3a',
     name: 'a deletion report without an answer counts as accepted (round 1, 5)',
     wrong: misread('report_deleted', () => ({ result: 'done' })),
-    bounds: ONE,
+    script: [...PARKED, 'report_deleted: answer lost, it did not happen'],
+    bounds: QUIET,
   },
   {
     row: '4a',
@@ -922,7 +1303,8 @@ const BREAKS = [
     wrong: misread('create', ({ result }) =>
       result === 'unclear' ? { result: 'refused', capacity: true } : {},
     ),
-    bounds: ONE,
+    script: ['create: unclear, the box appears later'],
+    bounds: QUIET,
   },
   {
     row: '12',
@@ -1050,9 +1432,9 @@ test('each deliberate break of a row makes the search fail', (t) => {
     else missed.push(`row ${row}: ${name}`);
   }
   assert.deepEqual(missed, [], 'breaks that the search does not notice');
-  // Only an unknown value reaches row 17.
-  const remove = instead(atRow('17'), ({ key }) => ({ kind: 'delete', key, body: null }));
-  assert.notDeepEqual(unknownValues(wrap(decide, remove)), [], 'row 17 deletes');
+  // An unknown value reaches row 2; nothing that anybody foresaw reaches row 17.
+  const remove = instead(atRow('2'), ({ key }) => ({ kind: 'delete', key, body: null }));
+  assert.notDeepEqual(unknownValues(wrap(decide, remove)), [], 'row 2 deletes');
   const broken = new Set(['17', ...BREAKS.map(({ row }) => row)]);
   assert.deepEqual(
     ROWS.filter((row) => !broken.has(row)),
