@@ -2,6 +2,7 @@
 import { z } from 'zod';
 import { itemId, projectKey } from '../mcp/common.js';
 import { expectedVersion, input, jsonResponse, noInput, ownerMutationOutput } from './common.js';
+import { chatCardQuestionSchema } from '../questions.js';
 import { json, route } from './route.js';
 
 export const chatId = z.string().regex(/^ch_(?:a_[A-Z]{2,5}|e_[A-Z]{2,5}-[1-9][0-9]*)$/);
@@ -84,6 +85,8 @@ export const chatCardSchema = z.object({
   /** Live record state, so historical cards remain legible after their action disappears. */
   state: z.enum(['open', 'answered', 'withdrawn', 'active', 'superseded']).optional(),
   answer: z.string().nullable().optional(),
+  /** DKT-306: the questions asked in one turn, on one card (optional; filled by DKT-660). */
+  questions: z.array(chatCardQuestionSchema).optional(),
 });
 export const chatTurnSchema = z.object({
   id: z.string(),

@@ -12,6 +12,7 @@ import { decisionScopeInputSchema } from '../mcp/review.js';
 import { decisionRecordSchema, ownerGrantSchema } from '../mcp/types.js';
 import { chatId } from './chats.js';
 import { grantProposalFields } from '../mcp/grant-proposal.js';
+import { decisionSourceFields } from '../questions.js';
 import { PREAPPROVABLE_HOST_TARGETS } from './overview.js';
 import {
   expectedVersion,
@@ -44,6 +45,8 @@ export const decisionsQuery = input({
 });
 /** Owner REST read only; the MCP decision schema and tool fields stay unchanged. */
 export const ownerDecisionRecordSchema = decisionRecordSchema.extend({
+  /** DKT-306: the question it came from, and "every project" (optional; filled by DKT-570). */
+  ...decisionSourceFields,
   chat_provenance: z
     .strictObject({
       kind: z.literal('owner_words_via_chat'),
