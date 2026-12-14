@@ -3719,6 +3719,13 @@ export function createViewsService(
             read_by_agent_at: answeredQuestion.read_by_agent_at,
           }
         : null;
+      const unreadAnswer =
+        sql
+          .prepare(
+            `SELECT 1 FROM questions WHERE item_id = ? AND withdrawn_at IS NULL
+             AND answered_at IS NOT NULL AND read_by_agent_at IS NULL LIMIT 1`,
+          )
+          .get(row.id) !== undefined;
       const notes = sql
         .prepare(
           'SELECT count(*) AS n FROM owner_notes WHERE item_id = ? AND read_by_agent_at IS NULL',
@@ -3841,7 +3848,7 @@ export function createViewsService(
         activity,
         open_packet,
         from_review,
-        answer_unread: !!question?.answered_at && question.read_by_agent_at === null,
+        answer_unread: unreadAnswer,
         latest_question_status: latestQuestionStatus,
         question_form: question && !question.answered_at ? parseQuestionForm(question.form) : null,
         notes_unread: notes.n,

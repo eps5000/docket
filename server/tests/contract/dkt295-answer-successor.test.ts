@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { askForm } from '../helpers.js';
 import { canDeliverAnswer, questionSuccessorCandidates } from '../../src/domain/messages.js';
 import { ORIGIN, parseSetCookies } from '../integration/harness.js';
-import { expectOk, expectValidation, startHarness, type ContractHarness } from './harness.js';
+import { expectOk, startHarness, type ContractHarness } from './harness.js';
 
 let h: ContractHarness;
 beforeEach(async () => {
@@ -218,9 +218,8 @@ describe('DKT-295 owner answer successor', () => {
         .open_question.answer,
     ).toBeNull();
     expect(question(questionId).read_by_agent_at).toBeNull();
-    expectValidation(
-      await h.call('ask_owner', { id, run_id: lead, ...askForm('Can we continue?') }, h.b),
-    );
+    expectOk(await h.call('ask_owner', { id, run_id: lead, ...askForm('Can we continue?') }, h.b));
+    expect(question(questionId).read_by_agent_at).toBeNull();
 
     await h.a.close();
     await h.server.app.request(`${ORIGIN}/mcp`, {
@@ -482,16 +481,24 @@ describe('DKT-295 owner answer successor', () => {
     },
   );
 
-  it('keeps an answer bound to a live producer private and blocks another question', async () => {
-    const { id, questionId } = await answeredEpic();
+  it('keeps an answer bound to a live producer private while another run asks', async () => {
+    const { id, oldRun, questionId } = await answeredEpic();
     const read = expectOk(await h.call('get_item', { id }, h.b));
     expect(
       (read.structured.item as { open_question: { answer: string | null } }).open_question.answer,
     ).toBeNull();
     expect(question(questionId).read_by_agent_at).toBeNull();
-    const blocked = expectValidation(
-      await h.call('ask_owner', { id, ...askForm('May we ask another question?') }, h.b),
+    const otherRun = String(
+      expectOk(await h.call('start_run', { id, parent_run_id: oldRun, agent_label: 'other' }, h.b))
+        .structured.run_id,
     );
-    expect(blocked.message).toContain("answer you haven't read");
+    expectOk(
+      await h.call(
+        'ask_owner',
+        { id, run_id: otherRun, ...askForm('May we ask another question?') },
+        h.b,
+      ),
+    );
+    expect(question(questionId).read_by_agent_at).toBeNull();
   });
 });

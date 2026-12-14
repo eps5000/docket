@@ -160,18 +160,17 @@ describe('withdraw a question', () => {
     expect(question(qid).read_by_agent_at).toBeNull();
   });
 
-  it('an unread answer still has to be read before asking again', () => {
+  it('an unread answer stays unread when the agent asks again', () => {
     const run = claim();
     const qid = ask(as(run));
     d.write(OWNER_ACTOR, (w, s) =>
       s.messages.answer(w, { id: 'RCP-17', question_id: qid, text: 'Yes.' }),
     );
-    const err = d.fails(
-      as(run),
-      (w, s) => s.messages.askOwner(w, { id: 'RCP-17', ...askForm('A different question, now?') }),
-      'validation',
+    const next = d.write(as(run), (w, s) =>
+      s.messages.askOwner(w, { id: 'RCP-17', ...askForm('A different question, now?') }),
     );
-    expect(err.message).toContain("haven't read");
+    expect(next.question_id).not.toBe(qid);
+    expect(question(qid).read_by_agent_at).toBeNull();
   });
 });
 

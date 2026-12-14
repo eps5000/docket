@@ -31,7 +31,7 @@ import {
 } from './model.js';
 import { reportedBranches, warnBranchName } from './radar.js';
 import { readinessTargets, recordReadiness, scopeTarget } from './readiness.js';
-import { applyTransitions, engineWrites } from './workflow/transitions.js';
+import { applyTransitions, engineWrites, reconcileEpicReady } from './workflow/transitions.js';
 import { openScopeQuestion, withdrawScopeQuestionAfterPass } from './workflow/scope.js';
 import { storedWorkspace, type StoredWorkspace } from './recovery-model.js';
 import { dispatchesService } from './dispatches.js';
@@ -349,18 +349,7 @@ export function createEvidenceService(deps: ServiceDeps): EvidenceService {
           item.type === 'Epic' &&
           engineWrites(deps.config, 'planning')
         ) {
-          const buildTickets = w.db.sqlite
-            .prepare(
-              "SELECT id FROM items WHERE epic_id = ? AND type <> 'Release' AND archived_at IS NULL ORDER BY id",
-            )
-            .all(item.id) as { id: string }[];
-          applyTransitions(
-            w,
-            [item.id, ...buildTickets.map((ticket) => ticket.id)],
-            { event_seq: seq },
-            w.now,
-            deps.config,
-          );
+          reconcileEpicReady(w, item.id, { event_seq: seq }, w.now, deps.config);
         }
       }
       const row = w.db.sqlite

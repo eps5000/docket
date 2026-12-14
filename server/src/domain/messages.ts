@@ -10,9 +10,8 @@
  * - `ask_owner` creates an open question (at most one per item) and puts
  *   the asking run in `needs_input`: the run the call names, else the
  *   caller's own open lead on the item. A run that has ended gets
- *   `conflict`. While the item has an answer no agent has read yet,
- *   asking again gets `validation` ("Call get_item first"), so no owner
- *   answer is ever dropped.
+ *   `conflict`. An unread answer never blocks another question; get_item
+ *   chooses a deliverable answer before a newer open question.
  * - The owner answers (`question.answered`, undoable) and leaves notes
  *   (`owner_note.added`, undoable). Answering doesn't touch the run: it
  *   stays `needs_input` until the agent reads the answer.
@@ -254,7 +253,7 @@ export function createMessagesService(deps: ServiceDeps): MessagesService {
           if (holdsPermission(w, deps, item.id)) {
             throw new ToolError(
               'conflict',
-              'An earlier owner question or answer is unresolved. Deliver or withdraw it before acting on a grant.',
+              'An earlier owner question or answer is unresolved. Wait for the owner to answer an open question or for the eligible agent to read an unread answer before acting on this grant.',
             );
           }
           return { covered: { grant_id: evaluated.grant.id, version: evaluated.grant.version } };

@@ -59,6 +59,10 @@ export function EpicHeader({
     return counts;
   }, {});
   const headline = data?.headline;
+  const heldPlanning =
+    item?.status === 'planning' &&
+    (item.workflow_state?.flags.pinned ||
+      children.some((child) => child.status === 'planning' && child.workflow_state?.flags.pinned));
   const action = headline?.action;
   const question = item?.open_question;
   const rowAnswersHere = !!headline?.owner_rows.some(
@@ -342,6 +346,11 @@ export function EpicHeader({
           ) : loading ? (
             <Skeleton tall={1} lines={0} label="Loading where this epic stands" />
           ) : null}
+          {heldPlanning && item.workflow_state?.next_action && (
+            <p className="src" role="status">
+              {item.workflow_state.next_action}
+            </p>
+          )}
         </div>
         {answerHere && question && (
           <QuestionAnswer

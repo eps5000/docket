@@ -4,7 +4,9 @@
 import { ToolError, type Status } from '@docket/shared';
 import type { Runtime } from '../runtime.js';
 import { evaluate } from '../domain/workflow/engine.js';
-import { applyTransitions } from '../domain/workflow/transitions.js';
+import { applyTransitions, reconcileEpicReady } from '../domain/workflow/transitions.js';
+import { routinePlanningPin } from '../domain/workflow/epic-ready.js';
+import { requireItem } from '../domain/model.js';
 import { SYSTEM_ACTOR } from '../domain/write.js';
 
 export const WORKFLOW_RECONCILE_BATCH = 25;
@@ -20,7 +22,7 @@ export function reconcileWorkflowBatch(
   const limit = Math.max(1, Math.min(WORKFLOW_RECONCILE_BATCH, Math.floor(opts.limit)));
   const rows = runtime.db.sqlite
     .prepare(
-      "SELECT id FROM items WHERE id > ? AND status NOT IN ('done', 'canceled') AND status_pin IS NULL ORDER BY id LIMIT ?",
+      "SELECT id FROM items WHERE id > ? AND status NOT IN ('done', 'canceled') AND (status_pin IS NULL OR (status_pin = 'planning' AND status_pin_by = 'owner')) ORDER BY id LIMIT ?",
     )
     .all(opts.after, limit) as { id: string }[];
   const moved: Move[] = [];
@@ -30,7 +32,14 @@ export function reconcileWorkflowBatch(
       const state = evaluate(runtime.db, id, runtime.clock().toISOString(), {
         config: runtime.config,
       });
-      if (!state.flags.disagrees || state.flags.pinned || state.flags.grandfathered) continue;
+      const item = requireItem(runtime.db, id);
+      const routine = routinePlanningPin(runtime.db, item);
+      if (
+        (!state.flags.disagrees && !routine) ||
+        (state.flags.pinned && !routine) ||
+        state.flags.grandfathered
+      )
+        continue;
       const result = runtime.write.run(
         {
           actor: SYSTEM_ACTOR,
@@ -38,13 +47,21 @@ export function reconcileWorkflowBatch(
           args: { id, reason: opts.reason ?? 'periodic' },
         },
         (w) =>
-          applyTransitions(
-            w,
-            [id],
-            { reconcile_reason: opts.reason ?? 'periodic' },
-            w.now,
-            runtime.config,
-          ),
+          item.type === 'Epic'
+            ? reconcileEpicReady(
+                w,
+                id,
+                { reconcile_reason: opts.reason ?? 'periodic' },
+                w.now,
+                runtime.config,
+              )
+            : applyTransitions(
+                w,
+                [id],
+                { reconcile_reason: opts.reason ?? 'periodic' },
+                w.now,
+                runtime.config,
+              ),
       ).result;
       moved.push(...result.moved);
     } catch (error) {
