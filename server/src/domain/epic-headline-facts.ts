@@ -358,7 +358,9 @@ export function readHeadlineFacts(
     (
       db.sqlite
         .prepare(
-          'SELECT DISTINCT epic_id FROM release_promotions WHERE epic_id IN (SELECT value FROM json_each(?))',
+          `SELECT DISTINCT p.item_id AS epic_id FROM review_decisions r
+           JOIN packets p ON p.id = r.packet_id
+           WHERE p.item_id IN (SELECT value FROM json_each(?)) AND r.kind = 'approve'`,
         )
         .all(wanted) as { epic_id: string }[]
     ).map((row) => row.epic_id),

@@ -203,11 +203,6 @@ describe('DKT-538 record-specific headline values', () => {
             "INSERT INTO review_decisions (id,packet_id,hr_item_id,kind,decided_at,created_at,updated_at) VALUES ('rd_accepted_other','pkt_accepted_other','hr_accepted_other','approve',?,?,?)",
           )
           .run(now, now, now);
-        d.sql
-          .prepare(
-            "INSERT INTO release_promotions (id,epic_id,project_key,accept_decision_id,state,created_at,updated_at) VALUES ('rp_accepted_other',?,'AC','rd_accepted_other','passed',?,?)",
-          )
-          .run(id, now, now);
         expect(headline(id)).toMatchObject({
           state: 'accepted',
           text: 'Accepted. Update production to put it live.',
