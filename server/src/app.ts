@@ -236,6 +236,21 @@ export function createApp(runtime: Runtime, { webRoot }: AppOptions): Hono {
       },
     }),
   );
+  // This small pre-app entry must be re-fetched after an Update even if its
+  // path stays the same; the HTML is already revalidated separately.
+  app.get('/work-early.js', async (c) => {
+    try {
+      const script = await readFile(join(webRoot, 'work-early.js'));
+      return new Response(new Uint8Array(script), {
+        headers: {
+          'Content-Type': 'text/javascript; charset=utf-8',
+          'Cache-Control': 'no-store',
+        },
+      });
+    } catch {
+      return c.notFound();
+    }
+  });
   app.use('*', serveStatic({ root: webRoot }));
 
   // Local trust (decision 32): there is nothing to unlock, so the Unlock screen goes home.
@@ -250,11 +265,18 @@ export function createApp(runtime: Runtime, { webRoot }: AppOptions): Hono {
   app.get('*', async (c, next) => {
     if (isServerPath(c.req.path) || looksLikeFile(c.req.path)) return next();
     try {
-      const html = await readFile(join(webRoot, 'index.html'), 'utf8');
+      // Eligibility is read-only: the following API read owns the sliding
+      // session refresh and its Set-Cookie header.
+      const session = runtime.sessions.verify(sessionCookieValue(c, runtime.sessions), {
+        touch: false,
+      });
+      const html = (await readFile(join(webRoot, 'index.html'), 'utf8')).replace(
+        '__DOCKET_EARLY_WORK_AUTH__',
+        !config.protectedMode || session ? 'yes' : 'no',
+      );
       c.header('Cache-Control', 'no-cache');
       // Local trust: the page gets its CSRF cookie with the HTML, before its first mutation.
       if (!config.protectedMode) {
-        const session = runtime.sessions.verify(sessionCookieValue(c, runtime.sessions));
         ensureLocalCsrfCookie(c, runtime.sessions, session);
       }
       return c.html(html);

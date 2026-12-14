@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { expectAxeClean, unlock, useSeededContainer } from './fixtures';
+import { expectAxeClean, passNonSuccess, unlock, useSeededContainer } from './fixtures';
 
 useSeededContainer();
 
@@ -43,6 +43,7 @@ test('pending production step fits Work and passes axe on item and Work in both 
   });
   await page.route('**/api/work**', async (route) => {
     const response = await route.fetch();
+    if (await passNonSuccess(route, response)) return;
     const body = await response.json();
     const cardItem = body.items.find((item: { id: string }) => item.id === 'RCP-14');
     if (cardItem) {

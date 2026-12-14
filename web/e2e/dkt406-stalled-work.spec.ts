@@ -1,4 +1,12 @@
-import { expect, expectAxeClean, setTheme, test, unlock, useSeededContainer } from './fixtures';
+import {
+  expect,
+  expectAxeClean,
+  passNonSuccess,
+  setTheme,
+  test,
+  unlock,
+  useSeededContainer,
+} from './fixtures';
 import type { Locator, Page } from '@playwright/test';
 
 useSeededContainer();
@@ -40,6 +48,7 @@ test('a stalled chain is visible on the Work tile in both themes', async ({ page
     'Stalled: holds up 2 epics; waiting on Production smoke, nobody holds or has asked for it';
   await page.route('**/api/work?**', async (route) => {
     const response = await route.fetch();
+    if (await passNonSuccess(route, response)) return;
     const body = await response.json();
     const epic = body.epics?.find((row: { id: string }) => row.id === 'STR-6');
     if (epic) epic.rollup = { ...epic.rollup, stalled: message };
