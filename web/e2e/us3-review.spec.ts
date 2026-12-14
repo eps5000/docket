@@ -197,7 +197,9 @@ test.describe('the packet screen', () => {
     }
     await expect(submitButton(page)).toHaveText('Record review (1 moved)');
     await submitButton(page).click();
-    await expect(page.getByRole('status')).toContainText('DOC-5 closed with 1 moved to later work.');
+    await expect(page.getByRole('status')).toContainText(
+      'DOC-5 closed with 1 moved to later work.',
+    );
     await page.goto('/review/DOC-5');
     // Decided: shown as past, each decision in its own owner-decision style.
     await expect(page.getByRole('heading', { name: 'Viewing' })).toBeVisible();

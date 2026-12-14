@@ -649,8 +649,12 @@ export function pageTicketFacts(
     facts.checkpoint_named = !!row.has_hr;
     const packet = latestPackets.get(row.id);
     facts.open_current_packet = packet?.state === 'open';
-    const checkpointOutcome = packet ? roundOutcome(packet.state, decisionKinds.get(packet.id) ?? []) : null;
-    facts.checkpoint_decided = !!packet && !!facts.no_undecided_human_review &&
+    const checkpointOutcome = packet
+      ? roundOutcome(packet.state, decisionKinds.get(packet.id) ?? [])
+      : null;
+    facts.checkpoint_decided =
+      !!packet &&
+      !!facts.no_undecided_human_review &&
       (checkpointOutcome === 'approved' || checkpointOutcome === 'closed_with_deferred');
     const since = row.epic_id ? starts.get(row.epic_id) : undefined;
     facts.added_mid_flight =
@@ -915,8 +919,10 @@ export function computeFacts(db: Db, itemId: string, now: string, opts: FactOpti
     const currentPacket = latestPacketOf(db, itemId);
     facts.open_current_packet = currentPacket?.state === 'open';
     const checkpointOutcome = currentPacket
-      ? roundOutcome(currentPacket.state, decisionsOf(db, currentPacket.id)) : null;
-    facts.checkpoint_decided = !!facts.no_undecided_human_review &&
+      ? roundOutcome(currentPacket.state, decisionsOf(db, currentPacket.id))
+      : null;
+    facts.checkpoint_decided =
+      !!facts.no_undecided_human_review &&
       (checkpointOutcome === 'approved' || checkpointOutcome === 'closed_with_deferred');
     if (item.epic_id) {
       const epic = db.sqlite
@@ -1006,25 +1012,42 @@ export function computeFacts(db: Db, itemId: string, now: string, opts: FactOpti
     if (opts.last_build_close) opts.last_build_close.value = lastBuildAt;
     if (opts.review_history) opts.review_history.value = releaseBoundary.review_history;
     facts.checkpoint_named = releaseBoundary.has_hr;
-    const reviewItems = !releaseBoundary.has_hr ? [] : db.sqlite.prepare(`
+    const reviewItems = !releaseBoundary.has_hr
+      ? []
+      : (db.sqlite
+          .prepare(
+            `
       SELECT h.state, h.follow_up_item_id, p.created_at AS reviewed_at,
         t.id AS transfer_id
       FROM hr_items h
       LEFT JOIN packets p ON p.item_id = h.item_id
         AND p.round = json_extract(h.last_decision, '$.round')
       LEFT JOIN review_item_transfers t ON t.source_hr_item_id = h.id
-      WHERE h.item_id = ?`).all(itemId) as {
-      state: string; follow_up_item_id: string | null;
-      reviewed_at: string | null; transfer_id: string | null;
-    }[];
-    facts.no_undecided_human_review = item.status === 'done' || reviewItems.every((h) =>
-      h.state !== 'declared' && h.state !== 'ready' &&
-      (h.state !== 'deferred' || !!h.transfer_id || !!h.follow_up_item_id));
-    facts.review_resolved = reviewItems.length > 0 && currentPacket?.state !== 'open' &&
-      lastBuildAt !== null && reviewItems.every((h) =>
+      WHERE h.item_id = ?`,
+          )
+          .all(itemId) as {
+          state: string;
+          follow_up_item_id: string | null;
+          reviewed_at: string | null;
+          transfer_id: string | null;
+        }[]);
+    facts.no_undecided_human_review =
+      item.status === 'done' ||
+      reviewItems.every(
+        (h) =>
+          h.state !== 'declared' &&
+          h.state !== 'ready' &&
+          (h.state !== 'deferred' || !!h.transfer_id || !!h.follow_up_item_id),
+      );
+    facts.review_resolved =
+      reviewItems.length > 0 &&
+      currentPacket?.state !== 'open' &&
+      lastBuildAt !== null &&
+      reviewItems.every((h) =>
         h.state === 'deferred'
           ? !!h.transfer_id || !!h.follow_up_item_id
-          : h.state === 'approved' && !!h.reviewed_at && h.reviewed_at >= lastBuildAt);
+          : h.state === 'approved' && !!h.reviewed_at && h.reviewed_at >= lastBuildAt,
+      );
     // A decided findings round is not a fresh review packet. A new open round
     // is required after its Build tickets finish; withdrawn rounds do not count.
     facts.release_packet_sent = releaseWriter

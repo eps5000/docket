@@ -895,11 +895,17 @@ export const review_item_transfers = sqliteTable(
   'review_item_transfers',
   {
     id: id(),
-    source_hr_item_id: text('source_hr_item_id').notNull().references(() => hr_items.id),
+    source_hr_item_id: text('source_hr_item_id')
+      .notNull()
+      .references(() => hr_items.id),
     source_item_id: itemRef('source_item_id'),
-    source_decision_id: text('source_decision_id').references((): AnySQLiteColumn => review_decisions.id),
+    source_decision_id: text('source_decision_id').references(
+      (): AnySQLiteColumn => review_decisions.id,
+    ),
     destination_item_id: itemRef('destination_item_id'),
-    destination_hr_item_id: text('destination_hr_item_id').notNull().references(() => hr_items.id),
+    destination_hr_item_id: text('destination_hr_item_id')
+      .notNull()
+      .references(() => hr_items.id),
     reason: text('reason').notNull(),
     moved_by: text('moved_by').notNull(),
     moved_at: text('moved_at').notNull(),

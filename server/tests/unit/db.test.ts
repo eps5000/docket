@@ -117,15 +117,21 @@ describe('database client', () => {
           migrate(drizzle(db.sqlite), { migrationsFolder: prior });
           insertProject(db, 'RCP');
           insertItem(db, { id: 'RCP-549', status: 'review' });
-          db.sqlite.prepare(`INSERT INTO hr_items
+          db.sqlite
+            .prepare(
+              `INSERT INTO hr_items
             (id,item_id,position,text,state,added_by,created_at,updated_at)
-            VALUES ('hr_old','RCP-549',0,'Device check','deferred','owner',?,?)`).run(ts, ts);
+            VALUES ('hr_old','RCP-549',0,'Device check','deferred','owner',?,?)`,
+            )
+            .run(ts, ts);
           migrateDb(db);
           expect(migrationStatus(db).applied).toBe(expectedMigrationCount());
-          expect(db.sqlite.prepare("SELECT move_proposal FROM hr_items WHERE id='hr_old'").get())
-            .toEqual({ move_proposal: null });
-          expect(db.sqlite.prepare('SELECT count(*) AS n FROM review_item_transfers').get())
-            .toEqual({ n: 0 });
+          expect(
+            db.sqlite.prepare("SELECT move_proposal FROM hr_items WHERE id='hr_old'").get(),
+          ).toEqual({ move_proposal: null });
+          expect(
+            db.sqlite.prepare('SELECT count(*) AS n FROM review_item_transfers').get(),
+          ).toEqual({ n: 0 });
           migrateDb(db);
           expect(migrationStatus(db).applied).toBe(expectedMigrationCount());
         } finally {

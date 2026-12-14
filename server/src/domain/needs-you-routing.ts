@@ -1131,7 +1131,9 @@ export function routeNeedsYou(
   }
   // Historical bare deferrals have a real owner action only when placement is
   // the remaining close gate. Group all of an item's rows into one entry.
-  const unplaced = db.sqlite.prepare(`
+  const unplaced = db.sqlite
+    .prepare(
+      `
     SELECT i.id, count(*) AS count FROM hr_items h JOIN items i ON i.id = h.item_id
     WHERE h.state = 'deferred' AND h.follow_up_item_id IS NULL
       AND i.status NOT IN ('done', 'canceled') AND i.archived_at IS NULL
@@ -1144,7 +1146,9 @@ export function routeNeedsYou(
       AND NOT EXISTS (SELECT 1 FROM items child WHERE child.epic_id = i.id
         AND child.type NOT IN ('Epic', 'Release') AND child.archived_at IS NULL
         AND child.status NOT IN ('done', 'canceled'))
-    GROUP BY i.id`).all(scope, scope) as { id: string; count: number }[];
+    GROUP BY i.id`,
+    )
+    .all(scope, scope) as { id: string; count: number }[];
   for (const row of unplaced) {
     if (focus && !focus.itemIds.includes(row.id)) continue;
     // A question already gives this item its one owner entry. Placement can
@@ -1153,10 +1157,13 @@ export function routeNeedsYou(
     const state = evaluate(db, row.id, now, { config });
     if (state.next_owner !== 'owner' || !state.next_action?.includes('move the')) continue;
     addOwner({
-      id: `ticket:${row.id}`, kind: 'review',
+      id: `ticket:${row.id}`,
+      kind: 'review',
       reason: `${row.count} earlier deferred review ${row.count === 1 ? 'item needs' : 'items need'} a home`,
-      action_text: state.next_action, sources: [row.id],
-      target: target(row.id), item_id: row.id,
+      action_text: state.next_action,
+      sources: [row.id],
+      target: target(row.id),
+      item_id: row.id,
     });
   }
   return {

@@ -1,5 +1,11 @@
 {
   "version": 1,
   "compatible_reason": "DKT-549 adds optional transfer and proposal fields to human-review reads and an optional producer proposal input. New review moves require a reason and named destination; an old tab's bare Defer is refused with a reload message instead of silently creating an unplaced item. Older readers ignore the new fields, and the existing stored defer kind remains readable. The review-resolved workflow fact adds a close rule, not an API field.",
-  "sources": ["api/review.ts", "mcp/checklist.ts", "mcp/read.ts", "mcp/types.ts", "workflow/facts.ts"]
+  "sources": [
+    "api/review.ts",
+    "mcp/checklist.ts",
+    "mcp/read.ts",
+    "mcp/types.ts",
+    "workflow/facts.ts"
+  ]
 }

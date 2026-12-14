@@ -30,10 +30,15 @@ export function DeferredCard({ rows }: { rows: readonly DeferredRow[] }) {
                 {r.text}
               </div>
               <div className="src one">
-                {r.moved_to ? <>
-                  Not verified here · moved to <Link to={paths.item(r.moved_to.item_id)} className="mono">
-                    {r.moved_to.item_id}</Link> · {r.moved_to.reason}
-                </> : r.follow_up ? (
+                {r.moved_to ? (
+                  <>
+                    Not verified here · moved to{' '}
+                    <Link to={paths.item(r.moved_to.item_id)} className="mono">
+                      {r.moved_to.item_id}
+                    </Link>{' '}
+                    · {r.moved_to.reason}
+                  </>
+                ) : r.follow_up ? (
                   <>
                     Test ticket{' '}
                     <Link to={paths.item(r.follow_up.id)} className="mono">
@@ -45,7 +50,11 @@ export function DeferredCard({ rows }: { rows: readonly DeferredRow[] }) {
                   'Needs a home for later work'
                 )}
               </div>
-              {!r.follow_up && <Link to={paths.item(r.item_id, 'checklist')}>Move to later work on {r.item_id}</Link>}
+              {!r.follow_up && (
+                <Link to={paths.item(r.item_id, 'checklist')}>
+                  Move to later work on {r.item_id}
+                </Link>
+              )}
             </div>
           </div>
         ))

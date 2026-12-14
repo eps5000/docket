@@ -191,115 +191,212 @@ it('closes an accepted epic on the review environment without promotion or produ
 
 it('DKT-549 closes an epic whose every review item moved to named later work', async () => {
   const { epic, runId } = await releaseFixture();
-  const review = expectOk(await h.call('declare_human_review', {
-    id: epic, run_id: runId, items: ['Check keyboard access', 'Check screen reader access'],
-  })).structured.human_review as { id: string }[];
-  expectOk(await h.call('set_checks', {
-    id: epic, run_id: runId,
-    checks: [{ text: 'Integrated journey on disposable instance', state: 'pass', evidence: 'Fixture journey passed.' }],
-  }));
-  expectOk(await h.call('submit_packet', {
-    id: epic, run_id: runId, estimate: '5 min', built_from_commit: 'a'.repeat(40),
-    how: ['Verify target: docket-dev http://127.0.0.1:7421 version test.'], checked: [],
-  }));
+  const review = expectOk(
+    await h.call('declare_human_review', {
+      id: epic,
+      run_id: runId,
+      items: ['Check keyboard access', 'Check screen reader access'],
+    }),
+  ).structured.human_review as { id: string }[];
+  expectOk(
+    await h.call('set_checks', {
+      id: epic,
+      run_id: runId,
+      checks: [
+        {
+          text: 'Integrated journey on disposable instance',
+          state: 'pass',
+          evidence: 'Fixture journey passed.',
+        },
+      ],
+    }),
+  );
+  expectOk(
+    await h.call('submit_packet', {
+      id: epic,
+      run_id: runId,
+      estimate: '5 min',
+      built_from_commit: 'a'.repeat(40),
+      how: ['Verify target: docket-dev http://127.0.0.1:7421 version test.'],
+      checked: [],
+    }),
+  );
   const owner = await ownerApi();
   const response = await owner(`/api/review/${epic}/decisions`, {
     round: 1,
     verdicts: review.map((row) => ({
-      hr_item_id: row.id, kind: 'defer', move: { reason: 'Complete in a dedicated accessibility ticket',
-      destination: { create_ticket: true } },
+      hr_item_id: row.id,
+      kind: 'defer',
+      move: {
+        reason: 'Complete in a dedicated accessibility ticket',
+        destination: { create_ticket: true },
+      },
     })),
   });
   expect(response.status).toBe(200);
   reconcile(epic);
   expect(storedStatus(epic)).toBe('done');
   expect(state(epic).next_action).toBeNull();
-  expect(sql().prepare('SELECT count(*) AS n FROM release_promotions WHERE epic_id = ?').get(epic)).toEqual({ n: 0 });
+  expect(
+    sql().prepare('SELECT count(*) AS n FROM release_promotions WHERE epic_id = ?').get(epic),
+  ).toEqual({ n: 0 });
 });
 
 it('DKT-549 refuses an old tab bare Defer without changing the open review', async () => {
   const { epic, runId } = await releaseFixture();
-  const [row] = expectOk(await h.call('declare_human_review', {
-    id: epic, run_id: runId, items: ['Try the journey'],
-  })).structured.human_review as { id: string }[];
-  expectOk(await h.call('set_checks', { id: epic, run_id: runId,
-    checks: [{ text: 'Disposable journey', state: 'pass', evidence: 'Passed in fixture.' }],
-  }));
-  expectOk(await h.call('submit_packet', { id: epic, run_id: runId,
-    estimate: '5 min', built_from_commit: 'a'.repeat(40),
-    how: ['Verify target: docket-dev http://127.0.0.1:7421 version test.'], checked: [],
-  }));
+  const [row] = expectOk(
+    await h.call('declare_human_review', {
+      id: epic,
+      run_id: runId,
+      items: ['Try the journey'],
+    }),
+  ).structured.human_review as { id: string }[];
+  expectOk(
+    await h.call('set_checks', {
+      id: epic,
+      run_id: runId,
+      checks: [{ text: 'Disposable journey', state: 'pass', evidence: 'Passed in fixture.' }],
+    }),
+  );
+  expectOk(
+    await h.call('submit_packet', {
+      id: epic,
+      run_id: runId,
+      estimate: '5 min',
+      built_from_commit: 'a'.repeat(40),
+      how: ['Verify target: docket-dev http://127.0.0.1:7421 version test.'],
+      checked: [],
+    }),
+  );
   const owner = await ownerApi();
   const response = await owner(`/api/review/${epic}/decisions`, {
-    round: 1, verdicts: [{ hr_item_id: row!.id, kind: 'defer', follow: 'none' }],
+    round: 1,
+    verdicts: [{ hr_item_id: row!.id, kind: 'defer', follow: 'none' }],
   });
   expect(response.status).toBe(400);
   expect((await response.text()).toLowerCase()).toContain('reload');
-  expect(sql().prepare('SELECT state FROM hr_items WHERE id=?').get(row!.id)).toEqual({ state: 'ready' });
-  expect(sql().prepare('SELECT count(*) AS n FROM review_decisions WHERE hr_item_id=?').get(row!.id))
-    .toEqual({ n: 0 });
+  expect(sql().prepare('SELECT state FROM hr_items WHERE id=?').get(row!.id)).toEqual({
+    state: 'ready',
+  });
+  expect(
+    sql().prepare('SELECT count(*) AS n FROM review_decisions WHERE hr_item_id=?').get(row!.id),
+  ).toEqual({ n: 0 });
 });
 
 it('DKT-549 gives two earlier bare deferrals one owner placement action, then closes without another packet', async () => {
   const { epic, runId } = await releaseFixture();
-  const review = expectOk(await h.call('declare_human_review', {
-    id: epic, run_id: runId, items: ['Try one device', 'Try another device'],
-  })).structured.human_review as { id: string }[];
-  expectOk(await h.call('set_checks', { id: epic, run_id: runId,
-    checks: [{ text: 'Integrated journey on disposable instance', state: 'pass',
-      evidence: 'Fixture journey passed.' }],
-  }));
-  expectOk(await h.call('submit_packet', { id: epic, run_id: runId,
-    estimate: '5 min', built_from_commit: 'a'.repeat(40),
-    how: ['Verify target: docket-dev http://127.0.0.1:7421 version test.'], checked: [],
-  }));
+  const review = expectOk(
+    await h.call('declare_human_review', {
+      id: epic,
+      run_id: runId,
+      items: ['Try one device', 'Try another device'],
+    }),
+  ).structured.human_review as { id: string }[];
+  expectOk(
+    await h.call('set_checks', {
+      id: epic,
+      run_id: runId,
+      checks: [
+        {
+          text: 'Integrated journey on disposable instance',
+          state: 'pass',
+          evidence: 'Fixture journey passed.',
+        },
+      ],
+    }),
+  );
+  expectOk(
+    await h.call('submit_packet', {
+      id: epic,
+      run_id: runId,
+      estimate: '5 min',
+      built_from_commit: 'a'.repeat(40),
+      how: ['Verify target: docket-dev http://127.0.0.1:7421 version test.'],
+      checked: [],
+    }),
+  );
   // Production's earlier decisions are fixture history here. No transfer or
   // passed review is fabricated by the migration.
-  const packet = sql().prepare('SELECT id FROM packets WHERE item_id = ?').get(epic) as { id: string };
+  const packet = sql().prepare('SELECT id FROM packets WHERE item_id = ?').get(epic) as {
+    id: string;
+  };
   const at = h.server.clock.now().toISOString();
   sql().prepare("UPDATE packets SET state='decided' WHERE id=?").run(packet.id);
   for (const [index, row] of review.entries()) {
-    sql().prepare('UPDATE hr_items SET state=?,last_decision=? WHERE id=?').run('deferred',
-      JSON.stringify({ kind: 'defer', round: 1, at, note: null, result_ref: null }), row.id);
-    sql().prepare(`INSERT INTO review_decisions
+    sql()
+      .prepare('UPDATE hr_items SET state=?,last_decision=? WHERE id=?')
+      .run(
+        'deferred',
+        JSON.stringify({ kind: 'defer', round: 1, at, note: null, result_ref: null }),
+        row.id,
+      );
+    sql()
+      .prepare(
+        `INSERT INTO review_decisions
       (id,packet_id,hr_item_id,kind,follow,decided_at,created_at,updated_at)
-      VALUES (?,?,?,?,?,?,?,?)`).run(`rd_old_${index}`, packet.id, row.id, 'defer', 'none', at, at, at);
+      VALUES (?,?,?,?,?,?,?,?)`,
+      )
+      .run(`rd_old_${index}`, packet.id, row.id, 'defer', 'none', at, at, at);
   }
   reconcile(epic);
   expect(state(epic).next_action).toMatch(/Owner: move the 2 deferred review items/);
   const ownerActions = async () => {
     const response = await h.server.request('/api/needs-you?scope=RCP');
-    const body = await response.json() as { owner_actions: { item_id?: string; kind: string }[] };
+    const body = (await response.json()) as { owner_actions: { item_id?: string; kind: string }[] };
     return body.owner_actions.filter((entry) => entry.item_id === epic);
   };
   expect(await ownerActions()).toMatchObject([{ kind: 'review' }]);
   const owner = await ownerApi();
   for (const [index, row] of review.entries()) {
-    const response = await owner(`/api/deferred/${row.id}/follow-up`, { move: {
-      reason: `Later device work ${index + 1}`, destination: { create_ticket: true },
-    } });
+    const response = await owner(`/api/deferred/${row.id}/follow-up`, {
+      move: {
+        reason: `Later device work ${index + 1}`,
+        destination: { create_ticket: true },
+      },
+    });
     expect(response.status).toBe(200);
     if (index === 0) expect(await ownerActions()).toMatchObject([{ kind: 'review' }]);
   }
   reconcile(epic);
   expect(storedStatus(epic)).toBe('done');
   expect(await ownerActions()).toEqual([]);
-  expect(sql().prepare('SELECT count(*) AS n FROM packets WHERE item_id=?').get(epic)).toEqual({ n: 1 });
+  expect(sql().prepare('SELECT count(*) AS n FROM packets WHERE item_id=?').get(epic)).toEqual({
+    n: 1,
+  });
 });
 
 it('DKT-549 re-reviews only approved items after more Build work, leaving moved items resolved', async () => {
   const { epic, ticket, runId } = await releaseFixture();
-  const review = expectOk(await h.call('declare_human_review', {
-    id: epic, run_id: runId, items: ['Try the journey', 'Check keyboard access'],
-  })).structured.human_review as { id: string }[];
-  expectOk(await h.call('set_checks', {
-    id: epic, run_id: runId,
-    checks: [{ text: 'Integrated journey on disposable instance', state: 'pass', evidence: 'Fixture journey passed.' }],
-  }));
-  expectOk(await h.call('submit_packet', {
-    id: epic, run_id: runId, estimate: '5 min', built_from_commit: 'a'.repeat(40),
-    how: ['Verify target: docket-dev http://127.0.0.1:7421 version test.'], checked: [],
-  }));
+  const review = expectOk(
+    await h.call('declare_human_review', {
+      id: epic,
+      run_id: runId,
+      items: ['Try the journey', 'Check keyboard access'],
+    }),
+  ).structured.human_review as { id: string }[];
+  expectOk(
+    await h.call('set_checks', {
+      id: epic,
+      run_id: runId,
+      checks: [
+        {
+          text: 'Integrated journey on disposable instance',
+          state: 'pass',
+          evidence: 'Fixture journey passed.',
+        },
+      ],
+    }),
+  );
+  expectOk(
+    await h.call('submit_packet', {
+      id: epic,
+      run_id: runId,
+      estimate: '5 min',
+      built_from_commit: 'a'.repeat(40),
+      how: ['Verify target: docket-dev http://127.0.0.1:7421 version test.'],
+      checked: [],
+    }),
+  );
   // A later Build correction makes the first acceptance stale, but a durable move stays decided.
   sql().prepare("UPDATE items SET status = 'progress' WHERE id = ?").run(ticket);
   const owner = await ownerApi();
@@ -307,21 +404,39 @@ it('DKT-549 re-reviews only approved items after more Build work, leaving moved 
     round: 1,
     verdicts: [
       { hr_item_id: review[0]!.id, kind: 'approve' },
-      { hr_item_id: review[1]!.id, kind: 'defer', move: { reason: 'Dedicated accessibility work', destination: { create_ticket: true } } },
+      {
+        hr_item_id: review[1]!.id,
+        kind: 'defer',
+        move: { reason: 'Dedicated accessibility work', destination: { create_ticket: true } },
+      },
     ],
   });
   expect(decision.status).toBe(200);
-  sql().prepare("UPDATE items SET status = 'done', closed_at = ? WHERE id = ?").run(
-    h.server.runtime.clock().toISOString(), ticket,
-  );
-  sql().prepare("UPDATE packets SET created_at = '2020-01-01T00:00:00.000Z' WHERE item_id = ? AND round = 1").run(epic);
+  sql()
+    .prepare("UPDATE items SET status = 'done', closed_at = ? WHERE id = ?")
+    .run(h.server.runtime.clock().toISOString(), ticket);
+  sql()
+    .prepare(
+      "UPDATE packets SET created_at = '2020-01-01T00:00:00.000Z' WHERE item_id = ? AND round = 1",
+    )
+    .run(epic);
   reconcile(epic);
   expect(storedStatus(epic)).not.toBe('done');
-  expectOk(await h.call('submit_packet', {
-    id: epic, run_id: runId, estimate: '5 min', built_from_commit: 'b'.repeat(40),
-    how: ['Verify target: docket-dev http://127.0.0.1:7421 version test.'], checked: [],
-  }));
-  const included = sql().prepare('SELECT hr_item_id FROM packet_items WHERE packet_id = (SELECT id FROM packets WHERE item_id = ? AND round = 2)').all(epic) as { hr_item_id: string }[];
+  expectOk(
+    await h.call('submit_packet', {
+      id: epic,
+      run_id: runId,
+      estimate: '5 min',
+      built_from_commit: 'b'.repeat(40),
+      how: ['Verify target: docket-dev http://127.0.0.1:7421 version test.'],
+      checked: [],
+    }),
+  );
+  const included = sql()
+    .prepare(
+      'SELECT hr_item_id FROM packet_items WHERE packet_id = (SELECT id FROM packets WHERE item_id = ? AND round = 2)',
+    )
+    .all(epic) as { hr_item_id: string }[];
   expect(included.map((row) => row.hr_item_id)).toEqual([review[0]!.id]);
 });
 
@@ -934,9 +1049,16 @@ it('does not resubmit moved review items after later Build completion', async ()
     (
       await owner(`/api/review/${epic}/decisions`, {
         round: 1,
-        verdicts: [{ hr_item_id: review[0]!.id, kind: 'defer', move: {
-          reason: 'Dedicated later work', destination: { create_ticket: true },
-        } }],
+        verdicts: [
+          {
+            hr_item_id: review[0]!.id,
+            kind: 'defer',
+            move: {
+              reason: 'Dedicated later work',
+              destination: { create_ticket: true },
+            },
+          },
+        ],
       })
     ).status,
   ).toBe(200);
@@ -1376,10 +1498,18 @@ it('crosses Review history, packet, Build and concurrent hold states without los
                           packetAt,
                           packetAt,
                         );
-                      sql().prepare('UPDATE hr_items SET last_decision = ? WHERE id = ?').run(
-                        JSON.stringify({ kind: packet === 'approved' ? 'approve' : 'defer',
-                          note: null, round: 1, at: packetAt, result_ref: null }), hr,
-                      );
+                      sql()
+                        .prepare('UPDATE hr_items SET last_decision = ? WHERE id = ?')
+                        .run(
+                          JSON.stringify({
+                            kind: packet === 'approved' ? 'approve' : 'defer',
+                            note: null,
+                            round: 1,
+                            at: packetAt,
+                            result_ref: null,
+                          }),
+                          hr,
+                        );
                     }
                   }
                   if (gap)

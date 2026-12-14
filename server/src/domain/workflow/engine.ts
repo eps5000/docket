@@ -266,10 +266,16 @@ export function evaluate(
   }
   let specificReleaseAction = false;
   let unplaced: { id: string; text: string }[] | undefined;
-  const unplacedReviewCount = () => opts.snapshot?.unplaced_review_count ?? (unplaced ??= db.sqlite.prepare(`SELECT h.id, h.text FROM hr_items h
+  const unplacedReviewCount = () =>
+    opts.snapshot?.unplaced_review_count ??
+    (unplaced ??= db.sqlite
+      .prepare(
+        `SELECT h.id, h.text FROM hr_items h
         WHERE h.item_id = ? AND h.state = 'deferred' AND h.follow_up_item_id IS NULL
           AND NOT EXISTS (SELECT 1 FROM review_item_transfers t WHERE t.source_hr_item_id = h.id)
-        ORDER BY h.position, h.id`).all(itemId) as { id: string; text: string }[]).length;
+        ORDER BY h.position, h.id`,
+      )
+      .all(itemId) as { id: string; text: string }[]).length;
   // Both Release and an out-of-date open round use this ordered hold list.
   // A packet may be replaced only after none of these producer actions remain.
   let releaseHoldAction: string | null | undefined;
@@ -342,8 +348,14 @@ export function evaluate(
     state.next_owner = 'producer';
     const holdAction = firstReleaseHoldAction();
     if (holdAction) state.next_action = holdAction;
-    else if (item.status !== 'done' && facts.checkpoint_named && facts.all_build_tickets_done &&
-      !facts.release_packet_sent && facts.release_review_checklist_complete && unplacedReviewCount() > 0) {
+    else if (
+      item.status !== 'done' &&
+      facts.checkpoint_named &&
+      facts.all_build_tickets_done &&
+      !facts.release_packet_sent &&
+      facts.release_review_checklist_complete &&
+      unplacedReviewCount() > 0
+    ) {
       state.next_owner = 'owner';
       const count = unplacedReviewCount();
       state.next_action = `Owner: move the ${count} deferred review ${count === 1 ? 'item' : 'items'} on ${itemId} to named later work with a reason; nothing was verified here.`;
@@ -363,9 +375,15 @@ export function evaluate(
       state.next_action = `Producer: record a passed review-environment or disposable-instance check with evidence after the last Build ticket for ${itemId}.`;
     specificReleaseAction = state.next_action !== defaultAction;
   }
-  if (item.type !== 'Epic' && item.status !== 'done' && state.substatus === 'checkpoint' &&
-      !facts.open_current_packet && facts.reached_review_env && facts.agent_checks_evidenced &&
-      unplacedReviewCount() > 0) {
+  if (
+    item.type !== 'Epic' &&
+    item.status !== 'done' &&
+    state.substatus === 'checkpoint' &&
+    !facts.open_current_packet &&
+    facts.reached_review_env &&
+    facts.agent_checks_evidenced &&
+    unplacedReviewCount() > 0
+  ) {
     state.next_owner = 'owner';
     const count = unplacedReviewCount();
     state.next_action = `Owner: move the ${count} deferred review ${count === 1 ? 'item' : 'items'} on ${itemId} to named later work with a reason; nothing was verified here.`;

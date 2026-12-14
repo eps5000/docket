@@ -138,7 +138,9 @@ export function reviewedBugClosedSincePacket(
   return (
     epicStatus !== 'done' &&
     !!packet &&
-    !!db.sqlite.prepare("SELECT 1 FROM hr_items WHERE item_id = ? AND state != 'deferred' LIMIT 1").get(epicId) &&
+    !!db.sqlite
+      .prepare("SELECT 1 FROM hr_items WHERE item_id = ? AND state != 'deferred' LIMIT 1")
+      .get(epicId) &&
     (lastBuildClose(db, epicId) ?? '') > packet.created_at
   );
 }
@@ -213,8 +215,12 @@ export function resultText(
 /** A decision as the packet screen shows it. */
 function verdictView(db: Db, d: DecisionRow, buildFindingIds: ReadonlySet<string>) {
   const keep = keepOf(db, d);
-  const move = db.sqlite.prepare(`SELECT destination_item_id, destination_hr_item_id, reason
-    FROM review_item_transfers WHERE source_hr_item_id = ?`).get(d.hr_item_id) as
+  const move = db.sqlite
+    .prepare(
+      `SELECT destination_item_id, destination_hr_item_id, reason
+    FROM review_item_transfers WHERE source_hr_item_id = ?`,
+    )
+    .get(d.hr_item_id) as
     { destination_item_id: string; destination_hr_item_id: string; reason: string } | undefined;
   return {
     kind: d.kind,
@@ -223,10 +229,18 @@ function verdictView(db: Db, d: DecisionRow, buildFindingIds: ReadonlySet<string
     follow: d.follow,
     keep,
     decision_id: keep === 'epic' || keep === 'project' ? d.result_ref : null,
-    result_ref: move ? `→ moved to ${move.destination_item_id}`
+    result_ref: move
+      ? `→ moved to ${move.destination_item_id}`
       : resultText(d, keep, !!d.result_ref && buildFindingIds.has(d.result_ref)),
-    ...(move ? { moved_to: { item_id: move.destination_item_id,
-      hr_item_id: move.destination_hr_item_id, reason: move.reason } } : {}),
+    ...(move
+      ? {
+          moved_to: {
+            item_id: move.destination_item_id,
+            hr_item_id: move.destination_hr_item_id,
+            reason: move.reason,
+          },
+        }
+      : {}),
     decided_at: d.decided_at,
   };
 }
@@ -565,9 +579,7 @@ export function createPacketsService(deps: ServiceDeps): PacketsService {
         builtInRelease &&
         reviewedBugClosedSincePacket(w.db, item.id, latestPacketOf(w.db, item.id), item.status);
       const eligible = all.filter(
-        (h) =>
-          h.state === 'declared' ||
-          (reReview && h.state === 'approved'),
+        (h) => h.state === 'declared' || (reReview && h.state === 'approved'),
       );
       if (eligible.length === 0) {
         const next =

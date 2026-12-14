@@ -82,8 +82,13 @@ export function HumanReviewSection({ kind, data }: { kind: ItemKind; data: ItemD
       }
     >
       {hrs.map((h) => (
-        <HumanReviewRow key={h.id} itemId={item.id} project={item.project}
-          hr={h} onChanged={refresh} />
+        <HumanReviewRow
+          key={h.id}
+          itemId={item.id}
+          project={item.project}
+          hr={h}
+          onChanged={refresh}
+        />
       ))}
       {note && <div className="src">{note}</div>}
       {open && (
@@ -216,47 +221,117 @@ function HumanReviewRow({
           </div>
         )}
         {hr.moved_to ? (
-          <div className="lastdec">Not verified here · moved to{' '}
-            <Link to={paths.item(hr.moved_to.item_id)} className="mono">{hr.moved_to.item_id}</Link>
-            {' '}· {hr.moved_to.reason}</div>
-        ) : hr.follow_up_item_id && (
           <div className="lastdec">
-            → later work{' '}
-            <Link to={paths.item(hr.follow_up_item_id)} className="mono">
-              {hr.follow_up_item_id}
-            </Link>
+            Not verified here · moved to{' '}
+            <Link to={paths.item(hr.moved_to.item_id)} className="mono">
+              {hr.moved_to.item_id}
+            </Link>{' '}
+            · {hr.moved_to.reason}
           </div>
-        )}
-        {hr.moved_from?.map((source) => <div className="lastdec" key={source.hr_item_id}>
-          From <Link to={paths.item(source.item_id)} className="mono">{source.item_id}</Link>
-          {' '}· {source.reason}
-        </div>)}
-        {hr.state === 'deferred' && (hr.moved_to || !hr.follow_up_item_id) && <>
-          {!hr.moved_to && <div className="src">Needs a home · deferred earlier without later work</div>}
-          {hr.move_proposal && !hr.moved_to && <div className="src">
-            {hr.move_proposal.proposed_by} proposes {hr.move_proposal.destination_item_id}: {hr.move_proposal.reason}. You can confirm or change it.
-          </div>}
-          {!moving ? <Button size="sm" onClick={() => {
-            setMoveDraft(hr.move_proposal ? { ...EMPTY_DRAFT, moveReason: hr.move_proposal.reason,
-              destinationMode: 'existing', destinationId: hr.move_proposal.destination_item_id } : { ...EMPTY_DRAFT });
-            setMoving(true);
-          }}>
-            {hr.moved_to ? 'Choose a new home' : 'Move to later work'}</Button> : <>
-            <MoveForm draft={moveDraft} onChange={(patch) => setMoveDraft((before) => ({ ...before, ...patch }))}
-              project={project} sourceId={itemId} prefix={`place-${hr.id}`} />
-            <div className="row" style={{ marginTop: 8 }}>
-              <Button size="sm" variant="primary" disabled={busy || !moveReady(moveDraft)}
-                onClick={() => void run(() => apiClient['deferred.followUp']({
-                  params: { hrId: hr.id }, body: { move: { reason: moveDraft.moveReason.trim(),
-                    destination: moveDraft.destinationMode === 'create'
-                      ? { create_ticket: true }
-                      : { item_id: moveDraft.destinationId.trim().toUpperCase(),
-                          ...(moveDraft.coveredByHrId ? { covered_by_hr_item_id: moveDraft.coveredByHrId } : {}) } } },
-                }), hr.moved_to ? 'Review work rehomed.' : 'Moved to named later work.')}>Confirm move</Button>
-              <Button size="sm" variant="ghost" onClick={() => { setMoving(false); setMoveDraft({ ...EMPTY_DRAFT }); }}>Cancel</Button>
+        ) : (
+          hr.follow_up_item_id && (
+            <div className="lastdec">
+              → later work{' '}
+              <Link to={paths.item(hr.follow_up_item_id)} className="mono">
+                {hr.follow_up_item_id}
+              </Link>
             </div>
-          </>}
-        </>}
+          )
+        )}
+        {hr.moved_from?.map((source) => (
+          <div className="lastdec" key={source.hr_item_id}>
+            From{' '}
+            <Link to={paths.item(source.item_id)} className="mono">
+              {source.item_id}
+            </Link>{' '}
+            · {source.reason}
+          </div>
+        ))}
+        {hr.state === 'deferred' && (hr.moved_to || !hr.follow_up_item_id) && (
+          <>
+            {!hr.moved_to && (
+              <div className="src">Needs a home · deferred earlier without later work</div>
+            )}
+            {hr.move_proposal && !hr.moved_to && (
+              <div className="src">
+                {hr.move_proposal.proposed_by} proposes {hr.move_proposal.destination_item_id}:{' '}
+                {hr.move_proposal.reason}. You can confirm or change it.
+              </div>
+            )}
+            {!moving ? (
+              <Button
+                size="sm"
+                onClick={() => {
+                  setMoveDraft(
+                    hr.move_proposal
+                      ? {
+                          ...EMPTY_DRAFT,
+                          moveReason: hr.move_proposal.reason,
+                          destinationMode: 'existing',
+                          destinationId: hr.move_proposal.destination_item_id,
+                        }
+                      : { ...EMPTY_DRAFT },
+                  );
+                  setMoving(true);
+                }}
+              >
+                {hr.moved_to ? 'Choose a new home' : 'Move to later work'}
+              </Button>
+            ) : (
+              <>
+                <MoveForm
+                  draft={moveDraft}
+                  onChange={(patch) => setMoveDraft((before) => ({ ...before, ...patch }))}
+                  project={project}
+                  sourceId={itemId}
+                  prefix={`place-${hr.id}`}
+                />
+                <div className="row" style={{ marginTop: 8 }}>
+                  <Button
+                    size="sm"
+                    variant="primary"
+                    disabled={busy || !moveReady(moveDraft)}
+                    onClick={() =>
+                      void run(
+                        () =>
+                          apiClient['deferred.followUp']({
+                            params: { hrId: hr.id },
+                            body: {
+                              move: {
+                                reason: moveDraft.moveReason.trim(),
+                                destination:
+                                  moveDraft.destinationMode === 'create'
+                                    ? { create_ticket: true }
+                                    : {
+                                        item_id: moveDraft.destinationId.trim().toUpperCase(),
+                                        ...(moveDraft.coveredByHrId
+                                          ? { covered_by_hr_item_id: moveDraft.coveredByHrId }
+                                          : {}),
+                                      },
+                              },
+                            },
+                          }),
+                        hr.moved_to ? 'Review work rehomed.' : 'Moved to named later work.',
+                      )
+                    }
+                  >
+                    Confirm move
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => {
+                      setMoving(false);
+                      setMoveDraft({ ...EMPTY_DRAFT });
+                    }}
+                  >
+                    Cancel
+                  </Button>
+                </div>
+              </>
+            )}
+          </>
+        )}
       </div>
       <div className="hractions">
         {hr.state === 'ready' ? (

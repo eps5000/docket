@@ -1693,8 +1693,14 @@ export function deferredOf(s: Scoped, includeExternalCounts = false): DeferredIn
           ? { id: h.follow_up_item_id, status: h.follow_status }
           : null,
       ...(h.destination_item_id && h.destination_hr_item_id && h.move_reason
-        ? { moved_to: { item_id: h.destination_item_id,
-          hr_item_id: h.destination_hr_item_id, reason: h.move_reason } } : {}),
+        ? {
+            moved_to: {
+              item_id: h.destination_item_id,
+              hr_item_id: h.destination_hr_item_id,
+              reason: h.move_reason,
+            },
+          }
+        : {}),
     });
   }
   out.sort(

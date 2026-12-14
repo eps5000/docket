@@ -575,10 +575,24 @@ export function LiveItem({
       <div style={{ fontWeight: 600 }}>
         {n + 1}. <LinkText text={item.text} />
       </div>
-      <VerdictGroup n={n} value={draft.kind} canMove={item.kind !== 'release_accept'}
-        onChange={(kind) => setDraft({ kind, note: '', moveReason: '', destinationMode: 'create',
-          destinationId: '', coveredByHrId: '' })} />
-      {item.kind === 'release_accept' && <div className="src">This review must pass before this release can finish.</div>}
+      <VerdictGroup
+        n={n}
+        value={draft.kind}
+        canMove={item.kind !== 'release_accept'}
+        onChange={(kind) =>
+          setDraft({
+            kind,
+            note: '',
+            moveReason: '',
+            destinationMode: 'create',
+            destinationId: '',
+            coveredByHrId: '',
+          })
+        }
+      />
+      {item.kind === 'release_accept' && (
+        <div className="src">This review must pass before this release can finish.</div>
+      )}
       {draft.kind === 'approve' && (
         <div className="verdict-more" data-approve-note="">
           <label className="f" htmlFor={noteId}>
@@ -662,8 +676,13 @@ export function LiveItem({
         </div>
       )}
       {draft.kind === 'defer' && (
-        <MoveForm draft={draft} onChange={setDraft} project={projectKey}
-          sourceId={scope.item} prefix={`move-${item.hr_item_id}`} />
+        <MoveForm
+          draft={draft}
+          onChange={setDraft}
+          project={projectKey}
+          sourceId={scope.item}
+          prefix={`move-${item.hr_item_id}`}
+        />
       )}
     </div>
   );
@@ -678,8 +697,7 @@ const PAST: Record<VerdictKind, { kind: ProvenanceKind; label: string }> = {
 /** A decided (or withdrawn) round: each item's decision in its own style (FR-054). */
 export function PastItem({ n, item, itemId }: { n: number; item: PacketItem; itemId: string }) {
   const d = item.decision;
-  const ref =
-    d?.result_ref ?? (d?.kind === 'defer' ? '→ needs a home for later work' : null);
+  const ref = d?.result_ref ?? (d?.kind === 'defer' ? '→ needs a home for later work' : null);
   const refId = ref ? /([A-Z]{2,5}-\d+)$/.exec(ref)?.[1] : undefined;
   return (
     <div className="hritem" data-hr={item.hr_item_id} data-decision={d?.kind ?? 'none'}>
@@ -688,8 +706,10 @@ export function PastItem({ n, item, itemId }: { n: number; item: PacketItem; ite
       </div>
       {d ? (
         <div className="row wrap" style={{ marginTop: 6 }}>
-          <Provenance kind={PAST[d.kind].kind}
-            label={d.moved_to ? 'Not verified here' : PAST[d.kind].label} />
+          <Provenance
+            kind={PAST[d.kind].kind}
+            label={d.moved_to ? 'Not verified here' : PAST[d.kind].label}
+          />
           {d.moved_to && <span className="src">Reason: {d.moved_to.reason}</span>}
           {d.note && (
             <span data-note="">

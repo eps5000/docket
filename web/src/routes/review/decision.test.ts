@@ -21,8 +21,12 @@ const d = (kinds: (string | undefined)[], extra: Partial<typeof EMPTY_DRAFT> = {
   Object.fromEntries(
     kinds.map((k, i) => [
       items[i]!.hr_item_id,
-      { ...EMPTY_DRAFT, ...extra, ...(k ? { kind: k as 'approve' } : {}),
-        ...(k === 'defer' ? { moveReason: 'Dedicated later pass' } : {}) },
+      {
+        ...EMPTY_DRAFT,
+        ...extra,
+        ...(k ? { kind: k as 'approve' } : {}),
+        ...(k === 'defer' ? { moveReason: 'Dedicated later pass' } : {}),
+      },
     ]),
   );
 
@@ -107,11 +111,20 @@ describe('verdicts sent to the API', () => {
   it('shapes each verdict for its kind', () => {
     const drafts: Drafts = {
       hr_a: { ...EMPTY_DRAFT, kind: 'changes', note: ' Too small ', into: 'bug' },
-      hr_b: { ...EMPTY_DRAFT, kind: 'defer', moveReason: 'Dedicated pass', destinationMode: 'create' },
+      hr_b: {
+        ...EMPTY_DRAFT,
+        kind: 'defer',
+        moveReason: 'Dedicated pass',
+        destinationMode: 'create',
+      },
     };
     expect(verdictsOf(items, drafts)).toEqual([
       { hr_item_id: 'hr_a', kind: 'changes', note: 'Too small', into: 'bug' },
-      { hr_item_id: 'hr_b', kind: 'defer', move: { reason: 'Dedicated pass', destination: { create_ticket: true } } },
+      {
+        hr_item_id: 'hr_b',
+        kind: 'defer',
+        move: { reason: 'Dedicated pass', destination: { create_ticket: true } },
+      },
     ]);
     expect(verdictsOf(items, d(['approve', 'approve']))).toEqual([
       { hr_item_id: 'hr_a', kind: 'approve' },

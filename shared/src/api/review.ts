@@ -45,7 +45,9 @@ export const reviewVerdictSchema = z.object({
   decision_id: z.string().nullable(),
   /** "→ bug RCP-30", "→ test ticket RCP-29", "→ checklist item", "→ decision for the epic". */
   result_ref: z.string().nullable(),
-  moved_to: z.object({ item_id: z.string(), hr_item_id: z.string(), reason: z.string() }).optional(),
+  moved_to: z
+    .object({ item_id: z.string(), hr_item_id: z.string(), reason: z.string() })
+    .optional(),
   decided_at: z.string(),
 });
 
@@ -199,7 +201,11 @@ export const verdictInputSchema = z
     if (v.move !== undefined && v.kind !== 'defer')
       ctx.addIssue({ code: 'custom', path: ['move'], message: 'Only for Move to later work.' });
     if (v.kind === 'defer' && !v.move)
-      ctx.addIssue({ code: 'custom', path: ['move'], message: 'Reload this page to move the review to named later work.' });
+      ctx.addIssue({
+        code: 'custom',
+        path: ['move'],
+        message: 'Reload this page to move the review to named later work.',
+      });
     if (v.keep !== undefined && (v.kind !== 'approve' || v.note === undefined))
       ctx.addIssue({ code: 'custom', path: ['keep'], message: 'Only for approve with a note.' });
   });

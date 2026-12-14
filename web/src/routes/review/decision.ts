@@ -20,8 +20,16 @@ export interface Draft {
   keep: ReviewKeep;
 }
 
-export const EMPTY_DRAFT: Draft = { note: '', into: 'checklist', follow: 'ticket',
-  moveReason: '', destinationMode: 'create', destinationId: '', coveredByHrId: '', keep: 'item' };
+export const EMPTY_DRAFT: Draft = {
+  note: '',
+  into: 'checklist',
+  follow: 'ticket',
+  moveReason: '',
+  destinationMode: 'create',
+  destinationId: '',
+  coveredByHrId: '',
+  keep: 'item',
+};
 
 export type Drafts = Record<string, Draft>;
 
@@ -33,12 +41,17 @@ export function tally(items: readonly { hr_item_id: string }[], drafts: Drafts) 
   return {
     decided: kinds.filter(Boolean).length,
     total: items.length,
-    complete: items.length > 0 && items.every((item) => {
-      const draft = drafts[item.hr_item_id];
-      return !!draft?.kind && (draft.kind !== 'defer' ||
-        (!!draft.moveReason.trim() &&
-          (draft.destinationMode === 'create' || !!draft.destinationId.trim())));
-    }),
+    complete:
+      items.length > 0 &&
+      items.every((item) => {
+        const draft = drafts[item.hr_item_id];
+        return (
+          !!draft?.kind &&
+          (draft.kind !== 'defer' ||
+            (!!draft.moveReason.trim() &&
+              (draft.destinationMode === 'create' || !!draft.destinationId.trim())))
+        );
+      }),
     changes: kinds.filter((k) => k === 'changes').length,
     deferred: kinds.filter((k) => k === 'defer').length,
   };
@@ -54,8 +67,7 @@ export function submitLabel(
   if (!t.complete) return 'Decide every item first';
   if (t.changes > 0) return `Send back to ${agent}`;
   if (releaseEngine) return t.deferred > 0 ? 'Record review and moved work' : 'Accept review';
-  if (codePacket)
-    return t.deferred > 0 ? `Record review (${t.deferred} moved)` : 'Approve review';
+  if (codePacket) return t.deferred > 0 ? `Record review (${t.deferred} moved)` : 'Approve review';
   if (t.deferred > 0) return `Close ticket (${t.deferred} moved)`;
   return 'Approve and close ticket';
 }
@@ -112,10 +124,16 @@ export function verdictsOf(items: readonly { hr_item_id: string }[], drafts: Dra
       return {
         hr_item_id: i.hr_item_id,
         kind: 'defer' as const,
-        move: { reason: d.moveReason.trim(), destination: d.destinationMode === 'create'
-          ? { create_ticket: true as const }
-          : { item_id: d.destinationId.trim().toUpperCase(),
-              ...(d.coveredByHrId ? { covered_by_hr_item_id: d.coveredByHrId } : {}) } },
+        move: {
+          reason: d.moveReason.trim(),
+          destination:
+            d.destinationMode === 'create'
+              ? { create_ticket: true as const }
+              : {
+                  item_id: d.destinationId.trim().toUpperCase(),
+                  ...(d.coveredByHrId ? { covered_by_hr_item_id: d.coveredByHrId } : {}),
+                },
+        },
       };
     }
     // A note for later (owner decision 35); `keep` only travels with a note.
