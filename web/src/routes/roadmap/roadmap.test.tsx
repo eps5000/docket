@@ -53,6 +53,8 @@ interface Epic {
   paused: boolean;
   held: boolean;
   unknown: RoadmapRow['unknown'];
+  headline?: RoadmapRow['headline'];
+  stalled?: string;
 }
 
 interface State {
@@ -147,6 +149,8 @@ function row(id: string): RoadmapRow {
     paused: e.paused || state.pausedProjects.includes(projectOf(id)),
     held: e.held,
     unknown: e.unknown,
+    headline: e.headline,
+    stalled: e.stalled,
   };
 }
 
@@ -403,6 +407,40 @@ async function loaded(ids: string[]) {
 }
 
 describe('Roadmap read (A1, P1, P4)', () => {
+  it.each([
+    ['needs_you', 'Needs you'],
+    ['stuck', 'Stuck'],
+    ['waiting', 'Waiting'],
+    ['agents_on_it', 'Agents on it'],
+    ['not_started', 'Not started'],
+    ['done', 'Done'],
+  ] as const)(
+    'uses both server headlines for %s and drops repeated row status',
+    async (verdict, word) => {
+      for (const [index, label] of ['Harbor', 'Cedar'].entries()) {
+        state.epics['GF-1']!.headline = {
+          verdict,
+          verdict_word: word,
+          text: `${label} decision ${index + 2} belongs to GF-1.`,
+          at_epic: 'DKT-1',
+        };
+        state.epics['GF-1']!.stalled = 'Stalled: old duplicate status';
+        renderAt('/roadmap?project=all');
+        await loaded(['DKT-1', 'GF-1', 'DKT-2', 'GF-2']);
+        const target = rowEl('GF-1');
+        expect(target.querySelector('[data-epic-headline][data-size="row"]')).not.toBeNull();
+        expect(target.querySelector('.epic-headline-verdict')?.textContent).toBe(word);
+        expect(target.querySelector('[data-epic-sentence]')?.textContent).toBe(
+          `${label} decision ${index + 2} belongs to GF-1.`,
+        );
+        expect(target.textContent).not.toContain('Build · queued · implementer next');
+        expect(target.textContent).not.toContain('Waits on:');
+        expect(target.querySelector('[data-roadmap-stalled]')).toBeNull();
+        cleanup();
+      }
+    },
+  );
+
   it('global-read: four ranked rows at global ranks 1–4, two candidates, row facts and the next suggestion', async () => {
     renderAt('/roadmap?project=all');
     await loaded(['DKT-1', 'GF-1', 'DKT-2', 'GF-2']);
