@@ -81,14 +81,23 @@ test('a stalled chain is visible on the epic page in both themes', async ({ page
     const response = await route.fetch();
     const body = await response.json();
     body.rollup = { ...body.rollup, stalled: message };
+    body.headline = {
+      ...body.headline,
+      state: 'waits',
+      verdict: 'stuck',
+      verdict_word: 'Stuck',
+      text: message,
+      detail: '',
+    };
     await route.fulfill({ response, json: body });
   });
 
   for (const theme of ['light', 'dark'] as const) {
     await setTheme(page, theme);
     await page.goto('/items/STR-6');
-    await expect(page.locator('[data-epic-stalled]')).toHaveText(message);
-    await expectStalledFlagFits(page, page.locator('[data-epic-stalled]'));
+    const headline = page.locator('[data-section="epic-header"] [data-epic-sentence]');
+    await expect(headline).toHaveText(message);
+    await expectStalledFlagFits(page, headline);
     await expectAxeClean(page, `stalled epic page ${theme}`, { themes: [theme] });
   }
 });

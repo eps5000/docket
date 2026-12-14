@@ -32,8 +32,8 @@ test('shows workflow state across item, planning, Work, Needs You and maps', asy
   await expectAxeClean(page, 'workflow item');
 
   await page.goto('/items/RCP-1');
-  const epicHeader = page.locator('[data-section="header"]');
-  await expect(epicHeader).toContainText('Build tickets are unfinished');
+  const epicHeader = page.locator('[data-section="epic-header"]');
+  await expect(epicHeader.locator('[data-epic-sentence]')).not.toBeEmpty();
   for (const fact of FACT_NAMES) await expect(epicHeader).not.toContainText(fact);
   await expect(page.getByRole('tab', { name: /^Map/ })).toHaveAttribute('aria-selected', 'true');
   await capture(page, 'epic-map');

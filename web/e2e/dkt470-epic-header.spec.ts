@@ -1,5 +1,7 @@
-import { expect, test, unlock, useSeededContainer } from './fixtures';
+import { expect, expectAxeClean, setTheme, test, unlock, useSeededContainer } from './fixtures';
 import type { EpicHeadline } from '@docket/shared';
+import { EPIC_HEADLINE_WORDS } from '../../server/src/domain/headline-words';
+import { askForm } from './fixtures/mcp';
 
 useSeededContainer();
 
@@ -49,4 +51,187 @@ test('an epic shows the server headline and its action in place of repeated stat
   await page.reload();
   await expect(header.locator('[data-epic-headline]')).toContainText(current.text);
   await expect(header).not.toContainText('northern launch');
+});
+
+test('answering a question changes the same epic headline without a reload', async ({
+  agent,
+  ownerPage: page,
+}) => {
+  const asked = await agent.call('ask_owner', {
+    id: 'STR-6',
+    ...askForm('Should the harbor export start before the inventory check?'),
+    gap: {
+      kind: 'non_action',
+      category: 'product_behavior',
+      choice: 'Harbor export order',
+      boundary: 'Owner decides which work starts first',
+    },
+  });
+  expect(asked.isError, asked.text).toBe(false);
+  await page.route('**/api/items/STR-6*', async (route) => {
+    const response = await route.fetch();
+    const body = await response.json();
+    const answered = !!(body.item.open_question?.answer ?? body.latest_answer?.answer);
+    body.headline = {
+      state: answered ? 'building' : 'planq',
+      verdict: answered ? 'agents_on_it' : 'needs_you',
+      verdict_word: answered ? 'Agents on it' : 'Needs you',
+      text: answered
+        ? 'The harbor export plan can move forward.'
+        : 'The harbor export needs your answer.',
+      detail: answered ? 'An agent has the next step.' : 'Choose the order for two work streams.',
+      ...(answered ? {} : { action: { label: 'Answer', href: '/items/STR-6', primary: true } }),
+      owner_rows: [],
+      counts: { later: 0, problems: 0, waiting_epics: 0 },
+    };
+    await route.fulfill({ response, json: body });
+  });
+  await page.goto('/items/STR-6?tab=details');
+  const headline = page.locator('[data-section="epic-header"] [data-epic-headline]');
+  await expect(headline).toContainText('The harbor export needs your answer.');
+  const loadedAt = await page.evaluate(() => performance.timeOrigin);
+  await headline.getByRole('button', { name: 'Answer' }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toContainText('Should the harbor export start before the inventory check?');
+  await dialog.getByRole('button', { name: 'Send answer' }).click();
+  await expect(headline).toContainText('The harbor export plan can move forward.');
+  await expect(headline.getByRole('button', { name: 'Answer' })).toHaveCount(0);
+  await expect(headline).toBeFocused();
+  expect(await page.evaluate(() => performance.timeOrigin)).toBe(loadedAt);
+  await expect(page.locator('[data-section="your-answers"]')).toBeVisible();
+});
+
+test('every server state fits the epic page in both themes with two independent records', async ({
+  page,
+}) => {
+  test.setTimeout(600_000);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await unlock(page.context());
+  const records = [
+    { title: 'Harbor export', done: 2, total: 7, date: 'Jan 19', target: 'STR-19' },
+    { title: 'Hill inventory', done: 4, total: 9, date: 'Feb 23', target: 'STR-28' },
+  ] as const;
+  let current: EpicHeadline;
+  let record: (typeof records)[number];
+  await page.route('**/api/items/STR-6*', async (route) => {
+    const response = await route.fetch();
+    const body = await response.json();
+    body.item.title = record.title;
+    body.headline = current;
+    await route.fulfill({ response, json: body });
+  });
+
+  for (const [state, words] of Object.entries(EPIC_HEADLINE_WORDS)) {
+    for (const [index, theme] of (['light', 'dark'] as const).entries()) {
+      record = records[index]!;
+      current = {
+        state: state as EpicHeadline['state'],
+        verdict: words.verdict,
+        verdict_word: words.verdict_word,
+        text: `${record.title}: ${record.done} of ${record.total} tickets reached ${state}.`,
+        detail: `Checked ${record.date} for ${record.target}.`,
+        ...('action' in words
+          ? {
+              action: {
+                label: words.action.replaceAll(/GF-\d+/g, record.target),
+                href: `/items/${record.target}`,
+                primary: true,
+              },
+            }
+          : {}),
+        owner_rows: [],
+        counts: { later: 0, problems: 0, waiting_epics: 0 },
+      };
+      await setTheme(page, theme);
+      await page.goto('/items/STR-6');
+      const header = page.locator('[data-section="epic-header"]');
+      await expect(header.locator('[data-epic-sentence]')).toHaveText(current.text);
+      await expect(header).toContainText(record.title);
+      await expect(header).toContainText(current.detail!);
+      const size = await header.evaluate((element) => ({
+        height: element.getBoundingClientRect().height,
+        words: (element.textContent ?? '').trim().split(/\s+/).length,
+        overflow: element.scrollWidth - element.clientWidth,
+      }));
+      expect(size.height, `${state} ${theme} height`).toBeLessThanOrEqual(225);
+      expect(size.words, `${state} ${theme} words`).toBeLessThanOrEqual(60);
+      expect(size.overflow, `${state} ${theme} overflow`).toBeLessThanOrEqual(0);
+      await expectAxeClean(page, `${state} epic ${theme}`, {
+        include: '[data-section="epic-header"]',
+        themes: [theme],
+      });
+    }
+  }
+});
+
+test('three owner rows keep the epic tabs in view in both themes', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await unlock(page.context());
+  await page.route('**/api/items/STR-6*', async (route) => {
+    const response = await route.fetch();
+    const body = await response.json();
+    body.item.title = 'Ridge inventory';
+    body.headline = {
+      state: 'many',
+      verdict: 'needs_you',
+      verdict_word: 'Needs you',
+      text: '3 ridge tasks need your answer.',
+      detail: '',
+      action: { label: 'Open task', href: '/items/STR-21', primary: true },
+      owner_rows: [21, 22, 23, 24].map((number) => ({
+        target: `STR-${number}`,
+        text: `Check inventory batch ${number} before transfer.`,
+        action: { label: 'Answer', href: `/items/STR-${number}` },
+        tickets: 1,
+      })),
+      counts: { later: 2, problems: 1, waiting_epics: 0 },
+    };
+    await route.fulfill({ response, json: body });
+  });
+  for (const theme of ['light', 'dark'] as const) {
+    await setTheme(page, theme);
+    await page.goto('/items/STR-6');
+    const header = page.locator('[data-section="epic-header"]');
+    await expect(header.locator('[data-testid="epic-owner-row"]')).toHaveCount(3);
+    await expect(header.getByRole('link', { name: 'Open task' })).toHaveCount(0);
+    expect((await header.boundingBox())!.height).toBeLessThanOrEqual(350);
+    const tabs = await page.getByRole('tablist', { name: 'Epic views' }).boundingBox();
+    expect(tabs!.y + tabs!.height).toBeLessThanOrEqual(900);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+      1440,
+    );
+    await expectAxeClean(page, `three owner rows ${theme}`, { themes: [theme] });
+    await header.getByRole('button', { name: 'Show all' }).click();
+    await expect(header.locator('[data-testid="epic-owner-row"]')).toHaveCount(4);
+  }
+});
+
+test('the epic title and priority change in the header with Undo', async ({ ownerPage: page }) => {
+  await page.goto('/items/STR-6');
+  const header = page.locator('[data-section="epic-header"]');
+  await expect(header.getByRole('button', { name: 'Edit title' })).toBeVisible();
+  const originalTitle = await header.getByRole('heading', { level: 1 }).textContent();
+  const priority = header.getByRole('combobox', { name: 'Priority' });
+  const originalPriority = await priority.inputValue();
+  const nextPriority = originalPriority === '1' ? '2' : '1';
+
+  await header.getByRole('button', { name: 'Edit title' }).click();
+  await header.getByRole('textbox', { name: 'Edit title' }).fill('Ridge transfer plan');
+  await header.getByRole('textbox', { name: 'Edit title' }).press('Enter');
+  await expect(header.getByRole('heading', { name: 'Ridge transfer plan' })).toBeVisible();
+  await page
+    .locator('.toast')
+    .filter({ hasText: 'Saved. Agents see it' })
+    .getByRole('button', { name: 'Undo' })
+    .click();
+  await expect(header.getByRole('heading', { name: originalTitle! })).toBeVisible();
+
+  await priority.selectOption(nextPriority);
+  await expect(priority).toHaveValue(nextPriority);
+  await page
+    .locator('.toast')
+    .filter({ hasText: `Priority set to P${nextPriority}` })
+    .getByRole('button', { name: 'Undo' })
+    .click();
+  await expect(priority).toHaveValue(originalPriority);
 });

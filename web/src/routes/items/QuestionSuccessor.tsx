@@ -17,13 +17,25 @@ export function QuestionSuccessor({
   itemId,
   questionId,
   hasLead = true,
+  compact = false,
+  open: controlledOpen,
+  onOpenChange,
 }: {
   itemId: string;
   questionId: string;
   hasLead?: boolean;
+  /** The epic header keeps the delivery explanation under Details. */
+  compact?: boolean;
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
 }) {
   const qc = useQueryClient();
-  const [open, setOpen] = useState(false);
+  const [internalOpen, setInternalOpen] = useState(false);
+  const open = controlledOpen ?? internalOpen;
+  const setOpen = (next: boolean) => {
+    if (controlledOpen === undefined) setInternalOpen(next);
+    else onOpenChange?.(next);
+  };
   const [selected, setSelected] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [mootOpen, setMootOpen] = useState(false);
@@ -56,50 +68,54 @@ export function QuestionSuccessor({
       setBusy(false);
       await Promise.all([
         qc.invalidateQueries({ queryKey: queryKeys.item(itemId) }),
+        qc.invalidateQueries({ queryKey: queryKeys.questionSuccessors(itemId, questionId) }),
         qc.invalidateQueries({ queryKey: queryKeys.family('needsYou') }),
         qc.invalidateQueries({ queryKey: queryKeys.bootstrap() }),
       ]);
     }
   };
-  const mootControl = canMarkMoot ? (
-    <>
-      <Button size="sm" onClick={() => setMootOpen(true)}>
-        Mark answer moot
-      </Button>
-      {mootOpen && (
-        <Dialog
-          title="Mark answer moot"
-          onClose={() => setMootOpen(false)}
-          footer={
-            <>
-              <DialogCancel onClick={() => setMootOpen(false)}>Cancel</DialogCancel>
-              <Button
-                variant="primary"
-                disabled={!mootReason.trim() || busy}
-                onClick={() => void markMoot()}
-              >
-                Mark moot
-              </Button>
-            </>
-          }
-        >
-          <label htmlFor={`moot-reason-${questionId}`}>Reason</label>
-          <textarea
-            id={`moot-reason-${questionId}`}
-            value={mootReason}
-            onChange={(event) => setMootReason(event.target.value)}
-            maxLength={500}
-            rows={3}
-          />
-        </Dialog>
-      )}
-    </>
-  ) : null;
-  const nextClaimant = awaitingClaimant ? (
-    <span className="src" role="status">
-      {view.note}
-    </span>
-  ) : null;
+  const mootControl =
+    canMarkMoot && !compact ? (
+      <>
+        <Button size="sm" onClick={() => setMootOpen(true)}>
+          Mark answer moot
+        </Button>
+        {mootOpen && (
+          <Dialog
+            title="Mark answer moot"
+            onClose={() => setMootOpen(false)}
+            footer={
+              <>
+                <DialogCancel onClick={() => setMootOpen(false)}>Cancel</DialogCancel>
+                <Button
+                  variant="primary"
+                  disabled={!mootReason.trim() || busy}
+                  onClick={() => void markMoot()}
+                >
+                  Mark moot
+                </Button>
+              </>
+            }
+          >
+            <label htmlFor={`moot-reason-${questionId}`}>Reason</label>
+            <textarea
+              id={`moot-reason-${questionId}`}
+              value={mootReason}
+              onChange={(event) => setMootReason(event.target.value)}
+              maxLength={500}
+              rows={3}
+            />
+          </Dialog>
+        )}
+      </>
+    ) : null;
+  const nextClaimant =
+    awaitingClaimant && !compact ? (
+      <span className="src" role="status">
+        {view.note}
+      </span>
+    ) : null;
+  if (compact && view?.status !== 'lost') return null;
   if (view?.status === 'routed_to_lead')
     return (
       <>
@@ -155,6 +171,7 @@ export function QuestionSuccessor({
       setBusy(false);
       await Promise.all([
         qc.invalidateQueries({ queryKey: queryKeys.item(itemId) }),
+        qc.invalidateQueries({ queryKey: queryKeys.questionSuccessors(itemId, questionId) }),
         qc.invalidateQueries({ queryKey: queryKeys.family('needsYou') }),
         qc.invalidateQueries({ queryKey: queryKeys.bootstrap() }),
       ]);
@@ -164,16 +181,18 @@ export function QuestionSuccessor({
     <>
       {nextClaimant}
       {mootControl}
-      <span className="src">
-        {' '}
-        Asking session lost: {view.question.client} · {view.question.label}, asked since{' '}
-        <time title={isoTitle(view.question.since)}>{formatClock(view.question.since)}</time>.
-      </span>{' '}
-      {view.candidates.length ? (
+      {!compact && (
+        <span className="src">
+          {' '}
+          Asking session lost: {view.question.client} · {view.question.label}, asked since{' '}
+          <time title={isoTitle(view.question.since)}>{formatClock(view.question.since)}</time>.
+        </span>
+      )}{' '}
+      {view.candidates.length > 0 && controlledOpen === undefined ? (
         <Button size="sm" onClick={() => setOpen(true)}>
           Choose successor
         </Button>
-      ) : !awaitingClaimant ? (
+      ) : !awaitingClaimant && !compact ? (
         <span className="src">
           No live successor session is available. The coordinator can arrange one.
         </span>

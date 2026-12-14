@@ -108,6 +108,39 @@ describe('EpicHeadline (DKT-491)', () => {
     expect(screen.getAllByRole('link', { name: 'Review the plan' })).toHaveLength(1);
   });
 
+  it('uses the server action label for an in-page button and preserves focus while saving', async () => {
+    const onAction = vi.fn();
+    const headline = {
+      ...base,
+      action: { label: 'Start planning', href: '/items/DKT-432', primary: true },
+    };
+    const { rerender } = render(
+      <EpicHeadline size="page" headline={headline} onAction={onAction} />,
+    );
+    const button = screen.getByRole('button', { name: 'Start planning' });
+    button.focus();
+    await userEvent.keyboard('{Enter}');
+    expect(onAction).toHaveBeenCalledOnce();
+    rerender(<EpicHeadline size="page" headline={headline} onAction={onAction} actionBusy />);
+    expect(button).toBe(document.activeElement);
+    expect(button.getAttribute('aria-disabled')).toBe('true');
+    expect(screen.queryByRole('link', { name: 'Start planning' })).toBeNull();
+  });
+
+  it('turns only a selected owner row into an in-page button', async () => {
+    const onAnswer = vi.fn();
+    render(
+      <EpicHeadline
+        size="page"
+        headline={base}
+        rowAction={(row) => (row.target === 'DKT-431' ? onAnswer : undefined)}
+      />,
+    );
+    expect(screen.getByRole('link', { name: 'Open review' })).toBeTruthy();
+    await userEvent.click(screen.getByRole('button', { name: 'Answer' }));
+    expect(onAnswer).toHaveBeenCalledOnce();
+  });
+
   it('shows three owner rows first, then Show all for the fourth; later stays in its count', () => {
     render(<EpicHeadline size="page" headline={base} />);
     expect(screen.getAllByTestId('epic-owner-row')).toHaveLength(3);

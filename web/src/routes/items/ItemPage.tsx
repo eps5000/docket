@@ -17,7 +17,7 @@ import { DetailsTab } from './DetailsTab';
 import { EpicMapTab } from './EpicMapTab';
 import { EpicPlanning } from './EpicPlanning';
 import { EpicReleaseTab } from './EpicReleaseTab';
-import { EpicRollup } from './EpicRollup';
+import { EpicHeader } from './EpicHeader';
 import { ItemBanners } from './ItemBanners';
 import { ItemHeader } from './ItemHeader';
 import { claimConflict } from './activity/LeadAndRunsSection';
@@ -158,6 +158,7 @@ export function ItemPage() {
   const data = query.data;
   const item = data?.item;
   const kind: ItemKind = item?.type === 'Epic' ? 'epic' : 'ticket';
+  const cachedTitle = tabs.tabs.find((entry) => entry.id === id)?.title;
   const chatStatus = useQuery({
     queryKey: queryKeys.chatStatus(`ch_e_${id}`),
     queryFn: () => apiClient['chats.status']({ params: { id: `ch_e_${id}` } }),
@@ -236,12 +237,19 @@ export function ItemPage() {
 
   return (
     <div className="itempage" data-item-page={id}>
-      <ItemHeader id={id} data={data} />
-      {kind === 'ticket' && data && <AgentBar data={data} />}
-      {data && <ItemBanners data={data} />}
-      {kind === 'epic' && (
-        <EpicRollup rollup={data?.rollup} unreadReplies={unreadReplies} epicId={id} />
+      {kind === 'epic' || !item ? (
+        <EpicHeader
+          id={id}
+          data={data}
+          cachedTitle={cachedTitle}
+          loadError={query.isError}
+          onRetry={() => void query.refetch()}
+        />
+      ) : (
+        <ItemHeader id={id} data={data} />
       )}
+      {kind === 'ticket' && data && <AgentBar data={data} />}
+      {kind === 'ticket' && data && <ItemBanners data={data} />}
       <ViewTabs
         label={kind === 'epic' ? 'Epic views' : 'Ticket views'}
         tabs={itemTabs(kind, data, { inCycle, unreadReplies })}

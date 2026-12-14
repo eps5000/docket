@@ -24,6 +24,11 @@ export interface EpicHeadlineProps {
   layout?: 'inline';
   /** DKT-492's planning links, supplied by the epic page when present. */
   documents?: ReactNode;
+  /** Execute an action on this page while retaining the server's label and style. */
+  onAction?: () => void;
+  actionBusy?: boolean;
+  /** A page can keep selected owner-row actions on the current page. */
+  rowAction?: (row: OwnerRow) => (() => void) | undefined;
 }
 
 const verdictStyle: Record<
@@ -54,22 +59,46 @@ function Verdict({ headline, compact = false }: { headline: EpicListHeadline; co
   );
 }
 
-function OwnerRows({ rows }: { rows: OwnerRow[] }) {
+function OwnerRows({
+  rows,
+  rowAction,
+  actionBusy = false,
+}: {
+  rows: OwnerRow[];
+  rowAction?: (row: OwnerRow) => (() => void) | undefined;
+  actionBusy?: boolean;
+}) {
   const [all, setAll] = useState(false);
   if (rows.length === 0) return null;
   return (
     <div className="epic-headline-owner-list">
       <ul aria-label="Needs you">
-        {(all ? rows : rows.slice(0, 3)).map((row, index) => (
-          <li key={`${row.target}:${row.action.href}:${index}`} data-testid="epic-owner-row">
-            <span className="epic-headline-owner-text">
-              <span className="mono muted">{row.target}</span> {row.text}
-            </span>
-            <a className={`btn sm${index === 0 ? ' primary' : ''}`} href={row.action.href}>
-              {row.action.label}
-            </a>
-          </li>
-        ))}
+        {(all ? rows : rows.slice(0, 3)).map((row, index) => {
+          const onAction = rowAction?.(row);
+          return (
+            <li key={`${row.target}:${row.action.href}:${index}`} data-testid="epic-owner-row">
+              <span className="epic-headline-owner-text">
+                <span className="mono muted">{row.target}</span> {row.text}
+              </span>
+              {onAction ? (
+                <button
+                  type="button"
+                  className={`btn sm${index === 0 ? ' primary' : ''}`}
+                  aria-disabled={actionBusy}
+                  onClick={() => {
+                    if (!actionBusy) onAction();
+                  }}
+                >
+                  {row.action.label}
+                </button>
+              ) : (
+                <a className={`btn sm${index === 0 ? ' primary' : ''}`} href={row.action.href}>
+                  {row.action.label}
+                </a>
+              )}
+            </li>
+          );
+        })}
       </ul>
       {rows.length > 3 && !all && (
         <button
@@ -183,7 +212,16 @@ function CountTarget({ target, epicId }: { target: string; epicId?: string }) {
 }
 
 /** One server-owned headline, shown at the three sizes in the approved prototype. */
-export function EpicHeadline({ size, headline, documents, epicId, layout }: EpicHeadlineProps) {
+export function EpicHeadline({
+  size,
+  headline,
+  documents,
+  epicId,
+  layout,
+  onAction,
+  actionBusy = false,
+  rowAction,
+}: EpicHeadlineProps) {
   const previousSentence = useRef(headline.text);
   const [announcement, setAnnouncement] = useState('');
   useEffect(() => {
@@ -215,7 +253,12 @@ export function EpicHeadline({ size, headline, documents, epicId, layout }: Epic
 
   const full = headline as EpicHeadlineWithEntries;
   return (
-    <div className="epic-headline epic-headline-page" data-epic-headline data-size="page">
+    <div
+      className="epic-headline epic-headline-page"
+      data-epic-headline
+      data-size="page"
+      tabIndex={-1}
+    >
       <section
         className="epic-headline-strip"
         data-verdict={headline.verdict}
@@ -231,13 +274,26 @@ export function EpicHeadline({ size, headline, documents, epicId, layout }: Epic
         </div>
         {full.action && (
           <div className="epic-headline-actions">
-            <a className={`btn${full.action.primary ? ' primary' : ''}`} href={full.action.href}>
-              {full.action.label}
-            </a>
+            {onAction ? (
+              <button
+                type="button"
+                className={`btn${full.action.primary ? ' primary' : ''}`}
+                aria-disabled={actionBusy}
+                onClick={() => {
+                  if (!actionBusy) onAction();
+                }}
+              >
+                {full.action.label}
+              </button>
+            ) : (
+              <a className={`btn${full.action.primary ? ' primary' : ''}`} href={full.action.href}>
+                {full.action.label}
+              </a>
+            )}
           </div>
         )}
       </section>
-      <OwnerRows rows={full.owner_rows ?? []} />
+      <OwnerRows rows={full.owner_rows ?? []} rowAction={rowAction} actionBusy={actionBusy} />
       {full.counts && <Counts headline={full} epicId={epicId} />}
       <span className="sr" role="status" aria-live="polite" aria-atomic="true">
         {announcement}
