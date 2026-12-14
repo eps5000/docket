@@ -6,6 +6,8 @@ import type { ServiceDeps } from '../contracts.js';
 import { applyTransitions, ownerManualStatusMove } from './transitions.js';
 import { onItemClosed } from '../shared-changes.js';
 import { parseQuestionForm } from '../question-form.js';
+import type { StoredQuestion } from '../questions/state.js';
+import { withdrawQuestion } from '../questions/withdraw.js';
 import {
   SCOPE_CONTENT_EVENT_SQL,
   SCOPE_DESIGN_EVENT_SQL,
@@ -147,26 +149,17 @@ function withdrawOpenScopeQuestion(
 ): boolean {
   const open = w.db.sqlite
     .prepare(
-      'SELECT id, form FROM questions WHERE item_id = ? AND answered_at IS NULL AND withdrawn_at IS NULL LIMIT 1',
+      'SELECT * FROM questions WHERE item_id = ? AND answered_at IS NULL AND withdrawn_at IS NULL LIMIT 1',
     )
-    .get(epicId) as { id: string; form: string | null } | undefined;
+    .get(epicId) as StoredQuestion | undefined;
   const scope = parseQuestionForm(open?.form)?.scope_decision;
   if (!open || !scope || (ticketId && scope.ticket_id !== ticketId)) return false;
-  const epic = requireItem(w.db, epicId);
-  const inverse = w.update('questions', open.id, {
-    withdrawn_at: w.now,
-    withdrawn_by: 'Docket',
-    withdrawn_reason: reason,
+  withdrawQuestion(w, open, {
+    by: 'Docket',
+    reason,
     form: scopeWithdrawalForm(w, open.form),
-  });
-  w.event({
-    type: 'question.withdrawn',
     summary: `Docket withdrew the stale scope question for ${scope.ticket_id}: ${reason}`,
-    item_id: epicId,
-    project_key: epic.project_key,
-    data: { question_id: open.id, ticket_id: scope.ticket_id, withdrawn_by: 'Docket', reason },
-    objects: [{ kind: 'question', id: open.id }],
-    inverse: [inverse],
+    data: { ticket_id: scope.ticket_id },
   });
   return true;
 }
