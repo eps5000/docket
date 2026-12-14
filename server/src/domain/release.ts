@@ -80,7 +80,7 @@ const NEAREST: Record<Status, number> = {
   inbox: 5,
   canceled: 6,
 };
-const nearestFirst = (a: TicketRow, b: TicketRow) =>
+const nearestFirst = (a: Pick<TicketRow, 'id' | 'status'>, b: Pick<TicketRow, 'id' | 'status'>) =>
   NEAREST[a.status] - NEAREST[b.status] || compareKeys(a.id, b.id);
 
 // ---- Reading ----
@@ -159,16 +159,32 @@ function ticketsOf(db: Db, epicIds: readonly string[]): Map<string, TicketRow[]>
   return out;
 }
 
-const bugOf = (t: TicketRow): ReleaseBug => ({
+const bugOf = (t: Pick<TicketRow, 'id' | 'title' | 'status'>): ReleaseBug => ({
   id: t.id,
   title: t.title,
   status: t.status as ReleaseBug['status'],
 });
 
-/** The epic page's Release section, for each epic asked about that has one or ever could. */
-export function releaseDetails(db: Db, epicIds: readonly string[]): Map<string, ReleaseDetail> {
+/**
+ * The epic page's Release section, for each epic asked about that has one or ever could.
+ * A caller that already holds every ticket of these epics passes them as `children`.
+ */
+export function releaseDetails(
+  db: Db,
+  epicIds: readonly string[],
+  children?: ReadonlyMap<string, readonly ItemRow[]>,
+): Map<string, ReleaseDetail> {
   const releases = releasesOf(db, epicIds);
-  const tickets = ticketsOf(db, epicIds);
+  const tickets: ReadonlyMap<string, readonly Omit<TicketRow, 'epic_id'>[]> = children
+    ? new Map(
+        epicIds.map((epic) => [
+          epic,
+          (children.get(epic) ?? []).filter(
+            (t) => t.archived_at === null && t.type !== 'Epic' && t.type !== 'Release',
+          ),
+        ]),
+      )
+    : ticketsOf(db, epicIds);
   const out = new Map<string, ReleaseDetail>();
   for (const epic of epicIds) {
     const r = releases.get(epic) ?? null;
@@ -189,11 +205,11 @@ export function releaseDetails(db: Db, epicIds: readonly string[]): Map<string, 
 
 /** Epic cards and Pick next epic: the Release, how many tickets it waits for, open bugs. */
 export function epicReleases(db: Db, epicIds: readonly string[]): Map<string, EpicRelease> {
-  const out = new Map<string, EpicRelease>();
-  for (const [epic, d] of releaseDetails(db, epicIds)) {
-    out.set(epic, { id: d.id, left: d.left.length, open_bugs: d.open_bugs.length });
-  }
-  return out;
+  return new Map([...releaseDetails(db, epicIds)].map(([epic, d]) => [epic, epicRelease(d)]));
+}
+
+export function epicRelease(d: ReleaseDetail): EpicRelease {
+  return { id: d.id, left: d.left.length, open_bugs: d.open_bugs.length };
 }
 
 /** On a Release while other tickets in its epic are open; else null. */
