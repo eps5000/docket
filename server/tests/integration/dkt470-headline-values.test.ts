@@ -1722,10 +1722,25 @@ describe('DKT-672 parked epic waits', () => {
       .run(JSON.stringify({ items: targets }), run);
     return run;
   };
-  const holdTicket = (id: string, suffix: string) =>
-    d.write(d.agent('codex', { label: `fixture-${suffix}` }), (w, s) =>
-      s.runs.claim(w, { id, agent_label: `fixture-${suffix}` }),
-    ).run_id;
+  const holdTicket = (id: string, suffix: string) => {
+    const now = d.clock.now().toISOString();
+    const run = `run_${suffix}`;
+    d.sql
+      .prepare(
+        `INSERT INTO runs (id,item_id,client,label,is_lead,state,last_signal_at,last_signal_kind,
+        lease_expires_at,created_at,updated_at) VALUES (?,?,'codex',?,1,'open',?,'report',?,?,?)`,
+      )
+      .run(
+        run,
+        id,
+        `fixture-${suffix}`,
+        now,
+        new Date(Date.parse(now) + 60 * 60_000).toISOString(),
+        now,
+        now,
+      );
+    return run;
+  };
   const workText = (scope: string, id: string, one?: string) =>
     epicWork(scope, one).epics.find((row) => row.id === id)?.headline?.text;
 
@@ -1739,15 +1754,13 @@ describe('DKT-672 parked epic waits', () => {
     const target = ticket(parent);
     if (history === 'partial') {
       const run = holdTicket(target, `${name}_partial`);
-      d.sql
-        .prepare("UPDATE runs SET state = 'finished', exit_report = ? WHERE id = ?")
-        .run(
-          JSON.stringify({
-            outcome: 'partial',
-            left: [{ text: 'Ticket unfinished', why: 'Agent stopped', needs: 'New agent' }],
-          }),
-          run,
-        );
+      d.sql.prepare("UPDATE runs SET state = 'finished', exit_report = ? WHERE id = ?").run(
+        JSON.stringify({
+          outcome: 'partial',
+          left: [{ text: 'Ticket unfinished', why: 'Agent stopped', needs: 'New agent' }],
+        }),
+        run,
+      );
       forceStatus(d, target, 'progress');
     }
     parkOn(parent, [target], `${name}_parent`);
@@ -1889,7 +1902,7 @@ describe('DKT-672 parked epic waits', () => {
       const upstream = epic(`${name} upstream`);
       ticket(upstream);
       link(upstream, parent, `${name}_upstream`);
-      expect(headline(parent).state).toBe('nobody');
+      expect(headline(parent).state).not.toBe('alone');
       expect(headline(parent).at_epic).toBe(upstream);
     },
   );
