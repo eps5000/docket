@@ -32,8 +32,7 @@ const KINDS = new Set([
 /** A box that no listing could show this record: late, or never ours. DKT-527 sweeps those. */
 const unknown = (w) => w.stray || w.foreign === 'visible' || w.foreign === 'hidden';
 /** The design gives the heartbeat after a restart, and the wait to repeat it, no row. */
-export const hasRow = (w, action) =>
-  action ? action.kind !== 'heartbeat' : !w.beatDue && w._lastKind !== 'heartbeat';
+export const hasRow = (w, action) => (action ? action.kind !== 'heartbeat' : !w.beatDue);
 const isOver = (w) => w.srv === 'ended' || w.srv === 'lost' || w.srv === 'queued';
 
 export const IDENTITY = {
@@ -44,7 +43,7 @@ export const IDENTITY = {
   givenUpCreates: [],
 };
 
-// Fields that start with "_" serve checks on one path; they don't make a state different.
+// Fields that start with "_" serve only the checks; memory() says which of them tell states apart.
 const WORLD = {
   // the provider and the remote side
   box: false,
@@ -119,12 +118,27 @@ function fields(value) {
   if (!sorted.has(shape)) sorted.set(shape, keys.sort());
   return sorted.get(shape);
 }
+/**
+ * The "_" fields that a later check reads. Without them, the first path to a state would hide what
+ * the checks say on every other path to it. Left out: _keys, _owedBody, _hoursKey and _lastKey,
+ * which follow from the keys in the record.
+ */
+const memory = (w, now) => ({
+  created: w._createAt || null,
+  hours: w._boxSeen ? Math.min(OLD, Math.round(w._hours * 600) / 10) : null,
+  flags: [w._runKnown, w._woken, w._failed, w._queueable, w._lostBox].map(Boolean),
+  missed: w._missed ?? 0,
+  reason: w._reason,
+  owed: w.owed ? w._owedKind + w._owedWish : null,
+  last: w._lastAt === now && !w._disturbed ? w._lastKind : null,
+});
 const ISO = /^\d{4}-\d\d-\d\dT[\d:.]+Z$/;
 /**
  * One string per distinct situation: times as ages, and the growing counter by order only. Two
- * records that differ only in how often something was counted behave the same.
+ * records that differ only in how often something was counted behave the same. `whole` adds what the
+ * checks remember.
  */
-export function encode({ rec, w, step, now }) {
+export function encode({ rec, w, step, now }, whole = false) {
   const numbers = [];
   const count = (n) => {
     if (n > 1_000_000) return String(n);
@@ -160,6 +174,7 @@ export function encode({ rec, w, step, now }) {
   if (!w.dead || isOver(w) || w.srv === 'parked') world.seenAt = 0;
   let raw = `${walk(rec, '')}|${walk(step, '')}|`;
   for (const key of WORLD_KEYS) raw += `${walk(world[key], key)},`;
+  if (whole) raw += walk(memory(w, now), '');
   const order = [...new Set(numbers)].sort((a, b) => a - b);
   const rank = new Map(order.map((n, i) => [String(n), i]));
   return raw
@@ -382,7 +397,6 @@ function answers({ w, step, now }) {
       else
         done((x) => {
           if (!isOver(x)) beat(x, now);
-          x.beatDue = false;
         });
       break;
     case 'report_starting':
@@ -480,7 +494,7 @@ function answers({ w, step, now }) {
 function createAnswers(w, now, add) {
   const made = (x) => {
     Object.assign(x, { box: true, stray: false, reach: true, work: 'none', told: false });
-    Object.assign(x, { ready: false, foreign: '' });
+    Object.assign(x, { ready: false, foreign: '', _lostBox: false });
   };
   const failed = (why, queueable, box) => (x) => {
     if (box) made(x);
@@ -493,7 +507,7 @@ function createAnswers(w, now, add) {
   }
   const create = (x) => {
     made(x);
-    x._boxSeen = true;
+    Object.assign(x, { _boxSeen: true, _queueable: false });
   };
   add('done', 0, 'done', {}, create, 2);
   add('refused, no capacity', 1, 'refused', { capacity: true }, (x) => (x._queueable = true));
@@ -527,7 +541,7 @@ function launchAnswers(w, now, add) {
   const checks = { reportFailed: false, wakeCost: '', _runKnown: true, _woken: false };
   add('done', 0, 'done', { run: 'open' }, (x) => Object.assign(x, started, working, checks));
   add('unclear, it happened', 1, 'unclear', {}, (x) => {
-    Object.assign(x, started, { _runKnown: false });
+    Object.assign(x, started);
     cost(x);
   });
   add('unclear, it did not happen', 1, 'unclear', {}, cost);
@@ -560,6 +574,19 @@ function finishAnswers(w, add) {
 }
 
 // ---- everything that can happen next ----
+
+/** What only an answer tells the runner. The rest of a change happened in the world. */
+const LEARNT = ['want', 'overTold', 'custody', 'wakeCost'];
+LEARNT.push('_failed', '_queueable', '_missed', '_woken');
+/**
+ * The runner died before it got the answer: it knows no more than before. Facts that an answer can
+ * only add are never put back: an accepted deletion report also clears _boxSeen, and a launch uses
+ * the sign-in up.
+ */
+function unlearn(w, before) {
+  for (const name of LEARNT) w[name] = before[name];
+  for (const name of ['_boxSeen', '_runKnown', 'signIn']) w[name] &&= before[name];
+}
 
 /** What the runner's own heartbeat tells it, before it does anything else that takes time. */
 function news(w) {
@@ -600,6 +627,7 @@ export function successors(decide, state, found, shapes) {
       if (one.result === 'done') {
         if (step.key === next.w.owed) next.w.owed = '';
         if (step.kind === 'claim') next.w.claimed = true;
+        if (step.kind === 'heartbeat') next.w.beatDue = false;
       } else if (REPORTS.has(step.kind)) next.w.reportFailed = true;
       // Stopping the agent also ends its session; that is not an agent that ended by itself.
       if (step.kind === 'finish' && w.proc && !next.w.proc)
@@ -615,11 +643,10 @@ export function successors(decide, state, found, shapes) {
         !lostRefusal &&
         (one.cost === 0 || /did not happen|later/.test(one.label))
       ) {
-        const { wakeCost, _failed, _queueable, _missed, _boxSeen } = w;
         const crashed = { ...state, w: { ...w } };
         one.change?.(crashed.w);
-        const known = { wakeCost, _failed, _queueable, _missed, _boxSeen };
-        Object.assign(crashed.w, known, { trouble: w.trouble - 1 });
+        unlearn(crashed.w, w);
+        crashed.w.trouble = w.trouble - 1;
         if (step.kind === 'create') crashed.w.createEnd = state.now;
         if (step.kind === 'list') crashed.w.foreign = w.foreign; // the record never learnt of it
         restarts(crashed, `${one.label}, RESTART`);
@@ -874,7 +901,7 @@ export function search(decide, options = {}) {
     else problems.set(name, { name, count: 1, path: path(id) });
   };
   const add = (state, before, text) => {
-    const key = hash(encode(state));
+    const key = hash(encode(state, true));
     let id = ids.get(key);
     if (id === undefined) {
       id = queue.push(state) - 1;
