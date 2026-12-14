@@ -1108,6 +1108,20 @@ test('an owner stop cancels a pending message-read retry', async (t) => {
   assert.equal(h.machineCalls.filter((call) => call.method === 'start').length, 2);
 });
 
+test('an owner stop during initial agent start cancels it before any run is claimed or parked', async (t) => {
+  const h = await harness(t, { pauseStart: true });
+  const starting = h.loop.dispatchOnce();
+  await waitFor(() => h.machineCalls.some((call) => call.method === 'start'), 'agent start');
+  h.stop();
+  await h.loop.heartbeat();
+  h.unblockStart();
+  await starting;
+  assert.equal(h.bridgeCalls.filter((call) => call.name === 'claim_lead').length, 0);
+  assert.equal(h.lastAgent()?.alive(), false);
+  assert.equal(h.calls.some((call) => call.path.endsWith('/end')), true);
+  assert.equal(h.calls.some((call) => call.path.endsWith('/state') && call.body?.state === 'parked'), false);
+});
+
 test('a lost heartbeat response replays its wake instruction on the same request key', async (t) => {
   const h = await harness(t);
   assert.equal(await h.loop.dispatchOnce(), true);
