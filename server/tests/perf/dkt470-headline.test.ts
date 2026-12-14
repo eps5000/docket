@@ -90,7 +90,10 @@ it('reads a set of epics with a query count independent of the epic count', () =
   const largeRoadmap = roadmap(12);
   expect(smallRoadmap.response.ranked.rows).toHaveLength(2);
   expect(largeRoadmap.response.ranked.rows).toHaveLength(12);
-  expect(largeRoadmap.queries).toBe(smallRoadmap.queries);
+  // A short page can reach an upstream epic whose workflow state is not on
+  // that page. The longer page already has its state; its query count must
+  // still not grow with the number of epics.
+  expect(largeRoadmap.queries).toBeLessThanOrEqual(smallRoadmap.queries);
   expect(largeRoadmap.response.ranked.rows.every((row) => !!row.headline)).toBe(true);
 
   const selectorSpy = vi.spyOn(d.sql, 'prepare');
@@ -171,8 +174,20 @@ it('keeps the Roadmap below one second at 5,000 items and 100,000 events, includ
     const rows = d!.services.views.roadmap(d!.read(), query).ranked.rows;
     return { rows, ms: performance.now() - start };
   };
+  const work = (layout: 'board' | 'list') => {
+    const start = performance.now();
+    const response = d!.services.views.work(d!.read(), {
+      scope: 'all',
+      level: 'epics',
+      filter_target: 'epics',
+      quick: 'active',
+      layout,
+    });
+    return { response, ms: performance.now() - start };
+  };
   const first = read();
   expect(first.rows.every((row) => !!row.headline)).toBe(true);
+  const firstWork = { board: work('board'), list: work('list') };
   d.sql.prepare('UPDATE projects SET next_seq = 100000 WHERE key = ?').run('PXA');
   const actor = d.agent('codex', { label: 'fixture-producer' });
   d.write(actor, (w, s) =>
@@ -187,9 +202,25 @@ it('keeps the Roadmap below one second at 5,000 items and 100,000 events, includ
     }),
   );
   const afterWrite = read();
+  const changedWork = { board: work('board'), list: work('list') };
   console.log(
     `Roadmap at 5,000 items / 100,000 events: baseline ${baseline.toFixed(1)} ms; first with headlines ${first.ms.toFixed(1)} ms; first after write ${afterWrite.ms.toFixed(1)} ms`,
   );
   expect(first.ms).toBeLessThan(1_000);
   expect(afterWrite.ms).toBeLessThan(1_000);
+  for (const layout of ['board', 'list'] as const) {
+    const initial = firstWork[layout];
+    const changed = changedWork[layout];
+    const bytes = Buffer.byteLength(JSON.stringify(initial.response));
+    console.log(
+      `Work ${layout} at 5,000 items / 100,000 events: first ${initial.ms.toFixed(1)} ms; first after write ${changed.ms.toFixed(1)} ms; ${bytes} bytes`,
+    );
+    expect(initial.response.epics.every((row) => !!row.headline)).toBe(true);
+    expect(changed.response.epics.every((row) => !!row.headline)).toBe(true);
+    expect(bytes).toBeLessThan(3_000_000);
+  }
+  for (const layout of ['board', 'list'] as const) {
+    expect(firstWork[layout].ms, `${layout} first Work read`).toBeLessThan(480);
+    expect(changedWork[layout].ms, `${layout} first Work read after write`).toBeLessThan(480);
+  }
 });
