@@ -60,5 +60,5 @@ jobs:
         run: |
           pnpm exec playwright test --config=dkt692-diagnostic.config.ts --reporter=list,json
           node ../.github/ci/flaky-confirm.mjs dkt692-initial.json | tee dkt692-one-off-output.txt
-          grep -q 'Occasional: e2e/dkt692-diagnostic.spec.ts: one-off first-try browser failure' dkt692-one-off-output.txt
+          grep -q 'Occasional: dkt692-diagnostic.spec.ts: one-off first-try browser failure' dkt692-one-off-output.txt
           grep -q '1 file(s) rerun without retries' dkt692-one-off-output.txt

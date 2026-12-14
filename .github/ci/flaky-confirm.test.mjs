@@ -12,7 +12,7 @@ const spec = (file, id, title, status, attempts) => ({
 });
 
 const report = (...specs) => ({
-  suites: specs.map((entry) => ({ file: entry.file, specs: [entry] })),
+  suites: specs.map((entry) => ({ file: entry.file, title: entry.file, specs: [entry] })),
 });
 
 describe('first-try browser failure confirmation', () => {

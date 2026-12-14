@@ -1,6 +1,6 @@
 import { appendFileSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { performance } from 'node:perf_hooks';
@@ -8,7 +8,9 @@ import { performance } from 'node:perf_hooks';
 function testsIn(report) {
   const tests = [];
   function visit(suite, parents = []) {
-    const names = suite.title ? [...parents, suite.title] : parents;
+    const fileTitle =
+      suite.file && (suite.title === suite.file || suite.title === basename(suite.file));
+    const names = suite.title && !fileTitle ? [...parents, suite.title] : parents;
     for (const spec of suite.specs ?? []) {
       for (const test of spec.tests ?? []) {
         tests.push({
