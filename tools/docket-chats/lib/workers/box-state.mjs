@@ -1,4 +1,4 @@
-/** DKT-578: the saved facts and the ordered box decision table, design v7.2. */
+/** DKT-578: the saved facts and the ordered box decision table, design v7.3. */
 const MIN = 60_000;
 const HOUR = 60 * MIN;
 const KEPT = 'Box kept: work may not be on origin';
