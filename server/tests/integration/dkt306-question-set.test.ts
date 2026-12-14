@@ -4,7 +4,7 @@
  * the window opens on it, "None of these", and the same effects as today's
  * route for a permission. All content is synthetic.
  */
-import { NONE_OF_THESE, questionSetSchema, type QuestionSet } from '@docket/shared';
+import { questionSetSchema, type QuestionSet } from '@docket/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { In, Services } from '../../src/domain/contracts.js';
 import { OWNER_ACTOR, type Actor, type WriteContext } from '../../src/domain/write.js';
@@ -183,23 +183,69 @@ describe('the set', () => {
 });
 
 describe('None of these', () => {
-  it('is stored as the choice, with the text when there is one, and the agent reads it', () => {
+  const NOTHING_CHOSEN = 'None of the offered options was chosen.';
+  const agentReads = () => ({
+    item: d.services.items.get(d.read(lead), { id: 'RCP-17' } as In<'get_item'>).item.open_question,
+    context: d.services.context.getContext(d.read(lead), { id: 'RCP-17', budget: 'small' }).item
+      .open_question,
+  });
+
+  it('says that no option was chosen, with the text when there is one, and the agent reads it', () => {
     const first = ask(lead, 'RCP-17', 'Where does the week go after a reload?');
     const second = ask(epic, 'RCP-1', 'Who may change a shared plan?');
     const { result } = save(first, { none: true, text: 'Open the last week I edited.' });
     expect(result.questions.find((q) => q.id === first)!.answer).toMatchObject({
-      text: 'Chose: None of these. Note: Open the last week I edited.',
-      choice: { option: NONE_OF_THESE, recommended: false, note: 'Open the last week I edited.' },
+      text: `${NOTHING_CHOSEN} Note: Open the last week I edited.`,
+      choice: null,
       none: true,
     });
     save(second, { none: true });
-    expect(row(second)).toMatchObject({ answer: 'Chose: None of these', revision: 2 });
+    expect(row(second)).toMatchObject({ answer: NOTHING_CHOSEN, revision: 2 });
 
-    const item = d.services.items.get(d.read(lead), { id: 'RCP-17' } as In<'get_item'>).item;
-    expect(item.open_question).toMatchObject({
-      answer: 'Chose: None of these. Note: Open the last week I edited.',
-      choice: { option: NONE_OF_THESE, recommended: false, note: 'Open the last week I edited.' },
+    for (const read of Object.values(agentReads())) {
+      expect(read).toMatchObject({
+        answer: `${NOTHING_CHOSEN} Note: Open the last week I edited.`,
+      });
+      expect(read).not.toHaveProperty('choice');
+    }
+  });
+
+  /** A question whose first option, the recommended one, has the name of the built-in answer. */
+  const named = (question: string) => {
+    const { options } = askForm(question);
+    return { options: [{ ...options[0]!, label: 'None of these' }, options[1]!] };
+  };
+
+  it('is not the agent’s own option of that name', () => {
+    const question = 'Which meals does the plan repeat?';
+    const id = ask(lead, 'RCP-17', question, named(question));
+    const picked = save(id, { option: 'None of these' });
+    const choice = { option: 'None of these', recommended: true, note: null };
+    const text = 'Chose: None of these (the recommended option)';
+    expect(picked.result.questions.find((q) => q.id === id)!.answer).toMatchObject({
+      text,
+      choice,
+      none: false,
     });
+    for (const read of Object.values(agentReads()))
+      expect(read).toMatchObject({ answer: text, choice });
+
+    // The same question, answered with the built-in answer.
+    d.sql
+      .prepare(
+        'UPDATE questions SET answer = NULL, answer_choice = NULL, answered_at = NULL, revision = 1 WHERE id = ?',
+      )
+      .run(id);
+    const none = save(id, { none: true });
+    expect(none.result.questions.find((q) => q.id === id)!.answer).toMatchObject({
+      text: NOTHING_CHOSEN,
+      choice: null,
+      none: true,
+    });
+    for (const read of Object.values(agentReads())) {
+      expect(read).toMatchObject({ answer: NOTHING_CHOSEN });
+      expect(read).not.toHaveProperty('choice');
+    }
   });
 
   it('is refused where today’s form has no such choice, and stores nothing', () => {
@@ -250,7 +296,8 @@ it('an answer to an older version is refused with the question as it is now', ()
   expect(row(id).answer).toBe('Chose: Per 100 g');
 });
 
-it('a permission answered in the window has the effects it has today, and Undo takes them back', async () => {
+/** A permission to merge, asked with `more`; `approve` is the option that grants it. */
+const askPermission = (approve: string, more: Partial<In<'ask_owner'>> = {}) => {
   const grant = {
     project: 'RCP',
     scope: { kind: 'item' as const, id: 'RCP-17' },
@@ -275,8 +322,41 @@ it('a permission answered in the window has the effects it has today, and Undo t
       role: 'agent',
       uncovered_field: 'exact_grant',
     },
-    proposed_grant: { approve_option: 'Per serving', grant },
+    proposed_grant: { approve_option: approve, grant },
+    ...more,
   } as Partial<In<'ask_owner'>>);
+  return { id, grant };
+};
+const grants = () => d.rows<{ operation: string }>('SELECT * FROM owner_grants');
+
+it('the built-in “None of these” never grants, also when the option that does has that name', () => {
+  const { options } = askForm('May I merge it?');
+  const { id, grant } = askPermission('None of these', {
+    options: [{ ...options[0]!, label: 'None of these' }, options[1]!],
+  });
+  for (const more of [{}, { grant }, { text: 'Not now.' }])
+    expect(
+      d.fails(
+        OWNER_ACTOR,
+        (w, s) =>
+          s.questions.answer(w, { question_id: id, expected_version: 1, none: true, ...more }),
+        'validation',
+      ).message,
+    ).toContain('isn’t an answer to this question');
+  expect(grants()).toEqual([]);
+  expect(row(id).answer).toBeNull();
+
+  // The agent's own option of that name still approves, with the reviewed limits.
+  save(id, { option: 'None of these', grant });
+  expect(set('RCP-1', id).questions.find((q) => q.id === id)!.answer).toMatchObject({
+    none: false,
+    choice: { option: 'None of these' },
+  });
+  expect(grants()).toHaveLength(1);
+});
+
+it('a permission answered in the window has the effects it has today, and Undo takes them back', async () => {
+  const { id, grant } = askPermission('Per serving');
   expect(set().questions[0]).toMatchObject({
     kind: 'permission',
     can: { recommendation: false },
@@ -290,7 +370,6 @@ it('a permission answered in the window has the effects it has today, and Undo t
   );
   expect(refusal.message).toContain('review the grant fields');
 
-  const grants = () => d.rows<{ operation: string }>('SELECT * FROM owner_grants');
   expect(grants()).toEqual([]);
   const { mutation_id } = save(id, { option: 'Per serving', grant });
   expect(grants()).toMatchObject([{ operation: 'merge', target: 'synthetic-pr-17', max_uses: 1 }]);
