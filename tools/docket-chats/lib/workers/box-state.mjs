@@ -42,9 +42,13 @@ function setNotice(r, fact) {
   if (r.notice.fact === fact) return;
   if (r.notice.fact === 'work_lost' && !r.notice.accepted) return;
   r.notice = { fact, accepted: false };
+  r.tellRefusals = {};
 }
 function clearNotice(r, fact) {
-  if (r.notice.fact === fact) r.notice = { fact: null, accepted: false };
+  if (r.notice.fact === fact) {
+    r.notice = { fact: null, accepted: false };
+    r.tellRefusals = {};
+  }
 }
 const keyFor = (r, kind, seq) => `${r.dispatchId}:${r.claimAttempt}:${kind}:${seq}`;
 const isGone = (r, now) =>
@@ -513,7 +517,7 @@ function applyAnswer(r, e, now) {
       r.absentSince = null;
       break;
     case 'tell':
-      if (!done) {
+      if (!done && s.fact === r.notice.fact) {
         r.tellRefusals[s.fact] = Math.min(3, (r.tellRefusals[s.fact] ?? 0) + 1);
         if (r.tellRefusals[s.fact] >= 3) {
           setPause(r, 'docket', 'tell', now + 10 * MIN);
@@ -606,7 +610,7 @@ export function decideBox(record, event, now) {
       if (event.want === 'run' && previousWant === 'park') {
         r.launches = 0;
         r.parkRefusals = 0;
-        if (r.notice.fact !== 'work_lost') r.notice = { fact: null, accepted: false };
+        if (r.notice.fact !== 'work_lost') clearNotice(r, r.notice.fact);
       }
       if (event.want === 'park' && r.owed.report_parked?.body?.reason !== r.reason)
         delete r.owed.report_parked;
