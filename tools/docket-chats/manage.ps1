@@ -13,7 +13,7 @@ param(
 
 $script:TopFiles = @('docket-chats.mjs', 'agents.json', 'check-ssh.mjs', 'launch.ps1', 'launch.sh', 'manage.ps1', 'README.md')
 $script:LibFiles = @('acp-client.mjs', 'agent-checks.mjs', 'bridge.mjs', 'config.mjs', 'docket.mjs', 'fallback.mjs', 'mcp-stdio.cjs', 'node-requirement.mjs', 'permissions.mjs', 'runner.mjs', 'worktree.mjs')
-$script:WorkerFiles = @('dispatch-loop.mjs', 'machines.mjs', 'state.mjs', 'ssh.mjs', 'gateway.mjs', 'remote-agent.cjs', 'remote-proxy.cjs', 'remote-bridge.cjs')
+$script:WorkerFiles = @('dispatch-loop.mjs', 'machines.mjs', 'state.mjs', 'ssh.mjs', 'gateway.mjs', 'remote-agent.cjs', 'remote-proxy.cjs', 'remote-bridge.cjs', 'box-record.mjs', 'box-state.mjs')
 $script:VendorFiles = @('acp-sdk.mjs', 'LICENSE', 'README.md')
 
 function Get-Paths {
