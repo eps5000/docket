@@ -964,6 +964,19 @@ export const dispatchesService = {
         cleanup_state: 'complete',
       };
     }
+    // A pre-table or damaged dispatch must still accept its provider's deletion report.
+    const openBox = w.db.sqlite
+      .prepare('SELECT id FROM worker_boxes WHERE dispatch_id=? AND ended_at IS NULL')
+      .get(id);
+    if (!openBox)
+      reserveBox(
+        w.db,
+        before.box_observed_at ?? before.created_at,
+        id,
+        selected.id,
+        input.provider,
+        selected.hourly_price_usd,
+      );
     if ((input.event === 'created' || input.event === 'failed') && !before.box_name)
       w.update('dispatches', id, {
         box_name: input.box_name,

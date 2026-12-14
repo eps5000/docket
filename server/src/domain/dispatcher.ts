@@ -741,40 +741,39 @@ export function readWorkers(db: Db, config: Config, now: string, project?: strin
   );
   const weekStart = weekStartUtc(now);
   const weekCosts = new Map<string | null, number>();
+  const finishedWeekEpics = new Set<string>();
   let totalWeekCost = 0;
   for (const row of sql
     .prepare(
-      `SELECT d.id,d.project_key,CASE WHEN i.type='Epic' THEN i.id ELSE i.epic_id END AS epic_id
+      `SELECT d.id,d.project_key,d.state,CASE WHEN i.type='Epic' THEN i.id ELSE i.epic_id END AS epic_id
       FROM dispatches d JOIN items i ON i.id=d.item_id
-      WHERE d.created_at >= ? OR d.state NOT IN ('ended','lost')
+      WHERE d.created_at >= ? OR d.ended_at >= ? OR d.state NOT IN ('ended','lost')
         OR EXISTS (SELECT 1 FROM worker_boxes b WHERE b.dispatch_id=d.id
                    AND (b.ended_at IS NULL OR b.ended_at >= ?))`,
     )
-    .all(weekStart, weekStart) as {
+    .all(weekStart, weekStart, weekStart) as {
     id: string;
     project_key: string;
+    state: string;
     epic_id: string | null;
   }[]) {
     if (project && row.project_key !== project) continue;
+    if (row.epic_id && (row.state === 'ended' || row.state === 'lost'))
+      finishedWeekEpics.add(row.epic_id);
     const cost = costs.get(row.id)?.week_cost_usd ?? 0;
     weekCosts.set(row.epic_id, (weekCosts.get(row.epic_id) ?? 0) + cost);
     totalWeekCost += cost;
   }
+  const finishedIds = [...finishedWeekEpics];
   const epics = sql
     .prepare(
       `SELECT i.id, i.project_key, i.title, i.producer, coalesce(h.held, 0) AS held, coalesce(h.version, 1) AS hold_version
     FROM items i LEFT JOIN worker_epic_holds h ON h.item_id = i.id
     WHERE i.type = 'Epic' AND i.archived_at IS NULL
-      AND (i.status NOT IN ('done','canceled') OR EXISTS (
-        SELECT 1 FROM dispatches d JOIN items child ON child.id=d.item_id
-        WHERE (CASE WHEN child.type='Epic' THEN child.id ELSE child.epic_id END)=i.id
-          AND d.state IN ('ended','lost')
-          AND (d.created_at >= ?
-            OR EXISTS (SELECT 1 FROM worker_boxes b WHERE b.dispatch_id=d.id
-                       AND (b.ended_at IS NULL OR b.ended_at >= ?)))))
+      AND (i.status NOT IN ('done','canceled')${finishedIds.length ? ` OR i.id IN (${finishedIds.map(() => '?').join(',')})` : ''})
     ORDER BY i.id`,
     )
-    .all(weekStart, weekStart) as {
+    .all(...finishedIds) as {
     id: string;
     project_key: string;
     title: string;
@@ -860,12 +859,12 @@ export function readWorkers(db: Db, config: Config, now: string, project?: strin
       `SELECT d.id, d.item_id, d.project_key, CASE WHEN i.type = 'Epic' THEN i.id ELSE i.epic_id END AS epic_id, d.role, d.run_id, d.machine_id, d.agent, d.model, d.state, d.reason, d.requested_by,
         d.created_at, d.ended_at, d.last_output, d.last_output_at, d.last_write_at, d.restarts, d.box_hours, d.cost_usd
     FROM dispatches d JOIN items i ON i.id = d.item_id
-    WHERE d.state NOT IN ('ended','lost') OR d.created_at >= ?
+    WHERE d.state NOT IN ('ended','lost') OR d.created_at >= ? OR d.ended_at >= ?
       OR EXISTS (SELECT 1 FROM worker_boxes b WHERE b.dispatch_id=d.id
                  AND (b.ended_at IS NULL OR b.ended_at >= ?))
     ORDER BY d.created_at, d.id`,
     )
-    .all(weekStart, weekStart) as {
+    .all(weekStart, weekStart, weekStart) as {
     id: string;
     item_id: string;
     project_key: string;

@@ -1,5 +1,5 @@
 /** DKT-450: cloud money is box time only. Agent usage is display data. */
-import { estimateCost } from '@docket/shared';
+import { estimateCost, normalizeWorkspace } from '@docket/shared';
 import type { Db } from '../db/client.js';
 
 export function weekStartUtc(now: string): string {
@@ -210,8 +210,10 @@ type WorkerRow = {
   cost_usd: number | null;
   price: number | null;
   provider: string | null;
+  workspace: string | null;
 };
 type SessionRow = {
+  id: string;
   dispatch_id: string;
   acp_session_id: string | null;
   mcp_session_id: string | null;
@@ -224,6 +226,7 @@ type TurnRow = {
   key: string;
   item_id: string;
   session_id: string;
+  workspace: string;
   at: string;
   model: string | null;
   fresh_input: number;
@@ -270,24 +273,26 @@ export function workerCosts(db: Db, now: string): Map<string, WorkerCost> {
     .prepare(
       `SELECT d.id,d.item_id,d.machine_id,d.created_at,d.ended_at,d.state,
     d.box_name,d.box_state,d.box_observed_at,d.box_hours,d.cost_usd,
-    m.hourly_price_usd AS price,json_extract(m.config_json,'$.provider') AS provider
+    m.hourly_price_usd AS price,json_extract(m.config_json,'$.provider') AS provider,
+    json_extract(r.workspace,'$.path') AS workspace
     FROM dispatches d LEFT JOIN worker_machines m ON m.id=d.machine_id
-    WHERE d.created_at >= ? OR d.state NOT IN ('ended','lost')
+    LEFT JOIN runs r ON r.id=d.run_id
+    WHERE d.created_at >= ? OR d.ended_at >= ? OR d.state NOT IN ('ended','lost')
        OR EXISTS (SELECT 1 FROM worker_boxes b WHERE b.dispatch_id=d.id
                   AND (b.ended_at IS NULL OR b.ended_at >= ?))
     ORDER BY d.created_at,d.id`,
     )
-    .all(start, start) as WorkerRow[];
+    .all(start, start, start) as WorkerRow[];
   if (!rows.length) return new Map();
   const oldest = rows[0]!.created_at;
   const sessions = db.sqlite
     .prepare(
-      'SELECT dispatch_id,acp_session_id,mcp_session_id,started_at,ended_at,model,usage_json FROM worker_sessions WHERE started_at >= ?',
+      'SELECT id,dispatch_id,acp_session_id,mcp_session_id,started_at,ended_at,model,usage_json FROM worker_sessions WHERE started_at >= ?',
     )
     .all(oldest) as SessionRow[];
   const turns = db.sqlite
     .prepare(
-      `SELECT key,item_id,session_id,at,model,fresh_input,cached_input,cache_write,
+      `SELECT key,item_id,session_id,workspace,at,model,fresh_input,cached_input,cache_write,
     cache_write_1h,output FROM usage_turns WHERE link='ticket' AND item_id IS NOT NULL AND at >= ?`,
     )
     .all(oldest) as TurnRow[];
@@ -307,10 +312,6 @@ export function workerCosts(db: Db, now: string): Map<string, WorkerCost> {
     if (row.acp_session_id) knownSessions.add(row.acp_session_id);
     if (row.mcp_session_id) knownSessions.add(row.mcp_session_id);
   }
-  for (const row of db.sqlite
-    .prepare('SELECT session_id FROM runs WHERE session_id IS NOT NULL')
-    .all() as { session_id: string }[])
-    knownSessions.add(row.session_id);
   for (const session of sessions) {
     const list = sessionByDispatch.get(session.dispatch_id) ?? [];
     list.push(session);
@@ -318,6 +319,7 @@ export function workerCosts(db: Db, now: string): Map<string, WorkerCost> {
   }
   for (const row of rows) {
     const itemTurns = turnsByItem.get(row.item_id) ?? [];
+    const workspace = row.workspace ? normalizeWorkspace(row.workspace) : null;
     const ownBoxes = db.sqlite
       .prepare(
         `SELECT id,dispatch_id,reserved_at,started_at,ended_at,hours,provider,hourly_price_usd
@@ -347,17 +349,33 @@ export function workerCosts(db: Db, now: string): Map<string, WorkerCost> {
     let hasTokens = false;
     let hasCost = false;
     const ownSessions = sessionByDispatch.get(row.id) ?? [];
+    const sessionGroups = new Map<string, SessionRow[]>();
     for (const session of ownSessions) {
-      const report = reported(session.usage_json);
+      const key = session.acp_session_id ? `acp:${session.acp_session_id}` : `row:${session.id}`;
+      const group = sessionGroups.get(key) ?? [];
+      group.push(session);
+      sessionGroups.set(key, group);
+    }
+    for (const group of sessionGroups.values()) {
+      const reports = group.map((session) => reported(session.usage_json));
+      const report = {
+        tokens: reports.findLast((value) => value.tokens !== null)?.tokens ?? null,
+        cost: reports.findLast((value) => value.cost !== null)?.cost ?? null,
+      };
       const matched = itemTurns.filter(
         (turn) =>
           turn.item_id === row.item_id &&
           !claimedTurns.has(turn.key) &&
-          ((session.acp_session_id && turn.session_id === session.acp_session_id) ||
-            (session.mcp_session_id && turn.session_id === session.mcp_session_id) ||
-            (!knownSessions.has(turn.session_id) &&
-              turn.at >= session.started_at &&
-              (!session.ended_at || turn.at <= session.ended_at))),
+          group.some(
+            (session) =>
+              (session.acp_session_id && turn.session_id === session.acp_session_id) ||
+              (session.mcp_session_id && turn.session_id === session.mcp_session_id) ||
+              (workspace &&
+                turn.workspace === workspace &&
+                !knownSessions.has(turn.session_id) &&
+                turn.at >= session.started_at &&
+                (!session.ended_at || turn.at <= session.ended_at)),
+          ),
       );
       for (const turn of matched) {
         claimedTurns.add(turn.key);
@@ -374,9 +392,16 @@ export function workerCosts(db: Db, now: string): Map<string, WorkerCost> {
       }
       if (report.cost !== null || collectorCosts.some((cost) => cost !== null)) {
         agentCost += report.cost ?? collectorCost;
+        const ending = group.reduce(
+          (latest, session) =>
+            (session.ended_at ?? session.started_at) > latest
+              ? (session.ended_at ?? session.started_at)
+              : latest,
+          '',
+        );
         weeklyAgentCost +=
           report.cost !== null
-            ? (session.ended_at ?? session.started_at) >= start
+            ? ending >= start
               ? report.cost
               : 0
             : matched.reduce(
@@ -391,6 +416,8 @@ export function workerCosts(db: Db, now: string): Map<string, WorkerCost> {
         turn.item_id === row.item_id &&
         !claimedTurns.has(turn.key) &&
         !knownSessions.has(turn.session_id) &&
+        workspace !== null &&
+        turn.workspace === workspace &&
         turn.at >= row.created_at &&
         (!row.ended_at || turn.at <= row.ended_at),
     );
