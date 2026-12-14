@@ -312,6 +312,31 @@ describe('DKT-538 record-specific headline values', () => {
     expect(headline(id).state).not.toBe('failed');
   });
 
+  it('counts a legacy Release ticket in the sentence while excluding it from state selection', () => {
+    const id = epic('Release count');
+    ticket(id);
+    const release = 'AC-9900';
+    const now = d.clock.now().toISOString();
+    d.sql
+      .prepare(
+        "INSERT INTO items (id,project_key,type,title,description_md,outcome_md,status,priority,imported,version,epic_id,created_at,updated_at) VALUES (?,'AC','Release','Old release ticket','','','ready',2,0,1,?,?,?)",
+      )
+      .run(release, id, now, now);
+    d.write(d.agent('codex', { label: 'fixture-lead' }), (w, s) =>
+      s.runs.claim(w, { id, agent_label: 'fixture-lead' }),
+    );
+    forceStatus(d, id, 'progress');
+    expect(headline(id)).toMatchObject({
+      state: 'building',
+      text: 'Being built: 0 of 2 tickets are done.',
+    });
+    forceStatus(d, release, 'done');
+    expect(headline(id)).toMatchObject({
+      state: 'building',
+      text: 'Being built: 1 of 2 tickets are done.',
+    });
+  });
+
   it('shows Update with a parked lead, while an open release question stays goahead', () => {
     const id = epic('Owner update');
     forceStatus(d, ticket(id), 'done');
