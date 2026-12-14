@@ -46,6 +46,23 @@ function ticket(parent: string): string {
   return id;
 }
 
+function looseTicket(title: string): string {
+  const id = d.write(d.agent('codex', { label: 'fixture-builder' }), (w, s) =>
+    s.items.create(w, {
+      project: 'AC', type: 'Task', title, priority: 2, status: 'planning', acceptance: ['Built'],
+    }),
+  ).id;
+  declareNone(d, id);
+  forceStatus(d, id, 'ready');
+  return id;
+}
+
+const epicWork = (scope: string, one?: string) =>
+  d.services.views.work(d.read(), {
+    scope, layout: 'board', level: 'epics', filter_target: 'epics', quick: 'active',
+    ...(one ? { epic: one } : {}),
+  });
+
 const headline = (id: string) => d.services.views.itemDetail(d.read(), { id }).headline!;
 
 function link(from: string, to: string, suffix: string): void {
@@ -1553,4 +1570,101 @@ describe('DKT-583 record reachability of every headline rule', () => {
     expect(actual).not.toBe('later');
     expect(actual).toBe(state);
   });
+});
+
+describe('DKT-671 review regressions', () => {
+  it.each(['Cypress', 'Sycamore'] as const)(
+    '%s keeps both No epic Map lines with and without a mixed link',
+    (name) => {
+      const first = epic(`${name} first`);
+      const second = epic(`${name} second`);
+      const firstTicket = ticket(first);
+      const secondTicket = ticket(second);
+      const looseBlocker = looseTicket(`${name} loose blocker`);
+      const looseWaiter = looseTicket(`${name} loose waiter`);
+      link(looseBlocker, firstTicket, `${name}_map_in`);
+      link(secondTicket, looseWaiter, `${name}_map_out`);
+      const baseline = epicWork('all').epic_links;
+      expect(baseline).toHaveLength(2);
+      expect(baseline.map((edge) => [edge.from, edge.to])).toEqual([
+        [`no-epic:AC`, first],
+        [second, `no-epic:AC`],
+      ].sort((a, b) => a[0]!.localeCompare(b[0]!) || a[1]!.localeCompare(b[1]!)));
+      link(firstTicket, second, `${name}_extra_mixed`);
+      expect(epicWork('all').epic_links).toEqual(baseline);
+      expect(epicWork('AC').epic_links).toEqual(baseline);
+    },
+  );
+
+  it.each(['Alder', 'Redwood'] as const)(
+    '%s never counts a loose dependent as an epic in any reader',
+    (name) => {
+      const source = epic(`${name} source`);
+      ticket(source);
+      const loose = looseTicket(`${name} loose dependent`);
+      link(source, loose, `${name}_dependent`);
+      forceStatus(d, source, 'progress');
+      const page = headline(source);
+      expect(page.text).toBe('No agent is working on this.');
+      expect(page.counts.waiting_epics).toBe(0);
+      expect(page.entries.waiting_epics).toEqual([]);
+      for (const result of [epicWork('all'), epicWork('AC'), epicWork('AC', source)]) {
+        expect(result.epics.find((row) => row.id === source)?.headline?.text).toBe(page.text);
+      }
+      const roadmap = d.services.views.roadmap(d.read(), {
+        project: 'AC', limit: 20, candidate_limit: 20,
+      });
+      expect(roadmap.ranked.rows.find((row) => row.id === source)?.headline?.text).toBe(page.text);
+    },
+  );
+
+  it.each(['Hemlock', 'Magnolia'] as const)(
+    '%s counts one dependent epic once across three kinds of links',
+    (name) => {
+      const source = epic(`${name} source`);
+      const dependent = epic(`${name} dependent`);
+      const sourceTicket = ticket(source);
+      const dependentTicket = ticket(dependent);
+      link(sourceTicket, dependent, `${name}_mixed`);
+      link(sourceTicket, dependentTicket, `${name}_derived`);
+      link(source, dependent, `${name}_direct`);
+      forceStatus(d, source, 'progress');
+      const page = headline(source);
+      expect(page.text).toBe('No agent is working on this, and 1 epic waits for it.');
+      expect(page.counts.waiting_epics).toBe(1);
+      expect(page.entries.waiting_epics).toEqual([{ target: dependent, title: `${name} dependent` }]);
+      expect(epicWork('all').epics.find((row) => row.id === source)?.headline?.text).toBe(page.text);
+    },
+  );
+
+  it.each(['Poplar', 'Dogwood'] as const)(
+    '%s names the owner question, cancellation, idle and active loose blocker',
+    (name) => {
+      const dependent = epic(`${name} dependent`);
+      ticket(dependent);
+      forceStatus(d, dependent, 'progress');
+      const loose = looseTicket(`${name} loose blocker`);
+      link(loose, dependent, `${name}_loose`);
+      const now = d.clock.now().toISOString();
+      d.sql.prepare('INSERT INTO questions (id,item_id,text,asked_by,created_at,updated_at) VALUES (?,?,?,?,?,?)')
+        .run(`q_${name}_loose`, loose, 'Choose the route?', 'fixture', now, now);
+      expect(headline(dependent)).toMatchObject({
+        state: 'gf215', text: `Can't start: ${loose} needs you first.`,
+        action: { href: `/items/${loose}` },
+      });
+      d.sql.prepare('DELETE FROM questions WHERE id = ?').run(`q_${name}_loose`);
+      forceStatus(d, loose, 'canceled');
+      expect(headline(dependent)).toMatchObject({
+        state: 'cancelled', text: `Can't start: it waits for ${loose}, which was canceled.`,
+      });
+      forceStatus(d, loose, 'progress');
+      expect(headline(dependent)).toMatchObject({
+        state: 'nobody', text: `Can't start: it needs ${loose}, and no agent is working on that.`,
+      });
+      d.write(d.agent('codex', { label: `fixture-${name}` }), (w, s) =>
+        s.runs.claim(w, { id: loose, agent_label: `fixture-${name}` }),
+      );
+      expect(headline(dependent)).toMatchObject({ state: 'waits', text: `Starts after ${loose}.` });
+    },
+  );
 });

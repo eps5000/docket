@@ -233,4 +233,21 @@ describe('Known gaps on the item page (decision 58)', () => {
     const { container } = render(<KnownGapsSection data={detail({})} />);
     expect(container.innerHTML).toBe('');
   });
+
+  it.each(['TST-71', 'TST-82'])(
+    '%s canceled tickets do not promise that agents will settle open points',
+    (id) => {
+      render(
+        <KnownGapsSection
+          data={detail({ id, status: 'canceled', known_gaps: { gaps, open: 1, approved: null } })}
+        />,
+      );
+      expect(screen.getByRole('region', { name: 'Known gaps to shape' })).toBeTruthy();
+      expect(
+        screen.queryByText(
+          'The agents settle these before the release. If they need you, they ask a question.',
+        ),
+      ).toBeNull();
+    },
+  );
 });
