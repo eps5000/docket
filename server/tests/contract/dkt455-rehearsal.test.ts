@@ -4,18 +4,14 @@ import { join } from 'node:path';
 import Database from 'better-sqlite3';
 import { describe, expect, it } from 'vitest';
 import { createApp } from '../../src/app.js';
-import { runDispatcherPass } from '../../src/domain/dispatcher.js';
+import { dispatchState, planDispatch, runDispatcherPass } from '../../src/domain/dispatcher.js';
 import { createRuntime } from '../../src/runtime.js';
 import { insertItem, insertProject } from '../helpers.js';
 import { createTestServer } from '../integration/harness.js';
 // The same JavaScript file is copied into the offline rehearsal image.
 // @ts-expect-error The CLI module has no TypeScript declaration.
-import {
-  audit,
-  preservedBeforeMigration,
-  rehearse,
-  snapshot,
-} from '../../../tools/dkt455-cutover-rehearsal.mjs';
+import * as rehearsal from '../../../tools/dkt455-cutover-rehearsal.mjs';
+const { audit, preservedBeforeMigration, rehearse, snapshot } = rehearsal;
 
 const at = '2026-11-14T12:00:00.000Z';
 const clone = <T>(value: T): T => structuredClone(value);
@@ -34,16 +30,6 @@ describe('DKT-455 offline cutover rehearsal', () => {
       sql.prepare("UPDATE items SET epic_id='RCP-1' WHERE id IN ('RCP-2','RCP-3')").run();
       sql
         .prepare(
-          'UPDATE worker_settings SET role_agents_json=\'{"implementer":"codex"}\' WHERE project_key=\'RCP\'',
-        )
-        .run();
-      sql
-        .prepare(
-          "INSERT INTO worker_machines (id,name,kind,state,sort) VALUES ('wm_local','This PC','local','ready',0)",
-        )
-        .run();
-      sql
-        .prepare(
           "INSERT INTO runs (id,item_id,client,label,is_lead,state,last_signal_at,last_signal_kind,lease_expires_at,created_at,updated_at) VALUES ('run_epic','RCP-1','codex','producer',1,'open',?,'session',?,?,?)",
         )
         .run(at, '2026-11-14T13:00:00.000Z', at, at);
@@ -59,6 +45,8 @@ describe('DKT-455 offline cutover rehearsal', () => {
         createRuntime,
         createApp,
         runDispatcherPass,
+        dispatchState,
+        planDispatch,
       });
       expect(result.status, JSON.stringify(result.rules)).toBe('pass');
       expect(
@@ -67,6 +55,12 @@ describe('DKT-455 offline cutover rehearsal', () => {
       expect(
         result.tables.find((table: { table: string }) => table.table === 'dispatches'),
       ).toMatchObject({ before: 0, after: 1 });
+      expect(result.local_machine_bootstrap).toMatchObject({ count: 1, status: 'pass' });
+      expect(result.counts).toMatchObject({
+        tickets_ready: 2,
+        dispatches_queued: 1,
+        tickets_with_open_lead: 2,
+      });
       const db = new Database(file, { readonly: true });
       try {
         expect(
@@ -91,6 +85,7 @@ describe('DKT-455 offline cutover rehearsal', () => {
         CREATE TABLE events (seq INTEGER PRIMARY KEY, type TEXT, project_key TEXT, item_id TEXT);
         CREATE TABLE worker_settings (project_key TEXT PRIMARY KEY, started_by TEXT);
         CREATE TABLE idempotency (id TEXT PRIMARY KEY, key TEXT, client TEXT);
+        CREATE TABLE worker_machines (id TEXT PRIMARY KEY, kind TEXT, project_key TEXT);
         CREATE TABLE dispatches (id TEXT PRIMARY KEY, project_key TEXT, item_id TEXT, requested_by TEXT);
         CREATE TABLE shared_part_leases (id TEXT PRIMARY KEY);
         CREATE TABLE items (id TEXT PRIMARY KEY);
@@ -108,7 +103,10 @@ describe('DKT-455 offline cutover rehearsal', () => {
       const before = snapshot(db);
       const docket = clone(before),
         orca = clone(before);
-      docket.get('worker_settings').rows[0].started_by = 'docket';
+      docket
+        .get('worker_settings')
+        .rows.find((row: { project_key: string }) => row.project_key === 'RCP').started_by =
+        'docket';
       orca
         .get('idempotency')
         .rows.push(
@@ -123,9 +121,39 @@ describe('DKT-455 offline cutover rehearsal', () => {
           expect.arrayContaining([expect.objectContaining({ rule })]),
         );
       };
-      expect(audit(before, docket, orca, 'RCP').status).toBe('pass');
+      expect(
+        audit(before, docket, orca, 'RCP').status,
+        JSON.stringify(audit(before, docket, orca, 'RCP').rules),
+      ).toBe('pass');
+      expect(audit(before, docket, orca, 'RCP', { dispatches_queued: 0 }).status).toBe(
+        'not_exercised',
+      );
+      const childBefore = clone(before),
+        childDocket = clone(docket),
+        childOrca = clone(orca);
+      const childRun = {
+        key: '["run_child"]',
+        digest: 'child',
+        item_id: 'RCP-3',
+        state: 'open',
+        is_lead: 0,
+      };
+      childBefore.get('runs').rows.push(childRun);
+      childDocket.get('runs').rows.push(childRun);
+      childOrca.get('runs').rows.push(childRun);
+      const childDispatch = {
+        key: '["dp_child"]',
+        digest: 'dispatch',
+        id: 'dp_child',
+        project_key: 'RCP',
+        item_id: 'RCP-3',
+        requested_by: 'docket',
+      };
+      childDocket.get('dispatches').rows.push(childDispatch);
+      childOrca.get('dispatches').rows.push(childDispatch);
+      expect(audit(childBefore, childDocket, childOrca, 'RCP').status).toBe('pass');
       const migratedWithDamage = clone(before);
-      migratedWithDamage.get('runs').rows[0].state = 'failed';
+      migratedWithDamage.get('runs').rows[0].digest = 'damaged';
       expect(preservedBeforeMigration(before, migratedWithDamage)).toEqual(
         expect.arrayContaining([
           expect.objectContaining({ rule: 'migration_preserved', table: 'runs' }),
@@ -167,16 +195,22 @@ describe('DKT-455 offline cutover rehearsal', () => {
         });
       }, 'switch_back');
       expectFailure((_a, b) => {
-        b.get('worker_settings').rows[0].started_by = 'docket';
+        b
+          .get('worker_settings')
+          .rows.find((row: { project_key: string }) => row.project_key === 'RCP').started_by =
+          'docket';
       }, 'settings');
       expectFailure((_a, b) => {
-        b.get('worker_settings').rows[1].started_by = 'docket';
+        b
+          .get('worker_settings')
+          .rows.find((row: { project_key: string }) => row.project_key === 'OTH').started_by =
+          'docket';
       }, 'settings_scope');
       expectFailure((_a, b) => {
-        b.get('dispatches').rows[0].id = 'changed';
+        b.get('dispatches').rows[0].key = 'changed';
       }, 'dispatch_preserved');
       expectFailure((_a, b) => {
-        b.get('items').rows[0].id = 'changed';
+        b.get('items').rows[0].digest = 'changed';
       }, 'changed_rows');
       expectFailure((_a, b) => {
         b.get('idempotency').rows[0].key = 'wrong';
@@ -184,6 +218,15 @@ describe('DKT-455 offline cutover rehearsal', () => {
       expectFailure((_a, b) => {
         b.get('items').rows.push({ id: 'RCP-3' });
       }, 'new_rows');
+      expectFailure((_a, b) => {
+        b.get('worker_machines').rows.push({
+          key: '["wm_bad"]',
+          digest: 'bad',
+          id: 'wm_bad',
+          kind: 'box',
+          project_key: 'RCP',
+        });
+      }, 'local_machine_bootstrap');
       expectFailure((_a, b) => {
         b.get('events').rows.push({ seq: 2, type: 'wrong', project_key: 'RCP', item_id: 'RCP-2' });
       }, 'event_scope');

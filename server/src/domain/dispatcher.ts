@@ -22,6 +22,7 @@ import {
 } from './worker-cost.js';
 import { composeWorkerBrief } from './worker-briefs.js';
 import { superviseWorkers, verifiedWorkerWorkspace } from './worker-supervision.js';
+import { workerLossSql } from './dispatches.js';
 
 export interface DispatchState {
   now: string;
@@ -333,41 +334,72 @@ type LostDispatch = {
   restarts: number;
   workspace: string | null;
   label: string | null;
+  state: string;
+  end_outcome: string | null;
+  end_reason: string | null;
+  reason: string;
 };
+type RetryHistory = {
+  lineage: LostDispatch | null;
+  failed_starts: number;
+  latest_id: string;
+  latest_reason: string;
+};
+const FAILED_START_WAIT = 'Could not start three times; waits for its producer';
 const lostKey = (itemId: string, role: string) => `${itemId}\0${role}`;
-function lostDispatches(db: Db): Map<string, LostDispatch> {
+function lostDispatches(db: Db): Map<string, RetryHistory> {
   const rows = db.sqlite
     .prepare(
       `WITH newest AS (
          SELECT item_id,role,MAX(rowid) AS row_id
          FROM dispatches GROUP BY item_id,role
        )
-       SELECT d.id,d.item_id,d.role,d.run_id,d.restarts,r.workspace,r.label
+       SELECT d.id,d.item_id,d.role,d.run_id,d.restarts,r.workspace,r.label,
+              d.state,d.end_outcome,r.end_reason,d.reason
        FROM newest n JOIN dispatches d ON d.rowid = n.row_id
        LEFT JOIN runs r ON r.id = d.run_id
-       WHERE d.state = 'lost'
-          OR (d.state = 'ended' AND (r.end_reason = 'lease_expired'
-            OR (d.run_id IS NULL AND d.end_outcome = 'failed')))`,
+       WHERE ${workerLossSql('d', 'r')}
+          OR (d.state = 'ended' AND d.run_id IS NULL AND d.end_outcome IN ('failed','ended'))`,
     )
     .all() as LostDispatch[];
-  const latest = new Map<string, LostDispatch>();
+  const latest = new Map<string, RetryHistory>();
+  const previousRun = db.sqlite.prepare(
+    `SELECT d.id,d.item_id,d.role,d.run_id,d.restarts,r.workspace,r.label,
+            d.state,d.end_outcome,r.end_reason,d.reason,
+            CASE WHEN ${workerLossSql('d', 'r')} THEN 1 ELSE 0 END AS was_loss
+     FROM dispatches d JOIN runs r ON r.id = d.run_id
+     WHERE d.item_id = ? AND d.role = ?
+       AND d.rowid < (SELECT rowid FROM dispatches WHERE id = ?)
+     ORDER BY d.rowid DESC LIMIT 1`,
+  );
+  const lastStarts = db.sqlite.prepare(
+    `SELECT run_id,state,end_outcome FROM dispatches
+     WHERE item_id = ? AND role = ?
+       AND rowid <= (SELECT rowid FROM dispatches WHERE id = ?)
+     ORDER BY rowid DESC LIMIT 3`,
+  );
   for (const row of rows) {
-    // A failed takeover before claim has no run from which to recover its branch.
-    // Reuse the loss that caused it; this failed start did not spend another restart.
     const previous = row.run_id
       ? null
-      : (db.sqlite
-          .prepare(
-            `SELECT d.id,d.item_id,d.role,d.run_id,d.restarts,r.workspace,r.label
-             FROM dispatches d LEFT JOIN runs r ON r.id = d.run_id
-             WHERE d.item_id = ? AND d.role = ? AND d.state = 'lost'
-               AND d.rowid < (SELECT rowid FROM dispatches WHERE id = ?)
-             ORDER BY d.rowid DESC LIMIT 1`,
-          )
-          .get(row.item_id, row.role, row.id) as LostDispatch | undefined);
-    const lineage = previous ?? row;
+      : (previousRun.get(row.item_id, row.role, row.id) as
+          (LostDispatch & { was_loss: number }) | undefined);
+    const lineage = row.run_id ? row : previous?.was_loss ? previous : null;
+    const starts = lastStarts.all(row.item_id, row.role, row.id) as {
+      run_id: string | null;
+      state: string;
+      end_outcome: string | null;
+    }[];
+    let failed_starts = 0;
+    for (const start of starts) {
+      if (
+        start.run_id !== null ||
+        !((start.state === 'ended' && start.end_outcome === 'failed') || start.state === 'lost')
+      )
+        break;
+      failed_starts++;
+    }
     const key = lostKey(row.item_id, row.role);
-    if (!latest.has(key)) latest.set(key, lineage);
+    latest.set(key, { lineage, failed_starts, latest_id: row.id, latest_reason: row.reason });
   }
   return latest;
 }
@@ -546,11 +578,13 @@ export function dispatchState(db: Db, config: Config, now: string): DispatchStat
       created_at: r.created_at,
       parts: parts.get(r.id) ?? [],
       blocked_reason: (() => {
-        const prior = lost.get(lostKey(r.id, 'implementer'));
+        const history = lost.get(lostKey(r.id, 'implementer'));
+        if (!history) return undefined;
+        if (history.failed_starts >= 3) return FAILED_START_WAIT;
+        const prior = history.lineage;
         if (!prior) return undefined;
         if (prior.restarts >= 2) return 'Restarted twice; waits for its producer';
-        if (!prior.run_id || !savedWorkspace(prior))
-          return 'Producer review: lost worker has no verified workspace';
+        if (!savedWorkspace(prior)) return 'Producer review: lost worker has no verified workspace';
         return undefined;
       })(),
     })),
@@ -680,6 +714,20 @@ export function runDispatcherPass(write: WritePath, config: Config): DispatchPla
       ensureThisPc(w);
       const plan = planDispatch(dispatchState(w.db, config, w.now));
       const lost = lostDispatches(w.db);
+      for (const wait of plan.waits) {
+        if (wait.reason !== FAILED_START_WAIT) continue;
+        const history = lost.get(lostKey(wait.item_id, wait.role));
+        if (!history || history.latest_reason === FAILED_START_WAIT) continue;
+        w.update('dispatches', history.latest_id, { reason: FAILED_START_WAIT });
+        w.event({
+          type: 'worker.updated',
+          summary: FAILED_START_WAIT,
+          item_id: wait.item_id,
+          project_key: wait.project,
+          objects: [{ kind: 'dispatch', id: history.latest_id }],
+          data: { dispatch: { id: history.latest_id, state: 'ended', reason: FAILED_START_WAIT } },
+        });
+      }
       const openRole = w.db.sqlite.prepare(
         "SELECT 1 FROM dispatches WHERE item_id = ? AND role = ? AND state NOT IN ('ended','lost') LIMIT 1",
       );
@@ -687,7 +735,7 @@ export function runDispatcherPass(write: WritePath, config: Config): DispatchPla
         // Keep a stale or malformed candidate from aborting starts for the other tickets.
         if (openRole.get(row.item_id, row.role)) continue;
         const id = newId('dp');
-        const prior = lost.get(lostKey(row.item_id, row.role));
+        const prior = lost.get(lostKey(row.item_id, row.role))?.lineage;
         const workspace = prior ? savedWorkspace(prior) : null;
         const takeover = prior && prior.run_id && workspace?.path && workspace.branch;
         const briefVersion = takeover

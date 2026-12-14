@@ -76,7 +76,11 @@ describe('DKT-455 cutover', () => {
     ).result;
     server.runtime.write.run(
       { actor: SYSTEM_ACTOR, operation: 'test.end-before-run', args: { id, outcome } },
-      (w) => dispatchesService.end(w, id, claim.lease_token, { outcome, reason: 'Start did not bind a run' }),
+      (w) =>
+        dispatchesService.end(w, id, claim.lease_token, {
+          outcome,
+          reason: 'Start did not bind a run',
+        }),
     );
   }
 
@@ -94,45 +98,73 @@ describe('DKT-455 cutover', () => {
     const countBefore = rows().length;
     const stopped = pass();
     expect(rows()).toHaveLength(countBefore);
-    expect(stopped.waits).toContainEqual(expect.objectContaining({
-      item_id: 'RCP-2', reason: 'Could not start three times; waits for its producer',
-    }));
+    expect(stopped.waits).toContainEqual(
+      expect.objectContaining({
+        item_id: 'RCP-2',
+        reason: 'Could not start three times; waits for its producer',
+      }),
+    );
     pass();
-    expect(sql().prepare("SELECT count(*) AS n FROM events WHERE type='worker.updated' AND summary='Could not start three times; waits for its producer'").get()).toEqual({ n: 1 });
+    expect(
+      sql()
+        .prepare(
+          "SELECT count(*) AS n FROM events WHERE type='worker.updated' AND summary='Could not start three times; waits for its producer'",
+        )
+        .get(),
+    ).toEqual({ n: 1 });
   });
 
-  it.each(['failed', 'ended'] as const)('keeps lease-expired branch after a pre-claim %s end', (outcome) => {
-    seedLost();
-    sql().prepare("UPDATE runs SET end_reason='lease_expired' WHERE id='run_old'").run();
-    sql().prepare("UPDATE dispatches SET state='ended' WHERE id='dp_old'").run();
-    sql().prepare("UPDATE worker_settings SET started_by='docket' WHERE project_key='RCP'").run();
-    pass();
-    const first = rows().at(-1)!;
-    expect(first.restarts).toBe(1);
-    endBeforeRun(first.id, outcome);
-    pass();
-    const retry = rows().at(-1)!;
-    expect(retry.id).not.toBe(first.id);
-    expect(retry.restarts).toBe(1);
-    expect(retry.reason).toContain(branch);
-  });
+  it.each(['failed', 'ended'] as const)(
+    'keeps lease-expired branch after a pre-claim %s end',
+    (outcome) => {
+      seedLost();
+      sql().prepare("UPDATE runs SET end_reason='lease_expired' WHERE id='run_old'").run();
+      sql().prepare("UPDATE dispatches SET state='ended' WHERE id='dp_old'").run();
+      sql().prepare("UPDATE worker_settings SET started_by='docket' WHERE project_key='RCP'").run();
+      pass();
+      const first = rows().at(-1)!;
+      expect(first.restarts).toBe(1);
+      endBeforeRun(first.id, outcome);
+      pass();
+      const retry = rows().at(-1)!;
+      expect(retry.id).not.toBe(first.id);
+      expect(retry.restarts).toBe(1);
+      expect(retry.reason).toContain(branch);
+    },
+  );
 
   it('admits a reviewer beside an implementer lead and an implementer beside a child run', () => {
     sql().prepare("UPDATE worker_settings SET started_by='docket' WHERE project_key='RCP'").run();
-    sql().prepare("INSERT INTO runs (id,item_id,client,is_lead,state,last_signal_at,last_signal_kind,created_at,updated_at) VALUES ('run_impl','RCP-2','codex',1,'open',?,'report',?,?)").run(now(), now(), now());
-    sql().prepare("INSERT INTO dispatches (id,project_key,item_id,role,machine_id,agent,state,reason,requested_by,created_at) VALUES ('dp_review','RCP','RCP-2','reviewer','wm_local','codex','queued','Review','docket',?)").run(now());
+    sql()
+      .prepare(
+        "INSERT INTO runs (id,item_id,client,is_lead,state,last_signal_at,last_signal_kind,created_at,updated_at) VALUES ('run_impl','RCP-2','codex',1,'open',?,'report',?,?)",
+      )
+      .run(now(), now(), now());
+    sql()
+      .prepare(
+        "INSERT INTO dispatches (id,project_key,item_id,role,machine_id,agent,state,reason,requested_by,created_at) VALUES ('dp_review','RCP','RCP-2','reviewer','wm_local','codex','queued','Review','docket',?)",
+      )
+      .run(now());
     expect(dispatchesService.wait(read()).dispatch?.id).toBe('dp_review');
-    expect(server.runtime.write.run(
-      { actor: SYSTEM_ACTOR, operation: 'test.claim-reviewer', args: {} },
-      (w) => dispatchesService.claim(w, 'dp_review', 'runner', 'review-wait', 'host-secret'),
-    ).result.dispatch.state).toBe('starting');
+    expect(
+      server.runtime.write.run(
+        { actor: SYSTEM_ACTOR, operation: 'test.claim-reviewer', args: {} },
+        (w) => dispatchesService.claim(w, 'dp_review', 'runner', 'review-wait', 'host-secret'),
+      ).result.dispatch.state,
+    ).toBe('starting');
     sql().prepare("UPDATE runs SET is_lead=0 WHERE id='run_impl'").run();
-    sql().prepare("INSERT INTO dispatches (id,project_key,item_id,role,machine_id,agent,state,reason,requested_by,created_at) VALUES ('dp_impl','RCP','RCP-2','implementer','wm_local','codex','queued','Build','docket',?)").run(now());
+    sql()
+      .prepare(
+        "INSERT INTO dispatches (id,project_key,item_id,role,machine_id,agent,state,reason,requested_by,created_at) VALUES ('dp_impl','RCP','RCP-2','implementer','wm_local','codex','queued','Build','docket',?)",
+      )
+      .run(now());
     expect(dispatchesService.wait(read()).dispatch?.id).toBe('dp_impl');
-    expect(server.runtime.write.run(
-      { actor: SYSTEM_ACTOR, operation: 'test.claim-beside-child', args: {} },
-      (w) => dispatchesService.claim(w, 'dp_impl', 'runner', 'impl-wait', 'host-secret'),
-    ).result.dispatch.state).toBe('starting');
+    expect(
+      server.runtime.write.run(
+        { actor: SYSTEM_ACTOR, operation: 'test.claim-beside-child', args: {} },
+        (w) => dispatchesService.claim(w, 'dp_impl', 'runner', 'impl-wait', 'host-secret'),
+      ).result.dispatch.state,
+    ).toBe('starting');
   });
 
   it('allows an Orca claim while a Docket dispatch remains queued', () => {

@@ -13,6 +13,9 @@ import type { RunRow } from './model.js';
 import { boxCreated, boxDeleted, cloudCapReason, cloudMoney, reserveBox } from './worker-cost.js';
 
 const LEASE_MS = 10 * 60_000;
+/** A bound worker loss may be stored either as lost or as a lease-expired end. */
+export const workerLossSql = (dispatchAlias: string, runAlias: string) =>
+  `(${dispatchAlias}.state = 'lost' OR (${dispatchAlias}.state = 'ended' AND ${runAlias}.end_reason = 'lease_expired'))`;
 const IDLE_PROMPT = 'Your turn ended. Finish the run, park it with what you wait for, or continue.';
 type Dispatch = {
   id: string;
@@ -181,20 +184,21 @@ function workspace(r: ReadContext, row: Dispatch) {
   if (row.restarts > 0) {
     const prior = r.db.sqlite
       .prepare(
-        `SELECT run.workspace FROM dispatches previous
+        `SELECT run.workspace, CASE WHEN ${workerLossSql('previous', 'run')} THEN 1 ELSE 0 END AS was_loss
+         FROM dispatches previous
          JOIN runs run ON run.id = previous.run_id
-         WHERE previous.item_id = ? AND previous.role = ? AND previous.state = 'lost'
-           AND previous.restarts = ?
+         WHERE previous.item_id = ? AND previous.role = ? AND previous.restarts = ?
          ORDER BY previous.ended_at DESC,previous.id DESC LIMIT 1`,
       )
-      .get(row.item_id, row.role, row.restarts - 1) as { workspace: string | null } | undefined;
+      .get(row.item_id, row.role, row.restarts - 1) as
+      { workspace: string | null; was_loss: number } | undefined;
     let saved: { branch?: string } | null = null;
     try {
       saved = prior?.workspace ? (JSON.parse(prior.workspace) as { branch?: string }) : null;
     } catch {
       // A damaged workspace cannot authorize a new branch for a takeover.
     }
-    if (!saved?.branch)
+    if (!prior?.was_loss || !saved?.branch)
       throw new ToolError('conflict', 'The lost worker has no verified branch to resume.');
     branchHint = saved.branch;
   }
@@ -301,8 +305,9 @@ export const dispatchesService = {
       LEFT JOIN worker_epic_holds h ON h.item_id = CASE WHEN i.type = 'Epic' THEN i.id ELSE i.epic_id END
       WHERE d.state = 'queued' AND d.requested_by != 'producer' AND s.started_by = 'docket'
         AND COALESCE(s.held,0) = 0 AND COALESCE(h.held,0) = 0
-        AND NOT EXISTS (SELECT 1 FROM runs r WHERE r.item_id = d.item_id
-                        AND r.state IN ('open','needs_input','parked'))
+        AND (d.role != 'implementer' OR NOT EXISTS
+             (SELECT 1 FROM runs r WHERE r.item_id = d.item_id AND r.is_lead = 1
+              AND r.state IN ('open','needs_input','parked')))
       ORDER BY d.created_at, d.id`,
       )
       .all() as Dispatch[];
@@ -354,11 +359,13 @@ export const dispatchesService = {
       .get(before.project_key) as { started_by: string } | undefined;
     if (starter?.started_by !== 'docket')
       throw new ToolError('conflict', 'Orca starts workers for this project.');
-    const openRun = w.db.sqlite
-      .prepare(
-        "SELECT 1 FROM runs WHERE item_id = ? AND state IN ('open','needs_input','parked') LIMIT 1",
-      )
-      .get(before.item_id);
+    const openRun =
+      before.role === 'implementer' &&
+      w.db.sqlite
+        .prepare(
+          "SELECT 1 FROM runs WHERE item_id = ? AND is_lead = 1 AND state IN ('open','needs_input','parked') LIMIT 1",
+        )
+        .get(before.item_id);
     if (openRun) throw new ToolError('conflict', 'This ticket has an open run.');
     const held = w.db.sqlite
       .prepare(
