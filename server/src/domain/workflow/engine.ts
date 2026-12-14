@@ -125,6 +125,8 @@ export function evaluateFacts(
           (!facts.no_undecided_human_review && !facts.release_packet_sent) ||
           facts.owner_scope_findings_open ||
           (facts.review_bug_closed_since_packet && !facts.release_packet_sent) ||
+          ((!facts.release_unsettled_none || !facts.midflight_reasons_set) &&
+            !facts.release_packet_sent) ||
           opts.allow_release_reset)
       )
     ) {

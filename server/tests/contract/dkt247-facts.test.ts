@@ -560,6 +560,8 @@ describe('DKT-247 workflow facts', () => {
 
   it('flips owner_accepted after the owner approves the release packet', async () => {
     const epic = await create('Epic');
+    const build = await buildTicket(epic);
+    sql().prepare("UPDATE items SET status = 'done', closed_at = ? WHERE id = ?").run(now(), build);
     packet(epic, 'decided');
     checkpoint(epic);
     const before = facts(epic);
