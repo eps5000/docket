@@ -163,7 +163,13 @@ export function planDispatch(state: DispatchState): DispatchPlan {
   const parked = new Set<string>();
   const providerOf = new Map(machines.map((m) => [m.id, m.provider]));
   const providerQueue = new Map<string, number>();
-  const trials = new Set<string>();
+  /** Each provider whose trial is taken, with the queued dispatch that holds it. */
+  const trials = new Map<string, string | null>();
+  const mayTry = (row: DispatchState['active'][number], box: BoxProvider) =>
+    box.trial &&
+    !row.cap_wait &&
+    !projects.get(row.project)?.held &&
+    !epics.get(row.epic ?? '')?.held;
   const requeued: DispatchState['active'] = [];
   const occupy = (machineId: string | null, by = 1) => {
     add(machineUse, machineId, by);
@@ -191,14 +197,8 @@ export function planDispatch(state: DispatchState): DispatchPlan {
       if (row.state === 'queued' && box) {
         if (resting || row.failed_machine_id === row.machine_id) requeued.push(row);
         // The trial goes to a queued dispatch first, unless something else holds it.
-        if (
-          resting &&
-          box.trial &&
-          !row.cap_wait &&
-          !projects.get(row.project)?.held &&
-          !epics.get(row.epic ?? '')?.held
-        )
-          trials.add(box.provider);
+        if (mayTry(row, box) && !trials.has(box.provider))
+          trials.set(box.provider, row.dispatch_id ?? null);
       }
     }
     for (const part of row.role === 'implementer' ? row.parts : []) {
@@ -263,19 +263,27 @@ export function planDispatch(state: DispatchState): DispatchPlan {
         (invalid ? 'Machine facts need repair' : 'Waiting for a free slot'),
     };
   };
+  const spend = (machineId: string | null, boxes: 1 | -1) => {
+    const box = cloud?.machines.find((row) => row.id === machineId);
+    if (box) add(providerSpend, box.provider, boxes * (box.price ?? 0));
+  };
   const take = (m: DispatchState['machines'][number]) => {
     occupy(m.id);
-    if (m.provider && m.provider.state !== 'working') trials.add(m.provider.provider);
-    const box = cloud?.machines.find((row) => row.id === m.id);
-    if (box)
-      providerSpend.set(box.provider, (providerSpend.get(box.provider) ?? 0) + (box.price ?? 0));
+    if (m.provider && m.provider.state !== 'working') trials.set(m.provider.provider, null);
+    spend(m.id, 1);
   };
   const moves: DispatchPlan['moves'] = [];
   for (const row of requeued) {
     const p = projects.get(row.project);
     if (!p || !row.dispatch_id) continue;
-    const counted = !row.cap_wait && providerOf.get(row.machine_id ?? '')?.state === 'working';
+    const box = providerOf.get(row.machine_id ?? '')!;
+    const counted = !row.cap_wait && box.state === 'working';
+    const holder = trials.get(box.provider);
+    const tries = mayTry(row, box) && (holder === undefined || holder === row.dispatch_id);
+    // Its own slot, reserved hour and trial must not keep it from a better machine.
     if (counted) occupy(row.machine_id, -1);
+    if (!row.cap_wait) spend(row.machine_id, -1);
+    if (tries) trials.delete(box.provider);
     // The second try skips the machine that failed; later tries use the normal order.
     const { machine } = choose(
       p,
@@ -290,7 +298,11 @@ export function planDispatch(state: DispatchState): DispatchPlan {
         project: row.project,
         machine_id: machine.id,
       });
-    } else if (counted) occupy(row.machine_id);
+      continue;
+    }
+    if (counted) occupy(row.machine_id);
+    if (!row.cap_wait) spend(row.machine_id, 1);
+    if (tries) trials.set(box.provider, row.dispatch_id);
   }
   const ordered = [...state.tickets].sort(
     (a, b) =>
@@ -503,10 +515,11 @@ export function lostDispatches(db: Db): Map<string, RetryHistory> {
              AND json_extract(e.data,'$.status.old') IN ('planning','inbox')
              AND json_extract(e.data,'$.status.new')='ready') AS reset_at,
            (SELECT MAX(rm.created_at) FROM runs rm WHERE rm.item_id=c.item_id AND rm.is_lead=1
+             AND rm.id NOT IN (
+               SELECT run_id FROM dispatches WHERE requested_by='docket' AND run_id IS NOT NULL)
              AND NOT EXISTS (
                SELECT 1 FROM dispatches made
-               WHERE made.requested_by='docket'
-                 AND (made.run_id=rm.id OR made.id=${runDispatchSql('rm')})
+               WHERE made.requested_by='docket' AND made.id=${runDispatchSql('rm')}
              )) AS manual_at
          FROM candidate_items c
        )

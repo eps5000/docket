@@ -763,7 +763,7 @@ describe('DKT-530 next free machine', () => {
 it('DKT-530 reads provider health through indexes, never through events', () => {
   for (const [query, params] of [
     [BOX_PROVIDERS_SQL, []],
-    [OPEN_TRIAL_SQL, [now(), 'fake']],
+    [OPEN_TRIAL_SQL, [now(), now(), 'fake']],
     [NON_READY_LOSS_WAKE_SQL, []],
   ] as const) {
     const plan = (
@@ -787,6 +787,8 @@ it('DKT-530 reads past dispatches once, not once for every past run', () => {
   }[];
   const repeated = (row: (typeof rows)[number]): boolean => {
     const parent = rows.find((r) => r.id === row.parent);
+    // SQLite reads an uncorrelated list once, wherever it is used.
+    if (parent?.detail.startsWith('LIST SUBQUERY')) return false;
     return !!parent && (/^CORRELATED/.test(parent.detail) || repeated(parent));
   };
   expect(rows.filter((row) => /^SCAN/.test(row.detail) && repeated(row))).toEqual([]);

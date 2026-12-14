@@ -32,9 +32,13 @@ type HealthRow = {
   last_failure_at: string;
 };
 
-/** The trial is the open start that claimed a box after the provider's last failure. */
+/**
+ * The trial is the start that claimed a box after the provider's last failure and has
+ * neither worked nor ended. A runner that never comes back holds it until its lease ends.
+ */
 export const OPEN_TRIAL_SQL = `SELECT 1 FROM worker_machines m
-  CROSS JOIN dispatches d ON d.machine_id=m.id AND d.state='starting'
+  CROSS JOIN dispatches d ON d.machine_id=m.id AND d.start_open=1 AND d.lease_until > ?
+    AND d.state IN ('starting','waiting','stalled','ending')
   CROSS JOIN worker_boxes b ON b.dispatch_id=d.id AND b.reserved_at > ?
   WHERE m.kind='box' AND b.provider=? LIMIT 1`;
 
@@ -77,7 +81,9 @@ export function boxProviders(db: Db, now: string): Map<string, BoxProvider> {
     fact.message = stored.message;
     fact.until = new Date(until).toISOString();
     fact.trial =
-      broken && passed && !sql.prepare(OPEN_TRIAL_SQL).get(stored.last_failure_at, row.provider);
+      broken &&
+      passed &&
+      !sql.prepare(OPEN_TRIAL_SQL).get(now, stored.last_failure_at, row.provider);
   }
   return new Map(
     (
