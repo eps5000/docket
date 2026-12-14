@@ -641,7 +641,7 @@ describe('DKT-530 next free machine', () => {
       await step('claim:2', `${how}:2`);
       expect(await next()).toBeNull();
       expect(await waiting(2)).toMatch(reason);
-      await step('after:10', ...queuedAgain(how));
+      await step('after:10', 'pass');
       expect((await next())?.machine_id).toBe('wm_box');
     },
   );
@@ -686,20 +686,138 @@ describe('DKT-530 next free machine', () => {
     },
   );
 
-  it('moves during a pause only to a machine whose pause ends no later', async () => {
+  it('two refused providers leave nobody behind: every ticket starts after the pauses', async () => {
+    noLocal();
+    machine('box', 'box', 0, { slots: 2 });
+    machine('other', 'box', 1, { provider: 'other', slots: 1 });
+    queue(2, 3, 4);
+    expect([2, 3, 4].map((n) => newest(n).machine_id)).toEqual(['wm_box', 'wm_box', 'wm_other']);
+    await step('claim:2', 'claim:3', 'claim:4', 'refuse:4', 'refuse:2', 'refuse:3', 'after:10');
+    for (const n of [2, 3, 4]) {
+      expect((await next())?.item_id).toBe(id(n));
+      await step(`claim:${n}`, `work:${n}`);
+    }
+  });
+
+  it.each([
+    { name: 'was paused', refusals: ['refuse:3', 'refuse:2', 'refuse:4', 'refuse:5'], looks: [] },
+    {
+      name: 'took the ticket',
+      refusals: ['refuse:2', 'refuse:3', 'refuse:4', 'refuse:5'],
+      looks: ['pass'],
+    },
+  ])(
+    'goes back to the failed machine after its pause when the other provider $name and then stops working',
+    async ({ refusals, looks }) => {
+      noLocal();
+      machine('box', 'box', 0);
+      machine('other', 'box', 1, { provider: 'other' });
+      queue(2, 3, 4, 5);
+      sql().prepare("UPDATE dispatches SET machine_id='wm_other' WHERE item_id<>'RCP-2'").run();
+      await step('claim:2', 'claim:3', 'claim:4', 'claim:5', ...refusals, 'after:10', ...looks);
+      expect((await health('other'))?.state).toBe('not_working');
+      expect(await next()).toMatchObject({ item_id: 'RCP-2', machine_id: 'wm_box' });
+    },
+  );
+
+  it('moves during the pause fill only the free slots of a sister machine', async () => {
     noLocal();
     machine('box', 'box', 0);
-    machine('other', 'box', 1, { provider: 'other', slots: 1 });
-    queue(2, 3);
-    sql().prepare("UPDATE dispatches SET machine_id='wm_other' WHERE item_id='RCP-3'").run();
-    await step('claim:3', 'claim:2', 'refuse:2');
-    expect(newest(2).machine_id).toBe('wm_box');
-    s.clock.advance(MINUTE);
-    await step('refuse:3');
-    expect([2, 3].map((n) => newest(n).machine_id)).toEqual(['wm_box', 'wm_box']);
-    await step('after:9');
-    expect(await next()).toMatchObject({ item_id: 'RCP-2', machine_id: 'wm_box' });
+    queue(2, 3, 4);
+    await step('claim:2', 'claim:3', 'claim:4');
+    machine('twin', 'box', 1, { slots: 1 });
+    await step('refuse:2', 'refuse:3', 'refuse:4', 'pass');
+    expect([2, 3, 4].map((n) => newest(n).machine_id)).toEqual(['wm_twin', 'wm_box', 'wm_box']);
+    await step('after:15');
+    for (const n of [2, 3, 4]) {
+      expect((await next())?.item_id).toBe(id(n));
+      await step(`claim:${n}`, `work:${n}`, `box_gone:${n}`);
+      status(n, 'done');
+      await step(`end:${n}:ended`);
+    }
   });
+
+  it.each([1, 2, 3, 4, 5, 6, 7, 51, 53, 73, 92, 137])(
+    'random sequence %i: no refused ticket waits beside a free slot, and moves come to rest',
+    async (seed) => {
+      let random = seed * 7_919;
+      const pick = (n: number) => (random = (random * 48_271) % 2_147_483_647) % n;
+      noLocal();
+      machine('box', 'box', pick(3), { slots: 2 });
+      if (pick(2)) machine('twin', 'box', pick(3), { slots: 3 });
+      machine('other', 'box', pick(3), { provider: 'other', slots: 1 + pick(2) });
+      if (pick(3) === 0) machine('ssh', 'ssh', 3, { slots: 1 });
+      queue(...[2, 3, 4, 5, 6].slice(pick(3)));
+      const held = new Map<string, boolean>();
+      /** Room for one more dispatch on a machine, without counting `self`. */
+      const room = async (self: string) => {
+        const { machines } = await workers();
+        const rows = sql()
+          .prepare(
+            `SELECT d.id,d.machine_id,m.slots,coalesce(json_extract(m.config_json,'$.provider'),m.id) AS provider
+             FROM worker_machines m LEFT JOIN dispatches d ON d.machine_id=m.id AND d.id<>?
+               AND d.state NOT IN ('ended','lost') WHERE m.state='ready'`,
+          )
+          .all(self) as { id: string | null; provider: string; machine_id: string }[];
+        const slots = sql()
+          .prepare(
+            `SELECT id,slots,coalesce(json_extract(config_json,'$.provider'),id) AS provider
+             FROM worker_machines WHERE state='ready'`,
+          )
+          .all() as { id: string; slots: number; provider: string }[];
+        return slots
+          .filter((m) => {
+            const shared = slots.filter((other) => other.provider === m.provider);
+            return (
+              (machines.find((row) => row.id === m.id)?.health?.state ?? 'working') === 'working' &&
+              rows.filter((row) => row.machine_id === m.id).length < m.slots &&
+              rows.filter((row) => row.id && row.provider === m.provider).length <
+                Math.min(...shared.map((other) => other.slots))
+            );
+          })
+          .map((m) => m.id);
+      };
+      for (let turn = 0; turn < 40; turn++) {
+        const n = [...held.keys()][pick(Math.max(1, held.size))];
+        const offered = await next();
+        if (offered && pick(8)) {
+          const ticketNo = offered.item_id.slice(4);
+          await runner.claim(ticketNo);
+          held.set(ticketNo, false);
+        } else if (n && pick(3)) {
+          const starts = !held.get(n);
+          if (starts && pick(5) < 2) {
+            await runner.work(n);
+            held.set(n, true);
+          } else {
+            if (starts) await (pick(4) ? runner.refuse(n) : runner.setup_fail(n));
+            else {
+              await runner.box(n, 'deleted', 0.1);
+              await runner.end(n, 'ended');
+            }
+            held.delete(n);
+          }
+        } else {
+          s.clock.advance((1 + pick(9)) * MINUTE);
+          for (const worker of held.keys()) await runner.heartbeat(worker);
+        }
+        s.clock.advance(1_000);
+        pass();
+        const refused = sql()
+          .prepare(
+            "SELECT id,machine_id FROM dispatches WHERE state='queued' AND failed_machine_id IS NOT NULL",
+          )
+          .all() as { id: string; machine_id: string }[];
+        for (const row of refused) {
+          // Offered already, perhaps as the trial of a provider that isn't working.
+          if ((await next())?.id === row.id) continue;
+          const free = await room(row.id);
+          if (free.length) expect(free, `turn ${turn}, ${row.id}`).toContain(row.machine_id);
+        }
+        expect(pass().moves, `turn ${turn}`).toEqual([]);
+      }
+    },
+  );
 
   it.each([
     { what: 'trial', refused: [2, 3, 4], cap: 100, after: 15, twin: true },
