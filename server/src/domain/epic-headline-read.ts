@@ -222,7 +222,7 @@ function localHeadline(
       .sort();
     const unheld = unfinished.filter((id) => {
       const target = fact.waitedFor.get(id);
-      return !!target && !target.held && !target.blocked;
+      return !!target && !target.held && !target.blocked && !target.needsYou;
     });
     if (unheld.length) {
       stoppedOn = unheld[0]!;

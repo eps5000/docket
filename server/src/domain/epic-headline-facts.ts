@@ -108,7 +108,10 @@ export interface HeadlineFact {
   projectBuildsDocket: boolean;
   planningApproved: boolean;
   runs: readonly RunFact[];
-  waitedFor: ReadonlyMap<string, { status: string; held: boolean; blocked: boolean }>;
+  waitedFor: ReadonlyMap<
+    string,
+    { status: string; held: boolean; blocked: boolean; needsYou: boolean }
+  >;
   staleAfterMs: number;
   canceledAt: string | null;
   canceledReason: string | null;
@@ -316,7 +319,10 @@ export function readHeadlineFacts(
       heldItems.add(run.item_id);
     }
   }
-  const waitedFor = new Map(
+  const waitedFor = new Map<
+    string,
+    { status: string; held: boolean; blocked: boolean; needsYou: boolean }
+  >(
     [...waitedItems].map(
       ([id, item]) =>
         [
@@ -325,6 +331,7 @@ export function readHeadlineFacts(
             status: item.status,
             held: heldItems.has(id) || (item.type === 'Epic' && active.has(id)),
             blocked: index.state(id, now).blocked,
+            needsYou: false,
           },
         ] as const,
     ),
@@ -369,12 +376,15 @@ export function readHeadlineFacts(
       ? stalledEpics(db, options.config, now, missingStalledIds, ordinaryEdges, states)
       : new Map<string, string>();
   const packetIds = [
-    ...looseIds,
-    ...ids.flatMap((id) => [
-      id,
-      ...(options.existing?.get(id)?.packetByItem
-        ? []
-        : (children.get(id) ?? []).map((child) => child.id)),
+    ...new Set([
+      ...looseIds,
+      ...waitedIds,
+      ...ids.flatMap((id) => [
+        id,
+        ...(options.existing?.get(id)?.packetByItem
+          ? []
+          : (children.get(id) ?? []).map((child) => child.id)),
+      ]),
     ]),
   ];
   const packets = packetIds.length ? openPackets(db, packetIds) : new Map();
@@ -385,11 +395,20 @@ export function readHeadlineFacts(
               q.form, q.answer_choice, q.created_at
        FROM questions q JOIN items i ON i.id = q.item_id
        WHERE (i.id IN (SELECT value FROM json_each(?)) OR i.epic_id IN (SELECT value FROM json_each(?))
+              OR i.id IN (SELECT value FROM json_each(?))
               OR i.id IN (SELECT value FROM json_each(?)))
          AND q.withdrawn_at IS NULL
        ORDER BY q.created_at DESC, q.id DESC`,
     )
-    .all(wanted, wanted, looseWanted) as QuestionFact[];
+    .all(wanted, wanted, looseWanted, waitedWanted) as QuestionFact[];
+  const ownerWaitIds = new Set([
+    ...packets.keys(),
+    ...questions.filter((question) => !question.answered_at).map((question) => question.item_id),
+  ]);
+  for (const id of waitedIds) {
+    const target = waitedFor.get(id);
+    if (target && ownerWaitIds.has(id)) waitedFor.set(id, { ...target, needsYou: true });
+  }
   const questionsByEpic = new Map<string, QuestionFact[]>();
   for (const question of questions) {
     const list = questionsByEpic.get(question.epic_id) ?? [];

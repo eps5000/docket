@@ -2038,7 +2038,9 @@ describe('DKT-672 parked epic waits', () => {
       const now = d.clock.now().toISOString();
       const question = `q_${name}_wait_question`;
       d.sql
-        .prepare('INSERT INTO questions (id,item_id,text,asked_by,created_at,updated_at) VALUES (?,?,?,?,?,?)')
+        .prepare(
+          'INSERT INTO questions (id,item_id,text,asked_by,created_at,updated_at) VALUES (?,?,?,?,?,?)',
+        )
         .run(question, target, 'Choose the route?', 'fixture', now, now);
       parkOn(parent, [target], `${name}_parent`);
       expect(headline(parent)).toMatchObject({
@@ -2046,7 +2048,9 @@ describe('DKT-672 parked epic waits', () => {
         text: `Building is paused until ${target} is done.`,
       });
       expect(workText('all', parent)).toBe(headline(parent).text);
-      d.sql.prepare('UPDATE questions SET answer = ?, answered_at = ? WHERE id = ?').run('A', now, question);
+      d.sql
+        .prepare('UPDATE questions SET answer = ?, answered_at = ? WHERE id = ?')
+        .run('A', now, question);
       expect(headline(parent)).toMatchObject({
         state: 'alone',
         text: `Building has stopped: no agent is working on ${target}.`,
@@ -2063,14 +2067,18 @@ describe('DKT-672 parked epic waits', () => {
       const now = d.clock.now().toISOString();
       const question = `q_${name}_epic_wait`;
       d.sql
-        .prepare('INSERT INTO questions (id,item_id,text,asked_by,created_at,updated_at) VALUES (?,?,?,?,?,?)')
+        .prepare(
+          'INSERT INTO questions (id,item_id,text,asked_by,created_at,updated_at) VALUES (?,?,?,?,?,?)',
+        )
         .run(question, outside, 'Choose the route?', 'fixture', now, now);
       parkOn(parent, [outside], `${name}_parent`);
       expect(headline(parent)).toMatchObject({
         state: 'paused',
         text: `Building is paused until ${outside} is done.`,
       });
-      d.sql.prepare('UPDATE questions SET answer = ?, answered_at = ? WHERE id = ?').run('A', now, question);
+      d.sql
+        .prepare('UPDATE questions SET answer = ?, answered_at = ? WHERE id = ?')
+        .run('A', now, question);
       expect(headline(parent)).toMatchObject({
         state: 'alone',
         text: `Building has stopped: no agent is working on ${outside}.`,
