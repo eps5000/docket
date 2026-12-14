@@ -360,7 +360,8 @@ export function readHeadlineFacts(
         .prepare(
           `SELECT DISTINCT p.item_id AS epic_id FROM review_decisions r
            JOIN packets p ON p.id = r.packet_id
-           WHERE p.item_id IN (SELECT value FROM json_each(?)) AND r.kind = 'approve'`,
+           WHERE p.item_id IN (SELECT value FROM json_each(?)) AND r.kind = 'approve'
+             AND p.round = (SELECT max(latest.round) FROM packets latest WHERE latest.item_id = p.item_id)`,
         )
         .all(wanted) as { epic_id: string }[]
     ).map((row) => row.epic_id),
