@@ -5,9 +5,11 @@ description: Coordinate several agents against Docket. Covers choosing and dispa
 
 # Coordinating agents with Docket
 
-**Docket records; you act.** It never launches agents or stops processes. Its host helper can audit Orca dispatches and worktrees without changing them. It tells you what's ready, who holds what, what each run was told and where its work lives, and what was left running.
+**Docket records; Orca acts where Orca starts workers.** The server never launches agents or stops processes. Its host helper can audit Orca dispatches and worktrees without changing them. It tells you what's ready, who holds what, what each run was told and where its work lives, and what was left running.
 
-You dispatch workers, create and prune worktrees, and clean up. Workers follow `docket-worker`; tell them to use it. For a PR, CI, a merge or a deploy, follow `docket-delivery`. Owning an epic? Follow `docket-producer`. Read references only when the table at the end says so.
+For Docket-started projects, read `get_digest`; Docket starts workers, and you message them rather than dispatch from Orca.
+
+For Orca projects, you dispatch and clean up. Workers follow `docket-worker`; tell them to use it. For a PR, CI, a merge or a deploy, follow `docket-delivery`. Owning an epic? Follow `docket-producer`. Read references only when the table at the end says so.
 
 **Agent files are the owner's.** Don't edit installed files (skills, references, the `AGENTS.md` / `CLAUDE.md` section, Workflow notes) or a user-level client config, and don't tell workers to. To change them, use `get_agent_files` then `propose_agent_file_change`, and tell the user. Each project's **Workflow notes** reach every worker through `get_context`, so don't repeat them in briefs.
 

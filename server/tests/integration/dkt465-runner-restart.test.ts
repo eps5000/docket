@@ -28,6 +28,9 @@ it('real disposable Docket keeps a worker through restart and wakes its parked r
   let server = createTestServer({ env, log: () => {} });
   const firstServer = server;
   insertProject(server.runtime.db, 'RCP');
+  server.runtime.db.sqlite
+    .prepare("UPDATE worker_settings SET started_by = 'docket' WHERE project_key = 'RCP'")
+    .run();
   insertItem(server.runtime.db, { id: 'RCP-465', status: 'ready' });
   server.runtime.db.sqlite
     .prepare(
