@@ -1,4 +1,4 @@
-/** DKT-578: the saved facts and the ordered box decision table, design v7.11. */
+/** DKT-578: the saved facts and the ordered box decision table, design v7.12. */
 export const BOX_RECORD_ENUMS = Object.freeze({
   want: ['run', 'park', 'end'],
   run: ['none', 'maybe', 'held', 'parking', 'parked', 'over'],
@@ -96,7 +96,15 @@ function interrupt(r) {
   r.agent = 'interrupted';
   r.interruptedSinceStarting = true;
 }
-const startingMayRenew = (r, now) =>
+const requeuePossible = (r) =>
+  r.run === 'none' &&
+  ['refused_capacity', 'unclear'].includes(r.create) &&
+  r.by !== 'owner' &&
+  r.by !== 'ticket' &&
+  !r.launch;
+const shouldRenewStarting = (r) => r.want === 'run' || (r.want === 'end' && requeuePossible(r));
+const startingRefreshDue = (r, now) =>
+  r.want !== 'park' &&
   !(r.want === 'end' && r.create === 'not_sent' && !r.listedPresent) &&
   r.custody === 'held' &&
   r.acceptedState === 'starting' &&
@@ -106,6 +114,7 @@ const startingMayRenew = (r, now) =>
   !r.owed.end_dispatch &&
   !r.owed.requeue_dispatch &&
   !(r.create !== 'not_sent' && isGone(r, now));
+const startingMayRenew = (r, now) => shouldRenewStarting(r) && startingRefreshDue(r, now);
 const pauseUntil = (r, row, kind) => r.pause[row]?.[kind] ?? null;
 const callPause = (r, row, kind, savedRow) =>
   Math.max(
@@ -137,7 +146,7 @@ function nextDeadline(r, row, now, until) {
     const due = callPause(r, '4b', 'park_run');
     if (due > now) until = Math.min(until, due);
   }
-  if (startingMayRenew(r, now)) {
+  if (startingRefreshDue(r, now)) {
     const due = r.startingAt + 15 * MIN;
     if (due > now) until = Math.min(until, due);
   }
@@ -280,14 +289,7 @@ function settlement(r, now) {
     if (r.releaseRefusals < 3) return { kind: 'release_run' };
   }
   if (!r.ended) {
-    const queue =
-      r.deletedAccepted &&
-      r.acceptedState === 'starting' &&
-      r.run === 'none' &&
-      ['refused_capacity', 'unclear'].includes(r.create) &&
-      r.by !== 'owner' &&
-      r.by !== 'ticket' &&
-      !r.launch;
+    const queue = r.deletedAccepted && r.acceptedState === 'starting' && requeuePossible(r);
     if (queue) {
       const body = {
         idempotency_key: keyFor(r, 'requeue_dispatch', r.seq + 1),
@@ -674,12 +676,15 @@ export function decideBox(record, event, now) {
   // 3a Repeat an unaccepted deletion report before any later row.
   if (r.owed.report_deleted) return report(r, '3a', 'report_deleted', now);
   // 4a Renew an old starting slot through a parked report.
-  if (r.owed.report_starting?.takesSlot && r.want !== 'run') {
+  if (r.owed.report_starting && !shouldRenewStarting(r)) {
     delete r.owed.report_starting;
     r.acceptedState = 'starting';
   }
   const refreshStarting = startingMayRenew(r, now) && now - r.startingAt >= 15 * MIN;
+  const parkOnly =
+    !shouldRenewStarting(r) && startingRefreshDue(r, now) && now - r.startingAt >= 15 * MIN;
   const finishRefresh =
+    shouldRenewStarting(r) &&
     !(r.want === 'end' && r.create === 'not_sent' && !r.listedPresent) &&
     r.custody === 'held' &&
     r.owed.report_starting &&
@@ -687,8 +692,10 @@ export function decideBox(record, event, now) {
     !r.ended &&
     !r.owed.end_dispatch &&
     !r.owed.requeue_dispatch;
-  if (refreshStarting || finishRefresh) {
+  if (refreshStarting || parkOnly || finishRefresh) {
     if (finishRefresh) return report(r, '4a', 'report_starting', now);
+    if (parkOnly)
+      return report(r, '4a', 'report_parked', now, stateBody(r, 'parked', now, r.reason), r.reason);
     if (!r.owed.report_starting) {
       const body = stateBody(r, 'starting', now, 'Preparing box');
       r.owed.report_starting = { key: body.idempotency_key, body, row: '4a', takesSlot: false };

@@ -472,7 +472,9 @@ export async function openBoxStore(
         error.saveMayHaveCommitted ? 'save_uncertain' : 'save_failed',
         envelope.record,
       );
-      fail('save_failed');
+      const failure = new BoxRecordError('save_failed');
+      failure.reportReason = error.saveMayHaveCommitted ? 'save_uncertain' : 'save_failed';
+      throw failure;
     }
     records.set(file, envelope);
     aside.delete(file);
@@ -579,7 +581,7 @@ export async function openBoxStore(
             if (!(error instanceof BoxRecordError)) throw error;
             records.delete(file);
             aside.add(file);
-            problems.push(reportProblem(file, error.code, envelope.record));
+            problems.push(reportProblem(file, error.reportReason || error.code, envelope.record));
           }
         }
         started = true;
@@ -651,7 +653,13 @@ export async function openBoxStore(
             if (!(error instanceof BoxRecordError)) throw error;
             records.delete(file);
             aside.add(file);
-            problems.push(reportProblem(file, error.code, envelope?.record || error.record));
+            problems.push(
+              reportProblem(
+                file,
+                error.reportReason || error.code,
+                envelope?.record || error.record,
+              ),
+            );
           }
         }
         return problems;
