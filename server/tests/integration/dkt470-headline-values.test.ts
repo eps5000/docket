@@ -167,6 +167,79 @@ function approvePlanningSet(id: string, suffix: string): void {
 }
 
 describe('DKT-538 record-specific headline values', () => {
+  it.each([
+    ['Cedar', 'ticket-to-epic'],
+    ['Juniper', 'epic-to-ticket'],
+    ['Maple', 'ticket-to-epic'],
+    ['Willow', 'epic-to-ticket'],
+  ] as const)('follows %s mixed %s blockers and counts the dependent', (name, kind) => {
+    const source = epic(`${name} source`);
+    const dependent = epic(`${name} dependent`);
+    const sourceTicket = ticket(source);
+    const dependentTicket = ticket(dependent);
+    link(
+      kind === 'ticket-to-epic' ? sourceTicket : source,
+      kind === 'ticket-to-epic' ? dependent : dependentTicket,
+      `mixed_${name}`,
+    );
+    const now = d.clock.now().toISOString();
+    d.sql
+      .prepare(
+        'INSERT INTO questions (id,item_id,text,asked_by,created_at,updated_at) VALUES (?,?,?,?,?,?)',
+      )
+      .run(`q_mixed_${name}`, source, 'Which route?', 'fixture', now, now);
+    expect(headline(dependent)).toMatchObject({
+      state: 'gf215',
+      at_epic: source,
+      text: `Can't start: ${source} needs you first.`,
+    });
+    expect(headline(source).counts.waiting_epics).toBe(1);
+    d.sql.prepare('DELETE FROM questions WHERE id = ?').run(`q_mixed_${name}`);
+    expect(headline(dependent)).toMatchObject({ state: 'waits', at_epic: source });
+    forceStatus(d, source, 'canceled');
+    expect(headline(dependent)).toMatchObject({ state: 'cancelled', at_epic: source });
+  });
+
+  it.each(['Ash', 'Birch'] as const)('%s open points count only in Planning', (name) => {
+    const parent = epic(`${name} open points`);
+    const child = ticket(parent);
+    d.sql
+      .prepare('UPDATE items SET known_gaps = ? WHERE id = ?')
+      .run(
+        JSON.stringify({ gaps: [{ gap: `${name} decision`, settled: null }], approved: null }),
+        child,
+      );
+    forceStatus(d, child, 'planning');
+    expect(headline(parent)).toMatchObject({
+      state: 'gaps',
+      owner_rows: [expect.objectContaining({ target: child })],
+    });
+    for (const status of ['ready', 'progress', 'review', 'done'] as const) {
+      forceStatus(d, child, status);
+      const result = headline(parent);
+      expect(result.owner_rows.some((row) => row.target === child)).toBe(false);
+      expect(result.state).not.toMatch(/^(gaps|tq)$/);
+    }
+  });
+
+  it.each(['Elm', 'Pine'] as const)('%s says just now for a fresh plan request', (name) => {
+    const id = epic(`${name} request`);
+    forceStatus(d, id, 'planning');
+    d.sql
+      .prepare('UPDATE items SET type_info = ? WHERE id = ?')
+      .run(
+        JSON.stringify({
+          planning_request: {
+            by: 'owner',
+            at: d.clock.now().toISOString(),
+            picked_up_by: null,
+            picked_up_at: null,
+          },
+        }),
+        id,
+      );
+    expect(headline(id)).toMatchObject({ state: 'asked', detail: 'Asked just now.' });
+  });
   it('keeps Update only for the project that builds Docket, independent of repo case', () => {
     const now = d.clock.now().toISOString();
     for (const repo of ['EPS5000/DOCKET', 'eps5000/docket']) {
