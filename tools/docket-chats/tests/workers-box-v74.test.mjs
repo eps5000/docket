@@ -243,8 +243,25 @@ test('v7.7: a refused wake create with prior loss keeps listing without a false 
     type: 'answer', key: 'wake-create', result: 'refused', capacity: true,
   });
   assert.equal(refused.row, '10');
-  assert.equal(refused.action?.kind, 'list');
+  const listing = go(refused.record, { type: 'tick' }, NOW + 10 * MIN);
+  assert.equal(listing.action?.kind, 'list');
   assert.deepEqual(refused.record.notice, { fact: 'work_lost', accepted: true });
+});
+
+test('v7.7: an untold work loss outranks a newer kept-box fact', () => {
+  const r = fresh({
+    lostWork: true, notice: { fact: 'work_lost', accepted: false },
+    create: 'unclear', listedPresent: true, seen: 'unknown',
+    startingAt: NOW, want: 'park', run: 'parked', reason: 'Waiting',
+    acceptedState: 'parked', acceptedParkReason: 'Waiting',
+    step: { kind: 'list', key: 'listed-again', row: '10', body: null, sentAt: NOW - MIN },
+  });
+  const listed = go(r, {
+    type: 'answer', key: 'listed-again', result: 'done', present: true,
+  });
+  assert.deepEqual(listed.record.notice, { fact: 'work_lost', accepted: false });
+  assert.equal(listed.action?.kind, 'tell');
+  assert.match(listed.action.body.reason, /vanished/i);
 });
 
 test('v7.4 finding 6: an unanswered park run is released before an owner end', () => {
