@@ -442,3 +442,41 @@ test('v7.11: a definite finish makes the provider stop eligible again', () => {
   );
   assert.equal(result.action?.kind, 'stop_box');
 });
+
+test('v7.12: owner stop drops an unanswered starting without renewing its slot', () => {
+  const r = state.newBoxRecord(id('stop_starting'));
+  Object.assign(r, {
+    claim: 'accepted',
+    want: 'run',
+    reserved: true,
+    acceptedState: 'starting',
+    startingAt: NOW - 16 * 60_000,
+    create: 'done',
+    createAt: NOW - 17 * 60_000,
+    owed: {
+      report_starting: {
+        key: 'starting-1',
+        row: '4a',
+        takesSlot: true,
+        body: {
+          idempotency_key: 'starting-1',
+          state: 'starting',
+          observed_at: new Date(NOW).toISOString(),
+        },
+      },
+    },
+  });
+  const stopped = state.decideBox(
+    r,
+    { type: 'want', want: 'end', by: 'owner', reason: 'Stopped by owner' },
+    NOW,
+  );
+  assert.equal(stopped.action?.kind, 'report_parked');
+  assert.equal(stopped.record.owed.report_starting, undefined);
+  const afterPark = state.decideBox(
+    stopped.record,
+    { type: 'answer', key: stopped.action.key, result: 'done' },
+    NOW + 1,
+  );
+  assert.notEqual(afterPark.action?.kind, 'report_starting');
+});
