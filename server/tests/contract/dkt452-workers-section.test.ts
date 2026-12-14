@@ -167,7 +167,8 @@ it.each([
   ['a list', '[]'],
   ['a bare word', '"C:/work"'],
   ['a path that is not text', '{"path":5}'],
-])('DKT-452 survives a saved workspace that is %s', async (_name, workspace) => {
+  ['healthy but has no path yet', '{"branch":"rcp-2"}', false],
+])('DKT-452 survives a saved workspace that is %s', async (_name, workspace, unreadable = true) => {
   ticket('RCP-2', 'Damaged');
   ticket('RCP-3', 'Healthy');
   run('run_2', 'RCP-2', { workspace });
@@ -175,15 +176,8 @@ it.each([
   dispatch('dp_2', 'RCP-2', { run_id: 'run_2' });
   dispatch('dp_3', 'RCP-3', { run_id: 'run_3' });
   const body = await workers();
-  expect(rowOf(body, 'dp_2')).toMatchObject({ state: 'working', workspace_unreadable: true });
+  expect(rowOf(body, 'dp_2')).toMatchObject({ state: 'working', workspace_unreadable: unreadable });
   expect(rowOf(body, 'dp_3')).toMatchObject({ state: 'working', workspace_unreadable: false });
-});
-
-it('DKT-452 keeps a run without a saved path readable', async () => {
-  ticket('RCP-2', 'No path yet');
-  run('run_2', 'RCP-2', { workspace: '{"branch":"rcp-2"}' });
-  dispatch('dp_2', 'RCP-2', { run_id: 'run_2' });
-  expect(rowOf(await workers(), 'dp_2').workspace_unreadable).toBe(false);
 });
 
 it('DKT-452 says what a parked worker waits for and frees its slot once its process is gone', async () => {

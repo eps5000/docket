@@ -20,6 +20,7 @@ useSeededContainer();
 test.use({ viewport: { width: 1440, height: 900 } });
 test.afterAll(() => resetSeededContainer());
 
+const HOST_KEY = 'docket-e2e-host-capability-only-435';
 type Workers = RouteResult<'workers.list'>;
 
 const section = (page: Page) => page.getByRole('region', { name: 'Workers', exact: true });
@@ -27,7 +28,7 @@ async function host(page: Page, method: 'get' | 'post', path: string, data?: obj
   const response = await page.request[method](path, {
     data: data && { idempotency_key: randomUUID(), ...data },
     headers: {
-      'x-docket-host-capability': 'docket-e2e-host-capability-only-435',
+      'x-docket-host-capability': HOST_KEY,
       'x-docket-dispatch-lease': lease,
     },
   });
@@ -53,13 +54,14 @@ test('holds and lifts new starts, and shows a message queued, then delivered', a
     expect(made.isError, made.text).toBe(false);
     const ticket = (made.structured.item as { id: string }).id;
     await agent.call('declare_shared_changes', { id: ticket, none: true });
-    await page.request.post('/agent/chats/runner-heartbeat', {
+    const runner = await page.request.post('/agent/chats/runner-heartbeat', {
       data: {
         version: 'dkt452-e2e',
         agents: [{ name: 'codex', state: 'configured', signed_in: true }],
       },
-      headers: { 'x-docket-host-capability': 'docket-e2e-host-capability-only-435' },
+      headers: { 'x-docket-host-capability': HOST_KEY },
     });
+    expect(runner.status(), await runner.text()).toBe(200);
     await page.context().addInitScript(() => sessionStorage.setItem('docket.scope', 'RCP'));
     await page.goto('/agents');
     await expect(section(page)).toContainText('Who starts workers for RCP: Orca');

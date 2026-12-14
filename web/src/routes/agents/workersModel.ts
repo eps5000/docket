@@ -188,12 +188,8 @@ export function signOf(row: ShownRow, group: Group, now: number): string[] {
   const message = row.last_message;
   if (message) {
     const whose = { owner: 'Your', producer: 'Its producer’s', docket: 'Docket’s' }[message.from];
-    const state =
-      message.state === 'delivered'
-        ? 'was delivered'
-        : isOpen(row)
-          ? 'is queued'
-          : 'was not delivered';
+    const waiting = isOpen(row) ? 'is queued' : 'was not delivered';
+    const state = message.state === 'delivered' ? 'was delivered' : waiting;
     lines.push(`${whose} message ${state}`);
   }
   if (row.workspace_unreadable) lines.push('Its saved workspace can’t be read');
