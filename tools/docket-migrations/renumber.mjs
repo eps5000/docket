@@ -49,6 +49,9 @@ function textWithReplacements(bytes, replacements) {
 
 function main() {
   const root = git(process.cwd(), 'rev-parse', '--show-toplevel').toString('utf8').trim();
+  // One invocation observes the current main, even when this worktree has not fetched it yet.
+  const remotes = git(root, 'remote').toString('utf8').split(/\r?\n/);
+  if (remotes.includes('origin')) git(root, 'fetch', '--no-tags', 'origin', 'main');
   const base = git(root, 'merge-base', 'HEAD', MAIN).toString('utf8').trim();
   const branchJournalPath = join(root, JOURNAL);
   const branchBytes = readFileSync(branchJournalPath);
@@ -97,6 +100,15 @@ function main() {
       entry: { ...entry, idx, when: whenBase + offset + 1, tag },
     });
     if (tag !== entry.tag) replacements.push([entry.tag, tag]);
+  }
+
+  for (const { tag } of mainJournal.entries) {
+    const path = join(root, MIGRATIONS, `${tag}.sql`);
+    if (existsSync(path) && !branchOnly.some((entry) => entry.tag === tag)) {
+      const mainBytes = show(root, MAIN, `${MIGRATIONS}/${tag}.sql`);
+      if (!readFileSync(path).equals(mainBytes))
+        throw new Error(`Local SQL file ${tag}.sql differs from main; merge it manually`);
+    }
   }
 
   for (const { source, target } of renamed) if (source !== target) renameSync(source, target);

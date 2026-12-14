@@ -96,7 +96,12 @@ describe('migration order and renumbering', () => {
   it('applies every later migration when upgrading from each of the last three', () => {
     const entries = journalEntries();
     expect(entries.length).toBeGreaterThan(3);
-    for (const boundaryIndex of [entries.length - 4, entries.length - 3, entries.length - 2]) {
+    for (const boundaryIndex of [
+      entries.length - 4,
+      entries.length - 3,
+      entries.length - 2,
+      entries.length - 1,
+    ]) {
       const tmp = tempDir('docket-last-three-migrations-');
       try {
         const prior = priorMigrations(tmp.dir, entries[boundaryIndex]!.tag, true);
