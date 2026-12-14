@@ -66,8 +66,8 @@ it('keeps every key and live claim in a bounded default text reply, with full de
   expect(summary.includes('lease RCP-1')).toBe(true);
   expect(summary.includes('RCP-1 Item RCP-1')).toBe(true);
   expect(summary.includes('RCP-21 Item RCP-21')).toBe(false);
-  expect(summary.includes('server/src/domain/part0123.ts')).toBe(false);
   expect(Buffer.byteLength(summary), 'default reply with 1,500 parts').toBeLessThan(100_000);
+  expect(summary.includes('server/src/domain/part0123.ts')).toBe(false);
 
   const full = textOf(await h.call('list_shared_parts', { project: 'RCP', detail: 'full' }));
   expect(full.match(/^- model:Part\d{4}/gm)).toHaveLength(1_500);
