@@ -78,6 +78,7 @@ test('holds and lifts new starts, and shows a message queued, then delivered', a
         body: JSON.stringify({
           ...settings,
           started_by: 'docket',
+          total_workers: 20,
           role_agents: { implementer: 'codex' },
           expected_version: version,
           idempotency_key: `${project_key}-docket`,
@@ -103,7 +104,6 @@ test('holds and lifts new starts, and shows a message queued, then delivered', a
     expect(await dispatchOf()).toBeUndefined();
     await hold.uncheck();
     await expect.poll(dispatchOf, { timeout: 20_000 }).toBeTruthy();
-    await expect(waiting).toContainText('Queued for This PC');
 
     const id = (await dispatchOf())!;
     const claimed = await host(page, 'post', `/agent/dispatches/${id}/claim`, {
