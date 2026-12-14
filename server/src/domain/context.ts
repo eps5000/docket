@@ -952,9 +952,10 @@ export function assemble(
     if (!fits()) {
       while (b.resolutions.length > 0 && !fits([left()])) b.resolutions.pop();
       while (b.problems.length > 0 && !fits([left()])) b.problems.pop();
+      const marker = left();
       if (b.problems.length === 0) delete b.problems;
       if (b.resolutions.length === 0) delete b.resolutions;
-      done('problems', left());
+      done('problems', marker);
     }
   }
 
