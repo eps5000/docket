@@ -41,7 +41,11 @@ export const GATE_LEAF_NAMES = {
   'perf-browser': 'canonical Work first layout',
 };
 const requiredLeafNames = new Set(Object.values(GATE_LEAF_NAMES));
-const requiredJob = (name) => requiredLeafNames.has(name) || /^e2e shard \d+ of \d+$/.test(name);
+export const requiredJob = (name) =>
+  requiredLeafNames.has(name) ||
+  /^server integration tests \(\d+\/\d+\)$/.test(name) ||
+  /^API and MCP contract \(shard \d+ of \d+\)$/.test(name) ||
+  /^e2e shard \d+ of \d+$/.test(name);
 // Revisit historical pages when the batch-title mapping rules change or PRs
 // gain facts (3: DKT-366 queue events and changed lines for older PRs).
 export const MAIN_BACKFILL_VERSION = 3;
