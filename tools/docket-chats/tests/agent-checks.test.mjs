@@ -119,7 +119,9 @@ test('a missing command reports unavailable without leaking command text', async
 
 test('an exact older installed preset gains its step without changing custom commands', async () => {
   const presets = await readPresets();
-  const older = presets.map(({ sign_in_args: _args, ...agent }) => agent);
+  const older = presets.map(
+    ({ sign_in_args: _args, cost_resets_on_process_start: _cost, ...agent }) => agent,
+  );
   older[0].sign_in = 'Run claude auth login in PowerShell.';
   older[1].sign_in = 'Run codex login in PowerShell.';
   const custom = { name: 'Codex', command: 'my-agent', args: ['--acp'] };
@@ -129,6 +131,9 @@ test('an exact older installed preset gains its step without changing custom com
   assert.equal(merged[0].sign_in, undefined);
   assert.equal(merged[1].sign_in, undefined);
   assert.equal(merged[2].sign_in, undefined);
+  assert.equal(merged[0].cost_resets_on_process_start, true);
+  assert.equal(merged[1].cost_resets_on_process_start, undefined);
+  assert.equal(merged[2].cost_resets_on_process_start, undefined);
 });
 
 test('auth/status timeout and errors are unknown; only method not found can imply ready', async () => {

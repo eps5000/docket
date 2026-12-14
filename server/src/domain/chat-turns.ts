@@ -553,6 +553,7 @@ export const chatTurnsService = {
     w.update('chat_turns', id, {
       mcp_session_id: input.mcp_session_id,
       agent_session_id: input.agent_session_id,
+      reply_agent: input.agent,
       lease_until: lease(w.now),
     });
     w.update('chats', parent.id, {

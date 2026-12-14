@@ -104,3 +104,147 @@ it('renews a quiet live turn when its runner repeats session registration', () =
     server.runtime.db.sqlite.prepare('SELECT state FROM chat_turns WHERE id = ?').get(turn.id),
   ).toEqual({ state: 'running' });
 });
+
+it('a fallback session attributes the completed turn and its message to the answering agent', () => {
+  server = createTestServer();
+  insertProject(server.runtime.db, 'RCP');
+  const write = <T>(fn: (w: WriteContext) => T): T =>
+    server.runtime.write.run({ actor: SYSTEM_ACTOR, operation: 'test.chat-turn', args: {} }, fn)
+      .result;
+  const turn = write((w) => queueTurn(w, 'ch_a_RCP', {}, { agent: 'Primary' }));
+  const claimed = write((w) => chatTurnsService.claim(w, turn.id));
+  write((w) =>
+    chatTurnsService.session(
+      w,
+      turn.id,
+      {
+        mcp_session_id: 'mcp_backup',
+        agent_session_id: 'agent_backup',
+        agent: 'Backup',
+      },
+      claimed.lease_token,
+    ),
+  );
+  write((w) =>
+    chatTurnsService.output(
+      w,
+      turn.id,
+      {
+        sequence: 1,
+        text: 'Backup answered',
+        kind: 'text',
+      },
+      claimed.lease_token,
+    ),
+  );
+  write((w) =>
+    chatTurnsService.finish(w, turn.id, { outcome: 'ok', agent: 'Backup' }, claimed.lease_token),
+  );
+  const r = readContext(server.runtime.db, SYSTEM_ACTOR, server.runtime.clock());
+  const message = chatsService.messages(r, 'ch_a_RCP').messages.find((m) => m.author === 'agent');
+  expect(message?.turn_agent).toBe('Backup');
+  expect(
+    server.runtime.db.sqlite
+      .prepare('SELECT agent, reply_agent FROM chat_turns WHERE id = ?')
+      .get(turn.id),
+  ).toEqual({ agent: 'Primary', reply_agent: 'Backup' });
+});
+
+it('both limited agents leave a waiting turn with its chosen agent', () => {
+  server = createTestServer();
+  insertProject(server.runtime.db, 'RCP');
+  const write = <T>(fn: (w: WriteContext) => T): T =>
+    server.runtime.write.run({ actor: SYSTEM_ACTOR, operation: 'test.chat-turn', args: {} }, fn)
+      .result;
+  const turn = write((w) => queueTurn(w, 'ch_a_RCP', {}, { agent: 'Primary' }));
+  const claimed = write((w) => chatTurnsService.claim(w, turn.id));
+  write((w) =>
+    chatTurnsService.session(
+      w,
+      turn.id,
+      {
+        mcp_session_id: 'm1',
+        agent_session_id: 'a1',
+        agent: 'Primary',
+      },
+      claimed.lease_token,
+    ),
+  );
+  write((w) =>
+    chatTurnsService.session(
+      w,
+      turn.id,
+      {
+        mcp_session_id: 'm2',
+        agent_session_id: 'a2',
+        agent: 'Backup',
+      },
+      claimed.lease_token,
+    ),
+  );
+  const reset = new Date(server.clock.now().getTime() + 60_000).toISOString();
+  write((w) =>
+    chatTurnsService.finish(
+      w,
+      turn.id,
+      {
+        outcome: 'usage_limit',
+        agent: 'Primary',
+        reset_at: reset,
+      },
+      claimed.lease_token,
+    ),
+  );
+  server.clock.advance(61_000);
+  expect(write((w) => chatTurnsService.claim(w, turn.id)).agent).toBe('Primary');
+});
+
+it('Retry after an interrupted fallback turn keeps its chosen agent', () => {
+  server = createTestServer();
+  insertProject(server.runtime.db, 'RCP');
+  const write = <T>(fn: (w: WriteContext) => T): T =>
+    server.runtime.write.run({ actor: SYSTEM_ACTOR, operation: 'test.chat-turn', args: {} }, fn)
+      .result;
+  const turn = write((w) => queueTurn(w, 'ch_a_RCP', {}, { agent: 'Primary' }));
+  const claimed = write((w) => chatTurnsService.claim(w, turn.id));
+  write((w) =>
+    chatTurnsService.session(
+      w,
+      turn.id,
+      {
+        mcp_session_id: 'm2',
+        agent_session_id: 'a2',
+        agent: 'Backup',
+      },
+      claimed.lease_token,
+    ),
+  );
+  write((w) =>
+    chatTurnsService.finish(
+      w,
+      turn.id,
+      {
+        outcome: 'interrupted',
+        agent: 'Backup',
+      },
+      claimed.lease_token,
+    ),
+  );
+  const version = (
+    server.runtime.db.sqlite.prepare('SELECT version FROM chats WHERE id = ?').get('ch_a_RCP') as {
+      version: number;
+    }
+  ).version;
+  const owner = {
+    kind: 'owner',
+    client: null,
+    label: null,
+    session_id: null,
+    run_id: null,
+  } as const;
+  const retried = server.runtime.write.run(
+    { actor: owner, operation: 'test.chat-retry', args: {} },
+    (w) => chatTurnsService.retry(w, 'ch_a_RCP', turn.id, version),
+  ).result;
+  expect(retried.turn.agent).toBe('Primary');
+});
