@@ -1,49 +1,80 @@
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import ts from 'typescript';
 
 type Entry = { version: number; compatible_reason?: string; sources: string[] };
+const sourcePrefix = 'shared/src/';
+const entryPrefix = 'shared/src/api/compatibility/';
 
 function git(repo: string, ...args: string[]) {
-  return execFileSync('git', args, { cwd: repo, encoding: 'utf8' }).trim();
+  return execFileSync('git', args, {
+    cwd: repo,
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'ignore'],
+  }).trim();
 }
 
-function reachableSources(repo: string) {
+function gitSucceeds(repo: string, ...args: string[]) {
+  return spawnSync('git', args, { cwd: repo, stdio: 'ignore' }).status === 0;
+}
+
+/** Select the reviewed base for each CI event. */
+export function compatibilityBase(
+  repo: string,
+  event?: string,
+  baseRef?: string,
+  headRef?: string,
+) {
+  if (event === 'push' && !headRef?.startsWith('mergify/merge-queue/')) {
+    if (!gitSucceeds(repo, 'rev-parse', '--verify', 'HEAD^1'))
+      throw new Error(
+        'API compatibility base is missing; fetch the target branch and full history',
+      );
+    return git(repo, 'rev-parse', 'HEAD^1');
+  }
+  const target = `origin/${baseRef || 'main'}`;
+  if (!gitSucceeds(repo, 'rev-parse', '--verify', target))
+    throw new Error(`API compatibility base ${target} is missing; fetch the target branch`);
+  return git(repo, 'merge-base', 'HEAD', target);
+}
+
+function reachableSources(repo: string, ref?: string) {
   const sourceRoot = join(repo, 'shared/src');
   const names = new Set<string>();
-  const pending = [join(sourceRoot, 'api/index.ts')];
+  const pending = ['api/index.ts'];
+  const baseNames = ref
+    ? new Set(git(repo, 'ls-tree', '-r', '--name-only', ref, 'shared/src').split('\n'))
+    : undefined;
   while (pending.length) {
-    const path = pending.pop()!;
-    const name = relative(sourceRoot, path).split(sep).join('/');
+    const name = pending.pop()!;
     if (name === 'api/compatibility.ts' || names.has(name)) continue;
+    const full = join(sourceRoot, name);
+    if (ref ? !baseNames!.has(`${sourcePrefix}${name}`) : !existsSync(full)) continue;
     names.add(name);
-    const source = readFileSync(path, 'utf8');
+    const source = ref
+      ? git(repo, 'show', `${ref}:${sourcePrefix}${name}`)
+      : readFileSync(full, 'utf8');
     for (const imported of ts.preProcessFile(source, true, true).importedFiles) {
       if (!imported.fileName.startsWith('.')) continue;
-      const target = resolve(dirname(path), imported.fileName.replace(/\.js$/, '.ts'));
-      if (target.startsWith(sourceRoot + sep) && existsSync(target)) pending.push(target);
+      const target = resolve(dirname(full), imported.fileName.replace(/\.js$/, '.ts'));
+      const targetName = relative(sourceRoot, target).split(sep).join('/');
+      if (targetName !== '..' && !targetName.startsWith('../')) pending.push(targetName);
     }
   }
   return names;
 }
 
 function baseVersion(repo: string, base: string) {
-  const hasHistory =
-    spawnSync('git', ['cat-file', '-e', `${base}:shared/src/api/compatibility/history.json`], {
-      cwd: repo,
-      stdio: 'ignore',
-    }).status === 0;
-  if (hasHistory) {
-    const history = JSON.parse(
-      git(repo, 'show', `${base}:shared/src/api/compatibility/history.json`),
-    ) as { version: number }[];
-    const names = git(repo, 'ls-tree', '-r', '--name-only', base, 'shared/src/api/compatibility')
+  const history = `${entryPrefix}history.json`;
+  if (gitSucceeds(repo, 'cat-file', '-e', `${base}:${history}`)) {
+    const rows = JSON.parse(git(repo, 'show', `${base}:${history}`)) as { version: number }[];
+    const files = git(repo, 'ls-tree', '-r', '--name-only', base, entryPrefix)
       .split('\n')
-      .filter((name) => name.endsWith('.json') && !name.endsWith('/history.json'));
+      .filter((name) => name.endsWith('.json') && name !== history);
     return Math.max(
-      ...history.map((entry) => entry.version),
-      ...names.map((name) => (JSON.parse(git(repo, 'show', `${base}:${name}`)) as Entry).version),
+      ...rows.map((row) => row.version),
+      ...files.map((name) => (JSON.parse(git(repo, 'show', `${base}:${name}`)) as Entry).version),
     );
   }
   const oldLedger = git(repo, 'show', `${base}:shared/src/api/compatibility.ts`);
@@ -52,80 +83,99 @@ function baseVersion(repo: string, base: string) {
   );
 }
 
-/** Compare this tree with its reviewed base, including committed and tracked working changes. */
+/** Compare final worktree contents to the exact reviewed base; intervening commits are irrelevant. */
 export function verifyCompatibilityChanges(repo: string, base: string): string[] {
-  const reachable = reachableSources(repo);
+  if (git(repo, 'rev-parse', '--is-shallow-repository') === 'true')
+    throw new Error(
+      'API compatibility guard needs a full Git history; fetch the target branch and unshallow this checkout',
+    );
+  if (
+    !gitSucceeds(repo, 'cat-file', '-e', `${base}^{commit}`) ||
+    !gitSucceeds(repo, 'merge-base', '--is-ancestor', base, 'HEAD')
+  )
+    throw new Error('API compatibility base is missing or unrelated; fetch the target branch');
+
   const errors: string[] = [];
-  function check(
-    changed: string[],
-    added: string[],
-    version: number,
-    read: (name: string) => string,
-    legacyMigration = false,
-  ) {
-    const contractChanges = changed
-      .filter((name) => name.startsWith('shared/src/'))
-      .map((name) => name.slice('shared/src/'.length))
-      .filter((name) => reachable.has(name));
-    const entryFiles = added.filter(
-      (name) =>
-        name.startsWith('shared/src/api/compatibility/') &&
-        name.endsWith('.json') &&
-        !name.endsWith('/history.json'),
-    );
-    const entries = entryFiles.map((name) => JSON.parse(read(name)) as Entry);
-    const classified = new Set<string>();
-    for (const entry of entries) {
-      if (!Array.isArray(entry.sources)) continue;
-      for (const source of entry.sources) {
-        if (classified.has(source))
-          errors.push(`Duplicate compatibility classification for ${source}`);
-        classified.add(source);
-      }
-    }
-    for (const source of contractChanges) {
-      if (!entries.some((entry) => Array.isArray(entry.sources) && entry.sources.includes(source)))
-        errors.push(`No compatibility entry classifies ${source}`);
-    }
-    for (const [index, entry] of entries.entries()) {
-      if (!Number.isInteger(entry.version) || entry.version < version)
-        errors.push(`${entryFiles[index]} has an invalid version`);
-      if (entry.version === version && !entry.compatible_reason?.trim())
-        errors.push(`${entryFiles[index]} needs a compatible reason or version bump`);
-      if (!Array.isArray(entry.sources) || entry.sources.length === 0)
-        errors.push(`${entryFiles[index]} must name the sources it classifies`);
-      if (!legacyMigration && Array.isArray(entry.sources)) {
-        for (const source of entry.sources) {
-          if (!contractChanges.includes(source))
-            errors.push(`${entryFiles[index]} classifies unchanged ${source}`);
-        }
-      }
-    }
-  }
-  const commits = git(repo, 'rev-list', '--reverse', `${base}..HEAD`).split('\n').filter(Boolean);
-  for (const commit of commits) {
-    const parents = git(repo, 'rev-list', '--parents', '-n', '1', commit).split(' ');
-    if (parents.length !== 2) continue; // Branch commits classify changes; merges combine them.
-    const parent = parents[1]!;
-    check(
-      git(repo, 'diff', '--name-only', parent, commit, '--').split('\n').filter(Boolean),
-      git(repo, 'diff', '--diff-filter=A', '--name-only', parent, commit, '--')
-        .split('\n')
-        .filter(Boolean),
-      baseVersion(repo, parent),
-      (name) => git(repo, 'show', `${commit}:${name}`),
-      spawnSync('git', ['cat-file', '-e', `${parent}:shared/src/api/compatibility/history.json`], {
-        cwd: repo,
-        stdio: 'ignore',
-      }).status !== 0,
-    );
-  }
-  // Catch tracked edits before commit as well. CI checks the complete commit range above.
-  check(
-    git(repo, 'diff', '--name-only', 'HEAD', '--').split('\n').filter(Boolean),
-    git(repo, 'diff', '--diff-filter=A', '--name-only', 'HEAD', '--').split('\n').filter(Boolean),
-    baseVersion(repo, 'HEAD'),
-    (name) => readFileSync(join(repo, name), 'utf8'),
+  const changed = new Set(
+    git(repo, 'diff', '--no-renames', '--name-only', base, '--', 'shared/src')
+      .split('\n')
+      .filter(Boolean),
   );
+  const reachable = new Set([...reachableSources(repo, base), ...reachableSources(repo)]);
+  const contractChanges = new Set(
+    [...changed]
+      .filter((name) => name.startsWith(sourcePrefix))
+      .map((name) => name.slice(sourcePrefix.length))
+      .filter((name) => reachable.has(name)),
+  );
+
+  const baseFiles = new Set(
+    git(repo, 'ls-tree', '-r', '--name-only', base, entryPrefix)
+      .split('\n')
+      .filter((name) => name.endsWith('.json')),
+  );
+  for (const name of baseFiles) {
+    const path = join(repo, name);
+    const original = execFileSync('git', ['show', `${base}:${name}`], { cwd: repo });
+    if (!existsSync(path) || !original.equals(readFileSync(path)))
+      errors.push(`Existing compatibility entry ${name} cannot be changed or removed`);
+  }
+
+  const entryDir = join(repo, entryPrefix);
+  const newFiles = existsSync(entryDir)
+    ? readdirSync(entryDir)
+        .filter((name) => name.endsWith('.json') && name !== 'history.json')
+        .map((name) => `${entryPrefix}${name}`)
+        .filter((name) => !baseFiles.has(name))
+    : [];
+  const version = baseVersion(repo, base);
+  const versions = new Set<number>();
+  const tickets = new Set<string>();
+  const classified = new Set<string>();
+  for (const name of newFiles) {
+    let entry: Entry;
+    try {
+      entry = JSON.parse(readFileSync(join(repo, name), 'utf8')) as Entry;
+    } catch {
+      errors.push(`${name} is not valid JSON`);
+      continue;
+    }
+    const ticket = name
+      .slice(entryPrefix.length)
+      .match(/^([a-z]+-\d+)(?:[._-].*)?\.json$/i)?.[1]
+      ?.toLowerCase();
+    if (ticket) {
+      if (tickets.has(ticket)) errors.push(`Multiple compatibility entry files for ${ticket}`);
+      tickets.add(ticket);
+    }
+    if (!Number.isInteger(entry.version) || entry.version < version)
+      errors.push(`${name} has an invalid version`);
+    else versions.add(entry.version);
+    if (entry.version === version && !entry.compatible_reason?.trim())
+      errors.push(`${name} needs a compatible reason or version bump`);
+    if (!Array.isArray(entry.sources) || entry.sources.length === 0) {
+      errors.push(`${name} must name the sources it classifies`);
+      continue;
+    }
+    const withinFile = new Set<string>();
+    for (const source of entry.sources) {
+      if (typeof source !== 'string' || withinFile.has(source)) {
+        errors.push(`${name} names ${source} more than once`);
+        continue;
+      }
+      withinFile.add(source);
+      if (!contractChanges.has(source))
+        errors.push(
+          `${name} classifies unchanged ${source}; remove this entry or split a batch that restored the source`,
+        );
+      else classified.add(source);
+    }
+  }
+  if (versions.size > 1) errors.push('New compatibility entries disagree on version');
+  for (const source of contractChanges)
+    if (!classified.has(source))
+      errors.push(
+        `No compatibility entry classifies ${source}; add shared/src/api/compatibility/dkt-<ticket>.json with sources including ${source}`,
+      );
   return errors;
 }

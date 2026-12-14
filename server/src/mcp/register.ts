@@ -36,6 +36,7 @@ import {
 } from '@modelcontextprotocol/sdk/types.js';
 import {
   ToolError,
+  maskSecretLikeText,
   getTool,
   inputJsonSchema,
   outputJsonSchema,
@@ -433,8 +434,10 @@ export function toToolError(runtime: Runtime, name: ToolName, raw: unknown): Too
 /** An `internal` ToolError with a reference that is logged (never the arguments). */
 function internal(runtime: Runtime, tool: string, cause: unknown): ToolError {
   const ref = newId('e', runtime.clock().getTime());
-  const message = cause instanceof Error ? cause.message : String(cause);
-  runtime.log(`mcp ${tool} internal error ${ref}: ${message}`);
+  const stack = cause instanceof Error ? (cause.stack ?? cause.message) : String(cause);
+  runtime.log(
+    `mcp ${tool} internal error ${ref}: ${maskSecretLikeText(stack, { known: runtime.secrets.known() })}`,
+  );
   return new ToolError('internal', `Unexpected error (ref ${ref}). It has been logged.`, {
     details: { ref },
   });

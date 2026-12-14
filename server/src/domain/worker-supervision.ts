@@ -4,6 +4,9 @@ import { releaseLostWorkerLead } from './runs.js';
 import type { WriteContext } from './write.js';
 
 const LOST_GRACE_MS = 2 * 60_000;
+// Three 120 s creates can each need three 120 s partial deletes, followed by
+// thirty 15 s reach probes and setup. Bound a live start beyond that window.
+const START_GRACE_MS = 40 * 60_000;
 const STALL_MS = 30 * 60_000;
 
 type Worker = {
@@ -21,6 +24,7 @@ type Worker = {
   created_at: string;
   activity_started_at: string | null;
   restarts: number;
+  machine_kind: string | null;
   run_state: string | null;
   run_workspace: string | null;
   run_last_signal_at: string | null;
@@ -61,6 +65,7 @@ export function superviseWorkers(
       `SELECT d.id,d.project_key,d.item_id,d.run_id,d.state,d.turn_state,
               d.process_state,d.state_observed_at,d.end_outcome,
               d.last_output_at,d.last_write_at,d.created_at,d.restarts,
+              (SELECT kind FROM worker_machines WHERE id = d.machine_id) AS machine_kind,
               (SELECT MAX(s.started_at) FROM worker_sessions s WHERE s.dispatch_id = d.id)
                 AS activity_started_at,
               r.state AS run_state,r.workspace AS run_workspace,
@@ -81,7 +86,10 @@ export function superviseWorkers(
         : worker.state_observed_at;
     if (
       (worker.process_state === 'exited' || worker.process_state === 'unreachable') &&
-      age(w.now, terminalGraceAt) >= LOST_GRACE_MS
+      age(w.now, terminalGraceAt) >=
+        (worker.state === 'starting' && worker.machine_kind === 'box'
+          ? START_GRACE_MS
+          : LOST_GRACE_MS)
     ) {
       // Park deliberately closes a worker process without releasing its run.
       if (worker.state === 'parked' || worker.run_state === 'parked') continue;

@@ -8,6 +8,8 @@ import { useMemo } from 'react';
  * opener. Used by the document viewer and the inline editors' Preview.
  */
 const md = new MarkdownIt({ html: false, linkify: true, breaks: false });
+// Chat replies may contain image syntax, but the chat must not fetch remote content.
+const chatMd = new MarkdownIt({ html: false, linkify: true, breaks: false }).disable('image');
 
 let hooked = false;
 function purify(html: string): string {
@@ -27,18 +29,28 @@ function purify(html: string): string {
   });
 }
 
-export function renderMarkdown(text: string): string {
-  return purify(md.render(text));
+export function renderMarkdown(text: string, chat = false): string {
+  return purify((chat ? chatMd : md).render(text));
 }
 
-export function Markdown({ text, label }: { text: string; label?: string }) {
-  const html = useMemo(() => renderMarkdown(text), [text]);
+export function Markdown({
+  text,
+  label,
+  chat = false,
+}: {
+  text: string;
+  label?: string;
+  chat?: boolean;
+}) {
+  const html = useMemo(() => renderMarkdown(text, chat), [text, chat]);
+  const scrollableTable = chat && html.includes('<table>');
   return (
     <div
       className="md"
       data-markdown=""
-      aria-label={label}
-      role={label ? 'region' : undefined}
+      aria-label={label ?? (scrollableTable ? 'Reply table' : undefined)}
+      role={label || scrollableTable ? 'region' : undefined}
+      tabIndex={scrollableTable ? 0 : undefined}
       dangerouslySetInnerHTML={{ __html: html }}
     />
   );

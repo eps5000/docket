@@ -85,6 +85,7 @@ import {
   type OrcaAuditRecord,
   type WorkCheck,
   type WorkFilter,
+  type WorkFilterFacts,
   type WorkItem,
   type WorkflowState,
   finishedPartlyText,
@@ -103,6 +104,7 @@ import {
 import {
   compareIds,
   crossEpicTicketLinks,
+  crossEpicTicketLinksForAll,
   crossEpicTicketLinksForTicket,
   crossEpicTicketLinksForTickets,
   cycleText,
@@ -193,6 +195,7 @@ import { hostGitFactsFor, hostGitState } from './host-git.js';
 import { checkInRoute, checkInScan, checkInText, type OverdueCheckIn } from './check-ins.js';
 import { quietLeadsOf } from './quiet-lead.js';
 import { producerWakeProblem, routeNeedsYou } from './needs-you-routing.js';
+import { typeFields } from './ticket-types.js';
 import type { LiveQuestionSession } from './contracts.js';
 
 const checkInsOf = (scan: ReturnType<typeof checkInScan>) => ({
@@ -203,6 +206,23 @@ import { producerPresence } from './epic-producer.js';
 import type { Config } from '../config.js';
 
 type Scope = 'all' | string;
+
+/** Only facts used to filter ticket rows when an epic-level Work read returns no ticket cards. */
+type WorkFilterRow = {
+  id: string;
+  project: string;
+  epic: string | null;
+  type: WorkItem['type'];
+  status: WorkItem['status'];
+  archived: boolean;
+  for_you: boolean;
+  human_review_later: boolean;
+  live_run: boolean;
+  ready_to_start: boolean;
+  wait_kind: WorkFilterFacts['wait'];
+  type_inferred: boolean;
+  rollout: boolean;
+};
 
 const isOpenStatus = (s: string) => (OPEN_STATUSES as readonly string[]).includes(s);
 
@@ -708,6 +728,7 @@ function runCounts(s: Scoped, runs: ReturnType<typeof scopeRuns>) {
 
 interface ProblemsInput {
   s: Scoped;
+  allScope: boolean;
   runs: ReturnType<typeof scopeRuns>;
   /** Items with a deferred human review item, and how many. */
   deferredCounts: Map<string, number>;
@@ -1188,6 +1209,7 @@ const STAMP: Intl.DateTimeFormatOptions = {
 
 function problemsOf({
   s,
+  allScope,
   runs,
   deferredCounts,
   backupError,
@@ -1460,7 +1482,10 @@ function problemsOf({
 
   // DKT-239: seek only links touching scoped items through the two endpoint indexes.
   // One problem appears on both tickets through `related` without a global link walk.
-  for (const link of crossEpicTicketLinksForTickets(s.db, [...items.keys()])) {
+  const crossing = allScope
+    ? crossEpicTicketLinksForAll(s.db)
+    : crossEpicTicketLinksForTickets(s.db, [...items.keys()]);
+  for (const link of crossing) {
     const fromInScope = wakeOnly ? s.inScope(link.from_project) : items.has(link.from);
     const toInScope = wakeOnly ? s.inScope(link.to_project) : items.has(link.to);
     if (!fromInScope && !toInScope) continue;
@@ -2041,6 +2066,7 @@ export function createViewsService(
     const shared = needsYouShared(r.db, scope, r.now, deps.config.overlapGraceMs, wakeOnly);
     const own = problemsOf({
       s,
+      allScope: scope === 'all',
       runs,
       deferredCounts: deferred.counts,
       backupError: wakeOnly ? null : backupError(r),
@@ -2829,7 +2855,26 @@ export function createViewsService(
           (!input.epic || i.epic_id === input.epic) &&
           (!onboarded || onboarded.has(i.id)),
       );
-      let summaries = summarize(ctx, base.sort(byPriorityThenId));
+      base.sort(byPriorityThenId);
+      // Epic-level Work returns only epic cards. Select the ticket facts its filters
+      // need without building and discarding thousands of complete ticket summaries.
+      const labelIds =
+        epicLevel && input.label
+          ? new Set(
+              (
+                r.db.sqlite
+                  .prepare(
+                    `SELECT il.item_id FROM item_labels il JOIN labels l ON l.id = il.label_id
+                   WHERE l.name = ? AND il.item_id IN (SELECT value FROM json_each(?))`,
+                  )
+                  .all(input.label, JSON.stringify(base.map((item) => item.id))) as {
+                  item_id: string;
+                }[]
+              ).map((row) => row.item_id),
+            )
+          : null;
+      const filterBase = labelIds ? base.filter((item) => labelIds.has(item.id)) : base;
+      let summaries = epicLevel ? [] : summarize(ctx, base);
       if (input.label) summaries = summaries.filter((i) => i.labels.includes(input.label!));
 
       const lastActivity = new Map<string, string>();
@@ -2863,7 +2908,7 @@ export function createViewsService(
       const ready = readyStates(
         r.db,
         s.index,
-        summaries.filter((i) => i.status === 'ready').map((i) => i.id),
+        (epicLevel ? filterBase : summaries).filter((i) => i.status === 'ready').map((i) => i.id),
       );
       // Decision 62: the map marks tickets that joined their epic after it started.
       const addedMidflight = epicLevel
@@ -2876,7 +2921,7 @@ export function createViewsService(
               ).values(),
             ].flatMap((m) => m.added.map((t) => t.id)),
           );
-      const rows: WorkItem[] = summaries.map((i) => {
+      const fullRows: WorkItem[] = summaries.map((i) => {
         const packet_ready = att.packets.has(i.id);
         const flags = sharedFlags?.get(i.id);
         const producer = producers?.get(i.id);
@@ -2919,24 +2964,82 @@ export function createViewsService(
           for (const id of p.related) withProblems.add(id);
         }
       }
-      const checks: Record<WorkCheck, (i: WorkItem) => boolean> = {
+      const reviewIds = epicLevel
+        ? new Set(
+            (
+              r.db.sqlite
+                .prepare(
+                  "SELECT DISTINCT item_id FROM hr_items WHERE state = 'declared' AND item_id IN (SELECT value FROM json_each(?))",
+                )
+                .all(JSON.stringify(filterBase.map((item) => item.id))) as { item_id: string }[]
+            ).map((row) => row.item_id),
+          )
+        : null;
+      const liveLeads = new Map<string, RunRow>();
+      if (epicLevel && filterBase.length > 0) {
+        for (const lead of r.db.sqlite
+          .prepare(
+            `SELECT * FROM runs WHERE is_lead = 1 AND state IN ${OPEN_STORED_SQL}
+             AND item_id IN (SELECT value FROM json_each(?))`,
+          )
+          .all(JSON.stringify(filterBase.map((item) => item.id))) as RunRow[])
+          liveLeads.set(lead.item_id, lead);
+      }
+      const rows: WorkFilterRow[] = epicLevel
+        ? filterBase.map((item) => {
+            const packetReady = att.packets.has(item.id);
+            const lead = liveLeads.get(item.id);
+            const type = typeFields(item);
+            return {
+              id: item.id,
+              project: item.project_key,
+              epic: item.epic_id,
+              type: item.type,
+              status: item.status,
+              archived: item.archived_at !== null,
+              for_you: packetReady || att.questions.has(item.id),
+              human_review_later:
+                isOpenStatus(item.status) && !packetReady && !!reviewIds?.has(item.id),
+              live_run: !!lead && displayRunState(lead, s.windows, s.now) === 'live',
+              ready_to_start: ready.get(item.id)?.startable === true,
+              wait_kind: kinds.of(item.id)?.kind ?? null,
+              type_inferred: type.type_inferred === true,
+              rollout: type.rollout === true,
+            };
+          })
+        : fullRows.map((item) => ({
+            id: item.id,
+            project: item.project,
+            epic: item.epic,
+            type: item.type,
+            status: item.status,
+            archived: item.archived,
+            for_you: item.for_you,
+            human_review_later:
+              isOpenStatus(item.status) && !item.packet_ready && item.human_review.declared > 0,
+            live_run: item.lead?.run_state === 'live',
+            ready_to_start: item.ready_state?.startable === true,
+            wait_kind: item.wait?.kind ?? null,
+            type_inferred: item.type_inferred === true,
+            rollout: item.rollout === true,
+          }));
+      const checks: Record<WorkCheck, (i: WorkFilterRow) => boolean> = {
         for_you: (i) => i.for_you,
-        human_review_later: (i) =>
-          isOpenStatus(i.status) && !i.packet_ready && i.human_review.declared > 0,
+        human_review_later: (i) => i.human_review_later,
         deferred_review: (i) => deferred.unverified.has(i.id),
-        live_run: (i) => i.lead?.run_state === 'live',
+        live_run: (i) => i.live_run,
         has_problem: (i) => withProblems.has(i.id),
         archived: (i) => i.archived,
         planning: (i) => i.status === 'planning',
-        ready_to_start: (i) => i.ready_state?.startable === true,
+        ready_to_start: (i) => i.ready_to_start,
         // Decision 67.
-        inferred_type: (i) => i.type_inferred === true,
-        rollout: (i) => i.rollout === true,
+        inferred_type: (i) => i.type_inferred,
+        rollout: (i) => i.rollout,
       };
       const facts = rows.map((i) => ({
         status: i.status,
         type: i.type,
-        wait: i.wait?.kind ?? null,
+        wait: i.wait_kind,
         archived: i.archived,
         check: (k: WorkCheck) => checks[k](i),
       }));
@@ -2946,7 +3049,7 @@ export function createViewsService(
         has: filter.has.includes('archived') ? ['archived'] : [],
         show: filter.show.includes('canceled') ? ['done', 'canceled'] : ['done'],
       };
-      const items = rows.filter((_, k) =>
+      const items = fullRows.filter((_, k) =>
         workFilterPasses(targetEpics ? boardFilter : filter, facts[k]!),
       );
 

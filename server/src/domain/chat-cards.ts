@@ -9,6 +9,8 @@ export interface ChatCard {
   source_message_id: string | null;
   turn_id: string;
   event_seq: number;
+  state?: 'open' | 'answered' | 'withdrawn' | 'active' | 'superseded';
+  answer?: string | null;
 }
 
 interface TaggedEvent {
@@ -32,8 +34,21 @@ const decisionHref = (decision: DecisionMeta) => {
 };
 
 type Meta = { id: string; title: string; project_key: string };
-type DecisionMeta = Meta & { scope_kind: string; scope_id: string | null };
-type QuestionMeta = { id: string; title: string; item_id: string; form: string | null };
+type DecisionMeta = Meta & {
+  scope_kind: string;
+  scope_id: string | null;
+  status: 'active' | 'superseded' | 'withdrawn';
+};
+type QuestionMeta = {
+  id: string;
+  title: string;
+  item_id: string;
+  form: string | null;
+  answered_at: string | null;
+  withdrawn_at: string | null;
+  answer: string | null;
+  answer_choice: string | null;
+};
 type DocumentMeta = { id: string; title: string; item_id: string | null };
 
 function ids(rows: TaggedEvent[], type: string, key: string): string[] {
@@ -72,7 +87,7 @@ export function cardsForChat(
   const decisions = mapRows(
     r.db.sqlite
       .prepare(
-        `SELECT d.id, d.title, d.project_key, d.scope_kind, d.scope_id FROM decision_records d
+        `SELECT d.id, d.title, d.project_key, d.scope_kind, d.scope_id, d.status FROM decision_records d
      JOIN projects p ON p.key = d.project_key AND p.deleted_at IS NULL
      WHERE d.id IN (SELECT value FROM json_each(?))`,
       )
@@ -81,7 +96,7 @@ export function cardsForChat(
   const questions = mapRows(
     r.db.sqlite
       .prepare(
-        `SELECT q.id, q.text AS title, q.item_id, q.form FROM questions q
+        `SELECT q.id, q.text AS title, q.item_id, q.form, q.answered_at, q.withdrawn_at, q.answer, q.answer_choice FROM questions q
      JOIN items i ON i.id = q.item_id JOIN projects p ON p.key = i.project_key
      WHERE p.deleted_at IS NULL AND q.id IN (SELECT value FROM json_each(?))`,
       )
@@ -133,6 +148,7 @@ export function cardsForChat(
         record_id: decision.id,
         title: decision.title,
         href: decisionHref(decision),
+        state: decision.status,
       };
     else if (row.type === 'question.asked' && question) {
       const form = question.form
@@ -147,6 +163,19 @@ export function cardsForChat(
         record_id: question.id,
         title: question.title,
         href: itemHref(question.item_id),
+        state: question.withdrawn_at ? 'withdrawn' : question.answered_at ? 'answered' : 'open',
+        answer: question.answered_at
+          ? (() => {
+              try {
+                const choice = JSON.parse(question.answer_choice ?? 'null') as {
+                  option?: string;
+                } | null;
+                return choice?.option ?? question.answer;
+              } catch {
+                return question.answer;
+              }
+            })()
+          : null,
       };
     } else if (row.type === 'document.added' && document) {
       const version = id('document_version_id');
