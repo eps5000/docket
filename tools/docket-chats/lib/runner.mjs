@@ -541,7 +541,8 @@ export function createRunner(options) {
             step = 'session_resume';
             const resumed = await entry.agent.resumeSession({ sessionId, cwd, mcpServers });
             if (resumed.modes) sessionModes = resumed.modes;
-          } catch {
+          } catch (error) {
+            if (error.docketConnectionFailure) throw error;
             sessionId = null;
           }
         }
@@ -776,7 +777,7 @@ export function createRunner(options) {
         reason = promptStalled
           ? 'Agent stopped responding; the turn ended'
           : step === 'docket_connection' || error.docketConnectionFailure
-            ? "The chat's Docket connection did not start. Check this agent's MCP settings and that Docket is running, then retry or switch agents."
+            ? "The chat's Docket connection did not start. Check this agent's docket MCP entry and that Docket is running, then retry or switch agents."
             : step === 'agent_start' && error.startReason
               ? `${agentName} could not start: ${error.startReason}. Check its agent settings, then retry or switch agents.`
               : outcome === 'signed_out'

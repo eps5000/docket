@@ -282,7 +282,16 @@ export function agentConfigVariant(config, override) {
       const reason = `${key} must be a JSON object`;
       throw Object.assign(new Error(reason), { startReason: reason });
     }
-    env[key] = JSON.stringify(mergeConfigJson(original, value, replacePaths));
+    const isolated = { ...original };
+    for (const path of Object.keys(isolated))
+      if (path === 'mcp_servers.docket' || path.startsWith('mcp_servers.docket.'))
+        delete isolated[path];
+    if (isolated.mcp_servers && typeof isolated.mcp_servers === 'object') {
+      isolated.mcp_servers = { ...isolated.mcp_servers };
+      for (const path of Object.keys(isolated.mcp_servers))
+        if (path.startsWith('docket.')) delete isolated.mcp_servers[path];
+    }
+    env[key] = JSON.stringify(mergeConfigJson(isolated, value, replacePaths));
   }
   return { ...config, env };
 }
@@ -291,7 +300,7 @@ function docketConfigRefusal(error) {
   return (
     [-32600, -32603].includes(error?.code) &&
     typeof error?.data?.details === 'string' &&
-    /failed to load configuration:.*\bmcp_servers\.docket\b/is.test(error.data.details)
+    /(?:failed to load|invalid) configuration:.*\bmcp_servers\.docket\b/is.test(error.data.details)
   );
 }
 
@@ -308,8 +317,10 @@ export async function startAgent(config, cwd, onUpdate, permissionPolicy = () =>
     try {
       return await agent[method](params);
     } catch (error) {
-      if (variant !== 0 || !config.config_env_json_fallback || !docketConfigRefusal(error))
+      if (variant !== 0 || !config.config_env_json_fallback || !docketConfigRefusal(error)) {
+        if (docketConfigRefusal(error)) error.docketConnectionFailure = true;
         throw error;
+      }
       await agent.close();
       variant = 1;
       try {

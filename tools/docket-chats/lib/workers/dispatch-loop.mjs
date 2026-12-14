@@ -420,7 +420,11 @@ export function createDispatchLoop(options) {
     }
     const created = await agent.newSession({
       cwd,
-      mcpServers: [bridgeServerForAgent(agentConfig, bridge.mcpServer)],
+      mcpServers: [
+        entry.machine.kind === 'local' && agentConfig.config_env_json
+          ? bridgeServerForAgent(agentConfig, bridge.mcpServer)
+          : bridge.mcpServer,
+      ],
     });
     entry.acpSessionId = created.sessionId;
     await bridge.ready?.();
@@ -573,7 +577,13 @@ export function createDispatchLoop(options) {
       await starting;
     } catch (error) {
       try {
-        await end(entry, 'failed', 'Worker could not start');
+        await end(
+          entry,
+          'failed',
+          error.docketConnectionFailure
+            ? "The worker's Docket connection did not start. Check this agent's docket MCP entry and that Docket is running, then retry."
+            : 'Worker could not start',
+        );
       } catch {
         log('worker end failed');
       }
