@@ -35,6 +35,7 @@ test('stdio MCP proxy uses the installed bridge and exposes its session ID', asy
     call: async (name, args) => { fs.appendFileSync(process.env.FAKE_BRIDGE_CALLS, JSON.stringify({name,args})+'\\n');
       if (name === 'whoami') return {structuredContent:{session_id:'mcp-session'}};
       if (name === 'claim_lead') return {structuredContent:{run_id:'run_fake'}};
+      if (name === 'start_run') return {structuredContent:{run_id:args.dispatch ? 'run_worker' : 'run_helper'}};
       if (name === 'finish_run' && firstFinish) {firstFinish=false; return {isError:true,structuredContent:{code:'unavailable'}};}
       return {structuredContent:{ok:true}}; },
     list: async () => ({tools:[{name:'whoami'}]}), close: async () => {},
@@ -109,4 +110,8 @@ test('stdio MCP proxy uses the installed bridge and exposes its session ID', asy
   assert.equal(heartbeatObserved, true);
   await request(5, 'tools/call', { name: 'finish_run', arguments: { run_id: 'run_fake' } });
   assert.deepEqual(JSON.parse(await readFile(sessionFile, 'utf8')).run_ids, []);
+  // DKT-531: the run of a requested worker belongs to that worker's own bridge, not to this one.
+  await request(6, 'tools/call', { name: 'start_run', arguments: { dispatch: 'reviewer' } });
+  await request(7, 'tools/call', { name: 'start_run', arguments: {} });
+  assert.deepEqual(JSON.parse(await readFile(sessionFile, 'utf8')).run_ids, ['run_helper']);
 });

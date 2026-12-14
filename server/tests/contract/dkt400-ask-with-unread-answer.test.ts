@@ -89,7 +89,7 @@ describe('ask_owner with an unread answer', () => {
       await h.call('ask_owner', { id: 'RCP-17', ...askForm('Which export format?') }, h.a),
       'validation',
     );
-    expect(withoutRun.message).toContain('ask its coordinator to retract it');
+    expect(withoutRun.message).toContain('have its coordinator withdraw it');
     const own = expectToolError(
       await h.call(
         'ask_owner',
@@ -130,8 +130,8 @@ describe('ask_owner with an unread answer', () => {
       ),
       'validation',
     );
-    expect(other.message).toContain('ask its coordinator to retract it');
-    expect(other.message).not.toContain('withdraw it with withdraw_decision');
+    expect(other.message).toContain('have its coordinator withdraw it');
+    expect(other.message).not.toContain(', or withdraw it with withdraw_decision');
   });
 
   it.each([false, true])(

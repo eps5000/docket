@@ -203,12 +203,14 @@ test('Git child never receives interactive sign-in settings and times out with a
   const inspect = join(root, 'inspect.cjs');
   await writeFile(
     inspect,
-    'process.stdout.write(JSON.stringify({prompt:process.env.GIT_TERMINAL_PROMPT,credential:process.env.GCM_INTERACTIVE,askpass:process.env.GIT_ASKPASS}));',
+    'process.stdout.write(JSON.stringify({prompt:process.env.GIT_TERMINAL_PROMPT,credential:process.env.GCM_INTERACTIVE,askpass:process.env.GIT_ASKPASS,words:process.env.LC_ALL}));',
   );
   const values = JSON.parse(await execGit(root, [inspect], 5_000, process.execPath));
   assert.equal(values.prompt, '0');
   assert.equal(values.credential, 'never');
   assert.equal(values.askpass, '__docket_git_prompt_disabled__');
+  // The runner recognizes a refusal of Git by its English words.
+  assert.equal(values.words, 'C');
   const hang = join(root, 'hang.cjs');
   await writeFile(
     hang,

@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { dirname, join, posix, win32 } from 'node:path';
 import { once } from 'node:events';
 import { startAgent } from '../acp-client.mjs';
-import { execGit } from '../worktree.mjs';
+import { execGit, missingCommit } from '../worktree.mjs';
 import { renameHeld } from './box-record.mjs';
 import { createGateway } from './gateway.mjs';
 
@@ -504,6 +504,8 @@ export function createSshAdapter(config) {
       const { workDir, path: remotePath } = placement(machine);
       const gitTimeoutMs = config.gitTimeoutMs || 600_000;
       const branch = workspace?.branch_hint?.replace('<owner>', config.workerBranchOwner || '');
+      const requested = dispatch.requested_by === 'producer';
+      const commit = requested ? workspace?.commit : undefined;
       const repository = workspace?.repository;
       const repositoryName =
         typeof repository === 'string' &&
@@ -520,9 +522,9 @@ export function createSshAdapter(config) {
       if (
         !safeRef.test(workspace?.base_ref || '') ||
         workspace.base_ref.includes('..') ||
-        !safeBranch.test(branch || '') ||
-        branch.includes('..') ||
-        branch.includes('//') ||
+        (commit && !/^[a-f0-9]{40}$/.test(commit)) ||
+        (!requested &&
+          (!safeBranch.test(branch || '') || branch.includes('..') || branch.includes('//'))) ||
         (!repositoryName && !localRepository) ||
         /[\r\n\0]/.test(repository)
       )
@@ -535,10 +537,11 @@ export function createSshAdapter(config) {
         `
         const fs=require('node:fs');const {spawn,execFileSync}=require('node:child_process');
         const gitEnv={...process.env,GIT_TERMINAL_PROMPT:'0',GCM_INTERACTIVE:'never',
-          GIT_ASKPASS:'__docket_git_prompt_disabled__',SSH_ASKPASS:'__docket_git_prompt_disabled__'};
+          GIT_ASKPASS:'__docket_git_prompt_disabled__',SSH_ASKPASS:'__docket_git_prompt_disabled__',LC_ALL:'C'};
         const execGit=${execGit.toString()};
         const git=(args)=>execGit(payload.workDir,args,payload.gitTimeoutMs);
         const accessGit=async(args)=>{try{return await git(args)}catch(error){process.stdout.write('git_access');throw error}};
+        const commitGit=async(args)=>{try{return await git(args)}catch(error){if(error.message!=='Git command timed out')process.stdout.write('commit_missing');throw error}};
         const branchGit=async(args)=>{try{return await git(args)}catch(error){if(/already used by worktree|already checked out at/i.test(error.gitStderr||''))process.stdout.write('branch_open');throw error}};
         fs.mkdirSync(payload.workDir,{recursive:true,mode:0o700});
         const fresh=!fs.existsSync(payload.cwd+'/.git');
@@ -546,6 +549,15 @@ export function createSshAdapter(config) {
         const origin=await git(['-C',payload.cwd,'config','--get','remote.origin.url']);
         if(origin!==payload.repository)throw Error('repository mismatch');
         await accessGit(['-C',payload.cwd,'fetch','origin',payload.base]);
+        if(payload.requested){
+          // The last step of the checkout writes the index, so without it there is still no code here.
+          if(!fs.existsSync(payload.cwd+'/.git/index')){
+            if(payload.commit)await commitGit(['-C',payload.cwd,'fetch','origin',payload.commit]);
+            await git(['-C',payload.cwd,'checkout','--detach',payload.commit||'origin/'+payload.base]);
+          }
+          process.stdout.write(payload.cwd);
+          return;
+        }
         const current=await git(['-C',payload.cwd,'branch','--show-current']);
         if(!fresh&&current&&current!==payload.branch)throw Error('branch mismatch');
         if(fresh){
@@ -567,6 +579,8 @@ export function createSshAdapter(config) {
           repository: cloneUrl,
           base: workspace.base_ref.slice(7),
           branch,
+          requested,
+          commit,
           gitTimeoutMs,
         },
         gitTimeoutMs + 60_000,
@@ -578,9 +592,11 @@ export function createSshAdapter(config) {
         const reason =
           error.remoteOutput === 'git_access'
             ? `SSH worker could not get ${repository}. Check Git access on that machine and its repository setting.`
-            : error.remoteOutput === 'branch_open'
-              ? `SSH worker branch ${branch} in ${repository} is already open in another folder. Resolve that Git worktree before retrying.`
-              : `SSH worker branch ${branch} in ${repository} could not be prepared. Check its Git worktree before retrying.`;
+            : error.remoteOutput === 'commit_missing'
+              ? missingCommit(commit, repository)
+              : error.remoteOutput === 'branch_open'
+                ? `SSH worker branch ${branch} in ${repository} is already open in another folder. Resolve that Git worktree before retrying.`
+                : `SSH worker branch ${branch} in ${repository} could not be prepared. Check its Git worktree before retrying.`;
         throw Object.assign(new Error(reason), { startReason: reason });
       });
       await installFiles(config, machine, dispatch, {
@@ -834,7 +850,16 @@ export function createSshAdapter(config) {
       }
     },
     /** On a box a failed start says nothing about the agent: finish has to prove that it stopped. */
-    async start({ agentConfig, cwd, dispatch, machine, onUpdate, launchId, onLink }) {
+    async start({
+      agentConfig,
+      cwd,
+      dispatch,
+      machine,
+      onUpdate,
+      permissionPolicy = () => false,
+      launchId,
+      onLink,
+    }) {
       const folder = privateDir(machine, dispatch);
       const launch = launchOf(machine, dispatch, launchId);
       const bridged = bridgeStates.get(dispatch.id);
@@ -887,7 +912,9 @@ export function createSshAdapter(config) {
         },
         config.home || process.cwd(),
         onUpdate,
-        (params) => checkPermission(config, machine, cwd, params),
+        (params) =>
+          permissionPolicy(params, cwd, { pathsChecked: true }) &&
+          checkPermission(config, machine, cwd, params),
         {
           prepareVariant: agentConfig.config_env_json
             ? async (variant) => {
