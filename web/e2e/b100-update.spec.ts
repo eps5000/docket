@@ -136,6 +136,7 @@ test('a newer release shows the sidebar popup and the Updates card (FR-023)', as
 
 test('DKT-637 shows the three Update-list states in both themes', async ({ page }) => {
   await new FakeUpdater(page.request).found();
+  await page.setViewportSize({ width: 1024, height: 900 });
   const base = (await (await page.request.get('/api/updater')).json()) as Record<string, unknown>;
   const docket = {
     project: 'DKT',
@@ -147,9 +148,11 @@ test('DKT-637 shows the three Update-list states in both themes', async ({ page 
     project: 'GF',
     kind: 'recent',
     total: 1,
-    items: [{ id: 'GF-201', title: 'Finished Gameflow epic' }],
+    items: [
+      { id: 'GF-201', title: `Investigate why src/engine/renderers/${'longfilename'.repeat(15)}` },
+    ],
   };
-  let current = {
+  let current: Record<string, unknown> = {
     ...base,
     finished_work: [docket, recent],
     finished_work_docket_revision_known: true,
@@ -161,6 +164,13 @@ test('DKT-637 shows the three Update-list states in both themes', async ({ page 
   await expect(c.getByText('Update production whenever it suits you.')).toBeVisible();
   await expect(c.getByText('Docket work finished since this version')).toBeVisible();
   await expect(c.getByText('Other projects: finished in the last 14 days')).toBeVisible();
+  const recentLink = c.getByRole('link', { name: /GF-201 Investigate why/ });
+  expect(
+    await recentLink.evaluate((link) => {
+      const row = link.closest('li')!;
+      return link.getBoundingClientRect().right <= row.getBoundingClientRect().right + 1;
+    }),
+  ).toBe(true);
   await shoot(page, 'dkt637-update-available', c);
 
   current = { ...current, newest: null, available: [] };
