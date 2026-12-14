@@ -69,6 +69,17 @@ interface RunFact {
   item_status: string;
 }
 
+/** A parked run is still holding its work; an open run is working only while
+ * it has signaled recently. Quiet reporting keeps the broader run set. */
+export function isWorkingRun(run: RunFact, now: string, staleAfterMs: number): boolean {
+  return (
+    ['open', 'needs_input', 'parked'].includes(run.state) &&
+    !['done', 'canceled'].includes(run.item_status) &&
+    (run.lease_expires_at === null || run.lease_expires_at > now) &&
+    (run.state === 'parked' || Date.parse(run.last_signal_at) > Date.parse(now) - staleAfterMs)
+  );
+}
+
 export interface ExistingHeadlineFacts {
   item?: ItemRow;
   children?: readonly ItemRow[];
@@ -327,11 +338,7 @@ export function readHeadlineFacts(
     const list = runsByEpic.get(run.epic_id) ?? [];
     list.push(run);
     runsByEpic.set(run.epic_id, list);
-    if (
-      ['open', 'needs_input', 'parked'].includes(run.state) &&
-      !['done', 'canceled'].includes(run.item_status) &&
-      (run.lease_expires_at === null || run.lease_expires_at > now)
-    ) {
+    if (isWorkingRun(run, now, options.config.staleAfterMs)) {
       active.add(run.epic_id);
       heldItems.add(run.item_id);
     }
@@ -582,7 +589,8 @@ export function readHeadlineFacts(
       workflowState: existing?.workflowState ?? states.get(id),
       questions: questionsByEpic.get(id) ?? [],
       relatedReleaseQuestions: relatedByEpic.get(id) ?? [],
-      activeAgent: existing?.activeAgent ?? active.has(id),
+      // The supplied activity flag may count a quiet but leased run.
+      activeAgent: active.has(id),
       stalled: existing?.stalled !== undefined ? existing.stalled : (stalled.get(id) ?? null),
       release: existing?.release ?? releases.get(id)!,
       unshaped: existing?.unshaped ?? unshaped.get(id)?.length ?? 0,

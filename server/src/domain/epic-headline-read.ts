@@ -6,6 +6,7 @@ import { epicWaits } from './epic-picks.js';
 import { planningRequestOf } from './epic-planning.js';
 import {
   isReleaseQuestion,
+  isWorkingRun,
   readHeadlineFacts,
   type HeadlineFact,
   type HeadlineReadOptions,
@@ -124,12 +125,7 @@ function localHeadline(
     : ([...(fact.packetByItem?.keys() ?? [])][0] ?? item.id);
   const countTickets = fact.children.filter((child) => child.status !== 'canceled');
   const tickets = countTickets.filter((child) => child.type !== 'Release' && !child.archived_at);
-  const activeRuns = fact.runs.filter(
-    (run) =>
-      ['open', 'needs_input', 'parked'].includes(run.state) &&
-      !['done', 'canceled'].includes(run.item_status) &&
-      (run.lease_expires_at === null || run.lease_expires_at > fact.now),
-  );
+  const activeRuns = fact.runs.filter((run) => isWorkingRun(run, fact.now, fact.staleAfterMs));
   const holdingRuns = fact.runs.filter(
     (run) =>
       ['open', 'needs_input', 'parked', 'interrupted'].includes(run.state) &&
@@ -511,11 +507,7 @@ function releaseWasApproved(
     const fact = facts.get(id);
     return (
       fact?.runs.some(
-        (run) =>
-          run.item_id === id &&
-          ['open', 'needs_input', 'parked'].includes(run.state) &&
-          !['done', 'canceled'].includes(run.item_status) &&
-          (run.lease_expires_at === null || run.lease_expires_at > fact.now),
+        (run) => run.item_id === id && isWorkingRun(run, fact.now, fact.staleAfterMs),
       ) ?? false
     );
   });
