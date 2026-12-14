@@ -153,7 +153,7 @@ describe('ask_owner', () => {
       'validation',
     );
     expect(err.message).toBe(
-      'RCP-17 already has an open question: “First?”. Wait for the answer in get_item (open_question), or if it is out of date, retract it with withdraw_decision (question_id, reason).',
+      'RCP-17 already has an open question: “First?”. Wait for the owner to answer it, or ask its coordinator to retract it with withdraw_decision (question_id, reason) if it is out of date.',
     );
     expect(
       d.row<{ n: number }>("SELECT count(*) AS n FROM questions WHERE item_id = 'RCP-17'").n,
@@ -177,30 +177,27 @@ describe('ask_owner', () => {
     expect(ask(d.agent('codex'), 'DOC-4', 'And for drinks?').question_id).toMatch(/^q_/);
   });
 
-  it('asking again while an answer is unread gets validation; after get_item delivers it, asking works', () => {
+  it('asking again leaves the answer unread until get_item delivers it', () => {
     const { actor } = claim();
     const { question_id } = ask(actor, 'RCP-17', 'Which unit?');
     answer('RCP-17', question_id, 'Grams.');
-    const err = d.fails(
-      actor,
-      (w, s) => s.messages.askOwner(w, { id: 'RCP-17', ...askForm('And volumes?') }),
-      'validation',
+    const next = d.write(actor, (w, s) =>
+      s.messages.askOwner(w, { id: 'RCP-17', ...askForm('And volumes?') }),
     );
-    expect(err.message).toBe("RCP-17 has an answer you haven't read. Call get_item first.");
-    expect(err.details).toEqual({ question_id });
-    // Summary and get_context don't deliver, so they don't unlock it either.
+    expect(next.question_id).not.toBe(question_id);
+    // Summary and get_context do not consume the earlier answer.
     getItem({ id: 'RCP-17', view: 'summary' }, actor);
-    d.fails(
-      actor,
-      (w, s) => s.messages.askOwner(w, { id: 'RCP-17', ...askForm('And volumes?') }),
-      'validation',
-    );
+    expect(
+      d.row<{ read_by_agent_at: string | null }>(
+        'SELECT read_by_agent_at FROM questions WHERE id = ?',
+        question_id,
+      ).read_by_agent_at,
+    ).toBeNull();
     expect(
       d.row<{ n: number }>("SELECT count(*) AS n FROM questions WHERE item_id = 'RCP-17'").n,
-    ).toBe(1);
-    // Delivered: the answer was read, and the next question goes through.
+    ).toBe(2);
+    // Delivered: the answer was read, and the newer question is still open.
     expect(getItem({ id: 'RCP-17' }, actor).open_question?.answer).toBe('Grams.');
-    expect(ask(actor, 'RCP-17', 'And volumes?').question_id).toMatch(/^q_/);
     expect(getItem({ id: 'RCP-17' }, actor).open_question).toMatchObject({
       text: 'And volumes?',
       answer: null,

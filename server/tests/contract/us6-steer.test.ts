@@ -270,7 +270,7 @@ describe('flow §7.5: question round trip', () => {
     expect(runState(runId)).toBe('open');
   });
 
-  it('asking again while an answer is unread gets validation; after get_item delivers it, asking works', async () => {
+  it('asking again leaves the earlier answer unread until get_item delivers it', async () => {
     h = await startHarness({ env: { DOCKET_ENGINE_WRITES: '' } });
     const owner = await ownerApi();
     const claimed = await step('claim_lead', { id: 'RCP-17', agent_label: 'orca-w3' });
@@ -284,16 +284,15 @@ describe('flow §7.5: question round trip', () => {
       question_id: first.structured.question_id,
       text: 'In the URL.',
     });
-    const refused = expectValidation(
-      await fails('ask_owner', { id: 'RCP-17', run_id: runId, ...askForm('And the day too?') }),
-    );
-    expect(refused.message).toBe("RCP-17 has an answer you haven't read. Call get_item first.");
-    expect(refused.details).toEqual({ question_id: first.structured.question_id });
-    // Summary doesn't deliver, so it doesn't unlock asking either.
+    const second = await step('ask_owner', {
+      id: 'RCP-17',
+      run_id: runId,
+      ...askForm('And the day too?'),
+    });
+    expect(second.structured.question_id).not.toBe(first.structured.question_id);
+    // Summary does not consume the earlier answer.
     await step('get_item', { id: 'RCP-17', view: 'summary', run_id: runId });
-    expectValidation(
-      await fails('ask_owner', { id: 'RCP-17', run_id: runId, ...askForm('And the day too?') }),
-    );
+    expect(runState(runId)).toBe('needs_input');
 
     const got = await step('get_item', { id: 'RCP-17', run_id: runId });
     expect(openQuestion(got.structured)?.answer).toBe('In the URL.');
@@ -302,8 +301,8 @@ describe('flow §7.5: question round trip', () => {
       run_id: runId,
       ...askForm('And the day too?'),
     });
-    expect(again.structured.question_id).not.toBe(first.structured.question_id);
-    expect(runState(runId)).toBe('needs_input');
+    expect(again.structured.question_id).toBe(second.structured.question_id);
+    expect(runState(runId)).toBe('open');
     const needs = (await owner('GET', '/api/needs-you?scope=all')).body;
     expect(forYou(needs)).toContainEqual(
       expect.objectContaining({ kind: 'question', item_id: 'RCP-17', text: 'And the day too?' }),

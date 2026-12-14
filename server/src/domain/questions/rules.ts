@@ -122,22 +122,8 @@ export function acceptQuestion(
   if (inTheWay) {
     throw new ToolError(
       'validation',
-      `${item.id} already has an open question: ${quote(inTheWay.text)}. Wait for the answer in get_item (open_question), or if it is out of date, retract it with withdraw_decision (question_id, reason).`,
+      `${item.id} already has an open question: ${quote(inTheWay.text)}. Wait for the owner to answer it, or ask its coordinator to retract it with withdraw_decision (question_id, reason) if it is out of date.`,
       { details: { question_id: inTheWay.id } },
-    );
-  }
-  // An answer the agent hasn't read yet would never be delivered once a newer question
-  // takes its place in get_item, so it must be read first (gate review of B13).
-  const unread = w.db.sqlite
-    .prepare(
-      'SELECT id FROM questions WHERE item_id = ? AND answered_at IS NOT NULL AND read_by_agent_at IS NULL ORDER BY created_at DESC LIMIT 1',
-    )
-    .get(item.id) as { id: string } | undefined;
-  if (unread) {
-    throw new ToolError(
-      'validation',
-      `${item.id} has an answer you haven't read. Call get_item first.`,
-      { details: { question_id: unread.id } },
     );
   }
   const settled = planningForm ? null : settledQuestion(w.db, deps, item, input.question);

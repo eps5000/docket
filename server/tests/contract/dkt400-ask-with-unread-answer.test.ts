@@ -43,10 +43,24 @@ describe('ask_owner with an unread answer', () => {
       ).structured.question_id,
     );
     await answer(first);
+    const other_run_id = String(
+      expectOk(
+        await h.call(
+          'start_run',
+          { id: 'RCP-17', parent_run_id: run_id, agent_label: 'second agent' },
+          h.b,
+        ),
+      ).structured.run_id,
+    );
 
     const second = String(
-      expectOk(await h.call('ask_owner', { id: 'RCP-17', ...askForm('Which export format?') }, h.b))
-        .structured.question_id,
+      expectOk(
+        await h.call(
+          'ask_owner',
+          { id: 'RCP-17', run_id: other_run_id, ...askForm('Which export format?') },
+          h.b,
+        ),
+      ).structured.question_id,
     );
     expect(second).not.toBe(first);
     expect(readAt(first)).toBeNull();
@@ -145,6 +159,7 @@ describe('ask_owner with an unread answer', () => {
     expectOk(
       await h.call('withdraw_decision', {
         question_id: second,
+        run_id,
         reason: 'We can choose this later.',
       }),
     );
@@ -158,10 +173,26 @@ describe('ask_owner with an unread answer', () => {
       role: 'agent',
       action_key: 'first-read',
     };
-    expectToolError(await h.call('reserve_grant_action', action), 'conflict');
+    const coveredAsk = {
+      id: 'RCP-17',
+      run_id,
+      ...askForm('May I read the metadata?'),
+      gap: {
+        kind: 'action',
+        operation: action.operation,
+        target: action.target,
+        environment: action.environment,
+        role: action.role,
+        uncovered_field: 'exact_grant',
+      },
+    };
+    const held = expectToolError(await h.call('ask_owner', coveredAsk), 'conflict');
+    expect(held.message).toContain('unresolved');
+    expectToolError(await h.call('reserve_grant_action', action), 'forbidden');
     expect(readAt(first)).toBeNull();
     expectOk(await h.call('get_item', { id: 'RCP-17', run_id }));
     expect(readAt(first)).not.toBeNull();
+    expect(expectOk(await h.call('ask_owner', coveredAsk)).structured.covered).toBeTruthy();
     expectOk(await h.call('reserve_grant_action', action));
   });
 });
