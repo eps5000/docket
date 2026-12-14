@@ -1,5 +1,5 @@
 /**
- * DKT-578: exhaustive search over the real box decision function (design v7.12, "How it is checked").
+ * DKT-578: exhaustive search over the real box decision function (design v7.13, "How it is checked").
  *
  * box-search-world.mjs simulates the provider, the remote agent and Docket. Every state that the
  * function and that world can reach within the bounds is visited once, and the rules are judged by
@@ -355,6 +355,11 @@ const noStarting =
     assert.ok(sends(since(trace, label), 'report_parked: done'), trace.join(' > '));
     assert.equal(state.w.srv, 'parked', trace.join(' > '));
   };
+/** Docket accepted the starting 70 minutes before the runner, which was off, repeats it. */
+const REPEATED = [
+  ...[...DELETED, 'WAKE', 'report_starting: done, RESTART after 70 min', 'heartbeat: done'],
+  ...['report_starting: done', '@create'],
+];
 const UNREADABLE = 'list: unreadable from now on';
 const READABLE = 'the listing is right again';
 
@@ -1217,6 +1222,16 @@ const CASES = [
       ],
     ];
   }),
+  [
+    'v7.13: a starting that was repeated after 70 minutes is as old as the first one',
+    [...REPEATED, 'the ticket is canceled', 'create: done', 'end_dispatch: done'],
+    { then: ({ state, trace }) => assert.equal(state.w.srv, 'ended', trace.join(' > ')) },
+  ],
+  ...[false, true].map((given) => [
+    `v7.13: a cancel before any create${given ? ', after a given-up one' : ''}, with any listing`,
+    ['claim: done', 'the ticket is canceled'],
+    { given, more: 1 },
+  ]),
   // mistakes of this search itself
   [
     'world 1: after a deletion report whose answer was lost, a slot without a box has 0 hours',
@@ -1625,6 +1640,19 @@ const renewsStopped = noting((note, right, event, now) => {
   const action = { kind: 'report_starting', key, body: { ...body, state: 'starting' } };
   return { ...result, row: '4a', action };
 });
+/** It waits for an hour before it gives the slot back. */
+const slowToDelete = (record, event, now, right) => {
+  const { held, ...rest } = record;
+  if (held && event.type === 'tick') {
+    if (now < held.until) return { record, action: null, row: '11', next: held.until };
+    return { record: rest, action: held.action, row: '12', next: null };
+  }
+  const result = right(rest, event, now);
+  if (held || result.action?.kind !== 'report_deleted') return result;
+  const until = now + 60 * MIN;
+  const saved = { ...result.record, held: { until, action: result.action } };
+  return { record: saved, action: null, row: '11', next: until };
+};
 // `sound`: the script is walked by the right function, and the mistake only comes after it.
 const BREAKS = [
   // One for each rule that came with v6.7 to v7.2. `by` is the finding that must notice it.
@@ -2513,6 +2541,22 @@ const BREAKS = [
     wrong: renewsStopped,
     script: askedLong('happened'),
     bounds: { ...QUIET, parks: 1 },
+  },
+  {
+    row: '4a',
+    name: 'the 15 minutes count from the repeat of a starting (v7.13)',
+    by: /LOST before its own end/,
+    wrong: leaveOut(atRow('4a')),
+    script: REPEATED,
+    bounds: { ...QUIET, cancels: 1 },
+  },
+  {
+    row: '4a',
+    name: 'a canceled start without a create waits for an hour without a report (v7.13)',
+    by: /LOST before its own end/,
+    wrong: slowToDelete,
+    script: ['claim: done', 'the ticket is canceled'],
+    bounds: QUIET,
   },
   {
     row: '4a',
