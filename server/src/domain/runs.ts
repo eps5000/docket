@@ -362,21 +362,29 @@ export function createRunsService(deps: ServiceDeps): RunsService {
     if (item.status === 'progress' && !hold) {
       if (item.type === 'Epic' && deps.config.engineWrites.length > 0)
         applyTransitions(w, [item.id], { event_seq: releasedSeq }, w.now, deps.config);
-      else if (deps.config.engineWrites.includes('build')) {
-        const inverse = manualStatusMove(w, item.id, 'ready');
-        w.event({
+      else {
+        const buildWriter = deps.config.engineWrites.includes('build');
+        const inverse = releaseStatusProjection(w, item.id, {
+          status_pin: null,
+          status_pin_at: null,
+          status_pin_by: null,
+        });
+        const statusSeq = w.event({
           type: 'item.status_changed',
-          summary: `Workflow moved ${item.id} from progress to ready after its lease expired`,
+          summary: buildWriter
+            ? `Workflow moved ${item.id} from progress to ready after its lease expired`
+            : `${item.id} moved from progress to ready: lease expired`,
           item_id: item.id,
           project_key: item.project_key,
           data: {
             status: { old: 'progress', new: 'ready' },
-            engine: true,
-            cause_event_seq: releasedSeq,
+            ...(buildWriter ? { engine: true, cause_event_seq: releasedSeq } : {}),
           },
           inverse: [inverse],
         });
-      } else moveItem(w, item.id, item.project_key, 'progress', 'ready', 'lease expired');
+        if (buildWriter && !opts.toReady)
+          applyTransitions(w, [item.id], { event_seq: statusSeq }, w.now, deps.config);
+      }
     }
   }
 
@@ -2421,20 +2429,21 @@ export function createRunsService(deps: ServiceDeps): RunsService {
       };
     },
 
-    expireCoordinatorParks(w) {
+    expireCoordinatorParks(w, runId?: string) {
       const due = w.db.sqlite
         .prepare(
           // Decision 53: a paused project's parks wait; they end at the first sweep after it resumes.
           `SELECT r.* FROM runs r JOIN items i ON i.id = r.item_id
            WHERE r.state = 'parked' AND r.coordinator_park IS NOT NULL
              AND json_extract(r.coordinator_park, '$.until') <= ?
+             AND (? IS NULL OR r.id = ?)
              AND i.project_key NOT IN (
                SELECT project_key FROM decision_records
                WHERE pauses_project = 1 AND status = 'active'
              )
            ORDER BY json_extract(r.coordinator_park, '$.until'), r.id`,
         )
-        .all(w.now) as RunRow[];
+        .all(w.now, runId ?? null, runId ?? null) as RunRow[];
       for (const run of due) endCoordinatorPark(w, run);
       return { expired: due.map((r) => r.id) };
     },
@@ -2479,53 +2488,59 @@ export function createRunsService(deps: ServiceDeps): RunsService {
       return { raised };
     },
 
-    expireProducerHolds(w) {
+    expireProducerHolds(w, runId?: string) {
       const due = w.db.sqlite
         .prepare(
           `SELECT * FROM runs WHERE producer_hold_until IS NOT NULL AND producer_hold_until <= ?
+           AND (? IS NULL OR id = ?)
            ORDER BY producer_hold_until, id`,
         )
-        .all(w.now) as RunRow[];
+        .all(w.now, runId ?? null, runId ?? null) as RunRow[];
       const clear = w.db.sqlite.prepare('UPDATE runs SET producer_hold_until = NULL WHERE id = ?');
       const returned: string[] = [];
       for (const run of due) {
         clear.run(run.id);
         const item = requireItem(w.db, run.item_id);
-        if (item.status !== 'progress' || activeLead(w.db, item.id)) continue;
-        if (deps.config.engineWrites.includes('build')) {
-          const seq = w.event({
-            type: 'claim.released',
-            summary: `Producer hold expired on ${item.id} with no replacement worker`,
-            item_id: item.id,
-            project_key: item.project_key,
-            data: { run_id: run.id, end_reason: 'producer_hold_expired' },
-            objects: [{ kind: 'run', id: run.id }],
-          });
-          const inverse = manualStatusMove(w, item.id, 'ready');
+        if (item.status !== 'progress' || activeLead(w.db, item.id)) {
           w.event({
-            type: 'item.status_changed',
-            summary: `Workflow moved ${item.id} from progress to ready after its producer hold expired`,
+            type: 'run.status_updated',
+            summary: `Expired producer hold cleared on ${item.id}; its status or lead already changed`,
             item_id: item.id,
             project_key: item.project_key,
-            data: {
-              status: { old: 'progress', new: 'ready' },
-              engine: true,
-              cause_event_seq: seq,
-            },
-            inverse: [inverse],
+            data: { producer_hold: { old: run.producer_hold_until, new: null } },
           });
-          returned.push(item.id);
-        } else {
-          moveItem(
-            w,
-            item.id,
-            item.project_key,
-            'progress',
-            'ready',
-            `producer ${run.producer}'s hold ran out with no worker on it`,
-          );
-          returned.push(item.id);
+          continue;
         }
+        const buildWriter = deps.config.engineWrites.includes('build');
+        const seq = w.event({
+          type: 'claim.released',
+          summary: `Producer hold expired on ${item.id} with no replacement worker`,
+          item_id: item.id,
+          project_key: item.project_key,
+          data: { run_id: run.id, end_reason: 'producer_hold_expired' },
+          objects: [{ kind: 'run', id: run.id }],
+        });
+        const inverse = releaseStatusProjection(w, item.id, {
+          status_pin: null,
+          status_pin_at: null,
+          status_pin_by: null,
+        });
+        const statusSeq = w.event({
+          type: 'item.status_changed',
+          summary: buildWriter
+            ? `Workflow moved ${item.id} from progress to ready after its producer hold expired`
+            : `${item.id} moved from progress to ready: producer ${run.producer}'s hold ran out with no worker on it`,
+          item_id: item.id,
+          project_key: item.project_key,
+          data: {
+            status: { old: 'progress', new: 'ready' },
+            ...(buildWriter ? { engine: true, cause_event_seq: seq } : {}),
+          },
+          inverse: [inverse],
+        });
+        if (buildWriter)
+          applyTransitions(w, [item.id], { event_seq: statusSeq }, w.now, deps.config);
+        returned.push(item.id);
       }
       return { returned };
     },
@@ -2534,13 +2549,14 @@ export function createRunsService(deps: ServiceDeps): RunsService {
       r.db.sqlite.transaction(() => signal(r, input.run_id, input.kind)).immediate();
     },
 
-    expireLeases(w) {
+    expireLeases(w, runId?: string) {
       const due = w.db.sqlite
         .prepare(
           `SELECT * FROM runs WHERE is_lead = 1 AND state IN ('open', 'needs_input')
-             AND lease_expires_at IS NOT NULL AND lease_expires_at <= ? ORDER BY lease_expires_at, id`,
+             AND lease_expires_at IS NOT NULL AND lease_expires_at <= ?
+             AND (? IS NULL OR id = ?) ORDER BY lease_expires_at, id`,
         )
-        .all(w.now) as RunRow[];
+        .all(w.now, runId ?? null, runId ?? null) as RunRow[];
       for (const run of due) expire(w, run);
       return { interrupted: due.map((r) => r.id) };
     },
@@ -2573,14 +2589,15 @@ export function createRunsService(deps: ServiceDeps): RunsService {
       return { kept: open.map((r) => r.id) };
     },
 
-    endSilentChildren(w) {
+    endSilentChildren(w, runId?: string) {
       const due = w.db.sqlite
         .prepare(
           `SELECT * FROM runs WHERE is_lead = 0 AND state IN ('open', 'needs_input')
              AND restart_deadline_at IS NOT NULL AND restart_deadline_at <= ?
+             AND (? IS NULL OR id = ?)
            ORDER BY restart_deadline_at, id`,
         )
-        .all(w.now) as RunRow[];
+        .all(w.now, runId ?? null, runId ?? null) as RunRow[];
       for (const run of due) {
         const item = requireItem(w.db, run.item_id);
         w.update('runs', run.id, {

@@ -74,6 +74,12 @@ export const PROBLEM_ROWS: Record<
     tone: 'bad',
     actions: [{ label: 'Inspect', kind: 'link', to: itemTab('activity') }],
   },
+  cleanup_failed: {
+    help: 'problems.cleanup_failed',
+    icon: 'failed',
+    tone: 'bad',
+    actions: [{ label: 'Inspect', kind: 'link', to: itemTab('activity') }],
+  },
   github_sync: {
     help: 'problems.github_sync',
     icon: 'server',

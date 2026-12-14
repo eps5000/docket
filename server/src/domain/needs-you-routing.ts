@@ -46,6 +46,7 @@ const problemRowsFor = (view: NeedsYouResponse) => [
 export const PROBLEM_RESOLVERS = {
   stale_run: ['producer', 'Verify custody, then use the safe takeover path.'],
   failed_run: ['producer', 'Read the failure and redispatch or return the ticket to Ready.'],
+  cleanup_failed: ['coordinator', 'Inspect the named cleanup failure and correct its cause.'],
   github_sync: ['coordinator', 'Restart Docket Sync, or run gh auth login on its host.'],
   merge_queue_failure: ['coordinator', 'Inspect the named queue runs and fix the required job.'],
   cycle: ['producer', 'Correct the erroneous dependency or prepare a scope choice.'],
@@ -124,6 +125,7 @@ const HOUR = 60 * 60_000;
 export const HANDLING_LIMIT_MS: Record<Problem['kind'], number> = {
   stale_run: 2 * HOUR,
   failed_run: 4 * HOUR,
+  cleanup_failed: 2 * HOUR,
   github_sync: 2 * HOUR,
   merge_queue_failure: 2 * HOUR,
   cycle: 24 * HOUR,
