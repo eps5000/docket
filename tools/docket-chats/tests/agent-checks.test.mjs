@@ -11,7 +11,7 @@ import {
   signInStep,
 } from '../lib/agent-checks.mjs';
 import { createRunner } from '../lib/runner.mjs';
-import { resolveAgentCommand } from '../lib/acp-client.mjs';
+import { resolveAgentCommand, agentConfigVariant } from '../lib/acp-client.mjs';
 import { existsSync } from 'node:fs';
 
 const fixture = resolve('tools/docket-chats/tests/fake-agent.mjs');
@@ -134,6 +134,96 @@ test('an exact older installed preset gains its step without changing custom com
   assert.equal(merged[0].cost_resets_on_process_start, true);
   assert.equal(merged[1].cost_resets_on_process_start, undefined);
   assert.equal(merged[2].cost_resets_on_process_start, undefined);
+});
+
+test('Codex preset isolates its bridge and retains other session config', async () => {
+  const presets = await readPresets();
+  const codex = presets.find((entry) => entry.name === 'Codex');
+  const [shipped, custom] = withPresetSignIn(
+    [
+      {
+        name: codex.name,
+        command: codex.command,
+        args: codex.args,
+        env: {
+          CODEX_CONFIG: JSON.stringify({
+            features: { example: true },
+            mcp_servers: {
+              other: { url: 'http://127.0.0.1:1/mcp' },
+              docket: { url: 'http://127.0.0.1:2/mcp' },
+            },
+          }),
+        },
+      },
+      { name: 'Codex', command: 'my-agent', args: ['--acp'] },
+    ],
+    presets,
+  );
+  assert.equal(shipped.bridge_server_name, 'docket_chats_bridge');
+  assert.deepEqual(
+    JSON.parse(agentConfigVariant(shipped, shipped.config_env_json).env.CODEX_CONFIG),
+    {
+      features: { example: true },
+      mcp_servers: {
+        other: { url: 'http://127.0.0.1:1/mcp' },
+        docket: { enabled: false, url: 'http://127.0.0.1:9/mcp' },
+      },
+    },
+  );
+  assert.deepEqual(
+    JSON.parse(agentConfigVariant(shipped, shipped.config_env_json_fallback).env.CODEX_CONFIG),
+    {
+      features: { example: true },
+      mcp_servers: {
+        other: { url: 'http://127.0.0.1:1/mcp' },
+        docket: { enabled: false, command: 'none' },
+      },
+    },
+  );
+  assert.equal(custom.bridge_server_name, undefined);
+  assert.equal(custom.env, undefined);
+});
+
+test('Codex preset clears dotted docket keys and keeps other dotted settings', async () => {
+  const preset = (await readPresets()).find((entry) => entry.name === 'Codex');
+  for (const dotted of [
+    { 'mcp_servers.docket.url': 'http://127.0.0.1:2/mcp' },
+    { 'mcp_servers.docket': { url: 'http://127.0.0.1:2/mcp' } },
+  ]) {
+    const config = agentConfigVariant(
+      {
+        ...preset,
+        env: { CODEX_CONFIG: JSON.stringify({ ...dotted, 'mcp_servers.other.enabled': true }) },
+      },
+      preset.config_env_json,
+    );
+    const json = JSON.parse(config.env.CODEX_CONFIG);
+    assert.equal(json['mcp_servers.docket'], undefined);
+    assert.equal(json['mcp_servers.docket.url'], undefined);
+    assert.equal(json['mcp_servers.other.enabled'], true);
+    assert.equal(json.mcp_servers.docket.enabled, false);
+  }
+});
+
+test('invalid Codex config makes only Codex unavailable while Claude still starts', async () => {
+  const presets = (await readPresets()).map((preset) => ({
+    ...preset,
+    command: process.execPath,
+    args: [fixture],
+  }));
+  const agents = withPresetSignIn(
+    presets.map((preset) => ({
+      name: preset.name,
+      command: process.execPath,
+      args: [fixture],
+      ...(preset.name === 'Codex' && { env: { CODEX_CONFIG: '{invalid' } }),
+    })),
+    presets,
+  );
+  const states = await checkAgents(agents, resolve('.'));
+  assert.equal(states.find((state) => state.name === 'Codex').state, 'unavailable');
+  assert.equal(states.find((state) => state.name === 'Claude').state, 'ready');
+  assert.match(states.find((state) => state.name === 'Codex').reason, /CODEX_CONFIG/);
 });
 
 test('auth/status timeout and errors are unknown; only method not found can imply ready', async () => {

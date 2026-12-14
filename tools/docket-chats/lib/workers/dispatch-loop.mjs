@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
 import { hostCapabilityPath } from '../docket.mjs';
+import { bridgeServerForAgent } from '../bridge.mjs';
 import { createMachines, workerPermission } from './machines.mjs';
 import { createWorkerState } from './state.mjs';
 
@@ -417,7 +418,14 @@ export function createDispatchLoop(options) {
       await teardown(entry, 'closing');
       return;
     }
-    const created = await agent.newSession({ cwd, mcpServers: [bridge.mcpServer] });
+    const created = await agent.newSession({
+      cwd,
+      mcpServers: [
+        entry.machine.kind === 'local' && agentConfig.config_env_json
+          ? bridgeServerForAgent(agentConfig, bridge.mcpServer)
+          : bridge.mcpServer,
+      ],
+    });
     entry.acpSessionId = created.sessionId;
     await bridge.ready?.();
     if (resuming) {
@@ -569,7 +577,13 @@ export function createDispatchLoop(options) {
       await starting;
     } catch (error) {
       try {
-        await end(entry, 'failed', 'Worker could not start');
+        await end(
+          entry,
+          'failed',
+          error.docketConnectionFailure
+            ? "The worker's Docket connection did not start. Check this agent's docket MCP entry and that Docket is running, then retry."
+            : 'Worker could not start',
+        );
       } catch {
         log('worker end failed');
       }
