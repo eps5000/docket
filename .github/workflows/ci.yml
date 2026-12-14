@@ -80,7 +80,7 @@ jobs:
       - uses: ./.github/actions/setup
 
       - name: CI planner and gates
-        run: node --test .github/ci/ci.test.mjs .github/ci/compatibility-fresh-clone.test.mjs docker/smoke/smoke.test.mjs docker/smoke/auth-route.test.mjs docker/smoke/task-auth-broker.test.mjs tools/docket-deploy/restore-copy.test.mjs tools/docket-producer-replace.test.mjs tools/docket-lead-release.test.mjs tools/docket-sync/tests/scheduled-task-action.test.mjs
+        run: node --test .github/ci/ci.test.mjs .github/ci/flaky-confirm.test.mjs .github/ci/compatibility-fresh-clone.test.mjs docker/smoke/smoke.test.mjs docker/smoke/auth-route.test.mjs docker/smoke/task-auth-broker.test.mjs tools/docket-deploy/restore-copy.test.mjs tools/docket-producer-replace.test.mjs tools/docket-lead-release.test.mjs tools/docket-sync/tests/scheduled-task-action.test.mjs
 
       - name: Chat runner fake ACP and POSIX launcher tests
         run: node --test tools/docket-chats/tests/*.test.mjs
@@ -289,6 +289,14 @@ jobs:
           SPECS: ${{ matrix.specs }}
         run: pnpm exec playwright test --reporter=list,html,json $SPECS
 
+      - name: Confirm first-try browser failures
+        working-directory: web
+        env:
+          DOCKET_E2E_NO_START: '1'
+          DOCKET_E2E_ALLOW_RESET: '1'
+          DOCKET_E2E_KIT: ${{ matrix.kit && '1' || '0' }}
+        run: node ../.github/ci/flaky-confirm.mjs e2e-results.json
+
       - name: Summarize the shard
         if: always()
         run: node .github/ci/shard-report.mjs web/e2e-results.json ${{ matrix.shard }} shard-summaries/shard-${{ matrix.shard }}.json
@@ -353,10 +361,21 @@ jobs:
           DOCKET_E2E_ALLOW_RESET: '1'
           DOCKET_E2E_PROTECTED: '1'
           DOCKET_E2E_KIT: '0'
+          PLAYWRIGHT_JSON_OUTPUT_NAME: ${{ github.workspace }}/web/e2e-system-results.json
         run: |
           docker compose $STACK up -d --no-build --wait --wait-timeout 120
           docker/no-egress/wait-ready.sh
-          pnpm --filter @docket/web e2e
+          pnpm --filter @docket/web e2e --reporter=list,html,json
+
+      - name: Confirm protected-mode first-try failures
+        working-directory: web
+        env:
+          DOCKET_PROTECTED_MODE: 'on'
+          DOCKET_E2E_NO_START: '1'
+          DOCKET_E2E_ALLOW_RESET: '1'
+          DOCKET_E2E_PROTECTED: '1'
+          DOCKET_E2E_KIT: '0'
+        run: node ../.github/ci/flaky-confirm.mjs e2e-system-results.json
 
       - name: Back to local trust
         run: |
