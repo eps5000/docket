@@ -354,30 +354,21 @@ export function readHeadlineFacts(
         .all(wanted) as { item_id: string; n: number }[]
     ).map((row) => [row.item_id, row.n]),
   );
-  const acceptedInReview = new Set(
-    (
-      db.sqlite
-        .prepare(
-          `SELECT DISTINCT p.item_id AS epic_id FROM review_decisions r
-           JOIN packets p ON p.id = r.packet_id
-           WHERE p.item_id IN (SELECT value FROM json_each(?)) AND r.kind = 'approve'
-             AND p.round = (SELECT max(latest.round) FROM packets latest WHERE latest.item_id = p.item_id)`,
-        )
-        .all(wanted) as { epic_id: string }[]
-    ).map((row) => row.epic_id),
-  );
-  const futureReview = new Set(
-    (
-      db.sqlite
-        .prepare(
-          `SELECT DISTINCT COALESCE(i.epic_id, i.id) AS epic_id
-      FROM hr_items h JOIN items i ON i.id = h.item_id
-      WHERE (i.id IN (SELECT value FROM json_each(?)) OR i.epic_id IN (SELECT value FROM json_each(?)))
-        AND h.state = 'declared'`,
-        )
-        .all(wanted, wanted) as { epic_id: string }[]
-    ).map((row) => row.epic_id),
-  );
+  const reviewRows = db.sqlite
+    .prepare(
+      `SELECT DISTINCT p.item_id AS epic_id, 1 AS accepted, 0 AS future
+       FROM review_decisions r JOIN packets p ON p.id = r.packet_id
+       WHERE p.item_id IN (SELECT value FROM json_each(?)) AND r.kind = 'approve'
+         AND p.round = (SELECT max(latest.round) FROM packets latest WHERE latest.item_id = p.item_id)
+       UNION ALL
+       SELECT DISTINCT COALESCE(i.epic_id, i.id) AS epic_id, 0 AS accepted, 1 AS future
+       FROM hr_items h JOIN items i ON i.id = h.item_id
+       WHERE (i.id IN (SELECT value FROM json_each(?)) OR i.epic_id IN (SELECT value FROM json_each(?)))
+         AND h.state = 'declared'`,
+    )
+    .all(wanted, wanted, wanted) as { epic_id: string; accepted: number; future: number }[];
+  const acceptedInReview = new Set(reviewRows.filter((row) => row.accepted).map((row) => row.epic_id));
+  const futureReview = new Set(reviewRows.filter((row) => row.future).map((row) => row.epic_id));
   const facts = new Map<string, HeadlineFact>();
   for (const id of ids) {
     const item = items.get(id);
