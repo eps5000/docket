@@ -349,6 +349,31 @@ type RetryHistory = {
 };
 const FAILED_START_WAIT = 'Three tries failed; waits for its producer';
 const STALE_QUEUE_REASON = 'Ticket no longer Ready to start';
+/** Reconsider older losses after a restart, but wake only for a current unheld ticket. */
+export const NON_READY_LOSS_WAKE_SQL = `WITH latest AS MATERIALIZED (
+  SELECT d.item_id, MAX(d.rowid) AS dispatch_rowid
+  FROM worker_settings s CROSS JOIN dispatches d INDEXED BY dispatches_project_state
+  WHERE s.started_by='docket' AND d.project_key=s.project_key
+    AND d.requested_by='docket' AND d.role='implementer'
+  GROUP BY d.item_id
+)
+SELECT d.id,d.item_id,d.project_key,d.run_id,r.workspace
+FROM latest JOIN dispatches d ON d.rowid=latest.dispatch_rowid
+JOIN items i ON i.id=d.item_id
+LEFT JOIN runs r ON r.id=d.run_id
+WHERE i.status IN ('progress','review') AND i.archived_at IS NULL
+  AND ${workerLossSql('d', 'r')}
+  AND NOT EXISTS (
+    SELECT 1 FROM runs other INDEXED BY runs_item
+    WHERE other.item_id=d.item_id AND other.is_lead=1 AND other.id IS NOT d.run_id
+      AND (other.state IN ('open','needs_input','parked') OR other.created_at>d.created_at)
+  )
+  AND NOT EXISTS (
+    SELECT 1 FROM events e INDEXED BY events_item_type_seq
+    WHERE e.item_id=d.item_id AND e.type='run.wait_flagged'
+      AND json_extract(e.data,'$.kind')='worker_lost_not_ready'
+      AND json_extract(e.data,'$.dispatch_id')=d.id
+  )`;
 const lostKey = (itemId: string, role: string) => `${itemId}\0${role}`;
 export function lostDispatches(db: Db): Map<string, RetryHistory> {
   const rows = db.sqlite
@@ -730,24 +755,15 @@ export function runDispatcherPass(write: WritePath, config: Config): DispatchPla
       const activeProject = w.db.sqlite
         .prepare("SELECT 1 FROM worker_settings WHERE started_by = 'docket' LIMIT 1")
         .get();
-      const supervised = superviseWorkers(w, config);
-      const lostOutsideReady = w.db.sqlite.prepare(
-        `SELECT d.id,d.item_id,d.project_key,d.run_id,r.workspace,i.status
-         FROM dispatches d JOIN items i ON i.id=d.item_id
-         LEFT JOIN runs r ON r.id=d.run_id WHERE d.id=?`,
-      );
-      for (const id of supervised.lost) {
-        const row = lostOutsideReady.get(id) as
-          | {
-              id: string;
-              item_id: string;
-              project_key: string;
-              run_id: string | null;
-              workspace: string | null;
-              status: string;
-            }
-          | undefined;
-        if (!row || row.status === 'ready') continue;
+      superviseWorkers(w, config);
+      const lossesOutsideReady = w.db.sqlite.prepare(NON_READY_LOSS_WAKE_SQL).all() as {
+        id: string;
+        item_id: string;
+        project_key: string;
+        run_id: string | null;
+        workspace: string | null;
+      }[];
+      for (const row of lossesOutsideReady) {
         const branch = verifiedWorkerWorkspace(row.workspace)?.branch;
         w.event({
           type: 'run.wait_flagged',

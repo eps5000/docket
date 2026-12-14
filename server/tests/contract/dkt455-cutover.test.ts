@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { renderResult } from '@docket/shared';
 import { dispatchesService } from '../../src/domain/dispatches.js';
 import {
+  NON_READY_LOSS_WAKE_SQL,
   dispatchState,
   lostDispatches,
   planDispatch,
@@ -13,6 +14,7 @@ import { cloudMoney } from '../../src/domain/worker-cost.js';
 import { SYSTEM_ACTOR } from '../../src/domain/write.js';
 import { insertItem, insertProject } from '../helpers.js';
 import { createTestServer, type TestServer } from '../integration/harness.js';
+import { createRuntime } from '../../src/runtime.js';
 
 let server: TestServer;
 const sql = () => server.runtime.db.sqlite;
@@ -427,15 +429,27 @@ describe('DKT-455 cutover', () => {
     { name: 'Canceled', status: 'canceled', archived: false, docket: true, otherLead: false },
     { name: 'Planning', status: 'planning', archived: false, docket: true, otherLead: false },
     { name: 'archived', status: 'review', archived: true, docket: true, otherLead: false },
-    { name: 'a newer manual lead', status: 'review', archived: false, docket: true, otherLead: true },
-    { name: 'an open other lead', status: 'progress', archived: false, docket: true, otherLead: true },
+    {
+      name: 'a newer manual lead',
+      status: 'review',
+      archived: false,
+      docket: true,
+      otherLead: true,
+    },
+    {
+      name: 'an open other lead',
+      status: 'progress',
+      archived: false,
+      docket: true,
+      otherLead: true,
+    },
     { name: 'an Orca project', status: 'review', archived: false, docket: false, otherLead: false },
   ])('does not flag a loss for $name', ({ status, archived, docket, otherLead }) => {
     if (docket)
       sql().prepare("UPDATE worker_settings SET started_by='docket' WHERE project_key='RCP'").run();
     pendingLoss();
     sql()
-      .prepare('UPDATE items SET status=?,archived_at=? WHERE id=\'RCP-2\'')
+      .prepare("UPDATE items SET status=?,archived_at=? WHERE id='RCP-2'")
       .run(status, archived ? now() : null);
     if (otherLead) {
       sql()
@@ -447,7 +461,9 @@ describe('DKT-455 cutover', () => {
     pass();
     expect(
       sql()
-        .prepare("SELECT count(*) AS n FROM events WHERE type='run.wait_flagged' AND item_id='RCP-2'")
+        .prepare(
+          "SELECT count(*) AS n FROM events WHERE type='run.wait_flagged' AND item_id='RCP-2'",
+        )
         .get(),
     ).toEqual({ n: 0 });
   });
@@ -469,6 +485,49 @@ describe('DKT-455 cutover', () => {
     expect(flags()[0]?.summary).toContain(branch);
     pass();
     expect(flags()).toHaveLength(1);
+  });
+
+  it('keeps the loss wake unique across a server restart', async () => {
+    sql().prepare("UPDATE worker_settings SET started_by='docket' WHERE project_key='RCP'").run();
+    sql().prepare("UPDATE items SET status='review' WHERE id='RCP-2'").run();
+    seedLost();
+    pass();
+    const restarted = createRuntime({
+      dataDir: server.dataDir,
+      clock: server.clock.now,
+      env: { DOCKET_DRIFT_CHECK_INTERVAL: 'off' },
+      log: () => {},
+    });
+    try {
+      runDispatcherPass(restarted.write, restarted.config);
+      expect(
+        sql()
+          .prepare(
+            "SELECT count(*) AS n FROM events WHERE type='run.wait_flagged' AND item_id='RCP-2'",
+          )
+          .get(),
+      ).toEqual({ n: 1 });
+    } finally {
+      await restarted.close();
+    }
+  });
+
+  it('uses indexed dispatch, run and event lookups for the wake selection', () => {
+    const details = (
+      sql().prepare(`EXPLAIN QUERY PLAN ${NON_READY_LOSS_WAKE_SQL}`).all() as { detail: string }[]
+    ).map((step) => step.detail);
+    expect(
+      details.some((step) =>
+        /SEARCH d USING (?:COVERING )?INDEX dispatches_project_state/.test(step),
+      ),
+    ).toBe(true);
+    expect(
+      details.some((step) => /SEARCH other USING (?:COVERING )?INDEX runs_item/.test(step)),
+    ).toBe(true);
+    expect(
+      details.some((step) => /SEARCH e USING (?:COVERING )?INDEX events_item_type_seq/.test(step)),
+    ).toBe(true);
+    expect(details.filter((step) => /\bSCAN (?:events|e)\b/.test(step))).toEqual([]);
   });
 
   it('flags a bound loss once when the ticket remains outside Ready', () => {
