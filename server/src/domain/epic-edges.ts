@@ -13,13 +13,18 @@ interface EpicEdgeOptions {
   derivedOnly?: boolean;
   /** Project loose-ticket endpoints to the computed No epic group. */
   includeNoEpic?: boolean;
+  /** Headline readers also follow ticket-to-epic and epic-to-ticket links. */
+  includeMixed?: boolean;
 }
+
+/** Private mark: the Work API strips these before exposing epic_links. */
+export type HeadlineEpicEdge = EpicEdge & { mixed?: true };
 
 export function epicEdges(
   db: Db,
   scope: { project?: string; epic?: string } = {},
   options: EpicEdgeOptions = {},
-): EpicEdge[] {
+): HeadlineEpicEdge[] {
   if (options.targetEpics?.length === 0) return [];
   const index = options.index ?? new BlockIndex(db);
   const targetIds = options.targetEpics ? JSON.stringify(options.targetEpics) : null;
@@ -59,31 +64,46 @@ export function epicEdges(
         from: string;
         to: string;
       }[]);
-  const edges: EpicEdge[] = direct.map((link) => ({
+  const edges: HeadlineEpicEdge[] = direct.map((link) => ({
     ...link,
     derived: false,
     ticket_pairs: [],
     cleared: !index.state(link.to).blocked_by.includes(link.from),
   }));
-  const derived = new Map<string, EpicEdge>();
+  const derived = new Map<string, HeadlineEpicEdge>();
+  const headlineFrom =
+    "CASE WHEN a.type = 'Epic' THEN a.id ELSE COALESCE(a.epic_id, 'no-epic:' || a.project_key) END";
+  const headlineTo =
+    "CASE WHEN b.type = 'Epic' THEN b.id ELSE COALESCE(b.epic_id, 'no-epic:' || b.project_key) END";
+  const derivedFrom = options.includeMixed ? headlineFrom : fromGroup;
+  const derivedTo = options.includeMixed ? headlineTo : toGroup;
+  const derivedBoundary = options.includeMixed
+    ? `${derivedFrom} <> ${derivedTo} AND (a.type = 'Epic' OR b.type = 'Epic' OR ${options.includeNoEpic ? '1' : '(a.epic_id IS NOT NULL AND b.epic_id IS NOT NULL)'})`
+    : groupBoundary;
+  const derivedKinds = options.includeMixed
+    ? "(a.type <> 'Epic' OR b.type <> 'Epic')"
+    : "a.type <> 'Epic' AND b.type <> 'Epic'";
   const ticketLinks = targetIds
     ? (db.sqlite
         .prepare(
           `SELECT l.id AS link_id, l.from_id AS "from", l.to_id AS "to",
-                  ${fromGroup} AS from_epic, ${toGroup} AS to_epic
+                  (a.type = 'Epic') <> (b.type = 'Epic') AS mixed,
+                  ${derivedFrom} AS from_epic, ${derivedTo} AS to_epic
            FROM links l INDEXED BY links_to
            JOIN items a ON a.id = l.from_id JOIN items b ON b.id = l.to_id
-           WHERE l.to_id IN (
+           WHERE (l.to_id IN (
              SELECT id FROM items INDEXED BY items_epic
              WHERE epic_id IN (SELECT value FROM json_each(?))
-           ) AND l.type = 'blocks' AND a.type <> 'Epic' AND b.type <> 'Epic'
-             AND ${groupBoundary}
+           ) ${options.includeMixed ? 'OR l.to_id IN (SELECT value FROM json_each(?))' : ''})
+             AND l.type = 'blocks' AND ${derivedKinds}
+             AND ${derivedBoundary}
              AND (? IS NULL OR a.project_key = ? OR b.project_key = ?)
-             AND (? IS NULL OR ${fromGroup} = ? OR ${toGroup} = ?)
+             AND (? IS NULL OR ${derivedFrom} = ? OR ${derivedTo} = ?)
            ORDER BY l.from_id, l.to_id`,
         )
         .all(
           targetIds,
+          ...(options.includeMixed ? [targetIds] : []),
           scope.project ?? null,
           scope.project ?? null,
           scope.project ?? null,
@@ -91,16 +111,17 @@ export function epicEdges(
           scope.epic ?? null,
           scope.epic ?? null,
         ) as ReturnType<typeof crossEpicTicketLinks>)
-    : options.includeNoEpic
+    : options.includeNoEpic || options.includeMixed
       ? (db.sqlite
           .prepare(
             `SELECT l.id AS link_id, l.from_id AS "from", l.to_id AS "to",
-                    ${fromGroup} AS from_epic, ${toGroup} AS to_epic
+                    (a.type = 'Epic') <> (b.type = 'Epic') AS mixed,
+                    ${derivedFrom} AS from_epic, ${derivedTo} AS to_epic
              FROM links l JOIN items a ON a.id = l.from_id JOIN items b ON b.id = l.to_id
-             WHERE l.type = 'blocks' AND a.type <> 'Epic' AND b.type <> 'Epic'
-               AND ${groupBoundary}
+             WHERE l.type = 'blocks' AND ${derivedKinds}
+               AND ${derivedBoundary}
                AND (? IS NULL OR a.project_key = ? OR b.project_key = ?)
-               AND (? IS NULL OR ${fromGroup} = ? OR ${toGroup} = ?)
+               AND (? IS NULL OR ${derivedFrom} = ? OR ${derivedTo} = ?)
              ORDER BY l.from_id, l.to_id`,
           )
           .all(
@@ -113,7 +134,8 @@ export function epicEdges(
           ) as ReturnType<typeof crossEpicTicketLinks>)
       : crossEpicTicketLinks(db, scope);
   for (const link of ticketLinks) {
-    const key = `${link.from_epic}\0${link.to_epic}`;
+    const mixed = 'mixed' in link && Boolean(link.mixed);
+    const key = `${link.from_epic}\0${link.to_epic}\0${mixed}`;
     let edge = derived.get(key);
     if (!edge) {
       edge = {
@@ -122,6 +144,7 @@ export function epicEdges(
         derived: true,
         cleared: true,
         ticket_pairs: [],
+        ...(mixed ? { mixed: true } : {}),
       };
       derived.set(key, edge);
     }
