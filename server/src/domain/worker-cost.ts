@@ -340,6 +340,7 @@ export function workerCosts(db: Db, now: string): Map<string, WorkerCost> {
     const boxCost = hasBoxCost ? savedBoxCost + queuedPrice : null;
     let tokens = 0;
     let agentCost = 0;
+    let weeklyAgentCost = 0;
     let hasTokens = false;
     let hasCost = false;
     const ownSessions = sessionByDispatch.get(row.id) ?? [];
@@ -370,6 +371,15 @@ export function workerCosts(db: Db, now: string): Map<string, WorkerCost> {
       }
       if (report.cost !== null || collectorCosts.some((cost) => cost !== null)) {
         agentCost += report.cost ?? collectorCost;
+        weeklyAgentCost +=
+          report.cost !== null
+            ? (session.ended_at ?? session.started_at) >= start
+              ? report.cost
+              : 0
+            : matched.reduce(
+                (sum, turn, index) => sum + (turn.at >= start ? (collectorCosts[index] ?? 0) : 0),
+                0,
+              );
         hasCost = true;
       }
     }
@@ -388,6 +398,7 @@ export function workerCosts(db: Db, now: string): Map<string, WorkerCost> {
       const cost = estimateCost(turn.model, turn).usd;
       if (cost !== null) {
         agentCost += cost;
+        if (turn.at >= start) weeklyAgentCost += cost;
         unmatchedHasCost = true;
       }
     }
@@ -407,6 +418,7 @@ export function workerCosts(db: Db, now: string): Map<string, WorkerCost> {
       );
       if (inferred > 1e-9) {
         agentCost = inferred;
+        if ((row.ended_at ?? now) >= start) weeklyAgentCost = inferred;
         hasCost = true;
       }
     }
@@ -416,7 +428,7 @@ export function workerCosts(db: Db, now: string): Map<string, WorkerCost> {
       agent_tokens: hasTokens ? tokens : null,
       agent_cost_usd: hasCost ? agentCost : null,
       cost_usd: boxCost === null && !hasCost ? null : (boxCost ?? 0) + agentCost,
-      week_cost_usd: weeklyBoxCost + (row.created_at >= start ? agentCost : 0),
+      week_cost_usd: weeklyBoxCost + weeklyAgentCost,
     });
   }
   return result;
