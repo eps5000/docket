@@ -1116,6 +1116,7 @@ export interface CheckRow {
   text: string;
   state: 'todo' | 'pass' | 'fail' | 'skipped';
   evidence: string | null;
+  pass_evidence_at: string | null;
   provenance: 'agent' | 'observed' | 'relayed' | 'ci';
   after_review: number;
   added_by: string;

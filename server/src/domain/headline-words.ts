@@ -324,6 +324,9 @@ export interface EpicHeadlineValues {
   ownerThings: number;
   waitingEpics: number;
   openBugs: number;
+  openBugHasAgent?: boolean;
+  openBuildTicket?: string | null;
+  openBuildHasAgent?: boolean;
   findings: number | null;
   checkCount: number | null;
   reviewMinutes: number | null;
@@ -594,12 +597,17 @@ export function epicHeadlineWords(state: EpicHeadlineState, v: EpicHeadlineValue
         prototype.detail,
       );
     case 'bugs':
-      return base(
-        v.epicDone
-          ? `${count(v.openBugs, 'bug')} found after the work finished. Agents are fixing ${v.openBugs === 1 ? 'it' : 'them'}.`
-          : `Built, but ${count(v.openBugs, 'bug')} must be fixed before release.`,
-        v.openBugs === 2 && v.allBugsHeld ? 'Agents are on both.' : '',
-      );
+      return {
+        ...base(
+          v.epicDone
+            ? `${count(v.openBugs, 'bug')} found after the work finished. ${v.openBugHasAgent ? `Agents are fixing ${v.openBugs === 1 ? 'it' : 'them'}.` : 'No agent is fixing it yet.'}`
+            : `Built, but ${count(v.openBugs, 'bug')} must be fixed before release.`,
+          v.openBugs === 2 && v.allBugsHeld ? 'Agents are on both.' : '',
+        ),
+        ...(v.epicDone && !v.openBugHasAgent
+          ? { verdict: 'stuck' as const, verdict_word: 'Stuck' }
+          : {}),
+      };
     case 'unshaped':
       return base(
         `Almost ready: ${count(v.unshapedTickets, 'ticket')} ${verb(v.unshapedTickets, 'still needs its', 'still need their')} details.`,
@@ -608,7 +616,15 @@ export function epicHeadlineWords(state: EpicHeadlineState, v: EpicHeadlineValue
     case 'building':
     case 'probs':
     case 'later':
-      return base(buildText, prototype.detail);
+      return v.epicDone && v.openBuildTicket
+        ? {
+            ...base(
+              `${v.openBuildTicket} is open after this epic finished. ${v.openBuildHasAgent ? 'An agent is working on it.' : 'No agent is working on it yet.'}`,
+              '',
+            ),
+            ...(!v.openBuildHasAgent ? { verdict: 'stuck' as const, verdict_word: 'Stuck' } : {}),
+          }
+        : base(buildText, prototype.detail);
     case 'ready':
       return base(
         prototype.text,

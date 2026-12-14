@@ -87,7 +87,7 @@ export const BLOCKING_FACT_LABELS: Record<FactName, string> = {
   owner_accepted: 'owner acceptance',
   owner_bug_findings_open: 'open owner bug findings',
   owner_bug_findings_since_packet: 'new findings since the packet',
-  review_bug_closed_since_packet: 'Bug fixed since the review packet',
+  review_bug_closed_since_packet: 'Build work changed since the review packet',
   owner_scope_findings_open: 'open owner scope findings',
   promote_running: 'promotion in progress',
   promote_failed: 'failed promotion',

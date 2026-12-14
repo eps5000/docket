@@ -233,6 +233,19 @@ function localHeadline(
     ownerThings,
     waitingEpics: waitingCount,
     openBugs: fact.release.open_bugs.length,
+    openBugHasAgent: fact.release.open_bugs.some((bug) =>
+      activeRuns.some((run) => run.item_id === bug.id),
+    ),
+    openBuildTicket:
+      tickets.find(
+        (ticket) => ticket.type !== 'Bug' && !['done', 'canceled'].includes(ticket.status),
+      )?.id ?? null,
+    openBuildHasAgent: tickets.some(
+      (ticket) =>
+        ticket.type !== 'Bug' &&
+        !['done', 'canceled'].includes(ticket.status) &&
+        activeRuns.some((run) => run.item_id === ticket.id),
+    ),
     findings: null,
     checkCount: packet?.to_verify ?? null,
     reviewMinutes:
@@ -399,11 +412,12 @@ function localHeadline(
   )
     signals.push('checks');
   if (
-    ['progress', 'review'].includes(item.status) &&
+    ['progress', 'review', 'done'].includes(item.status) &&
     active &&
     tickets.some((ticket) => ticket.status !== 'done')
   )
     signals.push('building');
+  if (item.status === 'done' && values.openBuildTicket) signals.push('building');
   if (item.status === 'ready') signals.push(item.status_pin === 'ready' ? 'hand' : 'ready');
   if (item.status === 'planning' && active && !fact.planningApproved) signals.push('planning');
   if (item.status === 'planning' && active && fact.planningApproved && !fact.unshaped)

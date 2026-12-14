@@ -974,7 +974,7 @@ export function computeFacts(db: Db, itemId: string, now: string, opts: FactOpti
         .get(itemId, item.status, latestSetApproval?.approved_at ?? '');
     const releaseWriter = !!opts.config?.engineWrites.includes('release');
     const currentPacket = latestPacketOf(db, itemId);
-    // A completed Bug after the current packet changed the build the owner
+    // Completed Build work after the current packet changed what the owner
     // reviewed. Only epics with a human review item need a replacement round.
     facts.review_bug_closed_since_packet = reviewedBugClosedSincePacket(db, itemId, currentPacket);
     const releaseBoundary = db.sqlite
@@ -1063,7 +1063,7 @@ export function computeFacts(db: Db, itemId: string, now: string, opts: FactOpti
       release.left.length === 0 &&
       !!db.sqlite
         .prepare(
-          "SELECT 1 FROM items WHERE epic_id = ? AND archived_at IS NULL AND type NOT IN ('Epic', 'Release') LIMIT 1",
+          "SELECT 1 FROM items WHERE epic_id = ? AND archived_at IS NULL AND type NOT IN ('Epic', 'Release') AND status = 'done' LIMIT 1",
         )
         .get(itemId);
     const postmortem = postmortemHold(db, itemId);
@@ -1084,7 +1084,9 @@ export function computeFacts(db: Db, itemId: string, now: string, opts: FactOpti
         !obsoleteProductionSmoke(check.text) &&
         check.state === 'pass' &&
         !!check.evidence?.trim() &&
-        check.updated_at >= (releaseBoundary.last_build_at ?? ''),
+        releaseBoundary.last_build_at !== null &&
+        check.pass_evidence_at !== null &&
+        check.pass_evidence_at >= releaseBoundary.last_build_at,
     );
     facts.release_checklist_complete =
       !releaseHolds.some((gate) => gate.gate === 'checklist') &&

@@ -456,6 +456,15 @@ it('reopens approved review items after new Build work changes an accepted epic'
       run_id: runId,
     }),
   ).structured.human_review as { id: string }[];
+  // Keep the epic in Release after acceptance while an after-review check is
+  // open. The newly completed Build work then needs a replacement owner round.
+  expectOk(
+    await h.call('set_checks', {
+      id: epic,
+      run_id: runId,
+      checks: [{ text: 'After-review integrated check', after_review: true }],
+    }),
+  );
   expectOk(
     await h.call('submit_packet', {
       id: epic,

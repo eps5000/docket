@@ -188,7 +188,12 @@ export const DOCKET_DEFAULT: WorkflowDefinition = {
       substatus: 'release_checks',
       status: 'progress',
       phase: 'release',
-      when: all(planningExited, RELEASE_BUILD_CLEAR, 'all_build_tickets_done'),
+      when: all(
+        planningExited,
+        'all_build_tickets_done',
+        not('owner_scope_findings_open'),
+        not('owner_bug_findings_open'),
+      ),
       next_owner: 'producer',
       next_action: {
         if: 'checkpoint_named',

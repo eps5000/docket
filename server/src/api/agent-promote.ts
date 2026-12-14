@@ -149,20 +149,8 @@ function record(w: WriteContext, runtime: Runtime, input: Receipt) {
   const next = input.ok ? 'passed' : 'failed';
   if (row.state === next && row.step === input.step && row.log_tail === input.log_tail)
     return { state: row.state, replayed: true };
-  if (
-    !currentPromotionAcceptance(
-      w.db,
-      input.epic,
-      input.accept_decision_id,
-      w.now,
-      runtime.config,
-      false,
-    )
-  )
-    throw new ToolError(
-      'conflict',
-      'This owner acceptance is no longer the current Review promotion.',
-    );
+  // A row that already started is historical deploy work. A later status pin,
+  // cancellation, packet, or project switch stops new commands, not its receipt.
   if (row.state !== 'running')
     throw new ToolError(
       'conflict',

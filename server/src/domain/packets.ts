@@ -124,7 +124,7 @@ export function latestPacketOf(db: Db, itemId: string): PacketRow | undefined {
 }
 
 /** A reviewed build changed after its packet. The packet's decision remains
- * historical, but approved review items need another round before promotion. */
+ * historical, but approved review items need another round for the new work. */
 export function reviewedBugClosedSincePacket(
   db: Db,
   epicId: string,
@@ -135,7 +135,7 @@ export function reviewedBugClosedSincePacket(
     !!db.sqlite.prepare('SELECT 1 FROM hr_items WHERE item_id = ? LIMIT 1').get(epicId) &&
     !!db.sqlite
       .prepare(
-        `SELECT 1 FROM items WHERE epic_id = ? AND type = 'Bug' AND status = 'done'
+        `SELECT 1 FROM items WHERE epic_id = ? AND type NOT IN ('Epic', 'Release') AND status = 'done'
          AND closed_at > ? LIMIT 1`,
       )
       .get(epicId, packet.created_at)

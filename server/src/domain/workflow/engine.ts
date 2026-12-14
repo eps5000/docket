@@ -110,6 +110,7 @@ export function evaluateFacts(
       !(
         storedStatus === 'review' &&
         ((facts.owner_accepted && !facts.release_checklist_complete) ||
+          !facts.no_undecided_human_review ||
           facts.owner_scope_findings_open ||
           facts.review_bug_closed_since_packet ||
           opts.allow_release_reset)
@@ -206,14 +207,45 @@ export function evaluate(
     owner_waits,
     allow_release_reset: opts.allow_release_reset,
   });
-  if (item.type === 'Epic' && state.substatus === 'release_checks' && facts.owner_accepted) {
-    const check = checkRows(db, itemId).find(
-      (row) =>
-        !obsoleteProductionSmoke(row.text) && row.state !== 'pass' && row.state !== 'skipped',
-    );
-    if (check) {
+  if (item.type === 'Epic' && state.substatus === 'release_checks') {
+    const checks = checkRows(db, itemId).filter((row) => !obsoleteProductionSmoke(row.text));
+    const unfinished = checks.find((row) => row.state !== 'pass' && row.state !== 'skipped');
+    const withoutEvidence = checks.find((row) => row.state === 'pass' && !row.evidence?.trim());
+    const lastBuild = db.sqlite
+      .prepare(
+        `SELECT max(coalesce(closed_at, updated_at)) AS at FROM items
+       WHERE epic_id = ? AND type NOT IN ('Epic', 'Release') AND status = 'done' AND archived_at IS NULL`,
+      )
+      .get(itemId) as { at: string | null };
+    const stale =
+      !facts.checkpoint_named &&
+      !facts.release_checklist_complete &&
+      checks.find(
+        (row) =>
+          row.state === 'pass' &&
+          !!row.evidence?.trim() &&
+          (!row.pass_evidence_at || !lastBuild.at || row.pass_evidence_at < lastBuild.at),
+      );
+    state.next_owner = 'producer';
+    if (facts.review_bug_closed_since_packet)
+      state.next_action = `Producer: review again what changed in Build and send a new review packet for ${itemId}.`;
+    else if (unfinished)
+      state.next_action = `Producer: complete review-environment check "${unfinished.text}" for ${itemId} and record the result.`;
+    else if (withoutEvidence)
+      state.next_action = `Producer: record review-environment evidence for passed check "${withoutEvidence.text}" on ${itemId}.`;
+    else if (stale)
+      state.next_action = `Producer: record fresh evidence after Build for check "${stale.text}" on ${itemId}; re-send its pass with evidence.`;
+  }
+  if (item.type === 'Epic' && !facts.all_build_tickets_done && state.substatus === 'building') {
+    const open = db.sqlite
+      .prepare(
+        `SELECT 1 FROM items WHERE epic_id = ? AND type NOT IN ('Epic', 'Release')
+       AND archived_at IS NULL AND status NOT IN ('done', 'canceled') LIMIT 1`,
+      )
+      .get(itemId);
+    if (!open) {
       state.next_owner = 'producer';
-      state.next_action = `Complete review-environment check "${check.text}" for ${itemId}`;
+      state.next_action = `Producer: cancel the epic or add work for ${itemId}; no Build ticket is Done.`;
     }
   }
   if (item.type === 'Epic' && state.substatus === 'release_checks' && state.pending_steps?.length) {
