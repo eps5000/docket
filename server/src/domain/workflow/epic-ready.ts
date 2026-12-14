@@ -1,3 +1,4 @@
+import { TICKET_CLEAR_PIN_LABEL } from '@docket/shared';
 import type { Db } from '../../db/client.js';
 import { requireItem } from '../model.js';
 
@@ -56,5 +57,5 @@ export function heldEpicPlanningChild(db: Db, epicId: string): string | null {
 }
 
 export function heldEpicPlanningChildAction(epicId: string, childId: string): string {
-  return `Owner: ${childId} is held in Planning by you. Use Let Docket set the status on ${childId}, then move ${epicId} to Ready.`;
+  return `Owner: ${childId} is held in Planning by the owner. Open ${childId} and use ${TICKET_CLEAR_PIN_LABEL}, then move ${epicId} to Ready.`;
 }

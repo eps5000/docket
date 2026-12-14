@@ -3,7 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { ItemDetailResponse } from '@docket/shared';
+import { EPIC_CLEAR_PIN_LABEL, type ItemDetailResponse } from '@docket/shared';
 import type * as QueryClientModule from '../../app/queryClient';
 import { toasts } from '../../lib/undo';
 import { ItemHeader } from './ItemHeader';
@@ -133,14 +133,14 @@ describe('epic actions move into one menu', () => {
     expect(screen.queryByText('You set this status by hand')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'More actions' }));
     expect(screen.getByText('You set this status by hand')).toBeTruthy();
-    expect(screen.getByRole('menuitem', { name: 'Let Docket set the status' })).toBeTruthy();
+    expect(screen.getByRole('menuitem', { name: EPIC_CLEAR_PIN_LABEL })).toBeTruthy();
   });
 
   it('clears a pinned epic through the same owner endpoint', async () => {
     api.clearPin.mockResolvedValue({ mutation_id: 'mut_pin' });
     showHeader(detail('progress', 'Epic', true));
     fireEvent.click(screen.getByRole('button', { name: 'More actions' }));
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Let Docket set the status' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: EPIC_CLEAR_PIN_LABEL }));
     expect(api.clearPin).toHaveBeenCalledWith({ params: { id: 'TST-9' } });
   });
 
@@ -194,7 +194,7 @@ describe('epic actions move into one menu', () => {
         workflow_state: {
           ...base.item.workflow_state!,
           next_action:
-            'Owner: TST-10 is held in Planning by you. Use Let Docket set the status on TST-10, then move TST-9 to Ready.',
+            'Owner: TST-10 is held in Planning by the owner. Open TST-10 and use Clear pin, then move TST-9 to Ready.',
         },
       },
       children: [

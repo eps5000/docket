@@ -1,6 +1,8 @@
 import {
   BLOCKING_FACT_LABELS,
   DOCKET_DEFAULT,
+  EPIC_CLEAR_PIN_LABEL,
+  TICKET_CLEAR_PIN_LABEL,
   type FactExpr,
   type NextActionRule,
   type NextOwnerRule,
@@ -512,8 +514,12 @@ export function evaluate(
   if (pinnedItem?.status_pin && routinePlanningPin(db, pinnedItem)) state.flags.pinned = false;
   else if (pinnedItem?.status_pin) {
     const by =
-      pinnedItem.status_pin_by === 'owner' ? 'you' : (pinnedItem.status_pin_by ?? 'the owner');
-    const held = `${item.id} is held at ${item.status} by ${by}. Use Let Docket set the status to release the hold.`;
+      pinnedItem.status_pin_by === 'owner'
+        ? 'the owner'
+        : (pinnedItem.status_pin_by ?? 'the owner');
+    const at = item.status === 'planning' ? 'in Planning' : `at ${item.status}`;
+    const control = item.type === 'Epic' ? EPIC_CLEAR_PIN_LABEL : TICKET_CLEAR_PIN_LABEL;
+    const held = `${item.id} is held ${at} by ${by}. Use ${control} on ${item.id} to release the hold.`;
     state.next_action = state.flags.disagrees
       ? `Owner: ${held}`
       : `${state.next_action ?? ''} ${held}`.trim();

@@ -9,7 +9,12 @@ import { evaluateFacts } from './engine.js';
 import { computeFacts } from './facts.js';
 import { definitionFor } from './definition-for.js';
 import { withWorkflowStatusWrite } from './status-write-marker.js';
-import { epicPlanningChildren, heldEpicPlanningChild, routinePlanningPin } from './epic-ready.js';
+import {
+  epicPlanningChildren,
+  heldEpicPlanningChild,
+  heldEpicPlanningChildAction,
+  routinePlanningPin,
+} from './epic-ready.js';
 export { heldEpicPlanningChild, heldEpicPlanningChildAction } from './epic-ready.js';
 import { resetPlanningSetOnReturn } from './planning-approval.js';
 import { midflightTicketOf } from '../midflight.js';
@@ -89,8 +94,47 @@ export function reconcileEpicReady(
   cause: { event_seq: number } | { reconcile_reason: 'startup' | 'periodic' },
   now: string,
   config: Config,
+  options: { verifyReadyChildren?: boolean } = {},
 ) {
-  return applyTransitions(w, [epicId, ...epicPlanningChildren(w.db, epicId)], cause, now, config);
+  const before = requireItem(w.db, epicId);
+  const children = epicPlanningChildren(w.db, epicId);
+  const result = applyTransitions(w, [epicId, ...children], cause, now, config);
+  if (
+    (before.status === 'planning' || options.verifyReadyChildren) &&
+    requireItem(w.db, epicId).status === 'ready'
+  ) {
+    const left = children.filter((id) => requireItem(w.db, id).status === 'planning');
+    if (left.length) {
+      const reasons = left.map((id) => {
+        const next = evaluate(w.db, id, now, { config }).next_action;
+        return `${id}: ${next ?? 'check its Ready gates'}`;
+      });
+      throw new ToolError(
+        'validation',
+        `${epicId} cannot move to Ready while checked tickets remain in Planning: ${reasons.join('; ')}.`,
+        { details: { tickets: left } },
+      );
+    }
+  }
+  return result;
+}
+
+/** Every owner route into Ready checks the same child gates before writing. */
+export function assertEpicReadyChildren(
+  w: WriteContext,
+  epicId: string,
+  options: { skipKnockOns?: boolean } = {},
+): void {
+  const held = heldEpicPlanningChild(w.db, epicId);
+  if (held) throw new ToolError('validation', heldEpicPlanningChildAction(epicId, held));
+  assertEpicTicketsEstimated(w.db, epicId);
+  const children = epicPlanningChildren(w.db, epicId);
+  for (const id of children) assertBugRegressionReady(w.db, id);
+  if (!options.skipKnockOns)
+    assertKnockOnsReady(
+      w.db,
+      children.map((id) => requireItem(w.db, id)),
+    );
 }
 
 export function assertEngineOwnedStatusMove(

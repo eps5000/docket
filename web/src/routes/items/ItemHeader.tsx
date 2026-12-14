@@ -3,6 +3,7 @@ import { useId, useState } from 'react';
 import { Link } from 'react-router';
 import {
   PRIORITIES,
+  TICKET_CLEAR_PIN_LABEL,
   needsShapingText,
   type ItemDetailResponse,
   type Priority,
@@ -289,7 +290,7 @@ export function ItemHeader({
                   )
                 }
               >
-                Clear pin
+                {TICKET_CLEAR_PIN_LABEL}
               </Button>
             </>
           )}

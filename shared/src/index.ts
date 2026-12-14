@@ -26,6 +26,7 @@ export * from './midflight.js';
 export * from './postmortem.js';
 export * from './questions.js';
 export * from './workflow-switches.js';
+export * from './status-pin.js';
 export * from './kit-templates.js';
 export * from './install.js';
 export * from './legacy.js';

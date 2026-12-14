@@ -357,7 +357,9 @@ describe("DKT-365 an epic's Ready names its unestimated tickets", () => {
 
   it('names a held child before the owner can move its epic to Ready', async () => {
     const { epic, child } = await approvedEpic();
-    expect(() => ownerReady(epic)).toThrowError(`Owner: ${child} is held in Planning by you`);
+    expect(() => ownerReady(epic)).toThrowError(
+      `Owner: ${child} is held in Planning by the owner. Open ${child} and use Clear pin`,
+    );
     expect(() => ownerReady(child)).toThrowError(missing([child]));
     expectOk(await estimate(child, ESTIMATE));
     ownerReady(child);

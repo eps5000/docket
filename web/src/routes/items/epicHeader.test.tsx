@@ -102,7 +102,7 @@ it('fills the ticket meter only for work that is done', () => {
   expect(header.querySelector('.pbar .sb-done')?.getAttribute('style')).toContain('28.571');
 });
 
-it('names the owner planning step before Ready is available', () => {
+it('does not repeat the owner planning step below its headline', () => {
   const record = records[0];
   const data = detail(record, {
     state: 'building',
@@ -130,7 +130,8 @@ it('names the owner planning step before Ready is available', () => {
       </MemoryRouter>
     </QueryClientProvider>,
   );
-  expect(screen.getByText('Owner: Approve the current planning set.')).toBeTruthy();
+  expect(screen.getByText('The plan needs approval.')).toBeTruthy();
+  expect(screen.queryByText('Owner: Approve the current planning set.')).toBeNull();
 });
 
 it('names a held Planning child and how its owner releases it', () => {
@@ -148,7 +149,7 @@ it('names a held Planning child and how its owner releases it', () => {
   data.item.workflow_state = {
     ...data.item.workflow_state!,
     next_action:
-      'Owner: LAB-101 is held in Planning by you. Use Let Docket set the status on LAB-101, then move LAB-61 to Ready.',
+      'Owner: LAB-101 is held in Planning by the owner. Open LAB-101 and use Clear pin, then move LAB-61 to Ready.',
   } as ItemDetailResponse['item']['workflow_state'];
   data.children[0]!.status = 'planning';
   data.children[0]!.workflow_state = {
@@ -161,7 +162,7 @@ it('names a held Planning child and how its owner releases it', () => {
       </MemoryRouter>
     </QueryClientProvider>,
   );
-  expect(screen.getByText(/LAB-101 is held in Planning by you/)).toBeTruthy();
+  expect(screen.getByText(/LAB-101 is held in Planning by the owner/)).toBeTruthy();
 });
 
 it('keeps the known ID and title with skeleton lines while loading', async () => {

@@ -31,8 +31,7 @@ import {
   ownerStatusPinFields,
   ownerManualStatusMove,
   reconcileEpicReady,
-  heldEpicPlanningChild,
-  heldEpicPlanningChildAction,
+  assertEpicReadyChildren,
 } from './workflow/transitions.js';
 import { manualStatusMove } from './workflow/transitions.js';
 import { assertBugRegressionDone, assertBugRegressionReady } from './bug-regression.js';
@@ -1012,10 +1011,8 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
             skipKnockOns: !!input.override_reason,
             enginePlanning: engineWrites(deps.config, 'planning'),
           });
-        if (to === 'ready' && before.type === 'Epic') {
-          const held = heldEpicPlanningChild(w.db, before.id);
-          if (held) throw new ToolError('validation', heldEpicPlanningChildAction(before.id, held));
-        }
+        if (to === 'ready' && before.type === 'Epic')
+          assertEpicReadyChildren(w, before.id, { skipKnockOns: !!input.override_reason });
         if (to === 'ready' && before.type !== 'Epic' && !input.override_reason)
           assertReadyGate(w.db, before, true);
         if (to === 'ready' && before.type !== 'Epic' && !input.override_reason)
@@ -1212,7 +1209,9 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
           inverse: edited ? [touch] : inverse,
         });
         if (move.to === 'ready' && before.type === 'Epic')
-          reconcileEpicReady(w, before.id, { event_seq: statusSeq }, w.now, deps.config);
+          reconcileEpicReady(w, before.id, { event_seq: statusSeq }, w.now, deps.config, {
+            verifyReadyChildren: true,
+          });
       }
       if (midflightSeq || pendingPostmortemSeq)
         applyTransitions(
@@ -1324,6 +1323,8 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
           assertEpicPlanningReady(w, item, {
             enginePlanning: engineWrites(deps.config, 'planning'),
           });
+        if (item.type === 'Epic')
+          assertEpicReadyChildren(w, item.id, { skipKnockOns: !!input.override_reason });
         if (item.type !== 'Epic' && w.actor.kind === 'agent')
           assertNoCrossEpicTicketLinks(w.db, item);
         assertReadyGate(w.db, item);
@@ -1559,7 +1560,7 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
         ownerItemPageDonePatch.has(w) && item.type === 'Bug' && to === 'done' && !agent;
       const ownerEpicDoneUndo =
         ownerItemPageDonePatch.has(w) && item.type === 'Epic' && to === 'done' && !agent;
-      w.event({
+      const statusSeq = w.event({
         type: 'item.status_changed',
         summary: `${who} moved ${item.id} from ${from} to ${to}${input.reason ? `: ${input.reason}` : ''}`,
         item_id: item.id,
@@ -1582,6 +1583,10 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
         // inverse contains the previous stored status and exact pin fields.
         ...(ownerBugDoneUndo || ownerEpicDoneUndo ? { inverse: statusInverse } : {}),
       });
+      if (to === 'ready' && item.type === 'Epic')
+        reconcileEpicReady(w, item.id, { event_seq: statusSeq }, w.now, deps.config, {
+          verifyReadyChildren: true,
+        });
       // B41: the close's branch joins the item's reported branches.
       if (to === 'done') addReportedBranch(w, item.id, input.branch);
       // Decision 36: Done and canceled end the item's leases and its overlaps.
@@ -1705,17 +1710,20 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
       // The label action is another owner route into Ready. Check every epic
       // before writing any item so a mixed label moves atomically or refuses.
       for (const match of matches) {
-        if (match.type === 'Epic')
+        if (match.type === 'Epic') {
           assertEpicPlanningReady(w, requireItem(w.db, match.id), {
             enginePlanning: engineWrites(deps.config, 'planning'),
           });
+          assertEpicReadyChildren(w, match.id);
+        }
       }
+      let lastStatusSeq: number | null = null;
       for (const id of ids) {
         const inverse = ownerManualStatusMove(w, id, 'ready', deps.config, {
           ...clearShaping(w.db, id),
           ...readySnapshot(w, id),
         });
-        w.event({
+        lastStatusSeq = w.event({
           type: 'item.status_changed',
           summary: `You moved ${id} from planning to ready (#${input.name})`,
           item_id: id,
@@ -1723,6 +1731,12 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
           data: { status: { old: 'planning', new: 'ready' }, label: input.name },
           inverse,
         });
+      }
+      for (const match of matches) {
+        if (match.type === 'Epic')
+          reconcileEpicReady(w, match.id, { event_seq: lastStatusSeq! }, w.now, deps.config, {
+            verifyReadyChildren: true,
+          });
       }
       return ids;
     },

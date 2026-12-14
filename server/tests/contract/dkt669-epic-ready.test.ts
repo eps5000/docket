@@ -1,8 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { EPIC_CLEAR_PIN_LABEL, TICKET_CLEAR_PIN_LABEL } from '@docket/shared';
 import { expectOk, startHarness, type ContractHarness } from './harness.js';
 import { ORIGIN, parseSetCookies } from '../integration/harness.js';
 import { evaluate } from '../../src/domain/workflow/engine.js';
 import { reconcileWorkflowBatch } from '../../src/jobs/workflow-reconcile.js';
+import { OWNER_ACTOR } from '../../src/domain/write.js';
 
 let h: ContractHarness;
 beforeEach(async () => {
@@ -225,6 +227,35 @@ function inboxMoveAt(epic: string): string {
 }
 
 describe('DKT-669 epic Ready after a hand Planning move', () => {
+  it('keeps a hand-moved epic with no planning request or documents in Planning through reconciliation', async () => {
+    const epic = (
+      expectOk(
+        await h.call('create_item', {
+          project: 'RCP',
+          type: 'Epic',
+          title: 'Planning has not started',
+          status: 'inbox',
+          outcome_md: 'A future result.',
+          acceptance: ['The future result works.'],
+        }),
+      ).structured.item as { id: string }
+    ).id;
+    const owner = await ownerApi();
+    expect(
+      (
+        await owner('PATCH', `/api/items/${epic}`, {
+          expected_version: row(epic).version,
+          status: 'planning',
+        })
+      ).status,
+    ).toBe(200);
+    expect(row(epic)).toMatchObject({ status: 'planning', status_pin: null });
+    for (const reason of ['periodic', 'periodic', 'startup'] as const) {
+      reconcileWorkflowBatch(h.server.runtime, { after: '', limit: 25, reason });
+      expect(row(epic)).toMatchObject({ status: 'planning', status_pin: null });
+    }
+  });
+
   it('refuses an old-client Ready request with the missing planning step', async () => {
     const { epic, owner } = await plannedEpic();
     const response = await owner('PATCH', `/api/items/${epic}`, {
@@ -295,6 +326,144 @@ describe('DKT-669 epic Ready after a hand Planning move', () => {
     expect(row(ticket).status).toBe('ready');
   });
 
+  it('moves checked unlabeled tickets with a labeled epic and undoes both together', async () => {
+    const { epic, ticket, runId, owner } = await plannedEpic();
+    expectOk(await h.call('upsert_label', { project: 'RCP', name: 'ready-batch' }));
+    expectOk(
+      await h.call('update_item', {
+        id: epic,
+        expected_version: row(epic).version,
+        add_labels: ['ready-batch'],
+        run_id: runId,
+      }),
+    );
+    pin(epic, '2020-01-01T00:00:00.000Z');
+    await passReadiness(epic, ticket, runId);
+    expect(row(epic).status).toBe('planning');
+    const moved = await owner('POST', '/api/labels/RCP/ready-batch/move-to-ready');
+    expect(moved.status).toBe(200);
+    expect(row(epic).status).toBe('ready');
+    expect(row(ticket).status).toBe('ready');
+    expect(
+      (await owner('POST', `/api/mutations/${String(moved.body.mutation_id)}/undo`)).status,
+    ).toBe(200);
+    expect(row(epic).status).toBe('planning');
+    expect(row(ticket).status).toBe('planning');
+  });
+
+  it('refuses Ready by label before writing when an unlabeled child lacks its estimate', async () => {
+    const { epic, ticket, runId, owner } = await plannedEpic();
+    expectOk(await h.call('upsert_label', { project: 'RCP', name: 'ready-batch' }));
+    expectOk(
+      await h.call('update_item', {
+        id: epic,
+        expected_version: row(epic).version,
+        add_labels: ['ready-batch'],
+        run_id: runId,
+      }),
+    );
+    sql().prepare('UPDATE items SET estimate_gate = 1, estimate = NULL WHERE id = ?').run(ticket);
+    pin(epic, '2020-01-01T00:00:00.000Z');
+    await passReadiness(epic, ticket, runId);
+    const refused = await owner('POST', '/api/labels/RCP/ready-batch/move-to-ready');
+    expect(refused.status).toBe(400);
+    expect(JSON.stringify(refused.body)).toContain(ticket);
+    expect(row(epic).status).toBe('planning');
+    expect(row(ticket).status).toBe('planning');
+  });
+
+  it('refuses owner Ready when a checked unheld ticket lacks its estimate', async () => {
+    const { epic, ticket, runId, owner } = await plannedEpic();
+    sql().prepare('UPDATE items SET estimate_gate = 1, estimate = NULL WHERE id = ?').run(ticket);
+    pin(epic, '2020-01-01T00:00:00.000Z');
+    await passReadiness(epic, ticket, runId);
+    const refused = await owner('PATCH', `/api/items/${epic}`, {
+      expected_version: row(epic).version,
+      status: 'ready',
+    });
+    expect(refused.status).toBe(400);
+    expect(JSON.stringify(refused.body)).toContain(ticket);
+    expect(row(epic).status).toBe('planning');
+    expect(row(ticket).status).toBe('planning');
+  });
+
+  it('refuses Clear pin while a checked ticket lacks its estimate', async () => {
+    const { epic, ticket, runId, owner } = await plannedEpic();
+    sql().prepare('UPDATE items SET estimate_gate = 1, estimate = NULL WHERE id = ?').run(ticket);
+    pin(epic, '2020-01-01T00:00:00.000Z');
+    await passReadiness(epic, ticket, runId);
+    const refused = await owner('DELETE', `/api/items/${epic}/status-pin`);
+    expect(refused.status).toBe(400);
+    expect(JSON.stringify(refused.body)).toContain(ticket);
+    expect(row(epic)).toMatchObject({ status: 'planning', status_pin: 'planning' });
+    expect(row(ticket).status).toBe('planning');
+  });
+
+  it('applies the same child move when the owner calls setStatus directly', async () => {
+    const { epic, ticket, runId } = await plannedEpic();
+    pin(epic, '2020-01-01T00:00:00.000Z');
+    await passReadiness(epic, ticket, runId);
+    h.server.runtime.write.run({ actor: OWNER_ACTOR, operation: 'test', args: {} }, (w) =>
+      h.server.runtime.services.items.setStatus(w, { id: epic, status: 'ready' }),
+    );
+    expect(row(epic).status).toBe('ready');
+    expect(row(ticket).status).toBe('ready');
+  });
+
+  it('does not move an unheld unestimated child when an independent pass reaches the engine', async () => {
+    const { epic, ticket, runId } = await plannedEpic();
+    sql().prepare('UPDATE items SET estimate_gate = 1, estimate = NULL WHERE id = ?').run(ticket);
+    const verifier = expectOk(
+      await h.call('start_run', { id: epic, parent_run_id: runId, agent_label: 'verifier' }, h.b),
+    ).structured.run_id as string;
+    const result = await h.call(
+      'add_note',
+      {
+        id: epic,
+        run_id: verifier,
+        text: 'Current plan and ticket checked.',
+        readiness: 'pass',
+        tickets: [ticket],
+      },
+      h.b,
+    );
+    expect(result.isError).toBe(true);
+    expect(JSON.stringify(result)).toContain(ticket);
+    expect(row(epic).status).toBe('planning');
+    expect(row(ticket).status).toBe('planning');
+  });
+
+  it('keeps an unchecked child moved Inbox to Planning in a Ready epic without a pin', async () => {
+    const { epic, ticket, runId, owner } = await plannedEpic();
+    await passReadiness(epic, ticket, runId);
+    expect(row(epic).status).toBe('ready');
+    const child = (
+      expectOk(
+        await h.call('create_item', {
+          project: 'RCP',
+          epic,
+          type: 'Implementation',
+          title: 'New unchecked child',
+          status: 'inbox',
+          outcome_md: 'Build the new piece.',
+          acceptance: ['It works.'],
+          shared: 'none',
+        }),
+      ).structured.item as { id: string }
+    ).id;
+    expect(
+      (
+        await owner('PATCH', `/api/items/${child}`, {
+          expected_version: row(child).version,
+          status: 'planning',
+        })
+      ).status,
+    ).toBe(200);
+    expect(row(child)).toMatchObject({ status: 'planning', status_pin: null });
+    reconcileWorkflowBatch(h.server.runtime, { after: '', limit: 25, reason: 'periodic' });
+    expect(row(child)).toMatchObject({ status: 'planning', status_pin: null });
+  });
+
   it('frees an old Inbox-to-Planning pin only when its owner event matches', async () => {
     const { epic, ticket, runId } = await plannedEpic();
     pin(epic, inboxMoveAt(epic));
@@ -318,8 +487,9 @@ describe('DKT-669 epic Ready after a hand Planning move', () => {
     const state = evaluate(h.server.runtime.db, epic, h.server.runtime.clock().toISOString(), {
       config: h.server.runtime.config,
     });
-    expect(state.next_action).toContain('held at planning by you');
-    expect(state.next_action).toContain('Let Docket set the status');
+    expect(state.next_action).toContain('held in Planning by the owner');
+    expect(state.next_action).toContain(EPIC_CLEAR_PIN_LABEL);
+    expect(state.next_action).toContain('by the owner');
   });
 
   it('counts exact routine and ambiguous legacy pins read-only on fixtures', async () => {
@@ -437,7 +607,18 @@ describe('DKT-669 epic Ready after a hand Planning move', () => {
       config: h.server.runtime.config,
     });
     expect(state.next_action).toContain(ticket);
-    expect(state.next_action).toContain('Let Docket set the status');
+    expect(state.next_action).toContain(TICKET_CLEAR_PIN_LABEL);
+    expect(state.next_action).toContain('by the owner');
+    const ticketState = evaluate(
+      h.server.runtime.db,
+      ticket,
+      h.server.runtime.clock().toISOString(),
+      {
+        config: h.server.runtime.config,
+      },
+    );
+    expect(ticketState.next_action).toContain(TICKET_CLEAR_PIN_LABEL);
+    expect(ticketState.next_action).toContain('by the owner');
     const refused = await owner('PATCH', `/api/items/${epic}`, {
       expected_version: row(epic).version,
       status: 'ready',

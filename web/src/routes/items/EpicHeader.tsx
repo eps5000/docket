@@ -63,10 +63,6 @@ export function EpicHeader({
     item?.status === 'planning' &&
     (item.workflow_state?.flags.pinned ||
       children.some((child) => child.status === 'planning' && child.workflow_state?.flags.pinned));
-  const missingPlanningStep =
-    item?.status === 'planning'
-      ? data?.epic_planning?.steps.find((step) => step.state !== 'done')
-      : undefined;
   const action = headline?.action;
   const question = item?.open_question;
   const rowAnswersHere = !!headline?.owner_rows.some(
@@ -353,12 +349,6 @@ export function EpicHeader({
           {heldPlanning && item.workflow_state?.next_action && (
             <p className="src" role="status">
               {item.workflow_state.next_action}
-            </p>
-          )}
-          {!heldPlanning && missingPlanningStep && (
-            <p className="src" role="status">
-              {item?.workflow_state?.next_owner === 'owner' ? 'Owner' : 'Producer'}:{' '}
-              {missingPlanningStep.reason ?? missingPlanningStep.evidence}
             </p>
           )}
         </div>

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import type { ItemDetailResponse } from '@docket/shared';
+import { EPIC_CLEAR_PIN_LABEL, type ItemDetailResponse } from '@docket/shared';
 import { IconButton } from '../../components/kit';
 import { BackToPlanningConfirm } from './BackToPlanning';
 import { CancelConfirm } from './CancelItem';
@@ -145,7 +145,7 @@ export function EpicMenu({
               <div role="group" aria-label="You set this status by hand">
                 <span>You set this status by hand</span>
                 <button type="button" role="menuitem" onClick={() => choose(onClearPin)}>
-                  Let Docket set the status
+                  {EPIC_CLEAR_PIN_LABEL}
                 </button>
               </div>
             )}
