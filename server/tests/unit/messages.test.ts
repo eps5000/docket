@@ -153,7 +153,7 @@ describe('ask_owner', () => {
       'validation',
     );
     expect(err.message).toBe(
-      'RCP-17 already has an open question: “First?”. Wait for the owner to answer it, or withdraw it with withdraw_decision (question_id, reason) if it is out of date.',
+      'RCP-17 already has an open question: “First?”. Wait for the owner to answer it, or withdraw it with withdraw_decision (question_id, reason, run_id) if it is out of date.',
     );
     expect(
       d.row<{ n: number }>("SELECT count(*) AS n FROM questions WHERE item_id = 'RCP-17'").n,

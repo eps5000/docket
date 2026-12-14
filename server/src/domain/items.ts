@@ -1303,7 +1303,7 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
         assertReadyGate(w.db, item);
         if (item.type !== 'Epic') assertKnockOnsReady(w.db, [item]);
         // Decision 58: open known gaps need the owner's approval; the refusal asks for it.
-        if (w.actor.kind !== 'owner') assertGapsApproved(w, item);
+        if (w.actor.kind !== 'owner') assertGapsApproved(w, deps, item);
         if (!input.override_reason) assertBugRegressionReady(w.db, item.id);
         // DKT-60 FR-303, FR-304: the Ready switch, then a current pass by someone else.
         assertReadyAllowed(w, item);

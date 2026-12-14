@@ -131,14 +131,18 @@ describe('DKT-390 conditional waits', () => {
     h = await startHarness();
     const sql = h.server.runtime.db.sqlite;
     const now = new Date().toISOString();
-    sql.prepare(
-      `INSERT INTO questions (id,item_id,text,asked_by,answer,answered_at,created_at,updated_at)
+    sql
+      .prepare(
+        `INSERT INTO questions (id,item_id,text,asked_by,answer,answered_at,created_at,updated_at)
        VALUES ('q_ready_packet390','RCP-14','First choice?','test','Yes',?,?,?)`,
-    ).run(now, now, now);
-    sql.prepare(
-      `INSERT INTO packets (id, item_id, round, content_hash, created_by, state, created_at, updated_at)
+      )
+      .run(now, now, now);
+    sql
+      .prepare(
+        `INSERT INTO packets (id, item_id, round, content_hash, created_by, state, created_at, updated_at)
        VALUES ('pkt_open390', 'RCP-14', 1, 'hash', 'test', 'open', ?, ?)`,
-    ).run(now, now);
+      )
+      .run(now, now);
     const result = await h.server.request(
       '/agent/changes/wait?until_decision=RCP-14&timeout_s=0&format=text',
     );

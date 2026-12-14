@@ -87,21 +87,34 @@ describe('known gaps over MCP (decision 58)', () => {
   it('does not ask again after this caller receives No until it reads that answer', async () => {
     const id = await create('Task');
     expectOk(await h.call('declare_shared_changes', { id, none: true }));
-    expectOk(await h.call('update_item', {
-      id, expected_version: version(id), known_gaps: [{ gap: GAPS[0]! }],
-    }));
+    expectOk(
+      await h.call('update_item', {
+        id,
+        expected_version: version(id),
+        known_gaps: [{ gap: GAPS[0]! }],
+      }),
+    );
     expectToolError(await h.call('set_status', { id, status: 'ready' }), 'forbidden');
-    const question = sql().prepare(
-      'SELECT id FROM questions WHERE item_id = ? AND answered_at IS NULL',
-    ).get(id) as { id: string };
-    owner((w) => h.server.runtime.services.messages.answer(w, {
-      id, question_id: question.id, option: GAP_KEEP_OPTION,
-    }));
+    const question = sql()
+      .prepare('SELECT id FROM questions WHERE item_id = ? AND answered_at IS NULL')
+      .get(id) as { id: string };
+    owner((w) =>
+      h.server.runtime.services.messages.answer(w, {
+        id,
+        question_id: question.id,
+        option: GAP_KEEP_OPTION,
+      }),
+    );
     const retry = expectToolError(await h.call('set_status', { id, status: 'ready' }), 'forbidden');
     expect(retry.message).toContain('Read the');
     expect(retry.message).toContain('get_item first');
-    expect((sql().prepare('SELECT count(*) AS n FROM questions WHERE item_id = ?')
-      .get(id) as { n: number }).n).toBe(1);
+    expect(
+      (
+        sql().prepare('SELECT count(*) AS n FROM questions WHERE item_id = ?').get(id) as {
+          n: number;
+        }
+      ).n,
+    ).toBe(1);
   });
 
   it('appends two known gaps in one update_item call', async () => {

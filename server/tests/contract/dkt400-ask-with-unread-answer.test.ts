@@ -102,7 +102,9 @@ describe('ask_owner with an unread answer', () => {
       ),
       'validation',
     );
-    expect(own.message).toContain('withdraw it with withdraw_decision (question_id, reason, run_id)');
+    expect(own.message).toContain(
+      'withdraw it with withdraw_decision (question_id, reason, run_id)',
+    );
     const other_run_id = String(
       expectOk(
         await h.call(

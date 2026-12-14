@@ -70,16 +70,6 @@ function decision(runtime: Runtime, item: string, ref?: string): { ref: string; 
     }
     throw new ToolError('not_found', 'That decision is not on this item. Read the item again.');
   }
-  // An unpinned item wait must surface an answer that has not been delivered
-  // before it starts waiting for a later open question.
-  const ready = sql
-    .prepare(
-      `SELECT id FROM questions WHERE item_id = ? AND answered_at IS NOT NULL
-       AND read_by_agent_at IS NULL AND withdrawn_at IS NULL
-       ORDER BY created_at, id LIMIT 1`,
-    )
-    .get(item) as { id: string } | undefined;
-  if (ready) return { ref: ready.id, done: true };
   const question = sql
     .prepare(
       'SELECT id FROM questions WHERE item_id = ? AND answered_at IS NULL AND withdrawn_at IS NULL ORDER BY created_at DESC, id DESC LIMIT 1',
