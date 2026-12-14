@@ -8,9 +8,11 @@ import { epicRollups, rollupFor, stalledEpics } from './epic-rollup.js';
 import { midflightByEpic } from './midflight.js';
 import { BlockIndex, windowsOf, type ItemRow } from './model.js';
 import { projectPauses } from './project-pause.js';
+import { DOCKET_REPO } from './production-pending.js';
 import { releaseDetails } from './release.js';
 import { openPackets, type Scoped } from './views.js';
 import { pageWorkflowStates } from './workflow/page-states.js';
+import { planningApprovalFacts, primePlanningApprovalPage } from './workflow/planning-approval.js';
 
 export interface QuestionFact {
   id: string;
@@ -99,6 +101,8 @@ export interface HeadlineFact {
   pause: ReturnType<typeof projectPauses> extends Map<string, infer T> ? T | undefined : never;
   now: string;
   projectName: string | null;
+  projectBuildsDocket: boolean;
+  planningApproved: boolean;
   runs: readonly RunFact[];
   staleAfterMs: number;
   canceledAt: string | null;
@@ -310,11 +314,18 @@ export function readHeadlineFacts(
     )
       active.add(run.epic_id);
   }
-  const projectNames = new Map(
+  const projectFacts = new Map(
     (
-      db.sqlite.prepare('SELECT key, name FROM projects').all() as { key: string; name: string }[]
-    ).map((project) => [project.key, project.name] as const),
+      db.sqlite
+        .prepare(
+          'SELECT p.key, p.name, g.github_repo FROM projects p LEFT JOIN project_git g ON g.project_key = p.key',
+        )
+        .all() as { key: string; name: string; github_repo: string | null }[]
+    ).map((project) => [project.key, project] as const),
   );
+  // Five fixed queries for the complete page, including Planning epics that
+  // no longer need a workflow-state evaluation.
+  primePlanningApprovalPage(db, ids);
   const canceled = new Map<string, { at: string; reason: string | null; actor_kind: string }>();
   const canceledIds = ids.filter((id) => items.get(id)?.status === 'canceled');
   for (const event of (canceledIds.length
@@ -387,7 +398,10 @@ export function readHeadlineFacts(
       pause:
         existing?.pause === null ? undefined : (existing?.pause ?? pauses.get(item.project_key)),
       now,
-      projectName: projectNames.get(item.project_key) ?? null,
+      projectName: projectFacts.get(item.project_key)?.name ?? null,
+      projectBuildsDocket:
+        projectFacts.get(item.project_key)?.github_repo?.toLowerCase() === DOCKET_REPO,
+      planningApproved: planningApprovalFacts(db, id).approval_current,
       runs: runsByEpic.get(id) ?? [],
       staleAfterMs: options.config.staleAfterMs,
       canceledAt: canceled.get(id)?.at ?? null,

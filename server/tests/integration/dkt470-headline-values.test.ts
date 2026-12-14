@@ -104,15 +104,68 @@ function releaseQuestion(item: string, suffix: string, other?: string): string {
   return id;
 }
 
+function approvePlanningSet(id: string, suffix: string): void {
+  const now = d.clock.now().toISOString();
+  const documents = ['spec.md', 'plan.md'].map((name, index) => {
+    const doc = `doc_${suffix}_${index}`;
+    const version = `dv_${suffix}_${index}`;
+    d.sql
+      .prepare(
+        "INSERT INTO documents (id, project_key, item_id, name, kind, created_at, updated_at) VALUES (?, 'AC', ?, ?, 'planning', ?, ?)",
+      )
+      .run(doc, id, name, now, now);
+    d.sql
+      .prepare(
+        'INSERT INTO document_versions (id, document_id, version_no, mime, size, sha256, path, created_by, created_at, updated_at) VALUES (?,?,1,?,?,?,?,?,?,?)',
+      )
+      .run(
+        version,
+        doc,
+        'text/markdown',
+        1,
+        'a'.repeat(64),
+        `${doc}/v1/${name}`,
+        'fixture',
+        now,
+        now,
+      );
+    return { name, document_version_id: version };
+  });
+  const question = `q_${suffix}`;
+  const decision = `dec_${suffix}`;
+  d.sql
+    .prepare(
+      'INSERT INTO questions (id,item_id,text,asked_by,answer,answered_at,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?)',
+    )
+    .run(question, id, 'Approve planning?', 'fixture', 'Yes', now, now, now);
+  d.sql
+    .prepare(
+      "INSERT INTO decision_records (id,project_key,scope_kind,scope_id,title,decision_md,authority,author,status,created_at,updated_at) VALUES (?,'AC','epic',?,'Planning approved','Use this set','owner','owner','active',?,?)",
+    )
+    .run(decision, id, now, now);
+  d.sql
+    .prepare(
+      "INSERT INTO planning_approvals (id,epic_id,kind,question_id,documents_json,decision_id,approved_at,created_at,updated_at) VALUES (?,?,'set',?,?,?,?,?,?)",
+    )
+    .run(`pa_${suffix}`, id, question, JSON.stringify(documents), decision, now, now, now);
+}
+
 describe('DKT-538 record-specific headline values', () => {
   it('keeps Update only for the project that builds Docket, independent of repo case', () => {
     const now = d.clock.now().toISOString();
     for (const repo of ['EPS5000/DOCKET', 'eps5000/docket']) {
-      d.sql.prepare('INSERT OR REPLACE INTO project_git (project_key, github_repo, branch_rule, created_at, updated_at) VALUES (?,?,?,?,?)').run('AC', repo, 'warn', now, now);
+      d.sql
+        .prepare(
+          'INSERT OR REPLACE INTO project_git (project_key, github_repo, branch_rule, created_at, updated_at) VALUES (?,?,?,?,?)',
+        )
+        .run('AC', repo, 'warn', now, now);
       const id = epic('Own release');
       forceStatus(d, ticket(id), 'done');
       forceStatus(d, id, 'progress');
-      expect(headline(id)).toMatchObject({ state: 'accepted', action: { label: 'Open Update', href: '/settings' } });
+      expect(headline(id)).toMatchObject({
+        state: 'accepted',
+        action: { label: 'Open Update', href: '/settings' },
+      });
     }
   });
 
@@ -121,8 +174,15 @@ describe('DKT-538 record-specific headline values', () => {
     d.sql.prepare("UPDATE projects SET name = 'Orchid' WHERE key = 'AC'").run();
     d.sql.prepare("UPDATE projects SET name = 'Cobalt' WHERE key = 'BX'").run();
     const now = d.clock.now().toISOString();
-    d.sql.prepare('INSERT INTO project_git (project_key, github_repo, branch_rule, created_at, updated_at) VALUES (?,?,?,?,?)').run('AC', 'example/orchid', 'warn', now, now);
-    for (const [project, name] of [['AC', 'Orchid'], ['BX', 'Cobalt']] as const) {
+    d.sql
+      .prepare(
+        'INSERT INTO project_git (project_key, github_repo, branch_rule, created_at, updated_at) VALUES (?,?,?,?,?)',
+      )
+      .run('AC', 'example/orchid', 'warn', now, now);
+    for (const [project, name] of [
+      ['AC', 'Orchid'],
+      ['BX', 'Cobalt'],
+    ] as const) {
       const id = epic('Release', project);
       forceStatus(d, ticket(id), 'done');
       forceStatus(d, id, 'progress');
@@ -138,8 +198,74 @@ describe('DKT-538 record-specific headline values', () => {
   it('shows a fresh unclaimed planning request before the no-agent warning', () => {
     const id = epic('Plan requested');
     forceStatus(d, id, 'planning');
-    d.sql.prepare('UPDATE items SET type_info = ? WHERE id = ?').run(JSON.stringify({ planning_request: { by: 'owner', at: d.clock.now().toISOString(), picked_up_by: null, picked_up_at: null } }), id);
-    expect(headline(id)).toMatchObject({state: 'asked', text: 'You asked for a plan. No agent has picked it up yet.'});
+    d.sql
+      .prepare('UPDATE items SET type_info = ? WHERE id = ?')
+      .run(
+        JSON.stringify({
+          planning_request: {
+            by: 'owner',
+            at: d.clock.now().toISOString(),
+            picked_up_by: null,
+            picked_up_at: null,
+          },
+        }),
+        id,
+      );
+    expect(headline(id)).toMatchObject({
+      state: 'asked',
+      text: 'You asked for a plan. No agent has picked it up yet.',
+    });
+    const old = new Date(d.clock.now().getTime() - 4 * 60 * 60_000).toISOString();
+    d.sql
+      .prepare('UPDATE items SET type_info = ? WHERE id = ?')
+      .run(
+        JSON.stringify({
+          planning_request: { by: 'owner', at: old, picked_up_by: null, picked_up_at: null },
+        }),
+        id,
+      );
+    expect(headline(id)).toMatchObject({ state: 'alone', text: 'No agent is working on this.' });
+    d.sql
+      .prepare('UPDATE items SET type_info = ? WHERE id = ?')
+      .run(
+        JSON.stringify({
+          planning_request: {
+            by: 'owner',
+            at: d.clock.now().toISOString(),
+            picked_up_by: 'planner',
+            picked_up_at: d.clock.now().toISOString(),
+          },
+        }),
+        id,
+      );
+    expect(headline(id)).toMatchObject({ state: 'alone', text: 'No agent is working on this.' });
+  });
+
+  it('shows approved planning as ticket shaping, and incomplete tickets as almost ready', () => {
+    const id = epic('Approved planning');
+    forceStatus(d, id, 'planning');
+    d.write(d.agent('codex', { label: 'fixture-planner' }), (w, s) =>
+      s.runs.claim(w, { id, agent_label: 'fixture-planner' }),
+    );
+    expect(headline(id)).toMatchObject({
+      state: 'planning',
+      text: 'An agent is working out the plan.',
+    });
+    approvePlanningSet(id, 'approved_planning');
+    expect(headline(id)).toMatchObject({
+      state: 'tickets',
+      text: 'You approved the plan. Agents are turning it into tickets.',
+    });
+    const child = ticket(id);
+    forceStatus(d, child, 'planning');
+    expect(headline(id).state).toBe('unshaped');
+    d.sql
+      .prepare("UPDATE planning_approvals SET invalidated_at = ? WHERE id = 'pa_approved_planning'")
+      .run(d.clock.now().toISOString());
+    expect(headline(id)).toMatchObject({
+      state: 'planning',
+      text: 'An agent is working out the plan.',
+    });
   });
   it('keeps an open epic review inside its own batch member and waiting chain', () => {
     const reviewed = epic('Review holder');
@@ -763,6 +889,12 @@ describe('DKT-538 record-specific headline values', () => {
   });
 
   it('shows the production update when finished tickets wait for the owner', () => {
+    const now = d.clock.now().toISOString();
+    d.sql
+      .prepare(
+        'INSERT INTO project_git (project_key, github_repo, branch_rule, created_at, updated_at) VALUES (?,?,?,?,?)',
+      )
+      .run('AC', 'eps5000/docket', 'warn', now, now);
     const id = epic('Release check');
     const child = ticket(id);
     d.write(d.agent('codex', { label: 'fixture-builder' }), (w, s) =>
