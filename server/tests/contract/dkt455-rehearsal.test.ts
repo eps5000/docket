@@ -140,6 +140,16 @@ describe('DKT-455 offline cutover rehearsal', () => {
           "INSERT INTO runs (id,item_id,client,label,is_lead,state,last_signal_at,last_signal_kind,lease_expires_at,created_at,updated_at) VALUES ('run_orca','RCP-2','codex','worker',1,'open',?,'report',?,?,?)",
         )
         .run(at, '2026-11-14T13:00:00.000Z', at, at);
+      sql
+        .prepare(
+          "INSERT INTO idempotency (id,key,client,request_hash,response,expires_at,created_at,updated_at) VALUES (?,?, 'owner','fixture','{}',?,?,?)",
+        )
+        .run('idem_expired', 'expired-fixture', '2026-11-14T11:59:00.000Z', at, at);
+      sql
+        .prepare(
+          "INSERT INTO idempotency (id,key,client,request_hash,response,expires_at,created_at,updated_at) VALUES (?,?, 'owner','fixture','{}',?,?,?)",
+        )
+        .run('idem_live', 'live-fixture', '2026-11-14T13:00:00.000Z', at, at);
       await server.cleanup();
       const file = join(folder, 'docket.db');
       const result = await rehearse(file, 'RCP', at, {
@@ -158,6 +168,7 @@ describe('DKT-455 offline cutover rehearsal', () => {
         result.tables.find((table: { table: string }) => table.table === 'dispatches'),
       ).toMatchObject({ before: 0, after: 1 });
       expect(result.local_machine_bootstrap).toMatchObject({ count: 1, status: 'pass' });
+      expect(result.idempotency_expiry).toMatchObject({ expired: 1, missing: 1, status: 'pass' });
       expect(result.counts).toMatchObject({
         tickets_ready: 2,
         dispatches_queued: 1,
@@ -174,6 +185,57 @@ describe('DKT-455 offline cutover rehearsal', () => {
       }
     } finally {
       rmSync(folder, { recursive: true, force: true });
+    }
+  });
+
+  it('requires exactly the expired receipt ids to disappear and no receipt to change', () => {
+    const db = new Database(':memory:');
+    try {
+      db.exec(`CREATE TABLE idempotency (id TEXT PRIMARY KEY, key TEXT, client TEXT, expires_at TEXT);
+        INSERT INTO idempotency VALUES ('idem_expired','expired-key','owner','2026-11-14T11:59:00.000Z');
+        INSERT INTO idempotency VALUES ('idem_live','live-key','owner','2026-11-14T13:00:00.000Z');`);
+      const before = snapshot(db);
+      const docket = clone(before),
+        orca = clone(before);
+      const receipts = orca.get('idempotency').rows;
+      receipts.splice(
+        receipts.findIndex((row: { id: string }) => row.id === 'idem_expired'),
+        1,
+      );
+      expect(
+        before.get('idempotency').rows.find((row: { id: string }) => row.id === 'idem_live').key,
+      ).toBe('["idem_live"]');
+      const evaluate = (rows: typeof receipts) =>
+        audit(
+          before,
+          docket,
+          new Map([['idempotency', { ...orca.get('idempotency'), rows }]]),
+          'RCP',
+          undefined,
+          at,
+        );
+      const base = evaluate(receipts);
+      expect(base.idempotency_expiry).toMatchObject({ expired: 1, missing: 1, status: 'pass' });
+      const stillExpired = clone(receipts);
+      stillExpired.push(
+        clone(
+          before.get('idempotency').rows.find((row: { id: string }) => row.id === 'idem_expired'),
+        ),
+      );
+      expect(evaluate(stillExpired).rules).toEqual(
+        expect.arrayContaining([expect.objectContaining({ rule: 'receipt_expiry_set' })]),
+      );
+      const missingLive = receipts.filter((row: { id: string }) => row.id !== 'idem_live');
+      expect(evaluate(missingLive).rules).toEqual(
+        expect.arrayContaining([expect.objectContaining({ rule: 'receipt_expiry_set' })]),
+      );
+      const changed = clone(receipts);
+      changed[0].digest = 'changed';
+      expect(evaluate(changed).rules).toEqual(
+        expect.arrayContaining([expect.objectContaining({ rule: 'receipt_changed' })]),
+      );
+    } finally {
+      db.close();
     }
   });
 
