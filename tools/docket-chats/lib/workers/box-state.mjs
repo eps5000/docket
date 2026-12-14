@@ -1,4 +1,16 @@
-/** DKT-578: the saved facts and the ordered box decision table, design v7.10. */
+/** DKT-578: the saved facts and the ordered box decision table, design v7.11. */
+export const BOX_RECORD_ENUMS = Object.freeze({
+  want: ['run', 'park', 'end'],
+  run: ['none', 'maybe', 'held', 'parking', 'parked', 'over'],
+  custody: ['held', 'lost'],
+  claim: ['not_sent', 'sent', 'accepted', 'refused'],
+  create: ['not_sent', 'sent', 'done', 'refused_capacity', 'refused_other', 'unclear'],
+  prepare: ['not_tried', 'done', 'failed'],
+  agent: ['none', 'running', 'interrupted', 'ended'],
+  seen: ['present', 'absent', 'unknown'],
+  acceptedState: ['none', 'starting', 'parked', 'working'],
+  noticeFact: [null, 'kept', 'work_lost', 'cant_delete', 'cant_list', 'record_unknown'],
+});
 const MIN = 60_000;
 const HOUR = 60 * MIN;
 const KEPT = 'Box kept: work may not be on origin';
@@ -501,6 +513,7 @@ function applyAnswer(r, e, now) {
       if (done) {
         r.absentSince = null;
         r.seen = 'unknown';
+        r.stopTried = false;
       }
       if (done && e.launch_id === r.launch && e.stopped) {
         r.finish = { launchId: r.launch, stopped: true, clean: !!e.clean, tries: 3 };
@@ -632,14 +645,15 @@ export function decideBox(record, event, now) {
   if (r.beatDue && r.claim === 'accepted') return issue(r, '1', 'heartbeat', now);
   // 2 Unknown saved values are never trusted to prove absence.
   const unknown =
-    !['run', 'park', 'end'].includes(r.want) ||
-    !['none', 'maybe', 'held', 'parking', 'parked', 'over'].includes(r.run) ||
-    !['held', 'lost'].includes(r.custody) ||
-    !['not_sent', 'sent', 'accepted', 'refused'].includes(r.claim) ||
-    !['not_sent', 'done', 'refused_capacity', 'refused_other', 'unclear'].includes(r.create) ||
-    !['not_tried', 'done', 'failed'].includes(r.prepare) ||
-    !['none', 'running', 'interrupted', 'ended'].includes(r.agent) ||
-    !['present', 'absent', 'unknown'].includes(r.seen);
+    !BOX_RECORD_ENUMS.want.includes(r.want) ||
+    !BOX_RECORD_ENUMS.run.includes(r.run) ||
+    !BOX_RECORD_ENUMS.custody.includes(r.custody) ||
+    !BOX_RECORD_ENUMS.claim.includes(r.claim) ||
+    !BOX_RECORD_ENUMS.create.includes(r.create) ||
+    !BOX_RECORD_ENUMS.prepare.includes(r.prepare) ||
+    !BOX_RECORD_ENUMS.agent.includes(r.agent) ||
+    !BOX_RECORD_ENUMS.seen.includes(r.seen) ||
+    !BOX_RECORD_ENUMS.acceptedState.includes(r.acceptedState);
   const contradicts =
     (r.finish.stopped && r.finish.launchId !== r.launch) ||
     (typeof r.create === 'string' &&

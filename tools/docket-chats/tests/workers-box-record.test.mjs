@@ -297,7 +297,7 @@ test('a rejected send is reported and leaves both boxes usable', async (t) => {
   await store.close();
 });
 
-test('an error after rename sends nothing and requires a fresh store before another event', async (t) => {
+test('an error after rename sends nothing and retry recovers the box', async (t) => {
   const dir = await folder(t);
   const id = identity('rename_error');
   let failAfterRename = false;
@@ -311,18 +311,14 @@ test('an error after rename sends nothing and requires a fresh store before anot
   await store.start(NOW);
   await store.begin(id);
   failAfterRename = true;
-  await assert.rejects(store.advance(id.dispatchId, { type: 'tick' }, NOW), /simulated crash/);
+  await assert.rejects(store.advance(id.dispatchId, { type: 'tick' }, NOW), /save_failed/);
   assert.equal((await readBoxRecord(dir, id.dispatchId)).claim, 'sent');
   assert.deepEqual(sent, []);
-  await assert.rejects(
-    store.advance(id.dispatchId, { type: 'tick' }, NOW + 1),
-    /store_not_started/,
-  );
-  await store.close();
-  const restarted = await openBoxStore(dir, { send: async (_, action) => sent.push(action.kind) });
-  await restarted.start(NOW + 2);
+  await assert.rejects(store.advance(id.dispatchId, { type: 'tick' }, NOW + 1), /unavailable/);
+  failAfterRename = false;
+  assert.deepEqual(await store.retry(NOW + 2), []);
   assert.deepEqual(sent, ['claim']);
-  await restarted.close();
+  await store.close();
 });
 
 test('a requeue is the only doorway to a higher attempt, and secrets never enter the record', async (t) => {
@@ -339,7 +335,7 @@ test('a requeue is the only doorway to a higher attempt, and secrets never enter
   );
   await store.start(NOW);
   await store.begin({ ...id, givenUpCreates: [id.boxName] });
-  await assert.rejects(store.begin(identity('handoff', 8)), /requeue/i);
+  await assert.rejects(store.begin(identity('handoff', 8)), /open_or_lost_work/i);
   await store.advance(
     id.dispatchId,
     {
@@ -382,10 +378,7 @@ test('accepted requeue permits only a higher attempt carrying every given-up cre
       requeue_dispatch: { key, row: '14', body: { idempotency_key: key, reason: 'No capacity' } },
     },
   });
-  await writeFile(
-    boxRecordPath(dir, id.dispatchId),
-    JSON.stringify({ version: 1, record, settlement: null }),
-  );
+  await writeFile(boxRecordPath(dir, id.dispatchId), JSON.stringify({ version: 1, record }));
   const sent = [];
   const store = await openBoxStore(dir, {
     send: async (_, action) => {
@@ -426,7 +419,7 @@ test('accepted requeue permits only a higher attempt carrying every given-up cre
   assert.deepEqual((await readBoxRecord(dir, id.dispatchId)).givenUpCreates, [id.boxName]);
   await assert.rejects(
     store.begin({ ...identity('requeue', 9), givenUpCreates: [id.boxName] }),
-    /requeue/i,
+    /open_or_lost_work/i,
   );
 });
 
@@ -535,7 +528,7 @@ test('a decision fault quarantines only its box and a disk failure releases the 
       throw error;
     },
   });
-  await assert.rejects(disk.start(NOW + 3), /disk failed/);
+  await assert.rejects(disk.start(NOW + 3), /no_box_saved/);
   await disk.close();
   const after = await openBoxStore(dir, { send: async () => {} });
   await after.close();

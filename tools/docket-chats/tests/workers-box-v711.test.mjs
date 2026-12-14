@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { spawn } from 'node:child_process';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -81,8 +82,8 @@ test('v7.11: closed refused claims and lost requeues admit a higher attempt', as
     (await store.begin({ ...id('lost_requeue', 2), givenUpCreates: [lost.boxName] })).claimAttempt,
     2,
   );
-  await assert.rejects(store.begin(id('open_kept', 2)), /requeue|closed/i);
-  await assert.rejects(store.begin(id('lost_work', 2)), /requeue|lost.work/i);
+  await assert.rejects(store.begin(id('open_kept', 2)), /open_or_lost_work/i);
+  await assert.rejects(store.begin(id('lost_work', 2)), /open_or_lost_work/i);
 });
 
 test('v7.11: sender and caller cannot mutate a saved report body', async (t) => {
@@ -205,6 +206,67 @@ test('v7.11: uncertain post-rename save quarantines one box and retry recovers i
   assert.equal(store.read(a.dispatchId).dispatchId, a.dispatchId);
   assert.equal(reported.length, 1);
 });
+
+test('v7.11: a parseable bad file reports its identity and a changed retry problem once', async (t) => {
+  const dir = await folder(t);
+  const bad = id('bad_retry');
+  const good = id('good_retry');
+  await seed(dir, [bad, good]);
+  const file = boxRecordPath(dir, bad.dispatchId);
+  const envelope = JSON.parse(await readFile(file, 'utf8'));
+  envelope.version = BOX_RECORD_VERSION + 1;
+  await writeFile(file, JSON.stringify(envelope));
+  const reports = [];
+  const store = await openBoxStore(dir, {
+    send: async () => {},
+    reportUnusable: (problem) => reports.push(problem),
+  });
+  t.after(() => store.close());
+  const startProblems = await store.start(NOW + 1);
+  assert.equal(startProblems[0].dispatchId, bad.dispatchId);
+  assert.equal(startProblems[0].boxName, bad.boxName);
+  assert.equal(startProblems[0].reason, 'newer_version');
+  assert.equal((await store.retry(NOW + 2))[0].reason, 'newer_version');
+  assert.equal(reports.length, 1);
+  envelope.version = BOX_RECORD_VERSION;
+  envelope.record.want = 'bogus';
+  await writeFile(file, JSON.stringify(envelope));
+  assert.equal((await store.retry(NOW + 3))[0].reason, 'invalid_value');
+  assert.equal(reports.length, 2);
+  envelope.record.want = 'run';
+  await writeFile(file, JSON.stringify(envelope));
+  assert.deepEqual(await store.retry(NOW + 4), []);
+  assert.equal(store.read(bad.dispatchId).dispatchId, bad.dispatchId);
+});
+
+test(
+  'v7.11: a Windows file held across start is retried and its temp is left alone',
+  {
+    skip: process.platform !== 'win32',
+  },
+  async (t) => {
+    const dir = await folder(t);
+    const identity = id('held_windows');
+    await seed(dir, [identity]);
+    const file = boxRecordPath(dir, identity.dispatchId);
+    const temporary = `${file}.11111111-1111-4111-8111-111111111111.tmp`;
+    await writeFile(temporary, 'leftover');
+    const quote = (value) => `'${value.replaceAll("'", "''")}'`;
+    const script = `$f=[IO.File]::Open(${quote(file)},[IO.FileMode]::Open,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None); $t=[IO.File]::Open(${quote(temporary)},[IO.FileMode]::Open,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None); [Console]::WriteLine('ready'); Start-Sleep -Milliseconds 600; $t.Dispose(); $f.Dispose()`;
+    const holder = spawn('powershell.exe', ['-NoProfile', '-Command', script]);
+    t.after(() => holder.kill());
+    await new Promise((done, reject) => {
+      holder.stdout.once('data', done);
+      holder.once('error', reject);
+      holder.once('exit', (code) => reject(new Error(`holder exited ${code}`)));
+    });
+    const store = await openBoxStore(dir, { send: async () => {} });
+    t.after(() => store.close());
+    assert.deepEqual(await store.start(NOW + 1), []);
+    assert.equal(store.read(identity.dispatchId).dispatchId, identity.dispatchId);
+    assert.equal(await readFile(temporary, 'utf8'), 'leftover');
+  },
+);
 
 test('v7.11: start isolates a failed save and retry restores its box', async (t) => {
   const dir = await folder(t);

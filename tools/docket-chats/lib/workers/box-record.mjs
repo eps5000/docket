@@ -3,9 +3,10 @@ import { createServer } from 'node:net';
 import { mkdir, open, readFile, readdir, realpath, rename, unlink } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { decideBox, newBoxRecord } from './box-state.mjs';
+import { BOX_RECORD_ENUMS, decideBox, newBoxRecord } from './box-state.mjs';
 
 export const BOX_RECORD_VERSION = 1;
+// Any change to these saved facts or their values needs a new version and a conversion.
 const FILE = /^box-[a-f0-9]{64}\.json$/;
 const TEMP =
   /^box-[a-f0-9]{64}\.json\.[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}\.tmp$/;
@@ -62,17 +63,6 @@ const ROWS = new Set([
   '17',
   'docket',
 ]);
-const ENUMS = {
-  want: ['run', 'park', 'end'],
-  run: ['none', 'maybe', 'held', 'parking', 'parked', 'over'],
-  custody: ['held', 'lost'],
-  claim: ['not_sent', 'sent', 'accepted', 'refused'],
-  create: ['not_sent', 'sent', 'done', 'refused_capacity', 'refused_other', 'unclear'],
-  prepare: ['not_tried', 'done', 'failed'],
-  agent: ['none', 'running', 'interrupted', 'ended'],
-  seen: ['present', 'absent', 'unknown'],
-  acceptedState: ['none', 'starting', 'parked', 'working'],
-};
 const NULLABLE_NUMBER = new Set([
   'createAt',
   'deleteSent',
@@ -133,6 +123,19 @@ function maskText(text, knownSecrets) {
   }
   for (const pattern of SECRET_TEXT) masked = masked.replace(pattern, '[masked secret]');
   return masked;
+}
+
+function maskReasons(value, knownSecrets) {
+  if (Array.isArray(value)) return value.map((child) => maskReasons(child, knownSecrets));
+  if (!plain(value)) return value;
+  return Object.fromEntries(
+    Object.entries(value).map(([key, child]) => [
+      key,
+      ['reason', 'ownReason', 'acceptedParkReason'].includes(key) && typeof child === 'string'
+        ? maskText(child, knownSecrets)
+        : maskReasons(child, knownSecrets),
+    ]),
+  );
 }
 
 function noSecrets(value, knownSecrets) {
@@ -256,9 +259,7 @@ function validateRecord(record, knownSecrets = []) {
         !plain(value) ||
         Object.keys(value).length !== 2 ||
         !['fact', 'accepted'].every((field) => field in value) ||
-        ![null, 'kept', 'work_lost', 'cant_delete', 'cant_list', 'record_unknown'].includes(
-          value.fact,
-        ) ||
+        !BOX_RECORD_ENUMS.noticeFact.includes(value.fact) ||
         typeof value.accepted !== 'boolean'
       )
         fail('invalid_notice');
@@ -269,8 +270,8 @@ function validateRecord(record, knownSecrets = []) {
       if (value !== null && !time(value)) fail('invalid_type');
     } else if (key === 'launch') {
       if (value !== null && typeof value !== 'string') fail('invalid_type');
-    } else if (ENUMS[key]) {
-      if (!ENUMS[key].includes(value)) fail('invalid_value');
+    } else if (BOX_RECORD_ENUMS[key]) {
+      if (!BOX_RECORD_ENUMS[key].includes(value)) fail('invalid_value');
     } else if (typeof example === 'boolean') {
       if (typeof value !== 'boolean') fail('invalid_type');
     } else if (typeof example === 'number') {
@@ -286,11 +287,7 @@ function validateRecord(record, knownSecrets = []) {
 function validateEnvelope(envelope, knownSecrets) {
   if (!plain(envelope)) fail('unreadable');
   if (envelope.version > BOX_RECORD_VERSION) fail('newer_version');
-  if (
-    envelope.version !== BOX_RECORD_VERSION ||
-    !['requeue', 'end', null].includes(envelope.settlement) ||
-    Object.keys(envelope).length !== 3
-  )
+  if (envelope.version !== BOX_RECORD_VERSION || Object.keys(envelope).length !== 2)
     fail('invalid_format');
   validateRecord(envelope.record, knownSecrets);
   return envelope;
@@ -298,11 +295,15 @@ function validateEnvelope(envelope, knownSecrets) {
 
 async function readEnvelope(file, knownSecrets = []) {
   let bytes;
-  try {
-    bytes = await readFile(file, 'utf8');
-  } catch (error) {
-    if (error.code === 'ENOENT') throw error;
-    fail('unreadable');
+  for (let attempt = 0; ; attempt++) {
+    try {
+      bytes = await readFile(file, 'utf8');
+      break;
+    } catch (error) {
+      if (error.code === 'ENOENT') throw error;
+      if (!['EPERM', 'EACCES', 'EBUSY'].includes(error.code) || attempt >= 99) fail('unreadable');
+      await delay(20);
+    }
   }
   let envelope;
   try {
@@ -310,7 +311,18 @@ async function readEnvelope(file, knownSecrets = []) {
   } catch {
     fail('unreadable');
   }
-  return validateEnvelope(envelope, knownSecrets);
+  try {
+    return validateEnvelope(envelope, knownSecrets);
+  } catch (error) {
+    const record = envelope?.record;
+    if (
+      plain(record) &&
+      typeof record.dispatchId === 'string' &&
+      typeof record.boxName === 'string'
+    )
+      error.record = { dispatchId: record.dispatchId, boxName: record.boxName };
+    throw error;
+  }
 }
 
 export async function readBoxRecord(dir, dispatchId) {
@@ -322,6 +334,7 @@ export async function readBoxRecord(dir, dispatchId) {
 async function saveEnvelope(file, envelope, onStage) {
   const temporary = `${file}.${randomUUID()}.tmp`;
   let handle;
+  let replaced = false;
   try {
     handle = await open(temporary, 'wx', 0o600);
     await handle.writeFile(`${JSON.stringify(envelope)}\n`);
@@ -333,6 +346,7 @@ async function saveEnvelope(file, envelope, onStage) {
     for (let attempt = 0; ; attempt++) {
       try {
         await rename(temporary, file);
+        replaced = true;
         break;
       } catch (error) {
         if (
@@ -356,6 +370,7 @@ async function saveEnvelope(file, envelope, onStage) {
   } catch (error) {
     await handle?.close();
     await unlink(temporary).catch(() => {});
+    if (error && typeof error === 'object') error.saveMayHaveCommitted = replaced;
     throw error;
   }
 }
@@ -402,9 +417,11 @@ export async function openBoxStore(
   const folder = process.platform === 'win32' ? canonical.toLowerCase() : canonical;
   const unlock = await lockStore(folder);
   const records = new Map();
+  const aside = new Set();
+  const reported = new Map();
+  const secrets = [...knownSecrets];
   let started = false;
   let closed = false;
-  let poisoned = false;
   let tail = Promise.resolve();
   const serial = (work) => {
     const next = tail.then(work);
@@ -413,17 +430,53 @@ export async function openBoxStore(
   };
   const fileFor = (dispatchId) => boxRecordPath(folder, dispatchId);
   const ensureOpen = () => {
-    if (closed || !started || poisoned) fail('store_not_started');
+    if (closed || !started) fail('store_not_started');
   };
-  const persist = async (file, envelope) => {
-    validateEnvelope(envelope, knownSecrets);
+  const problemFor = (file, reason, record) => ({
+    file: file.slice(folder.length + 1),
+    reason,
+    ...(record && { dispatchId: record.dispatchId, boxName: record.boxName }),
+  });
+  const reportProblem = (file, reason, record) => {
+    const problem = problemFor(file, reason, record);
+    if (reported.get(file) !== reason) {
+      reported.set(file, reason);
+      try {
+        Promise.resolve(reportUnusable(structuredClone(problem))).catch(() => {});
+      } catch {
+        // The problem is still returned to the caller.
+      }
+    }
+    return problem;
+  };
+  const persist = async (file, envelope, quarantineInvalid = true) => {
+    try {
+      validateEnvelope(envelope, secrets);
+    } catch (error) {
+      if (quarantineInvalid) {
+        records.delete(file);
+        aside.add(file);
+        reportProblem(file, error.code || 'invalid_decision', envelope.record);
+      }
+      throw error;
+    }
     try {
       await saveEnvelope(file, envelope, onStage);
     } catch (error) {
-      poisoned = true;
-      throw error;
+      if (error.saveMayHaveCommitted) {
+        records.delete(file);
+        aside.add(file);
+      }
+      reportProblem(
+        file,
+        error.saveMayHaveCommitted ? 'save_uncertain' : 'save_failed',
+        envelope.record,
+      );
+      fail('save_failed');
     }
     records.set(file, envelope);
+    aside.delete(file);
+    reported.delete(file);
   };
   const reportFailure = (box, action) => {
     try {
@@ -436,7 +489,9 @@ export async function openBoxStore(
   };
   const handoff = (box, action) => {
     try {
-      Promise.resolve(send(box, action)).catch(() => reportFailure(box, action));
+      Promise.resolve(send(structuredClone(box), structuredClone(action))).catch(() =>
+        reportFailure(box, action),
+      );
     } catch {
       reportFailure(box, action);
     }
@@ -446,79 +501,89 @@ export async function openBoxStore(
     const masked =
       event?.reason === undefined
         ? event
-        : { ...event, reason: maskText(String(event.reason), knownSecrets) };
+        : { ...event, reason: maskText(String(event.reason), secrets) };
     let decision;
     try {
-      decision = decide(before, masked, now);
+      decision = maskReasons(decide(before, masked, now), secrets);
     } catch {
+      records.delete(file);
+      aside.add(file);
+      reportProblem(file, 'decision_failed', before);
       fail('decision_failed');
     }
     if (
+      !decision ||
+      !plain(decision.record) ||
       decision.record.dispatchId !== before.dispatchId ||
       decision.record.claimAttempt !== before.claimAttempt ||
       decision.record.provider !== before.provider ||
       decision.record.boxName !== before.boxName ||
       before.givenUpCreates.some((name) => !decision.record.givenUpCreates.includes(name))
-    )
+    ) {
+      records.delete(file);
+      aside.add(file);
+      reportProblem(file, 'identity_or_history_changed', before);
       fail('identity_or_history_changed');
-    const settlement =
-      event.type === 'answer' &&
-      before.step?.key === event.key &&
-      event.result === 'done' &&
-      ['requeue_dispatch', 'end_dispatch'].includes(before.step.kind)
-        ? before.step.kind === 'requeue_dispatch'
-          ? 'requeue'
-          : 'end'
-        : envelope.settlement;
-    const updated = { version: BOX_RECORD_VERSION, record: decision.record, settlement };
+    }
+    try {
+      if (decision.action) noSecrets(decision.action, secrets);
+    } catch (error) {
+      records.delete(file);
+      aside.add(file);
+      reportProblem(file, error.code || 'invalid_decision', before);
+      throw error;
+    }
+    const updated = { version: BOX_RECORD_VERSION, record: decision.record };
     await persist(file, updated);
     if (decision.action)
       handoff(
         { dispatchId: before.dispatchId, provider: before.provider, boxName: before.boxName },
         decision.action,
       );
-    return decision;
+    return structuredClone(decision);
   };
   return {
     start(now) {
       return serial(async () => {
         if (started || closed) fail('store_already_started');
         const names = await readdir(folder);
-        for (const name of names.filter((one) => TEMP.test(one))) await unlink(join(folder, name));
+        for (const name of names.filter((one) => TEMP.test(one)))
+          await unlink(join(folder, name)).catch(() => {});
         const files = names.filter((name) => FILE.test(name)).sort();
         const problems = [];
         const loaded = [];
-        const report = (problem) => {
-          problems.push(problem);
-          try {
-            Promise.resolve(reportUnusable(problem)).catch(() => {});
-          } catch {
-            // The returned problem remains available to the caller.
-          }
-        };
         for (const name of files) {
           const file = join(folder, name);
           try {
-            const envelope = await readEnvelope(file, knownSecrets);
+            const envelope = await readEnvelope(file, secrets);
             const r = envelope.record;
             if (fileFor(r.dispatchId) !== file) fail('identity_mismatch');
             loaded.push([file, envelope]);
           } catch (error) {
             if (!(error instanceof BoxRecordError)) throw error;
-            report({ file: name, reason: error.code });
+            aside.add(file);
+            problems.push(reportProblem(file, error.code, error.record));
           }
         }
+        let openCount = 0;
+        let savedOpen = 0;
         for (const [file, envelope] of loaded) {
           try {
             if (envelope.record.closed) records.set(file, envelope);
-            else await apply(file, envelope, { type: 'restarted' }, now);
+            else {
+              openCount++;
+              await apply(file, envelope, { type: 'restarted' }, now);
+              savedOpen++;
+            }
           } catch (error) {
             if (!(error instanceof BoxRecordError)) throw error;
             records.delete(file);
-            report({ file: file.slice(folder.length + 1), reason: error.code });
+            aside.add(file);
+            problems.push(reportProblem(file, error.code, envelope.record));
           }
         }
         started = true;
+        if (openCount > 0 && savedOpen === 0) fail('no_box_saved');
         return problems;
       });
     },
@@ -536,21 +601,18 @@ export async function openBoxStore(
         )
           fail('secret_or_extra_field');
         const file = fileFor(dispatchId);
+        if (aside.has(file)) fail('record_unavailable');
         let previous = records.get(file);
         if (!previous) {
           try {
-            previous = await readEnvelope(file, knownSecrets);
+            previous = await readEnvelope(file, secrets);
           } catch (error) {
             if (error.code !== 'ENOENT') throw error;
           }
         }
         if (previous) {
-          if (
-            previous.settlement !== 'requeue' ||
-            !previous.record.ended ||
-            !previous.record.deletedAccepted
-          )
-            fail('requeue_not_accepted');
+          if (!previous.record.closed || previous.record.lostWork)
+            fail('prior_record_open_or_lost_work');
           if (
             previous.record.dispatchId !== dispatchId ||
             claimAttempt <= previous.record.claimAttempt ||
@@ -565,9 +627,39 @@ export async function openBoxStore(
           boxName,
           givenUpCreates,
         });
-        await persist(file, { version: BOX_RECORD_VERSION, record, settlement: null });
+        await persist(file, { version: BOX_RECORD_VERSION, record }, false);
         return structuredClone(record);
       });
+    },
+    retry(now) {
+      return serial(async () => {
+        ensureOpen();
+        const problems = [];
+        for (const file of [...aside].sort()) {
+          let envelope;
+          try {
+            envelope = await readEnvelope(file, secrets);
+            if (fileFor(envelope.record.dispatchId) !== file) fail('identity_mismatch');
+            if (envelope.record.closed) {
+              records.set(file, envelope);
+              aside.delete(file);
+              reported.delete(file);
+            } else {
+              await apply(file, envelope, { type: 'restarted' }, now);
+            }
+          } catch (error) {
+            if (!(error instanceof BoxRecordError)) throw error;
+            records.delete(file);
+            aside.add(file);
+            problems.push(reportProblem(file, error.code, envelope?.record || error.record));
+          }
+        }
+        return problems;
+      });
+    },
+    addKnownSecret(value) {
+      if (typeof value !== 'string' || value.trim().length < 16) fail('invalid_secret');
+      secrets.push(value.trim());
     },
     advance(dispatchId, event, now) {
       return serial(async () => {
