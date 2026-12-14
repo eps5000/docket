@@ -82,7 +82,9 @@ export function QuestionWindow({
   useEffect(() => {
     const onResize = () =>
       requestAnimationFrame(() => {
-        if (document.activeElement === document.body)
+        const at = document.activeElement;
+        // The browser takes the focus from a hidden element only later.
+        if (!at || at === document.body || at.getClientRects().length === 0)
           headingRef.current?.focus({ preventScroll: true });
       });
     window.addEventListener('resize', onResize);

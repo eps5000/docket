@@ -246,4 +246,16 @@
     width: 100%;
     text-overflow: ellipsis;
   }
+  /* The buttons are where toasts stand. Over the title they cover nothing to press, and only
+     the newest shows; an older one is back when the window closes. Errors always show. */
+  .tl:has(.dlg.qw) .toasts {
+    top: 12px;
+    right: 60px;
+    bottom: auto;
+    left: 12px;
+    justify-items: start;
+  }
+  .tl:has(.dlg.qw) .toast:not(.toast-error):has(~ .toast) {
+    display: none;
+  }
 }

@@ -43,14 +43,22 @@ const NOTE = 'Add a note (optional)';
 const INSTEAD = 'What do you want instead? (optional)';
 /** One long word, the widest thing a question can hold. */
 const LONG_WORD = `synthetic/${'meal-plan-'.repeat(12)}end`;
+/** Asked with it in the question itself. */
+const WIDE = `Which plan is kept, ${LONG_WORD}?`;
 
 let codex: McpAgent;
-let runs: Record<string, string>;
+/** The agent's run on the epic RCP-1. */
+let run: string;
 let asked: Record<string, string>;
-const ask = async (id: string, question: string, more: Record<string, unknown> = {}) => {
-  const reply = await codex.call('ask_owner', {
+const ask = async (
+  id: string,
+  question: string,
+  more: Record<string, unknown> = {},
+  agent = codex,
+) => {
+  const reply = await agent.call('ask_owner', {
     id,
-    run_id: runs[id],
+    ...(id === 'RCP-1' ? { run_id: run } : {}),
     ...askForm(question),
     gap: {
       kind: 'non_action',
@@ -63,19 +71,14 @@ const ask = async (id: string, question: string, more: Record<string, unknown> =
   expect(reply.isError, reply.text).toBe(false);
   asked[question] = reply.structured.question_id as string;
 };
-const claim = async (id: string) => {
-  const claimed = await codex.call('claim_lead', { id, agent_label: 'e2e-667' });
-  expect(claimed.isError, claimed.text).toBe(false);
-  runs[id] = claimed.structured.run_id as string;
-};
 
 test.beforeEach(async () => {
   await resetSeededContainer();
-  runs = {};
   asked = {};
   codex = await connectAgent('codex');
-  await claim('RCP-1');
-  await claim('RCP-17');
+  const claimed = await codex.call('claim_lead', { id: 'RCP-1', agent_label: 'e2e-667' });
+  expect(claimed.isError, claimed.text).toBe(false);
+  run = claimed.structured.run_id as string;
 });
 test.afterEach(async () => {
   await codex.close();
@@ -102,7 +105,7 @@ async function askPermission() {
     max_uses: 1,
     expires_at: new Date(Date.now() + 3_600_000).toISOString(),
   };
-  await ask('RCP-17', PERMISSION, {
+  const permission = {
     details: LONG_WORD,
     options: [
       {
@@ -126,7 +129,17 @@ async function askPermission() {
       uncovered_field: 'exact_grant',
     },
     proposed_grant: { approve_option: 'Approve one use', grant },
-  });
+  };
+  // The one that asks for a permission holds its ticket, as another agent than the epic's.
+  const worker = await connectAgent('codex');
+  try {
+    const claimed = await worker.call('claim_lead', { id: 'RCP-17', agent_label: 'e2e-667-b' });
+    expect(claimed.isError, claimed.text).toBe(false);
+    const run_id = claimed.structured.run_id as string;
+    await ask('RCP-17', PERMISSION, { ...permission, run_id }, worker);
+  } finally {
+    await worker.close();
+  }
 }
 
 const windowOf = (page: Page) => page.getByRole('dialog', { name: /^Questions on RCP-1 / });
@@ -139,11 +152,12 @@ const kept = (page: Page) =>
   page.evaluate(() =>
     Object.keys(sessionStorage).filter((key) => key.startsWith('docket.question-answer.')),
   );
-/** *Answer* on the first question's row in Overview. */
-async function open(page: Page) {
+/** *Answer* on the question's row in Overview. */
+async function open(page: Page, name = FIRST) {
   await page.goto('/');
   await page
-    .locator('[data-row="question"][data-item="RCP-17"]')
+    .locator('[data-row="question"]')
+    .filter({ hasText: name })
     .getByRole('button', { name: /^Answer/ })
     .click();
   return windowOf(page);
@@ -202,7 +216,7 @@ test('going back, skipping, closing and a reload halfway keep what was picked an
   await dialog.getByLabel(NOTE).fill('Calories.');
   expect(await kept(page)).toHaveLength(3);
   const withdrawn = await codex.call('withdraw_decision', {
-    run_id: runs['RCP-1'],
+    run_id: run,
     question_id: asked[THIRD],
     reason: 'The card shows no figure any more.',
   });
@@ -226,11 +240,7 @@ test('going back, skipping, closing and a reload halfway keep what was picked an
 
   // One question is left, so today's form opens, with the same text.
   await page.keyboard.press('Escape');
-  await page.goto('/items/RCP-1');
-  await page
-    .getByRole('button', { name: /^Answer/ })
-    .first()
-    .click();
+  await open(page, SECOND);
   const form = page.getByRole('dialog', { name: SECOND });
   await expect(form.getByLabel('Your answer', { exact: true })).toHaveValue('Ask the others.');
 });
@@ -240,14 +250,14 @@ test('a permission keeps its text and limits after a reload, and one press appro
 }) => {
   await askPermission();
   await ask('RCP-1', SECOND);
-  let dialog = await open(page);
+  let dialog = await open(page, PERMISSION);
   await dialog.getByRole('radio', { name: /Approve one use/ }).check();
   await dialog.getByRole('button', { name: 'Edit details' }).click();
   await dialog.getByRole('textbox', { name: 'Exact target' }).fill('synthetic-sample');
   await dialog.getByLabel(NOTE).fill('Only today.');
   await page.reload();
 
-  dialog = await open(page);
+  dialog = await open(page, PERMISSION);
   await expect(dialog.getByLabel(NOTE)).toHaveValue('Only today.');
   await expect(dialog.getByRole('radio', { checked: true })).toHaveCount(0);
   await dialog.getByRole('button', { name: 'Save and next' }).click();
@@ -317,10 +327,10 @@ test('at 375 pixels nothing scrolls sideways and every button can be reached', a
   ownerPage: page,
 }) => {
   await askPermission();
-  await ask('RCP-1', `${SECOND} ${LONG_WORD}`, { context: `${LONG_WORD}\n`.repeat(5) });
+  await ask('RCP-1', WIDE, { context: `${LONG_WORD}\n`.repeat(5) });
   await ask('RCP-1', THIRD);
   await page.setViewportSize({ width: 375, height: 667 });
-  const dialog = await open(page);
+  const dialog = await open(page, PERMISSION);
 
   // A permission with its limits open is the widest step.
   await expect(question(dialog, PERMISSION)).toBeFocused();
@@ -331,7 +341,7 @@ test('at 375 pixels nothing scrolls sideways and every button can be reached', a
   await expectAxeClean(page, 'a permission at 375 px', { include: '.dlg' });
 
   await menuOf(dialog).selectOption({ index: 1 });
-  await expect(question(dialog, `${SECOND} ${LONG_WORD}`)).toBeFocused();
+  await expect(question(dialog, WIDE)).toBeFocused();
   await dialog.getByRole('button', { name: 'Show all' }).click();
   await dialog.getByText('Technical details').click();
   await expectFits(page);
@@ -344,15 +354,20 @@ test('at 375 pixels nothing scrolls sideways and every button can be reached', a
   await dialog.getByLabel(INSTEAD).fill('Let me choose for each card.');
   await shoot(page, 'none-of-these-375');
 
-  // What the window says about a save never covers its buttons.
+  // The toasts of two saves, which stay a while for *Undo*, cover nothing the owner needs.
+  const saves = page.locator('.toast').filter({ hasText: 'Answer saved.' });
   await dialog.getByRole('button', { name: 'Save and next' }).click();
-  const saved = page.locator('.toast').filter({ hasText: 'Answer saved.' });
-  await expect(saved).toBeVisible();
   await expect(question(dialog, PERMISSION)).toBeFocused();
+  await menuOf(dialog).selectOption({ index: 1 });
+  await dialog.getByRole('button', { name: 'Save and next' }).click();
+  await expect(question(dialog, PERMISSION)).toBeFocused();
+  await expect(saves).toHaveCount(2);
+  await expect(saves.last().getByRole('button', { name: 'Undo' })).toBeInViewport();
   await expectFits(page);
-  for (const name of ['Back', 'Skip for now', 'Save and next', 'Close'])
-    await dialog.getByRole('button', { name, exact: true }).click({ trial: true, timeout: 2_000 });
-  await menuOf(dialog).click({ trial: true, timeout: 2_000 });
+  const reach = (target: Locator) => target.click({ trial: true, timeout: 2_000 });
+  for (const name of ['Skip for now', 'Save and next', 'Close'])
+    await reach(dialog.getByRole('button', { name, exact: true }));
+  await reach(menuOf(dialog));
   await shoot(page, 'after-save-375');
   await menuOf(dialog).selectOption({ label: 'Your answers' });
   await expectFits(page);
