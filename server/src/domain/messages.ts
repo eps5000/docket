@@ -30,20 +30,16 @@ import {
   GRANT_ROLE_MESSAGE,
   ToolError,
   findInternalRef,
-  formatChoice,
-  type QuestionChoice,
   type QuestionForm,
   proposedQuestionGrantSchema,
 } from '@docket/shared';
 import type { MessagesService, ServiceDeps } from './contracts.js';
 import { newId } from './ids.js';
-import { applicableGrants, confirmGrant, evaluateGrant } from './owner-grants.js';
+import { evaluateGrant } from './owner-grants.js';
 import { activeLead, assertCallerRun, callerName, getRun, ms, requireItem } from './model.js';
-import { choiceField, parseQuestionForm } from './question-form.js';
-import { saved } from './questions/answers.js';
+import { questionView, quote, save } from './questions/answers.js';
 import {
   acknowledgeRelay,
-  answerIn,
   asked,
   give,
   recordRelayAttempt,
@@ -58,15 +54,10 @@ import {
   successorHandle,
   withdrawnBy,
 } from './questions/rights.js';
+import { acceptQuestion, grantVersions, holdsPermission } from './questions/rules.js';
 import type { StoredQuestion } from './questions/state.js';
-import { onGapsAnswer } from './epic-readiness.js';
-import { settledQuestion } from './settled-question.js';
-import {
-  onPlanningAnswer,
-  preparePlanningForm,
-  recordPlanningQuestion,
-} from './workflow/planning-approval.js';
-import { onScopeAnswer, openPendingScopeQuestion, scopeWithdrawalForm } from './workflow/scope.js';
+import { preparePlanningForm, recordPlanningQuestion } from './workflow/planning-approval.js';
+import { openPendingScopeQuestion, scopeWithdrawalForm } from './workflow/scope.js';
 
 export {
   canDeliverAnswer,
@@ -74,58 +65,6 @@ export {
   questionSuccessorCandidates,
   type LostAnswerSeed,
 } from './questions/rights.js';
-
-const quote = (text: string, max = 80) =>
-  `“${text.length > max ? `${text.slice(0, max - 1)}…` : text}”`;
-
-const questionView = (q: StoredQuestion) => ({
-  id: q.id,
-  text: q.text,
-  asked_at: q.created_at,
-  answer: q.answer,
-  answered_at: q.answered_at,
-  ...choiceField(q.answer_choice),
-});
-
-/**
- * Decision 47: what the owner's answer stores. A picked option is stored both
- * as a choice and as readable text, so text-only clients see it too.
- */
-function resolveAnswer(
-  q: StoredQuestion,
-  input: { text?: string | undefined; option?: string | undefined; note?: string | undefined },
-): { answer: string; choice: QuestionChoice | null } {
-  if ((input.text === undefined) === (input.option === undefined)) {
-    throw new ToolError('validation', 'Pick one of the options or write an answer.', {
-      details: { fields: { text: 'pass text or option (one of the two)' } },
-    });
-  }
-  if (input.text !== undefined) {
-    if (input.note !== undefined) {
-      throw new ToolError('validation', 'A note goes with a picked option. Put it in the answer.', {
-        details: { fields: { note: 'only with option' } },
-      });
-    }
-    return { answer: input.text, choice: null };
-  }
-  const options = parseQuestionForm(q.form)?.options ?? [];
-  const picked = options.find((o) => o.label === input.option);
-  if (!picked) {
-    throw new ToolError(
-      'validation',
-      options.length > 0
-        ? `“${input.option}” isn't one of this question's options. Reload and pick again.`
-        : 'This question has no options. Write an answer instead.',
-      { details: { fields: { option: 'not an option of this question' } } },
-    );
-  }
-  const choice: QuestionChoice = {
-    option: picked.label,
-    recommended: picked.recommended === true,
-    note: input.note ?? null,
-  };
-  return { answer: formatChoice(choice), choice };
-}
 
 export function createMessagesService(deps: ServiceDeps): MessagesService {
   return {
@@ -242,7 +181,6 @@ export function createMessagesService(deps: ServiceDeps): MessagesService {
       const midEpicCause = duringBuild ? (input.mid_epic_cause ?? 'planning_gap') : null;
       const lead = !named && w.actor.kind === 'agent' ? activeLead(w.db, item.id) : undefined;
       const askingRun = named ?? lead;
-      const runId = askingRun?.id ?? null;
       const askingSessionId = w.actor.kind === 'agent' ? w.actor.session_id : null;
       const planningForm = input.form
         ? preparePlanningForm(w, deps.config.paths.docs, item.id, input.form)
@@ -300,12 +238,6 @@ export function createMessagesService(deps: ServiceDeps): MessagesService {
           );
         }
       }
-      const grantVersions =
-        input.gap.kind === 'action'
-          ? applicableGrants({ db: w.db, actor: w.actor, now: w.now }, item.id)
-              .map((grant) => `${grant.id}:${grant.version}`)
-              .sort()
-          : null;
       if (input.gap.kind === 'action') {
         const evaluated = evaluateGrant(
           { db: w.db, actor: w.actor, now: w.now },
@@ -318,12 +250,7 @@ export function createMessagesService(deps: ServiceDeps): MessagesService {
           },
         );
         if (evaluated.kind === 'covered') {
-          const unresolved = w.db.sqlite
-            .prepare(
-              'SELECT id FROM questions WHERE item_id = ? AND withdrawn_at IS NULL AND (answered_at IS NULL OR read_by_agent_at IS NULL) LIMIT 1',
-            )
-            .get(item.id) as { id: string } | undefined;
-          if (unresolved) {
+          if (holdsPermission(w, item.id)) {
             throw new ToolError(
               'conflict',
               'An earlier owner question or answer is unresolved. Deliver or withdraw it before acting on a grant.',
@@ -344,68 +271,13 @@ export function createMessagesService(deps: ServiceDeps): MessagesService {
           );
         }
       }
-      const open = w.db.sqlite
-        .prepare(
-          'SELECT * FROM questions WHERE item_id = ? AND answered_at IS NULL AND withdrawn_at IS NULL ORDER BY created_at DESC, id DESC LIMIT 1',
-        )
-        .get(item.id) as StoredQuestion | undefined;
-      if (open) {
-        const oldForm = open.form
-          ? (JSON.parse(open.form) as {
-              gap?: typeof input.gap;
-              proposed_grant?: typeof proposedGrant;
-              grant_versions?: string[];
-            })
-          : null;
-        const oldGap = oldForm?.gap;
-        const currentAction = input.gap.kind === 'action' ? input.gap : null;
-        const sameAction =
-          !!currentAction &&
-          oldGap?.kind === 'action' &&
-          oldGap.operation === currentAction.operation &&
-          oldGap.target === currentAction.target &&
-          oldGap.environment === currentAction.environment &&
-          oldGap.role === currentAction.role &&
-          oldGap.uncovered_field === currentAction.uncovered_field &&
-          JSON.stringify(oldForm?.proposed_grant) === JSON.stringify(proposedGrant) &&
-          JSON.stringify(oldForm?.grant_versions) === JSON.stringify(grantVersions);
-        const sameNonAction =
-          input.gap.kind === 'non_action' &&
-          open.text === input.question &&
-          JSON.stringify(oldGap) === JSON.stringify(input.gap) &&
-          JSON.stringify((oldForm as { form?: unknown } | null)?.form) ===
-            JSON.stringify(planningForm);
-        if (
-          open.run_id === runId &&
-          (runId !== null ||
-            (open.asking_session_id === askingSessionId &&
-              open.asking_client === w.actor.client)) &&
-          (sameAction || sameNonAction)
-        ) {
-          return { question_id: open.id };
-        }
-        throw new ToolError(
-          'validation',
-          `${item.id} already has an open question: ${quote(open.text)}. Wait for the answer in get_item (open_question), or if it is out of date, retract it with withdraw_decision (question_id, reason).`,
-          { details: { question_id: open.id } },
-        );
-      }
-      // An answer the agent hasn't read yet would never be delivered once a newer question
-      // takes its place in get_item, so it must be read first (gate review of B13).
-      const unread = w.db.sqlite
-        .prepare(
-          'SELECT id FROM questions WHERE item_id = ? AND answered_at IS NOT NULL AND read_by_agent_at IS NULL ORDER BY created_at DESC LIMIT 1',
-        )
-        .get(item.id) as { id: string } | undefined;
-      if (unread) {
-        throw new ToolError(
-          'validation',
-          `${item.id} has an answer you haven't read. Call get_item first.`,
-          { details: { question_id: unread.id } },
-        );
-      }
-      const settled = planningForm ? null : settledQuestion(w.db, deps, item, input.question);
-      if (settled) return { settled };
+      const accepted = acceptQuestion(w, deps, {
+        item,
+        ask: { ...input, form: planningForm, proposed_grant: proposedGrant },
+        by: { run: askingRun ?? null },
+      });
+      if (accepted.kind === 'existing') return { question_id: accepted.question.id };
+      if (accepted.kind === 'settled') return { settled: accepted.settled };
       // Reads and grant checks can resolve a call without storing a question.
       // A stored question needs either the authenticated run or the exact
       // server-issued session of an unclaimed Planning/onboarding agent.
@@ -437,7 +309,7 @@ export function createMessagesService(deps: ServiceDeps): MessagesService {
         details: input.details ?? null,
         gap: input.gap,
         ...(proposedGrant ? { proposed_grant: proposedGrant } : {}),
-        grant_versions: grantVersions,
+        grant_versions: grantVersions(w, item.id, input.gap),
         ...(planningForm ? { form: planningForm } : {}),
       };
       const questionInverse = w.insert('questions', {
@@ -487,81 +359,8 @@ export function createMessagesService(deps: ServiceDeps): MessagesService {
           `No question ${input.question_id} on ${item.id}. Reload the item to see its question.`,
         );
       }
-      if (q.withdrawn_at !== null) {
-        throw new ToolError(
-          'conflict',
-          `This question was withdrawn: ${quote(q.withdrawn_reason ?? '', 200)} It no longer needs an answer.`,
-          { current: questionView(q) },
-        );
-      }
-      if (q.answered_at !== null) {
-        throw new ToolError(
-          'conflict',
-          `You already answered this question: ${quote(q.answer ?? '')}. Leave a note to add to it.`,
-          { current: questionView(q) },
-        );
-      }
-      const { answer, choice } = resolveAnswer(q, input);
-      const questionForm = parseQuestionForm(q.form);
-      const proposal = questionForm?.proposed_grant;
-      const approving = proposal && choice?.option === proposal.approve_option;
-      if ((approving && !input.grant) || (!approving && input.grant)) {
-        throw new ToolError(
-          'validation',
-          approving
-            ? 'Approval omitted the typed grant; reload this page, review the grant fields, and send the answer again.'
-            : 'Only the proposed approval option can confirm a typed grant.',
-        );
-      }
-      const inverse = saved(w, q, {
-        answer,
-        answer_choice: choice ? JSON.stringify(choice) : null,
-        answered_at: w.now,
-      });
-      const approvalInverses = onPlanningAnswer(
-        w,
-        deps,
-        item.id,
-        q.id,
-        parseQuestionForm(q.form)?.form,
-        choice,
-      );
-      const answerSeq = w.event({
-        type: 'question.answered',
-        summary: `You answered ${q.asked_by}'s question.`,
-        item_id: item.id,
-        project_key: item.project_key,
-        data: { question_id: q.id, run_id: q.run_id },
-        objects: [{ kind: 'question', id: q.id }],
-        inverse: [inverse, ...approvalInverses],
-      });
-      if (approving && input.grant) {
-        confirmGrant(w, {
-          ...input.grant,
-          source_event_seq: answerSeq,
-          source_version: 1,
-          source_ref: q.id,
-          source_kind: 'answer',
-        });
-      }
-      const scopeDecision = questionForm?.scope_decision;
-      if (scopeDecision)
-        onScopeAnswer(
-          w,
-          deps,
-          item.id,
-          q.id,
-          scopeDecision.ticket_id,
-          choice?.option ?? null,
-          choice?.note ?? null,
-          answerSeq,
-        );
-      answerIn(w, deps, w.require('questions', q.id) as StoredQuestion);
-      // Decision 58: "Approve with these gaps" on Docket's question approves them.
-      onGapsAnswer(w, deps, item.id, parseQuestionForm(q.form), choice);
-      if (item.type === 'Epic' && deps.config.engineWrites.includes('build'))
-        openPendingScopeQuestion(w, item.id);
-      return questionView(w.require('questions', q.id) as StoredQuestion);
+      const { text, option, note, grant } = input;
+      return questionView(save(w, deps, q, { text, option, note, grant }, q.revision).question);
     },
 
     withdraw(w, input) {

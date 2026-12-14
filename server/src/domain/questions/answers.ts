@@ -3,9 +3,16 @@
  * this epic. DKT-665 moves today's first answer here; DKT-653 adds *Only this
  * epic* and DKT-668 changing.
  */
-import { ToolError, type SaveAnswerInput } from '@docket/shared';
+import { ToolError, formatChoice, type QuestionChoice, type SaveAnswerInput } from '@docket/shared';
 import { notImplemented, type ServiceDeps } from '../contracts.js';
+import { onGapsAnswer } from '../epic-readiness.js';
+import { requireItem } from '../model.js';
+import { confirmGrant } from '../owner-grants.js';
+import { choiceField, parseQuestionForm } from '../question-form.js';
+import { onPlanningAnswer } from '../workflow/planning-approval.js';
+import { onScopeAnswer, openPendingScopeQuestion } from '../workflow/scope.js';
 import type { InverseOp, Row, WriteContext } from '../write.js';
+import { answerIn } from './delivery.js';
 import type { StoredQuestion } from './state.js';
 
 /**
@@ -53,19 +60,152 @@ export interface SaveResult {
   inverse: InverseOp[];
 }
 
+export const quote = (text: string, max = 80) =>
+  `“${text.length > max ? `${text.slice(0, max - 1)}…` : text}”`;
+
+export const questionView = (q: StoredQuestion) => ({
+  id: q.id,
+  text: q.text,
+  asked_at: q.created_at,
+  answer: q.answer,
+  answered_at: q.answered_at,
+  ...choiceField(q.answer_choice),
+});
+
+/**
+ * Decision 47: what the owner's answer stores. A picked option is stored both
+ * as a choice and as readable text, so text-only clients see it too.
+ */
+function resolveAnswer(
+  q: StoredQuestion,
+  input: { text?: string | undefined; option?: string | undefined; note?: string | undefined },
+): { answer: string; choice: QuestionChoice | null } {
+  if ((input.text === undefined) === (input.option === undefined)) {
+    throw new ToolError('validation', 'Pick one of the options or write an answer.', {
+      details: { fields: { text: 'pass text or option (one of the two)' } },
+    });
+  }
+  if (input.text !== undefined) {
+    if (input.note !== undefined) {
+      throw new ToolError('validation', 'A note goes with a picked option. Put it in the answer.', {
+        details: { fields: { note: 'only with option' } },
+      });
+    }
+    return { answer: input.text, choice: null };
+  }
+  const options = parseQuestionForm(q.form)?.options ?? [];
+  const picked = options.find((o) => o.label === input.option);
+  if (!picked) {
+    throw new ToolError(
+      'validation',
+      options.length > 0
+        ? `“${input.option}” isn't one of this question's options. Reload and pick again.`
+        : 'This question has no options. Write an answer instead.',
+      { details: { fields: { option: 'not an option of this question' } } },
+    );
+  }
+  const choice: QuestionChoice = {
+    option: picked.label,
+    recommended: picked.recommended === true,
+    note: input.note ?? null,
+  };
+  return { answer: formatChoice(choice), choice };
+}
+
 /**
  * Save the owner's answer to `question`. `version` is the one the owner read
  * (`revision`); another one is refused as a `conflict` with the question as it
  * is now, and nothing is stored.
  */
 export function save(
-  _w: WriteContext,
-  _deps: ServiceDeps,
-  _question: StoredQuestion,
-  _input: Omit<SaveAnswerInput, 'expected_version'>,
-  _version: number,
+  w: WriteContext,
+  deps: ServiceDeps,
+  q: StoredQuestion,
+  input: Omit<SaveAnswerInput, 'expected_version'>,
+  version: number,
 ): SaveResult {
-  return notImplemented('questions.save')();
+  assertCurrent(q, version);
+  const item = requireItem(w.db, q.item_id);
+  if (q.withdrawn_at !== null) {
+    throw new ToolError(
+      'conflict',
+      `This question was withdrawn: ${quote(q.withdrawn_reason ?? '', 200)} It no longer needs an answer.`,
+      { current: questionView(q) },
+    );
+  }
+  if (q.answered_at !== null) {
+    throw new ToolError(
+      'conflict',
+      `You already answered this question: ${quote(q.answer ?? '')}. Leave a note to add to it.`,
+      { current: questionView(q) },
+    );
+  }
+  const { answer, choice } = resolveAnswer(q, input);
+  const questionForm = parseQuestionForm(q.form);
+  const proposal = questionForm?.proposed_grant;
+  const approving = proposal && choice?.option === proposal.approve_option;
+  if ((approving && !input.grant) || (!approving && input.grant)) {
+    throw new ToolError(
+      'validation',
+      approving
+        ? 'Approval omitted the typed grant; reload this page, review the grant fields, and send the answer again.'
+        : 'Only the proposed approval option can confirm a typed grant.',
+    );
+  }
+  const inverse = saved(w, q, {
+    answer,
+    answer_choice: choice ? JSON.stringify(choice) : null,
+    answered_at: w.now,
+  });
+  const approvalInverses = onPlanningAnswer(
+    w,
+    deps,
+    item.id,
+    q.id,
+    parseQuestionForm(q.form)?.form,
+    choice,
+  );
+  const undoable = [inverse, ...approvalInverses];
+  const answerSeq = w.event({
+    type: 'question.answered',
+    summary: `You answered ${q.asked_by}'s question.`,
+    item_id: item.id,
+    project_key: item.project_key,
+    data: { question_id: q.id, run_id: q.run_id },
+    objects: [{ kind: 'question', id: q.id }],
+    inverse: undoable,
+  });
+  if (approving && input.grant) {
+    confirmGrant(w, {
+      ...input.grant,
+      source_event_seq: answerSeq,
+      source_version: 1,
+      source_ref: q.id,
+      source_kind: 'answer',
+    });
+  }
+  const scopeDecision = questionForm?.scope_decision;
+  if (scopeDecision)
+    onScopeAnswer(
+      w,
+      deps,
+      item.id,
+      q.id,
+      scopeDecision.ticket_id,
+      choice?.option ?? null,
+      choice?.note ?? null,
+      answerSeq,
+    );
+  answerIn(w, deps, w.require('questions', q.id) as StoredQuestion);
+  // Decision 58: "Approve with these gaps" on Docket's question approves them.
+  onGapsAnswer(w, deps, item.id, parseQuestionForm(q.form), choice);
+  if (item.type === 'Epic' && deps.config.engineWrites.includes('build'))
+    openPendingScopeQuestion(w, item.id);
+  return {
+    kind: 'first',
+    question: w.require('questions', q.id) as StoredQuestion,
+    inverse: undoable,
+  };
 }
 
 /** Take the saved answer back, with its decision and its place in a relay, while that is possible. */
