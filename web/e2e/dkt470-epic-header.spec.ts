@@ -469,6 +469,7 @@ test('a two-line question, document links and a waiting epic fit the header in b
       action: { label: 'Answer', href: '/items/STR-6', primary: true },
       owner_rows: [],
       counts: { later: 0, problems: 0, waiting_epics: 1 },
+      entries: { later: [], problems: [], waiting_epics: [{ target: record.target, title: 'Harbor permit' }] },
     };
     await route.fulfill({ response, json: body });
   });
