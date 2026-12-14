@@ -1,5 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { listHeadline } from '../../src/domain/epic-headline-read.js';
+import { SYSTEM_ACTOR } from '../../src/domain/write.js';
 import { addProject, declareNone, forceStatus, startDomain, type Domain } from '../us1-helpers.js';
 
 let d: Domain | undefined;
@@ -36,6 +37,22 @@ function canceledChild(parent: string, project: string, title: string): void {
   forceStatus(d!, id, 'canceled');
 }
 
+function readyChild(parent: string, project: string, title: string): void {
+  const id = d!.write(d!.agent('codex', { label: 'fixture-producer' }), (w, s) =>
+    s.items.create(w, {
+      project,
+      type: 'Task',
+      title,
+      priority: 2,
+      status: 'planning',
+      epic: parent,
+      acceptance: ['The fixture is complete'],
+    }),
+  ).id;
+  declareNone(d!, id);
+  forceStatus(d!, id, 'ready');
+}
+
 function blocks(from: string, to: string): void {
   const now = d!.clock.now().toISOString();
   d!.sql
@@ -54,6 +71,104 @@ function work(project: string) {
     quick: 'active',
   });
 }
+
+function stalledFixture(name: string) {
+  d = startDomain();
+  const upstream = epic('DOC', `${name} upstream`);
+  const waiting = epic('RCP', `${name} waiting`);
+  const local = epic('RCP', `${name} local holder`);
+  const localWaiting = epic('RCP', `${name} local waiting`);
+  for (const id of [upstream, local]) {
+    forceStatus(d, id, 'planning');
+    const version = d.row<{ version: number }>(
+      'SELECT version FROM items WHERE id = ?',
+      id,
+    ).version;
+    d.write(
+      {
+        kind: 'owner',
+        client: null,
+        label: null,
+        session_id: null,
+        run_id: null,
+        via: { via: 'browser' },
+      },
+      (w, s) => s.epicPlanning.request(w, { id, expected_version: version }),
+    );
+  }
+  forceStatus(d, upstream, 'progress');
+  forceStatus(d, local, 'progress');
+  d.sql
+    .prepare('UPDATE items SET producer = ? WHERE id IN (?, ?)')
+    .run('fixture-producer', upstream, local);
+  readyChild(upstream, 'DOC', `${name} upstream task`);
+  readyChild(local, 'RCP', `${name} local task`);
+  blocks(upstream, waiting);
+  blocks(local, localWaiting);
+  return { upstream, waiting, local };
+}
+
+it.each([
+  ['project first', true, 'Harbor sequence'],
+  ['all first', false, 'Garden sequence'],
+] as const)(
+  'keeps every stalled epic after a scoped and all-project Work read, %s',
+  (_, projectFirst, name) => {
+    const { upstream, waiting, local } = stalledFixture(name);
+    if (projectFirst) work('RCP');
+    else work('all');
+    const scoped = work('RCP');
+    const global = work('all');
+    const needs = d!.services.views.needsYou(d!.read(), { scope: 'all' });
+    const stalledIds = new Set(
+      needs.handled_by_others
+        ?.filter((problem) => problem.kind === 'stalled_chain')
+        .map((problem) => problem.item_id),
+    );
+    expect(stalledIds).toContain(upstream);
+    expect(stalledIds).toContain(local);
+    expect(scoped.epics.find((row) => row.id === waiting)?.headline).toEqual(
+      listHeadline(d!.services.views.itemDetail(d!.read(), { id: waiting }).headline!),
+    );
+    expect(global.epics.find((row) => row.id === upstream)?.headline).toEqual(
+      listHeadline(d!.services.views.itemDetail(d!.read(), { id: upstream }).headline!),
+    );
+  },
+);
+
+it('refreshes a cross-project sentence after an upstream note and claim', () => {
+  const { upstream, waiting } = stalledFixture('River sequence');
+  const sentence = () => work('RCP').epics.find((row) => row.id === waiting)?.headline?.text;
+  const initial = sentence();
+  expect(initial).toBeTruthy();
+  const now = d!.clock.now().toISOString();
+  d!.sql
+    .prepare(
+      'INSERT INTO questions (id,item_id,text,asked_by,created_at,updated_at) VALUES (?,?,?,?,?,?)',
+    )
+    .run('q_river_upstream', upstream, 'Choose the route', 'fixture-producer', now, now);
+  d!.write(SYSTEM_ACTOR, (w) =>
+    w.event({
+      type: 'note.added',
+      item_id: upstream,
+      project_key: 'DOC',
+      summary: 'Upstream note',
+    }),
+  );
+  const afterNote = sentence();
+  expect(afterNote).toBeTruthy();
+  expect(afterNote).not.toBe(initial);
+  d!.sql.prepare('UPDATE questions SET withdrawn_at = ? WHERE id = ?').run(now, 'q_river_upstream');
+  d!.write(d!.agent('codex', { label: 'fixture-producer' }), (w, s) =>
+    s.runs.claim(w, { id: upstream, agent_label: '' }),
+  );
+  const afterClaim = sentence();
+  expect(afterClaim).toBeTruthy();
+  expect(afterClaim).not.toBe(afterNote);
+  expect(work('RCP').epics.find((row) => row.id === waiting)?.headline).toEqual(
+    listHeadline(d!.services.views.itemDetail(d!.read(), { id: waiting }).headline!),
+  );
+});
 
 it.each([
   ['first', 'Decide the archive plan'],

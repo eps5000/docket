@@ -90,7 +90,10 @@ it('reads a set of epics with a query count independent of the epic count', () =
   const largeRoadmap = roadmap(12);
   expect(smallRoadmap.response.ranked.rows).toHaveLength(2);
   expect(largeRoadmap.response.ranked.rows).toHaveLength(12);
-  expect(largeRoadmap.queries).toBe(smallRoadmap.queries);
+  // A short page can reach an upstream epic whose workflow state is not on
+  // that page. The longer page already has its state; its query count must
+  // still not grow with the number of epics.
+  expect(largeRoadmap.queries).toBeLessThanOrEqual(smallRoadmap.queries);
   expect(largeRoadmap.response.ranked.rows.every((row) => !!row.headline)).toBe(true);
 
   const selectorSpy = vi.spyOn(d.sql, 'prepare');

@@ -79,7 +79,10 @@ export interface HeadlineReadOptions {
   pauses?: ReadonlyMap<string, ProjectPause>;
   existing?: ReadonlyMap<string, ExistingHeadlineFacts>;
   /** The views closure owns problemSet; call it once over all missing epic rows. */
-  problemsForMissing?: (scope: Scoped) => readonly Problem[];
+  problemsForMissing?: (
+    scope: Scoped,
+    knownStates: Map<string, WorkflowState>,
+  ) => readonly Problem[];
 }
 
 export interface HeadlineFact {
@@ -197,8 +200,14 @@ export function readHeadlineFacts(
     ids.length && ids.every((id) => options.existing?.has(id))
       ? options.existing?.get(ids[0]!)?.problems
       : undefined;
+  const knownProblemStates = new Map(
+    ids.flatMap((id) => {
+      const state = options.existing?.get(id)?.workflowState;
+      return state ? [[id, state] as const] : [];
+    }),
+  );
   const missingProblems = rollupRows.length
-    ? (existingProblems ?? options.problemsForMissing?.(scope) ?? [])
+    ? (existingProblems ?? options.problemsForMissing?.(scope, knownProblemStates) ?? [])
     : [];
   const rollups = rollupRows.length
     ? epicRollups(scope, options.config, missingProblems)
@@ -253,16 +262,18 @@ export function readHeadlineFacts(
   const canHoldAnotherEpic = new Set(
     edges.filter((edge) => !edge.cleared).map((edge) => edge.from),
   );
-  const stalled = stalledEpics(
-    db,
-    options.config,
-    now,
-    ids.filter(
-      (id) => canHoldAnotherEpic.has(id) && options.existing?.get(id)?.stalled === undefined,
-    ),
-    edges,
-    states,
+  const missingStalledIds = ids.filter(
+    (id) => canHoldAnotherEpic.has(id) && options.existing?.get(id)?.stalled === undefined,
   );
+  const stalled = options.problemsForMissing
+    ? new Map(
+        missingProblems
+          .filter((problem) => problem.kind === 'stalled_chain' && problem.item_id)
+          .map((problem) => [problem.item_id!, problem.reason]),
+      )
+    : missingStalledIds.length
+      ? stalledEpics(db, options.config, now, missingStalledIds, edges, states)
+      : new Map<string, string>();
   const packetIds = ids.flatMap((id) => [
     id,
     ...(options.existing?.get(id)?.packetByItem

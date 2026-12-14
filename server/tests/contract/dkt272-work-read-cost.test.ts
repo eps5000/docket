@@ -405,10 +405,19 @@ describe('DKT-272 Work projection budget', () => {
       // and 11 planning epics that hold others with no live run or owner ask
       // (519 statements for stalled-chain evaluation). Closed epics add none.
       // The old projected page uses 223 of its 230-statement allowance.
-      expect(workflowPages.map((page) => page.ids)).toEqual([65, 2, 11]);
-      expect(workflowPages[0]!.statements).toBeLessThanOrEqual(230);
-      expect(workflowPages[1]!.statements).toBeLessThanOrEqual(90);
-      expect(workflowPages[2]!.statements).toBeLessThanOrEqual(519);
+      // Work now asks for the stalled set before building its ticket page.
+      // A prior read can warm that set, so the 11-epic page is optional here.
+      expect(workflowPages.filter((page) => page.ids !== 11).map((page) => page.ids)).toEqual([
+        65, 2,
+      ]);
+      expect(workflowPages.filter((page) => page.ids === 11)).toHaveLength(
+        workflowPages.length - 2,
+      );
+      expect(workflowPages.length).toBeLessThanOrEqual(3);
+      expect(workflowPages.find((page) => page.ids === 65)?.statements).toBeLessThanOrEqual(230);
+      expect(workflowPages.find((page) => page.ids === 2)?.statements).toBeLessThanOrEqual(90);
+      if (workflowPages.some((page) => page.ids === 11))
+        expect(workflowPages.find((page) => page.ids === 11)?.statements).toBeLessThanOrEqual(519);
       expect(statements).toBeLessThanOrEqual(230 + 90 + 519);
       expect(plans.filter((detail) => /\bSCAN (?:items|events)\b/i.test(detail))).toEqual([]);
       expect(plans.some((detail) => detail.includes('artifacts_reported_pr'))).toBe(true);
