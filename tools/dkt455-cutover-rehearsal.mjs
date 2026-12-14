@@ -278,10 +278,11 @@ async function main() {
   )
     throw new Error('arguments');
   const file = realpathSync(path);
+  const { databaseFile } = await import(new URL('../server/dist/config.js', import.meta.url));
   if (
     !statSync(file).isFile() ||
     !file.startsWith('/data/') ||
-    !['docket.db', 'tasklite.db'].includes(file.split('/').at(-1))
+    realpathSync(databaseFile(dirname(file)).path) !== file
   )
     throw new Error('copy_location');
   const { createRuntime } = await import(new URL('../server/dist/runtime.js', import.meta.url));
