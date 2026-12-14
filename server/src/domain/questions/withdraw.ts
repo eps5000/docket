@@ -13,8 +13,6 @@ export interface Withdrawal {
   /** The name for the history; `Docket` when nobody asked for it. */
   by: string;
   reason: string;
-  /** Docket withdraws it by itself, so its run may wait for something else. */
-  automatic: boolean;
   /** The form to keep, when the withdrawal changes it. */
   form?: string | null;
   /** The one line of the event, and what its data says besides the question, `by` and `reason`. */
@@ -24,7 +22,7 @@ export interface Withdrawal {
 
 /** Store it, end its discussion and let its run go on, in one event that Undo takes back whole. */
 export function withdrawQuestion(w: WriteContext, q: StoredQuestion, how: Withdrawal): void {
-  const { by, reason, automatic, form, summary, data } = how;
+  const { by, reason, form, summary, data } = how;
   const inverse = [
     w.update('questions', q.id, {
       withdrawn_at: w.now,
@@ -33,10 +31,10 @@ export function withdrawQuestion(w: WriteContext, q: StoredQuestion, how: Withdr
       form,
     }),
     ...end(w, { kind: 'question', id: q.id }, { kind: 'withdrawn', reason }),
-    ...withdrawn(w, q, automatic),
+    ...withdrawn(w, q),
   ];
-  // Docket's own names the run only when it changed, as the run had no part in it.
-  const run = automatic ? inverse.some((op) => op.table === 'runs') : q.run_id !== null;
+  // The event is about the run too when its data names it or the run goes on.
+  const run = !!data?.run_id || inverse.some((op) => op.table === 'runs');
   const objects: ObjectRef[] = [{ kind: 'question', id: q.id }];
   if (run && q.run_id) objects.push({ kind: 'run', id: q.run_id });
   w.event({

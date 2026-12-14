@@ -20,7 +20,6 @@ export function withdrawClosedQuestions(w: WriteContext, itemId?: string): strin
     withdrawQuestion(w, row, {
       by: 'Docket',
       reason,
-      automatic: true,
       summary: `Docket withdrew a question on ${row.item_id}: ${reason}`,
     });
   }

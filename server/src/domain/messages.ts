@@ -433,7 +433,6 @@ export function createMessagesService(deps: ServiceDeps): MessagesService {
       withdrawQuestion(w, q, {
         by: who,
         reason,
-        automatic: false,
         form: scopeWithdrawalForm(w, q.form),
         summary: closingAnswered
           ? `${who} marked an answered question moot: ${quote(q.text, 200)} Reason: ${reason}`

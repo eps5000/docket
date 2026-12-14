@@ -157,7 +157,6 @@ function withdrawOpenScopeQuestion(
   withdrawQuestion(w, open, {
     by: 'Docket',
     reason,
-    automatic: true,
     form: scopeWithdrawalForm(w, open.form),
     summary: `Docket withdrew the stale scope question for ${scope.ticket_id}: ${reason}`,
     data: { ticket_id: scope.ticket_id },
