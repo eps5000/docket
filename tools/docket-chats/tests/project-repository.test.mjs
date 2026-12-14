@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { promisify } from 'node:util';
 import {
   chmod,
@@ -470,7 +471,13 @@ test('a removed chat folder moves to one new path without forcing old registrati
 test('failed checkouts leave no vacant name used after 21 attempts and a runner restart', async (t) => {
   const h = await harness(t);
   const chatsFolder = join(h.home, 'failed-add-chats');
-  const turn = { project_key: 'GF', project_name: 'Gameflow', scope: 'advisor', repository: h.gameRepo.bare, main_branch: 'main' };
+  const turn = {
+    project_key: 'GF',
+    project_name: 'Gameflow',
+    scope: 'advisor',
+    repository: h.gameRepo.bare,
+    main_branch: 'main',
+  };
   const failing = createWorktree({
     repository: h.docketRepo.checkout,
     chatsFolder,
@@ -486,6 +493,29 @@ test('failed checkouts leave no vacant name used after 21 attempts and a runner 
   const folder = await restarted(turn);
   assert.equal(folder.cwd, join(chatsFolder, 'GF-advisor'));
   assert.equal(await readFile(join(folder.cwd, 'project.txt'), 'utf8'), 'gameflow');
+});
+
+test('a crash marker without its folder does not consume the path', async (t) => {
+  const h = await harness(t);
+  const chatsFolder = join(h.home, 'orphan-marker-chats');
+  const repoRoot = join(chatsFolder, '.repositories');
+  await mkdir(repoRoot, { recursive: true });
+  const target = join(chatsFolder, 'GF-advisor');
+  const marker = join(
+    repoRoot,
+    `.creating-${createHash('sha256').update(resolve(target)).digest('hex')}`,
+  );
+  await writeFile(marker, '');
+  const ensure = createWorktree({ repository: h.gameRepo.checkout, chatsFolder });
+  const folder = await ensure({
+    project_key: 'GF',
+    project_name: 'Gameflow',
+    scope: 'advisor',
+    repository: h.gameRepo.bare,
+    main_branch: 'main',
+  });
+  assert.equal(folder.cwd, target);
+  await assert.rejects(readFile(marker));
 });
 
 test('a renamed agent worktree keeps its own commit and the chat starts elsewhere', async (t) => {
@@ -983,11 +1013,17 @@ test('a recreated chat folder at the same path starts from seed instead of resum
   const common = (await git(folder, 'rev-parse', '--git-common-dir')).stdout.trim();
   await h.restart();
   await git(resolve(folder, common, '..'), 'worktree', 'remove', folder);
-  h.turn('gameflow', 'advisor', 'advisor', { agent_session_id: 'fake-session', session_agent: 'fixture' });
+  h.turn('gameflow', 'advisor', 'advisor', {
+    agent_session_id: 'fake-session',
+    session_agent: 'fixture',
+  });
   await h.runner.runOnce();
   assert.equal((await h.agentEvents()).filter((event) => event.event === 'resume').length, 0);
   assert.equal(h.seeds.length, 2);
-  assert.equal((await h.agentEvents()).filter((event) => event.event === 'prompt').at(-1).cwd, folder);
+  assert.equal(
+    (await h.agentEvents()).filter((event) => event.event === 'prompt').at(-1).cwd,
+    folder,
+  );
 });
 
 test('setup cap stops lease renewal and refuses to start an agent', async (t) => {

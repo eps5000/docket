@@ -259,7 +259,7 @@ export function createWorktree({
             if (!info || info.isSymbolicLink() || Date.now() - info.mtimeMs < 86_400_000) continue;
             await rm(path, { recursive: true, force: true }).catch(() => {});
           }
-        })();
+        })().catch(() => {});
         await cleanupPromise;
         const primary = join(root, name);
         const incompleteMarker = (path) =>
@@ -398,10 +398,14 @@ export function createWorktree({
           );
           const unavailable = async (path) => {
             const canonical = join(await realpath(dirname(path)), basename(path));
+            const marker = incompleteMarker(path);
+            const marked = await fileExists(marker);
+            const folderExists = marked && (await exists(path));
+            if (marked && !folderExists) await rm(marker, { force: true }).catch(() => {});
             return (
               registered.has(resolve(path).toLowerCase()) ||
               registered.has(resolve(canonical).toLowerCase()) ||
-              (await fileExists(incompleteMarker(path)))
+              folderExists
             );
           };
           if (await unavailable(target)) {
@@ -470,6 +474,8 @@ export function createWorktree({
             targetInfo = created.details;
             await rm(incompleteMarker(target));
           } catch {
+            if (!(await exists(target)))
+              await rm(incompleteMarker(target), { force: true }).catch(() => {});
             throw new RepositoryError(
               `${project}'s chat folder could not be opened. Check its permissions and free space on this PC, and its main branch in Settings, then try again.`,
             );
@@ -529,6 +535,7 @@ export function createWorktree({
           );
         return {
           cwd: target,
+          created: !hadTarget,
           migrated: migrated || target !== primary,
           notice: (migrated || movedNotice) && !hadTarget,
           noticeKind: movedNotice ? 'moved' : migrated && !hadTarget ? 'wrong' : null,

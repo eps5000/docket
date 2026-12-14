@@ -528,6 +528,7 @@ export function createRunner(options) {
         let sessionModes = entry.modes || savedSession?.modes || null;
         let normalModeId = entry.normalModeId || savedSession?.normalModeId || null;
         const previous =
+          !folder.created &&
           turn.agent_session_id &&
           turn.session_agent === agentName &&
           savedSession?.id === turn.agent_session_id &&
