@@ -1283,7 +1283,10 @@ export const questions = sqliteTable(
     read_by_agent_at: text('read_by_agent_at'),
     /** Decision 47: the question contract as JSON. Null on questions asked before it. */
     form: text('form'),
-    /** Decision 47: the option the owner picked, as JSON. Null for a free-text answer. */
+    /**
+     * Decision 47: the option the owner picked, as JSON. Null for a free-text
+     * answer. `{"none":true}` is the owner's built-in "None of these" (DKT-651).
+     */
     answer_choice: text('answer_choice'),
     /** T6: cause of an owner question raised during Build. */
     mid_epic_cause: text('mid_epic_cause', { enum: ['planning_gap', 'execution_miss'] }),

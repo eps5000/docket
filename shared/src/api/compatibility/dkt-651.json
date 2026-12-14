@@ -1,0 +1,5 @@
+{
+  "version": 1,
+  "compatible_reason": "DKT-651 changes only comments in questions.ts: a saved \"None of these\" is `none: true` with no `choice`, which the existing nullable field already allows. No schema, request or reply shape changes, and the routes that use it answer \"not available\" while several questions are switched off.",
+  "sources": ["questions.ts"]
+}

@@ -9,6 +9,7 @@ import {
   type QuestionChoice,
   type QuestionForm,
 } from '@docket/shared';
+import { z } from 'zod';
 
 function parseJson(raw: string | null | undefined): unknown {
   if (!raw) return null;
@@ -31,6 +32,22 @@ export function parseQuestionForm(raw: string | null | undefined): QuestionForm 
   return parsed.success ? parsed.data : null;
 }
 
+/**
+ * The owner's built-in "None of these" (DKT-651), as `answer_choice` stores it.
+ * It has no `option`, so it is never one of the agent's options, whatever their
+ * names: `parseQuestionChoice` reads it as no choice, and nothing that looks
+ * for a picked option finds one.
+ */
+const noneAnswerSchema = z.strictObject({ none: z.literal(true) });
+export type NoneAnswer = z.infer<typeof noneAnswerSchema>;
+export const isNoneAnswer = (raw: string | null | undefined): boolean =>
+  noneAnswerSchema.safeParse(parseJson(raw)).success;
+
+/** What every reader sees for it. A picked option always starts with "Chose:". */
+export const formatNone = (note: string | undefined): string =>
+  `None of the offered options was chosen.${note ? ` Note: ${note}` : ''}`;
+
+/** The option the owner picked; null for a free text and for "None of these". */
 export function parseQuestionChoice(raw: string | null | undefined): QuestionChoice | null {
   const parsed = questionChoiceSchema.safeParse(parseJson(raw));
   return parsed.success ? parsed.data : null;
