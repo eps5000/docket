@@ -277,7 +277,11 @@ test('every provider answer is done, refused or unclear, and any doubt is unclea
       const row = ANSWERS[next++];
       await t.test(`${row.command}: ${row.does}`, async (t) => {
         const config = { ...row.config };
-        if (row.missing) config[row.command] = [join(tmpdir(), 'no-such-provider-cli'), '{name}'];
+        if (row.missing)
+          config[row.command] = [
+            join(tmpdir(), 'no-such-provider-cli'),
+            ...(row.command === 'list' ? [] : ['{name}']),
+          ];
         const { boxes, log, lines, dir } = await provider(t, row.plan, config);
         const control = new AbortController();
         const name = row.name ?? NAME;
@@ -469,6 +473,7 @@ test('a config that cannot work is an error before any call', () => {
     [{ create: undefined }, /create/],
     [{ list: [] }, /list/],
     [{ list: 'cli list' }, /list/],
+    [{ list: ['cli', 'list', '{name}'] }, /every box/],
     [{ reach: ['cli', 'reach'] }, /reach.*name/],
     [{ delete: ['cli', 'delete', '--all'] }, /delete.*name/],
     [{ stop: ['cli', 'stop', '--all'] }, /stop.*name/],

@@ -1,5 +1,5 @@
 import { execFile, spawn } from 'node:child_process';
-import { promisify } from 'node:util';
+import { promisify, stripVTControlCharacters } from 'node:util';
 import { validateAgentCommand } from '../config.mjs';
 import { maskText } from './box-record.mjs';
 
@@ -25,25 +25,31 @@ const BOX_NAME = /^[a-z0-9][a-z0-9-]{0,62}$/;
 // What a provider's CLI prints before an empty JSON list. Exact text, for that provider only.
 const NO_BOXES = new Map([['namespace', 'No devbox available yet. Try running `devbox create`.']]);
 
-// A failure is refused only when its text shows that the provider said no. DOUBT wins over all.
+// A failure is refused only for one of these clear provider texts; every other text is unclear.
+// DOUBT wins over all: the call may have been cut short, or the box may exist already.
 const DOUBT =
-  /time[ds]?[ -]?out|deadline|time limit|rate.?limit|too many requests|connection|\bconnect|\bdial\b|network|unavailable|reset by peer|\bEOF\b|\bHCS_E_|\bE(?:CONN|TIMEDOUT|HOST|NOTFOUND|AI_AGAIN|PIPE)|cancell?ed|internal (?:server )?error|\bcreated\b/i;
+  /time[ds]?[ -]?out|deadline|time limit|rate.?limit|too many requests|message larger|\bconnect|network|\bdial\b|unavailable|reset by peer|\bEOF\b|\bHCS_E_|\bE(?:CONN|TIMEDOUT|HOST|NOTFOUND|AI_AGAIN|PIPE)|cancell?ed|internal (?:server )?error|\bcreated\b|\bwait|\bread(?:y|iness)\b|\bssh|\bset[ -]?up\b|\bstart|\bboot/i;
 const REFUSALS = [
   [
     'capacity',
-    /\blimit (?:(?:is|was|has been) )?(?:reached|exceeded)\b|\bquota\b.{0,40}\b(?:reached|exceeded|full)\b|\b(?:exceed\w*|over|reached)\b.{0,40}\bquota\b|\b(?:no|out of|insufficient|not enough|at) (?:\w+ )?capacity\b/i,
+    [
+      /\bResourceExhausted\b/,
+      /\b(?:devbox|box|instance|quota) limit (?:(?:is|was|has been) )?reached\b/i,
+    ],
   ],
-  [
-    'not_signed_in',
-    /\bnot (?:logged|signed) in\b|\bunauthenticated\b|\bunauthorized\b|\bpermission ?denied\b/i,
-  ],
+  ['not_signed_in', [/\b(?:Unauthenticated|PermissionDenied)\b/, /\bnot (?:logged|signed) in\b/i]],
   [
     'name_or_argument',
-    /\balready ?exists\b|\bname\b.{0,100}\b(?:taken|in use)\b|\bname must\b|\binvalid ?argument\b|\binvalid (?:name|size|image|argument|flag|option|value)\b|\bunknown (?:\w+ )?(?:flag|option|command)\b/i,
+    // Our box name is taken out of the text first, so only its own quotes can stand in between.
+    [
+      /\b(?:AlreadyExists|InvalidArgument)\b/,
+      /\bname\s*["'`]*\s*already exists\b/i,
+      /\bname must\b/i,
+    ],
   ],
 ];
-// A sibling of the list that says there is more than the list shows.
-const NOT_WHOLE = /next|cursor|more|truncat|partial|incomplete|error|warning/i;
+// What a whole listing doesn't say on stderr, besides DOUBT.
+const NOT_WHOLE = /partial|incomplete|could ?n[o']t|failed|error/i;
 
 /** The same name as the server gives the dispatch (boxName in dispatches.ts). */
 export function boxName(dispatchId) {
@@ -72,6 +78,8 @@ function validateCommands(config) {
     // Without the name, a stop or delete could reach every box of the account.
     if (!['list', 'setup'].includes(kind) && !command.some((part) => part.includes('{name}')))
       throw new Error(`Box ${kind} command needs the {name} placeholder`);
+    if (kind === 'list' && command.some((part) => part.includes('{name}')))
+      throw new Error('Box list command must list every box, not one {name}');
   }
   if (config.stop_keeps_files !== undefined && typeof config.stop_keeps_files !== 'boolean')
     throw new Error('Box stop_keeps_files must be true or false');
@@ -220,13 +228,12 @@ function run(argv, { limitMs, signal, drainMs }) {
   });
 }
 
-/** The names of a whole listing, or null. The list is the JSON array itself or the only one in an object. */
+/** The names of a whole listing, or null. It is a JSON array, or an object with nothing but one. */
 function listedNames(bytes, provider) {
-  let text;
   let value;
   const sentence = NO_BOXES.get(provider);
   try {
-    text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
     const said = sentence !== undefined && text.startsWith(sentence);
     value = JSON.parse(said ? text.slice(sentence.length) : text);
     if (said && !(Array.isArray(value) && value.length === 0)) return null;
@@ -234,16 +241,16 @@ function listedNames(bytes, provider) {
     return null;
   }
   if (value && typeof value === 'object' && !Array.isArray(value)) {
-    const lists = Object.values(value).filter(Array.isArray);
-    if (lists.length !== 1) return null;
-    if (Object.entries(value).some(([key, one]) => one && one !== lists[0] && NOT_WHOLE.test(key)))
-      return null;
-    value = lists[0];
+    const fields = Object.values(value);
+    if (fields.length !== 1) return null;
+    value = fields[0];
   }
   if (!Array.isArray(value)) return null;
   const names = value.map((entry) => (typeof entry === 'string' ? entry : entry?.name));
   return names.every((name) => typeof name === 'string' && name) ? names : null;
 }
+
+const plain = (bytes) => stripVTControlCharacters(String(bytes ?? ''));
 
 function answerOf(kind, name, provider, call) {
   const unclear = (why) => ({ result: 'unclear', why });
@@ -252,12 +259,17 @@ function answerOf(kind, name, provider, call) {
   if (call.cut && (kind === 'list' || call.code !== 0)) return unclear('output_cut');
   if (kind === 'list') {
     if (call.code !== 0) return unclear('failed');
+    const said = plain(call.stderr);
+    if (DOUBT.test(said) || NOT_WHOLE.test(said)) return unclear('not_whole');
     const names = listedNames(call.stdout, provider);
-    return names ? { result: 'done', present: names.includes(name), names } : unclear('not_a_list');
+    if (!names) return unclear('not_a_list');
+    return { result: 'done', ...(name && { present: names.includes(name) }), names };
   }
   if (call.code === 0) return { result: 'done' };
-  const text = `${call.stderr}\n${call.stdout}`.replaceAll(name, '');
-  const why = !DOUBT.test(text) && REFUSALS.find(([, pattern]) => pattern.test(text))?.[0];
+  const text = plain(`${call.stderr}\n${call.stdout}`).replaceAll(name, '');
+  const why =
+    !DOUBT.test(text) &&
+    REFUSALS.find(([, patterns]) => patterns.some((pattern) => pattern.test(text)))?.[0];
   if (!why) return unclear('failed');
   return { result: 'refused', why, ...(kind === 'create' && { capacity: why === 'capacity' }) };
 }
@@ -266,16 +278,34 @@ function answerOf(kind, name, provider, call) {
  * create, reach, setup, list, stop and delete for one machine's config. Each takes the box name and
  * { limitMs, signal }, and answers { result: done | refused | unclear, why?, ...facts of the core }.
  * A call that its limit or signal ends is unclear, and its whole process tree ends with it.
+ * list without a name answers `names` alone.
+ *
+ * Every answer that isn't done logs the provider's text. The default mask knows the usual secret
+ * shapes only: the caller must pass one that also knows the secrets saved in the box store.
  */
 export function createBoxCommands(
   config,
   { log = () => {}, mask = maskText, drainMs = 2000 } = {},
 ) {
   const commands = validateCommands(config);
+  const report = async (kind, { result, why }, { stderr, stdout }) => {
+    try {
+      const text = mask(
+        [stderr, stdout]
+          .filter((part) => part?.length)
+          .map(plain)
+          .join(' '),
+      );
+      await log(`Box ${kind} ${result} (${why}): ${JSON.stringify(text.slice(0, 300))}`);
+    } catch {
+      // A log that fails never changes the answer.
+    }
+  };
   const call = async (kind, name, { limitMs = BOX_LIMITS[kind], signal } = {}) => {
     if (!Number.isFinite(limitMs) || limitMs <= 0 || limitMs >= 2 ** 31)
       throw new TypeError('Invalid box time limit');
-    if (typeof name !== 'string' || !BOX_NAME.test(name))
+    const everyBox = kind === 'list' && name === undefined;
+    if (!everyBox && (typeof name !== 'string' || !BOX_NAME.test(name)))
       return { result: 'refused', why: 'name_or_argument' };
     if (kind === 'stop' && !(commands.stop && commands.stop_keeps_files === true))
       return { result: 'refused', why: 'not_marked' };
@@ -283,10 +313,7 @@ export function createBoxCommands(
     const argv = commands[kind].map((part) => part.replaceAll('{name}', name));
     const ran = await run(argv, { limitMs, signal, drainMs });
     const answer = answerOf(kind, name, commands.provider, ran);
-    if (answer.result === 'unclear') {
-      const text = [ran.stderr, ran.stdout].filter((part) => part?.length).join(' ');
-      log(`Box ${kind} unclear (${answer.why}): ${JSON.stringify(mask(text).slice(0, 300))}`);
-    }
+    if (answer.result !== 'done') void report(kind, answer, ran);
     return answer;
   };
   return Object.fromEntries(

@@ -423,6 +423,7 @@ export async function openBoxStore(
   const records = new Map();
   const aside = new Set();
   const reported = new Map();
+  const known = new Map(); // Which box a put-aside file was, when its text could still say it.
   const secrets = [...knownSecrets];
   let started = false;
   let closed = false;
@@ -442,6 +443,7 @@ export async function openBoxStore(
     ...(record && { dispatchId: record.dispatchId, boxName: record.boxName }),
   });
   const reportProblem = (file, reason, record) => {
+    if (record) known.set(file, record);
     const problem = problemFor(file, reason, record);
     if (reported.get(file) !== reason) {
       reported.set(file, reason);
@@ -642,7 +644,10 @@ export async function openBoxStore(
         return structuredClone(record);
       });
     },
-    /** Takes put-aside boxes back, all of them or only the one of this dispatch. Stop its calls first. */
+    /**
+     * Takes put-aside boxes back, all of them or only the one of this dispatch. Stop its calls first.
+     * Reason `removed` in the answer: the file is gone and the store no longer knows this box.
+     */
     retry(now, dispatchId) {
       return serial(async () => {
         ensureOpen();
@@ -671,6 +676,7 @@ export async function openBoxStore(
               if (folderThere) {
                 aside.delete(file);
                 reported.delete(file);
+                problems.push(problemFor(file, 'removed', known.get(file)));
               } else problems.push(reportProblem(file, 'unreadable'));
               continue;
             }
