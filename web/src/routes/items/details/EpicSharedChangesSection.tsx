@@ -13,7 +13,7 @@ export function EpicSharedChangesSection({ data }: { data: ItemDetailResponse })
       {rollup.parts.length > 0 ? (
         <ul>
           {rollup.parts.map((part) => (
-            <li key={part.part}>
+            <li className="md" key={part.part}>
               <span className="mono">{part.part}</span> ·{' '}
               {part.tickets.map((id, index) => (
                 <span key={id}>

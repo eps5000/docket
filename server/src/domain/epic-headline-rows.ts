@@ -114,7 +114,9 @@ export function buildEpicHeadlineRows(facts: EpicHeadlineRowFacts): EpicHeadline
           problem.item_id === row.item_id && problem.reason === row.text && !problem.acknowledged,
       ),
   );
-  const waitingEpics = [...new Set(facts.waitingEpics)].sort();
+  const waitingEpics = [
+    ...new Set(facts.waitingEpics.filter((id) => !id.startsWith('no-epic:'))),
+  ].sort();
   const owner_rows = nowGroups.map(({ source, tickets }) =>
     ownerRow(source, tickets.size, facts.packetByItem?.get(source.item_id)),
   );
@@ -146,8 +148,8 @@ export function epicHeadlineRows(
   index: BlockIndex,
   packetByItem?: ReadonlyMap<string, PacketSummary>,
 ): Pick<EpicHeadline, 'owner_rows' | 'counts'> {
-  const waitingEpics = epicEdges(context.db, { epic: epicId }, { index })
-    .filter((edge) => edge.from === epicId && !edge.cleared)
+  const waitingEpics = epicEdges(context.db, { epic: epicId }, { index, includeMixed: true })
+    .filter((edge) => edge.from === epicId && !edge.to.startsWith('no-epic:') && !edge.cleared)
     .map((edge) => edge.to);
   const urgencyByItem = new Map(
     rollup.rows.map((row) => [row.item_id, index.unblocks(row.item_id).length]),

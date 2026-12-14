@@ -94,6 +94,9 @@ export function storedGaps(raw: unknown): StoredGaps | null {
 export const openGaps = (s: StoredGaps | null): StoredGap[] =>
   s ? s.gaps.filter((g) => !g.settled) : [];
 
+/** An open point is an owner task only while the owner can approve it. */
+export const canApproveOpenGaps = (status: Status): boolean => status === 'planning';
+
 /** What `get_item`, `get_context` and the item page show; undefined when it names none. */
 export function knownGapsView(raw: unknown): KnownGaps | undefined {
   const s = storedGaps(raw);
@@ -422,7 +425,7 @@ export function approveGaps(
       details: { known_gaps: [] },
     });
   }
-  if (item.status !== 'planning') {
+  if (!canApproveOpenGaps(item.status)) {
     throw new ToolError(
       'validation',
       `${item.id} is ${item.status}; known gaps are approved when a Planning ticket moves to Ready.`,

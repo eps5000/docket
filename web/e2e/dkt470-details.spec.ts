@@ -7,13 +7,31 @@ for (const tab of ['details', 'release'] as const) {
     ownerPage: page,
   }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
+    if (tab === 'details') {
+      await page.route('**/api/items/RCP-1', async (route) => {
+        const response = await route.fetch();
+        const body = await response.json();
+        body.epic_shared_changes = {
+          parts: [{ part: 'file:web/src/recipe.tsx', tickets: ['RCP-14'] }],
+          undeclared: { count: 0, tickets: [] },
+        };
+        await route.fulfill({ response, json: body });
+      });
+    }
     await page.goto(`/items/RCP-1?tab=${tab}`);
     await expect(page.locator('[data-section="epic-header"]')).toContainText('RCP-1');
-    if (tab === 'details')
+    if (tab === 'details') {
       await expect(page.locator('[data-section="status-details"]')).toBeVisible();
-    else await expect(page.locator('[data-section="release-tab"]')).toBeVisible();
+      await expect(page.locator('[data-section="epic-shared-changes"]')).toContainText('RCP-14');
+    } else await expect(page.locator('[data-section="release-tab"]')).toBeVisible();
     for (const theme of ['light', 'dark'] as const) {
       await setTheme(page, theme);
+      if (tab === 'details')
+        await expect(
+          page
+            .locator('[data-section="epic-shared-changes"]')
+            .getByRole('link', { name: 'RCP-14' }),
+        ).toHaveCSS('text-decoration-line', 'underline');
       const overflow = await page.evaluate(
         () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
       );

@@ -501,12 +501,23 @@ export function epicHeadlines(
 ): ReadonlyMap<string, EpicHeadline> {
   // DKT-528 moves the Work and Roadmap calls below their existing fact reads.
   if (!options || !epicIds.length) return new Map();
-  const { facts, edges, index, titles } = readHeadlineFacts(context, epicIds, options);
+  const { facts, edges, index, titles, looseTickets } = readHeadlineFacts(
+    context,
+    epicIds,
+    options,
+  );
   const blockers = new Map<string, string[]>();
   const dependents = new Map<string, string[]>();
+  const looseBlockers = new Map<string, string[]>();
   for (const edge of edges) {
     if (edge.cleared) continue;
-    if (facts.has(edge.from)) {
+    if (edge.from.startsWith('no-epic:')) {
+      const tickets = looseBlockers.get(edge.to) ?? [];
+      tickets.push(...edge.ticket_pairs.filter((pair) => !pair.cleared).map((pair) => pair.from));
+      looseBlockers.set(edge.to, tickets);
+      continue;
+    }
+    if (facts.has(edge.from) && !edge.to.startsWith('no-epic:')) {
       const outgoing = dependents.get(edge.from) ?? [];
       outgoing.push(edge.to);
       dependents.set(edge.from, outgoing);
@@ -517,7 +528,10 @@ export function epicHeadlines(
       blockers.set(edge.to, incoming);
     }
   }
-  for (const values of [...blockers.values(), ...dependents.values()]) values.sort();
+  for (const values of [...blockers.values(), ...dependents.values()]) {
+    const unique = [...new Set(values)].sort();
+    values.splice(0, values.length, ...unique);
+  }
   const reaches = (from: string, target: string, seen = new Set<string>()): boolean => {
     if (from === target) return true;
     if (seen.has(from)) return false;
@@ -537,6 +551,7 @@ export function epicHeadlines(
     resolving.add(id);
     const fact = facts.get(id)!;
     const upstream = blockers.get(id) ?? [];
+    const loose = [...new Set(looseBlockers.get(id) ?? [])].sort();
     const waitingEpics = dependents.get(id) ?? [];
     const rows = buildEpicHeadlineRows({
       epicId: id,
@@ -551,12 +566,48 @@ export function epicHeadlines(
     const own = localHeadline(
       fact,
       waitingEpics.length,
-      upstream.length > 0,
+      upstream.length > 0 || loose.length > 0,
       rows.owner_rows.length,
       rows.owner_rows[0]?.action.href,
       rows.firstOwnerUrgency > 0,
     );
     let result = own;
+    if (
+      loose.length &&
+      !upstream.length &&
+      own.verdict !== 'needs_you' &&
+      !(fact.activeAgent && ['progress', 'review'].includes(fact.item.status)) &&
+      !['done', 'canceled', 'projpause'].includes(own.state)
+    ) {
+      const holder =
+        loose.find(
+          (ticket) =>
+            looseTickets.get(ticket)?.item.status !== 'canceled' &&
+            looseTickets.get(ticket)?.needsYou,
+        ) ??
+        loose.find((ticket) => looseTickets.get(ticket)?.item.status === 'canceled') ??
+        loose.find((ticket) => !looseTickets.get(ticket)?.activeAgent) ??
+        loose[0]!;
+      const ticket = looseTickets.get(holder);
+      const state =
+        ticket?.item.status === 'canceled'
+          ? 'cancelled'
+          : ticket?.needsYou
+            ? 'gf215'
+            : ticket?.activeAgent
+              ? 'waits'
+              : 'nobody';
+      result = classifyEpic({
+        signals: [state],
+        ordinaryWait: true,
+        actionHref: state === 'gf215' || state === 'nobody' ? itemPath(holder) : undefined,
+        values: chainValues(fact, {
+          target: holder,
+          targetSentence: ticket?.question ?? null,
+          needsOther: state === 'gf215',
+        }),
+      });
+    }
     if (
       upstream.length &&
       own.verdict !== 'needs_you' &&
@@ -725,7 +776,7 @@ export function epicWaitReasons(
         .all(JSON.stringify(ids)) as { id: string; status: string }[]
     ).map((row) => [row.id, row]),
   );
-  const edges = epicEdges(context.db, {}, { index });
+  const edges = epicEdges(context.db, {}, { index, includeMixed: true });
   const headlines = epicHeadlines(context, ids, { config: loadConfig(), edges, index });
   const out = new Map<string, Map<string | null, string>>();
   for (const [epic, entries] of waits) {
