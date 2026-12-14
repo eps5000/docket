@@ -13,6 +13,8 @@ export function createBoxRecord(identity) {
     generation: 0,
     claimKey: randomUUID(),
     claimAttempt: randomUUID(),
+    createAttempt: 0,
+    dispatchEnded: false,
     createStartedAt: null,
     createEndedAt: null,
     startDeadlineAt: null,

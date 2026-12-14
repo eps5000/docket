@@ -48,6 +48,7 @@ function resetGeneration(r) {
   ])
     r[key] = false;
   r.sshAttempts = 0;
+  r.createAttempt = 0;
   r.presence = 'absent';
   r.action = null;
   resetProof(r);
@@ -100,9 +101,11 @@ export function decideBox(before, event) {
       r.want = 'running';
     }
   } else if (event.type === 'park') {
-    r.want = 'parked';
     r.wakePending = false;
-    if (r.phase === 'running' || r.phase === 'preparing') r.phase = 'stopping';
+    if (r.want !== 'ended') {
+      r.want = 'parked';
+      if (r.phase === 'running' || r.phase === 'preparing') r.phase = 'stopping';
+    }
   } else if (event.type === 'end' || event.type === 'custody_refused') {
     r.want = 'ended';
     r.wakePending = false;
@@ -112,7 +115,7 @@ export function decideBox(before, event) {
     }
     if (r.phase === 'running' || r.phase === 'preparing' || r.phase === 'kept')
       r.phase = 'stopping';
-    if (r.phase === 'closed') r.phase = 'settling';
+    if (r.phase === 'closed' && !r.dispatchEnded) r.phase = 'settling';
   } else if (event.type === 'requeue') {
     r.want = 'ended';
     r.finish = r.finish ?? {
@@ -175,7 +178,7 @@ export function decideBox(before, event) {
             provider: r.provider,
             name: r.name,
             generation: r.generation,
-            attempt: r.claimAttempt,
+            attempt: r.createAttempt,
             at: event.now,
           };
           if (r.want === 'running') {
@@ -238,7 +241,10 @@ export function decideBox(before, event) {
       if (kind === 'stop') r.stopDone = true;
       if (kind === 'release_run') r.pendingRunRelease = false;
       if (kind === 'delete') r.presence = 'unknown';
-      if (kind === 'end_dispatch' || kind === 'requeue_dispatch') r.phase = 'closed';
+      if (kind === 'end_dispatch' || kind === 'requeue_dispatch') {
+        r.phase = 'closed';
+        r.dispatchEnded = true;
+      }
     } else if (event.outcome === 'not_done') {
       if (kind === 'claim' && !r.createStarted) r.phase = 'closed';
       else if (kind === 'create') {
@@ -274,8 +280,8 @@ export function decideBox(before, event) {
 
   if (
     ['park', 'end', 'custody_refused'].includes(event.type) &&
-    r.action?.kind === 'report' &&
-    r.pendingReport?.kind === 'created'
+    (r.action?.kind === 'launch' ||
+      (r.action?.kind === 'report' && r.pendingReport?.kind === 'created'))
   )
     advance();
 
@@ -311,6 +317,7 @@ export function decideBox(before, event) {
       else {
         r.createStartedAt ??= event.now;
         r.startDeadlineAt ??= event.now ? event.now + 39 * 60_000 : null;
+        r.createAttempt = (r.createAttempt ?? 0) + 1;
         r.createStarted = true;
         choose('create');
       }

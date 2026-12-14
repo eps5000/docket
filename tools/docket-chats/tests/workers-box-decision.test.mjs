@@ -118,6 +118,7 @@ test('unknown create waits for complete absence across thirty minutes and a dele
   const started = {
     ...record('creating', false, 'unknown', 'unknown'),
     createStarted: true,
+    createAttempt: 1,
     createOutcomeUnknown: true,
     createEndedAt: 1_000_000,
     presence: 'unknown',
@@ -138,7 +139,7 @@ test('unknown create waits for complete absence across thirty minutes and a dele
     provider: 'fake',
     name: 'docket-dp--test',
     generation: 0,
-    attempt: 'attempt-a',
+    attempt: 1,
     at: 1_000_000 + 30 * 60_000,
   });
   assert.equal(final.action?.kind, 'report');
