@@ -1,5 +1,9 @@
 name: Set up a browser job
 description: Chromium (browser cached), the image built once by the image job, and the Jira fixture's certificates.
+inputs:
+  packages-only:
+    description: Warm the shared browser package cache on main without loading the test image.
+    default: 'false'
 runs:
   using: composite
   steps:
@@ -35,22 +39,88 @@ runs:
           esac
         done
 
+    - name: Apt cache date
+      id: apt-cache-date
+      shell: bash
+      run: echo "date=$(date -u +%Y-%m-%d)" >> "$GITHUB_OUTPUT"
+
+    - name: Restore Chromium system package archives
+      uses: actions/cache@v4
+      with:
+        path: |
+          ${{ runner.temp }}/playwright-apt-archives
+          ${{ runner.temp }}/playwright-apt-lists
+        key: playwright-apt-${{ runner.os }}-noble-${{ steps.playwright.outputs.version }}-${{ steps.apt-cache-date.outputs.date }}
+        restore-keys: playwright-apt-${{ runner.os }}-noble-${{ steps.playwright.outputs.version }}-
+
+    - name: Seed the apt package archive
+      shell: bash
+      run: |
+        set -euo pipefail
+        if compgen -G "$RUNNER_TEMP/playwright-apt-archives/*.deb" > /dev/null; then
+          sudo cp -- "$RUNNER_TEMP"/playwright-apt-archives/*.deb /var/cache/apt/archives/
+          echo "Restored $(find "$RUNNER_TEMP/playwright-apt-archives" -maxdepth 1 -name '*.deb' | wc -l) Chromium system packages."
+        fi
+        for file in "$RUNNER_TEMP"/playwright-apt-lists/*; do
+          [ -f "$file" ] || continue
+          sudo cp -- "$file" /var/lib/apt/lists/
+        done
+
     - name: Install Chromium's system libraries
       shell: bash
-      run: pnpm --filter @docket/web exec playwright install-deps chromium
+      run: |
+        set -euo pipefail
+        log="$RUNNER_TEMP/playwright-install-deps.log"
+        set +e
+        timeout --signal=TERM --kill-after=5s 80s pnpm --filter @docket/web exec playwright install-deps chromium > "$log" 2>&1
+        status=$?
+        set -e
+        cat "$log"
+        if [ "$status" -eq 124 ] || [ "$status" -eq 137 ]; then
+          url=$(sed -nE 's/^.*(Get|Err):[0-9]+ (https?:\/\/[^/[:space:]]+).*/\2/p' "$log" | tail -n 1)
+          if [ -z "$url" ] && [ -f /etc/apt/apt-mirrors.txt ]; then
+            if url=$(grep -Eom1 'https?://[^/[:space:]]+' /etc/apt/apt-mirrors.txt); then
+              :
+            fi
+          fi
+          server=${url#*://}
+          echo "::error::Slow Ubuntu package server ${server:-unknown}: Playwright system libraries exceeded 80 seconds."
+          exit 1
+        fi
+        [ "$status" -eq 0 ] || exit "$status"
+        sudo apt-get autoclean
+        mkdir -p "$RUNNER_TEMP/playwright-apt-archives"
+        find "$RUNNER_TEMP/playwright-apt-archives" -maxdepth 1 -type f -name '*.deb' -delete
+        if compgen -G "/var/cache/apt/archives/*.deb" > /dev/null; then
+          cp /var/cache/apt/archives/*.deb "$RUNNER_TEMP/playwright-apt-archives/"
+          echo "Saved $(find "$RUNNER_TEMP/playwright-apt-archives" -maxdepth 1 -name '*.deb' | wc -l) Chromium system packages."
+        fi
+        mkdir -p "$RUNNER_TEMP/playwright-apt-lists"
+        find "$RUNNER_TEMP/playwright-apt-lists" -maxdepth 1 -type f -delete
+        for file in /var/lib/apt/lists/*; do
+          [ -f "$file" ] || continue
+          case "${file##*/}" in
+            *_Packages*|*_InRelease|*_Release|*_Sources*)
+              cp -- "$file" "$RUNNER_TEMP/playwright-apt-lists/"
+              ;;
+          esac
+        done
 
     - name: Download the image
+      if: inputs.packages-only != 'true'
       uses: actions/download-artifact@v5
       with:
         name: docket-image
         path: ${{ runner.temp }}/image
 
     - name: Load the image
+      if: inputs.packages-only != 'true'
       shell: bash
       run: zstd -dc "$RUNNER_TEMP/image/docket-image.tar.zst" | docker load
 
     # US9 (T141): a synthetic Jira site on the compose network for the import dialog's
     # e2e (docker/compose.jira-fixture.yaml), with a throwaway test CA. No internet.
     - name: Jira fixture certificates
+      if: inputs.packages-only != 'true'
       shell: bash
       run: docker/jira-fixture/make-certs.sh
