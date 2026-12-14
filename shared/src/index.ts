@@ -24,6 +24,7 @@ export * from './shaping.js';
 export * from './epic-planning.js';
 export * from './midflight.js';
 export * from './postmortem.js';
+export * from './questions.js';
 export * from './workflow-switches.js';
 export * from './kit-templates.js';
 export * from './install.js';

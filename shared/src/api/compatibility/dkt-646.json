@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "compatible_reason": "DKT-646 adds optional fields for several questions to the Needs you, item, packet, decision and chat card reads, owner routes that answer \"not available\", five event types and one problem kind. Nothing fills or raises them yet, so existing requests and replies are unchanged; an old tab never calls the new routes.",
+  "sources": [
+    "api/chats.ts",
+    "api/decisions.ts",
+    "api/read.ts",
+    "api/review.ts",
+    "api/routes.ts",
+    "enums.ts",
+    "questions.ts"
+  ]
+}

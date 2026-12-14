@@ -89,6 +89,7 @@ describe('the service stubs', () => {
         'packets',
         'problems',
         'projects',
+        'questions',
         'recovery',
         'resourceRegister',
         'reviewDecisions',
@@ -296,6 +297,8 @@ describe('the service stubs', () => {
       'acknowledgeRelay',
       'recordRelayAttempt',
     ],
+    // DKT-306 (DKT-646): wired; its modules are filled by the later tickets.
+    questions: ['several', 'set', 'answer', 'undo', 'sendNow', 'putOff', 'discuss'],
     // US11 (B10, T100).
     recovery: [
       'report',

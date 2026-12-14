@@ -54,6 +54,7 @@ import {
 import { namesCoordinator, projectCoordinators } from './run-activity.js';
 import type { Actor } from './write.js';
 import { choiceField, parseQuestionForm } from './question-form.js';
+import { saved } from './questions/answers.js';
 import { onGapsAnswer } from './epic-readiness.js';
 import { settledQuestion } from './settled-question.js';
 import {
@@ -81,6 +82,7 @@ interface QuestionRow {
   answer_choice: string | null;
   withdrawn_at: string | null;
   withdrawn_reason: string | null;
+  revision: number;
   created_at: string;
 }
 
@@ -943,7 +945,7 @@ export function createMessagesService(deps: ServiceDeps): MessagesService {
             : 'Only the proposed approval option can confirm a typed grant.',
         );
       }
-      const inverse = w.update('questions', q.id, {
+      const inverse = saved(w, q, {
         answer,
         answer_choice: choice ? JSON.stringify(choice) : null,
         answered_at: w.now,
@@ -998,6 +1000,7 @@ export function createMessagesService(deps: ServiceDeps): MessagesService {
           attempt_count: 0,
           acknowledged_at: null,
         });
+        const withRelay = w.update('questions', q.id, { relay_id: relayId });
         w.event({
           type: 'question.relayed',
           summary: `Answer relay ${relayId} for asking run ${q.run_id} ready for named coordinator ${coordinator.name}`,
@@ -1010,7 +1013,7 @@ export function createMessagesService(deps: ServiceDeps): MessagesService {
             run_id: q.run_id,
           },
           objects: [{ kind: 'question', id: q.id }],
-          inverse: [relayInverse],
+          inverse: [relayInverse, withRelay],
         });
       }
       // Decision 58: "Approve with these gaps" on Docket's question approves them.

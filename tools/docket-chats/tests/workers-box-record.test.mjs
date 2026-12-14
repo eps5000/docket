@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { mkdtemp, open, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdtemp, open, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { decideBox, newBoxRecord } from '../lib/workers/box-state.mjs';
@@ -569,4 +569,193 @@ test('start removes only its own orphan temporary files', async (t) => {
   await assert.rejects(readFile(own), /ENOENT/);
   assert.equal(await readFile(other, 'utf8'), 'keep?');
   assert.equal(await readFile(lookalike, 'utf8'), 'keep?');
+});
+
+async function seeded(t, ...names) {
+  const dir = await folder(t);
+  const boxes = names.map((name) => identity(name));
+  const seed = await openBoxStore(dir, { send: async () => {} });
+  await seed.start(NOW);
+  for (const box of boxes) await seed.begin(box);
+  await seed.close();
+  return { dir, boxes, path: (box) => boxRecordPath(dir, box.dispatchId) };
+}
+async function opened(t, dir, options = {}) {
+  const sent = [];
+  const reported = [];
+  const store = await openBoxStore(dir, {
+    send: async (box, action) => sent.push([box.dispatchId, action.kind]),
+    reportUnusable: async (problem) => reported.push(problem),
+    ...options,
+  });
+  t.after(() => store.close());
+  return { store, sent, reported };
+}
+
+test('a start whose only box is refused by the table, not by the disk, succeeds', async (t) => {
+  const { dir, boxes } = await seeded(t, 'refused');
+  const { store } = await opened(t, dir, {
+    decide: (record, event, now) => {
+      if (record.dispatchId === boxes[0].dispatchId) throw new Error('impossible but well typed');
+      return decideBox(record, event, now);
+    },
+  });
+  const problems = await store.start(NOW + 1);
+  assert.deepEqual(
+    problems.map((problem) => [problem.dispatchId, problem.reason]),
+    [[boxes[0].dispatchId, 'decision_failed']],
+  );
+  await store.begin(identity('next'));
+});
+
+test('a start where a save failed and nothing was saved is still refused', async (t) => {
+  const { dir, boxes } = await seeded(t, 'mixed_a', 'mixed_b');
+  const { store } = await opened(t, dir, {
+    decide: (record, event, now) => {
+      if (record.dispatchId === boxes[0].dispatchId) throw new Error('impossible but well typed');
+      return decideBox(record, event, now);
+    },
+    onStage: () => {
+      throw Object.assign(new Error('disk failed'), { code: 'EIO' });
+    },
+  });
+  await assert.rejects(store.start(NOW + 1), /no_box_saved/);
+});
+
+test('a saved text that counts as secret today is masked on reading, and only texts are', async (t) => {
+  const secret = 'lease-value-nobody-knew-then';
+  const { dir, boxes, path } = await seeded(t, 'masked_start', 'masked_retry', 'secret_name');
+  const change = async (box, edit) => {
+    const saved = JSON.parse(await readFile(path(box), 'utf8'));
+    edit(saved.record);
+    await writeFile(path(box), JSON.stringify(saved));
+  };
+  for (const box of boxes.slice(0, 2))
+    await change(box, (record) => Object.assign(record, { want: 'end', reason: `Gave ${secret}` }));
+  await change(boxes[2], (record) => Object.assign(record, { launch: secret }));
+  const good = await readFile(path(boxes[1]), 'utf8');
+  await writeFile(path(boxes[1]), '{half');
+  const { store } = await opened(t, dir, { knownSecrets: [secret] });
+  const problems = await store.start(NOW + 1);
+  assert.deepEqual(problems.map((one) => [one.dispatchId, one.reason]).sort(), [
+    [undefined, 'unreadable'],
+    [boxes[2].dispatchId, 'secret'],
+  ]);
+  assert.equal(store.read(boxes[0].dispatchId).reason, 'Gave [masked secret]');
+  await writeFile(path(boxes[1]), good);
+  assert.deepEqual(await store.retry(NOW + 2, boxes[1].dispatchId), []);
+  assert.equal(store.read(boxes[1].dispatchId).reason, 'Gave [masked secret]');
+  for (const box of boxes.slice(0, 2))
+    assert.doesNotMatch(await readFile(path(box), 'utf8'), new RegExp(secret));
+});
+
+test('retry lets go of an unusable file that somebody removed, but not of a missing folder', async (t) => {
+  const { dir, boxes, path } = await seeded(t, 'removed', 'broken');
+  for (const box of boxes) await writeFile(path(box), '{half');
+  const { store, reported } = await opened(t, dir);
+  assert.equal((await store.start(NOW + 1)).length, 2);
+  await assert.rejects(store.begin(boxes[0]), /record_unavailable/);
+  await rename(dir, `${dir}-away`);
+  try {
+    assert.equal((await store.retry(NOW + 2)).length, 2);
+  } finally {
+    await rename(`${dir}-away`, dir);
+  }
+  await rm(path(boxes[0]));
+  const problems = await store.retry(NOW + 3);
+  assert.deepEqual(
+    problems.map((problem) => [join(dir, problem.file), problem.reason]).sort(),
+    [
+      [path(boxes[0]), 'removed'],
+      [path(boxes[1]), 'unreadable'],
+    ].sort(),
+  );
+  await store.begin(boxes[0]);
+  assert.equal(store.read(boxes[0].dispatchId).claim, 'not_sent');
+  await assert.rejects(store.begin(boxes[1]), /record_unavailable/);
+  assert.equal(reported.length, 2);
+});
+
+test('retry names the box it let go when the store knew it', async (t) => {
+  const { dir, boxes, path } = await seeded(t, 'known');
+  const { store } = await opened(t, dir, {
+    decide: () => {
+      throw new Error('puts the box aside');
+    },
+  });
+  await store.start(NOW + 1);
+  await rm(path(boxes[0]));
+  const [{ reason, dispatchId, boxName }] = await store.retry(NOW + 2);
+  assert.deepEqual([reason, dispatchId, boxName], ['removed', 'dp_known', 'box-known']);
+  assert.deepEqual(await store.retry(NOW + 3), []);
+});
+
+test('retry never names a working box for a file that held its copy', async (t) => {
+  const { dir, boxes, path } = await seeded(t, 'mine', 'copied', 'bad_id');
+  const copy = await readFile(path(boxes[1]), 'utf8');
+  await writeFile(path(boxes[0]), copy);
+  await writeFile(path(boxes[2]), copy.replace('"dp_copied"', '"no dispatch"'));
+  const { store } = await opened(t, dir);
+  assert.equal((await store.start(NOW + 1)).length, 2);
+  assert.equal((await store.retry(NOW + 2)).length, 2);
+  await rm(path(boxes[0]));
+  await rm(path(boxes[2]));
+  const removed = await store.retry(NOW + 3);
+  assert.deepEqual(
+    removed.map((problem) => [problem.reason, problem.dispatchId, problem.boxName]),
+    [
+      ['removed', undefined, undefined],
+      ['removed', undefined, undefined],
+    ],
+  );
+  assert.equal(store.read('dp_copied').claim, 'sent');
+});
+
+test('retry tries a held file once, and takes the box back when it is free', async (t) => {
+  const { dir, boxes, path } = await seeded(t, 'held');
+  const { store, sent } = await opened(t, dir, {
+    decide: (record, event, now) => {
+      if (now === NOW + 1) throw new Error('puts the box aside');
+      return decideBox(record, event, now);
+    },
+  });
+  await store.start(NOW + 1).catch(() => {});
+  // Windows refuses to replace a file that somebody reads; Linux refuses to read one without rights.
+  const windows = process.platform === 'win32';
+  const reader = windows ? await open(path(boxes[0]), 'r') : null;
+  if (!windows) await chmod(path(boxes[0]), 0o000);
+  const began = performance.now();
+  const problems = await store.retry(NOW + 2);
+  const took = performance.now() - began;
+  if (windows) await reader.close();
+  else await chmod(path(boxes[0]), 0o600);
+  assert.equal(problems.length, 1);
+  assert.match(problems[0].reason, windows ? /save_failed/ : /unreadable/);
+  assert.ok(took < 1000, `retry held the other boxes for ${Math.round(took)} ms`);
+  assert.deepEqual(sent, []);
+  assert.deepEqual(await store.retry(NOW + 3), []);
+  assert.deepEqual(sent, [[boxes[0].dispatchId, 'claim']]);
+});
+
+test('retry of one dispatch leaves the other put-aside boxes alone', async (t) => {
+  const { dir, boxes, path } = await seeded(t, 'one', 'other', 'working');
+  const good = await Promise.all(boxes.map((box) => readFile(path(box), 'utf8')));
+  for (const box of boxes.slice(0, 2)) await writeFile(path(box), '{half');
+  const { store, sent, reported } = await opened(t, dir);
+  await store.start(NOW + 1);
+  await writeFile(path(boxes[0]), good[0]);
+  await writeFile(path(boxes[1]), good[1]);
+  sent.length = 0;
+  reported.length = 0;
+  assert.deepEqual(await store.retry(NOW + 2, boxes[2].dispatchId), []);
+  assert.deepEqual(await store.retry(NOW + 2, 'dp_nobody'), []);
+  assert.deepEqual(sent, [], 'a box that works is not started again');
+  assert.deepEqual(await store.retry(NOW + 2, boxes[0].dispatchId), []);
+  assert.deepEqual(sent, [[boxes[0].dispatchId, 'claim']]);
+  assert.deepEqual(reported, []);
+  assert.equal(await readFile(path(boxes[1]), 'utf8'), good[1]);
+  assert.throws(() => store.read(boxes[1].dispatchId), /record_unavailable/);
+  await assert.rejects(store.retry(NOW + 2, 'not a dispatch'), /invalid_identity/);
+  assert.deepEqual(await store.retry(NOW + 3), []);
+  assert.deepEqual(sent.at(-1), [boxes[1].dispatchId, 'claim']);
 });
