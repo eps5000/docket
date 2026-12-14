@@ -74,7 +74,9 @@ runs:
         if [ "$status" -eq 124 ] || [ "$status" -eq 137 ]; then
           url=$(sed -nE 's/^.*(Get|Err):[0-9]+ (https?:\/\/[^/[:space:]]+).*/\2/p' "$log" | tail -n 1)
           if [ -z "$url" ] && [ -f /etc/apt/apt-mirrors.txt ]; then
-            url=$(grep -Eom1 'https?://[^/[:space:]]+' /etc/apt/apt-mirrors.txt || true)
+            if url=$(grep -Eom1 'https?://[^/[:space:]]+' /etc/apt/apt-mirrors.txt); then
+              :
+            fi
           fi
           server=${url#*://}
           echo "::error::Slow Ubuntu package server ${server:-unknown}: Playwright system libraries exceeded 80 seconds."
