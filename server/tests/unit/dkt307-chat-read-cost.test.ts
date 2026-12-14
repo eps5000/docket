@@ -352,4 +352,62 @@ describe('DKT-543 chat output read cost', () => {
       }
     },
   );
+
+  it('does not cache a rolled-back producer event or run write', async () => {
+    const d = startDomain();
+    try {
+      const epic = d.row<{ id: string; project_key: string }>(
+        "SELECT id,project_key FROM items WHERE type='Epic' ORDER BY id LIMIT 1",
+      );
+      const at = d.clock.now().toISOString();
+      d.sql.prepare('UPDATE items SET producer=?, producer_at=? WHERE id=?').run('probe-producer', at, epic.id);
+      const runId = d.write(d.agent('codex'), (w, s) =>
+        s.runs.claim(w, { id: epic.id, agent_label: 'probe-worker' }),
+      ).run_id;
+      const seen = () => producerPresence(d.server.runtime.db, epic.id, d.clock.now().toISOString())?.last_seen;
+      const writes = () => quietLeadsOf(d.server.runtime.db, [runId], d.clock.now().toISOString(), 60_000);
+      seen();
+      writes();
+      d.clock.advance(60_000);
+      expect(() => d.write(d.agent('codex', { label: 'probe-producer', run_id: runId }), (w) => {
+        w.event({ type: 'note.added', item_id: epic.id, project_key: epic.project_key, summary: 'rolled back' });
+        seen();
+        writes();
+        throw new Error('rollback');
+      })).toThrow('rollback');
+      d.clock.advance(60_000);
+      const real = d.clock.now().toISOString();
+      d.write(d.agent('codex', { label: 'probe-producer', run_id: runId }), (w) =>
+        w.event({ type: 'note.added', item_id: epic.id, project_key: epic.project_key, summary: 'committed' }),
+      );
+      expect(seen()).toBe(real);
+      const prepare = vi.spyOn(d.sql, 'prepare');
+      writes();
+      expect(prepare.mock.calls.some(([sql]) => String(sql).includes('SELECT run_id, max(at) AS at FROM events'))).toBe(true);
+    } finally {
+      await d.cleanup();
+    }
+  });
+
+  it('sets a stale-run deadline for a lead kept active only by a helper', async () => {
+    const d = startDomain();
+    try {
+      const epic = d.row<{ id: string }>("SELECT id FROM items WHERE type='Epic' ORDER BY id LIMIT 1");
+      const ticket = d.row<{ id: string }>('SELECT id FROM items WHERE epic_id=? LIMIT 1', epic.id);
+      d.sql.prepare("UPDATE runs SET state='finished'").run();
+      const t0 = d.clock.now().getTime();
+      const iso = (m: number) => new Date(t0 + m * 60_000).toISOString();
+      d.sql.prepare("INSERT INTO runs (id,item_id,client,label,session_id,is_lead,state,last_signal_at,last_signal_kind,lease_expires_at,created_at,updated_at) VALUES ('run_wake_lead',?,'codex','lead','sA',1,'open',?,'session',?,?,?)")
+        .run(ticket.id, iso(0), iso(600), iso(0), iso(0));
+      d.sql.prepare("INSERT INTO runs (id,item_id,parent_run_id,client,label,session_id,is_lead,state,last_signal_at,last_signal_kind,created_at,updated_at) VALUES ('run_wake_helper',?,'run_wake_lead','codex','helper','sB',0,'open',?,'session',?,?)")
+        .run(ticket.id, iso(20), iso(0), iso(0));
+      const read = () => d.services.views.producerProblems(d.read(), ticket.id.slice(0, ticket.id.indexOf('-')), [epic.id]);
+      const deadline = read().nextDeadlineAt;
+      expect(deadline).toBe(t0 + 50 * 60_000);
+      d.clock.advance(50 * 60_000);
+      expect(read().problems.some((p) => p.kind === 'stale_run' && p.run_id === 'run_wake_lead')).toBe(true);
+    } finally {
+      await d.cleanup();
+    }
+  });
 });
