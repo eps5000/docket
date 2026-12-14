@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { afterEach, expect, it } from 'vitest';
 import { verifyCompatibilityChanges } from './api-compatibility-guard.js';
 
@@ -38,7 +39,7 @@ function fixture() {
 }
 
 const missingEntry = (source: string) =>
-  `No compatibility entry classifies ${source}; add shared/src/api/compatibility/dkt-<ticket>.json with sources including ${source} in the commit that changes it`;
+  `No compatibility entry classifies ${source}; add shared/src/api/compatibility/dkt-<ticket>.json with sources including ${source}`;
 
 it('merges independent API classifications in both orders and rejects an unclassified change', () => {
   const { repo, base } = fixture();
@@ -97,7 +98,7 @@ it('requires a reason at the existing version and accepts a bump for an incompat
   expect(verifyCompatibilityChanges(repo, base)).toEqual([]);
 });
 
-it('does not let one entry cover an unrelated concurrent edit to the same source', () => {
+it('requires a PR entry before queueing although another batch entry names the same source', () => {
   const { repo } = fixture();
   const source = 'shared/src/api/a.ts';
   const original = 'export const a = 0;\n\n\n\n\nexport const a2 = 0;\n';
@@ -120,13 +121,14 @@ it('does not let one entry cover an unrelated concurrent edit to the same source
   write(repo, source, original.replace('a2 = 0', 'a2 = 1'));
   git(repo, 'add', '.');
   git(repo, 'commit', '-qm', 'unclassified edit');
+  expect(verifyCompatibilityChanges(repo, base)).toContain(missingEntry('api/a.ts'));
 
   git(repo, 'checkout', '-qb', 'merged-same-file', 'classified');
   git(repo, 'merge', '--no-ff', '-qm', 'merge unclassified', 'unclassified-same-file');
-  expect(verifyCompatibilityChanges(repo, base)).toContain(missingEntry('api/a.ts'));
+  expect(verifyCompatibilityChanges(repo, base)).toEqual([]);
 });
 
-it('rejects two entries classifying the same source in one commit', () => {
+it('accepts two ticket entries classifying the same net-changed source', () => {
   const { repo, base } = fixture();
   git(repo, 'checkout', '-qb', 'duplicate', base);
   write(repo, 'shared/src/api/a.ts', 'export const a = 4;\n');
@@ -139,9 +141,7 @@ it('rejects two entries classifying the same source in one commit', () => {
   }
   git(repo, 'add', '.');
   git(repo, 'commit', '-qm', 'duplicate classification');
-  expect(verifyCompatibilityChanges(repo, base)).toContain(
-    'Duplicate compatibility classification for api/a.ts',
-  );
+  expect(verifyCompatibilityChanges(repo, base)).toEqual([]);
 });
 
 it('rejects a later entry for an unchanged source but accepts another change to it', () => {
@@ -156,6 +156,7 @@ it('rejects a later entry for an unchanged source but accepts another change to 
   );
   git(repo, 'add', '.');
   git(repo, 'commit', '-qm', 'first change');
+  const classifiedBase = git(repo, 'rev-parse', 'HEAD');
 
   write(
     repo,
@@ -164,14 +165,14 @@ it('rejects a later entry for an unchanged source but accepts another change to 
   );
   git(repo, 'add', '.');
   git(repo, 'commit', '-qm', 'entry without change');
-  expect(verifyCompatibilityChanges(repo, base)).toContain(
+  expect(verifyCompatibilityChanges(repo, classifiedBase)).toContain(
     'shared/src/api/compatibility/second.json classifies unchanged api/a.ts',
   );
 
   write(repo, source, 'export const a = 2;\n');
   git(repo, 'add', '.');
   git(repo, 'commit', '--amend', '--no-edit', '-q');
-  expect(verifyCompatibilityChanges(repo, base)).toEqual([]);
+  expect(verifyCompatibilityChanges(repo, classifiedBase)).toEqual([]);
 });
 
 it('accepts a contract source edited then restored in later commit', () => {
@@ -266,4 +267,198 @@ it('accepts a legacy API edit reclassified after merging the new ledger from mai
     git(repo, 'diff', '--name-only', main, 'HEAD', '--', 'shared/src/api/compatibility.ts'),
   ).toBe('');
   expect(verifyCompatibilityChanges(repo, main)).toEqual([]);
+}, 15_000);
+
+const twoTreeCases: {
+  name: string;
+  expected: 'pass' | 'fail';
+  arrange: (repo: string, base: string) => void;
+  error?: string;
+}[] = [
+  {
+    name: 'source and entry added then reverted',
+    expected: 'pass',
+    arrange(repo, base) {
+      git(repo, 'checkout', '-qb', 'reverted-entry', base);
+      write(repo, 'shared/src/api/a.ts', 'export const a = 1;\n');
+      write(
+        repo,
+        'shared/src/api/compatibility/dkt-1.json',
+        JSON.stringify({ version: 1, compatible_reason: 'additive', sources: ['api/a.ts'] }),
+      );
+      git(repo, 'add', '.');
+      git(repo, 'commit', '-qm', 'classified change');
+      git(repo, 'revert', '--no-edit', 'HEAD');
+    },
+  },
+  {
+    name: 'unclassified source changed only in a merge commit',
+    expected: 'fail',
+    error: missingEntry('api/a.ts'),
+    arrange(repo, base) {
+      git(repo, 'checkout', '-qb', 'side', base);
+      write(repo, 'side.txt', 'side\n');
+      git(repo, 'add', '.');
+      git(repo, 'commit', '-qm', 'side branch');
+      git(repo, 'checkout', '-qb', 'main-advance', base);
+      write(repo, 'main.txt', 'main\n');
+      git(repo, 'add', '.');
+      git(repo, 'commit', '-qm', 'main branch');
+      git(repo, 'merge', '--no-ff', '--no-commit', 'side');
+      write(repo, 'shared/src/api/a.ts', 'export const a = 1;\n');
+      git(repo, 'add', '.');
+      git(repo, 'commit', '-qm', 'merge changed contract');
+    },
+  },
+  {
+    name: 'entry added then deleted while source stays changed',
+    expected: 'fail',
+    error: missingEntry('api/a.ts'),
+    arrange(repo, base) {
+      git(repo, 'checkout', '-qb', 'deleted-entry', base);
+      write(repo, 'shared/src/api/a.ts', 'export const a = 1;\n');
+      const entry = 'shared/src/api/compatibility/dkt-1.json';
+      write(
+        repo,
+        entry,
+        JSON.stringify({ version: 1, compatible_reason: 'additive', sources: ['api/a.ts'] }),
+      );
+      git(repo, 'add', '.');
+      git(repo, 'commit', '-qm', 'classified source');
+      rmSync(join(repo, entry));
+      git(repo, 'add', '-A');
+      git(repo, 'commit', '-qm', 'delete entry');
+    },
+  },
+  {
+    name: 'two files for one ticket classify different changed sources',
+    expected: 'fail',
+    error: 'Multiple compatibility entry files for dkt-777',
+    arrange(repo, base) {
+      git(repo, 'checkout', '-qb', 'same-ticket', base);
+      for (const source of ['a', 'b'])
+        write(repo, `shared/src/api/${source}.ts`, `export const ${source} = 1;\n`);
+      write(
+        repo,
+        'shared/src/api/compatibility/dkt-777.json',
+        JSON.stringify({ version: 1, compatible_reason: 'a', sources: ['api/a.ts'] }),
+      );
+      write(
+        repo,
+        'shared/src/api/compatibility/dkt-777-extra.json',
+        JSON.stringify({ version: 1, compatible_reason: 'b', sources: ['api/b.ts'] }),
+      );
+      git(repo, 'add', '.');
+      git(repo, 'commit', '-qm', 'two files for one ticket');
+    },
+  },
+  {
+    name: 'new entries disagree on compatibility version',
+    expected: 'fail',
+    error: 'New compatibility entries disagree on version',
+    arrange(repo, base) {
+      git(repo, 'checkout', '-qb', 'version-disagreement', base);
+      for (const source of ['a', 'b'])
+        write(repo, `shared/src/api/${source}.ts`, `export const ${source} = 1;\n`);
+      write(
+        repo,
+        'shared/src/api/compatibility/dkt-1.json',
+        JSON.stringify({ version: 1, compatible_reason: 'a', sources: ['api/a.ts'] }),
+      );
+      write(
+        repo,
+        'shared/src/api/compatibility/dkt-2.json',
+        JSON.stringify({ version: 2, sources: ['api/b.ts'] }),
+      );
+      git(repo, 'add', '.');
+      git(repo, 'commit', '-qm', 'inconsistent versions');
+    },
+  },
+  {
+    name: 'a base entry is removed',
+    expected: 'fail',
+    error: 'Existing compatibility entry shared/src/api/compatibility/dkt-1.json cannot be changed or removed',
+    arrange(repo, base) {
+      git(repo, 'checkout', '-qb', 'remove-base-entry', base);
+      write(
+        repo,
+        'shared/src/api/compatibility/dkt-1.json',
+        JSON.stringify({ version: 1, compatible_reason: 'initial', sources: ['api/a.ts'] }),
+      );
+      git(repo, 'add', '.');
+      git(repo, 'commit', '-qm', 'add entry');
+      const entryBase = git(repo, 'rev-parse', 'HEAD');
+      rmSync(join(repo, 'shared/src/api/compatibility/dkt-1.json'));
+      git(repo, 'add', '-A');
+      git(repo, 'commit', '-qm', 'remove entry');
+      // Keep the entry-bearing tree as the reviewed base for this row.
+      git(repo, 'tag', 'reviewed-base', entryBase);
+    },
+  },
+];
+
+it.each(twoTreeCases)('$name: $expected', ({ name, expected, arrange, error }) => {
+  const { repo, base } = fixture();
+  arrange(repo, base);
+  const reviewedBase = name === 'a base entry is removed' ? git(repo, 'rev-parse', 'reviewed-base') : base;
+  const errors = verifyCompatibilityChanges(repo, reviewedBase);
+  if (expected === 'pass') expect(errors).toEqual([]);
+  else expect(errors).toContain(error);
+}, 15_000);
+
+it.each([2, 3])('refuses a depth-%i checkout even when its parent is available', (depth) => {
+  const { repo } = fixture();
+  git(repo, 'checkout', '-qb', 'shallow-source');
+  for (let index = 0; index < 3; index++) {
+    write(repo, `note-${index}.txt`, `${index}\n`);
+    git(repo, 'add', '.');
+    git(repo, 'commit', '-qm', `note ${index}`);
+  }
+  const shallow = mkdtempSync(join(tmpdir(), 'docket-api-shallow-'));
+  repos.push(shallow);
+  git(repo, 'clone', '--quiet', `--depth=${depth}`, pathToFileURL(repo).href, shallow);
+  expect(git(shallow, 'rev-parse', '--is-shallow-repository')).toBe('true');
+  expect(() => verifyCompatibilityChanges(shallow, git(shallow, 'rev-parse', 'HEAD^1'))).toThrow(
+    'API compatibility guard needs a full Git history; fetch the target branch and unshallow this checkout',
+  );
+}, 15_000);
+
+it('reports a missing base with a fetch instruction', () => {
+  const { repo } = fixture();
+  expect(() => verifyCompatibilityChanges(repo, '0000000000000000000000000000000000000000')).toThrow(
+    'API compatibility base is missing or unrelated; fetch the target branch',
+  );
+});
+
+it('accepts separate ticket files for concurrent changes to the same source in both orders', () => {
+  const { repo } = fixture();
+  const source = 'shared/src/api/a.ts';
+  const original = 'export const a = 0;\n\n\n\n\nexport const a2 = 0;\n';
+  write(repo, source, original);
+  git(repo, 'add', '.');
+  git(repo, 'commit', '-qm', 'two declarations');
+  const base = git(repo, 'rev-parse', 'HEAD');
+  for (const [branch, before, after] of [
+    ['dkt-1', 'a = 0', 'a = 1'],
+    ['dkt-2', 'a2 = 0', 'a2 = 1'],
+  ] as const) {
+    git(repo, 'checkout', '-qb', branch, base);
+    write(repo, source, original.replace(before, after));
+    write(
+      repo,
+      `shared/src/api/compatibility/${branch}.json`,
+      JSON.stringify({ version: 1, compatible_reason: branch, sources: ['api/a.ts'] }),
+    );
+    git(repo, 'add', '.');
+    git(repo, 'commit', '-qm', branch);
+  }
+  for (const [first, second] of [
+    ['dkt-1', 'dkt-2'],
+    ['dkt-2', 'dkt-1'],
+  ] as const) {
+    git(repo, 'checkout', '-qb', `batch-${first}`, base);
+    git(repo, 'merge', '--no-ff', '-qm', first, first);
+    git(repo, 'merge', '--no-ff', '-qm', second, second);
+    expect(verifyCompatibilityChanges(repo, base)).toEqual([]);
+  }
 }, 15_000);
