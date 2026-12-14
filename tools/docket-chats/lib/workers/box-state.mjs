@@ -34,6 +34,7 @@ export function newBoxRecord({ dispatchId, claimAttempt, provider, boxName, give
     createEnd: null,
     prepare: 'not_tried',
     deleteSent: null,
+    strayDeleteAt: null,
     launch: null,
     agent: 'none',
     launches: 0,
@@ -220,10 +221,15 @@ function applyAnswer(r, e, now) {
     case 'list':
       if (done) {
         const wasPresent = r.seen === 'present';
-        const same = r.seen === (e.present ? 'present' : 'absent');
         r.seen = e.present ? 'present' : 'absent';
         r.seenAt = now;
-        if (same) r.pause = { row: s.row, kind: 'list', until: now + MIN };
+        if (s.row !== '5') r.pause = { row: s.row, kind: 'list', until: now + MIN };
+        if (s.row === '5' && r.strayDeleteAt !== null)
+          r.pause = {
+            row: '5',
+            kind: 'list',
+            until: now + (now - r.strayDeleteAt < 5 * MIN ? 5 : 10) * MIN,
+          };
         if (!e.present && wasPresent && !safe(r)) r.told = false;
         if (e.present) r.absentSince = null;
         else if (r.absentSince === null) r.absentSince = now;
@@ -297,6 +303,8 @@ function applyAnswer(r, e, now) {
     case 'delete':
       r.seen = 'unknown';
       r.absentSince = null;
+      if (s.row === '5')
+        r.pause = { row: '5', kind: 'delete', until: now + (now - r.strayDeleteAt < MIN ? 1 : 10) * MIN };
       break;
     case 'tell':
       if (done) r.told = true;
@@ -446,10 +454,10 @@ export function decideBox(record, event, now) {
       const body = stateBody(r, 'starting', now);
       r.owed.report_starting = { key: body.idempotency_key, body };
       r.seq++;
-      return report(r, '4a', 'report_parked', now, stateBody(r, 'parked', now, 'Preparing box'));
+      return report(r, '4a', 'report_parked', now, stateBody(r, 'parked', now, r.want === 'park' ? r.reason : 'Preparing box'));
     }
     if (r.acceptedState === 'starting')
-      return report(r, '4a', 'report_parked', now, stateBody(r, 'parked', now, 'Preparing box'));
+      return report(r, '4a', 'report_parked', now, stateBody(r, 'parked', now, r.want === 'park' ? r.reason : 'Preparing box'));
   }
   if (r.custody === 'held' && r.owed.report_starting && r.acceptedState === 'parked') {
     return report(r, '4a', 'report_starting', now);
@@ -476,32 +484,45 @@ export function decideBox(record, event, now) {
         now,
         stateBody(r, 'parked', now, r.reason || 'Agent interrupted'),
       );
-    return report(r, '4c', 'report_starting', now, stateBody(r, 'starting', now));
+    const starting = report(r, '4c', 'report_starting', now, stateBody(r, 'starting', now));
+    if (starting.action && !r.reserved) {
+      r.reserved = true;
+      r.deletedAccepted = false;
+    }
+    return starting;
   }
   // 5 List before first create and dispose of a given-up name.
   if (r.want === 'run' && r.create === 'not_sent') {
-    if (r.seen === 'unknown') return issue(r, '5', 'list', now);
-    if (r.seen === 'present' && r.givenUpCreates.includes(r.boxName))
+    if (r.strayDeleteAt !== null && now - r.strayDeleteAt >= 60 * MIN && !r.told) {
+      r.pause = null;
+      return issue(r, '5', 'tell', now, { reason: 'Box deletion is taking more than one hour' });
+    }
+    if (r.strayDeleteAt !== null && gone) {
+      r.strayDeleteAt = null;
+      r.told = false;
+      r.pause = null;
+    }
+    if (r.seen === 'unknown' || (r.strayDeleteAt !== null && !gone)) {
+      if (r.seen === 'present') {
+        r.strayDeleteAt ??= now;
+        return issue(r, '5', 'delete', now);
+      }
+      return issue(r, '5', 'list', now);
+    }
+    if (r.seen === 'present' && r.givenUpCreates.includes(r.boxName)) {
+      r.strayDeleteAt ??= now;
       return issue(r, '5', 'delete', now);
+    }
     if (r.seen === 'present') {
       r.want = 'end';
       r.reason ||= 'Box name belongs to an unknown box';
-      if (!r.told) return issue(r, '10', 'tell', now, { reason: safeText(r.reason) });
-      if (!r.ended) {
-        const due = settlement(r, now);
-        if (due)
-          return due.kind === 'release_run'
-            ? issue(r, '10', due.kind, now)
-            : report(r, '10', due.kind, now, due.body);
-      }
-      if (!r.seenAt || now - r.seenAt >= 10 * MIN) return issue(r, '10', 'list', now);
-      return wait(r, '10', r.seenAt + 10 * MIN);
+    } else {
+      r.create = 'sent';
+      r.createAt = now;
+      r.seen = 'unknown';
+      r.absentSince = null;
+      return issue(r, '5', 'create', now);
     }
-    r.create = 'sent';
-    r.createAt = now;
-    r.seen = 'unknown';
-    r.absentSince = null;
-    return issue(r, '5', 'create', now);
   }
   // 6 One prepare step per created generation.
   if (
