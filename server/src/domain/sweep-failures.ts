@@ -1,4 +1,5 @@
 /** Bounded, restart-safe bookkeeping for repeated per-item cleanup failures. */
+import { maskSecretLikeText } from '@docket/shared';
 import type { Db } from '../db/client.js';
 
 const PREFIX = 'sweep.failure:';
@@ -11,6 +12,16 @@ export interface SweepFailure {
   project_key: string;
   count: number;
   since: string;
+  reason?: string;
+}
+
+/** Errors can contain pasted credentials; keep only a short, single-line diagnosis. */
+export function sweepFailureReason(error: unknown): string {
+  const message =
+    error instanceof Error ? error.message : typeof error === 'string' ? error : 'Unexpected error';
+  return (
+    maskSecretLikeText(message).replace(/\s+/g, ' ').trim().slice(0, 180) || 'Unexpected error'
+  );
 }
 
 function itemOf(db: Db, phase: SweepPhase, id: string) {
@@ -25,9 +36,15 @@ function itemOf(db: Db, phase: SweepPhase, id: string) {
   return db.sqlite.prepare(query).get(id) as { item_id: string; project_key: string } | undefined;
 }
 
-export function recordSweepFailure(db: Db, phase: SweepPhase, id: string, now: string): number {
+export function recordSweepFailure(
+  db: Db,
+  phase: SweepPhase,
+  id: string,
+  now: string,
+  error: unknown,
+): SweepFailure | null {
   const item = itemOf(db, phase, id);
-  if (!item) return 0;
+  if (!item) return null;
   const key = `${PREFIX}${phase}:${id}`;
   const row = db.sqlite.prepare('SELECT value FROM workflow_meta WHERE key = ?').get(key) as
     { value: string } | undefined;
@@ -44,13 +61,14 @@ export function recordSweepFailure(db: Db, phase: SweepPhase, id: string, now: s
     project_key: item.project_key,
     count: Math.min((previous?.count ?? 0) + 1, 2),
     since: previous?.since ?? now,
+    reason: sweepFailureReason(error),
   };
   db.sqlite
     .prepare(
       'INSERT INTO workflow_meta (key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',
     )
     .run(key, JSON.stringify(failure));
-  return failure.count;
+  return failure;
 }
 
 export function clearSweepFailure(db: Db, phase: SweepPhase, id: string): void {

@@ -362,25 +362,29 @@ export function createRunsService(deps: ServiceDeps): RunsService {
     if (item.status === 'progress' && !hold) {
       if (item.type === 'Epic' && deps.config.engineWrites.length > 0)
         applyTransitions(w, [item.id], { event_seq: releasedSeq }, w.now, deps.config);
-      else if (deps.config.engineWrites.includes('build')) {
+      else {
+        const buildWriter = deps.config.engineWrites.includes('build');
         const inverse = releaseStatusProjection(w, item.id, {
           status_pin: null,
           status_pin_at: null,
           status_pin_by: null,
         });
-        w.event({
+        const statusSeq = w.event({
           type: 'item.status_changed',
-          summary: `Workflow moved ${item.id} from progress to ready after its lease expired`,
+          summary: buildWriter
+            ? `Workflow moved ${item.id} from progress to ready after its lease expired`
+            : `${item.id} moved from progress to ready: lease expired`,
           item_id: item.id,
           project_key: item.project_key,
           data: {
             status: { old: 'progress', new: 'ready' },
-            engine: true,
-            cause_event_seq: releasedSeq,
+            ...(buildWriter ? { engine: true, cause_event_seq: releasedSeq } : {}),
           },
           inverse: [inverse],
         });
-      } else moveItem(w, item.id, item.project_key, 'progress', 'ready', 'lease expired');
+        if (buildWriter && !opts.toReady)
+          applyTransitions(w, [item.id], { event_seq: statusSeq }, w.now, deps.config);
+      }
     }
   }
 
@@ -2497,45 +2501,46 @@ export function createRunsService(deps: ServiceDeps): RunsService {
       for (const run of due) {
         clear.run(run.id);
         const item = requireItem(w.db, run.item_id);
-        if (item.status !== 'progress' || activeLead(w.db, item.id)) continue;
-        if (deps.config.engineWrites.includes('build')) {
-          const seq = w.event({
-            type: 'claim.released',
-            summary: `Producer hold expired on ${item.id} with no replacement worker`,
-            item_id: item.id,
-            project_key: item.project_key,
-            data: { run_id: run.id, end_reason: 'producer_hold_expired' },
-            objects: [{ kind: 'run', id: run.id }],
-          });
-          const inverse = releaseStatusProjection(w, item.id, {
-            status_pin: null,
-            status_pin_at: null,
-            status_pin_by: null,
-          });
+        if (item.status !== 'progress' || activeLead(w.db, item.id)) {
           w.event({
-            type: 'item.status_changed',
-            summary: `Workflow moved ${item.id} from progress to ready after its producer hold expired`,
+            type: 'run.status_updated',
+            summary: `Expired producer hold cleared on ${item.id}; its status or lead already changed`,
             item_id: item.id,
             project_key: item.project_key,
-            data: {
-              status: { old: 'progress', new: 'ready' },
-              engine: true,
-              cause_event_seq: seq,
-            },
-            inverse: [inverse],
+            data: { producer_hold: { old: run.producer_hold_until, new: null } },
           });
-          returned.push(item.id);
-        } else {
-          moveItem(
-            w,
-            item.id,
-            item.project_key,
-            'progress',
-            'ready',
-            `producer ${run.producer}'s hold ran out with no worker on it`,
-          );
-          returned.push(item.id);
+          continue;
         }
+        const buildWriter = deps.config.engineWrites.includes('build');
+        const seq = w.event({
+          type: 'claim.released',
+          summary: `Producer hold expired on ${item.id} with no replacement worker`,
+          item_id: item.id,
+          project_key: item.project_key,
+          data: { run_id: run.id, end_reason: 'producer_hold_expired' },
+          objects: [{ kind: 'run', id: run.id }],
+        });
+        const inverse = releaseStatusProjection(w, item.id, {
+          status_pin: null,
+          status_pin_at: null,
+          status_pin_by: null,
+        });
+        const statusSeq = w.event({
+          type: 'item.status_changed',
+          summary: buildWriter
+            ? `Workflow moved ${item.id} from progress to ready after its producer hold expired`
+            : `${item.id} moved from progress to ready: producer ${run.producer}'s hold ran out with no worker on it`,
+          item_id: item.id,
+          project_key: item.project_key,
+          data: {
+            status: { old: 'progress', new: 'ready' },
+            ...(buildWriter ? { engine: true, cause_event_seq: seq } : {}),
+          },
+          inverse: [inverse],
+        });
+        if (buildWriter)
+          applyTransitions(w, [item.id], { event_seq: statusSeq }, w.now, deps.config);
+        returned.push(item.id);
       }
       return { returned };
     },

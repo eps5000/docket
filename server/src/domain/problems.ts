@@ -1277,9 +1277,9 @@ export function workflowProblems(db: Db, inScope: (project: string | null) => bo
       item_id: failure.item_id,
       title: item.title,
       run_id: ['parts', 'chat-turns'].includes(failure.phase) ? null : failure.id,
-      reason: `Docket could not ${action} for ${failure.item_id} twice; this item remains held up`,
+      reason: `${failure.item_id} remains held up · Docket could not ${action}${failure.reason ? ` · ${failure.reason}` : ''}`,
       explanation: {
-        what: `Docket could not ${action} for ${failure.item_id} on repeated passes. That item remains held up; cleanup of other items continues.`,
+        what: `Docket could not ${action} for ${failure.item_id} on repeated passes${failure.reason ? `: ${failure.reason}` : ''}. That item remains held up; cleanup of other items continues.`,
         fix: `The Docket coordinator should inspect ${failure.item_id}'s cleanup failure and correct its cause. A successful pass clears this problem.`,
         who: 'agent',
         who_text: 'The Docket coordinator',

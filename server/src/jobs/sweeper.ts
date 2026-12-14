@@ -83,6 +83,7 @@ import {
   clearSweepFailure,
   pruneRecoveredSweepFailures,
   recordSweepFailure,
+  sweepFailureReason,
   type SweepPhase,
 } from '../domain/sweep-failures.js';
 import type { Runtime } from '../runtime.js';
@@ -91,6 +92,20 @@ export const SWEEP_MS = 15_000;
 /** A stalled item cannot monopolize a pass after a long time offline. */
 const SWEEP_ITEMS_PER_PHASE = 8;
 const sweepCursors = new WeakMap<Runtime, Map<string, string>>();
+
+function logItemFailure(runtime: Runtime, phase: SweepPhase, id: string, error: unknown): void {
+  const reason = sweepFailureReason(error);
+  try {
+    const failure = recordSweepFailure(runtime.db, phase, id, runtime.clock().toISOString(), error);
+    runtime.log(
+      `sweeper: ${phase} ${id} ${failure?.item_id ?? 'unknown item'} cleanup failed: ${reason}`,
+    );
+  } catch {
+    runtime.log(
+      `sweeper: ${phase} ${id} cleanup failed: ${reason}; failure bookkeeping unavailable`,
+    );
+  }
+}
 
 function dueIds(
   runtime: Runtime,
@@ -153,12 +168,8 @@ export function restartSweep(runtime: Runtime): {
       ).result;
       ended.push(...result.ended);
       clearSweepFailure(runtime.db, 'children', id);
-    } catch {
-      try {
-        recordSweepFailure(runtime.db, 'children', id, runtime.clock().toISOString());
-      } catch {
-        runtime.log('sweeper: child failure bookkeeping unavailable');
-      }
+    } catch (error) {
+      logItemFailure(runtime, 'children', id, error);
     }
   }
   for (const id of dueIds(
@@ -179,12 +190,8 @@ export function restartSweep(runtime: Runtime): {
       ).result;
       unparked.push(...result.expired);
       clearSweepFailure(runtime.db, 'parks', id);
-    } catch {
-      try {
-        recordSweepFailure(runtime.db, 'parks', id, runtime.clock().toISOString());
-      } catch {
-        runtime.log('sweeper: park failure bookkeeping unavailable');
-      }
+    } catch (error) {
+      logItemFailure(runtime, 'parks', id, error);
     }
   }
   const { kept } = runtime.write.run(
@@ -237,15 +244,7 @@ export function sweepOnce(runtime: Runtime): {
         collect.push(...committed);
         clearSweepFailure(runtime.db, name, id);
       } catch (err) {
-        try {
-          const count = recordSweepFailure(runtime.db, name, id, runtime.clock().toISOString());
-          if (count === 1 || count === 2)
-            runtime.log(
-              `sweeper: ${name} cleanup failed (${err && typeof err === 'object' && 'code' in err ? String(err.code) : 'unexpected'})`,
-            );
-        } catch {
-          runtime.log(`sweeper: ${name} cleanup failed; failure bookkeeping unavailable`);
-        }
+        logItemFailure(runtime, name, id, err);
       }
     }
   };

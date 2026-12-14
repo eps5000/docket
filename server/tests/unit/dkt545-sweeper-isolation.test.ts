@@ -205,7 +205,34 @@ describe('DKT-545 expiry isolation', () => {
     const problem = workflowProblems(server.runtime.db, () => true).find(
       (row) => row.kind === 'cleanup_failed',
     );
+    expect(problem?.reason).toContain('blocked by [masked secret]');
     expect(problem?.explanation?.what).toContain('blocked by [masked secret]');
+  });
+
+  it('clears a stale producer hold once with an event even after the item changed', () => {
+    const db = setup();
+    db.prepare("UPDATE items SET status = 'ready' WHERE id = 'AAA-1'").run();
+    db.prepare(
+      "UPDATE runs SET state = 'interrupted', lease_expires_at = NULL, producer = 'lead', producer_hold_until = ? WHERE id = 'run_bad'",
+    ).run(new Date(server.clock.now().getTime() - 1_000).toISOString());
+    sweepOnce(server.runtime);
+    sweepOnce(server.runtime);
+    expect(db.prepare("SELECT producer_hold_until FROM runs WHERE id = 'run_bad'").get()).toEqual({
+      producer_hold_until: null,
+    });
+    expect(
+      db
+        .prepare(
+          "SELECT type, item_id, project_key, data FROM events WHERE type = 'run.status_updated' AND item_id = 'AAA-1'",
+        )
+        .all(),
+    ).toEqual([
+      expect.objectContaining({
+        type: 'run.status_updated',
+        item_id: 'AAA-1',
+        project_key: 'AAA',
+      }),
+    ]);
   });
 
   it('returns the repeated Problem through get_context in plain words', async () => {

@@ -56,7 +56,7 @@ A **Release promotion failed** problem means the configured promote or smoke com
 
 A **Merge queue repeatedly failed** problem names the required CI job and two recent batch runs. The coordinator and affected PR implementers inspect those GitHub Actions runs and fix the cause. A passing batch clears the problem; a single failed batch does not raise it.
 
-A **Cleanup repeatedly failed** problem names the item whose expired claim, hold, park, child run, part lease or chat turn Docket could not clear on two passes. The coordinator checks that item's Activity and the server's bounded cleanup error category, then fixes the cause. Other items continue to clear. One failed pass stays quiet because a transient error can recover on the next pass; a successful pass clears the problem.
+A **Cleanup repeatedly failed** problem names the item whose expired claim, hold, park, child run, part lease or chat turn Docket could not clear on two passes. It shows a short masked cause. The coordinator checks that item and the server log, which names the cleanup phase and item, then fixes the cause. Other items continue to clear. One failed pass stays quiet because a transient error can recover on the next pass; a successful pass clears the problem.
 
 ## Who sees a problem first
 
