@@ -13,6 +13,7 @@ import {
   TypeBadge,
   leadName,
   leadReason,
+  EpicHeadline,
 } from '../../components/kit';
 import { ActivityDetails, GithubCiLinks, WorkActivity } from '../../components/kit/WorkActivity';
 import { formatAge, isoTitle } from '../../lib/format';
@@ -40,7 +41,7 @@ function attentionText(rollup: EpicRollup | undefined, epicWaits = 0): string {
     epicWaits && `Waits on ${epicWaits} ${epicWaits === 1 ? 'epic' : 'epics'}`,
     rollup?.stalled && 'Stalled',
   ].filter(Boolean);
-  return parts.length ? parts.join(' · ') : 'Nothing';
+  return parts.length ? parts.join(' · ') : 'Nothing for you';
 }
 
 /** The owner-facing Work list is an epic table; ticket detail remains on epic pages. */
@@ -53,21 +54,20 @@ export function EpicListLayout({
 }) {
   return (
     <div className="card" style={{ overflow: 'auto' }} data-layout="list">
-      <table aria-label="Epics">
+      <table aria-label="Epics" className="epic-list-table">
         <thead>
           <tr>
             <th scope="col">Epic</th>
             <th scope="col">Status</th>
             <th scope="col">Tickets</th>
-            <th scope="col">Needs attention</th>
-            <th scope="col">Waits on</th>
+            <th scope="col">Where it stands</th>
             <th scope="col">Producer</th>
           </tr>
         </thead>
         <tbody>
           {epics.length + noEpic.length === 0 ? (
             <tr>
-              <td colSpan={6} data-empty="">
+              <td colSpan={5} data-empty="">
                 No epics yet.
               </td>
             </tr>
@@ -81,7 +81,6 @@ export function EpicListLayout({
                   <td>Always open</td>
                   <td>{group.count} open</td>
                   <td>{attentionText(group.rollup)}</td>
-                  <td>None</td>
                   <td>Each ticket has its own lead</td>
                 </tr>
               ))}
@@ -98,10 +97,7 @@ export function EpicListLayout({
                   <td>
                     {epic.children.done}/{epic.children.total}
                   </td>
-                  <td>{attentionText(epic.rollup, epic.waits_on?.length)}</td>
-                  <td>
-                    {epic.waits_on?.map((wait) => wait.epic ?? 'No epic').join(', ') || 'None'}
-                  </td>
+                  <td>{epic.headline && <EpicHeadline size="row" headline={epic.headline} />}</td>
                   <td>{epic.lead ? leadName(epic.lead) : 'No producer yet'}</td>
                 </tr>
               ))}
