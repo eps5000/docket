@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { mkdtemp, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createRunner } from '../lib/runner.mjs';
@@ -723,4 +723,64 @@ test('a failed fetch is retried after the cache interval, not on every turn', as
   assert.match((await ensure(turn)).warning, /may be behind/);
   assert.match((await ensure(turn)).warning, /may be behind/);
   assert.equal(fetches, 2);
+});
+
+test('linked parents use real Git roots while a linked chat folder itself is refused', async (t) => {
+  const h = await harness(t);
+  const linked = join(h.home, 'linked-home');
+  await symlink(h.home, linked, process.platform === 'win32' ? 'junction' : 'dir');
+  const linkedCheckout = join(h.home, 'linked-checkout');
+  await symlink(h.gameRepo.checkout, linkedCheckout, process.platform === 'win32' ? 'junction' : 'dir');
+  const chatsFolder = join(linked, 'linked-chats');
+  const ensure = createWorktree({ repository: linkedCheckout, chatsFolder });
+  const turn = { project_key: 'GF', project_name: 'Gameflow', scope: 'advisor', repository: h.gameRepo.bare, main_branch: 'main' };
+  const first = await ensure(turn);
+  assert.equal(await readFile(join(first.cwd, 'project.txt'), 'utf8'), 'gameflow');
+  assert.equal((await ensure(turn)).cwd, first.cwd);
+  const linkedChat = join(chatsFolder, 'GF-2');
+  await symlink(first.cwd, linkedChat, process.platform === 'win32' ? 'junction' : 'dir');
+  await assert.rejects(ensure({ ...turn, scope: 'epic', item_id: 'GF-2' }), /unsafe|symlink/i);
+});
+
+test('an interrupted checkout before .git exists uses a new folder on the next turn', async (t) => {
+  const h = await harness(t);
+  const chatsFolder = join(h.home, 'early-interruption-chats');
+  let interrupt = true;
+  const ensure = createWorktree({
+    repository: h.docketRepo.checkout,
+    chatsFolder,
+    gitCommand: async (cwd, args) => {
+      if (args[0] === 'worktree' && args[1] === 'add' && interrupt) {
+        interrupt = false;
+        await mkdir(args.at(-2));
+        throw new Error('interrupted before .git');
+      }
+      return (await git(cwd, ...args)).stdout.trim();
+    },
+  });
+  const turn = { project_key: 'GF', project_name: 'Gameflow', scope: 'advisor', repository: h.gameRepo.bare, main_branch: 'main' };
+  await assert.rejects(ensure(turn), /could not be opened/i);
+  const partial = join(chatsFolder, 'GF-advisor');
+  const second = await ensure(turn);
+  assert.notEqual(second.cwd, partial);
+  assert.equal(await readFile(join(second.cwd, 'project.txt'), 'utf8'), 'gameflow');
+});
+
+test('a cached no-fetch turn verifies origin in at most six Git processes', async (t) => {
+  const h = await harness(t);
+  const calls = [];
+  const ensure = createWorktree({
+    repository: h.gameRepo.checkout,
+    chatsFolder: join(h.home, 'counted-chats'),
+    gitCommand: async (cwd, args) => {
+      calls.push(args);
+      return (await git(cwd, ...args)).stdout.trim();
+    },
+  });
+  const turn = { project_key: 'GF', project_name: 'Gameflow', scope: 'advisor', repository: h.gameRepo.bare, main_branch: 'main' };
+  await ensure(turn);
+  calls.length = 0;
+  await ensure(turn);
+  assert.ok(calls.some((args) => args[0] === 'remote' && args[1] === 'get-url' && args[2] === 'origin'));
+  assert.ok(calls.length <= 6, `cached turn used ${calls.length} Git processes`);
 });
