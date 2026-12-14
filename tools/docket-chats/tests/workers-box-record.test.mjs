@@ -69,6 +69,31 @@ test('the whole decision is durable before send, including a wake and a given-up
   assert.equal(wake.record.want, 'run');
 });
 
+test('a real create step is a valid saved record before its provider call', async (t) => {
+  const dir = await folder(t);
+  const id = identity('create_step');
+  const store = await openBoxStore(dir, { send: async () => {} });
+  t.after(() => store.close());
+  await store.start(NOW);
+  await store.begin(id);
+  const claim = await store.advance(id.dispatchId, { type: 'tick' }, NOW);
+  const list = await store.advance(
+    id.dispatchId,
+    { type: 'answer', key: claim.action.key, result: 'done' },
+    NOW + 1,
+  );
+  assert.equal(list.action.kind, 'list');
+  const create = await store.advance(
+    id.dispatchId,
+    { type: 'answer', key: list.action.key, result: 'done', present: false },
+    NOW + 2,
+  );
+  assert.equal(create.action.kind, 'create');
+  const saved = await readBoxRecord(dir, id.dispatchId);
+  assert.equal(saved.create, 'sent');
+  assert.equal(saved.step.key, create.action.key);
+});
+
 test('a process crash at write, flush, and rename preserves a whole old or new record', async (t) => {
   for (const stage of ['write', 'flush', 'rename']) {
     const dir = await folder(t);
