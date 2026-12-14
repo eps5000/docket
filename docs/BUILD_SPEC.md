@@ -984,9 +984,9 @@ Read-only and advisory (`server/src/domain/next-work.ts`). The stored status nev
 **Withdraw a question.** `withdraw_decision` takes `question_id` instead of `decision_id`, so there is no new tool. It already means "retract this, with a reason", and `ask_owner`'s required contract stays required.
 
 - **Who.** The run that asked (its own `run_id` and client), that run's recorded orchestrator, or a coordinator registered for the project, named in `coordinator`. Anyone else gets `forbidden`.
-- **What it does.** Sets `questions.withdrawn_at`, `withdrawn_by` and `withdrawn_reason`, returns a `needs_input` run to `open`, and records `question.withdrawn`. The reason is shown to the owner, so the plain-language guard applies. An answered question remains protected while it has a lead or after delivery. When its answer is unread and its item has no lead, only the owner or named coordinator may use the same reasoned settlement to mark it moot; the answer remains in history. An already withdrawn question is a `conflict`, as is answering a withdrawn one.
+- **What it does.** Sets `questions.withdrawn_at`, `withdrawn_by` and `withdrawn_reason`, returns a `needs_input` run to `open` unless it still waits for something else ([§5.78](#dkt665)), and records `question.withdrawn`. The reason is shown to the owner, so the plain-language guard applies. An answered question remains protected while it has a lead or after delivery. When its answer is unread and its item has no lead, only the owner or named coordinator may use the same reasoned settlement to mark it moot; the answer remains in history. An already withdrawn question is a `conflict`, as is answering a withdrawn one.
 - **Open means unanswered and not withdrawn,** everywhere: the one-open-question index, Needs you, `get_item`, `get_context`, recovery and the wait card. `read_by_agent_at` still applies only to answers.
-- **Closed items (DKT-505).** Moving an item to Done or canceled withdraws each unanswered question in the same write, with Docket as the withdrawer, a reason naming the closed status, and a `question.withdrawn` event. Archiving a Done item settles any such legacy question. An idempotent, bounded startup cleanup withdraws unanswered questions already attached to closed items, including pre-existing rows; it writes the same events. Needs you excludes closed items' questions, including answered questions awaiting a lost-session successor, even before cleanup; their answers remain in history. A closed item's question contributes zero `workflow_state.flags.owner_waits`; a historical stored Done ticket is not evaluated as Planning merely because it lacks newer delivery facts. Workflow definition version 20 refreshes previous state tokens.
+- **Closed items (DKT-505).** Moving an item to Done or canceled withdraws each unanswered question in the same write, with Docket as the withdrawer, a reason naming the closed status, and a `question.withdrawn` event. A run that waited for it goes on ([§5.78](#dkt665)). Archiving a Done item settles any such legacy question. An idempotent, bounded startup cleanup withdraws unanswered questions already attached to closed items, including pre-existing rows; it writes the same events. Needs you excludes closed items' questions, including answered questions awaiting a lost-session successor, even before cleanup; their answers remain in history. A closed item's question contributes zero `workflow_state.flags.owner_waits`; a historical stored Done ticket is not evaluated as Planning merely because it lacks newer delivery facts. Workflow definition version 20 refreshes previous state tokens.
 
 **Split a ticket.** `create_item` takes `split_from`, and the owner uses `POST /api/items/:id/split`. Both call `splitItem` (`server/src/domain/split.ts`) in one write.
 
@@ -1917,9 +1917,29 @@ Groundwork, switched off: an item can't have a second open question yet, and no 
 | `ticket_unblocked` | The epic left Planning, and nothing blocks its ticket |
 | `no_ticket` | It was put off to `later`, and planning is over |
 
-- **The rest of `server/src/domain/questions/`** has its final signatures and answers `501` until its ticket fills it: the context first, then the service dependencies, then the arguments.
+- **The rest of `server/src/domain/questions/`** has its final signatures: the context first, then the service dependencies, then the arguments. §5.78 says when each is called.
 - **Owner routes** (§7) answer `503 unavailable` while the switch is off. Their bodies and replies, and the optional fields on Needs you, the item, the review, decisions and chat cards, are in `shared/src/questions.ts`. No reply carries those fields until the ticket named beside each one fills it.
 - **`discussion_quiet`** is a problem kind for the producer: a discussion nobody ended for a day. Nothing raises it before DKT-608.
+
+<a id="dkt665"></a>
+
+### 5.78 What happens to an owner question, and which module decides it (DKT-665, epic DKT-306)
+
+`server/src/domain/messages.ts` says when something happens to a question; the modules in `server/src/domain/questions/` decide what. Each moment calls its module once, in the transaction of that moment (`dkt306-question-moments.test.ts`). A module that its ticket hasn't filled yet does nothing at a moment and answers `501` on its own route.
+
+| Moment | What is called |
+|---|---|
+| An agent asks | `rules.acceptQuestion`: a new one, the one that is open already, "already decided", or a refusal; then `delivery.asked`, which sets the run to `needs_input` |
+| It asks in place of another question | also `rules.replaced`, which closes that one, and `discuss.end` |
+| An agent asks for a permission that exists | `rules.holdsPermission`: an open question or an unread answer holds it; with the switch on, a question that can wait doesn't |
+| The owner answers | `answers.save`, which calls `discuss.end`, `records.answered` and `delivery.answerIn` (the coordinator's relay) |
+| The owner presses *Undo* on an answer | `records.undone` and `delivery.answerIn`, after the stored change is taken back |
+| A question is withdrawn or dismissed | `rights.mayWithdraw`, then `withdraw.withdrawQuestion`, which calls `discuss.end` and `delivery.withdrawn`: the run goes back to `open` when no other question it asked is open and no answer to it is unread |
+| Docket withdraws it: the item closed, or a scope question is out of date | `withdraw.withdrawQuestion`, with the same calls and the same condition. A run that has ended or is parked stays as it is |
+| An answer is given to an agent | `rights.mayRead`, then `delivery.give`, which marks it read and sets the run back to `open` |
+| A relay is sent or acknowledged | `delivery.recordRelayAttempt`, `delivery.acknowledgeRelay` |
+
+**A second open question.** With the switch off, `acceptQuestion` refuses it. The database doesn't, so the check and the insert are in one write transaction, which keeps every other writer out. With the switch on it is stored beside the first, except a second planning request (outcomes or approval): an epic has one of those at a time.
 
 ## 6. MCP tool contract
 
