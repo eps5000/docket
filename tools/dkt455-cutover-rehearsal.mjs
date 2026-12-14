@@ -191,7 +191,7 @@ export function audit(before, docket, orca, project) {
     tables,
   };
 }
-function preservedBeforeMigration(before, after) {
+export function preservedBeforeMigration(before, after) {
   const failures = [];
   for (const table of [
     ...retained,
