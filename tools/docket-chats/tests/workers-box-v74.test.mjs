@@ -457,6 +457,31 @@ test('v7.9 D: a loss without a new create or listing releases the empty slot', (
   assert.equal(result.action.body.box_hours, 0);
 });
 
+test('v7.10: an unanswered starting that took a slot is dropped after owner park', () => {
+  const r = fresh({
+    want: 'park', reason: 'Stopped by owner', by: 'owner', run: 'parked',
+    acceptedState: 'parked', acceptedParkReason: 'Waiting', startingAt: NOW,
+    reserved: true, deletedAccepted: false,
+    create: 'not_sent', listedPresent: false, seen: 'unknown',
+    owed: {
+      report_starting: {
+        key: 'starting-1', row: '4c', takesSlot: true,
+        body: { idempotency_key: 'starting-1', state: 'starting' },
+      },
+    },
+  });
+  const parked = go(r);
+  assert.equal(parked.action?.kind, 'report_parked');
+  assert.equal(parked.record.owed.report_starting, undefined);
+  assert.equal(parked.record.reserved, true);
+  assert.equal(parked.record.acceptedState, 'starting');
+  const deleted = go(parked.record, {
+    type: 'answer', key: parked.action.key, result: 'done',
+  });
+  assert.equal(deleted.action?.kind, 'report_deleted');
+  assert.equal(deleted.action.body.box_hours, 0);
+});
+
 test('v7.4 finding 6: an unanswered park run is released before an owner end', () => {
   let r = fresh({
     want: 'park',
