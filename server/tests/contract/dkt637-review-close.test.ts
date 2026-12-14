@@ -189,6 +189,72 @@ it('closes an accepted epic on the review environment without promotion or produ
   expect(state(epic).substatus).not.toBe('promoting');
 });
 
+it('DKT-549 closes an epic whose every review item moved to named later work', async () => {
+  const { epic, runId } = await releaseFixture();
+  const review = expectOk(await h.call('declare_human_review', {
+    id: epic, run_id: runId, items: ['Check keyboard access', 'Check screen reader access'],
+  })).structured.human_review as { id: string }[];
+  expectOk(await h.call('set_checks', {
+    id: epic, run_id: runId,
+    checks: [{ text: 'Integrated journey on disposable instance', state: 'pass', evidence: 'Fixture journey passed.' }],
+  }));
+  expectOk(await h.call('submit_packet', {
+    id: epic, run_id: runId, estimate: '5 min', built_from_commit: 'a'.repeat(40),
+    how: ['Verify target: docket-dev http://127.0.0.1:7421 version test.'], checked: [],
+  }));
+  const owner = await ownerApi();
+  const response = await owner(`/api/review/${epic}/decisions`, {
+    round: 1,
+    verdicts: review.map((row) => ({
+      hr_item_id: row.id, kind: 'move', reason: 'Complete in a dedicated accessibility ticket',
+      destination: { create_ticket: true },
+    })),
+  });
+  expect(response.status).toBe(200);
+  reconcile(epic);
+  expect(storedStatus(epic)).toBe('done');
+  expect(state(epic).next_action).toBeNull();
+  expect(sql().prepare('SELECT count(*) AS n FROM release_promotions WHERE epic_id = ?').get(epic)).toEqual({ n: 0 });
+});
+
+it('DKT-549 re-reviews only approved items after more Build work, leaving moved items resolved', async () => {
+  const { epic, ticket, runId } = await releaseFixture();
+  const review = expectOk(await h.call('declare_human_review', {
+    id: epic, run_id: runId, items: ['Try the journey', 'Check keyboard access'],
+  })).structured.human_review as { id: string }[];
+  expectOk(await h.call('set_checks', {
+    id: epic, run_id: runId,
+    checks: [{ text: 'Integrated journey on disposable instance', state: 'pass', evidence: 'Fixture journey passed.' }],
+  }));
+  expectOk(await h.call('submit_packet', {
+    id: epic, run_id: runId, estimate: '5 min', built_from_commit: 'a'.repeat(40),
+    how: ['Verify target: docket-dev http://127.0.0.1:7421 version test.'], checked: [],
+  }));
+  // A later Build correction makes the first acceptance stale, but a durable move stays decided.
+  sql().prepare("UPDATE items SET status = 'progress' WHERE id = ?").run(ticket);
+  const owner = await ownerApi();
+  const decision = await owner(`/api/review/${epic}/decisions`, {
+    round: 1,
+    verdicts: [
+      { hr_item_id: review[0]!.id, kind: 'approve' },
+      { hr_item_id: review[1]!.id, kind: 'move', reason: 'Dedicated accessibility work', destination: { create_ticket: true } },
+    ],
+  });
+  expect(decision.status).toBe(200);
+  sql().prepare("UPDATE items SET status = 'done', closed_at = ? WHERE id = ?").run(
+    h.server.runtime.clock().toISOString(), ticket,
+  );
+  sql().prepare("UPDATE packets SET created_at = '2020-01-01T00:00:00.000Z' WHERE item_id = ? AND round = 1").run(epic);
+  reconcile(epic);
+  expect(storedStatus(epic)).not.toBe('done');
+  const packet = expectOk(await h.call('submit_packet', {
+    id: epic, run_id: runId, estimate: '5 min', built_from_commit: 'b'.repeat(40),
+    how: ['Verify target: docket-dev http://127.0.0.1:7421 version test.'], checked: [],
+  })).structured as { packet: { id: string } };
+  const included = sql().prepare('SELECT hr_item_id FROM packet_items WHERE packet_id = ?').all(packet.packet.id) as { hr_item_id: string }[];
+  expect(included.map((row) => row.hr_item_id)).toEqual([review[0]!.id]);
+});
+
 it('moves an epic waiting only on historical Production smoke without passing that check', async () => {
   const { epic, runId } = await releaseFixture();
   const check = (
