@@ -282,7 +282,7 @@ test('v7.7: an untold work loss outranks a newer kept-box fact', () => {
   assert.match(listed.action.body.reason, /vanished/i);
 });
 
-test('v7.7: three refused parks keep even a clean box until the owner acts', () => {
+test('v7.8: a clean finish can delete after refused parks', () => {
   const r = fresh({
     want: 'park',
     run: 'held',
@@ -323,8 +323,14 @@ test('v7.7: three refused parks keep even a clean box until the owner acts', () 
     },
     NOW + MIN,
   );
-  assert.notEqual(listed.action?.kind, 'delete');
-  assert.equal(listed.record.notice.fact, 'kept');
+  assert.equal(listed.action?.kind, 'list');
+  assert.equal(listed.record.notice.fact, null);
+  const deleting = go(listed.record, {
+    type: 'answer', key: listed.action.key, result: 'done', present: true,
+  });
+  assert.equal(deleting.row, '11');
+  assert.equal(deleting.action, null);
+  assert.equal(go(deleting.record, { type: 'tick' }, NOW + MIN).action?.kind, 'delete');
 });
 
 test('v7.7: no-run park answer preserves the owner stop reason', () => {

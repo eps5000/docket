@@ -811,7 +811,6 @@ export function decideBox(record, event, now) {
   if (
     !gone &&
     (!safe(r) ||
-      (r.want === 'park' && !['none', 'over'].includes(r.run) && r.parkRefusals >= 3) ||
       (r.listedPresent && r.create === 'not_sent' && !r.givenUpCreates.includes(r.boxName)) ||
       (r.lostWork && r.create !== 'done'))
   ) {
