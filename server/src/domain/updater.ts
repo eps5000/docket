@@ -47,6 +47,7 @@ import {
 import { monotonicFactory } from 'ulid';
 import type { Db } from '../db/client.js';
 import { APP_VERSION } from '../version.js';
+import { finishedWork } from './finished-work.js';
 import type { ServiceDeps, UpdaterService } from './contracts.js';
 import { SYSTEM_ACTOR, type WriteContext } from './write.js';
 
@@ -287,6 +288,7 @@ export function createUpdaterService(deps: ServiceDeps): UpdaterService {
           .map((a) => attemptView(a, r.now))
           .reverse(),
         census: census(r.db),
+        finished_work: finishedWork(r.db, running),
       };
     },
 

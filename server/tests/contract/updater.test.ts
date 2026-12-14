@@ -105,6 +105,7 @@ describe('GET /api/updater (FR-023)', () => {
       request: null,
       attempt: null,
       census: { open: [], open_total: 0, parked: [], parked_total: 0 },
+      finished_work: [],
     });
   });
 

@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { Link } from 'react-router';
 import { compareSemver, SEMVER_RE } from '@docket/shared';
 import type { UpdaterStatusResponse } from '@docket/shared';
 import { Button, Card, Chip, Skeleton, type ChipKind } from '../../components/kit';
@@ -244,6 +245,35 @@ function UpdatesBody({ d }: { d: UpdaterStatusResponse }) {
             {blocker.text}
           </p>
         )}
+        <div data-update-reminder="">
+          <p className="src">
+            Update production whenever it suits you. Finished work is complete without it.
+          </p>
+          {(d.finished_work ?? []).length > 0 && (
+            <div data-update-finished="">
+              <h4 className="github-h4">Finished work</h4>
+              {(d.finished_work ?? []).map((group) => (
+                <div key={group.project}>
+                  <h5>
+                    {group.project} ({group.total})
+                  </h5>
+                  <ul>
+                    {group.items.map((item) => (
+                      <li key={item.id}>
+                        <Link to={`/items/${item.id}`}>
+                          {item.id} {item.title}
+                        </Link>
+                      </li>
+                    ))}
+                  </ul>
+                  {group.total > group.items.length && (
+                    <p className="src">Latest {group.items.length} shown.</p>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
       </div>
       {blocker?.upgrade && (
         <div data-updater-upgrade="">

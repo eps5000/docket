@@ -1,0 +1,87 @@
+import { afterEach, beforeEach, expect, it } from 'vitest';
+import { finishedWork } from '../../src/domain/finished-work.js';
+import { runningDocketRevision } from '../../src/domain/production-pending.js';
+import { addProject, startDomain, type Domain } from '../us1-helpers.js';
+
+let d: Domain;
+beforeEach(() => {
+  d = startDomain({ seed: false });
+  addProject(d, 'DKT');
+});
+afterEach(() => d.cleanup());
+
+it('shows finished Docket work beside Update only after its merged PR is newer than the running release', () => {
+  const at = '2026-12-01T00:00:00Z';
+  d.sql
+    .prepare(
+      "INSERT OR REPLACE INTO project_git (project_key,github_repo,branch_rule,created_at,updated_at) VALUES ('DKT','eps5000/docket','warn',?,?)",
+    )
+    .run(at, at);
+  for (const [id, sha, merged] of [
+    ['DKT-1', 'a'.repeat(40), '2026-12-01T10:00:00Z'],
+    ['DKT-2', 'b'.repeat(40), '2026-12-02T10:00:00Z'],
+  ] as const) {
+    d.sql
+      .prepare(
+        "INSERT INTO items (id,project_key,type,title,status,priority,version,created_at,updated_at) VALUES (?,'DKT','Implementation',?,'done',2,1,?,?)",
+      )
+      .run(id, id, at, at);
+    d.sql
+      .prepare(
+        "INSERT INTO github_prs (id,repo,number,title,head_branch,state,draft,merged_sha,base_branch,default_branch,merged_at,ci,opened_at,remote_updated_at,created_at,updated_at) VALUES (?,'eps5000/docket',?,?, 'main','merged',0,?,'main','main',?,'passed',?,?,?,?)",
+      )
+      .run(`pr-${id}`, Number(id.slice(4)), id, sha, merged, merged, merged, merged, merged);
+    d.sql
+      .prepare(
+        "INSERT INTO github_pr_links (id,pr_id,item_id,kind,created_at,updated_at) VALUES (?,?,?,'primary',?,?)",
+      )
+      .run(`link-${id}`, `pr-${id}`, id, at, at);
+  }
+  expect(runningDocketRevision(d.server.runtime.db, `1.0.0+g${'a'.repeat(7)}`).revision).toBe(
+    'a'.repeat(40),
+  );
+  expect(finishedWork(d.server.runtime.db, `1.0.0+g${'a'.repeat(7)}`)).toMatchObject([
+    { project: 'DKT', total: 1, items: [{ id: 'DKT-2' }] },
+  ]);
+  expect(finishedWork(d.server.runtime.db, 'unknown')).toEqual([]);
+});
+
+it('resolves an exact published release commit without guessing from an ambiguous short version', () => {
+  const at = '2026-12-01T00:00:00Z';
+  for (const sha of ['a'.repeat(40), `${'a'.repeat(7)}${'b'.repeat(33)}`])
+    d.sql
+      .prepare(
+        "INSERT INTO github_prs (id,repo,number,title,head_branch,state,draft,merged_sha,base_branch,default_branch,merged_at,ci,opened_at,remote_updated_at,created_at,updated_at) VALUES (?,'eps5000/docket',?,?, 'main','merged',0,?,'main','main',?,'passed',?,?,?,?)",
+      )
+      .run(`pr-${sha}`, sha === 'a'.repeat(40) ? 1 : 2, sha, sha, at, at, at, at, at);
+  expect(
+    runningDocketRevision(d.server.runtime.db, `1.0.0+g${'a'.repeat(7)}`, null).revision,
+  ).toBeNull();
+  expect(runningDocketRevision(d.server.runtime.db, '1.0.0', 'a'.repeat(40)).revision).toBe(
+    'a'.repeat(40),
+  );
+});
+
+it('shows recent Done work from other projects with a bounded per-project list and no release claim', () => {
+  addProject(d, 'GF');
+  const at = '2026-12-01T00:00:00Z';
+  d.sql
+    .prepare(
+      "INSERT OR REPLACE INTO project_git (project_key,github_repo,branch_rule,created_at,updated_at) VALUES ('DKT','eps5000/docket','warn',?,?)",
+    )
+    .run(at, at);
+  const insert = d.sql.prepare(
+    "INSERT INTO items (id,project_key,type,title,status,priority,version,closed_at,created_at,updated_at) VALUES (?,'GF','Implementation',?,'done',2,1,?,?,?)",
+  );
+  for (let n = 1; n <= 7; n++) {
+    const day = `2026-12-${String(n).padStart(2, '0')}T00:00:00Z`;
+    insert.run(`GF-${n}`, `Finished ${n}`, day, at, at);
+  }
+  expect(finishedWork(d.server.runtime.db, 'unknown')).toMatchObject([
+    {
+      project: 'GF',
+      total: 7,
+      items: [{ id: 'GF-7' }, { id: 'GF-6' }, { id: 'GF-5' }, { id: 'GF-4' }, { id: 'GF-3' }],
+    },
+  ]);
+});

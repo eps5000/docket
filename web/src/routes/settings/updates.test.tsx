@@ -105,6 +105,26 @@ afterEach(() => {
 });
 
 describe('Settings → Updates', () => {
+  it('shows a passive reminder and finished work by project beside Update', async () => {
+    mockStatus(
+      status({
+        finished_work: [
+          { project: 'DKT', total: 1, items: [{ id: 'DKT-10', title: 'Finished Docket fix' }] },
+          { project: 'GF', total: 7, items: [{ id: 'GF-538', title: 'Finished Gameflow epic' }] },
+        ],
+      }),
+    );
+    wrap(<UpdatesCard />);
+    const button = await screen.findByRole('button', { name: 'Update…' });
+    const reminder = button.parentElement!.querySelector('[data-update-reminder]')!;
+    expect(reminder.textContent).toContain('Update production whenever it suits you.');
+    expect(reminder.textContent).toContain('DKT (1)');
+    expect(reminder.textContent).toContain('GF (7)');
+    expect(
+      within(reminder as HTMLElement).getByRole('link', { name: 'GF-538 Finished Gameflow epic' }),
+    ).toBeTruthy();
+  });
+
   it('shows the versions, the updater and the last check, with Update… enabled', async () => {
     mockStatus(status());
     wrap(<UpdatesCard />);
