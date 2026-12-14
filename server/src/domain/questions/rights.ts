@@ -52,8 +52,19 @@ export function mayRead(
   );
 }
 
-/** Docket asks these itself, so an agent that takes over doesn't decide about them. */
-const DOCKETS_OWN: readonly QuestionKind[] = ['scope', 'known_gaps'];
+/**
+ * Who asks each kind of question. An agent that takes over decides only about
+ * what an agent asked; Docket's own questions stay with the owner.
+ */
+const ASKED_BY = {
+  plain: 'agent',
+  rule: 'agent',
+  permission: 'agent',
+  outcomes: 'agent',
+  approval: 'agent',
+  scope: 'docket',
+  known_gaps: 'docket',
+} as const satisfies Record<QuestionKind, 'agent' | 'docket'>;
 
 /** The caller is the item's current lead: its run, its client and its session. */
 function leadsItem(r: ReadContext, itemId: string): boolean {
@@ -88,7 +99,7 @@ function withdrawalRights(r: ReadContext, caller: QuestionCaller, q: StoredQuest
     !closingAnswered &&
     !!run &&
     !isRunOpen(run.state) &&
-    !DOCKETS_OWN.includes(kindOf(q)) &&
+    ASKED_BY[kindOf(q)] === 'agent' &&
     leadsItem(r, q.item_id);
   const name = caller.coordinator;
   const coordinator =

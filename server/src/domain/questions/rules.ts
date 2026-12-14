@@ -122,7 +122,7 @@ export function acceptQuestion(
   if (inTheWay) {
     const next = mayWithdraw(w, deps, by, inTheWay)
       ? 'Wait for the owner to answer it, or withdraw it with withdraw_decision (question_id, reason, run_id) if it is out of date.'
-      : 'Wait for the owner to answer it, or ask its coordinator to retract it with withdraw_decision (question_id, reason) if it is out of date.';
+      : 'Wait for the owner to answer it, or have its coordinator withdraw it with withdraw_decision (question_id, reason, coordinator) if it is out of date.';
     throw new ToolError(
       'validation',
       `${item.id} already has an open question: ${quote(inTheWay.text)}. ${next}`,

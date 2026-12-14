@@ -131,7 +131,7 @@ describe('ask_owner with an unread answer', () => {
       'validation',
     );
     expect(other.message).toContain('have its coordinator withdraw it');
-    expect(other.message).not.toContain('or withdraw it with withdraw_decision');
+    expect(other.message).not.toContain(', or withdraw it with withdraw_decision');
   });
 
   it.each([false, true])(
