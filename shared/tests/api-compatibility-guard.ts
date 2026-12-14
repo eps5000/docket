@@ -55,7 +55,15 @@ function baseVersion(repo: string, base: string) {
 /** Compare this tree with its reviewed base, including committed and tracked working changes. */
 export function verifyCompatibilityChanges(repo: string, base: string): string[] {
   const reachable = reachableSources(repo);
+  const mergeBase = git(repo, 'merge-base', base, 'HEAD');
+  const netChanges = new Set(
+    git(repo, 'diff', '--name-only', mergeBase, '--').split('\n').filter(Boolean),
+  );
   const errors: string[] = [];
+  const legacyDeferred = new Set<string>();
+  const legacyClaimed = new Set<string>();
+  const missingEntry = (source: string) =>
+    `No compatibility entry classifies ${source}; add shared/src/api/compatibility/dkt-<ticket>.json with sources including ${source} in the commit that changes it`;
   function check(
     changed: string[],
     added: string[],
@@ -66,7 +74,7 @@ export function verifyCompatibilityChanges(repo: string, base: string): string[]
     const contractChanges = changed
       .filter((name) => name.startsWith('shared/src/'))
       .map((name) => name.slice('shared/src/'.length))
-      .filter((name) => reachable.has(name));
+      .filter((name) => reachable.has(name) && netChanges.has(`shared/src/${name}`));
     const entryFiles = added.filter(
       (name) =>
         name.startsWith('shared/src/api/compatibility/') &&
@@ -74,6 +82,10 @@ export function verifyCompatibilityChanges(repo: string, base: string): string[]
         !name.endsWith('/history.json'),
     );
     const entries = entryFiles.map((name) => JSON.parse(read(name)) as Entry);
+    const oldLedgerEdit =
+      legacyMigration &&
+      changed.includes('shared/src/api/compatibility.ts') &&
+      !added.includes('shared/src/api/compatibility/history.json');
     const classified = new Set<string>();
     for (const entry of entries) {
       if (!Array.isArray(entry.sources)) continue;
@@ -84,8 +96,12 @@ export function verifyCompatibilityChanges(repo: string, base: string): string[]
       }
     }
     for (const source of contractChanges) {
-      if (!entries.some((entry) => Array.isArray(entry.sources) && entry.sources.includes(source)))
-        errors.push(`No compatibility entry classifies ${source}`);
+      if (
+        !entries.some((entry) => Array.isArray(entry.sources) && entry.sources.includes(source))
+      ) {
+        if (oldLedgerEdit) legacyDeferred.add(source);
+        else errors.push(missingEntry(source));
+      }
     }
     for (const [index, entry] of entries.entries()) {
       if (!Number.isInteger(entry.version) || entry.version < version)
@@ -96,13 +112,16 @@ export function verifyCompatibilityChanges(repo: string, base: string): string[]
         errors.push(`${entryFiles[index]} must name the sources it classifies`);
       if (!legacyMigration && Array.isArray(entry.sources)) {
         for (const source of entry.sources) {
-          if (!contractChanges.includes(source))
+          if (legacyDeferred.has(source) && !legacyClaimed.has(source)) legacyClaimed.add(source);
+          else if (!contractChanges.includes(source))
             errors.push(`${entryFiles[index]} classifies unchanged ${source}`);
         }
       }
     }
   }
-  const commits = git(repo, 'rev-list', '--reverse', `${base}..HEAD`).split('\n').filter(Boolean);
+  const commits = git(repo, 'rev-list', '--reverse', `${mergeBase}..HEAD`)
+    .split('\n')
+    .filter(Boolean);
   for (const commit of commits) {
     const parents = git(repo, 'rev-list', '--parents', '-n', '1', commit).split(' ');
     if (parents.length !== 2) continue; // Branch commits classify changes; merges combine them.
@@ -127,5 +146,8 @@ export function verifyCompatibilityChanges(repo: string, base: string): string[]
     baseVersion(repo, 'HEAD'),
     (name) => readFileSync(join(repo, name), 'utf8'),
   );
+  for (const source of legacyDeferred) {
+    if (!legacyClaimed.has(source)) errors.push(missingEntry(source));
+  }
   return errors;
 }
