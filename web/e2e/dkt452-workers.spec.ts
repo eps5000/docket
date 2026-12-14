@@ -183,6 +183,7 @@ const STATES: [name: string, change: (data: Workers) => void, says: string[]][] 
     'limits reached',
     (d) => {
       d.machines[2]!.cap_wait = 'Weekly cloud cap reached ($20.00)';
+      d.weekly_provider_costs[0]!.cost_usd = 20;
       d.waiting[0]!.reason = "Starts wait for GitHub's limit until 15:17 UTC";
       d.waiting[1]!.reason = 'Weekly cloud cap reached ($20.00)';
       // Nothing writes an agent's limit yet (DKT-447).

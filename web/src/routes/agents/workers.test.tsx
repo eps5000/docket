@@ -272,7 +272,9 @@ it('says what is missing while a project is not set up', async () => {
 it('holds and lifts new starts for the chosen project only', async () => {
   api['workers.holdProject'].mockResolvedValue({ mutation_id: 'mut_1' });
   await show(data());
-  fireEvent.click(await screen.findByRole('checkbox', { name: 'Hold new starts for RCP' }));
+  const hold = await screen.findByRole('checkbox', { name: 'Hold new starts for RCP' });
+  fireEvent.click(hold);
+  expect(hold).toHaveProperty('checked', true);
   await waitFor(() =>
     expect(api['workers.holdProject']).toHaveBeenCalledWith({
       params: { key: 'RCP' },

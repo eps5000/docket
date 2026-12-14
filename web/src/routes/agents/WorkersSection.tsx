@@ -91,7 +91,7 @@ export function WorkersSection() {
           notSetUp ? (
             <NotSetUp data={d} project={project} />
           ) : (
-            <Running data={d} view={viewOf(d)} now={query.dataUpdatedAt} />
+            <Running data={d} now={query.dataUpdatedAt} />
           )
         }
       </QueryState>
@@ -102,10 +102,11 @@ export function WorkersSection() {
 type HoldState = { held: boolean; version: number };
 function HoldStarts({ project, settings }: { project: string; settings: HoldState }) {
   const client = useQueryClient();
-  const [saving, setSaving] = useState(false);
+  // The choice shows at once; the saved hold replaces it when the write is done.
+  const [choice, setChoice] = useState<boolean | null>(null);
   const change = async (held: boolean) => {
-    if (saving) return;
-    setSaving(true);
+    if (choice !== null) return;
+    setChoice(held);
     try {
       await runOwnerMutation(
         () =>
@@ -123,15 +124,14 @@ function HoldStarts({ project, settings }: { project: string; settings: HoldStat
     } catch (error) {
       showErrorToast(error);
     } finally {
-      setSaving(false);
+      setChoice(null);
     }
   };
   return (
     <label className="wk-hold">
       <input
         type="checkbox"
-        checked={settings.held}
-        aria-disabled={saving || undefined}
+        checked={choice ?? settings.held}
         onChange={(event) => void change(event.target.checked)}
       />
       Hold new starts for {project}
@@ -180,15 +180,8 @@ function NotSetUp({ data, project }: { data: Workers; project: string | undefine
   );
 }
 
-function Running({
-  data,
-  view,
-  now,
-}: {
-  data: Workers;
-  view: ReturnType<typeof viewOf>;
-  now: number;
-}) {
+function Running({ data, now }: { data: Workers; now: number }) {
+  const view = viewOf(data);
   const runnerOff = data.runner.state === 'off';
   const limits = limitsOf(view.waiting);
   return (
@@ -259,7 +252,7 @@ function Running({
 function MachineCard({ machine, data, now }: { machine: Machine; data: Workers; now: number }) {
   const { kind, state, slots, facts } = machineOf(machine, data, now);
   return (
-    <div className="wk-machine" data-machine={machine.id}>
+    <div className="card wk-machine" data-machine={machine.id}>
       <h4>
         {machine.name} <span className="src">{kind}</span>
       </h4>

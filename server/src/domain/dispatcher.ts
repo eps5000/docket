@@ -1096,13 +1096,9 @@ export function readWorkers(db: Db, config: Config, now: string, project?: strin
   const occupied = new Map<string, number>();
   // DKT-452: a parked worker has no process; only a kept box still fills its slot.
   const freed = new Set(
-    (
-      sql
-        .prepare(
-          "SELECT id FROM dispatches WHERE state = 'parked' AND coalesce(box_state, 'deleted') = 'deleted'",
-        )
-        .all() as { id: string }[]
-    ).map((d) => d.id),
+    week
+      .filter((d) => d.state === 'parked' && (d.box_state ?? 'deleted') === 'deleted')
+      .map((d) => d.id),
   );
   for (const active of state.active)
     if (
