@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { startDomain, type Domain } from '../us1-helpers.js';
 import * as pageStates from '../../src/domain/workflow/page-states.js';
+import { producerWakeProblem } from '../../src/domain/needs-you-routing.js';
 
 vi.mock('../../src/domain/workflow/page-states.js', async (importOriginal) => {
   const original = await importOriginal<typeof pageStates>();
@@ -174,8 +175,30 @@ describe('DKT-478 Needs you stalled evaluations', () => {
       .run(first, now, new Date(d.clock.now().getTime() + 60_000).toISOString(), now, now);
     event(first, 'run.started');
     expect(readStall()).toBeUndefined();
+    expect(d.services.views.producerProblems(d.read(), 'RCP', [first]).nextDeadlineAt).toBe(
+      d.clock.now().getTime() + 60_000,
+    );
     d.clock.advance(60_000);
     expect(readStall()).toBeDefined();
+    const full = d.services.views.needsYou(d.read(), { scope: 'RCP' });
+    const focused = d.services.views.producerProblems(d.read(), 'RCP', [first]);
+    expect(focused.problems.some((p) => p.kind === 'stalled_chain' && p.item_id === first)).toBe(
+      true,
+    );
+    expect(
+      full.handled_by_others?.some((p) => p.kind === 'stalled_chain' && p.item_id === first),
+    ).toBe(true);
+    expect(
+      focused.problems
+        .filter((p) => p.kind !== 'stalled_chain')
+        .map((p) => p.id)
+        .sort(),
+    ).toEqual(
+      [...full.problems, ...(full.agent_problems ?? [])]
+        .filter((p) => producerWakeProblem(p) && p.item_id === first)
+        .map((p) => p.id)
+        .sort(),
+    );
   });
 
   it('expires the cached no-stall result at a near run lease deadline', () => {

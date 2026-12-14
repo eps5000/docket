@@ -325,11 +325,11 @@ describe('shards', () => {
     assert.deepEqual(loose, []);
   });
 
-  it('runs the canonical Work first-layout spec in its own perf job', () => {
+  it('runs the first/post-write and canonical seven-sample Work specs in its own perf job', () => {
     const workflow = readFileSync('.github/workflows/ci.yml', 'utf8');
     assert.match(
       workflow,
-      /perf-browser:[\s\S]*?perf-scale\.spec\.ts -g 'Work board and list cold'/,
+      /perf-browser:[\s\S]*?lscpu[\s\S]*?playwright test e2e\/perf-scale\.spec\.ts -g 'Work board and list cold first and post-write' --retries=0[\s\S]*?playwright test e2e\/perf\/canonical-first-layout\.spec\.ts --retries=0/,
     );
     assert.ok(GATE_JOBS.e2e.includes('perf-browser'));
   });
@@ -352,6 +352,37 @@ describe('shards', () => {
       assert.notEqual(runner, 'ubuntu-latest', `${name} cannot use the moving runner`);
       assert.equal(runner, 'ubuntu-24.04', `${name} must use the pinned image`);
     }
+  });
+
+  it('limits every browser dependency install to Ubuntu package sources', () => {
+    const workflow = readFileSync('.github/workflows/ci.yml', 'utf8');
+    const setup = readFileSync('.github/actions/e2e-setup/action.yml', 'utf8');
+    const browserJobs = workflow
+      .split(/(?=^  [a-z][a-z0-9-]*:\s*$)/m)
+      .filter((job) => /\.\/\.github\/actions\/e2e-setup|playwright install-deps/.test(job));
+    assert.equal(browserJobs.length, 3);
+    for (const job of browserJobs) {
+      assert.match(job, /uses: \.\/\.github\/actions\/e2e-setup/);
+      assert.doesNotMatch(job, /playwright install-deps/);
+    }
+
+    const guardStart = setup.indexOf('- name: Disable non-Ubuntu package sources');
+    const installStart = setup.indexOf("- name: Install Chromium's system libraries");
+    assert.ok(
+      guardStart >= 0 && guardStart < installStart,
+      'source guard must precede install-deps',
+    );
+    const guard = setup.slice(guardStart, installStart);
+    assert.match(guard, /set -euo pipefail/);
+    assert.match(guard, /\/etc\/apt\/sources\.list\.d\/\*\.list/);
+    assert.match(guard, /\/etc\/apt\/sources\.list\.d\/\*\.sources/);
+    assert.match(guard, /ubuntu\*\.list\|ubuntu\*\.sources/);
+    assert.match(guard, /sudo mv -- "\$source" "\$source\.disabled-for-playwright"/);
+    assert.doesNotMatch(guard, /\|\|\s*true/);
+    const install = setup.slice(installStart, setup.indexOf('- name: Download the image'));
+    assert.match(install, /playwright install-deps chromium/);
+    assert.doesNotMatch(install, /\|\|\s*true/);
+    assert.doesNotMatch(install, /continue-on-error:\s*true/);
   });
 });
 
