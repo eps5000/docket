@@ -19,10 +19,14 @@ type TestData = {
   ack: number;
   state: string;
   registered: boolean;
+  renewed: boolean;
   lease_until: string;
   lease_token: string;
   output_sequence: number;
   owner_messages: { id: string; body: string }[];
+  repository: string | null;
+  main_branch: string;
+  project_name: string;
   access: string;
   agent: string;
   settings: object;
@@ -51,7 +55,9 @@ async function call(
 ) {
   if (body && /\/agent\/chats\/turns\/ct_[^/]+\/(claim|finish)$/.test(path))
     body = { idempotency_key: `test-${path}`, ...body };
-  const turnId = /\/agent\/chats\/turns\/(ct_[^/]+)\/(session|output|finish)$/.exec(path)?.[1];
+  const turnId = /\/agent\/chats\/turns\/(ct_[^/]+)\/(session|renew|output|finish)$/.exec(
+    path,
+  )?.[1];
   const leaseToken = leaseOverride ?? (turnId && leases.get(turnId));
   const r = await server.request(path, {
     method,
@@ -87,6 +93,37 @@ async function send(chat = 'ch_a_RCP', body = 'hello') {
 }
 
 describe('DKT-426 host turn queue', () => {
+  it('renews only a live turn held by the current host lease', async () => {
+    await start();
+    const id = (await send()).data.turn.id;
+    const claimed = await call('POST', `/agent/chats/turns/${id}/claim`, {});
+    expect(claimed.status).toBe(200);
+    expect(
+      (await call('POST', `/agent/chats/turns/${id}/renew`, {}, KEY, 'wrong-token')).status,
+    ).toBe(403);
+    const firstExpiry = claimed.data.lease_until;
+    server.clock.advance(6 * 60_000);
+    const renewed = await call('POST', `/agent/chats/turns/${id}/renew`, {});
+    expect(renewed.status).toBe(200);
+    expect(renewed.data.renewed).toBe(true);
+    const nextExpiry = server.runtime.db.sqlite
+      .prepare('SELECT lease_until FROM chat_turns WHERE id = ?')
+      .get(id) as { lease_until: string };
+    expect(nextExpiry.lease_until > firstExpiry).toBe(true);
+    expect((await call('POST', `/agent/chats/turns/${id}/finish`, { outcome: 'ok' })).status).toBe(
+      200,
+    );
+    expect((await call('POST', `/agent/chats/turns/${id}/renew`, {})).status).toBe(409);
+    insertProject(server.runtime.db, 'ALT');
+    const later = server.runtime.write.run(
+      { actor: SYSTEM_ACTOR, operation: 'test.chat-turn', args: {} },
+      (w) => queueTurn(w, 'ch_a_ALT', {}, { agent: 'codex' }),
+    ).result.id;
+    expect((await call('POST', `/agent/chats/turns/${later}/claim`, {})).status).toBe(200);
+    server.clock.advance(10 * 60_000 + 1);
+    expect((await call('POST', `/agent/chats/turns/${later}/renew`, {})).status).toBe(409);
+  });
+
   it('offers the next queued chat after a busy turn cursor', async () => {
     await start();
     insertProject(server.runtime.db, 'ALT');
@@ -407,11 +444,22 @@ describe('DKT-426 host turn queue', () => {
   });
   it('returns each queued owner message body with the claimed turn', async () => {
     await start();
+    server.runtime.db.sqlite
+      .prepare("UPDATE projects SET main_branch = 'trunk' WHERE key = 'RCP'")
+      .run();
+    server.runtime.db.sqlite
+      .prepare(
+        "INSERT INTO project_git (project_key, github_repo, branch_rule, created_at, updated_at) VALUES ('RCP', 'owner/recipe', 'warn', '2026-01-01', '2026-01-01')",
+      )
+      .run();
     const first = await send('ch_a_RCP', 'first owner words');
     const second = await send('ch_a_RCP', 'second owner words');
     expect(second.data.turn.id).toBe(first.data.turn.id);
     const claim = await call('POST', `/agent/chats/turns/${first.data.turn.id}/claim`, {});
     expect(chatHostClaimResponse.safeParse(claim.data).success).toBe(true);
+    expect(claim.data.repository).toBe('owner/recipe');
+    expect(claim.data.main_branch).toBe('trunk');
+    expect(claim.data.project_name).toBeTruthy();
     expect(claim.data.owner_messages.map((message) => message.body)).toEqual([
       'first owner words',
       'second owner words',

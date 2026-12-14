@@ -16,6 +16,7 @@ import {
 import { newId } from './ids.js';
 import { sanitizeAgentText, workingChatAgents, type ChatRow, type ChatTurn } from './chats.js';
 import { epicChatPhase, syncEpicChatRole } from './chat-leads.js';
+import { projectGit } from './project-git.js';
 
 const LEASE_MS = 10 * 60_000;
 const MAX_OUTPUT_BYTES = 32 * 1024;
@@ -513,10 +514,16 @@ export const chatTurnsService = {
       )
       .all(id) as { id: string; body: string }[];
     const resume: ChatHostClaimResume = { output_sequence: after.output_sequence };
+    const project = w.db.sqlite
+      .prepare('SELECT name, main_branch FROM projects WHERE key = ?')
+      .get(parent.project_key) as { name: string; main_branch: string } | undefined;
     return chatHostClaimResponse.parse({
       id,
       chat_id: old.chat_id,
       project_key: parent.project_key,
+      project_name: project?.name ?? parent.project_key,
+      repository: projectGit(w.db, parent.project_key).github_repo,
+      main_branch: project?.main_branch ?? '',
       scope: parent.scope,
       item_id: parent.item_id,
       role: parent.role,
@@ -567,6 +574,14 @@ export const chatTurnsService = {
     if (old.mcp_session_id !== input.mcp_session_id)
       unregisterChatSession(w.db, old.mcp_session_id, w.now);
     return { registered: true };
+  },
+  renew(w: WriteContext, id: string, leaseToken: string) {
+    const old = running(w, turn(w, id), leaseToken);
+    if (Date.parse(old.lease_until!) - Date.parse(w.now) <= LEASE_MS / 2) {
+      w.update('chat_turns', id, { lease_until: lease(w.now) });
+      event(w, chat(w, old.chat_id), old, turn(w, id), 'Chat turn lease renewed');
+    }
+    return { renewed: true };
   },
   output(
     w: WriteContext,

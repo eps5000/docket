@@ -1,0 +1,5 @@
+{
+  "version": 1,
+  "compatible_reason": "DKT-615 adds repository, project name and main branch to the host-only chat claim response and adds host-only lease renewal during repository setup. Existing owner chat APIs are unchanged; an older runner can ignore the additional fields, while the updated runner fails closed when they are absent.",
+  "sources": ["api/chats.ts"]
+}
