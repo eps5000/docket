@@ -11,18 +11,13 @@ export type Wait = Workers['waiting'][number];
 
 const ENDED = ['ended', 'lost'];
 const MAX_RESTARTS = 2;
-const AGENTS: Record<string, string> = {
-  codex: 'Codex',
-  claude: 'Claude',
-  'claude-code': 'Claude Code',
-  orca: 'Orca',
-};
-export const agentName = (agent: string | null) => (agent ? (AGENTS[agent] ?? agent) : null);
 const sentence = (word: string) => {
   const text = word.replace(/[_-]+/g, ' ').trim();
   return text.charAt(0).toUpperCase() + text.slice(1);
 };
 export const roleName = sentence;
+export const agentName = (agent: string | null) =>
+  agent === 'claude-code' ? 'Claude Code' : agent && sentence(agent);
 /** A reason inside a sentence: "Waiting for" loses its capital, "RCP-9" and "GitHub" keep theirs. */
 const inline = (text: string) =>
   /^[A-Z][a-z]+\b/.test(text) && !/^(GitHub|Docket|Codex|Claude|Orca)\b/.test(text)

@@ -178,7 +178,7 @@ it('lists an epic under its producer, then standalone tickets, with counts and c
   expect(head.getByRole('link', { name: /Open chat/ }).getAttribute('href')).toBe(
     '/items/RCP-1?tab=chat',
   );
-  expect(section.textContent).toContain('1 more open epic has no producer or worker now.');
+  expect(section.textContent).toContain('1 more open epic without a producer or worker now.');
   expand(/Show the workers of No epic/);
   expect(cells('Loose')[2]).toBe('This PCCodex');
 });

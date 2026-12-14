@@ -52,6 +52,7 @@ test('holds and lifts new starts, and shows a message queued, then delivered', a
     });
     expect(made.isError, made.text).toBe(false);
     const ticket = (made.structured.item as { id: string }).id;
+    await agent.call('declare_shared_changes', { id: ticket, none: true });
     await page.request.post('/agent/chats/runner-heartbeat', {
       data: {
         version: 'dkt452-e2e',

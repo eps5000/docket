@@ -239,9 +239,7 @@ function Running({ data, now }: { data: Workers; now: number }) {
       )}
       {view.quiet > 0 && (
         <p className="src">
-          {view.quiet === 1
-            ? '1 more open epic has no producer or worker now.'
-            : `${view.quiet} more open epics have no producer or worker now.`}
+          {plural(view.quiet, 'more open epic')} without a producer or worker now.
         </p>
       )}
       <WaitingList waiting={view.waiting} runnerOff={runnerOff} />
@@ -453,19 +451,20 @@ function MessageDialog({ row, onClose }: { row: Row; onClose: () => void }) {
         </>
       }
     >
-      <label htmlFor={id}>It reaches the worker as its next prompt.</label>
+      <label className="f" htmlFor={id}>
+        It reaches the worker as its next prompt.
+      </label>
       <textarea
         id={id}
-        className="wk-message"
         rows={5}
         maxLength={4000}
         value={text}
         onChange={(event) => setText(event.target.value)}
       />
       {error && (
-        <Callout tone="bad" role="alert">
+        <div className="field-err" role="alert">
           {error}
-        </Callout>
+        </div>
       )}
     </Dialog>
   );
