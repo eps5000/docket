@@ -6,6 +6,7 @@ import { MemoryRouter } from 'react-router';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { EpicHeadline, ItemDetailResponse } from '@docket/shared';
 import { EPIC_HEADLINE_WORDS } from '../../../../server/src/domain/headline-words';
+import type * as openQuestions from '../questions/openQuestions';
 import { EpicHeader } from './EpicHeader';
 
 const mocks = vi.hoisted(() => ({ successors: vi.fn(), set: vi.fn(), open: vi.fn() }));
@@ -13,7 +14,7 @@ vi.mock('../../app/queryClient', () => ({
   apiClient: { 'questionSuccessors.list': mocks.successors, 'questions.set': mocks.set },
 }));
 vi.mock('../questions/openQuestions', async (original) => ({
-  ...(await original<typeof import('../questions/openQuestions')>()),
+  ...(await original<typeof openQuestions>()),
   openQuestionWindow: mocks.open,
 }));
 

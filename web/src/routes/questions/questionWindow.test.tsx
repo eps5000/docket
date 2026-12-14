@@ -136,7 +136,15 @@ beforeEach(() => {
         const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
         saveAnswerBody.parse(body);
         saves.push({ id, body });
-        stored = stored.map((q) => (q.id === id ? answered(q) : q));
+        const choice = { option: String(body.option), recommended: false, note: null };
+        stored = stored.map((q) => {
+          if (q.id !== id) return q;
+          const done = answered(q);
+          const note = typeof body.note === 'string' ? body.note : null;
+          return body.option
+            ? { ...done, answer: { ...done.answer!, choice: { ...choice, note } } }
+            : done;
+        });
         return json({ mutation_id: `mut_${id}`, set: openSet(id) });
       }
       return json({});
@@ -332,6 +340,32 @@ describe('the window', () => {
   });
 });
 
+it('Undo takes an answer back in the open window, and the owner goes on from it', async () => {
+  await openWindow();
+  fireEvent.click(screen.getByRole('radio', { name: /^Only the maker/ }));
+  fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Tell people.' } });
+  press('Save and next');
+  await heading(B.text);
+  reply = (url) => {
+    if (url !== '/api/mutations/mut_q_a/undo') return undefined;
+    stored = stored.map((q) => (q.id === A.id ? { ...A, version: 3 } : q));
+    return Promise.resolve(json({ undone: true }));
+  };
+  (document.activeElement as HTMLElement).blur();
+  toasts.snapshot()[0]!.onUndo!();
+  await waitFor(() => expect(listed()[0]).not.toContain('Answered'));
+  expect(document.activeElement).toBe(await heading(B.text));
+  press('Back');
+  await heading(A.text);
+  expect(screen.getByRole<HTMLInputElement>('radio', { name: /^Only the maker/ }).checked).toBe(
+    true,
+  );
+  expect(screen.getByRole<HTMLTextAreaElement>('textbox').value).toBe('Tell people.');
+  press('Save and next');
+  await heading(B.text);
+  expect(saves[1]!.body).toMatchObject({ expected_version: 3, option: 'Only the maker' });
+});
+
 describe('what goes wrong', () => {
   it('keeps the answer and shows nothing as saved when Docket can’t be reached', async () => {
     await openWindow();
@@ -410,6 +444,8 @@ describe('what goes wrong', () => {
     press('Save and next');
     expect(await screen.findByText('The agent withdrew this question')).toBeTruthy();
     expect(screen.getByRole('dialog').textContent).toContain('Lists can no longer be shared.');
+    // Its Save button is gone; the focus stays in the window.
+    expect(document.activeElement).toBe(await heading(A.text));
     expect(screen.queryAllByRole('radio')).toEqual([]);
     expect(listed()[0]).toContain('Withdrawn');
     press('Next question');
@@ -441,6 +477,12 @@ it('a permission keeps today’s form in its step, also its refusal', async () =
   page(permission);
   fireEvent.click(opener());
   await heading(permission.text);
+  // *Save and next* grants nothing by itself.
+  expect(screen.getAllByRole<HTMLInputElement>('radio').some((r) => r.checked)).toBe(false);
+  press('Save and next');
+  expect(lastToast()).toBe('Pick one of the choices first.');
+  expect(saves).toEqual([]);
+  fireEvent.click(screen.getByRole('radio', { name: /^Everyone/ }));
   expect(screen.getByText(/An agent may merge on synthetic-pr-12/)).toBeTruthy();
   expect(screen.getByRole('radio', { name: /^Something else/ })).toBeTruthy();
   expect(screen.queryByRole('radio', { name: /^None of these/ })).toBeNull();

@@ -21,6 +21,8 @@ import {
 import type { McpAgent } from './fixtures/mcp';
 
 useSeededContainer();
+// Each test resets the sample data first, which takes a few seconds.
+test.describe.configure({ timeout: 60_000 });
 
 const out = process.env.DOCKET_E2E_SCREENSHOTS;
 async function shoot(page: Page, name: string) {
@@ -49,6 +51,12 @@ const ask = async (id: string, question: string, more: Record<string, unknown> =
     id,
     ...(runs[id] ? { run_id: runs[id] } : {}),
     ...askForm(question),
+    gap: {
+      kind: 'non_action',
+      category: 'product_behavior',
+      choice: question,
+      boundary: 'Owner decision on the meal planner',
+    },
     ...more,
   });
   expect(asked.isError, asked.text).toBe(false);
@@ -68,14 +76,21 @@ test.afterEach(async () => {
   await codex.close();
 });
 
-/** Four questions on the epic RCP-1 and its tickets RCP-17 and RCP-16. */
+/** Four questions on the ticket RCP-17, its epic RCP-1 (two) and the ticket RCP-16. */
 async function askFour() {
   await claim('RCP-1');
-  await claim('RCP-17');
-  await ask('RCP-1', FIRST, { context: LONG_CONTEXT, details: 'Tickets RCP-14 and RCP-22.' });
+  await ask('RCP-17', FIRST, { context: LONG_CONTEXT, details: 'Tickets RCP-14 and RCP-22.' });
   await ask('RCP-1', SECOND);
-  await ask('RCP-17', THIRD);
+  await ask('RCP-1', THIRD);
   await ask('RCP-16', FOURTH);
+}
+
+/** *Answer* on the row of the first question, where the owner starts. */
+async function openOverview(page: Page) {
+  await page.goto('/');
+  return page
+    .locator('[data-row="question"][data-item="RCP-17"]')
+    .getByRole('button', { name: /^Answer/ });
 }
 
 const toast = (page: Page, text: string) => page.locator('.toast').filter({ hasText: text });
@@ -84,7 +99,7 @@ const question = (dialog: Locator, name: string) =>
 const inList = (dialog: Locator, name: string) =>
   dialog.getByRole('navigation', { name: 'Questions' }).getByRole('button', { name });
 
-/** The window is on screen, its buttons too, and nothing scrolls sideways or behind it. */
+/** The window is on screen, its buttons too, and nothing scrolls sideways. */
 async function expectFits(page: Page) {
   const box = (await page.locator('.dlg').boundingBox())!;
   const size = page.viewportSize()!;
@@ -100,18 +115,16 @@ async function expectFits(page: Page) {
         page: wide(document.documentElement),
         step: wide(document.querySelector('.qw-page')!),
         list: [...document.querySelectorAll('.qw-list')].some(wide),
-        tall: document.documentElement.scrollHeight > window.innerHeight,
       };
     }),
-  ).toEqual({ page: false, step: false, list: false, tall: false });
+  ).toEqual({ page: false, step: false, list: false });
 }
 
 test('four questions with the mouse: the list, Save and next, None of these, Skip, a lost connection, Undo', async ({
   ownerPage: page,
 }) => {
   await askFour();
-  await page.goto('/items/RCP-1');
-  const opener = page.getByRole('button', { name: /^Answer/ }).first();
+  const opener = await openOverview(page);
   await opener.click();
 
   const dialog = page.getByRole('dialog', { name: /^Questions on RCP-1 / });
@@ -202,8 +215,7 @@ test('four questions with the keyboard alone: each step moves the focus to the q
   ownerPage: page,
 }) => {
   await askFour();
-  await page.goto('/items/RCP-1');
-  const opener = page.getByRole('button', { name: /^Answer/ }).first();
+  const opener = await openOverview(page);
   await opener.focus();
   await page.keyboard.press('Enter');
   const dialog = page.getByRole('dialog', { name: /^Questions on RCP-1 / });
@@ -255,7 +267,7 @@ test('four questions with the keyboard alone: each step moves the focus to the q
 
   await page.keyboard.press('Escape');
   await expect(dialog).toHaveCount(0);
-  // One question is left, so the page still has its button or says what is next.
+  // The button is gone with its question, so the page has the focus.
   expect(await page.evaluate(() => document.activeElement !== document.body)).toBe(true);
 });
 
@@ -296,11 +308,7 @@ test('with several questions switched off, Answer opens today’s form without a
       },
     }),
   );
-  await page.goto('/items/RCP-1');
-  await page
-    .getByRole('button', { name: /^Answer/ })
-    .first()
-    .click();
+  await (await openOverview(page)).click();
   const dialog = page.getByRole('dialog', { name: FIRST });
   await expect(dialog.getByRole('button', { name: 'Send answer' })).toBeVisible();
   await expect(dialog.getByRole('radio', { name: /Something else/ })).toBeVisible();

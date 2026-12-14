@@ -1,0 +1,213 @@
+/* The questions window (DKT-306; UI_SPEC §6.3). The list and the question scroll, the rest stays. */
+.tl .dlg.qw {
+  display: flex;
+  flex-direction: column;
+  width: min(960px, 100%);
+  height: calc(100vh - 120px);
+  max-height: 780px;
+  overflow: hidden;
+}
+.tl .dlg.qw.one {
+  width: min(640px, 100%);
+  height: auto;
+  max-height: calc(100vh - 120px);
+}
+.tl .dlg.qw > header {
+  flex: none;
+}
+.tl .dlg.qw > header h2 {
+  font-size: 15px;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+.tl .dlg.qw > .body {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 0;
+}
+.tl .dlg.qw > footer {
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+}
+.tl .qw-progress {
+  flex: none;
+  margin: 0;
+  padding: 7px 16px;
+  border-bottom: 1px solid var(--line);
+  color: var(--ink-2);
+  font-size: 12.5px;
+}
+.tl .qw-main {
+  display: flex;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+.tl .qw-saved {
+  flex-basis: 100%;
+  margin: 0;
+  color: var(--ink-2);
+  font-size: 12.5px;
+}
+.tl .qw-space {
+  flex: 1;
+}
+
+/* ---------- the list ---------- */
+.tl .qw-list {
+  position: relative;
+  flex: none;
+  width: 250px;
+  padding: 12px 8px;
+  overflow: auto;
+  border-right: 1px solid var(--line);
+  background: var(--panel-2);
+}
+.tl .qw-list h3 {
+  margin: 0;
+  padding: 0 8px 4px;
+  color: var(--ink-2);
+  font-size: 12px;
+  letter-spacing: normal;
+  text-transform: none;
+}
+.tl .qw-list ol {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.tl .qw-list ol + h3 {
+  margin-top: 12px;
+}
+.tl .qw-list button {
+  display: flex;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 8px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: none;
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+}
+.tl .qw-list button:hover {
+  background: var(--panel);
+}
+.tl .qw-list button:focus-visible {
+  outline-offset: -2px;
+}
+.tl .qw-list button[aria-current] {
+  border-color: var(--ctl);
+  background: var(--panel);
+}
+.tl .qw-mark {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  border: 1px solid var(--ctl);
+  border-radius: 999px;
+  background: var(--panel);
+  color: var(--ink-2);
+  font-size: 11px;
+  font-weight: 650;
+  line-height: 18px;
+  text-align: center;
+}
+.tl .qw-mark.ok {
+  border-color: var(--ok);
+  background: var(--ok-soft);
+  color: var(--ok);
+}
+.tl .qw-item {
+  min-width: 0;
+  font-size: 12.5px;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+.tl .qw-item-text {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+.tl .qw-item-line {
+  display: block;
+  margin-top: 1px;
+  color: var(--ink-2);
+  font-size: 12px;
+}
+
+/* ---------- one question ---------- */
+.tl .qw-page {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 14px 18px;
+  overflow: auto;
+}
+.tl .qw-page:focus-visible {
+  outline-offset: -2px;
+}
+.tl .qw-question {
+  margin: 0;
+  color: var(--ink);
+  font-size: 17px;
+  letter-spacing: normal;
+  text-transform: none;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+.tl .qw-question:focus {
+  outline: none;
+}
+.tl .qw-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  margin: 6px 0 8px;
+  color: var(--ink-2);
+  font-size: 12.5px;
+}
+.tl .qw-page h4 {
+  margin: 12px 0 3px;
+  color: var(--ink-2);
+  font-size: 12px;
+}
+.tl .qw-text {
+  margin: 0;
+  color: var(--ink);
+  line-height: 1.45;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.tl .qw-clamp {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+.tl .qw-more {
+  margin-left: -8px;
+}
+.tl .qw-page .q-options {
+  margin-top: 14px;
+}
+.tl .qw-page textarea {
+  display: block;
+  width: 100%;
+  min-height: 56px;
+  margin-top: 3px;
+}
+.tl .qw-notice {
+  margin-bottom: 12px;
+}
+.tl .qw-notice p {
+  margin: 2px 0 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

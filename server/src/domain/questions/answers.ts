@@ -1,9 +1,16 @@
 /**
  * Saving an answer (DKT-306): the first one, a changed one, or one narrowed to
- * this epic. Only the first one works; DKT-651 adds *None of these*, DKT-653
- * *Only this epic* and DKT-668 changing and `undo`.
+ * this epic. Only the first one works, also as *None of these* (DKT-651);
+ * DKT-653 adds *Only this epic* and DKT-668 changing and `undo`.
  */
-import { ToolError, formatChoice, type QuestionChoice, type SaveAnswerInput } from '@docket/shared';
+import {
+  NONE_OF_THESE,
+  ToolError,
+  formatChoice,
+  type QuestionChoice,
+  type QuestionKind,
+  type SaveAnswerInput,
+} from '@docket/shared';
 import { notImplemented, type ServiceDeps } from '../contracts.js';
 import { onGapsAnswer } from '../epic-readiness.js';
 import { requireItem } from '../model.js';
@@ -15,7 +22,7 @@ import type { InverseOp, Row, WriteContext } from '../write.js';
 import { answerIn } from './delivery.js';
 import { end } from './discuss.js';
 import * as records from './records.js';
-import type { StoredQuestion } from './state.js';
+import { kindOf, type StoredQuestion } from './state.js';
 
 /**
  * Store a changed answer or question and raise its `revision`, the version the
@@ -74,14 +81,46 @@ export const questionView = (q: StoredQuestion) => ({
   ...choiceField(q.answer_choice),
 });
 
+/** Why the owner can't save an answer to `q`; null when they can. The window shows it. */
+export function answerRefusal(
+  q: Pick<StoredQuestion, 'withdrawn_at' | 'answered_at'>,
+): string | null {
+  if (q.withdrawn_at !== null) return 'This question was withdrawn. It no longer needs an answer.';
+  if (q.answered_at !== null) return 'You already answered this question.';
+  return null;
+}
+
+/** The other kinds need one of their own choices, because something happens with it. */
+const TAKES_NONE: readonly QuestionKind[] = ['plain', 'rule'];
+
 /**
  * Decision 47: what the owner's answer stores. A picked option is stored both
- * as a choice and as readable text, so text-only clients see it too.
+ * as a choice and as readable text, so text-only clients see it too. "None of
+ * these" is stored like a choice, with the owner's text as its note.
  */
 function resolveAnswer(
   q: StoredQuestion,
-  input: { text?: string | undefined; option?: string | undefined; note?: string | undefined },
+  input: {
+    text?: string | undefined;
+    option?: string | undefined;
+    note?: string | undefined;
+    none?: true | undefined;
+  },
 ): { answer: string; choice: QuestionChoice | null } {
+  if (input.none) {
+    if (!parseQuestionForm(q.form)?.options.length || !TAKES_NONE.includes(kindOf(q)))
+      throw new ToolError(
+        'validation',
+        '“None of these” isn’t an answer to this question. Pick one of its choices or write your own answer.',
+        { details: { fields: { none: 'only on an ordinary question with choices' } } },
+      );
+    const choice: QuestionChoice = {
+      option: NONE_OF_THESE,
+      recommended: false,
+      note: input.text ?? null,
+    };
+    return { answer: formatChoice(choice), choice };
+  }
   if ((input.text === undefined) === (input.option === undefined)) {
     throw new ToolError('validation', 'Pick one of the options or write an answer.', {
       details: { fields: { text: 'pass text or option (one of the two)' } },
@@ -127,11 +166,8 @@ export function save(
   version: number,
 ): SaveResult {
   assertCurrent(q, version);
-  if (input.none || input.reach !== undefined)
-    throw new ToolError(
-      'unavailable',
-      `${input.none ? '“None of these”' : '“Only this epic”'} can't be saved yet. Nothing was changed.`,
-    );
+  if (input.reach !== undefined)
+    throw new ToolError('unavailable', "“Only this epic” can't be saved yet. Nothing was changed.");
   const item = requireItem(w.db, q.item_id);
   if (q.withdrawn_at !== null) {
     throw new ToolError(
