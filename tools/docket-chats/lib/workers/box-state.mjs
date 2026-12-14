@@ -1,14 +1,23 @@
-/** DKT-578: the saved facts and the ordered box decision table, design v6.9. */
+/** DKT-578: the saved facts and the ordered box decision table, design v7.1. */
 const MIN = 60_000;
 const HOUR = 60 * MIN;
 const KEPT = 'Box kept: work may not be on origin';
 const VANISHED = 'Box vanished with unpushed or unknown work';
 const SLOW_DELETE = 'Box cannot be deleted after one hour';
 const UNREADABLE = 'Box listing unreadable for more than one hour';
+const RECORD_UNKNOWN = 'Box record not understood; box and slot kept';
+const REPORT_KINDS = new Set([
+  'report_starting',
+  'report_parked',
+  'report_deleted',
+  'end_dispatch',
+  'requeue_dispatch',
+]);
 const safeText = (text) =>
   String(text || 'Box work stopped')
     .trim()
-    .slice(0, 300) || 'Box work stopped';
+    .slice(0, 300)
+    .trim() || 'Box work stopped';
 const keyFor = (r, kind, seq) => `${r.dispatchId}:${r.claimAttempt}:${kind}:${seq}`;
 const isGone = (r, now) =>
   r.seen === 'absent' &&
@@ -19,6 +28,64 @@ const stoppedFor = (r) => !!r.launch && r.finish.launchId === r.launch && r.fini
 const safe = (r) => !r.launch || (stoppedFor(r) && r.finish.clean);
 const stopped = (r, now) =>
   stoppedFor(r) || (r.lastContact !== null && now - r.lastContact >= 3 * MIN);
+const setEnd = (r, reason, by = 'docket', force = false) => {
+  if (r.want !== 'end' && (force || r.want === 'run')) {
+    r.want = 'end';
+    r.reason = reason;
+    r.by = by;
+  }
+};
+const pauseUntil = (r, row, kind) => r.pause[row]?.[kind] ?? null;
+function setPause(r, row, kind, until) {
+  (r.pause[row] ??= {})[kind] = until;
+}
+function nextDeadline(r, row, now, until) {
+  if (until === null) return null;
+  if (
+    r.custody === 'held' &&
+    r.acceptedState === 'starting' &&
+    r.reserved &&
+    r.startingAt &&
+    !r.ended &&
+    !r.owed.end_dispatch &&
+    !r.owed.requeue_dispatch &&
+    !(r.create !== 'not_sent' && isGone(r, now))
+  ) {
+    const due = r.startingAt + 15 * MIN;
+    if (due > now) until = Math.min(until, due);
+  }
+  if (row === '5' || row === '11') {
+    const deleteAt = row === '5' ? r.strayDeleteAt : r.deleteSent;
+    const fact = deleteAt !== null ? 'cant_delete' : 'cant_list';
+    const began = deleteAt ?? (r.seen === 'unknown' ? (r.seenAt ?? r.listAskedAt) : null);
+    if (
+      began !== null &&
+      r.told !== fact &&
+      (r.tellRefusals[fact] ?? 0) < 3 &&
+      !r.ended &&
+      !r.owed.end_dispatch &&
+      !r.owed.requeue_dispatch &&
+      r.custody === 'held'
+    ) {
+      const due = Math.max(began + HOUR, pauseUntil(r, row, 'tell') ?? 0);
+      if (due > now) until = Math.min(until, due);
+    }
+  }
+  return until;
+}
+const mayTell = (r, row, now, fact) =>
+  r.told !== fact &&
+  (r.tellRefusals[fact] ?? 0) < 3 &&
+  !r.ended &&
+  !r.owed.end_dispatch &&
+  !r.owed.requeue_dispatch &&
+  r.custody === 'held' &&
+  (pauseUntil(r, row, 'tell') === null || now >= pauseUntil(r, row, 'tell'));
+function sendTell(r, row, now, fact, reason) {
+  const sent = issue(r, row, 'tell', now, { reason });
+  if (sent.action) r.step.fact = fact;
+  return sent;
+}
 
 export function newBoxRecord({ dispatchId, claimAttempt, provider, boxName, givenUpCreates = [] }) {
   return {
@@ -35,7 +102,6 @@ export function newBoxRecord({ dispatchId, claimAttempt, provider, boxName, give
     runBound: false,
     custody: 'held',
     claim: 'not_sent',
-    claimAt: null,
     reserved: false,
     create: 'not_sent',
     createAt: null,
@@ -45,7 +111,9 @@ export function newBoxRecord({ dispatchId, claimAttempt, provider, boxName, give
     launch: null,
     agent: 'none',
     launches: 0,
-    launchedEver: false,
+    lostWork: false,
+    listedPresent: false,
+    listAskedAt: null,
     finished: false,
     finish: { launchId: null, stopped: false, clean: false, tries: 0 },
     lastContact: null,
@@ -53,8 +121,8 @@ export function newBoxRecord({ dispatchId, claimAttempt, provider, boxName, give
     seen: 'unknown',
     seenAt: null,
     absentSince: null,
-    told: false,
-    tellRefusals: 0,
+    told: null,
+    tellRefusals: {},
     stopTried: false,
     acceptedState: 'none',
     acceptedParkReason: '',
@@ -73,29 +141,15 @@ export function newBoxRecord({ dispatchId, claimAttempt, provider, boxName, give
 }
 
 function issue(r, row, kind, now, body, repeat = false) {
-  const pause = r.pause[row];
-  const blocks =
-    pause?.kind === kind ||
-    (pause?.kind === 'delete_cycle' && (kind === 'list' || kind === 'delete')) ||
-    pause?.kind === 'all';
-  if (pause && now < pause.until && blocks)
-    return { record: r, action: null, row, next: pause.until };
-  if (pause && now >= pause.until) delete r.pause[row];
-  const saved = repeat && r.owed[kind];
+  const saved = repeat ? r.owed[kind] : undefined;
+  const until = Math.max(pauseUntil(r, row, kind) ?? 0, pauseUntil(r, saved?.row, kind) ?? 0);
+  if (now < until) return { record: r, action: null, row, next: nextDeadline(r, row, now, until) };
   const key = saved?.key ?? keyFor(r, kind, ++r.seq);
   if (saved) body = saved.body;
-  if (
-    [
-      'report_starting',
-      'report_parked',
-      'report_deleted',
-      'end_dispatch',
-      'requeue_dispatch',
-    ].includes(kind)
-  )
-    r.owed[kind] = { key, body };
+  if (REPORT_KINDS.has(kind)) r.owed[kind] = saved ?? { key, body, row };
   if (kind === 'claim') r.owed.claim = { key, body };
   r.step = { kind, key, row, body: body ?? null, sentAt: now };
+  if (saved?.takesSlot !== undefined) r.step.takesSlot = saved.takesSlot;
   return { record: r, action: { kind, key, ...(body !== undefined && { body }) }, row, next: null };
 }
 function wait(r, row, until = null) {
@@ -114,6 +168,9 @@ function stateBody(r, state, now, reason) {
 }
 function settlement(r, now) {
   if (r.custody === 'lost') return null;
+  if (r.owed.end_dispatch) return { kind: 'end_dispatch', body: r.owed.end_dispatch.body };
+  if (r.owed.requeue_dispatch)
+    return { kind: 'requeue_dispatch', body: r.owed.requeue_dispatch.body };
   if (r.run === 'parked' || (r.run === 'held' && !r.runBound)) {
     if (r.releaseRefusals < 3) return { kind: 'release_run' };
   }
@@ -157,19 +214,23 @@ function sendSettlement(r, row, now) {
     : report(r, row, due.kind, now, due.body);
 }
 
-function keepAction(r, row, now) {
+function keepAction(r, row, now, fact = 'kept') {
+  if (r.want === 'run' && (r.finish.tries >= 3 || r.launches >= 3 || row === '2'))
+    setEnd(r, 'Box cannot be safely continued');
+  if (r.want === 'park' && r.run === 'none') {
+    setEnd(r, 'Park has no run', 'docket', true);
+  }
   if (r.launch && stopped(r, now) && !r.stopTried && r.create === 'done' && r.seen === 'present')
     return issue(r, row, 'stop_box', now);
-  if (
-    !r.told &&
-    r.tellRefusals < 3 &&
-    !r.ended &&
-    !r.owed.end_dispatch &&
-    !r.owed.requeue_dispatch &&
-    r.custody === 'held' &&
-    (r.pause[row]?.kind !== 'tell' || now >= r.pause[row].until)
-  )
-    return issue(r, row, 'tell', now, { reason: r.seen === 'absent' ? VANISHED : KEPT });
+  if (fact === 'kept' && r.seen === 'absent') fact = 'work_lost';
+  if (mayTell(r, row, now, fact))
+    return sendTell(
+      r,
+      row,
+      now,
+      fact,
+      fact === 'record_unknown' ? RECORD_UNKNOWN : fact === 'work_lost' ? VANISHED : KEPT,
+    );
   if (r.want === 'end' && (!r.launch || stopped(r, now)) && !r.ended) {
     const settling = sendSettlement(r, row, now);
     if (settling) return settling;
@@ -178,7 +239,7 @@ function keepAction(r, row, now) {
   const listDue = r.seenAt + 10 * MIN;
   const stopDue =
     r.launch && !stopped(r, now) && r.lastContact !== null ? r.lastContact + 3 * MIN : listDue;
-  return wait(r, row, Math.min(listDue, stopDue));
+  return wait(r, row, nextDeadline(r, row, now, Math.min(listDue, stopDue)));
 }
 
 function applyAnswer(r, e, now) {
@@ -187,30 +248,20 @@ function applyAnswer(r, e, now) {
   r.step = null;
   const done = e.result === 'done',
     refused = e.result === 'refused';
-  if (!done) {
-    r.pause[s.row] = { kind: s.kind, until: now + MIN };
-    if (s.kind === 'report_deleted') r.pause['3a'] = { kind: s.kind, until: now + MIN };
-    if (s.kind === 'report_starting') r.pause['4a'] = { kind: s.kind, until: now + MIN };
-  }
-  if (e.over) {
-    r.run = 'over';
-    if (r.want !== 'end') {
-      r.want = 'end';
-      r.reason = 'Run is over';
-      r.by = 'docket';
+  if (!done) setPause(r, s.row, s.kind, now + MIN);
+  if (s.kind === 'list') {
+    for (const fact of Object.keys(r.tellRefusals)) {
+      if (r.tellRefusals[fact] >= 3 && now >= (pauseUntil(r, s.row, 'tell') ?? Infinity))
+        r.tellRefusals[fact] = 2;
     }
   }
-  if (
-    [
-      'report_starting',
-      'report_parked',
-      'report_deleted',
-      'end_dispatch',
-      'requeue_dispatch',
-    ].includes(s.kind)
-  ) {
-    if (done) delete r.owed[s.kind];
+  if (e.over) {
+    if (e.finished === true && !r.ended && !r.owed.end_dispatch && !r.owed.requeue_dispatch)
+      r.finished = true;
+    r.run = 'over';
+    setEnd(r, 'The run ended in Docket', 'docket', true);
   }
+  if (done && REPORT_KINDS.has(s.kind)) delete r.owed[s.kind];
   switch (s.kind) {
     case 'claim':
       r.claim = done ? 'accepted' : refused ? 'refused' : 'sent';
@@ -219,20 +270,16 @@ function applyAnswer(r, e, now) {
         r.reserved = true;
         r.acceptedState = 'starting';
         r.startingAt = now;
-        r.claimAt ??= now;
         r.interruptedSinceStarting = false;
       }
       if (refused) {
-        r.want = 'end';
-        r.reason = 'Claim refused';
-        r.by = 'docket';
+        setEnd(r, 'Claim refused', 'docket', true);
       }
       break;
     case 'heartbeat':
       if (refused) {
         r.custody = 'lost';
-        r.want = 'end';
-        r.by = 'docket';
+        setEnd(r, 'Custody lost', 'docket', true);
         r.beatDue = false;
       } else if (done) r.beatDue = false;
       break;
@@ -245,9 +292,11 @@ function applyAnswer(r, e, now) {
       }
       if (refused) {
         delete r.owed.report_starting;
-        r.reserved = false;
-        r.deletedAccepted = true;
-        r.pause['4c'] = { kind: 'report_starting', until: now + 10 * MIN };
+        if (s.takesSlot) {
+          r.reserved = false;
+          r.deletedAccepted = true;
+        }
+        setPause(r, '4c', 'report_starting', now + 10 * MIN);
       }
       break;
     case 'report_parked':
@@ -265,14 +314,7 @@ function applyAnswer(r, e, now) {
       break;
     case 'park_run':
       if (done) r.run = 'parked';
-      else if (e.over) {
-        r.run = 'over';
-        if (r.want !== 'end') {
-          r.want = 'end';
-          r.reason = 'Run is over';
-          r.by = 'docket';
-        }
-      } else if (refused) r.parkRefusals++;
+      else if (refused && !e.over) r.parkRefusals++;
       break;
     case 'release_run':
       if (done || e.over) {
@@ -287,17 +329,15 @@ function applyAnswer(r, e, now) {
       break;
     case 'list':
       if (done) {
-        const wasPresent = r.seen === 'present';
         r.seen = e.present ? 'present' : 'absent';
         r.seenAt = now;
-        if (s.row !== '5' && !(r.pause[s.row]?.kind === 'tell' && now < r.pause[s.row].until))
-          r.pause[s.row] = { kind: 'list', until: now + MIN };
-        if (s.row === '5' && r.strayDeleteAt !== null)
-          r.pause['5'] = {
-            kind: 'delete_cycle',
-            until: now + (now - r.strayDeleteAt < 5 * MIN ? 5 : 10) * MIN,
-          };
-        if (!e.present && wasPresent && !safe(r)) r.told = false;
+        if (s.row !== '5') setPause(r, s.row, 'list', now + MIN);
+        if (s.row === '5' && r.strayDeleteAt !== null) {
+          const until = now + (now - r.strayDeleteAt < 5 * MIN ? 5 : 10) * MIN;
+          setPause(r, '5', 'list', until);
+          setPause(r, '5', 'delete', until);
+        }
+        if (e.present) r.listedPresent = true;
         if (e.present) r.absentSince = null;
         else if (r.absentSince === null) r.absentSince = now;
         if (
@@ -314,27 +354,26 @@ function applyAnswer(r, e, now) {
         r.create = 'done';
         r.seen = 'present';
         r.seenAt = now;
-        r.told = false;
+        r.told = null;
       } else {
         r.create = refused ? (e.capacity ? 'refused_capacity' : 'refused_other') : 'unclear';
         if (r.want === 'run' && r.run === 'parked' && refused && e.capacity) {
-          r.pause['11'] = { kind: 'delete_cycle', until: now + 10 * MIN };
+          setPause(r, '11', 'delete', now + 10 * MIN);
         } else if (r.want === 'run' && r.launches === 0) {
-          r.want = 'end';
-          r.reason = refused
-            ? e.capacity
-              ? 'No box capacity'
-              : 'Box create refused'
-            : 'Box create unclear';
+          setEnd(
+            r,
+            refused
+              ? e.capacity
+                ? 'No box capacity'
+                : 'Box create refused'
+              : 'Box create unclear',
+          );
         }
       }
       break;
     case 'prepare':
       r.prepare = done ? 'done' : 'failed';
-      if (!done && r.want === 'run') {
-        r.want = 'end';
-        r.reason = 'Box prepare failed';
-      }
+      if (!done) setEnd(r, 'Box prepare failed');
       break;
     case 'launch':
       r.agent = done ? 'running' : 'interrupted';
@@ -346,10 +385,6 @@ function applyAnswer(r, e, now) {
         r.runBound = e.run === 'open';
         r.acceptedState = 'working';
       }
-      if (e.over) {
-        r.run = 'over';
-        r.want = 'end';
-      }
       break;
     case 'finish':
       if (done && e.launch_id === r.launch && e.stopped) {
@@ -358,48 +393,57 @@ function applyAnswer(r, e, now) {
         if (e.run === 'open') r.run = 'held';
         if (e.run === 'parked') r.run = 'parked';
         if (e.run === 'over') {
+          if (e.finished === true && !r.ended && !r.owed.end_dispatch && !r.owed.requeue_dispatch)
+            r.finished = true;
           r.run = 'over';
-          r.want = 'end';
+          setEnd(r, 'The run ended in Docket', 'docket', true);
         }
-        r.pause['9'] = { kind: 'finish', until: now + MIN };
+        setPause(r, '9', 'finish', now + MIN);
       } else {
         r.finish.tries++;
-        r.pause['9'] = {
-          kind: 'finish',
-          until: now + [0, 1, 4][Math.min(r.finish.tries, 2)] * MIN,
-        };
+        setPause(r, '9', 'finish', now + [0, 1, 4][Math.min(r.finish.tries, 2)] * MIN);
       }
       break;
     case 'delete':
       r.seen = 'unknown';
       r.absentSince = null;
-      if (s.row === '5')
-        r.pause['5'] = {
-          kind: 'delete_cycle',
-          until: now + (now - r.strayDeleteAt < MIN ? 1 : 10) * MIN,
-        };
-      if (s.row === '11')
-        r.pause['11'] = {
-          kind: 'delete_cycle',
-          until: now + (now - r.deleteSent < MIN ? 1 : now - r.deleteSent < 6 * MIN ? 5 : 10) * MIN,
-        };
+      if (s.row === '5') {
+        const until = now + (now - r.strayDeleteAt < MIN ? 1 : 10) * MIN;
+        setPause(r, '5', 'list', until);
+        setPause(r, '5', 'delete', until);
+      }
+      if (s.row === '11') {
+        const until =
+          now + (now - r.deleteSent < MIN ? 1 : now - r.deleteSent < 6 * MIN ? 5 : 10) * MIN;
+        setPause(r, '11', 'list', until);
+        setPause(r, '11', 'delete', until);
+      }
       break;
     case 'tell':
-      if (done) r.told = true;
-      if (refused) r.tellRefusals++;
+      if (done) r.told = s.fact;
+      if (refused) {
+        r.tellRefusals[s.fact] = (r.tellRefusals[s.fact] ?? 0) + 1;
+        if (r.tellRefusals[s.fact] >= 3) setPause(r, s.row, 'tell', now + 10 * MIN);
+      }
       break;
     case 'stop_box':
       r.stopTried = true;
       break;
   }
-  if (s.kind === 'list' && s.row === '11')
-    r.pause['11'] = {
-      kind: 'delete_cycle',
-      until:
-        now +
-        (r.create === 'unclear' ? 10 : r.deleteSent ? (now - r.deleteSent < 6 * MIN ? 5 : 10) : 5) *
-          MIN,
-    };
+  if (s.kind === 'list' && s.row === '5' && r.strayDeleteAt === null) {
+    const elapsed = now - (r.listAskedAt ?? now);
+    setPause(r, '5', 'list', now + (elapsed < MIN ? 1 : elapsed < 6 * MIN ? 5 : 10) * MIN);
+  }
+  if (s.kind === 'list' && ['2', '8', '10'].includes(s.row))
+    setPause(r, s.row, 'list', now + 10 * MIN);
+  if (s.kind === 'list' && s.row === '11') {
+    const until =
+      now +
+      (r.create === 'unclear' ? 10 : r.deleteSent ? (now - r.deleteSent < 6 * MIN ? 5 : 10) : 5) *
+        MIN;
+    setPause(r, '11', 'list', until);
+    setPause(r, '11', 'delete', until);
+  }
 }
 
 export function decideBox(record, event, now) {
@@ -418,28 +462,25 @@ export function decideBox(record, event, now) {
       }
       r.step = null;
     }
+    for (const row of Object.keys(r.pause)) {
+      delete r.pause[row].report_parked;
+      delete r.pause[row].report_starting;
+    }
     if (r.agent === 'running') {
       r.agent = 'interrupted';
       r.interruptedSinceStarting = true;
     }
     if (r.claim === 'accepted') r.beatDue = true;
-    if (r.run === 'parked' && r.want === 'park')
-      r.pause['7a'] = { kind: 'launch', until: now + 10 * MIN };
+    if (r.run === 'parked' && r.want === 'run') setPause(r, '7a', 'launch', now + 10 * MIN);
   } else if (event.type === 'answer') applyAnswer(r, event, now);
   else if (event.type === 'custody_lost') {
     r.custody = 'lost';
-    if (r.want !== 'end') {
-      r.want = 'end';
-      r.reason = 'Custody lost';
-      r.by = 'docket';
-    }
+    setEnd(r, 'Custody lost', 'docket', true);
   } else if (event.type === 'run_over') {
+    if (event.finished === true && !r.ended && !r.owed.end_dispatch && !r.owed.requeue_dispatch)
+      r.finished = true;
     r.run = 'over';
-    if (r.want !== 'end') {
-      r.want = 'end';
-      r.reason = 'Run is over';
-      r.by = 'docket';
-    }
+    setEnd(r, 'The run ended in Docket', 'docket', true);
   } else if (event.type === 'agent') {
     if (event.state === 'heard') {
       r.lastContact = now;
@@ -454,18 +495,14 @@ export function decideBox(record, event, now) {
       event.state === 'ended' &&
       (r.agent === 'running' || (r.agent === 'interrupted' && r.run === 'over' && !stoppedFor(r)))
     ) {
-      const workerFinished = r.run === 'over';
       r.agent = 'ended';
-      if (workerFinished) r.finished = true;
-      if (r.want === 'run') {
-        r.want = 'end';
-        r.reason = 'Agent ended';
-      }
+      setEnd(r, 'Agent ended');
     }
   } else if (event.type === 'want') {
+    if (event.want === 'park' && event.by === 'worker') r.run = 'parked';
     const replacement =
       r.want === 'end' &&
-      event.want === 'end' &&
+      (event.want === 'end' || (event.want === 'park' && event.by === 'owner')) &&
       (event.by === 'owner' || event.by === 'ticket') &&
       r.by !== 'owner' &&
       r.by !== 'ticket' &&
@@ -474,14 +511,14 @@ export function decideBox(record, event, now) {
       !r.owed.requeue_dispatch;
     if (r.want !== 'end' || replacement) {
       const previousWant = r.want;
-      r.want = event.want;
+      r.want = event.want === 'park' && (replacement || r.run === 'none') ? 'end' : event.want;
       r.reason = safeText(event.reason);
       r.by = event.by;
-      if (event.want === 'park' && event.by === 'worker') r.run = 'parked';
       if (event.want === 'park' && previousWant !== 'park') r.parkRefusals = 0;
       if (event.want === 'run' && previousWant === 'park') {
         r.launches = 0;
         r.parkRefusals = 0;
+        r.told = null;
       }
       if (event.want === 'park' && r.owed.report_parked?.body?.reason !== r.reason)
         delete r.owed.report_parked;
@@ -493,8 +530,7 @@ export function decideBox(record, event, now) {
         r.agent = 'interrupted';
         r.interruptedSinceStarting = true;
       }
-      if (event.want === 'run' || (event.want === 'end' && previousWant !== 'end'))
-        r.finish.tries = 0;
+      if (event.want === 'run' || (r.want === 'end' && previousWant !== 'end')) r.finish.tries = 0;
     }
   }
   const gone = isGone(r, now);
@@ -503,8 +539,8 @@ export function decideBox(record, event, now) {
   // 1 One call, or the required heartbeat after a restart.
   if (r.step) return wait(r, '1');
   if (r.beatDue && r.claim === 'accepted') return issue(r, '1', 'heartbeat', now);
-  // 2 Contradictory or unknown saved facts are kept and told by row 10.
-  const invalid =
+  // 2 Unknown saved values are never trusted to prove absence; contradictions matter while not gone.
+  const unknown =
     !['run', 'park', 'end'].includes(r.want) ||
     !['none', 'held', 'parked', 'over'].includes(r.run) ||
     !['held', 'lost'].includes(r.custody) ||
@@ -512,21 +548,15 @@ export function decideBox(record, event, now) {
     !['not_sent', 'done', 'refused_capacity', 'refused_other', 'unclear'].includes(r.create) ||
     !['not_tried', 'done', 'failed'].includes(r.prepare) ||
     !['none', 'running', 'interrupted', 'ended'].includes(r.agent) ||
-    !['present', 'absent', 'unknown'].includes(r.seen) ||
+    !['present', 'absent', 'unknown'].includes(r.seen);
+  const contradicts =
     (r.finish.stopped && r.finish.launchId !== r.launch) ||
-    (r.create.startsWith('refused') &&
+    (typeof r.create === 'string' &&
+      r.create.startsWith('refused') &&
       r.seen === 'present' &&
-      (!r.givenUpCreates.includes(r.boxName) || r.launchedEver));
-  if (!gone && invalid) {
-    if (r.want === 'run') {
-      r.want = 'end';
-      r.reason = 'Box facts contradict each other';
-    }
-    if (r.want === 'park' && r.run === 'none') {
-      r.want = 'end';
-      r.reason = 'Park has no run';
-    }
-    return keepAction(r, '2', now);
+      !r.givenUpCreates.includes(r.boxName));
+  if (unknown || (!gone && contradicts)) {
+    return keepAction(r, '2', now, unknown ? 'record_unknown' : 'kept');
   }
   // 3 Claim first; an unanswered claim is replayed even after want changes.
   if (r.claim === 'sent') return issue(r, '3', 'claim', now, undefined, true);
@@ -562,7 +592,7 @@ export function decideBox(record, event, now) {
     if (finishRefresh) return report(r, '4a', 'report_starting', now);
     if (!r.owed.report_starting) {
       const body = stateBody(r, 'starting', now);
-      r.owed.report_starting = { key: body.idempotency_key, body };
+      r.owed.report_starting = { key: body.idempotency_key, body, row: '4a', takesSlot: false };
       r.seq++;
     }
     return report(
@@ -584,7 +614,7 @@ export function decideBox(record, event, now) {
   if (
     r.want === 'run' &&
     r.custody === 'held' &&
-    !(r.create !== 'not_sent' && gone && r.deletedAccepted) &&
+    !(r.create !== 'not_sent' && gone) &&
     (!r.reserved || r.interruptedSinceStarting)
   ) {
     if (r.acceptedState !== 'parked')
@@ -596,46 +626,48 @@ export function decideBox(record, event, now) {
         stateBody(r, 'parked', now, r.reason || 'Agent interrupted'),
       );
     const starting = report(r, '4c', 'report_starting', now, stateBody(r, 'starting', now));
-    if (starting.action && !r.reserved) {
-      r.reserved = true;
-      r.deletedAccepted = false;
+    if (starting.action) {
+      const takesSlot = r.owed.report_starting.takesSlot ?? r.deletedAccepted;
+      r.step.takesSlot = takesSlot;
+      r.owed.report_starting.takesSlot = takesSlot;
+      if (takesSlot) {
+        r.reserved = true;
+        r.deletedAccepted = false;
+      }
     }
     return starting;
   }
   // 5 List before first create and dispose of a given-up name.
   if (r.want === 'run' && r.create === 'not_sent') {
-    if (
-      !r.told &&
-      r.tellRefusals < 3 &&
-      (r.pause['5']?.kind !== 'tell' || now >= r.pause['5'].until) &&
-      ((r.strayDeleteAt !== null && now - r.strayDeleteAt >= HOUR) ||
-        (r.seen === 'unknown' && r.claimAt !== null && now - r.claimAt >= HOUR))
-    ) {
-      return issue(r, '5', 'tell', now, {
-        reason: r.strayDeleteAt !== null ? SLOW_DELETE : UNREADABLE,
-      });
-    }
+    const slowDelete = r.strayDeleteAt !== null && now - r.strayDeleteAt >= HOUR;
+    const unreadable =
+      r.seen === 'unknown' &&
+      (r.seenAt ?? r.listAskedAt) !== null &&
+      now - (r.seenAt ?? r.listAskedAt) >= HOUR;
+    if (slowDelete && mayTell(r, '5', now, 'cant_delete'))
+      return sendTell(r, '5', now, 'cant_delete', SLOW_DELETE);
+    if (!slowDelete && unreadable && mayTell(r, '5', now, 'cant_list'))
+      return sendTell(r, '5', now, 'cant_list', UNREADABLE);
     if (r.strayDeleteAt !== null && gone) {
       r.strayDeleteAt = null;
-      r.told = false;
+      r.told = null;
       delete r.pause['5'];
     }
-    if (r.seen === 'unknown' || (r.strayDeleteAt !== null && !gone)) {
-      if (r.seen === 'present') {
-        const deleting = issue(r, '5', 'delete', now);
-        if (deleting.action) r.strayDeleteAt ??= now;
-        return deleting;
-      }
-      return issue(r, '5', 'list', now);
-    }
-    if (r.seen === 'present' && r.givenUpCreates.includes(r.boxName) && !r.launchedEver) {
+    if (
+      r.seen === 'present' &&
+      !r.lostWork &&
+      (r.strayDeleteAt !== null || r.givenUpCreates.includes(r.boxName))
+    ) {
       const deleting = issue(r, '5', 'delete', now);
       if (deleting.action) r.strayDeleteAt ??= now;
       return deleting;
     }
     if (r.seen === 'present') {
-      r.want = 'end';
-      r.reason = 'Box name belongs to an unknown box';
+      setEnd(r, 'Box name belongs to an unknown box');
+    } else if (r.seen === 'unknown' || (r.strayDeleteAt !== null && !gone)) {
+      const listing = issue(r, '5', 'list', now);
+      if (listing.action) r.listAskedAt ??= now;
+      return listing;
     } else {
       const creating = issue(r, '5', 'create', now);
       if (creating.action) {
@@ -672,9 +704,8 @@ export function decideBox(record, event, now) {
     if (launched.action) {
       r.launch = launched.action.key;
       r.launches++;
-      r.launchedEver = true;
-      r.told = false;
-      r.tellRefusals = 0;
+      r.told = null;
+      r.tellRefusals = {};
       r.stopTried = false;
       r.lastContact = now;
       r.finish = { launchId: null, stopped: false, clean: false, tries: 0 };
@@ -683,9 +714,8 @@ export function decideBox(record, event, now) {
   }
   // 7b Three real launches used.
   if (r.want === 'run' && r.launches >= 3 && stoppedFor(r)) {
-    r.want = 'end';
-    r.reason = 'Three launches used';
-    r.pause['7b'] = { kind: 'all', until: now + 1 };
+    setEnd(r, 'Three launches used');
+    setPause(r, '7b', 'all', now + 1);
     return wait(r, '7b', now + 1);
   }
   // 8 A working agent is observed periodically.
@@ -708,46 +738,44 @@ export function decideBox(record, event, now) {
     return issue(r, '9', 'finish', now, { launch_id: r.launch });
   }
   // 10 Keep unsafe or foreign boxes, stop safely if possible, and tell.
-  if (!gone && (!safe(r) || (r.seen === 'present' && r.create === 'not_sent') || invalid)) {
-    if (r.want === 'run' && (r.finish.tries >= 3 || r.launches >= 3 || invalid)) {
-      r.want = 'end';
-      r.reason = 'Box cannot be safely continued';
-    }
-    if (r.want === 'park' && r.run === 'none') {
-      r.want = 'end';
-      r.reason = 'Park has no run';
-    }
+  if (
+    !gone &&
+    (!safe(r) ||
+      (r.create === 'not_sent' && r.listedPresent) ||
+      (r.seen === 'present' && r.create === 'not_sent') ||
+      (r.lostWork && r.create !== 'done'))
+  ) {
     return keepAction(r, '10', now);
   }
   // 11 Delete only a safe box, after settling a run or agent that existed.
   if (
     !gone &&
     safe(r) &&
-    (r.create !== 'not_sent' || (r.givenUpCreates.includes(r.boxName) && !r.launchedEver))
+    (r.create !== 'not_sent' || r.givenUpCreates.includes(r.boxName)) &&
+    (!r.lostWork || r.create === 'done')
   ) {
     if (r.want === 'end' && (r.launch || r.run !== 'none') && !r.ended) {
       const settling = sendSettlement(r, '11', now);
       if (settling) return settling;
     }
-    if (
-      !r.told &&
-      r.tellRefusals < 3 &&
-      !r.ended &&
-      !r.owed.end_dispatch &&
-      !r.owed.requeue_dispatch &&
-      r.custody === 'held' &&
-      (r.pause['11']?.kind !== 'tell' || now >= r.pause['11'].until) &&
-      ((r.deleteSent !== null && now - r.deleteSent >= HOUR) ||
-        (r.seen === 'unknown' && r.createAt !== null && now - r.createAt >= HOUR))
-    )
-      return issue(r, '11', 'tell', now, {
-        reason: r.deleteSent !== null ? SLOW_DELETE : UNREADABLE,
-      });
+    const slowDelete = r.deleteSent !== null && now - r.deleteSent >= HOUR;
+    const unreadable =
+      r.deleteSent === null &&
+      r.seen === 'unknown' &&
+      (r.seenAt ?? r.listAskedAt) !== null &&
+      now - (r.seenAt ?? r.listAskedAt) >= HOUR;
+    if (slowDelete && mayTell(r, '11', now, 'cant_delete'))
+      return sendTell(r, '11', now, 'cant_delete', SLOW_DELETE);
+    if (unreadable && mayTell(r, '11', now, 'cant_list'))
+      return sendTell(r, '11', now, 'cant_list', UNREADABLE);
     if (r.seen !== 'present') {
-      if (r.pause['11']?.kind === 'delete_cycle' && now < r.pause['11'].until)
-        return wait(r, '11', r.pause['11'].until);
-      if (r.seenAt !== null && now - r.seenAt < MIN) return wait(r, '11', r.seenAt + MIN);
-      return issue(r, '11', 'list', now);
+      if (pauseUntil(r, '11', 'list') !== null && now < pauseUntil(r, '11', 'list'))
+        return wait(r, '11', nextDeadline(r, '11', now, pauseUntil(r, '11', 'list')));
+      if (r.seenAt !== null && now - r.seenAt < MIN)
+        return wait(r, '11', nextDeadline(r, '11', now, r.seenAt + MIN));
+      const listing = issue(r, '11', 'list', now);
+      if (listing.action) r.listAskedAt ??= now;
+      return listing;
     }
     const deleting = issue(r, '11', 'delete', now);
     if (deleting.action) r.deleteSent ??= now;
@@ -755,10 +783,14 @@ export function decideBox(record, event, now) {
   }
   // 12 Only confirmed absence can release a box slot.
   if (
-    (gone || (r.create === 'not_sent' && r.seen !== 'present')) &&
+    (gone || (r.create === 'not_sent' && !r.listedPresent && r.seen !== 'present')) &&
     r.reserved &&
     !r.deletedAccepted
   ) {
+    if (gone && !safe(r)) {
+      r.lostWork = true;
+      if (mayTell(r, '12', now, 'work_lost')) return sendTell(r, '12', now, 'work_lost', VANISHED);
+    }
     const hours =
       r.createAt === null
         ? 0
@@ -789,15 +821,16 @@ export function decideBox(record, event, now) {
   // 15 A parked run waits for its wake while checking it is still held.
   if (r.want === 'park') {
     if (r.run === 'none') {
-      r.want = 'end';
-      r.reason = 'Park has no run';
-      r.pause['15'] = { kind: 'all', until: now + 1 };
+      setEnd(r, 'Park has no run', 'docket', true);
+      setPause(r, '15', 'all', now + 1);
       return wait(r, '15', now + 1);
     }
     return wait(r, '15');
   }
   // 16 A wake after confirmed deletion begins a new generation.
   if (r.want === 'run' && gone) {
+    if (!safe(r)) r.lostWork = true;
+    const wakePause = pauseUntil(r, '7a', 'launch');
     const identity = {
       dispatchId: r.dispatchId,
       claimAttempt: r.claimAttempt,
@@ -818,21 +851,14 @@ export function decideBox(record, event, now) {
       reserved: r.reserved,
       acceptedState: r.acceptedState,
       deletedAccepted: r.deletedAccepted,
-      launchedEver: r.launchedEver,
-      claimAt: now,
+      lostWork: r.lostWork,
     });
-    r.pause['16'] = { kind: 'all', until: now + 1 };
+    if (wakePause !== null) setPause(r, '7a', 'launch', wakePause);
+    setPause(r, '16', 'all', now + 1);
     return wait(r, '16', now + 1);
   }
   // 17 The default is nondestructive and visible.
-  if (
-    !r.told &&
-    r.tellRefusals < 3 &&
-    !r.ended &&
-    !r.owed.end_dispatch &&
-    !r.owed.requeue_dispatch &&
-    r.custody === 'held'
-  )
-    return issue(r, '17', 'tell', now, { reason: 'Box state needs attention' });
+  if (mayTell(r, '17', now, 'record_unknown'))
+    return sendTell(r, '17', now, 'record_unknown', RECORD_UNKNOWN);
   return wait(r, '17', now + 10 * MIN);
 }

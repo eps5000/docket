@@ -15,6 +15,8 @@ const claimed = (more = {}) =>
     ...more,
   });
 const go = (record, event = { type: 'tick' }, now = NOW) => decideBox(record, event, now);
+const answer = (record, result = 'done', facts = {}, now = NOW) =>
+  go(record, { type: 'answer', key: record.step.key, result, ...facts }, now);
 const step = (kind, row = '1', body = null) => ({
   kind,
   key: `dp:1:${kind}:1`,
@@ -77,7 +79,11 @@ test('review 4: a worker park already parked the run', () => {
 
 test('review 5: a refused starting is neither owed nor reserved', () => {
   const s = step('report_starting', '4c', { idempotency_key: 'key', state: 'starting' });
-  const r = claimed({ step: s, owed: { report_starting: { key: s.key, body: s.body } } });
+  s.takesSlot = true;
+  const r = claimed({
+    step: s,
+    owed: { report_starting: { key: s.key, body: s.body, takesSlot: true } },
+  });
   const next = go(r, { type: 'answer', key: s.key, result: 'refused' }).record;
   assert.equal(next.reserved, false);
   assert.equal(next.owed.report_starting, undefined);
@@ -119,7 +125,7 @@ test('review 8: unreadable listings get an owner notice after one hour', () => {
   const r = claimed({
     create: 'unclear',
     createAt: NOW - 70 * MIN,
-    createEnd: NOW - 68 * MIN,
+    listAskedAt: NOW - 68 * MIN,
     seen: 'unknown',
     want: 'end',
   });
@@ -160,7 +166,7 @@ test('review 11: a held run is settled before deletion even without a launch', (
   assert.equal(go(r).action?.kind, 'release_run');
 });
 
-test('review 12: a given-up name with later launched work cannot be deleted', () => {
+test('review 12: a given-up name with lost work cannot be deleted', () => {
   const r = claimed({
     create: 'done',
     prepare: 'done',
@@ -170,9 +176,8 @@ test('review 12: a given-up name with later launched work cannot be deleted', ()
     reserved: false,
     deletedAccepted: true,
     launch: 'launch-1',
-    launchedEver: true,
     agent: 'interrupted',
-    finish: { launchId: 'launch-1', stopped: true, clean: true, tries: 0 },
+    finish: { launchId: 'launch-1', stopped: true, clean: false, tries: 0 },
     givenUpCreates: ['docket-dp'],
   });
   const nextGeneration = go(r).record;
@@ -239,7 +244,7 @@ test('review 16: an owed end prevents a starting refresh', () => {
   assert.notEqual(go(r).row, '4a');
 });
 
-test('review 17: a wake after restart pauses before another launch', () => {
+test('review 17: a restart after wake pauses before another launch', () => {
   const r = claimed({
     create: 'done',
     prepare: 'done',
@@ -250,16 +255,16 @@ test('review 17: a wake after restart pauses before another launch', () => {
     run: 'parked',
     want: 'park',
   });
-  const afterRestart = go(r, { type: 'restarted' }).record;
-  const afterHeartbeat = { ...afterRestart, beatDue: false, step: null };
-  const next = go(afterHeartbeat, {
+  const woke = go(r, {
     type: 'want',
     want: 'run',
     by: 'docket',
     reason: 'Review done',
-  });
-  assert.notEqual(next.action?.kind, 'launch');
-  assert.ok(next.next >= NOW + 10 * MIN);
+  }).record;
+  const afterRestart = go(woke, { type: 'restarted' });
+  assert.equal(afterRestart.record.pause['7a']?.launch, NOW + 10 * MIN);
+  assert.equal(afterRestart.action?.kind, 'heartbeat');
+  assert.notEqual(answer(afterRestart.record).action?.kind, 'launch');
 });
 
 test('review minor: the first end keeps its actor and reason', () => {
@@ -336,7 +341,7 @@ test('review minor: an unsafe agent is revisited when its watchdog can stop it',
     finish: { launchId: null, stopped: false, clean: false, tries: 3 },
     lastContact: NOW - 2 * MIN,
     stopTried: true,
-    told: true,
+    told: 'kept',
     want: 'end',
   });
   const next = go(r);
@@ -357,7 +362,7 @@ test('review minor: a restart does not spend a finish try', () => {
   assert.equal(go(r, { type: 'restarted' }).record.finish.tries, 1);
 });
 
-test('review minor: a new generation keeps launchedEver', () => {
+test('review minor: a new generation keeps lostWork', () => {
   const r = claimed({
     create: 'done',
     seen: 'absent',
@@ -365,7 +370,256 @@ test('review minor: a new generation keeps launchedEver', () => {
     seenAt: NOW,
     reserved: false,
     deletedAccepted: true,
-    launchedEver: true,
+    lostWork: true,
   });
-  assert.equal(go(r).record.launchedEver, true);
+  assert.equal(go(r).record.lostWork, true);
+});
+
+test('v6.10: an unknown saved value cannot free a slot after reported absence', () => {
+  const r = claimed({
+    create: 'unrecognized',
+    seen: 'absent',
+    absentSince: NOW - 3 * MIN,
+    seenAt: NOW,
+  });
+  const next = go(r);
+  assert.equal(next.row, '2');
+  assert.notEqual(next.action?.kind, 'report_deleted');
+});
+
+test('v6.11: Docket finished state alone decides a successful end', () => {
+  const r = claimed({
+    run: 'held',
+    runBound: true,
+    create: 'done',
+    prepare: 'done',
+    seen: 'present',
+    launch: 'launch-1',
+    agent: 'running',
+  });
+  const externallyOver = go(r, { type: 'run_over', finished: false }).record;
+  assert.equal(go(externallyOver, { type: 'agent', state: 'ended' }).record.finished, false);
+  assert.equal(go(r, { type: 'run_over', finished: true }).record.finished, true);
+  const reportedOver = claimed({ step: step('report_parked', '4b') });
+  assert.equal(
+    go(reportedOver, {
+      type: 'answer',
+      key: reportedOver.step.key,
+      result: 'done',
+      over: true,
+      finished: true,
+    }).record.finished,
+    true,
+  );
+});
+
+test('v7 finding 1: a refused starting without a new slot retains the old slot', () => {
+  const r = claimed({
+    create: 'done',
+    prepare: 'done',
+    seen: 'present',
+    agent: 'interrupted',
+    acceptedState: 'parked',
+    interruptedSinceStarting: true,
+  });
+  const sent = go(r);
+  assert.equal(sent.action?.kind, 'report_starting');
+  const refused = answer(sent.record, 'refused').record;
+  assert.equal(refused.reserved, true);
+  assert.equal(refused.deletedAccepted, false);
+});
+
+test('v7 finding 2: an old create does not make a fresh deletion slow', () => {
+  const r = claimed({ create: 'done', createAt: NOW - 90 * MIN, seen: 'present', want: 'end' });
+  const deleting = go(r);
+  assert.equal(deleting.action?.kind, 'delete');
+  const afterDelete = answer(deleting.record).record;
+  assert.notEqual(go(afterDelete).action?.kind, 'tell');
+  const firstList = go(afterDelete, { type: 'tick' }, NOW + MIN);
+  assert.equal(firstList.action?.kind, 'list');
+});
+
+test('v7 finding 3: a refused tell and release retain separate pauses', () => {
+  const r = claimed({
+    create: 'done',
+    seen: 'present',
+    seenAt: NOW,
+    launch: 'launch-1',
+    finish: { launchId: 'launch-1', stopped: true, clean: false, tries: 3 },
+    agent: 'interrupted',
+    stopTried: true,
+    run: 'parked',
+    want: 'end',
+  });
+  const telling = go(r);
+  assert.equal(telling.action?.kind, 'tell');
+  const releasing = answer(telling.record, 'refused');
+  assert.equal(releasing.action?.kind, 'release_run');
+  const afterRefusal = answer(releasing.record, 'refused');
+  assert.equal(afterRefusal.action, null);
+  assert.ok(afterRefusal.next > NOW);
+});
+
+test('v7 finding 4: a long park reason is stable across its report answer', () => {
+  const r = claimed({ create: 'done', seen: 'present', run: 'held', agent: 'running' });
+  const reason = `${'a'.repeat(299)} ${'b'.repeat(10)}`;
+  const parked = go(r, { type: 'want', want: 'park', by: 'owner', reason });
+  assert.equal(parked.action?.kind, 'report_parked');
+  const accepted = answer(parked.record);
+  assert.notEqual(accepted.action?.kind, 'report_parked');
+});
+
+test('v7 finding 5: an owner park after internal end keeps the owner stop', () => {
+  const r = claimed({ seen: 'absent', seenAt: NOW, claimAt: NOW });
+  const creating = go(r);
+  assert.equal(creating.action?.kind, 'create');
+  const failed = answer(creating.record, 'refused', { capacity: true }).record;
+  const ownerStop = go(failed, { type: 'want', want: 'park', by: 'owner', reason: 'Stop now' });
+  assert.equal(ownerStop.record.want, 'end');
+  assert.equal(ownerStop.record.by, 'owner');
+  assert.equal(ownerStop.record.reason, 'Stop now');
+});
+
+test('v7 finding 6: restart after wake delays launch on a parked run', () => {
+  const r = claimed({
+    create: 'done',
+    prepare: 'done',
+    seen: 'present',
+    run: 'parked',
+    want: 'park',
+    launch: 'launch-1',
+    agent: 'interrupted',
+    finish: { launchId: 'launch-1', stopped: true, clean: true, tries: 0 },
+  });
+  const woke = go(r, { type: 'want', want: 'run', by: 'docket', reason: 'Review done' }).record;
+  const restarted = go(woke, { type: 'restarted' });
+  assert.equal(restarted.record.pause['7a']?.launch, NOW + 10 * MIN);
+  assert.equal(restarted.action?.kind, 'heartbeat');
+  assert.notEqual(answer(restarted.record).action?.kind, 'launch');
+});
+
+test('v7 finding 7: losing an unsafe box changes the notice after hearing its agent', () => {
+  const r = claimed({
+    create: 'done',
+    seen: 'present',
+    seenAt: NOW - 11 * MIN,
+    launch: 'launch-1',
+    agent: 'running',
+    told: 'kept',
+    want: 'end',
+    by: 'owner',
+    step: step('list', '8'),
+  });
+  const heard = go(r, { type: 'agent', state: 'heard' }).record;
+  assert.equal(heard.seen, 'unknown');
+  const lostLink = go(heard, { type: 'agent', state: 'link_lost' }).record;
+  const absent = answer(lostLink, 'done', { present: false });
+  assert.equal(absent.action?.kind, 'finish');
+  const dirty = answer(absent.record, 'done', {
+    launch_id: 'launch-1',
+    stopped: true,
+    clean: false,
+  });
+  assert.equal(dirty.action?.kind, 'tell');
+  assert.match(dirty.action.body.reason, /vanished|lost/i);
+});
+
+test('v7 finding 8: the worker parking a run is saved after an owner end', () => {
+  const r = claimed({
+    create: 'done',
+    seen: 'present',
+    run: 'held',
+    agent: 'running',
+    launch: 'launch-1',
+  });
+  const stopped = go(r, { type: 'want', want: 'end', by: 'owner', reason: 'Stop' }).record;
+  const workerParked = go(stopped, {
+    type: 'want',
+    want: 'park',
+    by: 'worker',
+    reason: 'Waiting',
+  }).record;
+  assert.equal(workerParked.want, 'end');
+  assert.equal(workerParked.run, 'parked');
+});
+
+test('v7 finding 9: a kept box is told again after three refusals and a listing', () => {
+  const r = claimed({
+    create: 'done',
+    seen: 'present',
+    seenAt: NOW - 11 * MIN,
+    launch: 'launch-1',
+    agent: 'interrupted',
+    stopTried: true,
+    finish: { launchId: 'launch-1', stopped: true, clean: false, tries: 3 },
+    want: 'park',
+    run: 'parked',
+    acceptedState: 'parked',
+    acceptedParkReason: 'Waiting',
+    reason: 'Waiting',
+    tellRefusals: { kept: 2 },
+  });
+  const telling = go(r);
+  assert.equal(telling.action?.kind, 'tell');
+  const listing = answer(telling.record, 'refused');
+  assert.equal(listing.action?.kind, 'list');
+  const listed = answer(listing.record, 'done', { present: true });
+  const nextList = go(listed.record, { type: 'tick' }, NOW + 10 * MIN);
+  assert.equal(nextList.action?.kind, 'list');
+  const again = answer(nextList.record, 'done', { present: true }, NOW + 10 * MIN);
+  assert.equal(again.action?.kind, 'tell');
+});
+
+test('v7 finding 10: one false absence cannot release a once-listed box', () => {
+  const r = claimed({
+    create: 'not_sent',
+    seen: 'unknown',
+    want: 'end',
+    custody: 'lost',
+    step: step('list', '10'),
+  });
+  const found = answer(r, 'done', { present: true });
+  assert.equal(found.record.listedPresent, true);
+  const listing = go(found.record, { type: 'tick' }, NOW + 10 * MIN);
+  assert.equal(listing.action?.kind, 'list');
+  const missed = answer(listing.record, 'done', { present: false }, NOW + 10 * MIN);
+  assert.notEqual(missed.action?.kind, 'report_deleted');
+  assert.equal(missed.record.reserved, true);
+});
+
+test('v7.1: a sent requeue keeps its kind after an owner end', () => {
+  const r = claimed({
+    create: 'refused_capacity',
+    seen: 'absent',
+    absentSince: NOW - 3 * MIN,
+    seenAt: NOW,
+    reserved: false,
+    deletedAccepted: true,
+    want: 'end',
+    by: 'docket',
+    reason: 'No box capacity',
+  });
+  const sent = go(r);
+  assert.equal(sent.action?.kind, 'requeue_dispatch');
+  const owner = go(sent.record, { type: 'want', want: 'end', by: 'owner', reason: 'Stop' });
+  const restarted = go(owner.record, { type: 'restarted' });
+  assert.equal(restarted.action?.kind, 'heartbeat');
+  const retried = answer(restarted.record);
+  assert.equal(retried.action?.kind, 'requeue_dispatch');
+  assert.equal(retried.action?.key, sent.action.key);
+});
+
+test('v7.1: restart clears only state-report pauses', () => {
+  const r = claimed({
+    want: 'park',
+    reason: 'Waiting',
+    run: 'parked',
+    acceptedState: 'starting',
+    pause: { '4b': { report_parked: NOW + MIN, list: NOW + 5 * MIN } },
+  });
+  const restarted = go(r, { type: 'restarted' });
+  assert.equal(restarted.record.pause['4b'].report_parked, undefined);
+  assert.equal(restarted.record.pause['4b'].list, NOW + 5 * MIN);
+  assert.equal(restarted.action?.kind, 'heartbeat');
+  assert.equal(answer(restarted.record).action?.kind, 'report_parked');
 });
