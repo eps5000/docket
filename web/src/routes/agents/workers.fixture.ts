@@ -1,4 +1,4 @@
-/** DKT-452: `GET /api/workers` data for the Workers page test and browser test. */
+/** DKT-452: `GET /api/workers` data for the Workers page test. */
 import type { RouteResult } from '@docket/shared';
 
 type Data = RouteResult<'workers.list'>;

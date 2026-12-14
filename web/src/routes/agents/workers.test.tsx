@@ -4,7 +4,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { workersFixture } from '../../../e2e/fixtures/workers';
+import { workersFixture } from './workers.fixture';
 import { applyChange } from '../../app/useLiveStream';
 import { WorkersSection } from './WorkersSection';
 import type { Row, Workers as Data } from './workersModel';
