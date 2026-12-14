@@ -527,6 +527,11 @@ function applyAnswer(r, e, now) {
 
 export function decideBox(record, event, now) {
   const r = structuredClone(record);
+  for (const [row, kinds] of Object.entries(r.pause)) {
+    if (!kinds || typeof kinds !== 'object') continue;
+    for (const [kind, due] of Object.entries(kinds)) if (due <= now) delete kinds[kind];
+    if (Object.keys(kinds).length === 0) delete r.pause[row];
+  }
   // Events change facts only. The table below is the only action selection.
   if (event.type === 'restarted') {
     if (r.step) {
