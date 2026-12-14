@@ -1,4 +1,4 @@
-/** DKT-578: the saved facts and the ordered box decision table, design v7.12. */
+/** DKT-578: the saved facts and the ordered box decision table, design v7.14. */
 export const BOX_RECORD_ENUMS = Object.freeze({
   want: ['run', 'park', 'end'],
   run: ['none', 'maybe', 'held', 'parking', 'parked', 'over'],
@@ -105,11 +105,10 @@ const requeuePossible = (r) =>
 const shouldRenewStarting = (r) => r.want === 'run' || (r.want === 'end' && requeuePossible(r));
 const startingRefreshDue = (r, now) =>
   r.want !== 'park' &&
-  !(r.want === 'end' && r.create === 'not_sent' && !r.listedPresent) &&
   r.custody === 'held' &&
   r.acceptedState === 'starting' &&
   r.reserved &&
-  r.startingAt &&
+  r.startingAt !== null &&
   !r.ended &&
   !r.owed.end_dispatch &&
   !r.owed.requeue_dispatch &&
@@ -250,6 +249,12 @@ function issue(r, row, kind, now, body, repeat = false) {
   if (saved) body = saved.body;
   if (REPORT_KINDS.has(kind)) r.owed[kind] = saved ?? { key, body, row };
   if (kind === 'claim') r.owed.claim = { key, body };
+  if (
+    (kind === 'claim' && !saved) ||
+    (kind === 'report_starting' &&
+      (!saved || (saved.row === '4a' && r.startingAt < Date.parse(saved.body?.observed_at))))
+  )
+    r.startingAt = now;
   r.step = { kind, key, row, body: body ?? null, sentAt: now };
   if (saved?.takesSlot !== undefined) r.step.takesSlot = saved.takesSlot;
   return { record: r, action: { kind, key, ...(body !== undefined && { body }) }, row, next: null };
@@ -387,7 +392,7 @@ function applyAnswer(r, e, now) {
       if (done) {
         r.reserved = true;
         r.acceptedState = 'starting';
-        r.startingAt = now;
+        r.startingAt ??= s.sentAt;
         r.interruptedSinceStarting = false;
       }
       if (refused) {
@@ -405,7 +410,7 @@ function applyAnswer(r, e, now) {
       if (done) {
         r.reserved = true;
         r.acceptedState = 'starting';
-        r.startingAt = now;
+        r.startingAt ??= s.sentAt;
         r.interruptedSinceStarting = false;
       }
       if (refused) {
@@ -685,7 +690,6 @@ export function decideBox(record, event, now) {
     !shouldRenewStarting(r) && startingRefreshDue(r, now) && now - r.startingAt >= 15 * MIN;
   const finishRefresh =
     shouldRenewStarting(r) &&
-    !(r.want === 'end' && r.create === 'not_sent' && !r.listedPresent) &&
     r.custody === 'held' &&
     r.owed.report_starting &&
     r.acceptedState === 'parked' &&

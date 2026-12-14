@@ -506,7 +506,7 @@ export async function openBoxStore(
         : { ...event, reason: maskText(String(event.reason), secrets) };
     let decision;
     try {
-      decision = maskReasons(decide(before, masked, now), secrets);
+      decision = maskReasons(decide(structuredClone(before), masked, now), secrets);
     } catch {
       records.delete(file);
       aside.add(file);
@@ -562,6 +562,11 @@ export async function openBoxStore(
             if (fileFor(r.dispatchId) !== file) fail('identity_mismatch');
             loaded.push([file, envelope]);
           } catch (error) {
+            if (error.code === 'ENOENT') {
+              aside.add(file);
+              problems.push(reportProblem(file, 'unreadable'));
+              continue;
+            }
             if (!(error instanceof BoxRecordError)) throw error;
             aside.add(file);
             problems.push(reportProblem(file, error.code, error.record));
@@ -650,6 +655,12 @@ export async function openBoxStore(
               await apply(file, envelope, { type: 'restarted' }, now);
             }
           } catch (error) {
+            if (error.code === 'ENOENT') {
+              records.delete(file);
+              aside.add(file);
+              problems.push(reportProblem(file, 'unreadable'));
+              continue;
+            }
             if (!(error instanceof BoxRecordError)) throw error;
             records.delete(file);
             aside.add(file);

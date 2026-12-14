@@ -533,3 +533,43 @@ test('v7.13: a canceled starting with a given-up name reports parked before long
   );
   assert.notEqual(afterPark.action?.kind, 'report_starting');
 });
+
+test('v7.14: canceled slot without its own create or given-up name reports deleted at once', () => {
+  const r = state.newBoxRecord(id('empty_cancel'));
+  Object.assign(r, {
+    claim: 'accepted',
+    reserved: true,
+    acceptedState: 'starting',
+    startingAt: NOW,
+  });
+  const canceled = state.decideBox(
+    r,
+    { type: 'want', want: 'end', by: 'ticket', reason: 'Canceled' },
+    NOW + 1,
+  );
+  assert.equal(canceled.action?.kind, 'report_deleted');
+  assert.equal(canceled.action.body.box_hours, 0);
+});
+
+test('v7.14: canceled slot with a given-up name waits for a readable listing', () => {
+  const identity = id('old_name_cancel');
+  const r = state.newBoxRecord({ ...identity, givenUpCreates: [identity.boxName] });
+  Object.assign(r, {
+    claim: 'accepted',
+    reserved: true,
+    acceptedState: 'starting',
+    startingAt: NOW,
+  });
+  const canceled = state.decideBox(
+    r,
+    { type: 'want', want: 'end', by: 'ticket', reason: 'Canceled' },
+    NOW + 1,
+  );
+  assert.equal(canceled.action?.kind, 'list');
+  const absent = state.decideBox(
+    canceled.record,
+    { type: 'answer', key: canceled.action.key, result: 'done', present: false },
+    NOW + 2,
+  );
+  assert.notEqual(absent.action?.kind, 'report_deleted');
+});
