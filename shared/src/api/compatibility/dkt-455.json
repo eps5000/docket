@@ -1,5 +1,5 @@
 {
   "version": 1,
-  "compatible_reason": "DKT-455 adds an optional worker starter line to get_digest for Docket-started projects. Older clients ignore the extra field, and Orca-started projects retain their prior response.",
+  "compatible_reason": "DKT-455 adds one worker starter line to the existing get_digest admission text for Docket-started projects. The response shape stays the same, and Orca-started projects retain their prior response.",
   "sources": ["mcp/digest.ts"]
 }

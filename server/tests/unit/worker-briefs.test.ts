@@ -112,15 +112,14 @@ describe('DKT-411 worker role briefs', () => {
     expect(takeover).toMatch(/evidence/i);
   });
 
-  it('points the coordinator reference to Docket-composed briefs', () => {
+  it('retains the Orca contract and points Docket-started projects to Docket briefs', () => {
     const path = fileURLToPath(
       new URL('../../../skills/docket-coordinator/references/role-briefs.md', import.meta.url),
     );
     const text = readFileSync(path, 'utf8');
     expect(text).toContain('**Read when:**');
-    expect(text).toContain("Docket's stored, versioned role brief");
-    expect(
-      text.split('\n').filter((line) => line && !line.startsWith('#') && !line.startsWith('**')),
-    ).toHaveLength(1);
+    expect(text).toContain("Docket's stored role brief");
+    expect(text).toContain('## By role');
+    expect(text).toContain('## Verdicts');
   });
 });
