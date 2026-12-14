@@ -112,6 +112,13 @@ describe('DKT-455 cutover', () => {
         )
         .get(),
     ).toEqual({ n: 1 });
+    expect(
+      sql()
+        .prepare(
+          "SELECT count(*) AS n FROM events WHERE type='run.wait_flagged' AND item_id='RCP-2'",
+        )
+        .get(),
+    ).toEqual({ n: 1 });
   });
 
   it.each(['failed', 'ended'] as const)(
@@ -193,7 +200,17 @@ describe('DKT-455 cutover', () => {
       ),
     ).toThrow('open run');
     sql().prepare("UPDATE runs SET state='finished' WHERE id=?").run(claim.run_id);
-    expect(dispatchesService.wait(read()).dispatch?.id).toBe(queued.id);
+    expect(dispatchesService.wait(read()).dispatch).toBeNull();
+    expect(() =>
+      server.runtime.write.run(
+        { actor: SYSTEM_ACTOR, operation: 'test.claim-no-longer-ready', args: {} },
+        (w) => dispatchesService.claim(w, queued.id, 'runner', 'stale-ready', 'host-secret'),
+      ),
+    ).toThrow('ready');
+    pass();
+    expect(sql().prepare('SELECT state FROM dispatches WHERE id=?').get(queued.id)).toEqual({
+      state: 'ended',
+    });
   });
 
   it.each([false, true])(
@@ -421,6 +438,91 @@ describe('DKT-455 cutover', () => {
         reason: 'Restarted twice; waits for its producer',
       }),
     );
+    expect(
+      sql()
+        .prepare(
+          "SELECT count(*) AS n FROM events WHERE type='run.wait_flagged' AND item_id='RCP-2'",
+        )
+        .get(),
+    ).toEqual({ n: 1 });
+  });
+
+  it('does not let queued Orca work consume another project slot', () => {
+    insertProject(server.runtime.db, 'OTH');
+    insertItem(server.runtime.db, { id: 'OTH-1', status: 'progress' });
+    sql().prepare("UPDATE items SET type='Epic',producer='producer' WHERE id='OTH-1'").run();
+    insertItem(server.runtime.db, { id: 'OTH-2', status: 'ready' });
+    sql().prepare("UPDATE items SET epic_id='OTH-1' WHERE id='OTH-2'").run();
+    sql()
+      .prepare(
+        "UPDATE worker_settings SET started_by='docket',role_agents_json='{\"implementer\":\"codex\"}' WHERE project_key='OTH'",
+      )
+      .run();
+    for (let i = 3; i < 13; i++) {
+      const id = `RCP-${i}`;
+      insertItem(server.runtime.db, { id, status: 'ready' });
+      sql().prepare('UPDATE items SET epic_id=? WHERE id=?').run('RCP-1', id);
+      sql()
+        .prepare(
+          "INSERT INTO dispatches (id,project_key,item_id,role,machine_id,agent,state,reason,requested_by,created_at) VALUES (?,'RCP',?,'implementer','wm_local','codex','queued','Old queue','docket',?)",
+        )
+        .run(`dp_${i}`, id, now());
+    }
+    expect(pass().starts.map((row) => row.item_id)).toContain('OTH-2');
+  });
+
+  it('counts a bound failed start and keeps its earlier lost branch', () => {
+    seedLost();
+    sql().prepare("UPDATE worker_settings SET started_by='docket' WHERE project_key='RCP'").run();
+    sql()
+      .prepare(
+        "INSERT INTO runs (id,item_id,client,label,is_lead,state,last_signal_at,last_signal_kind,workspace,end_reason,created_at,updated_at) VALUES ('run_failed','RCP-2','codex','implementer',1,'interrupted',?,'report',?,'released',?,?)",
+      )
+      .run(
+        now(),
+        JSON.stringify({ path: 'C:/work/rcp-2', branch, base_ref: 'origin/main' }),
+        now(),
+        now(),
+      );
+    sql()
+      .prepare(
+        "INSERT INTO dispatches (id,project_key,item_id,role,run_id,machine_id,agent,state,reason,requested_by,restarts,end_outcome,created_at,ended_at) VALUES ('dp_failed','RCP','RCP-2','implementer','run_failed','wm_local','codex','ended','Agent died during start','docket',1,'failed',?,?)",
+      )
+      .run(now(), now());
+    pass();
+    expect(rows().at(-1)).toMatchObject({ restarts: 1 });
+    expect(rows().at(-1)?.reason).toContain(branch);
+  });
+
+  it('resets old loss after a newer manual lead run', () => {
+    seedLost();
+    sql()
+      .prepare(
+        "INSERT INTO runs (id,item_id,client,label,is_lead,state,last_signal_at,last_signal_kind,end_reason,created_at,updated_at) VALUES ('run_manual','RCP-2','codex','manual',1,'interrupted',?,'report','released',?,?)",
+      )
+      .run(now(), now(), now());
+    sql().prepare("UPDATE worker_settings SET started_by='docket' WHERE project_key='RCP'").run();
+    pass();
+    expect(rows().at(-1)).toMatchObject({ restarts: 0 });
+    expect(rows().at(-1)?.reason).not.toContain(branch);
+  });
+
+  it('resets failed-start wait after Planning and return to Ready', () => {
+    sql().prepare("UPDATE worker_settings SET started_by='docket' WHERE project_key='RCP'").run();
+    for (let i = 0; i < 3; i++) {
+      pass();
+      endBeforeRun(rows().at(-1)!.id, 'failed');
+    }
+    expect(pass().waits.map((row) => row.reason)).toContain(
+      'Could not start three times; waits for its producer',
+    );
+    server.clock.advance(1000);
+    sql().prepare("UPDATE items SET status='planning',updated_at=? WHERE id='RCP-2'").run(now());
+    pass();
+    server.clock.advance(1000);
+    sql().prepare("UPDATE items SET status='ready',updated_at=? WHERE id='RCP-2'").run(now());
+    expect(pass().starts.map((row) => row.item_id)).toContain('RCP-2');
+    expect(rows().at(-1)).toMatchObject({ restarts: 0 });
   });
 
   it('settles a dispatch whose run parks after its end without releasing the lead', () => {

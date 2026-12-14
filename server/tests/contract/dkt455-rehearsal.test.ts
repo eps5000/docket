@@ -203,6 +203,12 @@ describe('DKT-455 offline cutover rehearsal', () => {
       expectFailure((_a, b) => {
         b
           .get('worker_settings')
+          .rows.find((row: { project_key: string }) => row.project_key === 'RCP').digest =
+          'settings-not-restored';
+      }, 'settings_restored');
+      expectFailure((_a, b) => {
+        b
+          .get('worker_settings')
           .rows.find((row: { project_key: string }) => row.project_key === 'OTH').started_by =
           'docket';
       }, 'settings_scope');
