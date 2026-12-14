@@ -460,9 +460,9 @@ jobs:
           retention-days: 1
           if-no-files-found: error
 
-  # Ten independent first-attempt hosted jobs on one pinned product image and fixture.
-  dkt480-acceptance:
-    name: DKT-480 acceptance ${{ matrix.sample }}
+  # Temporary exact-head trace of the post-layout Work ETag revalidation.
+  dkt526-etag-trace:
+    name: DKT-526 Work ETag trace
     needs: dkt526-probe-images
     if: ((startsWith(github.head_ref, 'mergify/merge-queue/') && github.event.action != 'ready_for_review') || (!startsWith(github.head_ref, 'mergify/merge-queue/') && github.event.pull_request.draft != true)) && github.head_ref == 'eps5000/dkt-480-526-paired-probe'
     runs-on: ubuntu-24.04
@@ -470,7 +470,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        sample: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+        sample: [1]
     steps:
       - uses: actions/checkout@v5
         with:
@@ -512,36 +512,20 @@ jobs:
           docker logs docket-work-perf
           exit 1
 
-      - name: First-attempt strict and seven-sample gates
-        env:
-          DOCKET_E2E_PERF: '1'
-          DOCKET_E2E_NO_START: '1'
-          DOCKET_E2E_KIT: '0'
-        run: |
-          set +e
-          pnpm --filter @docket/web exec playwright test e2e/perf-scale.spec.ts -g 'Work board and list cold first and post-write' --retries=0 2>&1 | tee "$RUNNER_TEMP/dkt480-strict-${{ matrix.sample }}.log"
-          strict=${PIPESTATUS[0]}
-          pnpm --filter @docket/web exec playwright test e2e/perf/canonical-first-layout.spec.ts --retries=0 2>&1 | tee "$RUNNER_TEMP/dkt480-canonical-${{ matrix.sample }}.log"
-          canonical=${PIPESTATUS[0]}
-          echo "DKT480_FIRST_ATTEMPT sample=${{ matrix.sample }} strict=$strict canonical=$canonical"
-          if [ "$strict" -ne 0 ] || [ "$canonical" -ne 0 ]; then exit 1; fi
-
-      - name: One project-scoped Board diagnostic
-        if: matrix.sample == 1
-        continue-on-error: true
+      - name: Trace first and post-layout Work responses
         env:
           DOCKET_E2E_PERF: '1'
           DOCKET_E2E_NO_START: '1'
           DOCKET_E2E_KIT: '0'
         run: |
           set -o pipefail
-          pnpm --filter @docket/web exec playwright test e2e/perf/dkt480-scoped-view.spec.ts --retries=0 2>&1 | tee "$RUNNER_TEMP/dkt480-scoped-1.log"
+          pnpm --filter @docket/web exec playwright test e2e/perf/dkt526-etag-trace.spec.ts --retries=0 2>&1 | tee "$RUNNER_TEMP/dkt526-etag-trace.log"
 
       - uses: actions/upload-artifact@v5
         if: always()
         with:
-          name: dkt480-acceptance-${{ matrix.sample }}
-          path: ${{ runner.temp }}/dkt480-*-${{ matrix.sample }}.log
+          name: dkt526-etag-trace
+          path: ${{ runner.temp }}/dkt526-etag-trace.log
           retention-days: 14
 
       - name: Stop fixture container
