@@ -176,7 +176,7 @@ app.onRequest(methods.agent.session.resume, async ({ params }) => {
 });
 app.onRequest(methods.agent.session.prompt, async ({ params, client }) => {
   cancelled = false;
-  record({ event: 'prompt', prompt: params.prompt });
+  record({ event: 'prompt', prompt: params.prompt, cwd: process.cwd() });
   if (process.env.FAKE_ACP_LATE_REPLAY_ON_LOAD === '1' && loaded)
     await new Promise((done) => setTimeout(done, 180));
   if (process.env.FAKE_ACP_WORKER_JOURNEY === '1') {

@@ -6,7 +6,7 @@ import { mkdtemp, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promise
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createRunner } from '../lib/runner.mjs';
-import { repositoryIdentity } from '../lib/worktree.mjs';
+import { createWorktree, repositoryIdentity } from '../lib/worktree.mjs';
 
 const exec = promisify(execFile);
 const fixture = resolve('tools/docket-chats/tests/fake-agent.mjs');
@@ -52,7 +52,7 @@ async function repository(home, name) {
   return { bare, checkout };
 }
 
-async function harness(t) {
+async function harness(t, overrides = {}) {
   const home = await mkdtemp(join(tmpdir(), 'dkt-615-'));
   const docketRepo = await repository(home, 'docket');
   const gameRepo = await repository(home, 'gameflow');
@@ -61,6 +61,7 @@ async function harness(t) {
   const output = [];
   const finishes = [];
   const seeds = [];
+  let renewals = 0;
   const docket = {
     async wait() {
       return { turn: turns[0] || null };
@@ -69,7 +70,9 @@ async function harness(t) {
       return turns.shift();
     },
     async settings() {
-      return { settings: { fallback: [], on_usage_limit: 'next', custom_agents: [] } };
+      return {
+        settings: { fallback: overrides.fallback || [], on_usage_limit: 'next', custom_agents: [] },
+      };
     },
     async seed(chatId) {
       seeds.push(chatId);
@@ -92,6 +95,10 @@ async function harness(t) {
     async heartbeat() {
       return { ok: true, project_agents: [] };
     },
+    async renew() {
+      renewals++;
+      return { renewed: true };
+    },
   };
   const options = {
     home: join(home, 'runner'),
@@ -102,7 +109,18 @@ async function harness(t) {
       name,
       command: process.execPath,
       args: [fixture],
-      env: { FAKE_AGENT_EVENTS: events, FAKE_AGENT_NAME: name },
+      env: {
+        FAKE_AGENT_EVENTS: events,
+        FAKE_AGENT_NAME: name,
+        ...(name === 'fixture' && overrides.limitPrimary
+          ? {
+              FAKE_ACP_MODE: 'limit',
+              FAKE_ACP_LIMIT_FIXTURE: resolve(
+                'tools/docket-chats/tests/fixtures/limits/claude.json',
+              ),
+            }
+          : {}),
+      },
     })),
     docket,
     bridge: {
@@ -114,6 +132,8 @@ async function harness(t) {
         };
       },
     },
+    ...(overrides.worktree ? { worktree: overrides.worktree } : {}),
+    ...(overrides.leaseRenewMs ? { leaseRenewMs: overrides.leaseRenewMs } : {}),
   };
   let runner = createRunner(options);
   t.after(async () => {
@@ -159,6 +179,9 @@ async function harness(t) {
     output,
     finishes,
     seeds,
+    get renewals() {
+      return renewals;
+    },
     turn,
     agentEvents,
     get runner() {
@@ -188,18 +211,24 @@ test('Advisor, planner and producer use each project repository across resume, r
     const expected = start.cwd.includes('GF') ? h.gameRepo.bare : h.docketRepo.bare;
     assert.equal((await git(start.cwd, 'remote', 'get-url', 'origin')).stdout.trim(), expected);
   }
+  const latestPromptOrigin = async () => {
+    const cwd = (await h.agentEvents()).filter((e) => e.event === 'prompt').at(-1).cwd;
+    return (await git(cwd, 'remote', 'get-url', 'origin')).stdout.trim();
+  };
   h.turn('gameflow', 'advisor', 'advisor', {
     agent_session_id: 'fake-session',
     session_agent: 'fixture',
   });
   await h.runner.runOnce();
   assert.ok((await h.agentEvents()).some((e) => e.event === 'resume'));
+  assert.equal(await latestPromptOrigin(), h.gameRepo.bare);
   await h.restart();
   h.turn('gameflow', 'advisor', 'advisor', {
     agent_session_id: 'fake-session',
     session_agent: 'fixture',
   });
   await h.runner.runOnce();
+  assert.equal(await latestPromptOrigin(), h.gameRepo.bare);
   h.turn('gameflow', 'advisor', 'advisor', {
     agent: 'backup',
     agent_session_id: 'fake-session',
@@ -207,6 +236,24 @@ test('Advisor, planner and producer use each project repository across resume, r
   });
   await h.runner.runOnce();
   assert.ok((await h.agentEvents()).some((e) => e.agent === 'backup' && e.event === 'new'));
+  assert.equal(await latestPromptOrigin(), h.gameRepo.bare);
+  assert.equal(h.finishes.at(-1).outcome, 'ok');
+});
+
+test('usage limit switches agents within one turn and both prompts stay in the project repository', async (t) => {
+  const h = await harness(t, { fallback: ['backup'], limitPrimary: true });
+  h.turn('gameflow');
+  await h.runner.runOnce();
+  const prompts = (await h.agentEvents()).filter((e) => e.event === 'prompt');
+  assert.deepEqual(
+    prompts.map((e) => e.agent),
+    ['fixture', 'backup'],
+  );
+  for (const prompt of prompts)
+    assert.equal(
+      (await git(prompt.cwd, 'remote', 'get-url', 'origin')).stdout.trim(),
+      h.gameRepo.bare,
+    );
   assert.equal(h.finishes.at(-1).outcome, 'ok');
 });
 
@@ -255,6 +302,7 @@ test('a wrong old chat folder is preserved and a fresh seeded session starts in 
   assert.equal((await h.agentEvents()).filter((e) => e.event === 'resume').length, 0);
   assert.ok(h.seeds.includes(turn.chat_id));
   assert.match(h.output.join(''), /old folder had the wrong repository/i);
+  assert.match(h.output.join(''), /GF-advisor.*chats folder/i);
   h.turn('gameflow', 'advisor', 'advisor', {
     agent_session_id: 'fake-session',
     session_agent: 'fixture',
@@ -275,7 +323,7 @@ test('a failed fetch of an existing correct folder runs the turn with a commit w
   });
   await h.runner.runOnce();
   assert.equal(h.finishes.at(-1).outcome, 'ok');
-  assert.match(h.output.join(''), /commit [0-9a-f]{12}.*may be behind/i);
+  assert.doesNotMatch(h.output.join(''), /commit [0-9a-f]{12}.*may be behind/i);
   assert.match(
     JSON.stringify(
       (await h.agentEvents()).filter((event) => event.event === 'prompt').at(-1).prompt,
@@ -290,4 +338,125 @@ test('runner heartbeat agent check starts in the private runner home', async (t)
   const starts = (await h.agentEvents()).filter((event) => event.event === 'initialize');
   assert.equal(starts.length, 2);
   assert.ok(starts.every((event) => event.cwd === join(h.home, 'runner')));
+});
+
+test('a plain child of another checkout cannot stand in for its own repository root', async (t) => {
+  const h = await harness(t);
+  const child = join(h.docketRepo.checkout, 'plain-child');
+  await mkdir(child);
+  const ensure = createWorktree({ repository: child, chatsFolder: join(h.home, 'separate-chats') });
+  const folder = await ensure({
+    project_key: 'DKT',
+    project_name: 'Docket',
+    scope: 'advisor',
+    repository: h.docketRepo.bare,
+    main_branch: 'main',
+  });
+  const parentCommon = (
+    await git(h.docketRepo.checkout, 'rev-parse', '--git-common-dir')
+  ).stdout.trim();
+  const chatCommon = (await git(folder.cwd, 'rev-parse', '--git-common-dir')).stdout.trim();
+  assert.notEqual(resolve(folder.cwd, chatCommon), resolve(h.docketRepo.checkout, parentCommon));
+  assert.equal(
+    resolve(folder.cwd),
+    (await git(folder.cwd, 'rev-parse', '--show-toplevel')).stdout.trim(),
+  );
+});
+
+test('an interrupted clone remains untrusted; the next attempt uses a completed clone', async (t) => {
+  const h = await harness(t);
+  const chats = join(h.home, 'clone-chats');
+  let interrupt = true;
+  let cloneTimeout = 0;
+  const gitCommand = async (cwd, args, timeout) => {
+    if (args[0] === 'clone') {
+      cloneTimeout = timeout;
+      if (interrupt) {
+        interrupt = false;
+        await git(cwd, ...args);
+        throw new Error('interrupted after the origin was written');
+      }
+    }
+    return (await git(cwd, ...args)).stdout.trim();
+  };
+  const ensure = createWorktree({
+    repository: h.docketRepo.checkout,
+    chatsFolder: chats,
+    gitCommand,
+  });
+  const turn = {
+    project_key: 'GF',
+    project_name: 'Gameflow',
+    scope: 'advisor',
+    repository: h.gameRepo.bare,
+    main_branch: 'main',
+  };
+  await assert.rejects(ensure(turn), /could not get|could not be cloned/i);
+  assert.ok(cloneTimeout >= 300_000);
+  const folder = await ensure(turn);
+  assert.equal(
+    (await git(folder.cwd, 'remote', 'get-url', 'origin')).stdout.trim(),
+    h.gameRepo.bare,
+  );
+  assert.equal(await readFile(join(folder.cwd, 'project.txt'), 'utf8'), 'gameflow');
+});
+
+test('an interrupted worktree checkout is left alone and never handed to an agent', async (t) => {
+  const h = await harness(t);
+  const chats = join(h.home, 'checkout-chats');
+  let interrupt = true;
+  let checkoutTimeout = 0;
+  const gitCommand = async (cwd, args, timeout) => {
+    if (args[0] === 'worktree' && args[1] === 'add') {
+      checkoutTimeout = timeout;
+      if (interrupt) {
+        interrupt = false;
+        await git(cwd, 'worktree', 'add', '--no-checkout', '--detach', args.at(-2), args.at(-1));
+        throw new Error('interrupted before checkout completed');
+      }
+    }
+    return (await git(cwd, ...args)).stdout.trim();
+  };
+  const ensure = createWorktree({
+    repository: h.docketRepo.checkout,
+    chatsFolder: chats,
+    gitCommand,
+  });
+  const turn = {
+    project_key: 'GF',
+    project_name: 'Gameflow',
+    scope: 'advisor',
+    repository: h.gameRepo.bare,
+    main_branch: 'main',
+  };
+  await assert.rejects(ensure(turn), /could not be opened/i);
+  assert.ok(checkoutTimeout >= 180_000);
+  const partial = join(chats, 'GF-advisor');
+  await assert.rejects(readFile(join(partial, 'project.txt')));
+  const folder = await ensure(turn);
+  assert.notEqual(folder.cwd, partial);
+  assert.equal(await readFile(join(folder.cwd, 'project.txt'), 'utf8'), 'gameflow');
+});
+
+test('lease renewal and a first-clone notice begin before the agent starts', async (t) => {
+  let release;
+  const gate = new Promise((done) => {
+    release = done;
+  });
+  const h = await harness(t, {
+    leaseRenewMs: 10,
+    worktree: async (_turn, { onCloneStart } = {}) => {
+      assert.ok(onCloneStart);
+      await onCloneStart('Gameflow');
+      await gate;
+      return { cwd: process.cwd() };
+    },
+  });
+  h.turn('gameflow');
+  const running = h.runner.runOnce();
+  await new Promise((done) => setTimeout(done, 80));
+  assert.ok(h.renewals > 0);
+  assert.match(h.output.join(''), /Getting Gameflow's code for the first time/i);
+  release();
+  await running;
 });

@@ -72,12 +72,17 @@ test('new chat gets latest main; clean detached folders advance without losing u
   };
   await git(target, 'switch', '-c', 'agent-branch');
   await advanceMain('third');
-  assert.equal((await ensure(turn)).cwd, target);
+  const branched = await ensure(turn);
+  assert.equal(branched.cwd, target);
+  assert.match(branched.warning, /commit [0-9a-f]{12}.*may be behind/i);
   assert.equal((await readFile(join(target, 'README.md'), 'utf8')).trim(), 'second');
   const dirty = (await ensure({ ...turn, scope: 'epic', item_id: 'DKT-3' })).cwd;
   await writeFile(join(dirty, 'README.md'), 'agent edit\n');
   await advanceMain('fourth');
-  await ensure({ ...turn, scope: 'epic', item_id: 'DKT-3' });
+  assert.match(
+    (await ensure({ ...turn, scope: 'epic', item_id: 'DKT-3' })).warning,
+    /commit [0-9a-f]{12}.*may be behind/i,
+  );
   assert.equal((await readFile(join(dirty, 'README.md'), 'utf8')).trim(), 'agent edit');
   const committed = (await ensure({ ...turn, scope: 'epic', item_id: 'DKT-4' })).cwd;
   await writeFile(join(committed, 'agent-commit.md'), 'agent commit\n');
@@ -94,7 +99,10 @@ test('new chat gets latest main; clean detached folders advance without losing u
   );
   const agentHead = (await git(committed, 'rev-parse', 'HEAD')).stdout.trim();
   await advanceMain('fifth');
-  await ensure({ ...turn, scope: 'epic', item_id: 'DKT-4' });
+  assert.match(
+    (await ensure({ ...turn, scope: 'epic', item_id: 'DKT-4' })).warning,
+    /commit [0-9a-f]{12}.*may be behind/i,
+  );
   assert.equal((await git(committed, 'rev-parse', 'HEAD')).stdout.trim(), agentHead);
   const [parallelA, parallelB] = await Promise.all([
     ensure({ ...turn, scope: 'epic', item_id: 'DKT-5' }),
