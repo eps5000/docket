@@ -27,12 +27,15 @@ const notes = (...block: string[]) =>
   ].join('\n');
 
 describe('parseSwitches: values', () => {
-  it('reads Production updates and applies strict owner and Docket agents defaults', () => {
+  it('reads Production updates and applies strict owner and Docket owner defaults', () => {
     expect(parseSwitches(null).production_updates.value).toBe('owner');
-    expect(parseSwitches(notes('## Switches')).production_updates.value).toBe('agents');
+    expect(parseSwitches(notes('## Switches')).production_updates.value).toBe('owner');
     expect(
       parseSwitches(notes('## Switches', '- Production updates: owner')).production_updates.value,
     ).toBe('owner');
+    expect(
+      parseSwitches(notes('## Switches', '- Production updates: agents')).production_updates.value,
+    ).toBe('agents');
     const unreadable = parseSwitches(notes('## Switches', '- Production updates: maybe'));
     expect(unreadable.production_updates.value).toBe('owner');
     expect(unreadable.unreadable.map((x) => x.key)).toContain('production_updates');
@@ -128,7 +131,7 @@ describe('parseSwitches: values', () => {
       ready_authority: 'planners',
       solo_mode: 'on',
       epic_run_cap: 7,
-      production_updates: 'agents',
+      production_updates: 'owner',
     });
   });
 });
@@ -238,7 +241,7 @@ describe('parseSwitches: what counts', () => {
       ready_authority: 'producer',
       solo_mode: 'on',
       epic_run_cap: 2,
-      production_updates: 'agents',
+      production_updates: 'owner',
     });
   });
 });
@@ -251,19 +254,19 @@ describe('rulesLine (the always-kept rules: line)', () => {
 
   it('a full block', () => {
     expect(rulesLine(parseSwitches(notes(switchesBlock())), 3)).toBe(
-      'Workflow notes v3 · Ready by producer · solo off · epic run cap 4 · production updates agents',
+      'Workflow notes v3 · Ready by producer · solo off · epic run cap 4 · production updates owner',
     );
   });
 
   it('notes without a block', () => {
     expect(rulesLine(parseSwitches('# Notes\n'), 2)).toBe(
-      'Workflow notes v2, no Switches block: Docket defaults · Ready by producer · solo off · epic run cap 4 · production updates agents',
+      'Workflow notes v2, no Switches block: Docket defaults · Ready by producer · solo off · epic run cap 4 · production updates owner',
     );
   });
 
   it('marks defaults and unreadable lines', () => {
     expect(rulesLine(parseSwitches(notes('## Switches', '- Solo mode: maybe')), 5)).toBe(
-      'Workflow notes v5 · Ready by producer (default) · solo off (line 6 unreadable) · epic run cap 4 (default) · production updates agents (default)',
+      'Workflow notes v5 · Ready by producer (default) · solo off (line 6 unreadable) · epic run cap 4 (default) · production updates owner (default)',
     );
   });
 });
@@ -271,7 +274,7 @@ describe('rulesLine (the always-kept rules: line)', () => {
 describe('switchesBlock', () => {
   it('writes the block the parser reads back', () => {
     expect(switchesBlock()).toBe(
-      '## Switches\n- Ready authority: producer\n- Solo mode: off\n- Epic run cap: 4\n- Production updates: agents',
+      '## Switches\n- Ready authority: producer\n- Solo mode: off\n- Epic run cap: 4\n- Production updates: owner',
     );
     const custom = { ready_authority: 'owner', solo_mode: 'on', epic_run_cap: 12 } as const;
     expect(switchValues(parseSwitches(switchesBlock(custom)))).toEqual({
@@ -279,7 +282,7 @@ describe('switchesBlock', () => {
       review_env: 'merge',
       promote_command: null,
       smoke_command: null,
-      production_updates: 'agents',
+      production_updates: 'owner',
     });
   });
 });

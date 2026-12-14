@@ -86,10 +86,10 @@ describe('the rules: line in get_context (FR-103, FR-105)', () => {
     );
     expect(text).toContain('truncated');
     expect(ctxOf(structured).rules).toBe(
-      'Workflow notes v1 · Ready by owner · solo off · epic run cap 3 · production updates agents (default)',
+      'Workflow notes v1 · Ready by owner · solo off · epic run cap 3 · production updates owner (default)',
     );
     expect(text).toContain(
-      'rules: Workflow notes v1 · Ready by owner · solo off · epic run cap 3 · production updates agents (default)',
+      'rules: Workflow notes v1 · Ready by owner · solo off · epic run cap 3 · production updates owner (default)',
     );
   });
 
@@ -100,11 +100,11 @@ describe('the rules: line in get_context (FR-103, FR-105)', () => {
       ctxOf(expectOk(await h!.call('get_context', { id: 'RCP-12', budget: 'small' })).structured)
         .rules;
     expect(await rules()).toBe(
-      'Workflow notes v1, no Switches block: Docket defaults · Ready by producer · solo off · epic run cap 4 · production updates agents',
+      'Workflow notes v1, no Switches block: Docket defaults · Ready by producer · solo off · epic run cap 4 · production updates owner',
     );
     saveNotes('RCP', switchesNotes(['- Ready authority: anyone', '- Solo mode: on']));
     expect(await rules()).toBe(
-      'Workflow notes v2 · Ready by owner (line 6 unreadable) · solo on · epic run cap 4 (default) · production updates agents (default)',
+      'Workflow notes v2 · Ready by owner (line 6 unreadable) · solo on · epic run cap 4 (default) · production updates owner (default)',
     );
   });
 });
@@ -223,7 +223,7 @@ describe('the startup Switches proposal (FR-102)', () => {
     expect(parsed.block).toBe(true);
     expect(switchValues(parsed)).toEqual(DOCKET_DEFAULT_SWITCHES);
     expect(p!.content).toBe(
-      '# Workflow\n\nOur rules.\n\n## Switches\n- Ready authority: producer\n- Solo mode: off\n- Epic run cap: 4\n- Production updates: agents\n\n## Branches\n- One per ticket.\n',
+      '# Workflow\n\nOur rules.\n\n## Switches\n- Ready authority: producer\n- Solo mode: off\n- Epic run cap: 4\n- Production updates: owner\n\n## Branches\n- One per ticket.\n',
     );
     // The owner sees it like any proposal, based on the version it was made from.
     const listed = rt().services.agentProposals.list(read(), { project: 'RCP' }).proposals;
@@ -249,7 +249,7 @@ describe('the startup Switches proposal (FR-102)', () => {
 
   it('adds the block at the end when the notes have no sections', () => {
     expect(withSwitchesBlock('Be kind.\n')).toBe(
-      'Be kind.\n\n## Switches\n- Ready authority: producer\n- Solo mode: off\n- Epic run cap: 4\n- Production updates: agents\n',
+      'Be kind.\n\n## Switches\n- Ready authority: producer\n- Solo mode: off\n- Epic run cap: 4\n- Production updates: owner\n',
     );
   });
 });

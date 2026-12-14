@@ -63,6 +63,7 @@ import type { EventInput, InverseOp, WriteContext } from './write.js';
 import { ESTIMATED_TYPES } from './estimate.js';
 import { fullAcceptedCommit } from './workflow/promotion-eligibility.js';
 import { endChildrenForParent } from './run-children.js';
+import { productionUpdateMode } from './workflow-switches.js';
 
 const BUG_TITLE_MAX = 70;
 const VERIFY_TEXT_MAX = 60;
@@ -591,26 +592,30 @@ export function createReviewDecisionsService(deps: ServiceDeps): ReviewDecisions
         ready.length > 0 &&
         acceptDecisionId
       ) {
-        const acceptedCommit = fullAcceptedCommit(w.db, item.id, packet.built_from_commit);
+        const agentUpdates = productionUpdateMode(w.db, item.project_key) === 'agents';
+        const acceptedCommit = agentUpdates
+          ? fullAcceptedCommit(w.db, item.id, packet.built_from_commit)
+          : null;
         const codeRelease = packet.built_from_commit !== null || epicCommitCount(w.db, item.id) > 0;
-        if (codeRelease && !acceptedCommit)
+        if (agentUpdates && codeRelease && !acceptedCommit)
           throw new ToolError(
             'validation',
             'This code-release Epic packet has no unique full reviewed commit SHA. Submit a fresh packet with the full 40-character SHA before approving the release.',
             { details: { reason: 'accepted_commit_unresolved' } },
           );
-        j.add(
-          w.insert('release_promotions', {
-            id: newId('pro', ms(w.now)),
-            epic_id: item.id,
-            project_key: item.project_key,
-            accept_decision_id: acceptDecisionId,
-            state: 'running',
-            step: null,
-            log_tail: null,
-          }),
-        );
-        transitionSeq = j.event({
+        if (agentUpdates)
+          j.add(
+            w.insert('release_promotions', {
+              id: newId('pro', ms(w.now)),
+              epic_id: item.id,
+              project_key: item.project_key,
+              accept_decision_id: acceptDecisionId,
+              state: 'running',
+              step: null,
+              log_tail: null,
+            }),
+          );
+        const acceptance = {
           type: 'epic.release_accepted',
           summary: `You accepted the release of ${item.id}`,
           item_id: item.id,
@@ -619,9 +624,13 @@ export function createReviewDecisionsService(deps: ServiceDeps): ReviewDecisions
             epic: item.id,
             accept_decision_id: acceptDecisionId,
             code_release: codeRelease,
+            production_updates: agentUpdates ? 'agents' : 'owner',
             ...(acceptedCommit ? { accepted_commit: acceptedCommit } : {}),
           },
-        });
+        } as const;
+        transitionSeq = agentUpdates
+          ? j.event(acceptance)
+          : w.event({ ...acceptance, inverse: [] });
       }
       const from = item.status;
       if (outcome === 'done' && !builtInRelease) {

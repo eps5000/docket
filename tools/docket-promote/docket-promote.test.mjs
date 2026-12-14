@@ -56,11 +56,7 @@ function fakeServer(
         state: currentState,
       });
     if (parsed.pathname === '/agent/promote-result') {
-      currentState = !JSON.parse(init.body).ok
-        ? 'failed'
-        : JSON.parse(init.body).step === 'promote'
-          ? 'promoted'
-          : 'passed';
+      currentState = JSON.parse(init.body).ok ? 'passed' : 'failed';
       return Response.json({ state: currentState });
     }
     throw new Error('unexpected route');
@@ -97,7 +93,7 @@ it('maps a fake promote exit to a bounded recovery category', async () => {
 
 const ACCEPTED = 'a'.repeat(40);
 
-it('passes the exact accepted commit to both commands as environment data', async () => {
+it('passes the exact accepted commit to the deploy command as environment data', async () => {
   const server = fakeServer({
     state: 'running',
     promote_command: 'fake promote',
@@ -116,10 +112,7 @@ it('passes the exact accepted commit to both commands as environment data', asyn
     },
   });
   await runner.poll('42');
-  assert.deepEqual(calls, [
-    { command: 'fake promote', sha: ACCEPTED },
-    { command: 'fake smoke', sha: ACCEPTED },
-  ]);
+  assert.deepEqual(calls, [{ command: 'fake promote', sha: ACCEPTED }]);
 });
 
 describe('host promotion runner, with fake commands only', () => {
@@ -166,7 +159,7 @@ describe('host promotion runner, with fake commands only', () => {
     }
   });
 
-  it('long-polls the accept event, runs promote then smoke and reports both', async () => {
+  it('long-polls the accept event and reports one detached deploy', async () => {
     const server = fakeServer();
     const commands = [];
     const runner = createPromoteRunner({
@@ -180,7 +173,7 @@ describe('host promotion runner, with fake commands only', () => {
       },
     });
     assert.equal(await runner.poll('42'), '43');
-    assert.deepEqual(commands, ['fake promote', 'fake smoke']);
+    assert.deepEqual(commands, ['fake promote']);
     assert.match(server.calls[0].search, /types=epic.release_accepted/);
     assert.match(server.calls[0].search, /timeout_s=30/);
     assert.match(
@@ -191,7 +184,7 @@ describe('host promotion runner, with fake commands only', () => {
       server.calls
         .filter((call) => call.path === '/agent/promote-result')
         .map((call) => call.body.step),
-      ['promote', 'smoke'],
+      ['promote'],
     );
   });
 
@@ -225,7 +218,7 @@ describe('host promotion runner, with fake commands only', () => {
     );
   });
 
-  it('resumes only smoke after a recorded promote and never reruns promote', async () => {
+  it('does not resume a historical promoted row to run smoke', async () => {
     const server = fakeServer({
       state: 'promoted',
       promote_command: null,
@@ -246,12 +239,12 @@ describe('host promotion runner, with fake commands only', () => {
     });
     await runner.poll('42');
     await runner.poll('42');
-    assert.deepEqual(commands, ['fake smoke']);
+    assert.deepEqual(commands, []);
     assert.deepEqual(
       server.calls
         .filter((call) => call.path === '/agent/promote-result')
         .map((call) => call.body.step),
-      ['smoke'],
+      [],
     );
   });
 
@@ -364,7 +357,7 @@ describe('host promotion runner, with fake commands only', () => {
     assert.equal(receipt.log_tail, 'invalid_accepted_commit');
   });
 
-  it('passes a document-only acceptance without deploy and invokes only smoke', async () => {
+  it('settles a document-only acceptance without deploy or smoke', async () => {
     const server = fakeServer({
       state: 'running',
       code_release: false,
@@ -389,7 +382,7 @@ describe('host promotion runner, with fake commands only', () => {
     });
     await runner.poll('42');
     assert.equal(server.state, 'passed');
-    assert.deepEqual(commands, [{ command: 'fake smoke', codeRelease: 'false', sha: '' }]);
+    assert.deepEqual(commands, []);
     assert.deepEqual(
       server.calls.filter((call) => call.path === '/agent/promote-result').map((call) => call.body),
       [
@@ -399,13 +392,6 @@ describe('host promotion runner, with fake commands only', () => {
           step: 'promote',
           ok: true,
           log_tail: 'no_code_release',
-        },
-        {
-          epic: 'TST-1',
-          accept_decision_id: 'rd_fake',
-          step: 'smoke',
-          ok: true,
-          log_tail: 'exit_0',
         },
       ],
     );

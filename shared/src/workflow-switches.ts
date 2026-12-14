@@ -11,7 +11,7 @@
  * - Review environment: merge
  * - Promote command: none
  * - Smoke command: none
- * - Production updates: agents
+ * - Production updates: owner
  * ```
  *
  * Only the owner saves Workflow notes (agents propose), so a value read here
@@ -25,7 +25,7 @@
  *   first line for a key wins.
  * - No notes (none, or only whitespace): owner-only defaults (owner, off,
  *   configured epic run cap, and owner production updates).
- * - Notes without the block: Docket's default (producer, off, 4, agents).
+ * - Notes without the block: Docket's default (producer, off, 4, owner).
  * - A block without a key: that key takes Docket's default.
  * - A value that can't be read: the strict default for that key, and the
  *   line is listed in `unreadable` (Problem `workflow_switch_unreadable`).
@@ -98,7 +98,7 @@ export const DOCKET_DEFAULT_SWITCHES: Readonly<WorkflowSwitches> = {
   review_env: 'merge',
   promote_command: null,
   smoke_command: null,
-  production_updates: 'agents',
+  production_updates: 'owner',
 };
 
 /**
@@ -211,7 +211,7 @@ export function parseSwitches(
       review_env: { value: 'merge', source: 'no_block' },
       promote_command: { value: null, source: 'no_block' },
       smoke_command: { value: null, source: 'no_block' },
-      production_updates: { value: 'agents', source: 'no_block' },
+      production_updates: { value: 'owner', source: 'no_block' },
       unreadable: [],
     };
   }
@@ -289,7 +289,7 @@ export const RULES_NONE = 'none · owner-only defaults apply';
 /**
  * The text after `rules: ` in `get_context` and under the Workflow notes
  * editor (FR-103): the switches and where they came from. For example
- * `Workflow notes v3 · Ready by producer · solo off · epic run cap 4 · production updates agents`.
+ * `Workflow notes v3 · Ready by producer · solo off · epic run cap 4 · production updates owner`.
  */
 export function rulesLine(p: ParsedSwitches, notesVersion?: number | null): string {
   if (p.notes === 'none') return RULES_NONE;

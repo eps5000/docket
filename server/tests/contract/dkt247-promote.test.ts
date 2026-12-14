@@ -16,6 +16,12 @@ beforeEach(async () => {
   h = await startHarness({
     env: { DOCKET_ENGINE_WRITES: 'release', DOCKET_HOST_RECEIPT_KEY: CAPABILITY },
   });
+  const now = h.server.clock.now().toISOString();
+  h.server.runtime.db.sqlite
+    .prepare(
+      "INSERT INTO project_workflows (id,project_key,version_no,content_md,author,created_at,updated_at) VALUES ('wf_promote_agents','RCP',1,?,'owner',?,?)",
+    )
+    .run('# Workflow\n\n## Switches\n- Production updates: agents\n', now, now);
 });
 afterEach(() => h.close());
 const sql = () => h.server.runtime.db.sqlite;
@@ -110,6 +116,31 @@ const result = (body: unknown, headers: Record<string, string> = {}) =>
   });
 
 describe('DKT-262 promotion', () => {
+  it.each([
+    ['owner', '# Workflow\n\n## Switches\n- Production updates: owner\n'],
+    ['missing line', '# Workflow\n\n## Switches\n- Ready authority: producer\n'],
+  ])('%s mode accepts and closes without starting a promotion', async (_mode, notes) => {
+    sql()
+      .prepare('UPDATE project_workflows SET content_md = ? WHERE id = ?')
+      .run(notes, 'wf_promote_agents');
+    const { epic, reviewId } = await fixture();
+    const response = await ownerPost(`/api/review/${epic}/decisions`, {
+      round: 1,
+      verdicts: [{ hr_item_id: reviewId, kind: 'approve' }],
+    });
+    expect(response.status).toBe(200);
+    expect(state(epic)).toMatchObject({ status: 'done', substatus: 'released' });
+    expect(acceptedEvent(epic)).toHaveLength(1);
+    expect(
+      sql().prepare('SELECT count(*) AS n FROM release_promotions WHERE epic_id = ?').get(epic),
+    ).toEqual({ n: 0 });
+    const config = await h.server.app.request(
+      `${ORIGIN}/agent/promote-config?epic=${epic}&event_cursor=${acceptedEvent(epic)[0]!.seq}`,
+      { headers: { 'x-docket-host-capability': CAPABILITY } },
+    );
+    expect(config.status).toBe(404);
+  });
+
   it('preserves owner approval of a document-only built-in Epic release', async () => {
     const { epic, reviewId, runId } = await fixture(true);
     const at = h.server.clock.now().toISOString();
@@ -239,15 +270,14 @@ describe('DKT-262 promotion', () => {
       ).status,
     ).toBe(200);
     const decision = JSON.parse(acceptedEvent(epic)[0]!.data).accept_decision_id as string;
-    for (const step of ['promote', 'smoke'] as const)
-      expect(
-        (
-          await result(
-            { epic, accept_decision_id: decision, ok: true, step, log_tail: 'fake pass' },
-            { 'x-docket-host-capability': CAPABILITY },
-          )
-        ).status,
-      ).toBe(200);
+    expect(
+      (
+        await result(
+          { epic, accept_decision_id: decision, ok: true, step: 'promote', log_tail: 'fake pass' },
+          { 'x-docket-host-capability': CAPABILITY },
+        )
+      ).status,
+    ).toBe(200);
     expect(state(epic)).toMatchObject({ status: 'done', substatus: 'postmortem_pending' });
     const at = h.server.clock.now().toISOString();
     sql()
@@ -304,7 +334,8 @@ describe('DKT-262 promotion', () => {
     h.server.runtime.write.run({ actor: OWNER_ACTOR, operation: 'test-notes', args: {} }, (w) =>
       saveWorkflowEdit(w, {
         project: 'RCP',
-        content_md: '## Switches\n- Promote command: fake-promote\n- Smoke command: fake-smoke',
+        content_md:
+          '## Switches\n- Production updates: agents\n- Promote command: fake-promote\n- Smoke command: fake-smoke',
         note: null,
         author: 'owner',
         how: 'You saved',
@@ -321,13 +352,7 @@ describe('DKT-262 promotion', () => {
     ).toBe(200);
     const event = acceptedEvent(epic)[0]!;
     const decision = JSON.parse(event.data).accept_decision_id as string;
-    h.server.runtime.write.run({ actor: OWNER_ACTOR, operation: 'test-cancel', args: {} }, (w) =>
-      h.server.runtime.services.items.setStatus(w, {
-        id: epic,
-        status: 'canceled',
-        reason: 'Owner canceled the release',
-      }),
-    );
+    sql().prepare("UPDATE items SET status = 'canceled' WHERE id = ?").run(epic);
     const config = await h.server.app.request(
       `${ORIGIN}/agent/promote-config?epic=${epic}&event_cursor=${event.seq}`,
       { headers: { 'x-docket-host-capability': CAPABILITY } },
@@ -391,7 +416,8 @@ describe('DKT-262 promotion', () => {
     h.server.runtime.write.run({ actor: OWNER_ACTOR, operation: 'test-notes', args: {} }, (w) =>
       saveWorkflowEdit(w, {
         project: 'RCP',
-        content_md: '## Switches\n- Promote command: fake-promote\n- Smoke command: fake-smoke',
+        content_md:
+          '## Switches\n- Production updates: agents\n- Promote command: fake-promote\n- Smoke command: fake-smoke',
         note: null,
         author: 'owner',
         how: 'You saved',
@@ -541,8 +567,8 @@ describe('DKT-262 promotion', () => {
     expect((await result(args, { 'x-docket-host-capability': CAPABILITY })).status).toBe(200);
     expect(
       (await result({ ...args, step: 'smoke' }, { 'x-docket-host-capability': CAPABILITY })).status,
-    ).toBe(200);
-    expect(fact(epic).smoke_passed).toBe(true);
+    ).toBe(400);
+    expect(fact(epic).smoke_passed).toBe(false);
     expect(fact(epic).postmortem_recorded).toBe(false);
     expect(fact(epic).resources_cleared).toBe(false);
     expect(state(epic)).toMatchObject({ status: 'done', substatus: 'postmortem_pending' });
@@ -551,7 +577,8 @@ describe('DKT-262 promotion', () => {
         .status,
     ).toBe('done');
     expect(
-      (await result({ ...args, step: 'smoke' }, { 'x-docket-host-capability': CAPABILITY })).status,
+      (await result({ ...args, step: 'promote' }, { 'x-docket-host-capability': CAPABILITY }))
+        .status,
     ).toBe(200);
     expect(
       sql()
@@ -559,7 +586,7 @@ describe('DKT-262 promotion', () => {
           "SELECT count(*) AS n FROM events WHERE item_id = ? AND type = 'item.updated' AND json_extract(data, '$.promotion.step') IS NOT NULL",
         )
         .get(epic),
-    ).toEqual({ n: 2 });
+    ).toEqual({ n: 1 });
   });
 
   it('fails once at promote and refuses a later automatic success', async () => {
@@ -589,7 +616,14 @@ describe('DKT-262 promotion', () => {
       ).status,
     ).toBe(200);
     expect(fact(epic).promote_failed).toBe(true);
-    expect(state(epic)).toMatchObject({ status: 'review', substatus: 'promote_failed' });
+    expect(state(epic)).toMatchObject({ status: 'done', substatus: 'released' });
+    expect(
+      sql()
+        .prepare(
+          "SELECT count(*) AS n FROM items WHERE project_key = 'RCP' AND type = 'Bug' AND title = ?",
+        )
+        .get(`Investigate failed update for ${epic}`),
+    ).toEqual({ n: 1 });
     const needs = h.server.runtime.services.views.needsYou(
       readContext(h.server.runtime.db, OWNER_ACTOR, h.server.runtime.clock()),
       { scope: 'RCP' },
@@ -604,10 +638,10 @@ describe('DKT-262 promotion', () => {
           headers,
         )
       ).status,
-    ).toBe(409);
+    ).toBe(400);
   });
 
-  it('fails smoke after one successful promote, with one producer problem', async () => {
+  it('rejects smoke after one successful detached promote', async () => {
     const { epic, reviewId } = await fixture();
     expect(
       (
@@ -635,11 +669,11 @@ describe('DKT-262 promotion', () => {
           headers,
         )
       ).status,
-    ).toBe(200);
-    expect(fact(epic)).toMatchObject({ promote_failed: true, smoke_passed: false });
-    expect(state(epic)).toMatchObject({ status: 'review', substatus: 'promote_failed' });
+    ).toBe(400);
+    expect(fact(epic)).toMatchObject({ promote_failed: false, smoke_passed: false });
+    expect(state(epic)).toMatchObject({ status: 'done', substatus: 'released' });
     expect(sql().prepare('SELECT status FROM items WHERE id = ?').get(epic)).toEqual({
-      status: 'review',
+      status: 'done',
     });
   });
 
