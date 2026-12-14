@@ -172,6 +172,10 @@ test('Roadmap candidate rows show server headlines and leave older responses qui
     const ownerRow = page.locator('[data-roadmap-candidate="HL-OWNER"]');
     const ideaHeight = (await ideaRow.boundingBox())!.height;
     const ownerHeight = (await ownerRow.boundingBox())!.height;
+    const ownerBounds = (await ownerRow.boundingBox())!;
+    const addBounds = (await ownerRow.locator('[data-control="add"]').boundingBox())!;
+    expect(addBounds.y).toBeLessThan(ownerBounds.y + 20);
+    expect(addBounds.x + addBounds.width).toBeGreaterThan(ownerBounds.x + ownerBounds.width - 20);
     await title.hover();
     expect((await ideaRow.boundingBox())!.height).toBe(ideaHeight);
     await sentence.hover();

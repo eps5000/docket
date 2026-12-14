@@ -788,11 +788,9 @@ export function Roadmap() {
                       <Link to={paths.item(c.id)} className="mono">
                         {c.id}
                       </Link>
-                      <span className="rm-title" title={c.title} tabIndex={0}>
-                        {c.title}
-                      </span>
+                      <span className="rm-title">{c.title}</span>
                       {c.headline && (
-                        <div className="rm-cand-headline" title={c.headline.text} tabIndex={0}>
+                        <div className="rm-meta rm-cand-headline">
                           <EpicHeadline size="row" layout="inline" headline={c.headline} />
                         </div>
                       )}
