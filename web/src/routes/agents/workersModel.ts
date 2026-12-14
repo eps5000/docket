@@ -177,7 +177,7 @@ function lossText(row: Row): string {
   const found = /^(exited|unreachable) reported at (\S+?);/.exec(row.reason ?? '');
   if (!found) return row.reason || 'Docket heard nothing more from it';
   const what = found[1] === 'exited' ? 'Its process exited' : 'Its machine stopped answering';
-  return `${what} at ${formatClock(found[2]!)}, with no sign of life after that`;
+  return `${what} at ${formatClock(found[2]!)}, then no sign of life for 2 min`;
 }
 /** The Last sign of life column, one line per fact. */
 export function signOf(row: ShownRow, group: Group, now: number): string[] {

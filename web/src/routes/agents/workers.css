@@ -1,6 +1,7 @@
 /* DKT-452: the Workers section on Agents. Kit tokens only. */
 .tl .wk {
   justify-items: start;
+  padding: 0 14px 12px;
   font-size: 12.5px;
 }
 .tl .wk > * {
@@ -8,6 +9,10 @@
 }
 .tl .wk > .btn {
   width: auto;
+}
+.tl .wk a:not(.btn) {
+  text-decoration: underline;
+  text-underline-offset: 2px;
 }
 .tl .wk h4 {
   font-size: 13px;

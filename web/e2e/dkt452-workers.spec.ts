@@ -41,21 +41,17 @@ test('holds and lifts new starts, and shows a message queued, then delivered', a
   test.setTimeout(120_000);
   const agent = await connectAgent('codex');
   try {
-    const create = async (fields: object) => {
-      const made = await agent.call('create_item', { project: 'RCP', ...fields });
-      expect(made.isError, made.text).toBe(false);
-      return (made.structured.item as { id: string }).id;
-    };
-    const epic = await create({ type: 'Epic', title: 'Workers proof', status: 'planning' });
-    const ticket = await create({
+    const made = await agent.call('create_item', {
+      project: 'RCP',
       type: 'Task',
       title: 'Scale a recipe',
-      epic,
       status: 'planning',
-      outcome: 'A recipe scales to the number of guests.',
+      outcome_md: 'A recipe scales to the number of guests.',
       acceptance: ['The amounts follow the number of guests.'],
       priority: 1,
     });
+    expect(made.isError, made.text).toBe(false);
+    const ticket = (made.structured.item as { id: string }).id;
     await page.request.post('/agent/chats/runner-heartbeat', {
       data: {
         version: 'dkt452-e2e',
@@ -63,7 +59,8 @@ test('holds and lifts new starts, and shows a message queued, then delivered', a
       },
       headers: { 'x-docket-host-capability': 'docket-e2e-host-capability-only-435' },
     });
-    await page.goto('/agents?scope=RCP');
+    await page.context().addInitScript(() => sessionStorage.setItem('docket.scope', 'RCP'));
+    await page.goto('/agents');
     await expect(section(page)).toContainText('Who starts workers for RCP: Orca');
     // Settings, Workers comes with DKT-454; until then the owner route switches the project.
     const switched = await page.evaluate(async () => {
@@ -112,12 +109,12 @@ test('holds and lifts new starts, and shows a message queued, then delivered', a
     const lease = String(claimed.lease_token);
     const lead = await agent.call('claim_lead', { id: ticket, agent_label: 'dkt452-worker' });
     expect(lead.isError, lead.text).toBe(false);
-    const run_id = (lead.structured.run as { id: string }).id;
+    const run_id = lead.structured.run_id as string;
     const bound = { agent: 'codex', acp_session_id: 'dkt452', run_id };
     await host(page, 'post', `/agent/dispatches/${id}/session`, bound, lease);
     await host(page, 'post', `/agent/dispatches/${id}/state`, { state: 'working' }, lease);
 
-    await page.getByRole('button', { name: `Show the workers of ${epic}` }).press('Enter');
+    await page.getByRole('button', { name: 'Show the workers of No epic' }).press('Enter');
     const row = section(page).getByRole('row').filter({ hasText: 'Scale a recipe' });
     await expect(row).toContainText('Working');
     await expect(row).toContainText('tokens not reported');
@@ -263,10 +260,8 @@ for (const [name, change, says] of STATES)
     const box = (await section(page).boundingBox())!;
     expect(box.y + box.height).toBeLessThanOrEqual(900);
     await check('collapsed');
-    for (const toggle of await section(page)
-      .getByRole('button', { name: /^Show the/ })
-      .all())
-      await toggle.click();
+    const closed = section(page).getByRole('button', { name: /^Show the workers/ });
+    while (await closed.count()) await closed.first().click();
     for (const text of says) await expect(section(page)).toContainText(text);
     if (name !== 'not set up') {
       await expect(page.getByText('Fix a typo')).toBeVisible();
