@@ -358,8 +358,13 @@ export function readHeadlineFacts(
     .prepare(
       `SELECT DISTINCT p.item_id AS epic_id, 1 AS accepted, 0 AS future
        FROM review_decisions r JOIN packets p ON p.id = r.packet_id
-       WHERE p.item_id IN (SELECT value FROM json_each(?)) AND r.kind = 'approve'
+       WHERE p.item_id IN (SELECT value FROM json_each(?)) AND p.state = 'decided'
+         AND r.kind = 'approve'
          AND p.round = (SELECT max(latest.round) FROM packets latest WHERE latest.item_id = p.item_id)
+         AND NOT EXISTS (
+           SELECT 1 FROM review_decisions changed
+           WHERE changed.packet_id = p.id AND changed.kind = 'changes'
+         )
        UNION ALL
        SELECT DISTINCT COALESCE(i.epic_id, i.id) AS epic_id, 0 AS accepted, 1 AS future
        FROM hr_items h JOIN items i ON i.id = h.item_id

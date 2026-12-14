@@ -301,6 +301,9 @@ describe('DKT-538 record-specific headline values', () => {
     ] as const) {
       const id = epic(`${promotion} production`);
       forceStatus(d, ticket(id), 'done');
+      d.write(d.agent('codex', { label: `fixture-${promotion}` }), (w, s) =>
+        s.runs.claim(w, { id, agent_label: `fixture-${promotion}` }),
+      );
       forceStatus(d, id, 'progress');
       const decision = approvedReview(id, promotion);
       const now = d.clock.now().toISOString();

@@ -137,6 +137,7 @@ function localHeadline(
       !['done', 'canceled'].includes(run.item_status),
   );
   const active = activeRuns.length > 0;
+  const planApprovedForStatus = item.status !== 'planning' || fact.planningApproved;
   const started =
     ['progress', 'review'].includes(item.status) ||
     tickets.some((ticket) => ['progress', 'review', 'done'].includes(ticket.status));
@@ -288,7 +289,7 @@ function localHeadline(
   if (relatedQuestion) signals.push('goahead');
   if (knownGaps) signals.push(started ? 'tq' : 'gaps');
   if (packet) signals.push(packet.stale ? 'stale' : 'review');
-  if (fact.unshaped && item.status !== 'inbox' && active && !started && fact.planningApproved)
+  if (fact.unshaped && item.status !== 'inbox' && active && !started && planApprovedForStatus)
     signals.push('unshaped');
   if (pausedOn) signals.push('paused');
   if (
@@ -330,13 +331,13 @@ function localHeadline(
       break;
     case 'breakdown':
     case 'verify':
-      if (active && fact.planningApproved && !fact.unshaped) signals.push('tickets');
+      if (active && planApprovedForStatus && !fact.unshaped) signals.push('tickets');
       break;
     case 'awaiting_approval':
       if (question && approval) signals.push('approve');
       break;
     case 'approved':
-      if (active && fact.planningApproved && !fact.unshaped) signals.push('tickets');
+      if (active && planApprovedForStatus && !fact.unshaped) signals.push('tickets');
       break;
     case 'owner_review':
       if (packet) signals.push(packet.stale ? 'stale' : 'review');
@@ -356,14 +357,13 @@ function localHeadline(
   }
   if (
     tickets.every((ticket) => ticket.status === 'done') &&
-    ((item.status === 'progress' &&
-      state?.substatus === 'release_checks' &&
-      state.pending_steps?.some((step) => step.kind === 'production_smoke') &&
-      state.owner_step?.kind === 'owner_decision' &&
-      state.owner_step?.target === 'production_smoke' &&
-      state.owner_step?.source === 'workflow' &&
-      !releaseStep(fact)) ||
-      (['progress', 'review'].includes(item.status) && fact.acceptedInReview)) &&
+    item.status === 'progress' &&
+    state?.substatus === 'release_checks' &&
+    state.pending_steps?.some((step) => step.kind === 'production_smoke') &&
+    state.owner_step?.kind === 'owner_decision' &&
+    state.owner_step?.target === 'production_smoke' &&
+    state.owner_step?.source === 'workflow' &&
+    !releaseStep(fact) &&
     !question &&
     !relatedQuestion
   )
