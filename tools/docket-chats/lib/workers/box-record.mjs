@@ -335,6 +335,23 @@ export async function readBoxRecord(dir, dispatchId) {
   return structuredClone(envelope.record);
 }
 
+/** Windows refuses to replace a file while another program has it open, such as a virus scanner. */
+export async function renameHeld(from, to, tries = HELD_TRIES) {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await rename(from, to);
+    } catch (error) {
+      if (
+        process.platform !== 'win32' ||
+        !['EPERM', 'EACCES', 'EBUSY'].includes(error.code) ||
+        attempt >= tries
+      )
+        throw error;
+      await delay(20);
+    }
+  }
+}
+
 async function saveEnvelope(file, envelope, onStage, tries = HELD_TRIES) {
   const temporary = `${file}.${randomUUID()}.tmp`;
   let handle;
@@ -347,21 +364,8 @@ async function saveEnvelope(file, envelope, onStage, tries = HELD_TRIES) {
     await onStage?.('flush');
     await handle.close();
     handle = null;
-    for (let attempt = 1; ; attempt++) {
-      try {
-        await rename(temporary, file);
-        replaced = true;
-        break;
-      } catch (error) {
-        if (
-          process.platform !== 'win32' ||
-          !['EPERM', 'EACCES', 'EBUSY'].includes(error.code) ||
-          attempt >= tries
-        )
-          throw error;
-        await delay(20);
-      }
-    }
+    await renameHeld(temporary, file, tries);
+    replaced = true;
     if (process.platform !== 'win32') {
       const directory = await open(dirname(file), 'r');
       try {

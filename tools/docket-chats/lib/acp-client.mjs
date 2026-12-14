@@ -122,7 +122,7 @@ export async function closeAgentProcess(connection, child, options = {}) {
   if (!(await waitForExit(exited, graceMs))) throw new Error('Agent process did not exit');
 }
 
-async function startAgentProcess(config, cwd, onUpdate, permissionPolicy = () => false) {
+async function startAgentProcess(config, cwd, onUpdate, permissionPolicy = () => false, wire) {
   const nodeReason = nodeRequirementReason(config);
   if (nodeReason) throw Object.assign(new Error(nodeReason), { startReason: nodeReason });
   let launch;
@@ -167,7 +167,12 @@ async function startAgentProcess(config, cwd, onUpdate, permissionPolicy = () =>
       ? { outcome: { outcome: 'selected', optionId: choice.optionId } }
       : { outcome: { outcome: 'cancelled' } };
   });
-  const stream = ndJsonStream(Writable.toWeb(child.stdin), Readable.toWeb(child.stdout));
+  // A remote agent's stream also carries the link to its wrapper (workers/ssh.mjs).
+  const wired = wire?.(child);
+  const stream = ndJsonStream(
+    Writable.toWeb(child.stdin),
+    Readable.toWeb(wired?.stdout ?? child.stdout),
+  );
   const connection = app.connect(stream);
   let init;
   try {
@@ -183,6 +188,7 @@ async function startAgentProcess(config, cwd, onUpdate, permissionPolicy = () =>
     if (init.protocolVersion !== PROTOCOL_VERSION)
       throw new Error('ACP protocol version unsupported');
   } catch (error) {
+    wired?.stop();
     try {
       await closeAgentProcess(connection, child);
     } catch {
@@ -241,6 +247,7 @@ async function startAgentProcess(config, cwd, onUpdate, permissionPolicy = () =>
       return connection.agent.notify(methods.agent.session.cancel, { sessionId });
     },
     async close() {
+      wired?.stop();
       await closeAgentProcess(connection, child);
     },
     alive: () => child.exitCode === null && child.signalCode === null && !connection.signal.aborted,
@@ -311,11 +318,13 @@ export async function startAgent(
   permissionPolicy = () => false,
   options = {},
 ) {
-  if (!config.config_env_json) return startAgentProcess(config, cwd, onUpdate, permissionPolicy);
+  const { wire } = options;
+  if (!config.config_env_json)
+    return startAgentProcess(config, cwd, onUpdate, permissionPolicy, wire);
   const startVariant = async (override) => {
     const variant = agentConfigVariant(config, override);
     await options.prepareVariant?.(variant);
-    return startAgentProcess(variant, cwd, onUpdate, permissionPolicy);
+    return startAgentProcess(variant, cwd, onUpdate, permissionPolicy, wire);
   };
   let variant = 0;
   let agent = await startVariant(config.config_env_json);
