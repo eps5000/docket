@@ -1094,10 +1094,10 @@ describe.each(routeIds)('%s', (id) => {
         return;
       }
       if (id === 'deferred.followUp') {
-        expect(res.status, label).toBe(400);
-        expect((await errorOf(res)).code).toBe('validation');
+        expect(res.status, label).toBe(404);
+        expect((await errorOf(res)).code).toBe('not_found');
         record(id, 'exists', 'yes');
-        record(id, 'valid', '400 (bare follow-up or no deferred item)');
+        record(id, 'valid', '404 (no deferred item)');
         return;
       }
       if (id === 'chats.saveSettings') {

@@ -572,7 +572,7 @@ describe('decision outcomes', () => {
     expect(task).toMatchObject({
       type: 'Implementation',
       status: 'inbox',
-      epic_id: 'RCP-1',
+      epic_id: null,
       priority: 3,
     });
     expect(task.title.startsWith('Verify: ')).toBe(true);
@@ -940,6 +940,7 @@ describe('place a historical deferred item', () => {
     owner(d, (w, s) =>
       s.reviewDecisions.createFollowUp(w, {
         hr_item_id: hr[0]!.id,
+        replace_existing: true,
         move: { reason: 'Now covered by a dedicated ticket', destination: { item_id: second.id } },
       }),
     );

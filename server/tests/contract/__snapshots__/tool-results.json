@@ -389,6 +389,12 @@
                     "null"
                   ]
                 },
+                "next_reason": {
+                  "type": "string",
+                  "enum": [
+                    "review_placement"
+                  ]
+                },
                 "pending_steps": {
                   "type": "array",
                   "items": {
@@ -960,6 +966,12 @@
                 "type": [
                   "string",
                   "null"
+                ]
+              },
+              "next_reason": {
+                "type": "string",
+                "enum": [
+                  "review_placement"
                 ]
               },
               "pending_steps": {
@@ -3705,6 +3717,12 @@
               "null"
             ]
           },
+          "next_reason": {
+            "type": "string",
+            "enum": [
+              "review_placement"
+            ]
+          },
           "pending_steps": {
             "type": "array",
             "items": {
@@ -6322,6 +6340,12 @@
                   "null"
                 ]
               },
+              "next_reason": {
+                "type": "string",
+                "enum": [
+                  "review_placement"
+                ]
+              },
               "pending_steps": {
                 "type": "array",
                 "items": {
@@ -6965,6 +6989,12 @@
             "type": [
               "string",
               "null"
+            ]
+          },
+          "next_reason": {
+            "type": "string",
+            "enum": [
+              "review_placement"
             ]
           },
           "pending_steps": {
@@ -8659,6 +8689,12 @@
                         "null"
                       ]
                     },
+                    "next_reason": {
+                      "type": "string",
+                      "enum": [
+                        "review_placement"
+                      ]
+                    },
                     "pending_steps": {
                       "type": "array",
                       "items": {
@@ -9525,6 +9561,12 @@
                   "null"
                 ]
               },
+              "next_reason": {
+                "type": "string",
+                "enum": [
+                  "review_placement"
+                ]
+              },
               "pending_steps": {
                 "type": "array",
                 "items": {
@@ -10118,6 +10160,12 @@
                   "null"
                 ]
               },
+              "next_reason": {
+                "type": "string",
+                "enum": [
+                  "review_placement"
+                ]
+              },
               "pending_steps": {
                 "type": "array",
                 "items": {
@@ -10709,6 +10757,12 @@
                 "type": [
                   "string",
                   "null"
+                ]
+              },
+              "next_reason": {
+                "type": "string",
+                "enum": [
+                  "review_placement"
                 ]
               },
               "pending_steps": {
@@ -11455,6 +11509,12 @@
                   "null"
                 ]
               },
+              "next_reason": {
+                "type": "string",
+                "enum": [
+                  "review_placement"
+                ]
+              },
               "pending_steps": {
                 "type": "array",
                 "items": {
@@ -12057,6 +12117,12 @@
                 "type": [
                   "string",
                   "null"
+                ]
+              },
+              "next_reason": {
+                "type": "string",
+                "enum": [
+                  "review_placement"
                 ]
               },
               "pending_steps": {
@@ -14376,6 +14442,12 @@
                   "null"
                 ]
               },
+              "next_reason": {
+                "type": "string",
+                "enum": [
+                  "review_placement"
+                ]
+              },
               "pending_steps": {
                 "type": "array",
                 "items": {
@@ -16399,6 +16471,12 @@
                         "null"
                       ]
                     },
+                    "next_reason": {
+                      "type": "string",
+                      "enum": [
+                        "review_placement"
+                      ]
+                    },
                     "pending_steps": {
                       "type": "array",
                       "items": {
@@ -17853,6 +17931,12 @@
                         "null"
                       ]
                     },
+                    "next_reason": {
+                      "type": "string",
+                      "enum": [
+                        "review_placement"
+                      ]
+                    },
                     "pending_steps": {
                       "type": "array",
                       "items": {
@@ -19207,6 +19291,12 @@
                       "type": [
                         "string",
                         "null"
+                      ]
+                    },
+                    "next_reason": {
+                      "type": "string",
+                      "enum": [
+                        "review_placement"
                       ]
                     },
                     "pending_steps": {
