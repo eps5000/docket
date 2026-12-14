@@ -1450,6 +1450,38 @@ test('wake failure after working reports parked immediately while the run is ope
   assert.equal(reports.at(-1).body.reason, 'Wake retry pending');
 });
 
+test('seeded randomized park, restart and wake sequences report each park once', async (t) => {
+  for (let seed = 1; seed <= 12; seed++) {
+    await t.test(`sequence ${seed}`, async (sequence) => {
+      let bits = seed;
+      const choose = (choices) => {
+        bits = (Math.imul(bits, 1_664_525) + 1_013_904_223) >>> 0;
+        return (bits >>> 16) % choices;
+      };
+      const h = await harness(sequence);
+      await h.loop.dispatchOnce();
+      h.setRunState('parked');
+      const firstPark = choose(3);
+      if (firstPark === 0) await h.restart();
+      else if (firstPark === 1) h.failParkReport();
+      else h.loseNextParkReportResponse();
+      await h.loop.heartbeat();
+      await h.loop.heartbeat();
+      assert.equal(h.acceptedParkCount(), 1);
+      h.setRunState('open');
+      h.wake();
+      await h.loop.heartbeat();
+      await h.loop.waitForTurns();
+      h.setRunState('parked');
+      if (choose(2) === 0) h.failParkReport();
+      await h.loop.heartbeat();
+      if (choose(4) === 0) await h.restart();
+      await h.loop.heartbeat();
+      assert.equal(h.acceptedParkCount(), 2);
+    });
+  }
+});
+
 test('parked report intent is durable before the request and clears after acceptance', async (t) => {
   const h = await harness(t);
   await h.loop.dispatchOnce();
@@ -1493,18 +1525,21 @@ test('failed parked report retries on the next heartbeat with the same key', asy
   );
 });
 
-test('a final parked-report refusal is not retried', async (t) => {
-  const h = await harness(t);
-  await h.loop.dispatchOnce();
-  h.setRunState('parked');
-  h.rejectNextParkReport(400);
-  await h.loop.heartbeat();
-  await h.loop.heartbeat();
-  const reports = h.calls.filter(
-    (call) => call.path.endsWith('/state') && call.body?.state === 'parked',
-  );
-  assert.equal(reports.length, 1);
-});
+for (const status of [400, 413]) {
+  test(`a final ${status} parked-report refusal is not retried after restart`, async (t) => {
+    const h = await harness(t);
+    await h.loop.dispatchOnce();
+    h.setRunState('parked');
+    h.rejectNextParkReport(status);
+    await h.loop.heartbeat();
+    await h.restart();
+    await h.loop.heartbeat();
+    const reports = h.calls.filter(
+      (call) => call.path.endsWith('/state') && call.body?.state === 'parked',
+    );
+    assert.equal(reports.length, 1);
+  });
+}
 
 test('wake retries do not send another accepted parked report', async (t) => {
   const h = await harness(t);

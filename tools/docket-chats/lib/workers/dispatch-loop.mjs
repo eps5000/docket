@@ -66,6 +66,7 @@ export function createDispatchLoop(options) {
       pendingEnd: entry.pendingEnd || null,
       pendingParkReport: entry.pendingParkReport || null,
       parkedReported: Boolean(entry.parkedReported),
+      parkReportFinal: Boolean(entry.parkReportFinal),
     });
   }
 
@@ -114,10 +115,10 @@ export function createDispatchLoop(options) {
     await request(`${path(entry.id, 'messages')}?ack=${ids}`, undefined, entry.lease);
     const delivered = new Set(messages.map((message) => message.id));
     entry.recentAcknowledgments ||= new Map();
-    const cutoff = Date.now() - 60_000;
+    const cutoff = clock.now() - 60_000;
     for (const [id, at] of entry.recentAcknowledgments)
       if (at < cutoff) entry.recentAcknowledgments.delete(id);
-    for (const id of delivered) entry.recentAcknowledgments.set(id, Date.now());
+    for (const id of delivered) entry.recentAcknowledgments.set(id, clock.now());
     entry.messageReceipts = (entry.messageReceipts || []).filter((id) => !delivered.has(id));
     persist(entry);
   }
@@ -236,7 +237,7 @@ export function createDispatchLoop(options) {
     );
   }
   async function reportParked(entry, reason, observedParked = false) {
-    if (entry.parkedReported) return;
+    if (entry.parkedReported || entry.parkReportFinal) return;
     if (!entry.pendingParkReport) {
       entry.pendingParkReport = {
         idempotency_key: key(),
@@ -259,6 +260,7 @@ export function createDispatchLoop(options) {
     } catch (error) {
       if ([400, 413].includes(error.status)) {
         entry.pendingParkReport = null;
+        entry.parkReportFinal = true;
         persist(entry);
       }
       throw error;
@@ -454,8 +456,11 @@ export function createDispatchLoop(options) {
       },
       entry.lease,
     );
-    await reportState(entry, 'working', 'Agent started');
+    entry.pendingParkReport = null;
     entry.parkedReported = false;
+    entry.parkReportFinal = false;
+    persist(entry);
+    await reportState(entry, 'working', 'Agent started');
     let messageReadFailed = false;
     const fetched = resuming
       ? await queuedMessages(entry).catch(() => {
@@ -691,7 +696,7 @@ export function createDispatchLoop(options) {
           clock.now() + Math.min(60_000 * 2 ** (entry.wakePauseRetries - 1), 15 * 60_000);
       }
       persist(entry);
-      await reportParked(entry, 'Wake retry pending').catch(() => {});
+      await reportParked(entry, 'Wake retry pending', true).catch(() => {});
       log('worker wake failed');
     } finally {
       entry.starting = false;
@@ -701,11 +706,25 @@ export function createDispatchLoop(options) {
   async function heartbeatInner() {
     if (closed) return;
     await replay();
-    for (const entry of active.values())
-      if (entry.pendingParkReport && !entry.pendingEnd)
+    for (const entry of active.values()) {
+      if (entry.pendingEnd) continue;
+      if (entry.pendingParkReport)
         await reportParked(entry, entry.pendingParkReport.reason).catch(() =>
           log('worker parked state pending'),
         );
+      else if (
+        entry.status === 'parked' &&
+        !entry.parkedReported &&
+        !entry.parkReportFinal &&
+        entry.runId
+      ) {
+        try {
+          if ((await runState(entry)) === 'parked') await reportParked(entry, 'Run parked', true);
+        } catch {
+          log('worker parked state pending');
+        }
+      }
+    }
     const workers = [...active.values()].map((entry) => ({
       dispatch_id: entry.id,
       lease_token: entry.lease,
