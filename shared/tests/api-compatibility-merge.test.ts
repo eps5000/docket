@@ -292,6 +292,27 @@ const twoTreeCases: {
     },
   },
   {
+    name: 'a later batch branch restores a classified source while its entry survives',
+    expected: 'fail',
+    error:
+      'shared/src/api/compatibility/dkt-1.json classifies unchanged api/a.ts; remove this entry or split a batch that restored the source',
+    arrange(repo, base) {
+      git(repo, 'checkout', '-qb', 'classified', base);
+      write(repo, 'shared/src/api/a.ts', 'export const a = 1;\n');
+      write(
+        repo,
+        'shared/src/api/compatibility/dkt-1.json',
+        JSON.stringify({ version: 1, compatible_reason: 'additive', sources: ['api/a.ts'] }),
+      );
+      git(repo, 'add', '.');
+      git(repo, 'commit', '-qm', 'classified source');
+      git(repo, 'checkout', '-qb', 'restoring-batch', 'classified');
+      write(repo, 'shared/src/api/a.ts', 'export const a = 0;\n');
+      git(repo, 'add', '.');
+      git(repo, 'commit', '-qm', 'restore classified source');
+    },
+  },
+  {
     name: 'unclassified source changed only in a merge commit',
     expected: 'fail',
     error: missingEntry('api/a.ts'),
