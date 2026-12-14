@@ -480,3 +480,56 @@ test('v7.12: owner stop drops an unanswered starting without renewing its slot',
   );
   assert.notEqual(afterPark.action?.kind, 'report_starting');
 });
+
+test('v7.13: first send dates a claim and starting through their answers', () => {
+  const claimed = state.decideBox(state.newBoxRecord(id('claim_age')), { type: 'tick' }, NOW);
+  assert.equal(claimed.action?.kind, 'claim');
+  assert.equal(claimed.record.startingAt, NOW);
+  const accepted = state.decideBox(
+    claimed.record,
+    { type: 'answer', key: claimed.action.key, result: 'done' },
+    NOW + 70 * 60_000,
+  );
+  assert.equal(accepted.record.startingAt, NOW);
+
+  const r = state.newBoxRecord(id('starting_age'));
+  Object.assign(r, {
+    claim: 'accepted',
+    reserved: false,
+    deletedAccepted: true,
+    acceptedState: 'parked',
+    startingAt: NOW - 100 * 60_000,
+  });
+  const starting = state.decideBox(r, { type: 'tick' }, NOW);
+  assert.equal(starting.action?.kind, 'report_starting');
+  assert.equal(starting.record.startingAt, NOW);
+  const startingAccepted = state.decideBox(
+    starting.record,
+    { type: 'answer', key: starting.action.key, result: 'done' },
+    NOW + 70 * 60_000,
+  );
+  assert.equal(startingAccepted.record.startingAt, NOW);
+});
+
+test('v7.13: a canceled starting with a given-up name reports parked before long listing', () => {
+  const identity = id('given_up_stop');
+  const r = state.newBoxRecord({ ...identity, givenUpCreates: [identity.boxName] });
+  Object.assign(r, {
+    claim: 'accepted',
+    reserved: true,
+    acceptedState: 'starting',
+    startingAt: NOW - 16 * 60_000,
+  });
+  const canceled = state.decideBox(
+    r,
+    { type: 'want', want: 'end', by: 'ticket', reason: 'Canceled' },
+    NOW,
+  );
+  assert.equal(canceled.action?.kind, 'report_parked');
+  const afterPark = state.decideBox(
+    canceled.record,
+    { type: 'answer', key: canceled.action.key, result: 'done' },
+    NOW + 1,
+  );
+  assert.notEqual(afterPark.action?.kind, 'report_starting');
+});
