@@ -20,6 +20,7 @@ import {
   reviewKindSchema,
 } from '../mcp/types.js';
 import { input, jsonResponse, noInput, ownerMutationOutput, queryInt } from './common.js';
+import { questionDiscussionSchema } from '../questions.js';
 import { json, route } from './route.js';
 
 // ---- GET /api/review/:id ----
@@ -88,6 +89,10 @@ export const packetViewSchema = z.object({
     z.object({ text: z.string(), provenance: provenanceSchema, evidence: z.string() }),
   ),
   gaps: z.array(z.string()),
+  /** DKT-306: the owner is discussing this review (optional; filled by DKT-657). */
+  discussion: questionDiscussionSchema.optional(),
+  /** DKT-306: what was agreed in the talk about the packet before (optional; filled by DKT-657). */
+  agreed: z.array(z.string()).optional(),
   attachments: z.array(
     z.object({
       document_version_id: z.string(),

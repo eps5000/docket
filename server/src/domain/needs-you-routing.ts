@@ -109,6 +109,10 @@ export const PROBLEM_RESOLVERS = {
   promote_failed: ['producer', 'Inspect the promotion failure and arrange a safe new attempt.'],
   check_in_overdue: ['producer', 'Investigate the exact overdue check-in.'],
   missed_pickup: ['producer', 'Pick up, recover or reassign the handoff.'],
+  discussion_quiet: [
+    'producer',
+    'Ask again with what was agreed, or withdraw the request with a reason.',
+  ],
 } as const satisfies Record<
   Problem['kind'],
   readonly ['producer' | 'coordinator' | 'docket', string]
@@ -162,6 +166,7 @@ export const HANDLING_LIMIT_MS: Record<Problem['kind'], number> = {
   promote_failed: 4 * HOUR,
   check_in_overdue: 2 * HOUR,
   missed_pickup: 2 * HOUR,
+  discussion_quiet: 24 * HOUR,
 };
 
 function overdue(since: string | null | undefined, now: string, limit: number): boolean {
