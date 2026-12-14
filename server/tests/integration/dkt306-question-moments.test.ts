@@ -14,6 +14,8 @@ import * as discuss from '../../src/domain/questions/discuss.js';
 import * as records from '../../src/domain/questions/records.js';
 import * as rights from '../../src/domain/questions/rights.js';
 import * as rules from '../../src/domain/questions/rules.js';
+import { factsOf, stateOf, type StoredQuestion } from '../../src/domain/questions/state.js';
+import { openScopeQuestion } from '../../src/domain/workflow/scope.js';
 import { OWNER_ACTOR, type Actor, type WriteContext } from '../../src/domain/write.js';
 import { askForm } from '../helpers.js';
 import { startDomain, type Domain } from '../us1-helpers.js';
@@ -81,7 +83,10 @@ const start = (env?: Record<string, string>) => {
       run_id,
     );
 };
-afterEach(() => d.cleanup());
+afterEach(() => {
+  vi.mocked(discuss.end).mockReset(); // Back to the real one, also after a failed test.
+  return d.cleanup();
+});
 
 const ask = (text: string, more: Partial<In<'ask_owner'>> = {}) =>
   d.write(lead, (w, s) =>
@@ -103,6 +108,43 @@ const open = () =>
        AND withdrawn_at IS NULL ORDER BY created_at, id`,
     )
     .map((q) => q.text);
+
+/** A permission that exists on RCP-17, and the gap that asks for it again. */
+function permission() {
+  const gap = {
+    kind: 'action' as const,
+    operation: 'merge',
+    target: 'synthetic-pr-17',
+    environment: 'github',
+    role: 'agent',
+    uncovered_field: 'operation',
+  } as Extract<In<'ask_owner'>['gap'], { kind: 'action' }>;
+  const { result: note } = owner((w, s) =>
+    s.messages.addOwnerNote(w, { id: 'RCP-17', text: 'You may merge it once.' }),
+  );
+  owner((w) =>
+    confirmGrant(w, {
+      project: 'RCP',
+      scope: { kind: 'item', id: 'RCP-17' },
+      descendants: [],
+      source_event_seq: d.row<{ seq: number }>('SELECT max(seq) AS seq FROM events').seq,
+      source_version: 1,
+      source_ref: note.id,
+      source_kind: 'instruction',
+      operation: gap.operation,
+      target: gap.target,
+      environment: gap.environment,
+      role: gap.role,
+      required_outcome: 'One synthetic merge',
+      red_lines: [],
+      delegated_choices: [],
+      owner_only_choices: [],
+      max_uses: 1,
+      expires_at: new Date(d.clock.now().getTime() + 3_600_000).toISOString(),
+    }),
+  );
+  return gap;
+}
 
 /** The owner's Undo, as the browser sends it. */
 async function undoButton() {
@@ -178,38 +220,7 @@ describe('each moment calls its module once', () => {
   });
 
   it('asked for a permission that exists: the rules say whether a question holds it', async () => {
-    const gap = {
-      kind: 'action' as const,
-      operation: 'merge',
-      target: 'synthetic-pr-17',
-      environment: 'github',
-      role: 'agent',
-      uncovered_field: 'operation',
-    } as Extract<In<'ask_owner'>['gap'], { kind: 'action' }>;
-    const { result: note } = owner((w, s) =>
-      s.messages.addOwnerNote(w, { id: 'RCP-17', text: 'You may merge it once.' }),
-    );
-    owner((w) =>
-      confirmGrant(w, {
-        project: 'RCP',
-        scope: { kind: 'item', id: 'RCP-17' },
-        descendants: [],
-        source_event_seq: d.row<{ seq: number }>('SELECT max(seq) AS seq FROM events').seq,
-        source_version: 1,
-        source_ref: note.id,
-        source_kind: 'instruction',
-        operation: gap.operation,
-        target: gap.target,
-        environment: gap.environment,
-        role: gap.role,
-        required_outcome: 'One synthetic merge',
-        red_lines: [],
-        delegated_choices: [],
-        owner_only_choices: [],
-        max_uses: 1,
-        expires_at: new Date(d.clock.now().getTime() + 3_600_000).toISOString(),
-      }),
-    );
+    const gap = permission();
     const result = () => ask('May I merge it?', { gap });
     const held = () =>
       expect(d.fails(lead, () => result(), 'conflict').message).toContain(
@@ -333,6 +344,122 @@ describe('each moment calls its module once', () => {
     ).toEqual({ 'rights.mayWithdraw': 1, 'discuss.end': 1, 'delivery.withdrawn': 1 });
   });
 
+  // Docket withdraws a question itself in two places. Each makes the calls of an
+  // ordinary withdrawal, without asking who may do it.
+  const withdrawals = { 'discuss.end': 1, 'delivery.withdrawn': 1 };
+  const stored = (id: string) =>
+    d.row<{ withdrawn_at: string | null; withdrawn_by: string | null; discussion_at: unknown }>(
+      'SELECT withdrawn_at, withdrawn_by, discussion_at FROM questions WHERE id = ?',
+      id,
+    );
+  /** `discuss.end` ends a discussion, which DKT-608 will do: what it returns goes with the undo. */
+  const discussed = (id: string) => {
+    d.sql
+      .prepare('UPDATE questions SET discussion_at = ? WHERE id = ?')
+      .run(d.clock.now().toISOString(), id);
+    vi.mocked(discuss.end).mockImplementationOnce((w) => [
+      w.update('questions', id, { discussion_at: null }),
+    ]);
+  };
+
+  it('withdrawn because its item closed: the same calls, and Undo takes it all back', async () => {
+    const undo = await undoButton();
+    const id = asked('Which unit?');
+    discussed(id);
+    d.sql.prepare("UPDATE items SET status = 'done' WHERE id = 'RCP-17'").run();
+    let mutation = '';
+    expect(
+      await calls(
+        () => (mutation = owner((w, s) => s.archive.archive(w, { id: 'RCP-17' })).mutation_id),
+      ),
+    ).toEqual(withdrawals);
+    const reason = 'RCP-17 is done; no owner answer is needed.';
+    expect(vi.mocked(discuss.end).mock.lastCall!.slice(-2)).toEqual([
+      { kind: 'question', id },
+      { kind: 'withdrawn', reason },
+    ]);
+    expect(stored(id)).toMatchObject({ withdrawn_by: 'Docket', discussion_at: null });
+    expect(runState()).toBe('open');
+
+    expect(await calls(() => undo(mutation))).toEqual({});
+    expect(stored(id)).toMatchObject({ withdrawn_at: null, discussion_at: expect.any(String) });
+    expect(runState()).toBe('needs_input');
+  });
+
+  describe('a scope question that is out of date', () => {
+    let epicRun = '';
+    const epicState = () =>
+      d.row<{ state: string }>('SELECT state FROM runs WHERE id = ?', epicRun).state;
+    const epicRunIs = (state: string) =>
+      d.sql.prepare('UPDATE runs SET state = ? WHERE id = ?').run(state, epicRun);
+    const cancelTicket = () =>
+      owner((w, s) =>
+        s.archive.cancel(w, {
+          id: 'RCP-16',
+          expected_version: w.require('items', 'RCP-16').version as number,
+        }),
+      ).mutation_id;
+    const scopeQuestion = () => {
+      owner((w) => openScopeQuestion(w, 'RCP-16', ['letter']));
+      return d.row<{ id: string }>(
+        "SELECT id FROM questions WHERE item_id = 'RCP-1' AND answered_at IS NULL AND withdrawn_at IS NULL",
+      ).id;
+    };
+    beforeEach(() => {
+      epicRun = d.row<{ id: string }>(
+        "SELECT id FROM runs WHERE item_id = 'RCP-1' AND is_lead = 1 AND state = 'open'",
+      ).id;
+    });
+
+    it('withdrawn: the same calls, and Undo takes it all back', async () => {
+      const undo = await undoButton();
+      const id = scopeQuestion();
+      epicRunIs('needs_input'); // As after a park that ended with this question open.
+      discussed(id);
+      let mutation = '';
+      expect(await calls(() => (mutation = cancelTicket()))).toEqual(withdrawals);
+      expect(vi.mocked(discuss.end).mock.lastCall!.slice(-2)).toEqual([
+        { kind: 'question', id },
+        { kind: 'withdrawn', reason: 'The ticket was closed.' },
+      ]);
+      expect(stored(id)).toMatchObject({ withdrawn_by: 'Docket', discussion_at: null });
+      expect(epicState()).toBe('open');
+
+      expect(await calls(() => undo(mutation))).toEqual({});
+      expect(stored(id)).toMatchObject({ withdrawn_at: null, discussion_at: expect.any(String) });
+      expect(epicState()).toBe('needs_input');
+    });
+
+    it.each(['parked', 'finished', 'failed', 'interrupted'])('a %s run stays as it is', (state) => {
+      scopeQuestion();
+      epicRunIs(state);
+      cancelTicket();
+      expect(epicState()).toBe(state);
+    });
+
+    it('a run that still waits for an unread answer stays as it is', () => {
+      const id = scopeQuestion();
+      const row = d.row<Record<string, unknown>>('SELECT * FROM questions WHERE id = ?', id);
+      const other = {
+        ...row,
+        id: 'q_synthetic',
+        form: null,
+        answer: 'Grams.',
+        answered_at: d.clock.now().toISOString(),
+      };
+      const columns = Object.keys(other);
+      d.sql
+        .prepare(
+          `INSERT INTO questions (${columns.join(', ')}) VALUES (${columns.map(() => '?').join(', ')})`,
+        )
+        .run(...Object.values(other));
+      epicRunIs('needs_input');
+      cancelTicket();
+      expect(stored(id).withdrawn_at).not.toBeNull();
+      expect(epicState()).toBe('needs_input');
+    });
+  });
+
   it('relayed: an attempt and its receipt', async () => {
     const id = asked('Which unit?');
     answer(id);
@@ -382,6 +509,33 @@ describe('each moment calls its module once', () => {
     } finally {
       other.close();
     }
+  });
+});
+
+describe('a permission, while a question that can wait is open', () => {
+  /** Asked with the switch on, and then read with the switch as it is now. */
+  const waiting = () => {
+    const gap = permission();
+    const id = asked('Which unit?');
+    d.sql.prepare("UPDATE questions SET waits_for = 'later' WHERE id = ?").run(id);
+    d.sql.prepare("UPDATE items SET status = 'planning' WHERE id = 'RCP-1'").run();
+    const r = d.read(lead);
+    const row = d.row<StoredQuestion>('SELECT * FROM questions WHERE id = ?', id);
+    expect(stateOf(row, factsOf(r, row), r.now).state).toBe('waiting');
+    return () => ask('May I merge it?', { gap });
+  };
+
+  it('is held with the switch off, as by every open question', () => {
+    start();
+    const result = waiting();
+    expect(d.fails(lead, () => result(), 'conflict').message).toContain(
+      'An earlier owner question or answer is unresolved.',
+    );
+  });
+
+  it('can be used with the switch on', () => {
+    start({ DOCKET_SEVERAL_QUESTIONS: 'on' });
+    expect(waiting()()).toHaveProperty('covered');
   });
 });
 
