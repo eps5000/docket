@@ -388,7 +388,7 @@ describe('DKT-538 record-specific headline values', () => {
       );
     },
   );
-  it('keeps production Update out of accepted epic headlines, independent of repo case', () => {
+  it('keeps production Update out of finished epic headlines, independent of repo case', () => {
     const now = d.clock.now().toISOString();
     for (const repo of ['EPS5000/DOCKET', 'eps5000/docket']) {
       d.sql
@@ -400,8 +400,8 @@ describe('DKT-538 record-specific headline values', () => {
       forceStatus(d, ticket(id), 'done');
       forceStatus(d, id, 'done');
       expect(headline(id)).toMatchObject({
-        state: 'accepted',
-        text: 'Built and checked. The work is finished.',
+        state: 'done',
+        text: 'Done.',
       });
       expect(headline(id).action).toBeUndefined();
     }
@@ -422,9 +422,9 @@ describe('DKT-538 record-specific headline values', () => {
       forceStatus(d, ticket(id), 'done');
       forceStatus(d, id, 'done');
       expect(headline(id)).toMatchObject({
-        state: 'accepted',
-        text: 'Built and checked. The work is finished.',
-        detail: '',
+        state: 'done',
+        text: 'Done.',
+        detail: '1 ticket finished.',
       });
       expect(headline(id).action).toBeUndefined();
       if (project === 'AC') {
@@ -541,7 +541,7 @@ describe('DKT-538 record-specific headline values', () => {
           'INSERT INTO release_promotions (id,epic_id,project_key,accept_decision_id,state,created_at,updated_at) VALUES (?,?,?,?,?,?,?)',
         )
         .run(`pro_${promotion}`, id, 'AC', decision, promotion, now, now);
-      expect(headline(id).state).toBe('accepted');
+      expect(headline(id).state).toBe('done');
       expect(headline(id).verdict).toBe('done');
     }
   });
@@ -591,7 +591,12 @@ describe('DKT-538 record-specific headline values', () => {
         now,
         now,
       );
-    expect(headline(id).state).not.toBe('accepted');
+    expect(headline(id)).toMatchObject({
+      state: 'accepted',
+      text: 'You accepted it. The work is finished.',
+      verdict: 'done',
+    });
+    expect(headline(id).action).toBeUndefined();
   });
 
   it('does not treat a mixed review round as accepted', () => {
@@ -1011,6 +1016,58 @@ describe('DKT-538 record-specific headline values', () => {
     forceStatus(d, id, 'done');
     expect(headline(id)).toMatchObject({ state: 'done', detail: '' });
   });
+  it.each([
+    'all tickets done',
+    'canceled ticket',
+    'paused project',
+    'open ticket',
+    'open ticket in paused project',
+    'open Bug',
+  ] as const)('keeps the stored Done headline honest with %s', (variant) => {
+    const id = epic(`Done with ${variant}`);
+    const first = ticket(id);
+    const second = ticket(id);
+    forceStatus(
+      d,
+      first,
+      variant === 'open ticket' || variant === 'open ticket in paused project'
+        ? 'progress'
+        : 'done',
+    );
+    forceStatus(d, second, 'done');
+    if (variant === 'canceled ticket') forceStatus(d, ticket(id), 'canceled');
+    if (variant === 'open Bug') {
+      const bug = ticket(id);
+      d.sql.prepare("UPDATE items SET type='Bug' WHERE id=?").run(bug);
+      forceStatus(d, bug, 'progress');
+    }
+    forceStatus(d, id, 'done');
+    const now = d.clock.now().toISOString();
+    d.sql.prepare('UPDATE items SET closed_at=? WHERE id=?').run(now, id);
+    if (variant === 'paused project' || variant === 'open ticket in paused project')
+      d.sql
+        .prepare(
+          "INSERT INTO decision_records (id,project_key,scope_kind,title,decision_md,authority,author,status,pauses_project,created_at,updated_at) VALUES ('dec_done_pause','AC','project','Pause','Wait','owner','owner','active',1,?,?)",
+        )
+        .run(now, now);
+    const result = headline(id);
+    if (variant === 'open ticket in paused project') {
+      expect(result.state).toBe('projpause');
+      expect(result.text).toContain('You paused');
+    } else if (variant === 'open ticket') {
+      expect(result.state).not.toBe('done');
+      expect(result.text).toContain(first);
+    } else if (variant === 'open Bug') {
+      expect(result.state).toBe('bugs');
+      expect(result.text).toContain('bug');
+    } else {
+      expect(result).toMatchObject({
+        state: 'done',
+        text: 'Done since Nov 6.',
+        detail: 'All 2 tickets finished.',
+      });
+    }
+  });
   it('takes a release sentence from the end of a three-epic chain', () => {
     const last = epic('Production gate');
     const middle = epic('Middle dependency');
@@ -1227,10 +1284,10 @@ describe('DKT-538 record-specific headline values', () => {
     for (let i = 0; i < count; i++) forceStatus(d, ticket(id), 'done');
     forceStatus(d, id, 'done');
     const result = headline(id);
-    expect(result.state).toBe('accepted');
+    expect(result.state).toBe('done');
     expect(result.text).not.toContain('Dec 11');
-    expect(result.text).toBe('Built and checked. The work is finished.');
-    expect(result.detail).toBe('');
+    expect(result.text).toBe('Done.');
+    expect(result.detail).toBe(`All ${count} tickets finished.`);
   });
 
   it('does not call unfinished work built when an upstream epic needs an answer', () => {
@@ -1284,8 +1341,8 @@ describe('DKT-538 record-specific headline values', () => {
     forceStatus(d, id, 'done');
     d.sql.prepare("UPDATE runs SET state = 'finished' WHERE item_id = ?").run(id);
     const result = headline(id);
-    expect(result.state).toBe('accepted');
-    expect(result.text).toBe('Built and checked. The work is finished.');
+    expect(result.state).toBe('done');
+    expect(result.text).toBe('Done.');
     expect(result.action).toBeUndefined();
   });
 
@@ -1397,8 +1454,15 @@ function recordScenario(state: (typeof RULE_GROUPS)[number][number]): string {
         .run(now, 'pkt_table_stale');
       return id;
     case 'accepted':
-      forceStatus(d, ticket(id), 'done');
-      forceStatus(d, id, 'done');
+      {
+        const child = ticket(id);
+        forceStatus(d, child, 'done');
+        d.sql
+          .prepare('UPDATE items SET closed_at=? WHERE id=?')
+          .run('2026-11-05T11:00:00.000Z', child);
+      }
+      forceStatus(d, id, 'progress');
+      approvedReview(id, 'table_accepted');
       return id;
     case 'goahead':
       forceStatus(d, ticket(id), 'done');

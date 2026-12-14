@@ -695,6 +695,8 @@ export const itemDetailResponse = jsonResponse({
     .strictObject({ question_id: z.string(), question: z.string(), answer: z.string() })
     .nullable()
     .optional(),
+  /** The server-chosen lost answer shown in this epic's headline. */
+  answer_pick: z.strictObject({ question_id: z.string(), item_id: z.string() }).optional(),
   /** Decision 47: the open question's answer dialog content; null on an older question. */
   question_form: questionFormSchema.nullable().optional(),
   /** Exact planning-document versions linked from an open epic question. */
