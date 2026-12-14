@@ -46,7 +46,7 @@ async function chatScenario(
   await writeFile(
     userFile,
     kind === 'codex'
-      ? source === 'none' || source === 'stdio-project'
+      ? source === 'none' || source === 'stdio-project' || source === 'both-transports'
         ? ''
         : source === 'stdio-user'
           ? '[mcp_servers.docket]\ncommand = "node"\nargs = ["server.cjs"]\n'
@@ -60,7 +60,7 @@ async function chatScenario(
   );
   await writeFile(
     join(root, '.codex/config.toml'),
-    `${source === 'project' ? `[mcp_servers.docket]\nurl = "${url}/mcp"\n${protectedMode ? 'bearer_token_env_var = "DOCKET_TOKEN"\n' : ''}` : source === 'stdio-project' ? '[mcp_servers.docket]\ncommand = "node"\nargs = ["server.cjs"]\n' : ''}[mcp_servers.other]\nurl = "${url}/other"\n`,
+    `${source === 'project' ? `[mcp_servers.docket]\nurl = "${url}/mcp"\n${protectedMode ? 'bearer_token_env_var = "DOCKET_TOKEN"\n' : ''}` : source === 'stdio-project' ? '[mcp_servers.docket]\ncommand = "node"\nargs = ["server.cjs"]\n' : source === 'both-transports' ? `[mcp_servers.docket]\nurl = "${url}/mcp"\ncommand = "node"\n` : ''}[mcp_servers.other]\nurl = "${url}/other"\n`,
   );
   await writeFile(
     join(root, '.mcp.json'),
@@ -224,11 +224,11 @@ async function chatScenario(
     await runner.runOnce();
   }
   const events = (await readFile(eventsPath, 'utf8')).trim().split('\n').map(JSON.parse);
-  if (custom && kind === 'codex') {
+  if ((custom && kind === 'codex') || source === 'both-transports') {
     assert.equal(finished[0].outcome, 'failed');
     assert.match(finished[0].reason, /Docket connection did not start/);
     assert.ok(outputs.some((output) => /Docket connection did not start/.test(output.text)));
-    assert.ok(connections.includes(source === 'project' ? '/mcp' : '/user'));
+    if (custom) assert.ok(connections.includes(source === 'project' ? '/mcp' : '/user'));
     assert.equal(
       events.some((event) => event.event === 'bridge-connection'),
       false,
@@ -273,6 +273,8 @@ test('custom Codex-like agent fails with a plain Docket connection reason', (t) 
 for (const source of ['none', 'stdio-project', 'stdio-user'])
   test(`Codex chat bridge works with ${source} settings`, (t) =>
     chatScenario(t, { kind: 'codex', source }));
+test('Codex refuses an unprovable Docket connection with a plain reason', (t) =>
+  chatScenario(t, { kind: 'codex', source: 'both-transports' }));
 for (const journey of ['resume', 'restart'])
   test(`Codex ${journey} keeps its Docket bridge`, (t) =>
     chatScenario(t, { kind: 'codex', journey }));

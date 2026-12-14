@@ -11,7 +11,7 @@ import {
   signInStep,
 } from '../lib/agent-checks.mjs';
 import { createRunner } from '../lib/runner.mjs';
-import { resolveAgentCommand } from '../lib/acp-client.mjs';
+import { resolveAgentCommand, agentConfigVariant } from '../lib/acp-client.mjs';
 import { existsSync } from 'node:fs';
 
 const fixture = resolve('tools/docket-chats/tests/fake-agent.mjs');
@@ -160,13 +160,26 @@ test('Codex preset isolates its bridge and retains other session config', async 
     presets,
   );
   assert.equal(shipped.bridge_server_name, 'docket_chats_bridge');
-  assert.deepEqual(JSON.parse(shipped.env.CODEX_CONFIG), {
-    features: { example: true },
-    mcp_servers: {
-      other: { url: 'http://127.0.0.1:1/mcp' },
-      docket: { url: 'http://127.0.0.1:2/mcp', enabled: false },
+  assert.deepEqual(
+    JSON.parse(agentConfigVariant(shipped, shipped.config_env_json).env.CODEX_CONFIG),
+    {
+      features: { example: true },
+      mcp_servers: {
+        other: { url: 'http://127.0.0.1:1/mcp' },
+        docket: { enabled: false, url: 'http://127.0.0.1:9/mcp' },
+      },
     },
-  });
+  );
+  assert.deepEqual(
+    JSON.parse(agentConfigVariant(shipped, shipped.config_env_json_fallback).env.CODEX_CONFIG),
+    {
+      features: { example: true },
+      mcp_servers: {
+        other: { url: 'http://127.0.0.1:1/mcp' },
+        docket: { enabled: false, command: 'none' },
+      },
+    },
+  );
   assert.equal(custom.bridge_server_name, undefined);
   assert.equal(custom.env, undefined);
 });

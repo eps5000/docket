@@ -775,21 +775,34 @@ export function createRunner(options) {
               : 'failed';
         reason = promptStalled
           ? 'Agent stopped responding; the turn ended'
-          : step === 'docket_connection'
+          : step === 'docket_connection' || error.docketConnectionFailure
             ? "The chat's Docket connection did not start. Check this agent's MCP settings and that Docket is running, then retry or switch agents."
-            : outcome === 'signed_out'
-              ? `${agentName} is signed out. ${signInStep(customAgents.get(`${turn.project_key}:${agentName}`) || agents.get(agentName)) || 'Sign in with this agent using its own CLI.'}`
-              : outcome === 'interrupted'
-                ? 'Agent process ended during the turn'
-                : 'Agent turn could not start or complete';
-        if ((outcome === 'failed' || outcome === 'signed_out') && step !== 'docket_connection')
+            : step === 'agent_start' && error.startReason
+              ? `${agentName} could not start: ${error.startReason}. Check its agent settings, then retry or switch agents.`
+              : outcome === 'signed_out'
+                ? `${agentName} is signed out. ${signInStep(customAgents.get(`${turn.project_key}:${agentName}`) || agents.get(agentName)) || 'Sign in with this agent using its own CLI.'}`
+                : outcome === 'interrupted'
+                  ? 'Agent process ended during the turn'
+                  : 'Agent turn could not start or complete';
+        if (
+          (outcome === 'failed' || outcome === 'signed_out') &&
+          step !== 'docket_connection' &&
+          !error.docketConnectionFailure
+        )
           enqueue({
             kind: 'line',
             text: MANUAL_SWITCH_LINE,
           });
-        else if (step === 'docket_connection') enqueue({ kind: 'line', text: `${reason}\n` });
+        else if (step === 'docket_connection' || error.docketConnectionFailure)
+          enqueue({ kind: 'line', text: `${reason}\n` });
         noteError(promptStalled ? 'prompt_stalled' : step);
-        if (entry && (promptStalled || step === 'docket_connection' || !entry.agent.alive())) {
+        if (
+          entry &&
+          (promptStalled ||
+            step === 'docket_connection' ||
+            error.docketConnectionFailure ||
+            !entry.agent.alive())
+        ) {
           await closeEntry(turn.chat_id, entry);
           entry = null;
         }
