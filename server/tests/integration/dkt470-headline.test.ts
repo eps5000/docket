@@ -75,7 +75,7 @@ function releaseStep(id: string): void {
     JSON.stringify([
       {
         kind: 'release_review',
-        target: 'production',
+        target: 'production_smoke',
         text: 'Release to production.',
         source: 'declared',
       },
@@ -87,11 +87,11 @@ function releaseStep(id: string): void {
 const headline = (id: string) => d.services.views.itemDetail(d.read(), { id }).headline;
 
 describe('DKT-490 epic headline from live records', () => {
-  it('follows GF-215 to the one question releasing two finished epics, then changes on the next read', () => {
-    const waiting = epic('Token sets: design, quantity and print tokens', 'GF', 215);
+  it('follows a waiter to the one question releasing two finished epics, then changes on the next read', () => {
+    const waiting = epic('Waiting feature', 'GF', 800);
     ticket(waiting);
-    const first = epic('Visual foundations', 'GF', 538);
-    const second = epic('Documents groundwork', 'GF', 539);
+    const first = epic('Visual foundations', 'GF', 820);
+    const second = epic('Documents groundwork', 'GF', 840);
     forceStatus(d, first, 'progress');
     forceStatus(d, second, 'progress');
     forceStatus(d, ticket(first), 'done');
@@ -102,33 +102,54 @@ describe('DKT-490 epic headline from live records', () => {
     releaseStep(second);
     const qid = question(
       first,
-      'Release Gameflow GF-538 (Visual foundations) and GF-539 (Documents groundwork) to production?',
+      `Release ${first} (Visual foundations) and ${second} (Documents groundwork) to production?`,
+    );
+    d.sql.prepare('UPDATE questions SET form = ? WHERE id = ?').run(
+      JSON.stringify({
+        options: [{ label: 'Release both', recommended: true }, { label: 'Not yet' }],
+      }),
+      qid,
     );
 
     const before = headline(waiting);
     expect(headline(first)).toMatchObject({ verdict: 'needs_you', state: 'goahead' });
+    expect(headline(second)).toMatchObject({
+      verdict: 'needs_you',
+      state: 'goahead',
+      at_epic: first,
+      action: { href: `/items/${first}` },
+    });
     expect(before).toMatchObject({
       verdict: 'needs_you',
       verdict_word: 'Needs you',
       state: 'gf215',
       text: "Can't start until you release two finished epics.",
-      detail:
-        'GF-538 and GF-539 are built and need your go-ahead for production. One answer covers both.',
+      detail: `${first} and ${second} are built and need your go-ahead for production. One answer covers both.`,
       at_epic: first,
-      action: { label: 'Answer on GF-538', href: `/items/${first}`, primary: true },
+      action: { label: `Answer on ${first}`, href: `/items/${first}`, primary: true },
     });
     const now = d.clock.now().toISOString();
     d.sql
-      .prepare('UPDATE questions SET answer = ?, answered_at = ? WHERE id = ?')
-      .run('Release both', now, qid);
+      .prepare('UPDATE questions SET answer = ?, answer_choice = ?, answered_at = ? WHERE id = ?')
+      .run(
+        'Release both',
+        JSON.stringify({ option: 'Release both', recommended: true, note: null }),
+        now,
+        qid,
+      );
+    for (const id of [first, second]) {
+      d.write(d.agent('codex', { label: `release-${id}` }), (w, s) =>
+        s.runs.claim(w, { id, agent_label: `release-${id}` }),
+      );
+    }
     const after = headline(waiting);
     expect(after).toMatchObject({
       verdict: 'waiting',
       state: 'gf215b',
-      text: 'Starts after GF-538 and GF-539 are live.',
+      text: `Starts after ${first} and ${second} are live.`,
     });
     expect(after?.action).toBeUndefined();
-    expect(headline(first)).toMatchObject({ verdict: 'agents_on_it', state: 'building' });
+    expect(headline(first)).toMatchObject({ verdict: 'agents_on_it', state: 'golive', detail: '' });
   });
 
   it('terminates at a canceled epic, across projects, and at a loop', () => {
@@ -152,7 +173,7 @@ describe('DKT-490 epic headline from live records', () => {
     blocks(foreign, cross);
     question(foreign, 'Choose the release?');
     expect(headline(cross)).toMatchObject({ verdict: 'needs_you', at_epic: foreign });
-    expect(headline(cross)?.text).toContain(`${foreign} Foreign holder (OTHER)`);
+    expect(headline(cross)?.text).toContain(`${foreign} Foreign holder (OTHER) needs you first`);
 
     const loopA = epic('Loop A');
     const loopB = epic('Loop B');
@@ -212,6 +233,9 @@ describe('DKT-490 epic headline from live records', () => {
         expect.objectContaining({ epic: canceled, reason: 'Canceled.' }),
         expect.objectContaining({ epic: moving, reason: expect.stringContaining('Being built:') }),
       ]),
+    );
+    expect((detail.epic_waits ?? []).find((wait) => wait.epic === moving)?.reason).toBe(
+      headline(moving)!.text,
     );
     expect(detail.headline?.counts.later).toBe(detail.headline?.entries?.later.length);
     expect(detail.headline?.counts.problems).toBe(detail.headline?.entries?.problems.length);

@@ -46,7 +46,7 @@ export const PROBLEM_HANDLER_WORDS = {
 
 export const LATER_OWNER_STEP_DETAIL = "Docket asks you when it's time.";
 
-type HeadlineWords = {
+export type HeadlineWords = {
   verdict: EpicVerdict;
   verdict_word: string;
   text: string;
@@ -300,6 +300,340 @@ export const EPIC_HEADLINE_WORDS = {
     detail: 'You set this status yourself.',
   },
 } as const satisfies Record<EpicHeadlineState, HeadlineWords>;
+
+/** Values the reader has proved from records. Null means the clause is absent. */
+export interface EpicHeadlineValues {
+  now: string;
+  closedAt: string | null;
+  live: boolean;
+  canceledReason: string | null;
+  projectName: string | null;
+  projectNote: string | null;
+  target: string | null;
+  targetTitle: string | null;
+  targetProject: string | null;
+  targetSentence: string | null;
+  targets: readonly string[];
+  doneTickets: number;
+  totalTickets: number;
+  activeTickets: number;
+  unshapedTickets: number;
+  ticketQuestions: number;
+  openPoints: number;
+  ownerThings: number;
+  waitingEpics: number;
+  openBugs: number;
+  findings: number | null;
+  checkCount: number | null;
+  reviewMinutes: number | null;
+  reviewEnvironment: string | null;
+  question: string | null;
+  planningDocuments: readonly string[];
+  moreChoices: number;
+  otherTicketsHeld: boolean;
+  futureReview: boolean;
+  firstOwnerBlocks: boolean;
+  answerAt: string | null;
+  otherAgents: number;
+  askedAt: string | null;
+  noticeAt: string | null;
+  quietAt: string | null;
+  pausedOn: string | null;
+  productionAt: string | null;
+  acceptedInReview: boolean;
+  releaseAlso: readonly string[];
+  allBugsHeld: boolean;
+  hasWait: boolean;
+  needsOther: boolean;
+  stuckOther: boolean;
+  hasAgent: boolean;
+  promoting: boolean;
+}
+
+const count = (n: number, noun: string) => `${n} ${noun}${n === 1 ? '' : 's'}`;
+const verb = (n: number, singular: string, plural: string) => (n === 1 ? singular : plural);
+const day = (at: string | null) =>
+  at && !Number.isNaN(Date.parse(at))
+    ? new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' }).format(
+        new Date(at),
+      )
+    : null;
+const elapsed = (at: string | null, now: string) => {
+  if (!at || Number.isNaN(Date.parse(at))) return null;
+  const minutes = Math.max(0, Math.floor((Date.parse(now) - Date.parse(at)) / 60_000));
+  return minutes < 60
+    ? count(minutes, 'minute')
+    : minutes < 48 * 60
+      ? count(Math.floor(minutes / 60), 'hour')
+      : count(Math.floor(minutes / (24 * 60)), 'day');
+};
+const sentence = (text: string) => (text.endsWith('.') || text.endsWith('?') ? text : `${text}.`);
+
+/** Owner-approved words, filled from records. The prototype table above is only for the kit. */
+export function epicHeadlineWords(state: EpicHeadlineState, v: EpicHeadlineValues): HeadlineWords {
+  const prototype: HeadlineWords = EPIC_HEADLINE_WORDS[state];
+  const base = (text: string, detail = '', action?: string): HeadlineWords => ({
+    verdict: prototype.verdict,
+    verdict_word: prototype.verdict_word,
+    text,
+    detail,
+    ...(action ? { action } : {}),
+  });
+  const target = v.target ?? '';
+  const targetName = `${target}${v.targetTitle ? ` ${v.targetTitle}` : ''}${v.targetProject ? ` (${v.targetProject})` : ''}`;
+  const when = day(v.closedAt);
+  const notice = elapsed(v.noticeAt, v.now);
+  const active = v.activeTickets;
+  const buildText = active
+    ? `Being built: ${count(active, 'ticket')} in progress.`
+    : `Being built: ${v.doneTickets} of ${v.totalTickets} tickets are done.`;
+  switch (state) {
+    case 'done':
+      return base(
+        v.live
+          ? `Done and live${when ? ` since ${when}` : ''}.`
+          : `Done${when ? ` since ${when}` : ''}.`,
+        v.totalTickets === 0
+          ? ''
+          : v.doneTickets === 1
+            ? '1 ticket finished.'
+            : `All ${count(v.doneTickets, 'ticket')} finished.`,
+      );
+    case 'canceled':
+      return base(
+        `Canceled${when ? ` on ${when}` : ''}.`,
+        v.canceledReason ? `Your reason: “${v.canceledReason}”` : '',
+      );
+    case 'projpause':
+      return base(
+        v.projectName
+          ? `You paused ${v.projectName}. Nothing starts until you resume it.`
+          : 'This project is paused. Nothing starts until you resume it.',
+        v.projectNote ? `Your note: “${v.projectNote}”` : '',
+        v.projectName ? `Resume ${v.projectName}` : 'Resume project',
+      );
+    case 'pick':
+      return base(
+        prototype.text,
+        [
+          day(v.answerAt) ? `You answered on ${day(v.answerAt)}.` : '',
+          v.otherAgents
+            ? `${count(v.otherAgents, 'other agent')} ${verb(v.otherAgents, 'is', 'are')} on this epic now.`
+            : '',
+        ]
+          .filter(Boolean)
+          .join(' '),
+        'Choose',
+      );
+    case 'many':
+      return base(
+        `${count(v.ownerThings, 'thing')} ${verb(v.ownerThings, 'needs', 'need')} you.`,
+        v.firstOwnerBlocks ? prototype.detail : '',
+        'Open task',
+      );
+    case 'approve': {
+      const names = [...v.planningDocuments]
+        .sort(
+          (a, b) =>
+            (/(prototype)/i.test(a) ? 0 : /spec/i.test(a) ? 1 : /plan/i.test(a) ? 2 : 3) -
+            (/(prototype)/i.test(b) ? 0 : /spec/i.test(b) ? 1 : /plan/i.test(b) ? 2 : 3),
+        )
+        .map((name) =>
+          /prototype/i.test(name)
+            ? 'a prototype'
+            : /spec/i.test(name)
+              ? 'a spec'
+              : /plan/i.test(name)
+                ? 'a plan'
+                : name,
+        );
+      const list =
+        names.length < 2
+          ? (names[0] ?? '')
+          : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
+      return base(
+        prototype.text,
+        list ? sentence(list[0]!.toUpperCase() + list.slice(1)) : '',
+        'Review the plan',
+      );
+    }
+    case 'planq':
+      return base(
+        prototype.text,
+        v.question ? `“${v.question.replace(/[?!.]$/, '')}?”` : '',
+        'Answer',
+      );
+    case 'gaps':
+      return base(
+        `Ready to build, with ${count(v.openPoints, 'open point')} for you to accept.`,
+        prototype.detail,
+        prototype.action,
+      );
+    case 'tq':
+      return v.question && !v.ticketQuestions
+        ? base('It needs your answer.', `“${v.question}”`, 'Answer')
+        : v.openPoints && !v.ticketQuestions
+          ? base(
+              `${count(v.openPoints, 'open point')} ${verb(v.openPoints, 'needs', 'need')} your yes.`,
+              prototype.detail,
+              'Review',
+            )
+          : base(
+              `${count(v.ticketQuestions, 'ticket')} ${verb(v.ticketQuestions, 'needs', 'need')} your answer.`,
+              v.otherTicketsHeld ? prototype.detail : '',
+              'Answer',
+            );
+    case 'review':
+    case 'stale': {
+      const reviewDetail = [
+        v.checkCount === null ? '' : `${count(v.checkCount, 'thing')} to check`,
+        v.reviewEnvironment ? `on ${v.reviewEnvironment}` : '',
+        v.reviewMinutes === null ? '' : `about ${count(v.reviewMinutes, 'minute')}`,
+      ]
+        .filter(Boolean)
+        .join(' ');
+      return base(
+        prototype.text,
+        state === 'stale' ? prototype.detail : reviewDetail ? sentence(reviewDetail) : '',
+        'Open review',
+      );
+    }
+    case 'accepted':
+      return base(
+        v.acceptedInReview
+          ? prototype.text
+          : 'Built and checked. Update production to put it live.',
+        day(v.productionAt) ? `Production still runs the version from ${day(v.productionAt)}.` : '',
+        'Open Update',
+      );
+    case 'goahead':
+      return base(
+        prototype.text,
+        [
+          v.waitingEpics
+            ? `${count(v.waitingEpics, 'epic')} ${verb(v.waitingEpics, 'waits', 'wait')} for this.`
+            : '',
+          v.releaseAlso.length ? `Your answer also covers ${v.releaseAlso.join(' and ')}.` : '',
+        ]
+          .filter(Boolean)
+          .join(' '),
+        'Answer',
+      );
+    case 'gf215': {
+      if (v.needsOther)
+        return base(
+          `Can't start: ${targetName} needs you first.`,
+          v.targetSentence ?? '',
+          `Answer on ${target}`,
+        );
+      const n = v.targets.length;
+      const names = n === 1 ? targetName : v.targets.join(' and ');
+      return base(
+        `Can't start until you release ${n === 2 ? 'two finished epics' : names}.`,
+        `${names} ${verb(n, 'is built and needs', 'are built and need')} your go-ahead for production.${n > 1 ? ' One answer covers both.' : ''}`,
+        `Answer on ${v.target ?? v.targets[0] ?? ''}`,
+      );
+    }
+    case 'gf215b':
+      return base(
+        `Starts after ${v.targets.join(' and ')} ${verb(v.targets.length, 'is', 'are')} live.`,
+        v.targets.length > 1
+          ? 'You released both. An agent is putting them live now.'
+          : 'An agent is putting it live now.',
+      );
+    case 'failed':
+      return base(prototype.text, v.hasAgent ? prototype.detail : '', prototype.action);
+    case 'cancelled':
+      return base(`Can't start: it waits for ${target}, which was canceled.`, prototype.detail);
+    case 'loop':
+      return base(
+        `Can't start: ${target} and this epic each wait for the other.`,
+        prototype.detail,
+      );
+    case 'nobody':
+      return base(
+        v.stuckOther
+          ? `Can't start: it needs ${targetName}.`
+          : `Can't start: it needs ${target}, and no agent is working on that.`,
+        v.stuckOther
+          ? (v.targetSentence ?? '')
+          : notice
+            ? `The coordinator was told ${notice} ago.`
+            : '',
+        `Open ${target}`,
+      );
+    case 'quiet':
+      return base(
+        `The agent on this stopped responding${elapsed(v.quietAt, v.now) ? ` ${elapsed(v.quietAt, v.now)} ago` : ''}.`,
+        prototype.detail,
+        prototype.action,
+      );
+    case 'lastcheck':
+      return base(prototype.text, notice ? `The coordinator was told ${notice} ago.` : '');
+    case 'alone':
+      return base(
+        `No agent is working on this${v.waitingEpics ? `, and ${count(v.waitingEpics, 'epic')} ${verb(v.waitingEpics, 'waits', 'wait')} for it` : ''}.`,
+        notice ? `The coordinator was told ${notice} ago.` : '',
+      );
+    case 'waits':
+      return base(
+        `Starts after ${targetName}.`,
+        v.targetSentence && v.targetSentence.startsWith('Being built:')
+          ? `Agents are on ${target}: ${v.targetSentence.slice('Being built: '.length)}`
+          : (v.targetSentence ?? ''),
+      );
+    case 'paused':
+      return base(
+        v.pausedOn ? `Building is paused until ${v.pausedOn} is checked.` : 'Building is paused.',
+        prototype.detail,
+      );
+    case 'fixing':
+      return base(
+        v.findings === null
+          ? 'Agents are fixing what you found.'
+          : `Agents are fixing the ${count(v.findings, 'thing')} you found.`,
+        prototype.detail,
+      );
+    case 'bugs':
+      return base(
+        `Built, but ${count(v.openBugs, 'bug')} must be fixed before release.`,
+        v.openBugs === 2 && v.allBugsHeld ? 'Agents are on both.' : '',
+      );
+    case 'unshaped':
+      return base(
+        `Almost ready: ${count(v.unshapedTickets, 'ticket')} ${verb(v.unshapedTickets, 'still needs its', 'still need their')} details.`,
+        prototype.detail,
+      );
+    case 'building':
+    case 'probs':
+    case 'later':
+      return base(buildText, prototype.detail);
+    case 'ready':
+      return base(
+        prototype.text,
+        `${count(v.totalTickets, 'ticket')} ${verb(v.totalTickets, 'is', 'are')} planned${v.hasWait ? '' : ' and nothing is in the way'}.`,
+      );
+    case 'hand':
+      return base(prototype.text, prototype.detail);
+    case 'asked':
+      return base(
+        prototype.text,
+        elapsed(v.askedAt, v.now) ? `Asked ${elapsed(v.askedAt, v.now)} ago.` : '',
+      );
+    case 'planning':
+    case 'tickets':
+    case 'idea':
+      return base(
+        prototype.text,
+        prototype.detail,
+        'action' in prototype ? prototype.action : undefined,
+      );
+    case 'golive':
+      return base(prototype.text, v.promoting ? prototype.detail : '');
+    case 'checks':
+      return base(prototype.text, v.futureReview ? prototype.detail : '');
+  }
+}
 
 export type EpicWaitReasonKind = 'nobody' | 'cancelled' | 'loop' | 'building';
 

@@ -1854,22 +1854,24 @@ Boxes and remote worktrees are registered resources (`box`, `remote_worktree`) t
 
 ### 5.76 Epic headline classification and owner words (DKT-497)
 
-An epic's headline is computed from its current records by `classifyEpic`, never stored or written by an agent. When several facts apply, the first row below wins. Within a row, the listed state keys have a fixed tie order. The same facts and replacement values produce the same headline. The server sends the verdict key and its word together, including on Work and Roadmap. `server/src/domain/headline-words.ts` alone supplies the verdict words, sentences, second lines, button labels and wait reasons; the reader substitutes record-specific names, numbers and dates. A button has an action only when the reader supplies its destination.
+An epic's headline is computed from its current records by `classifyEpic`, never stored or written by an agent. When several facts apply, the first row below wins. Within a row, the listed state keys have a fixed tie order. The same facts and typed record values produce the same headline. The server sends the verdict key and its word together, including on Work and Roadmap. `server/src/domain/headline-words.ts` alone supplies the verdict words, sentences, second lines, button labels and wait reasons; the reader passes record-specific names, numbers and dates. The prototype's example table remains for the kit only. A button has an action only when the reader supplies its destination.
 
 | Order | Record state keys, in tie order | Rule | Verdict |
 |---|---|---|---|
 | 1 | `done`, `canceled` | Done or canceled | Done; canceled says Closed |
 | 2 | `projpause` | Project paused | Waiting |
-| 3 | `many`, `pick`, `planq`, `approve`, `gaps`, `tq`, `review`, `stale`, `accepted`, `goahead` | Something for the owner on this epic or its tickets | Needs you |
+| 3 | `pick`, `many`, `approve`, `planq`, `gaps`, `tq`, `review`, `stale`, `accepted`, `goahead` | Something for the owner on this epic or its tickets | Needs you |
 | 4 | `gf215` | Something for the owner on an epic this one waits for | Needs you |
 | 5 | `failed`, `cancelled`, `loop` | Failed release or a link that cannot clear | Stuck |
 | 6 | `nobody` | An epic this one waits for is stuck | Stuck |
-| 7 | `quiet`, `alone`, `lastcheck` | This epic has no moving agent, owner ask or ordinary wait | Stuck |
-| 8 | `gf215b`, `asked`, `waits`, `paused` | Waiting for a moving step | Waiting |
-| 9 | `planning`, `tickets`, `unshaped`, `building`, `checks`, `bugs`, `fixing`, `golive`, `probs`, `later` | Agents on it | Agents on it |
-| 10 | `idea`, `ready`, `hand` | Not started | Not started |
+| 7 | `quiet`, `lastcheck`, `alone` | This epic has no moving agent, owner ask or ordinary wait | Stuck |
+| 8 | `gf215b`, `waits`, `asked`, `paused` | Waiting for a moving step | Waiting |
+| 9 | `planning`, `tickets`, `fixing`, `golive`, `checks`, `bugs`, `unshaped`, `building`, `probs`, `later` | Agents on it | Agents on it |
+| 10 | `ready`, `hand`, `idea` | Not started | Not started |
 
 An epic is stuck in itself only with no active agent, current owner ask or ordinary wait. A current owner ask counts for row 3 even if its specific state key is absent. A failed release, an impossible link or a stuck upstream epic can still make it stuck. When Docket has told the coordinator, the second line gives the elapsed time. If no row matches, use the stored status and show “Nothing for you right now.” only when nothing is open for the owner; log the unhandled status once so it can get a rule. The fallback verdict is Done for closed status, Not started for Inbox or Ready, and Waiting for any other unknown status. Details uses the same word table for wait reasons: no agent, canceled, waits for this epic, or building with the done and total counts.
+
+For live records, each state's words are filled from typed facts, including counts, dates, project names, question forms, review packets, runs and release steps. A missing value omits its clause or second line. An “agent is” sentence requires a run still holding the epic or an unfinished ticket. A build that has started with no such run is Stuck; an untouched epic is Not started. Singular and plural follow the actual counts. The epic page gives a dependent epic its upstream release sentence only for an open release go-ahead; other upstream owner work says the upstream epic needs the owner and repeats that epic's own sentence. A related release question may cover another named epic. Every `epic_waits` entry uses the blocking epic's own sentence as its reason, including links between tickets; canceled and cycle reasons keep their fixed words. The headline and its verdict word travel together.
 
 ## 6. MCP tool contract
 

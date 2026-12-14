@@ -6,19 +6,52 @@ import { epicEdges } from './epic-edges.js';
 import { unshapedByEpic } from './epic-readiness.js';
 import { epicRollups, rollupFor, stalledEpics } from './epic-rollup.js';
 import { midflightByEpic } from './midflight.js';
-import { BlockIndex, OPEN_STORED_SQL, windowsOf, type ItemRow } from './model.js';
+import { BlockIndex, windowsOf, type ItemRow } from './model.js';
 import { projectPauses } from './project-pause.js';
 import { releaseDetails } from './release.js';
 import { openPackets, type Scoped } from './views.js';
 import { pageWorkflowStates } from './workflow/page-states.js';
 
-interface QuestionFact {
+export interface QuestionFact {
   id: string;
   item_id: string;
   epic_id: string;
   text: string;
   answered_at: string | null;
   read_by_agent_at: string | null;
+  run_id: string | null;
+  successor_reviewed_at: string | null;
+  form: string | null;
+  answer_choice: string | null;
+  created_at: string;
+}
+
+/** A declared release step can coexist with unrelated owner questions. */
+export function isReleaseQuestion(question: Pick<QuestionFact, 'text' | 'form'>): boolean {
+  if (/^\s*release\b/i.test(question.text)) return true;
+  try {
+    const form = JSON.parse(question.form ?? '{}') as {
+      options?: { label?: string; recommended?: boolean }[];
+    };
+    return (
+      form.options?.some(
+        (option) => option.recommended && /^\s*release\b/i.test(option.label ?? ''),
+      ) ?? false
+    );
+  } catch {
+    return false;
+  }
+}
+
+interface RunFact {
+  id: string;
+  item_id: string;
+  epic_id: string;
+  state: string;
+  last_signal_at: string;
+  lease_expires_at: string | null;
+  waiting_on: string | null;
+  item_status: string;
 }
 
 export interface ExistingHeadlineFacts {
@@ -35,7 +68,7 @@ export interface ExistingHeadlineFacts {
   activeAgent?: boolean;
   packetByItem?: ReadonlyMap<
     string,
-    { judgments: readonly string[]; to_verify: number; estimate: string | null }
+    { judgments: readonly string[]; to_verify: number; estimate: string | null; stale?: boolean }
   >;
 }
 
@@ -56,6 +89,7 @@ export interface HeadlineFact {
   problems: readonly Problem[];
   workflowState?: WorkflowState;
   questions: readonly QuestionFact[];
+  relatedReleaseQuestions: readonly QuestionFact[];
   activeAgent: boolean;
   stalled: string | null;
   release: ReturnType<typeof releaseDetails> extends Map<string, infer T> ? T : never;
@@ -63,6 +97,15 @@ export interface HeadlineFact {
   midflight: number;
   packetByItem: ExistingHeadlineFacts['packetByItem'];
   pause: ReturnType<typeof projectPauses> extends Map<string, infer T> ? T | undefined : never;
+  now: string;
+  projectName: string | null;
+  runs: readonly RunFact[];
+  staleAfterMs: number;
+  canceledAt: string | null;
+  canceledReason: string | null;
+  releaseStepsLeft: number;
+  acceptedInReview: boolean;
+  futureReview: boolean;
 }
 
 export interface HeadlineFactBatch {
@@ -178,15 +221,19 @@ export function readHeadlineFacts(
     edges,
     states,
   );
-  const packetIds = ids
-    .filter((id) => !options.existing?.get(id)?.packetByItem)
-    .flatMap((id) => (children.get(id) ?? []).map((child) => child.id));
+  const packetIds = ids.flatMap((id) => [
+    id,
+    ...(options.existing?.get(id)?.packetByItem
+      ? []
+      : (children.get(id) ?? []).map((child) => child.id)),
+  ]);
   const packets = packetIds.length ? openPackets(db, packetIds) : new Map();
   const wanted = JSON.stringify(ids);
   const questions = db.sqlite
     .prepare(
       `SELECT q.id, q.item_id, COALESCE(i.epic_id, i.id) AS epic_id, q.text,
-              q.answered_at, q.read_by_agent_at
+              q.answered_at, q.read_by_agent_at, q.run_id, q.successor_reviewed_at,
+              q.form, q.answer_choice, q.created_at
        FROM questions q JOIN items i ON i.id = q.item_id
        WHERE (i.id IN (SELECT value FROM json_each(?)) OR i.epic_id IN (SELECT value FROM json_each(?)))
          AND q.withdrawn_at IS NULL
@@ -199,16 +246,120 @@ export function readHeadlineFacts(
     list.push(question);
     questionsByEpic.set(question.epic_id, list);
   }
-  const live = db.sqlite
+  // A release answer on one epic may explicitly cover another epic. Read once for the batch.
+  const relatedByEpic = new Map<string, QuestionFact[]>();
+  const releaseQuestions = db.sqlite
     .prepare(
-      `SELECT DISTINCT COALESCE(i.epic_id, i.id) AS epic_id
-       FROM runs r JOIN items i ON i.id = r.item_id
-       WHERE r.state IN ${OPEN_STORED_SQL}
-         AND (r.lease_expires_at > ? OR r.lease_expires_at IS NULL)
-         AND (i.id IN (SELECT value FROM json_each(?)) OR i.epic_id IN (SELECT value FROM json_each(?)))`,
+      `SELECT q.id, q.item_id, i.id AS epic_id, q.text, q.answered_at,
+            q.read_by_agent_at, q.run_id, q.successor_reviewed_at, q.form, q.answer_choice, q.created_at,
+            i.owner_steps
+     FROM questions q JOIN items i ON i.id = q.item_id
+     WHERE i.type = 'Epic' AND q.withdrawn_at IS NULL
+     ORDER BY q.created_at DESC, q.id DESC`,
     )
-    .all(now, wanted, wanted) as { epic_id: string }[];
-  const active = new Set(live.map((row) => row.epic_id));
+    .all() as (QuestionFact & { owner_steps: string | null })[];
+  const unfinishedSources = new Set(
+    (
+      (releaseQuestions.length
+        ? db.sqlite
+            .prepare(
+              `SELECT DISTINCT epic_id FROM items WHERE epic_id IN (SELECT value FROM json_each(?))
+       AND type <> 'Release' AND archived_at IS NULL AND status NOT IN ('done', 'canceled')`,
+            )
+            .all(JSON.stringify(releaseQuestions.map((q) => q.epic_id)))
+        : []) as { epic_id: string }[]
+    ).map((row) => row.epic_id),
+  );
+  for (const question of releaseQuestions) {
+    if (unfinishedSources.has(question.epic_id)) continue;
+    let release = false;
+    try {
+      release = (JSON.parse(question.owner_steps ?? '[]') as { kind?: string }[]).some(
+        (step) => step.kind === 'release_review',
+      );
+    } catch {
+      /* invalid old steps cannot prove a release question */
+    }
+    if (!release || !isReleaseQuestion(question)) continue;
+    for (const target of new Set(question.text.match(/[A-Za-z][A-Za-z0-9]*-\d+/g) ?? [])) {
+      if (target === question.epic_id || !all.has(target)) continue;
+      const list = relatedByEpic.get(target) ?? [];
+      list.push(question);
+      relatedByEpic.set(target, list);
+    }
+  }
+  const runs = db.sqlite
+    .prepare(
+      `SELECT r.id, r.item_id, COALESCE(i.epic_id, i.id) AS epic_id,
+              r.state, r.last_signal_at, r.lease_expires_at, r.waiting_on, i.status AS item_status
+       FROM runs r JOIN items i ON i.id = r.item_id
+       WHERE (i.id IN (SELECT value FROM json_each(?)) OR i.epic_id IN (SELECT value FROM json_each(?)))
+       ORDER BY r.last_signal_at DESC`,
+    )
+    .all(wanted, wanted) as RunFact[];
+  const runsByEpic = new Map<string, RunFact[]>();
+  const active = new Set<string>();
+  for (const run of runs) {
+    const list = runsByEpic.get(run.epic_id) ?? [];
+    list.push(run);
+    runsByEpic.set(run.epic_id, list);
+    if (
+      ['open', 'needs_input', 'parked'].includes(run.state) &&
+      !['done', 'canceled'].includes(run.item_status) &&
+      (run.lease_expires_at === null || run.lease_expires_at > now)
+    )
+      active.add(run.epic_id);
+  }
+  const projectNames = new Map(
+    (
+      db.sqlite.prepare('SELECT key, name FROM projects').all() as { key: string; name: string }[]
+    ).map((project) => [project.key, project.name] as const),
+  );
+  const canceled = new Map<string, { at: string; reason: string | null; actor_kind: string }>();
+  const canceledIds = ids.filter((id) => items.get(id)?.status === 'canceled');
+  for (const event of (canceledIds.length
+    ? db.sqlite
+        .prepare(
+          `SELECT item_id, at, actor_kind, json_extract(data, '$.reason') AS reason FROM events
+     WHERE type = 'item.status_changed' AND json_extract(data, '$.status.new') = 'canceled'
+       AND item_id IN (SELECT value FROM json_each(?)) ORDER BY seq DESC`,
+        )
+        .all(JSON.stringify(canceledIds))
+    : []) as { item_id: string; at: string; reason: string | null; actor_kind: string }[]) {
+    if (!canceled.has(event.item_id)) canceled.set(event.item_id, event);
+  }
+  const releaseStepsLeft = new Map(
+    (
+      db.sqlite
+        .prepare(
+          `SELECT item_id, count(*) AS n FROM work_steps
+       WHERE item_id IN (SELECT value FROM json_each(?)) AND state NOT IN ('done', 'skipped')
+       GROUP BY item_id`,
+        )
+        .all(wanted) as { item_id: string; n: number }[]
+    ).map((row) => [row.item_id, row.n]),
+  );
+  const acceptedInReview = new Set(
+    (
+      db.sqlite
+        .prepare(
+          'SELECT DISTINCT epic_id FROM release_promotions WHERE epic_id IN (SELECT value FROM json_each(?))',
+        )
+        .all(wanted) as { epic_id: string }[]
+    ).map((row) => row.epic_id),
+  );
+  const futureReview = new Set(
+    (
+      db.sqlite
+        .prepare(
+          `SELECT DISTINCT COALESCE(i.epic_id, i.id) AS epic_id
+      FROM hr_items h JOIN items i ON i.id = h.item_id
+      WHERE (i.id IN (SELECT value FROM json_each(?)) OR i.epic_id IN (SELECT value FROM json_each(?)))
+        AND h.state = 'declared'`,
+        )
+        .all(wanted, wanted) as { epic_id: string }[]
+    ).map((row) => row.epic_id),
+  );
   const facts = new Map<string, HeadlineFact>();
   for (const id of ids) {
     const item = items.get(id);
@@ -221,14 +372,30 @@ export function readHeadlineFacts(
       problems: existing?.problems ?? missingProblems,
       workflowState: existing?.workflowState ?? states.get(id),
       questions: questionsByEpic.get(id) ?? [],
+      relatedReleaseQuestions: relatedByEpic.get(id) ?? [],
       activeAgent: existing?.activeAgent ?? active.has(id),
       stalled: existing?.stalled !== undefined ? existing.stalled : (stalled.get(id) ?? null),
       release: existing?.release ?? releases.get(id)!,
       unshaped: existing?.unshaped ?? unshaped.get(id)?.length ?? 0,
       midflight: existing?.midflight ?? midflight.get(id)?.added.length ?? 0,
-      packetByItem: existing?.packetByItem ?? packets,
+      packetByItem: new Map(
+        [id, ...(children.get(id) ?? []).map((child) => child.id)].flatMap((itemId) => {
+          const packet = packets.get(itemId) ?? existing?.packetByItem?.get(itemId);
+          return packet ? [[itemId, packet] as const] : [];
+        }),
+      ),
       pause:
         existing?.pause === null ? undefined : (existing?.pause ?? pauses.get(item.project_key)),
+      now,
+      projectName: projectNames.get(item.project_key) ?? null,
+      runs: runsByEpic.get(id) ?? [],
+      staleAfterMs: options.config.staleAfterMs,
+      canceledAt: canceled.get(id)?.at ?? null,
+      canceledReason:
+        canceled.get(id)?.actor_kind === 'owner' ? (canceled.get(id)?.reason ?? null) : null,
+      releaseStepsLeft: releaseStepsLeft.get(id) ?? 0,
+      acceptedInReview: acceptedInReview.has(id),
+      futureReview: futureReview.has(id),
     });
   }
   return { facts, edges, index, titles };
