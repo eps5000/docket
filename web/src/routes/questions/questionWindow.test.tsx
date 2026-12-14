@@ -157,18 +157,22 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function page(question = A) {
+/** One *Answer* button per question. With two, `claude` asked the second. */
+function page(...questions: QuestionEntryItem[]) {
   render(
     <QueryClientProvider client={createAppQueryClient()}>
       <MemoryRouter>
-        <QuestionAnswer
-          itemId="RCP-12"
-          questionId={question.id}
-          question={question.text}
-          form={question.form}
-          agent="codex"
-          buttonLabel="Answer codex on RCP-12"
-        />
+        {(questions.length ? questions : [A]).map((question, i) => (
+          <QuestionAnswer
+            key={question.id}
+            itemId="RCP-12"
+            questionId={question.id}
+            question={question.text}
+            form={question.form}
+            agent={i ? 'claude' : 'codex'}
+            buttonLabel={`Answer ${i ? 'claude' : 'codex'} on RCP-12`}
+          />
+        ))}
         <QuestionWindowHost />
       </MemoryRouter>
     </QueryClientProvider>,
@@ -580,5 +584,124 @@ describe('opening', () => {
     expect(within(dialog).queryByRole('radio', { name: /^None of these/ })).toBeNull();
     expect(within(dialog).getByRole('button', { name: 'Send answer' })).toBeTruthy();
     expect(toasts.snapshot()).toEqual([]);
+  });
+});
+
+describe('two Answer buttons', () => {
+  const other = () => screen.getByRole('button', { name: 'Answer claude on RCP-12', hidden: true });
+  const first = () => screen.getByRole('button', { name: 'Answer codex on RCP-12', hidden: true });
+  const several = () => json({ set: setOf(A, B, C) });
+  const offline = () => Promise.reject(new TypeError('Failed to fetch'));
+  /** Presses A's button, then B's, before either read is back. The reads answer when told to. */
+  function pressBoth() {
+    const answers: ((reply: Response | Promise<Response>) => void)[] = [];
+    reply = (url) =>
+      url.endsWith('/questions')
+        ? new Promise((resolve) => {
+            answers.push(resolve);
+          })
+        : undefined;
+    page(A, B);
+    fireEvent.click(first());
+    fireEvent.click(other());
+    const settle = (i: number, value: Response | Promise<Response>) =>
+      act(async () => {
+        answers[i]!(value);
+        await new Promise((resolve) => setTimeout(resolve));
+      });
+    return settle;
+  }
+  const onlyWindowOnB = () => {
+    expect(screen.getAllByRole('dialog')).toHaveLength(1);
+    expect(screen.getByRole('heading', { level: 3, name: B.text })).toBeTruthy();
+    expect(list().getByRole('button', { current: 'step' }).textContent).toContain(B.text);
+  };
+
+  it('open on the last one pressed when the older reply comes first', async () => {
+    const settle = pressBoth();
+    await settle(0, several());
+    await settle(1, several());
+    onlyWindowOnB();
+    // Its answer goes to the question on screen.
+    press('Save and next');
+    await waitFor(() => expect(saves.map((s) => s.id)).toEqual([B.id]));
+  });
+
+  it('show work only on the last one pressed, and the older reply opens nothing', async () => {
+    const settle = pressBoth();
+    expect(first().getAttribute('aria-busy')).toBeNull();
+    expect(other().getAttribute('aria-busy')).toBe('true');
+    await settle(0, several());
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(other().getAttribute('aria-busy')).toBe('true');
+  });
+
+  it('open on the last one pressed when the older reply comes last', async () => {
+    const settle = pressBoth();
+    await settle(1, several());
+    onlyWindowOnB();
+    await settle(0, several());
+    onlyWindowOnB();
+  });
+
+  it('open only the last one when the older read fails, before or after it', async () => {
+    const settle = pressBoth();
+    await settle(0, offline());
+    expect(screen.queryByRole('dialog')).toBeNull();
+    await settle(1, several());
+    onlyWindowOnB();
+    cleanup();
+    act(() => closeQuestionWindow());
+
+    const again = pressBoth();
+    await again(1, several());
+    await again(0, offline());
+    onlyWindowOnB();
+  });
+
+  it('show today’s dialog of the last one pressed when its read fails', async () => {
+    const settle = pressBoth();
+    await settle(1, offline());
+    await settle(0, several());
+    expect(screen.getAllByRole('dialog')).toHaveLength(1);
+    expect(screen.getByRole('dialog', { name: B.text })).toBeTruthy();
+  });
+
+  it('never replace an open window or dialog, so what is typed in it stays', async () => {
+    const note = () =>
+      screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Add a note (optional)' });
+    const typed = 'Tell people.';
+    const pressOther = () =>
+      act(async () => {
+        fireEvent.click(other());
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      });
+    page(A, B);
+    fireEvent.click(first());
+    await heading(A.text);
+    fireEvent.change(note(), { target: { value: typed } });
+    await pressOther();
+    act(() => openQuestionWindow(setOf(A, B, C), B.id));
+    expect(screen.getAllByRole('dialog')).toHaveLength(1);
+    expect(screen.getByRole('heading', { level: 3, name: A.text })).toBeTruthy();
+    expect(note().value).toBe(typed);
+    expect(other().getAttribute('aria-busy')).toBeNull();
+    press('Close');
+
+    // Closed, the next one starts fresh.
+    await pressOther();
+    await heading(B.text);
+    expect(note().value).toBe('');
+    press('Close');
+
+    // Also today's dialog, when only one question is open.
+    stored = [A];
+    fireEvent.click(first());
+    await screen.findByRole('dialog', { name: A.text });
+    fireEvent.change(note(), { target: { value: typed } });
+    stored = [A, B, C];
+    await pressOther();
+    expect(screen.getAllByRole('dialog')).toHaveLength(1);
+    expect(note().value).toBe(typed);
   });
 });
