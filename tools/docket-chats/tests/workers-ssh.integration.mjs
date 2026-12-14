@@ -236,14 +236,44 @@ test('SSH machine reports Node, git and ACP readiness, starts a worker at latest
     ).stdout.trim(),
     mainBefore,
   );
+  const requested = { ...dispatch, id: 'dp_ssh_requested', requested_by: 'producer' };
+  const inFolder = async (folder, ...args) =>
+    (await exec('docker', ['exec', host.name, 'git', '-C', folder, ...args])).stdout.trim();
+  const suffixBranch = 'prefix/' + workspace.branch_hint;
+  const sha = (await exec('git', ['-C', checkout, 'rev-parse', suffixBranch])).stdout.trim();
+  const prepareAt = (commit) =>
+    adapter.prepare({
+      dispatch: requested,
+      workspace: { ...workspace, branch_hint: undefined, commit },
+      machine,
+    });
+  await assert.rejects(prepareAt('a'.repeat(40)), {
+    message: `Commit aaaaaaaaaaaa isn't in ${workspace.repository}. Push it, then ask for this worker again.`,
+  });
+  // That try stopped between the clone and the checkout, as a killed one does. The next one goes on.
+  const reviewed = await prepareAt(sha);
+  assert.equal(await inFolder(reviewed, 'status', '--porcelain'), '');
+  assert.equal(reviewed, '/workspace/workers/dp_ssh_requested');
+  assert.equal(await inFolder(reviewed, 'rev-parse', 'HEAD'), sha);
+  assert.equal(await inFolder(reviewed, 'branch', '--show-current'), '');
+  const asks = [
+    { kind: 'read', path: `${cwd}/marker.txt` },
+    { kind: 'edit', path: `${cwd}/marker.txt` },
+    { kind: 'read', path: '/workspace/elsewhere' },
+  ];
   const agent = await adapter.start({
-    agentConfig: fakeAgent,
+    agentConfig: {
+      ...fakeAgent,
+      env: { ...fakeAgent.env, FAKE_ACP_PERMISSIONS: JSON.stringify(asks) },
+    },
     cwd,
     dispatch,
     workspace,
     machine,
     onUpdate: () => {},
-    permissionPolicy: () => true,
+    // The role's rule, as the runner gives it; this machine checks the paths.
+    permissionPolicy: ({ toolCall }, _cwd, { pathsChecked }) =>
+      pathsChecked && toolCall.kind !== 'edit',
   });
   const remoteAgent = JSON.parse(
     (
@@ -258,6 +288,15 @@ test('SSH machine reports Node, git and ACP readiness, starts a worker at latest
   assert.equal(Object.hasOwn(remoteAgent.env, 'CODEX_CONFIG'), false);
   const session = await agent.newSession({ cwd, mcpServers: [] });
   await agent.prompt({ sessionId: session.sessionId, prompt: [{ type: 'text', text: 'test' }] });
+  const answers = (await readFile(join(host.root, 'agent-events.jsonl'), 'utf8'))
+    .trim()
+    .split('\n')
+    .map(JSON.parse)
+    .filter((event) => event.event === 'permission');
+  assert.deepEqual(
+    answers.map(({ outcome }) => outcome.optionId),
+    ['allow', 'reject', 'reject'],
+  );
   assert.equal(agent.alive(), true);
   await exec('docker', ['pause', host.name]);
   try {

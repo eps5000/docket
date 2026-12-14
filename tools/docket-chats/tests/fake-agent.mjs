@@ -305,6 +305,15 @@ app.onRequest(methods.agent.session.prompt, async ({ params, client }) => {
     });
     record({ event: 'finished' });
   }
+  if (process.env.FAKE_ACP_STEPS_FILE) {
+    // Each prompt takes the next list of Docket calls: [[name, args], ...].
+    const [steps = [], ...rest] = JSON.parse(readFileSync(process.env.FAKE_ACP_STEPS_FILE, 'utf8'));
+    writeFileSync(process.env.FAKE_ACP_STEPS_FILE, JSON.stringify(rest));
+    for (const [name, args] of steps) {
+      await bridgeCall(name, args);
+      record({ event: 'tool', name });
+    }
+  }
   if (mode === 'limit') {
     const marker = process.env.FAKE_ACP_LIMIT_ONCE_FILE;
     if (!marker || !existsSync(marker)) {

@@ -182,7 +182,7 @@ export const TOOL_SUMMARIES: Record<ToolName, string> = {
   update_check: 'Check {check_id} {state} on {id}',
   declare_human_review: 'Human review on {id} · {count} total',
   update_human_review: 'Human review on {id} · {count} total',
-  add_note: 'Noted on {id} · {at}',
+  add_note: 'Noted on {id} · {at}{sent}',
   put_document: 'Stored {name} v{version_no} · {document_version_id} · {size} bytes',
   link_artifact: 'Linked {kind} {label} on {id}',
   report_commit: 'Recorded {sha} on {id}{pushed}{stale}',

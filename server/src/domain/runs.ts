@@ -47,7 +47,7 @@ import {
 } from './contracts.js';
 import { newId } from './ids.js';
 import { dispatchState, planDispatch } from './dispatcher.js';
-import { composeWorkerBrief } from './worker-briefs.js';
+import { requestedBrief } from './requested-workers.js';
 import {
   parkInfo,
   parseJson,
@@ -1869,58 +1869,13 @@ export function createRunsService(deps: ServiceDeps): RunsService {
             ...(input.head_sha ? { head_sha: input.head_sha } : {}),
           }
         : undefined;
-      const pr =
-        requested && input.dispatch === 'reviewer'
-          ? (w.db.sqlite
-              .prepare(
-                "SELECT url FROM artifacts WHERE item_id = ? AND kind = 'pr' AND state = 'open' ORDER BY created_at DESC, id DESC LIMIT 1",
-              )
-              .get(item.id) as { url: string } | undefined)
-          : undefined;
-      const implementer =
-        requested && input.dispatch === 'reviewer'
-          ? (w.db.sqlite
-              .prepare(
-                "SELECT id FROM dispatches WHERE item_id = ? AND role = 'implementer' AND state NOT IN ('ended','lost') ORDER BY created_at DESC, id DESC LIMIT 1",
-              )
-              .get(item.id) as { id: string } | undefined)
-          : undefined;
-      const planningEpic = item.type === 'Epic' ? item.id : item.epic_id;
-      const ticketsToShape =
-        requested && input.dispatch === 'planner'
-          ? item.type !== 'Epic'
-            ? [item.id]
-            : (
-                w.db.sqlite
-                  .prepare(
-                    "SELECT id FROM items WHERE epic_id = ? AND status IN ('inbox','planning') AND archived_at IS NULL ORDER BY created_at,id",
-                  )
-                  .all(item.id) as { id: string }[]
-              ).map((r) => r.id)
-          : [];
-      const planningDocuments =
-        requested && input.dispatch === 'planner'
-          ? (
-              w.db.sqlite
-                .prepare(
-                  "SELECT name FROM documents WHERE item_id = ? AND kind = 'planning' ORDER BY name",
-                )
-                .all(planningEpic ?? item.id) as { name: string }[]
-            ).map((r) => r.name)
-          : [];
+      const runId = newId('run', ms(w.now));
       const brief = requested
-        ? composeWorkerBrief({
-            role: input.dispatch!,
-            item: { id: item.id, title: item.title, type: item.type },
-            workspace: workerWorkspace!,
-            agent_label: input.agent_label ?? `${item.id.toLowerCase()}-${input.dispatch}`,
-            ...(input.dispatch === 'reviewer'
-              ? { head_sha: input.head_sha!, pr: pr?.url, implementer_dispatch_id: implementer?.id }
-              : {}),
-            ...(input.dispatch === 'planner'
-              ? { tickets_to_shape: ticketsToShape, planning_documents: planningDocuments }
-              : {}),
-          } as Parameters<typeof composeWorkerBrief>[0])
+        ? requestedBrief(
+            w.db,
+            { item_id: item.id, role: input.dispatch!, run_id: runId },
+            workerWorkspace!,
+          )
         : undefined;
       const recovery = recoveryColumns(
         w,
@@ -1933,7 +1888,6 @@ export function createRunsService(deps: ServiceDeps): RunsService {
             }
           : input,
       );
-      const runId = newId('run', ms(w.now));
       const label = input.agent_label ?? null;
       const columns = recovery(runId);
       w.insert('runs', {
@@ -1973,7 +1927,7 @@ export function createRunsService(deps: ServiceDeps): RunsService {
           agent: requested.agent,
           model: null,
           state: 'queued',
-          reason: "Waiting: this runner can't start requested workers yet",
+          reason: requested.reason,
           brief_document_version_id: columns.brief_document_version_id,
           requested_by: 'producer',
           restarts: 0,
