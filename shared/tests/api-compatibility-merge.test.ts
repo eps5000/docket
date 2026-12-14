@@ -28,9 +28,14 @@ function fixture() {
   git(repo, 'config', 'user.name', 'Compatibility Test');
   git(repo, 'config', 'user.email', 'compatibility@example.invalid');
   git(repo, 'config', 'core.autocrlf', 'false');
-  write(repo, 'shared/src/api/index.ts', "export * from './a.js';\nexport * from './b.js';\n");
+  write(
+    repo,
+    'shared/src/api/index.ts',
+    "export * from './a.js';\nexport * from './b.js';\nexport * from './c.js';\n",
+  );
   write(repo, 'shared/src/api/a.ts', 'export const a = 0;\n');
   write(repo, 'shared/src/api/b.ts', 'export const b = 0;\n');
+  write(repo, 'shared/src/api/c.ts', 'export const c = 0;\n');
   write(repo, 'shared/src/api/compatibility.ts', '// immutable ledger loader\n');
   write(repo, 'shared/src/api/compatibility/history.json', '[{"version":1,"digest":"baseline"}]\n');
   git(repo, 'add', '.');
@@ -585,7 +590,7 @@ it('accepts separate ticket files for concurrent changes to the same source in b
   }
 }, 15_000);
 
-it('selects merge base for PRs, first parent for main pushes and queue batches', () => {
+it('selects merge base for PRs and queue batches, first parent for main pushes', () => {
   const { repo, base } = fixture();
   git(repo, 'branch', 'main', base);
   git(repo, 'remote', 'add', 'origin', repo);
@@ -609,6 +614,113 @@ it('selects merge base for PRs, first parent for main pushes and queue batches',
   git(repo, 'merge', '--no-ff', '-qm', 'queue batch', 'topic');
   expect(compatibilityBase(repo, 'pull_request', 'main', 'mergify/merge-queue/test')).toBe(main);
   expect(compatibilityBase(repo, 'push', 'main')).toBe(main);
+}, 15_000);
+
+it.each([2, 3])(
+  'checks the first unclassified PR in a stacked %i-PR queue batch',
+  (size) => {
+    const { repo, base } = fixture();
+    git(repo, 'branch', 'main', base);
+    git(repo, 'remote', 'add', 'origin', repo);
+    git(repo, 'fetch', '-q', 'origin', 'main:refs/remotes/origin/main');
+    const sources = ['a', 'b', 'c'].slice(0, size);
+    for (const [index, source] of sources.entries()) {
+      git(repo, 'checkout', '-qb', `pr-${index}`, base);
+      write(repo, `shared/src/api/${source}.ts`, `export const ${source} = 1;\n`);
+      if (index > 0)
+        write(
+          repo,
+          `shared/src/api/compatibility/dkt-${index}.json`,
+          JSON.stringify({
+            version: 1,
+            compatible_reason: 'additive',
+            sources: [`api/${source}.ts`],
+          }),
+        );
+      git(repo, 'add', '.');
+      git(repo, 'commit', '-qm', `PR ${index}`);
+    }
+    git(repo, 'checkout', '-qb', `mergify/merge-queue/${size}`, base);
+    for (let index = 0; index < size; index++)
+      git(repo, 'merge', '--no-ff', '-qm', `stack PR ${index}`, `pr-${index}`);
+    expect(git(repo, 'rev-parse', 'HEAD^1')).not.toBe(base);
+    const reviewedBase = compatibilityBase(
+      repo,
+      'pull_request',
+      'main',
+      `mergify/merge-queue/${size}`,
+    );
+    expect(reviewedBase).toBe(base);
+    expect(verifyCompatibilityChanges(repo, reviewedBase)).toContain(missingEntry('api/a.ts'));
+  },
+  15_000,
+);
+
+it.each([2, 3])(
+  'rejects incompatible versions in a stacked %i-PR queue batch',
+  (size) => {
+    const { repo, base } = fixture();
+    git(repo, 'branch', 'main', base);
+    git(repo, 'remote', 'add', 'origin', repo);
+    git(repo, 'fetch', '-q', 'origin', 'main:refs/remotes/origin/main');
+    const sources = ['a', 'b', 'c'].slice(0, size);
+    for (const [index, source] of sources.entries()) {
+      git(repo, 'checkout', '-qb', `version-pr-${index}`, base);
+      write(repo, `shared/src/api/${source}.ts`, `export const ${source} = 1;\n`);
+      write(
+        repo,
+        `shared/src/api/compatibility/dkt-${index}.json`,
+        JSON.stringify({
+          version: index === 0 ? 1 : 2,
+          compatible_reason: 'additive',
+          sources: [`api/${source}.ts`],
+        }),
+      );
+      git(repo, 'add', '.');
+      git(repo, 'commit', '-qm', `version PR ${index}`);
+    }
+    git(repo, 'checkout', '-qb', `mergify/merge-queue/versions-${size}`, base);
+    for (let index = 0; index < size; index++)
+      git(repo, 'merge', '--no-ff', '-qm', `stack version PR ${index}`, `version-pr-${index}`);
+    const reviewedBase = compatibilityBase(
+      repo,
+      'pull_request',
+      'main',
+      `mergify/merge-queue/versions-${size}`,
+    );
+    expect(reviewedBase).toBe(base);
+    expect(verifyCompatibilityChanges(repo, reviewedBase)).toContain(
+      'New compatibility entries disagree on version',
+    );
+  },
+  15_000,
+);
+
+it('classifies both paths when a reachable API source is renamed', () => {
+  const { repo, base } = fixture();
+  git(repo, 'checkout', '-qb', 'rename', base);
+  git(repo, 'mv', 'shared/src/api/a.ts', 'shared/src/api/renamed.ts');
+  write(
+    repo,
+    'shared/src/api/index.ts',
+    "export * from './renamed.js';\nexport * from './b.js';\nexport * from './c.js';\n",
+  );
+  const entry = 'shared/src/api/compatibility/dkt-777.json';
+  const sources = ['api/index.ts', 'api/a.ts', 'api/renamed.ts'];
+  write(repo, entry, JSON.stringify({ version: 1, compatible_reason: 'same export', sources }));
+  git(repo, 'add', '.');
+  git(repo, 'commit', '-qm', 'rename API source');
+  expect(verifyCompatibilityChanges(repo, base)).toEqual([]);
+  write(
+    repo,
+    entry,
+    JSON.stringify({
+      version: 1,
+      compatible_reason: 'same export',
+      sources: sources.filter((source) => source !== 'api/a.ts'),
+    }),
+  );
+  expect(verifyCompatibilityChanges(repo, base)).toContain(missingEntry('api/a.ts'));
 }, 15_000);
 
 it('refuses a PR base when its target was not fetched', () => {
