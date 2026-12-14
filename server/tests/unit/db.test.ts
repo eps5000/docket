@@ -41,7 +41,7 @@ describe('database client', () => {
   });
 
   it('applies every migration, and migrating again is a no-op', () => {
-    expect(expectedMigrationCount()).toBe(76); // DKT-542 reply agent after DKT-463 append-only parts
+    expect(expectedMigrationCount()).toBe(77); // DKT-582 producer event lookup after DKT-542 reply agent
     expect(migrationStatus(t.db)).toEqual({
       current: true,
       applied: expectedMigrationCount(),
@@ -60,6 +60,7 @@ describe('database client', () => {
       const journal = JSON.parse(readFileSync(join(source, 'meta', '_journal.json'), 'utf8')) as {
         entries: { tag: string }[];
       };
+      journal.entries.pop(); // DKT-582 producer event lookup
       journal.entries.pop(); // DKT-542 reply agent
       journal.entries.pop(); // DKT-463 append-only parts
       for (const { tag } of journal.entries)
@@ -95,6 +96,7 @@ describe('database client', () => {
       const journal = JSON.parse(readFileSync(join(source, 'meta', '_journal.json'), 'utf8')) as {
         entries: { tag: string }[];
       };
+      journal.entries.pop(); // DKT-582 producer event lookup
       journal.entries.pop(); // DKT-542 reply agent
       journal.entries.pop(); // DKT-463 append-only parts
       journal.entries.pop(); // DKT-432 chat settings
@@ -170,12 +172,13 @@ describe('database client', () => {
     run('ALTER TABLE chat_turns DROP COLUMN agent_session_id');
     run('ALTER TABLE chat_turns DROP COLUMN reply_agent');
     run('ALTER TABLE shared_parts DROP COLUMN append_only');
+    run('DROP INDEX events_producer_last_seen');
     expect(
       run(
-        'DELETE FROM __drizzle_migrations WHERE created_at IN (SELECT created_at FROM __drizzle_migrations ORDER BY created_at DESC LIMIT 7)',
+        'DELETE FROM __drizzle_migrations WHERE created_at IN (SELECT created_at FROM __drizzle_migrations ORDER BY created_at DESC LIMIT 8)',
       ).changes,
-    ).toBe(7);
-    expect(migrationStatus(t.db).applied).toBe(expectedMigrationCount() - 7);
+    ).toBe(8);
+    expect(migrationStatus(t.db).applied).toBe(expectedMigrationCount() - 8);
     migrateDb(t.db);
     expect(migrationStatus(t.db).applied).toBe(expectedMigrationCount());
     expect(
