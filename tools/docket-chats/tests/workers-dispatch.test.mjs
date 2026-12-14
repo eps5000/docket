@@ -769,7 +769,11 @@ test('queued message turn never holds the shared heartbeat or its lease', async 
       ]),
       'heartbeat returned',
     );
+    await new Promise((done) => setTimeout(done, 100));
     await h.loop.heartbeat();
+    await new Promise((done) => setTimeout(done, 100));
+    // The agent has the message, but its turn isn't over, so Docket doesn't count it yet.
+    assert.equal(h.calls.filter((call) => call.url.includes('?ack=')).length, 0);
     assert.equal(h.messages[0].state, 'queued');
   } finally {
     await writeFile(h.turnGate, 'go');
