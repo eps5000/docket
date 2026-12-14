@@ -1085,6 +1085,19 @@ const STUCK: Record<string, string> = {
   'Restarted twice; waits for its producer': 'Restarted twice',
   'Producer review: lost worker has no verified workspace': 'The lost worker left no known branch',
 };
+/** Stored reasons that say only what the state says: anything else is a failure, behind Details. */
+const ROUTINE = new Set([
+  'Ready, free slot',
+  'Runner not connected',
+  'Run parked',
+  'Agent started',
+  'Preparing box',
+  'Worker resumed activity',
+  'Turn ended again without finish or park',
+  'No output or Docket write for 30 minutes',
+  'Wake retry pending',
+  'Stopped by owner',
+]);
 /** A ticket's workers that may hold an undelivered message: two restarts and their failed starts. */
 const RECENT_WORKERS = 6;
 
@@ -1307,8 +1320,18 @@ export function readWorkers(db: Db, config: Config, now: string, project?: strin
       return reason ? [[reason, { reason, failure: box.message ?? undefined }] as const] : [];
     }),
   );
-  /** What a queued dispatch waits for now, in the order in which the runner's queue checks. */
+  /** A failed start or wake that the dispatch stored: the page shows it only behind Details. */
+  const storedFailure = (d: Dispatch) => {
+    const reason = d.reason.replace(/^Takeover on [^:]+: /, '');
+    return ROUTINE.has(reason) ? undefined : reason;
+  };
   const queueReason = (d: Dispatch): Reason => {
+    const wait = queueWait(d);
+    const failure = d.box_failures ? storedFailure(d) : undefined;
+    return failure && !wait.failure ? { ...wait, failure } : wait;
+  };
+  /** What a queued dispatch waits for now, in the order in which the runner's queue checks. */
+  const queueWait = (d: Dispatch): Reason => {
     if (orcaProjects.has(d.project_key)) return { reason: 'Orca starts workers for this project' };
     const cap = d.machine_id ? cloudCapReason(db, now, d.machine_id, d.id, state.cloud) : null;
     const limit = holdOf(d) ?? cap;
@@ -1322,7 +1345,8 @@ export function readWorkers(db: Db, config: Config, now: string, project?: strin
   };
   const reasonOf = (d: Dispatch): Partial<Reason> => {
     if (d.state === 'queued') return queueReason(d);
-    if (d.state === 'parked') return d.parked_on ? { reason: `On ${d.parked_on}` } : {};
+    if (d.state === 'parked')
+      return { ...(d.parked_on && { reason: `On ${d.parked_on}` }), failure: storedFailure(d) };
     const reason = d.end_reason ?? d.reason;
     return ['ended', 'lost'].includes(d.state) ? { reason, failure: reason } : { reason: d.reason };
   };
