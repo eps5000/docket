@@ -375,6 +375,25 @@ test('a plain child of another checkout cannot stand in for its own repository r
   );
 });
 
+test('a plain chat folder inside a checkout cannot move the parent HEAD', async (t) => {
+  const h = await harness(t);
+  const chats = join(h.docketRepo.checkout, 'nested-chats');
+  await mkdir(join(chats, 'GF-advisor'), { recursive: true });
+  const parentHead = (await git(h.docketRepo.checkout, 'rev-parse', 'HEAD')).stdout.trim();
+  const ensure = createWorktree({ repository: h.docketRepo.checkout, chatsFolder: chats });
+  await assert.rejects(
+    ensure({
+      project_key: 'GF',
+      project_name: 'Gameflow',
+      scope: 'advisor',
+      repository: h.gameRepo.bare,
+      main_branch: 'main',
+    }),
+    /Git root could not be verified/,
+  );
+  assert.equal((await git(h.docketRepo.checkout, 'rev-parse', 'HEAD')).stdout.trim(), parentHead);
+});
+
 test('a damaged chat Git origin fails closed and stays in place for recovery', async (t) => {
   const h = await harness(t);
   const chats = join(h.home, 'damaged-chats');
