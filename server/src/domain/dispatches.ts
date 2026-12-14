@@ -26,8 +26,37 @@ const LEASE_MS = 10 * 60_000;
 /** A bound worker loss may be stored either as lost or as a lease-expired end. */
 export const workerLossSql = (dispatchAlias: string, runAlias: string) =>
   `(${dispatchAlias}.state = 'lost' OR (${dispatchAlias}.state = 'ended' AND ${runAlias}.end_reason = 'lease_expired'))`;
-/** A message to a ticket's worker goes to the one that builds it, not to its reviewer. */
-const IMPLEMENTER_FIRST = "d.requested_by = 'producer', d.created_at DESC, d.id DESC";
+/** Since when a worker waits for the coordinator and has no answer yet, or NULL. */
+const WAITING_SINCE = `(SELECT waiting.parked_at FROM runs waiting
+  WHERE waiting.id = d.run_id AND waiting.state = 'parked'
+    AND json_extract(waiting.waiting_on, '$.orchestrator') = 1
+    AND NOT EXISTS (SELECT 1 FROM worker_messages answer WHERE answer.dispatch_id = d.id
+      AND answer."from" <> 'docket' AND answer.created_at >= waiting.parked_at))`;
+/**
+ * Who gets a message to "the worker" of a ticket: the one that has waited longest for an answer;
+ * if none waits, the one that builds the ticket, not its reviewer.
+ */
+function messageTarget(
+  w: WriteContext,
+  itemId: string,
+  dispatchId: string | null = null,
+): Dispatch {
+  const target = w.db.sqlite
+    .prepare(
+      `SELECT d.*, ${claimedRunSql('d')} AS claimed_run_id, ${WAITING_SINCE} AS since
+       FROM dispatches d
+       WHERE d.item_id = ? AND (d.id = ? OR (? IS NULL AND d.role <> 'producer'))
+         AND d.state NOT IN ('queued','ending','ended','lost') AND d.end_outcome IS NULL
+       ORDER BY since IS NULL, since, d.requested_by = 'producer', d.created_at DESC, d.id DESC
+       LIMIT 1`,
+    )
+    .get(itemId, dispatchId, dispatchId) as Dispatch | undefined;
+  if (!target)
+    throw new ToolError('conflict', 'This ticket has no open worker dispatch to message.');
+  if (!target.claimed_run_id)
+    throw new ToolError('conflict', 'This worker dispatch has no claimed run yet.');
+  return target;
+}
 const IDLE_PROMPT = 'Your turn ended. Finish the run, park it with what you wait for, or continue.';
 type Dispatch = {
   id: string;
@@ -227,20 +256,23 @@ function workspace(r: ReadContext, row: Dispatch) {
 }
 
 export const dispatchesService = {
-  assertProducerMessage(w: WriteContext, itemId: string) {
-    const target = w.db.sqlite
+  /** A dispatch's worker by role and label. */
+  workerName(w: WriteContext, id: string): string {
+    return w.db.sqlite
       .prepare(
-        `SELECT ${claimedRunSql('d')} AS claimed_run_id FROM dispatches d WHERE d.item_id = ?
-         AND d.state NOT IN ('queued','ending','ended','lost') AND d.end_outcome IS NULL
-         ORDER BY ${IMPLEMENTER_FIRST} LIMIT 1`,
+        `SELECT d.role || ' ' || COALESCE(r.label, r.id) FROM dispatches d
+         JOIN runs r ON r.id = d.run_id WHERE d.id = ?`,
       )
-      .get(itemId) as Pick<Dispatch, 'claimed_run_id'> | undefined;
-    if (!target)
-      throw new ToolError('conflict', 'This ticket has no open worker dispatch to message.');
-    if (!target.claimed_run_id)
-      throw new ToolError('conflict', 'This worker dispatch has no claimed run yet.');
-    const item = w.db.sqlite.prepare('SELECT epic_id FROM items WHERE id = ?').get(itemId) as
-      { epic_id: string | null } | undefined;
+      .pluck()
+      .get(id) as string;
+  },
+  assertProducerMessage(w: WriteContext, itemId: string) {
+    messageTarget(w, itemId);
+    // A worker can also be asked for on the epic itself.
+    const epicId = w.db.sqlite
+      .prepare("SELECT CASE WHEN type = 'Epic' THEN id ELSE epic_id END FROM items WHERE id = ?")
+      .pluck()
+      .get(itemId) as string | null;
     const lead = w.actor.run_id
       ? (w.db.sqlite
           .prepare('SELECT item_id,session_id,is_lead,state FROM runs WHERE id = ?')
@@ -249,9 +281,9 @@ export const dispatchesService = {
           | undefined)
       : undefined;
     if (
-      !item?.epic_id ||
+      !epicId ||
       !lead ||
-      lead.item_id !== item.epic_id ||
+      lead.item_id !== epicId ||
       lead.session_id !== w.actor.session_id ||
       lead.is_lead !== 1 ||
       !['open', 'needs_input', 'parked'].includes(lead.state)
@@ -278,17 +310,7 @@ export const dispatchesService = {
     dispatchId?: string,
     expectedVersion?: number,
   ) {
-    const target = w.db.sqlite
-      .prepare(
-        `SELECT d.*, ${claimedRunSql('d')} AS claimed_run_id FROM dispatches d WHERE d.item_id = ? AND (? IS NULL OR d.id = ?)
-         AND d.state NOT IN ('queued','ending','ended','lost')
-         AND d.end_outcome IS NULL ORDER BY ${IMPLEMENTER_FIRST} LIMIT 1`,
-      )
-      .get(itemId, dispatchId ?? null, dispatchId ?? null) as Dispatch | undefined;
-    if (!target)
-      throw new ToolError('conflict', 'This ticket has no open worker dispatch to message.');
-    if (!target.claimed_run_id)
-      throw new ToolError('conflict', 'This worker dispatch has no claimed run yet.');
+    const target = messageTarget(w, itemId, dispatchId);
     if (expectedVersion !== undefined && target.version !== expectedVersion)
       throw new ToolError('conflict', 'This worker changed since you read it. Read it and retry.');
     if (from === 'producer') this.assertProducerMessage(w, itemId);

@@ -5,7 +5,7 @@ import { resolve } from 'node:path';
 import { hostCapabilityPath } from '../docket.mjs';
 import { bridgeServerForAgent } from '../bridge.mjs';
 import { RepositoryError } from '../worktree.mjs';
-import { allowsPermission, readOnlyMode } from '../permissions.mjs';
+import { allowsKind, readOnlyMode } from '../permissions.mjs';
 import { createMachines, workerPermission } from './machines.mjs';
 import { createWorkerState } from './state.mjs';
 
@@ -78,7 +78,6 @@ export function createDispatchLoop(options) {
       workspace: entry.workspace,
       runId: entry.runId,
       bound: Boolean(entry.bound),
-      cwd: entry.cwd || null,
       ended: Boolean(entry.ended),
       mcpSessionId: entry.mcpSessionId || null,
       status: entry.status,
@@ -378,19 +377,22 @@ export function createDispatchLoop(options) {
       throw error;
     }
   }
-  /** The end is recorded. A requested worker's clean folder goes, outside the shared heartbeat. */
+  /**
+   * The end is recorded. A requested worker's clean folder goes, outside the shared heartbeat. It is
+   * named after the dispatch, so it is found also when the runner stopped while it was made.
+   */
   function settle(entry) {
     active.delete(entry.id);
     if (cleaning.has(entry.id)) return;
-    if (!requested(entry) || !entry.cwd) return state.delete(entry.id);
+    // Without a machine its claim was never answered, so there is no folder yet.
+    if (!requested(entry) || !entry.machine) return state.delete(entry.id);
     entry.ended = true;
     persist(entry);
-    const { dispatch, workspace, machine, cwd } = entry;
-    const task = (async () =>
-      machines[machine.kind].cleanup?.({ dispatch, workspace, machine, cwd }))()
+    const { dispatch, workspace, machine } = entry;
+    const task = (async () => machines[machine.kind].cleanup?.({ dispatch, workspace, machine }))()
       .catch(() => 'kept')
       .then((result) => {
-        if (result !== 'removed') log(`worker folder kept: ${entry.id}`);
+        if (!['removed', 'none'].includes(result)) log(`worker folder kept: ${entry.id}`);
         state.delete(entry.id);
       })
       .finally(() => cleaning.delete(entry.id));
@@ -496,10 +498,9 @@ export function createDispatchLoop(options) {
       dispatch: entry.dispatch,
       workspace: entry.workspace,
       onUpdate: (id, update) => observe(entry, id, update),
-      permissionPolicy: (params, rootPath) =>
-        entry.readMode
-          ? allowsPermission('read', params, rootPath)
-          : workerPermission(params, rootPath, cwd, { readOnly }),
+      permissionPolicy: (params, rootPath, { pathsChecked = false } = {}) =>
+        allowsKind(entry.readMode ? 'read' : readOnly ? 'check' : 'full', params) &&
+        (pathsChecked || workerPermission(params, rootPath, cwd)),
     });
     entry.agent = agent;
     if (await cancelStoppedStart()) return;
@@ -726,7 +727,7 @@ export function createDispatchLoop(options) {
           continue;
         }
         try {
-          if (saved.pendingEnd) {
+          if (saved.ended || saved.pendingEnd) {
             if (!saved.ended) await endRequest(saved);
             settle(saved);
             continue;
@@ -736,7 +737,7 @@ export function createDispatchLoop(options) {
             claim = await claimDispatch(saved.id);
           } catch (error) {
             if (error.code !== 'conflict') throw error;
-            state.delete(saved.id);
+            settle(saved);
             log('worker replay claim settled');
             continue;
           }

@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { dirname, join, posix, win32 } from 'node:path';
 import { once } from 'node:events';
 import { startAgent } from '../acp-client.mjs';
-import { execGit } from '../worktree.mjs';
+import { execGit, missingCommit } from '../worktree.mjs';
 import { createGateway } from './gateway.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -300,6 +300,7 @@ export function createSshAdapter(config) {
         const execGit=${execGit.toString()};
         const git=(args)=>execGit(payload.workDir,args,payload.gitTimeoutMs);
         const accessGit=async(args)=>{try{return await git(args)}catch(error){process.stdout.write('git_access');throw error}};
+        const commitGit=async(args)=>{try{return await git(args)}catch(error){if(error.message!=='Git command timed out')process.stdout.write('commit_missing');throw error}};
         const branchGit=async(args)=>{try{return await git(args)}catch(error){if(/already used by worktree|already checked out at/i.test(error.gitStderr||''))process.stdout.write('branch_open');throw error}};
         fs.mkdirSync(payload.workDir,{recursive:true,mode:0o700});
         const fresh=!fs.existsSync(payload.cwd+'/.git');
@@ -308,8 +309,9 @@ export function createSshAdapter(config) {
         if(origin!==payload.repository)throw Error('repository mismatch');
         await accessGit(['-C',payload.cwd,'fetch','origin',payload.base]);
         if(payload.requested){
-          if(fresh){
-            if(payload.commit)await accessGit(['-C',payload.cwd,'fetch','origin',payload.commit]);
+          // The last step of the checkout writes the index, so without it there is still no code here.
+          if(!fs.existsSync(payload.cwd+'/.git/index')){
+            if(payload.commit)await commitGit(['-C',payload.cwd,'fetch','origin',payload.commit]);
             await git(['-C',payload.cwd,'checkout','--detach',payload.commit||'origin/'+payload.base]);
           }
           process.stdout.write(payload.cwd);
@@ -349,9 +351,11 @@ export function createSshAdapter(config) {
         const reason =
           error.remoteOutput === 'git_access'
             ? `SSH worker could not get ${repository}. Check Git access on that machine and its repository setting.`
-            : error.remoteOutput === 'branch_open'
-              ? `SSH worker branch ${branch} in ${repository} is already open in another folder. Resolve that Git worktree before retrying.`
-              : `SSH worker branch ${branch} in ${repository} could not be prepared. Check its Git worktree before retrying.`;
+            : error.remoteOutput === 'commit_missing'
+              ? missingCommit(commit, repository)
+              : error.remoteOutput === 'branch_open'
+                ? `SSH worker branch ${branch} in ${repository} is already open in another folder. Resolve that Git worktree before retrying.`
+                : `SSH worker branch ${branch} in ${repository} could not be prepared. Check its Git worktree before retrying.`;
         throw Object.assign(new Error(reason), { startReason: reason });
       });
       await installFiles(config, machine, dispatch, {
@@ -594,7 +598,7 @@ export function createSshAdapter(config) {
         throw error;
       }
     },
-    async start({ agentConfig, cwd, dispatch, machine, onUpdate }) {
+    async start({ agentConfig, cwd, dispatch, machine, onUpdate, permissionPolicy = () => false }) {
       const folder = privateDir(machine, dispatch);
       if (!agentConfig?.command || !Array.isArray(agentConfig.args || []))
         throw new Error('Invalid SSH ACP command');
@@ -620,7 +624,9 @@ export function createSshAdapter(config) {
         },
         config.home || process.cwd(),
         onUpdate,
-        (params) => checkPermission(config, machine, cwd, params),
+        (params) =>
+          permissionPolicy(params, cwd, { pathsChecked: true }) &&
+          checkPermission(config, machine, cwd, params),
         {
           prepareVariant: agentConfig.config_env_json
             ? async (variant) => {

@@ -90,6 +90,8 @@ export class RepositoryError extends Error {}
 /** Git refuses a checkout that was killed midway until it is forced twice: it is still locked. */
 const removeHint = (path) =>
   `run git worktree remove -f -f "${path}" in the project's own clone. That deletes any files in that folder.`;
+export const missingCommit = (commit, repository) =>
+  `Commit ${commit.slice(0, 12)} isn't in ${repository}. Push it, then ask for this worker again.`;
 
 export function repositoryIdentity(value) {
   if (typeof value !== 'string' || !value || /[\r\n\0]/.test(value)) return null;
@@ -464,6 +466,7 @@ export function createWorktree({
         const lastFetch = fetched.get(fetchKey);
         if (
           !lastFetch ||
+          turn.folder || // It must start at the latest main, or it checks old code.
           (!hadTarget && !lastFetch.ok) ||
           now() - lastFetch.at >= fetchIntervalMs
         ) {
@@ -492,14 +495,30 @@ export function createWorktree({
             );
           warning = true;
         }
+        if (!hadTarget && turn.commit) {
+          const { commit } = turn;
+          const kept = `refs/docket/origin/${commit}`;
+          const here = await command(clone, 'cat-file', '-e', `${commit}^{commit}`).then(
+            () => true,
+            () => false,
+          );
+          // Git doesn't ask origin for a commit that is already here, so that one has to be on a
+          // branch of origin. One that origin gave keeps a ref, for the next worker that needs it.
+          const refs = here ? '+refs/heads/*:refs/remotes/origin/*' : `${commit}:${kept}`;
+          try {
+            await longCommand(fetchTimeoutMs, clone, 'fetch', 'origin', refs);
+            const places = ['refs/remotes/origin', 'refs/docket/origin'];
+            const list = ['for-each-ref', '--count=1', '--contains', commit, ...places];
+            if (!(await command(clone, ...list))) throw new Error('not on origin');
+          } catch (error) {
+            if (error.message === 'Git command timed out') throw error;
+            throw new RepositoryError(missingCommit(commit, repoLabel));
+          }
+        }
         if (!hadTarget) {
           await writeFile(incompleteMarker(target), '');
           try {
             const start = turn.commit || `origin/${branch}`;
-            if (turn.commit)
-              await command(clone, 'cat-file', '-e', `${start}^{commit}`).catch(() =>
-                longCommand(fetchTimeoutMs, clone, 'fetch', 'origin', start),
-              );
             await longCommand(300_000, clone, 'worktree', 'add', '--detach', target, start);
             const created = await inspectTarget(target, true);
             if (created.state !== 'valid') throw new Error('new worktree origin mismatch');

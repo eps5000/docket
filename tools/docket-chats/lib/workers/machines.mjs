@@ -1,4 +1,5 @@
-import { basename, isAbsolute, resolve } from 'node:path';
+import { existsSync } from 'node:fs';
+import { isAbsolute, resolve } from 'node:path';
 import { createWorktree, execGit, RepositoryError } from '../worktree.mjs';
 import { startAgent } from '../acp-client.mjs';
 import { allowsPermission } from '../permissions.mjs';
@@ -8,10 +9,9 @@ import { createSshAdapter } from './ssh.mjs';
 const safeBranch = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$/;
 const safeBase = /^origin\/[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$/;
 
-export function workerPermission(params, cwd, worktree, { readOnly = false } = {}) {
+export function workerPermission(params, cwd, worktree) {
   if (!isAbsolute(cwd) || resolve(cwd) !== resolve(worktree)) return false;
   const call = params?.toolCall;
-  if (readOnly && ['edit', 'delete', 'move'].includes(call?.kind)) return false;
   if (
     call?.kind === 'execute' &&
     call.rawInput?.cwd !== undefined &&
@@ -35,9 +35,10 @@ export function workerPermission(params, cwd, worktree, { readOnly = false } = {
  * A machine adapter has only prepare({dispatch,workspace,machine}) -> cwd,
  * openBridge({dispatch,machine,worktree,runHome}) ->
  *   {mcpServer,sessionId,call,close,ready?},
- * start({agentConfig,cwd,dispatch,workspace,machine,onUpdate,permissionPolicy}) -> ACP agent,
+ * start({agentConfig,cwd,dispatch,workspace,machine,onUpdate,permissionPolicy}) -> ACP agent;
+ *   a machine that checks the paths itself asks permissionPolicy(params,cwd,{pathsChecked:true}) too,
  * teardown({agent,bridge,dispatch,workspace,machine,cwd,reason}), and optionally
- * cleanup({dispatch,workspace,machine,cwd}) -> 'removed' | 'kept' for a requested worker's folder.
+ * cleanup({dispatch,workspace,machine}) -> 'removed' | 'kept' | 'none' for a requested worker's folder.
  * The dispatch loop owns Docket state and timing;
  * later SSH/box/credential adapters change placement without changing it.
  */
@@ -166,8 +167,10 @@ export function createMachines(config) {
         await agent?.close();
       },
       /** Never with force, and only the folder that prepare made for this very dispatch. */
-      async cleanup({ dispatch, workspace, cwd }) {
-        if (dispatch.requested_by !== 'producer' || basename(cwd) !== dispatch.id) return 'kept';
+      async cleanup({ dispatch, workspace }) {
+        if (dispatch.requested_by !== 'producer') return 'kept';
+        const cwd = resolve(config.workersFolder, dispatch.id);
+        if (!existsSync(cwd)) return 'none';
         const known = ['--not', '--remotes', ...(workspace.commit ? [workspace.commit] : [])];
         if (
           (await git(cwd, 'status', '--porcelain')) ||

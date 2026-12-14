@@ -278,7 +278,9 @@ export function createEvidenceService(deps: ServiceDeps): EvidenceService {
           .get(item.id, key) as StoredEvent | undefined;
         if (existing) return eventRow(existing);
       }
-      if (input.to === 'worker') dispatchesService.queueMessage(w, item.id, input.text, 'producer');
+      const sent =
+        input.to === 'worker' &&
+        dispatchesService.queueMessage(w, item.id, input.text, 'producer').dispatch_id;
       // DKT-60 FR-305: a readiness result, one row per ticket checked (readiness.ts).
       const readiness = readinessTargets(w, item, input);
       const scope = scopeTarget(w, item, input);
@@ -366,6 +368,8 @@ export function createEvidenceService(deps: ServiceDeps): EvidenceService {
       const row = w.db.sqlite
         .prepare(`SELECT ${EVENT_COLUMNS} FROM ${EVENT_FROM} WHERE e.seq = ?`)
         .get(seq) as StoredEvent;
+      // The producer wrote to "the worker"; the answer says which one that was.
+      if (sent) row.summary = `sent to ${dispatchesService.workerName(w, sent)}`;
       return eventRow(row);
     },
 
