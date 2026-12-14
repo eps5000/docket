@@ -401,7 +401,7 @@ test.describe('Agent files (US13)', () => {
     await expect(toast(page, /Saved the Workflow notes of Recipe App \(v1\)\./)).toBeVisible();
     await expect(wf.locator('[data-markdown] li')).toHaveCount(3);
     await expect(wf.locator('[data-workflow-rules]')).toHaveText(
-      'Rules: Workflow notes v1, no Switches block: Docket defaults · Ready by producer · solo off · epic run cap 4 · production updates agents',
+      'Rules: Workflow notes v1, no Switches block: Docket defaults · Ready by producer · solo off · epic run cap 4 · production updates owner',
     );
     // Let the toast finish fading in: mid-animation, its colours fail contrast.
     await page
