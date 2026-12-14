@@ -70,16 +70,15 @@ function main(reportPath) {
   try {
     for (const [index, file] of files.entries()) {
       const output = join(directory, `${index}.json`);
-      const args = ['exec', 'playwright', 'test', '--reporter=list,json', '--retries=0'];
-      if (process.env.PLAYWRIGHT_CONFIRM_CONFIG) {
-        args.push(`--config=${process.env.PLAYWRIGHT_CONFIRM_CONFIG}`);
-      }
-      args.push(file);
-      const run = spawnSync('pnpm', args, {
-        cwd: dirname(resolve(reportPath)),
-        env: { ...process.env, PLAYWRIGHT_JSON_OUTPUT_NAME: output },
-        stdio: 'inherit',
-      });
+      const run = spawnSync(
+        'pnpm',
+        ['exec', 'playwright', 'test', '--reporter=list,json', '--retries=0', file],
+        {
+          cwd: dirname(resolve(reportPath)),
+          env: { ...process.env, PLAYWRIGHT_JSON_OUTPUT_NAME: output },
+          stdio: 'inherit',
+        },
+      );
       if (run.error) throw run.error;
       if (run.status !== 0) failedFiles.push(file);
       try {
