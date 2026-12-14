@@ -1,6 +1,6 @@
 /**
  * The simulated world for DKT-578's box decision search: one provider, one remote agent and one
- * Docket dispatch, driven only through newBoxRecord and decideBox (design v7.12, Interface).
+ * Docket dispatch, driven only through newBoxRecord and decideBox (design v7.13, Interface).
  *
  * Every rule is judged by what happened in this world. The search compares whole saved records to
  * tell one state from another, and reads one decision from them: whether the function has already
@@ -1354,7 +1354,10 @@ function events(decide, state, deliver) {
   if (w.listing && ends) deliver('the listing is right again', change({ listing: '' }), []);
   if (w.full && ends) deliver('the provider has room again', change({ full: false }), []);
   if (w.broken === 'Docket' && (lasted <= 1.5 || lasted >= DOWN)) {
-    const back = { broken: '', seenAt: w.dead ? state.now : w.seenAt };
+    // Nobody can keep the limit of 2 minutes while Docket is down, so it starts again. The 40
+    // minutes of a start go on from the first accepted report, as in Docket.
+    const again = w.dead && w.srv !== 'starting';
+    const back = { broken: '', seenAt: again ? state.now : w.seenAt };
     deliver('Docket answers again', change(back), [], true);
   }
   // A bound: park_run works again right after a refusal that starts the long pauses.
