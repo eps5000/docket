@@ -675,7 +675,12 @@ it('replaces an outdated open round in one producer submission without an owner 
   reconcile(epic);
   const page = await h.server.request(`/api/review/${epic}`);
   expect(page.status).toBe(200);
-  expect(((await page.json()) as { packet: { stale: boolean } }).packet.stale).toBe(true);
+  const stalePage = (await page.json()) as {
+    packet: { stale: boolean };
+    queue: { item_id: string }[];
+  };
+  expect(stalePage.packet.stale).toBe(true);
+  expect(stalePage.queue.some((entry) => entry.item_id === epic)).toBe(false);
   expect(state(epic).next_owner).toBe('producer');
   expect(state(epic).next_action).toMatch(/replace.*round 1/i);
   const needs = await h.server.request('/api/needs-you?scope=all');
