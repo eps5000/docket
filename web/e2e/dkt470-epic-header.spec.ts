@@ -447,8 +447,8 @@ test('a two-line question, document links and a waiting epic fit the header in b
   });
   expect(asked.isError, asked.text).toBe(false);
   const records = [
-    { theme: 'light', title: 'Northern launch', target: 'STR-19' },
-    { theme: 'dark', title: 'Eastern launch', target: 'STR-28' },
+    { theme: 'light', title: 'Choose the evening archive label and marker colors for every dock in the harbor', target: 'STR-19' },
+    { theme: 'dark', title: 'Choose the morning harbor label and marker colors for every dock in the inlet', target: 'STR-28' },
   ] as const;
   let record: (typeof records)[number] = records[0];
   await page.route('**/api/items/STR-6*', async (route) => {
@@ -458,12 +458,14 @@ test('a two-line question, document links and a waiting epic fit the header in b
     body.documents = [
       { name: 'Launch spec', document_version_id: 'dv_launch_spec', role: 'spec' },
       { name: 'Launch plan', document_version_id: 'dv_launch_plan', role: 'plan' },
+      { name: 'Launch prototype', document_version_id: 'dv_launch_prototype', role: 'prototype' },
     ];
     body.headline = {
       state: 'planq',
       verdict: 'needs_you',
       verdict_word: 'Needs you',
-      text: `Can't start: ${record.target} needs your answer before the ${record.title.toLowerCase()} can begin.`,
+      text: 'Planning needs your answer.',
+      detail: `“Which marker should identify the evening archive when ${record.target} is closed, the ordinary label is too narrow, the color is unavailable, and the card must stay clear from the far end of the pier?”`,
       action: { label: 'Answer', href: '/items/STR-6', primary: true },
       owner_rows: [],
       counts: { later: 0, problems: 0, waiting_epics: 1 },
@@ -478,8 +480,8 @@ test('a two-line question, document links and a waiting epic fit the header in b
     await expect(header).toContainText(record.title);
     await expect(header.locator('.epic-headline-documents')).toContainText('Open first:');
     await expect(header.locator('.epic-headline-counts')).toContainText('1 epic waits for this');
-    const sentence = header.locator('.epic-headline-sentence');
-    const lines = await sentence.evaluate((element) => {
+    const detail = header.locator('.epic-headline-detail');
+    const lines = await detail.evaluate((element) => {
       const style = getComputedStyle(element);
       return element.getBoundingClientRect().height / Number.parseFloat(style.lineHeight);
     });
