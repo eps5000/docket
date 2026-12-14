@@ -350,7 +350,7 @@ type RetryHistory = {
 const FAILED_START_WAIT = 'Could not start three times; waits for its producer';
 const STALE_QUEUE_REASON = 'Ticket no longer Ready to start';
 const lostKey = (itemId: string, role: string) => `${itemId}\0${role}`;
-function lostDispatches(db: Db): Map<string, RetryHistory> {
+export function lostDispatches(db: Db): Map<string, RetryHistory> {
   const rows = db.sqlite
     .prepare(
       `WITH candidate_items AS MATERIALIZED (

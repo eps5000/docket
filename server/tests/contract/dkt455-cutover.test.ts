@@ -2,7 +2,14 @@ import { createHash } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { renderResult } from '@docket/shared';
 import { dispatchesService } from '../../src/domain/dispatches.js';
-import { dispatchState, readWorkers, runDispatcherPass } from '../../src/domain/dispatcher.js';
+import {
+  dispatchState,
+  lostDispatches,
+  planDispatch,
+  readWorkers,
+  runDispatcherPass,
+} from '../../src/domain/dispatcher.js';
+import { cloudMoney } from '../../src/domain/worker-cost.js';
 import { SYSTEM_ACTOR } from '../../src/domain/write.js';
 import { insertItem, insertProject } from '../helpers.js';
 import { createTestServer, type TestServer } from '../integration/harness.js';
@@ -69,7 +76,358 @@ function seedLost(restarts = 0) {
     .run(restarts, now(), now());
 }
 
+const historyCases = [
+  {
+    name: 'finished then lost keeps the newer branch',
+    steps: ['finished:A', 'lost:B'],
+    branch: 'B',
+    restarts: 1,
+    failed: 0,
+    wait: null,
+  },
+  {
+    name: 'lost then finished closes the older loss',
+    steps: ['lost:A', 'finished:B'],
+    branch: null,
+    restarts: 0,
+    failed: 0,
+    wait: null,
+  },
+  {
+    name: 'lost then unbound failed start keeps lineage',
+    steps: ['lost:A', 'failed_unbound'],
+    branch: 'A',
+    restarts: 1,
+    failed: 1,
+    wait: null,
+  },
+  {
+    name: 'lost then orphaned claimed run keeps lineage',
+    steps: ['lost:A', 'failed_orphan'],
+    branch: 'A',
+    restarts: 1,
+    failed: 1,
+    wait: null,
+  },
+  {
+    name: 'lost then bound failed start keeps lineage',
+    steps: ['lost:A', 'failed_bound:B'],
+    branch: 'A',
+    restarts: 1,
+    failed: 1,
+    wait: null,
+  },
+  {
+    name: 'lost then unbound lost start is a failure',
+    steps: ['lost:A', 'lost_unbound'],
+    branch: 'A',
+    restarts: 1,
+    failed: 1,
+    wait: null,
+  },
+  {
+    name: 'unbound lost start then loss resets failed streak',
+    steps: ['lost_unbound', 'lost:A'],
+    branch: 'A',
+    restarts: 1,
+    failed: 0,
+    wait: null,
+  },
+  {
+    name: 'lost then stopped start keeps lineage',
+    steps: ['lost:A', 'stopped'],
+    branch: 'A',
+    restarts: 1,
+    failed: 0,
+    wait: null,
+  },
+  {
+    name: 'lost then stale queue keeps lineage',
+    steps: ['lost:A', 'stale'],
+    branch: 'A',
+    restarts: 1,
+    failed: 0,
+    wait: null,
+  },
+  {
+    name: 'failed start then stale queue keeps failed count',
+    steps: ['failed_unbound', 'stale'],
+    branch: null,
+    restarts: 0,
+    failed: 1,
+    wait: null,
+  },
+  {
+    name: 'failed start then stop keeps failed count',
+    steps: ['failed_unbound', 'stopped'],
+    branch: null,
+    restarts: 0,
+    failed: 1,
+    wait: null,
+  },
+  {
+    name: 'stale queue then failed start counts once',
+    steps: ['stale', 'failed_unbound'],
+    branch: null,
+    restarts: 0,
+    failed: 1,
+    wait: null,
+  },
+  {
+    name: 'lease expiry then failed takeover keeps branch',
+    steps: ['lease:A', 'failed_unbound'],
+    branch: 'A',
+    restarts: 1,
+    failed: 1,
+    wait: null,
+  },
+  {
+    name: 'two bound losses reach restart two',
+    steps: ['lost:A', 'lease:B:1'],
+    branch: 'B',
+    restarts: 2,
+    failed: 0,
+    wait: null,
+  },
+  {
+    name: 'third bound loss waits',
+    steps: ['lost:A', 'lease:B:1', 'lost:C:2'],
+    branch: 'C',
+    restarts: 3,
+    failed: 0,
+    wait: 'Restarted twice; waits for its producer',
+  },
+  {
+    name: 'three kinds of failed try wait',
+    steps: ['failed_unbound', 'failed_orphan', 'lost_unbound'],
+    branch: null,
+    restarts: 0,
+    failed: 3,
+    wait: 'Three tries failed; waits for its producer',
+  },
+  {
+    name: 'failed run after real work counts as a try',
+    steps: ['failed_worked:A'],
+    branch: null,
+    restarts: 0,
+    failed: 1,
+    wait: null,
+  },
+  {
+    name: 'loss then manual lead resets lineage',
+    steps: ['lost:A', 'manual'],
+    branch: null,
+    restarts: 0,
+    failed: 0,
+    wait: null,
+  },
+  {
+    name: 'manual lead then loss keeps new lineage',
+    steps: ['manual', 'lost:B'],
+    branch: 'B',
+    restarts: 1,
+    failed: 0,
+    wait: null,
+  },
+  {
+    name: 'loss then Planning and Ready resets lineage',
+    steps: ['lost:A', 'planning_ready'],
+    branch: null,
+    restarts: 0,
+    failed: 0,
+    wait: null,
+  },
+  {
+    name: 'Planning and Ready then loss keeps new lineage',
+    steps: ['planning_ready', 'lost:B'],
+    branch: 'B',
+    restarts: 1,
+    failed: 0,
+    wait: null,
+  },
+  {
+    name: 'new failure survives an older finished run',
+    steps: ['finished:A', 'failed_unbound'],
+    branch: null,
+    restarts: 0,
+    failed: 1,
+    wait: null,
+  },
+  {
+    name: 'new finished run closes older failed starts',
+    steps: ['failed_unbound', 'finished:A'],
+    branch: null,
+    restarts: 0,
+    failed: 0,
+    wait: null,
+  },
+  {
+    name: 'loss without verified branch waits',
+    steps: ['lost_unverified'],
+    branch: null,
+    restarts: 1,
+    failed: 0,
+    wait: 'Producer review: lost worker has no verified workspace',
+  },
+] as const;
+
+function seedHistoryStep(spec: string, index: number) {
+  server.clock.advance(1_000);
+  const [kind, marker, count] = spec.split(':');
+  const at = now();
+  const dispatchId = 'hist_dp_' + index;
+  const runId = 'hist_run_' + index;
+  if (kind === 'planning_ready') {
+    sql().prepare("UPDATE items SET status='planning' WHERE id='RCP-2'").run();
+    sql().prepare("UPDATE items SET status='ready' WHERE id='RCP-2'").run();
+    sql()
+      .prepare(
+        "INSERT INTO events (at,actor_kind,project_key,item_id,type,summary,data,mutation_id) VALUES (?,'owner','RCP','RCP-2','item.status_changed','Returned to Ready',?,?)",
+      )
+      .run(at, JSON.stringify({ status: { old: 'planning', new: 'ready' } }), 'hist_mut_' + index);
+    return;
+  }
+  const hasRun = [
+    'manual',
+    'finished',
+    'lost',
+    'lease',
+    'failed_bound',
+    'failed_orphan',
+    'failed_worked',
+    'lost_unverified',
+  ].includes(kind ?? '');
+  if (hasRun) {
+    const workspace =
+      marker && kind !== 'manual'
+        ? JSON.stringify({
+            path: 'C:/work/rcp-2',
+            branch: 'eps5000/rcp-2-' + marker,
+            base_ref: 'origin/main',
+          })
+        : null;
+    const state = kind === 'finished' || kind === 'failed_worked' ? 'finished' : 'interrupted';
+    const endReason =
+      kind === 'lease' ? 'lease_expired' : kind === 'finished' ? 'finished' : 'released';
+    const orchestrator =
+      kind === 'failed_orphan' ? JSON.stringify({ dispatch_id: dispatchId }) : null;
+    sql()
+      .prepare(
+        "INSERT INTO runs (id,item_id,client,label,is_lead,state,last_signal_at,last_signal_kind,workspace,end_reason,orchestrator,created_at,updated_at) VALUES (?,'RCP-2','codex','worker',1,? ,?,'report',?,?,?,?,?)",
+      )
+      .run(
+        runId,
+        state,
+        at,
+        workspace,
+        endReason,
+        orchestrator,
+        new Date(Date.parse(at) + 1).toISOString(),
+        at,
+      );
+  }
+  if (kind === 'manual') return;
+  const bound = hasRun && kind !== 'failed_orphan';
+  const state =
+    kind === 'lost' || kind === 'lost_unbound' || kind === 'lost_unverified' ? 'lost' : 'ended';
+  const outcome = kind?.startsWith('failed') || kind === 'lease' ? 'failed' : 'ended';
+  const reason = kind === 'stale' ? 'Ticket no longer Ready to start' : 'History ' + kind;
+  sql()
+    .prepare(
+      "INSERT INTO dispatches (id,project_key,item_id,role,run_id,machine_id,agent,state,reason,requested_by,restarts,end_outcome,created_at,ended_at) VALUES (?,'RCP','RCP-2','implementer',?,'wm_local','codex',?,?,'docket',?,?,?,?)",
+    )
+    .run(dispatchId, bound ? runId : null, state, reason, Number(count ?? 0), outcome, at, at);
+}
+
 describe('DKT-455 cutover', () => {
+  it.each(historyCases)('$name', ({ steps, branch: expectedBranch, restarts, failed, wait }) => {
+    sql().prepare("UPDATE worker_settings SET started_by='docket' WHERE project_key='RCP'").run();
+    steps.forEach(seedHistoryStep);
+    const history = lostDispatches(server.runtime.db).get('RCP-2\0implementer');
+    const workspace = history?.lineage?.workspace
+      ? (JSON.parse(history.lineage.workspace) as { branch?: string })
+      : null;
+    expect(workspace?.branch ?? null).toBe(
+      expectedBranch ? 'eps5000/rcp-2-' + expectedBranch : null,
+    );
+    expect(history?.lineage ? history.lineage.restarts + 1 : 0).toBe(restarts);
+    expect(history?.failed_starts ?? 0).toBe(failed);
+    const plan = planDispatch(dispatchState(server.runtime.db, server.runtime.config, now()));
+    expect(plan.waits.find((row) => row.item_id === 'RCP-2')?.reason ?? null).toBe(wait);
+    const before = rows().length;
+    const result = pass();
+    if (wait) {
+      expect(result.waits.find((row) => row.item_id === 'RCP-2')?.reason).toBe(wait);
+      expect(rows()).toHaveLength(before);
+    } else {
+      expect(result.starts.map((row) => row.item_id)).toContain('RCP-2');
+      expect(rows()).toHaveLength(before + 1);
+      const queued = rows().at(-1)!;
+      expect(queued.restarts).toBe(restarts);
+      expect(queued.reason.includes('eps5000/rcp-2-')).toBe(expectedBranch !== null);
+    }
+  });
+
+  it('flags a bound loss once when the ticket remains outside Ready', () => {
+    sql().prepare("UPDATE worker_settings SET started_by='docket' WHERE project_key='RCP'").run();
+    sql().prepare("UPDATE items SET status='review' WHERE id='RCP-2'").run();
+    const lastSignal = new Date(Date.parse(now()) - 1_000).toISOString();
+    sql()
+      .prepare(
+        "INSERT INTO runs (id,item_id,client,label,is_lead,state,last_signal_at,last_signal_kind,workspace,created_at,updated_at) VALUES ('run_review_loss','RCP-2','codex','worker',1,'open',?,'report',?,?,?)",
+      )
+      .run(
+        lastSignal,
+        JSON.stringify({ path: 'C:/work/rcp-2', branch, base_ref: 'origin/main' }),
+        now(),
+        now(),
+      );
+    sql()
+      .prepare(
+        "INSERT INTO dispatches (id,project_key,item_id,role,run_id,machine_id,agent,state,reason,requested_by,process_state,state_observed_at,restarts,created_at) VALUES ('dp_review_loss','RCP','RCP-2','implementer','run_review_loss','wm_local','codex','working','Working','docket','exited',?,0,?)",
+      )
+      .run(now(), now());
+    server.clock.advance(121_000);
+    pass();
+    expect(sql().prepare("SELECT state FROM dispatches WHERE id='dp_review_loss'").get()).toEqual({
+      state: 'lost',
+    });
+    const flags = () =>
+      sql()
+        .prepare("SELECT summary FROM events WHERE item_id='RCP-2' AND type='run.wait_flagged'")
+        .all() as { summary: string }[];
+    expect(flags()).toHaveLength(1);
+    expect(flags()[0]?.summary).toContain(branch);
+    expect(flags()[0]?.summary).toMatch(/claim|takeover/);
+    pass();
+    expect(flags()).toHaveLength(1);
+  });
+
+  it('excludes queued Orca-project boxes from the weekly cloud cap', () => {
+    insertProject(server.runtime.db, 'OTH');
+    insertItem(server.runtime.db, { id: 'OTH-1', status: 'ready' });
+    sql().prepare("UPDATE worker_settings SET started_by='docket' WHERE project_key='RCP'").run();
+    sql()
+      .prepare(
+        "INSERT INTO worker_machines (id,name,kind,config_json,hourly_price_usd,weekly_cap_usd,state,sort) VALUES ('wm_box','Box','box','{\"provider\":\"namespace\"}',1,1,'ready',1)",
+      )
+      .run();
+    sql()
+      .prepare(
+        "INSERT INTO dispatches (id,project_key,item_id,role,machine_id,agent,state,reason,requested_by,restarts,created_at) VALUES ('dp_orca_box','OTH','OTH-1','implementer','wm_box','codex','queued','Old Orca queue','docket',0,?)",
+      )
+      .run(now());
+    server.clock.advance(1000);
+    sql()
+      .prepare(
+        "INSERT INTO dispatches (id,project_key,item_id,role,machine_id,agent,state,reason,requested_by,restarts,created_at) VALUES ('dp_docket_box','RCP','RCP-2','implementer','wm_box','codex','queued','New Docket queue','docket',0,?)",
+      )
+      .run(now());
+    const money = cloudMoney(server.runtime.db, now());
+    expect(money.queued).toEqual(['dp_docket_box']);
+    expect(money.denied).toEqual([]);
+    expect(money.providers.find((row) => row.provider === 'namespace')?.spent).toBe(1);
+  });
   function endBeforeRun(id: string, outcome: 'failed' | 'ended') {
     const claim = server.runtime.write.run(
       { actor: SYSTEM_ACTOR, operation: 'test.claim-before-run', args: { id } },
@@ -102,14 +460,14 @@ describe('DKT-455 cutover', () => {
     expect(stopped.waits).toContainEqual(
       expect.objectContaining({
         item_id: 'RCP-2',
-        reason: 'Could not start three times; waits for its producer',
+        reason: 'Three tries failed; waits for its producer',
       }),
     );
     pass();
     expect(
       sql()
         .prepare(
-          "SELECT count(*) AS n FROM events WHERE type='worker.updated' AND summary='Could not start three times; waits for its producer'",
+          "SELECT count(*) AS n FROM events WHERE type='worker.updated' AND summary='Three tries failed; waits for its producer'",
         )
         .get(),
     ).toEqual({ n: 0 });
@@ -526,7 +884,7 @@ describe('DKT-455 cutover', () => {
         ).toEqual({ n: 0 });
     }
     expect(pass().waits.map((row) => row.reason)).toContain(
-      'Could not start three times; waits for its producer',
+      'Three tries failed; waits for its producer',
     );
     pass();
     expect(
@@ -596,7 +954,7 @@ describe('DKT-455 cutover', () => {
       endBeforeRun(rows().at(-1)!.id, 'failed');
     }
     expect(pass().waits.map((row) => row.reason)).toContain(
-      'Could not start three times; waits for its producer',
+      'Three tries failed; waits for its producer',
     );
     server.clock.advance(1000);
     sql().prepare("UPDATE items SET status='planning',updated_at=? WHERE id='RCP-2'").run(now());

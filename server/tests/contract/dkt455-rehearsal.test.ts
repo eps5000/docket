@@ -8,7 +8,6 @@ import { dispatchState, planDispatch, runDispatcherPass } from '../../src/domain
 import { createRuntime } from '../../src/runtime.js';
 import { insertItem, insertProject } from '../helpers.js';
 import { createTestServer } from '../integration/harness.js';
-import { SYSTEM_ACTOR } from '../../src/domain/write.js';
 // The same JavaScript file is copied into the offline rehearsal image.
 // @ts-expect-error The CLI module has no TypeScript declaration.
 import * as rehearsal from '../../../tools/dkt455-cutover-rehearsal.mjs';
@@ -25,6 +24,11 @@ describe('DKT-455 offline cutover rehearsal', () => {
       const sql = server.runtime.db.sqlite;
       insertProject(server.runtime.db, 'RCP');
       insertProject(server.runtime.db, 'OTH');
+      sql
+        .prepare(
+          'UPDATE worker_settings SET role_agents_json=\'{"implementer":"codex"}\',total_workers=2 WHERE project_key=\'RCP\'',
+        )
+        .run();
       sql.prepare("UPDATE worker_settings SET started_by='docket' WHERE project_key='OTH'").run();
       insertItem(server.runtime.db, { id: 'RCP-1', status: 'progress' });
       sql.prepare("UPDATE items SET type='Epic',producer='producer' WHERE id='RCP-1'").run();
@@ -66,38 +70,26 @@ describe('DKT-455 offline cutover rehearsal', () => {
           write: typeof server.runtime.write,
           config: typeof server.runtime.config,
         ) => {
-          const plan = runDispatcherPass(write, config);
           passes++;
-          if (passes === 2)
-            write.run({ actor: SYSTEM_ACTOR, operation: 'test.late-start', args: {} }, (w) => {
-              const item = w.db.sqlite
-                .prepare(
-                  "SELECT id FROM items WHERE id IN ('RCP-2','RCP-3') AND id NOT IN (SELECT item_id FROM dispatches) LIMIT 1",
-                )
-                .get() as { id: string };
-              w.insert('dispatches', {
-                id: 'dp_late',
-                project_key: 'RCP',
-                item_id: item.id,
-                role: 'implementer',
-                machine_id: 'wm_local',
-                agent: 'codex',
-                state: 'queued',
-                reason: 'Late',
-                requested_by: 'docket',
-                restarts: 0,
-                created_at: at,
-              });
-              w.event({
-                type: 'worker.updated',
-                summary: 'Late',
-                item_id: item.id,
-                project_key: 'RCP',
-              });
-            });
+          if (passes === 2) {
+            // A second free slot makes a planner that ignores the Orca switch
+            // queue the remaining Ready ticket.
+            write.db.sqlite.prepare("UPDATE worker_machines SET slots=2 WHERE id='wm_local'").run();
+            write.db.sqlite
+              .prepare("UPDATE worker_settings SET started_by='docket' WHERE project_key='RCP'")
+              .run();
+          }
+          const plan = runDispatcherPass(write, config);
+          if (passes === 2) {
+            write.db.sqlite
+              .prepare("UPDATE worker_settings SET started_by='orca' WHERE project_key='RCP'")
+              .run();
+            write.db.sqlite.prepare("UPDATE worker_machines SET slots=1 WHERE id='wm_local'").run();
+          }
           return plan;
         },
       });
+      expect(passes).toBe(2);
       expect(bad.rules).toEqual(
         expect.arrayContaining([expect.objectContaining({ rule: 'switch_back' })]),
       );
