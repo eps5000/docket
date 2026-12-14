@@ -21,7 +21,10 @@ import { expectAxeClean } from './fixtures';
 
 const BUDGET_MS = 1_000;
 const workEtagParts = (etag: string | null) =>
-  etag?.match(/-(\d+)-(\d+)-(\d+)-(\d+)"$/)?.slice(1).map(Number) ?? null;
+  etag
+    ?.match(/-(\d+)-(\d+)-(\d+)-(\d+)"$/)
+    ?.slice(1)
+    .map(Number) ?? null;
 /** The Roadmap's first meaningful render: a ranked row and the candidates lane's content. */
 const ROADMAP_READY =
   '[data-roadmap-lane="candidates"]:has([data-roadmap-candidate], [data-roadmap-empty]) >> xpath=preceding::*[@data-roadmap-row][1]';
@@ -147,7 +150,12 @@ test.describe('owner views at scale (T143)', () => {
     }> => {
       const page = await context.newPage();
       try {
-        const records: { request: Request; requestAt: number; response?: Response; responseAt?: number }[] = [];
+        const records: {
+          request: Request;
+          requestAt: number;
+          response?: Response;
+          responseAt?: number;
+        }[] = [];
         page.on('request', (request) => {
           if (new URL(request.url()).pathname === '/api/work')
             records.push({ request, requestAt: Date.now() });
@@ -243,7 +251,9 @@ test.describe('owner views at scale (T143)', () => {
           expect(etagParts).not.toBeNull();
           const status = record.response!.status();
           const queryMatchedFirst = new URL(record.request.url()).search === firstQuery;
-          expect(queryMatchedFirst, 'post-layout check must revalidate the same Work query').toBe(true);
+          expect(queryMatchedFirst, 'post-layout check must revalidate the same Work query').toBe(
+            true,
+          );
           if (record.requestAt >= layoutEpoch) {
             expect(conditional, 'post-layout Work check must be conditional').toBe(priorEtag);
             if (status === 304) expect(etag).toBe(priorEtag);
