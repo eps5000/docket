@@ -615,11 +615,12 @@ it.each(['Implementation', 'Bug'] as const)(
       ).status,
     ).toBe(200);
     reconcile(epic);
-    expect(storedStatus(epic)).toBe('review');
+    expect(storedStatus(epic)).toBe('progress');
+    expect(state(epic).substatus).toBe('building');
   },
 );
 
-it('calls an open packet outdated after later Build completion, then follows a fresh-round path', async () => {
+it('replaces an outdated open round in one producer submission without an owner note', async () => {
   const { epic, ticket, runId } = await releaseFixture();
   expectOk(
     await h.call('declare_human_review', {
@@ -656,35 +657,25 @@ it('calls an open packet outdated after later Build completion, then follows a f
   const page = await h.server.request(`/api/review/${epic}`);
   expect(page.status).toBe(200);
   expect(((await page.json()) as { packet: { stale: boolean } }).packet.stale).toBe(true);
-  expect(state(epic).next_action).toMatch(/round 1.*out of date.*withdraw.*new/i);
-  const refused = await h.call('submit_packet', {
+  expect(state(epic).next_owner).toBe('producer');
+  expect(state(epic).next_action).toMatch(/replace.*round 1/i);
+  const replacement = expectOk(await h.call('submit_packet', {
     id: epic,
     run_id: runId,
     estimate: '5 min',
     built_from_commit: 'b'.repeat(40),
     how: ['Verify target: docket-dev http://127.0.0.1:7421 version test.'],
     checked: [],
+  }));
+  expect(replacement.structured.round).toBe(2);
+  expect(sql().prepare('SELECT state FROM packets WHERE id = ?').get(packet.id)).toMatchObject({
+    state: 'withdrawn',
   });
-  expect(refused.content.find((part) => part.type === 'text')?.text).toMatch(
-    /round 1.*out of date.*withdraw.*new/i,
-  );
+  expect(sql().prepare('SELECT count(*) AS n FROM owner_notes WHERE item_id = ?').get(epic)).toMatchObject({ n: 0 });
+  expect(sql().prepare("SELECT json_extract(data, '$.reason') AS reason FROM events WHERE item_id = ? AND type = 'packet.withdrawn' ORDER BY seq DESC LIMIT 1").get(epic)).toMatchObject({ reason: 'replaced' });
+  expect(sql().prepare("SELECT summary FROM events WHERE item_id = ? AND type = 'packet.submitted' ORDER BY seq DESC LIMIT 1").get(epic)).toMatchObject({ summary: expect.stringMatching(/replaces round 1 because Build changed/i) });
   const owner = await ownerApi();
-  expect((await owner(`/api/review/${epic}/refresh`, { packet_id: packet.id })).status).toBe(200);
-  expect(
-    sql()
-      .prepare('SELECT text FROM owner_notes WHERE item_id = ? ORDER BY rowid DESC LIMIT 1')
-      .get(epic),
-  ).toMatchObject({ text: expect.stringContaining('Build work finished after round 1') });
-  expectOk(
-    await h.call('submit_packet', {
-      id: epic,
-      run_id: runId,
-      estimate: '5 min',
-      built_from_commit: 'b'.repeat(40),
-      how: ['Verify target: docket-dev http://127.0.0.1:7421 version test.'],
-      checked: [],
-    }),
-  );
+  expect((await owner(`/api/review/${epic}/decisions`, { round: 1, verdicts: [] })).status).toBe(409);
 });
 
 it('resubmits deferred review items after later Build completion without redeclaring them', async () => {
@@ -727,7 +718,12 @@ it('resubmits deferred review items after later Build completion without redecla
     .prepare('UPDATE items SET closed_at = ? WHERE id = ?')
     .run(h.server.clock.now().toISOString(), ticket);
   reconcile(epic);
-  expect(state(epic).next_action).toMatch(/deferred.*new review packet/i);
+  expect(state(epic).next_action).toMatch(/deferred.*hr_item_ids/i);
+  const omitted = await h.call('submit_packet', {
+    id: epic, run_id: runId, estimate: '5 min', built_from_commit: 'b'.repeat(40),
+    how: ['Verify target: docket-dev http://127.0.0.1:7421 version test.'], checked: [],
+  });
+  expect(omitted.structuredContent).toMatchObject({ code: 'validation' });
   expectOk(
     await h.call('submit_packet', {
       id: epic,
@@ -736,6 +732,7 @@ it('resubmits deferred review items after later Build completion without redecla
       built_from_commit: 'b'.repeat(40),
       how: ['Verify target: docket-dev http://127.0.0.1:7421 version test.'],
       checked: [],
+      hr_item_ids: [review[0]!.id],
     }),
   );
   expect(sql().prepare('SELECT state FROM hr_items WHERE id = ?').get(review[0]!.id)).toMatchObject(
@@ -824,6 +821,23 @@ it('names the owner and exact question when that is the only remaining release h
   const next = state(epic);
   expect(next.next_owner).toBe('owner');
   expect(next.next_action).toContain('Which review path should we use?');
+});
+
+it('keeps producer check work primary while an owner question remains visible', async () => {
+  const { epic, runId } = await releaseFixture();
+  const now = h.server.runtime.clock().toISOString();
+  sql().prepare(
+    'INSERT INTO questions (id,item_id,text,asked_by,created_at,updated_at) VALUES (?,?,?,?,?,?)',
+  ).run('q_dkt637_both', epic, 'Which review path should we use?', 'producer', now, now);
+  expectOk(await h.call('set_checks', {
+    id: epic, run_id: runId, checks: [{ text: 'Disposable journey', state: 'todo' }],
+  }));
+  const next = state(epic);
+  expect(next.next_owner).toBe('producer');
+  expect(next.next_action).toContain('Disposable journey');
+  expect(next.next_action).toContain('Which review path should we use?');
+  const needs = await h.server.request('/api/needs-you?scope=all');
+  expect(JSON.stringify(await needs.json())).toContain('Which review path should we use?');
 });
 
 it('needs every pass evidenced and a no-review pass after the last Build ticket', async () => {
