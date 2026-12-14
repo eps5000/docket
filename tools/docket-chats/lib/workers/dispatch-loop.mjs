@@ -5,12 +5,18 @@ import { resolve } from 'node:path';
 import { hostCapabilityPath } from '../docket.mjs';
 import { bridgeServerForAgent } from '../bridge.mjs';
 import { RepositoryError } from '../worktree.mjs';
+import { allowsPermission, readOnlyMode } from '../permissions.mjs';
 import { createMachines, workerPermission } from './machines.mjs';
 import { createWorkerState } from './state.mjs';
 
 const terminal = new Set(['finished', 'failed', 'interrupted', 'ended']);
 const require = createRequire(import.meta.url);
 const safeId = /^dp_[A-Za-z0-9_]+$/;
+const readOnlyRoles = new Set(['reviewer', 'verifier', 'investigator']);
+/** DKT-531: a producer's request, whose run exists before its worker does. */
+const requested = (entry) => entry.dispatch?.requested_by === 'producer';
+/** Whether a worker holds the run: a requested one only once Docket bound it to its session. */
+const claimed = (entry) => Boolean(entry.runId && (!requested(entry) || entry.bound));
 const clockDefault = { now: () => Date.now() };
 
 /** Execute Docket-issued dispatches. Placement is entirely behind the machine adapter. */
@@ -57,6 +63,7 @@ export function createDispatchLoop(options) {
             : 'Worker could not start')
     ).slice(0, 300);
   const claiming = new Set();
+  const cleaning = new Map();
   let beating = null;
   let replaying = null;
   let replayed = false;
@@ -70,6 +77,9 @@ export function createDispatchLoop(options) {
       machine: entry.machine,
       workspace: entry.workspace,
       runId: entry.runId,
+      bound: Boolean(entry.bound),
+      cwd: entry.cwd || null,
+      ended: Boolean(entry.ended),
       mcpSessionId: entry.mcpSessionId || null,
       status: entry.status,
       messageReceipts: entry.messageReceipts || [],
@@ -100,6 +110,7 @@ export function createDispatchLoop(options) {
       headers: {
         accept: 'application/json',
         'x-docket-host-capability': await capability(),
+        'x-docket-runner-can': 'requested-workers',
         ...(lease ? { 'x-docket-dispatch-lease': lease } : {}),
         ...(body === undefined ? {} : { 'content-type': 'application/json' }),
       },
@@ -263,7 +274,7 @@ export function createDispatchLoop(options) {
       };
       persist(entry);
     }
-    if (!observedParked && entry.runId && (await runState(entry)) !== 'parked') {
+    if (!observedParked && claimed(entry) && (await runState(entry)) !== 'parked') {
       entry.pendingParkReport = null;
       persist(entry);
       return;
@@ -337,7 +348,7 @@ export function createDispatchLoop(options) {
     };
     entry.status = 'ending';
     persist(entry);
-    if (outcome === 'failed' && entry.runId && entry.bridge) {
+    if (outcome === 'failed' && entry.runId && !requested(entry) && entry.bridge) {
       try {
         await entry.bridge.call('release_lead', {
           id: entry.dispatch.item_id,
@@ -360,13 +371,30 @@ export function createDispatchLoop(options) {
     }
     try {
       await endRequest(entry);
-      state.delete(entry.id);
-      active.delete(entry.id);
+      settle(entry);
       log('worker ended');
     } catch (error) {
       log('worker end pending');
       throw error;
     }
+  }
+  /** The end is recorded. A requested worker's clean folder goes, outside the shared heartbeat. */
+  function settle(entry) {
+    active.delete(entry.id);
+    if (cleaning.has(entry.id)) return;
+    if (!requested(entry) || !entry.cwd) return state.delete(entry.id);
+    entry.ended = true;
+    persist(entry);
+    const { dispatch, workspace, machine, cwd } = entry;
+    const task = (async () =>
+      machines[machine.kind].cleanup?.({ dispatch, workspace, machine, cwd }))()
+      .catch(() => 'kept')
+      .then((result) => {
+        if (result !== 'removed') log(`worker folder kept: ${entry.id}`);
+        state.delete(entry.id);
+      })
+      .finally(() => cleaning.delete(entry.id));
+    cleaning.set(entry.id, task);
   }
   async function endRequest(entry) {
     try {
@@ -399,10 +427,13 @@ export function createDispatchLoop(options) {
     }
   }
   async function launch(entry) {
-    const resuming = Boolean(entry.runId && entry.mcpSessionId);
+    const resuming = claimed(entry) && Boolean(entry.mcpSessionId);
+    const binding = requested(entry) && !entry.bound;
+    const readOnly = requested(entry) && readOnlyRoles.has(entry.dispatch.role);
+    const label = `${entry.dispatch.item_id.toLowerCase()}-${entry.dispatch.role}`;
     const cancelStoppedStart = async () => {
       if (entry.stopRequested) {
-        await end(entry, entry.runId ? 'failed' : 'ended', 'Stopped by owner during start');
+        await end(entry, claimed(entry) ? 'failed' : 'ended', 'Stopped by owner during start');
         return true;
       }
       if (closed) {
@@ -425,15 +456,25 @@ export function createDispatchLoop(options) {
     });
     entry.cwd = cwd;
     if (await cancelStoppedStart()) return;
-    entry.branch = entry.workspace.branch_hint?.replace('<owner>', options.workerBranchOwner || '');
-    if (!entry.branch) throw new Error('Worker branch is unavailable');
-    const briefPath =
-      path(entry.id, 'brief') +
-      `?workspace_path=${encodeURIComponent(cwd)}&branch=${encodeURIComponent(entry.branch)}`;
-    const brief = (await request(briefPath, undefined, entry.lease)).brief;
+    if (!requested(entry)) {
+      entry.branch = entry.workspace.branch_hint?.replace(
+        '<owner>',
+        options.workerBranchOwner || '',
+      );
+      if (!entry.branch) throw new Error('Worker branch is unavailable');
+    }
+    const readBrief = async () => {
+      const query =
+        `?workspace_path=${encodeURIComponent(cwd)}` +
+        (entry.branch ? `&branch=${encodeURIComponent(entry.branch)}` : '');
+      const { brief } = await request(path(entry.id, 'brief') + query, undefined, entry.lease);
+      if (typeof brief !== 'string' || !brief)
+        throw new Error('Docket worker brief is unavailable');
+      return brief;
+    };
+    // The bind stores a requested worker's brief, so its prompt is read back after that.
+    let brief = binding ? null : await readBrief();
     if (await cancelStoppedStart()) return;
-    if (typeof brief !== 'string' || !brief) throw new Error('Docket worker brief is unavailable');
-    entry.brief = brief;
     let bridge;
     try {
       bridge = await entry.adapter.openBridge({
@@ -455,7 +496,10 @@ export function createDispatchLoop(options) {
       dispatch: entry.dispatch,
       workspace: entry.workspace,
       onUpdate: (id, update) => observe(entry, id, update),
-      permissionPolicy: (params, rootPath) => workerPermission(params, rootPath, cwd),
+      permissionPolicy: (params, rootPath) =>
+        entry.readMode
+          ? allowsPermission('read', params, rootPath)
+          : workerPermission(params, rootPath, cwd, { readOnly }),
     });
     entry.agent = agent;
     if (await cancelStoppedStart()) return;
@@ -468,6 +512,8 @@ export function createDispatchLoop(options) {
       ],
     });
     entry.acpSessionId = created.sessionId;
+    entry.readMode = readOnly ? readOnlyMode(created.modes) : null;
+    if (entry.readMode) await agent.setMode(created.sessionId, entry.readMode);
     if (await cancelStoppedStart()) return;
     try {
       await bridge.ready?.();
@@ -490,7 +536,7 @@ export function createDispatchLoop(options) {
     if (!entry.runId) {
       const claim = await bridge.call('claim_lead', {
         id: entry.dispatch.item_id,
-        agent_label: `${entry.dispatch.item_id.toLowerCase()}-${entry.dispatch.role}`,
+        agent_label: label,
         branch: entry.branch,
         workspace: { path: cwd, branch: entry.branch, base_ref: entry.workspace.base_ref },
         orchestrator: { name: 'docket', dispatch_id: entry.id, session_id: bridge.sessionId },
@@ -501,21 +547,41 @@ export function createDispatchLoop(options) {
       persist(entry);
       if (await cancelStoppedStart()) return;
     }
+    let bind = {};
+    if (binding) {
+      const { item_id } = entry.dispatch;
+      try {
+        const owner = { run_id: entry.runId, agent_label: label, item_id };
+        const { digest } = await bridge.call('create_run_credential', owner);
+        bind = { agent_label: label, workspace: { path: cwd }, resume_token_digest: digest };
+      } catch (error) {
+        error.startReason =
+          "The worker's Docket connection could not save its way back to its run. Reinstall the runner, then ask for the worker again.";
+        throw error;
+      }
+      if (await cancelStoppedStart()) return;
+    }
     entry.mcpSessionId = bridge.sessionId;
     persist(entry);
-    await request(
-      path(entry.id, 'session'),
-      {
-        idempotency_key: key(),
-        agent: entry.dispatch.agent,
-        model: entry.dispatch.model ?? null,
-        acp_session_id: entry.acpSessionId,
-        mcp_session_id: bridge.sessionId ?? null,
-        run_id: entry.runId,
-      },
-      entry.lease,
-    );
+    const openSession = () => request(path(entry.id, 'session'), session, entry.lease);
+    const session = {
+      idempotency_key: key(),
+      agent: entry.dispatch.agent,
+      model: entry.dispatch.model ?? null,
+      acp_session_id: entry.acpSessionId,
+      mcp_session_id: bridge.sessionId ?? null,
+      run_id: entry.runId,
+      ...bind,
+    };
+    // A lost answer of the bind is asked for again: the same key gets the same answer.
+    await openSession().catch((error) => {
+      if (!binding || error.status) throw error;
+      return openSession();
+    });
+    entry.bound = requested(entry);
+    persist(entry);
     if (await cancelStoppedStart()) return;
+    brief ??= await readBrief();
     entry.pendingParkReport = null;
     entry.parkedReported = false;
     entry.parkReportFinal = false;
@@ -661,8 +727,8 @@ export function createDispatchLoop(options) {
         }
         try {
           if (saved.pendingEnd) {
-            await endRequest(saved);
-            state.delete(saved.id);
+            if (!saved.ended) await endRequest(saved);
+            settle(saved);
             continue;
           }
           let claim;
@@ -695,7 +761,7 @@ export function createDispatchLoop(options) {
           };
           if (!entry.lease || !entry.adapter) throw new Error('Worker claim replay is incomplete');
           let observed = null;
-          if (entry.status !== 'claiming' && entry.runId && !entry.pendingEnd) {
+          if (entry.status !== 'claiming' && claimed(entry) && !entry.pendingEnd) {
             observed = await runState(entry);
             if (observed === 'parked') entry.status = 'parked';
           }
@@ -733,7 +799,7 @@ export function createDispatchLoop(options) {
           log('worker replay pending');
         }
       }
-      replayed = complete && state.claims().every((claim) => active.has(claim.id));
+      replayed = complete && state.claims().every((claim) => active.has(claim.id) || claim.ended);
     })().finally(() => {
       replaying = null;
     });
@@ -800,7 +866,7 @@ export function createDispatchLoop(options) {
         !entry.wakeFailureReason &&
         !entry.parkedReported &&
         !entry.parkReportFinal &&
-        entry.runId
+        claimed(entry)
       ) {
         try {
           if ((await runState(entry)) === 'parked') await reportParked(entry, 'Run parked', true);
@@ -912,7 +978,7 @@ export function createDispatchLoop(options) {
         await end(entry, entry.pendingEnd.outcome, entry.pendingEnd.reason).catch(() => {});
         continue;
       }
-      if (!entry.runId || entry.starting || awakened.has(entry.id)) continue;
+      if (!claimed(entry) || entry.starting || awakened.has(entry.id)) continue;
       try {
         const state = await runState(entry);
         if (terminal.has(state))
@@ -965,6 +1031,7 @@ export function createDispatchLoop(options) {
       await Promise.allSettled([...starts]);
       if (beating) await beating.catch(() => {});
       for (const entry of active.values()) await teardown(entry, 'closing');
+      await Promise.allSettled(cleaning.values());
       await mcp.close?.();
     },
   };

@@ -10,6 +10,8 @@ const gitEnv = {
   GCM_INTERACTIVE: 'never',
   GIT_ASKPASS: '__docket_git_prompt_disabled__',
   SSH_ASKPASS: '__docket_git_prompt_disabled__',
+  // The runner recognizes some refusals by their English words.
+  LC_ALL: 'C',
 };
 export const execGit = (cwd, args, timeout, command = 'git') =>
   new Promise((resolve, reject) => {
@@ -85,6 +87,9 @@ export const execGit = (cwd, args, timeout, command = 'git') =>
   });
 const git = (cwd, ...args) => execGit(cwd, args, 15_000);
 export class RepositoryError extends Error {}
+/** Git refuses a checkout that was killed midway until it is forced twice: it is still locked. */
+const removeHint = (path) =>
+  `run git worktree remove -f -f "${path}" in the project's own clone. That deletes any files in that folder.`;
 
 export function repositoryIdentity(value) {
   if (typeof value !== 'string' || !value || /[\r\n\0]/.test(value)) return null;
@@ -205,7 +210,8 @@ export function createWorktree({
       throw new RepositoryError(
         `${project} has no valid main branch, so this ${kind} can't start. Set it in Settings, then try again.`,
       );
-    const name = turn.scope === 'advisor' ? `${turn.project_key}-advisor` : turn.item_id;
+    const name =
+      turn.scope === 'advisor' ? `${turn.project_key}-advisor` : turn.folder || turn.item_id;
     if (!safe.test(name || '')) throw new RepositoryError(`Invalid ${kind} worktree name`);
     const deadline = Date.now() + setupTimeoutMs;
     const timed = (cwd, args, limit) => {
@@ -326,7 +332,7 @@ export function createWorktree({
           if (worker && inspected.state !== 'valid')
             throw new RepositoryError(
               inspected.state === 'incomplete'
-                ? `${project}'s worker folder for ${repoLabel} is incomplete. Check the half-made folder and its Git registration with git worktree remove before retrying; its files were kept.`
+                ? `${project}'s worker folder for ${repoLabel} is incomplete. Before retrying, ${removeHint(primary)}`
                 : `${project}'s worker folder has the wrong repository (${repoLabel}). Restore its original Git folder before retrying.`,
             );
           migrated = inspected.state === 'wrong';
@@ -436,7 +442,7 @@ export function createWorktree({
           if (await unavailable(target)) {
             if (worker)
               throw new RepositoryError(
-                `${project}'s worker folder for ${repoLabel} is missing or renamed. Restore it or resolve its Git registration with git worktree remove before retrying; no Git worktree was removed.`,
+                `${project}'s worker folder for ${repoLabel} is missing or renamed. Restore it, or ${removeHint(target)}`,
               );
             movedNotice = target === primary && !(await fileExists(incompleteMarker(primary)));
             target = null;
@@ -489,15 +495,12 @@ export function createWorktree({
         if (!hadTarget) {
           await writeFile(incompleteMarker(target), '');
           try {
-            await longCommand(
-              300_000,
-              clone,
-              'worktree',
-              'add',
-              '--detach',
-              target,
-              `origin/${branch}`,
-            );
+            const start = turn.commit || `origin/${branch}`;
+            if (turn.commit)
+              await command(clone, 'cat-file', '-e', `${start}^{commit}`).catch(() =>
+                longCommand(fetchTimeoutMs, clone, 'fetch', 'origin', start),
+              );
+            await longCommand(300_000, clone, 'worktree', 'add', '--detach', target, start);
             const created = await inspectTarget(target, true);
             if (created.state !== 'valid') throw new Error('new worktree origin mismatch');
             targetInfo = created.details;
@@ -509,7 +512,8 @@ export function createWorktree({
               `${project}'s ${kind} folder${repoSuffix} could not be opened. Check its permissions and free space on this PC, and its main branch in Settings, then try again.`,
             );
           }
-        } else if (!warning && targetInfo.branchHead !== targetInfo.head) {
+          // A requested worker (its own folder) stays at the commit that it began with.
+        } else if (!turn.folder && !warning && targetInfo.branchHead !== targetInfo.head) {
           let currentBranch;
           try {
             currentBranch = await command(target, 'symbolic-ref', '-q', 'HEAD');

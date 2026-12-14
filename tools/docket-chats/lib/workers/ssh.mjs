@@ -263,6 +263,8 @@ export function createSshAdapter(config) {
       const { workDir, path: remotePath } = placement(machine);
       const gitTimeoutMs = config.gitTimeoutMs || 600_000;
       const branch = workspace?.branch_hint?.replace('<owner>', config.workerBranchOwner || '');
+      const requested = dispatch.requested_by === 'producer';
+      const commit = requested ? workspace?.commit : undefined;
       const repository = workspace?.repository;
       const repositoryName =
         typeof repository === 'string' &&
@@ -279,9 +281,9 @@ export function createSshAdapter(config) {
       if (
         !safeRef.test(workspace?.base_ref || '') ||
         workspace.base_ref.includes('..') ||
-        !safeBranch.test(branch || '') ||
-        branch.includes('..') ||
-        branch.includes('//') ||
+        (commit && !/^[a-f0-9]{40}$/.test(commit)) ||
+        (!requested &&
+          (!safeBranch.test(branch || '') || branch.includes('..') || branch.includes('//'))) ||
         (!repositoryName && !localRepository) ||
         /[\r\n\0]/.test(repository)
       )
@@ -294,7 +296,7 @@ export function createSshAdapter(config) {
         `
         const fs=require('node:fs');const {spawn,execFileSync}=require('node:child_process');
         const gitEnv={...process.env,GIT_TERMINAL_PROMPT:'0',GCM_INTERACTIVE:'never',
-          GIT_ASKPASS:'__docket_git_prompt_disabled__',SSH_ASKPASS:'__docket_git_prompt_disabled__'};
+          GIT_ASKPASS:'__docket_git_prompt_disabled__',SSH_ASKPASS:'__docket_git_prompt_disabled__',LC_ALL:'C'};
         const execGit=${execGit.toString()};
         const git=(args)=>execGit(payload.workDir,args,payload.gitTimeoutMs);
         const accessGit=async(args)=>{try{return await git(args)}catch(error){process.stdout.write('git_access');throw error}};
@@ -305,6 +307,14 @@ export function createSshAdapter(config) {
         const origin=await git(['-C',payload.cwd,'config','--get','remote.origin.url']);
         if(origin!==payload.repository)throw Error('repository mismatch');
         await accessGit(['-C',payload.cwd,'fetch','origin',payload.base]);
+        if(payload.requested){
+          if(fresh){
+            if(payload.commit)await accessGit(['-C',payload.cwd,'fetch','origin',payload.commit]);
+            await git(['-C',payload.cwd,'checkout','--detach',payload.commit||'origin/'+payload.base]);
+          }
+          process.stdout.write(payload.cwd);
+          return;
+        }
         const current=await git(['-C',payload.cwd,'branch','--show-current']);
         if(!fresh&&current&&current!==payload.branch)throw Error('branch mismatch');
         if(fresh){
@@ -326,6 +336,8 @@ export function createSshAdapter(config) {
           repository: cloneUrl,
           base: workspace.base_ref.slice(7),
           branch,
+          requested,
+          commit,
           gitTimeoutMs,
         },
         gitTimeoutMs + 60_000,
