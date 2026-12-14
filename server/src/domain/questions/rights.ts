@@ -5,14 +5,10 @@
 import { createHash } from 'node:crypto';
 import { ToolError } from '@docket/shared';
 import type { Db } from '../../db/client.js';
-import {
-  notImplemented,
-  type LiveQuestionSession,
-  type ReadContext,
-  type ServiceDeps,
-} from '../contracts.js';
+import type { LiveQuestionSession, ReadContext, ServiceDeps } from '../contracts.js';
 import {
   activeLead,
+  callerName,
   getRun,
   isRunOpen,
   leaseExpired,
@@ -20,6 +16,7 @@ import {
   requireItem,
   type RunRow,
 } from '../model.js';
+import { namesCoordinator, projectCoordinators } from '../run-activity.js';
 import type { Actor } from '../write.js';
 import type { StoredQuestion } from './state.js';
 
@@ -32,44 +29,69 @@ export interface QuestionCaller {
   dispatch_id?: string | undefined;
 }
 
+/** The run the caller acts through, if it names one. */
+export const callingRun = (r: ReadContext): RunRow | null =>
+  (r.actor.run_id && getRun(r.db, r.actor.run_id)) || null;
+
 export function mayRead(
-  _r: ReadContext,
-  _deps: ServiceDeps,
-  _run: QuestionCaller,
-  _question: StoredQuestion,
+  r: ReadContext,
+  deps: ServiceDeps,
+  caller: QuestionCaller,
+  q: StoredQuestion,
 ): boolean {
-  return notImplemented('questions.mayRead')();
+  return canDeliverAnswer(
+    r.db,
+    r.actor,
+    q,
+    caller.dispatch_id,
+    r.now,
+    q.asking_session_id ? deps.liveSession?.(q.asking_session_id) : undefined,
+    deps.config.liveWindowMs,
+  );
+}
+
+/** In what role the caller may withdraw `q` or close its answer, if any. */
+function withdrawalRights(r: ReadContext, caller: QuestionCaller, q: StoredQuestion) {
+  const closingAnswered = q.answered_at !== null;
+  const run = q.run_id ? getRun(r.db, q.run_id) : undefined;
+  const ownerDismiss =
+    r.actor.kind === 'owner' &&
+    (closingAnswered || (!!run && !['open', 'needs_input', 'parked'].includes(run.state)));
+  const asker =
+    !closingAnswered &&
+    r.actor.kind === 'agent' &&
+    !!run &&
+    r.actor.run_id === run.id &&
+    r.actor.client === run.client;
+  const name = caller.coordinator;
+  const coordinator =
+    r.actor.kind === 'agent' &&
+    name !== undefined &&
+    (run
+      ? namesCoordinator(r.db, requireItem(r.db, q.item_id).project_key, run, name)
+      : projectCoordinators(r.db, requireItem(r.db, q.item_id).project_key).includes(name));
+  return { asker, coordinator, ownerDismiss };
 }
 
 export function mayWithdraw(
-  _r: ReadContext,
+  r: ReadContext,
   _deps: ServiceDeps,
-  _run: QuestionCaller,
-  _question: StoredQuestion,
+  caller: QuestionCaller,
+  question: StoredQuestion,
 ): boolean {
-  return notImplemented('questions.mayWithdraw')();
+  const { asker, coordinator, ownerDismiss } = withdrawalRights(r, caller, question);
+  return asker || coordinator || ownerDismiss;
 }
 
-export interface QuestionRow {
-  id: string;
-  item_id: string;
-  run_id: string | null;
-  asking_session_id: string | null;
-  asking_client: string | null;
-  successor_session_id: string | null;
-  successor_client: string | null;
-  successor_reviewed_at: string | null;
-  text: string;
-  asked_by: string;
-  answer: string | null;
-  answered_at: string | null;
-  read_by_agent_at: string | null;
-  form: string | null;
-  answer_choice: string | null;
-  withdrawn_at: string | null;
-  withdrawn_reason: string | null;
-  revision: number;
-  created_at: string;
+/** Who withdrew it, for its history. Only for a caller that `mayWithdraw`. */
+export function withdrawnBy(
+  r: ReadContext,
+  caller: QuestionCaller,
+  question: StoredQuestion,
+): string {
+  const { asker, ownerDismiss } = withdrawalRights(r, caller, question);
+  const name = caller.coordinator;
+  return ownerDismiss ? 'owner' : asker ? callerName(r.db, r.actor) : `${name!} (coordinator)`;
 }
 
 export const successorHandle = (questionId: string, sessionId: string) =>
@@ -94,7 +116,7 @@ function runLocation(run: RunRow): string {
 
 function recordedTakeover(
   db: Db,
-  q: Pick<QuestionRow, 'run_id' | 'item_id'>,
+  q: Pick<StoredQuestion, 'run_id' | 'item_id'>,
 ): { by_run_id: string | null } | undefined {
   if (!q.run_id) return undefined;
   const asking = getRun(db, q.run_id);
@@ -185,7 +207,7 @@ export function questionSuccessorCandidates(
   graceMs = 120_000,
 ) {
   const q = db.sqlite.prepare('SELECT * FROM questions WHERE id = ?').get(questionId) as
-    QuestionRow | undefined;
+    StoredQuestion | undefined;
   if (!q) throw new ToolError('not_found', 'No question with that ID. Reload the item.');
   if (q.run_id || !q.asking_session_id || !q.asking_client) {
     if (q.withdrawn_at || q.read_by_agent_at || !q.answered_at) {
@@ -400,10 +422,10 @@ export function recordedCoordinator(run: { orchestrator: string | null } | undef
 export function canDeliverAnswer(
   db: Db,
   actor: Actor,
-  q: Pick<QuestionRow, 'run_id' | 'item_id' | 'asked_by'> &
+  q: Pick<StoredQuestion, 'run_id' | 'item_id' | 'asked_by'> &
     Partial<
       Pick<
-        QuestionRow,
+        StoredQuestion,
         | 'asking_session_id'
         | 'asking_client'
         | 'successor_session_id'

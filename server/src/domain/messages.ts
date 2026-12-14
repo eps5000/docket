@@ -39,7 +39,6 @@ import type { MessagesService, ServiceDeps } from './contracts.js';
 import { newId } from './ids.js';
 import { applicableGrants, confirmGrant, evaluateGrant } from './owner-grants.js';
 import { activeLead, assertCallerRun, callerName, getRun, ms, requireItem } from './model.js';
-import { namesCoordinator, projectCoordinators } from './run-activity.js';
 import { choiceField, parseQuestionForm } from './question-form.js';
 import { saved } from './questions/answers.js';
 import {
@@ -51,10 +50,13 @@ import {
   withdrawn,
 } from './questions/delivery.js';
 import {
-  canDeliverAnswer,
+  callingRun,
+  mayRead,
+  mayWithdraw,
   questionSuccessorCandidates,
   stillRelatedSession,
   successorHandle,
+  withdrawnBy,
 } from './questions/rights.js';
 import type { StoredQuestion } from './questions/state.js';
 import { onGapsAnswer } from './epic-readiness.js';
@@ -609,23 +611,8 @@ export function createMessagesService(deps: ServiceDeps): MessagesService {
         );
       }
       const run = q.run_id ? getRun(w.db, q.run_id) : undefined;
-      const ownerDismiss =
-        w.actor.kind === 'owner' &&
-        (closingAnswered || (!!run && !['open', 'needs_input', 'parked'].includes(run.state)));
-      const asker =
-        !closingAnswered &&
-        w.actor.kind === 'agent' &&
-        !!run &&
-        w.actor.run_id === run.id &&
-        w.actor.client === run.client;
-      const name = input.coordinator;
-      const coordinator =
-        w.actor.kind === 'agent' &&
-        name !== undefined &&
-        (run
-          ? namesCoordinator(w.db, item.project_key, run, name)
-          : projectCoordinators(w.db, item.project_key).includes(name));
-      if (!asker && !coordinator && !ownerDismiss) {
+      const caller = { run: callingRun(w), coordinator: input.coordinator };
+      if (!mayWithdraw(w, deps, caller, q)) {
         throw new ToolError(
           'forbidden',
           closingAnswered
@@ -634,11 +621,7 @@ export function createMessagesService(deps: ServiceDeps): MessagesService {
           { details: { question_id: q.id } },
         );
       }
-      const who = ownerDismiss
-        ? 'owner'
-        : asker
-          ? callerName(w.db, w.actor)
-          : `${name!} (coordinator)`;
+      const who = withdrawnBy(w, caller, q);
       const questionInverse = w.update('questions', q.id, {
         withdrawn_at: w.now,
         withdrawn_by: who,
@@ -696,26 +679,14 @@ export function createMessagesService(deps: ServiceDeps): MessagesService {
         if (receipt.question_id) {
           const q = sql
             .prepare(
-              `SELECT id, run_id, asked_by, asking_session_id, asking_client,
-                      successor_session_id, successor_client, successor_reviewed_at
-               FROM questions WHERE id = ? AND item_id = ? AND answered_at IS NOT NULL
+              `SELECT * FROM questions WHERE id = ? AND item_id = ? AND answered_at IS NOT NULL
                AND read_by_agent_at IS NULL AND withdrawn_at IS NULL`,
             )
             .get(receipt.question_id, receipt.item_id) as StoredQuestion | undefined;
           if (q) {
-            if (
-              !canDeliverAnswer(
-                r.db,
-                r.actor,
-                { ...q, item_id: receipt.item_id },
-                receipt.coordinator_dispatch_id,
-                r.now,
-                q.asking_session_id ? deps.liveSession?.(q.asking_session_id) : undefined,
-                deps.config.liveWindowMs,
-              )
-            )
-              return;
-            give(r, deps, [{ question_id: q.id }], { run: null });
+            const caller = { run: callingRun(r), dispatch_id: receipt.coordinator_dispatch_id };
+            if (!mayRead(r, deps, caller, q)) return;
+            give(r, deps, [{ question_id: q.id }], caller);
           }
         }
       })();
