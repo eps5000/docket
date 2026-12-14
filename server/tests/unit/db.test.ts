@@ -223,6 +223,9 @@ describe('migration order and renumbering', () => {
       const firstRun = readFileSync(journal, 'utf8');
       execFileSync(process.execPath, [script], { cwd: tmp.dir, encoding: 'utf8', stdio: 'pipe' });
       expect(readFileSync(journal, 'utf8')).toBe(firstRun);
+      expect(git('status', '--porcelain')).toBe('');
+      expect(git('merge', 'main')).toContain('Already up to date');
+      expect(readFileSync(journal, 'utf8')).toBe(firstRun);
     } finally {
       tmp.cleanup();
       remote.cleanup();

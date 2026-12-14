@@ -1,0 +1,15 @@
+name: DKT-688 migration diagnostic
+on:
+  push:
+    branches: [eps5000/dkt-688-migration-renumber]
+permissions:
+  contents: read
+jobs:
+  migration-regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - uses: ./.github/actions/setup
+      - name: Run migration regression
+        run: pnpm --filter @docket/server exec vitest run tests/unit/db.test.ts
