@@ -498,6 +498,7 @@ export function createDispatchLoop(options) {
       });
       entry.runId = claim?.run_id;
       if (!entry.runId) throw new Error('Docket worker claim did not return a run');
+      persist(entry);
       if (await cancelStoppedStart()) return;
     }
     entry.mcpSessionId = bridge.sessionId;
@@ -746,6 +747,7 @@ export function createDispatchLoop(options) {
   async function wake(entry, awakened) {
     if (entry.agent || entry.starting || entry.pendingEnd) return;
     entry.wakePending = true;
+    persist(entry);
     entry.starting = true;
     awakened.add(entry.id);
     try {
@@ -786,11 +788,11 @@ export function createDispatchLoop(options) {
     await replay();
     for (const entry of active.values()) {
       if (entry.pendingEnd) continue;
-      if (entry.pendingParkReport)
+      if (entry.pendingParkReport && !entry.starting)
         await reportParked(entry, entry.pendingParkReport.reason).catch(() =>
           log('worker parked state pending'),
         );
-      if (entry.wakeFailureReason)
+      if (entry.wakeFailureReason && !entry.starting)
         await reportWakeFailure(entry).catch(() => log('worker wake failure pending'));
       if (
         entry.status === 'parked' &&

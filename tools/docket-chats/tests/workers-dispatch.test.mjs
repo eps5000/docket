@@ -1258,7 +1258,10 @@ test('a wake received while closing is durable and restarts once', async (t) => 
   await h.loop.heartbeat();
   await h.loop.waitForTurns();
   const prompts = (await readFile(h.events, 'utf8')).trim().split('\n').map(JSON.parse);
-  assert.equal(prompts.filter((event) => JSON.stringify(event.prompt || []).includes('Continue run')).length, 1);
+  assert.equal(
+    prompts.filter((event) => JSON.stringify(event.prompt || []).includes('Continue run')).length,
+    1,
+  );
 });
 
 test('a wake response is kept when replay has not recovered the saved dispatch yet', async (t) => {

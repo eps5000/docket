@@ -81,6 +81,7 @@ function remoteCommand(config, machine, source, payload = {}, timeout = 30_000) 
         reject(
           Object.assign(new Error('SSH machine command failed'), {
             code: code === 255 || code === null ? 'ssh_unavailable' : 'remote_command_failed',
+            remoteOutput: stdout.trim(),
           }),
         );
     });
@@ -227,7 +228,9 @@ export function createSshAdapter(config) {
             'agent.json': JSON.stringify({
               command: agent.command,
               args: agent.args || [],
-              env: agent.env || {},
+              env: (({ CODEX_CONFIG: _localCodexConfig, ...remoteAgentEnv }) => remoteAgentEnv)(
+                agent.env || {},
+              ),
               cwd: placement(machine).workDir,
             }),
           });
@@ -294,22 +297,24 @@ export function createSshAdapter(config) {
           GIT_ASKPASS:'__docket_git_prompt_disabled__',SSH_ASKPASS:'__docket_git_prompt_disabled__'};
         const execGit=${execGit.toString()};
         const git=(args)=>execGit(payload.workDir,args,payload.gitTimeoutMs);
+        const accessGit=async(args)=>{try{return await git(args)}catch(error){process.stdout.write('git_access');throw error}};
+        const branchGit=async(args)=>{try{return await git(args)}catch(error){if(/already used by worktree|already checked out at/i.test(error.gitStderr||''))process.stdout.write('branch_open');throw error}};
         fs.mkdirSync(payload.workDir,{recursive:true,mode:0o700});
         const fresh=!fs.existsSync(payload.cwd+'/.git');
-        if(fresh)await git(['clone','--no-checkout','--',payload.repository,payload.cwd]);
+        if(fresh)await accessGit(['clone','--no-checkout','--',payload.repository,payload.cwd]);
         const origin=await git(['-C',payload.cwd,'config','--get','remote.origin.url']);
         if(origin!==payload.repository)throw Error('repository mismatch');
-        await git(['-C',payload.cwd,'fetch','origin',payload.base]);
+        await accessGit(['-C',payload.cwd,'fetch','origin',payload.base]);
         const current=await git(['-C',payload.cwd,'branch','--show-current']);
         if(!fresh&&current&&current!==payload.branch)throw Error('branch mismatch');
         if(fresh){
-          const pushed=await git(['-C',payload.cwd,'ls-remote','--heads','origin',payload.branch]);
-          if(pushed)await git(['-C',payload.cwd,'fetch','origin',payload.branch]);
-          await git(['-C',payload.cwd,'switch','--no-track','-c',payload.branch,'origin/'+(pushed?payload.branch:payload.base)]);
+          const pushed=await accessGit(['-C',payload.cwd,'ls-remote','--heads','origin','refs/heads/'+payload.branch]);
+          if(pushed)await accessGit(['-C',payload.cwd,'fetch','origin',payload.branch]);
+          await branchGit(['-C',payload.cwd,'switch','--no-track','-c',payload.branch,'origin/'+(pushed?payload.branch:payload.base)]);
         }
         else if(!current){
           const existing=await git(['-C',payload.cwd,'branch','--list',payload.branch]);
-          await git(['-C',payload.cwd,'switch',...(existing?[]:['--no-track','-c']),payload.branch,...(existing?[]:['origin/'+payload.base])]);
+          await branchGit(['-C',payload.cwd,'switch',...(existing?[]:['--no-track','-c']),payload.branch,...(existing?[]:['origin/'+payload.base])]);
         }
         const dirty=await git(['-C',payload.cwd,'status','--porcelain']);
         if(!dirty){try{await git(['-C',payload.cwd,'merge','--ff-only','origin/'+payload.base]);}catch(error){if(error.message==='Git command timed out')throw error}}
@@ -329,14 +334,13 @@ export function createSshAdapter(config) {
           const reason = `SSH machine ${machine.config.target} is unavailable. Check its connection before retrying.`;
           throw Object.assign(new Error(reason), { startReason: reason });
         }
-        throw Object.assign(
-          new Error(
-            `SSH worker could not get ${repository}. Check Git access on that machine and its repository setting.`,
-          ),
-          {
-            startReason: `SSH worker could not get ${repository}. Check Git access on that machine and its repository setting.`,
-          },
-        );
+        const reason =
+          error.remoteOutput === 'git_access'
+            ? `SSH worker could not get ${repository}. Check Git access on that machine and its repository setting.`
+            : error.remoteOutput === 'branch_open'
+              ? `SSH worker branch ${branch} in ${repository} is already open in another folder. Resolve that Git worktree before retrying.`
+              : `SSH worker branch ${branch} in ${repository} could not be prepared. Check its Git worktree before retrying.`;
+        throw Object.assign(new Error(reason), { startReason: reason });
       });
       await installFiles(config, machine, dispatch, {
         'remote-agent.cjs': await readFile(join(here, 'remote-agent.cjs'), 'utf8'),

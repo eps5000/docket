@@ -90,6 +90,13 @@ export function createMachines(config) {
           scope: 'worker',
         });
         const repoReason = `Worker could not get ${workspace.repository}. Check Git access on this PC and the project's repository setting.`;
+        const accessGit = async (...args) => {
+          try {
+            return await git(cwd, ...args);
+          } catch {
+            throw new RepositoryError(repoReason);
+          }
+        };
         try {
           const current = await git(cwd, 'branch', '--show-current');
           if (!current) {
@@ -102,8 +109,13 @@ export function createMachines(config) {
             await git(cwd, 'reset', '--hard', workspace.base_ref);
             const existing = await git(cwd, 'branch', '--list', branch);
             if (!existing) {
-              const remote = await git(cwd, 'ls-remote', '--heads', 'origin', branch);
-              if (remote) await git(cwd, 'fetch', 'origin', branch);
+              const remote = await accessGit(
+                'ls-remote',
+                '--heads',
+                'origin',
+                `refs/heads/${branch}`,
+              );
+              if (remote) await accessGit('fetch', 'origin', branch);
               await git(
                 cwd,
                 'switch',
@@ -126,8 +138,15 @@ export function createMachines(config) {
           }
           return cwd;
         } catch (error) {
-          if (error instanceof RepositoryError) throw error;
-          throw new RepositoryError(repoReason);
+          if (error instanceof RepositoryError && error.message === repoReason) throw error;
+          const open = /already used by worktree|already checked out at/i.test(
+            error.gitStderr || '',
+          );
+          throw new RepositoryError(
+            open
+              ? `Worker branch ${branch} in ${workspace.repository} is already open in another folder. Resolve that Git worktree before retrying.`
+              : `Worker branch ${branch} in ${workspace.repository} could not be prepared. Check its Git worktree before retrying.`,
+          );
         }
       },
       start({ agentConfig, cwd, onUpdate, permissionPolicy }) {

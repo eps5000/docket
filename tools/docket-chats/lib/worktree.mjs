@@ -16,6 +16,7 @@ export const execGit = (cwd, args, timeout, command = 'git') =>
     let settled = false;
     let timer;
     let stdout = '';
+    let stderr = '';
     let timedOut = false;
     const settle = (error, stdout = '') => {
       if (settled) return;
@@ -58,12 +59,20 @@ export const execGit = (cwd, args, timeout, command = 'git') =>
         settle(new Error('Git output is too large'));
       }
     });
-    child.stderr.resume();
+    child.stderr.on('data', (chunk) => {
+      stderr = (stderr + chunk).slice(-4096);
+    });
     child.once('error', settle);
     child.once('close', (code, signal) => {
       if (timedOut || settled) return;
       if (code === 0) settle(null, stdout);
-      else settle(Object.assign(new Error(`Git command failed (${code ?? signal})`), { code }));
+      else
+        settle(
+          Object.assign(new Error(`Git command failed (${code ?? signal})`), {
+            code,
+            gitStderr: stderr,
+          }),
+        );
     });
     timer = setTimeout(() => {
       if (settled) return;
@@ -317,7 +326,7 @@ export function createWorktree({
           if (worker && inspected.state !== 'valid')
             throw new RepositoryError(
               inspected.state === 'incomplete'
-                ? `${project}'s worker folder for ${repoLabel} is incomplete. Check the half-made folder before retrying; its files were kept.`
+                ? `${project}'s worker folder for ${repoLabel} is incomplete. Check the half-made folder and its Git registration with git worktree remove before retrying; its files were kept.`
                 : `${project}'s worker folder has the wrong repository (${repoLabel}). Restore its original Git folder before retrying.`,
             );
           migrated = inspected.state === 'wrong';
@@ -427,7 +436,7 @@ export function createWorktree({
           if (await unavailable(target)) {
             if (worker)
               throw new RepositoryError(
-                `${project}'s worker folder for ${repoLabel} is missing or renamed. Restore it before retrying; no Git worktree was removed.`,
+                `${project}'s worker folder for ${repoLabel} is missing or renamed. Restore it or resolve its Git registration with git worktree remove before retrying; no Git worktree was removed.`,
               );
             movedNotice = target === primary && !(await fileExists(incompleteMarker(primary)));
             target = null;

@@ -144,8 +144,13 @@ test('SSH machine reports Node, git and ACP readiness, starts a worker at latest
   assert.match(facts.git, /^git version /);
   assert.equal(facts.agents.fake, 'ready');
   const checkEvents = (await readFile(join(host.root, 'agent-events.jsonl'), 'utf8'))
-    .trim().split('\n').map(JSON.parse);
-  assert.equal(checkEvents.find((event) => event.event === 'initialize')?.codexConfigPresent, false);
+    .trim()
+    .split('\n')
+    .map(JSON.parse);
+  assert.equal(
+    checkEvents.find((event) => event.event === 'initialize')?.codexConfigPresent,
+    false,
+  );
   const dispatch = { id: 'dp_ssh_test', item_id: 'DKT-448', project_key: 'DKT' };
   const workspace = {
     repository: '/workspace/origin.git',
@@ -437,9 +442,12 @@ test('fake SSH Git has no sign-in prompt and bounds authentication and hung star
       `${mode} wrapper was not called`,
     );
     assert.ok(failure, `${mode} start resolved after calling the fake Git`);
-    assert.match(failure.message, mode === 'branch'
-      ? /branch eps5000\/dkt-634-git.*already open in another folder/i
-      : /SSH worker could not get \/workspace\/origin\.git/);
+    assert.match(
+      failure.message,
+      mode === 'branch'
+        ? /branch eps5000\/dkt-634-git.*already open in another folder/i
+        : /SSH worker could not get \/workspace\/origin\.git/,
+    );
     assert.ok(Date.now() - started < 10_000);
     if (mode === 'hang') {
       const childPid = Number(await readFile(join(host.root, 'git-child-pid'), 'utf8'));
