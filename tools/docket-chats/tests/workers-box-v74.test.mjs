@@ -169,6 +169,24 @@ test('v7.4: an older accepted state report cannot erase a current notice', () =>
   assert.equal(answeredOld.record.notice.accepted, false);
 });
 
+test('v7.6: a lost launch preserves the work-lost notice until an agent really runs', () => {
+  const r = fresh({
+    create: 'done', prepare: 'done', seen: 'present', seenAt: NOW,
+    startingAt: NOW, notice: { fact: 'work_lost', accepted: false },
+  });
+  const sent = go(r);
+  assert.equal(sent.action?.kind, 'launch');
+  assert.equal(sent.record.notice.fact, 'work_lost');
+  const lostAnswer = go(sent.record, {
+    type: 'answer', key: sent.action.key, result: 'unclear',
+  });
+  assert.equal(lostAnswer.record.notice.fact, 'work_lost');
+  const done = go(sent.record, {
+    type: 'answer', key: sent.action.key, result: 'done', run: 'open',
+  });
+  assert.equal(done.record.notice.fact, null);
+});
+
 test('v7.4 finding 6: an unanswered park run is released before an owner end', () => {
   let r = fresh({
     want: 'park',
