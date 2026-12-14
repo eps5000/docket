@@ -1,0 +1,108 @@
+import assert from 'node:assert/strict';
+import { it } from 'node:test';
+import { collectWith } from '../lib/github.mjs';
+
+const NOW = Date.parse('2026-12-14T12:00:00Z');
+const repo = 'eps5000/docket';
+const sha = 'a'.repeat(40);
+const queue = {
+  number: 1100,
+  title: 'merge queue: DKT-704',
+  state: 'OPEN',
+  isDraft: false,
+  headRefName: 'mergify/merge-queue/dkt704',
+  headRefOid: sha,
+  baseRefName: 'main',
+  author: { login: 'mergify' },
+  createdAt: '2026-12-14T10:00:00Z',
+  updatedAt: '2026-12-14T11:30:00Z',
+  mergedAt: null,
+  body: '',
+  commits: { nodes: [{ commit: { statusCheckRollup: { state: 'FAILURE' } } }] },
+};
+
+async function failedQueueJob(name) {
+  const gh = {
+    authStatus: async () => {},
+    graphql: async () => ({
+      data: {
+        rateLimit: { remaining: 4900, resetAt: '2026-12-14T13:00:00Z' },
+        repository: {
+          defaultBranchRef: { name: 'main' },
+          pullRequests: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [queue] },
+        },
+      },
+    }),
+    workflowRuns: async () => ({
+      workflow_runs: [
+        {
+          id: 9001,
+          run_attempt: 1,
+          head_sha: sha,
+          head_branch: queue.headRefName,
+          name: 'ci',
+          path: '.github/workflows/ci.yml',
+          repository: { full_name: repo },
+          html_url: `https://github.com/${repo}/actions/runs/9001`,
+          event: 'pull_request',
+          status: 'completed',
+          conclusion: 'failure',
+          updated_at: '2026-12-14T11:45:00Z',
+          pull_requests: [{ number: queue.number, head: { sha } }],
+        },
+      ],
+    }),
+    workflowJobs: async () => ({
+      total_count: 2,
+      jobs: [
+        {
+          id: 10,
+          run_id: 9001,
+          head_sha: sha,
+          name,
+          status: 'completed',
+          conclusion: 'failure',
+          completed_at: '2026-12-14T11:44:00Z',
+        },
+        {
+          id: 11,
+          run_id: 9001,
+          head_sha: sha,
+          name: 'full-suite',
+          status: 'completed',
+          conclusion: 'failure',
+          completed_at: '2026-12-14T11:45:00Z',
+        },
+      ],
+    }),
+    commitPulls: async () => [
+      {
+        number: queue.number,
+        head: { sha, ref: queue.headRefName },
+        base: { repo: { full_name: repo } },
+      },
+    ],
+  };
+  const result = await collectWith(
+    gh,
+    {
+      state: { repos: { [repo]: { main_backfill: { version: 3, phase: 'done' } } } },
+      settings: { enabled: true, repos: [{ repo, projects: ['DKT'] }] },
+      log: () => {},
+      signal: undefined,
+    },
+    () => NOW,
+  );
+  return result.records.find((record) => record.kind === 'queue');
+}
+
+it('attributes a failed matrix part of every required job to that part', async () => {
+  for (const name of [
+    'API and MCP contract (shard 2 of 2)',
+    'server integration tests (1/2)',
+    'e2e shard 3 of 4',
+  ]) {
+    const record = await failedQueueJob(name);
+    assert.deepEqual(record?.failed_jobs, [{ name, conclusion: 'failure' }], name);
+  }
+});
