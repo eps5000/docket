@@ -6,7 +6,10 @@ import {
   type ItemDetailResponse,
   type Priority,
 } from '@docket/shared';
-import { EPIC_HEADLINE_WORDS } from '../../../../server/src/domain/headline-words';
+import {
+  epicHeadlineWords,
+  type EpicHeadlineValues,
+} from '../../../../server/src/domain/headline-words';
 import {
   Button,
   Chip,
@@ -18,7 +21,6 @@ import {
 } from '../../components/kit';
 import { apiClient } from '../../app/queryClient';
 import { queryKeys } from '../../lib/api';
-import { formatDay } from '../../lib/format';
 import { runOwnerMutation, showErrorToast } from '../../lib/undo';
 import { PlanningDocumentLinks } from '../shared/PlanningDocumentLinks';
 import { QuestionAnswer } from '../shared/QuestionAnswer';
@@ -89,17 +91,12 @@ export function EpicHeader({
   const startHere = headline?.state === 'idea' && !!action;
   const resumeHere = headline?.state === 'projpause' && !!action;
   const localAction = answerHere || startHere || resumeHere || pickHere;
-  const pickWords = EPIC_HEADLINE_WORDS.pick;
   const answeredAt = data?.latest_question_status?.answered_at;
-  const [answeredClause, agentsClause] = pickWords.detail.split('. ');
-  const pickDetail = [
-    answeredAt ? answeredClause?.replace(/ on .+$/, ` on ${formatDay(answeredAt)}`) : '',
-    agentsClause
-      ?.replace(/^\S+/, String(candidates))
-      .replace('agents are', candidates === 1 ? 'agent is' : 'agents are'),
-  ]
-    .filter(Boolean)
-    .join('. ');
+  // Pick needs only these two live facts; the endpoint cannot supply the server's full fact set.
+  const pickWords = epicHeadlineWords('pick', {
+    answerAt: answeredAt ?? null,
+    otherAgents: candidates,
+  } as EpicHeadlineValues);
   const visibleHeadline: HeadlineData | undefined =
     pickHere && headline
       ? {
@@ -108,9 +105,9 @@ export function EpicHeader({
           verdict: pickWords.verdict,
           verdict_word: pickWords.verdict_word,
           text: pickWords.text,
-          detail: pickDetail,
+          detail: pickWords.detail,
           action: {
-            label: pickWords.action,
+            label: pickWords.action!,
             href: `/items/${encodeURIComponent(id)}`,
             primary: true,
           },
