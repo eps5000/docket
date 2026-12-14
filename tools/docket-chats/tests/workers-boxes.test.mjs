@@ -128,13 +128,19 @@ const ANSWERS = [
       'rpc error: code = ResourceExhausted desc = grpc: received message larger than max\n',
     ],
     ['a box was made before it failed', 'created the box, then: permission denied\n'],
-    ['the box name holds a telling word', `could not finish ${NAME}-quota-exceeded\n`],
   ].map(([does, err]) => ({
     command: 'create',
     does: `exit 1, ${does}`,
     plan: { exit: 1, err },
     expected: unclear,
   })),
+  {
+    command: 'create',
+    does: 'exit 1, only the box name holds a telling word',
+    name: 'docket-quota-exceeded',
+    plan: { exit: 1, err: 'could not finish docket-quota-exceeded\n' },
+    expected: unclear,
+  },
   {
     command: 'create',
     does: 'exit 0 with more output than is kept',
@@ -227,7 +233,8 @@ test('every provider answer is done, refused or unclear, and any doubt is unclea
         if (row.missing) config[row.command] = [join(tmpdir(), 'no-such-provider-cli'), '{name}'];
         const { boxes, log, lines, dir } = await provider(t, row.plan, config);
         const control = new AbortController();
-        const answering = boxes[row.command](NAME, {
+        const name = row.name ?? NAME;
+        const answering = boxes[row.command](name, {
           signal: control.signal,
           ...(row.limitMs && { limitMs: row.limitMs }),
         });
@@ -245,7 +252,7 @@ test('every provider answer is done, refused or unclear, and any doubt is unclea
         assert.deepEqual(await allGone(await lines('pids')), [], 'a process of the call lives on');
         if (!row.missing)
           assert.deepEqual(await lines('calls'), [
-            JSON.stringify(row.command === 'list' ? ['list'] : [row.command, NAME]),
+            JSON.stringify(row.command === 'list' ? ['list'] : [row.command, name]),
           ]);
       });
     }
@@ -355,7 +362,7 @@ test('a config that cannot work is an error before any call', () => {
   createBoxCommands(good);
   for (const [change, message] of [
     [{ provider: '' }, /provider/],
-    [{ provider: 'a/b' }, /provider/],
+    [{ provider: 7 }, /provider/],
     [{ create: undefined }, /create/],
     [{ list: [] }, /list/],
     [{ list: 'cli list' }, /list/],

@@ -638,8 +638,8 @@ test('a saved text that counts as secret today is masked on reading, and only te
   const { store } = await opened(t, dir, { knownSecrets: [secret] });
   const problems = await store.start(NOW + 1);
   assert.deepEqual(problems.map((one) => [one.dispatchId, one.reason]).sort(), [
-    [boxes[2].dispatchId, 'secret'],
     [undefined, 'unreadable'],
+    [boxes[2].dispatchId, 'secret'],
   ]);
   assert.equal(store.read(boxes[0].dispatchId).reason, 'Gave [masked secret]');
   await writeFile(path(boxes[1]), good);

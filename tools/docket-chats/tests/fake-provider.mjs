@@ -29,7 +29,8 @@ if (command === 'child') {
     const child = spawn(
       process.execPath,
       [process.argv[1], folder, 'child', plan.children - 1, plan.apart ? 'apart' : 'held'],
-      { stdio: 'inherit' },
+      // On Windows, Node ends its own children with itself; other programs, like a real CLI, don't.
+      { stdio: 'inherit', detached: process.platform === 'win32' },
     );
     child.unref();
     const started = () => {
