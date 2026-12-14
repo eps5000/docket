@@ -2960,6 +2960,42 @@ export const dispatches = sqliteTable(
   ],
 );
 
+/** One price-stable generation per reserved cloud box (DKT-450). */
+export const worker_boxes = sqliteTable(
+  'worker_boxes',
+  {
+    id: id(),
+    dispatch_id: text('dispatch_id')
+      .notNull()
+      .references(() => dispatches.id, { onDelete: 'cascade' }),
+    generation: integer('generation').notNull(),
+    provider: text('provider').notNull(),
+    machine_id: text('machine_id').references(() => worker_machines.id, { onDelete: 'set null' }),
+    hourly_price_usd: real('hourly_price_usd'),
+    reserved_at: text('reserved_at').notNull(),
+    started_at: text('started_at'),
+    ended_at: text('ended_at'),
+    hours: real('hours'),
+    version: version(),
+    ...timestamps,
+  },
+  (t) => [
+    uniqueIndex('worker_boxes_dispatch_generation').on(t.dispatch_id, t.generation),
+    uniqueIndex('worker_boxes_one_open')
+      .on(t.dispatch_id)
+      .where(sql`"ended_at" IS NULL`),
+    index('worker_boxes_open_provider')
+      .on(t.provider, t.ended_at)
+      .where(sql`"ended_at" IS NULL`),
+    index('worker_boxes_ended_at')
+      .on(t.ended_at, t.provider)
+      .where(sql`"ended_at" IS NOT NULL`),
+    check('worker_boxes_generation', sql`"generation" >= 1`),
+    check('worker_boxes_hourly_price', sql`"hourly_price_usd" IS NULL OR "hourly_price_usd" >= 0`),
+    check('worker_boxes_hours', sql`"hours" IS NULL OR "hours" >= 0`),
+  ],
+);
+
 export const worker_sessions = sqliteTable('worker_sessions', {
   id: id(),
   dispatch_id: text('dispatch_id')

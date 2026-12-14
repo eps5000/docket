@@ -10,7 +10,7 @@ import { suggestedBranch } from './git-naming.js';
 import { parkInfo } from './recovery-model.js';
 import { projectPause } from './project-pause.js';
 import type { RunRow } from './model.js';
-import { cloudCapReason, cloudMoney } from './worker-cost.js';
+import { boxCreated, boxDeleted, cloudCapReason, cloudMoney, reserveBox } from './worker-cost.js';
 
 const LEASE_MS = 10 * 60_000;
 const IDLE_PROMPT = 'Your turn ended. Finish the run, park it with what you wait for, or continue.';
@@ -364,6 +364,14 @@ export const dispatchesService = {
           'conflict',
           'Box provider is at its slot cap; dispatch remains queued.',
         );
+      reserveBox(
+        w.db,
+        w.now,
+        id,
+        box.id,
+        (JSON.parse(box.config_json) as { provider: string }).provider,
+        box.hourly_price_usd,
+      );
     }
     w.update('dispatches', id, {
       state: 'starting',
@@ -467,6 +475,14 @@ export const dispatchesService = {
       const capacity = boxCapacity(w, selected);
       if (!capacity.slots || capacity.used >= capacity.slots)
         throw new ToolError('conflict', 'Box provider is at its slot cap; wake remains parked.');
+      reserveBox(
+        w.db,
+        w.now,
+        id,
+        selected.id,
+        (JSON.parse(selected.config_json) as { provider: string }).provider,
+        selected.hourly_price_usd,
+      );
     }
     w.update('dispatches', id, {
       state: next,
@@ -594,14 +610,22 @@ export const dispatchesService = {
     const needsGrace = run && ['open', 'needs_input'].includes(run.state);
     const session = w.db.sqlite
       .prepare(
-        'SELECT id FROM worker_sessions WHERE dispatch_id = ? AND ended_at IS NULL ORDER BY started_at DESC LIMIT 1',
+        'SELECT id,usage_json FROM worker_sessions WHERE dispatch_id = ? ORDER BY (ended_at IS NULL) DESC, started_at DESC LIMIT 1',
       )
-      .get(id) as { id: string } | undefined;
+      .get(id) as { id: string; usage_json: string | null } | undefined;
+    const priorUsage =
+      before.end_outcome && session?.usage_json
+        ? (JSON.parse(session.usage_json) as Record<string, unknown>)
+        : {};
+    const previousAgentCost = typeof priorUsage.cost_usd === 'number' ? priorUsage.cost_usd : 0;
     const agentCost =
-      input.cost_usd ?? (typeof input.usage?.cost_usd === 'number' ? input.usage.cost_usd : null);
+      input.cost_usd ??
+      (typeof input.usage?.cost_usd === 'number' ? input.usage.cost_usd : null) ??
+      (before.end_outcome ? previousAgentCost : null);
     const usage =
-      input.usage || agentCost !== null
+      input.usage || agentCost !== null || Object.keys(priorUsage).length
         ? JSON.stringify({
+            ...priorUsage,
             ...(input.usage ?? {}),
             ...(agentCost !== null ? { cost_usd: agentCost } : {}),
           })
@@ -633,7 +657,7 @@ export const dispatchesService = {
       cost_usd:
         before.cost_usd == null && agentCost == null
           ? null
-          : (before.cost_usd ?? 0) + (agentCost ?? 0),
+          : (before.cost_usd ?? 0) - previousAgentCost + (agentCost ?? 0),
       lease_until: needsGrace ? before.lease_until : endedAt,
       process_state: needsGrace ? 'exited' : before.process_state,
       state_observed_at: needsGrace ? w.now : before.state_observed_at,
@@ -959,17 +983,24 @@ export const dispatchesService = {
         input.box_hours ??
         Math.max(0, Date.parse(observedAt) - Date.parse(before.box_observed_at || observedAt)) /
           3_600_000;
-      const price = selected.hourly_price_usd ?? 0;
+      const reserved = w.db.sqlite
+        .prepare(
+          'SELECT hourly_price_usd AS price FROM worker_boxes WHERE dispatch_id=? AND ended_at IS NULL',
+        )
+        .get(id) as { price: number | null } | undefined;
+      const price = reserved?.price ?? 0;
       w.update('dispatches', id, {
         box_state: 'deleted',
         box_observed_at: observedAt,
         box_hours: (before.box_hours ?? 0) + hours,
         cost_usd: (before.cost_usd ?? 0) + hours * price,
       });
+      boxDeleted(w.db, id, observedAt, hours);
     } else
       w.update('dispatches', id, {
         box_state: input.event,
       });
+    if (input.event === 'created') boxCreated(w.db, id, observedAt);
     const after = dispatch(read(w), id);
     changed(w, before, after, `Runner reported box ${input.event}`);
     return {

@@ -60,6 +60,51 @@ function dispatch(
       fields.box_hours ?? null,
       fields.cost_usd ?? null,
     );
+  if (fields.box_state) {
+    const config = sql()
+      .prepare('SELECT kind,config_json,hourly_price_usd AS price FROM worker_machines WHERE id=?')
+      .get(machine) as { kind: string; config_json: string; price: number | null };
+    if (config.kind === 'box') {
+      const provider = (JSON.parse(config.config_json) as { provider: string }).provider;
+      const reserved = fields.created_at ?? now();
+      const insert = sql().prepare(
+        `INSERT INTO worker_boxes
+         (id,dispatch_id,generation,provider,machine_id,hourly_price_usd,reserved_at,started_at,ended_at,hours,created_at,updated_at)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
+      );
+      if (fields.box_state === 'created' && fields.box_hours) {
+        insert.run(
+          `wb_${id}_1`,
+          id,
+          1,
+          provider,
+          machine,
+          config.price,
+          reserved,
+          reserved,
+          reserved,
+          fields.box_hours,
+          now(),
+          now(),
+        );
+      }
+      const generation = fields.box_state === 'created' && fields.box_hours ? 2 : 1;
+      insert.run(
+        `wb_${id}_${generation}`,
+        id,
+        generation,
+        provider,
+        machine,
+        config.price,
+        reserved,
+        fields.box_state === 'reserved' ? null : (fields.box_observed_at ?? reserved),
+        fields.box_state === 'deleted' ? (fields.box_observed_at ?? now()) : null,
+        fields.box_state === 'deleted' ? (fields.box_hours ?? 0) : null,
+        now(),
+        now(),
+      );
+    }
+  }
 }
 async function post(path: string, body: Record<string, unknown>, lease?: string) {
   const response = await s.request(path, {
@@ -339,7 +384,7 @@ describe('DKT-450 weekly cloud money cap', () => {
         ).status,
       ).toBe(200);
     }
-    sql().prepare("UPDATE worker_machines SET weekly_cap_usd=0.25 WHERE id='wm_box'").run();
+    sql().prepare("UPDATE worker_machines SET weekly_cap_usd=0.75 WHERE id='wm_box'").run();
     const wakes = await Promise.all([
       post('/agent/dispatches/dp_a/state', { state: 'starting' }, aLease),
       post('/agent/dispatches/dp_b/state', { state: 'starting' }, bLease),
@@ -534,6 +579,7 @@ describe('DKT-450 weekly cloud money cap', () => {
   });
 
   it('does not bring a deleted box from last week back into the cap after a wake', async () => {
+    s.clock.current = new Date('2026-12-13T23:59:59.000Z');
     box('wm_box');
     ticket('RCP-2');
     ticket('RCP-3');
@@ -761,6 +807,8 @@ describe('DKT-450 weekly cloud money cap', () => {
         "INSERT INTO runs (id,item_id,client,label,is_lead,state,last_signal_at,last_signal_kind,created_at,updated_at) VALUES ('run_epic','RCP-1','codex','producer',1,'open',?,'session',?,?)",
       )
       .run(now(), now(), now());
+    pass(); // Register This PC before changing its state.
+    sql().prepare("UPDATE worker_machines SET state='not_working' WHERE kind='local'").run();
     ticket('RCP-2');
     ticket('RCP-3');
     const result = pass();
