@@ -678,6 +678,11 @@ export function createChecklistService(deps: ServiceDeps): ChecklistService {
         if (check.state !== undefined && check.state !== c.state) set.state = check.state;
         if (check.evidence !== undefined && check.evidence !== c.evidence)
           set.evidence = check.evidence;
+        if (check.state !== undefined || check.evidence !== undefined) {
+          const nextState = check.state ?? c.state;
+          const nextEvidence = check.evidence ?? c.evidence;
+          set.pass_evidence_at = nextState === 'pass' && !!nextEvidence?.trim() ? w.now : null;
+        }
         if (check.after_review !== undefined && Number(check.after_review) !== c.after_review) {
           if (isOwner(c.added_by)) throw ownerOnly('check', c.id);
           set.after_review = Number(check.after_review);
@@ -716,6 +721,7 @@ export function createChecklistService(deps: ServiceDeps): ChecklistService {
           text: check.text,
           state: check.state ?? 'todo',
           evidence: check.evidence ?? null,
+          pass_evidence_at: check.state === 'pass' && !!check.evidence?.trim() ? w.now : null,
           provenance: check.provenance,
           after_review: Number(check.after_review ?? false),
           added_by: who,
@@ -809,6 +815,8 @@ export function createChecklistService(deps: ServiceDeps): ChecklistService {
       const set: Record<string, unknown> = { state: input.state };
       if (input.evidence !== undefined) set.evidence = input.evidence;
       if (input.provenance !== undefined) set.provenance = input.provenance;
+      set.pass_evidence_at =
+        input.state === 'pass' && !!(input.evidence ?? c.evidence)?.trim() ? w.now : null;
       w.update('agent_checks', c.id, set);
       const who = callerName(w.db, w.actor);
       const seq = w.event({

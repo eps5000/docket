@@ -26,13 +26,7 @@ export function epicHref(epic: OwnerEpic): string {
 }
 
 const urgency = (action: OwnerAction) =>
-  action.kind === 'production'
-    ? 0
-    : action.kind === 'question'
-      ? 1
-      : action.kind === 'review'
-        ? 2
-        : 3;
+  action.kind === 'question' ? 0 : action.kind === 'review' ? 1 : 2;
 
 export function groupOwnerActions(actions: readonly OwnerAction[]) {
   const byKey = new Map<string, { epic: OwnerEpic; actions: OwnerAction[]; rank: number }>();

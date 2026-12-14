@@ -223,7 +223,7 @@ it.each(
     expect(detail.headline.state).not.toBe('pick');
     expect(detail.answer_pick).toBeUndefined();
     if (scenario === 'project_paused') expect(detail.headline.state).toBe('projpause');
-    if (scenario === 'epic_done') expect(detail.headline.state).toBe('done');
+    if (scenario === 'epic_done') expect(detail.headline.state).toBe('building');
     if (scenario === 'epic_canceled') expect(detail.headline.state).toBe('canceled');
     if (!['project_paused', 'epic_done', 'epic_canceled'].includes(scenario)) {
       const needs = await h.server.request('/api/needs-you?scope=RCP');
@@ -234,6 +234,18 @@ it.each(
     }
   },
 );
+
+it('keeps Done for an epic with no open ticket', async () => {
+  fixture('RCP-1191', 'RCP-1192', 'Finished');
+  h.server.runtime.db.sqlite
+    .prepare("UPDATE items SET status='done' WHERE id IN ('RCP-1191', 'RCP-1192')")
+    .run();
+  const page = await h.server.request('/api/items/RCP-1191');
+  expect(page.status).toBe(200);
+  const detail = (await page.json()) as HeadlineDetail;
+  expect(detail.headline.state).toBe('done');
+  expect(detail.answer_pick).toBeUndefined();
+});
 
 it.each([
   ['RCP-1201', 'RCP-1202', 'RCP-1203', 'Aspen'],

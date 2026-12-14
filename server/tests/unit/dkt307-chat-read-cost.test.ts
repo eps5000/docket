@@ -154,6 +154,8 @@ describe('DKT-543 chat output read cost', () => {
         'check_in_overdue',
         'missed_pickup',
         'stalled_chain',
+        // Kept in the API kind union for old clients; failed deploys now create a Bug.
+        'promote_failed',
         // Declared by DKT-646; nothing raises it before DKT-608.
         'discussion_quiet',
       ]);

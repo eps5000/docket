@@ -26,6 +26,7 @@ const releaseReady: FactName[] = [
   'release_unsettled_none',
   'release_review_checklist_complete',
   'release_checklist_complete',
+  'no_undecided_human_review',
 ];
 
 const epicCases: { step: string; status: string; owner: string | null; facts: FactName[] }[] = [
@@ -62,13 +63,23 @@ const epicCases: { step: string; status: string; owner: string | null; facts: Fa
     step: 'release_checks',
     status: 'progress',
     owner: 'producer',
-    facts: ['approval_current', 'verifier_pass_current', ...releaseReady],
+    facts: [
+      'approval_current',
+      'verifier_pass_current',
+      ...releaseReady.filter((fact) => fact !== 'release_checklist_complete'),
+    ],
   },
   {
     step: 'owner_review',
     status: 'review',
     owner: 'owner',
-    facts: ['approval_current', 'verifier_pass_current', 'release_packet_sent', ...releaseReady],
+    facts: [
+      'approval_current',
+      'verifier_pass_current',
+      'checkpoint_named',
+      'release_packet_sent',
+      ...releaseReady,
+    ],
   },
   {
     step: 'fixing_findings',
@@ -77,25 +88,12 @@ const epicCases: { step: string; status: string; owner: string | null; facts: Fa
     facts: ['approval_current', 'verifier_pass_current', 'owner_bug_findings_open'],
   },
   {
-    step: 'promoting',
-    status: 'review',
-    owner: 'promote_runner',
-    facts: ['approval_current', 'verifier_pass_current', 'owner_accepted', ...releaseReady],
-  },
-  {
-    step: 'promote_failed',
-    status: 'review',
-    owner: 'producer',
-    facts: ['approval_current', 'verifier_pass_current', 'promote_failed', ...releaseReady],
-  },
-  {
     step: 'postmortem_pending',
     status: 'done',
     owner: 'producer',
     facts: [
       'approval_current',
       'verifier_pass_current',
-      'smoke_passed',
       'open_bugs_none',
       'midflight_reasons_set',
       ...releaseReady,
@@ -108,7 +106,6 @@ const epicCases: { step: string; status: string; owner: string | null; facts: Fa
     facts: [
       'approval_current',
       'verifier_pass_current',
-      'smoke_passed',
       'open_bugs_none',
       'midflight_reasons_set',
       'postmortem_recorded',
@@ -173,22 +170,15 @@ const ticketCases: { step: string; status: string; owner: string | null; facts: 
 ];
 
 describe('DKT-247 read-only workflow engine', () => {
-  it('emits Production smoke for the GF-539 release-check facts and clears it after smoke', () => {
+  it('does not hold GF-539 on a production smoke step', () => {
     const pending = evaluateFacts(
       'GF-539',
       'Epic',
       'progress',
       facts('grandfathered', ...releaseReady),
     );
-    expect(pending.substatus).toBe('release_checks');
-    expect(pending.pending_steps).toEqual([
-      expect.objectContaining({
-        kind: 'production_smoke',
-        label: 'Production smoke',
-        actor: 'producer',
-        satisfied_by: expect.stringMatching(/merged commit.*deployed version/i),
-      }),
-    ]);
+    expect(pending.substatus).toBe('postmortem_pending');
+    expect(pending.pending_steps).toEqual([]);
 
     const packetPath = evaluateFacts(
       'GF-539',
@@ -221,7 +211,7 @@ describe('DKT-247 read-only workflow engine', () => {
     );
     expect(state.substatus).toBe('release_checks');
     expect(state.pending_steps).toEqual([]);
-    expect(state.next_action).toMatch(/finish the remaining release checks/i);
+    expect(state.next_action).toMatch(/finish the remaining review-environment release checks/i);
   });
 
   it.each(epicCases)('evaluates epic $step', ({ step, status, owner, facts: enabled }) => {
@@ -377,8 +367,8 @@ describe('DKT-247 read-only workflow engine', () => {
     const state = evaluate(h.server.runtime.db, id, h.server.runtime.clock().toISOString(), {
       config: h.server.runtime.config,
     });
-    expect(state.definition).toEqual({ id: 'docket-default', version: 20 });
-    expect(state.token).toMatch(new RegExp(`^ws1\\.20\\.${id}\\.\\d+$`));
+    expect(state.definition).toEqual({ id: 'docket-default', version: 22 });
+    expect(state.token).toMatch(new RegExp(`^ws1\\.22\\.${id}\\.\\d+$`));
     expect(state.substatus).toBe('idea');
   });
 

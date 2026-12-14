@@ -42,6 +42,7 @@ import { COMPAT_SURFACES, resultMode } from './compat.js';
 import { readdirSync, statfsSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { pageWorkflowStates } from './workflow/page-states.js';
+import { lastBuildCloses } from './workflow/last-build-close.js';
 import { readRoadmap, requireRoadmapProject } from './roadmap-read.js';
 import { planningApprovalFacts } from './workflow/planning-approval.js';
 import {
@@ -94,7 +95,6 @@ import {
 } from '@docket/shared';
 import { migrationStatus, type Db } from '../db/client.js';
 import { APP_VERSION, readWebBundleId } from '../version.js';
-import { productionPending } from './production-pending.js';
 import {
   isNotImplemented,
   type BackupTrouble,
@@ -130,7 +130,6 @@ import {
   loadAcks,
   openResolutions,
   radarProblems,
-  promoteProblems,
   recoveryRoute,
   workflowProblemProject,
   workflowProblems,
@@ -542,6 +541,7 @@ export function openPackets(db: Db, itemIds: string[]): Map<string, OpenPacket> 
     sha: string;
     reported_at: string;
   }[];
+  const completedBuild = lastBuildCloses(db, packetItems);
   const ready = new Map(
     (
       sql
@@ -566,6 +566,7 @@ export function openPackets(db: Db, itemIds: string[]): Map<string, OpenPacket> 
     const criteria_changed = criteria_changed_at !== null;
     const stale =
       criteria_changed ||
+      (completedBuild.has(p.item_id) && ms(completedBuild.get(p.item_id)!) > ms(p.created_at)) ||
       commits.some(
         (c) =>
           (c.item_id === p.item_id || c.epic_id === p.item_id) &&
@@ -1969,11 +1970,22 @@ export function createViewsService(
     s: Pick<Scoped, 'db' | 'items'>,
     att: ReturnType<typeof attention>,
   ): ForYouRow[] {
+    const packetStates = pageWorkflowStates(
+      r.db,
+      [...att.packets.keys()].filter((id) => s.items.get(id)?.type === 'Epic'),
+      r.now,
+      deps.config,
+    );
     const documentLinks = planningDocumentLinks(
       r.db,
       [...att.questions.values()].map((q) => ({ itemId: q.item_id, questionId: q.id })),
     );
     const packets: ForYouRow[] = [...att.packets.values()]
+      .filter(
+        (p) =>
+          s.items.get(p.item_id)?.type !== 'Epic' ||
+          packetStates.get(p.item_id)?.next_owner === 'owner',
+      )
       .sort((a, b) => a.created_at.localeCompare(b.created_at))
       .map((p) => ({
         kind: 'packet',
@@ -2229,7 +2241,6 @@ export function createViewsService(
       ...stalledProblems,
       ...(wakeOnly ? [] : workflowProblems(r.db, s.inScope)),
       ...appendOnlyBareProblems(r.db, scope, wakeOnly ? [...s.items.keys()] : undefined),
-      ...promoteProblems(r.db, s.inScope),
     ];
     if (wakeOnly) all.splice(0, all.length, ...all.filter(producerWakeProblem));
     const runIds = [...new Set(all.map((p) => p.run_id).filter((id): id is string => !!id))];
@@ -2479,18 +2490,6 @@ export function createViewsService(
     const next_to_start = advisory
       ? readRoadmap(r, { project: scope, limit: 1, candidate_limit: 1 }, deps.config).next_to_start
       : undefined;
-    const production = productionPending(r.db, scope, APP_VERSION, r.now);
-    const productionActions: NonNullable<NeedsYouResponse['owner_actions']> =
-      production.projects.map((group) => ({
-        id: `production:${group.project}`,
-        kind: 'production',
-        reason: `${group.waiting.length} finished ${group.waiting.length === 1 ? 'item waits' : 'items wait'} for the owner to update production: ${group.waiting.map((x) => `${x.id} ${x.title}`).join('; ')}.`,
-        action_text: `Update production for ${group.project} (${group.waiting.map((x) => x.id).join(', ')}); or defer revision ${group.revision}.`,
-        sources: [...group.waiting.map((x) => x.id), `revision:${group.revision}`],
-        target: group.waiting[0] ? `/items/${group.waiting[0].id}` : '/#needs-you',
-        item_id: null,
-        epic: { group: 'no-epic', project: group.project },
-      }));
     const onboardingProjects = new Map(
       (view.onboarding_reviews ?? []).map((row) => [row.id, row.project]),
     );
@@ -2554,9 +2553,7 @@ export function createViewsService(
             ? { workflow_state: states.get(row.item_id)! }
             : {}),
         })),
-        ...productionActions,
       ],
-      ...(production.unknown_reason ? { production_revision_note: production.unknown_reason } : {}),
       handled_by_others: visibleHandled?.map((row) => ({
         ...row,
         ...(row.item_id && states.has(row.item_id)

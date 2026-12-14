@@ -1251,7 +1251,7 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
           );
         else {
           assertEpicTriaged(w.db, item);
-          assertReleaseClear(w.db, deps.config, item, 'done');
+          if (!input.override_reason) assertReleaseClear(w.db, deps.config, item, 'done');
           if (!input.override_reason && !releaseTicketOf(w.db, item.id))
             assertDefinitionReleaseClear(w.db, deps.config, item, w.now, 'done');
         }

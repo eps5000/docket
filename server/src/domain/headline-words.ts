@@ -219,11 +219,10 @@ export const EPIC_HEADLINE_WORDS = {
     detail: "You'll get a new review when they're done.",
   },
   accepted: {
-    verdict: 'needs_you',
-    verdict_word: 'Needs you',
-    text: 'Accepted. Press Update to put it live.',
-    detail: 'Production still runs the version from Dec 11.',
-    action: 'Open Update',
+    verdict: 'done',
+    verdict_word: 'Done',
+    text: 'You accepted it. The work is finished.',
+    detail: '',
   },
   goahead: {
     verdict: 'needs_you',
@@ -241,8 +240,8 @@ export const EPIC_HEADLINE_WORDS = {
   golive: {
     verdict: 'agents_on_it',
     verdict_word: 'Agents on it',
-    text: 'Going live now.',
-    detail: 'Docket is checking that production works.',
+    text: 'Agents are finishing the release.',
+    detail: 'They are completing the review environment checks.',
   },
   failed: {
     verdict: 'stuck',
@@ -326,6 +325,9 @@ export interface EpicHeadlineValues {
   ownerThings: number;
   waitingEpics: number;
   openBugs: number;
+  openBugHasAgent?: boolean;
+  openBuildTicket?: string | null;
+  openBuildHasAgent?: boolean;
   findings: number | null;
   checkCount: number | null;
   reviewMinutes: number | null;
@@ -347,6 +349,7 @@ export interface EpicHeadlineValues {
   stoppedMore?: number;
   productionAt: string | null;
   acceptedInReview: boolean;
+  epicDone?: boolean;
   releaseAlso: readonly string[];
   allBugsHeld: boolean;
   hasWait: boolean;
@@ -513,17 +516,8 @@ export function epicHeadlineWords(state: EpicHeadlineState, v: EpicHeadlineValue
     }
     case 'accepted':
       return base(
-        v.acceptedInReview
-          ? v.projectBuildsDocket
-            ? prototype.text
-            : 'Accepted. Update production to put it live.'
-          : 'Built and checked. Update production to put it live.',
-        v.projectBuildsDocket
-          ? day(v.productionAt)
-            ? `Production still runs the version from ${day(v.productionAt)}.`
-            : ''
-          : `Do this where you release ${v.projectName}. Docket can't do it for you.`,
-        v.projectBuildsDocket ? 'Open Update' : undefined,
+        v.acceptedInReview ? prototype.text : 'Built and checked. The work is finished.',
+        '',
       );
     case 'goahead':
       return base(
@@ -614,10 +608,17 @@ export function epicHeadlineWords(state: EpicHeadlineState, v: EpicHeadlineValue
         prototype.detail,
       );
     case 'bugs':
-      return base(
-        `Built, but ${count(v.openBugs, 'bug')} must be fixed before release.`,
-        v.openBugs === 2 && v.allBugsHeld ? 'Agents are on both.' : '',
-      );
+      return {
+        ...base(
+          v.epicDone
+            ? `${count(v.openBugs, 'bug')} found after the work finished. ${v.openBugHasAgent ? `Agents are fixing ${v.openBugs === 1 ? 'it' : 'them'}.` : 'No agent is fixing it yet.'}`
+            : `Built, but ${count(v.openBugs, 'bug')} must be fixed before release.`,
+          v.openBugs === 2 && v.allBugsHeld ? 'Agents are on both.' : '',
+        ),
+        ...(v.epicDone && !v.openBugHasAgent
+          ? { verdict: 'stuck' as const, verdict_word: 'Stuck' }
+          : {}),
+      };
     case 'unshaped':
       return base(
         `Almost ready: ${count(v.unshapedTickets, 'ticket')} ${verb(v.unshapedTickets, 'still needs its', 'still need their')} details.`,
@@ -626,7 +627,15 @@ export function epicHeadlineWords(state: EpicHeadlineState, v: EpicHeadlineValue
     case 'building':
     case 'probs':
     case 'later':
-      return base(buildText, prototype.detail);
+      return v.epicDone && v.openBuildTicket
+        ? {
+            ...base(
+              `${v.openBuildTicket} is open after this epic finished. ${v.openBuildHasAgent ? 'An agent is working on it.' : 'No agent is working on it yet.'}`,
+              '',
+            ),
+            ...(!v.openBuildHasAgent ? { verdict: 'stuck' as const, verdict_word: 'Stuck' } : {}),
+          }
+        : base(buildText, prototype.detail);
     case 'ready':
       return base(
         prototype.text,

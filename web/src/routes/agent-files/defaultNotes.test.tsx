@@ -18,7 +18,7 @@ import { WORKFLOW_STARTER, WorkflowNotes, workflowRules } from './WorkflowNotes'
 const json = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 
-const DEFAULT_10 = WORKFLOW_STARTER.replace('Docket default 1.1', 'Docket default 1.0');
+const DEFAULT_10 = WORKFLOW_STARTER.replace('Docket default 1.2', 'Docket default 1.0');
 const DEFAULT_11 = WORKFLOW_STARTER.replace(
   '## Switches',
   '## Switches\n\nA line the default added in 1.1.',
@@ -179,7 +179,7 @@ describe('the default changed (FR-209)', () => {
   it('shows the callout, and Compare puts the default’s own change beside the notes', async () => {
     detail = template(true);
     workflow = own('# Workflow (Docket default 1.0)\n\nOur edits.\n', 'Docket default 1.0', {
-      default_version: 'Docket default 1.1',
+      default_version: 'Docket default 1.2',
       default_changed: true,
     });
     renderIn(<WorkflowNotes project="RCP" projectName="Recipe App" />);
@@ -189,7 +189,7 @@ describe('the default changed (FR-209)', () => {
       return el!;
     });
     expect(line.textContent).toBe(
-      'Docket’s default workflow changed since Recipe App’s notes were based on it (1.0 → 1.1).',
+      'Docket’s default workflow changed since Recipe App’s notes were based on it (1.0 → 1.2).',
     );
     fireEvent.click(screen.getByRole('button', { name: 'Compare' }));
     const compare = await waitFor(() => {

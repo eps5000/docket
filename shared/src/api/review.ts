@@ -75,6 +75,9 @@ export const packetViewSchema = z.object({
   /** `codex · orca-w3`. */
   created_by: z.string(),
   created_at: z.string(),
+  /** DKT-551: the producer replaced an open round after Build changed. */
+  replaces_round: z.number().int().optional(),
+  withdrawn_reason: z.enum(['replaced', 'fresh_packet']).optional(),
   items: z.array(
     z.object({
       hr_item_id: z.string(),

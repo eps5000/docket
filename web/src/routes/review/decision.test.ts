@@ -26,16 +26,16 @@ const d = (kinds: (string | undefined)[], extra: Partial<typeof EMPTY_DRAFT> = {
   );
 
 describe('the primary button names the outcome (UI_SPEC §6.4)', () => {
-  it('names built-in Release acceptance as promotion', () => {
+  it('names built-in Release acceptance as completion separate from Update', () => {
     const complete = tally(items, d(['approve', 'approve']));
-    expect(submitLabel(complete, 'codex', true, true)).toBe('Accept release for promotion');
+    expect(submitLabel(complete, 'codex', true, true)).toBe('Accept review');
     expect(
       outcomeCallout(complete, {
         ...data,
         release_engine: true,
         packet: { ...data.packet, built_from_commit: 'abc1234' },
       }),
-    ).toContain('stays in Review until promotion finishes');
+    ).toContain('The Update is separate');
   });
   it('does not promise to close a code packet before its merge', () => {
     expect(submitLabel(tally(items, d(['approve', 'approve'])), 'codex', true)).toBe(

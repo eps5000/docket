@@ -280,6 +280,11 @@ function PacketBody({
           Earlier round. Its decisions are shown below and don’t carry over.
         </Callout>
       )}
+      {p.replaces_round !== undefined && (
+        <Callout tone="info" className="pkt-callout">
+          Replaces round {p.replaces_round} because Build changed.
+        </Callout>
+      )}
       {live && p.stale && <StaleCallout data={data} />}
       <div className="doc" data-round-kind={live ? 'live' : 'past'}>
         {documents && documents.length > 0 && (
@@ -455,9 +460,8 @@ function StaleCallout({ data }: { data: ReviewResponse }) {
               ) : (
                 'documents'
               )}
-              , but {agent} reported a newer commit for this{' '}
-              {data.item.type === 'Epic' ? 'epic' : 'ticket'}. What you verify may not match the
-              code.
+              , but work or code changed after it was sent. What you verify may not match the
+              current {data.item.type === 'Epic' ? 'epic' : 'ticket'}.
             </>
           )}
         </span>
@@ -774,7 +778,9 @@ function DecisionPanel({
           <h3>Round {data.packet.round}</h3>
           <div className="src">
             {data.packet.state === 'withdrawn'
-              ? 'Withdrawn: you asked for a fresh packet.'
+              ? data.packet.withdrawn_reason === 'replaced'
+                ? 'Replaced by the producer because Build changed.'
+                : 'Withdrawn: you asked for a fresh packet.'
               : decidedAt
                 ? `Decided ${formatStamp(decidedAt)}`
                 : 'Not decided'}
