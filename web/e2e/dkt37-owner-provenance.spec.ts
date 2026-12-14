@@ -120,6 +120,8 @@ test('owner reviews a source-pinned grant and sees delivery pending without clai
     await expectAxeClean(page, 'typed question banner', { include: '[data-banner="question"]' });
     await banner.getByRole('button', { name: /^Answer/ }).focus();
     await page.keyboard.press('Enter');
+    // The form opens after Docket read which questions are open (DKT-651).
+    await expect(page.getByRole('dialog')).toBeVisible();
     await expectAxeClean(page, 'typed question dialog', { include: '.dlg' });
     await page.keyboard.press('Enter');
     const answered = page.locator('.callout.answered');

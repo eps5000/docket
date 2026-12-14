@@ -174,7 +174,15 @@ test.describe('notifications', () => {
       const banner = page.locator('[data-banner="question"]');
       await expect(banner).toContainText('And for drinks?');
       await banner.getByRole('button', { name: /^Answer/ }).click();
-      await page.getByRole('dialog').getByRole('button', { name: 'Send answer' }).click();
+      // Both are open, so the questions window opens on this one and goes on to the first (DKT-651).
+      const dialog = page.getByRole('dialog');
+      await expect(dialog.getByRole('heading', { name: 'And for drinks?' })).toBeFocused();
+      await dialog.getByRole('button', { name: 'Save and next' }).click();
+      await expect(
+        dialog.getByRole('heading', { name: 'Should the card round to whole grams?' }),
+      ).toBeFocused();
+      await page.keyboard.press('Escape');
+      await expect(dialog).toHaveCount(0);
       await expect(page.locator('.callout.answered')).toBeVisible();
       expect(await needsYouTitle(page)).not.toBe(before);
       await ownerAnswer('RCP-16', asked.structured.question_id as string, 'In the URL');

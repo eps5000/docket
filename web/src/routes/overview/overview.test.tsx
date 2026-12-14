@@ -512,7 +512,7 @@ describe('every owner action still works from Overview', () => {
       '/review/RCP-1',
     );
     await user.click(within(needsYou).getByRole('button', { name: 'Answer codex on RCP-2' }));
-    const answerWindow = within(screen.getByRole('dialog', { name: 'Which way?' }));
+    const answerWindow = within(await screen.findByRole('dialog', { name: 'Which way?' }));
     expect(answerWindow.getByRole('textbox', { name: 'Your answer' })).toBeTruthy();
   });
 });
