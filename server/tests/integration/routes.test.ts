@@ -73,7 +73,6 @@ const B2_ROUTES: readonly RouteId[] = [
   'chats.settings',
   'chats.weeklyCost',
   'chats.saveSettings',
-  'projects.productionDefer',
   'session.unlock',
   'session.lock',
   'session.rotateKey',
@@ -411,10 +410,6 @@ const VALID: Record<RouteId, Req> = {
       expected_version: 0,
       idempotency_key: 'route-matrix-settings',
     },
-  },
-  'projects.productionDefer': {
-    params: { key: 'RCP' },
-    body: { revision: 'abc1234', reason: 'Later release window.' },
   },
   'questionSuccessors.list': { params: { id: 'q_01M8TTEY8C6X4M6FRC6PC5XC27' } },
   'questionSuccessors.review': {
@@ -1089,7 +1084,6 @@ describe.each(ROUTE_IDS)('%s', (id) => {
           id === 'resourceRegister.intent' ||
           id.startsWith('resourceRegister.host') ||
           id === 'resourceRegister.coverage' ||
-          id === 'projects.productionDefer' ||
           id === 'chats.stop' ||
           id === 'chats.retry' ||
           id === 'chats.deleteMessage'
