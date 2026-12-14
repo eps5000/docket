@@ -63,15 +63,15 @@ it('keeps every key and live claim in a bounded default text reply, with full de
 
   const summary = textOf(await h.call('list_shared_parts', { project: 'RCP' }));
   expect(summary.match(/^- model:Part\d{4}/gm)).toHaveLength(1_500);
-  expect(summary).toContain('lease RCP-1');
-  expect(summary).toContain('RCP-1 Item RCP-1');
-  expect(summary).not.toContain('RCP-21 Item RCP-21');
-  expect(summary).not.toContain('server/src/domain/part0123.ts');
+  expect(summary.includes('lease RCP-1')).toBe(true);
+  expect(summary.includes('RCP-1 Item RCP-1')).toBe(true);
+  expect(summary.includes('RCP-21 Item RCP-21')).toBe(false);
+  expect(summary.includes('server/src/domain/part0123.ts')).toBe(false);
   expect(Buffer.byteLength(summary), 'default reply with 1,500 parts').toBeLessThan(100_000);
 
   const full = textOf(await h.call('list_shared_parts', { project: 'RCP', detail: 'full' }));
   expect(full.match(/^- model:Part\d{4}/gm)).toHaveLength(1_500);
-  expect(full).toContain('server/src/domain/part0123.ts');
-  expect(full).toContain('n'.repeat(100));
+  expect(full.includes('server/src/domain/part0123.ts')).toBe(true);
+  expect(full.includes('n'.repeat(100))).toBe(true);
   expect(Buffer.byteLength(full), 'full reply remains available').toBeGreaterThan(300_000);
 });
