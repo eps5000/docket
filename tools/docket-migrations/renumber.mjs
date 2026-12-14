@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /** Renumber this branch's new migrations after origin/main advances. */
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 const JOURNAL = 'server/src/db/migrations/meta/_journal.json';
@@ -95,6 +95,7 @@ function main() {
     renamed.push({
       source,
       target,
+      bytes: readFileSync(source),
       oldTag: entry.tag,
       tag,
       entry: { ...entry, idx, when: whenBase + offset + 1, tag },
@@ -111,7 +112,43 @@ function main() {
     }
   }
 
-  for (const { source, target } of renamed) if (source !== target) renameSync(source, target);
+  // A journal containing main's entries still conflicts in Git unless main is
+  // integrated. Resolve only the migration files this command knows about.
+  const mainAhead = Number(git(root, 'rev-list', '--count', `HEAD..${MAIN}`).toString('utf8')) > 0;
+  if (mainAhead) {
+    if (git(root, 'status', '--porcelain', '--untracked-files=all').toString('utf8').trim())
+      throw new Error('Commit or remove worktree changes before renumbering against newer main');
+    let mergeError;
+    try {
+      git(root, 'merge', '--no-commit', '--no-ff', MAIN);
+    } catch (error) {
+      mergeError = error;
+    }
+    const unmerged = git(root, 'diff', '--name-only', '--diff-filter=U', '-z')
+      .toString('utf8')
+      .split('\0')
+      .filter(Boolean);
+    const allowed = new Set([
+      JOURNAL,
+      ...branchOnly
+        .filter(({ tag }) => mainTags.has(tag))
+        .map(({ tag }) => `${MIGRATIONS}/${tag}.sql`),
+    ]);
+    const unrelated = unmerged.filter((path) => !allowed.has(path));
+    if (unrelated.length > 0 || (mergeError && unmerged.length === 0)) {
+      git(root, 'merge', '--abort');
+      throw new Error(
+        unrelated.length > 0
+          ? `Unrelated merge conflicts: ${unrelated.join(', ')}`
+          : `Could not merge ${MAIN}: ${mergeError.message}`,
+      );
+    }
+  }
+
+  for (const { source, target, bytes, oldTag } of renamed) {
+    if (!existsSync(target) || !readFileSync(target).equals(bytes)) writeFileSync(target, bytes);
+    if (source !== target && !mainTags.has(oldTag) && existsSync(source)) unlinkSync(source);
+  }
   for (const { tag } of mainJournal.entries) {
     const path = join(root, MIGRATIONS, `${tag}.sql`);
     const mainBytes = show(root, MAIN, `${MIGRATIONS}/${tag}.sql`);
@@ -123,7 +160,8 @@ function main() {
     entries: [...mainJournal.entries, ...renamed.map(({ entry }) => entry)],
   };
   const nextBytes = `${JSON.stringify(newJournal, null, 2)}\n`;
-  if (branchBytes.toString('utf8') !== nextBytes) writeFileSync(branchJournalPath, nextBytes);
+  if (readFileSync(branchJournalPath, 'utf8') !== nextBytes)
+    writeFileSync(branchJournalPath, nextBytes);
 
   const paths = git(root, 'ls-files', '-c', '-o', '--exclude-standard', '-z')
     .toString('utf8')
@@ -139,6 +177,10 @@ function main() {
       writeFileSync(absolute, updated);
       changed.push(path);
     }
+  }
+  if (mainAhead) {
+    git(root, 'add', '-A');
+    git(root, 'commit', '--no-edit');
   }
   console.log(
     `Renumbered ${renamed.map(({ oldTag, tag }) => `${oldTag} -> ${tag}`).join(', ')}; updated ${changed.length} reference file(s).`,
