@@ -325,6 +325,17 @@ describe('DKT-538 record-specific headline values', () => {
     }
   });
 
+  it('names an open Bug on a stored Done epic without reopening the epic', () => {
+    const id = epic('Accepted release with a finding');
+    const child = ticket(id);
+    d.sql.prepare("UPDATE items SET type = 'Bug' WHERE id = ?").run(child);
+    forceStatus(d, child, 'progress');
+    forceStatus(d, id, 'done');
+    expect(headline(id)).toMatchObject({ state: 'bugs', verdict: 'agents_on_it' });
+    expect(headline(id).text).toContain('bug');
+    expect(d.sql.prepare('SELECT status FROM items WHERE id = ?').get(id)).toEqual({ status: 'done' });
+  });
+
   it('never sends an owner Update for a project whose agents update production', () => {
     const id = epic('Agent production');
     forceStatus(d, ticket(id), 'done');

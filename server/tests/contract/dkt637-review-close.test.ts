@@ -315,11 +315,11 @@ it('needs every pass evidenced and a no-review pass after the last Build ticket'
     { text: 'Planning check', state: 'pass', evidence: 'Earlier disposable check.' },
     { text: 'Second journey', state: 'pass' },
   ] }));
-  sql().prepare("UPDATE agent_checks SET updated_at = '2026-01-01T00:00:00.000Z' WHERE item_id = ?").run(epic);
-  sql().prepare("UPDATE items SET closed_at = '2026-02-01T00:00:00.000Z' WHERE id = ?").run(ticket);
+  sql().prepare("UPDATE agent_checks SET updated_at = '2000-01-01T00:00:00.000Z' WHERE item_id = ?").run(epic);
+  sql().prepare("UPDATE items SET closed_at = '2000-02-01T00:00:00.000Z' WHERE id = ?").run(ticket);
   reconcile(epic);
   expect(storedStatus(epic)).not.toBe('done');
-  expectOk(await h.call('set_checks', { id: epic, run_id: runId, checks: [
+  expectOk(await h.call('set_checks', { id: epic, run_id: runId, mode: 'replace', checks: [
     { text: 'Planning check', state: 'pass', evidence: 'Earlier disposable check.' },
     { text: 'Second journey', state: 'pass', evidence: 'Second journey on disposable container.' },
   ] }));

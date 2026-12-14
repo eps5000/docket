@@ -141,6 +141,81 @@ describe('DKT-262 promotion', () => {
     expect(config.status).toBe(404);
   });
 
+  it('owner mode can undo acceptance without a promotion row', async () => {
+    sql().prepare('UPDATE project_workflows SET content_md = ? WHERE id = ?')
+      .run('## Switches\n- Production updates: owner\n', 'wf_promote_agents');
+    const { epic, reviewId } = await fixture();
+    const accepted = await ownerPost(`/api/review/${epic}/decisions`, {
+      round: 1, verdicts: [{ hr_item_id: reviewId, kind: 'approve' }],
+    });
+    expect(accepted.status).toBe(200);
+    const mutation = ((await accepted.json()) as { mutation_id: string }).mutation_id;
+    expect((await ownerPost(`/api/mutations/${mutation}/undo`, {})).status).toBe(200);
+    expect(sql().prepare('SELECT state FROM hr_items WHERE id = ?').get(reviewId))
+      .toEqual({ state: 'ready' });
+  });
+
+  it('can deploy after accepted review while an after-review check remains', async () => {
+    const { epic, reviewId, runId } = await fixture(true);
+    expectOk(await h.call('set_checks', { id: epic, run_id: runId, checks: [
+      { text: 'Post-acceptance check on shared Dev', after_review: true },
+    ] }));
+    expectOk(await h.call('submit_packet', { id: epic, run_id: runId, estimate: '5 min',
+      built_from_commit: 'a'.repeat(40),
+      how: ['Verify target: docket-dev http://127.0.0.1:7421 version test.'], checked: [],
+    }));
+    expect((await ownerPost(`/api/review/${epic}/decisions`, {
+      round: 1, verdicts: [{ hr_item_id: reviewId, kind: 'approve' }],
+    })).status).toBe(200);
+    expect(state(epic).status).not.toBe('done');
+    const event = acceptedEvent(epic)[0]!;
+    const config = await h.server.app.request(
+      `${ORIGIN}/agent/promote-config?epic=${epic}&event_cursor=${event.seq}`,
+      { headers: { 'x-docket-host-capability': CAPABILITY } },
+    );
+    expect(config.status).toBe(200);
+    expect(await config.json()).toMatchObject({ state: 'running', accepted_commit: 'a'.repeat(40) });
+  });
+
+  it('accepts a running deploy failure receipt after the owner changes the switch', async () => {
+    const { epic, reviewId } = await fixture();
+    expect((await ownerPost(`/api/review/${epic}/decisions`, {
+      round: 1, verdicts: [{ hr_item_id: reviewId, kind: 'approve' }],
+    })).status).toBe(200);
+    const decision = JSON.parse(acceptedEvent(epic)[0]!.data).accept_decision_id as string;
+    sql().prepare('UPDATE project_workflows SET content_md = ? WHERE id = ?')
+      .run('## Switches\n- Production updates: owner\n', 'wf_promote_agents');
+    expect((await result({ epic, accept_decision_id: decision, ok: false,
+      step: 'promote', log_tail: 'exit_1' },
+      { 'x-docket-host-capability': CAPABILITY })).status).toBe(200);
+    expect(sql().prepare('SELECT state FROM release_promotions WHERE epic_id = ?').get(epic))
+      .toEqual({ state: 'failed' });
+  });
+
+  it('serves a legacy runner a nonempty compatibility marker without asking it for smoke evidence', async () => {
+    const { epic, reviewId } = await fixture();
+    expect((await ownerPost(`/api/review/${epic}/decisions`, {
+      round: 1, verdicts: [{ hr_item_id: reviewId, kind: 'approve' }],
+    })).status).toBe(200);
+    const event = acceptedEvent(epic)[0]!;
+    const config = await h.server.app.request(
+      `${ORIGIN}/agent/promote-config?epic=${epic}&event_cursor=${event.seq}`,
+      { headers: { 'x-docket-host-capability': CAPABILITY } },
+    );
+    expect(config.status).toBe(200);
+    expect(await config.json()).toMatchObject({ state: 'running',
+      smoke_command: expect.any(String) });
+    expect((await result({ epic,
+      accept_decision_id: JSON.parse(event.data).accept_decision_id,
+      ok: true, step: 'promote', log_tail: 'exit_0' },
+    { 'x-docket-host-capability': CAPABILITY })).status).toBe(200);
+    const after = await h.server.app.request(
+      `${ORIGIN}/agent/promote-config?epic=${epic}&event_cursor=${event.seq}`,
+      { headers: { 'x-docket-host-capability': CAPABILITY } },
+    );
+    expect(await after.json()).toMatchObject({ state: 'passed', smoke_command: null });
+  });
+
   it('preserves owner approval of a document-only built-in Epic release', async () => {
     const { epic, reviewId, runId } = await fixture(true);
     const at = h.server.clock.now().toISOString();
@@ -556,7 +631,7 @@ describe('DKT-262 promotion', () => {
       accepted_commit: 'a'.repeat(40),
       review_env: 'merge',
       promote_command: null,
-      smoke_command: null,
+      smoke_command: 'DKT637_NO_PRODUCTION_CHECK_UPGRADE_HOST_RUNNER',
     });
     expect(
       (await result(args, { authorization: `Bearer ${h.server.runtime.secrets.agentToken()}` }))
@@ -630,7 +705,16 @@ describe('DKT-262 promotion', () => {
     );
     expect(
       (needs.handled_by_others ?? []).filter((problem) => problem.kind === 'promote_failed'),
-    ).toMatchObject([{ item_id: epic, resolver: 'producer' }]);
+    ).toEqual([]);
+    const bug = sql().prepare("SELECT id FROM items WHERE project_key = 'RCP' AND type = 'Bug' AND title = ?")
+      .get(`Investigate failed update for ${epic}`) as { id: string };
+    sql().prepare("UPDATE items SET status = 'done' WHERE id = ?").run(bug.id);
+    const settled = h.server.runtime.services.views.needsYou(
+      readContext(h.server.runtime.db, OWNER_ACTOR, h.server.runtime.clock()),
+      { scope: 'RCP' },
+    );
+    expect((settled.handled_by_others ?? []).filter((problem) => problem.kind === 'promote_failed'))
+      .toEqual([]);
     expect(
       (
         await result(
@@ -707,9 +791,10 @@ describe('DKT-262 promotion', () => {
       readContext(h.server.runtime.db, OWNER_ACTOR, h.server.runtime.clock()),
       { id: epic },
     );
-    const problem = (detail.problems ?? []).find((row) => row.kind === 'promote_failed');
-    expect(problem?.explanation?.what).toContain('termination could not be confirmed');
-    expect(problem?.explanation?.fix).toContain('host process');
+    expect((detail.problems ?? []).find((row) => row.kind === 'promote_failed')).toBeUndefined();
+    const bug = sql().prepare("SELECT description_md FROM items WHERE project_key = 'RCP' AND type = 'Bug' AND title = ?")
+      .get(`Investigate failed update for ${epic}`) as { description_md: string };
+    expect(bug.description_md).toContain('termination could not be confirmed');
   });
 
   it('clears an older failure problem when a newer owner-reviewed attempt exists', async () => {
@@ -738,7 +823,7 @@ describe('DKT-262 promotion', () => {
           { scope: 'RCP' },
         ).handled_by_others ?? []
       ).filter((problem) => problem.kind === 'promote_failed');
-    expect(problems()).toHaveLength(1);
+    expect(problems()).toHaveLength(0);
     const newDecision = 'rd_01M935TESTNEWDECISION0000000';
     const newPacket = 'pkt_01M935TESTNEWPACKET000000';
     const when = '2026-11-06T12:00:00.000Z';
