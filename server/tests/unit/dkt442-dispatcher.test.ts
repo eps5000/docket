@@ -51,7 +51,7 @@ const state = (patch: Partial<DispatchState> = {}): DispatchState => ({
 });
 
 describe('DKT-442 pure dispatcher', () => {
-  it('does not charge withheld requested workers against Ready starts', () => {
+  it('charges requested workers against Ready starts like any worker', () => {
     const requested = ['verifier', 'reviewer', 'planner', 'investigator'].map((role) => ({
       item_id: 'DKT-1',
       project: 'DKT',
@@ -70,7 +70,7 @@ describe('DKT-442 pure dispatcher', () => {
         machines: [{ ...state().machines[0]!, slots: 4 }],
       }),
     );
-    expect(result.starts.map((x) => x.item_id)).toEqual(['DKT-2']);
+    expect(result.starts.map((x) => x.item_id)).toEqual([]);
   });
 
   it('lets an implementer start beside a requested reviewer on its own declared files', () => {

@@ -195,8 +195,6 @@ export function planDispatch(state: DispatchState): DispatchPlan {
       parked.add(key);
       continue;
     }
-    // DKT-531 will start these workers; until then they are withheld, not occupying slots.
-    if (row.requested_by === 'producer' && row.state === 'queued') continue;
     if (row.role !== 'producer') {
       hostUse++;
       add(projectUse, row.project);

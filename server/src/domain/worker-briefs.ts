@@ -6,8 +6,10 @@ export type WorkerRole =
 
 interface BriefContext {
   item: { id: string; title: string; type: ItemType };
-  workspace: { path: string; branch: string; base_ref: string };
-  agent_label: string;
+  workspace: { path: string; branch?: string; base_ref: string; head_sha?: string };
+  agent_label?: string;
+  /** DKT-531: the child run of a requested worker; its folder is detached at a commit. */
+  run_id?: string;
 }
 
 export type WorkerBriefInput = BriefContext &
@@ -38,8 +40,15 @@ export function composeWorkerBrief(input: WorkerBriefInput): string {
   const lines = [
     `# ${roleName[role]} brief for ${item.id}`,
     `Item: ${item.id} — ${item.title} (${item.type}). Read its current get_context before acting.`,
-    `Workspace: ${workspace.path}; branch: ${workspace.branch}; base: ${workspace.base_ref}.`,
-    `Claim label: ${agent_label}. The runner uses it for claim_lead or start_run; keep the returned run_id on Docket calls.`,
+    ...(input.run_id
+      ? [
+          `Workspace: ${workspace.path}; detached at ${workspace.head_sha ?? `the latest ${workspace.base_ref}`}; base: ${workspace.base_ref}. Don't switch to the ticket's branch.`,
+          `Run: ${input.run_id}. Docket started it for you, so pass this run_id on every Docket call. Don't call claim_lead, start_run or release_lead.`,
+        ]
+      : [
+          `Workspace: ${workspace.path}; branch: ${workspace.branch}; base: ${workspace.base_ref}.`,
+          `Claim label: ${agent_label}. The runner uses it for claim_lead or start_run; keep the returned run_id on Docket calls.`,
+        ]),
     `Follow: ${role === 'planner' ? 'docket-planner' : 'docket-worker'} for this run, subject to the role boundary below.`,
     'Wait: If you need the coordinator before continuing, park_run with a reason and waiting_on { orchestrator: true }; do not end silently.',
   ];

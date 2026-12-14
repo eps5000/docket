@@ -1,6 +1,7 @@
 /** DKT-413: one deterministic supervision pass over stored runner observations. */
 import type { Config } from '../config.js';
 import { settleBoxStart } from './provider-health.js';
+import { claimedRunSql, endRequestedRun } from './requested-workers.js';
 import { releaseLostWorkerLead } from './runs.js';
 import type { WriteContext } from './write.js';
 
@@ -14,12 +15,15 @@ type Worker = {
   id: string;
   project_key: string;
   item_id: string;
+  role: string;
+  requested_by: string;
   run_id: string | null;
   state: string;
   turn_state: string | null;
   process_state: string | null;
   state_observed_at: string | null;
   end_outcome: string | null;
+  end_reason: string | null;
   last_output_at: string | null;
   last_write_at: string | null;
   created_at: string;
@@ -66,8 +70,8 @@ export function superviseWorkers(
 } {
   const rows = w.db.sqlite
     .prepare(
-      `SELECT d.id,d.project_key,d.item_id,d.run_id,d.state,d.turn_state,
-              d.process_state,d.state_observed_at,d.end_outcome,
+      `SELECT d.id,d.project_key,d.item_id,d.role,d.requested_by,d.run_id,d.state,d.turn_state,
+              d.process_state,d.state_observed_at,d.end_outcome,d.end_reason,
               d.last_output_at,d.last_write_at,d.created_at,d.restarts,
               d.machine_id,d.start_open,d.box_failures,
               (SELECT kind FROM worker_machines WHERE id = d.machine_id) AS machine_kind,
@@ -76,13 +80,14 @@ export function superviseWorkers(
               r.state AS run_state,r.workspace AS run_workspace,
               r.last_signal_at AS run_last_signal_at,
               r.last_signal_kind AS run_last_signal_kind
-       FROM dispatches d LEFT JOIN runs r ON r.id = d.run_id
+       FROM dispatches d LEFT JOIN runs r ON r.id = ${claimedRunSql('d')}
        WHERE d.state IN ('starting','working','waiting','parked','stalled','ending')`,
     )
     .all() as Worker[];
   const lost: string[] = [];
   const stalled: string[] = [];
   for (const worker of rows) {
+    const requested = worker.requested_by === 'producer';
     // The run may park after /end observed its still-open state. It retains its
     // lead, while the finished process must stop occupying a dispatch slot.
     if (worker.state === 'ending' && worker.end_outcome !== null && worker.run_state === 'parked') {
@@ -99,6 +104,7 @@ export function superviseWorkers(
         objects: [{ kind: 'dispatch', id: worker.id }],
         data: { dispatch: { id: worker.id, state: 'ended' } },
       });
+      if (requested) endRequestedRun(w, worker, worker.end_reason ?? 'its worker ended');
       continue;
     }
     const terminalGraceAt =
@@ -126,17 +132,16 @@ export function superviseWorkers(
         worker.run_last_signal_at >= worker.state_observed_at!
       )
         continue;
-      const evidence = `${worker.process_state} reported at ${worker.state_observed_at}; grace after latest evidence ${terminalGraceAt}`;
-      let release = !worker.run_id;
-      if (worker.run_id) {
+      const evidence = `${requested && worker.end_reason ? `${worker.end_reason}; ` : ''}${worker.process_state} reported at ${worker.state_observed_at}; grace after latest evidence ${terminalGraceAt}`;
+      // A requested worker never held the ticket's lead: only its own child run ends.
+      const openRun = !!worker.run_state && ['open', 'needs_input'].includes(worker.run_state);
+      let release = requested ? openRun || !worker.run_state : !worker.run_id;
+      if (worker.run_id && !requested) {
         const item = w.db.sqlite
           .prepare('SELECT id,project_key,status FROM items WHERE id = ?')
           .get(worker.item_id) as { id: string; project_key: string; status: string } | undefined;
         release =
-          !!item &&
-          !!worker.run_state &&
-          ['open', 'needs_input'].includes(worker.run_state) &&
-          releaseLostWorkerLead(w, item, worker.run_id, evidence, config);
+          !!item && openRun && releaseLostWorkerLead(w, item, worker.run_id, evidence, config);
       }
       const state = release ? 'lost' : 'ended';
       w.update('dispatches', worker.id, {
@@ -154,6 +159,7 @@ export function superviseWorkers(
         objects: [{ kind: 'dispatch', id: worker.id }],
         data: { dispatch: { id: worker.id, state, restarts: worker.restarts } },
       });
+      if (requested) endRequestedRun(w, worker, evidence);
       if (release) lost.push(worker.id);
       continue;
     }
