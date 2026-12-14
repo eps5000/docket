@@ -383,6 +383,17 @@ async function harness(t, options = {}) {
       }),
     );
   }
+  if (options.replayClaiming) {
+    await mkdir(join(root, 'workers'));
+    await writeFile(
+      join(root, 'workers', 'state.json'),
+      JSON.stringify({
+        version: 1,
+        runner_id: 'runner-test',
+        claims: [{ id: 'dp_test', dispatch, lease: token, status: 'claiming' }],
+      }),
+    );
+  }
   let loop = createDispatchLoop(config);
   t.after(async () => {
     await loop.close();
@@ -1514,7 +1525,10 @@ test('wake failure after working reports parked immediately while the run is ope
   const reports = h.calls.filter(
     (call) => call.path.endsWith('/state') && call.body?.state === 'parked',
   );
-  assert.equal(reports.at(-1).body.reason, 'Wake retry pending');
+  assert.equal(
+    reports.at(-1).body.reason,
+    'Docket could not record the worker start. Retry when Docket is available.',
+  );
 });
 
 test('seeded randomized park, restart and wake sequences report each park once', async (t) => {
@@ -1951,6 +1965,46 @@ test('a failed start releases the claimed lead and ends the dispatch', async (t)
   assert.ok(h.machineCalls.some((call) => call.method === 'teardown'));
 });
 
+test('a slow first clone stays alive in host heartbeats while start is pending', async (t) => {
+  const h = await harness(t, { pauseStage: 'prepare' });
+  const starting = h.loop.dispatchOnce();
+  await waitFor(() => h.stageReached() === 'prepare', 'prepare');
+  h.advance(121_000);
+  await h.loop.heartbeat();
+  const beat = h.calls.find((call) => call.path === '/agent/workers/heartbeat');
+  assert.equal(beat.body.workers[0].process_state, 'alive');
+  h.unblockStage();
+  await starting;
+});
+
+test('a bridge that never opens ends with its plain Docket reason', async (t) => {
+  const h = await harness(t);
+  const open = h.bridge.open;
+  h.bridge.open = async (...args) => ({
+    ...(await open(...args)),
+    ready: async () => {
+      throw new Error('bridge timed out');
+    },
+  });
+  await assert.rejects(h.loop.dispatchOnce(), /bridge timed out/);
+  const ended = h.calls.find((call) => call.path.endsWith('/end'));
+  assert.match(ended.body.reason, /Docket connection did not start/);
+});
+
+test('a start failure during replay stores its plain reason', async (t) => {
+  const h = await harness(t, { replayClaiming: true });
+  h.config.machines.local.prepare = async () => {
+    const reason = 'DKT has no repository set. Set its GitHub repository in Settings.';
+    throw Object.assign(new Error(reason), { startReason: reason });
+  };
+  await h.loop.replay();
+  const ended = h.calls.find((call) => call.path.endsWith('/end'));
+  assert.equal(
+    ended.body.reason,
+    'DKT has no repository set. Set its GitHub repository in Settings.',
+  );
+});
+
 test('worker reports stay bounded and run inspection reads only runs', async (t) => {
   const h = await harness(t);
   await h.loop.dispatchOnce();
@@ -2140,22 +2194,38 @@ test('local adapter prepares a branch from fetched latest main and preserves it 
   );
 });
 
-test('local adapter refuses a dispatch for a different repository', async (t) => {
+test('local adapter refuses to reuse a worker folder for a different repository', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'docket-worker-repo-'));
   t.after(() => rm(root, { recursive: true, force: true }));
+  const origin = join(root, 'origin.git');
+  const repository = join(root, 'repo');
+  await exec('git', ['init', '--bare', origin]);
+  await exec('git', ['init', '-b', 'main', repository]);
+  await exec('git', ['-C', repository, 'config', 'user.email', 'test@example.invalid']);
+  await exec('git', ['-C', repository, 'config', 'user.name', 'Test']);
+  await exec('git', ['-C', repository, 'remote', 'add', 'origin', origin]);
+  await writeFile(join(repository, 'marker.txt'), 'first');
+  await exec('git', ['-C', repository, 'add', '.']);
+  await exec('git', ['-C', repository, 'commit', '-m', 'first']);
+  await exec('git', ['-C', repository, 'push', '-u', 'origin', 'main']);
   const machine = createMachines({
-    repository: root,
+    repository,
     workersFolder: join(root, 'workers'),
     workerBranchOwner: 'eps5000',
   }).local;
+  const args = {
+    dispatch: { item_id: 'DKT-1', project_key: 'DKT' },
+    workspace: {
+      repository: origin,
+      base_ref: 'origin/main',
+      branch_hint: 'eps5000/dkt-1',
+    },
+  };
+  await machine.prepare(args);
   await assert.rejects(
     machine.prepare({
-      dispatch: { item_id: 'DKT-1' },
-      workspace: {
-        repository: 'other/project',
-        base_ref: 'origin/main',
-        branch_hint: 'eps5000/dkt-1',
-      },
+      ...args,
+      workspace: { ...args.workspace, repository: join(root, 'other.git') },
     }),
     /repository/i,
   );

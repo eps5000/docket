@@ -242,7 +242,7 @@ export function createSshAdapter(config) {
                 ),
               ),
             },
-            config.repository || config.home || process.cwd(),
+            config.home || process.cwd(),
             () => {},
           );
           states[agent.name] = 'ready';
@@ -267,6 +267,10 @@ export function createSshAdapter(config) {
         typeof repository === 'string' &&
         remotePath.isAbsolute(repository) &&
         !repository.split(/[\\/]/).includes('..');
+      if (!repository) {
+        const reason = `${dispatch.project_key || 'This project'} has no repository set. Set its GitHub repository in Settings.`;
+        throw Object.assign(new Error(reason), { startReason: reason });
+      }
       if (
         !safeRef.test(workspace?.base_ref || '') ||
         workspace.base_ref.includes('..') ||
@@ -284,7 +288,9 @@ export function createSshAdapter(config) {
         machine,
         `
         const fs=require('node:fs');const cp=require('node:child_process');
-        const git=(args)=>cp.execFileSync('git',args,{encoding:'utf8',timeout:120000}).trim();
+        const git=(args)=>cp.execFileSync('git',args,{encoding:'utf8',timeout:600000,
+          env:{...process.env,GIT_TERMINAL_PROMPT:'0',GCM_INTERACTIVE:'never',
+            GIT_ASKPASS:'__docket_git_prompt_disabled__',SSH_ASKPASS:'__docket_git_prompt_disabled__'}}).trim();
         fs.mkdirSync(payload.workDir,{recursive:true,mode:0o700});
         const fresh=!fs.existsSync(payload.cwd+'/.git');
         if(fresh)git(['clone','--no-checkout','--',payload.repository,payload.cwd]);
@@ -313,8 +319,17 @@ export function createSshAdapter(config) {
           base: workspace.base_ref.slice(7),
           branch,
         },
-        180_000,
-      );
+        660_000,
+      ).catch(() => {
+        throw Object.assign(
+          new Error(
+            `SSH worker could not get ${repository}. Check Git access on that machine and its repository setting.`,
+          ),
+          {
+            startReason: `SSH worker could not get ${repository}. Check Git access on that machine and its repository setting.`,
+          },
+        );
+      });
       await installFiles(config, machine, dispatch, {
         'remote-agent.cjs': await readFile(join(here, 'remote-agent.cjs'), 'utf8'),
       });
@@ -559,30 +574,40 @@ export function createSshAdapter(config) {
       const folder = privateDir(machine, dispatch);
       if (!agentConfig?.command || !Array.isArray(agentConfig.args || []))
         throw new Error('Invalid SSH ACP command');
+      const agentJson = (env) =>
+        JSON.stringify({ command: agentConfig.command, args: agentConfig.args || [], env, cwd });
       await installFiles(config, machine, dispatch, {
-        'agent.json': JSON.stringify({
-          command: agentConfig.command,
-          args: agentConfig.args || [],
-          env: agentConfig.env || {},
-          cwd,
-        }),
+        'agent.json': agentJson(agentConfig.env || {}),
         'remote-agent.cjs': await readFile(join(here, 'remote-agent.cjs'), 'utf8'),
       });
+      const remoteCommandPath = remoteNodeCommand(
+        placement(machine).path.join(folder, 'remote-agent.cjs'),
+        placement(machine).path.join(folder, 'agent.json'),
+      );
       return startAgent(
         {
           command: 'ssh',
-          args: sshArgs(
-            config,
-            machine,
-            remoteNodeCommand(
-              placement(machine).path.join(folder, 'remote-agent.cjs'),
-              placement(machine).path.join(folder, 'agent.json'),
-            ),
-          ),
+          args: sshArgs(config, machine, remoteCommandPath),
+          env: agentConfig.config_env_json ? { CODEX_CONFIG: '{}' } : {},
+          config_env_json: agentConfig.config_env_json,
+          config_env_json_fallback: agentConfig.config_env_json_fallback,
+          config_env_json_replace: agentConfig.config_env_json_replace,
         },
-        config.repository || config.home || process.cwd(),
+        config.home || process.cwd(),
         onUpdate,
         (params) => checkPermission(config, machine, cwd, params),
+        {
+          prepareVariant: agentConfig.config_env_json
+            ? async (variant) => {
+                await installFiles(config, machine, dispatch, {
+                  'agent.json': agentJson({
+                    ...agentConfig.env,
+                    CODEX_CONFIG: variant.env.CODEX_CONFIG,
+                  }),
+                });
+              }
+            : undefined,
+        },
       );
     },
     async teardown({ agent, dispatch, machine, reason }) {

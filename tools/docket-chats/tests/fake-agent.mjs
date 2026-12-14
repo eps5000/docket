@@ -126,6 +126,7 @@ async function connectProjectServers(params) {
     }
     for (const spec of params.mcpServers) {
       if (kind === 'codex' && project[spec.name]) continue;
+      if (process.env.FAKE_ACP_CONNECT_MCP === '1') continue;
       const child = spawn(spec.command, spec.args, {
         cwd: params.cwd,
         env: {
@@ -150,7 +151,9 @@ app.onRequest(methods.agent.session.new, async ({ params }) => {
   });
   await connectProjectServers(params);
   if (process.env.FAKE_ACP_CONNECT_MCP === '1') {
-    const spec = params.mcpServers.find((entry) => entry.name === 'docket');
+    const spec = params.mcpServers.find((entry) =>
+      ['docket', 'docket_chats_bridge'].includes(entry.name),
+    );
     const env = Object.fromEntries(spec.env.map(({ name, value }) => [name, value]));
     const bridge = spawn(spec.command, spec.args, {
       cwd: params.cwd,

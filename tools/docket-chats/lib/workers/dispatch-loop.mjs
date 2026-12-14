@@ -4,6 +4,7 @@ import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
 import { hostCapabilityPath } from '../docket.mjs';
 import { bridgeServerForAgent } from '../bridge.mjs';
+import { RepositoryError } from '../worktree.mjs';
 import { createMachines, workerPermission } from './machines.mjs';
 import { createWorkerState } from './state.mjs';
 
@@ -42,6 +43,17 @@ export function createDispatchLoop(options) {
   const active = new Map();
   const log = options.log || (() => {});
   const starts = new Set();
+  const docketStartReason =
+    "The worker's Docket connection did not start. Check this agent's docket MCP entry and that Docket is running, then retry.";
+  const startFailureReason = (error) =>
+    error.docketConnectionFailure
+      ? docketStartReason
+      : error.startReason ||
+        (error instanceof RepositoryError
+          ? error.message
+          : error.code === 'unavailable'
+            ? 'Docket could not record the worker start. Retry when Docket is available.'
+            : 'Worker could not start');
   const claiming = new Set();
   let beating = null;
   let replaying = null;
@@ -68,6 +80,7 @@ export function createDispatchLoop(options) {
       pendingParkReport: entry.pendingParkReport || null,
       parkedReported: Boolean(entry.parkedReported),
       parkReportFinal: Boolean(entry.parkReportFinal),
+      wakeFailureReason: entry.wakeFailureReason || null,
     });
   }
 
@@ -267,6 +280,15 @@ export function createDispatchLoop(options) {
       throw error;
     }
   }
+  async function reportWakeFailure(entry) {
+    if (!entry.wakeFailureReason) return;
+    if (entry.pendingParkReport) await reportParked(entry, entry.pendingParkReport.reason, true);
+    entry.parkedReported = false;
+    entry.parkReportFinal = false;
+    await reportParked(entry, entry.wakeFailureReason, true);
+    entry.wakeFailureReason = null;
+    persist(entry);
+  }
   async function callMcp(name, args) {
     const result = await mcp.call(name, args);
     if (result.isError || result.structuredContent?.code) {
@@ -430,14 +452,19 @@ export function createDispatchLoop(options) {
     const created = await agent.newSession({
       cwd,
       mcpServers: [
-        entry.machine.kind === 'local' && agentConfig.config_env_json
+        agentConfig.config_env_json
           ? bridgeServerForAgent(agentConfig, bridge.mcpServer)
           : bridge.mcpServer,
       ],
     });
     entry.acpSessionId = created.sessionId;
     if (await cancelStoppedStart()) return;
-    await bridge.ready?.();
+    try {
+      await bridge.ready?.();
+    } catch (error) {
+      error.docketConnectionFailure = true;
+      throw error;
+    }
     if (await cancelStoppedStart()) return;
     if (resuming) {
       const resumed = await bridge.call('heartbeat', { run_id: entry.runId });
@@ -482,7 +509,13 @@ export function createDispatchLoop(options) {
     entry.parkedReported = false;
     entry.parkReportFinal = false;
     persist(entry);
-    await reportState(entry, 'working', 'Agent started');
+    try {
+      await reportState(entry, 'working', 'Agent started');
+    } catch (error) {
+      error.startReason =
+        'Docket could not record the worker start. Retry when Docket is available.';
+      throw error;
+    }
     if (await cancelStoppedStart()) return;
     let messageReadFailed = false;
     const fetched = resuming
@@ -592,13 +625,7 @@ export function createDispatchLoop(options) {
       await starting;
     } catch (error) {
       try {
-        await end(
-          entry,
-          'failed',
-          error.docketConnectionFailure
-            ? "The worker's Docket connection did not start. Check this agent's docket MCP entry and that Docket is running, then retry."
-            : 'Worker could not start',
-        );
+        await end(entry, 'failed', startFailureReason(error));
       } catch {
         log('worker end failed');
       }
@@ -672,8 +699,8 @@ export function createDispatchLoop(options) {
             starts.add(starting);
             try {
               await starting;
-            } catch {
-              await end(entry, 'failed', 'Worker could not start').catch(() => {});
+            } catch (error) {
+              await end(entry, 'failed', startFailureReason(error)).catch(() => {});
             } finally {
               entry.starting = false;
               starts.delete(starting);
@@ -719,13 +746,16 @@ export function createDispatchLoop(options) {
       await teardown(entry, 'wake retry').catch(() => {});
       entry.status = 'parked';
       entry.wakePending = true;
+      if (error.code !== 'run_parked') entry.wakeFailureReason = startFailureReason(error);
       if (error.code === 'run_parked') {
         entry.wakePauseRetries = (entry.wakePauseRetries || 0) + 1;
         entry.wakeRetryAfter =
           clock.now() + Math.min(60_000 * 2 ** (entry.wakePauseRetries - 1), 15 * 60_000);
       }
       persist(entry);
-      await reportParked(entry, 'Wake retry pending', true).catch(() => {});
+      if (error.code === 'run_parked')
+        await reportParked(entry, 'Wake retry pending', true).catch(() => {});
+      else await reportWakeFailure(entry).catch(() => {});
       log('worker wake failed');
     } finally {
       entry.starting = false;
@@ -741,8 +771,12 @@ export function createDispatchLoop(options) {
         await reportParked(entry, entry.pendingParkReport.reason).catch(() =>
           log('worker parked state pending'),
         );
-      else if (
+      if (entry.wakeFailureReason)
+        await reportWakeFailure(entry).catch(() => log('worker wake failure pending'));
+      if (
         entry.status === 'parked' &&
+        !entry.pendingParkReport &&
+        !entry.wakeFailureReason &&
         !entry.parkedReported &&
         !entry.parkReportFinal &&
         entry.runId
@@ -757,7 +791,7 @@ export function createDispatchLoop(options) {
     const workers = [...active.values()].map((entry) => ({
       dispatch_id: entry.id,
       lease_token: entry.lease,
-      process_state: entry.agent?.alive() ? 'alive' : entry.starting ? 'unreachable' : 'exited',
+      process_state: entry.agent?.alive() || entry.starting ? 'alive' : 'exited',
       turn_state: entry.agent ? (entry.turnRunning ? 'running' : 'idle') : 'parked',
       ...(entry.lastOutput
         ? { last_output: entry.lastOutput, last_output_at: entry.lastOutputAt }

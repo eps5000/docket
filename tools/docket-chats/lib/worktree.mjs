@@ -2,9 +2,6 @@ import { access, lstat, mkdir, readdir, realpath, rename, rm, writeFile } from '
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { execFile, execFileSync } from 'node:child_process';
-import { promisify } from 'node:util';
-
-const exec = promisify(execFile);
 const safe = /^[A-Za-z0-9_-]{1,100}$/;
 const branchName = /^[A-Za-z0-9][A-Za-z0-9._/-]*$/;
 const gitEnv = {
@@ -14,7 +11,7 @@ const gitEnv = {
   GIT_ASKPASS: '__docket_git_prompt_disabled__',
   SSH_ASKPASS: '__docket_git_prompt_disabled__',
 };
-const execGit = (cwd, args, timeout) =>
+export const execGit = (cwd, args, timeout, command = 'git') =>
   new Promise((resolve, reject) => {
     let settled = false;
     let timer;
@@ -26,7 +23,7 @@ const execGit = (cwd, args, timeout) =>
       else resolve(stdout.trim());
     };
     const child = execFile(
-      'git',
+      command,
       args,
       { cwd, env: gitEnv, windowsHide: true, detached: process.platform !== 'win32' },
       (error, stdout) => settle(error, stdout),
@@ -58,10 +55,6 @@ const execGit = (cwd, args, timeout) =>
     }, timeout);
   });
 const git = (cwd, ...args) => execGit(cwd, args, 15_000);
-const workerGit = async (cwd, ...args) => {
-  await exec('git', args, { cwd, windowsHide: true });
-};
-
 export class RepositoryError extends Error {}
 
 export function repositoryIdentity(value) {
@@ -140,28 +133,18 @@ export function createWorktree({
   const fetched = new Map();
   let cleanupPromise = null;
   return async function ensureWorktree(turn, { onCloneStart } = {}) {
-    // DKT-278 local worker mode still uses this helper with its own origin gate.
-    if (turn.scope === 'worker') {
+    const worker = turn.scope === 'worker';
+    if (worker) {
       if (
         !safe.test(turn.item_id || '') ||
         !/^origin\/[A-Za-z0-9._/-]+$/.test(baseRef) ||
         baseRef.includes('..')
       )
         throw new Error('Invalid worker worktree path or base ref');
-      const root = resolve(chatsFolder);
-      await mkdir(root, { recursive: true });
-      if ((await lstat(root)).isSymbolicLink())
-        throw new Error('Worker folder symlink is not allowed');
-      const target = join(root, turn.item_id);
-      if (await exists(target)) {
-        const inside = relative(await realpath(root), await realpath(target));
-        if (!inside || inside.startsWith('..') || isAbsolute(inside))
-          throw new Error('Worker worktree is outside its folder');
-        return target;
-      }
-      await workerGit(repository, 'fetch', 'origin', baseRef.slice(7));
-      await workerGit(repository, 'worktree', 'add', '--detach', target, baseRef);
-      return target;
+      if (!turn.repository)
+        throw new RepositoryError(
+          `${turn.project_key || 'This project'} has no repository set. Set its GitHub repository in Settings.`,
+        );
     }
     const project = projectName(turn);
     if (turn.repository === undefined || turn.main_branch === undefined)
@@ -171,7 +154,9 @@ export function createWorktree({
     const key = repositoryIdentity(turn.repository);
     if (!key)
       throw new RepositoryError(
-        `${project} has no valid repository set, so this chat can't start. Set its GitHub repository in Settings, then try again.`,
+        worker
+          ? `${turn.project_key || 'This project'} has no repository set. Set its GitHub repository in Settings.`
+          : `${project} has no valid repository set, so this chat can't start. Set its GitHub repository in Settings, then try again.`,
       );
     const repoLabel = key.startsWith('github.com/')
       ? key.slice('github.com/'.length)
@@ -304,6 +289,10 @@ export function createWorktree({
         };
         if (await exists(primary)) {
           const inspected = await inspectTarget(primary);
+          if (worker && inspected.state !== 'valid')
+            throw new RepositoryError(
+              `${project}'s worker folder has the wrong repository. Restore its original Git folder before retrying.`,
+            );
           migrated = inspected.state === 'wrong';
           if (inspected.state === 'valid') targetInfo = inspected.details;
           else {
@@ -409,6 +398,10 @@ export function createWorktree({
             );
           };
           if (await unavailable(target)) {
+            if (worker)
+              throw new RepositoryError(
+                `${project}'s worker folder is missing or renamed. Restore it before retrying; no Git worktree was removed.`,
+              );
             movedNotice = target === primary && !(await fileExists(incompleteMarker(primary)));
             target = null;
             for (const candidate of alternates) {
@@ -533,7 +526,7 @@ export function createWorktree({
           throw new RepositoryError(
             `${project}'s chat code setup took too long. Check Git access on this PC, then try again.`,
           );
-        return {
+        const result = {
           cwd: target,
           created: !hadTarget,
           migrated: migrated || target !== primary,
@@ -546,6 +539,7 @@ export function createWorktree({
             ? `This chat is on commit ${sha} and may be behind ${project}'s main branch. Check its code before continuing.\n`
             : null,
         };
+        return worker ? result.cwd : result;
       });
     locks.set(key, task);
     try {

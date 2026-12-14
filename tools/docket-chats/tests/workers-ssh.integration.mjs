@@ -4,12 +4,14 @@ import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import ts from 'typescript';
 import { createSshAdapter } from '../lib/workers/ssh.mjs';
+import { readPresets } from '../lib/agent-checks.mjs';
+import { bridgeServerForAgent } from '../lib/bridge.mjs';
 
 const exec = promisify(execFile);
 const fixture = resolve('tools/docket-chats/tests/fixtures/sshd');
@@ -170,6 +172,129 @@ test('SSH machine reports Node, git and ACP readiness, starts a worker at latest
   }
   assert.equal(agent.alive(), false);
   await adapter.teardown({ agent, dispatch, workspace, machine, cwd, reason: 'lost' });
+});
+
+test('Codex on a fake SSH machine opens its runner bridge with the preset and retry', async (t) => {
+  const host = await sshd(t);
+  const origin = join(host.root, 'origin.git');
+  const checkout = join(host.root, 'checkout');
+  await exec('git', ['init', '--bare', origin]);
+  await exec('git', ['init', '-b', 'main', checkout]);
+  await exec('git', ['-C', checkout, 'config', 'user.name', 'SSH Test']);
+  await exec('git', ['-C', checkout, 'config', 'user.email', 'ssh@example.invalid']);
+  await exec('git', ['-C', checkout, 'remote', 'add', 'origin', origin]);
+  await exec('git', ['-C', checkout, 'config', 'core.autocrlf', 'false']);
+  const source = await readFile(resolve('server/src/domain/mcp-client-script.ts'), 'utf8');
+  const compiled = ts.transpileModule(source, {
+    compilerOptions: { module: ts.ModuleKind.ESNext },
+  }).outputText;
+  const generated = await import(
+    `data:text/javascript;base64,${Buffer.from(compiled).toString('base64')}`
+  );
+  const bridgePath = join(host.root, 'bridge.cjs');
+  await writeFile(bridgePath, generated.mcpClientScript());
+  const docket = createServer(async (req, res) => {
+    res.writeHead(200, { 'content-type': 'application/json', 'mcp-session-id': 'codex-ssh-test' });
+    if (req.method === 'GET') return res.end('data: {}\n\n');
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    const rpc = JSON.parse(Buffer.concat(chunks).toString());
+    const result =
+      rpc.method === 'initialize'
+        ? { protocolVersion: '2025-03-26' }
+        : rpc.params?.name === 'whoami'
+          ? { structuredContent: { session_id: 'codex-ssh-test' } }
+          : { structuredContent: { ok: true } };
+    res.end(JSON.stringify({ jsonrpc: '2.0', id: rpc.id, result }));
+  });
+  docket.listen(0, '127.0.0.1');
+  await once(docket, 'listening');
+  t.after(() => docket.close());
+  const machine = {
+    id: 'wm_ssh',
+    kind: 'ssh',
+    config: { target: 'docket-test', work_dir: '/workspace/workers' },
+  };
+  const adapter = createSshAdapter({
+    sshConfigPath: host.config,
+    home: host.root,
+    bridgePath,
+    baseUrl: `http://127.0.0.1:${docket.address().port}`,
+  });
+  t.after(() => adapter.close());
+  const preset = (await readPresets()).find((entry) => entry.name === 'Codex');
+  const savedLocalConfig = process.env.CODEX_CONFIG;
+  process.env.CODEX_CONFIG = '{broken locally';
+  t.after(() => {
+    if (savedLocalConfig === undefined) delete process.env.CODEX_CONFIG;
+    else process.env.CODEX_CONFIG = savedLocalConfig;
+  });
+  for (const [kind, serverTable, expectedAttempts] of [
+    ['http', '[mcp_servers.docket]\nurl = "http://127.0.0.1:9/mcp"\n', 1],
+    ['command', '[mcp_servers.docket]\ncommand = "node"\n', 2],
+    ['both', '[mcp_servers.docket]\nurl = "http://127.0.0.1:9/mcp"\ncommand = "node"\n', 2],
+  ]) {
+    await mkdir(join(checkout, '.codex'), { recursive: true });
+    await writeFile(join(checkout, '.codex', 'config.toml'), serverTable);
+    await exec('git', ['-C', checkout, 'add', '.']);
+    await exec('git', ['-C', checkout, 'commit', '-m', `configure ${kind}`]);
+    await exec('git', ['-C', checkout, 'push', '-u', 'origin', 'main']);
+    const dispatch = { id: `dp_codex_${kind}`, item_id: 'DKT-634', project_key: 'DKT' };
+    const workspace = {
+      repository: '/workspace/origin.git',
+      base_ref: 'origin/main',
+      branch_hint: `eps5000/dkt-634-${kind}`,
+    };
+    const cwd = await adapter.prepare({ dispatch, workspace, machine });
+    const bridge = await adapter.openBridge({
+      dispatch,
+      machine,
+      worktree: cwd,
+      runHome: host.root,
+    });
+    const events = `/workspace/codex-${kind}.jsonl`;
+    let agent;
+    try {
+      agent = await adapter.start({
+        agentConfig: {
+          ...preset,
+          command: 'node',
+          args: ['/repo/tools/docket-chats/tests/fake-agent.mjs'],
+          env: {
+            FAKE_AGENT_EVENTS: events,
+            FAKE_ACP_PROJECT_MCP_BEHAVIOR: 'codex',
+            FAKE_ACP_CONNECT_MCP: '1',
+          },
+        },
+        cwd,
+        dispatch,
+        workspace,
+        machine,
+        onUpdate: () => {},
+        permissionPolicy: () => true,
+      });
+      const session = () =>
+        agent.newSession({ cwd, mcpServers: [bridgeServerForAgent(preset, bridge.mcpServer)] });
+      if (kind === 'both')
+        await assert.rejects(session(), (error) => error.docketConnectionFailure === true);
+      else {
+        await session();
+        await bridge.ready();
+        assert.equal(bridge.sessionId, 'codex-ssh-test');
+      }
+      const attempts = (await readFile(join(host.root, `codex-${kind}.jsonl`), 'utf8'))
+        .trim()
+        .split('\n')
+        .map(JSON.parse)
+        .filter((entry) => entry.event === 'new');
+      assert.equal(attempts.length, expectedAttempts);
+      assert.equal(attempts.at(-1).mcpServers[0].name, 'docket_chats_bridge');
+    } finally {
+      await agent?.close().catch(() => {});
+      await bridge.close().catch(() => {});
+      await adapter.teardown({ dispatch, machine, reason: 'ended' }).catch(() => {});
+    }
+  }
 });
 
 test('remote bridge uses the keyed gateway and removes the private run credential at dispatch end', async (t) => {
