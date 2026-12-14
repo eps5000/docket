@@ -1556,14 +1556,15 @@ function expiryNote(db: Db, row: LeaseDbRow) {
  * Decision 48: end every lease past its stored expiry, parked holder or not.
  * Each gets one `lease.ended`; reads and takes already treat it as free.
  */
-export function expirePartLeases(w: WriteContext): { ended: string[] } {
+export function expirePartLeases(w: WriteContext, leaseId?: string): { ended: string[] } {
   const rows = w.db.sqlite
     .prepare(
       `SELECT l.* FROM part_leases l JOIN projects p ON p.key = l.project_key
        WHERE l.ended_at IS NULL AND l.expires_at <= ? AND p.deleted_at IS NULL
+         AND (? IS NULL OR l.id = ?)
        ORDER BY l.expires_at, l.id`,
     )
-    .all(w.now) as LeaseDbRow[];
+    .all(w.now, leaseId ?? null, leaseId ?? null) as LeaseDbRow[];
   for (const row of rows) endLease(w, row, 'expired');
   return { ended: rows.map((r) => r.id) };
 }

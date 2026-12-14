@@ -13,7 +13,7 @@ import type { ReactNode } from 'react';
 import { MemoryRouter } from 'react-router';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { ItemDetailResponse, Problem, ResolutionRow } from '@docket/shared';
-import { ProblemsCard } from './needs-you/ProblemsCard';
+import { PROBLEM_ROWS, ProblemsCard } from './needs-you/ProblemsCard';
 import { ProblemBanners } from './items/ProblemBanners';
 
 function wrap(children: ReactNode, url = '/') {
@@ -87,6 +87,22 @@ describe('the Problems rows (decision 37)', () => {
       row.querySelector('[title="A newer server found a problem this tab does not name yet."]'),
     ).toBeTruthy();
     expect(within(row).getByRole('link', { name: 'Open the item' })).toBeTruthy();
+  });
+
+  it('shows cleanup failures on a tab whose Problem map predates DKT-545', () => {
+    const mapping = PROBLEM_ROWS.cleanup_failed;
+    delete (PROBLEM_ROWS as Partial<typeof PROBLEM_ROWS>).cleanup_failed;
+    try {
+      wrap(
+        <ProblemsCard
+          problems={[radar({ kind: 'cleanup_failed', id: 'cleanup_failed:leases:run_1' })]}
+        />,
+      );
+      expect(document.querySelector('[data-problem="cleanup_failed"]')).toBeTruthy();
+      expect(screen.getByRole('link', { name: 'Open the item' })).toBeTruthy();
+    } finally {
+      PROBLEM_ROWS.cleanup_failed = mapping;
+    }
   });
 
   it('say what is wrong, what fixes it, who acts and why it reached you, with the agent actions', () => {

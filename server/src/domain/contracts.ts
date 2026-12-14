@@ -433,19 +433,19 @@ export interface RunsService {
    * `needs_input`) on a restart-grace lease, one `run.park_expired` each. The
    * normal lease path then ends a run that never returns.
    */
-  expireCoordinatorParks(w: WriteContext): { expired: string[] };
+  expireCoordinatorParks(w: WriteContext, runId?: string): { expired: string[] };
   /** Decision 42: raise the flags the activity check found; one event each. */
   recordActivity(w: WriteContext, findings: readonly ActivityFinding[]): { raised: string[] };
   /** Decision 42: newer counts on flags already raised. Bookkeeping: no event, no version. */
   refreshActivity(r: ReceiptContext, findings: readonly ActivityFinding[]): void;
   /** Decision 42: holds past their time end; a story with no worker on it returns to Ready. */
-  expireProducerHolds(w: WriteContext): { returned: string[] };
+  expireProducerHolds(w: WriteContext, runId?: string): { returned: string[] };
   /** Decision 53: what a write on this run is told when a paused project keeps it parked; else null. */
   pausedParkNote(r: ReadContext, runId: string): string | null;
   /** Every call carrying `run_id` (the MCP signal hook): renew the lease, record the signal. */
   recordSignal(r: ReceiptContext, signal: RunSignalInput): void;
   /** The sweeper: expired leases → run `interrupted`, item back to Ready. */
-  expireLeases(w: WriteContext): { interrupted: string[] };
+  expireLeases(w: WriteContext, runId?: string): { interrupted: string[] };
   /**
    * Service start (decision 41): open runs stay open with their claim, and each
    * lead's lease runs at least `graceMs` from now. A child, which has no lease,
@@ -457,7 +457,7 @@ export interface RunsService {
    * Child runs still silent at their restart deadline → `interrupted`
    * (`service_restart`), one `run.ended` each. Their parent and item are untouched.
    */
-  endSilentChildren(w: WriteContext): { ended: string[] };
+  endSilentChildren(w: WriteContext, runId?: string): { ended: string[] };
   /** Sessions of open runs, for the 60 s ping. */
   openRunSessions(r: ReadContext): { run_id: string; session_id: string }[];
 }
