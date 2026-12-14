@@ -18,7 +18,10 @@ test('planning approval opens rendered spec while keeping the draft answer', asy
   const epic = (created.structured.item as { id: string }).id;
 
   await page.goto(`/items/${epic}?tab=planning`);
-  await page.getByRole('button', { name: 'Start planning' }).click();
+  await page
+    .getByRole('region', { name: 'Planning' })
+    .getByRole('button', { name: 'Start planning' })
+    .click();
   const claimed = await agent.call('claim_lead', { id: epic, agent_label: 'planning-producer' });
   expect(claimed.isError, claimed.text).toBe(false);
   const leadRun = claimed.structured.run_id as string;
@@ -88,12 +91,13 @@ test('planning approval opens rendered spec while keeping the draft answer', asy
   expect(asked.isError, asked.text).toBe(false);
 
   await page.goto(`/items/${epic}?tab=planning`);
-  const firstLinks = page.locator('[data-banner="question"]').getByText('Open first:');
+  const epicHeader = page.locator('[data-section="epic-header"]');
+  const firstLinks = epicHeader.getByText('Open first:');
   await expect(firstLinks).toBeVisible();
-  await expect(
-    page.locator('[data-banner="question"]').getByRole('link', { name: 'Prototype' }),
-  ).toBeVisible();
-  await expectAxeClean(page, 'planning question on epic', { include: '[data-banner="question"]' });
+  await expect(epicHeader.getByRole('link', { name: 'Prototype' })).toBeVisible();
+  await expectAxeClean(page, 'planning question on epic', {
+    include: '[data-section="epic-header"]',
+  });
   await page.goto('/');
   const needsRow = page.locator(`[data-row="question"][data-item="${epic}"]`);
   await expect(needsRow.getByText('Open first:')).toBeVisible();
@@ -112,8 +116,8 @@ test('planning approval opens rendered spec while keeping the draft answer', asy
   await needsPrototype.close();
   await page.goto(`/items/${epic}?tab=planning`);
   await page
-    .locator('[data-banner="question"]')
-    .getByRole('button', { name: /Answer/ })
+    .locator('[data-section="epic-header"]')
+    .getByRole('button', { name: /Answer|Review the plan/ })
     .click();
   const approval = page.getByRole('dialog', { name: 'Approve this planning set?' });
   await expect(approval.getByText('Open first:')).toBeVisible();

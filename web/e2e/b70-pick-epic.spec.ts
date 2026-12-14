@@ -181,7 +181,9 @@ test('no epic qualifies, and no epics at all', async ({ page }) => {
   await expect(root(page).getByText(/No open epic has open tickets yet/)).toBeVisible();
 });
 
-test('the epic page keeps the full no-dependency indicator', async ({ page }) => {
+test('Pick shows clear dependencies while the epic page omits the removed indicator', async ({
+  page,
+}) => {
   await page.goto('/work');
   const work = (await page.evaluate(
     async () =>
@@ -190,8 +192,11 @@ test('the epic page keeps the full no-dependency indicator', async ({ page }) =>
   const epic = work.epics.find((e) => e.waits_on !== undefined);
   expect(epic, 'the stress project has an open epic with open tickets').toBeTruthy();
   expect(epic!.waits_on).toHaveLength(0);
+  await page.goto('/projects/STR/next-epic');
+  await expect(rowOf(page, epic!.id).locator('[data-col="waits"]')).toHaveText('Nothing');
   await page.goto(`/items/${epic!.id}`);
-  await expect(page.locator('.epicdeps-line')).toContainText('No outside dependencies');
+  await expect(page.locator('[data-section="epic-header"]')).toBeVisible();
+  await expect(page.locator('.epicdeps-line')).toHaveCount(0);
 });
 
 for (const size of SIZES) {

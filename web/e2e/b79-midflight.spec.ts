@@ -170,14 +170,16 @@ test('a bug and a story added mid-flight are untriaged in the digest, marked on 
 
   for (const vp of SIZES) {
     await page.setViewportSize({ width: vp.width, height: vp.height });
-    // The epic page: each ticket linked, saying untriaged.
-    await page.goto(`/items/${epic}`);
-    const line = page.locator('.epicmid-line');
-    await expect(line).toContainText('Added since it started: 2 tickets · 2 untriaged');
-    await expect(line.getByRole('link', { name: bug })).toBeVisible();
-    await expect(line).toContainText(`${story} (untriaged · no reason yet)`);
+    // Details keeps the two added tickets linked; the Map marks their state.
+    await page.goto(`/items/${epic}?tab=details`);
+    const details = page.getByRole('region', { name: 'Status details' });
+    const added = details.getByRole('heading', { name: 'Added since it started' }).locator('..');
+    await expect(added.getByRole('listitem')).toHaveCount(2);
+    await expect(added.getByRole('link', { name: bug })).toBeVisible();
+    await expect(added.getByRole('link', { name: story })).toBeVisible();
+    await expect(added).toContainText('No reason recorded');
     await shots(page, `epic-${vp.name}`);
-    await expectAxeClean(page, `epic page ${vp.name}`, { include: '[data-section="header"]' });
+    await expectAxeClean(page, `epic page ${vp.name}`, { include: '[data-section="epic-header"]' });
 
     // The Map tab marks both cards, in words.
     await page.goto(`/items/${epic}?tab=map`);

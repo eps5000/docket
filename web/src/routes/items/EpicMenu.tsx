@@ -44,8 +44,6 @@ export function EpicMenu({
     return () => document.removeEventListener('mousedown', onDown);
   }, [menu]);
 
-  if (item.status === 'canceled') return null;
-
   const closeMenu = () => {
     setMenu(false);
     trigger.current?.focus();
@@ -122,7 +120,7 @@ export function EpicMenu({
                 Back to Planning
               </button>
             )}
-            {item.status === 'done' && (
+            {['done', 'canceled'].includes(item.status) && (
               <button
                 ref={first}
                 type="button"
@@ -145,7 +143,7 @@ export function EpicMenu({
                 </button>
               </div>
             )}
-            {item.status !== 'done' && (
+            {!['done', 'canceled'].includes(item.status) && (
               <button type="button" role="menuitem" onClick={() => openConfirm('cancel')}>
                 Cancel item…
               </button>

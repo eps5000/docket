@@ -14,7 +14,7 @@ test('epic actions and agent panel use the menu and Activity in both themes', as
 }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('/items/RCP-1');
-  const header = page.locator('[data-section="header"]');
+  const header = page.locator('[data-section="epic-header"]');
   const trigger = header.getByRole('button', { name: 'More actions' });
   await expect(header.getByRole('button', { name: 'Back to Planning' })).toHaveCount(0);
   await expect(page.locator('[data-agent-bar]')).toHaveCount(0);
@@ -46,7 +46,8 @@ test('epic actions and agent panel use the menu and Activity in both themes', as
     });
     expect(claim.isError, claim.text).toBe(false);
     await page.reload();
-    await header.getByRole('link', { name: 'Agents on it' }).click();
+    await expect(header.getByRole('link', { name: 'Agents on it' })).toHaveCount(0);
+    await page.goto('/items/RCP-1?tab=activity#agent-panel');
     await expect(page).toHaveURL(/\/items\/RCP-1\?tab=activity#agent-panel$/);
     const panel = page.getByRole('region', { name: 'Lead agent' });
     await expect(panel).toBeVisible();
