@@ -24,6 +24,19 @@ try {
   );
   run.run('run_epic', 'RCP-1', 'codex', 'producer', at, '2026-11-14T13:00:00.000Z', at, at);
   run.run('run_held', 'RCP-2', 'codex', 'worker', at, '2026-11-14T13:00:00.000Z', at, at);
+  const receipt = db.sqlite.prepare(
+    `INSERT INTO idempotency
+     (id,key,client,request_hash,response,expires_at,created_at,updated_at)
+     VALUES (?,?, 'owner','fixture','{}',?,?,?)`,
+  );
+  receipt.run(
+    'idem_expired',
+    'expired-fixture',
+    '2026-11-14T11:59:00.000Z',
+    '2026-11-13T11:00:00.000Z',
+    '2026-11-13T11:00:00.000Z',
+  );
+  receipt.run('idem_live', 'live-fixture', '2026-11-14T13:00:00.000Z', at, at);
   const event = db.sqlite.prepare(
     "INSERT INTO events (at,actor_kind,project_key,item_id,type,summary,mutation_id) VALUES (?,'system','RCP',NULL,'seed.event','Synthetic event',?)",
   );

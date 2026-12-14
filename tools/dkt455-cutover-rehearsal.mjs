@@ -65,7 +65,7 @@ const detailColumns = {
   dispatches: ['id', 'project_key', 'item_id', 'role', 'requested_by', 'state', 'run_id', 'reason'],
   worker_settings: ['project_key', 'started_by'],
   worker_machines: ['id', 'kind', 'project_key'],
-  idempotency: ['id', 'key', 'client'],
+  idempotency: ['id', 'client', 'expires_at'],
 };
 
 /** Stream rows into keys, digests and only the columns needed for admission rules. */
@@ -99,6 +99,7 @@ export function snapshot(sqlite, projection) {
           .filter((column) => column in row)
           .map((column) => [column, row[column]]),
       );
+      if (table === 'idempotency') details.receipt_key = row.key;
       delete row.__rowid;
       rows.push({
         key,
@@ -155,7 +156,7 @@ function addedRows(before, after, table) {
 }
 
 /** Pure audit; seeded tests mutate snapshots to prove each rule fails. */
-export function audit(before, docket, orca, project, counts) {
+export function audit(before, docket, orca, project, counts, asOf) {
   const failures = [];
   const rule = (name, table, rows) => {
     if (rows) failures.push({ rule: name, table, rows });
@@ -228,9 +229,30 @@ export function audit(before, docket, orca, project, counts) {
     routeReceipts.filter(
       (row) =>
         row.client !== 'owner' ||
-        !['dkt455-docket-', 'dkt455-orca-'].some((prefix) => row.key.startsWith(prefix)),
+        !['dkt455-docket-', 'dkt455-orca-'].some((prefix) => row.receipt_key?.startsWith(prefix)),
     ).length + Math.abs(routeReceipts.length - 2),
   );
+  const originalReceipts = before.get('idempotency')?.rows ?? [];
+  const finalReceipts = new Map((orca.get('idempotency')?.rows ?? []).map((row) => [row.id, row]));
+  const cutoff = Date.parse(asOf ?? '');
+  const expired = new Set();
+  const missing = new Set();
+  let invalidExpiry = 0;
+  let changedReceipts = 0;
+  for (const row of originalReceipts) {
+    const expiry = Date.parse(row.expires_at ?? '');
+    if (!Number.isFinite(cutoff) || !Number.isFinite(expiry)) invalidExpiry++;
+    else if (expiry <= cutoff) expired.add(row.id);
+    const final = finalReceipts.get(row.id);
+    if (!final) missing.add(row.id);
+    else if (final.digest !== row.digest) changedReceipts++;
+  }
+  const expiryMismatch =
+    [...expired].filter((id) => !missing.has(id)).length +
+    [...missing].filter((id) => !expired.has(id)).length +
+    invalidExpiry;
+  rule('receipt_expiry_set', 'idempotency', expiryMismatch);
+  rule('receipt_changed', 'idempotency', changedReceipts);
   const newMachines = addedRows(before, orca, 'worker_machines');
   const hadLocalMachine = before
     .get('worker_machines')
@@ -249,7 +271,16 @@ export function audit(before, docket, orca, project, counts) {
     rule('new_rows', table, addedRows(before, orca, table).length);
   }
   for (const table of before.keys()) {
-    if (['events', 'dispatches', 'worker_settings', ...retained, ...leaseTables].includes(table))
+    if (
+      [
+        'events',
+        'dispatches',
+        'worker_settings',
+        'idempotency',
+        ...retained,
+        ...leaseTables,
+      ].includes(table)
+    )
       continue;
     const check = originalRows(before, orca, table);
     rule('changed_rows', table, check.missing + check.changed);
@@ -294,18 +325,37 @@ export function audit(before, docket, orca, project, counts) {
       hash: hash(newMachines),
       status: failures.some((row) => row.rule === 'local_machine_bootstrap') ? 'fail' : 'pass',
     },
+    idempotency_expiry: {
+      expired: expired.size,
+      missing: missing.size,
+      status: expiryMismatch || changedReceipts ? 'fail' : 'pass',
+    },
     ...(counts ? { counts } : {}),
   };
 }
 export function preservedBeforeMigration(before, after) {
   const failures = [];
-  for (const table of [
+  const retainedBeforeStart = [
     ...retained,
     ...[...before.keys()].filter((name) => name.includes('lease')),
-  ]) {
+    'chat_wakes',
+    'chat_turns',
+    'owner_sessions',
+    'dispatches',
+    'worker_machines',
+    'worker_settings',
+  ];
+  for (const table of new Set(retainedBeforeStart)) {
+    if (!before.has(table)) continue;
     const result = originalRows(before, after, table);
     if (result.missing + result.changed)
       failures.push({ rule: 'migration_preserved', table, rows: result.missing + result.changed });
+    // A due startup wake or dispatcher timer must not be absorbed into the
+    // later baseline. No listener or runner is part of this rehearsal.
+    if (table !== 'worker_settings') {
+      const added = addedRows(before, after, table).length;
+      if (added) failures.push({ rule: 'startup_new_rows', table, rows: added });
+    }
   }
   return failures;
 }
@@ -382,9 +432,13 @@ export async function rehearse(file, project, asOf, deps) {
     let migratedLegacy = await atStage('snapshot_migrated', () => snapshot(runtime.db.sqlite, raw));
     const migrationFailures = preservedBeforeMigration(raw, migratedLegacy);
     if (migrationFailures.length) return { status: 'fail', rules: migrationFailures, tables: [] };
+    const originalReceipts = raw.get('idempotency');
     raw = null;
     migratedLegacy = null;
     const migrated = await atStage('snapshot_migrated', () => snapshot(runtime.db.sqlite));
+    // A startup wake may use a keyed write before this snapshot and purge
+    // expired receipts. Compare to the untouched copy, not that later view.
+    if (originalReceipts) migrated.set('idempotency', originalReceipts);
     const initial = await atStage('settings_get', () => settingsRequest(app, project, 'GET'));
     if (initial.started_by !== 'orca') throw new RehearsalError('initial_setting');
     const switchTo = async (started_by, current, overrides = {}) =>
@@ -444,14 +498,21 @@ export async function rehearse(file, project, asOf, deps) {
     const child = new Set(
       active.filter((row) => row.is_lead !== 1 && !lead.has(row.item_id)).map((row) => row.item_id),
     );
-    return audit(migrated, docket, orca, project, {
-      tickets_ready: ready,
-      tickets_eligible: projectTickets.length,
-      dispatches_queued: newDispatches.length,
-      tickets_with_open_lead: lead.size,
-      tickets_with_child_only: child.size,
-      waits,
-    });
+    return audit(
+      migrated,
+      docket,
+      orca,
+      project,
+      {
+        tickets_ready: ready,
+        tickets_eligible: projectTickets.length,
+        dispatches_queued: newDispatches.length,
+        tickets_with_open_lead: lead.size,
+        tickets_with_child_only: child.size,
+        waits,
+      },
+      asOf,
+    );
   } finally {
     await runtime.close();
   }
@@ -503,6 +564,10 @@ async function main() {
   if (result.local_machine_bootstrap)
     process.stdout.write(
       JSON.stringify({ rule: 'local_machine_bootstrap', ...result.local_machine_bootstrap }) + '\n',
+    );
+  if (result.idempotency_expiry)
+    process.stdout.write(
+      JSON.stringify({ rule: 'expired_receipts', ...result.idempotency_expiry }) + '\n',
     );
   let peakMemoryBytes = process.resourceUsage().maxRSS * 1024;
   try {

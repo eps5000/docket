@@ -193,15 +193,17 @@ describe('DKT-455 offline cutover rehearsal', () => {
     try {
       db.exec(`CREATE TABLE idempotency (id TEXT PRIMARY KEY, key TEXT, client TEXT, expires_at TEXT);
         INSERT INTO idempotency VALUES ('idem_expired','expired-key','owner','2026-11-14T11:59:00.000Z');
+        INSERT INTO idempotency VALUES ('idem_equal','equal-key','owner','2026-11-14T12:00:00.000Z');
         INSERT INTO idempotency VALUES ('idem_live','live-key','owner','2026-11-14T13:00:00.000Z');`);
       const before = snapshot(db);
       const docket = clone(before),
         orca = clone(before);
       const receipts = orca.get('idempotency').rows;
-      receipts.splice(
-        receipts.findIndex((row: { id: string }) => row.id === 'idem_expired'),
-        1,
-      );
+      for (const id of ['idem_expired', 'idem_equal'])
+        receipts.splice(
+          receipts.findIndex((row: { id: string }) => row.id === id),
+          1,
+        );
       expect(
         before.get('idempotency').rows.find((row: { id: string }) => row.id === 'idem_live').key,
       ).toBe('["idem_live"]');
@@ -215,7 +217,7 @@ describe('DKT-455 offline cutover rehearsal', () => {
           at,
         );
       const base = evaluate(receipts);
-      expect(base.idempotency_expiry).toMatchObject({ expired: 1, missing: 1, status: 'pass' });
+      expect(base.idempotency_expiry).toMatchObject({ expired: 2, missing: 2, status: 'pass' });
       const stillExpired = clone(receipts);
       stillExpired.push(
         clone(
@@ -271,12 +273,20 @@ describe('DKT-455 offline cutover rehearsal', () => {
         .get('worker_settings')
         .rows.find((row: { project_key: string }) => row.project_key === 'RCP').started_by =
         'docket';
-      orca
-        .get('idempotency')
-        .rows.push(
-          { id: 'idem_docket', key: 'dkt455-docket-1', client: 'owner' },
-          { id: 'idem_orca', key: 'dkt455-orca-2', client: 'owner' },
-        );
+      orca.get('idempotency').rows.push(
+        {
+          id: 'idem_docket',
+          key: '["idem_docket"]',
+          receipt_key: 'dkt455-docket-1',
+          client: 'owner',
+        },
+        {
+          id: 'idem_orca',
+          key: '["idem_orca"]',
+          receipt_key: 'dkt455-orca-2',
+          client: 'owner',
+        },
+      );
       const expectFailure = (mutate: (a: typeof docket, b: typeof orca) => void, rule: string) => {
         const a = clone(docket),
           b = clone(orca);
@@ -321,6 +331,20 @@ describe('DKT-455 offline cutover rehearsal', () => {
       expect(preservedBeforeMigration(before, migratedWithDamage)).toEqual(
         expect.arrayContaining([
           expect.objectContaining({ rule: 'migration_preserved', table: 'runs' }),
+        ]),
+      );
+      const startupWake = clone(before);
+      startupWake.get('events').rows.push({
+        key: '2',
+        digest: 'wake',
+        seq: 2,
+        type: 'chat.updated',
+        project_key: 'RCP',
+        item_id: 'RCP-2',
+      });
+      expect(preservedBeforeMigration(before, startupWake)).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ rule: 'startup_new_rows', table: 'events' }),
         ]),
       );
       for (const table of [
@@ -383,7 +407,7 @@ describe('DKT-455 offline cutover rehearsal', () => {
         b.get('items').rows[0].digest = 'changed';
       }, 'changed_rows');
       expectFailure((_a, b) => {
-        b.get('idempotency').rows[0].key = 'wrong';
+        b.get('idempotency').rows[0].receipt_key = 'wrong';
       }, 'route_receipts');
       expectFailure((_a, b) => {
         b.get('items').rows.push({ id: 'RCP-3' });
