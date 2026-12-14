@@ -269,6 +269,38 @@ const historyCases = [
     failed: 0,
     wait: 'Producer review: lost worker has no verified workspace',
   },
+  {
+    name: 'loss followed by three failed tries keeps the branch and waits',
+    steps: ['lost:A', 'failed_unbound', 'failed_unbound', 'failed_unbound'],
+    branch: 'A',
+    restarts: 1,
+    failed: 3,
+    wait: 'Three tries failed; waits for its producer',
+  },
+  {
+    name: 'a new loss resets two failed tries before a later failure',
+    steps: ['failed_unbound', 'failed_unbound', 'lost:A', 'failed_unbound'],
+    branch: 'A',
+    restarts: 1,
+    failed: 1,
+    wait: null,
+  },
+  {
+    name: 'an intentional stop does not reset failed tries',
+    steps: ['failed_unbound', 'stopped', 'failed_unbound', 'failed_unbound'],
+    branch: null,
+    restarts: 0,
+    failed: 3,
+    wait: 'Three tries failed; waits for its producer',
+  },
+  {
+    name: 'newer bound loss takes the branch and second restart',
+    steps: ['lost:A', 'failed_unbound', 'lost:B:1'],
+    branch: 'B',
+    restarts: 2,
+    failed: 0,
+    wait: null,
+  },
 ] as const;
 
 function seedHistoryStep(spec: string, index: number) {
@@ -366,6 +398,77 @@ describe('DKT-455 cutover', () => {
       expect(queued.restarts).toBe(restarts);
       expect(queued.reason.includes('eps5000/rcp-2-')).toBe(expectedBranch !== null);
     }
+  });
+
+  it('returns the lost branch through a real dispatch claim', () => {
+    seedLost();
+    sql().prepare("UPDATE worker_settings SET started_by='docket' WHERE project_key='RCP'").run();
+    const queued = pass().starts.find((row) => row.item_id === 'RCP-2');
+    expect(queued).toBeDefined();
+    const claim = server.runtime.write.run(
+      { actor: SYSTEM_ACTOR, operation: 'test.claim-takeover-branch', args: {} },
+      (w) => dispatchesService.claim(w, rows().at(-1)!.id, 'runner', 'branch-claim', 'host-secret'),
+    ).result;
+    expect(claim.workspace.branch_hint).toBe(branch);
+    expect(claim.dispatch.restarts).toBe(1);
+  });
+
+  function pendingLoss() {
+    sql()
+      .prepare(
+        "INSERT INTO dispatches (id,project_key,item_id,role,run_id,machine_id,agent,state,reason,requested_by,process_state,state_observed_at,restarts,created_at) VALUES ('dp_pending_loss','RCP','RCP-2','implementer',?,'wm_local','codex','working','Working','docket','exited',?,0,?)",
+      )
+      .run(null, now(), now());
+    server.clock.advance(121_000);
+  }
+
+  it.each([
+    { name: 'Done', status: 'done', archived: false, docket: true, otherLead: false },
+    { name: 'Canceled', status: 'canceled', archived: false, docket: true, otherLead: false },
+    { name: 'Planning', status: 'planning', archived: false, docket: true, otherLead: false },
+    { name: 'archived', status: 'review', archived: true, docket: true, otherLead: false },
+    { name: 'a newer manual lead', status: 'review', archived: false, docket: true, otherLead: true },
+    { name: 'an open other lead', status: 'progress', archived: false, docket: true, otherLead: true },
+    { name: 'an Orca project', status: 'review', archived: false, docket: false, otherLead: false },
+  ])('does not flag a loss for $name', ({ status, archived, docket, otherLead }) => {
+    if (docket)
+      sql().prepare("UPDATE worker_settings SET started_by='docket' WHERE project_key='RCP'").run();
+    pendingLoss();
+    sql()
+      .prepare('UPDATE items SET status=?,archived_at=? WHERE id=\'RCP-2\'')
+      .run(status, archived ? now() : null);
+    if (otherLead) {
+      sql()
+        .prepare(
+          "INSERT INTO runs (id,item_id,client,label,is_lead,state,last_signal_at,last_signal_kind,created_at,updated_at) VALUES ('run_other_lead','RCP-2','codex','manual',1,'open',?,'report',?,?)",
+        )
+        .run(now(), now(), now());
+    }
+    pass();
+    expect(
+      sql()
+        .prepare("SELECT count(*) AS n FROM events WHERE type='run.wait_flagged' AND item_id='RCP-2'")
+        .get(),
+    ).toEqual({ n: 0 });
+  });
+
+  it.each(['lease', 'report'] as const)('flags a %s loss with an open PR once', (path) => {
+    sql().prepare("UPDATE worker_settings SET started_by='docket' WHERE project_key='RCP'").run();
+    sql().prepare("UPDATE items SET status='review' WHERE id='RCP-2'").run();
+    seedLost();
+    if (path === 'lease') {
+      sql().prepare("UPDATE runs SET end_reason='lease_expired' WHERE id='run_old'").run();
+      sql().prepare("UPDATE dispatches SET state='ended' WHERE id='dp_old'").run();
+    }
+    const flags = () =>
+      sql()
+        .prepare("SELECT summary FROM events WHERE item_id='RCP-2' AND type='run.wait_flagged'")
+        .all() as { summary: string }[];
+    pass();
+    expect(flags()).toHaveLength(1);
+    expect(flags()[0]?.summary).toContain(branch);
+    pass();
+    expect(flags()).toHaveLength(1);
   });
 
   it('flags a bound loss once when the ticket remains outside Ready', () => {

@@ -52,6 +52,10 @@ describe('DKT-455 offline cutover rehearsal', () => {
       mkdirSync(badFolder);
       const badFile = join(badFolder, 'docket.db');
       copyFileSync(file, badFile);
+      const mutantFolder = join(folder, 'mutant');
+      mkdirSync(mutantFolder);
+      const mutantFile = join(mutantFolder, 'docket.db');
+      copyFileSync(file, mutantFile);
       const deps = {
         Database,
         createRuntime,
@@ -64,33 +68,51 @@ describe('DKT-455 offline cutover rehearsal', () => {
       expect(good.status, JSON.stringify(good.rules)).toBe('pass');
       expect(good.counts).toMatchObject({ tickets_eligible: 2, dispatches_queued: 1 });
       let passes = 0;
-      const bad = await rehearse(badFile, 'RCP', at, {
+      const spareSlot = await rehearse(badFile, 'RCP', at, {
         ...deps,
         runDispatcherPass: (
           write: typeof server.runtime.write,
           config: typeof server.runtime.config,
         ) => {
           passes++;
-          if (passes === 2) {
-            // A second free slot makes a planner that ignores the Orca switch
-            // queue the remaining Ready ticket.
+          if (passes === 2)
+            write.db.sqlite.prepare("UPDATE worker_machines SET slots=2 WHERE id='wm_local'").run();
+          const plan = runDispatcherPass(write, config);
+          if (passes === 2)
+            write.db.sqlite.prepare("UPDATE worker_machines SET slots=1 WHERE id='wm_local'").run();
+          return plan;
+        },
+      });
+      expect(passes).toBe(2);
+      expect(spareSlot.status, JSON.stringify(spareSlot.rules)).toBe('pass');
+      let mutantPasses = 0;
+      const mutant = await rehearse(mutantFile, 'RCP', at, {
+        ...deps,
+        runDispatcherPass: (
+          write: typeof server.runtime.write,
+          config: typeof server.runtime.config,
+        ) => {
+          mutantPasses++;
+          if (mutantPasses === 2) {
+            // Simulate a planner ignoring Orca after switch-back, with space
+            // to queue the remaining ticket.
             write.db.sqlite.prepare("UPDATE worker_machines SET slots=2 WHERE id='wm_local'").run();
             write.db.sqlite
               .prepare("UPDATE worker_settings SET started_by='docket' WHERE project_key='RCP'")
               .run();
           }
           const plan = runDispatcherPass(write, config);
-          if (passes === 2) {
+          if (mutantPasses === 2)
             write.db.sqlite
               .prepare("UPDATE worker_settings SET started_by='orca' WHERE project_key='RCP'")
               .run();
+          if (mutantPasses === 2)
             write.db.sqlite.prepare("UPDATE worker_machines SET slots=1 WHERE id='wm_local'").run();
-          }
           return plan;
         },
       });
-      expect(passes).toBe(2);
-      expect(bad.rules).toEqual(
+      expect(mutantPasses).toBe(2);
+      expect(mutant.rules).toEqual(
         expect.arrayContaining([expect.objectContaining({ rule: 'switch_back' })]),
       );
     } finally {
