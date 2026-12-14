@@ -356,15 +356,15 @@ function localHeadline(
       break;
   }
   if (
-    ['progress', 'review'].includes(item.status) &&
     tickets.every((ticket) => ticket.status === 'done') &&
-    ((state?.substatus === 'release_checks' &&
+    ((item.status === 'progress' &&
+      state?.substatus === 'release_checks' &&
       state.pending_steps?.some((step) => step.kind === 'production_smoke') &&
       state.owner_step?.kind === 'owner_decision' &&
       state.owner_step?.target === 'production_smoke' &&
       state.owner_step?.source === 'workflow' &&
       !releaseStep(fact)) ||
-      fact.acceptedInReview) &&
+      (['progress', 'review'].includes(item.status) && fact.acceptedInReview)) &&
     !question &&
     !relatedQuestion
   )
