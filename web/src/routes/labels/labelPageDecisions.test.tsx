@@ -39,6 +39,9 @@ let failPage2: boolean;
 let pausePage2: boolean;
 let releasePage2: (() => void) | undefined;
 
+/** The page moves focus on a frame. Frames come late here, so a check that doesn't wait fails. */
+const FRAME_MS = 60;
+
 beforeEach(() => {
   decisionCursors = [];
   pageDecisions = decisions;
@@ -48,6 +51,10 @@ beforeEach(() => {
   releasePage2 = undefined;
   sessionStorage.clear();
   localStorage.clear();
+  vi.stubGlobal('requestAnimationFrame', (run: FrameRequestCallback) =>
+    window.setTimeout(() => run(performance.now()), FRAME_MS),
+  );
+  vi.stubGlobal('cancelAnimationFrame', (id: number) => window.clearTimeout(id));
   vi.stubGlobal(
     'fetch',
     vi.fn(async (url: string) => {
