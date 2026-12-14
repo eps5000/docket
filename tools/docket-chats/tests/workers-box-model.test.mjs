@@ -138,12 +138,12 @@ class World {
     if (word === 'push' && this.exists()) { this.work = 'clean'; this.origin = true; }
     if (word === 'command' && this.agents.size) this.command = true;
     if (word === 'command_exit') this.command = false;
-    if (word === 'lost') { d.lost = true; d.lease = false; this.decide({ type: 'custody_refused' }); }
+    if (word === 'lost') { d.lost = true; d.lease = false; d.wakeAccepted = false; this.decide({ type: 'custody_refused' }); }
     if (word === 'reassigned') { d.reassigned = true; d.lease = false; this.decide({ type: 'custody_refused' }); }
     if (word === 'cancel') { d.canceled = true; this.decide({ type: 'end' }); }
     if (word === 'park') { d.ownerStop = true; this.decide({ type: 'park' }); }
     if (word === 'wake' && ['closed', 'kept', 'deleting', 'settling'].includes(this.record.phase)) {
-      if (!d.canceled && !d.reassigned && !d.ended) {
+      if (!d.canceled && !d.reassigned && !d.ended && !d.lost) {
         d.ownerStop = false; d.wakeAccepted = true;
       }
       this.decide({ type: 'wake' });
@@ -200,7 +200,7 @@ class World {
           this.fail('late box used without adoption proof');
         else { this.givenUpAt = null; this.givenUpInfo = null; }
       }
-      if (this.docket.canceled || this.docket.reassigned || this.docket.ownerStop)
+      if (this.docket.canceled || this.docket.reassigned || this.docket.ownerStop || this.docket.lost)
         this.fail('forbidden agent launch');
       this.everLaunched = true;
       this.agents.add(`${r.generation ?? 0}-${this.actionCount.get(kind)}`);
