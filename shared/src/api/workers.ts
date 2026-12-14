@@ -160,10 +160,8 @@ export const workersRoutes = {
                   .object({ created_at: z.string(), earlier: z.boolean() })
                   .nullable()
                   .optional(),
-                /** Whether a wake told the producer of what needs it now; null when nothing does. */
-                producer_told: z.boolean().nullable().optional(),
-                /** True when the worker stays parked because its wake failed; `reason` says why. */
-                wake_failed: z.boolean().optional(),
+                /** When its producer was woken for the stall that it is in now. */
+                producer_told_at: z.string().nullable().optional(),
                 ended_at: z.string().nullable().optional(),
                 /** How an ended dispatch ended, when its runner said. */
                 end_outcome: z.string().nullable().optional(),
@@ -178,8 +176,6 @@ export const workersRoutes = {
                 reason: z.string().nullable(),
                 /** The part of `reason` that the runner wrote: evidence, not a sentence of Docket. */
                 failure: z.string().optional(),
-                /** Why it parked or failed, in its agent's own words. */
-                quote: z.string().nullable().optional(),
                 elapsed_ms: z.number().nullable(),
                 last_output: z.string().nullable(),
                 last_output_at: z.string().nullable(),

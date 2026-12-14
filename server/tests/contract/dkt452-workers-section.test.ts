@@ -291,7 +291,7 @@ type Words = {
     waiting: { item_id: string }[];
   };
   groupSummary(view: object): string;
-  stateOf(row: object, now: number): { text: string };
+  stateOf(row: object, now: number, runnerOff: boolean): { text: string };
   signOf(row: object, now: number): string[];
   detailOf(row: object): string | null;
   waitText(wait: object, runnerOff: boolean): string;
@@ -622,7 +622,7 @@ async function says(id = 'RCP-2') {
   const plain = (text: string) => text.replace(/[A-Z][a-z]{2} \d{1,2} \d\d:\d\d/g, '{time}');
   const more = (text: string, detail: string | null) => (detail ? `${text} + Details` : text);
   const place = {
-    state: row ? more(page.stateOf(row, clock).text, page.detailOf(row)) : '—',
+    state: row ? more(page.stateOf(row, clock, off).text, page.detailOf(row)) : '—',
     signs: row ? page.signOf(row, clock).map(plain) : ['—'],
     summary: page.groupSummary(group),
     wait: wait && more(page.waitText(wait, off), page.worded(wait).detail),
@@ -824,7 +824,7 @@ it('DKT-452 shows no text of the runner or the supervisor raw, in any place', as
       health: { message: raw },
     };
     const shown = [...rows, { ...again, state: 'queued', restarts: 1, before: rows[0] }].flatMap(
-      (r) => [page.stateOf(r, 0).text, ...page.signOf(r, 0)],
+      (r) => [page.stateOf(r, 0, false).text, ...page.signOf(r, 0)],
     );
     shown.push(page.waitText(wait, false));
     const data = { runner: { state: 'working' }, weekly_provider_costs: [] };

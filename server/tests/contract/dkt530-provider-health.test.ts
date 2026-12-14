@@ -632,15 +632,15 @@ describe('DKT-530 next free machine', () => {
       machine('box', 'box', 0);
       machine('other', 'box', 1, { provider: 'other' });
       queue(2);
-      const reason = how === 'refuse' ? /: No capacity for 2$/ : /: (Create|Setup) failed on 2$/;
+      const reason = how === 'refuse' ? /^No capacity for 2$/ : /^(Create|Setup) failed on 2$/;
       await step('claim:2', `${how}:2`);
       expect(newest(2)).toMatchObject({ state: 'queued', machine_id: 'wm_other' });
       expect((await next())?.machine_id).toBe('wm_other');
-      expect(await waiting(2)).toMatch(reason);
+      expect(newest(2).reason).toMatch(reason);
       // The second machine fails too: back to the queue, then the normal machine order.
       await step('claim:2', `${how}:2`);
       expect(await next()).toBeNull();
-      expect(await waiting(2)).toMatch(reason);
+      expect(newest(2).reason).toMatch(reason);
       await step('after:10', 'pass');
       expect((await next())?.machine_id).toBe('wm_box');
     },
@@ -956,7 +956,7 @@ describe('DKT-530 next free machine', () => {
         await step('claim:2', 'setup_fail:2', 'after:16', 'pass');
       }
       expect(await next()).toBeNull();
-      expect(await waiting(2)).toBe('Three tries failed; needs you');
+      expect(await waiting(2)).toMatch(/^Three starts failed: Docket won't start it again/);
       expect(
         sql().prepare("SELECT count(*) AS n FROM dispatches WHERE item_id='RCP-2'").get(),
       ).toEqual({ n: 3 });

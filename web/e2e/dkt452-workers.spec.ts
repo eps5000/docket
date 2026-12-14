@@ -208,6 +208,8 @@ async function shows(page: Page, name: string, says: (string | RegExp)[]) {
   const groups = await closed.count();
   while (await closed.count()) await closed.first().press('Enter');
   for (const text of says) await expect(section(page)).toContainText(text);
+  // Who must act is in Problems and Needs you, never here.
+  await expect(section(page)).not.toContainText(/needs? you/i);
   if (groups) await check(page, name, 'expanded');
 }
 
@@ -368,14 +370,13 @@ test('a day of workers, each state made by the routes that make it in use', asyn
         '7 workers',
         'Idle: wakes on events',
         'Running pnpm test',
-        `Codex: “Waiting for ${pass} to merge”`,
-        'Stalled: stopped without finishing',
-        'Its producer was told',
+        `Parked: on ${pass}`,
+        'Stalled',
+        /Its producer was told at [A-Z][a-z]{2} \d+ \d\d:\d\d/,
         'tokens not reported',
         'Waiting for a free slot',
         `Waits for ${pass} (same files)`,
       ]);
-      await expect(section(page)).not.toContainText('No producer was told');
       await page.setViewportSize({ width: 390, height: 900 });
       const wide = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
       expect(wide).toBeLessThanOrEqual(0);
@@ -463,8 +464,8 @@ test('a day of workers, each state made by the routes that make it in use', asyn
       await host.beat();
       await shows(page, 'provider not working', [
         'Not working',
-        'The reason is in Details · next try after',
-        'Namespace is not working: the reason is in Details',
+        'Namespace is not workingDetails',
+        'FailedDetails',
       ]);
       const raw = section(page).getByText(BROKEN).first();
       await expect(raw).toBeHidden();

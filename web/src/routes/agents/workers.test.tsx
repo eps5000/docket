@@ -85,10 +85,10 @@ const ROWS: [string, Row[], string, string | RegExp, string][] = [
   ['a raw reason', [row({ state: 'ended', end_outcome: 'failed', reason: 'E_LIMIT', failure: 'E_LIMIT', ended_at: ago(60) })], 'FailedDetails of RCP-2E_LIMIT42 min', /^Ended at \w+ \d+ \d\d:\d\d$/, '~$1.80'],
   ['parked on two tickets', [row({ state: 'parked', reason: 'On RCP-9, RCP-10' })], 'Parked: on RCP-9, RCP-1042 min', /pnpm/, '~$1.80'],
   ['lost, other words', [row({ state: 'lost', reason: 'Box gone', failure: 'Box gone', ended_at: ago(60) })], 'LostDetails of RCP-2Box gone42 min', /^Ended at /, '~$1.80'],
-  ['queued again, no history', [row({state: 'queued', reason: null, restarts: 1, run_id: null, elapsed_ms: 10_000, cost_usd: null, agent_cost_usd: null, agent_tokens: null })], 'Starting again (1 of 2)10 s', 'No sign yet', 'tokens not reported'],
+  ['queued again, no history', [row({state: 'queued', reason: null, restarts: 1, run_id: null, elapsed_ms: 10_000, last_output_at: null, last_write_at: null, cost_usd: null, agent_cost_usd: null, agent_tokens: null })], 'Starting again (1 of 2)10 s', 'No sign yet', 'tokens not reported'],
   ['queued again after a raw failure', [row({ state: 'ended', end_outcome: 'failed', reason: 'E_LIMIT', failure: 'E_LIMIT' }), row({ state: 'queued', reason: 'Project held', restarts: 1, run_id: null })], 'Starting again (1 of 2): project heldDetails of RCP-2E_LIMIT42 min', 'Its last start failed', '~$1.80'],
   ['working after a raw failure', [row({ state: 'ended', end_outcome: 'failed', reason: 'E_LIMIT', failure: 'E_LIMIT' }), row({ restarts: 1 })], 'Working42 min', /pnpm/, '~$1.80'],
-  ['a failure that ends in a word of the sentence', [row({ state: 'queued', reason: 'Namespace is not working: working', failure: 'working', restarts: 1, run_id: null })], 'Starting again (1 of 2): Namespace is not workingDetails of RCP-2working42 min', 'No sign yet', '~$1.80'],
+  ['a failure that ends in a word of the sentence', [row({ state: 'queued', reason: 'Namespace is not working: working', failure: 'working', restarts: 1, run_id: null, last_output_at: null, last_write_at: null })], 'Starting again (1 of 2): Namespace is not workingDetails of RCP-2working42 min', 'No sign yet', '~$1.80'],
   ['a state from a newer server', [row({ state: 'on_hold' })], 'On hold42 min', /pnpm/, '~$1.80'],
   ['damaged workspace', [row({ workspace_unreadable: true })], 'Working42 min', /ago\)Its saved workspace can’t be read$/, '~$1.80'],
 ];

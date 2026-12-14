@@ -25,13 +25,13 @@ import { runOwnerMutation, showErrorToast, toastSuccess } from '../../lib/undo';
 import {
   agentName,
   costOf,
+  detailOf,
   duration,
   groupSummary,
   isOpen,
   limitsOf,
   machineOf,
   money,
-  notesOf,
   roleName,
   signOf,
   stateOf,
@@ -264,11 +264,6 @@ function Running({ data, now, onMessage }: RunningProps) {
       ) : (
         <EmptyState text="No workers are running." />
       )}
-      {view.quiet > 0 && (
-        <p className="src">
-          {plural(view.quiet, 'more open epic')} without a producer or worker now.
-        </p>
-      )}
       <WaitingList waiting={view.waiting} runnerOff={runnerOff} />
     </div>
   );
@@ -339,19 +334,18 @@ function Lines({ lines }: { lines: (string | null | undefined)[] }) {
   );
 }
 
-function MachineCell({ row, context, none }: { row: Row; context: Context; none: string }) {
+function MachineCell({ row, context }: { row: Row; context: Context }) {
   const machine = context.machines.find((m) => m.id === row.machine_id)?.name;
   const where = row.dispatch_id && row.state === 'parked' ? 'No process while parked' : machine;
   return (
     <td>
-      <Lines lines={[where ?? none, agentName(row.agent)]} />
+      <Lines lines={[where, agentName(row.agent)]} />
     </td>
   );
 }
 
 function StateCell({ row, context }: { row: Row; context: Context }) {
   const { text, dot } = stateOf(row, context.now, context.runnerOff);
-  const { quote, detail } = notesOf(row);
   return (
     <td>
       <span className={`wk-state ${dot}`}>
@@ -359,12 +353,7 @@ function StateCell({ row, context }: { row: Row; context: Context }) {
           <Long text={text} />
         </span>
       </span>
-      {quote && (
-        <div>
-          <Long text={quote} />
-        </div>
-      )}
-      <Details text={detail} of={row.item_id} />
+      <Details text={detailOf(row)} of={row.item_id} />
       {row.elapsed_ms !== null && <div className="src">{duration(row.elapsed_ms)}</div>}
     </td>
   );
@@ -396,11 +385,7 @@ function EpicGroup({ view, context }: { view: View; context: Context }) {
         {producer ? (
           <>
             <td>Producer</td>
-            <MachineCell
-              row={producer}
-              context={context}
-              none={producer.agent ? 'Outside Docket' : ''}
-            />
+            <MachineCell row={producer} context={context} />
             <StateCell row={producer} context={context} />
             <td>
               <Lines lines={signOf(producer, context.now)} />
@@ -446,7 +431,7 @@ function WorkerRow({ row, context }: { row: ShownRow; context: Context }) {
         <span className="ltitle">{row.title}</span>
       </td>
       <td>{roleName(row.role)}</td>
-      <MachineCell row={row} context={context} none="No machine yet" />
+      <MachineCell row={row} context={context} />
       <StateCell row={row} context={context} />
       <td>
         <Lines lines={signOf(row, context.now)} />
