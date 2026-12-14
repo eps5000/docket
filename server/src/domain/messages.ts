@@ -17,7 +17,8 @@
  *   stays `needs_input` until the agent reads the answer.
  *
  * Decision 48 (B61): `withdraw` retracts an unanswered question, for the run
- * that asked it, its recorded coordinator or a registered one. It needs a plain
+ * that asked it, its recorded coordinator or a registered one, and, once that
+ * run has ended, for the item's current lead (DKT-565). It needs a plain
  * reason, leaves Needs you at once and stays in the item's history. A withdrawn
  * question is never open and is never delivered: `read_by_agent_at` applies only
  * to answers, as before.
@@ -424,7 +425,7 @@ export function createMessagesService(deps: ServiceDeps): MessagesService {
           'forbidden',
           closingAnswered
             ? 'Only the owner or a named coordinator can close an answered question with no lead.'
-            : 'Only the run that asked this question or its coordinator can withdraw an active question. The owner can dismiss a question after its run ends.',
+            : 'Only the run that asked this question or its coordinator can withdraw an active question. After that run ends, the owner can dismiss it, and so can the item’s current lead unless Docket itself asked it.',
           { details: { question_id: q.id } },
         );
       }
