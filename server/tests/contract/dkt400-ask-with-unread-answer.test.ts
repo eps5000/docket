@@ -1,0 +1,167 @@
+/** DKT-400: an unread answer never prevents another question on the item. */
+import { afterEach, describe, expect, it } from 'vitest';
+import { askForm } from '../helpers.js';
+import { expectOk, expectToolError, startHarness, type ContractHarness } from './harness.js';
+
+let h: ContractHarness | undefined;
+afterEach(async () => {
+  await h?.close();
+  h = undefined;
+});
+
+async function answer(question_id: string) {
+  const response = await h!.server.request('/api/items/RCP-17/answer', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ question_id, text: 'Use the compact layout.' }),
+  });
+  expect(response.status, await response.clone().text()).toBe(200);
+}
+
+function readAt(question_id: string): string | null {
+  return (
+    h!.server.runtime.db.sqlite
+      .prepare('SELECT read_by_agent_at FROM questions WHERE id = ?')
+      .get(question_id) as { read_by_agent_at: string | null }
+  ).read_by_agent_at;
+}
+
+describe('ask_owner with an unread answer', () => {
+  it('accepts a second agent on the same item and delivers the earlier answer only to its asker', async () => {
+    h = await startHarness();
+    const run_id = String(
+      expectOk(await h.call('claim_lead', { id: 'RCP-17', agent_label: 'first agent' }, h.a))
+        .structured.run_id,
+    );
+    const first = String(
+      expectOk(
+        await h.call(
+          'ask_owner',
+          { id: 'RCP-17', run_id, ...askForm('Which layout should we use?') },
+          h.a,
+        ),
+      ).structured.question_id,
+    );
+    await answer(first);
+
+    const second = String(
+      expectOk(await h.call('ask_owner', { id: 'RCP-17', ...askForm('Which export format?') }, h.b))
+        .structured.question_id,
+    );
+    expect(second).not.toBe(first);
+    expect(readAt(first)).toBeNull();
+
+    const other = expectOk(await h.call('get_item', { id: 'RCP-17' }, h.b)).structured.item as {
+      open_question: { id: string; answer: string | null };
+    };
+    expect(other.open_question).toMatchObject({ id: second, answer: null });
+    expect(readAt(first)).toBeNull();
+
+    const context = expectOk(await h.call('get_context', { id: 'RCP-17', run_id }, h.a)).structured
+      .context as { item: { open_question: { id: string; answer: string | null } } };
+    expect(context.item.open_question).toMatchObject({
+      id: first,
+      answer: 'Use the compact layout.',
+    });
+    expect(readAt(first)).toBeNull();
+
+    const received = expectOk(await h.call('get_item', { id: 'RCP-17', run_id }, h.a)).structured
+      .item as { open_question: { id: string; answer: string | null } };
+    expect(received.open_question).toMatchObject({ id: first, answer: 'Use the compact layout.' });
+    expect(readAt(first)).not.toBeNull();
+
+    const next = expectOk(await h.call('get_item', { id: 'RCP-17', run_id }, h.a)).structured
+      .item as {
+      open_question: { id: string; answer: string | null };
+    };
+    expect(next.open_question).toMatchObject({ id: second, answer: null });
+  });
+
+  it('lets the same agent ask again but keeps an existing permission held until the answer is read', async () => {
+    h = await startHarness();
+    const source = await h.server.request('/api/items/RCP-17/notes', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ text: 'Authorize one synthetic metadata read.' }),
+    });
+    expect(source.status).toBe(200);
+    const sourceId = ((await source.json()) as { note: { id: string } }).note.id;
+    const sourceSeq = (
+      h.server.runtime.db.sqlite
+        .prepare(
+          "SELECT seq FROM events WHERE type = 'owner_note.added' AND json_extract(data, '$.note_id') = ?",
+        )
+        .get(sourceId) as { seq: number }
+    ).seq;
+    const grant = await h.server.request('/api/grants', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        project: 'RCP',
+        scope: { kind: 'item', id: 'RCP-17' },
+        descendants: [],
+        source_event_seq: sourceSeq,
+        source_version: 1,
+        source_ref: sourceId,
+        source_kind: 'instruction',
+        operation: 'read_metadata',
+        target: 'host:synthetic',
+        environment: 'synthetic',
+        role: 'agent',
+        required_outcome: 'One bounded synthetic metadata read.',
+        red_lines: [],
+        delegated_choices: [],
+        owner_only_choices: ['delete'],
+        max_uses: 1,
+        expires_at: new Date(h.server.clock.now().getTime() + 3_600_000).toISOString(),
+      }),
+    });
+    expect(grant.status, await grant.clone().text()).toBe(200);
+
+    const run_id = String(
+      expectOk(await h.call('claim_lead', { id: 'RCP-17', agent_label: 'asking agent' })).structured
+        .run_id,
+    );
+    const first = String(
+      expectOk(
+        await h.call('ask_owner', {
+          id: 'RCP-17',
+          run_id,
+          ...askForm('Which layout should we use?'),
+        }),
+      ).structured.question_id,
+    );
+    await answer(first);
+    const second = String(
+      expectOk(
+        await h.call('ask_owner', {
+          id: 'RCP-17',
+          run_id,
+          ...askForm('Which export format?'),
+        }),
+      ).structured.question_id,
+    );
+    expect(readAt(first)).toBeNull();
+    expectOk(
+      await h.call('withdraw_decision', {
+        question_id: second,
+        reason: 'We can choose this later.',
+      }),
+    );
+
+    const action = {
+      item_id: 'RCP-17',
+      run_id,
+      operation: 'read_metadata',
+      target: 'host:synthetic',
+      environment: 'synthetic',
+      role: 'agent',
+      action_key: 'first-read',
+    };
+    expectToolError(await h.call('reserve_grant_action', action), 'conflict');
+    expect(readAt(first)).toBeNull();
+    expectOk(await h.call('get_item', { id: 'RCP-17', run_id }));
+    expect(readAt(first)).not.toBeNull();
+    expectOk(await h.call('reserve_grant_action', action));
+  });
+});
