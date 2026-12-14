@@ -345,13 +345,29 @@ function lostDispatches(db: Db): Map<string, LostDispatch> {
        SELECT d.id,d.item_id,d.role,d.run_id,d.restarts,r.workspace,r.label
        FROM newest n JOIN dispatches d ON d.rowid = n.row_id
        LEFT JOIN runs r ON r.id = d.run_id
-       WHERE d.state = 'lost'`,
+       WHERE d.state = 'lost'
+          OR (d.state = 'ended' AND (r.end_reason = 'lease_expired'
+            OR (d.run_id IS NULL AND d.end_outcome = 'failed')))`,
     )
     .all() as LostDispatch[];
   const latest = new Map<string, LostDispatch>();
   for (const row of rows) {
+    // A failed takeover before claim has no run from which to recover its branch.
+    // Reuse the loss that caused it; this failed start did not spend another restart.
+    const previous = row.run_id
+      ? null
+      : (db.sqlite
+          .prepare(
+            `SELECT d.id,d.item_id,d.role,d.run_id,d.restarts,r.workspace,r.label
+             FROM dispatches d LEFT JOIN runs r ON r.id = d.run_id
+             WHERE d.item_id = ? AND d.role = ? AND d.state = 'lost'
+               AND d.rowid < (SELECT rowid FROM dispatches WHERE id = ?)
+             ORDER BY d.rowid DESC LIMIT 1`,
+          )
+          .get(row.item_id, row.role, row.id) as LostDispatch | undefined);
+    const lineage = previous ?? row;
     const key = lostKey(row.item_id, row.role);
-    if (!latest.has(key)) latest.set(key, row);
+    if (!latest.has(key)) latest.set(key, lineage);
   }
   return latest;
 }

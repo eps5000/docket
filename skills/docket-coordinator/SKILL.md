@@ -1,13 +1,15 @@
 ---
 name: docket-coordinator
-description: Coordinate several agents against Docket. Covers choosing and dispatching ready work, writing restartable briefs, monitoring through the change feed, handling parked workers, pruning worktrees safely, and recovering after a crash. Use when you're an orchestrator, such as a project orchestrator, an Orca coordinator, a dispatch script or the owner running workers, deciding which agents work on which Docket items.
+description: Coordinate Docket work through Orca starts, briefs, change feed, recovery and cleanup. Use when an Orca coordinator or owner supervises workers on Docket items.
 ---
 
 # Coordinating agents with Docket
 
-**Docket records; you act.** It never launches agents or stops processes. Its host helper can audit Orca dispatches and worktrees without changing them. It tells you what's ready, who holds what, what each run was told and where its work lives, and what was left running.
+**Docket records; Orca acts for Orca-started projects.** The service does not launch agents; its host helper audits Orca dispatches and worktrees. Docket records readiness, runs, briefs and resources.
 
-You dispatch workers, create and prune worktrees, and clean up. Workers follow `docket-worker`; tell them to use it. For a PR, CI, a merge or a deploy, follow `docket-delivery`. Owning an epic? Follow `docket-producer`. Read references only when the table at the end says so.
+When a project's Workers setting says Docket, its dispatcher starts workers; don't dispatch them from Orca, and steer running workers through messages.
+
+For Orca-started projects, you dispatch workers and manage worktrees. Workers follow `docket-worker`; delivery uses `docket-delivery`, and epic leads use `docket-producer`. Read references only at their gates.
 
 **Agent files are the owner's.** Don't edit installed files (skills, references, the `AGENTS.md` / `CLAUDE.md` section, Workflow notes) or a user-level client config, and don't tell workers to. To change them, use `get_agent_files` then `propose_agent_file_change`, and tell the user. Each project's **Workflow notes** reach every worker through `get_context`, so don't repeat them in briefs.
 
@@ -24,12 +26,12 @@ You dispatch workers, create and prune worktrees, and clean up. Workers follow `
 
 1. Call `whoami`, then `list_projects` if you don't know the project key.
 2. Call `recovery_report`. It's read-only and cheap. If anything is interrupted, stale, parked and ready to resume, or orphaned, handle it first (§6).
-3. Call `get_digest { project }`: Start planning requests (`planning_requested`), next work, bottlenecks, runs, blockers, owner waits, problems and conflicts in one short read. Dispatch a producer to claim each requested epic; planning and research run as children of its epic run. Save the `cursor`: that's your watch position (§4).
+3. Call `get_digest { project }` for planning requests, work, blockers and runs. Dispatch a producer for each `planning_requested` epic; planning children stay under its run. Save the `cursor` (§4).
 4. **Take a Docket update before dispatching,** so new worktrees get current skills. The digest or a worker's claim has an `update:` line? Read the agent-files reference.
 
 ## 2. Choosing work
 
-- **Find candidates:** the digest's `next_work` ranks what can start by priority, tickets unlocked and age, and `bottlenecks` names unowned Inbox or Planning tickets holding up real work (shape or assign those first). For more, `search_items { project, filter: "ready_to_start" }`, and take them in order.
+- **Find candidates:** `next_work` ranks startable tickets; `bottlenecks` names unowned work to shape or assign. For more, use `search_items { project, filter: "ready_to_start" }` in order.
 - **Ready means unblocked and unclaimed.** Two Ready items can still collide in code: same files, same migration. Use your judgement, and keep items from the same epic in one worker when they touch the same area.
 - **Mind the owner's review queue.** If `search_items { filter: "waiting_for_review" }` is long, prefer work that doesn't add another packet.
 - **Resumable work comes first:** `filter: "resumable"` is work the owner sent back.
@@ -37,7 +39,7 @@ You dispatch workers, create and prune worktrees, and clean up. Workers follow `
 
 ## 3. Dispatching a worker
 
-The digest's `admission:` line is the only limit and names its source; an unknown or stale Orca audit means inspect Orca first. Parked workers use no slot but keep their claim; completed workers may still own Orca resources. Take a fresh Orca worker census before every start.
+Use the digest's `admission:` limit; inspect an unknown or stale Orca audit first. Parked workers keep their claim without a slot; completed workers may still own resources. Census Orca before each start.
 
 1. **Create the worktree:** a new branch from an up-to-date base. Record the path, branch, base ref and base SHA.
    For managed dispatch, run `node (Join-Path $env:LOCALAPPDATA 'docket-sync/app/managed-dispatch.mjs')` (PowerShell) from any repo after checking the file exists. In the Docket repo, also read the Docket dispatch reference.
@@ -50,9 +52,11 @@ The digest's `admission:` line is the only limit and names its source; an unknow
    Constraints: <tests to run, dirs not to touch, PR rules>.
    If you must wait for me, park_run with waiting_on {orchestrator:true}. Don't end silently.
    ```
-   Don't copy the description or acceptance criteria into the brief: copies go stale. Other roles: read the role-briefs reference.
+   Don't copy the description or acceptance criteria into the brief: copies go stale. Other roles use Docket-composed briefs (role-briefs reference).
 3. **The worker claims** with `workspace`, `orchestrator` and `brief`. If a worker can't reach Docket, read the agent-files reference.
 4. **Handing one story between small workers?** Preserve its Docket run and custody. Implementers claim without a `producer` field; a named producer needs an open MCP stream. To give up a story, pass `release_story: true`.
+
+For Orca roles: a producer gets its epic and planning or Build phase; it never implements. A standalone ticket gets an implementer. Use a planner for Needs shaping, verifier for independent readiness, reviewer for required or high-risk exact-head review, investigator for an unreproduced bug, and takeover only for a released lead, never a live parked one. A Bug implementer records `RED <sha>; GREEN <sha>`. Docket-composed briefs carry boundaries, verdicts, reports and finish steps. On worker completion, read item status, checks and partial exit; release its dispatch and resources unless staging confirmation remains.
 
 ## 4. Waiting: docket-wait, not polling
 

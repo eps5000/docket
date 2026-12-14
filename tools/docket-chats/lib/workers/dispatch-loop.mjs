@@ -375,6 +375,11 @@ export function createDispatchLoop(options) {
   }
   async function launch(entry) {
     const resuming = Boolean(entry.runId && entry.mcpSessionId);
+    const cancelStoppedStart = async () => {
+      if (!entry.stopRequested) return false;
+      await end(entry, entry.runId ? 'failed' : 'ended', 'Stopped by owner during start');
+      return true;
+    };
     entry.starting = true;
     entry.status = 'starting';
     persist(entry);
@@ -388,12 +393,14 @@ export function createDispatchLoop(options) {
       machine: entry.machine,
     });
     entry.cwd = cwd;
+    if (await cancelStoppedStart()) return;
     entry.branch = entry.workspace.branch_hint?.replace('<owner>', options.workerBranchOwner || '');
     if (!entry.branch) throw new Error('Worker branch is unavailable');
     const briefPath =
       path(entry.id, 'brief') +
       `?workspace_path=${encodeURIComponent(cwd)}&branch=${encodeURIComponent(entry.branch)}`;
     const brief = (await request(briefPath, undefined, entry.lease)).brief;
+    if (await cancelStoppedStart()) return;
     if (typeof brief !== 'string' || !brief) throw new Error('Docket worker brief is unavailable');
     entry.brief = brief;
     const bridge = await entry.adapter.openBridge({
@@ -403,6 +410,7 @@ export function createDispatchLoop(options) {
       runHome: options.home,
     });
     entry.bridge = bridge;
+    if (await cancelStoppedStart()) return;
     const agent = await entry.adapter.start({
       agentConfig,
       cwd,
@@ -413,15 +421,19 @@ export function createDispatchLoop(options) {
       permissionPolicy: (params, rootPath) => workerPermission(params, rootPath, cwd),
     });
     entry.agent = agent;
+    if (await cancelStoppedStart()) return;
     if (closed) {
       await teardown(entry, 'closing');
       return;
     }
     const created = await agent.newSession({ cwd, mcpServers: [bridge.mcpServer] });
     entry.acpSessionId = created.sessionId;
+    if (await cancelStoppedStart()) return;
     await bridge.ready?.();
+    if (await cancelStoppedStart()) return;
     if (resuming) {
       const resumed = await bridge.call('heartbeat', { run_id: entry.runId });
+      if (await cancelStoppedStart()) return;
       if (resumed?.run_state === 'parked') {
         const error = new Error('Worker run remains parked');
         error.code = 'run_parked';
@@ -441,6 +453,7 @@ export function createDispatchLoop(options) {
       });
       entry.runId = claim?.run_id;
       if (!entry.runId) throw new Error('Docket worker claim did not return a run');
+      if (await cancelStoppedStart()) return;
     }
     entry.mcpSessionId = bridge.sessionId;
     persist(entry);
@@ -456,11 +469,13 @@ export function createDispatchLoop(options) {
       },
       entry.lease,
     );
+    if (await cancelStoppedStart()) return;
     entry.pendingParkReport = null;
     entry.parkedReported = false;
     entry.parkReportFinal = false;
     persist(entry);
     await reportState(entry, 'working', 'Agent started');
+    if (await cancelStoppedStart()) return;
     let messageReadFailed = false;
     const fetched = resuming
       ? await queuedMessages(entry).catch(() => {
@@ -770,6 +785,10 @@ export function createDispatchLoop(options) {
       for (const instruction of report.instructions || []) {
         const entry = active.get(instruction.dispatch_id);
         if (instruction.action === 'stop' && entry) {
+          if (entry.starting) {
+            entry.stopRequested = true;
+            continue;
+          }
           try {
             if (entry.agent) await reportParked(entry, 'Stopped by owner', true);
           } finally {

@@ -78,6 +78,24 @@ export function superviseWorkers(
   const lost: string[] = [];
   const stalled: string[] = [];
   for (const worker of rows) {
+    // The run may park after /end observed its still-open state. It retains its
+    // lead, while the finished process must stop occupying a dispatch slot.
+    if (worker.state === 'ending' && worker.end_outcome !== null && worker.run_state === 'parked') {
+      w.update('dispatches', worker.id, {
+        state: 'ended',
+        ended_at: w.now,
+        lease_until: w.now,
+      });
+      w.event({
+        type: 'worker.updated',
+        summary: `Worker ended on ${worker.item_id} after its run parked`,
+        item_id: worker.item_id,
+        project_key: worker.project_key,
+        objects: [{ kind: 'dispatch', id: worker.id }],
+        data: { dispatch: { id: worker.id, state: 'ended' } },
+      });
+      continue;
+    }
     const terminalGraceAt =
       worker.end_outcome !== null &&
       worker.run_last_signal_at &&

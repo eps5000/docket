@@ -18,11 +18,13 @@ test('a seeded database copy switches both ways without changing run, claim, bri
   const file = join(folder, 'copy.sqlite');
   const db = new Database(file);
   db.exec(`CREATE TABLE worker_settings (project_key TEXT PRIMARY KEY, started_by TEXT NOT NULL);
+    CREATE TABLE items (id TEXT PRIMARY KEY, project_key TEXT);
     CREATE TABLE runs (id TEXT PRIMARY KEY, item_id TEXT, is_lead INTEGER, state TEXT);
     CREATE TABLE documents (id TEXT PRIMARY KEY, project_key TEXT, kind TEXT);
     CREATE TABLE document_versions (id TEXT PRIMARY KEY, document_id TEXT);
     CREATE TABLE events (id INTEGER PRIMARY KEY, project_key TEXT);
     INSERT INTO worker_settings VALUES ('RCP','orca');
+    INSERT INTO items VALUES ('RCP-1','RCP');
     INSERT INTO runs VALUES ('run_open','RCP-1',1,'open');
     INSERT INTO documents VALUES ('doc_brief','RCP','brief');
     INSERT INTO document_versions VALUES ('v1','doc_brief');
@@ -35,6 +37,10 @@ test('a seeded database copy switches both ways without changing run, claim, bri
   assert.equal(result.switched_to, 'docket');
   assert.equal(result.switched_back, 'orca');
   const check = new Database(file, { readonly: true });
-  assert.equal(check.prepare("SELECT started_by FROM worker_settings WHERE project_key='RCP'").get().started_by, 'orca');
+  assert.equal(
+    check.prepare("SELECT started_by FROM worker_settings WHERE project_key='RCP'").get()
+      .started_by,
+    'orca',
+  );
   check.close();
 });

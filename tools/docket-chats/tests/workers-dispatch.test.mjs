@@ -1118,8 +1118,14 @@ test('an owner stop during initial agent start cancels it before any run is clai
   await starting;
   assert.equal(h.bridgeCalls.filter((call) => call.name === 'claim_lead').length, 0);
   assert.equal(h.lastAgent()?.alive(), false);
-  assert.equal(h.calls.some((call) => call.path.endsWith('/end')), true);
-  assert.equal(h.calls.some((call) => call.path.endsWith('/state') && call.body?.state === 'parked'), false);
+  assert.equal(
+    h.calls.some((call) => call.path.endsWith('/end')),
+    true,
+  );
+  assert.equal(
+    h.calls.some((call) => call.path.endsWith('/state') && call.body?.state === 'parked'),
+    false,
+  );
 });
 
 test('a lost heartbeat response replays its wake instruction on the same request key', async (t) => {

@@ -10,7 +10,18 @@ let server: TestServer;
 const sql = () => server.runtime.db.sqlite;
 const now = () => server.clock.now().toISOString();
 const pass = () => runDispatcherPass(server.runtime.write, server.runtime.config);
-const rows = () => sql().prepare("SELECT id,state,restarts,reason,run_id FROM dispatches WHERE item_id = 'RCP-2' ORDER BY rowid").all() as { id: string; state: string; restarts: number; reason: string; run_id: string | null }[];
+const rows = () =>
+  sql()
+    .prepare(
+      "SELECT id,state,restarts,reason,run_id FROM dispatches WHERE item_id = 'RCP-2' ORDER BY rowid",
+    )
+    .all() as {
+    id: string;
+    state: string;
+    restarts: number;
+    reason: string;
+    run_id: string | null;
+  }[];
 const branch = 'eps5000/rcp-2-original';
 
 beforeEach(() => {
@@ -20,45 +31,143 @@ beforeEach(() => {
   sql().prepare("UPDATE items SET type = 'Epic', producer = 'producer' WHERE id = 'RCP-1'").run();
   insertItem(server.runtime.db, { id: 'RCP-2', status: 'ready' });
   sql().prepare("UPDATE items SET epic_id = 'RCP-1' WHERE id = 'RCP-2'").run();
-  sql().prepare("UPDATE worker_settings SET role_agents_json = '{\"implementer\":\"codex\"}' WHERE project_key = 'RCP'").run();
-  sql().prepare("INSERT INTO worker_machines (id,name,kind,state,sort) VALUES ('wm_local','This PC','local','ready',0)").run();
-  sql().prepare("INSERT INTO runs (id,item_id,client,label,is_lead,state,last_signal_at,last_signal_kind,workspace,created_at,updated_at) VALUES ('run_epic','RCP-1','codex','producer',1,'open',?,'session',NULL,?,?)").run(now(),now(),now());
+  sql()
+    .prepare(
+      'UPDATE worker_settings SET role_agents_json = \'{"implementer":"codex"}\' WHERE project_key = \'RCP\'',
+    )
+    .run();
+  sql()
+    .prepare(
+      "INSERT INTO worker_machines (id,name,kind,state,sort) VALUES ('wm_local','This PC','local','ready',0)",
+    )
+    .run();
+  sql()
+    .prepare(
+      "INSERT INTO runs (id,item_id,client,label,is_lead,state,last_signal_at,last_signal_kind,workspace,created_at,updated_at) VALUES ('run_epic','RCP-1','codex','producer',1,'open',?,'session',NULL,?,?)",
+    )
+    .run(now(), now(), now());
 });
 afterEach(async () => server.cleanup());
 
 function seedLost(restarts = 0) {
-  sql().prepare("INSERT INTO runs (id,item_id,client,label,is_lead,state,last_signal_at,last_signal_kind,workspace,end_reason,created_at,updated_at) VALUES ('run_old','RCP-2','codex','implementer',1,'interrupted',?,'report',?,'released',?,?)").run(now(),JSON.stringify({path:'C:/work/rcp-2',branch,base_ref:'origin/main'}),now(),now());
-  sql().prepare("INSERT INTO dispatches (id,project_key,item_id,role,run_id,machine_id,agent,state,reason,requested_by,restarts,created_at,ended_at) VALUES ('dp_old','RCP','RCP-2','implementer','run_old','wm_local','codex','lost','Lost','docket',?,?,?)").run(restarts,now(),now());
+  sql()
+    .prepare(
+      "INSERT INTO runs (id,item_id,client,label,is_lead,state,last_signal_at,last_signal_kind,workspace,end_reason,created_at,updated_at) VALUES ('run_old','RCP-2','codex','implementer',1,'interrupted',?,'report',?,'released',?,?)",
+    )
+    .run(
+      now(),
+      JSON.stringify({ path: 'C:/work/rcp-2', branch, base_ref: 'origin/main' }),
+      now(),
+      now(),
+    );
+  sql()
+    .prepare(
+      "INSERT INTO dispatches (id,project_key,item_id,role,run_id,machine_id,agent,state,reason,requested_by,restarts,created_at,ended_at) VALUES ('dp_old','RCP','RCP-2','implementer','run_old','wm_local','codex','lost','Lost','docket',?,?,?)",
+    )
+    .run(restarts, now(), now());
 }
 
 describe('DKT-455 cutover', () => {
   it('preserves an open Orca run and dispatches only unclaimed Ready work; switching back stops new starts', () => {
     insertItem(server.runtime.db, { id: 'RCP-3', status: 'ready' });
     sql().prepare("UPDATE items SET epic_id = 'RCP-1' WHERE id = 'RCP-3'").run();
-    sql().prepare("INSERT INTO runs (id,item_id,client,label,is_lead,state,last_signal_at,last_signal_kind,workspace,created_at,updated_at) VALUES ('run_orca','RCP-2','codex','orca-worker',1,'open',?,'report','{\"path\":\"C:/work/orca\"}',?,?)").run(now(),now(),now());
+    sql()
+      .prepare(
+        "INSERT INTO documents (id,project_key,item_id,name,kind,created_at,updated_at) VALUES ('doc_orca_brief','RCP','RCP-2','brief-run_orca.md','brief',?,?)",
+      )
+      .run(now(), now());
+    sql()
+      .prepare(
+        "INSERT INTO document_versions (id,document_id,version_no,mime,size,sha256,path,created_by,created_at,updated_at) VALUES ('dv_orca_brief','doc_orca_brief',1,'text/markdown',13,?,'RCP/orca-brief.md','orca',?,?)",
+      )
+      .run('a'.repeat(64), now(), now());
+    sql()
+      .prepare(
+        "INSERT INTO runs (id,item_id,client,label,is_lead,state,last_signal_at,last_signal_kind,lease_expires_at,brief_document_version_id,workspace,created_at,updated_at) VALUES ('run_orca','RCP-2','codex','orca-worker',1,'open',?,'report',?,'dv_orca_brief','{\"path\":\"C:/work/orca\"}',?,?)",
+      )
+      .run(now(), new Date(Date.parse(now()) + 3_600_000).toISOString(), now(), now());
+    sql()
+      .prepare(
+        "INSERT INTO events (at,actor_kind,project_key,item_id,type,summary,mutation_id) VALUES (?,'agent','RCP','RCP-2','run.activity','Orca worker is active','mut_orca')",
+      )
+      .run(now());
     const before = sql().prepare("SELECT * FROM runs WHERE id = 'run_orca'").get();
+    const brief = sql().prepare("SELECT * FROM document_versions WHERE id = 'dv_orca_brief'").get();
+    const event = sql().prepare("SELECT * FROM events WHERE item_id = 'RCP-2'").get();
     expect(pass().starts).toEqual([]);
-    sql().prepare("UPDATE worker_settings SET started_by = 'docket' WHERE project_key = 'RCP'").run();
+    sql()
+      .prepare("UPDATE worker_settings SET started_by = 'docket' WHERE project_key = 'RCP'")
+      .run();
     expect(pass().starts.map((row) => row.item_id)).toEqual(['RCP-3']);
     expect(sql().prepare("SELECT * FROM runs WHERE id = 'run_orca'").get()).toEqual(before);
-    expect(sql().prepare("SELECT count(*) AS n FROM events WHERE item_id = 'RCP-2'").get()).toEqual({ n: 0 });
+    expect(
+      sql().prepare("SELECT * FROM document_versions WHERE id = 'dv_orca_brief'").get(),
+    ).toEqual(brief);
+    expect(sql().prepare("SELECT * FROM events WHERE item_id = 'RCP-2'").get()).toEqual(event);
+    const docketDispatch = sql()
+      .prepare("SELECT id FROM dispatches WHERE item_id = 'RCP-3'")
+      .get() as { id: string };
+    const token = 'a'.repeat(64);
+    sql().prepare("UPDATE items SET status='progress' WHERE id='RCP-3'").run();
+    sql()
+      .prepare(
+        "INSERT INTO runs (id,item_id,client,label,is_lead,state,last_signal_at,last_signal_kind,created_at,updated_at) VALUES ('run_docket','RCP-3','codex','worker',1,'open',?,'report',?,?)",
+      )
+      .run(now(), now(), now());
+    sql()
+      .prepare(
+        "UPDATE dispatches SET state='working',run_id='run_docket',runner_id='runner',lease_token_hash=?,lease_until=? WHERE id=?",
+      )
+      .run(
+        createHash('sha256').update(token).digest('hex'),
+        new Date(Date.parse(now()) + 600_000).toISOString(),
+        docketDispatch.id,
+      );
     sql().prepare("UPDATE worker_settings SET started_by = 'orca' WHERE project_key = 'RCP'").run();
     insertItem(server.runtime.db, { id: 'RCP-4', status: 'ready' });
     sql().prepare("UPDATE items SET epic_id = 'RCP-1' WHERE id = 'RCP-4'").run();
     expect(pass().starts).toEqual([]);
     expect(rows()).toEqual([]);
-    expect(sql().prepare("SELECT state FROM dispatches WHERE item_id = 'RCP-3'").get()).toEqual({state:'queued'});
+    sql().prepare("UPDATE runs SET state='finished' WHERE id='run_docket'").run();
+    server.runtime.write.run(
+      { actor: SYSTEM_ACTOR, operation: 'test.finish-docket-worker', args: {} },
+      (w) =>
+        dispatchesService.end(w, docketDispatch.id, token, {
+          outcome: 'ended',
+          reason: 'Run finished',
+        }),
+    );
+    expect(sql().prepare("SELECT state FROM dispatches WHERE item_id = 'RCP-3'").get()).toEqual({
+      state: 'ended',
+    });
   });
 
   it('keeps the same branch and restart count after a takeover ends before run binding', () => {
     seedLost(0);
-    sql().prepare("UPDATE worker_settings SET started_by = 'docket' WHERE project_key = 'RCP'").run();
+    sql()
+      .prepare("UPDATE worker_settings SET started_by = 'docket' WHERE project_key = 'RCP'")
+      .run();
     pass();
     const first = rows().at(-1)!;
     expect(first.restarts).toBe(1);
     const token = 'a'.repeat(64);
-    sql().prepare("UPDATE dispatches SET state='starting', runner_id='runner', lease_token_hash=?, lease_until=? WHERE id=?").run(createHash('sha256').update(token).digest('hex'),new Date(Date.parse(now())+600_000).toISOString(),first.id);
-    server.runtime.write.run({actor:SYSTEM_ACTOR,operation:'test.failed-start',args:{}},(w)=>dispatchesService.end(w,first.id,token,{outcome:'failed',reason:'Start failed before claim'}));
+    sql()
+      .prepare(
+        "UPDATE dispatches SET state='starting', runner_id='runner', lease_token_hash=?, lease_until=? WHERE id=?",
+      )
+      .run(
+        createHash('sha256').update(token).digest('hex'),
+        new Date(Date.parse(now()) + 600_000).toISOString(),
+        first.id,
+      );
+    server.runtime.write.run(
+      { actor: SYSTEM_ACTOR, operation: 'test.failed-start', args: {} },
+      (w) =>
+        dispatchesService.end(w, first.id, token, {
+          outcome: 'failed',
+          reason: 'Start failed before claim',
+        }),
+    );
     pass();
     const retry = rows().at(-1)!;
     expect(retry.id).not.toBe(first.id);
@@ -68,27 +177,60 @@ describe('DKT-455 cutover', () => {
 
   it('keeps the branch and reaches the two-restart limit after a lease-expired takeover run', () => {
     seedLost(0);
-    sql().prepare("UPDATE worker_settings SET started_by = 'docket' WHERE project_key = 'RCP'").run();
+    sql()
+      .prepare("UPDATE worker_settings SET started_by = 'docket' WHERE project_key = 'RCP'")
+      .run();
     pass();
     const first = rows().at(-1)!;
-    sql().prepare("INSERT INTO runs (id,item_id,client,label,is_lead,state,last_signal_at,last_signal_kind,workspace,end_reason,created_at,updated_at) VALUES ('run_takeover','RCP-2','codex','implementer',1,'interrupted',?,'report',?,'lease_expired',?,?)").run(now(),JSON.stringify({path:'C:/work/rcp-2',branch,base_ref:'origin/main'}),now(),now());
-    sql().prepare("UPDATE dispatches SET state='ended',run_id='run_takeover',end_outcome='failed',ended_at=? WHERE id=?").run(now(),first.id);
+    sql()
+      .prepare(
+        "INSERT INTO runs (id,item_id,client,label,is_lead,state,last_signal_at,last_signal_kind,workspace,end_reason,created_at,updated_at) VALUES ('run_takeover','RCP-2','codex','implementer',1,'interrupted',?,'report',?,'lease_expired',?,?)",
+      )
+      .run(
+        now(),
+        JSON.stringify({ path: 'C:/work/rcp-2', branch, base_ref: 'origin/main' }),
+        now(),
+        now(),
+      );
+    sql()
+      .prepare(
+        "UPDATE dispatches SET state='ended',run_id='run_takeover',end_outcome='failed',ended_at=? WHERE id=?",
+      )
+      .run(now(), first.id);
     pass();
     const second = rows().at(-1)!;
     expect(second.restarts).toBe(2);
     expect(second.reason).toContain(branch);
-    sql().prepare("UPDATE dispatches SET state='lost',ended_at=? WHERE id=?").run(now(),second.id);
-    expect(pass().waits).toContainEqual(expect.objectContaining({item_id:'RCP-2',reason:'Restarted twice; waits for its producer'}));
+    sql()
+      .prepare("UPDATE dispatches SET state='lost',run_id='run_takeover',ended_at=? WHERE id=?")
+      .run(now(), second.id);
+    expect(pass().waits).toContainEqual(
+      expect.objectContaining({
+        item_id: 'RCP-2',
+        reason: 'Restarted twice; waits for its producer',
+      }),
+    );
   });
 
   it('settles a dispatch whose run parks after its end without releasing the lead', () => {
     seedLost();
-    const token='a'.repeat(64);
+    const token = 'a'.repeat(64);
     sql().prepare("UPDATE runs SET state='parked',is_lead=1 WHERE id='run_old'").run();
-    sql().prepare("UPDATE dispatches SET state='ending',end_outcome='ended',run_id='run_old',process_state='exited',state_observed_at=?,lease_token_hash=?,lease_until=? WHERE id='dp_old'").run(now(),createHash('sha256').update(token).digest('hex'),new Date(Date.parse(now())+600_000).toISOString());
+    sql()
+      .prepare(
+        "UPDATE dispatches SET state='ending',end_outcome='ended',run_id='run_old',process_state='exited',state_observed_at=?,lease_token_hash=?,lease_until=? WHERE id='dp_old'",
+      )
+      .run(
+        now(),
+        createHash('sha256').update(token).digest('hex'),
+        new Date(Date.parse(now()) + 600_000).toISOString(),
+      );
     server.clock.advance(121_000);
     pass();
     expect(rows()[0]?.state).toBe('ended');
-    expect(sql().prepare("SELECT state,is_lead FROM runs WHERE id='run_old'").get()).toEqual({state:'parked',is_lead:1});
+    expect(sql().prepare("SELECT state,is_lead FROM runs WHERE id='run_old'").get()).toEqual({
+      state: 'parked',
+      is_lead: 1,
+    });
   });
 });
