@@ -392,7 +392,7 @@ describe('DKT-549 a move needs named later work', () => {
         move: { reason: 'A better home', destination: { item_id: next.id } },
       }),
     );
-    expect(hrOf(d, destination)).toMatchObject([
+    expect(hrOf(d, destination.id)).toMatchObject([
       { id: destinationHr.id, state: 'deferred', follow_up_item_id: next.id },
     ]);
     expect(hrList(d.server.runtime.db, source.id)[0]!.moved_to?.item_id).toBe(next.id);
@@ -442,9 +442,22 @@ describe('DKT-549 a move needs named later work', () => {
       }),
     );
     expect(hrList(d.server.runtime.db, secondSource.id)[0]!.moved_to?.item_id).toBe(next.id);
-    expect(hrOf(d, openOld).every((row) => row.state !== 'declared' && row.state !== 'ready')).toBe(
-      true,
-    );
+    expect(
+      hrOf(d, openOld.id).every((row) => row.state !== 'declared' && row.state !== 'ready'),
+    ).toBe(true);
+    const openOldVersion = d.row<{ version: number }>(
+      'SELECT version FROM items WHERE id=?',
+      openOld.id,
+    )!.version;
+    expect(() =>
+      d.write(OWNER_ACTOR, (w, s) =>
+        s.archive.cancel(w, {
+          id: openOld.id,
+          expected_version: openOldVersion,
+          reason: 'Review moved to the new home',
+        }),
+      ),
+    ).not.toThrow();
   });
   it('places the two DKT-398 fixture deferrals onto DKT-470 existing review items without changing old verdicts', () => {
     const source = newTicket(d, { type: 'Epic', title: 'DKT-398 fixture' });

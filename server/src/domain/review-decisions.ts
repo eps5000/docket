@@ -146,11 +146,18 @@ export function createReviewDecisionsService(deps: ServiceDeps): ReviewDecisions
       .get(item.id, lastBuildAt) as
       { id: string; packet_id: string; built_from_commit: string | null } | undefined;
     if (!approval) return null;
-    // Acceptance is an epic-level one-time signal. Its history survives Undo,
-    // so a redo or a later placement cannot launch another host deployment.
+    // An accepting decision emits one live signal. A later decision after new
+    // Build work may accept again; Undo leaves history but revokes its signal.
     const already = w.db.sqlite
-      .prepare(`SELECT 1 FROM events WHERE item_id = ? AND type = 'epic.release_accepted' LIMIT 1`)
-      .get(item.id);
+      .prepare(
+        `SELECT 1 FROM events e
+         WHERE e.item_id = ? AND e.type = 'epic.release_accepted'
+           AND json_extract(e.data, '$.accept_decision_id') = ?
+           AND NOT EXISTS (SELECT 1 FROM events u
+             WHERE json_extract(u.data, '$.undo_of') = e.mutation_id)
+         LIMIT 1`,
+      )
+      .get(item.id, approval.id);
     if (already) return null;
     const agentUpdates = productionUpdateMode(w.db, item.project_key) === 'agents';
     const acceptedCommit = agentUpdates
@@ -941,7 +948,13 @@ export function createReviewDecisionsService(deps: ServiceDeps): ReviewDecisions
           'conflict',
           `${h.id} is already at ${prior.destination_item_id}. Reload to see it, or choose a new home explicitly.`,
         );
-      if (!prior && input.replace_existing)
+      const legacyHome = !prior ? h.follow_up_item_id : null;
+      if (legacyHome && !input.replace_existing)
+        throw new ToolError(
+          'conflict',
+          `${h.id} is already at ${legacyHome}. Reload to see it, or choose a new home explicitly.`,
+        );
+      if (!prior && !legacyHome && input.replace_existing)
         throw new ToolError(
           'conflict',
           `${h.id} has no earlier home to replace. Reload this page.`,
@@ -955,8 +968,12 @@ export function createReviewDecisionsService(deps: ServiceDeps): ReviewDecisions
           'conflict',
           `${h.id} is already at ${prior.destination_item_id}; choose a new home.`,
         );
-      if (!prior && h.follow_up_item_id)
-        throw new ToolError('conflict', `${h.id} already has named later work. Reload to see it.`);
+      if (
+        legacyHome &&
+        'item_id' in input.move.destination &&
+        legacyHome === input.move.destination.item_id
+      )
+        throw new ToolError('conflict', `${h.id} is already at ${legacyHome}; choose a new home.`);
       const last = parseLastDecision(h.last_decision);
       const round = last?.round ?? 0;
       const j = new Journal(w);
@@ -999,7 +1016,7 @@ export function createReviewDecisionsService(deps: ServiceDeps): ReviewDecisions
       }
       const seq = j.event({
         type: 'human_review.updated',
-        summary: `You ${prior ? 'replaced the home of' : 'moved'} a deferred review item of ${parent.id} to ${destination.itemId}; it was not verified here`,
+        summary: `You ${prior || legacyHome ? 'replaced the home of' : 'moved'} a deferred review item of ${parent.id} to ${destination.itemId}; it was not verified here`,
         item_id: parent.id,
         project_key: parent.project_key,
         data: {
@@ -1010,24 +1027,71 @@ export function createReviewDecisionsService(deps: ServiceDeps): ReviewDecisions
         },
         objects: [{ kind: 'item', id: destination.itemId }],
       });
-      if (prior) {
-        const oldCopy = w.db.sqlite
+      const oldHomeId = prior?.destination_item_id ?? legacyHome;
+      const oldHrId =
+        prior?.destination_hr_item_id ??
+        (legacyHome
+          ? (
+              w.db.sqlite
+                .prepare(
+                  `SELECT copy.id FROM hr_items copy JOIN items home ON home.id = copy.item_id
+             WHERE home.id = ? AND json_extract(home.from_review, '$.hr_item_id') = ?
+             ORDER BY copy.position LIMIT 1`,
+                )
+                .get(legacyHome, h.id) as { id: string } | undefined
+            )?.id
+          : undefined);
+      if (oldHomeId && oldHrId) {
+        const declaredCopy = w.db.sqlite
           .prepare(
             `SELECT 1 FROM events WHERE item_id = ? AND type = 'human_review.declared'
              AND json_extract(data, '$.from_review') = ?
              AND json_extract(data, '$.hr_item_id') = ? LIMIT 1`,
           )
-          .get(prior.destination_item_id, h.id, prior.destination_hr_item_id);
-        if (oldCopy) {
-          const old = w.get('hr_items', prior.destination_hr_item_id) as HrRow | undefined;
-          if (old?.state === 'declared') {
-            const oldItem = requireItem(w.db, prior.destination_item_id);
-            removeItem(w, oldItem, old, 'You');
-          } else if (old?.state === 'ready') {
+          .get(oldHomeId, h.id, oldHrId);
+        const createdCopy = w.db.sqlite
+          .prepare(
+            `SELECT 1 FROM items WHERE id = ?
+             AND json_extract(from_review, '$.hr_item_id') = ? LIMIT 1`,
+          )
+          .get(oldHomeId, h.id);
+        if (declaredCopy || createdCopy) {
+          const old = w.get('hr_items', oldHrId) as HrRow | undefined;
+          const inOpenPacket =
+            old &&
+            w.db.sqlite
+              .prepare(
+                `SELECT 1 FROM packet_items pi JOIN packets p ON p.id = pi.packet_id
+               WHERE pi.hr_item_id = ? AND p.state = 'open' LIMIT 1`,
+              )
+              .get(old.id);
+          if (inOpenPacket) {
             throw new ToolError(
               'conflict',
-              `${old.id} on ${prior.destination_item_id} is in an open packet. Decide or withdraw that packet before choosing another home for ${h.id}.`,
+              `${old!.id} on ${oldHomeId} is in an open packet. Decide or withdraw that packet before choosing another home for ${h.id}.`,
             );
+          }
+          if (old?.state === 'declared' || old?.state === 'ready') {
+            const history = w.db.sqlite
+              .prepare('SELECT 1 FROM packet_items WHERE hr_item_id = ? LIMIT 1')
+              .get(old.id);
+            if (!history) {
+              removeItem(w, requireItem(w.db, oldHomeId), old, 'You');
+            } else {
+              j.add(
+                w.update('hr_items', old.id, {
+                  state: 'deferred',
+                  follow_up_item_id: destination.itemId,
+                }),
+              );
+              j.event({
+                type: 'human_review.updated',
+                summary: `You superseded the unverified copy ${old.id} on ${oldHomeId}; its work is now at ${destination.itemId}`,
+                item_id: oldHomeId,
+                project_key: parent.project_key,
+                data: { hr_item_id: old.id, source_hr_item_id: h.id, moved_to: destination.itemId },
+              });
+            }
           }
         }
       }

@@ -19,6 +19,12 @@ export function assertReviewDestinationCanClose(
     SELECT h.id AS source_hr_item_id, h.item_id AS source_item_id
     FROM hr_items h WHERE h.follow_up_item_id = ? AND h.state = 'deferred'
       AND NOT EXISTS (SELECT 1 FROM review_item_transfers t WHERE t.source_hr_item_id = h.id)
+      AND NOT EXISTS (
+        SELECT 1 FROM items home WHERE home.id = h.follow_up_item_id
+          AND json_extract(home.from_review, '$.hr_item_id') = h.id
+          AND NOT EXISTS (SELECT 1 FROM hr_items copy
+            WHERE copy.item_id = home.id AND copy.state IN ('declared', 'ready'))
+      )
     ORDER BY source_item_id, source_hr_item_id`,
     )
     .all(itemId, itemId) as { source_hr_item_id: string; source_item_id: string }[];
