@@ -1,0 +1,5 @@
+{
+  "version": 1,
+  "compatible_reason": "DKT-545 adds a cleanup_failed Problem kind using the existing Problem fields. Older browser tabs render unknown kinds with the generic Problem row and action; host clients receive the same result shape and may ignore an unknown kind.",
+  "sources": ["api/read.ts"]
+}

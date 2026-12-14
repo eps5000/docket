@@ -35,6 +35,7 @@ const ownerFixtures = {
 const handledFixtures = {
   stale_run: true,
   failed_run: true,
+  cleanup_failed: true,
   github_sync: true,
   merge_queue_failure: true,
   cycle: true,
