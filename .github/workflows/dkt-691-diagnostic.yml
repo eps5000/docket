@@ -1,0 +1,71 @@
+name: DKT-691 diagnostic
+
+on:
+  push:
+    branches:
+      - eps5000/dkt-691-epic-header-read
+
+env:
+  STACK: -f docker/compose.yaml -f docker/compose.jira-fixture.yaml -f docker/compose.push-e2e.yaml -f docker/compose.no-egress.yaml
+
+jobs:
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: docker/Dockerfile
+          tags: docket:local
+          cache-from: type=gha
+          outputs: type=docker,dest=${{ runner.temp }}/docket-image.tar
+      - run: zstd -T0 -3 --rm "$RUNNER_TEMP/docket-image.tar" -o "$RUNNER_TEMP/docket-image.tar.zst"
+      - uses: actions/upload-artifact@v5
+        with:
+          name: docket-image
+          path: ${{ runner.temp }}/docket-image.tar.zst
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+
+  browser:
+    needs: image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      DOCKET_SEED: sample
+      DOCKET_SEED_STRESS: '1'
+      DOCKET_E2E_HOST_CAPABILITY: docket-e2e-host-capability-only-435
+    steps:
+      - uses: actions/checkout@v5
+      - uses: ./.github/actions/setup
+      - uses: ./.github/actions/e2e-setup
+      - name: Start disposable stack
+        run: |
+          docker compose $STACK up -d --no-build --wait --wait-timeout 120
+          docker/no-egress/wait-ready.sh
+      - name: Whole spec, normal order, no retries
+        working-directory: web
+        env:
+          DOCKET_E2E_NO_START: '1'
+          DOCKET_E2E_ALLOW_RESET: '1'
+          DOCKET_E2E_KIT: '0'
+        run: pnpm exec playwright test e2e/dkt470-epic-header.spec.ts --retries=0 --reporter=list
+      - name: Two-line question alone, no retries
+        if: always()
+        working-directory: web
+        env:
+          DOCKET_E2E_NO_START: '1'
+          DOCKET_E2E_ALLOW_RESET: '1'
+          DOCKET_E2E_KIT: '0'
+        run: pnpm exec playwright test e2e/dkt470-epic-header.spec.ts -g 'a two-line question, document links and a waiting epic fit the header in both themes' --retries=0 --reporter=list
+      - name: Browser trace
+        if: failure()
+        uses: actions/upload-artifact@v5
+        with:
+          name: dkt-691-trace
+          path: web/test-results/
+          retention-days: 3
