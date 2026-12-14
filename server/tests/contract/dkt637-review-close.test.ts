@@ -4,6 +4,8 @@ import { evaluate } from '../../src/domain/workflow/engine.js';
 import { computeFacts } from '../../src/domain/workflow/facts.js';
 import { applyTransitions } from '../../src/domain/workflow/transitions.js';
 import { OWNER_ACTOR } from '../../src/domain/write.js';
+import { readContext } from '../../src/domain/contracts.js';
+import { epicHeadlines } from '../../src/domain/epic-headline-read.js';
 import { saveWorkflowEdit } from '../../src/domain/agent-files.js';
 import { insertItem } from '../helpers.js';
 import { ORIGIN, parseSetCookies } from '../integration/harness.js';
@@ -724,6 +726,13 @@ it('replaces an outdated open round in one producer submission without an owner 
   expect(
     sql()
       .prepare(
+        "SELECT summary FROM events WHERE item_id = ? AND type = 'packet.withdrawn' ORDER BY seq DESC LIMIT 1",
+      )
+      .get(epic),
+  ).toMatchObject({ summary: expect.stringMatching(/^claude · producer replaced packet round 1/) });
+  expect(
+    sql()
+      .prepare(
         "SELECT summary FROM events WHERE item_id = ? AND type = 'packet.submitted' ORDER BY seq DESC LIMIT 1",
       )
       .get(epic),
@@ -1018,115 +1027,210 @@ it('names unfinished after-review work and its agent after acceptance', async ()
   expect(next.next_action).not.toContain('packet');
 });
 
+it('names an unfinished Build ticket instead of offering its open epic packet as the headline', async () => {
+  const { epic, runId } = await releaseFixture();
+  expectOk(
+    await h.call('declare_human_review', {
+      id: epic,
+      items: ['Try the release on the review environment'],
+      run_id: runId,
+    }),
+  );
+  expectOk(
+    await h.call('submit_packet', {
+      id: epic,
+      run_id: runId,
+      estimate: '5 min',
+      built_from_commit: 'a'.repeat(40),
+      how: ['Verify target: docket-dev http://127.0.0.1:7421 version test.'],
+      checked: [],
+    }),
+  );
+  const open = `${epic}-OPEN`;
+  insertItem(h.server.runtime.db, { id: open, status: 'progress' });
+  sql().prepare('UPDATE items SET epic_id=? WHERE id=?').run(epic, open);
+  reconcile(epic);
+  expect(state(epic).next_owner).toBe('implementer');
+  const headline = epicHeadlines(
+    readContext(h.server.runtime.db, OWNER_ACTOR, h.server.runtime.clock().toISOString()),
+    [epic],
+    { config: h.server.runtime.config },
+  ).get(epic)!;
+  expect(headline.verdict).not.toBe('needs_you');
+  expect(headline.state).not.toBe('review');
+});
+
+it('names the missing mid-flight reason before advising an out-of-date round replacement', async () => {
+  const { epic, ticket, runId } = await releaseFixture();
+  expectOk(
+    await h.call('declare_human_review', {
+      id: epic,
+      items: ['Try the release on the review environment'],
+      run_id: runId,
+    }),
+  );
+  expectOk(
+    await h.call('submit_packet', {
+      id: epic,
+      run_id: runId,
+      estimate: '5 min',
+      built_from_commit: 'a'.repeat(40),
+      how: ['Verify target: docket-dev http://127.0.0.1:7421 version test.'],
+      checked: [],
+    }),
+  );
+  h.server.clock.advance(1_000);
+  const now = h.server.clock.now().toISOString();
+  sql().prepare('UPDATE items SET closed_at=? WHERE id=?').run(now, ticket);
+  sql()
+    .prepare(
+      'INSERT INTO workflow_event_summary (item_id, first_progress_at, last_join_at, last_join_epic_id) VALUES (?,?,?,?) ON CONFLICT(item_id) DO UPDATE SET first_progress_at=excluded.first_progress_at, last_join_at=excluded.last_join_at, last_join_epic_id=excluded.last_join_epic_id',
+    )
+    .run(ticket, '2026-11-06T11:00:00.000Z', '2026-11-07T11:00:00.000Z', epic);
+  reconcile(epic);
+  expect(state(epic).next_action).toMatch(/mid-flight reason/i);
+  expect(state(epic).next_action).not.toMatch(/replace.*round/i);
+});
+
 it('crosses Review history, packet, Build and concurrent hold states without losing the next actor', async () => {
   type Packet = 'none' | 'open' | 'outdated' | 'approved' | 'deferred' | 'withdrawn';
   type Build = 'done' | 'open' | 'canceled';
+  type Check = 'none' | 'before_review' | 'after_review' | 'without_evidence';
   const packets: Packet[] = ['none', 'open', 'outdated', 'approved', 'deferred', 'withdrawn'];
   const builds: Build[] = ['done', 'open', 'canceled'];
+  const checks: Check[] = ['none', 'before_review', 'after_review', 'without_evidence'];
   const rows: {
     id: string;
     packet: Packet;
     build: Build;
+    check: Check;
+    midflight: boolean;
     question: boolean;
     step: boolean;
     gap: boolean;
   }[] = [];
   let n = 0;
   // Outdated plus all canceled cannot exist: no Build ticket closed after that packet.
-  const skipped = ['outdated / all canceled'];
+  // A canceled ticket cannot be the open, unclassified mid-flight work.
+  const skipped = ['outdated / all canceled', 'mid-flight reason missing / all canceled'];
   for (const grandfathered of [false, true])
     for (const packet of packets)
       for (const build of builds)
-        for (const gap of [false, true])
-          for (const question of [false, true])
-            for (const step of [false, true]) {
-              if (packet === 'outdated' && build === 'canceled') continue;
-              const id = `RCP-${10000 + ++n}`;
-              const child = `${id}-T`;
-              const packetAt = '2026-11-04T10:00:00.000Z';
-              const closeAt =
-                packet === 'outdated' ? '2026-11-05T10:00:00.000Z' : '2026-11-03T10:00:00.000Z';
-              insertItem(h.server.runtime.db, { id, status: 'review' });
-              sql()
-                .prepare(
-                  "UPDATE items SET type='Epic', outcome_md='Review the build', status='review' WHERE id=?",
-                )
-                .run(id);
-              insertItem(h.server.runtime.db, {
-                id: child,
-                status: build === 'canceled' ? 'canceled' : 'done',
-              });
-              sql()
-                .prepare('UPDATE items SET epic_id=?, closed_at=? WHERE id=?')
-                .run(id, build === 'canceled' ? null : closeAt, child);
-              if (build === 'open') {
-                const other = `${id}-O`;
-                insertItem(h.server.runtime.db, { id: other, status: 'progress' });
-                sql().prepare('UPDATE items SET epic_id=? WHERE id=?').run(id, other);
-              }
-              if (grandfathered)
-                sql().prepare('INSERT INTO workflow_grandfathered (epic_id) VALUES (?)').run(id);
-              const hr = `hr_${id}`;
-              const hrState =
-                packet === 'open' || packet === 'outdated'
-                  ? 'ready'
-                  : packet === 'approved'
-                    ? 'approved'
-                    : packet === 'deferred'
-                      ? 'deferred'
-                      : 'declared';
-              sql()
-                .prepare(
-                  'INSERT INTO hr_items (id,item_id,position,text,state,added_by,created_at,updated_at) VALUES (?,?,0,?,?,?, ?,?)',
-                )
-                .run(hr, id, 'Owner review', hrState, 'producer', packetAt, packetAt);
-              if (packet !== 'none') {
-                const state =
-                  packet === 'open' || packet === 'outdated'
-                    ? 'open'
-                    : packet === 'withdrawn'
-                      ? 'withdrawn'
-                      : 'decided';
-                sql()
-                  .prepare(
-                    "INSERT INTO packets (id,item_id,round,content_hash,created_by,state,created_at,updated_at) VALUES (?,?,1,'matrix','producer',?,?,?)",
-                  )
-                  .run(`pkt_${id}`, id, state, packetAt, packetAt);
-                if (packet === 'approved' || packet === 'deferred')
+        for (const check of checks)
+          for (const midflight of [false, true])
+            for (const gap of [false, true])
+              for (const question of [false, true])
+                for (const step of [false, true]) {
+                  if ((packet === 'outdated' || midflight) && build === 'canceled') continue;
+                  const id = `RCP-${10000 + ++n}`;
+                  const child = `${id}-T`;
+                  const packetAt = '2026-11-04T10:00:00.000Z';
+                  const closeAt =
+                    packet === 'outdated' ? '2026-11-05T10:00:00.000Z' : '2026-11-03T10:00:00.000Z';
+                  insertItem(h.server.runtime.db, { id, status: 'review' });
                   sql()
                     .prepare(
-                      'INSERT INTO review_decisions (id,packet_id,hr_item_id,kind,decided_at,created_at,updated_at) VALUES (?,?,?,?,?,?,?)',
+                      "UPDATE items SET type='Epic', outcome_md='Review the build', status='review' WHERE id=?",
                     )
-                    .run(
-                      `rd_${id}`,
-                      `pkt_${id}`,
-                      hr,
-                      packet === 'approved' ? 'approve' : 'defer',
-                      packetAt,
-                      packetAt,
-                      packetAt,
-                    );
-              }
-              if (gap)
-                sql()
-                  .prepare('UPDATE items SET known_gaps=? WHERE id=?')
-                  .run(JSON.stringify({ gaps: [{ gap: 'Review gap', settled: null }] }), id);
-              if (question)
-                sql()
-                  .prepare(
-                    'INSERT INTO questions (id,item_id,text,asked_by,created_at,updated_at) VALUES (?,?,?,?,?,?)',
-                  )
-                  .run(`q_${id}`, id, 'Which review path?', 'producer', packetAt, packetAt);
-              if (step)
-                sql()
-                  .prepare(
-                    "INSERT INTO work_steps (id,item_id,plan_version_no,position,text,state,added_by,created_at,updated_at) VALUES (?,?,0,0,'Finish review work','todo','producer',?,?)",
-                  )
-                  .run(`wst_${id}`, id, packetAt, packetAt);
-              rows.push({ id, packet, build, gap, question, step });
-            }
-  expect(skipped).toEqual(['outdated / all canceled']);
-  expect(rows).toHaveLength(2 * 6 * 3 * 2 * 2 * 2 - 2 * 2 * 2 * 2);
+                    .run(id);
+                  insertItem(h.server.runtime.db, {
+                    id: child,
+                    status: build === 'canceled' ? 'canceled' : 'done',
+                  });
+                  sql()
+                    .prepare('UPDATE items SET epic_id=?, closed_at=? WHERE id=?')
+                    .run(id, build === 'canceled' ? null : closeAt, child);
+                  if (build === 'open') {
+                    const other = `${id}-O`;
+                    insertItem(h.server.runtime.db, { id: other, status: 'progress' });
+                    sql().prepare('UPDATE items SET epic_id=? WHERE id=?').run(id, other);
+                  }
+                  if (midflight) {
+                    sql()
+                      .prepare(
+                        'INSERT INTO workflow_event_summary (item_id, first_progress_at, last_join_at, last_join_epic_id) VALUES (?,?,?,?) ON CONFLICT(item_id) DO UPDATE SET first_progress_at=excluded.first_progress_at, last_join_at=excluded.last_join_at, last_join_epic_id=excluded.last_join_epic_id',
+                      )
+                      .run(child, '2026-11-06T11:00:00.000Z', '2026-11-07T11:00:00.000Z', id);
+                  }
+                  if (grandfathered)
+                    sql()
+                      .prepare('INSERT INTO workflow_grandfathered (epic_id) VALUES (?)')
+                      .run(id);
+                  const hr = `hr_${id}`;
+                  const hrState =
+                    packet === 'open' || packet === 'outdated'
+                      ? 'ready'
+                      : packet === 'approved'
+                        ? 'approved'
+                        : packet === 'deferred'
+                          ? 'deferred'
+                          : 'declared';
+                  sql()
+                    .prepare(
+                      'INSERT INTO hr_items (id,item_id,position,text,state,added_by,created_at,updated_at) VALUES (?,?,0,?,?,?, ?,?)',
+                    )
+                    .run(hr, id, 'Owner review', hrState, 'producer', packetAt, packetAt);
+                  if (packet !== 'none') {
+                    const state =
+                      packet === 'open' || packet === 'outdated'
+                        ? 'open'
+                        : packet === 'withdrawn'
+                          ? 'withdrawn'
+                          : 'decided';
+                    sql()
+                      .prepare(
+                        "INSERT INTO packets (id,item_id,round,content_hash,created_by,state,created_at,updated_at) VALUES (?,?,1,'matrix','producer',?,?,?)",
+                      )
+                      .run(`pkt_${id}`, id, state, packetAt, packetAt);
+                    if (packet === 'approved' || packet === 'deferred')
+                      sql()
+                        .prepare(
+                          'INSERT INTO review_decisions (id,packet_id,hr_item_id,kind,decided_at,created_at,updated_at) VALUES (?,?,?,?,?,?,?)',
+                        )
+                        .run(
+                          `rd_${id}`,
+                          `pkt_${id}`,
+                          hr,
+                          packet === 'approved' ? 'approve' : 'defer',
+                          packetAt,
+                          packetAt,
+                          packetAt,
+                        );
+                  }
+                  if (gap)
+                    sql()
+                      .prepare('UPDATE items SET known_gaps=? WHERE id=?')
+                      .run(JSON.stringify({ gaps: [{ gap: 'Review gap', settled: null }] }), id);
+                  if (question)
+                    sql()
+                      .prepare(
+                        'INSERT INTO questions (id,item_id,text,asked_by,created_at,updated_at) VALUES (?,?,?,?,?,?)',
+                      )
+                      .run(`q_${id}`, id, 'Which review path?', 'producer', packetAt, packetAt);
+                  if (step)
+                    sql()
+                      .prepare(
+                        "INSERT INTO work_steps (id,item_id,plan_version_no,position,text,state,added_by,created_at,updated_at) VALUES (?,?,0,0,'Finish review work','todo','producer',?,?)",
+                      )
+                      .run(`wst_${id}`, id, packetAt, packetAt);
+                  if (check !== 'none')
+                    sql()
+                      .prepare(
+                        "INSERT INTO agent_checks (id,item_id,position,text,state,after_review,added_by,created_at,updated_at) VALUES (?,?,0,?,?,?,'producer',?,?)",
+                      )
+                      .run(
+                        `chk_${id}`,
+                        id,
+                        `${check} journey`,
+                        check === 'without_evidence' ? 'pass' : 'todo',
+                        check === 'after_review' ? 1 : 0,
+                        packetAt,
+                        packetAt,
+                      );
+                  rows.push({ id, packet, build, check, midflight, gap, question, step });
+                }
+  expect(skipped).toEqual(['outdated / all canceled', 'mid-flight reason missing / all canceled']);
+  expect(rows).toHaveLength(2 * (6 * 2 * 2 + 5) * checks.length * 2 * 2 * 2);
   for (const row of rows) reconcile(row.id);
   const needsResponse = await h.server.request('/api/needs-you?scope=RCP');
   expect(needsResponse.status).toBe(200);
@@ -1135,6 +1239,7 @@ it('crosses Review history, packet, Build and concurrent hold states without los
   };
   const dkt549: string[] = [];
   const initialStates = new Map<string, ReturnType<typeof state>>();
+  const headlineRows: typeof rows = [];
   for (const row of rows) {
     const next = state(row.id);
     initialStates.set(row.id, next);
@@ -1168,12 +1273,57 @@ it('crosses Review history, packet, Build and concurrent hold states without los
         entries.some((entry) => entry.kind === 'packet'),
         row.id,
       ).toBe(false);
-    if (row.packet === 'deferred' && row.build === 'done' && !row.gap && !row.step && !row.question)
+    if (row.midflight && !row.gap && row.build === 'done' && next.next_owner === 'producer')
+      expect(next.next_action, row.id).toMatch(/mid-flight reason/i);
+    if (
+      row.check === 'after_review' &&
+      row.packet !== 'approved' &&
+      row.build === 'done' &&
+      !row.gap &&
+      !row.midflight &&
+      !row.step
+    )
+      expect(next.next_action, row.id).not.toContain('after_review journey');
+    if (
+      !row.question &&
+      !row.gap &&
+      !row.step &&
+      !row.midflight &&
+      row.check === 'none' &&
+      (row.packet === 'open' || row.packet === 'outdated')
+    )
+      headlineRows.push(row);
+    if (
+      row.packet === 'deferred' &&
+      row.build === 'done' &&
+      (row.check === 'none' || row.check === 'after_review') &&
+      !row.midflight &&
+      !row.gap &&
+      !row.step &&
+      !row.question
+    )
       dkt549.push(row.id);
   }
-  // DKT-549 owns the real all-deferred/no-new-Build trap. These two rows keep
+  for (let offset = 0; offset < headlineRows.length; offset += 100) {
+    const chunk = headlineRows.slice(offset, offset + 100);
+    const headlines = epicHeadlines(
+      readContext(h.server.runtime.db, OWNER_ACTOR, h.server.runtime.clock().toISOString()),
+      chunk.map((row) => row.id),
+      { config: h.server.runtime.config },
+    );
+    for (const row of chunk) {
+      const next = initialStates.get(row.id)!;
+      const ownerHasPacket = needs.for_you_now.some(
+        (entry) => entry.item_id === row.id && entry.kind === 'packet',
+      );
+      expect(headlines.get(row.id)?.verdict === 'needs_you', row.id).toBe(
+        next.next_owner === 'owner' && ownerHasPacket,
+      );
+    }
+  }
+  // DKT-549 owns the real all-deferred/no-new-Build trap. These four rows keep
   // status and routing assertions; the current refusal is explicit until fixed.
-  expect(dkt549).toHaveLength(2);
+  expect(dkt549).toHaveLength(4);
   for (const id of dkt549) {
     const refused = await h.call('submit_packet', {
       id,
@@ -1258,6 +1408,43 @@ it('crosses Review history, packet, Build and concurrent hold states without los
         state: 'done',
       }),
     );
+  const midflightRows = rows.filter(
+    (row) =>
+      !row.gap &&
+      row.midflight &&
+      initialStates.get(row.id)?.next_owner === 'producer' &&
+      /mid-flight reason/i.test(initialStates.get(row.id)?.next_action ?? ''),
+  );
+  for (const row of midflightRows) {
+    const version = (
+      sql().prepare('SELECT version FROM items WHERE id=?').get(`${row.id}-T`) as {
+        version: number;
+      }
+    ).version;
+    expectOk(
+      await h.call('update_item', {
+        id: `${row.id}-T`,
+        expected_version: version,
+        midflight_reason: 'new_scope',
+        midflight_note: 'Owner-approved late scope on the review environment.',
+      }),
+    );
+  }
+  const checkRows = rows.filter(
+    (row) =>
+      row.check !== 'none' &&
+      initialStates.get(row.id)?.next_owner === 'producer' &&
+      /complete.*check|record.*evidence/i.test(initialStates.get(row.id)?.next_action ?? ''),
+  );
+  for (const row of checkRows)
+    expectOk(
+      await h.call('update_check', {
+        id: row.id,
+        check_id: `chk_${row.id}`,
+        state: 'pass',
+        evidence: 'Journey passed on the disposable review instance.',
+      }),
+    );
   const addWorkRows = rows.filter(
     (row) =>
       row.build === 'canceled' &&
@@ -1279,7 +1466,9 @@ it('crosses Review history, packet, Build and concurrent hold states without los
       }),
     );
   const acted = new Set(
-    [...sendRows, ...gapRows, ...stepRows, ...addWorkRows].map((row) => row.id),
+    [...sendRows, ...gapRows, ...stepRows, ...midflightRows, ...checkRows, ...addWorkRows].map(
+      (row) => row.id,
+    ),
   );
   for (const row of rows) {
     const initial = initialStates.get(row.id)!;
