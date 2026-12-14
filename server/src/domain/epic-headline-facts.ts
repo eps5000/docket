@@ -362,8 +362,8 @@ export function readHeadlineFacts(
          AND r.kind = 'approve'
          AND p.round = (SELECT max(latest.round) FROM packets latest WHERE latest.item_id = p.item_id)
          AND NOT EXISTS (
-           SELECT 1 FROM review_decisions changed
-           WHERE changed.packet_id = p.id AND changed.kind = 'changes'
+           SELECT 1 FROM review_decisions unresolved
+           WHERE unresolved.packet_id = p.id AND unresolved.kind IN ('changes', 'defer')
          )
        UNION ALL
        SELECT DISTINCT COALESCE(i.epic_id, i.id) AS epic_id, 0 AS accepted, 1 AS future

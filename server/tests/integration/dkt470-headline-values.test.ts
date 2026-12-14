@@ -368,6 +368,15 @@ describe('DKT-538 record-specific headline values', () => {
       readHeadlineFacts(d.read(), [id], { config: d.server.runtime.config }).facts.get(id)
         ?.acceptedInReview,
     ).toBe(false);
+    d.sql
+      .prepare(
+        "UPDATE review_decisions SET kind = 'defer', note = NULL WHERE id = 'rd_mixed_changes'",
+      )
+      .run();
+    expect(
+      readHeadlineFacts(d.read(), [id], { config: d.server.runtime.config }).facts.get(id)
+        ?.acceptedInReview,
+    ).toBe(false);
   });
   it('keeps an open epic review inside its own batch member and waiting chain', () => {
     const reviewed = epic('Review holder');
