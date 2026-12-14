@@ -437,7 +437,7 @@ export function createDecisionsService(_deps: ServiceDeps): DecisionsService {
         );
       }
       const turn = provenance === 'relayed' ? runningChatTurn(w.db, w.actor, w.now) : null;
-      const sourceId = /^chat:(cm_[A-Za-z0-9]+)$/.exec(relayedFrom ?? '')?.[1];
+      const sourceId = /^(?:chat:)?(cm_[A-Za-z0-9]+)$/.exec(relayedFrom ?? '')?.[1];
       const ownerWordsViaChat = !!(turn && sourceId && ownerMessageInChat(w.db, turn, sourceId));
       const scopeId = checkScope(w.db, input.project, input.scope);
       const buildingTicket = input.building_ticket_id
@@ -508,7 +508,12 @@ export function createDecisionsService(_deps: ServiceDeps): DecisionsService {
           build_kind: buildingTicket ? (input.build_kind ?? 'code') : null,
           confirmed_at: null,
           provenance: agent ? provenance : null,
-          relayed_from: provenance === 'relayed' ? relayedFrom : null,
+          relayed_from:
+            provenance === 'relayed'
+              ? ownerWordsViaChat
+                ? `chat:${sourceId}`
+                : relayedFrom
+              : null,
           acknowledged_at: null,
           review_grouped: 0,
           pauses_project: opts?.pausesProject || old?.pauses_project === 1 ? 1 : 0,
