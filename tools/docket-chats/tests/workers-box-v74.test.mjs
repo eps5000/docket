@@ -407,6 +407,56 @@ test('v7.8: first end retries a previously definite dirty finish', () => {
   assert.equal(retry.action?.kind, 'finish');
 });
 
+test('v7.9 A: a paused provider stop does not delay the kept notice', () => {
+  const r = fresh({
+    want: 'end', reason: 'Worker finished', by: 'worker',
+    create: 'done', seen: 'present', seenAt: NOW, startingAt: NOW,
+    launch: 'launch-1', agent: 'interrupted',
+    finish: { launchId: 'launch-1', stopped: true, clean: false, tries: 3 },
+    pause: { '10': { stop_box: NOW + MIN } },
+  });
+  const result = go(r);
+  assert.equal(result.action?.kind, 'tell');
+  assert.equal(result.record.notice.fact, 'kept');
+});
+
+test('v7.9 C: row 11 inherits the first stray delete and its pause', () => {
+  const r = fresh({
+    want: 'end', reason: 'Canceled', by: 'ticket',
+    create: 'not_sent', givenUpCreates: ['box-v74'],
+    seen: 'unknown', seenAt: null, listedPresent: true,
+    startingAt: NOW,
+    strayDeleteAt: NOW - 70 * MIN, unreadableSince: NOW - 65 * MIN,
+  });
+  const notice = go(r);
+  assert.equal(notice.action?.kind, 'tell');
+  assert.equal(notice.record.notice.fact, 'cant_delete');
+  const listing = fresh({
+    want: 'end', reason: 'Canceled', by: 'ticket',
+    create: 'not_sent', givenUpCreates: ['box-v74'],
+    seen: 'unknown', seenAt: null, listedPresent: true,
+    startingAt: NOW,
+    strayDeleteAt: NOW - 9 * MIN, listAskedAt: NOW - MIN,
+    step: { kind: 'list', key: 'list-1', row: '11', body: null, sentAt: NOW - MIN },
+  });
+  const unreadable = go(listing, { type: 'answer', key: 'list-1', result: 'refused' });
+  assert.equal(unreadable.next, NOW + 10 * MIN);
+});
+
+test('v7.9 D: a loss without a new create or listing releases the empty slot', () => {
+  const r = fresh({
+    want: 'park', reason: 'Waiting', by: 'owner', run: 'parked',
+    acceptedState: 'parked', acceptedParkReason: 'Waiting',
+    lostWork: true, notice: { fact: 'work_lost', accepted: true },
+    create: 'not_sent', listedPresent: false,
+    seen: 'unknown', seenAt: null,
+  });
+  const result = go(r);
+  assert.equal(result.row, '12');
+  assert.equal(result.action?.kind, 'report_deleted');
+  assert.equal(result.action.body.box_hours, 0);
+});
+
 test('v7.4 finding 6: an unanswered park run is released before an owner end', () => {
   let r = fresh({
     want: 'park',
