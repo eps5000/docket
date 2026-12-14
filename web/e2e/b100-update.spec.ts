@@ -134,6 +134,57 @@ test('a newer release shows the sidebar popup and the Updates card (FR-023)', as
   await shoot(page, 'updates-card', c);
 });
 
+test('DKT-637 shows the three Update-list states in both themes', async ({ page }) => {
+  await new FakeUpdater(page.request).found();
+  const base = (await (await page.request.get('/api/updater')).json()) as Record<string, unknown>;
+  const docket = {
+    project: 'DKT',
+    kind: 'docket',
+    total: 2,
+    items: [{ id: 'DKT-101', title: 'Finished Docket epic' }],
+  };
+  const recent = {
+    project: 'GF',
+    kind: 'recent',
+    total: 1,
+    items: [{ id: 'GF-201', title: 'Finished Gameflow epic' }],
+  };
+  let current = {
+    ...base,
+    finished_work: [docket, recent],
+    finished_work_docket_revision_known: true,
+  };
+  await page.route('**/api/updater', (route) => route.fulfill({ json: current }));
+  const c = card(page);
+
+  await page.goto('/settings');
+  await expect(c.getByText('Update production whenever it suits you.')).toBeVisible();
+  await expect(c.getByText('Docket work finished since this version')).toBeVisible();
+  await expect(c.getByText('Other projects: finished in the last 14 days')).toBeVisible();
+  await shoot(page, 'dkt637-update-available', c);
+
+  current = { ...current, newest: null, available: [] };
+  await page.reload();
+  await expect(c.getByText('Docket is up to date.')).toBeVisible();
+  await expect(c.getByText('Update production whenever it suits you.')).toHaveCount(0);
+  await shoot(page, 'dkt637-up-to-date', c);
+
+  current = {
+    ...current,
+    running: { version: '0.5.0' },
+    newest: FAKE_RELEASE,
+    available: [FAKE_RELEASE],
+    finished_work: [recent],
+    finished_work_docket_revision_known: false,
+  };
+  await page.reload();
+  await expect(
+    c.getByText('Docket can’t tell which finished work your running version already includes.'),
+  ).toBeVisible();
+  await expect(c.getByText('Other projects: finished in the last 14 days')).toBeVisible();
+  await shoot(page, 'dkt637-running-unknown', c);
+});
+
 test('Update… confirms with the runs in flight, Update when quiet by default (FR-024, FR-028)', async ({
   page,
 }) => {

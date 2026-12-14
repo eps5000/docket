@@ -5,6 +5,7 @@ import type { UpdaterStatusResponse } from '@docket/shared';
 import { Button, Card, Chip, Skeleton, type ChipKind } from '../../components/kit';
 import { QueryState } from '../../app/QueryState';
 import { formatAgo, formatStamp, isoTitle } from '../../lib/format';
+import { paths } from '../../lib/paths';
 import { attemptRunning, OUTCOME_CHIP, setUpdateDialog, useUpdater } from './updateModel';
 import './updates.css';
 
@@ -89,6 +90,32 @@ function UpdatesBody({ d }: { d: UpdaterStatusResponse }) {
   const status = UPDATER_STATUS[state];
   const blocker = updateBlocker(d);
   const { attempt, request, check, updater } = d;
+  const docketWork = (d.finished_work ?? []).filter(
+    (group) => group.kind === 'docket' || (!group.kind && group.project === 'DKT'),
+  );
+  const recentWork = (d.finished_work ?? []).filter(
+    (group) => group.kind === 'recent' || (!group.kind && group.project !== 'DKT'),
+  );
+  const workGroups = (groups: typeof docketWork) =>
+    groups.map((group) => (
+      <div key={group.project}>
+        <h5>
+          {group.project} ({group.total})
+        </h5>
+        <ul>
+          {group.items.map((item) => (
+            <li key={item.id}>
+              <Link to={paths.item(item.id)}>
+                {item.id} {item.title}
+              </Link>
+            </li>
+          ))}
+        </ul>
+        {group.total > group.items.length && (
+          <p className="src">Latest {group.items.length} shown.</p>
+        )}
+      </div>
+    ));
   return (
     <>
       <dl className="kv" data-updater={state}>
@@ -246,31 +273,32 @@ function UpdatesBody({ d }: { d: UpdaterStatusResponse }) {
           </p>
         )}
         <div data-update-reminder="">
-          <p className="src">
-            Update production whenever it suits you. Finished work is complete without it.
-          </p>
-          {(d.finished_work ?? []).length > 0 && (
+          {d.newest && (
+            <p className="src">
+              Update production whenever it suits you. Finished work is complete without it.
+            </p>
+          )}
+          {(docketWork.length > 0 ||
+            recentWork.length > 0 ||
+            d.finished_work_docket_revision_known === false) && (
             <div data-update-finished="">
-              <h4 className="github-h4">Finished work</h4>
-              {(d.finished_work ?? []).map((group) => (
-                <div key={group.project}>
-                  <h5>
-                    {group.project} ({group.total})
-                  </h5>
-                  <ul>
-                    {group.items.map((item) => (
-                      <li key={item.id}>
-                        <Link to={`/items/${item.id}`}>
-                          {item.id} {item.title}
-                        </Link>
-                      </li>
-                    ))}
-                  </ul>
-                  {group.total > group.items.length && (
-                    <p className="src">Latest {group.items.length} shown.</p>
-                  )}
-                </div>
-              ))}
+              {d.finished_work_docket_revision_known === false ? (
+                <p className="src">
+                  Docket can’t tell which finished work your running version already includes.
+                </p>
+              ) : docketWork.length > 0 ? (
+                <>
+                  <h4 className="github-h4">Docket work finished since this version</h4>
+                  {workGroups(docketWork)}
+                </>
+              ) : null}
+              {recentWork.length > 0 && (
+                <>
+                  <h4 className="github-h4">Other projects: finished in the last 14 days</h4>
+                  <p className="src">Docket cannot tell what is live in those projects.</p>
+                  {workGroups(recentWork)}
+                </>
+              )}
             </div>
           )}
         </div>

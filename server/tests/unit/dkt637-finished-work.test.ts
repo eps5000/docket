@@ -120,3 +120,24 @@ it('lists completed epics and standalone tickets, without listing their child ti
     { project: 'GF', total: 2, items: [{ id: 'GF-5' }, { id: 'GF-1' }] },
   ]);
 });
+
+it('bounds the finished-work response on a 5,000-item project', () => {
+  addProject(d, 'GF');
+  const insert = d.sql.prepare(
+    "INSERT INTO items (id,project_key,type,title,status,priority,version,closed_at,created_at,updated_at) VALUES (?,'GF','Implementation',?,'done',2,1,?,?,?)",
+  );
+  d.sql.transaction(() => {
+    for (let n = 1; n <= 5_000; n++) {
+      const id = `GF-${n}`;
+      insert.run(id, `Finished ${n}`, NOW, NOW, NOW);
+    }
+  })();
+  const start = performance.now();
+  const result = finishedWork(d.server.runtime.db, '0.5.0', NOW);
+  const elapsed = performance.now() - start;
+  expect(result.groups).toMatchObject([{ project: 'GF', kind: 'recent', total: 5_000 }]);
+  expect(result.groups[0]!.items).toHaveLength(5);
+  expect(result.groups[0]!.items[0]!.id).toBe('GF-999');
+  expect(elapsed).toBeLessThan(2_000);
+  console.info(`DKT-637 finished-work query: ${elapsed.toFixed(1)} ms for 5,000 items`);
+});

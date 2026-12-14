@@ -276,6 +276,7 @@ export function createUpdaterService(deps: ServiceDeps): UpdaterService {
       const running = runningVersion();
       const available = availableReleases(r.db, running);
       const attempt = readSetting<StoredAttempt>(r.db, UPDATER_ATTEMPT_KEY);
+      const finished = finishedWork(r.db, running, r.now);
       return {
         running: { version: running },
         newest: available[0] ?? null,
@@ -288,7 +289,8 @@ export function createUpdaterService(deps: ServiceDeps): UpdaterService {
           .map((a) => attemptView(a, r.now))
           .reverse(),
         census: census(r.db),
-        finished_work: finishedWork(r.db, running),
+        finished_work: finished.groups,
+        finished_work_docket_revision_known: finished.docket_revision_known,
       };
     },
 

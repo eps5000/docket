@@ -268,11 +268,13 @@ export const updaterStatusResponse = jsonResponse({
     .array(
       z.object({
         project: z.string(),
+        kind: z.enum(['docket', 'recent']).optional(),
         total: z.number().int(),
         items: z.array(z.object({ id: z.string(), title: z.string() })),
       }),
     )
     .optional(),
+  finished_work_docket_revision_known: z.boolean().optional(),
 });
 export type UpdaterStatusResponse = z.infer<typeof updaterStatusResponse>;
 
