@@ -20,9 +20,11 @@ test('owner confirms the epic reset, children stay put, and planning can restart
   await trigger.click();
   await page.getByRole('menuitem', { name: 'Back to Planning' }).click();
   await confirm.getByRole('button', { name: 'Move to Planning' }).click();
-  await expect(page.locator('[data-section="header"] .chip.st-planning')).toBeVisible();
+  await expect(page.locator('[data-section="epic-header"] .chip.st-planning')).toBeVisible();
   await page.getByRole('tab', { name: /^Planning/ }).click();
-  await expect(page.getByRole('button', { name: 'Start planning' })).toBeVisible();
+  await expect(
+    page.getByRole('region', { name: 'Planning' }).getByRole('button', { name: 'Start planning' }),
+  ).toBeVisible();
 });
 
 test('owner sees claim and packet effects on ticket pages in both themes', async ({

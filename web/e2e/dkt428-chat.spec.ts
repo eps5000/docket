@@ -24,7 +24,10 @@ test('epic chat has idle, replying and new states in both themes without remote 
   page.on('request', (request) => {
     if (new URL(request.url()).origin !== new URL(page.url()).origin) remote.push(request.url());
   });
-  await page.getByRole('button', { name: 'Start planning' }).click();
+  await page
+    .getByRole('region', { name: 'Planning' })
+    .getByRole('button', { name: 'Start planning' })
+    .click();
   await expect(page.getByRole('tab', { name: 'Chat' })).toHaveAttribute('aria-selected', 'true');
   const chat = {
     id: `ch_e_${id}`,
