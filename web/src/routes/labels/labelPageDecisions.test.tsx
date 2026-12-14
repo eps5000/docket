@@ -39,6 +39,9 @@ let failPage2: boolean;
 let pausePage2: boolean;
 let releasePage2: (() => void) | undefined;
 
+/** The page moves focus on a frame. Frames come late here, so a check that doesn't wait fails. */
+const FRAME_MS = 60;
+
 beforeEach(() => {
   decisionCursors = [];
   pageDecisions = decisions;
@@ -48,6 +51,10 @@ beforeEach(() => {
   releasePage2 = undefined;
   sessionStorage.clear();
   localStorage.clear();
+  vi.stubGlobal('requestAnimationFrame', (run: FrameRequestCallback) =>
+    window.setTimeout(() => run(performance.now()), FRAME_MS),
+  );
+  vi.stubGlobal('cancelAnimationFrame', (id: number) => window.clearTimeout(id));
   vi.stubGlobal(
     'fetch',
     vi.fn(async (url: string) => {
@@ -234,6 +241,8 @@ describe('label page decisions', () => {
       expect(document.activeElement).toBe(title);
       releasePage2?.();
       await screen.findByText('Decision 30');
+      // The page decides on its own frame, asked for before this one.
+      await new Promise(requestAnimationFrame);
       expect(document.activeElement).toBe(title);
       expect(title).toHaveProperty('value', 'Draft title');
     },
@@ -291,8 +300,10 @@ describe('label page decisions', () => {
     failPage2 = false;
     await user.click(screen.getByRole('button', { name: 'Retry' }));
     await screen.findByText('Decision 30');
-    expect(document.activeElement).toBe(
-      screen.getByRole('button', { name: 'Load more decisions' }),
+    await waitFor(() =>
+      expect(document.activeElement).toBe(
+        screen.getByRole('button', { name: 'Load more decisions' }),
+      ),
     );
     expect(decisionCursors).toEqual([null, 'page_2', 'page_2']);
   });
