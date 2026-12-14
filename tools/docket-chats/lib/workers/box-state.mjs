@@ -41,6 +41,8 @@ const setEnd = (r, reason, by = 'docket', force = false) => {
     r.want = 'end';
     r.reason = reason;
     r.by = by;
+    r.finish.tries = 0;
+    if (r.pause['9']) delete r.pause['9'].finish;
   }
 };
 const pauseUntil = (r, row, kind) => r.pause[row]?.[kind] ?? null;
@@ -56,7 +58,8 @@ function setPause(r, row, kind, until) {
 }
 const listPauseMinutes = (r, row, at) => {
   if (['2', '8', '10'].includes(row)) return 10;
-  const elapsed = at - (r.listAskedAt ?? at);
+  const began = row === '5' ? (r.strayDeleteAt ?? r.listAskedAt) : r.listAskedAt;
+  const elapsed = at - (began ?? at);
   return elapsed < MIN ? 1 : elapsed < 6 * MIN ? 5 : 10;
 };
 function nextDeadline(r, row, now, until) {
@@ -243,12 +246,12 @@ function sendSettlement(r, row, now) {
 }
 
 function keepAction(r, row, now, fact = 'kept') {
-  if (r.want === 'run' && (r.finish.tries >= 3 || r.launches >= 3 || row === '2'))
+  if (r.want === 'run' && (r.launches >= 3 || row === '2'))
     setEnd(r, 'Box cannot be safely continued');
   if (r.want === 'park' && r.run === 'none') {
     setEnd(r, 'Park has no run', 'docket', true);
   }
-  if (r.launch && stopped(r, now) && !r.stopTried && r.create === 'done' && r.seen === 'present') {
+  if (r.launch && stopped(r, now) && !r.stopTried && r.create === 'done') {
     const stopping = issue(r, row, 'stop_box', now);
     if (stopping.action) r.stopTried = true;
     return stopping;
@@ -360,11 +363,6 @@ function applyAnswer(r, e, now) {
         r.seen = e.present ? 'present' : 'absent';
         r.seenAt = now;
         if (s.row !== '5') setPause(r, s.row, 'list', now + MIN);
-        if (s.row === '5' && r.strayDeleteAt !== null) {
-          const until = now + (now - r.strayDeleteAt < 5 * MIN ? 5 : 10) * MIN;
-          setPause(r, '5', 'list', until);
-          setPause(r, '5', 'delete', until);
-        }
         if (e.present) r.listedPresent = true;
         if (e.present) r.absentSince = null;
         else if (r.absentSince === null) r.absentSince = now;
@@ -438,7 +436,7 @@ function applyAnswer(r, e, now) {
       r.seen = 'unknown';
       r.absentSince = null;
       if (s.row === '5') {
-        const until = now + (now - r.strayDeleteAt < MIN ? 1 : 10) * MIN;
+        const until = now + listPauseMinutes(r, '5', now) * MIN;
         setPause(r, '5', 'list', until);
         setPause(r, '5', 'delete', until);
       }
@@ -463,8 +461,10 @@ function applyAnswer(r, e, now) {
       r.stopTried = true;
       break;
   }
-  if (s.kind === 'list' && s.row === '5' && r.strayDeleteAt === null) {
-    setPause(r, '5', 'list', now + listPauseMinutes(r, '5', now) * MIN);
+  if (s.kind === 'list' && s.row === '5') {
+    const until = now + listPauseMinutes(r, '5', now) * MIN;
+    setPause(r, '5', 'list', until);
+    if (r.strayDeleteAt !== null) setPause(r, '5', 'delete', until);
   }
   if (s.kind === 'list' && ['2', '8', '10'].includes(s.row))
     setPause(r, s.row, 'list', now + 10 * MIN);
@@ -612,6 +612,7 @@ export function decideBox(record, event, now) {
   if (r.owed.report_deleted) return report(r, '3a', 'report_deleted', now);
   // 4a Renew an old starting slot through a parked report.
   const refreshStarting =
+    !(r.want === 'end' && r.create === 'not_sent' && !r.listedPresent) &&
     r.custody === 'held' &&
     r.acceptedState === 'starting' &&
     r.reserved &&
@@ -622,6 +623,7 @@ export function decideBox(record, event, now) {
     !r.owed.requeue_dispatch &&
     !(r.create !== 'not_sent' && gone);
   const finishRefresh =
+    !(r.want === 'end' && r.create === 'not_sent' && !r.listedPresent) &&
     r.custody === 'held' &&
     r.owed.report_starting &&
     r.acceptedState === 'parked' &&
@@ -766,18 +768,19 @@ export function decideBox(record, event, now) {
     return wait(r, '8', r.seenAt + 10 * MIN);
   }
   // 9 Finish an uncertain or stopped agent, up to three unreachable checks.
-  if (
-    r.launch &&
-    !gone &&
-    !stoppedFor(r) &&
-    r.finish.tries < 3 &&
-    (r.agent !== 'running' || r.want !== 'run')
-  ) {
-    if (r.agent === 'running') {
-      r.agent = 'interrupted';
-      r.interruptedSinceStarting = true;
+  if (r.launch && !gone && !stoppedFor(r) && (r.agent !== 'running' || r.want !== 'run')) {
+    if (r.finish.tries >= 3) {
+      if (r.want === 'run') {
+        setEnd(r, 'Box cannot be safely continued');
+        return wait(r, '9', now + 1);
+      }
+    } else {
+      if (r.agent === 'running') {
+        r.agent = 'interrupted';
+        r.interruptedSinceStarting = true;
+      }
+      return issue(r, '9', 'finish', now, { launch_id: r.launch });
     }
-    return issue(r, '9', 'finish', now, { launch_id: r.launch });
   }
   // 10 Keep unsafe or foreign boxes, stop safely if possible, and tell.
   if (

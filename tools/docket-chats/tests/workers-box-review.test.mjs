@@ -524,8 +524,10 @@ test('v7 finding 7: losing an unsafe box changes the notice after hearing its ag
     stopped: true,
     clean: false,
   });
-  assert.notEqual(dirty.action?.kind, 'tell');
-  const listing = go(dirty.record, { type: 'tick' }, NOW + 10 * MIN);
+  assert.equal(dirty.action?.kind, 'stop_box');
+  const stoppedBox = answer(dirty.record);
+  assert.notEqual(stoppedBox.action?.kind, 'tell');
+  const listing = go(stoppedBox.record, { type: 'tick' }, NOW + 10 * MIN);
   assert.equal(listing.action?.kind, 'list');
   const gone = answer(listing.record, 'done', { present: false }, NOW + 10 * MIN);
   assert.equal(gone.action?.kind, 'tell');
