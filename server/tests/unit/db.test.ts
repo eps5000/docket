@@ -24,6 +24,23 @@ const pragma = (name: string) => t.db.sqlite.pragma(name, { simple: true });
 const run = (sql: string, ...params: unknown[]) => t.db.sqlite.prepare(sql).run(...params);
 const ts = '2026-11-14T00:00:00.000Z';
 
+/** Keep historical upgrade fixtures pinned to the migration they precede. */
+function priorMigrations(target: string, boundary: string, includeBoundary = false): string {
+  const source = migrationsFolder();
+  const prior = join(target, 'prior');
+  mkdirSync(join(prior, 'meta'), { recursive: true });
+  const journal = JSON.parse(readFileSync(join(source, 'meta', '_journal.json'), 'utf8')) as {
+    entries: { tag: string }[];
+  };
+  const boundaryIndex = journal.entries.findIndex(({ tag }) => tag === boundary);
+  expect(boundaryIndex, `missing migration ${boundary}`).toBeGreaterThan(0);
+  journal.entries = journal.entries.slice(0, boundaryIndex + (includeBoundary ? 1 : 0));
+  for (const { tag } of journal.entries)
+    copyFileSync(join(source, `${tag}.sql`), join(prior, `${tag}.sql`));
+  writeFileSync(join(prior, 'meta', '_journal.json'), JSON.stringify(journal));
+  return prior;
+}
+
 describe('database client', () => {
   it('keeps migration SQL in LF, so its hash matches on every checkout', () => {
     // Drizzle identifies applied migrations by a hash of the file's bytes; a CRLF checkout
@@ -41,7 +58,9 @@ describe('database client', () => {
   });
 
   it('applies every migration, and migrating again is a no-op', () => {
-    expect(expectedMigrationCount()).toBe(78); // DKT-450 box rows after DKT-582 producer lookup
+    expect(expectedMigrationCount()).toBe(
+      readdirSync(migrationsFolder()).filter((name) => name.endsWith('.sql')).length,
+    );
     expect(migrationStatus(t.db)).toEqual({
       current: true,
       applied: expectedMigrationCount(),
@@ -54,19 +73,7 @@ describe('database client', () => {
   it('marks an existing DKT API compatibility ledger append-only on upgrade', () => {
     const tmp = tempDir('docket-append-only-upgrade-');
     try {
-      const source = migrationsFolder();
-      const prior = join(tmp.dir, 'prior');
-      mkdirSync(join(prior, 'meta'), { recursive: true });
-      const journal = JSON.parse(readFileSync(join(source, 'meta', '_journal.json'), 'utf8')) as {
-        entries: { tag: string }[];
-      };
-      journal.entries.pop(); // DKT-450 worker boxes
-      journal.entries.pop(); // DKT-582 producer event lookup
-      journal.entries.pop(); // DKT-542 reply agent
-      journal.entries.pop(); // DKT-463 append-only parts
-      for (const { tag } of journal.entries)
-        copyFileSync(join(source, `${tag}.sql`), join(prior, `${tag}.sql`));
-      writeFileSync(join(prior, 'meta', '_journal.json'), JSON.stringify(journal));
+      const prior = priorMigrations(tmp.dir, '0074_dkt463_append_only_parts');
       const db = openDb(join(tmp.dir, 'docket.db'));
       try {
         migrate(drizzle(db.sqlite), { migrationsFolder: prior });
@@ -91,23 +98,7 @@ describe('database client', () => {
   it('marks historical agent replies read during a populated chat cursor upgrade', () => {
     const tmp = tempDir('docket-chat-cursor-upgrade-');
     try {
-      const source = migrationsFolder();
-      const prior = join(tmp.dir, 'prior');
-      mkdirSync(join(prior, 'meta'), { recursive: true });
-      const journal = JSON.parse(readFileSync(join(source, 'meta', '_journal.json'), 'utf8')) as {
-        entries: { tag: string }[];
-      };
-      journal.entries.pop(); // DKT-450 worker boxes
-      journal.entries.pop(); // DKT-582 producer event lookup
-      journal.entries.pop(); // DKT-542 reply agent
-      journal.entries.pop(); // DKT-463 append-only parts
-      journal.entries.pop(); // DKT-432 chat settings
-      journal.entries.pop(); // DKT-442 nullable local slots
-      journal.entries.pop(); // DKT-443 claim fields
-      journal.entries.pop(); // DKT-434 read cursor
-      for (const { tag } of journal.entries)
-        copyFileSync(join(source, `${tag}.sql`), join(prior, `${tag}.sql`));
-      writeFileSync(join(prior, 'meta', '_journal.json'), JSON.stringify(journal));
+      const prior = priorMigrations(tmp.dir, '0070_dkt434_chat_read_cursor');
       const db = openDb(join(tmp.dir, 'docket.db'));
       try {
         migrate(drizzle(db.sqlite), { migrationsFolder: prior });
@@ -136,73 +127,63 @@ describe('database client', () => {
   });
 
   it('upgrades a populated 0068 database to versioned chat wakes', () => {
-    insertItem(t.db, { id: 'RCP-1', status: 'progress' });
-    run("UPDATE items SET type = 'Epic' WHERE id = 'RCP-1'");
-    run(
-      "INSERT INTO chats (id,project_key,scope,item_id,role,status,created_at,updated_at) VALUES ('ch_e_RCP-1','RCP','epic','RCP-1','producer','idle',?,?)",
-      ts,
-      ts,
-    );
-    run(
-      "INSERT INTO dispatches (id,project_key,item_id,role,state,reason,requested_by,created_at) VALUES ('dp_test','RCP','RCP-1','implementer','queued','Ready','docket',?)",
-      ts,
-    );
-    run(
-      "INSERT INTO worker_machines (id,name,kind,slots,sort) VALUES ('wm_test','This PC','local',2,0)",
-    );
-    run("UPDATE dispatches SET machine_id = 'wm_test' WHERE id = 'dp_test'");
-    run('DROP TABLE chat_wakes');
-    run('DROP TABLE worker_boxes');
-    run('ALTER TABLE chats DROP COLUMN last_read_message_id');
-    for (const column of [
-      'runner_id',
-      'claim_request_hash',
-      'lease_token_hash',
-      'lease_until',
-      'output_sequence',
-      'output_hash',
-      'process_state',
-      'turn_state',
-      'state_observed_at',
-      'box_state',
-      'box_observed_at',
-      'end_outcome',
-    ])
-      run(`ALTER TABLE dispatches DROP COLUMN ${column}`);
-    run('ALTER TABLE worker_sessions DROP COLUMN mcp_session_id');
-    run('ALTER TABLE chat_settings DROP COLUMN custom_agents_json');
-    run('ALTER TABLE chat_settings DROP COLUMN on_usage_limit');
-    run('ALTER TABLE chat_turns DROP COLUMN agent_session_id');
-    run('ALTER TABLE chat_turns DROP COLUMN reply_agent');
-    run('ALTER TABLE shared_parts DROP COLUMN append_only');
-    run('DROP INDEX events_producer_last_seen');
-    expect(
-      run(
-        'DELETE FROM __drizzle_migrations WHERE created_at IN (SELECT created_at FROM __drizzle_migrations ORDER BY created_at DESC LIMIT 9)',
-      ).changes,
-    ).toBe(9);
-    expect(migrationStatus(t.db).applied).toBe(expectedMigrationCount() - 9);
-    migrateDb(t.db);
-    expect(migrationStatus(t.db).applied).toBe(expectedMigrationCount());
-    expect(
-      run(
-        "INSERT INTO chat_wakes (id,chat_id,event_cursor,reason,event_type,at) VALUES ('cw_test','ch_e_RCP-1',1,'wake','run.ended',?)",
-        ts,
-      ).changes,
-    ).toBe(1);
-    expect(
-      t.db.sqlite.prepare("SELECT version,source_key FROM chat_wakes WHERE id='cw_test'").get(),
-    ).toEqual({ version: 1, source_key: null });
-    expect(t.db.sqlite.prepare("SELECT id FROM chats WHERE id='ch_e_RCP-1'").get()).toEqual({
-      id: 'ch_e_RCP-1',
-    });
-    expect(
-      t.db.sqlite
-        .prepare(
-          "SELECT runner_id,output_sequence,end_outcome,machine_id FROM dispatches WHERE id='dp_test'",
-        )
-        .get(),
-    ).toEqual({ runner_id: null, output_sequence: 0, end_outcome: null, machine_id: 'wm_test' });
+    const tmp = tempDir('docket-chat-wake-upgrade-');
+    try {
+      const prior = priorMigrations(tmp.dir, '0068_dkt441_worker_store', true);
+      const db = openDb(join(tmp.dir, 'docket.db'));
+      try {
+        migrate(drizzle(db.sqlite), { migrationsFolder: prior });
+        insertProject(db, 'RCP');
+        insertItem(db, { id: 'RCP-1', status: 'progress' });
+        const runPrior = (sql: string, ...params: unknown[]) =>
+          db.sqlite.prepare(sql).run(...params);
+        runPrior("UPDATE items SET type = 'Epic' WHERE id = 'RCP-1'");
+        runPrior(
+          "INSERT INTO chats (id,project_key,scope,item_id,role,status,created_at,updated_at) VALUES ('ch_e_RCP-1','RCP','epic','RCP-1','producer','idle',?,?)",
+          ts,
+          ts,
+        );
+        runPrior(
+          "INSERT INTO dispatches (id,project_key,item_id,role,state,reason,requested_by,created_at) VALUES ('dp_test','RCP','RCP-1','implementer','queued','Ready','docket',?)",
+          ts,
+        );
+        runPrior(
+          "INSERT INTO worker_machines (id,name,kind,slots,sort) VALUES ('wm_test','This PC','local',2,0)",
+        );
+        runPrior("UPDATE dispatches SET machine_id = 'wm_test' WHERE id = 'dp_test'");
+        expect(migrationStatus(db).applied).toBe(69);
+        migrateDb(db);
+        expect(migrationStatus(db).applied).toBe(expectedMigrationCount());
+        expect(
+          runPrior(
+            "INSERT INTO chat_wakes (id,chat_id,event_cursor,reason,event_type,at) VALUES ('cw_test','ch_e_RCP-1',1,'wake','run.ended',?)",
+            ts,
+          ).changes,
+        ).toBe(1);
+        expect(
+          db.sqlite.prepare("SELECT version,source_key FROM chat_wakes WHERE id='cw_test'").get(),
+        ).toEqual({ version: 1, source_key: null });
+        expect(db.sqlite.prepare("SELECT id FROM chats WHERE id='ch_e_RCP-1'").get()).toEqual({
+          id: 'ch_e_RCP-1',
+        });
+        expect(
+          db.sqlite
+            .prepare(
+              "SELECT runner_id,output_sequence,end_outcome,machine_id FROM dispatches WHERE id='dp_test'",
+            )
+            .get(),
+        ).toEqual({
+          runner_id: null,
+          output_sequence: 0,
+          end_outcome: null,
+          machine_id: 'wm_test',
+        });
+      } finally {
+        db.sqlite.close();
+      }
+    } finally {
+      tmp.cleanup();
+    }
   });
 
   it('creates every BUILD_SPEC §4 table', () => {

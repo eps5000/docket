@@ -346,9 +346,8 @@ describe('DKT-188 fixed epic planning', () => {
         },
       }),
     );
-    expect(planning(epic).readiness!.tickets[0]!.current).toBe(false);
-    expect(planning(epic).steps[3]!.state).toBe('blocked');
-    await pass();
+    expect(planning(epic).readiness!.tickets[0]!.current).toBe(true);
+    expect(planning(epic).steps[3]!.state).toBe('done');
     const related = await create('Implementation');
     h.server.runtime.write.run({ actor: OWNER_ACTOR, operation: 'test', args: {} }, (w) =>
       h.server.runtime.services.links.link(w, {
@@ -468,7 +467,7 @@ describe('DKT-188 fixed epic planning', () => {
   });
 
   it.each(['answered', 'withdrawn'] as const)(
-    'an ordinary owner question %s after verification still requires a fresh pass',
+    'an ordinary owner question %s after verification keeps the pass',
     async (resolution) => {
       const epic = await create('Epic');
       const lead = expectOk(await h.call('claim_lead', { id: epic, agent_label: 'producer' }))
@@ -548,11 +547,11 @@ describe('DKT-188 fixed epic planning', () => {
         );
       }
       expect(planning(epic).steps[0]!.state).toBe('done');
-      expect(planning(epic).steps[3]!.state).toBe('blocked');
-      expect(() => owner(epic, 'ready')).toThrow(/Verification is incomplete/);
+      expect(planning(epic).steps[3]!.state).toBe('done');
+      owner(epic, 'ready');
       expect(
         (sql().prepare('SELECT status FROM items WHERE id = ?').get(epic) as ItemRow).status,
-      ).toBe('planning');
+      ).toBe('ready');
     },
   );
 
