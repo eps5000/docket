@@ -655,7 +655,7 @@ export const chatsService = {
       body,
       ref_json: null,
     });
-    const attached = attachments?.attach(w, id, messageId, attachmentIds, agent) ?? [];
+    const attached = attachments?.attach(w, id, messageId, attachmentIds, agent, turn.id) ?? [];
     if (current.status !== 'empty') w.update('chats', id, { status: 'queued', role: current.role });
     changed(
       w,

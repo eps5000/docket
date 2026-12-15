@@ -459,32 +459,33 @@ test('runner bounds file reads and names an oversized attachment', async (t) => 
   assert.match(prompt[0].text, /large\.txt was not passed.*10 MB chat limit/);
 });
 
-test('runner never assembles more than ten file blocks in one ACP prompt', async (t) => {
+test('runner delivers ten files from each of two owner messages in one queued turn', async (t) => {
   const files = Object.fromEntries(
-    Array.from({ length: 11 }, (_, index) => [`ca_${index}`, Buffer.from('note')]),
+    Array.from({ length: 20 }, (_, index) => [`ca_${index}`, Buffer.from('note')]),
   );
   const h = await harness(t, 'ok', null, 'full', [], 'full', {
     files,
     promptCapabilities: { embeddedContext: true },
   });
-  h.turns[0].owner_messages = [
-    {
-      id: 'cm_owner',
-      body: 'Review the notes',
-      attachments: Array.from({ length: 11 }, (_, index) => ({
-        id: `ca_${index}`,
-        name: `note-${index}.txt`,
-        mime: 'text/plain',
-        kind: 'text',
-        available: true,
-      })),
-    },
-  ];
+  h.turns[0].owner_messages = [0, 1].map((message) => ({
+    id: `cm_owner_${message}`,
+    body: 'Review the notes',
+    attachments: Array.from({ length: 10 }, (_, index) => ({
+      id: `ca_${message * 10 + index}`,
+      name: `note-${message * 10 + index}.txt`,
+      mime: 'text/plain',
+      kind: 'text',
+      available: true,
+    })),
+  }));
   await h.runner.runOnce();
   const events = (await readFile(h.events, 'utf8')).trim().split('\n').map(JSON.parse);
   const prompt = events.find((event) => event.event === 'prompt').prompt;
-  assert.equal(prompt.filter((part) => part.type === 'resource').length, 10);
-  assert.match(prompt[0].text, /note-10\.txt was not passed/);
+  assert.equal(prompt.filter((part) => part.type === 'resource').length, 20);
+  assert.equal(
+    h.posts.some((post) => /was not passed/.test(post.body?.text || '')),
+    false,
+  );
 });
 
 test('epic turns tell the ACP agent the epic, phase role and bridge run claim', async (t) => {
