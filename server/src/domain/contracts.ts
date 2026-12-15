@@ -242,11 +242,9 @@ export type OwnerOut<T> = Omit<T, 'mutation_id'>;
 export interface DeliveryReceipt {
   item_id: string;
   owner_note_ids: string[];
-  /** The answered question whose answer was delivered. */
-  question_id: string | null;
+  /** The questions whose answers were delivered. */
+  question_ids: string[];
   coordinator_dispatch_id?: string;
-  /** Who it was delivered to ("Waiting for <agent> to read it"). */
-  delivered_to: string;
 }
 
 /** What `get_item` reads, and what it delivered. */
@@ -1231,6 +1229,11 @@ export interface MessagesService {
  * `questions/`; agents keep using `MessagesService`.
  */
 export interface QuestionsService {
+  /** How many answers the calling agent may have now and hasn't been given (DKT-649). */
+  ready(
+    r: ReadContext,
+    input: { item_id: string; coordinator_dispatch_id?: string | undefined },
+  ): number;
   /** Whether several questions are on; only `api/routes/questions.ts` asks. */
   several(): boolean;
   set(r: ReadContext, input: { item_id: string; open?: string | undefined }): QuestionSet;

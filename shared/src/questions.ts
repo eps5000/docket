@@ -8,7 +8,7 @@
  * Shared contract file (tasks.md, Slice rules).
  */
 import { z } from 'zod';
-import { STATUSES } from './enums.js';
+import { QUESTION_REACHES, QUESTION_STATES, STATUSES } from './enums.js';
 import {
   expectedVersion,
   input,
@@ -26,7 +26,7 @@ import { questionChoiceSchema, questionFormSchema } from './mcp/question-form.js
 // ---- Words ----
 
 /** How far an answer applies. Null in storage means an older question: "Reach not recorded". */
-export const QUESTION_REACHES = ['ticket', 'epic', 'project', 'all'] as const;
+export { QUESTION_REACHES, QUESTION_STATES } from './enums.js';
 export type QuestionReach = (typeof QUESTION_REACHES)[number];
 export const questionReachSchema = z.enum(QUESTION_REACHES);
 
@@ -44,8 +44,6 @@ export const NONE_OF_THESE = 'None of these';
 /** What `waits_for` holds while a question waits and no ticket exists yet (planning only). */
 export const WAITS_FOR_LATER = 'later';
 
-/** The state of one question. One function decides it: `stateOf` in questions/state.ts. */
-export const QUESTION_STATES = ['needed', 'waiting', 'discussion', 'answered', 'closed'] as const;
 export type QuestionState = (typeof QUESTION_STATES)[number];
 export const questionStateSchema = z.enum(QUESTION_STATES);
 

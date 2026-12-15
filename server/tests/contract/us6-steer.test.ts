@@ -260,10 +260,9 @@ describe('flow §7.5: question round trip', () => {
       question_id: structured.question_id,
       text: 'In the URL.',
     });
-    // Answered but unread: still needs input. Summary and get_context don't deliver.
+    // Answered but unread: still needs input. The summary view doesn't deliver.
     expect(runState(runId)).toBe('needs_input');
     await step('get_item', { id: 'RCP-17', view: 'summary', run_id: runId });
-    await step('get_context', { id: 'RCP-17', run_id: runId });
     expect(runState(runId)).toBe('needs_input');
     const got = await step('get_item', { id: 'RCP-17', run_id: runId });
     expect(openQuestion(got.structured)?.answer).toBe('In the URL.');

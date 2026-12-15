@@ -243,7 +243,7 @@ describe('None of these', () => {
     // The same question, answered with the built-in answer.
     d.sql
       .prepare(
-        'UPDATE questions SET answer = NULL, answer_choice = NULL, answered_at = NULL, revision = 1 WHERE id = ?',
+        'UPDATE questions SET answer = NULL, answer_choice = NULL, answered_at = NULL, read_by_agent_at = NULL, revision = 1 WHERE id = ?',
       )
       .run(id);
     const none = save(id, { none: true });

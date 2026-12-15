@@ -81,7 +81,6 @@ import {
   type StoredEvent,
 } from './model.js';
 import { inScopeOf } from './decisions.js';
-import { canDeliverAnswer } from './messages.js';
 import { assertDesignCleared } from './design-review.js';
 import { activeSessionOf } from './onboarding-tag.js';
 import {
@@ -93,7 +92,8 @@ import {
 } from './shared-changes.js';
 import type { InverseOp, WriteContext } from './write.js';
 import type { Db } from '../db/client.js';
-import { choiceField } from './question-form.js';
+import { callingRun } from './questions/rights.js';
+import { answersIn, questionsFor } from './questions/shown.js';
 import { addReportedBranch } from './radar.js';
 import { producerHold } from './run-activity.js';
 import { splitItem } from './split.js';
@@ -1830,64 +1830,21 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
     const workflow_state = evaluate(db, row.id, now, { config: deps.config });
     const view = input.view ?? 'standard';
     const wanted = (key: string) =>
-      !input.fields || input.fields.includes(key as never) || key === 'id' || key === 'version';
+      !input.fields ||
+      // The list of questions comes with the one question an agent can ask for by name.
+      input.fields.includes((key === 'questions' ? 'open_question' : key) as never) ||
+      key === 'id' ||
+      key === 'version';
 
-    const questions = sql
-      .prepare(
-        `SELECT id, run_id, asked_by, asking_session_id, asking_client,
-                successor_session_id, successor_client, successor_reviewed_at,
-                text, created_at, answer, answered_at, answer_choice FROM questions
-         WHERE item_id = ? AND withdrawn_at IS NULL AND (answered_at IS NULL OR read_by_agent_at IS NULL)
-         ORDER BY created_at DESC, id DESC`,
-      )
-      .all(row.id) as {
-      id: string;
-      run_id: string | null;
-      asked_by: string;
-      asking_session_id: string | null;
-      asking_client: string | null;
-      successor_session_id: string | null;
-      successor_client: string | null;
-      successor_reviewed_at: string | null;
-      text: string;
-      created_at: string;
-      answer: string | null;
-      answered_at: string | null;
-      answer_choice: string | null;
-    }[];
-    // A newer open question must not hide an unread answer from its own agent.
-    const answerToDeliver = [...questions].reverse().find(
-      (question) =>
-        question.answered_at !== null &&
-        canDeliverAnswer(
-          db,
-          r.actor,
-          {
-            run_id: question.run_id,
-            item_id: row.id,
-            asked_by: question.asked_by,
-            asking_session_id: question.asking_session_id,
-            asking_client: question.asking_client,
-            successor_session_id: question.successor_session_id,
-            successor_client: question.successor_client,
-            successor_reviewed_at: question.successor_reviewed_at,
-          },
-          input.coordinator_dispatch_id,
-          now,
-          question.asking_session_id ? deps.liveSession?.(question.asking_session_id) : undefined,
-          deps.config.liveWindowMs,
-        ),
-    );
-    const openQuestion =
-      answerToDeliver ??
-      (r.actor.kind === 'owner'
-        ? questions[0]
-        : questions.find((question) => question.answered_at === null)) ??
-      questions[0];
-    const answerDeliverable = openQuestion !== undefined && openQuestion === answerToDeliver;
-    // The owner may revisit the answer they wrote. Only the authenticated
-    // asking agent can receive and consume its one-time delivery receipt.
-    const answerVisible = r.actor.kind === 'owner' || answerDeliverable;
+    const { shown, ready } = questionsFor(r, deps, row.id, {
+      run: callingRun(r),
+      dispatch_id: input.coordinator_dispatch_id,
+    });
+    /** What was read, and how many ready answers it leaves out: those stay unread. */
+    const picked = (item: ItemView, given: string[] = []): ItemView => {
+      const left = ready.length - given.length;
+      return { ...pick(item, wanted), ...(left > 0 ? { unread_answers: left } : {}) };
+    };
     const notes = sql
       .prepare(
         'SELECT id, text, created_at FROM owner_notes WHERE item_id = ? AND read_by_agent_at IS NULL ORDER BY created_at, id',
@@ -1908,10 +1865,10 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
           checks_pass: checks.filter((c) => c.state === 'pass').length,
           checks_total: checks.length,
         },
-        has_open_question: openQuestion !== undefined,
+        has_open_question: shown.open_question !== null,
         unread_owner_notes_count: notes.length,
       };
-      return { item: pick(out, wanted), delivery: null };
+      return { item: picked(out), delivery: null };
     }
 
     const full = view === 'full';
@@ -2143,16 +2100,7 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
       },
       runs: [...openRuns, ...ended].map((x) => recovery.runView(x, { external: full })),
       decisions,
-      open_question: openQuestion
-        ? {
-            id: openQuestion.id,
-            text: openQuestion.text,
-            asked_at: openQuestion.created_at,
-            answer: answerVisible ? openQuestion.answer : null,
-            answered_at: openQuestion.answered_at,
-            ...choiceField(answerVisible ? openQuestion.answer_choice : null),
-          }
-        : null,
+      ...shown,
       ...(row.split_from ? { split_from: row.split_from } : {}),
       ...(splitInto.length > 0 ? { split_into: splitInto } : {}),
       resume: wanted('resume') ? deps.services().recovery.itemResume(r, { item_id: row.id }) : null,
@@ -2168,28 +2116,22 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
       closed_by: row.closed_by,
       recent_events: events,
     };
-    const picked = pick(item, wanted);
 
-    // Owner notes and an answer are returned once, then marked read (§5.7): only what was shown.
+    // Owner notes and answers are returned once, then marked read (§5.7): only what was shown.
     const deliveredNotes = wanted('unread_owner_notes') ? notes.map((n) => n.id) : [];
-    const deliveredAnswer =
-      wanted('open_question') &&
-      openQuestion &&
-      openQuestion.answered_at !== null &&
-      answerDeliverable
-        ? openQuestion.id
-        : null;
+    const deliveredAnswers = wanted('open_question')
+      ? ready.filter((id) => answersIn(shown).includes(id))
+      : [];
     const delivery: DeliveryReceipt | null =
-      deliveredNotes.length > 0 || deliveredAnswer
+      deliveredNotes.length > 0 || deliveredAnswers.length > 0
         ? {
             item_id: row.id,
             owner_note_ids: deliveredNotes,
-            question_id: deliveredAnswer,
+            question_ids: deliveredAnswers,
             coordinator_dispatch_id: input.coordinator_dispatch_id,
-            delivered_to: actorName({ ...r.actor, label: input.agent_label ?? r.actor.label }),
           }
         : null;
-    return { item: picked, delivery };
+    return { item: picked(item, deliveredAnswers), delivery };
   }
 }
 

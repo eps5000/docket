@@ -1,0 +1,92 @@
+/**
+ * What an agent's read shows of an item's questions (DKT-649): `get_item`,
+ * `get_context` and `recovery_report` all ask `questionsFor`, and only the
+ * answers that are still in the finished reply (`answersIn`) are marked as given.
+ */
+import type { AgentQuestion, QuestionState } from '@docket/shared';
+import type { ReadContext, ServiceDeps } from '../contracts.js';
+import { choiceField } from '../question-form.js';
+import { reachOf, readyAnswers, unreadAnswers } from './delivery.js';
+import type { QuestionCaller } from './rights.js';
+import { several } from './rules.js';
+import { openByUrgency, type StoredQuestion } from './state.js';
+
+/** The questions part of one agent read. */
+export interface QuestionsShown {
+  open_question: AgentQuestion | null;
+  /** Only with more than one question. */
+  questions?: AgentQuestion[];
+}
+
+/**
+ * What `get_item`, `get_context` and `recovery_report` show of an item's
+ * questions, and the answers the caller may have now (`ready`, by question).
+ *
+ * The list has the ready answers, the open questions by urgency, and the
+ * answers that are for another agent, without what they say. `open_question` is
+ * the most urgent open one; without any, an answer. With several questions off
+ * there is no list: the oldest ready answer comes before the open question, one
+ * per read (DKT-400).
+ */
+export function questionsFor(
+  r: ReadContext,
+  deps: ServiceDeps,
+  itemId: string,
+  caller: QuestionCaller,
+): { shown: QuestionsShown; ready: string[] } {
+  const unread = unreadAnswers(r, itemId);
+  const open = openByUrgency(r, itemId);
+  const view = (q: StoredQuestion, answer: boolean): AgentQuestion => ({
+    id: q.id,
+    text: q.text,
+    asked_at: q.created_at,
+    answer: answer ? q.answer : null,
+    answered_at: q.answered_at,
+    ...choiceField(answer ? q.answer_choice : null),
+  });
+  if (r.actor.kind === 'owner') {
+    // The owner may revisit the answer they wrote: the newest question, as it is.
+    const newest = [...unread, ...open.map((o) => o.question)].sort(
+      (a, b) => b.created_at.localeCompare(a.created_at) || b.id.localeCompare(a.id),
+    )[0];
+    return { shown: { open_question: newest ? view(newest, true) : null }, ready: [] };
+  }
+  const ready = readyAnswers(r, deps, itemId, caller).map((a) => a.question_id);
+  const mine = unread.filter((q) => ready.includes(q.id));
+  const others = unread.filter((q) => !ready.includes(q.id));
+  if (!several(deps)) {
+    const one = mine[0] ?? open[0]?.question ?? others.at(-1);
+    return { shown: { open_question: one ? view(one, ready.includes(one.id)) : null }, ready };
+  }
+  const entry = (q: StoredQuestion, state: QuestionState, answer = false) => {
+    // A reach the owner made smaller is part of the answer.
+    const reach = answer ? reachOf(q) : q.reach;
+    return { ...view(q, answer), ...(reach ? { reach } : {}), state };
+  };
+  const questions = [
+    ...mine.map((q) => entry(q, 'answered', true)),
+    ...open.map((o) => entry(o.question, o.state)),
+    ...others.map((q) => entry(q, 'answered')),
+  ];
+  const urgent = questions.find((q) => q.state !== 'answered') ?? questions[0];
+  if (!urgent) return { shown: { open_question: null }, ready };
+  // Needed or answered is what a question is without a word about it.
+  const { state, ...plain } = urgent;
+  const open_question = ['needed', 'answered'].includes(state) ? plain : urgent;
+  return {
+    shown: { open_question, ...(questions.length > 1 ? { questions } : {}) },
+    ready,
+  };
+}
+
+/**
+ * The questions whose answer is in this part of a finished reply. Only these are
+ * marked as given (`markDelivered`), so an answer that was left out stays unread.
+ */
+export function answersIn(shown: {
+  open_question?: AgentQuestion | null | undefined;
+  questions?: AgentQuestion[] | undefined;
+}): string[] {
+  const seen = [...(shown.questions ?? []), ...(shown.open_question ? [shown.open_question] : [])];
+  return [...new Set(seen.filter((q) => q.answer !== null).map((q) => q.id))];
+}

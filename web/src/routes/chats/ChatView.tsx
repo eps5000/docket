@@ -34,6 +34,13 @@ import { formatChatCost } from './chatCost';
 import { Markdown } from '../shared/Markdown';
 import { ChatWidth, useChatWidth } from './ChatWidth';
 import {
+  draftRevision,
+  forgetAcknowledgedDraft,
+  onChatDraftAcknowledged,
+  readChatDraft,
+  rememberChatDraft,
+} from './chatDraft';
+import {
   buildTurnWork,
   isFoldableLine,
   liveTurnDetails,
@@ -76,8 +83,7 @@ function textOf(message: { content: readonly { type: string; text?: string }[] }
   return message.content
     .filter((part) => part.type === 'text')
     .map((part) => part.text ?? '')
-    .join('')
-    .trim();
+    .join('');
 }
 
 function convertMessage(message: Message): ThreadMessageLike {
@@ -184,12 +190,14 @@ function ChatMessageRow() {
 }
 
 function ChatComposer({
+  chatId,
   role,
   running,
   pending,
   send,
   stop,
 }: {
+  chatId: string;
   role: string;
   running: boolean;
   pending: boolean;
@@ -200,18 +208,34 @@ function ChatComposer({
   const inputId = useId();
   const text = useAuiState((state) => state.composer.text);
   const latestText = useRef(text);
+  const restored = useRef<string | null>(null);
+  useEffect(() => {
+    if (restored.current === chatId) return;
+    restored.current = chatId;
+    const draft = readChatDraft(chatId);
+    latestText.current = draft;
+    aui.composer.setText(draft);
+  }, [aui, chatId]);
   useEffect(() => {
     latestText.current = text;
   }, [text]);
+  useEffect(
+    () =>
+      onChatDraftAcknowledged(chatId, (sentText) => {
+        if (latestText.current === sentText && !readChatDraft(chatId)) {
+          latestText.current = '';
+          aui.composer.setText('');
+        }
+      }),
+    [aui, chatId],
+  );
   const submit = () => {
     if (!text.trim() || pending) return;
     // Keep the draft until the POST is acknowledged. The runtime composer clears
     // before onNew, which would lose text when Docket rejects a stale version.
-    void send({ content: [{ type: 'text', text }] })
-      .then(() => {
-        if (latestText.current === text) aui.composer.setText('');
-      })
-      .catch(() => undefined);
+    if (readChatDraft(chatId) !== text) rememberChatDraft(chatId, text);
+    latestText.current = text;
+    void send({ content: [{ type: 'text', text }] }).catch(() => undefined);
   };
   return (
     <ComposerPrimitive.Root className="chat-composer" onSubmit={(event) => event.preventDefault()}>
@@ -226,6 +250,8 @@ function ChatComposer({
         submitMode="none"
         onInput={(event) => {
           const input = event.currentTarget;
+          latestText.current = input.value;
+          rememberChatDraft(chatId, input.value);
           input.style.height = 'auto';
           input.style.height = `${Math.min(200, input.scrollHeight)}px`;
         }}
@@ -467,8 +493,10 @@ export function ChatThread({ read, readOnly = false }: { read: ChatRead; readOnl
 
   const send = useCallback(
     async (message: { content: readonly { type: string; text?: string }[] }) => {
-      const body = textOf(message);
+      const submittedText = textOf(message);
+      const body = submittedText.trim();
       if (!body || closed) return;
+      const sentRevision = draftRevision(chat.id);
       setPending(true);
       setError(null);
       let result: Awaited<ReturnType<(typeof apiClient)['chats.send']>>;
@@ -493,6 +521,7 @@ export function ChatThread({ read, readOnly = false }: { read: ChatRead; readOnl
       } finally {
         setPending(false);
       }
+      forgetAcknowledgedDraft(chat.id, submittedText, sentRevision);
       // The POST is acknowledged. A later cache/read failure must never turn
       // this into a failed mutation or invite a retry with a fresh key.
       try {
@@ -881,6 +910,7 @@ export function ChatThread({ read, readOnly = false }: { read: ChatRead; readOnl
                 <p className="chat-closed">This epic’s chat is read only.</p>
               ) : (
                 <ChatComposer
+                  chatId={chat.id}
                   role={role}
                   running={stoppable && (!status || status.chat.status === 'idle')}
                   pending={pending}
