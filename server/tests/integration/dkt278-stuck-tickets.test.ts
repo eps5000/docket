@@ -53,21 +53,20 @@ function project(setup: Setup) {
   insertItem(s.runtime.db, { id: 'RCP-1', status: 'progress', title: 'Shopping' });
   sql().prepare("UPDATE items SET type = 'Epic' WHERE id = 'RCP-1'").run();
   sql().prepare("UPDATE items SET epic_id = 'RCP-1' WHERE id = 'RCP-2'").run();
-  if (setup !== 'a producer') return;
-  sql().prepare("UPDATE items SET producer = 'rcp-producer' WHERE id = 'RCP-1'").run();
+  // A ticket of an epic starts only while the epic has a lead; a labelled lead is its producer.
+  const label = setup === 'a producer' ? 'rcp-producer' : null;
+  if (label) sql().prepare("UPDATE items SET producer = ? WHERE id = 'RCP-1'").run(label);
   sql()
     .prepare(
       `INSERT INTO runs (id,item_id,client,label,is_lead,state,last_signal_at,last_signal_kind,created_at,updated_at)
-       VALUES ('run_producer','RCP-1','codex','rcp-producer',1,'open',?,'report',?,?)`,
+       VALUES ('run_producer','RCP-1','codex',?,1,'open',?,'report',?,?)`,
     )
-    .run(now(), now(), now());
+    .run(label, now(), now(), now());
 }
 
-/** The producer writes to Docket, so it is present (DKT-136). */
+/** The epic's lead writes to Docket: a labelled one is a present producer (DKT-136). */
 const producerWrites = () =>
-  sql()
-    .prepare("UPDATE runs SET last_signal_at = ? WHERE id = 'run_producer'")
-    .run(now());
+  sql().prepare("UPDATE runs SET last_signal_at = ? WHERE id = 'run_producer'").run(now());
 
 /** The dispatcher queues RCP-2 and the runner claims that worker. */
 function start(): { id: string; token: string } {
@@ -122,7 +121,9 @@ function lostWorker(branch: string | null) {
     dispatchesService.heartbeat(w, {
       runner_id: 'runner',
       machines: [],
-      workers: [{ dispatch_id: id, lease_token: token, process_state: 'exited', turn_state: 'idle' }],
+      workers: [
+        { dispatch_id: id, lease_token: token, process_state: 'exited', turn_state: 'idle' },
+      ],
     }),
   );
   s.clock.advance(2 * MINUTE + 1_000);
