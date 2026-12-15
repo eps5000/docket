@@ -210,9 +210,7 @@ describe("Let's discuss in the window", () => {
     expect(sent[0]).toEqual({ request: { kind: 'question', id: 'q_a' }, expected_version: 1 });
     // No chat to talk in: the toast doesn't send the owner to one.
     await waitFor(() =>
-      expect(lastToast()).toBe(
-        'In discussion. The agent is told when it next updates Docket or opens this ticket.',
-      ),
+      expect(lastToast()).toBe('In discussion. The agent will see your words on the question.'),
     );
   });
 
@@ -256,6 +254,26 @@ describe("Let's discuss on a single question", () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(sent).toHaveLength(1);
   });
+
+  // Without a chat the toast promises no timing and names no item type (review 3).
+  it.each([
+    ['a ticket', 'RCP-12'],
+    ['an epic', 'RCP-1'],
+  ])(
+    'on %s’s question without a chat, says the agent will see the words on the question',
+    async (_, itemId) => {
+      hosted = false;
+      const question = entry('q_c', 'Who may hand a shared list on?', { item_id: itemId });
+      stored = [question];
+      await open(question);
+      press('Let’s discuss');
+      press('Start talking');
+      await waitFor(() =>
+        expect(lastToast()).toBe('In discussion. The agent will see your words on the question.'),
+      );
+      expect(lastToast()).not.toMatch(/ticket|epic|next/i);
+    },
+  );
 });
 
 describe('what was agreed', () => {
