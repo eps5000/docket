@@ -123,6 +123,9 @@ test.describe('owner views at scale (T143)', () => {
     await expect(warm.getByRole('heading', { name: /^For you now/ })).toBeVisible();
     await warm.close();
     const first = new Map<string, number>();
+    // DKT-774: on a loaded runner Node can see a Work response long after the browser has
+    // used it. Stall that event once, so the gate must not depend on when Node sees it.
+    let stallNodeResponse = true;
     const measure = async (
       path: string,
     ): Promise<{
@@ -156,6 +159,12 @@ test.describe('owner views at scale (T143)', () => {
           response?: Response;
           responseAt?: number;
         }[] = [];
+        page.on('response', (reply) => {
+          if (!stallNodeResponse || new URL(reply.url()).pathname !== '/api/work') return;
+          stallNodeResponse = false;
+          const until = Date.now() + 1_000;
+          while (Date.now() < until);
+        });
         page.on('request', (request) => {
           if (new URL(request.url()).pathname === '/api/work')
             records.push({ request, requestAt: Date.now() });
