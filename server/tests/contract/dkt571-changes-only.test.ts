@@ -29,11 +29,11 @@ const claim = async (client: Client = h.a, agent_label = 'worker') =>
     expectOk(await h.call('claim_lead', { id: TICKET, agent_label }, client)).structured.run_id,
   );
 
-async function ask(question: string, run_id: string, client: Client = h.a) {
+async function ask(question: string, run_id: string, client: Client = h.a, more: Json = {}) {
   minutes(1);
   const asked = await h.call(
     'ask_owner',
-    { id: TICKET, ...askForm(question), reach: 'ticket', run_id },
+    { id: TICKET, ...askForm(question), reach: 'ticket', run_id, ...more },
     client,
   );
   return String(expectOk(asked).structured.question_id);
@@ -304,6 +304,64 @@ describe('answers', () => {
     expect(itemOf(parts).decisions).toBeDefined();
     expect(JSON.stringify(parts.structured)).not.toContain(kept!);
     expect(parts.text).not.toContain(kept!);
+  });
+});
+
+/**
+ * A rule answer replaces another decision for agents when it is given, with no event of
+ * its own (DKT-653, DKT-668). The reply that gives it says so in its decisions, and its
+ * token stays true: the next read is one line, and a full read shows the same.
+ */
+describe('a rule answer that replaces a decision', () => {
+  const decisionIds = (reply: Reply, tool: string) =>
+    (
+      ((tool === 'get_item' ? itemOf(reply) : contextOf(reply))?.decisions ?? []) as {
+        id: string;
+      }[]
+    ).map((d) => d.id);
+
+  it.each([
+    ['get_item', 'changes only'],
+    ['get_context', 'changes only'],
+    ['get_item', 'full'],
+    ['get_context', 'full'],
+  ])('%s, %s: the reply that gives it has the decisions as they now are', async (tool, how) => {
+    await start();
+    const run_id = await claim();
+    const published = expectOk(
+      await h.call('publish_decision', {
+        project: 'RCP',
+        scope: { kind: 'project' },
+        title: 'Recipes show amounts per 100 g',
+        decision: 'Every recipe shows amounts per 100 g.',
+        run_id,
+      }),
+    );
+    const named = String((published.structured.decision as Json).id);
+    const q = await ask('Which amount do recipes show?', run_id, h.a, {
+      reach: 'project',
+      rule: { text: 'Recipes show amounts per serving.', replaces: named },
+    });
+    const large = tool === 'get_context' ? { budget: 'large' } : {};
+    const before = await read(tool, { run_id, ...large });
+    expect(decisionIds(before, tool)).toContain(named);
+    await owner(`/api/items/${TICKET}/answer`, { question_id: q, option: 'Per serving' });
+
+    const reply = await read(tool, {
+      run_id,
+      ...large,
+      ...(how === 'full' ? {} : { known: tokenOf(before) }),
+    });
+    expect(reply.text).toContain('Chose: Per serving');
+    expect(given(q)).toBe(true);
+    expect(decisionIds(reply, tool)).not.toContain(named);
+    expect(reply.text).not.toContain('Recipes show amounts per 100 g');
+
+    // The token it returned is true: nothing more to read, and a full read agrees.
+    const again = await read(tool, { run_id, ...large, known: tokenOf(reply) });
+    expect(again.text).toBe(`unchanged since ${tokenOf(reply)}`);
+    const full = await read(tool, { run_id, ...large });
+    expect(decisionIds(full, tool)).toEqual(decisionIds(reply, tool));
   });
 });
 
