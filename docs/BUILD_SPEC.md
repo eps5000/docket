@@ -1957,7 +1957,7 @@ A question is stored with its `reach`: this ticket, this epic, this project or e
 | `project` or `all` without a rule, or a rule with a smaller reach | Refused | Refused |
 | A permission or planning request with a wider reach or a rule | Refused | Refused |
 | `can_wait` | Refused as not available | Stored in `waits_for` if it names an open ticket of the epic, or `later` during planning |
-| `replaces`, `agreed` | Refused as not available (DKT-666) | The same |
+| `replaces`, `agreed` | Refused as not available | Replace an open question of the item in the same write (DKT-666, below) |
 | An option named "None of these" | Accepted, as before | Refused |
 | The old plain `gap` | Accepted and ignored | The same |
 
@@ -1965,6 +1965,14 @@ A question is stored with its `reach`: this ticket, this epic, this project or e
 - **Permission is never an ordinary answer.** It comes only from a proposed grant with an exact action gap, approved through its option with the reviewed limits (§5.7, Proposed action grant). A question without an action gap can't carry a grant, so a "yes" to it leaves the action refused. `dkt306-plain-yes-no-permission.test.ts` asks for one protected action in each way.
 - **A permission question always holds the permissions of its item,** also when it can wait.
 - **Every question is stored by `storeQuestion`** (`questions/store.ts`), which needs a reach. Docket's own questions, the scope choice and the known gaps, get the reach of the item they are on. `rights.ts` says which kinds Docket asks, and a question of the wrong side isn't stored.
+
+<a id="dkt666"></a>
+
+**Replacing a question and asking again (DKT-666).** The fields and refusals are in [MCP_SPEC §5.7](MCP_SPEC.md#dkt666); all of it is behind the switch, except that decisions from answers no longer count as "already decided".
+
+- **One write.** `rules.acceptQuestion` checks the question that `replaces` names (same item, open, asked by an agent, `rights.mayWithdraw`, `agreed` after a discussion) with every other field, before anything is stored. `messages.ts` stores the new question, then `rules.replaced` ends the discussion as replaced and closes the old one through `withdraw.withdrawQuestion`, all in the one transaction and mutation of the call. A refusal stores and closes nothing.
+- **Asking again** compares what the owner reads, with the switch on. A ticket named in `can_wait` is the only difference that is taken over: `saved()` sets `waits_for` and raises the version, and `question.wait_set` records it.
+- **"Already decided"** (`settled-question.ts`) skips decisions whose `question_id` is a question on the same epic. With the switch on, `rules.ts` doesn't ask it for a question that names what it replaces.
 
 ## 6. MCP tool contract
 
