@@ -1,7 +1,9 @@
 /**
  * Saving an answer (DKT-306): the first one, a changed one, or one narrowed to
- * this epic. The first one works, also as *None of these* (DKT-651) and as
- * *Only this epic* (DKT-653); DKT-668 adds changing and `undo`.
+ * this epic; also as *None of these* (DKT-651) and as *Only this epic*
+ * (DKT-653). Changing (DKT-668) works while the item is open, except for the
+ * answers that keep their own way back (`records.changeRefusal`). `undo` takes
+ * the owner's last save back as their Undo does.
  */
 import {
   ToolError,
@@ -10,7 +12,7 @@ import {
   type QuestionKind,
   type SaveAnswerInput,
 } from '@docket/shared';
-import { notImplemented, type ServiceDeps } from '../contracts.js';
+import type { ReadContext, ServiceDeps } from '../contracts.js';
 import { onGapsAnswer } from '../epic-readiness.js';
 import { requireItem, type ItemRow } from '../model.js';
 import { confirmGrant } from '../owner-grants.js';
@@ -18,7 +20,7 @@ import { choiceField, formatNone, parseQuestionForm, type NoneAnswer } from '../
 import { onPlanningAnswer } from '../workflow/planning-approval.js';
 import { onScopeAnswer, openPendingScopeQuestion } from '../workflow/scope.js';
 import type { InverseOp, Row, WriteContext } from '../write.js';
-import { answerIn, sendsAtOnce } from './delivery.js';
+import { answerIn, changeUndone, changedFrom, sendsAtOnce } from './delivery.js';
 import { end } from './discuss.js';
 import * as records from './records.js';
 import { several } from './rules.js';
@@ -81,12 +83,13 @@ export const questionView = (q: StoredQuestion) => ({
   ...choiceField(q.answer_choice),
 });
 
-/** Why the owner can't save an answer to `q`; null when they can. The window shows it. */
-export function answerRefusal(
-  q: Pick<StoredQuestion, 'withdrawn_at' | 'answered_at'>,
-): string | null {
+/**
+ * Why the owner can't save an answer to `q`, or change the saved one; null when
+ * they can. The window shows it.
+ */
+export function answerRefusal(r: Pick<ReadContext, 'db'>, q: StoredQuestion): string | null {
+  if (q.answered_at !== null) return records.changeRefusal(r.db, q);
   if (q.withdrawn_at !== null) return 'This question was withdrawn. It no longer needs an answer.';
-  if (q.answered_at !== null) return 'You already answered this question.';
   return null;
 }
 
@@ -209,13 +212,7 @@ export function save(
       { current: questionView(q) },
     );
   }
-  if (q.answered_at !== null) {
-    throw new ToolError(
-      'conflict',
-      `You already answered this question: ${quote(q.answer ?? '')}. Leave a note to add to it.`,
-      { current: questionView(q) },
-    );
-  }
+  if (q.answered_at !== null) return change(w, deps, q, item, input);
   const narrowed = narrowedReach(deps, q, item, input);
   const { answer, choice, none } = resolveAnswer(q, input);
   const stored = choice ?? none;
@@ -302,28 +299,124 @@ export function save(
 }
 
 /**
+ * Change the saved answer (FR-013). Before an agent has it, the new one simply
+ * replaces it: the agent only ever gets the new one. After, it is the agent's
+ * to read again, and its read says "changed" with the answer it had
+ * (`changedFrom`); it goes as a new answer does, so the coordinator gets a new
+ * relay (DKT-650). The decision follows (`records.changed`, FR-023).
+ */
+function change(
+  w: WriteContext,
+  deps: ServiceDeps,
+  q: StoredQuestion,
+  item: ItemRow,
+  input: Omit<SaveAnswerInput, 'expected_version'>,
+): SaveResult {
+  const refusal = records.changeRefusal(w.db, q);
+  if (refusal) throw new ToolError('forbidden', refusal, { current: questionView(q) });
+  if (input.grant)
+    throw new ToolError(
+      'validation',
+      'Only the proposed approval option can confirm a typed grant.',
+    );
+  const narrowed = narrowedReach(deps, q, item, input);
+  const { answer, choice, none } = resolveAnswer(q, input);
+  const stored = choice ?? none;
+  const answerChoice = stored ? JSON.stringify(stored) : null;
+  if (answer === q.answer && answerChoice === q.answer_choice && narrowed === q.answer_reach)
+    throw new ToolError('validation', 'That is already your answer. Nothing was changed.', {
+      details: { fields: { answer: 'the same as the saved one' } },
+    });
+  const given = q.read_by_agent_at !== null;
+  // What the agent has: the answer it read, or what an earlier change still owes it.
+  const from = given ? q.answer : changedFrom(w, q);
+  const sent = !given && q.answer_ready_at !== null;
+  const held = !sent && !sendsAtOnce(w, deps, q);
+  const inverse = saved(w, q, {
+    answer,
+    answer_choice: answerChoice,
+    answered_at: w.now,
+    answer_reach: narrowed,
+    // The agent had it: it reads it again, and it goes like a new answer, with a new relay.
+    ...(given ? { read_by_agent_at: null, answer_ready_at: null, relay_id: null } : {}),
+  });
+  const after = w.require('questions', q.id) as StoredQuestion;
+  const undoable = [inverse, ...records.changed(w, deps, q, after)];
+  w.event({
+    type: 'question.answered',
+    summary: given
+      ? `You changed your answer to ${q.asked_by}'s question. The agent is told.`
+      : `You changed your answer to ${q.asked_by}'s question.`,
+    item_id: item.id,
+    project_key: item.project_key,
+    data: {
+      question_id: q.id,
+      run_id: q.run_id,
+      changed: true,
+      ...(from !== null ? { changed_from: from } : {}),
+      ...(narrowed ? { reach: narrowed } : {}),
+      ...(held ? { held: true } : {}),
+    },
+    objects: [{ kind: 'question', id: q.id }],
+    inverse: undoable,
+  });
+  const kept = answerIn(w, deps, w.require('questions', q.id) as StoredQuestion);
+  return {
+    kind: 'changed',
+    question: w.require('questions', q.id) as StoredQuestion,
+    inverse: [...undoable, ...kept],
+  };
+}
+
+/**
  * *Undo* took back what the owner did in `mutationId`: for each answer in it,
  * its decision and its relay follow. Undo itself already restored the question.
+ * A changed answer is as it was, with its decision (DKT-668): only a relay the
+ * change made goes.
  */
 export function answersUndone(w: WriteContext, deps: ServiceDeps, mutationId: string): void {
   const undone = w.db.sqlite
     .prepare(
-      `SELECT q.* FROM events e JOIN questions q ON q.id = json_extract(e.data, '$.question_id')
+      `SELECT q.*, json_extract(e.data, '$.changed') AS changed FROM events e
+       JOIN questions q ON q.id = json_extract(e.data, '$.question_id')
        WHERE e.mutation_id = ? AND e.type = 'question.answered' ORDER BY e.seq`,
     )
-    .all(mutationId) as StoredQuestion[];
-  for (const question of undone) {
+    .all(mutationId) as (StoredQuestion & { changed: number | null })[];
+  for (const { changed, ...question } of undone) {
+    if (changed) {
+      changeUndone(w, mutationId);
+      continue;
+    }
     records.undone(w, deps, question);
     answerIn(w, deps, question);
   }
 }
 
-/** Take the saved answer back, with its decision and its place in a relay, while that is possible. */
+/**
+ * Take the owner's last save of this answer back, the first one or a change,
+ * with its decision and its place in a relay: what their *Undo* takes back,
+ * under the same rules (no agent read it, nothing changed it since, within the
+ * minute). `version` is the one the owner read.
+ */
 export function undo(
-  _w: WriteContext,
-  _deps: ServiceDeps,
-  _question: StoredQuestion,
-  _version: number,
+  w: WriteContext,
+  deps: ServiceDeps,
+  question: StoredQuestion,
+  version: number,
 ): Pick<SaveResult, 'question'> {
-  return notImplemented('questions.undo')();
+  assertCurrent(question, version);
+  const last = w.db.sqlite
+    .prepare(
+      `SELECT e.mutation_id FROM events e
+       WHERE e.item_id = ? AND e.type = 'question.answered' AND e.actor_kind = 'owner'
+         AND json_extract(e.data, '$.question_id') = ?
+       ORDER BY e.seq DESC LIMIT 1`,
+    )
+    .get(question.item_id, question.id) as { mutation_id: string } | undefined;
+  if (!last || question.answered_at === null)
+    throw new ToolError('conflict', 'There is no answer to take back here.', {
+      current: questionView(question),
+    });
+  deps.services().undo.undo(w, { mutation_id: last.mutation_id });
+  return { question: w.require('questions', question.id) as StoredQuestion };
 }

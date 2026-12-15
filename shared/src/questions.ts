@@ -121,6 +121,11 @@ export const savedAnswerSchema = z.object({
   choice: questionChoiceSchema.nullable(),
   /** The owner answered with the built-in "None of these", not with an option. */
   none: z.boolean(),
+  /**
+   * What the owner wrote with it: the note of a choice, or the text of "None of
+   * these" (DKT-668), so changing the answer starts from it. Null for neither.
+   */
+  note: z.string().nullable().optional(),
   /** How far the answer applies; smaller than the question's reach after "Only this epic". */
   reach: questionReachSchema.nullable(),
   answered_at: z.string(),
