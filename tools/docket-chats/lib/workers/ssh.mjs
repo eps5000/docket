@@ -37,15 +37,16 @@ const stoppedError = () => Object.assign(new Error('The step was stopped'), { co
 /**
  * DKT-451: Git asks this for the GitHub token, from the caller's environment (prepare, finish) or
  * from the file beside it (the agent: Codex hides variables named like a token from its commands).
- * It answers the token's own host only; any other host that asks gets nothing.
+ * It answers the whole prompts of the token's own host only: Git may show a crafted user name
+ * decoded, so a prompt that only starts the same way gets nothing.
  */
 export const askpass = (host) => {
   const at = /^(https?):\/\/([A-Za-z0-9.-]+(?::\d{1,5})?)$/.exec(host);
   if (!at) throw new Error('Invalid Git host for the token');
   return `#!/bin/sh
 case "$1" in
-"Username for '${host}'"*) echo x-access-token ;;
-"Password for '${at[1]}://x-access-token@${at[2]}'"*) if [ -n "$DOCKET_GIT_PASSWORD" ]; then printf '%s\\n' "$DOCKET_GIT_PASSWORD"; else cat "$(dirname "$0")/github-token"; fi ;;
+"Username for '${host}': ") echo x-access-token ;;
+"Password for '${at[1]}://x-access-token@${at[2]}': ") if [ -n "$DOCKET_GIT_PASSWORD" ]; then printf '%s\\n' "$DOCKET_GIT_PASSWORD"; else cat "$(dirname "$0")/github-token"; fi ;;
 *) exit 1 ;;
 esac
 `;
@@ -474,6 +475,7 @@ async function onBox(config, machine, dispatch, call, payload = {}, timeout) {
 /** DKT-563: the steps of a box take a stop signal. After it, none starts or leaves an ssh process. */
 export function createSshAdapter(settings) {
   const gateway = createGateway({ baseUrl: settings.baseUrl || DOCKET_URL });
+  // gitHost is for tests: it comes only from the runner's own settings, never from a machine.
   const ASKPASS = askpass(settings.gitHost || 'https://github.com');
   const bridgeStates = new Map();
   const launchOf = (machine, dispatch, launchId) => {
