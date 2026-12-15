@@ -20,7 +20,7 @@ useSeededContainer();
 test.use({ viewport: { width: 1440, height: 900 } });
 test.afterAll(() => resetSeededContainer());
 
-const HOST_KEY = 'docket-e2e-host-capability-only-453';
+const HOST_KEY = 'docket-e2e-host-capability-only-435';
 const KEY = 'RCP';
 const EPIC = 'RCP-1';
 const maxRetries = 2;
@@ -139,6 +139,7 @@ test('the Worker panel and the epic Workers line, each state made by its routes'
   const ticket = async (title: string) => {
     const { item } = await call('create_item', {
       project: KEY,
+      epic: EPIC,
       type: 'Task',
       title,
       status: 'planning',
