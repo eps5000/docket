@@ -89,6 +89,8 @@ const WORDS = 'I want to talk about who owns a shared list first.';
 let stored: QuestionEntryItem[] = [];
 let sent: Record<string, unknown>[] = [];
 let refuse: Response | null = null;
+/** The epic's lead works in its Docket chat. */
+let hosted = true;
 const json = (value: unknown, status = 200) =>
   new Response(JSON.stringify(value), {
     status,
@@ -99,6 +101,7 @@ beforeEach(() => {
   stored = [A, B];
   sent = [];
   refuse = null;
+  hosted = true;
   sessionStorage.clear();
   toasts.reset();
   vi.stubGlobal(
@@ -116,7 +119,11 @@ beforeEach(() => {
                 ...q,
                 version: q.version + 1,
                 state: 'discussion',
-                discussion: { started_at: '2026-12-14T10:05:00.000Z', text: body.text ?? null },
+                discussion: {
+                  started_at: '2026-12-14T10:05:00.000Z',
+                  text: body.text ?? null,
+                  chat: hosted,
+                },
                 can: { ...q.can, discuss: false },
               }
             : q,
@@ -188,7 +195,8 @@ describe("Let's discuss in the window", () => {
     );
   });
 
-  it('works without text, and Esc closes only its field', async () => {
+  it('works without text, and Esc closes only its field; with no chat the agent reads it', async () => {
+    hosted = false;
     await open();
     await screen.findByRole('heading', { level: 3, name: A.text });
     press('Let’s discuss');
@@ -200,6 +208,12 @@ describe("Let's discuss in the window", () => {
     press('Start talking');
     await waitFor(() => expect(sent).toHaveLength(1));
     expect(sent[0]).toEqual({ request: { kind: 'question', id: 'q_a' }, expected_version: 1 });
+    // No chat to talk in: the toast doesn't send the owner to one.
+    await waitFor(() =>
+      expect(lastToast()).toBe(
+        'In discussion. The agent sees it the next time it reads the question.',
+      ),
+    );
   });
 
   it('keeps the field and says why when Docket refuses', async () => {

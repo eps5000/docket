@@ -97,7 +97,12 @@ describe("Let's discuss on a question", () => {
     const set = discuss(q, WORDS);
     const entry = set.questions.find((x) => x.id === q)!;
     expect(entry.state).toBe('discussion');
-    expect(entry.discussion).toEqual({ started_at: d.clock.now().toISOString(), text: WORDS });
+    // No chat of the epic's lead in Docket: the owner isn't sent to one.
+    expect(entry.discussion).toEqual({
+      started_at: d.clock.now().toISOString(),
+      text: WORDS,
+      chat: false,
+    });
     // Talking is no answer: nothing to discuss twice, and the answer can still be given.
     expect(entry.can).toMatchObject({ answer: true, discuss: false });
     expect(stored(q)).toMatchObject({ answered_at: null, withdrawn_at: null });
@@ -229,7 +234,7 @@ describe('the agent is told what the owner wrote', () => {
     await expect(item).resolves.toMatchObject({ condition_status: 'changed' });
   });
 
-  it('wakes the epic’s chat when its agent leads in Docket, without the owner’s words', () => {
+  it('wakes the epic’s chat when its agent leads in Docket, without the owner’s words, and says the talk is there', () => {
     start();
     const sql = d.server.runtime.db.sqlite;
     sql
@@ -248,7 +253,8 @@ describe('the agent is told what the owner wrote', () => {
       )
       .run(session_id);
     const q = ask(producer, 'RCP-1', 'Who may change a shared list?');
-    discuss(q, WORDS);
+    const set = discuss(q, WORDS);
+    expect(set.questions.find((x) => x.id === q)?.discussion?.chat).toBe(true);
     const wakes = d.rows<{ event_type: string; reason: string }>(
       "SELECT event_type, reason FROM chat_wakes WHERE chat_id = 'ch_e_RCP-1'",
     );
