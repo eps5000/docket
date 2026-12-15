@@ -2,6 +2,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { Problem } from '@docket/shared';
 import type { Db } from '../db/client.js';
+import { epicChatHosted } from './epic-chat.js';
 import { projectPause } from './project-pause.js';
 import { queueTurn } from './chat-turns.js';
 import { producerWakeProblem } from './needs-you-routing.js';
@@ -82,18 +83,7 @@ function epicFor(w: WriteContext, itemId: string): { id: string; project: string
 function hasHostedLead(w: WriteContext, epicId: string, state: WakeState): boolean {
   const cached = state.hosted.get(epicId);
   if (cached !== undefined) return cached;
-  // DKT-436 claims the epic lead through the chat's registered MCP session.
-  // An Orca lead on an epic chat does not satisfy this join.
-  const hosted = !!w.db.sqlite
-    .prepare(
-      `SELECT 1 FROM chats c
-       JOIN items e ON e.id = c.item_id AND ${ACTIVE_EPIC_SQL}
-       JOIN runs r ON r.item_id = e.id AND r.is_lead = 1
-         AND r.state IN ('open','needs_input','parked') AND r.session_id IS NOT NULL
-       JOIN chat_turns t ON t.chat_id = c.id AND t.mcp_session_id = r.session_id
-       WHERE c.item_id = ? AND c.scope = 'epic' LIMIT 1`,
-    )
-    .get(epicId);
+  const hosted = epicChatHosted(w.db, epicId);
   state.hosted.set(epicId, hosted);
   return hosted;
 }

@@ -13,6 +13,7 @@ import {
   type SavedAnswer,
 } from '@docket/shared';
 import type { ReadContext, ServiceDeps } from '../contracts.js';
+import { epicChatHosted } from '../epic-chat.js';
 import { requireItem } from '../model.js';
 import { planningDocumentLinks } from '../planning-document-links.js';
 import { isNoneAnswer, parseQuestionChoice, parseQuestionForm } from '../question-form.js';
@@ -47,6 +48,8 @@ function entry(
   project: string,
   /** Several questions are on: *Let's discuss* can be offered. */
   on: boolean,
+  /** The epic's lead works in its Docket chat (`epicChatHosted`). */
+  chat: () => boolean,
 ): QuestionEntryItem {
   const sql = r.db.sqlite;
   const form = parseQuestionForm(q.form);
@@ -89,7 +92,9 @@ function entry(
           ? { item_id: null, title: null }
           : { item_id: q.waits_for, title: titleOf(q.waits_for) },
     discussion:
-      q.discussion_at === null ? null : { started_at: q.discussion_at, text: q.discussion_text },
+      q.discussion_at === null
+        ? null
+        : { started_at: q.discussion_at, text: q.discussion_text, chat: chat() },
     agreed: q.agreed ? (JSON.parse(q.agreed) as string[]) : [],
     replaces: q.replaces_id,
     answer: savedAnswer(q),
@@ -146,9 +151,11 @@ export function questionSet(
     r.db,
     rows.map((q) => ({ itemId: q.item_id, questionId: q.id })),
   );
+  let hosted: boolean | undefined;
+  const chat = () => (hosted ??= top.type === 'Epic' && epicChatHosted(r.db, top.id));
   const questions = rows.map((q) => {
     const links = documents.get(q.id);
-    return entry(r, q, links && [...links], top.type === 'Epic', top.project_key, on);
+    return entry(r, q, links && [...links], top.type === 'Epic', top.project_key, on, chat);
   });
   const unsent = sql
     .prepare(

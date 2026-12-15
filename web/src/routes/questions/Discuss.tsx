@@ -65,8 +65,14 @@ export function Discuss({
           ...(words ? { text: words } : {}),
         },
       });
-      showToast('In discussion. The talk is in the epic’s chat.');
-      const itemId = set.questions.find((q) => q.id === request.id)?.item_id;
+      const discussed = set.questions.find((q) => q.id === request.id);
+      // Only a lead in the epic's Docket chat talks there; any other agent reads it.
+      showToast(
+        discussed?.discussion?.chat
+          ? 'In discussion. The talk is in the epic’s chat.'
+          : 'In discussion. The agent sees it the next time it reads the question.',
+      );
+      const itemId = discussed?.item_id;
       void Promise.all(
         [
           queryKeys.family('needsYou'),
