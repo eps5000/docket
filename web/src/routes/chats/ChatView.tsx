@@ -285,6 +285,7 @@ export function ChatThread({ read, readOnly = false }: { read: ChatRead; readOnl
     requestedMessage && /^cm_[A-Za-z0-9]+$/.test(requestedMessage) ? requestedMessage : null;
   const viewRef = useRef<HTMLElement>(null);
   const logRef = useRef<HTMLDivElement>(null);
+  const earlierButtonRef = useRef<HTMLButtonElement>(null);
   const [awayFromLatest, setAwayFromLatest] = useState(false);
   const [width, setWidth] = useChatWidth();
   const [older, setOlder] = useState<Message[]>([]);
@@ -568,6 +569,8 @@ export function ChatThread({ read, readOnly = false }: { read: ChatRead; readOnl
         params: { id: chat.id },
         query: { before },
       });
+      if (page.next_before === null && document.activeElement === earlierButtonRef.current)
+        logRef.current?.focus({ preventScroll: true });
       setOlder((current) => {
         const byId = new Map(current.map((message) => [message.id, message]));
         for (const message of page.messages)
@@ -821,9 +824,11 @@ export function ChatThread({ read, readOnly = false }: { read: ChatRead; readOnl
                     setAwayFromLatest(log.scrollHeight - log.scrollTop - log.clientHeight > 60);
                   }}
                 >
-                  <ThreadPrimitive.LoadEarlier className="btn">
-                    Show earlier messages
-                  </ThreadPrimitive.LoadEarlier>
+                  {before && (
+                    <ThreadPrimitive.LoadEarlier ref={earlierButtonRef} className="btn">
+                      Show earlier messages
+                    </ThreadPrimitive.LoadEarlier>
+                  )}
                   {messages.length === 0 && (
                     <p className="chat-empty">Start a chat with the {role}.</p>
                   )}
