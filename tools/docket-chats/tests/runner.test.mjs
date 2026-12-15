@@ -205,7 +205,7 @@ async function harness(
         }))
       : [
           {
-            name: fallbackOptions.primary || 'fixture',
+            name: fallbackOptions.runnerAgentName || 'fixture',
             ...(fallbackOptions.sign_in && { sign_in: fallbackOptions.sign_in }),
             command: process.execPath,
             args: [fixture],
@@ -384,6 +384,7 @@ test('runner passes a PDF resource only when the ACP agent supports it', async (
 test('runner names a PDF withheld from Codex even when embedded context is advertised', async (t) => {
   const h = await harness(t, 'ok', null, 'full', [], 'full', {
     primary: 'Codex',
+    runnerAgentName: 'Codex',
     agentInfoName: 'codex-acp',
     files: { ca_pdf: Buffer.from('%PDF-1.7') },
     promptCapabilities: { image: true, embeddedContext: true },
@@ -413,6 +414,7 @@ test('runner names a PDF withheld from Codex even when embedded context is adver
 test('runner recognizes a renamed Codex adapter by its ACP identity', async (t) => {
   const h = await harness(t, 'ok', null, 'full', [], 'full', {
     primary: 'My writing agent',
+    runnerAgentName: 'My writing agent',
     agentInfoName: 'codex-acp',
     files: { ca_pdf: Buffer.from('%PDF-1.7') },
     promptCapabilities: { image: true, embeddedContext: true },
