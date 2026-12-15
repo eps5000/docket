@@ -8,6 +8,7 @@
 import { questionSetSchema, type QuestionEntryItem, type QuestionSet } from '@docket/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { In, Services } from '../../src/domain/contracts.js';
+import { projectPause } from '../../src/domain/project-pause.js';
 import { OWNER_ACTOR, type Actor, type WriteContext } from '../../src/domain/write.js';
 import { askForm } from '../helpers.js';
 import { minutes, startDomain, type Domain } from '../us1-helpers.js';
@@ -684,40 +685,86 @@ describe('a decision an answer supersedes stays in force for agents until that a
   });
 });
 
-describe('a rule for every project never replaces a project pause', () => {
+describe('an answer never replaces a project pause', () => {
   beforeEach(() => start());
 
-  const pauseDoc = () =>
+  const pause = (key: string) =>
     (
-      owner((w, s) => s.projects.pause(w, { key: 'DOC', reason: 'Docs wait for the new layout.' }))
+      owner((w, s) => s.projects.pause(w, { key, reason: `${key} waits for the new layout.` }))
         .result as { paused: { decision_id: string } }
     ).paused.decision_id;
+  const NOTE = 'Kept quiet until it is given.';
 
-  it('is refused when asked: only a project rule can replace a pause', () => {
-    const paused = pauseDoc();
-    const err = d.fails(
-      lead,
-      (w, s) =>
-        s.messages.askOwner(w, {
-          id: 'RCP-17',
-          ...askForm('Which amount do recipes show?'),
-          run_id: lead.run_id,
-          reach: 'all',
-          rule: { text: RULE, replaces: paused },
-        } as In<'ask_owner'>),
-      'validation',
-    );
-    expect(err.message).toMatch(/only a rule for that project can replace a pause/);
-    expect(err.details).toMatchObject({ fields: { 'rule.replaces': expect.any(String) } });
+  it('is refused when asked, for every reach: a pause is lifted with Resume', () => {
+    const doc = pause('DOC');
+    const rcp = pause('RCP');
+    const cases = [
+      [doc, 'all'],
+      [rcp, 'project'],
+      [rcp, 'all'],
+    ] as const;
+    for (const [paused, reach] of cases) {
+      const err = d.fails(
+        lead,
+        (w, s) =>
+          s.messages.askOwner(w, {
+            id: 'RCP-17',
+            ...askForm('Which amount do recipes show?'),
+            run_id: lead.run_id,
+            reach,
+            rule: { text: RULE, replaces: paused },
+          } as In<'ask_owner'>),
+        'validation',
+      );
+      expect(err.message).toMatch(/A pause is lifted with Resume, not replaced by a rule\./);
+      expect(err.details).toMatchObject({ fields: { 'rule.replaces': expect.any(String) } });
+    }
   });
 
   it('a question stored that way shows no "It replaces" line, and saving leaves the pause', () => {
-    const paused = pauseDoc();
-    const id = askRule('all');
+    for (const [key, reach] of [
+      ['DOC', 'all'],
+      ['RCP', 'project'],
+      ['RCP', 'all'],
+    ] as const) {
+      const id = askRule(reach);
+      const paused = projectPause(d.server.runtime.db, key)?.decision_id ?? pause(key);
+      d.sql.prepare('UPDATE questions SET rule_replaces = ? WHERE id = ?').run(paused, id);
+      expect(entryOf(id).rule!.replaces).toBeNull();
+      save(id, { option: 'Per serving' });
+      expect(decision(row(id).decision_id!)).toMatchObject({ supersedes_id: null });
+      expect(decision(paused).status).toBe('active');
+      expect(projectPause(d.server.runtime.db, key)?.decision_id).toBe(paused);
+    }
+  });
+
+  it('no pause reason or project_paused error carries a held answer’s text', () => {
+    const id = askRule('project');
+    ask('Which unit for drinks?', { reach: 'epic' });
+    const paused = pause('RCP');
     d.sql.prepare('UPDATE questions SET rule_replaces = ? WHERE id = ?').run(paused, id);
-    expect(entryOf(id).rule!.replaces).toBeNull();
-    save(id, { option: 'Per serving' });
-    expect(decision(row(id).decision_id!)).toMatchObject({ supersedes_id: null });
+    save(id, { option: 'Per serving', note: NOTE });
+    const reader = d.agent('codex');
+    const seen = () => {
+      const err = d.fails(
+        reader,
+        (w, s) => s.runs.claim(w, { id: 'RCP-18', agent_label: 'other' } as In<'claim_lead'>),
+        'project_paused',
+      );
+      expect(err.message).toContain('RCP waits for the new layout.');
+      return [
+        JSON.stringify(err),
+        JSON.stringify(projectPause(d.server.runtime.db, 'RCP')),
+        JSON.stringify(
+          d.services.context.getContext(d.read(reader), { id: 'RCP-17', budget: 'large' }),
+        ),
+      ];
+    };
+    for (const text of seen()) expect(text).not.toContain(NOTE);
+    owner((w, s) => s.questions.sendNow(w, { item_id: 'RCP-17' }));
+    d.services.context.getContext(d.read(lead), { id: 'RCP-17', budget: 'large' });
+    // Given, the answer is an ordinary decision; the pause is still the owner's own.
+    for (const text of seen().slice(0, 2)) expect(text).not.toContain(NOTE);
     expect(decision(paused).status).toBe('active');
   });
 });
