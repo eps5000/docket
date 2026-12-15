@@ -522,12 +522,12 @@ const STALE_QUEUE_REASON = 'Ticket no longer Ready to start';
 const runDispatchSql = (run: string) =>
   `CASE WHEN json_valid(${run}.orchestrator) THEN json_extract(${run}.orchestrator,'$.dispatch_id') END`;
 /**
- * Reconsider older losses after a restart, but wake only for a current unheld ticket.
+ * A lost worker whose ticket is In progress or Review, so the planner won't restart it.
  * DKT-530: a claimed run counts as its dispatch's own before it is bound, and a later
  * dispatch that ended as stale, failed or never got a run hides no loss; neither does
- * the ended lead of one that failed between its claim and its binding.
+ * the ended lead of one that failed between its claim and its binding. DKT-711 reads it too.
  */
-export const NON_READY_LOSS_WAKE_SQL = `WITH tried AS MATERIALIZED (
+export const NON_READY_LOSS_SQL = `WITH tried AS MATERIALIZED (
   SELECT d.rowid AS dispatch_rowid,d.run_id IS NULL AS unbound,d.id,d.item_id,d.project_key,d.state,d.reason,d.end_outcome,
     d.created_at,coalesce(d.run_id,(
       SELECT own.id FROM runs own INDEXED BY runs_item
@@ -558,7 +558,9 @@ WHERE d.was_loss
         other.created_at>d.created_at AND NOT EXISTS (
           SELECT 1 FROM judged f
           WHERE f.run_id=other.id AND f.unbound AND f.state='ended' AND f.end_outcome='failed')))
-  )
+  )`;
+/** Reconsider older losses after a restart, but wake only for a current unheld ticket. */
+export const NON_READY_LOSS_WAKE_SQL = `${NON_READY_LOSS_SQL}
   AND NOT EXISTS (
     SELECT 1 FROM events e INDEXED BY events_item_type_seq
     WHERE e.item_id=d.item_id AND e.type='run.wait_flagged'
@@ -1131,7 +1133,7 @@ export function runDispatcherPass(write: WritePath, config: Config): DispatchPla
 
 type WorkerRow = RouteResult<'workers.list'>['groups'][number]['rows'][number];
 /** Docket starts these tickets no more by itself: what happened, before the act that ends the wait. */
-const STUCK: Record<string, string> = {
+export const STUCK: Record<string, string> = {
   [FAILED_START_WAIT]: 'Three starts failed',
   'Restarted twice; waits for its producer': 'Restarted twice',
   'Producer review: lost worker has no verified workspace': 'The lost worker left no known branch',
