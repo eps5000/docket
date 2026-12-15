@@ -321,10 +321,7 @@ export function ChatThread({ read, readOnly = false }: { read: ChatRead; readOnl
     // DKT-424 orders by created_at DESC, id DESC; the transcript is ascending.
     return [...byId.values()].sort(compareMessages);
   }, [older, read.messages]);
-  const turnWork = useMemo(
-    () => buildTurnWork(messages, chat.role, status?.chat.status ?? chat.status),
-    [messages, chat.role, chat.status, status?.chat.status],
-  );
+  const turnWork = useMemo(() => buildTurnWork(messages, chat.role), [messages, chat.role]);
   const cards = useMemo(() => {
     const byRecord = new Map<string, ChatCard>();
     for (const card of [...extraCards, ...(read.cards ?? [])])

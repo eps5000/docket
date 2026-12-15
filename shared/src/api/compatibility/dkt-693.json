@@ -1,0 +1,5 @@
+{
+  "version": 1,
+  "compatible_reason": "DKT-693 adds optional, read-only turn_state to chat messages. Older servers omit it, and the web view keeps reply text visible when it is missing; older clients ignore it. No request, route or stored data changes.",
+  "sources": ["api/chats.ts"]
+}

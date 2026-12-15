@@ -184,7 +184,10 @@ describe('DKT-424 chat store and owner API', () => {
       const read = await request('GET', path);
       expect(read.status).toBe(200);
       const states = new Map(
-        read.data.messages.map((message) => [message.id, (message as typeof message & { turn_state?: string | null }).turn_state]),
+        read.data.messages.map((message) => [
+          message.id,
+          (message as typeof message & { turn_state?: string | null }).turn_state,
+        ]),
       );
       expect(states.get('cm_dkt693done')).toBe('done');
       expect(states.get('cm_dkt693interrupted')).toBe('interrupted');

@@ -73,6 +73,11 @@ export const chatMessageSchema = z.object({
   turn_first_agent_message_id: optionalText.optional(),
   turn_started_at: optionalText.optional(),
   turn_ended_at: optionalText.optional(),
+  /** Additive metadata on reads; older servers omit it. */
+  turn_state: z
+    .enum(['queued', 'running', 'done', 'failed', 'interrupted', 'waiting'])
+    .nullable()
+    .optional(),
 });
 export const chatCardSchema = z.object({
   kind: z.enum(['decision', 'question', 'planning_form', 'owner_step', 'document', 'item', 'link']),

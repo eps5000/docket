@@ -201,10 +201,10 @@ it.each(['interrupted', 'failed', 'waiting', undefined])(
       { ...base, id: 'tool', kind: 'line', body: 'used tool Docket: get_item' },
       { ...base, id: 'last', kind: 'text', body: 'Second reply part.' },
     ];
-    const work = buildTurnWork(messages, 'producer', 'idle');
+    const work = buildTurnWork(messages, 'producer');
     expect([...work.folded]).toEqual(['tool']);
     expect(work.summaries.get('last')?.lines.map((line) => line.id)).toEqual(['tool']);
-    const toolLast = buildTurnWork(messages.slice(0, 2), 'producer', 'idle');
+    const toolLast = buildTurnWork(messages.slice(0, 2), 'producer');
     expect([...toolLast.folded]).toEqual([]);
     expect(toolLast.summaries.get('tool')?.lines.map((line) => line.id)).toEqual(['tool']);
   },
@@ -241,7 +241,7 @@ it('keeps a previous completed turn folded when a newer abnormal turn has no out
       created_at: '2026-12-14T03:20:00Z',
     },
   ];
-  expect([...buildTurnWork(messages, 'producer', 'interrupted').folded]).toEqual(['progress']);
+  expect([...buildTurnWork(messages, 'producer').folded]).toEqual(['progress']);
 });
 
 it('keeps stopped reply fragments visible after a later turn changes the chat status', () => {
@@ -256,7 +256,14 @@ it('keeps stopped reply fragments visible after a later turn changes the chat st
     { ...base, id: 'first', kind: 'text', body: 'First reply part.' },
     { ...base, id: 'tool', kind: 'line', body: 'used tool Docket: get_item' },
     { ...base, id: 'last', kind: 'text', body: 'Second reply part.' },
-    { ...base, id: 'later', turn_id: 'ct_later', turn_state: 'running', body: 'Starting again.' },
+    {
+      ...base,
+      id: 'later',
+      kind: 'text',
+      turn_id: 'ct_later',
+      turn_state: 'running',
+      body: 'Starting again.',
+    },
   ];
-  expect([...buildTurnWork(messages, 'producer', 'idle').folded]).toEqual(['tool']);
+  expect([...buildTurnWork(messages, 'producer').folded]).toEqual(['tool']);
 });
