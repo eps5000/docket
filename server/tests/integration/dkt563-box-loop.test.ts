@@ -10,6 +10,7 @@ import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { runDispatcherPass } from '../../src/domain/dispatcher.js';
+import { workerLossSql } from '../../src/domain/dispatches.js';
 import { mcpClientScript } from '../../src/domain/mcp-client-script.js';
 import { expectOk, startHarness } from '../contract/harness.js';
 import { OWNER_ACTOR } from '../../src/domain/write.js';
@@ -506,13 +507,16 @@ function expectClosed(w: World) {
   expect(w.record().closed).toBe(true);
   expect(w.saved()).toEqual([]);
 }
-/** DKT-730: the runner's own end is the one kept, and the next start takes over its branch. */
+/**
+ * DKT-730: the runner's own end is the one kept, and the planner reads it as a loss, so the next
+ * start takes over its branch (placed once the box slot is free; dkt413-supervision places one).
+ */
 function expectOwnEnd(w: World, outcome: string, reason: RegExp) {
   expect(w.row()).toMatchObject({ state: 'ended', outcome });
   expect(w.row().end_reason).toMatch(reason);
   expect(w.get("SELECT count(*) AS n FROM dispatches WHERE state='lost'")!.n).toBe(0);
-  const next = w.get("SELECT restarts FROM dispatches WHERE item_id='RCP-2' AND id<>?", w.dispatch);
-  expect(next).toEqual({ restarts: 1 });
+  const loss = `SELECT ${workerLossSql('d', 'r')} AS loss FROM dispatches d JOIN runs r ON r.id = d.run_id WHERE d.id = ?`;
+  expect(w.get(loss, w.dispatch)).toEqual({ loss: 1 });
   expect(w.agents).toHaveLength(1);
 }
 
