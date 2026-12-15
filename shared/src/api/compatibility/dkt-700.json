@@ -1,5 +1,0 @@
-{
-  "version": 1,
-  "compatible_reason": "DKT-700 adds two optional things to the host API. A runner may name up to 20 queued dispatches in the x-docket-runner-skip header of wait, and Docket passes over them; anything in that header that isn't a dispatch ID is ignored, never refused, an older Docket ignores the header and an older runner sends none. The heartbeat's answer for each worker may say paused: true while its project is paused; an older runner ignores it, and without it the runner learns a pause only when its launch finds the run still parked.",
-  "sources": ["api/workers.ts"]
-}
