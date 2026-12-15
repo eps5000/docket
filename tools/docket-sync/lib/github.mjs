@@ -36,6 +36,7 @@ export const GATE_LEAF_NAMES = {
   'server-unit': 'server unit tests',
   'server-integration': 'server integration tests',
   contract: 'API and MCP contract',
+  'contract-no-network': 'Contract suite with no network',
   image: 'docker image',
   'e2e-system': 'e2e protected mode and replacement',
   'perf-browser': 'canonical Work first layout',
@@ -45,6 +46,7 @@ export const requiredJob = (name) =>
   requiredLeafNames.has(name) ||
   /^server integration tests \(\d+\/\d+\)$/.test(name) ||
   /^API and MCP contract \(shard \d+ of \d+\)$/.test(name) ||
+  /^Contract suite with no network \(part \d+ of \d+\)$/.test(name) ||
   /^e2e shard \d+ of \d+$/.test(name);
 // Revisit historical pages when the batch-title mapping rules change or PRs
 // gain facts (3: DKT-366 queue events and changed lines for older PRs).
