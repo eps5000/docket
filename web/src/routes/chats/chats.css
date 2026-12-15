@@ -463,8 +463,14 @@
   color: var(--ink-2);
   font: inherit;
 }
-.tl .chat-composer [data-aui-attachment-root] {
-  margin: 8px 4px 0 0;
+.tl .chat-attachment-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 8px 4px 0;
+}
+.tl .chat-attachment-list:empty {
+  display: none;
 }
 .tl .chat-attachment-errors {
   display: grid;

@@ -51,27 +51,35 @@ export function ChatAttachmentControls({
   return (
     <>
       {errors.length > 0 && (
-        <ul className="chat-attachment-errors" role="alert">
-          {errors.map((error, index) => (
-            <li key={`${index}:${error}`}>
-              {error}
-              <button type="button" aria-label={`Dismiss ${error}`} onClick={() => dismiss(index)}>
-                ×
-              </button>
-            </li>
-          ))}
-        </ul>
+        <div role="alert">
+          <ul className="chat-attachment-errors">
+            {errors.map((error, index) => (
+              <li key={`${index}:${error}`}>
+                {error}
+                <button
+                  type="button"
+                  aria-label={`Dismiss ${error}`}
+                  onClick={() => dismiss(index)}
+                >
+                  ×
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
       )}
-      <ComposerPrimitive.Attachments>
-        {({ attachment }) => (
-          <AttachmentPrimitive.Root className="chat-attachment-chip" key={attachment.id}>
-            <AttachmentPreview attachment={attachment} />
-            <AttachmentPrimitive.Remove aria-label={`Remove ${attachment.name}`}>
-              ×
-            </AttachmentPrimitive.Remove>
-          </AttachmentPrimitive.Root>
-        )}
-      </ComposerPrimitive.Attachments>
+      <div className="chat-attachment-list">
+        <ComposerPrimitive.Attachments>
+          {({ attachment }) => (
+            <AttachmentPrimitive.Root className="chat-attachment-chip" key={attachment.id}>
+              <AttachmentPreview attachment={attachment} />
+              <AttachmentPrimitive.Remove aria-label={`Remove ${attachment.name}`}>
+                ×
+              </AttachmentPrimitive.Remove>
+            </AttachmentPrimitive.Root>
+          )}
+        </ComposerPrimitive.Attachments>
+      </div>
     </>
   );
 }

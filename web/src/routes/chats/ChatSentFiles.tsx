@@ -8,6 +8,13 @@ export type SentFile = {
   kind: 'image' | 'pdf' | 'text';
 };
 
+const sizeOf = (bytes: number) =>
+  bytes < 1024
+    ? `${bytes} bytes`
+    : bytes < 1048576
+      ? `${Math.round(bytes / 1024)} KB`
+      : `${(bytes / 1048576).toFixed(bytes < 10485760 ? 1 : 0)} MB`;
+
 export function ChatSentFiles({ chatId, files }: { chatId: string; files: SentFile[] }) {
   const [view, setView] = useState<SentFile | null>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
@@ -37,7 +44,13 @@ export function ChatSentFiles({ chatId, files }: { chatId: string; files: SentFi
           </button>
         ) : (
           <a className="chat-attachment-chip" key={file.id} href={url(file)} download={file.name}>
-            {file.name}
+            <span className="chat-attachment-file-icon" aria-hidden="true">
+              ▤
+            </span>
+            <span className="chat-attachment-label">
+              <span>{file.name}</span>
+              <small>{sizeOf(file.size)}</small>
+            </span>
           </a>
         ),
       )}
