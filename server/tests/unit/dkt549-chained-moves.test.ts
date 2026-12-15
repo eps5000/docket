@@ -245,7 +245,7 @@ describe('DKT-720 one live home for a review move chain', () => {
     const replacement = newTicket(d);
     const [sourceHr] = declare(d, source, ['Try the whole journey.']);
     submit(d, source);
-    const moved = owner(d, (w, s) =>
+    const moved = owner<{ created: { id: string; kind: string }[] }>(d, (w, s) =>
       s.reviewDecisions.decide(w, {
         id: source.id,
         round: 1,
