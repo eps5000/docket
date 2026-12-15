@@ -1235,6 +1235,15 @@ describe('DKT-563 only a runner that runs boxes gets one', () => {
     expect((await claim(box.id)).reply.lease_token).toBe(held.reply.lease_token);
   });
 
+  it('a held project stays the reason of a queued box dispatch while boxes are off', async () => {
+    noLocal();
+    machine('box', 'box', 0);
+    queue(2);
+    await beat(false);
+    sql().prepare("UPDATE worker_settings SET held=1 WHERE project_key='RCP'").run();
+    expect(await waiting(2)).toBe('Project held');
+  });
+
   it('a dispatch on a box that is off moves to another machine once one is free', async () => {
     noLocal();
     machine('box', 'box', 0);
