@@ -98,6 +98,7 @@ import { unclaimedParentEpics } from './parent-claims.js';
 import { pickUpPlanningRequest } from './epic-planning.js';
 import { ownerActionForWait, personWaitNextStep } from './person-wait.js';
 import { WaitReader } from './wait.js';
+import { waitsForOwner } from './questions/delivery.js';
 import { assertDesignCleared } from './design-review.js';
 import {
   checkProducerClaim,
@@ -579,11 +580,8 @@ export function createRunsService(deps: ServiceDeps): RunsService {
     // The start gate remains in claim() and startRun() for new work.
     if (item.type !== 'Epic' && !(allowDoneClose && item.status === 'done'))
       assertTicketStartAllowed(w.db, item, deps.config, w.now);
-    const asked = w.db.sqlite
-      .prepare(
-        'SELECT 1 FROM questions WHERE run_id = ? AND answered_at IS NULL AND withdrawn_at IS NULL',
-      )
-      .get(run.id);
+    // DKT-650: only a question needed now makes it wait for the owner.
+    const asked = waitsForOwner(w, run.id);
     const since = run.parked_at ?? run.updated_at;
     const ready = parkInfo(w.db, run, w.now).resume_ready;
     w.update('runs', run.id, {
@@ -641,11 +639,8 @@ export function createRunsService(deps: ServiceDeps): RunsService {
   function endCoordinatorPark(w: WriteContext, run: RunRow): void {
     const park = activeCoordinatorPark(run)!;
     const item = requireItem(w.db, run.item_id);
-    const asked = w.db.sqlite
-      .prepare(
-        'SELECT 1 FROM questions WHERE run_id = ? AND answered_at IS NULL AND withdrawn_at IS NULL',
-      )
-      .get(run.id);
+    // DKT-650: only a question needed now makes it wait for the owner.
+    const asked = waitsForOwner(w, run.id);
     const stored = parseJson<Record<string, unknown>>(run.coordinator_park)!;
     const activity = storedActivity(run);
     const ready = parkInfo(w.db, run, w.now).resume_ready;

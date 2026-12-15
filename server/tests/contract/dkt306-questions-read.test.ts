@@ -69,6 +69,8 @@ async function answer(id: string, question_id: string, body: Json) {
     body: JSON.stringify({ question_id, ...body }),
   });
   expect(response.status, await response.clone().text()).toBe(200);
+  // DKT-650: with other questions open, an answer is ready 2 minutes after the last one.
+  minutes(2);
 }
 
 async function answerNone(question_id: string, text: string) {
@@ -79,6 +81,7 @@ async function answerNone(question_id: string, text: string) {
     body: JSON.stringify({ expected_version: 1, none: true, text }),
   });
   expect(response.status, await response.clone().text()).toBe(200);
+  minutes(2);
 }
 
 const given = (id: string) =>

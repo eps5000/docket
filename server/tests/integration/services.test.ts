@@ -298,7 +298,19 @@ describe('the service stubs', () => {
       'recordRelayAttempt',
     ],
     // DKT-306 (DKT-646): wired; its modules are filled by the later tickets.
-    questions: ['ready', 'several', 'set', 'answer', 'undo', 'sendNow', 'putOff', 'discuss'],
+    // DKT-650: anythingDue and sendDue, for Docket's own clock.
+    questions: [
+      'ready',
+      'several',
+      'set',
+      'answer',
+      'undo',
+      'sendNow',
+      'anythingDue',
+      'sendDue',
+      'putOff',
+      'discuss',
+    ],
     // US11 (B10, T100).
     recovery: [
       'report',

@@ -87,6 +87,8 @@ describe('owner read projections', () => {
       VALUES ('qrl_dkt147','qst_dkt147','named-coordinator','pending',0,1,?,?)`,
       )
       .run(now, now);
+    // DKT-650: the page reads the relay the answer names (`relay_id`), as Docket stores it.
+    sql.prepare("UPDATE questions SET relay_id = 'qrl_dkt147' WHERE id = 'qst_dkt147'").run();
     expect((await detail()).latest_question_status).toMatchObject({
       coordinator: 'named-coordinator',
       relay_state: 'pending',

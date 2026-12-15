@@ -759,7 +759,8 @@ export const EVENT_TYPES = [
   // DKT-306. Nothing writes these yet. A changed answer carries `from`, `to` and `given` (an
   // agent already had the old one)
   'question.answer_changed',
-  // The owner pressed *Send these now*
+  // DKT-650: the owner's answers went to the agent together: *Send these now*, or the 2 minutes
+  // after the last one. Written as the owner, one per item
   'question.answers_sent',
   // The ticket a question waits for was set: by *Answer later*, or by the agent that asked
   'question.wait_set',

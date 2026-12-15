@@ -1242,6 +1242,12 @@ export interface QuestionsService {
   undo(w: WriteContext, input: { question_id: string; expected_version: number }): QuestionSet;
   /** `item_id`: the epic, or a ticket without one. */
   sendNow(w: WriteContext, input: { item_id: string }): QuestionSet;
+  /**
+   * DKT-650, Docket's own clock: whether answers are due to go by themselves
+   * (a read), and sending them, as the owner. Returns how many items were told.
+   */
+  anythingDue(r: ReadContext): boolean;
+  sendDue(w: WriteContext): number;
   putOff(
     w: WriteContext,
     input: { question_id: string; expected_version: number; ticket_id: string },
