@@ -299,48 +299,164 @@ describe.each(SWITCHES)('with several questions %s', (_name, env) => {
     expect(only(id).status).toBe('active');
   });
 
-  it('an agent recording the same answer again creates none', () => {
+  it('an agent recording the same answer again creates none, once the answer was given', () => {
     const id = ask('Which amount to relay?', { reach: 'epic' });
     pick(id);
     const decision = only(id);
+    const relay = (by: Actor) =>
+      d.write(by, (w, s) =>
+        s.decisions.publish(w, {
+          project: 'RCP',
+          scope: { kind: 'epic', id: 'RCP-1' },
+          title: 'Amounts per 100 g',
+          decision: 'The owner chose per 100 g.',
+          provenance: 'relayed',
+          relayed_from: `owner's answer to ${id}`,
+        }),
+      );
+    const copy = (by: Actor) =>
+      d.write(by, (w, s) =>
+        s.decisions.publish(w, {
+          project: 'RCP',
+          scope: { kind: 'epic', id: 'RCP-1' },
+          title: 'Copied answer',
+          decision: decision.decision_md,
+        }),
+      );
+    // Before the answer was given, naming its question returns nothing of it: the
+    // agent's own record is written, as for any other relay.
+    const early = relay(d.agent('codex'));
+    expect(early.id).not.toBe(decision.id);
+    expect(JSON.stringify(early)).not.toContain('Per 100 g');
+    expect(copy(d.agent('codex')).id).not.toBe(decision.id);
+
+    receive();
     const before = d.rows('SELECT id FROM decision_records');
-    const relayed = d.write(lead, (w, s) =>
-      s.decisions.publish(w, {
-        project: 'RCP',
-        scope: { kind: 'epic', id: 'RCP-1' },
-        title: 'Amounts per 100 g',
-        decision: 'The owner chose per 100 g.',
-        provenance: 'relayed',
-        relayed_from: `owner's answer to ${id}`,
-      }),
-    );
-    expect(relayed.id).toBe(decision.id);
-    const copied = d.write(lead, (w, s) =>
-      s.decisions.publish(w, {
-        project: 'RCP',
-        scope: { kind: 'epic', id: 'RCP-1' },
-        title: 'Copied answer',
-        decision: decision.decision_md,
-      }),
-    );
-    expect(copied.id).toBe(decision.id);
+    expect(relay(lead).id).toBe(decision.id);
+    expect(copy(d.agent('codex')).id).toBe(decision.id);
     expect(d.rows('SELECT id FROM decision_records')).toEqual(before);
   });
 
-  it('settles the same question asked again, and no other question that shares its words', () => {
-    const id = ask('Should salt show in grams?', { reach: 'ticket' });
+  it('an agent that may not read the answer sees its decision only once the answer was given', () => {
+    const id = ask('Which amount for the other agent?', { reach: 'ticket' });
+    pick(id, 'Round to one gram.');
+    const decision = only(id);
+    const reader = d.agent('codex');
+    const seen = () => {
+      const context = d.services.context.getContext(d.read(reader), {
+        id: 'RCP-17',
+        budget: 'large',
+      }) as unknown as { decisions: DecisionRecord[] };
+      const item = d.services.items.get(d.read(reader), { id: 'RCP-17', view: 'standard' });
+      const list = d.services.decisions.list(d.read(reader), {
+        project: 'RCP',
+        in_scope_of: 'RCP-17',
+        include_inactive: true,
+        limit: 50,
+      });
+      return [context.decisions, item.item.decisions ?? [], list.items].map((x) =>
+        x.some((r) => r.id === decision.id),
+      );
+    };
+    expect(seen()).toEqual([false, false, false]);
+    // Naming it changes nothing and gives nothing back.
+    for (const write of [
+      (w: WriteContext, s: Services) =>
+        s.decisions.withdraw(w, { decision_id: decision.id, reason: 'Mine now.' }),
+      (w: WriteContext, s: Services) =>
+        s.decisions.setBuild(w, {
+          decision_id: decision.id,
+          building_ticket_id: null,
+          expected_version: 99,
+        }),
+      (w: WriteContext, s: Services) =>
+        s.decisions.publish(w, {
+          project: 'RCP',
+          scope: { kind: 'item', id: 'RCP-17' },
+          title: 'Instead',
+          decision: 'Something else.',
+          supersedes: decision.id,
+        }),
+    ]) {
+      const err = d.fails(reader, write as never, 'not_found');
+      expect(JSON.stringify(err)).not.toContain('Round to one gram');
+    }
+
+    receive();
+    // Given to its own agent, it is an ordinary owner decision for every agent in its scope.
+    expect(seen()).toEqual([true, true, true]);
+    d.fails(
+      reader,
+      (w, s) => s.decisions.withdraw(w, { decision_id: decision.id, reason: 'Mine now.' }),
+      'forbidden',
+    );
+  });
+
+  it('the decision of a moot or withdrawn answer never reaches an agent', () => {
+    d.write(OWNER_ACTOR, (w, s) =>
+      s.projects.setDefaultSatisfiedWhen(w, { key: 'RCP', coordinators: ['orca-coordinator'] }),
+    );
+    const moot = ask('Which amount turned out moot?', { reach: 'project', rule: RULE });
+    pick(moot);
+    const withdrawn = ask('Which amount was withdrawn?', { reach: 'project', rule: RULE });
+    pick(withdrawn);
+    d.write(lead, (w, s) =>
+      s.runs.release(w, { id: 'RCP-17', run_id: lead.run_id!, reason: 'Handoff.' } as never),
+    );
+    d.write(d.agent('claude', { label: 'orca-coordinator' }), (w, s) =>
+      s.messages.withdraw(w, {
+        question_id: moot,
+        reason: 'The dependent task is done.',
+        coordinator: 'orca-coordinator',
+      }),
+    );
+    owner((w, s) => s.messages.withdraw(w, { question_id: withdrawn, reason: 'Not needed.' }));
+    // A new lead reads the item: neither answer is given, nor shown as a decision.
+    const next = d.agent('codex');
+    const { run_id } = d.write(next, (w, s) =>
+      s.runs.claim(w, { id: 'RCP-17', agent_label: 'dkt570-w2' } as In<'claim_lead'>),
+    );
+    const reader = { ...next, run_id };
+    for (let n = 0; n < 2; n++) {
+      const context = renderContext(
+        d.services.context.getContext(d.read(reader), {
+          id: 'RCP-17',
+          budget: 'large',
+        }) as unknown as ContextBundle,
+      );
+      const list = d.services.decisions.list(d.read(reader), {
+        project: 'RCP',
+        include_inactive: true,
+        limit: 50,
+      });
+      for (const q of [moot, withdrawn]) {
+        expect(context).not.toContain(only(q).id);
+        expect(list.items.map((x) => x.id)).not.toContain(only(q).id);
+      }
+    }
+  });
+
+  it('"already decided" leaves out answers on the same epic, and settles the same words elsewhere', () => {
+    const words = 'Should salt show in grams?';
+    const id = ask(words, { reach: 'project', rule: RULE });
     pick(id);
     receive();
-    const again = d.write(lead, (w, s) =>
+    // DKT-666: a follow-up in the same words on the same epic reaches the owner.
+    expect(ask(words, { reach: 'project', rule: RULE })).toMatch(/^q_/);
+    // On another epic the owner's decision already answers it.
+    const other = d.row<{ id: string }>(
+      `SELECT id FROM items WHERE project_key = 'RCP' AND type != 'Epic' AND epic_id IS NOT NULL
+       AND epic_id != 'RCP-1' AND status NOT IN ('done', 'canceled') ORDER BY id LIMIT 1`,
+    ).id;
+    const elsewhere = d.write(d.agent('codex'), (w, s) =>
       s.messages.askOwner(w, {
-        id: 'RCP-17',
-        ...askForm('Should  salt show in grams?'),
-        reach: 'ticket',
-        run_id: lead.run_id!,
+        id: other,
+        ...askForm(words),
+        reach: 'project',
+        rule: RULE,
       } as In<'ask_owner'>),
     ) as { settled?: { matches: { id: string }[] } };
-    expect(again.settled?.matches.map((m) => m.id)).toEqual([only(id).id]);
-    expect(ask('Should sugar show in grams?', { reach: 'ticket' })).toMatch(/^q_/);
+    expect(elsewhere.settled?.matches.map((m) => m.id)).toContain(only(id).id);
   });
 
   it('never appears in Needs you', () => {
