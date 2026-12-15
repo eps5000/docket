@@ -153,24 +153,43 @@ function readableChat(
   const total = r.db.sqlite
     .prepare('SELECT SUM(cost_usd) AS cost_usd FROM chat_turns WHERE chat_id = ?')
     .get(id) as { cost_usd: number | null };
+  const latest = r.db.sqlite
+    .prepare(
+      'SELECT id, state, wait_reason, outcome, retry_count FROM chat_turns WHERE chat_id = ? ORDER BY rowid DESC LIMIT 1',
+    )
+    .get(id) as
+    | {
+        id: string;
+        state: string;
+        wait_reason: string | null;
+        outcome: string | null;
+        retry_count: number;
+      }
+    | undefined;
+  const retryTurnId =
+    latest &&
+    latest.retry_count < 1 &&
+    (latest.state === 'interrupted' ||
+      (latest.state === 'failed' && latest.outcome === 'signed_out'))
+      ? latest.id
+      : null;
   if (current.status === 'failed') {
-    const failed = r.db.sqlite
-      .prepare(
-        "SELECT id, wait_reason, outcome, retry_count FROM chat_turns WHERE chat_id = ? AND state = 'failed' ORDER BY rowid DESC LIMIT 1",
-      )
-      .get(id) as
-      | { id: string; wait_reason: string | null; outcome: string | null; retry_count: number }
-      | undefined;
     return {
       ...current,
       role,
-      wait_reason: failed?.wait_reason ?? null,
-      retry_turn_id: failed?.outcome === 'signed_out' && !failed.retry_count ? failed.id : null,
+      wait_reason: latest?.state === 'failed' ? latest.wait_reason : null,
+      retry_turn_id: retryTurnId,
       cost_usd: total.cost_usd,
     };
   }
   if (current.status !== 'waiting')
-    return { ...current, role, wait_reason: null, retry_turn_id: null, cost_usd: total.cost_usd };
+    return {
+      ...current,
+      role,
+      wait_reason: null,
+      retry_turn_id: retryTurnId,
+      cost_usd: total.cost_usd,
+    };
   const waiting = r.db.sqlite
     .prepare(
       "SELECT wait_reason FROM chat_turns WHERE chat_id = ? AND state = 'waiting' ORDER BY rowid DESC LIMIT 1",
@@ -671,7 +690,14 @@ export const chatsService = {
         "SELECT state FROM chat_turns WHERE chat_id = ? AND state IN ('queued','running','waiting') ORDER BY CASE state WHEN 'queued' THEN 0 WHEN 'running' THEN 1 ELSE 2 END LIMIT 1",
       )
       .get(id) as { state: string } | undefined;
-    w.update('chats', id, { status: remaining?.state ?? 'idle' });
+    const settled = remaining
+      ? null
+      : (w.db.sqlite
+          .prepare(
+            "SELECT state FROM chat_turns WHERE chat_id = ? AND state IN ('done','failed','interrupted') ORDER BY rowid DESC LIMIT 1",
+          )
+          .get(id) as { state: string } | undefined);
+    w.update('chats', id, { status: remaining?.state ?? settled?.state ?? 'idle' });
     const afterTurn =
       triggers.length === 0 ? null : (w.require('chat_turns', turn.id) as unknown as ChatTurn);
     changed(
