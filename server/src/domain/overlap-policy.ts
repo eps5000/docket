@@ -168,7 +168,11 @@ export function classifyPair(
   const reasons = new Set<OverlapReason>();
   for (const [x, y] of pairs)
     reasons.add(
-      documentPair(x, y) ? 'file_only' : x.base === y.base ? changePair(x, y) : 'bare_part',
+      documentPair(x, y) || (x.kind === 'file' && y.kind === 'file')
+        ? 'file_only'
+        : x.base === y.base
+          ? changePair(x, y)
+          : 'bare_part',
     );
   const blocking = SEQUENCE_ORDER.find((r) => reasons.has(r));
   if (blocking) return done('sequence', blocking);
