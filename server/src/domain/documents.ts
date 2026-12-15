@@ -361,7 +361,7 @@ export function createDocumentsService(deps: ServiceDeps): DocumentsService {
       });
     },
 
-    async stage(_r, file) {
+    async stage(_r, file, limit) {
       const dir = join(docsDir(), '.staging');
       mkdirSync(dir, { recursive: true });
       const path = join(dir, `${randomUUID()}.part`);
@@ -374,7 +374,10 @@ export function createDocumentsService(deps: ServiceDeps): DocumentsService {
           const { value, done } = await reader.read();
           if (done) break;
           size += value.byteLength;
-          if (size > AGENT_UPLOAD_MAX_BYTES) throw tooLarge(file.name || 'The file');
+          if (size > (limit?.maxBytes ?? AGENT_UPLOAD_MAX_BYTES))
+            throw limit?.tooLargeMessage
+              ? new ToolError('validation', limit.tooLargeMessage(file.name || 'The file', size))
+              : tooLarge(file.name || 'The file');
           hash.update(value);
           if (!out.write(value)) await once(out, 'drain');
         }
