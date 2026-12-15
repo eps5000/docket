@@ -8,7 +8,14 @@ import { Link } from 'react-router';
 import { apiClient } from '../../../app/queryClient';
 import { queryKeys } from '../../../lib/api';
 import { runOwnerMutation, showErrorToast } from '../../../lib/undo';
-import { groupSummary, isOpen, money, shownRows, viewOf } from '../../agents/workersModel';
+import {
+  groupSummary,
+  isOpen,
+  money,
+  shownRows,
+  viewOf,
+  type ShownRow,
+} from '../../agents/workersModel';
 import { useProjectWorkers } from '../WorkerPanel';
 
 type Hold = { held: boolean; version: number };
@@ -27,15 +34,18 @@ export function EpicWorkers({ epicId, project }: { epicId: string; project: stri
   // A project that Orca starts shows the line only while the epic has workers of Docket's.
   if (!data.docket_projects?.includes(project) && !rows.length) return null;
   const producer = group.rows.find((row) => row.role === 'producer' && !row.dispatch_id);
-  const said = groupSummary({ group, producer, rows, open: rows.filter(isOpen).length });
-  const waiting = viewOf(data).waiting.filter((wait) => wait.epic === epicId).length;
-  // Workers starting again and tickets waiting are one count of waiting to start.
-  const queued = rows.filter((row) => row.state === 'queued').length;
-  const summary = !waiting
-    ? said
-    : queued
-      ? said.replace(`${queued} waiting to start`, `${queued + waiting} waiting to start`)
-      : `${said} · ${waiting} waiting to start`;
+  // A ticket waiting to start counts as one of its workers, waiting to start (queued), with
+  // those starting again: the parts add up to the head.
+  const waits = viewOf(data)
+    .waiting.filter((wait) => wait.epic === epicId)
+    .map(() => ({ state: 'queued' }) as ShownRow);
+  const counted = [...rows.filter(isOpen), ...waits, ...rows.filter((row) => !isOpen(row))];
+  const summary = groupSummary({
+    group,
+    producer,
+    rows: counted,
+    open: counted.filter(isOpen).length,
+  });
   const held = choice?.version === group.hold_version ? choice.held : group.held;
   const change = async (next: boolean) => {
     if (saving) return;

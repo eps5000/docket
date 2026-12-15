@@ -1312,10 +1312,10 @@ export function readWorkers(db: Db, config: Config, now: string, project?: strin
           WHERE e.item_id = d.item_id AND e.type = 'worker.updated'
             AND json_extract(e.data, '$.wake_reason') = 'worker_stalled'
             AND json_extract(e.data, '$.dispatch.id') = d.id ORDER BY e.seq DESC LIMIT 1) END AS producer_told_at,
-        CASE WHEN d.restarts > 0 THEN 'docket' WHEN d.requested_by = 'producer' THEN 'producer'
-          WHEN EXISTS (SELECT 1 FROM events e WHERE e.item_id = d.item_id AND e.type = 'worker.updated'
+        CASE WHEN EXISTS (SELECT 1 FROM events e WHERE e.item_id = d.item_id AND e.type = 'worker.updated'
             AND e.at = d.created_at AND e.actor_kind = 'owner'
             AND json_extract(e.data, '$.dispatch.id') = d.id) THEN 'owner'
+          WHEN d.requested_by = 'producer' AND d.restarts = 0 THEN 'producer'
           ELSE 'docket' END AS started_by,
         o.created_at AS owner_at, o.dispatch_id AS owner_dispatch, o.state AS owner_state, m.id AS message_id, o.id AS owner_id,
         m.\`from\` AS message_from, m.state AS message_state, m.created_at AS message_at,
