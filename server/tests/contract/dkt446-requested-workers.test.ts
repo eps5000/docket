@@ -286,6 +286,7 @@ describe('DKT-446 producer requested workers', () => {
       await h!.call('start_run', { id: 'RCP-1', parent_run_id: parent, dispatch: 'verifier' }),
     );
     const now = h!.server.clock.now().toISOString();
+    db.sqlite.prepare("INSERT INTO chat_runners VALUES ('r','1','[]',?,?,?)").run(now, now, now);
     expect(readWorkers(db, h!.server.runtime.config, now, 'RCP').waiting).toContainEqual(
       expect.objectContaining({ item_id: 'RCP-1', reason: 'Queued for This PC' }),
     );
@@ -293,17 +294,14 @@ describe('DKT-446 producer requested workers', () => {
 
   it('groups an epic worker under its epic, takes a slot and applies the hold', async () => {
     const { db, parent } = await setup();
-    const first = expectOk(
-      await h!.call('start_run', {
-        id: 'RCP-1',
-        parent_run_id: parent,
-        dispatch: 'verifier',
-      }),
-    ).structured.run_id as string;
+    expectOk(
+      await h!.call('start_run', { id: 'RCP-1', parent_run_id: parent, dispatch: 'verifier' }),
+    );
     const now = h!.server.clock.now().toISOString();
     const view = readWorkers(db, h!.server.runtime.config, now, 'RCP');
     expect(view.groups.find((g) => g.epic_id === 'RCP-1')?.rows).toContainEqual(
-      expect.objectContaining({ role: 'verifier', run_id: first }),
+      // DKT-531: its run counts once its session was opened.
+      expect.objectContaining({ role: 'verifier', run_id: null }),
     );
     const refused = async (role: string) => {
       const out = await h!.call('start_run', {
