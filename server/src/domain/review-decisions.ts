@@ -545,6 +545,11 @@ export function createReviewDecisionsService(deps: ServiceDeps): ReviewDecisions
 
       for (const h of ready) {
         const v = byId.get(h.id)!;
+        if (v.kind === 'defer' && h.must_pass_before_release)
+          throw new ToolError(
+            'validation',
+            `${h.id} is marked Must pass before release and cannot move to later work.`,
+          );
         if (v.kind === 'defer' && h.kind === 'release_accept')
           throw new ToolError(
             'validation',
@@ -1057,6 +1062,12 @@ export function createReviewDecisionsService(deps: ServiceDeps): ReviewDecisions
           .get(oldHomeId, h.id);
         if (declaredCopy || createdCopy) {
           const old = w.get('hr_items', oldHrId) as HrRow | undefined;
+          if (old?.must_pass_before_release) {
+            throw new ToolError(
+              'conflict',
+              `Remove the Must pass mark on ${old.id} on ${oldHomeId} first, then choose a new home for ${h.id}.`,
+            );
+          }
           const inOpenPacket =
             old &&
             w.db.sqlite

@@ -283,6 +283,8 @@ export const humanReviewItemSchema = z.object({
     })
     .nullable(),
   follow_up_item_id: z.string().nullable(),
+  must_pass_before_release: z.boolean().optional(),
+  must_pass_reason: z.string().nullable().optional(),
   move_proposal: z
     .object({ reason: z.string(), destination_item_id: z.string(), proposed_by: z.string() })
     .optional(),

@@ -875,6 +875,11 @@ export const hr_items = sqliteTable(
     move_proposal: text('move_proposal', { mode: 'json' }),
     /** DKT-60 FR-108: `release_accept` for a Release's accept item; null for every other item. */
     kind: text('kind', { enum: HR_ITEM_KINDS }),
+    /** DKT-549: a plan-level owner review that cannot move to later work or an agent check. */
+    must_pass_before_release: integer('must_pass_before_release', { mode: 'boolean' })
+      .notNull()
+      .default(false),
+    must_pass_reason: text('must_pass_reason'),
     version: version(),
     ...timestamps,
   },
@@ -883,6 +888,11 @@ export const hr_items = sqliteTable(
     check('hr_items_text', lenBetween('text', 1, STEP_TEXT_MAX)),
     check('hr_items_state', oneOf('state', HUMAN_REVIEW_STATES)),
     check('hr_items_kind', nullOrOneOf('kind', HR_ITEM_KINDS)),
+    check(
+      'hr_items_must_pass_reason',
+      sql.raw(`("must_pass_before_release" = 0 AND "must_pass_reason" IS NULL) OR
+        ("must_pass_before_release" = 1 AND length(trim("must_pass_reason")) BETWEEN 1 AND 500)`),
+    ),
     // One accept item per Release.
     uniqueIndex('hr_items_one_release_accept')
       .on(t.item_id)
