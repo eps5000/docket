@@ -36,7 +36,10 @@
  *    notes left out entirely get a `…truncated; workflow notes …` line;
  * 6. Markdown planning documents on the item and its epic, newest version
  *    of each: text until the budget runs out, then names and versions;
- * 7. the latest decided review round: its verdicts and notes.
+ * 7. the latest decided review round: its verdicts and notes;
+ * 8. on an epic, the decisions the owner's answers wrote on its tickets
+ *    (DKT-570): listed with the decisions, but placed last, so they never
+ *    crowd out a section above.
  *
  * **Budgets:** `small` 1,000, `medium` 3,000, `large` 8,000 tokens, counted
  * as characters ÷ 4 on the compact text (`renderContext`, the exact text
@@ -65,7 +68,7 @@ import type { ContextService, ReadContext, ServiceDeps } from './contracts.js';
 import { currentTarget, effectiveNotes } from './agent-files.js';
 import { targetName } from './agent-proposals.js';
 import { proposalActionText, proposalTarget } from './needs-you-routing.js';
-import { inScopeOf, labelsOf } from './decisions.js';
+import { inScopeOf, labelsOf, ticketAnswerOf } from './decisions.js';
 import { applicableGrants, rejectedGrants } from './owner-grants.js';
 import { BlockIndex, activeLead, coordinatorParkOf, currentSteps, requireItem } from './model.js';
 import { contextResolutions } from './problems.js';
@@ -388,7 +391,7 @@ function gather(r: ReadContext, deps: ServiceDeps, id: string): Full {
       })(),
       unread_owner_notes: notes.n,
     },
-    decisions: inScopeOf(db, { ...row, labels }),
+    decisions: inScopeOf(db, { ...row, labels }, { forAgent: r.actor.kind !== 'owner' }),
     grants: applicableGrants(r, id),
     grant_rejections: rejectedGrants(r, id),
     epic: epicRow ? { id: epicRow.id, title: epicRow.title, outcome_md: epicRow.outcome_md } : null,
@@ -620,6 +623,11 @@ export function assemble(
   // cleared blockers and dependents are section 4's to cut.
   const unresolved = full.blockers.filter((x) => !x.cleared);
   const cleared = full.blockers.filter((x) => x.cleared);
+  // DKT-570: an epic also shows the answers its tickets' decisions hold. They apply to those
+  // tickets only, so they come last and never crowd out a section above them.
+  const ticketAnswers =
+    full.item.type === 'Epic' ? full.decisions.filter((d) => ticketAnswerOf(id, d)) : [];
+  const decisions = full.decisions.filter((d) => !ticketAnswers.includes(d));
   const b: Bundle = {
     workflow_state: full.workflow_state,
     item: full.item,
@@ -666,11 +674,14 @@ export function assemble(
 
   // Markers for the sections not placed yet, as if each were left out entirely.
   const pending = new Map<string, string>();
-  if (full.decisions.length > 0)
+  if (decisions.length > 0)
     pending.set(
       'decisions',
-      `${plural(full.decisions.length, 'decision')} in scope; read them with list_decisions in_scope_of ${id}`,
+      `${plural(decisions.length, 'decision')} in scope; read them with list_decisions in_scope_of ${id}`,
     );
+  const ticketAnswersLeft = (shown: number) =>
+    `${shown > 0 ? `${shown} of ` : ''}${plural(ticketAnswers.length, 'decision')} from answers on its tickets${shown > 0 ? ' shown' : ''}; read them with list_decisions in_scope_of ${id}`;
+  if (ticketAnswers.length > 0) pending.set('ticket_answers', ticketAnswersLeft(0));
   if (full.grants.length > 0)
     pending.set(
       'grants',
@@ -788,12 +799,12 @@ export function assemble(
 
   // 2. Decisions, owner first: whole records while they fit, then one cut, then a count.
   if (room) pending.delete('decisions');
-  for (let i = 0; room && i < full.decisions.length; i++) {
-    const d = full.decisions[i]!;
+  for (let i = 0; room && i < decisions.length; i++) {
+    const d = decisions[i]!;
     b.decisions.push(d);
-    const rest = full.decisions.length - i - 1;
+    const rest = decisions.length - i - 1;
     const restMarker = (shown: number, cutId?: string) =>
-      `${shown} of ${plural(full.decisions.length, 'decision')} shown${cutId ? ` (${cutId} cut)` : ''}; read them with list_decisions in_scope_of ${id}`;
+      `${shown} of ${plural(decisions.length, 'decision')} shown${cutId ? ` (${cutId} cut)` : ''}; read them with list_decisions in_scope_of ${id}`;
     if (fits(rest > 0 ? [restMarker(i + 1)] : [])) continue;
     b.decisions.pop();
     const marker = restMarker(i + 1, d.id);
@@ -1060,6 +1071,20 @@ export function assemble(
       } else {
         done('review', left(review.items.length - i));
       }
+      break;
+    }
+  }
+
+  // 8. The decisions the owner's answers wrote on the epic's tickets (DKT-570): whole while
+  // they fit, after everything else.
+  if (room && ticketAnswers.length > 0) {
+    pending.delete('ticket_answers');
+    for (let i = 0; i < ticketAnswers.length; i++) {
+      b.decisions.push(ticketAnswers[i]!);
+      const rest = ticketAnswers.length - i - 1;
+      if (fits(rest > 0 ? [ticketAnswersLeft(i + 1)] : [])) continue;
+      b.decisions.pop();
+      done('ticket_answers', ticketAnswersLeft(i));
       break;
     }
   }

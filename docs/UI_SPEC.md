@@ -827,9 +827,11 @@ Used on the epic Map tab, label pages and Work → Map.
 #### 6.3.5 Decisions
 Decision records (BUILD_SPEC §5.14) appear where they apply:
 - **ticket Details:** the decisions made for it: this item's, its epic's and its labels' (decision 38);
-- **epic Details:** the epic's own and its labels' (decision 38);
+- **epic Details:** the epic's own and its labels', then the decisions the owner's answers wrote on its tickets (decision 38; DKT-570);
 - **label page:** the label's own records;
-- **the project Decisions page** (§6.3.7): project-wide records. Settings → Projects links to it.
+- **the project Decisions page** (§6.3.7): project-wide records, and the decisions for every project. Settings → Projects links to it.
+
+**Decisions from answers (DKT-570; BUILD_SPEC §5.80).** An owner answer is kept as an owner decision where its reach says. Its text reads "Question: …", "Rule: …" (when there is one) and "Answer: …". On an epic, a group "On its tickets" (heading level 4, accessible name "Decisions on its tickets") follows the epic's own records, with one group per ticket, headed by the ticket key as a link to its Details; the scope chip names the ticket. A decision for every project is listed only on the project Decisions page: a ticket or epic shows one more line under the project line, "2 decisions for every project also apply · View" ("1 decision for every project also applies"), whose *View* (accessible name "View the decisions for every project") opens the *Every project* section there. None of them appears in Needs you.
 
 **Decision 38 (B44): project records aren't listed on tickets or epics.** Instead, under the listed records, one line: "3 project decisions also apply · View" ("1 project decision also applies"), counting the active project records, shown only when there is at least one; *View* (an underlined link, accessible name "View RCP project decisions") opens the project Decisions page. On a ticket the section is hidden only when nothing is listed and no project record applies. The header counts and *Show withdrawn and superseded* cover what's listed.
 
@@ -861,6 +863,7 @@ Project-wide decisions, managed in one place.
 - **Breadcrumb:** project name › Decisions. **h1** "Project decisions · <project name>" with the "?" to "Decision records", and one line: "Decisions that apply to every item in RCP. Agents get them with every item's context; tickets show only their own, their epic's and their labels', with one line pointing here."
 - **Filter:** a `SegmentedControl` labelled "Show decisions", *All* and *Needs your review (n)*: agents' active, unconfirmed records. It is in the URL (`?filter=review`).
 - **The Decisions section** (§6.3.5), always open here (it is the page's content, so a collapse saved on a ticket doesn't apply and its header isn't a toggle), with every project-scope record: *Confirm* on agent records, *Supersede*, *Withdraw…*, *Building ticket*, *+ Record a decision* (scope Project, shown as text), *Show retired, withdrawn and superseded*; each action toasts with Undo. Empty under the page-local *Needs your review* filter: "Nothing to review. Agents' project-wide decisions wait here until you confirm, supersede or withdraw them."
+- **Every project (DKT-570):** under the Decisions section, a section of its own titled "Every project" (anchor `#every-project`), with the decisions for every project, whichever project they were answered in. The same row actions, except *Prepare grant*; *+ Record a decision* records one for every project. Hidden under *Needs your review*. Empty: "No decisions for every project. Your answers to questions that reach every project are kept here." Every project's page shows the same list.
 - **`?decision=<id>`** (a kept review note's link or direct link): once loaded, the record scrolls into view, gets focus and a focus ring. A withdrawn or superseded record opens with *Show withdrawn and superseded* on, so the link still lands.
 - **Opens from:** the "also apply" line, the project switcher's *Project decisions*, Settings → Projects ("n decisions") and Help.
 - An unknown key shows "There's no project XYZ." with a link to Settings. Fits 1024 px; axe-clean in both themes.
