@@ -1707,6 +1707,29 @@ describe('the owner and Docket, for a worker on a box', () => {
     expect(w.record()).toMatchObject({ want: 'park', by: 'owner' });
   });
 
+  it('a stop that comes in the answer that ends a pause comes first: no start begins', async () => {
+    const w = await begun();
+    await parked(w);
+    w.message('Rebase first');
+    w.edit.heartbeat = (answer) => {
+      if (JSON.stringify(answer).includes('"wake"')) {
+        delete w.edit.heartbeat;
+        w.pause();
+      }
+      return answer;
+    };
+    await w.pass(5);
+    expect([w.count('create'), w.agents.length]).toEqual([2, 2]);
+    const from = w.names().length;
+    w.pause(false);
+    w.ownerStops();
+    await w.pass(12, LIVE);
+    // Begun and cut short, it would take a slot: "starting", then "parked" again.
+    expect(w.names().slice(from)).not.toContain('state:starting');
+    expect([w.count('create'), w.agents.length]).toEqual([2, 2]);
+    expect(w.record()).toMatchObject({ want: 'park', by: 'owner' });
+  });
+
   it("a stop that comes with the answer to the box's own heartbeat parks it too", async () => {
     const w = await begun();
     const stop = [{ action: 'stop', dispatch_id: w.dispatch, reason: 'Stopped by the owner' }];
