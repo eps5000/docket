@@ -85,8 +85,9 @@ jobs:
       - name: Chat runner fake ACP and POSIX launcher tests
         run: node --test tools/docket-chats/tests/*.test.mjs
 
+      # DKT-451's test took the suite to 219 s on a devbox (155 s before): room to grow.
       - name: SSH worker gateway with disposable sshd
-        run: timeout 300s node --test tools/docket-chats/tests/workers-ssh.integration.mjs
+        run: timeout 420s node --test tools/docket-chats/tests/workers-ssh.integration.mjs
 
       - name: Lint
         run: |
