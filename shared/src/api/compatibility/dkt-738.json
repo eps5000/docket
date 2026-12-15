@@ -1,0 +1,5 @@
+{
+  "version": 1,
+  "compatible_reason": "DKT-738 adds the owner route POST /api/items/:id/workers (the owner's Start, with an optional over_cap after a confirm). A start the caps alone hold is refused as a conflict with details.over_cap, which older tabs show as a plain message. A Start of a run the owner's stop parked queues an ordinary implementer dispatch that already carries its run_id; an older runner already skips claim_lead for such a dispatch and sends that run_id at /session, where Docket binds the run to the worker's new session. Existing requests and fields keep their meaning.",
+  "sources": ["api/workers.ts"]
+}

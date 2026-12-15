@@ -3,9 +3,11 @@
  * pass. Each row of docs/decisions/DKT-738.md. Docket's timer runs no pass here (DKT-725).
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { readContext } from '../../src/domain/contracts.js';
 import { dispatchesService } from '../../src/domain/dispatches.js';
 import { readWorkers, runDispatcherPass } from '../../src/domain/dispatcher.js';
 import { ownerStopped } from '../../src/domain/owner-stop.js';
+import { resumeIfParked } from '../../src/mcp/register.js';
 import {
   OWNER_ACTOR,
   SYSTEM_ACTOR,
@@ -57,7 +59,9 @@ async function owner(path: string, body: object = {}, key = true) {
     headers: { 'content-type': 'application/json', ...(await csrf()) },
     body: JSON.stringify(key ? { idempotency_key: `owner-${++n}`, ...body } : body),
   });
-  return { status: response.status, body: (await response.json()) as Record<string, any> };
+  const json = (await response.json()) as Record<string, any>;
+  // A refusal's message and details, or the answer.
+  return { status: response.status, body: (json.error ?? json) as Record<string, any> };
 }
 const start = (body: object = {}, id = 'RCP-2') => owner(`/api/items/${id}/workers`, body);
 const stop = (id: string) => owner(`/api/dispatches/${id}/stop`);
@@ -130,7 +134,10 @@ function lost(restarts: number) {
 /** The runner claims RCP-2's queued worker; its agent claims the ticket and works. */
 function working(id = queued()[0]!.id as string) {
   const { lease_token: token } = system((w) =>
-    dispatchesService.claim(w, id, 'runner', `claim-${id}`, KEY, { bindsRuns: true }),
+    dispatchesService.claim(w, id, 'runner', `claim-${id}`, KEY, {
+      bindsRuns: true,
+      runsBoxes: true,
+    }),
   ) as { lease_token: string };
   const { run_id } = as(agent('mcp-worker'), (w) =>
     s.runtime.services.runs.claim(w, {
@@ -336,7 +343,10 @@ describe('DKT-738 Start after the owner stopped a worker', () => {
     expect(row(first).stopped_by_owner_at).not.toBeNull();
     // Its start fails; Docket starts it again by itself: the old stop is history.
     const { lease_token } = system((w) =>
-      dispatchesService.claim(w, again, 'runner', `claim-${again}`, KEY, { bindsRuns: true }),
+      dispatchesService.claim(w, again, 'runner', `claim-${again}`, KEY, {
+        bindsRuns: true,
+        runsBoxes: true,
+      }),
     ) as { lease_token: string };
     system((w) =>
       dispatchesService.end(w, again, lease_token, {
@@ -394,6 +404,8 @@ describe('DKT-738 Start after the owner stopped a worker', () => {
     pass();
     const { id, token, run_id } = working();
     await stop(id);
+    // The runner carries the stop out: the agent is gone and the dispatch reports parked.
+    system((w) => dispatchesService.state(w, id, token, 'parked', 'Stopped by the owner'));
     heartbeat(id, token, 'exited');
     s.clock.advance(MINUTE);
     const started = await start();
@@ -462,10 +474,17 @@ describe('DKT-738 a claimed run the stop parked, with no open dispatch', () => {
         .pluck()
         .get(next.brief_document_version_id);
       expect(brief).toBeTruthy();
-      // The runner starts it; Docket binds the run to the new worker's session.
+      // The runner is offered it although its ticket is In progress, and starts it; Docket binds
+      // the run to the new worker's session.
+      const offer = dispatchesService.wait(readContext(s.runtime.db, SYSTEM_ACTOR, now()), {
+        bindsRuns: true,
+        runsBoxes: true,
+      });
+      expect(offer.dispatch?.id).toBe(next.id);
       const { lease_token, workspace } = system((w) =>
         dispatchesService.claim(w, next.id as string, 'runner', 'claim-next', KEY, {
           bindsRuns: true,
+          runsBoxes: true,
         }),
       ) as { lease_token: string; workspace: { branch_hint: string } };
       expect(workspace.branch_hint).toBe('eps5000/rcp-2');
@@ -482,7 +501,8 @@ describe('DKT-738 a claimed run the stop parked, with no open dispatch', () => {
         dispatch_id: next.id,
       });
       const me = agent('mcp-new');
-      as(me, (w) => s.runtime.services.runs.heartbeat(w, { run_id } as never));
+      // Its first call (heartbeat) resumes the run, as any agent call on a parked run does.
+      resumeIfParked(s.runtime, me, run_id);
       expect(run(run_id).state).toBe('open');
       if (end === 'finish_run')
         as(me, (w) =>
