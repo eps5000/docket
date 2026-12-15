@@ -35,6 +35,13 @@ import { formatChatCost } from './chatCost';
 import { Markdown } from '../shared/Markdown';
 import { ChatWidth, useChatWidth } from './ChatWidth';
 import {
+  ChatAttachmentAction,
+  ChatAttachmentControls,
+  useAttachmentDrop,
+} from './ChatAttachmentControls';
+import { ChatSentFiles, type SentFile } from './ChatSentFiles';
+import { attachmentIds, createChatAttachmentAdapter } from './chatAttachmentAdapter';
+import {
   draftRevision,
   forgetAcknowledgedDraft,
   onChatDraftAcknowledged,
@@ -189,6 +196,7 @@ function ChatMessageRow() {
       ) : (
         <MessagePrimitive.Parts />
       )}
+      {stored?.attachments && <ChatSentFiles chatId={stored.chat_id} files={stored.attachments} />}
       {role === 'user' && (
         <div className="chat-message-meta">
           {when && Number.isFinite(when.valueOf()) && (
@@ -220,24 +228,30 @@ function ChatComposer({
   role,
   running,
   pending,
-  send,
   stop,
   restore,
   onRestoreApplied,
+  agent,
+  attachmentErrors,
+  dismissAttachmentError,
 }: {
   chatId: string;
   role: string;
   running: boolean;
   pending: boolean;
-  send: (message: { content: readonly { type: string; text?: string }[] }) => Promise<void>;
   stop: () => Promise<void>;
-  restore: { id: string; text: string } | null;
+  restore: { id: string; text: string; files: SentFile[] } | null;
   onRestoreApplied: () => void;
+  agent: string;
+  attachmentErrors: string[];
+  dismissAttachmentError: (index: number) => void;
 }) {
   const aui = useAui();
   const inputId = useId();
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const text = useAuiState((state) => state.composer.text);
+  const attachments = useAuiState((state) => state.composer.attachments);
+  const drop = useAttachmentDrop();
   const latestText = useRef(text);
   const restored = useRef<string | null>(null);
   useEffect(() => {
@@ -256,6 +270,22 @@ function ChatComposer({
     latestText.current = next;
     rememberChatDraft(chatId, next);
     aui.composer.setText(next);
+    for (const file of restore.files)
+      void aui.composer.addAttachment({
+        id: file.id,
+        name: file.name,
+        type: file.kind === 'image' ? 'image' : 'document',
+        contentType: file.mime,
+        content: [
+          {
+            type: 'file',
+            filename: file.name,
+            mimeType: file.mime,
+            data: file.id,
+            sourceType: 'id',
+          },
+        ],
+      });
     inputRef.current?.focus({ preventScroll: true });
     onRestoreApplied();
   }, [aui, chatId, onRestoreApplied, restore]);
@@ -270,15 +300,20 @@ function ChatComposer({
     [aui, chatId],
   );
   const submit = () => {
-    if (!text.trim() || pending) return;
+    if ((!text.trim() && !attachments.length) || pending) return;
     // Keep the draft until the POST is acknowledged. The runtime composer clears
     // before onNew, which would lose text when Docket rejects a stale version.
     if (readChatDraft(chatId) !== text) rememberChatDraft(chatId, text);
     latestText.current = text;
-    void send({ content: [{ type: 'text', text }] }).catch(() => undefined);
+    aui.composer.send();
   };
   return (
-    <ComposerPrimitive.Root className="chat-composer" onSubmit={(event) => event.preventDefault()}>
+    <ComposerPrimitive.Root
+      className="chat-composer"
+      onSubmit={(event) => event.preventDefault()}
+      {...drop}
+    >
+      <ChatAttachmentControls errors={attachmentErrors} dismiss={dismissAttachmentError} />
       <label htmlFor={inputId} className="sr">
         Message the {role}
       </label>
@@ -304,7 +339,12 @@ function ChatComposer({
         }}
       />
       <div className="chat-actions">
-        <Button variant="primary" onClick={submit} disabled={pending || !text.trim()}>
+        <ChatAttachmentAction count={attachments.length} agent={agent} />
+        <Button
+          variant="primary"
+          onClick={submit}
+          disabled={pending || (!text.trim() && !attachments.length)}
+        >
           Send
         </Button>
         {running && (
@@ -339,7 +379,10 @@ export function ChatThread({ read, readOnly = false }: { read: ChatRead; readOnl
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
   const [undoneIds, setUndoneIds] = useState<Set<string>>(() => new Set());
-  const [restore, setRestore] = useState<{ id: string; text: string } | null>(null);
+  const [restore, setRestore] = useState<{ id: string; text: string; files: SentFile[] } | null>(
+    null,
+  );
+  const [attachmentErrors, setAttachmentErrors] = useState<string[]>([]);
   const chat = read.chat;
   const statusQuery = useQuery({
     queryKey: queryKeys.chatStatus(chat.id),
@@ -539,10 +582,19 @@ export function ChatThread({ read, readOnly = false }: { read: ChatRead; readOnl
   );
 
   const send = useCallback(
-    async (message: { content: readonly { type: string; text?: string }[] }) => {
+    async (message: {
+      content: readonly { type: string; text?: string }[];
+      attachments?: readonly {
+        name: string;
+        type: string;
+        contentType?: string;
+        content: readonly { type: string; data?: string; mimeType?: string }[];
+      }[];
+    }) => {
       const submittedText = textOf(message);
       const body = submittedText.trim();
-      if (!body || closed) return;
+      const ids = attachmentIds(message);
+      if ((!body && !ids.length) || closed) return;
       const sentRevision = draftRevision(chat.id);
       setPending(true);
       setError(null);
@@ -552,6 +604,7 @@ export function ChatThread({ read, readOnly = false }: { read: ChatRead; readOnl
           params: { id: chat.id },
           body: {
             body,
+            attachment_ids: ids,
             ...(chat.version === 0 && selectedAgent ? { agent: selectedAgent } : {}),
             expected_version: currentVersion,
             idempotency_key: crypto.randomUUID(),
@@ -559,6 +612,21 @@ export function ChatThread({ read, readOnly = false }: { read: ChatRead; readOnl
         });
       } catch (cause) {
         const conflict = await refreshConflict(cause);
+        setRestore({
+          id: `failed-${crypto.randomUUID()}`,
+          text: submittedText,
+          files: (message.attachments ?? []).flatMap((attachment) =>
+            attachment.content
+              .filter((part) => part.type === 'file' && ids.includes(part.data ?? ''))
+              .map((part) => ({
+                id: part.data!,
+                name: attachment.name,
+                mime: part.mimeType ?? attachment.contentType ?? 'application/octet-stream',
+                size: 0,
+                kind: attachment.type === 'image' ? ('image' as const) : ('text' as const),
+              })),
+          ),
+        });
         setError(
           conflict
             ? 'Chat changed. Review the latest messages, then send again.'
@@ -615,7 +683,7 @@ export function ChatThread({ read, readOnly = false }: { read: ChatRead; readOnl
     setPending(true);
     setError(null);
     try {
-      await apiClient['chats.deleteMessage']({
+      const removed = await apiClient['chats.deleteMessage']({
         params: { id: chat.id, messageId: message.id },
         body: { expected_version: currentVersion, idempotency_key: crypto.randomUUID() },
       });
@@ -626,7 +694,7 @@ export function ChatThread({ read, readOnly = false }: { read: ChatRead; readOnl
           ? { ...current, messages: current.messages.filter((item) => item.id !== message.id) }
           : current,
       );
-      setRestore({ id: message.id, text: message.body });
+      setRestore({ id: message.id, text: message.body, files: removed.attachments ?? [] });
       void client.invalidateQueries({ queryKey: queryKeys.chatStatus(chat.id) });
       void client.invalidateQueries({ queryKey: queryKeys.chat(chat.id) });
     } catch (cause) {
@@ -782,6 +850,15 @@ export function ChatThread({ read, readOnly = false }: { read: ChatRead; readOnl
     onLoadEarlier: loadEarlier,
     onNew: send,
     onCancel: stop,
+    adapters: {
+      attachments: useMemo(
+        () =>
+          createChatAttachmentAdapter(chat.id, (reason) =>
+            setAttachmentErrors((current) => [...current, reason]),
+          ),
+        [chat.id],
+      ),
+    },
   });
   const selectAgent = async (agent: string) => {
     if (chat.status === 'empty') {
@@ -1017,10 +1094,14 @@ export function ChatThread({ read, readOnly = false }: { read: ChatRead; readOnl
                   role={role}
                   running={stoppable && (!status || status.chat.status === 'idle')}
                   pending={pending}
-                  send={send}
                   stop={stop}
                   restore={restore}
                   onRestoreApplied={() => setRestore(null)}
+                  agent={selectedAgent}
+                  attachmentErrors={attachmentErrors}
+                  dismissAttachmentError={(index) =>
+                    setAttachmentErrors((current) => current.filter((_, i) => i !== index))
+                  }
                 />
               )}
             </ThreadPrimitive.Root>
