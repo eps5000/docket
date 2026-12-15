@@ -395,10 +395,8 @@ function ChatComposer({
           query={mentionQuery}
           forcedCursor={forcedMentionCursor}
           onInserted={(mention) => {
-            const next = [
-              ...readChatDraftMentions(chatId).filter((ref) => ref.token !== mention.token),
-              mention,
-            ];
+            // Selections follow their visible token occurrences in insertion order.
+            const next = [...readChatDraftMentions(chatId), mention];
             rememberChatDraftMentions(chatId, next);
             setForcedMentionCursor(null);
             setMentionCursor(

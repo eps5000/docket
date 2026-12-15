@@ -94,7 +94,8 @@ export async function safeOwnerMessages(messages, cwd, git) {
     );
     for (const path of dropped) {
       const token = `@${path}`;
-      const note = `${token} (not passed: outside the project folder or not a regular file)`;
+      const note =
+        '(a file reference was not passed: it is outside the project folder or not a regular file)';
       body = body.includes(token) ? body.replaceAll(token, note) : `${body}\n${note}`;
     }
     return { ...message, body, mentions: kept };

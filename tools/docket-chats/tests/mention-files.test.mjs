@@ -85,8 +85,9 @@ test('rejects a tracked path through a junction and rechecks file refs before th
     for (const path of ['swapped/inside.md', '.env', 'linked/outside.md'])
       assert.equal(prompt.includes(path), false, `refused path ${path} must not reach the agent`);
     assert.equal(
-      prompt.match(/\(a file reference was not passed: it is outside the project folder or not a regular file\)/g)
-        ?.length,
+      prompt.match(
+        /\(a file reference was not passed: it is outside the project folder or not a regular file\)/g,
+      )?.length,
       3,
     );
     assert.doesNotMatch(prompt, /"id":"(?:\.env|linked\/outside\.md|swapped\/inside\.md)"/);
