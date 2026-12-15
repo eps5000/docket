@@ -134,7 +134,7 @@ const definition = (db: Db) => ({
   keys: db.sqlite.prepare('PRAGMA foreign_key_list(resource_register)').all(),
   sql: (schemaOf(db, 'table', 'resource_register')[0]?.sql ?? '').replace(/^[^(]*\(/, '('),
 });
-/** The only changes 0089 may make to that definition. */
+/** The only changes 0090 may make to that definition. */
 function expectedAfter(was: ReturnType<typeof definition>) {
   const kinds = "'session', 'other'))";
   return {
