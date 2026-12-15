@@ -1524,7 +1524,7 @@ async function wholeRun(t, { host, on }) {
   await loop.waitForBoxes();
   await loop.dispatchOnce();
   await loop.waitForBoxes();
-  assert.deepEqual(heard.toSorted(), ['claim', 'created', 'session', 'working']);
+  assert.deepEqual(heard.toSorted(), ['claim', 'created', 'prepared', 'session', 'working']);
   const prompted = ({ fs }, file) => fs.readFileSync(file, 'utf8').includes('"prompt"');
   await until(() => on(prompted, agentEvents), 'the first prompt');
   worked = true;
@@ -1533,7 +1533,7 @@ async function wholeRun(t, { host, on }) {
     await loop.heartbeat();
     await loop.waitForBoxes();
   }
-  assert.deepEqual(heard.slice(4), ['ended', 'deleted']);
+  assert.deepEqual(heard.slice(5), ['ended', 'deleted']);
   assert.deepEqual(await readdir(join(cloud, 'boxes')), []);
   const calls = (await readFile(join(cloud, 'calls'), 'utf8')).trim().split('\n');
   const made = ['list', `create ${name}`, `reach ${name}`, `setup ${name}`];
@@ -1756,6 +1756,40 @@ test('a launch on a cloud box', { concurrency: 10, timeout: 120_000 }, async (t)
     const unreadable = await x.finish();
     assert.deepEqual([unreadable.result, unreadable.clean], ['unclear', false]);
   });
+
+  await t.test(
+    'the work check of the sweep and the push turn stops nothing and moves no credential (DKT-527)',
+    async () => {
+      const x = await box('worker');
+      await running(x);
+      const { dispatch, machine } = x;
+      // A run copy from before launch IDs: a finish of any launch would take it; this check must not.
+      const runCopy = () =>
+        x.on(
+          ({ fs }, a) => {
+            const file = `${a.folder}/run-copy.json`;
+            if (!fs.existsSync(file)) return null;
+            const { launch_id: _launch, ...older } = JSON.parse(fs.readFileSync(file, 'utf8'));
+            if (a.strip) fs.writeFileSync(file, JSON.stringify(older));
+            return older;
+          },
+          { ...x, strip: true },
+        );
+      const older = await runCopy();
+      assert.ok(older, 'the box has its run copy while the worker runs');
+      const [pids, boxCopy, pcCopy] = [await x.pids(), await x.boxCopy(), await x.pcCopy()];
+      assert.ok(boxCopy, 'the box has its copy while the worker runs');
+      assert.deepEqual(await adapter.checkWork({ dispatch, machine }), { clean: true });
+      assert.deepEqual(
+        [await x.pids(), await x.boxCopy(), await x.pcCopy()],
+        [pids, boxCopy, pcCopy],
+        'the worker goes on with its credential where it was',
+      );
+      assert.deepEqual(await runCopy(), older, 'the run copy stays');
+      const unreachable = { ...machine, config: { ...machine.config, target: 'no-such-host' } };
+      await assert.rejects(adapter.checkWork({ dispatch, machine: unreachable }));
+    },
+  );
 
   await t.test('a finish that is repeated leaves the newer copy of this PC alone', async () => {
     const x = await box('worker');
@@ -2175,6 +2209,33 @@ test(
       assert.deepEqual([done.stopped, done.clean, done.reason], [true, true, undefined]);
       assert.deepEqual(await leaks(), [], 'the fetch kept the token nowhere');
     });
+
+    await t.test(
+      "on a box whose origin needs the token, the work check has it; without it the work can't be read (DKT-527)",
+      async () => {
+        const x = await box('worker', { mark: false });
+        await x.change('git remote set-url origin https://github.com/eps5000/private.git');
+        await adapter.markBox({ dispatch: x.dispatch, machine: x.machine, generation: 3 });
+        await adapter.handOver({ ...x, launchId: x.launchId, signIn: null, token: TOKEN });
+        await running(x);
+        const { dispatch, machine } = x;
+        // The push turn: the agent still works, so its token stays.
+        assert.deepEqual(await adapter.checkWork({ dispatch, machine, token: TOKEN }), {
+          clean: true,
+        });
+        assert.notDeepEqual(await leaks(), [], 'the running agent keeps its token');
+        assert.deepEqual(await leaks(x.folder), [], 'the check kept the token nowhere else');
+        assert.deepEqual(await adapter.checkWork({ dispatch, machine }), {
+          clean: false,
+          reason: 'origin_unreachable',
+        });
+        // The sweep, after the end: the box's secrets go after the check.
+        assert.deepEqual(await adapter.checkWork({ dispatch, machine, token: TOKEN, wipe: true }), {
+          clean: true,
+        });
+        assert.deepEqual(await leaks(), [], 'nothing of the token is left on the box');
+      },
+    );
 
     // close() waits for a wipe under way.
     const work = '/home/worker/workers';

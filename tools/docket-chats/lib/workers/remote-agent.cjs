@@ -263,10 +263,14 @@ async function finishLaunch({ folder, launchId, generation, take, graceMs, limit
 const UNFINISHED =
   /^(rebase-merge|rebase-apply|MERGE_HEAD|MERGE_AUTOSTASH|CHERRY_PICK_HEAD|REVERT_HEAD|sequencer)$/;
 
-/** Whether all work in the box's clone is on origin. Only after finishLaunch, with the copies saved. */
-async function workState({ folder, launchId, gitTimeoutMs }, execGit) {
+/**
+ * Whether all work in the box's clone is on origin. Only after finishLaunch, with the copies saved.
+ * DKT-527: readOnly stops nothing and removes nothing, so it may run while the agent still works
+ * (the push turn) and after the end (the sweep).
+ */
+async function workState({ folder, launchId, gitTimeoutMs, readOnly = false }, execGit) {
   // This PC has the valid copy now. A late call leaves the copy of a newer launch alone.
-  if (readJson(copyFile(folder))?.launch_id === launchId) {
+  if (!readOnly && readJson(copyFile(folder))?.launch_id === launchId) {
     fs.rmSync(copyFile(folder));
     fs.rmSync(copyFolder(folder), { recursive: true, force: true });
   }
