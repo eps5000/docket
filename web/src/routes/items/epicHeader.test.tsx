@@ -677,3 +677,103 @@ describe('the question changes while its dialog is open', () => {
     expect(document.activeElement).not.toBe(document.body);
   });
 });
+
+/** DKT-659: the epic's questions are one entry, and every place opens the same window. */
+describe('one entry for the questions of the epic', () => {
+  const entryHeadline = (label: string): EpicHeadline => ({
+    state: 'many',
+    verdict: 'needs_you',
+    verdict_word: 'Needs you',
+    text: '5 things need you.',
+    detail: '',
+    action: { label: 'Open task', href: '/items/LAB-71', primary: true },
+    owner_rows: [
+      {
+        target: 'LAB-71',
+        text: 'Check the pier export: 2 things to check',
+        action: { label: 'Open review', href: '/review/LAB-71' },
+        tickets: 1,
+      },
+      {
+        target: 'LAB-72',
+        text: 'Accept the open point.',
+        action: { label: 'Review', href: '/items/LAB-72?tab=details' },
+        tickets: 1,
+      },
+      {
+        target: 'LAB-73',
+        text: 'Approve the go-ahead.',
+        action: { label: 'View ticket', href: '/items/LAB-73' },
+        tickets: 1,
+      },
+      {
+        target: 'LAB-61',
+        text: '3 questions left, 1 answered',
+        action: { label: label, href: '/items/LAB-61' },
+        tickets: 1,
+      },
+    ],
+    counts: { later: 0, problems: 0, waiting_epics: 0 },
+  });
+  const withEntry = (headline: EpicHeadline) => {
+    const data = detail(records[0], headline);
+    data.questions = {
+      group: {
+        item_id: 'LAB-61',
+        title: 'Harbor export',
+        project: 'LAB',
+        needed: [],
+        waiting: [],
+        discussion: [],
+        unsent: 1,
+      },
+      answers: [],
+    };
+    return data;
+  };
+  const mount = (data: ItemDetailResponse) =>
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <MemoryRouter>
+          <EpicHeader id="LAB-61" data={data} />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+  it('its row opens the questions window, even when it is not among the first three', async () => {
+    const set = { can: { several: true }, questions: [{ id: 'q-61' }, { id: 'q-62' }] };
+    mocks.set.mockResolvedValue({ set });
+    mount(withEntry(entryHeadline('Continue')));
+    await userEvent.click(screen.getByRole('button', { name: 'Show all' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Continue' }));
+    await waitFor(() => expect(mocks.open).toHaveBeenCalledExactlyOnceWith(set, undefined));
+    expect(mocks.set).toHaveBeenCalledWith(
+      { params: { id: 'LAB-61' }, query: {} },
+      expect.anything(),
+    );
+  });
+
+  it('*Answer* for a ticket question opens the same window', async () => {
+    const set = { can: { several: true }, questions: [{ id: 'q-71' }, { id: 'q-72' }] };
+    mocks.set.mockResolvedValue({ set });
+    const headline: EpicHeadline = {
+      ...entryHeadline('Answer'),
+      state: 'tq',
+      text: '2 tickets need your answer.',
+      action: { label: 'Answer', href: '/items/LAB-72', primary: true },
+      owner_rows: [],
+    };
+    mount(withEntry(headline));
+    await userEvent.click(screen.getByRole('button', { name: 'Answer' }));
+    await waitFor(() => expect(mocks.open).toHaveBeenCalledExactlyOnceWith(set, undefined));
+  });
+
+  it('with several questions off, the rows stay links', async () => {
+    mount(detail(records[0], entryHeadline('Continue')));
+    await userEvent.click(screen.getByRole('button', { name: 'Show all' }));
+    expect(screen.queryByRole('button', { name: 'Continue' })).toBeNull();
+    expect(screen.getByRole('link', { name: 'Continue' }).getAttribute('href')).toBe(
+      '/items/LAB-61',
+    );
+  });
+});
