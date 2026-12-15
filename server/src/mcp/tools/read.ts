@@ -13,6 +13,46 @@ import type { ToolContext, ToolHandlers } from '../register.js';
 
 const DOCUMENT_CHUNK_BYTES = 8192;
 
+/**
+ * Whether a reply gave a rule answer that replaces another decision. Agents see that
+ * decision replaced from the moment the answer is given, with no event of its own
+ * (DKT-653, DKT-668), so the reply that gives it reads its decisions again afterwards:
+ * otherwise they would be stale, and its token would keep them so (DKT-571).
+ */
+function givesRule(ctx: ToolContext, questionIds: readonly string[]): boolean {
+  return (
+    questionIds.length > 0 &&
+    ctx.read.db.sqlite
+      .prepare(
+        `SELECT 1 FROM questions WHERE id IN (SELECT value FROM json_each(?))
+         AND rule_replaces IS NOT NULL LIMIT 1`,
+      )
+      .get(JSON.stringify(questionIds)) !== undefined
+  );
+}
+
+/** A context's decisions, grants and their cut markers, from a later read of it. */
+function decisionsFrom<
+  T extends {
+    decisions: unknown;
+    grants?: unknown;
+    grant_rejections?: unknown;
+    truncated_sections: string[];
+  },
+>(context: T, after: T): T {
+  const ofDecisions = (marker: string) => /decision|typed grant/.test(marker);
+  return {
+    ...context,
+    decisions: after.decisions,
+    grants: after.grants,
+    grant_rejections: after.grant_rejections,
+    truncated_sections: [
+      ...context.truncated_sections.filter((m) => !ofDecisions(m)),
+      ...after.truncated_sections.filter(ofDecisions),
+    ],
+  };
+}
+
 /** Read a UTF-8 chunk without splitting a character at the byte boundary. */
 function planningDocumentText(ctx: ToolContext, itemId: string, name: string, offset: number) {
   const row = ctx.read.db.sqlite
@@ -101,6 +141,15 @@ export const readHandlers: Pick<
   search_items: (args, ctx) => ctx.services.search.searchItems(ctx.read, args),
   get_item: (args, ctx) => {
     const known = ctx.services.known;
+    /** The item's decisions as agents see them once this reply's answers are given. */
+    const decisionsAfter = <T extends object>(item: T): T => ({
+      ...item,
+      decisions: ctx.services.items.get(ctx.read, {
+        id: args.id,
+        view: 'standard',
+        fields: ['decisions'],
+      }).item.decisions,
+    });
     const inspected = known.inspectItem(ctx.read, args.id, args.known);
     const summary = args.view === 'summary';
     // DKT-571: a ready answer, or a note in a view that shows it, is a change even without
@@ -144,7 +193,10 @@ export const readHandlers: Pick<
       });
       // Given once (BUILD_SPEC §5.7): the answers and notes this reply shows.
       if (delivery) ctx.services.messages.markDelivered(ctx.read, delivery);
-      return { ...changes, item };
+      const ruled =
+        givesRule(ctx, delivery?.question_ids ?? []) &&
+        (!args.fields || args.fields.includes('decisions'));
+      return { ...changes, item: ruled ? decisionsAfter(item) : item };
     }
     const { item, delivery } = ctx.services.items.get(ctx.read, args);
     const document_text = args.document_name
@@ -152,8 +204,9 @@ export const readHandlers: Pick<
       : undefined;
     // Owner notes and answers are returned once, then marked read (BUILD_SPEC §5.7).
     if (delivery) ctx.services.messages.markDelivered(ctx.read, delivery);
+    const ruled = givesRule(ctx, delivery?.question_ids ?? []) && 'decisions' in item;
     return {
-      item,
+      item: ruled ? decisionsAfter(item) : item,
       ...(document_text ? { document_text } : {}),
       token: state.token,
       ...(state.rejected ? { known_rejected: state.rejected } : {}),
@@ -161,6 +214,22 @@ export const readHandlers: Pick<
   },
   get_context: (args, ctx) => {
     const known = ctx.services.known;
+    /** The context, with its decisions read again when it gave a rule answer. */
+    const readContext = () => {
+      const bundle = ctx.services.context.getContext(ctx.read, args);
+      // The answers it gave: those it shows with their words (questions/shown.ts `answersIn`).
+      const shown = [...(bundle.item.questions ?? []), bundle.item.open_question];
+      const ruled = givesRule(
+        ctx,
+        shown.flatMap((q) => (q && q.answer !== null ? [q.id] : [])),
+      );
+      return {
+        ruled,
+        bundle: ruled
+          ? decisionsFrom(bundle, ctx.services.context.getContext(ctx.read, args))
+          : bundle,
+      };
+    };
     const inspected = known.inspectItem(ctx.read, args.id, args.known);
     // DKT-571: a ready answer is a change even without an event since the token.
     const state = known.withParts(
@@ -174,11 +243,15 @@ export const readHandlers: Pick<
       const changes = known.delta(ctx.read, args.id, state);
       if (state.parts.every((part) => part === 'status')) return changes;
       // The full context, cut by the same budget and given the same answers, shown in part.
-      const context = ctx.services.context.getContext(ctx.read, args);
-      return { ...changes, context: known.contextParts(context, state.parts) };
+      const context = readContext();
+      const parts = context.ruled ? known.withParts(state, ['decisions']) : state;
+      return {
+        ...changes,
+        context: known.contextParts(context.bundle, parts.kind === 'delta' ? parts.parts : []),
+      };
     }
     return {
-      context: ctx.services.context.getContext(ctx.read, args),
+      context: readContext().bundle,
       token: state.token,
       ...(state.rejected ? { known_rejected: state.rejected } : {}),
     };
