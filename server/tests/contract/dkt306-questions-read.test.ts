@@ -80,6 +80,8 @@ async function answer(id: string, question_id: string, body: Json) {
     body: JSON.stringify({ question_id, ...body }),
   });
   expect(response.status, await response.clone().text()).toBe(200);
+  // DKT-650: with other questions open, an answer is ready 2 minutes after the last one.
+  minutes(2);
 }
 
 async function answerNone(question_id: string, text: string) {
@@ -90,6 +92,7 @@ async function answerNone(question_id: string, text: string) {
     body: JSON.stringify({ expected_version: 1, none: true, text }),
   });
   expect(response.status, await response.clone().text()).toBe(200);
+  minutes(2);
 }
 
 const given = (id: string) =>
@@ -389,7 +392,8 @@ describe('each answer is given once', () => {
     expect(both.filter((x) => givenAgain(x, 'Grams.'))).toHaveLength(1);
   });
 
-  it('the run waits until it has read every answer, then goes on', async () => {
+  // DKT-650 (FR-019): the run waits for the owner, not for its own reads.
+  it('the run goes on once the last needed question is answered, and reads each answer once', async () => {
     await start();
     const run_id = await claim(TICKET);
     const state = () =>
@@ -397,10 +401,17 @@ describe('each answer is given once', () => {
     const first = await ask(TICKET, 'Which unit should a recipe show?', { run_id });
     const second = await ask(TICKET, 'Which order should a list use?', { run_id });
     await answer(TICKET, first, { text: 'Grams.' });
-    await answer(TICKET, second, { text: 'Newest first.' });
-    await getItem(TICKET, { run_id, fields: ['status'] });
     expect(state()).toBe('needs_input');
-    await getContext(TICKET, { run_id });
+    await answer(TICKET, second, { text: 'Newest first.' });
+    expect(state()).toBe('open');
+    await getItem(TICKET, { run_id, fields: ['status'] });
+    expect(given(first) || given(second)).toBe(false);
+    const read = await getContext(TICKET, { run_id });
+    expect(read.text).toContain('Grams.');
+    expect(read.text).toContain('Newest first.');
+    expect(given(first) && given(second)).toBe(true);
+    // The answer's decision (DKT-570) stays in the context; the answer itself isn't given again.
+    expect(givenAgain(await getContext(TICKET, { run_id }), 'Grams.')).toBe(false);
     expect(state()).toBe('open');
   });
 });

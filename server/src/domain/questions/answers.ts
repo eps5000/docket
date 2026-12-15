@@ -18,7 +18,7 @@ import { choiceField, formatNone, parseQuestionForm, type NoneAnswer } from '../
 import { onPlanningAnswer } from '../workflow/planning-approval.js';
 import { onScopeAnswer, openPendingScopeQuestion } from '../workflow/scope.js';
 import type { InverseOp, Row, WriteContext } from '../write.js';
-import { answerIn } from './delivery.js';
+import { answerIn, sendsAtOnce } from './delivery.js';
 import { end } from './discuss.js';
 import * as records from './records.js';
 import { kindOf, type StoredQuestion } from './state.js';
@@ -204,6 +204,8 @@ export function save(
     parseQuestionForm(q.form)?.form,
     choice,
   );
+  // Decided before the answer counts: whether it goes now or waits for *Send* (DKT-650).
+  const held = !sendsAtOnce(w, deps, q);
   const undoable = [
     inverse,
     ...approvalInverses,
@@ -215,7 +217,7 @@ export function save(
     summary: `You answered ${q.asked_by}'s question.`,
     item_id: item.id,
     project_key: item.project_key,
-    data: { question_id: q.id, run_id: q.run_id },
+    data: { question_id: q.id, run_id: q.run_id, ...(held ? { held: true } : {}) },
     objects: [{ kind: 'question', id: q.id }],
     inverse: undoable,
   });

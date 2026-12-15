@@ -100,6 +100,16 @@ it('records only eligible epic wakes and joins an existing queued turn', () => {
   expect(wakes()).toHaveLength(10);
 });
 
+it('wakes nobody for a held answer, and wakes once the answers are sent (DKT-650)', () => {
+  setup();
+  emit('question.answered', 'RCP-2', OWNER_ACTOR, { held: true });
+  expect(wakes()).toHaveLength(0);
+  emit('question.answers_sent', 'RCP-2', SYSTEM_ACTOR);
+  expect(wakes()).toHaveLength(0);
+  emit('question.answers_sent', 'RCP-2', OWNER_ACTOR);
+  expect(wakes()).toHaveLength(1);
+});
+
 it('batches several expired claims in one sweep into one producer turn', () => {
   const db = setup();
   const at = server.clock.now().toISOString();

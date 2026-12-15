@@ -45,7 +45,7 @@ export function createArchiveService(deps: ServiceDeps): ArchiveService {
 
   function archiveOne(w: WriteContext, item: ItemRow): void {
     assertReviewDestinationCanClose(w.db, item.id, 'archive');
-    withdrawClosedQuestions(w, item.id);
+    withdrawClosedQuestions(w, deps.config, item.id);
     const inverse = w.update('items', item.id, { archived_at: w.now });
     w.event({
       type: 'item.archived',
@@ -181,7 +181,7 @@ export function createArchiveService(deps: ServiceDeps): ArchiveService {
         const releaseRow = requireItem(w.db, release.id);
         endLeadForOwner(w, releaseRow, 'canceled');
         inverse.push(...ownerManualStatusMove(w, release.id, 'canceled', deps.config));
-        onItemClosed(w, release.id, 'canceled');
+        onItemClosed(w, deps.config, release.id, 'canceled');
       }
       w.event({
         type: 'item.status_changed',
@@ -195,7 +195,7 @@ export function createArchiveService(deps: ServiceDeps): ArchiveService {
         inverse,
       });
       // Decision 36: canceling ends the item's leases and its overlaps (not part of the undo).
-      onItemClosed(w, item.id, 'canceled');
+      onItemClosed(w, deps.config, item.id, 'canceled');
       return summary(w, item.id);
     },
 
