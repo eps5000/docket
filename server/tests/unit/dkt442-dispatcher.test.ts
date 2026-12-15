@@ -311,3 +311,55 @@ describe('DKT-442 pass scheduling', () => {
     }
   });
 });
+
+describe('DKT-738 the owner start option', () => {
+  const box = {
+    id: 'wm_box',
+    name: 'Box',
+    project: 'DKT',
+    kind: 'box' as const,
+    sort: 1,
+    slots: 4,
+    state: 'working',
+    free_memory_mb: 128,
+  };
+  const cloud = {
+    providers: [{ provider: 'fake', cap: 20, spent: 19, machine_id: 'wm_box' }],
+    machines: [{ id: 'wm_box', provider: 'fake', price: 2 }],
+    queued: [],
+    denied: [],
+    missingPrice: [],
+  };
+  const full = state({
+    host_limit: 1,
+    machines: [{ ...state().machines[0]!, state: 'not_working' }, box],
+    active: [
+      {
+        item_id: 'DKT-3',
+        project: 'DKT',
+        epic: 'DKT-1',
+        role: 'implementer',
+        state: 'working',
+        machine_id: 'wm_box',
+        parts: [],
+      },
+    ],
+    tickets: [ticket('DKT-2', { stopped: true })],
+    cloud,
+  });
+  it('lifts only the stop for the owner, and the weekly cloud cap still applies past the caps', () => {
+    expect(planDispatch(full).waits[0]!.reason).toBe('Stopped by the owner');
+    expect(planDispatch(full, { overCap: false }).waits[0]!.reason).toBe(SLOT);
+    expect(planDispatch(full, { overCap: true }).waits[0]!.reason).toBe(
+      'Weekly cloud cap reached ($20.00)',
+    );
+    const funded = {
+      ...full,
+      cloud: { ...cloud, providers: [{ ...cloud.providers[0]!, spent: 0 }] },
+    };
+    expect(planDispatch(funded, { overCap: true }).starts.map((s) => s.machine_id)).toEqual([
+      'wm_box',
+    ]);
+  });
+});
+const SLOT = 'Waiting for a free slot';

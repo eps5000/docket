@@ -15,6 +15,7 @@ const api = vi.hoisted(() => ({
   'workers.holdProject': vi.fn(),
   'workers.message': vi.fn(),
   'workers.stop': vi.fn(),
+  'workers.start': vi.fn(),
   'chats.settings': vi.fn(),
 }));
 const shell = vi.hoisted(() => ({ scope: 'RCP' }));
@@ -222,12 +223,12 @@ it('says what holds new starts, once, and keeps each waiting ticket in one place
       .map((li) => li.textContent),
   ).toEqual([
     'RCP-7Ticket RCP-7Queued for This PC',
-    `RCP-8Ticket RCP-8Starts wait for GitHub's limit until ${clock(until)}`,
-    `RCP-9Ticket RCP-9Starts wait for GitHub's limit until ${clock(until)}`,
-    'RCP-10Ticket RCP-10Weekly cloud cap reached ($20.00)',
-    'RCP-11Ticket RCP-11No working agent for implementers',
-    'RCP-12Ticket RCP-12Set an hourly price for Namespace',
-    'RCP-13Ticket RCP-13Waits for NamespaceDetails of RCP-13E_LIMIT',
+    `RCP-8Ticket RCP-8Starts wait for GitHub's limit until ${clock(until)}Start`,
+    `RCP-9Ticket RCP-9Starts wait for GitHub's limit until ${clock(until)}Start`,
+    'RCP-10Ticket RCP-10Weekly cloud cap reached ($20.00)Start',
+    'RCP-11Ticket RCP-11No working agent for implementersStart',
+    'RCP-12Ticket RCP-12Set an hourly price for NamespaceStart',
+    'RCP-13Ticket RCP-13Waits for NamespaceDetails of RCP-13E_LIMITStart',
   ]);
   expect(section.textContent).toContain('1 worker · 7 waiting to start');
 });
@@ -501,4 +502,76 @@ it('keeps the Stop dialog open with the reason when Docket refuses it', async ()
   const dialog = screen.getByRole('dialog', { name: 'Stop the implementer on RCP-2?' });
   fireEvent.click(within(dialog).getByRole('button', { name: 'Stop worker' }));
   expect((await within(dialog).findByRole('alert')).textContent).toContain('This worker has ended');
+});
+
+it('starts a waiting ticket at once, and asks before going past the limit, focus on Cancel', async () => {
+  const slot = Object.assign(new Error('Waiting for a free slot'), { details: { over_cap: true } });
+  api['workers.start']
+    .mockResolvedValueOnce({ mutation_id: 'mut_1', dispatch_id: 'dp_1' })
+    .mockRejectedValueOnce(slot)
+    .mockResolvedValueOnce({ mutation_id: 'mut_2', dispatch_id: 'dp_2' });
+  await show(data({ waiting: [wait('RCP-6', 'Waiting for a free slot')] }));
+  const start = screen.getByRole('button', { name: 'Start a worker on RCP-6' });
+  fireEvent.click(start);
+  await waitFor(() => expect(api['workers.start']).toHaveBeenCalledTimes(1));
+  expect(api['workers.start']).toHaveBeenLastCalledWith({
+    params: { id: 'RCP-6' },
+    body: { idempotency_key: expect.any(String) },
+  });
+  expect(screen.queryByRole('dialog')).toBeNull();
+  fireEvent.click(start);
+  const dialog = await screen.findByRole('dialog', { name: 'Start RCP-6 past the limit?' });
+  expect(dialog.textContent).toContain('Every worker slot your Settings allow is in use.');
+  expect(document.activeElement).toBe(within(dialog).getByRole('button', { name: 'Cancel' }));
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Start anyway' }));
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  expect(api['workers.start']).toHaveBeenLastCalledWith({
+    params: { id: 'RCP-6' },
+    body: { over_cap: true, idempotency_key: expect.any(String) },
+  });
+});
+
+it('shows any other refusal of a Start as it is, with no confirm', async () => {
+  api['workers.start'].mockRejectedValue(new Error('Project held'));
+  await show(data({ waiting: [wait('RCP-6', 'Project held')] }));
+  fireEvent.click(screen.getByRole('button', { name: 'Start a worker on RCP-6' }));
+  await waitFor(() => expect(undo.showErrorToast).toHaveBeenCalled());
+  expect(screen.queryByRole('dialog')).toBeNull();
+});
+
+it('starts again a worker the owner stopped, only while its ticket is In progress', async () => {
+  const stopped = {
+    stopped_by_owner_at: ago(60),
+    item_status: 'progress',
+    reason: 'Stopped by the owner',
+  };
+  const ended = { state: 'ended' as const, end_outcome: 'interrupted', ended_at: ago(60) };
+  const rows = [
+    row({ ...stopped, item_id: 'RCP-3', title: 'Parked by the stop', state: 'parked' }),
+    row({ ...stopped, ...ended, item_id: 'RCP-4', title: 'Its run parked' }),
+    row({ ...stopped, ...ended, item_id: 'RCP-5', title: 'Never claimed', run_id: null }),
+    row({ ...stopped, ...ended, item_id: 'RCP-6', title: 'Released' }),
+    row({ ...stopped, ...ended, item_id: 'RCP-7', title: 'Done since', item_status: 'done' }),
+    row({ ...stopped, ...ended, item_id: 'RCP-8', title: 'Canceled', item_status: 'canceled' }),
+  ];
+  await show(
+    data({ groups: [group(rows), noEpic()], waiting: [wait('RCP-6', 'Stopped by the owner')] }),
+  );
+  expand(/Show the workers of RCP-1/);
+  const startOf = (title: string) =>
+    within(screen.getByText(title).closest('tr')!).queryByRole('button', { name: /^Start/ });
+  expect(startOf('Parked by the stop')).toBeTruthy();
+  expect(startOf('Its run parked')).toBeTruthy();
+  expect(startOf('Never claimed')).toBeNull();
+  expect(startOf('Released')).toBeNull();
+  expect(startOf('Done since')).toBeNull();
+  expect(startOf('Canceled')).toBeNull();
+  api['workers.start'].mockResolvedValue({ mutation_id: 'mut_3', dispatch_id: 'dp_3' });
+  fireEvent.click(screen.getByRole('button', { name: 'Start the worker on RCP-4 again' }));
+  await waitFor(() =>
+    expect(api['workers.start']).toHaveBeenCalledWith({
+      params: { id: 'RCP-4' },
+      body: { idempotency_key: expect.any(String) },
+    }),
+  );
 });

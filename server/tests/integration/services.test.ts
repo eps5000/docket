@@ -140,6 +140,7 @@ describe('the service stubs', () => {
       'saveSettings',
       'holdProject',
       'holdEpic',
+      'start',
     ],
     chats: [
       'advisor',

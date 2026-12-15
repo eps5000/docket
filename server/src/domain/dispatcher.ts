@@ -65,6 +65,8 @@ export interface DispatchState {
     parts: string[];
     machine_ids?: string[];
     blocked_reason?: string;
+    /** DKT-687: its newest worker was stopped by the owner; only the owner's Start lifts it. */
+    stopped?: boolean;
     /** DKT-530: the ticket's last box start failed. */
     box_retry?: BoxRetry;
   }[];
@@ -144,8 +146,13 @@ function jsonObject(value: string): Record<string, unknown> | null {
   }
 }
 
-/** Every candidate receives one start or one reason, in stable dispatch order. */
-export function planDispatch(state: DispatchState): DispatchPlan {
+/**
+ * Every candidate receives one start or one reason, in stable dispatch order. DKT-738: an owner's
+ * Start lifts the owner's stop and, with `overCap`, the worker total, the epic run cap and slots
+ * that follow the total; every other limit applies as for Docket's own start.
+ */
+export function planDispatch(state: DispatchState, owner?: { overCap: boolean }): DispatchPlan {
+  const pastCaps = !!owner?.overCap;
   const cloud = state.cloud;
   const providerSpend = new Map(cloud?.providers.map((row) => [row.provider, row.spent]) ?? []);
   const projects = new Map(state.projects.map((p) => [p.key, p]));
@@ -272,7 +279,8 @@ export function planDispatch(state: DispatchState): DispatchPlan {
         continue;
       }
       const used = inUse(machineUse, m.id) + (waitsFor ? inUse(restingUse, m.id) : 0);
-      if (used >= (m.slots ?? p.total_workers ?? state.host_limit)) continue;
+      const slots = m.slots ?? (pastCaps ? Infinity : (p.total_workers ?? state.host_limit));
+      if (used >= slots) continue;
       if (
         m.provider?.slots &&
         m.provider.used + inUse(providerQueue, m.provider.provider) >= m.provider.slots
@@ -401,6 +409,7 @@ export function planDispatch(state: DispatchState): DispatchPlan {
     else if (p.held) reason = 'Project held';
     else if (e?.paused && t.role === 'implementer') reason = 'Epic paused';
     else if (e?.held) reason = 'Epic held';
+    else if (t.stopped && !owner) reason = OWNER_STOPPED;
     else if (t.blocked_reason) reason = t.blocked_reason;
     else if (state.invalid_capacity) reason = 'Capacity facts need repair';
     else if (github) reason = `Starts wait for GitHub's limit${resetWords(github.reset_at)}`;
@@ -412,12 +421,18 @@ export function planDispatch(state: DispatchState): DispatchPlan {
     if (
       !reason &&
       p &&
+      !pastCaps &&
       (p.total_workers === null
         ? hostUse >= state.host_limit
         : inUse(projectUse, p.key) >= p.total_workers)
     )
       reason = 'Waiting for a free slot';
-    if (!reason && t.epic && inUse(epicUse, t.epic) >= (p?.epic_run_cap ?? state.epic_limit))
+    if (
+      !reason &&
+      !pastCaps &&
+      t.epic &&
+      inUse(epicUse, t.epic) >= (p?.epic_run_cap ?? state.epic_limit)
+    )
       reason = 'Waiting for a free slot';
     const candidates = p
       ? [p.role_agents[t.role], ...(p.fallback ?? [])].filter((v): v is string => !!v)
@@ -571,7 +586,7 @@ export const NON_READY_LOSS_WAKE_SQL = `${NON_READY_LOSS_SQL}
       AND json_extract(e.data,'$.kind')='worker_lost_not_ready'
       AND json_extract(e.data,'$.dispatch_id')=d.id
   )`;
-const lostKey = (itemId: string, role: string) => `${itemId}\0${role}`;
+export const lostKey = (itemId: string, role: string) => `${itemId}\0${role}`;
 export function lostDispatches(db: Db): Map<string, RetryHistory> {
   const rows = db.sqlite
     .prepare(
@@ -843,7 +858,6 @@ export function dispatchState(db: Db, config: Config, now: string): DispatchStat
       blocked_reason: (() => {
         const history = lost.get(lostKey(r.id, 'implementer'));
         if (!history) return undefined;
-        if (history.stopped) return OWNER_STOPPED;
         if (history.failed_starts >= 3) return FAILED_START_WAIT;
         const prior = history.lineage;
         if (!prior) return undefined;
@@ -851,6 +865,7 @@ export function dispatchState(db: Db, config: Config, now: string): DispatchStat
         if (!savedWorkspace(prior)) return 'Producer review: lost worker has no verified workspace';
         return undefined;
       })(),
+      stopped: lost.get(lostKey(r.id, 'implementer'))?.stopped,
       box_retry: lost.get(lostKey(r.id, 'implementer'))?.box ?? undefined,
     })),
     active: active.map((r) => ({
@@ -879,10 +894,9 @@ export function dispatchState(db: Db, config: Config, now: string): DispatchStat
   };
 }
 
+type PassWrite = Parameters<WritePath['run']>[1] extends (ctx: infer C) => unknown ? C : never;
 /** Called inside the pass transaction, once for the entire shared host. */
-function ensureThisPc(
-  w: Parameters<WritePath['run']>[1] extends (ctx: infer C) => unknown ? C : never,
-): void {
+export function ensureThisPc(w: PassWrite): void {
   const existing = w.db.sqlite
     .prepare("SELECT id FROM worker_machines WHERE kind = 'local' AND project_key IS NULL LIMIT 1")
     .get();
@@ -911,31 +925,16 @@ function ensureThisPc(
   });
 }
 
-function storeTakeoverBrief(
-  w: Parameters<WritePath['run']>[1] extends (ctx: infer C) => unknown ? C : never,
+/** A dispatch's brief, stored as a document version that the runner reads back. */
+export function storeBrief(
+  w: PassWrite,
   config: Config,
   dispatchId: string,
   itemId: string,
   project: string,
-  previous: {
-    path: string;
-    branch: string;
-    base_ref: string;
-    released_lead: string;
-    agent_label: string;
-  },
+  content: string,
+  what: string,
 ): string {
-  const item = w.db.sqlite.prepare('SELECT title,type FROM items WHERE id = ?').get(itemId) as {
-    title: string;
-    type: ItemType;
-  };
-  const content = composeWorkerBrief({
-    role: 'takeover',
-    item: { id: itemId, title: item.title, type: item.type },
-    workspace: previous,
-    agent_label: previous.agent_label,
-    released_lead: previous.released_lead,
-  });
   const documentId = newId('doc');
   const versionId = newId('dv');
   const name = `brief-dispatch-${dispatchId}.md`;
@@ -963,13 +962,76 @@ function storeTakeoverBrief(
   });
   w.event({
     type: 'document.added',
-    summary: `Takeover brief for ${itemId} stored`,
+    summary: `${what} brief for ${itemId} stored`,
     item_id: itemId,
     project_key: project,
     data: { document_id: documentId, document_version_id: versionId, kind: 'brief' },
     objects: [{ kind: 'document', id: documentId }],
   });
   return versionId;
+}
+
+/** One queued worker, as the pass starts it: a takeover when a lost worker left its branch. */
+export function queueWorker(
+  w: PassWrite,
+  config: Config,
+  row: DispatchPlan['starts'][number],
+  history: RetryHistory | undefined,
+  summary = 'Docket queued a worker',
+): string {
+  const id = newId('dp');
+  const prior = history?.lineage;
+  const workspace = prior ? savedWorkspace(prior) : null;
+  const takeover = prior && prior.run_id && workspace?.path && workspace.branch;
+  let briefVersion: string | null = null;
+  if (takeover) {
+    const item = w.db.sqlite
+      .prepare('SELECT title,type FROM items WHERE id = ?')
+      .get(row.item_id) as { title: string; type: ItemType };
+    const content = composeWorkerBrief({
+      role: 'takeover',
+      item: { id: row.item_id, title: item.title, type: item.type },
+      workspace: {
+        path: workspace!.path,
+        branch: workspace!.branch,
+        base_ref: workspace!.base_ref ?? 'origin/main',
+      },
+      agent_label: prior!.label ?? `${row.item_id.toLowerCase()}-implementer`,
+      released_lead: prior!.run_id!,
+    });
+    briefVersion = storeBrief(w, config, id, row.item_id, row.project, content, 'Takeover');
+  }
+  w.insert('dispatches', {
+    id,
+    project_key: row.project,
+    item_id: row.item_id,
+    role: row.role,
+    run_id: null,
+    machine_id: row.machine_id,
+    box_name: null,
+    agent: row.agent,
+    model: null,
+    state: 'queued',
+    reason: takeover ? `Takeover on ${workspace!.branch}: ${row.reason}` : row.reason,
+    brief_document_version_id: briefVersion,
+    requested_by: 'docket',
+    restarts: prior ? prior.restarts + 1 : 0,
+    box_failures: history?.box?.failures ?? 0,
+    failed_machine_id: history?.box?.machine_id ?? null,
+    created_at: w.now,
+    ended_at: null,
+    end_reason: null,
+    version: 1,
+  });
+  w.event({
+    type: 'worker.updated',
+    summary,
+    item_id: row.item_id,
+    project_key: row.project,
+    objects: [{ kind: 'dispatch', id }],
+    data: { dispatch: { id, item_id: row.item_id, role: row.role, state: 'queued' } },
+  });
+  return id;
 }
 
 /** Serialized by SQLite's immediate write transaction; the unique open-role index is the final guard. */
@@ -1001,7 +1063,11 @@ export function runDispatcherPass(write: WritePath, config: Config): DispatchPla
       }
       const queued = w.db.sqlite
         .prepare(
-          "SELECT d.id,d.item_id,d.project_key,i.status,i.archived_at FROM dispatches d JOIN items i ON i.id=d.item_id WHERE d.state='queued' AND d.requested_by='docket' AND d.role='implementer'",
+          `SELECT d.id,d.item_id,d.project_key,i.status,i.archived_at,d.run_id IS NOT NULL AS resume,
+           EXISTS (SELECT 1 FROM runs r WHERE r.id=d.run_id AND r.is_lead=1
+             AND r.state IN ('open','needs_input','parked')) AS live
+         FROM dispatches d JOIN items i ON i.id=d.item_id
+         WHERE d.state='queued' AND d.requested_by='docket' AND d.role='implementer'`,
         )
         .all() as {
         id: string;
@@ -1009,17 +1075,26 @@ export function runDispatcherPass(write: WritePath, config: Config): DispatchPla
         project_key: string;
         status: string;
         archived_at: string | null;
+        resume: number;
+        live: number;
       }[];
       const ready = readyStates(
         w.db,
         new BlockIndex(w.db),
         queued
-          .filter((row) => row.status === 'ready' && !row.archived_at)
+          .filter((row) => !row.resume && row.status === 'ready' && !row.archived_at)
           .map((row) => row.item_id),
         { ignorePause: true },
       );
       for (const row of queued) {
-        if (row.status === 'ready' && !row.archived_at && ready.get(row.item_id)?.startable)
+        // DKT-738: the owner's Start of a run the stop parked waits while that run can go on.
+        if (row.resume && row.status === 'progress' && !row.archived_at && row.live) continue;
+        if (
+          !row.resume &&
+          row.status === 'ready' &&
+          !row.archived_at &&
+          ready.get(row.item_id)?.startable
+        )
           continue;
         const reason = STALE_QUEUE_REASON;
         w.update('dispatches', row.id, {
@@ -1089,50 +1164,7 @@ export function runDispatcherPass(write: WritePath, config: Config): DispatchPla
       for (const row of plan.starts) {
         // Keep a stale or malformed candidate from aborting starts for the other tickets.
         if (openRole.get(row.item_id, row.role)) continue;
-        const id = newId('dp');
-        const history = lost.get(lostKey(row.item_id, row.role));
-        const prior = history?.lineage;
-        const workspace = prior ? savedWorkspace(prior) : null;
-        const takeover = prior && prior.run_id && workspace?.path && workspace.branch;
-        const briefVersion = takeover
-          ? storeTakeoverBrief(w, config, id, row.item_id, row.project, {
-              path: workspace!.path!,
-              branch: workspace!.branch!,
-              base_ref: workspace!.base_ref ?? 'origin/main',
-              released_lead: prior!.run_id!,
-              agent_label: prior!.label ?? `${row.item_id.toLowerCase()}-implementer`,
-            })
-          : null;
-        w.insert('dispatches', {
-          id,
-          project_key: row.project,
-          item_id: row.item_id,
-          role: row.role,
-          run_id: null,
-          machine_id: row.machine_id,
-          box_name: null,
-          agent: row.agent,
-          model: null,
-          state: 'queued',
-          reason: takeover ? `Takeover on ${workspace!.branch}: ${row.reason}` : row.reason,
-          brief_document_version_id: briefVersion,
-          requested_by: 'docket',
-          restarts: prior ? prior.restarts + 1 : 0,
-          box_failures: history?.box?.failures ?? 0,
-          failed_machine_id: history?.box?.machine_id ?? null,
-          created_at: w.now,
-          ended_at: null,
-          end_reason: null,
-          version: 1,
-        });
-        w.event({
-          type: 'worker.updated',
-          summary: 'Docket queued a worker',
-          item_id: row.item_id,
-          project_key: row.project,
-          objects: [{ kind: 'dispatch', id }],
-          data: { dispatch: { id, item_id: row.item_id, role: row.role, state: 'queued' } },
-        });
+        queueWorker(w, config, row, lost.get(lostKey(row.item_id, row.role)));
       }
       return plan;
     },
@@ -1158,6 +1190,8 @@ const ROUTINE = new Set([
   'No output or Docket write for 30 minutes',
   'Wake retry pending',
   'Stopped by owner',
+  'Started by the owner',
+  'Started by the owner past the limits',
 ]);
 /** A ticket's workers that may hold an undelivered message: two restarts and their failed starts. */
 const RECENT_WORKERS = 6;
@@ -1268,7 +1302,7 @@ export function readWorkers(db: Db, config: Config, now: string, project?: strin
   );
   const dispatches = sql
     .prepare(
-      `SELECT d.id, d.item_id, i.title, d.project_key, CASE WHEN i.type = 'Epic' THEN i.id ELSE i.epic_id END AS epic_id, d.role, ${claimedRunSql('d')} AS run_id, d.machine_id, d.agent, d.model, d.state, d.reason, d.requested_by, d.end_reason, d.end_outcome, d.stopped_by_owner_at,
+      `SELECT d.id, d.item_id, i.title, d.project_key, CASE WHEN i.type = 'Epic' THEN i.id ELSE i.epic_id END AS epic_id, d.role, ${claimedRunSql('d')} AS run_id, d.machine_id, d.agent, d.model, d.state, d.reason, d.requested_by, d.end_reason, d.end_outcome, d.stopped_by_owner_at, i.status AS item_status,
         CASE WHEN d.state = 'parked' AND json_valid(r.waiting_on) AND NOT EXISTS (SELECT 1 FROM events e
           WHERE e.item_id = d.item_id AND e.type = 'run.resume_ready' AND e.at >= coalesce(r.parked_at, r.updated_at)
             AND json_extract(e.data, '$.run_id') = r.id)
@@ -1310,6 +1344,7 @@ export function readWorkers(db: Db, config: Config, now: string, project?: strin
     end_reason: string | null;
     end_outcome: string | null;
     stopped_by_owner_at: string | null;
+    item_status: string;
     parked_on: string | null;
     producer_told_at: string | null;
     owner_at: string;
@@ -1488,7 +1523,9 @@ export function readWorkers(db: Db, config: Config, now: string, project?: strin
           : null,
       ended_at: d.ended_at,
       end_outcome: d.end_outcome,
-      ...(d.stopped_by_owner_at ? { stopped_by_owner_at: d.stopped_by_owner_at } : {}),
+      ...(d.stopped_by_owner_at
+        ? { stopped_by_owner_at: d.stopped_by_owner_at, item_status: d.item_status }
+        : {}),
       reason: null,
       ...reasonOf(d),
       last_message: d.message_from && {

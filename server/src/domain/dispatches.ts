@@ -29,9 +29,13 @@ import {
   settleBoxStart,
 } from './provider-health.js';
 import { closedReason, endRequestedChildrenForItem, type ClosedItem } from './run-children.js';
-import { OWNER_STOPPED } from './owner-stop.js';
+import { OWNER_STOPPED, resumedBranch, resumeOwnerStart } from './owner-stop.js';
 
 const LEASE_MS = 10 * 60_000;
+/** DKT-738: a Docket dispatch carrying a run starts only while that run can go on. */
+const liveRun = (d: string) =>
+  `(${d}.run_id IS NULL OR EXISTS (SELECT 1 FROM runs lr WHERE lr.id = ${d}.run_id
+     AND lr.state IN ('open','needs_input','parked')))`;
 /** What the headers of a runner's request say; an older runner can do neither. */
 /** DKT-700: `skips` names queued dispatches whose box record the runner can't use (at most 20). */
 export type RunnerCan = {
@@ -293,8 +297,12 @@ function workspace(r: ReadContext, row: Dispatch) {
   let branchHint = suggestedBranch(row.item_id, item.title);
   const commit =
     row.requested_by === 'producer' && row.run_id && requestedCheckout(r.db, row.run_id).head_sha;
+  // DKT-738: the owner's Start of a run the stop parked goes on with that run's branch.
+  const resumed =
+    row.requested_by === 'docket' && row.run_id ? resumedBranch(r.db, row.run_id) : null;
+  if (resumed) branchHint = resumed;
   // A requested worker has a commit to check out, not a branch to go on with.
-  if (row.restarts > 0 && row.requested_by !== 'producer') {
+  else if (row.restarts > 0 && row.requested_by !== 'producer') {
     const prior = r.db.sqlite
       .prepare(
         `SELECT run.workspace, CASE WHEN ${workerLossSql('previous', 'run')} THEN 1 ELSE 0 END AS was_loss
@@ -489,20 +497,22 @@ export const dispatchesService = {
     const paused = projectPauses(r.db);
     const queued = r.db.sqlite
       .prepare(
-        `SELECT d.* FROM dispatches d
+        `SELECT d.*, i.status = 'progress' AS resume FROM dispatches d
       JOIN projects p ON p.key = d.project_key AND p.deleted_at IS NULL
       LEFT JOIN worker_settings s ON s.project_key = d.project_key
       LEFT JOIN items i ON i.id = d.item_id
       LEFT JOIN worker_epic_holds h ON h.item_id = CASE WHEN i.type = 'Epic' THEN i.id ELSE i.epic_id END
       WHERE d.state = 'queued' AND (? OR d.requested_by != 'producer') AND s.started_by = 'docket'
         AND COALESCE(s.held,0) = 0 AND COALESCE(h.held,0) = 0
-        AND (d.role != 'implementer' OR (i.status = 'ready' AND i.archived_at IS NULL))
+        AND (d.role != 'implementer' OR i.archived_at IS NULL AND (i.status = 'ready'
+             OR d.run_id IS NOT NULL AND i.status = 'progress'))
+        AND (d.role != 'implementer' OR d.requested_by != 'docket' OR ${liveRun('d')})
         AND (d.role != 'implementer' OR NOT EXISTS
              (SELECT 1 FROM runs r WHERE r.item_id = d.item_id AND r.is_lead = 1
-              AND r.state IN ('open','needs_input','parked')))
+              AND r.state IN ('open','needs_input','parked') AND r.id IS NOT d.run_id))
       ORDER BY d.created_at, d.id`,
       )
-      .all(can?.bindsRuns ? 1 : 0) as Dispatch[];
+      .all(can?.bindsRuns ? 1 : 0) as (Dispatch & { resume: number | null })[];
     const rows = queued.filter((row) => !paused.has(row.project_key));
     const ready = readyStates(
       r.db,
@@ -514,7 +524,12 @@ export const dispatchesService = {
     const providers = boxProviders(r.db, r.now);
     const row = rows.find((candidate) => {
       if (can?.skips?.includes(candidate.id)) return false;
-      if (candidate.role === 'implementer' && !ready.get(candidate.item_id)?.startable)
+      // DKT-738: the owner's Start of a run the stop parked carries its run; its ticket is In progress.
+      if (
+        candidate.role === 'implementer' &&
+        !candidate.resume &&
+        !ready.get(candidate.item_id)?.startable
+      )
         return false;
       if (!candidate.machine_id) return true;
       const box = providers.get(candidate.machine_id);
@@ -593,20 +608,27 @@ export const dispatchesService = {
       before.role === 'implementer' &&
       w.db.sqlite
         .prepare(
-          "SELECT 1 FROM runs WHERE item_id = ? AND is_lead = 1 AND state IN ('open','needs_input','parked') LIMIT 1",
+          "SELECT 1 FROM runs WHERE item_id = ? AND is_lead = 1 AND state IN ('open','needs_input','parked') AND id IS NOT ? LIMIT 1",
         )
-        .get(before.item_id);
+        .get(before.item_id, before.run_id);
     if (openRun) throw new ToolError('conflict', 'This ticket has an open run.');
     if (before.role === 'implementer') {
       const item = w.db.sqlite
         .prepare('SELECT status,archived_at FROM items WHERE id=?')
         .get(before.item_id) as { status: string; archived_at: string | null } | undefined;
       const eligible =
-        item?.status === 'ready' &&
-        !item.archived_at &&
-        readyStates(w.db, new BlockIndex(w.db), [before.item_id], { ignorePause: true }).get(
-          before.item_id,
-        )?.startable;
+        !item?.archived_at &&
+        (before.requested_by !== 'docket' ||
+          !!w.db.sqlite
+            .prepare(`SELECT ${liveRun('d')} FROM dispatches d WHERE d.id = ?`)
+            .pluck()
+            .get(id)) &&
+        (item?.status === 'ready'
+          ? readyStates(w.db, new BlockIndex(w.db), [before.item_id], { ignorePause: true }).get(
+              before.item_id,
+            )?.startable
+          : // DKT-738: the owner's Start of a run the stop parked carries the run of an In-progress ticket.
+            !!before.run_id && item?.status === 'progress');
       if (!eligible) throw new ToolError('conflict', 'This ticket is no longer ready to start.');
     }
     const held = w.db.sqlite
@@ -853,6 +875,7 @@ export const dispatchesService = {
       };
     if (before.requested_by === 'producer')
       bindRequestedRun(w, host!.config, host!.live, before, input);
+    else if (before.run_id && input.mcp_session_id) resumeOwnerStart(w, before, input, host?.live);
     if (existing)
       w.update('worker_sessions', existing.id, { ended_at: w.now, end_reason: 'replaced' });
     const sessionId = newId('ws');
