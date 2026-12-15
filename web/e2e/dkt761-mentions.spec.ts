@@ -152,6 +152,10 @@ test('epic and Advisor mentions group, filter, and send references in both theme
       await capture('sent-mention-dark.png');
     }
   }
+  await page.evaluate(() => {
+    document.body.dataset.theme = 'light';
+  });
+  await capture('sent-mention-light.png');
   await page.getByRole('button', { name: 'Advisor' }).click();
   const panel = page.getByRole('complementary', { name: /Advisor · RCP/ });
   const advisorInput = panel.getByRole('textbox', { name: 'Message the advisor' });
