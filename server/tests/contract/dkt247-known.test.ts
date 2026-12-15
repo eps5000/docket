@@ -171,9 +171,11 @@ describe('DKT-247 state tokens and known reads', () => {
   it('returns the full bundle after another kind of change', async () => {
     const epic = await create('Other change parent');
     const known = stateToken(h.server.runtime.db, epic);
-    event(epic, 'note.added');
+    // DKT-571: a note is a part of its own; an edit to the item is read in full.
+    event(epic, 'item.updated');
     const reply = expectOk(await h.call('get_context', { id: epic, known }));
     expect(reply.structured.context).toBeDefined();
+    expect(reply.structured.workflow_state).toBeUndefined();
     expect(reply.structured.unchanged).not.toBe(true);
     expect(reply.structured.token).not.toBe(known);
   });

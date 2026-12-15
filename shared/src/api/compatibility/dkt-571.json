@@ -1,0 +1,5 @@
+{
+  "version": 1,
+  "compatible_reason": "DKT-571 lets a known get_item or get_context reply carry the parts that changed next to workflow_state and changed_tickets: a fields-trimmed item, or a context of the parts (contextPartsSchema). The full, unchanged and status-only replies keep their shapes, and no route input or required response field changes.",
+  "sources": ["mcp/read.ts"]
+}

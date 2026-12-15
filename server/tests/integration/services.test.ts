@@ -173,7 +173,7 @@ describe('the service stubs', () => {
       'finish',
       'retry',
     ],
-    known: ['inspectItem', 'delta', 'inspectDigest'],
+    known: ['inspectItem', 'delta', 'inspectDigest', 'withParts', 'itemPartFields', 'contextParts'],
     resourceRegister: [
       'coverageList',
       'hostCoverage',

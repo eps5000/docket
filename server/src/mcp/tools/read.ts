@@ -100,27 +100,52 @@ export const readHandlers: Pick<
   list_projects: (_args, ctx) => ctx.services.search.listProjects(ctx.read),
   search_items: (args, ctx) => ctx.services.search.searchItems(ctx.read, args),
   get_item: (args, ctx) => {
-    const inspected = ctx.services.known.inspectItem(ctx.read, args.id, args.known);
-    // A ready answer, or a note in a view that shows it, is never hidden behind `known`.
-    const pendingDelivery =
-      args.known !== undefined &&
-      ((args.view !== 'summary' &&
-        ctx.read.db.sqlite
-          .prepare(
-            'SELECT 1 FROM owner_notes WHERE item_id = ? AND read_by_agent_at IS NULL LIMIT 1',
-          )
-          .get(args.id) !== undefined) ||
-        ctx.services.questions.ready(ctx.read, {
-          item_id: args.id,
-          coordinator_dispatch_id: args.coordinator_dispatch_id,
-        }) > 0);
-    const known =
-      (args.document_name || pendingDelivery) && inspected.kind !== 'full'
-        ? { kind: 'full' as const, token: inspected.token }
-        : inspected;
-    if (known.kind === 'unchanged') return { unchanged: true as const, token: known.token };
-    if (known.kind === 'delta' && !args.document_name)
-      return ctx.services.known.delta(ctx.read, args.id, known);
+    const known = ctx.services.known;
+    const inspected = known.inspectItem(ctx.read, args.id, args.known);
+    const summary = args.view === 'summary';
+    // DKT-571: a ready answer, or a note in a view that shows it, is a change even without
+    // an event since the token: it comes in the changes-only reply, never hidden behind it.
+    const pending =
+      args.known === undefined
+        ? []
+        : [
+            ...(ctx.services.questions.ready(ctx.read, {
+              item_id: args.id,
+              coordinator_dispatch_id: args.coordinator_dispatch_id,
+            }) > 0
+              ? (['answers'] as const)
+              : []),
+            ...(!summary &&
+            ctx.read.db.sqlite
+              .prepare(
+                'SELECT 1 FROM owner_notes WHERE item_id = ? AND read_by_agent_at IS NULL LIMIT 1',
+              )
+              .get(args.id) !== undefined
+              ? (['notes'] as const)
+              : []),
+          ];
+    let state = known.withParts(inspected, pending);
+    // A document, or a summary of more than a status change, is read in full.
+    if (
+      state.kind !== 'full' &&
+      (args.document_name ||
+        (summary && state.kind === 'delta' && state.parts.some((part) => part !== 'status')))
+    )
+      state = { kind: 'full', token: state.token };
+    if (state.kind === 'unchanged') return { unchanged: true as const, token: state.token };
+    if (state.kind === 'delta') {
+      const changes = known.delta(ctx.read, args.id, state);
+      const fields = known.itemPartFields(state.parts, args.fields);
+      if (!fields) return changes;
+      const { item, delivery } = ctx.services.items.get(ctx.read, {
+        ...args,
+        view: args.view === 'full' ? 'full' : 'standard',
+        fields: fields as NonNullable<typeof args.fields>,
+      });
+      // Given once (BUILD_SPEC §5.7): the answers and notes this reply shows.
+      if (delivery) ctx.services.messages.markDelivered(ctx.read, delivery);
+      return { ...changes, item };
+    }
     const { item, delivery } = ctx.services.items.get(ctx.read, args);
     const document_text = args.document_name
       ? planningDocumentText(ctx, item.id, args.document_name, args.document_offset ?? 0)
@@ -130,22 +155,32 @@ export const readHandlers: Pick<
     return {
       item,
       ...(document_text ? { document_text } : {}),
-      token: known.token,
-      ...(known.kind === 'full' && known.rejected ? { known_rejected: known.rejected } : {}),
+      token: state.token,
+      ...(state.rejected ? { known_rejected: state.rejected } : {}),
     };
   },
   get_context: (args, ctx) => {
-    const inspected = ctx.services.known.inspectItem(ctx.read, args.id, args.known);
-    const known =
-      inspected.kind !== 'full' && ctx.services.questions.ready(ctx.read, { item_id: args.id }) > 0
-        ? { kind: 'full' as const, token: inspected.token }
-        : inspected;
-    if (known.kind === 'unchanged') return { unchanged: true as const, token: known.token };
-    if (known.kind === 'delta') return ctx.services.known.delta(ctx.read, args.id, known);
+    const known = ctx.services.known;
+    const inspected = known.inspectItem(ctx.read, args.id, args.known);
+    // DKT-571: a ready answer is a change even without an event since the token.
+    const state = known.withParts(
+      inspected,
+      args.known !== undefined && ctx.services.questions.ready(ctx.read, { item_id: args.id }) > 0
+        ? ['answers']
+        : [],
+    );
+    if (state.kind === 'unchanged') return { unchanged: true as const, token: state.token };
+    if (state.kind === 'delta') {
+      const changes = known.delta(ctx.read, args.id, state);
+      if (state.parts.every((part) => part === 'status')) return changes;
+      // The full context, cut by the same budget and given the same answers, shown in part.
+      const context = ctx.services.context.getContext(ctx.read, args);
+      return { ...changes, context: known.contextParts(context, state.parts) };
+    }
     return {
       context: ctx.services.context.getContext(ctx.read, args),
-      token: known.token,
-      ...(known.rejected ? { known_rejected: known.rejected } : {}),
+      token: state.token,
+      ...(state.rejected ? { known_rejected: state.rejected } : {}),
     };
   },
   dependency_subgraph: (args, ctx) => ctx.services.subgraph.dependencySubgraph(ctx.read, args),

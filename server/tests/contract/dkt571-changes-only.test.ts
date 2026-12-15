@@ -25,7 +25,9 @@ const sql = () => h.server.runtime.db.sqlite;
 const minutes = (n: number) => h.server.clock.advance(n * MIN);
 
 const claim = async (client: Client = h.a, agent_label = 'worker') =>
-  String(expectOk(await h.call('claim_lead', { id: TICKET, agent_label }, client)).structured.run_id);
+  String(
+    expectOk(await h.call('claim_lead', { id: TICKET, agent_label }, client)).structured.run_id,
+  );
 
 async function ask(question: string, run_id: string, client: Client = h.a) {
   minutes(1);
@@ -112,7 +114,13 @@ const CHANGES: Record<string, (run_id: string) => Promise<void>> = {
   },
   async links(run_id) {
     expectOk(
-      await h.call('link_items', { from: 'RCP-19', to: TICKET, type: 'relates', reason: 'Shares the units.', run_id }),
+      await h.call('link_items', {
+        from: 'RCP-19',
+        to: TICKET,
+        type: 'relates',
+        reason: 'Shares the units.',
+        run_id,
+      }),
     );
   },
   async status() {
@@ -139,7 +147,7 @@ const CONTEXT_KEYS: Record<string, string[]> = {
 };
 const ALL_ITEM = Object.values(ITEM_KEYS).flat();
 const ALL_CONTEXT = Object.values(CONTEXT_KEYS).flat();
-const has = (o: Json, path: string) => {
+const has = (o: Json, path: string): boolean => {
   const [head, tail] = path.split('.');
   return tail ? has((o[head!] ?? {}) as Json, tail) : head! in o;
 };
@@ -257,7 +265,9 @@ describe('answers', () => {
     const q = await ask('Which unit should a recipe show?', old, h.b);
     const before = await read('get_context', {}, h.a);
     await answer(q, 'Grams.');
-    expectOk(await h.call('release_lead', { id: TICKET, run_id: old, reason: 'Handing over.' }, h.b));
+    expectOk(
+      await h.call('release_lead', { id: TICKET, run_id: old, reason: 'Handing over.' }, h.b),
+    );
     const lead = await claim(h.a, 'new-worker');
     const parts = await read('get_context', { run_id: lead, known: tokenOf(before) });
     expect(parts.text).toContain('Grams.');
@@ -307,11 +317,11 @@ describe('one line, or the full read and why', () => {
   });
 
   it.each([
-    ['malformed', 'garbage', 'not a token'],
-    ['foreign', 'ws1.22.RCP-999.1', 'another item'],
-    ['old_definition', 'ws1.1.RCP-17.1', 'before Docket was updated'],
-    ['future', 'ws1.22.RCP-17.999999999', 'newer than'],
-  ])('a %s token returns the full read and says why', async (reason, known, why) => {
+    ['malformed', 'garbage'],
+    ['foreign', 'ws1.22.RCP-999.1'],
+    ['old_definition', 'ws1.1.RCP-17.1'],
+    ['future', 'ws1.22.RCP-17.999999999'],
+  ])('a %s token returns the full read and says why', async (reason, known) => {
     await start();
     for (const [tool, key] of [
       ['get_item', 'item'],
@@ -320,8 +330,8 @@ describe('one line, or the full read and why', () => {
       const full = await read(tool, { known });
       expect(full.structured.known_rejected).toBe(reason);
       expect(full.structured[key]).toBeDefined();
-      expect(full.text.split('\n')[0]).toContain(why);
-      expect(full.text.split('\n')[0]).toContain('full read');
+      expect(full.structured.workflow_state).toBeUndefined();
+      expect(full.text.split('\n')[0]).toBe(`known_rejected: ${reason}`);
     }
   });
 });
@@ -406,7 +416,9 @@ async function shape(s: (typeof SHAPES)[number], run_id: string) {
   expectOk(
     await h.call('set_plan', {
       id: TICKET,
-      steps: Array.from({ length: s.steps }, (_, i) => ({ text: words(s.step_chars / s.steps, i) })),
+      steps: Array.from({ length: s.steps }, (_, i) => ({
+        text: words(s.step_chars / s.steps, i),
+      })),
       run_id,
     }),
   );
@@ -442,7 +454,7 @@ async function shape(s: (typeof SHAPES)[number], run_id: string) {
   for (let i = 0; i < s.links; i++)
     expectOk(
       await h.call('link_items', {
-        from: `RCP-${2 + i}`,
+        from: ['RCP-19', 'RCP-16', 'RCP-14', 'RCP-12'][i]!,
         to: TICKET,
         type: 'relates',
         reason: words(60, i),

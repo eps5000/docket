@@ -46,6 +46,50 @@ it('requires one coherent known-read response branch', () => {
   }
 });
 
+it('DKT-571: a changes-only reply carries the changed parts, never a rejection', () => {
+  const workflow_state = {
+    phase: 'build',
+    status: 'progress',
+    substatus: 'working',
+    next_owner: 'implementer',
+    next_action: 'Build RCP-1',
+    pending_steps: [],
+    blocking: [],
+    pr_fact_source: 'unknown',
+    flags: {
+      owner_waits: 0,
+      problems: 0,
+      pinned: false,
+      disagrees: false,
+      grandfathered: false,
+      planning_historical: false,
+      planning_legacy: false,
+    },
+    definition: { id: 'docket-default', version: 22 },
+    token: 'ws1.22.RCP-1.9',
+  };
+  const changes = { token: 'ws1.22.RCP-1.9', workflow_state, changed_tickets: [] };
+  const item = { id: 'RCP-1', version: 3, unread_owner_notes: [] };
+  const context = {
+    item: { id: 'RCP-1', title: 'T', type: 'Bug', status: 'progress', priority: 1, version: 3 },
+    current_step: null,
+  };
+  const getItem = getTool('get_item')!.output;
+  const getContext = getTool('get_context')!.output;
+  expect(getItem.safeParse({ ...changes, item }).success).toBe(true);
+  expect(getContext.safeParse({ ...changes, context }).success).toBe(true);
+  expect(getItem.safeParse(changes).success).toBe(true);
+  for (const [output, parts] of [
+    [getItem, { item }],
+    [getContext, { context }],
+  ] as const) {
+    expect(output.safeParse({ ...changes, ...parts, known_rejected: 'foreign' }).success).toBe(
+      false,
+    );
+    expect(output.safeParse({ ...changes, ...parts, unchanged: true }).success).toBe(false);
+  }
+});
+
 describe('the registry', () => {
   it('has 59 tools with unique names: 15 read, 1 delivering (get_item), 43 mutating', () => {
     expect(TOOLS).toHaveLength(59);
@@ -934,7 +978,7 @@ describe('shared changes (MCP_SPEC §5.15; decision 36; B38)', () => {
         item: undefined,
       }).success,
     ).toBe(false);
-    const ctx = getTool('get_context').output.shape.context.unwrap().shape;
+    const ctx = getTool('get_context').output.shape.context.unwrap().options[0].shape;
     expect(ctx.shared.safeParse(undefined).success).toBe(true);
   });
 });

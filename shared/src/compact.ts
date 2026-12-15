@@ -34,6 +34,7 @@ import type { EpicPostmortem } from './postmortem.js';
 import { fillSummary, TOOL_SUMMARIES } from './mcp-copy.js';
 import { LIMITS } from './mcp/limits.js';
 import type { ToolName, ToolOutput } from './mcp/tools.js';
+import type { ContextParts } from './mcp/read.js';
 import type {
   Check,
   ContextBundle,
@@ -986,6 +987,182 @@ function eventRow(e: EventRow, now: Date): string {
     .join(' ');
 }
 
+/** A context's questions and unread note count; either may be left out (DKT-571). */
+function contextQuestionLines(
+  it: Pick<ContextBundle['item'], 'open_question' | 'questions'> & {
+    unread_owner_notes?: number;
+  },
+  now: Date,
+  questions: boolean,
+  notes: boolean,
+): string[] {
+  const unread = `notes_unread: ${it.unread_owner_notes || 'none'}`;
+  const q = it.open_question;
+  if (!questions) return notes ? [`${I1}${unread}`] : [];
+  if (!q) return [`${I1}${join(['question: none', notes ? unread : null])}`];
+  return [
+    ...(it.questions ? askedList(it.questions, now) : askedLines(q, now, { answeredAt: false })),
+    ...(notes ? [`${I1}${unread}`] : []),
+  ];
+}
+
+/** A context's decisions, typed grants and grant holds. */
+function contextDecisionLines(
+  ctx: Pick<ContextBundle, 'grants' | 'grant_rejections'> & {
+    decisions?: ContextBundle['decisions'];
+  },
+  now: Date,
+): string[] {
+  const lines: string[] = [];
+  if (ctx.decisions && ctx.decisions.length > 0) {
+    lines.push('decisions:');
+    for (const d of ctx.decisions) {
+      lines.push(`${I1}- ${decisionRow(d)}`);
+      lines.push(
+        ...d.decision_md
+          .trim()
+          .split(/\r?\n/)
+          .map((l) => `${I1}    ${l}`),
+      );
+      if (d.rationale_md) lines.push(...block('why', d.rationale_md, `${I1}    `));
+    }
+  }
+  if (ctx.grants && ctx.grants.length > 0) {
+    lines.push('typed owner grants:');
+    for (const grant of ctx.grants) {
+      lines.push(
+        `${I1}- ${grant.id} ${grant.operation} in ${grant.environment}; expires ${formatTime(grant.expires_at, now)}; uses ${grant.uses_taken}/${grant.max_uses}`,
+      );
+    }
+  }
+  if (ctx.grant_rejections && ctx.grant_rejections.items.length > 0) {
+    lines.push('typed grant holds:');
+    for (const hold of ctx.grant_rejections.items)
+      lines.push(`${I1}- ${hold.grant_id}: ${hold.reason}`);
+    if (ctx.grant_rejections.truncated)
+      lines.push(`${I1}- more held grants; read a larger context`);
+  }
+  return lines;
+}
+
+/** A context's blockers, wait kind and dependents. */
+function contextLinkLines(
+  ctx: Pick<ContextBundle, 'blockers' | 'dependents' | 'wait_kind'>,
+): string[] {
+  const lines = [ctx.blockers.length > 0 ? 'blocked_by:' : 'blocked_by: none'];
+  for (const b of ctx.blockers) {
+    lines.push(
+      `${I1}- ${join([
+        `${b.id} ${b.title}`,
+        b.status,
+        b.cleared ? 'cleared' : b.waiting_for ? `waiting for ${b.waiting_for}` : null,
+        b.outcome_first_line ? truncate(b.outcome_first_line) : null,
+      ])}`,
+    );
+  }
+  // Decision 57: Queued, Blocked (and why) or Held, right under its blockers.
+  if (ctx.wait_kind) lines.push(`wait_kind: ${ctx.wait_kind.kind}${SEP}${ctx.wait_kind.text}`);
+  if (ctx.dependents.length > 0) {
+    lines.push(`blocks: ${ctx.dependents.map((d) => `${d.id} ${d.status}`).join(', ')}`);
+  }
+  return lines;
+}
+
+/** The step to work on, with its details (decision 33). */
+function contextStepLines(id: string, st: ContextBundle['current_step']): string[] {
+  if (!st) return [];
+  const lines = [
+    `step: ${join([
+      `${st.id} ${st.text}`,
+      st.state,
+      st.source ? `source ${st.source}` : null,
+      st.details_md !== null || st.truncated ? `details v${st.details_version}` : null,
+    ])}`,
+  ];
+  if (st.details_md?.trim())
+    lines.push(
+      ...st.details_md
+        .trimEnd()
+        .split(/\r?\n/)
+        .map((l) => `${I1}${l}`),
+    );
+  if (st.truncated) lines.push(`${I1}…truncated; read it with get_step ${id} ${st.id}`);
+  return lines;
+}
+
+/** DKT-571: the parts of a changes-only reply, in the order the server sends them. */
+const PART_ORDER = ['answers', 'decisions', 'notes', 'checks', 'links'] as const;
+const ITEM_PART: Record<string, (typeof PART_ORDER)[number]> = {
+  open_question: 'answers',
+  questions: 'answers',
+  decisions: 'decisions',
+  unread_owner_notes: 'notes',
+  checklist: 'checks',
+  links: 'links',
+  artifacts: 'links',
+  commits: 'links',
+};
+const CONTEXT_PART: Record<string, (typeof PART_ORDER)[number]> = {
+  decisions: 'decisions',
+  grants: 'decisions',
+  grant_rejections: 'decisions',
+  current_step: 'checks',
+  blockers: 'links',
+  dependents: 'links',
+  wait_kind: 'links',
+};
+
+/** The parts a reply carries, named by its fields; a reply with none changed only its status. */
+function partNames(keys: string[], map: Record<string, (typeof PART_ORDER)[number]>): string {
+  const found = new Set(keys.map((k) => map[k]).filter(Boolean));
+  const names = PART_ORDER.filter((part) => found.has(part));
+  return names.length > 0 ? names.join(', ') : 'status';
+}
+
+/** The head of a changes-only reply: what changed since the agent's token, and the new state. */
+function changedHead(
+  known: unknown,
+  parts: string,
+  r: {
+    token: string;
+    workflow_state?: { substatus: string };
+    changed_tickets?: { id: string; title: string; status: string; substatus: string }[];
+  },
+): string[] {
+  return [
+    `changed since ${typeof known === 'string' ? known : 'your token'}: ${parts}`,
+    `workflow ${r.workflow_state!.substatus}; token ${r.token}`,
+    ...(r.changed_tickets ?? []).map((t) => `${t.id} ${t.title}: ${t.status}/${t.substatus}`),
+  ];
+}
+
+/** DKT-571: the parts of a context that changed, each as the full context shows it. */
+export function renderContextParts(ctx: ContextParts, opts: RenderOptions = {}): string[] {
+  const now = opts.now ?? new Date();
+  const it = ctx.item;
+  const lines = [
+    `${it.id} ${it.title}`,
+    `${I1}${join([it.type.toLowerCase(), `P${it.priority}`, it.status, `v${it.version}`])}`,
+    ...contextQuestionLines(
+      { open_question: it.open_question ?? null, ...it },
+      now,
+      it.open_question !== undefined,
+      it.unread_owner_notes !== undefined,
+    ),
+    ...contextDecisionLines(ctx, now),
+    ...(ctx.blockers && ctx.dependents
+      ? contextLinkLines({ ...ctx, blockers: ctx.blockers, dependents: ctx.dependents })
+      : []),
+    ...(ctx.current_step !== undefined
+      ? ctx.current_step
+        ? contextStepLines(it.id, ctx.current_step)
+        : ['step: none']
+      : []),
+    ...(ctx.truncated_sections ?? []).map((m) => `…truncated; ${m}`),
+  ];
+  return lines;
+}
+
 /** A context bundle, in the BUILD_SPEC §5.15 priority order. */
 export function renderContext(ctx: ContextBundle, opts: RenderOptions = {}): string {
   const now = opts.now ?? new Date();
@@ -1046,43 +1223,8 @@ export function renderContext(ctx: ContextBundle, opts: RenderOptions = {}): str
       ...exitLeftLines(p.left, `${I1}  `),
     );
   }
-  const q = it.open_question;
-  if (q) {
-    lines.push(
-      ...(it.questions ? askedList(it.questions, now) : askedLines(q, now, { answeredAt: false })),
-    );
-    lines.push(`${I1}notes_unread: ${it.unread_owner_notes || 'none'}`);
-  } else {
-    lines.push(`${I1}question: none${SEP}notes_unread: ${it.unread_owner_notes || 'none'}`);
-  }
-  if (ctx.decisions.length > 0) {
-    lines.push('decisions:');
-    for (const d of ctx.decisions) {
-      lines.push(`${I1}- ${decisionRow(d)}`);
-      lines.push(
-        ...d.decision_md
-          .trim()
-          .split(/\r?\n/)
-          .map((l) => `${I1}    ${l}`),
-      );
-      if (d.rationale_md) lines.push(...block('why', d.rationale_md, `${I1}    `));
-    }
-  }
-  if (ctx.grants && ctx.grants.length > 0) {
-    lines.push('typed owner grants:');
-    for (const grant of ctx.grants) {
-      lines.push(
-        `${I1}- ${grant.id} ${grant.operation} in ${grant.environment}; expires ${formatTime(grant.expires_at, now)}; uses ${grant.uses_taken}/${grant.max_uses}`,
-      );
-    }
-  }
-  if (ctx.grant_rejections && ctx.grant_rejections.items.length > 0) {
-    lines.push('typed grant holds:');
-    for (const hold of ctx.grant_rejections.items)
-      lines.push(`${I1}- ${hold.grant_id}: ${hold.reason}`);
-    if (ctx.grant_rejections.truncated)
-      lines.push(`${I1}- more held grants; read a larger context`);
-  }
+  lines.push(...contextQuestionLines(it, now, true, true));
+  lines.push(...contextDecisionLines(ctx, now));
   if (ctx.epic) {
     lines.push(`epic ${ctx.epic.id} ${ctx.epic.title}`);
     if (ctx.epic.outcome_md) lines.push(...block('outcome', ctx.epic.outcome_md));
@@ -1091,22 +1233,7 @@ export function renderContext(ctx: ContextBundle, opts: RenderOptions = {}): str
     lines.push('labels:');
     for (const l of ctx.labels) lines.push(...block(`- ${l.name}`, l.brief_md || '(no brief)'));
   }
-  lines.push(ctx.blockers.length > 0 ? 'blocked_by:' : 'blocked_by: none');
-  for (const b of ctx.blockers) {
-    lines.push(
-      `${I1}- ${join([
-        `${b.id} ${b.title}`,
-        b.status,
-        b.cleared ? 'cleared' : b.waiting_for ? `waiting for ${b.waiting_for}` : null,
-        b.outcome_first_line ? truncate(b.outcome_first_line) : null,
-      ])}`,
-    );
-  }
-  // Decision 57: Queued, Blocked (and why) or Held, right under its blockers.
-  if (ctx.wait_kind) lines.push(`wait_kind: ${ctx.wait_kind.kind}${SEP}${ctx.wait_kind.text}`);
-  if (ctx.dependents.length > 0) {
-    lines.push(`blocks: ${ctx.dependents.map((d) => `${d.id} ${d.status}`).join(', ')}`);
-  }
+  lines.push(...contextLinkLines(ctx));
   // Decision 45: what its parked lead waits for, and the parked runs this item would free.
   if (ctx.wait) lines.push(...waitCardLines(ctx.wait, now));
   if (ctx.waiting_runs) {
@@ -1121,25 +1248,7 @@ export function renderContext(ctx: ContextBundle, opts: RenderOptions = {}): str
     );
   }
   // Section 4b (decision 33): the step to work on, with its details.
-  const st = ctx.current_step;
-  if (st) {
-    lines.push(
-      `step: ${join([
-        `${st.id} ${st.text}`,
-        st.state,
-        st.source ? `source ${st.source}` : null,
-        st.details_md !== null || st.truncated ? `details v${st.details_version}` : null,
-      ])}`,
-    );
-    if (st.details_md?.trim())
-      lines.push(
-        ...st.details_md
-          .trimEnd()
-          .split(/\r?\n/)
-          .map((l) => `${I1}${l}`),
-      );
-    if (st.truncated) lines.push(`${I1}…truncated; read it with get_step ${it.id} ${st.id}`);
-  }
+  lines.push(...contextStepLines(it.id, ctx.current_step));
   if (ctx.pending_proposals?.rows.length) {
     lines.push('pending agent-file proposals:');
     for (const proposal of ctx.pending_proposals.rows)
@@ -1683,11 +1792,15 @@ const RENDERERS: { [N in ToolName]: Renderer<N> } = {
     ].join('\n'),
   get_item: (r, a, now) => {
     if (r.unchanged) return `unchanged since ${r.token}`;
-    if (!r.item)
+    if (r.workflow_state) {
+      // DKT-571: only the parts that changed since the agent's token.
+      const view = a.view === 'full' ? 'full' : 'standard';
       return [
-        `workflow ${r.workflow_state!.substatus}; token ${r.token}`,
-        ...(r.changed_tickets ?? []).map((t) => `${t.id} ${t.title}: ${t.status}/${t.substatus}`),
+        ...changedHead(a.known, partNames(Object.keys(r.item ?? {}), ITEM_PART), r),
+        ...(r.item ? [renderItem(r.item, { now, view })] : []),
       ].join('\n');
+    }
+    if (!r.item) throw new Error('get_item: a full read has its item');
     const item = renderItem(r.item, {
       now,
       view: a.view === 'summary' || a.view === 'full' ? a.view : 'standard',
@@ -1705,17 +1818,38 @@ const RENDERERS: { [N in ToolName]: Renderer<N> } = {
       : item;
     return `${r.known_rejected ? `known_rejected: ${r.known_rejected}\n` : ''}${full}${r.token && !r.item.workflow_state ? `\ntoken ${r.token}` : ''}`;
   },
-  get_context: (r, _a, now) => {
+  get_context: (r, a, now) => {
     if (r.unchanged) return `unchanged since ${r.token}`;
-    if (!r.context)
+    if (r.workflow_state) {
+      // DKT-571: only the parts that changed since the agent's token.
+      const parts = r.context as ContextParts | undefined;
+      const keys = parts
+        ? [
+            ...Object.keys(parts),
+            ...Object.keys(parts.item)
+              .filter((k) => k in ITEM_PART)
+              .map((k) => `item.${k}`),
+          ]
+        : [];
+      const named = partNames(
+        keys.map((k) => k.replace(/^item\./, '')),
+        {
+          ...CONTEXT_PART,
+          open_question: 'answers',
+          questions: 'answers',
+          unread_owner_notes: 'notes',
+        },
+      );
       return [
-        `workflow ${r.workflow_state!.substatus}; token ${r.token}`,
-        ...(r.changed_tickets ?? []).map((t) => `${t.id} ${t.title}: ${t.status}/${t.substatus}`),
+        ...changedHead(a.known, named, r),
+        ...(parts ? renderContextParts(parts, { now }) : []),
       ].join('\n');
-    const full = renderContext(r.context, { now });
+    }
+    const bundle = r.context as ContextBundle;
+    const full = renderContext(bundle, { now });
     if (!r.known_rejected) return full;
     const [, ...body] = full.split('\n');
-    return `known_rejected: ${r.known_rejected}\n${r.context.item.id} ${r.context.item.title}\n${body.join('\n')}`;
+    return `known_rejected: ${r.known_rejected}\n${bundle.item.id} ${bundle.item.title}\n${body.join('\n')}`;
   },
   dependency_subgraph: (r, a) => {
     const lines = [
