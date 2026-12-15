@@ -2907,6 +2907,27 @@ export const chat_messages = sqliteTable(
   ],
 );
 
+export const chat_attachments = sqliteTable(
+  'chat_attachments',
+  {
+    id: id(),
+    chat_id: text('chat_id').notNull(),
+    message_id: text('message_id').references(() => chat_messages.id, { onDelete: 'set null' }),
+    recipient_agent: text('recipient_agent'),
+    name: text('name').notNull(),
+    mime: text('mime').notNull(),
+    kind: text('kind', { enum: ['image', 'pdf', 'text'] }).notNull(),
+    size: integer('size').notNull(),
+    sha256: text('sha256').notNull(),
+    path: text('path').notNull(),
+    created_at: text('created_at').notNull(),
+  },
+  (t) => [
+    index('chat_attachments_message').on(t.message_id),
+    index('chat_attachments_chat').on(t.chat_id, t.created_at),
+  ],
+);
+
 // DKT-441: worker storage. The host runner writes dispatch lifecycle in later tickets.
 export const worker_machines = sqliteTable(
   'worker_machines',

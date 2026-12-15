@@ -65,6 +65,8 @@ const EXPECTED = [
   'PUT /api/projects/:key/documents/advisor-memory.md',
   'GET /api/items/:id/chat',
   'GET /api/chats/:id/messages',
+  'POST /api/chats/:id/attachments',
+  'GET /api/chats/:id/attachments/:attachmentId/content',
   'GET /api/chats/:id/status',
   'POST /api/chats/:id/messages',
   'POST /api/chats/:id/read',
@@ -301,7 +303,7 @@ describe('the route table', () => {
     const labels = ROUTE_IDS.map((id) => routeLabel(API_ROUTES[id]));
     expect(new Set(labels).size).toBe(labels.length);
     expect([...labels].sort()).toEqual([...EXPECTED].sort());
-    expect(labels).toHaveLength(208);
+    expect(labels).toHaveLength(210);
   });
 
   it('puts each route in a known group, and every group has a route', () => {
@@ -359,9 +361,11 @@ describe('the route table', () => {
     }
   });
 
-  it('/agent-upload is multipart; every other body is JSON', () => {
+  it('upload routes are multipart; every other body is JSON', () => {
     for (const id of ROUTE_IDS) {
-      expect(API_ROUTES[id].bodyKind, id).toBe(id === 'agentUpload.post' ? 'multipart' : 'json');
+      expect(API_ROUTES[id].bodyKind, id).toBe(
+        id === 'agentUpload.post' || id === 'chats.uploadAttachment' ? 'multipart' : 'json',
+      );
     }
   });
 });

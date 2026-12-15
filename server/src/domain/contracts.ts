@@ -162,6 +162,7 @@ import type { ActivityFinding } from './run-activity.js';
 import type { SplitInput } from './split.js';
 import type { DigestService } from './digest.js';
 import type { createAdvisorMemoryService } from './advisor-memory.js';
+import type { createChatAttachmentsService } from './chat-attachments.js';
 import type { FoundProblem, ProblemsService } from './problems.js';
 import type { SyncService } from './sync.js';
 import type { ResourceRegisterService } from './resource-register.js';
@@ -1271,7 +1272,11 @@ export interface DocumentsService {
   /** `put_document` (≤ 25 MB inline). */
   put(w: WriteContext, input: In<'put_document'>): Out<'put_document'>;
   /** `/agent-upload`, step 1: stream the bytes to disk (≤ 500 MB), before any transaction. */
-  stage(r: ReadContext, file: UploadFile): Promise<StagedFile>;
+  stage(
+    r: ReadContext,
+    file: UploadFile,
+    limit?: { maxBytes: number; tooLargeMessage?: (name: string, size: number) => string },
+  ): Promise<StagedFile>;
   /** `/agent-upload`, step 2: record the version for staged bytes. */
   commitUpload(
     w: WriteContext,
@@ -1413,6 +1418,7 @@ export interface EpicPlanningService {
 /** Every service. Adapters reach the domain only through this. */
 export interface Services {
   advisorMemory: ReturnType<typeof createAdvisorMemoryService>;
+  chatAttachments: ReturnType<typeof createChatAttachmentsService>;
   chats: typeof chatsService;
   chatTurns: typeof chatTurnsService;
   workerMachines: typeof workerMachinesService & {

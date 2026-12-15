@@ -17,6 +17,9 @@ const PROMPT_STALL_MS = 30 * 60_000;
 const TURN_LEASE_MS = 10 * 60_000;
 const MAX_TURN_OUTPUT_BYTES = 1024 * 1024;
 const MAX_OWNER_PROMPT_BYTES = 64 * 1024;
+const MAX_CHAT_FILE_BYTES = 10 * 1024 * 1024;
+const MAX_CHAT_FILES_PER_MESSAGE = 10;
+const MAX_CHAT_PROMPT_FILE_BYTES = MAX_CHAT_FILE_BYTES * MAX_CHAT_FILES_PER_MESSAGE;
 const MANUAL_SWITCH_LINE =
   'Agent could not complete the turn. Manual switch to another agent is available.\n';
 const defaultClock = {
@@ -599,6 +602,67 @@ export function createRunner(options) {
             : '';
         const currentOwnerIds = new Set((turn.owner_messages || []).map((message) => message.id));
         const ownerText = ownerPrompt(turn.owner_messages);
+        const promptFiles = [];
+        const unreadableFiles = [];
+        const capabilities = entry.agent.capabilities?.promptCapabilities || {};
+        const codexAdapter =
+          /^codex(?:-acp)?$/i.test(entry.agent.agentInfo?.name || '') ||
+          (config.args || []).some((arg) => /@agentclientprotocol\/codex-acp(?:@|$)/.test(arg));
+        let promptFileBytes = 0;
+        for (const ownerMessage of turn.owner_messages || []) {
+          let messageFileCount = 0;
+          for (const file of ownerMessage.attachments || []) {
+            let why = null;
+            if (!file.available) why = `it was sent only to the original agent`;
+            else if (messageFileCount >= MAX_CHAT_FILES_PER_MESSAGE)
+              why = `the message already has ${MAX_CHAT_FILES_PER_MESSAGE} files`;
+            else if (Number.isFinite(file.size) && file.size > MAX_CHAT_FILE_BYTES)
+              why = `the file exceeds the 10 MB chat limit`;
+            else if (file.kind === 'image' && !capabilities.image)
+              why = `${agentName} cannot read pictures in an ACP prompt`;
+            else if (file.kind !== 'image' && !capabilities.embeddedContext)
+              why = `${agentName} cannot read attached files in an ACP prompt`;
+            else if (file.kind === 'pdf' && codexAdapter)
+              why = `${agentName} cannot read PDF attachments`;
+            if (why) {
+              unreadableFiles.push(`${file.name} was not passed to ${agentName}: ${why}.`);
+              continue;
+            }
+            try {
+              const bytes = await docket.attachment(turn.id, file.id, MAX_CHAT_FILE_BYTES);
+              if (promptFileBytes + bytes.length > MAX_CHAT_PROMPT_FILE_BYTES) {
+                unreadableFiles.push(
+                  `${file.name} was not passed to ${agentName}: the prompt's file limit is 100 MB.`,
+                );
+                continue;
+              }
+              promptFileBytes += bytes.length;
+              messageFileCount++;
+              if (file.kind === 'image')
+                promptFiles.push({
+                  type: 'image',
+                  data: bytes.toString('base64'),
+                  mimeType: file.mime,
+                });
+              else
+                promptFiles.push({
+                  type: 'resource',
+                  resource: {
+                    uri: `docket://chat/${turn.chat_id}/attachment/${file.id}/${encodeURIComponent(file.name)}`,
+                    mimeType: file.mime,
+                    ...(file.kind === 'pdf'
+                      ? { blob: bytes.toString('base64') }
+                      : { text: bytes.toString('utf8') }),
+                  },
+                });
+            } catch (error) {
+              unreadableFiles.push(
+                `${file.name} was not passed to ${agentName}: ${error?.code === 'attachment_too_large' ? 'the file exceeds the 10 MB chat limit' : 'the file could not be read'}.`,
+              );
+            }
+          }
+        }
+        for (const line of unreadableFiles) enqueue({ kind: 'line', text: `${line}\n` });
         const promptText = seed
           ? [
               epicLeadBrief,
@@ -669,8 +733,11 @@ export function createRunner(options) {
             prompt: [
               {
                 type: 'text',
-                text: [worktreeWarning, promptText, ownerText].filter(Boolean).join('\n\n'),
+                text: [worktreeWarning, promptText, ownerText, ...unreadableFiles]
+                  .filter(Boolean)
+                  .join('\n\n'),
               },
+              ...promptFiles,
             ],
           });
           result = await Promise.race([promptRequest, stalled, aborted]);

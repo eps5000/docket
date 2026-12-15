@@ -6,17 +6,15 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { migrateDb, migrationsFolder, openDb } from '../../src/db/client.js';
 import { insertItem, insertProject, tempDir, type TempDir } from '../helpers.js';
 
-/** The migrations before DKT-527's box finding (0085). */
+/** The migrations before DKT-527's box finding (0087). */
 function before(dir: string): string {
   const source = migrationsFolder();
   const target = join(dir, 'before-dkt527');
   mkdirSync(join(target, 'meta'), { recursive: true });
   const journal = JSON.parse(readFileSync(join(source, 'meta', '_journal.json'), 'utf8')) as {
-    entries: { tag: string }[];
+    entries: { idx: number; tag: string }[];
   };
-  // Only the migrations before it: drizzle skips one older than the last applied (DKT-608's 0088).
-  const at = journal.entries.findIndex(({ tag }) => tag.endsWith('_dkt527_box_finding'));
-  journal.entries = journal.entries.slice(0, at);
+  journal.entries = journal.entries.filter(({ idx }) => idx < 87);
   for (const { tag } of journal.entries)
     copyFileSync(join(source, `${tag}.sql`), join(target, `${tag}.sql`));
   writeFileSync(join(target, 'meta', '_journal.json'), JSON.stringify(journal));
