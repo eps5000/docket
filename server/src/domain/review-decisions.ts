@@ -870,7 +870,7 @@ export function createReviewDecisionsService(deps: ServiceDeps): ReviewDecisions
         ))
           j.add(op);
         // Decision 36: Done ends the item's leases and its overlaps (not part of the undo).
-        onItemClosed(w, item.id, 'done');
+        onItemClosed(w, deps.config, item.id, 'done');
       } else if (from !== 'progress' && !builtInRelease) {
         for (const op of ownerManualStatusMove(w, item.id, 'progress', deps.config)) j.add(op);
       }

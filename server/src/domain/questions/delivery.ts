@@ -498,14 +498,13 @@ export function waitsForOwner(r: Ctx, runId: string): boolean {
 
 /**
  * `q` was withdrawn or dismissed, and is stored so: its run goes on, unless it
- * still waits for something else. Returns what undoing restores. Takes no
- * `deps`: closing an item has none to give. So it can't ask the switch and
- * keeps the rule of several questions off: an unread answer still holds a
- * `needs_input` run, which reading it then ends (a DKT-650 known gap).
+ * still waits for something else, by the same rule as reading (`stillWaits`).
+ * `several` is the switch, which `withdrawQuestion` asks: closing an item has
+ * no services to give. Returns what undoing restores.
  */
-export function withdrawn(w: WriteContext, q: StoredQuestion): InverseOp[] {
+export function withdrawn(w: WriteContext, q: StoredQuestion, several: boolean): InverseOp[] {
   const run = q.run_id ? getRun(w.db, q.run_id) : undefined;
-  if (run?.state !== 'needs_input' || stillWaits(w, run.id)) return [];
+  if (run?.state !== 'needs_input' || stillWaits(w, run.id, several)) return [];
   return [w.update('runs', run.id, { state: 'open' })];
 }
 

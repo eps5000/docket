@@ -1,6 +1,7 @@
 import { ToolError, type ScopeReason, type Status } from '@docket/shared';
 import { newId } from '../ids.js';
 import { activeLead, ms, requireItem } from '../model.js';
+import type { Config } from '../../config.js';
 import type { Row, WriteContext } from '../write.js';
 import type { ServiceDeps } from '../contracts.js';
 import { applyTransitions, ownerManualStatusMove } from './transitions.js';
@@ -145,6 +146,7 @@ export function scopeWithdrawalForm(w: WriteContext, raw: string | null): string
 
 function withdrawOpenScopeQuestion(
   w: WriteContext,
+  config: Config,
   epicId: string,
   ticketId: string | null,
   reason: string,
@@ -156,7 +158,7 @@ function withdrawOpenScopeQuestion(
     .get(epicId) as StoredQuestion | undefined;
   const scope = parseQuestionForm(open?.form)?.scope_decision;
   if (!open || !scope || (ticketId && scope.ticket_id !== ticketId)) return false;
-  withdrawQuestion(w, open, {
+  withdrawQuestion(w, { config }, open, {
     by: 'Docket',
     reason,
     form: scopeWithdrawalForm(w, open.form),
@@ -167,12 +169,17 @@ function withdrawOpenScopeQuestion(
 }
 
 /** A corrected pass retires the old owner choice before it can be answered. */
-export function withdrawScopeQuestionAfterPass(w: WriteContext, ticketId: string): void {
+export function withdrawScopeQuestionAfterPass(
+  w: WriteContext,
+  config: Config,
+  ticketId: string,
+): void {
   const ticket = requireItem(w.db, ticketId);
   if (!ticket.epic_id) return;
   if (
     withdrawOpenScopeQuestion(
       w,
+      config,
       ticket.epic_id,
       ticketId,
       'A newer independent scope check passed for this ticket.',
@@ -184,9 +191,9 @@ export function withdrawScopeQuestionAfterPass(w: WriteContext, ticketId: string
 /** Shared write-path hook for cancellation, completion, epic moves and undo. */
 export function retireScopeQuestionOnItemExit(
   w: WriteContext,
+  config: Config,
   before: Row,
   set: Row,
-  buildEnabled: boolean,
 ): void {
   const id = before.id;
   const oldEpic = before.epic_id;
@@ -203,7 +210,10 @@ export function retireScopeQuestionOnItemExit(
     : moved
       ? 'The ticket left this epic.'
       : 'The ticket was closed.';
-  if (withdrawOpenScopeQuestion(w, epicId, epic ? null : id, reason) && buildEnabled)
+  if (
+    withdrawOpenScopeQuestion(w, config, epicId, epic ? null : id, reason) &&
+    config.engineWrites.includes('build')
+  )
     openPendingScopeQuestion(w, epicId);
 }
 
@@ -308,5 +318,5 @@ export function onScopeAnswer(
     },
     inverse: moved,
   });
-  if (choice === 'drop') onItemClosed(w, ticketId, 'canceled');
+  if (choice === 'drop') onItemClosed(w, deps.config, ticketId, 'canceled');
 }

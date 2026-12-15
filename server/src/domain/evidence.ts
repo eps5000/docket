@@ -335,7 +335,7 @@ export function createEvidenceService(deps: ServiceDeps): EvidenceService {
         w.update('scope_results', scopeInverse.id, { note_event_seq: seq });
       if (scope) applyTransitions(w, [item.id], { event_seq: seq }, w.now, deps.config);
       if (scope?.result === 'pass' && engineWrites(deps.config, 'build'))
-        withdrawScopeQuestionAfterPass(w, item.id);
+        withdrawScopeQuestionAfterPass(w, deps.config, item.id);
       if (scope?.result === 'fail' && engineWrites(deps.config, 'build'))
         openScopeQuestion(w, item.id, scope.reasons);
       if (readiness) {

@@ -545,7 +545,7 @@ export function acceptQuestion(
  */
 export function replaced(
   w: WriteContext,
-  _deps: ServiceDeps,
+  deps: ServiceDeps,
   old: StoredQuestion,
   by: string,
 ): InverseOp[] {
@@ -553,7 +553,7 @@ export function replaced(
   const agreed = next.agreed ? (JSON.parse(next.agreed) as string[]) : [];
   const ended = end(w, { kind: 'question', id: old.id }, { kind: 'replaced', by, agreed });
   const who = withdrawnBy(w, { run: callingRun(w) }, old);
-  withdrawQuestion(w, old, {
+  withdrawQuestion(w, deps, old, {
     by: who,
     reason: `Asked again as: ${next.text}`,
     summary: `${who} replaced a question: ${quote(old.text, 200)} with ${quote(next.text, 200)}`,

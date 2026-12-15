@@ -620,10 +620,12 @@ describe('with several questions on', () => {
       expect(runState()).toBe('open');
     });
 
-    it('withdrawing one while the answer to the other is unread keeps its run waiting', () => {
+    // DKT-650 (FR-019): an unread answer is the agent's to read, not the owner's to give.
+    it('withdrawing one while the answer to the other is unread lets its run go on', () => {
       answer(first);
-      withdraw(second);
       expect(runState()).toBe('needs_input');
+      withdraw(second);
+      expect(runState()).toBe('open');
     });
 
     it('the owner can dismiss each after the run ended, which stays ended, also after Undo', async () => {

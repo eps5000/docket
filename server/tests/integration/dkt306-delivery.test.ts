@@ -285,11 +285,7 @@ describe('the run', () => {
   };
   const byItsAgent = (question_id: string) =>
     d.write(lead, (w, s) =>
-      s.messages.withdraw(w, {
-        question_id,
-        reason: 'Found it in the code.',
-        run_id: lead.run_id!,
-      }),
+      s.messages.withdraw(w, { question_id, reason: 'Found it in the code.' }),
     );
 
   it('goes on when its last needed question is withdrawn, also with an answer unread', () => {

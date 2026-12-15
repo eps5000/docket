@@ -435,7 +435,7 @@ export function createMessagesService(deps: ServiceDeps): MessagesService {
         );
       }
       const who = withdrawnBy(w, caller, q);
-      withdrawQuestion(w, q, {
+      withdrawQuestion(w, deps, q, {
         by: who,
         reason,
         form: scopeWithdrawalForm(w, q.form),
