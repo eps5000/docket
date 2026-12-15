@@ -26,6 +26,7 @@ import {
 import type { Config } from '../config.js';
 import type { Db } from '../db/client.js';
 import type { ReadContext } from './contracts.js';
+import { QuestionFactsCache, type KeepsQuestionFacts } from './questions/state.js';
 import { epicEdges } from './epic-edges.js';
 import { epicHeadlines, listHeadline } from './epic-headline-read.js';
 import type { ExistingHeadlineFacts, HeadlineReadOptions } from './epic-headline-facts.js';
@@ -173,7 +174,7 @@ function producersOf(db: Db, epics: readonly EpicRow[]): Map<string, ProducerSta
  * never returns, so it isn't computed.
  */
 function statesOf(
-  r: ReadContext,
+  r: ReadContext & KeepsQuestionFacts,
   config: Config | undefined,
   epics: readonly EpicRow[],
 ): WorkflowStates {
@@ -182,10 +183,12 @@ function statesOf(
   const ids = epics.map((e) => e.id);
   try {
     const pageDb = workflowPageDb(r.db);
+    // DKT-756: each question's facts once for the read, or for these epics.
+    const questionFacts = r.questionFacts ?? new QuestionFactsCache();
     primePlanningApprovalPage(pageDb, ids);
-    const snapshots = pageTicketFacts(r.db, ids, true, undefined, r.now);
+    const snapshots = pageTicketFacts(r.db, ids, true, undefined, r.now, questionFacts);
     const owners = new Map<string, WorkflowState['next_owner']>();
-    primeParentOwnerPage(pageDb, snapshots, owners);
+    primeParentOwnerPage(pageDb, snapshots, owners, undefined, questionFacts);
     const definitions = new Map<string, ReturnType<typeof definitionFor>>();
     for (const e of epics) {
       let definition = definitions.get(e.project_key);
@@ -202,6 +205,7 @@ function statesOf(
           token_seq: 0,
           owner_cache: owners,
           definition,
+          question_facts: questionFacts,
         }),
       );
     }
@@ -256,7 +260,7 @@ function progressOf(
 }
 
 function rowsOf(
-  r: ReadContext,
+  r: ReadContext & KeepsQuestionFacts,
   config: Config | undefined,
   epics: readonly EpicRow[],
   candidateIds: readonly string[],
@@ -404,7 +408,7 @@ function rowsOf(
  * evaluator only sees epics that could still win.
  */
 function selectNext(
-  r: ReadContext,
+  r: ReadContext & KeepsQuestionFacts,
   config: Config | undefined,
   project: string,
   index: BlockIndex,
@@ -521,7 +525,7 @@ export function requireRoadmapProject(db: Db, project: string): void {
  * Release-phase workflow facts use it.
  */
 export function readRoadmap(
-  r: ReadContext,
+  r: ReadContext & KeepsQuestionFacts,
   query: RoadmapQuery,
   config?: Config,
   headlineOptions?: Pick<
