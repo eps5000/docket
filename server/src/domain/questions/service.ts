@@ -9,7 +9,7 @@ import type { QuestionsService, ServiceDeps } from '../contracts.js';
 import type { WriteContext } from '../write.js';
 import { assertCurrent, save, undo } from './answers.js';
 import { anythingDue, readyAnswers, sendDue, sendNow } from './delivery.js';
-import { start } from './discuss.js';
+import { start, tellDiscussions } from './discuss.js';
 import { putOff } from './later.js';
 import { callingRun } from './rights.js';
 import { several } from './rules.js';
@@ -46,6 +46,7 @@ function requestItem(w: WriteContext, request: DiscussRequest, version: number):
 export function createQuestionsService(deps: ServiceDeps): QuestionsService {
   return {
     several: () => several(deps),
+    tellDiscussions: (r) => tellDiscussions(r, deps, { run: callingRun(r) }),
     ready: (r, { item_id, coordinator_dispatch_id }) =>
       readyAnswers(r, deps, item_id, {
         run: callingRun(r),

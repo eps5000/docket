@@ -7,16 +7,17 @@
  * A request is in discussion while `discussion_at` is set and it is open.
  * `discussion_text` keeps what the owner wrote, also after the talk ended.
  * The agent learns of it through the event (its waits and its Docket chat
- * wake on it) and through its reads, which show the words only to an agent
- * that may read the question (`questionsFor`, `rights.mayRead`).
+ * wake on it), through its reads, which show the words only to an agent that
+ * may read the question (`questionsFor`, `rights.mayRead`), and once through a
+ * notice on its next mutating call (`tellDiscussions`, `discussion_told_at`).
  */
 import { ToolError, type DiscussRequest } from '@docket/shared';
 import type { Db } from '../../db/client.js';
-import type { ServiceDeps } from '../contracts.js';
+import type { ReadContext, ServiceDeps } from '../contracts.js';
 import type { InverseOp, WriteContext } from '../write.js';
 import { getRun } from '../model.js';
 import { waitsForOwner } from './delivery.js';
-import { askedBy } from './rights.js';
+import { askedBy, mayRead, type QuestionCaller } from './rights.js';
 import { DISCUSSION_QUIET_MS, kindOf, type StoredQuestion } from './state.js';
 import { severalOn } from './switch.js';
 
@@ -73,6 +74,7 @@ export function start(
   w.update('questions', q.id, {
     discussion_at: w.now,
     discussion_text: text,
+    discussion_told_at: null,
     revision: q.revision + 1,
   });
   // Its agent has to talk now, not wait: the run goes on unless another needed question holds it.
@@ -105,7 +107,87 @@ export function end(w: WriteContext, request: DiscussRequest, _how: DiscussionEn
   const table = request.kind === 'question' ? 'questions' : 'packets';
   const row = w.get(table, request.id) as { discussion_at: string | null } | undefined;
   if (!row || row.discussion_at === null) return [];
-  return [w.update(table, request.id, { discussion_at: null })];
+  return [
+    w.update(
+      table,
+      request.id,
+      request.kind === 'question'
+        ? { discussion_at: null, discussion_told_at: null }
+        : { discussion_at: null },
+    ),
+  ];
+}
+
+const clip = (text: string, max: number) =>
+  text.length > max ? `${text.slice(0, max - 1)}…` : text;
+
+/** What a mutating call tells the agent when the owner chose *Let's discuss* (DKT-608). */
+export function discussionNotice(
+  q: Pick<StoredQuestion, 'text' | 'item_id' | 'discussion_text'>,
+): string {
+  const words = q.discussion_text ? ` They wrote: “${clip(q.discussion_text, 500)}”.` : '';
+  return (
+    `The owner wants to talk about your question “${clip(q.text, 200)}” on ${q.item_id}.${words}` +
+    " Talk in the epic's chat if you have one, then ask again with replaces and agreed, or withdraw it with a reason."
+  );
+}
+
+/** The discussions this caller may read and wasn't told of yet: the items of its run and their tickets. */
+function untold(r: ReadContext, deps: ServiceDeps, caller: QuestionCaller): StoredQuestion[] {
+  const run = caller.run;
+  if (!run || !severalOn(r.db)) return [];
+  const rows = r.db.sqlite
+    .prepare(
+      `SELECT q.* FROM questions q JOIN items i ON i.id = q.item_id
+       WHERE q.discussion_at IS NOT NULL AND q.discussion_told_at IS NULL
+         AND q.answered_at IS NULL AND q.withdrawn_at IS NULL
+         AND (q.run_id = ? OR i.id = ? OR i.epic_id = ?)
+       ORDER BY q.discussion_at, q.id`,
+    )
+    .all(run.id, run.item_id, run.item_id) as StoredQuestion[];
+  return rows.filter((q) => mayRead(r, deps, caller, q));
+}
+
+/**
+ * Mark these discussions as told, each once, to a caller that may read them.
+ * Bookkeeping, not an event, as an answer given (`delivery.give`).
+ */
+export function markTold(
+  r: ReadContext,
+  deps: ServiceDeps,
+  ids: readonly string[],
+  caller: QuestionCaller,
+): void {
+  const sql = r.db.sqlite;
+  const get = sql.prepare(
+    `SELECT * FROM questions WHERE id = ? AND discussion_at IS NOT NULL
+     AND discussion_told_at IS NULL AND answered_at IS NULL AND withdrawn_at IS NULL`,
+  );
+  const mark = sql.prepare('UPDATE questions SET discussion_told_at = ? WHERE id = ?');
+  for (const id of ids) {
+    const q = get.get(id) as StoredQuestion | undefined;
+    if (q && mayRead(r, deps, caller, q)) mark.run(r.now, q.id);
+  }
+}
+
+/**
+ * The notices for the discussions this caller wasn't told of, marked told. A
+ * mutating call adds them to its `warnings`, so a heartbeat is enough.
+ */
+export function tellDiscussions(
+  r: ReadContext,
+  deps: ServiceDeps,
+  caller: QuestionCaller,
+): string[] {
+  const due = untold(r, deps, caller);
+  if (due.length === 0) return [];
+  markTold(
+    r,
+    deps,
+    due.map((q) => q.id),
+    caller,
+  );
+  return due.map(discussionNotice);
 }
 
 /** A discussion nothing ended for a day (FR-029). */

@@ -1329,6 +1329,8 @@ export const questions = sqliteTable(
     /** *Let's discuss*: when, and what the owner wrote. */
     discussion_at: text('discussion_at'),
     discussion_text: text('discussion_text'),
+    /** DKT-608: when its agent was told of the discussion (once); cleared when the talk ends. */
+    discussion_told_at: text('discussion_told_at'),
     /** Set by *Send*; null: two minutes after the owner's last answer on the epic. */
     answer_ready_at: text('answer_ready_at'),
     /** Only when the owner chose a smaller reach than the question asked; null: `reach` holds. */

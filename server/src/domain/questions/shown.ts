@@ -114,6 +114,18 @@ export function questionsFor(
 }
 
 /**
+ * DKT-608: the discussed questions in this part of a finished reply. Their
+ * agent counts as told (`markTold` checks that it may read them).
+ */
+export function discussionsIn(shown: {
+  open_question?: AgentQuestion | null | undefined;
+  questions?: AgentQuestion[] | undefined;
+}): string[] {
+  const seen = [...(shown.questions ?? []), ...(shown.open_question ? [shown.open_question] : [])];
+  return [...new Set(seen.filter((q) => q.discussion !== undefined).map((q) => q.id))];
+}
+
+/**
  * The questions whose answer is in this part of a finished reply. Only these are
  * marked as given (`markDelivered`), so an answer that was left out stays unread.
  */

@@ -245,6 +245,8 @@ export interface DeliveryReceipt {
   owner_note_ids: string[];
   /** The questions whose answers were delivered. */
   question_ids: string[];
+  /** DKT-608: the discussions this read showed; their agent counts as told. */
+  discussion_ids?: string[];
   coordinator_dispatch_id?: string;
 }
 
@@ -1240,6 +1242,11 @@ export interface QuestionsService {
   ): number;
   /** Whether several questions are on; only `api/routes/questions.ts` asks. */
   several(): boolean;
+  /**
+   * DKT-608: the notices for discussions the calling run may read and wasn't
+   * told of yet, each marked told. A mutating call adds them to its warnings.
+   */
+  tellDiscussions(r: ReadContext): string[];
   set(r: ReadContext, input: { item_id: string; open?: string | undefined }): QuestionSet;
   /** The first answer, a changed one, or one narrowed to this epic. */
   answer(w: WriteContext, input: { question_id: string } & SaveAnswerInput): QuestionSet;

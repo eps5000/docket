@@ -19,6 +19,7 @@ type Row = StoredQuestion & {
   top_id: string;
   top_title: string;
   top_project: string;
+  top_type: string;
 };
 
 /** Which entries to read: one project or all of them, the one entry of an item, or named epics. */
@@ -49,7 +50,8 @@ function read(r: ReadContext, deps: Pick<ServiceDeps, 'config'>, where: Where): 
         : { project: where.project };
   const rows = sql
     .prepare(
-      `SELECT q.*, t.id AS top_id, t.title AS top_title, t.project_key AS top_project
+      `SELECT q.*, t.id AS top_id, t.title AS top_title, t.project_key AS top_project,
+              t.type AS top_type
        FROM questions q JOIN items i ON i.id = q.item_id JOIN items t ON t.id = ${top}
        WHERE q.withdrawn_at IS NULL AND i.archived_at IS NULL
          AND i.status NOT IN ('done', 'canceled') AND ${scope}
@@ -59,10 +61,19 @@ function read(r: ReadContext, deps: Pick<ServiceDeps, 'config'>, where: Where): 
     )
     .all(params) as Row[];
   const groups = new Map<string, QuestionGroup>();
-  const groupOf = (id: string, title: string, project: string) => {
+  const groupOf = (id: string, title: string, project: string, type: string) => {
     let group = groups.get(id);
     if (!group) {
-      group = { item_id: id, title, project, needed: [], waiting: [], discussion: [], unsent: 0 };
+      group = {
+        item_id: id,
+        title,
+        project,
+        epic: type === 'Epic',
+        needed: [],
+        waiting: [],
+        discussion: [],
+        unsent: 0,
+      };
       groups.set(id, group);
     }
     return group;
@@ -80,7 +91,7 @@ function read(r: ReadContext, deps: Pick<ServiceDeps, 'config'>, where: Where): 
     return titles.get(id)!;
   };
   for (const q of rows) {
-    const group = groupOf(q.top_id, q.top_title, q.top_project);
+    const group = groupOf(q.top_id, q.top_title, q.top_project, q.top_type);
     if (q.answered_at !== null) {
       group.unsent++;
       continue;
@@ -125,7 +136,7 @@ function read(r: ReadContext, deps: Pick<ServiceDeps, 'config'>, where: Where): 
     for (const p of sql
       .prepare(
         `SELECT p.id, p.item_id, p.discussion_at, i.title, t.id AS top_id, t.title AS top_title,
-                t.project_key AS top_project
+                t.project_key AS top_project, t.type AS top_type
          FROM packets p JOIN items i ON i.id = p.item_id JOIN items t ON t.id = ${top}
          WHERE p.state = 'open' AND p.discussion_at IS NOT NULL AND i.archived_at IS NULL
            AND ${scope}
@@ -139,8 +150,9 @@ function read(r: ReadContext, deps: Pick<ServiceDeps, 'config'>, where: Where): 
       top_id: string;
       top_title: string;
       top_project: string;
+      top_type: string;
     }[])
-      groupOf(p.top_id, p.top_title, p.top_project).discussion.push({
+      groupOf(p.top_id, p.top_title, p.top_project, p.top_type).discussion.push({
         kind: 'packet',
         id: p.id,
         item_id: p.item_id,

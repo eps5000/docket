@@ -45,7 +45,7 @@ import { evaluateGrant } from './owner-grants.js';
 import { activeLead, assertCallerRun, callerName, ms, requireItem } from './model.js';
 import { questionView, quote, save } from './questions/answers.js';
 import { acknowledgeRelay, asked, give, recordRelayAttempt } from './questions/delivery.js';
-import { end } from './questions/discuss.js';
+import { end, markTold } from './questions/discuss.js';
 import {
   callingRun,
   mayRead,
@@ -479,6 +479,8 @@ export function createMessagesService(deps: ServiceDeps): MessagesService {
           return q && mayRead(r, deps, caller, q) ? [{ question_id: q.id }] : [];
         });
         if (answers.length > 0) give(r, deps, answers, caller);
+        // DKT-608: a read that showed a discussion told its agent.
+        if (receipt.discussion_ids?.length) markTold(r, deps, receipt.discussion_ids, caller);
       })();
     },
 

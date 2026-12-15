@@ -93,7 +93,7 @@ import {
 import type { InverseOp, WriteContext } from './write.js';
 import type { Db } from '../db/client.js';
 import { callingRun } from './questions/rights.js';
-import { answersIn, questionsFor } from './questions/shown.js';
+import { answersIn, discussionsIn, questionsFor } from './questions/shown.js';
 import { addReportedBranch } from './radar.js';
 import { producerHold } from './run-activity.js';
 import { splitItem } from './split.js';
@@ -2121,12 +2121,14 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
     const deliveredAnswers = wanted('open_question')
       ? ready.filter((id) => answersIn(shown).includes(id))
       : [];
+    const discussed = wanted('open_question') ? discussionsIn(shown) : [];
     const delivery: DeliveryReceipt | null =
-      deliveredNotes.length > 0 || deliveredAnswers.length > 0
+      deliveredNotes.length > 0 || deliveredAnswers.length > 0 || discussed.length > 0
         ? {
             item_id: row.id,
             owner_note_ids: deliveredNotes,
             question_ids: deliveredAnswers,
+            ...(discussed.length > 0 ? { discussion_ids: discussed } : {}),
             coordinator_dispatch_id: input.coordinator_dispatch_id,
           }
         : null;
