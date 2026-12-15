@@ -425,8 +425,7 @@ function canonical(value: unknown): unknown {
 }
 
 /**
- * DKT-571: the print of a decisions part: eight hex characters of SHA-256 over the
- * records exactly as the part shows them, field for field.
+ * DKT-571: eight hex characters of SHA-256 over decision records, field for field.
  */
 export function decisionsPrint(records: readonly object[]): string {
   return createHash('sha256')
@@ -436,9 +435,13 @@ export function decisionsPrint(records: readonly object[]): string {
 }
 
 /**
- * DKT-571: the print of the decisions a reader sees on an item: the records
- * `inScopeOf` gives that reader, which are what `get_context` shows in its decisions
- * part, so it changes whenever they do, with or without an event on the item.
+ * DKT-571: the print of the decisions a reader sees on an item: every active record
+ * `inScopeOf` gives that reader, whole, as an uncut `get_context` shows them. It is
+ * conservative, not literally the part a reply shows: `get_item` shows only id, title
+ * and authority, and a budgeted `get_context` can cut the list, so a change in a field
+ * or a record a reply leaves out still brings the decisions part. An extra decisions
+ * part is possible, a missed one isn't. It changes whenever the records do, with or
+ * without an event on the item.
  *
  * `answers`: the decisions of answers this reply gives. Each travels as its answer
  * and is left out while it shows nothing more than the answer did when it was
