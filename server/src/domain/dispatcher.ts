@@ -218,7 +218,7 @@ export function planDispatch(state: DispatchState): DispatchPlan {
   const choose = (
     p: DispatchState['projects'][number],
     allowed: string[] | undefined,
-    skip: string | null,
+    skip: string | null | (string | null)[],
     /** Wait for this resting provider instead: choose among its machines. */
     waitsFor: string | null = null,
   ) => {
@@ -230,7 +230,7 @@ export function planDispatch(state: DispatchState): DispatchPlan {
       if (
         (m.project && m.project !== p.key) ||
         (allowed && !allowed.includes(m.id)) ||
-        m.id === skip ||
+        [skip].flat().includes(m.id) ||
         m.state === 'not_working'
       )
         continue;
@@ -304,15 +304,16 @@ export function planDispatch(state: DispatchState): DispatchPlan {
       if (own && holding.delete(row)) take(own, -1);
       if (own?.provider && trials.get(own.provider.provider) === row)
         trials.delete(own.provider.provider);
+      const gone = row.lost_on?.unreachable ? row.lost_on.machine_id : null;
       // The second try prefers another machine; after that the normal order, the failed one included.
       const place = (waitsFor: string | null) =>
         (row.box_failures === 1 && row.failed_machine_id
-          ? choose(p, undefined, row.failed_machine_id, waitsFor).machine
+          ? choose(p, undefined, [row.failed_machine_id, gone], waitsFor).machine
           : null) ??
         // DKT-686: a requested worker starts again where it was, unless that machine was gone.
         (row.lost_on
           ? row.lost_on.unreachable
-            ? choose(p, undefined, row.lost_on.machine_id, waitsFor).machine
+            ? choose(p, undefined, gone, waitsFor).machine
             : choose(p, [row.lost_on.machine_id], null, waitsFor).machine
           : null) ??
         choose(p, undefined, null, waitsFor).machine;

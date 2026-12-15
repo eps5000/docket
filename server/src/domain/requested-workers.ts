@@ -97,18 +97,34 @@ export function runnerCalled(
   if (worker.requested_by !== 'producer' || worker.claimed_run_id) return;
   const { changes } = w.db.sqlite
     .prepare(
-      'UPDATE runs SET restart_deadline_at = NULL WHERE id = ? AND restart_deadline_at IS NOT NULL',
+      `UPDATE runs SET restart_deadline_at = NULL WHERE id = ? AND restart_deadline_at IS NOT NULL
+       AND state IN ('open','needs_input')`,
     )
     .run(worker.run_id);
   if (!changes) return;
   w.event({
     type: 'worker.updated',
-    summary: `The runner is back after the Docket restart; the requested ${worker.role} goes on`,
+    summary: `The runner of the requested ${worker.role} called after the Docket restart, so its run goes on`,
     item_id: worker.item_id,
     project_key: worker.project_key,
     objects: [{ kind: 'dispatch', id: worker.id }],
     data: { dispatch: { id: worker.id } },
   });
+}
+
+/** Until its worker's session is opened, nobody reports for a requested run: not even its producer. */
+export function assertRequestBound(db: Db, runId: string): void {
+  const waiting = db.sqlite
+    .prepare(
+      `SELECT 1 FROM dispatches d WHERE d.run_id = ? AND d.requested_by = 'producer'
+       AND d.state NOT IN ('ended','lost') AND ${claimedRunSql('d')} IS NULL`,
+    )
+    .get(runId);
+  if (waiting)
+    throw new ToolError(
+      'conflict',
+      `Run ${runId} waits for its requested worker; only that worker reports for it, once its session is open.`,
+    );
 }
 
 /** Binds the precreated run to its worker, once. A credential's digest is all that is kept of it. */
@@ -154,7 +170,7 @@ export function bindRequestedRun(
   )
     return refuse('Another live session holds this run.');
 
-  const checkout = checkoutOf(run.workspace as string | null);
+  const checkout = requestedCheckout(w.db, run.id);
   const workspace = { path: input.workspace.path, ...checkout };
   const version = storeRequestedBrief(w, config, worker, requestedBrief(w.db, worker, workspace));
   w.update('runs', run.id, {
@@ -234,16 +250,21 @@ function storeRequestedBrief(w: WriteContext, config: Config, worker: Requested,
 }
 
 /** What the producer asked for. A worker can change its run's workspace, so the request keeps it. */
-const requestedCheckout = (db: Db, run: RunRow): Checkout =>
-  checkoutOf(
+export function requestedCheckout(db: Db, runId: string): Checkout {
+  const run = db.sqlite.prepare('SELECT item_id, workspace FROM runs WHERE id = ?').get(runId) as
+    { item_id: string; workspace: string | null } | undefined;
+  return checkoutOf(
     (db.sqlite
       .prepare(
         `SELECT json_extract(data,'$.request') FROM events WHERE type = 'run.started'
          AND item_id = ? AND json_extract(data,'$.run_id') = ?`,
       )
       .pluck()
-      .get(run.item_id, run.id) as string | null) ?? (run.workspace as string | null),
+      .get(run?.item_id, runId) as string | null) ??
+      run?.workspace ??
+      null,
   );
+}
 
 const MAX_RESTARTS = 2;
 
@@ -255,6 +276,7 @@ export function restartRequestedRun(
   w: WriteContext,
   config: Config,
   lost: Requested & {
+    id: string;
     agent: string | null;
     machine_id: string | null;
     restarts: number;
@@ -272,7 +294,7 @@ export function restartRequestedRun(
     .get(lost.run_id) as RunRow | undefined;
   if (!run || lost.restarts >= MAX_RESTARTS) return null;
   const { item_id, project_key, role } = lost;
-  const request = requestedCheckout(w.db, run);
+  const request = requestedCheckout(w.db, run.id);
   const unassigned = 'assigned by runner';
   const workspace = { path: unassigned, branch: unassigned, ...request };
   const runId = newId('run');
@@ -320,13 +342,17 @@ export function restartRequestedRun(
     restarts,
     created_at: w.now,
   });
+  // What its producer sent the lost worker goes to the new one.
+  const moved = w.db.sqlite
+    .prepare("UPDATE worker_messages SET dispatch_id = ? WHERE dispatch_id = ? AND state = 'queued'")
+    .run(id, lost.id).changes;
   w.event({
     type: 'worker.updated',
     summary: `Requested ${role} worker queued again after a loss (${restarts} of ${MAX_RESTARTS})`,
     item_id,
     project_key,
     objects: [{ kind: 'dispatch', id }],
-    data: { dispatch: { id, item_id, role, state: 'queued', restarts } },
+    data: { dispatch: { id, item_id, role, state: 'queued', restarts }, messages_moved: moved },
   });
   return runId;
 }
@@ -339,7 +365,7 @@ export function endRequestedRun(
   w: WriteContext,
   worker: Requested,
   evidence: string,
-  restartedRunId: string | null = null,
+  { restartedRunId = null as string | null, endReason = 'released' } = {},
 ): void {
   const run = w.db.sqlite
     .prepare("SELECT * FROM runs WHERE id = ? AND state IN ('open','needs_input','parked')")
@@ -347,13 +373,14 @@ export function endRequestedRun(
   if (!run) return;
   w.update('runs', run.id, {
     state: 'interrupted',
-    end_reason: 'released',
+    end_reason: endReason,
+    restart_deadline_at: null,
     summary: `Ended: ${evidence}`,
   });
   w.event({
     type: 'run.ended',
     summary:
-      `Requested ${worker.role} on ${worker.item_id} interrupted: ${evidence}. ` +
+      `Requested ${worker.role} on ${worker.item_id} interrupted: ${evidence.replace(/[.\s]+$/, '')}. ` +
       (restartedRunId
         ? `It starts again on run ${restartedRunId}.`
         : 'Nothing starts again by itself. Request it again if you still need it.'),
@@ -362,12 +389,26 @@ export function endRequestedRun(
     data: {
       run_id: run.id,
       parent_run_id: run.parent_run_id,
-      end_reason: 'released',
+      end_reason: endReason,
       is_lead: false,
       from: run.state,
       evidence,
       ...(restartedRunId ? { restarted_run_id: restartedRunId } : {}),
     },
     objects: [{ kind: 'run', id: run.id }],
+    // An owner's Undo brings back the ticket's status, never a run.
+    ...(w.actor.kind === 'owner'
+      ? { inverse: [{ op: 'update' as const, table: 'items' as const, id: run.item_id, set: {} }] }
+      : {}),
   });
+}
+
+/** The role of the producer's request that this child run serves, if it serves one. */
+export function requestedRole(db: Db, runId: string): string | undefined {
+  return db.sqlite
+    .prepare(
+      "SELECT role FROM dispatches WHERE run_id = ? AND requested_by = 'producer' ORDER BY created_at DESC, id DESC LIMIT 1",
+    )
+    .pluck()
+    .get(runId) as string | undefined;
 }

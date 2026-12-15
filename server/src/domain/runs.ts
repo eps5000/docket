@@ -47,7 +47,14 @@ import {
 } from './contracts.js';
 import { newId } from './ids.js';
 import { dispatchState, planDispatch } from './dispatcher.js';
-import { checkoutOf, clearWaitingDeadlines, requestedBrief } from './requested-workers.js';
+import {
+  assertRequestBound,
+  checkoutOf,
+  clearWaitingDeadlines,
+  endRequestedRun,
+  requestedBrief,
+  requestedRole,
+} from './requested-workers.js';
 import {
   parkInfo,
   parseJson,
@@ -1963,6 +1970,7 @@ export function createRunsService(deps: ServiceDeps): RunsService {
           `No run ${input.run_id}. Use the run_id claim_lead or start_run gave you.`,
         );
       if (!isRunOpen(run.state) || leaseExpired(run, r.now)) throw runEndedError(r.db, run, r.now);
+      if (!run.is_lead) assertRequestBound(r.db, run.id);
       const external = checkHeartbeatPatch(r.db, run, input);
       r.db.sqlite
         .transaction(() => {
@@ -2560,6 +2568,15 @@ export function createRunsService(deps: ServiceDeps): RunsService {
         .all(w.now, runId ?? null, runId ?? null) as RunRow[];
       for (const run of due) {
         const item = requireItem(w.db, run.item_id);
+        const role = requestedRole(w.db, run.id);
+        // Its producer learns what it asked for, and what to do next.
+        if (role) {
+          const worker = { role, item_id: item.id, project_key: item.project_key, run_id: run.id };
+          endRequestedRun(w, worker, 'no signal after the Docket restart', {
+            endReason: 'service_restart',
+          });
+          continue;
+        }
         w.update('runs', run.id, {
           state: 'interrupted',
           end_reason: 'service_restart',

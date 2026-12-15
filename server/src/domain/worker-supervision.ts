@@ -165,7 +165,7 @@ export function superviseWorkers(
       if (requested) {
         // The lost dispatch is closed first: a ticket has one open worker for each role.
         const again = release ? restartRequestedRun(w, config, worker) : null;
-        endRequestedRun(w, worker, evidence, again);
+        endRequestedRun(w, worker, evidence, { restartedRunId: again });
       }
       if (release) lost.push(worker.id);
       continue;

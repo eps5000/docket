@@ -6,9 +6,9 @@ import type { Config } from '../config.js';
 import type { WriteContext } from './write.js';
 import {
   bindRequestedRun,
-  checkoutOf,
   claimedRunSql,
   endRequestedRun,
+  requestedCheckout,
   runnerCalled,
   type LiveSession,
 } from './requested-workers.js';
@@ -22,6 +22,7 @@ import { BlockIndex, type RunRow } from './model.js';
 import { readyStates } from './next-work.js';
 import { boxCreated, boxDeleted, cloudCapReason, cloudMoney, reserveBox } from './worker-cost.js';
 import { boxProviders, providerFull, settleBoxStart } from './provider-health.js';
+import { closedReason, endRequestedChildrenForItem, type ClosedItem } from './run-children.js';
 
 const LEASE_MS = 10 * 60_000;
 /** A bound worker loss may be stored either as lost or as a lease-expired end. */
@@ -235,11 +236,7 @@ function workspace(r: ReadContext, row: Dispatch) {
   const git = projectGit(r.db, row.project_key);
   let branchHint = suggestedBranch(row.item_id, item.title);
   const commit =
-    row.requested_by === 'producer' &&
-    checkoutOf(
-      r.db.sqlite.prepare('SELECT workspace FROM runs WHERE id = ?').pluck().get(row.run_id) as
-        string | null,
-    ).head_sha;
+    row.requested_by === 'producer' && row.run_id && requestedCheckout(r.db, row.run_id).head_sha;
   // A requested worker has a commit to check out, not a branch to go on with.
   if (row.restarts > 0 && row.requested_by !== 'producer') {
     const prior = r.db.sqlite
@@ -521,6 +518,9 @@ export const dispatchesService = {
     )
       throw new ToolError('conflict', 'Only an unstarted dispatch can return to the queue.');
     const masked = w.maskAgentText(reason);
+    const item = w.db.sqlite
+      .prepare('SELECT id, project_key, status, archived_at FROM items WHERE id = ?')
+      .get(before.item_id) as ClosedItem;
     w.update('dispatches', id, {
       state: 'queued',
       reason: masked,
@@ -533,9 +533,11 @@ export const dispatchesService = {
       state_observed_at: null,
       ...(box?.kind === 'box' ? { box_name: null, box_state: null, box_observed_at: null } : {}),
     });
-    const after = dispatch(read(w), id);
-    changed(w, before, after, 'Runner returned dispatch to queue');
-    return { dispatch: view(after) };
+    changed(w, before, dispatch(read(w), id), 'Runner returned dispatch to queue');
+    // A request whose ticket closed while it started ends here, like one that waited in the queue.
+    const closed = before.requested_by === 'producer' && closedReason(item);
+    if (closed) endRequestedChildrenForItem(w, item, closed);
+    return { dispatch: view(dispatch(read(w), id)) };
   },
   state(
     w: WriteContext,
@@ -717,7 +719,10 @@ export const dispatchesService = {
       cost_usd?: number | null;
     },
   ) {
-    const before = active(w, id, token);
+    // An end isn't a sign that the worker goes on.
+    const before = claimed(read(w), id, token);
+    // The first end that its runner reported stays.
+    const outcome = before.end_outcome ?? input.outcome;
     const endedAt = laterOrNow(input.observed_at, w.now);
     const run = before.claimed_run_id
       ? (w.db.sqlite.prepare('SELECT state FROM runs WHERE id = ?').get(before.claimed_run_id) as
@@ -749,7 +754,7 @@ export const dispatchesService = {
     if (session)
       w.update('worker_sessions', session.id, {
         ended_at: endedAt,
-        end_reason: input.outcome,
+        end_reason: outcome,
         usage_json: usage,
       });
     else if (usage)
@@ -762,15 +767,15 @@ export const dispatchesService = {
         mcp_session_id: null,
         started_at: before.created_at,
         ended_at: endedAt,
-        end_reason: input.outcome,
+        end_reason: outcome,
         usage_json: usage,
       });
-    const endReason = w.maskAgentText(input.reason);
+    const endReason = (before.end_outcome && before.end_reason) || w.maskAgentText(input.reason);
     w.update('dispatches', id, {
       state: needsGrace ? 'ending' : 'ended',
       end_reason: endReason,
-      ...settleBoxStart(w, before, input.outcome === 'failed' ? 'failed' : 'other', endReason),
-      end_outcome: input.outcome,
+      ...settleBoxStart(w, before, outcome === 'failed' ? 'failed' : 'other', endReason),
+      end_outcome: outcome,
       ended_at: needsGrace ? null : endedAt,
       cost_usd:
         before.cost_usd == null && agentCost == null
