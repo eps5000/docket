@@ -1138,11 +1138,14 @@ export interface DecisionsService {
     w: WriteContext,
     input: Parameters<typeof recordDelegatedChoice>[1],
   ): ReturnType<typeof recordDelegatedChoice>;
-  /** `pausesProject` is set only by the owner's Pause project (decision 53). */
+  /**
+   * `pausesProject` is set only by the owner's Pause project (decision 53); `questionId` only
+   * by the owner's answer it records (DKT-570, `questions/records.ts`).
+   */
   publish(
     w: WriteContext,
     input: Omit<In<'publish_decision'>, 'run_id'>,
-    opts?: { pausesProject?: boolean },
+    opts?: { pausesProject?: boolean; questionId?: string },
   ): DecisionRecord;
   list(r: ReadContext, input: Omit<In<'list_decisions'>, 'run_id'>): Out<'list_decisions'>;
   setBuild(w: WriteContext, input: Omit<In<'set_decision_build'>, 'run_id'>): DecisionRecord;

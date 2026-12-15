@@ -88,7 +88,13 @@ export function settledQuestion(
   const fromAnswers = answeredHere(db, item);
   // This preflight deliberately excludes label decisions: the producer settled
   // its source scope to project, epic and ticket records.
-  for (const decision of inScopeOf(db, { ...item, labels: [] })) {
+  // DKT-570: an epic's tickets' answers apply to those tickets only, and an agent sees an
+  // answer's decision only once that answer was given.
+  for (const decision of inScopeOf(
+    db,
+    { ...item, labels: [] },
+    { ticketAnswers: false, forAgent: true },
+  )) {
     if (fromAnswers.has(decision.id)) continue;
     // DKT-90: a relayed owner instruction is unconfirmed for every agent until
     // the owner confirms it, even though its record is active.

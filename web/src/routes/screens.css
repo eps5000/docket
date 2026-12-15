@@ -1190,6 +1190,20 @@
 .tl .decalso {
   margin: 8px 0 0;
 }
+/* An epic's decisions from answers on its tickets (DKT-570): headings sit tight on their rows. */
+.tl .dectickets {
+  margin-top: 12px;
+}
+.tl .dectk {
+  gap: 6px;
+}
+.tl .dectickets :is(h4, h5) {
+  margin: 0;
+  font-size: 13px;
+}
+.tl .dectickets h4 {
+  color: var(--ink-2);
+}
 .tl .decalso a,
 .tl .projdec-lede a,
 .tl .pdec-card .pdec-list a {
