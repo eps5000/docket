@@ -980,13 +980,17 @@ export const dispatchesService = {
           if (before.runner_id !== input.runner_id)
             throw new ToolError('forbidden', 'This runner does not hold the dispatch.');
           runnerCalled(w, before);
-          // DKT-687: the runner hears the owner's stop while the process lives, also after /end.
-          if (before.stopped_by_owner_at && observation.process_state === 'alive')
+          // DKT-687: the runner hears the owner's stop at each heartbeat while the dispatch is open
+          // (a saved wake of its own ends on it), and after /end while the process lives.
+          const stopNow = () =>
             instructions.push({ action: 'stop', dispatch_id: before.id, reason: OWNER_STOPPED });
           // /end is terminal evidence. A late host heartbeat cannot revive its
           // process observation, restart loss grace, or renew its claim.
-          if (before.end_outcome !== null)
+          if (before.end_outcome !== null) {
+            if (before.stopped_by_owner_at && observation.process_state === 'alive') stopNow();
             return { dispatch_id: before.id, accepted: true, lease_until: before.lease_until };
+          }
+          let stopLifted = false;
           const until = new Date(Date.parse(w.now) + LEASE_MS).toISOString();
           const hostWrite = observation.last_write_at
             ? laterOrNow(observation.last_write_at, w.now)
@@ -1082,7 +1086,10 @@ export const dispatchesService = {
               }
             }
           }
-          if (before.state === 'parked' && before.claimed_run_id) {
+          // While a stopped worker's process lives nothing wakes it: a wake would lift the stop
+          // that the runner is still carrying out. A message waits until the process is gone.
+          const stopRunning = !!before.stopped_by_owner_at && observation.process_state === 'alive';
+          if (before.state === 'parked' && before.claimed_run_id && !stopRunning) {
             const parked = w.db.sqlite
               .prepare(
                 'SELECT state,item_id,waiting_on,parked_at,updated_at,parked_reason FROM runs WHERE id = ?',
@@ -1103,7 +1110,7 @@ export const dispatchesService = {
                 .get(before.item_id, before.project_key);
               // After the owner's stop (which empties its wait) only a later message wakes it.
               const stoppedAt = before.stopped_by_owner_at;
-              const readyNow = !held && parkInfo(w.db, parked, w.now).resume_ready;
+              const readyNow = !held && !stoppedAt && parkInfo(w.db, parked, w.now).resume_ready;
               const resumeSource = `resume:${before.run_id}:${parked.parked_at ?? parked.updated_at}`;
               const ready = w.db.sqlite
                 .prepare(
@@ -1144,7 +1151,10 @@ export const dispatchesService = {
                   : 'Run resume_ready';
                 instructions.push({ action: 'wake', dispatch_id: before.id, reason });
                 // The wake lifts the owner's stop.
-                if (stoppedAt) w.update('dispatches', before.id, { stopped_by_owner_at: null });
+                if (stoppedAt) {
+                  w.update('dispatches', before.id, { stopped_by_owner_at: null });
+                  stopLifted = true;
+                }
                 for (const source of sources)
                   w.event({
                     type: 'worker.updated',
@@ -1157,6 +1167,7 @@ export const dispatchesService = {
               }
             }
           }
+          if (before.stopped_by_owner_at && !stopLifted) stopNow();
           // DKT-700: a parked run can't resume while its project is paused, so a box isn't made for it.
           const paused = projectPause(w.db, before.project_key) ? { paused: true } : {};
           return { dispatch_id: before.id, accepted: true, lease_until: until, ...paused };

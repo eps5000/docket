@@ -2195,10 +2195,12 @@ export function createRunsService(deps: ServiceDeps): RunsService {
       checkExit(w.db, input.exit);
       // Parking again updates what it waits on; it has been parked since the first time.
       const parkedAt = run.state === 'parked' && run.parked_at ? run.parked_at : w.now;
+      // DKT-687: the owner's stop keeps its reason and empty wait; the agent's words are in the event.
+      const stopped = ownerStopped(w.db, run.id);
       w.update('runs', run.id, {
         state: 'parked',
-        parked_reason: input.reason,
-        waiting_on: waiting,
+        parked_reason: stopped ? OWNER_STOPPED : input.reason,
+        waiting_on: stopped ? {} : waiting,
         parked_at: parkedAt,
         // The lease is suspended: a parked run keeps its claim and never expires (§5.16).
         lease_expires_at: null,

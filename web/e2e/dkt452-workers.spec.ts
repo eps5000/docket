@@ -449,6 +449,8 @@ test('a day of workers, each state made by the routes that make it in use', asyn
       await expect.poll(async () => (await stopped())?.stopped_by_owner_at).toBeTruthy();
       await expect(row).toContainText('Stopped by the owner');
       await expect(row.getByRole('button', { name: /^Stop/ })).toHaveCount(0);
+      // Parked, the stopped worker gives its slot back: This PC stays full for the steps below.
+      await machine('This PC', { slots: 3 });
     });
 
     // Its process is gone now, so that the two minutes until it is lost pass beside the next steps.

@@ -100,6 +100,7 @@ export function createDispatchLoop(options) {
       stopRequested: Boolean(entry.stopRequested),
       stopBeforeBind: Boolean(entry.stopBeforeBind),
       stopReason: entry.stopReason || null,
+      stopDone: Boolean(entry.stopDone),
       offered: entry.offered,
       box: entry.box,
     });
@@ -648,8 +649,8 @@ export function createDispatchLoop(options) {
       persist(entry);
       return;
     }
-    // Docket says it again at each heartbeat while the process lives: one stop is enough.
-    if (entry.stopping) return;
+    // Docket says it again at each heartbeat until a wake lifts it: one stop is enough.
+    if (entry.stopping || entry.stopDone) return;
     entry.stopping = stopped(entry)
       .catch(() => log('worker stop pending'))
       .finally(() => {
@@ -662,6 +663,7 @@ export function createDispatchLoop(options) {
     entry.stopRequested = false;
     if (!claimed(entry) || entry.stopBeforeBind) return end(entry, 'interrupted', reason);
     // Before the teardown yields: a wake or message read pending from before the stop is over.
+    entry.stopDone = true;
     entry.status = 'parked';
     entry.wakePending = false;
     entry.messageReadPending = false;
@@ -936,6 +938,8 @@ export function createDispatchLoop(options) {
   const runState = async (entry) => (entry.runId ? (await readRun(entry)).state : null);
   async function wake(entry, awakened) {
     if (entry.agent || entry.starting || entry.pendingEnd) return;
+    // Docket's wake lifts the owner's stop: a later stop is carried out again.
+    entry.stopDone = false;
     entry.wakePending = true;
     persist(entry);
     entry.starting = true;
