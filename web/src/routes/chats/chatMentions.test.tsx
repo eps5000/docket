@@ -201,7 +201,13 @@ it('restores chosen IDs when a queued message is undone', async () => {
 });
 
 it('restores a queued mention and file together for resend', async () => {
-  const file = { id: 'ca_queued', name: 'notes.txt', mime: 'text/plain', size: 5, kind: 'text' };
+  const file = {
+    id: 'ca_queued',
+    name: 'notes.txt',
+    mime: 'text/plain',
+    size: 5,
+    kind: 'text' as const,
+  };
   api.deleteMessage.mockResolvedValue({ chat, attachments: [file] });
   const queued = {
     id: 'cm_both',
