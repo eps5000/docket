@@ -235,6 +235,9 @@ export function machineOf(machine: Machine, data: Workers, now: number) {
   if (data.runner.state === 'off') state = { text: 'Runner not running', tone: 'bad' };
   else if (health?.state === 'paused')
     state = { text: until ? `Paused until ${until}` : 'Paused', tone: 'warn' };
+  // A provider whose box starts keep failing may still run the boxes that it made.
+  else if (health?.state === 'not_working' && machine.used_slots)
+    state = { text: 'New boxes fail', tone: 'bad' };
   else if (health?.state === 'not_working' || /^(unavailable|not_working)$/.test(machine.state))
     state = { text: 'Not working', tone: 'bad' };
   else if (machine.cap_wait?.startsWith('Weekly'))

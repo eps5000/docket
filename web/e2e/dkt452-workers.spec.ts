@@ -82,7 +82,11 @@ function runner(page: Page) {
         machines: machines.map((m) => ({
           id: m.id,
           state: 'ready',
-          facts: { free_memory_mb: 9318, load: 38 },
+          // Each machine reports its own facts.
+          facts:
+            m.kind === 'ssh'
+              ? { free_memory_mb: 3277, load: 12 }
+              : { free_memory_mb: 9318, load: 38 },
         })),
         workers: [...workers].map(([dispatch_id, { lease_token, state }]) => ({
           dispatch_id,
@@ -467,7 +471,7 @@ test('a day of workers, each state made by the routes that make it in use', asyn
       await expect.poll(state).toBe('not_working');
       await host.beat();
       await shows(page, 'provider not working', [
-        'Not working',
+        'New boxes fail',
         'Namespace is not workingDetails',
         'FailedDetails',
       ]);
