@@ -345,6 +345,9 @@ test('the Worker panel and the epic Workers line, each state made by its routes'
     });
 
     await test.step("a lost worker, in DKT-452's words", async () => {
+      // Room again after the limit of the step before, so that it is started again.
+      await settings({ total_workers: 20 });
+      await thisPc(8);
       const again = async () => (await rowsOf(page, dying)).map((r) => `${r.state} ${r.restarts}`);
       await expect
         .poll(again, { timeout: 240_000, intervals: [5_000] })
