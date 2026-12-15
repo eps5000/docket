@@ -1,4 +1,10 @@
-/** Bounded, read-only preflight for questions already answered by settled sources. */
+/**
+ * Bounded, read-only preflight for questions already answered by settled sources.
+ * A decision that came from the owner's answer on the same epic is left out
+ * (DKT-666): a follow-up question looks like the answer before it, and it must
+ * reach the owner. A question that names what it replaces skips this check in
+ * `questions/rules.ts`.
+ */
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { findInternalRef } from '@docket/shared';
@@ -60,6 +66,18 @@ function readyAt(db: Db, id: string): string | null {
   return row?.at ?? null;
 }
 
+/** The decisions written by an answer to a question on the item's epic, or on the item without one. */
+function answeredHere(db: Db, item: ItemRow): Set<string> {
+  const top = item.type === 'Epic' ? item.id : (item.epic_id ?? item.id);
+  const rows = db.sqlite
+    .prepare(
+      `SELECT d.id FROM decision_records d JOIN questions q ON q.id = d.question_id
+       JOIN items i ON i.id = q.item_id WHERE i.id = ? OR i.epic_id = ?`,
+    )
+    .all(top, top) as { id: string }[];
+  return new Set(rows.map((row) => row.id));
+}
+
 export function settledQuestion(
   db: Db,
   deps: ServiceDeps,
@@ -67,9 +85,11 @@ export function settledQuestion(
   question: string,
 ): { matches: Match[]; next: string } | null {
   const matches: Match[] = [];
+  const fromAnswers = answeredHere(db, item);
   // This preflight deliberately excludes label decisions: the producer settled
   // its source scope to project, epic and ticket records.
   for (const decision of inScopeOf(db, { ...item, labels: [] })) {
+    if (fromAnswers.has(decision.id)) continue;
     // DKT-90: a relayed owner instruction is unconfirmed for every agent until
     // the owner confirms it, even though its record is active.
     if (decision.provenance === 'relayed' && decision.authority !== 'owner') continue;
