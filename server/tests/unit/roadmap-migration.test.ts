@@ -1,24 +1,8 @@
-import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { drizzle } from 'drizzle-orm/better-sqlite3';
-import { migrate } from 'drizzle-orm/better-sqlite3/migrator';
 import { afterEach, describe, expect, it } from 'vitest';
-import { migrateDb, migrationsFolder, openDb } from '../../src/db/client.js';
+import { migrateDb, openDb } from '../../src/db/client.js';
 import { insertProject, tempDir, type TempDir } from '../helpers.js';
-
-function beforeRoadmap(dir: string): string {
-  const source = migrationsFolder();
-  const target = join(dir, 'before-roadmap');
-  mkdirSync(join(target, 'meta'), { recursive: true });
-  const journal = JSON.parse(readFileSync(join(source, 'meta', '_journal.json'), 'utf8')) as {
-    entries: { tag: string }[];
-  };
-  journal.entries = journal.entries.filter(({ tag }) => Number(tag.slice(0, 4)) < 54);
-  for (const { tag } of journal.entries)
-    copyFileSync(join(source, `${tag}.sql`), join(target, `${tag}.sql`));
-  writeFileSync(join(target, 'meta', '_journal.json'), JSON.stringify(journal));
-  return target;
-}
+import { migrateBefore, migrateThrough } from '../migration-baseline.js';
 
 describe('roadmap rank migration', () => {
   let tmp: TempDir | undefined;
@@ -28,7 +12,7 @@ describe('roadmap rank migration', () => {
     tmp = tempDir('docket-roadmap-migrate-');
     const db = openDb(join(tmp.dir, 'docket.db'));
     try {
-      migrate(drizzle(db.sqlite), { migrationsFolder: beforeRoadmap(tmp.dir) });
+      migrateBefore(db, tmp.dir, '0054_roadmap_rank');
       insertProject(db, 'DKT');
       insertProject(db, 'GF');
       const rows = [
@@ -51,6 +35,7 @@ describe('roadmap rank migration', () => {
       db.sqlite.prepare("UPDATE items SET imported = 1 WHERE id = 'GF-1'").run();
       const before = db.sqlite.prepare('SELECT id, status FROM items ORDER BY id').all();
 
+      migrateThrough(db, tmp.dir, '0054_roadmap_rank');
       migrateDb(db);
       const ranked = db.sqlite
         .prepare('SELECT epic_id, rank, promoted_inbox FROM roadmap_entries ORDER BY rank')
