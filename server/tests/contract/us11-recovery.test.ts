@@ -660,7 +660,7 @@ describe('§7.12 parking while you wait (MCP_SPEC §10 test 17)', () => {
     expect(types).toEqual(expect.arrayContaining(['run.parked', 'run.resumed']));
   });
 
-  it('after DOCKET_PARK_MAX it shows under the owner’s Problems but keeps its claim', async () => {
+  it('after DOCKET_PARK_MAX and the agents’ grace it shows under the owner’s Problems but keeps its claim', async () => {
     h = await startHarness();
     const api = await ownerApi(h.server.app, h.server.runtime.secrets.ownerKey());
     const { run_id } = expectOk(await call(h.a, 'claim_lead', { id: 'RCP-17' })).structured as {
@@ -680,7 +680,10 @@ describe('§7.12 parking while you wait (MCP_SPEC §10 test 17)', () => {
         },
       }),
     );
-    h.server.clock.advance(h.server.runtime.config.parkMaxMs);
+    // DKT-758: with no coordinator, the parked lead holds it first, for the agents' grace.
+    h.server.clock.advance(
+      h.server.runtime.config.parkMaxMs + h.server.runtime.config.agentProblemGraceMs,
+    );
     const needs = await api('GET', '/api/needs-you?scope=all');
     const problems = needs.body.problems as { kind: string; item_id: string; run_id: string }[];
     expect(problems).toContainEqual(
