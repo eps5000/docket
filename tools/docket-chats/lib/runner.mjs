@@ -17,6 +17,9 @@ const PROMPT_STALL_MS = 30 * 60_000;
 const TURN_LEASE_MS = 10 * 60_000;
 const MAX_TURN_OUTPUT_BYTES = 1024 * 1024;
 const MAX_OWNER_PROMPT_BYTES = 64 * 1024;
+const MAX_CHAT_FILE_BYTES = 10 * 1024 * 1024;
+const MAX_CHAT_FILES = 10;
+const MAX_CHAT_PROMPT_FILE_BYTES = MAX_CHAT_FILE_BYTES * MAX_CHAT_FILES;
 const MANUAL_SWITCH_LINE =
   'Agent could not complete the turn. Manual switch to another agent is available.\n';
 const defaultClock = {
@@ -602,22 +605,37 @@ export function createRunner(options) {
         const promptFiles = [];
         const unreadableFiles = [];
         const capabilities = entry.agent.capabilities?.promptCapabilities || {};
+        const codexAdapter =
+          /^codex(?:-acp)?$/i.test(entry.agent.agentInfo?.name || '') ||
+          (config.args || []).some((arg) => /@agentclientprotocol\/codex-acp(?:@|$)/.test(arg));
+        let promptFileBytes = 0;
         for (const ownerMessage of turn.owner_messages || []) {
           for (const file of ownerMessage.attachments || []) {
             let why = null;
             if (!file.available) why = `it was sent only to the original agent`;
+            else if (promptFiles.length >= MAX_CHAT_FILES)
+              why = `the prompt already has ${MAX_CHAT_FILES} files`;
+            else if (Number.isFinite(file.size) && file.size > MAX_CHAT_FILE_BYTES)
+              why = `the file exceeds the 10 MB chat limit`;
             else if (file.kind === 'image' && !capabilities.image)
               why = `${agentName} cannot read pictures in an ACP prompt`;
             else if (file.kind !== 'image' && !capabilities.embeddedContext)
               why = `${agentName} cannot read attached files in an ACP prompt`;
-            else if (file.kind === 'pdf' && /codex/i.test(agentName))
+            else if (file.kind === 'pdf' && codexAdapter)
               why = `${agentName} cannot read PDF attachments`;
             if (why) {
               unreadableFiles.push(`${file.name} was not passed to ${agentName}: ${why}.`);
               continue;
             }
             try {
-              const bytes = await docket.attachment(turn.id, file.id);
+              const bytes = await docket.attachment(turn.id, file.id, MAX_CHAT_FILE_BYTES);
+              if (promptFileBytes + bytes.length > MAX_CHAT_PROMPT_FILE_BYTES) {
+                unreadableFiles.push(
+                  `${file.name} was not passed to ${agentName}: the prompt's file limit is 100 MB.`,
+                );
+                continue;
+              }
+              promptFileBytes += bytes.length;
               if (file.kind === 'image')
                 promptFiles.push({
                   type: 'image',
@@ -635,9 +653,9 @@ export function createRunner(options) {
                       : { text: bytes.toString('utf8') }),
                   },
                 });
-            } catch {
+            } catch (error) {
               unreadableFiles.push(
-                `${file.name} was not passed to ${agentName}: the file could not be read.`,
+                `${file.name} was not passed to ${agentName}: ${error?.code === 'attachment_too_large' ? 'the file exceeds the 10 MB chat limit' : 'the file could not be read'}.`,
               );
             }
           }

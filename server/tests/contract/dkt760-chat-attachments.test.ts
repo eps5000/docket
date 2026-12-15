@@ -3,6 +3,7 @@ import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { createTestServer, type TestServer } from '../integration/harness.js';
 import { insertProject } from '../helpers.js';
+import { readContext } from '../../src/domain/contracts.js';
 import { SYSTEM_ACTOR } from '../../src/domain/write.js';
 
 let server: TestServer;
@@ -201,6 +202,13 @@ it('enforces the file size, count and secret-file refusals on the server', async
   expect(secret.data.error?.message).toBe(
     '.env was not added because it can hold passwords or keys.',
   );
+  for (const name of ['private.key.txt', 'credentials.json', 'id_rsa.txt']) {
+    const disguised = await upload(name, new TextEncoder().encode('KEY=value'), 'text/plain');
+    expect(disguised.status).toBe(400);
+    expect(disguised.data.error?.message).toBe(
+      `${name} was not added because it can hold passwords or keys.`,
+    );
+  }
   const oversized = await upload('large.txt', new Uint8Array(10 * 1024 * 1024 + 1), 'text/plain');
   expect(oversized.status).toBe(400);
   expect(oversized.data.error?.message).toBe(
@@ -210,11 +218,29 @@ it('enforces the file size, count and secret-file refusals on the server', async
     expect(
       (await upload(`note-${i}.txt`, new TextEncoder().encode('note'), 'text/plain')).status,
     ).toBe(200);
+  // Ten abandoned uploads cannot prevent the owner from choosing a fresh batch.
   const eleventh = await upload('extra.txt', new TextEncoder().encode('note'), 'text/plain');
-  expect(eleventh.status).toBe(400);
-  expect(eleventh.data.error?.message).toBe(
-    'extra.txt was not added. A message can hold 10 files.',
-  );
+  expect(eleventh.status).toBe(200);
+});
+
+it('stops staging a chat file as soon as its streamed bytes exceed 10 MB', async () => {
+  server = createTestServer();
+  let pulled = 0;
+  const stream = new ReadableStream<Uint8Array>({
+    pull(controller) {
+      pulled++;
+      controller.enqueue(new Uint8Array(1024 * 1024));
+      if (pulled === 15) controller.close();
+    },
+  });
+  await expect(
+    server.runtime.services.documents.stage(
+      readContext(server.runtime.db, SYSTEM_ACTOR, new Date()),
+      { name: 'oversize.txt', type: 'text/plain', size: -1, stream: () => stream },
+      { maxBytes: 10 * 1024 * 1024 },
+    ),
+  ).rejects.toMatchObject({ code: 'validation' });
+  expect(pulled).toBeLessThanOrEqual(12);
 });
 
 it('removes an expired unsent file from the backed-up data volume', async () => {
