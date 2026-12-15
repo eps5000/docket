@@ -396,6 +396,20 @@ describe('DKT-549 a move needs named later work', () => {
       { id: destinationHr.id, state: 'deferred', follow_up_item_id: next.id },
     ]);
     expect(hrList(d.server.runtime.db, source.id)[0]!.moved_to?.item_id).toBe(next.id);
+    submit(d, next);
+    const [nextHr] = hrOf(d, next.id);
+    owner(d, (w, s) =>
+      s.reviewDecisions.decide(w, {
+        id: next.id,
+        round: 1,
+        verdicts: [{ hr_item_id: nextHr!.id, kind: 'approve' }],
+      }),
+    );
+    forceStatus(d, next.id, 'done');
+    expect(() =>
+      d.write(OWNER_ACTOR, (w, s) => s.archive.archive(w, { id: next.id })),
+    ).not.toThrow();
+    expect(d.row<{ archived_at: string | null }>('SELECT archived_at FROM items WHERE id=?', next.id)?.archived_at).not.toBeNull();
   });
 
   it('lets a completed legacy follow-up close and lets the owner rehome an open one', () => {
