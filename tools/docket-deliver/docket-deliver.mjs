@@ -29,6 +29,8 @@ const deliberateErrors = new Set([
   'unrecognized_batch_title',
   'checks_not_bounded',
   'comments_not_bounded',
+  'workflow_runs_not_bounded',
+  'workflow_jobs_not_bounded',
   'invalid_merge_time',
   'executable_missing',
 ]);
@@ -47,6 +49,7 @@ export function validate(request) {
     !request.worktree ||
     (request.remoteBefore != null && !SHA.test(request.remoteBefore)) ||
     (request.recovery != null && !KEY.test(request.recovery)) ||
+    (request.queueRecovery != null && !KEY.test(request.queueRecovery)) ||
     !['mergify', 'direct'].includes(request.profile?.kind)
   )
     throw new Error('invalid_request');
@@ -82,6 +85,45 @@ const hold = (reason, evidence = {}) =>
 const wait = (reason, evidence = {}) =>
   result('waiting', reason, evidence, 'Invoke again with the same request and ledger.');
 const keyFor = (r) => `${r.repo}:${r.task}:${r.pr}:${r.reviewRound}`;
+const dirtyEvidence = (local) => ({
+  count: local.dirtyCount ?? local.dirtyPaths?.length ?? 0,
+  paths: (local.dirtyPaths ?? []).slice(0, 10).map((line) => line.slice(3)),
+});
+const queueRecoveryAction =
+  'Inspect the failed or dequeued batch. If the failure is unrelated to this unchanged reviewed head, set queueRecovery to a new name and invoke the same request and review round again.';
+async function recoverQueue(r, port, ledger, reason, evidence, failureKey, prState) {
+  if (prState !== 'OPEN')
+    return result(
+      'held',
+      reason,
+      evidence,
+      'The PR is no longer open. Inspect its merge proof before any queue action.',
+    );
+  if (ledger.queueFailureReported !== failureKey) {
+    ledger.queueFailureReported = failureKey;
+    return result('held', reason, evidence, queueRecoveryAction);
+  }
+  if (!r.queueRecovery) return result('held', reason, evidence, queueRecoveryAction);
+  const used =
+    ledger.queueRecoveriesUsed ?? (ledger.queueRecoveryUsed ? [ledger.queueRecoveryUsed] : []);
+  if (used.includes(r.queueRecovery))
+    return result(
+      'held',
+      'queue_recovery_used',
+      evidence,
+      'Inspect this failure and use a new queueRecovery name if a further unchanged-head retry is justified.',
+    );
+  const retryKey = `${keyFor(r)}:queue-recovery:${r.queueRecovery}`;
+  if (!(await port.queueComment(retryKey))) await port.enqueue(retryKey);
+  ledger.queueRecoveryUsed = r.queueRecovery;
+  ledger.queueRecoveriesUsed = [...used, r.queueRecovery];
+  ledger.queuedAt = new Date().toISOString();
+  ledger.batchHead = undefined;
+  ledger.batchNumber = undefined;
+  ledger.batchSeenAt = undefined;
+  ledger.queueFailureReported = undefined;
+  return wait('queued', { head: r.head, queueRecovery: r.queueRecovery });
+}
 const statusOf = (checks, names) => {
   for (const name of names) if (failed.has(checks?.[name])) return 'failed';
   for (const name of names) if (checks?.[name] == null) return 'missing';
@@ -103,8 +145,22 @@ export async function advance(request, port, ledger) {
   ledger.profile = JSON.stringify(r.profile);
   try {
     const local = await port.local();
-    if (local.repo !== r.repo || local.branch !== r.branch || local.head !== r.head || !local.clean)
+    if (local.repo !== r.repo)
+      return hold('changed_repo', { expectedRepo: r.repo, observedRepo: local.repo ?? null });
+    if (local.branch !== r.branch)
+      return hold('changed_branch', {
+        expectedBranch: r.branch,
+        observedBranch: local.branch ?? null,
+      });
+    if (local.head !== r.head)
       return hold('changed_head', { expectedHead: r.head, observedHead: local.head ?? null });
+    if (!local.clean)
+      return result(
+        'held',
+        'dirty_worktree',
+        dirtyEvidence(local),
+        'Commit or remove the listed worktree changes, then invoke the same request and reviewed round again.',
+      );
     const remote = await port.remote();
     if (remote !== r.head) {
       if (ledger.pushed || remote !== (r.remoteBefore ?? null))
@@ -181,7 +237,16 @@ async function mergify(r, port, ledger, pr) {
     if (ledger.untrackedMerge) return hold('untracked_merge');
     if (ledger.batchHead || pr.state === 'MERGED') return hold('dequeued_or_batch_missing');
     const queueState = await port.queueState();
-    if (queueState === 'dequeued') return hold('dequeued_before_batch');
+    if (queueState === 'dequeued')
+      return recoverQueue(
+        r,
+        port,
+        ledger,
+        'dequeued_before_batch',
+        { head: r.head, queueState },
+        'before-batch',
+        pr.state,
+      );
     if (Date.now() - Date.parse(ledger.queuedAt ?? '') > 30 * 60_000)
       return hold('stale_queue_proof');
     return wait('awaiting_batch', { head: r.head, queueState });
@@ -208,7 +273,31 @@ async function mergify(r, port, ledger, pr) {
   ledger.batchHead = batch.head;
   ledger.batchNumber = batch.number;
   ledger.batchSeenAt ??= new Date().toISOString();
-  if (batch.state === 'CLOSED') return hold('dequeued_or_batch_closed');
+  if (batch.state === 'CLOSED') {
+    const checks = await port.checks(batch.head);
+    const required = [...new Set([...r.profile.queueChecks, r.profile.mergeCheck])];
+    const failedChecks = Object.fromEntries(
+      required
+        .filter((name) => checks?.[name] != null && !['SUCCESS', 'PENDING'].includes(checks[name]))
+        .map((name) => [name, checks[name]]),
+    );
+    const missingChecks = required.filter((name) => checks?.[name] == null);
+    return recoverQueue(
+      r,
+      port,
+      ledger,
+      'dequeued_or_batch_closed',
+      {
+        batchNumber: batch.number,
+        batchHead: batch.head,
+        failedChecks,
+        missingChecks,
+        checksUrl: checks?.url ?? null,
+      },
+      `${batch.number}:${batch.head}`,
+      pr.state,
+    );
+  }
   if (pr.state === 'MERGED' && batch.state === 'OPEN') {
     if (Date.now() - Date.parse(ledger.batchSeenAt) >= 30 * 60_000)
       return hold('uncertain_merged_identity');
@@ -237,8 +326,27 @@ async function mergify(r, port, ledger, pr) {
   const incomplete = required.filter((name) => checks?.[name] !== 'SUCCESS');
   if (incomplete.length) {
     const evidence = { batchHead: batch.head, incomplete, checks };
-    if (Date.now() - (Date.parse(ledger.batchSeenAt) || 0) >= 30 * 60_000)
+    const elapsed = Date.now() - (Date.parse(ledger.batchSeenAt) || 0);
+    if (elapsed >= 30 * 60_000) {
+      const workflow = await port.batchWorkflow(batch.head);
+      if (workflow) {
+        if (elapsed >= 120 * 60_000)
+          return result(
+            'held',
+            'batch_workflow_stuck',
+            {
+              ...evidence,
+              workflowUrl: workflow.url,
+              workflowStatus: workflow.status,
+              unfinishedJobs: workflow.unfinishedJobs.slice(0, 10),
+              unfinishedCount: workflow.unfinishedCount,
+            },
+            'Inspect the stuck run and its unfinished jobs before retrying the same reviewed round.',
+          );
+        return wait('batch_checks_pending', { ...evidence, workflowUrl: workflow.url });
+      }
       return hold('batch_checks_incomplete', evidence);
+    }
     return wait('batch_checks_pending', evidence);
   }
   if (
@@ -356,7 +464,7 @@ async function direct(r, port, ledger, pr) {
   return ledger.done;
 }
 
-async function command(file, args, cwd) {
+async function command(file, args, cwd, trim = true) {
   try {
     const executable = file === 'gh' ? findGh() : findGit();
     if (!executable) throw new Error('executable_missing');
@@ -378,7 +486,7 @@ async function command(file, args, cwd) {
         GIT_TERMINAL_PROMPT: '0',
       },
     });
-    return stdout.trim();
+    return trim ? stdout.trim() : stdout;
   } catch (e) {
     const error = new Error('command_failed');
     error.code = /403|permission|forbidden|not logged in|authentication/i.test(e.stderr ?? '')
@@ -558,10 +666,18 @@ export function livePort(r) {
         git('remote', 'get-url', 'origin'),
         git('branch', '--show-current'),
         git('rev-parse', 'HEAD'),
-        git('status', '--porcelain'),
+        command('git', ['status', '--porcelain=v1', '--untracked-files=all'], r.worktree, false),
       ]);
       const identity = repo.match(/github\.com[:/]([^/]+\/[^/.]+)(?:\.git)?$/i)?.[1];
-      return { repo: identity, branch, head, clean: dirty === '' };
+      const dirtyPaths = dirty.split(/\r?\n/).filter(Boolean);
+      return {
+        repo: identity,
+        branch,
+        head,
+        clean: dirtyPaths.length === 0,
+        dirtyPaths,
+        dirtyCount: dirtyPaths.length,
+      };
     },
     remote: async () =>
       (await git('ls-remote', '--heads', 'origin', r.branch)).split(/\s/)[0] || null,
@@ -636,6 +752,27 @@ export function livePort(r) {
         'number,title,headRefName,headRefOid,baseRefName,state,mergeCommit,mergedAt,createdAt,author',
       );
       return selectBatch(x, r.pr, queuedAt);
+    },
+    batchWorkflow: async (head) => {
+      const x = await gh('api', endpoint(`actions/runs?head_sha=${head}&per_page=100`));
+      if (x.total_count > 100) throw new Error('workflow_runs_not_bounded');
+      const active = (x.workflow_runs ?? [])
+        .filter(
+          (run) =>
+            run.head_sha === head &&
+            ['queued', 'in_progress', 'waiting', 'requested', 'pending'].includes(run.status),
+        )
+        .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at))[0];
+      if (!active) return null;
+      const jobs = await gh('api', endpoint(`actions/runs/${active.id}/jobs?per_page=100`));
+      if (jobs.total_count > 100) throw new Error('workflow_jobs_not_bounded');
+      const unfinished = (jobs.jobs ?? []).filter((job) => job.status !== 'completed');
+      return {
+        status: active.status,
+        url: active.html_url,
+        unfinishedJobs: unfinished.slice(0, 10).map((job) => job.name),
+        unfinishedCount: unfinished.length,
+      };
     },
     main: async () => {
       const ref = await gh('api', endpoint('git/ref/heads/main'));
