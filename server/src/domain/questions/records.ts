@@ -5,8 +5,9 @@
  * "Every project" is `decision_records.all_projects`, on a project record.
  *
  * Planning approvals, scope choices, known gaps and permissions keep the record
- * they have today and get no second one (FR-021). DKT-653 narrows the reach and
- * DKT-668 replaces the decision of a changed answer.
+ * they have today and get no second one (FR-021). An answer the owner limited to
+ * the epic (DKT-653) goes on the epic and sets no rule. DKT-668 replaces the
+ * decision of a changed answer.
  *
  * Each runs in the transaction of the answer and returns what undoing restores.
  */
@@ -48,11 +49,14 @@ function placeOf(item: ItemRow, question: StoredQuestion): { kind: DecisionPlace
   }
 }
 
-/** The question, the rule it sets and the answer as stored, which says the choice and the note. */
+/**
+ * The question, the rule it sets and the answer as stored, which says the choice
+ * and the note. An answer limited to the epic sets no rule, so it has no `Rule:`.
+ */
 function textOf(question: StoredQuestion): string {
   // Plain labels: the decision pages show this text as it is, not as Markdown.
   const parts = [`Question: ${question.text}`];
-  if (question.rule) parts.push(`Rule: ${question.rule}`);
+  if (question.rule && question.answer_reach === null) parts.push(`Rule: ${question.rule}`);
   parts.push(`Answer: ${question.answer ?? ''}`);
   return clip(parts.join('\n'), LIMITS.decision_md);
 }
