@@ -268,6 +268,7 @@ export interface TicketFactSnapshot {
   open_pr?: string;
   owner_waits: number;
   unplaced_review_count: number;
+  first_declared_review: { id: string; text: string } | null;
   problems: number;
   blocker_id?: string;
   blocker_snapshot?: TicketFactSnapshot;
@@ -320,7 +321,10 @@ export function pageTicketFacts(
       (SELECT count(*) FROM hr_items h WHERE h.item_id = i.id AND h.state = 'deferred'
         AND h.follow_up_item_id IS NULL AND NOT EXISTS
           (SELECT 1 FROM review_item_transfers t WHERE t.source_hr_item_id = h.id))
-        AS unplaced_review_count
+        AS unplaced_review_count,
+      (SELECT json_object('id', h.id, 'text', h.text) FROM hr_items h
+        WHERE h.item_id = i.id AND h.state = 'declared'
+        ORDER BY h.position, h.id LIMIT 1) AS first_declared_review
     FROM items i
     LEFT JOIN workflow_event_summary s ON s.item_id = i.id
     WHERE i.id IN (SELECT value FROM json_each(?)) AND i.type NOT IN ('Epic', 'Release')
@@ -357,6 +361,7 @@ export function pageTicketFacts(
     checks_evidenced: number;
     no_undecided_review: number;
     unplaced_review_count: number;
+    first_declared_review: string | null;
   })[];
   const bugChecks = new Map<string, RegressionCheck[]>();
   const gatedBugs = rows
@@ -716,6 +721,9 @@ export function pageTicketFacts(
       open_pr: pr.openIdentity,
       owner_waits: row.owner_waits,
       unplaced_review_count: row.unplaced_review_count,
+      first_declared_review: row.first_declared_review
+        ? (JSON.parse(row.first_declared_review) as { id: string; text: string })
+        : null,
       problems: 0,
       ...(blockerId ? { blocker_id: blockerId } : {}),
       ...(row.lead_state === 'parked'

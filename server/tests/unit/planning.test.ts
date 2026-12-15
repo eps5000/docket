@@ -243,10 +243,14 @@ describe('owner cancel', () => {
     expect(palette.items.map((i) => i.id)).toContain('RCP-20');
   });
 
-  it('filters review destination search to the source project before limiting results', () => {
-    const palette = d.services.search.palette(d.read(), { q: 'a', project: 'RCP' } as never);
+  it('uses the project as a ranking hint while the review picker filters destinations', () => {
+    const palette = d.services.search.palette(d.read(), {
+      q: 'a',
+      project: 'RCP',
+      expanded: 'true',
+    } as never);
     expect(palette.items.length).toBeGreaterThan(0);
-    expect(palette.items.every((result) => result.project === 'RCP')).toBe(true);
+    expect(palette.items[0]?.project).toBe('RCP');
   });
 });
 

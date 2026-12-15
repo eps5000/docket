@@ -73,6 +73,14 @@ describe('review move destination picker', () => {
           archived: false,
           review_item_count: 0,
         },
+        {
+          id: 'GF-5',
+          title: 'Other project phone review',
+          type: 'Implementation',
+          status: 'planning',
+          project: 'GF',
+          archived: false,
+        },
       ],
       labels: [],
       views: [],
@@ -91,7 +99,9 @@ describe('review move destination picker', () => {
     await user.click(screen.getByRole('button', { name: 'Search by number or title' }));
     await user.type(screen.getByRole('combobox', { name: 'Search' }), 'phone');
     await waitFor(() =>
-      expect(api['search.get']).toHaveBeenCalledWith({ query: { q: 'phone', project: 'RCP' } }),
+      expect(api['search.get']).toHaveBeenCalledWith({
+        query: { q: 'phone', project: 'RCP', expanded: 'true' },
+      }),
     );
     expect(screen.getAllByRole('option')).toHaveLength(1);
     await user.keyboard('{Enter}');

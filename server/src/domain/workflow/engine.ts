@@ -406,14 +406,16 @@ export function evaluate(
     !facts.open_current_packet &&
     state.next_action !== placementAction
   ) {
-    const work = reviewWorkOf(db, itemId, null, {
-      requiresBuild: false,
-      packetOpen: false,
-      packetOutdated: false,
-    });
-    if (work.eligible.length > 0) {
+    const next = opts.snapshot
+      ? opts.snapshot.first_declared_review
+      : reviewWorkOf(db, itemId, null, {
+          requiresBuild: false,
+          packetOpen: false,
+          packetOutdated: false,
+        }).eligible[0];
+    if (next) {
       state.next_owner = 'producer';
-      state.next_action = `Producer: send a fresh review packet for declared item "${work.eligible[0]!.text}" (${work.eligible[0]!.id}) on ${itemId}; the owner then decides it.`;
+      state.next_action = `Producer: send a fresh review packet for declared item "${next.text}" (${next.id}) on ${itemId}; the owner then decides it.`;
     }
   }
   if (
