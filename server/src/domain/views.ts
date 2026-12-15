@@ -1456,10 +1456,13 @@ function problemsOf({
 
   // DKT-711: a Docket worker lost on a ticket the planner won't restart (In progress, Review)
   // is a failed run too: nothing retries it. It wakes the producer only if the loss's flag didn't.
+  // A flag not written yet (before the planner's next pass) counts as waking: it decides then.
   const flagWoke = (item: string, kinds: string, dispatch: string | null) =>
     wakeOnly &&
-    !!(sql.prepare(FLAG_WOKE_SQL).get({ item, kinds, dispatch }) as { woke: number } | undefined)
-      ?.woke;
+    !!(
+      (sql.prepare(FLAG_WOKE_SQL).get({ item, kinds, dispatch }) as { woke: number } | undefined)
+        ?.woke ?? 1
+    );
   for (const lost of stuck.notReady) {
     const item = items.get(lost.item_id);
     if (!item || flagWoke(item.id, '["worker_lost_not_ready"]', lost.dispatch_id)) continue;
