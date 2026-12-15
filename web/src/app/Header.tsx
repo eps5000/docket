@@ -201,9 +201,12 @@ export function Header() {
     null;
   const advisorProject = routeProject ?? (scope === 'all' ? null : scope);
   const advisorId = advisorProject ? `ch_a_${advisorProject}` : null;
-  const projects = useBootstrap().data?.projects ?? [];
+  const bootstrap = useBootstrap();
+  const projects = bootstrap.data?.projects ?? [];
+  const noProjects = bootstrap.isSuccess && projects.length === 0;
   const [advisorMenuOpen, setAdvisorMenuOpen] = useState(false);
-  const [needsProject, setNeedsProject] = useState(false);
+  const [noProjectMessageFor, setNoProjectMessageFor] = useState<object | null>(null);
+  const needsProject = noProjects && noProjectMessageFor === bootstrap.data;
   const advisorButton = useRef<HTMLButtonElement>(null);
   const advisorMenu = useRef<HTMLDivElement>(null);
   const status = useQuery({
@@ -227,22 +230,36 @@ export function Header() {
   const hasUnread = advisorProject ? (status.data?.unread_count ?? 0) > 0 : unreadProjects.size > 0;
 
   useEffect(() => {
-    if (!advisorMenuOpen) return;
-    advisorMenu.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
+    if (!advisorMenuOpen && !needsProject) return;
+    if (advisorMenuOpen)
+      advisorMenu.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
     const onDown = (event: MouseEvent) => {
       if (
         !advisorMenu.current?.contains(event.target as Node) &&
         !advisorButton.current?.contains(event.target as Node)
-      )
+      ) {
         setAdvisorMenuOpen(false);
+        setNoProjectMessageFor(null);
+      }
+    };
+    const onKey = (event: globalThis.KeyboardEvent) => {
+      if (needsProject && event.key === 'Escape') {
+        event.preventDefault();
+        setNoProjectMessageFor(null);
+        advisorButton.current?.focus();
+      }
     };
     document.addEventListener('mousedown', onDown);
-    return () => document.removeEventListener('mousedown', onDown);
-  }, [advisorMenuOpen]);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDown);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [advisorMenuOpen, needsProject]);
 
   const chooseAdvisor = (project: string) => {
     setAdvisorMenuOpen(false);
-    setNeedsProject(false);
+    setNoProjectMessageFor(null);
     if (scope !== project) setScope(project);
     setAdvisorOpen(true);
   };
@@ -281,7 +298,13 @@ export function Header() {
           type="button"
           className="btn advisor-toggle"
           aria-haspopup={!advisorProject && projects.length > 1 ? 'menu' : undefined}
-          aria-expanded={advisorProject ? advisorOpen && scope === advisorProject : advisorMenuOpen}
+          aria-expanded={
+            advisorProject
+              ? advisorOpen && scope === advisorProject
+              : projects.length > 1
+                ? advisorMenuOpen
+                : undefined
+          }
           onClick={() => {
             if (advisorProject) {
               if (scope !== advisorProject) setScope(advisorProject);
@@ -289,10 +312,10 @@ export function Header() {
             } else if (projects.length === 1) {
               chooseAdvisor(projects[0]!.key);
             } else if (projects.length > 1) {
-              setNeedsProject(false);
+              setNoProjectMessageFor(null);
               setAdvisorMenuOpen(!advisorMenuOpen);
-            } else {
-              setNeedsProject(true);
+            } else if (noProjects) {
+              setNoProjectMessageFor(needsProject ? null : (bootstrap.data ?? null));
             }
           }}
         >
