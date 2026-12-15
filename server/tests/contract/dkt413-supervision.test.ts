@@ -6,9 +6,9 @@ import { ToolError } from '@docket/shared';
 import { readContext } from '../../src/domain/contracts.js';
 import { dispatchesService } from '../../src/domain/dispatches.js';
 import { readWorkers, runDispatcherPass } from '../../src/domain/dispatcher.js';
-import { SYSTEM_ACTOR } from '../../src/domain/write.js';
+import { SYSTEM_ACTOR, type WriteContext } from '../../src/domain/write.js';
 import { insertItem, insertProject } from '../helpers.js';
-import { createTestServer, type TestServer } from '../integration/harness.js';
+import { createTestServer, ORIGIN, type TestServer } from '../integration/harness.js';
 
 const token = 'a'.repeat(64);
 const tokenHash = createHash('sha256').update(token).digest('hex');
@@ -78,6 +78,27 @@ function heartbeat(
         workers: [{ dispatch_id: 'dp_first', lease_token: token, process_state, turn_state }],
       }),
   ).result;
+}
+
+const system = <T>(fn: (w: WriteContext) => T) =>
+  server.runtime.write.run({ actor: SYSTEM_ACTOR, operation: 'test.runner', args: {} }, fn).result;
+const reportEnd = (reason: string, outcome = 'failed') =>
+  system((w) => dispatchesService.end(w, 'dp_first', token, { outcome, reason }));
+/** DKT-730: the takeover that follows a runner's end goes on with the same branch. */
+function expectTakeover() {
+  const next = sql()
+    .prepare("SELECT restarts,reason FROM dispatches WHERE item_id = 'RCP-2' AND state = 'queued'")
+    .get() as { restarts: number; reason: string };
+  expect(next.restarts).toBe(1);
+  expect(next.reason).toContain(branch);
+}
+function onSsh() {
+  sql()
+    .prepare(
+      "INSERT INTO worker_machines (id,name,kind,state,sort) VALUES ('wm_ssh','Home server','ssh','ready',1)",
+    )
+    .run();
+  sql().prepare("UPDATE dispatches SET machine_id = 'wm_ssh' WHERE id = 'dp_first'").run();
 }
 
 function hostedProducer() {
@@ -408,7 +429,14 @@ describe('DKT-413 worker supervision', () => {
     server.clock.advance(2_000);
     pass();
     expect(run().state).toBe('interrupted');
-    expect(row().state).toBe('lost');
+    // DKT-730: the runner's end is kept, and the takeover still goes on with its branch.
+    expect(row()).toMatchObject({
+      state: 'ended',
+      end_outcome: 'failed',
+      end_reason: 'Agent process exited unexpectedly',
+    });
+    pass();
+    expectTakeover();
   });
 
   it('an alive idle heartbeat cannot revive or prompt a dispatch being ended', () => {
@@ -440,7 +468,7 @@ describe('DKT-413 worker supervision', () => {
     server.clock.advance(91_000);
     pass();
     expect(run().state).toBe('interrupted');
-    expect(row().state).toBe('lost');
+    expect(row()).toMatchObject({ state: 'ended', end_reason: 'Exited' });
   });
 
   it.each([0, 30_000])(
@@ -463,7 +491,7 @@ describe('DKT-413 worker supervision', () => {
       server.clock.advance(121_000);
       pass();
       expect(run().state).toBe('interrupted');
-      expect(row().state).toBe('lost');
+      expect(row()).toMatchObject({ state: 'ended', end_reason: 'Exited' });
     },
   );
 
@@ -474,13 +502,88 @@ describe('DKT-413 worker supervision', () => {
     const old = new Date(Date.parse(now()) - 10 * 60_000).toISOString();
     server.runtime.write.run(
       { actor: SYSTEM_ACTOR, operation: 'test.backdated-state', args: {} },
-      (w) => dispatchesService.state(w, 'dp_first', token, 'ending', 'Reported ending', old),
+      (w) => dispatchesService.state(w, 'dp_first', token, 'waiting', 'Reported waiting', old),
     );
     pass();
     expect(run().state).toBe('open');
     server.clock.advance(121_000);
     pass();
     expect(run().state).toBe('interrupted');
+  });
+
+  describe.each(['This PC', 'SSH'])('DKT-730: a worker its runner ends on %s', (where) => {
+    const ending = () => {
+      worker('dp_first', { process: 'alive' });
+      if (where === 'SSH') onSsh();
+      system((w) => dispatchesService.state(w, 'dp_first', token, 'ending', 'Agent ended'));
+      heartbeat('exited', 'idle');
+    };
+    it('waits for its runner past two minutes, and keeps the end it reports', () => {
+      ending();
+      server.clock.advance(3 * 60_000);
+      pass();
+      expect(row().state).toBe('ending');
+      expect(run().state).toBe('open');
+      reportEnd('Agent ended');
+      server.clock.advance(121_000);
+      pass();
+      expect(row()).toMatchObject({
+        state: 'ended',
+        end_outcome: 'failed',
+        end_reason: 'Agent ended',
+      });
+      expect(events('claim.released')).toHaveLength(1);
+      pass();
+      expectTakeover();
+    });
+    it('is lost when its end never comes within forty minutes', () => {
+      ending();
+      server.clock.advance(39 * 60_000);
+      pass();
+      expect(row().state).toBe('ending');
+      server.clock.advance(2 * 60_000);
+      pass();
+      expect(row().state).toBe('lost');
+    });
+  });
+
+  it('DKT-730: an end that the worker parked meanwhile releases nothing: the run stays parked', () => {
+    worker('dp_first', { process: 'alive' });
+    reportEnd('Agent ended');
+    sql().prepare("UPDATE runs SET state = 'parked' WHERE id = 'run_worker'").run();
+    server.clock.advance(121_000);
+    pass();
+    expect(row()).toMatchObject({ state: 'ended', end_reason: 'Agent ended' });
+    expect(run().state).toBe('parked');
+    expect(events('claim.released')).toHaveLength(0);
+  });
+
+  it("DKT-730: the owner's stop comes first: the run stays parked with its claim", async () => {
+    worker('dp_first', { process: 'alive' });
+    const page = await server.request('/api/needs-you', { headers: { origin: ORIGIN } });
+    const cookie = page.headers.get('set-cookie') ?? '';
+    const stopped = await server.request('/api/dispatches/dp_first/stop', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        origin: ORIGIN,
+        cookie,
+        'x-docket-csrf': /docket_csrf=([^;]+)/.exec(cookie)?.[1] ?? '',
+      },
+      body: JSON.stringify({ idempotency_key: 'owner-stop' }),
+    });
+    expect(stopped.status).toBe(200);
+    heartbeat('exited', 'idle');
+    server.clock.advance(3 * 60_000);
+    pass();
+    expect(run().state).toBe('parked');
+    expect(row().state).not.toBe('lost');
+    reportEnd('Agent ended');
+    server.clock.advance(3 * 60_000);
+    pass();
+    expect(row()).toMatchObject({ state: 'ended', end_outcome: 'interrupted' });
+    expect(run().state).toBe('parked');
+    expect(events('claim.released')).toHaveLength(0);
   });
 
   it('keeps an intentionally parked claim when its process closes', () => {
