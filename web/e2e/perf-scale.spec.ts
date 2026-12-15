@@ -153,12 +153,7 @@ test.describe('owner views at scale (T143)', () => {
     }> => {
       const page = await context.newPage();
       try {
-        const records: {
-          request: Request;
-          requestAt: number;
-          response?: Response;
-          responseAt?: number;
-        }[] = [];
+        const records: { request: Request; response?: Response }[] = [];
         page.on('response', (reply) => {
           if (!stallNodeResponse || new URL(reply.url()).pathname !== '/api/work') return;
           stallNodeResponse = false;
@@ -166,16 +161,12 @@ test.describe('owner views at scale (T143)', () => {
           while (Date.now() < until);
         });
         page.on('request', (request) => {
-          if (new URL(request.url()).pathname === '/api/work')
-            records.push({ request, requestAt: Date.now() });
+          if (new URL(request.url()).pathname === '/api/work') records.push({ request });
         });
         page.on('response', (reply) => {
           if (new URL(reply.url()).pathname !== '/api/work') return;
           const record = records.find((entry) => entry.request === reply.request());
-          if (record) {
-            record.response = reply;
-            record.responseAt = Date.now();
-          }
+          if (record) record.response = reply;
         });
         let responseCount = 0;
         const secondResponse = page.waitForResponse(
@@ -236,10 +227,38 @@ test.describe('owner views at scale (T143)', () => {
         await secondResponse;
         await page.waitForTimeout(100);
         const completed = records.filter((record) => record.response);
-        expect(completed.filter((record) => record.requestAt < layoutEpoch)).toHaveLength(1);
+        // DKT-774: when each Work request started and its response ended, on the browser's own
+        // clock (resource timing plus timeOrigin), the clock the first layout uses. Node's
+        // event times can trail the browser by a second on a loaded runner.
+        await page.waitForFunction(
+          (count) =>
+            performance
+              .getEntriesByType('resource')
+              .filter((entry) => new URL(entry.name).pathname === '/api/work').length >= count,
+          completed.length,
+        );
+        const browserTimes = await page.evaluate(() =>
+          (performance.getEntriesByType('resource') as PerformanceResourceTiming[])
+            .filter((entry) => new URL(entry.name).pathname === '/api/work')
+            .sort((x, y) => x.startTime - y.startTime)
+            .map((entry) => ({
+              url: entry.name,
+              requestAt: performance.timeOrigin + entry.startTime,
+              responseAt: performance.timeOrigin + entry.responseEnd,
+            })),
+        );
+        expect(browserTimes.slice(0, completed.length).map((time) => time.url)).toEqual(
+          completed.map((record) => record.request.url()),
+        );
+        const timed = completed.map((record, index) => ({
+          ...record,
+          requestAt: browserTimes[index]!.requestAt,
+          responseAt: browserTimes[index]!.responseAt,
+        }));
+        expect(timed.filter((record) => record.requestAt < layoutEpoch)).toHaveLength(1);
         expect(
-          completed.filter(
-            (record) => record.response!.status() === 200 && record.responseAt! <= layoutEpoch,
+          timed.filter(
+            (record) => record.response!.status() === 200 && record.responseAt <= layoutEpoch,
           ),
         ).toHaveLength(1);
         let priorEtag: string | null = null;
@@ -252,7 +271,7 @@ test.describe('owner views at scale (T143)', () => {
           queryMatchedFirst: boolean;
           etagParts: number[] | null;
         }[] = [];
-        for (const record of completed) {
+        for (const record of timed) {
           const conditional = await record.request.headerValue('if-none-match');
           const etag = await record.response!.headerValue('etag');
           expect(etag, 'Work response must have a versioned ETag').not.toBeNull();
@@ -278,7 +297,7 @@ test.describe('owner views at scale (T143)', () => {
           workResponses.push({
             status,
             requestBeforeLayout: record.requestAt < layoutEpoch,
-            responseBeforeLayout: record.responseAt! <= layoutEpoch,
+            responseBeforeLayout: record.responseAt <= layoutEpoch,
             conditionalMatchedPrior: conditional !== null && conditional === priorEtag,
             queryMatchedFirst,
             etagParts,
