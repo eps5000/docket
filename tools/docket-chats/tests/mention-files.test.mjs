@@ -83,12 +83,12 @@ test('rejects a tracked path through a junction and rechecks file refs before th
     const prompt = ownerPrompt(safe);
     assert.match(prompt, /safe\.md/);
     for (const path of ['swapped/inside.md', '.env', 'linked/outside.md'])
-      assert.match(
-        prompt,
-        new RegExp(
-          `@${path.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} \\(not passed: outside the project folder or not a regular file\\)`,
-        ),
-      );
+      assert.equal(prompt.includes(path), false, `refused path ${path} must not reach the agent`);
+    assert.equal(
+      prompt.match(/\(a file reference was not passed: it is outside the project folder or not a regular file\)/g)
+        ?.length,
+      3,
+    );
     assert.doesNotMatch(prompt, /"id":"(?:\.env|linked\/outside\.md|swapped\/inside\.md)"/);
   } finally {
     await rm(fixture, { recursive: true, force: true });

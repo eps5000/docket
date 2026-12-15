@@ -248,6 +248,34 @@ it('drops a deleted document selection before choosing another document with the
   ]);
 });
 
+it('sends both selected documents when their visible names match', async () => {
+  api.suggestions.mockResolvedValue({
+    code_folder: true,
+    files: [],
+    tickets: [],
+    documents: [
+      { kind: 'document', id: 'dv_plan_a', label: 'plan.md', description: 'version A' },
+      { kind: 'document', id: 'dv_plan_b', label: 'plan.md', description: 'version B' },
+    ],
+  });
+  show();
+  const input = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Message the planner' });
+  fireEvent.change(input, { target: { value: 'Check @', selectionStart: 7, selectionEnd: 7 } });
+  fireEvent.click(await screen.findByRole('option', { name: /plan.md.*version A/ }));
+  const second = `${input.value}and @`;
+  fireEvent.change(input, {
+    target: { value: second, selectionStart: second.length, selectionEnd: second.length },
+  });
+  fireEvent.click(await screen.findByRole('option', { name: /plan.md.*version B/ }));
+  expect(input.value.match(/@plan\.md/g)).toHaveLength(2);
+  fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+  await waitFor(() => expect(api.send).toHaveBeenCalled());
+  expect(api.send.mock.calls[0]?.[0]?.body.mentions).toEqual([
+    { kind: 'document', id: 'dv_plan_a', token: '@plan.md' },
+    { kind: 'document', id: 'dv_plan_b', token: '@plan.md' },
+  ]);
+});
+
 it('filters, reports no match, closes with Escape and chooses with Tab', async () => {
   show();
   const input = screen.getByRole('textbox', { name: 'Message the planner' });
