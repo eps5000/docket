@@ -21,10 +21,18 @@ import { projectPause, projectPauses } from './project-pause.js';
 import { BlockIndex, type RunRow } from './model.js';
 import { readyStates } from './next-work.js';
 import { boxCreated, boxDeleted, cloudCapReason, cloudMoney, reserveBox } from './worker-cost.js';
-import { boxProviders, providerFull, settleBoxStart } from './provider-health.js';
+import {
+  BOXES_OFF,
+  boxProviders,
+  keepRunsBoxes,
+  providerFull,
+  settleBoxStart,
+} from './provider-health.js';
 import { closedReason, endRequestedChildrenForItem, type ClosedItem } from './run-children.js';
 
 const LEASE_MS = 10 * 60_000;
+/** What the headers of a runner's request say; an older runner can do neither. */
+export type RunnerCan = { bindsRuns: boolean; runsBoxes: boolean };
 /** A bound worker loss may be stored either as lost or as a lease-expired end. */
 export const workerLossSql = (dispatchAlias: string, runAlias: string) =>
   `(${dispatchAlias}.state = 'lost' OR (${dispatchAlias}.state = 'ended' AND ${runAlias}.end_reason = 'lease_expired'))`;
@@ -336,7 +344,7 @@ export const dispatchesService = {
     });
     return { message_id: id, dispatch_id: target.id, state: 'queued' as const };
   },
-  wait(r: ReadContext, bindsRuns = false) {
+  wait(r: ReadContext, can?: RunnerCan) {
     const paused = projectPauses(r.db);
     const queued = r.db.sqlite
       .prepare(
@@ -353,7 +361,7 @@ export const dispatchesService = {
               AND r.state IN ('open','needs_input','parked')))
       ORDER BY d.created_at, d.id`,
       )
-      .all(bindsRuns ? 1 : 0) as Dispatch[];
+      .all(can?.bindsRuns ? 1 : 0) as Dispatch[];
     const rows = queued.filter((row) => !paused.has(row.project_key));
     const ready = readyStates(
       r.db,
@@ -369,10 +377,17 @@ export const dispatchesService = {
       if (!candidate.machine_id) return true;
       const box = providers.get(candidate.machine_id);
       // DKT-530: a full or resting provider keeps its own queue waiting, nobody else's.
+      if (box && !can?.runsBoxes) return false;
       if (box && (providerFull(box) || (box.state !== 'working' && !box.trial))) return false;
       return !cloudCapReason(r.db, r.now, candidate.machine_id, candidate.id, money);
     });
-    return { dispatch: row ? view(row) : null, wait_reason: row ? null : 'No queued dispatch' };
+    const at = row && this.machineConfig(r, row.machine_id);
+    return {
+      dispatch: row ? view(row) : null,
+      // DKT-563: a runner saves what it is about to claim before it claims it.
+      machine: at ? { id: at.id, kind: at.kind, provider: at.config.provider ?? null } : null,
+      wait_reason: row ? null : 'No queued dispatch',
+    };
   },
   claim(
     w: WriteContext,
@@ -380,10 +395,11 @@ export const dispatchesService = {
     runner: string,
     request: string,
     hostKey: string,
-    bindsRuns = false,
+    can?: RunnerCan,
+    machineId?: string,
   ) {
     const before = dispatch(read(w), id);
-    if (before.requested_by === 'producer' && !bindsRuns)
+    if (before.requested_by === 'producer' && !can?.bindsRuns)
       throw new ToolError('conflict', "This runner can't start requested workers. Update it.");
     const requestHash = hash(request);
     const token = leaseToken(hostKey, id, runner, request);
@@ -415,6 +431,9 @@ export const dispatchesService = {
         'This dispatch was claimed by another runner or is no longer queued.',
       );
     }
+    // Each pass may move a dispatch that nobody has claimed.
+    if (machineId !== undefined && machineId !== before.machine_id)
+      throw new ToolError('conflict', 'This dispatch moved to another machine. Ask for it again.');
     // A wait response may predate the owner switching this project back to Orca.
     // Check at claim time in the same write transaction; existing workers still replay.
     const starter = w.db.sqlite
@@ -460,6 +479,7 @@ export const dispatchesService = {
     const selected = this.machineConfig(read(w), before.machine_id);
     const box = machine(read(w), before.machine_id);
     if (box?.kind === 'box') {
+      if (!can?.runsBoxes) throw new ToolError('conflict', BOXES_OFF);
       const cap = cloudCapReason(w.db, w.now, box.id, id);
       if (cap) throw new ToolError('conflict', cap);
       if (boxesFull(w, box))
@@ -717,6 +737,7 @@ export const dispatchesService = {
       observed_at?: string;
       usage?: Record<string, unknown> | null;
       cost_usd?: number | null;
+      counts_for?: 'ticket';
     },
   ) {
     // An end isn't a sign that the worker goes on.
@@ -774,7 +795,13 @@ export const dispatchesService = {
     w.update('dispatches', id, {
       state: needsGrace ? 'ending' : 'ended',
       end_reason: endReason,
-      ...settleBoxStart(w, before, outcome === 'failed' ? 'failed' : 'other', endReason),
+      // DKT-563: what the ticket did wrong says nothing about the provider, but still costs a try.
+      ...settleBoxStart(
+        w,
+        before,
+        outcome === 'failed' && input.counts_for !== 'ticket' ? 'failed' : 'other',
+        endReason,
+      ),
       end_outcome: outcome,
       ended_at: needsGrace ? null : endedAt,
       cost_usd:
@@ -810,7 +837,9 @@ export const dispatchesService = {
         last_write_at?: string;
       }[];
     },
+    can?: RunnerCan,
   ) {
+    keepRunsBoxes(w, !!can?.runsBoxes);
     const machines = input.machines.map((observation) => {
       const row = machine(read(w), observation.id);
       if (!row) return { id: observation.id, accepted: false, code: 'not_found' };

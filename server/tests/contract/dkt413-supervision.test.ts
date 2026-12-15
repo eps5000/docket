@@ -284,7 +284,8 @@ describe('DKT-413 worker supervision', () => {
     expect(view.waiting).toContainEqual(
       expect.objectContaining({
         item_id: 'RCP-2',
-        reason: 'Restarted twice; waits for its producer',
+        reason:
+          "Restarted twice: Docket won't start it again until somebody claims it, or moves it to Planning and back to Ready",
       }),
     );
     expect(

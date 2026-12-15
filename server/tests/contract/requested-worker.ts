@@ -64,6 +64,7 @@ export async function host(
       'x-docket-host-capability': String(capability),
       ...(lease ? { 'x-docket-dispatch-lease': String(lease) } : {}),
       ...(can ? { 'x-docket-runner-can': 'requested-workers' } : {}),
+      'x-docket-runner-boxes': 'yes',
     },
     ...(body ? { body: JSON.stringify({ idempotency_key: `key-${++keys}`, ...body }) } : {}),
   });

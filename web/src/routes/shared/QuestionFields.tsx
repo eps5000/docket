@@ -23,7 +23,7 @@ export const OTHER = Symbol('something else');
 export type Picked = string | typeof OTHER;
 
 export interface Draft {
-  /** Null: nothing is picked yet. Only the questions window starts like that. */
+  /** Null: nothing is picked yet. Today's dialog has that only after the window kept it so. */
   picked: Picked | null;
   note: string;
   other: string;
@@ -39,12 +39,12 @@ export function answerFields(
   form: QuestionForm | null,
   draft: Draft,
   grant: GrantProposalFields | undefined,
-): { fields: AnswerFields } | { missing: 'answer' | 'grant' } {
+): { fields: AnswerFields } | { missing: 'choice' | 'answer' | 'grant' } {
   if (!form || draft.picked === OTHER) {
     const text = draft.other.trim();
     return text ? { fields: { text } } : { missing: 'answer' };
   }
-  if (draft.picked === null) return { missing: 'answer' };
+  if (draft.picked === null) return { missing: 'choice' };
   const approving = !!form.proposed_grant && draft.picked === form.proposed_grant.approve_option;
   if (approving && !grantProposalFields.safeParse(grant).success) return { missing: 'grant' };
   const note = draft.note.trim();
@@ -59,6 +59,7 @@ export function answerFields(
 
 /** What the owner reads when `answerFields` says something is missing. */
 export const MISSING_TEXT = {
+  choice: 'Pick one of the choices first.',
   answer: 'Write your answer first.',
   grant: 'Review the grant fields and enter valid exact values before approving.',
 } as const;
@@ -78,6 +79,7 @@ export function QuestionFields({
   form,
   entry,
   draft,
+  locked = false,
   onDraft,
   grant,
   onGrant,
@@ -97,6 +99,8 @@ export function QuestionFields({
   /** The question as the questions window reads it; absent while that isn't available. */
   entry?: QuestionEntryItem | null;
   draft: Draft;
+  /** The answer is being saved: the fields can be read and not changed. */
+  locked?: boolean;
   onDraft: (d: Draft) => void;
   grant: GrantProposalFields | undefined;
   onGrant: (grant: GrantProposalFields) => void;
@@ -241,6 +245,7 @@ export function QuestionFields({
                   type="radio"
                   name={groupName}
                   checked={checked}
+                  aria-disabled={locked || undefined}
                   onChange={() => onDraft({ ...draft, picked: o.label })}
                 />
                 <span className="q-option-body">
@@ -267,6 +272,7 @@ export function QuestionFields({
               type="radio"
               name={groupName}
               checked={isOther}
+              aria-disabled={locked || undefined}
               onChange={() => onDraft({ ...draft, picked: OTHER })}
             />
             <span className="q-option-body">
@@ -302,7 +308,12 @@ export function QuestionFields({
           </Button>
           <div id={grantDetailsId}>
             {editingGrant && (
-              <GrantAnswerEditor grant={grant} onChange={onGrant} onKeyDown={sendOnCtrlEnter} />
+              <GrantAnswerEditor
+                grant={grant}
+                locked={locked}
+                onChange={onGrant}
+                onKeyDown={sendOnCtrlEnter}
+              />
             )}
           </div>
         </div>
@@ -318,6 +329,7 @@ export function QuestionFields({
             ref={otherRef}
             className="input"
             value={draft.other}
+            readOnly={locked}
             maxLength={TEXT_LIMITS.question}
             onChange={(e) => onDraft({ ...draft, other: e.target.value })}
             onKeyDown={sendOnCtrlEnter}
@@ -332,6 +344,7 @@ export function QuestionFields({
             id={noteId}
             className="input"
             value={draft.note}
+            readOnly={locked}
             maxLength={QUESTION_FORM.note}
             onChange={(e) => onDraft({ ...draft, note: e.target.value })}
             onKeyDown={sendOnCtrlEnter}
@@ -402,10 +415,12 @@ function grantSummary(grant: GrantProposalFields) {
 /** The proposal is visible and editable before the same answer confirms it. */
 function GrantAnswerEditor({
   grant,
+  locked,
   onChange,
   onKeyDown,
 }: {
   grant: GrantProposalFields;
+  locked: boolean;
   onChange: (grant: GrantProposalFields) => void;
   onKeyDown: (event: KeyboardEvent) => void;
 }) {
@@ -423,6 +438,7 @@ function GrantAnswerEditor({
           Project
           <input
             className="input"
+            readOnly={locked}
             value={grant.project}
             onChange={(e) => update({ project: e.target.value })}
             required
@@ -432,6 +448,7 @@ function GrantAnswerEditor({
           Scope
           <select
             className="input"
+            aria-disabled={locked || undefined}
             value={grant.scope.kind}
             onChange={(e) =>
               update({
@@ -452,6 +469,7 @@ function GrantAnswerEditor({
             Scope ID
             <input
               className="input"
+              readOnly={locked}
               value={grant.scope.id ?? ''}
               onChange={(e) => update({ scope: { ...grant.scope, id: e.target.value } })}
               required
@@ -462,6 +480,7 @@ function GrantAnswerEditor({
           Exact operation
           <input
             className="input"
+            readOnly={locked}
             value={grant.operation}
             onChange={(e) => update({ operation: e.target.value })}
             required
@@ -471,6 +490,7 @@ function GrantAnswerEditor({
           Exact target
           <input
             className="input"
+            readOnly={locked}
             value={grant.target}
             onChange={(e) => update({ target: e.target.value })}
             required
@@ -480,6 +500,7 @@ function GrantAnswerEditor({
           Environment
           <input
             className="input"
+            readOnly={locked}
             value={grant.environment}
             onChange={(e) => update({ environment: e.target.value })}
             required
@@ -489,6 +510,7 @@ function GrantAnswerEditor({
           Role
           <select
             className="input"
+            aria-disabled={locked || undefined}
             value={grant.role === GRANT_ROLE ? GRANT_ROLE : ''}
             onChange={() => update({ role: GRANT_ROLE })}
             required
@@ -503,6 +525,7 @@ function GrantAnswerEditor({
           Use limit
           <input
             className="input"
+            readOnly={locked}
             type="number"
             min={1}
             max={100}
@@ -515,6 +538,7 @@ function GrantAnswerEditor({
           Expires (ISO date and time)
           <input
             className="input"
+            readOnly={locked}
             value={grant.expires_at}
             onChange={(e) => update({ expires_at: e.target.value })}
             required
@@ -524,6 +548,7 @@ function GrantAnswerEditor({
           Required outcome
           <textarea
             className="input"
+            readOnly={locked}
             value={grant.required_outcome}
             onChange={(e) => update({ required_outcome: e.target.value })}
             required
@@ -533,6 +558,7 @@ function GrantAnswerEditor({
           Descendant item IDs (one per line)
           <textarea
             className="input"
+            readOnly={locked}
             defaultValue={grant.descendants.join('\n')}
             onChange={(e) => update({ descendants: splitLines(e.target.value) })}
           />
@@ -545,6 +571,7 @@ function GrantAnswerEditor({
                 Red line {index + 1} operation
                 <input
                   className="input"
+                  readOnly={locked}
                   value={line.operation}
                   onChange={(e) => updateRedLine(index, { operation: e.target.value })}
                   required
@@ -554,6 +581,7 @@ function GrantAnswerEditor({
                 Red line {index + 1} target (optional)
                 <input
                   className="input"
+                  readOnly={locked}
                   value={line.target ?? ''}
                   onChange={(e) => updateRedLine(index, { target: e.target.value || undefined })}
                 />
@@ -562,6 +590,7 @@ function GrantAnswerEditor({
                 Red line {index + 1} environment (optional)
                 <input
                   className="input"
+                  readOnly={locked}
                   value={line.environment ?? ''}
                   onChange={(e) =>
                     updateRedLine(index, { environment: e.target.value || undefined })
@@ -571,6 +600,7 @@ function GrantAnswerEditor({
               <Button
                 type="button"
                 variant="default"
+                aria-disabled={locked || undefined}
                 onClick={() => update({ red_lines: grant.red_lines.filter((_, i) => i !== index) })}
               >
                 Remove red line {index + 1}
@@ -580,6 +610,7 @@ function GrantAnswerEditor({
           <Button
             type="button"
             variant="default"
+            aria-disabled={locked || undefined}
             onClick={() => update({ red_lines: [...grant.red_lines, { operation: '' }] })}
           >
             Add red line
@@ -589,6 +620,7 @@ function GrantAnswerEditor({
           Delegated routine choices (one per line)
           <textarea
             className="input"
+            readOnly={locked}
             defaultValue={grant.delegated_choices.join('\n')}
             onChange={(e) => update({ delegated_choices: splitLines(e.target.value) })}
           />
@@ -597,6 +629,7 @@ function GrantAnswerEditor({
           Owner-only choices (one per line)
           <textarea
             className="input"
+            readOnly={locked}
             defaultValue={grant.owner_only_choices.join('\n')}
             onChange={(e) => update({ owner_only_choices: splitLines(e.target.value) })}
           />
@@ -605,6 +638,7 @@ function GrantAnswerEditor({
           Supersedes grant ID (optional)
           <input
             className="input"
+            readOnly={locked}
             value={grant.supersedes_id ?? ''}
             onChange={(e) => update({ supersedes_id: e.target.value || null })}
           />

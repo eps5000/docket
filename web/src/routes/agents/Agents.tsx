@@ -12,10 +12,12 @@ import { plural } from '../../lib/format';
 import { paths } from '../../lib/paths';
 import '../screens.css';
 import { ActiveRunsSection, RecentRunsSection, stateFilter } from './RunsCard';
+import { WorkersSection } from './WorkersSection';
 import { WorkspacesCard } from './WorkspacesCard';
 
 /**
- * Agents (`/agents`, UI_SPEC §6.6), three sections (B20):
+ * Agents (`/agents`, UI_SPEC §6.6), four sections:
+ * - **Workers:** the workers Docket runs (DKT-452);
  * - **Active now:** needs input, failed, stale, parked, live, reported.
  *   `?state=parked` shows one state;
  * - **Workspaces:** every recorded worktree, "n at risk" in its header
@@ -77,6 +79,7 @@ export function Agents() {
       <h1>Agents</h1>
       <Link to={paths.resourceRegister()}>Resource register</Link>
       <StoriesLine />
+      <WorkersSection />
       <QueryState
         query={query}
         skeleton={

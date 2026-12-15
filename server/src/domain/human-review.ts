@@ -52,6 +52,7 @@ import {
 } from './model.js';
 import type { InverseOp, WriteContext } from './write.js';
 import { applyTransitions } from './workflow/transitions.js';
+import { assertReviewDestinationHrCanRemove } from './review-transfer-guard.js';
 
 export interface HrRow {
   id: string;
@@ -62,6 +63,7 @@ export interface HrRow {
   added_by: string;
   last_decision: string | null;
   follow_up_item_id: string | null;
+  move_proposal: string | null;
   /** DKT-60 FR-108: `release_accept` on a Release's accept item. */
   kind?: HrItemKind | null;
   version: number;
@@ -101,6 +103,13 @@ export function hrRows(db: Db, itemId: string): HrRow[] {
 
 /** A human review item as agents and the owner see it (MCP_SPEC §4 HumanReviewItem). */
 export function hrView(h: HrRow): HumanReviewItem {
+  const proposal = h.move_proposal
+    ? (JSON.parse(h.move_proposal) as {
+        reason: string;
+        destination_item_id: string;
+        proposed_by: string;
+      })
+    : null;
   return {
     id: h.id,
     text: h.text,
@@ -111,11 +120,52 @@ export function hrView(h: HrRow): HumanReviewItem {
     version: h.version,
     last_decision: parseLastDecision(h.last_decision),
     follow_up_item_id: h.follow_up_item_id,
+    ...(proposal ? { move_proposal: proposal } : {}),
     ...(h.kind ? { kind: h.kind } : {}),
   };
 }
 
-export const hrList = (db: Db, itemId: string): HumanReviewItem[] => hrRows(db, itemId).map(hrView);
+export function hrList(db: Db, itemId: string): HumanReviewItem[] {
+  const rows = hrRows(db, itemId);
+  const moves = db.sqlite
+    .prepare(
+      `SELECT source_hr_item_id, source_item_id,
+      destination_hr_item_id, destination_item_id, reason
+    FROM review_item_transfers WHERE source_item_id = ? OR destination_item_id = ?`,
+    )
+    .all(itemId, itemId) as {
+    source_hr_item_id: string;
+    source_item_id: string;
+    destination_hr_item_id: string;
+    destination_item_id: string;
+    reason: string;
+  }[];
+  return rows.map((h) => {
+    const to = moves.find((move) => move.source_hr_item_id === h.id);
+    const from = moves.filter((move) => move.destination_hr_item_id === h.id);
+    return {
+      ...hrView(h),
+      ...(to
+        ? {
+            moved_to: {
+              item_id: to.destination_item_id,
+              hr_item_id: to.destination_hr_item_id,
+              reason: to.reason,
+            },
+          }
+        : {}),
+      ...(from.length
+        ? {
+            moved_from: from.map((move) => ({
+              item_id: move.source_item_id,
+              hr_item_id: move.source_hr_item_id,
+              reason: move.reason,
+            })),
+          }
+        : {}),
+    };
+  });
+}
 
 const quote = (text: string) => `“${text.length > 60 ? `${text.slice(0, 59)}…` : text}”`;
 
@@ -193,9 +243,22 @@ function addItems(
       (r) => r.state === 'deferred' && r.text.trim() === text && !redeclared.includes(r.id),
     );
     if (deferred) {
-      ops.push(w.update('hr_items', deferred.id, { state: 'declared' }));
-      redeclared.push(deferred.id);
-      continue;
+      const transfer = w.db.sqlite
+        .prepare(
+          'SELECT destination_item_id FROM review_item_transfers WHERE source_hr_item_id = ?',
+        )
+        .get(deferred.id) as { destination_item_id: string } | undefined;
+      if (transfer && by !== 'owner')
+        throw new ToolError(
+          'review_item_protected',
+          `${deferred.id} was moved by the owner to ${transfer.destination_item_id}. The agent cannot reopen it; ask the owner to add new review work if needed.`,
+        );
+      if (!transfer) {
+        ops.push(w.update('hr_items', deferred.id, { state: 'declared' }));
+        redeclared.push(deferred.id);
+        continue;
+      }
+      // The owner's new request has the same words but a different identity.
     }
     const id = newId('hr', ms(w.now));
     position += 1;
@@ -244,7 +307,8 @@ function editText(w: WriteContext, item: ItemRow, h: HrRow, text: string, who: s
   });
 }
 
-function removeItem(w: WriteContext, item: ItemRow, h: HrRow, who: string): number {
+export function removeItem(w: WriteContext, item: ItemRow, h: HrRow, who: string): number {
+  assertReviewDestinationHrCanRemove(w.db, h.id);
   if (hasHistory(w, h.id)) throw historyError(h);
   // DKT-60 FR-107: a pending move of this item has nothing left to move; the card leaves.
   const ops: InverseOp[] = pendingMovesOf(w.db, h.id).map((m) =>
@@ -577,6 +641,41 @@ export function createHumanReviewService(deps: ServiceDeps): HumanReviewService 
       assertCallerRun(w.db, w.actor, w.now);
       const item = requireItem(w.db, input.id);
       const h = requireHr(w, item.id, input.hr_item_id, input.expected_version);
+      if (input.propose_later_work) {
+        if (
+          h.state !== 'deferred' ||
+          h.follow_up_item_id ||
+          w.db.sqlite
+            .prepare('SELECT 1 FROM review_item_transfers WHERE source_hr_item_id = ?')
+            .get(h.id)
+        )
+          throw new ToolError('validation', `${h.id} is not an earlier unplaced deferral.`);
+        const target = requireItem(w.db, input.propose_later_work.destination_item_id);
+        if (
+          target.id === item.id ||
+          target.project_key !== item.project_key ||
+          target.type === 'Release' ||
+          target.status === 'canceled' ||
+          target.archived_at
+        )
+          throw new ToolError('validation', 'Choose an active ticket or epic in the same project.');
+        const who = callerName(w.db, w.actor);
+        const proposal = {
+          reason: input.propose_later_work.reason.trim(),
+          destination_item_id: target.id,
+          proposed_by: who,
+        };
+        const inverse = w.update('hr_items', h.id, { move_proposal: JSON.stringify(proposal) });
+        w.event({
+          type: 'human_review.updated',
+          summary: `${who} proposed moving ${h.id} to ${target.id}`,
+          item_id: item.id,
+          project_key: item.project_key,
+          data: { hr_item_id: h.id, destination_item_id: target.id, reason: proposal.reason },
+          inverse: [inverse],
+        });
+        return hrList(w.db, item.id);
+      }
       const action = input.move_to_check ? 'move' : input.remove ? 'remove' : 'reword';
       // DKT-60 FR-106, FR-107: the accept item never moves; anything else may be proposed.
       if (h.kind === 'release_accept') throw protectedError(item, h, 'release_accept', action);

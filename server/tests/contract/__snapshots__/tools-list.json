@@ -3407,7 +3407,7 @@
   },
   {
     "name": "declare_human_review",
-    "description": "Declare what the owner must verify by hand before the item can close, one plain instruction each, early. For one PR across an epic, declare on the epic. Details: docket-review-packet.",
+    "description": "Declare each manual owner check early. For one PR across an epic, declare on the epic. Details: docket-review-packet.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -3472,7 +3472,7 @@
   },
   {
     "name": "update_human_review",
-    "description": "Edit or remove a human review item you declared. Items in an open packet are locked; owner-added and set-at-Ready items are the owner's: use move_to_check.",
+    "description": "Edit your review item, propose an agent check, or suggest a home for an old deferral. Open packets and protected items are locked.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -3509,6 +3509,23 @@
           "required": [
             "check",
             "reason"
+          ],
+          "additionalProperties": false
+        },
+        "propose_later_work": {
+          "type": "object",
+          "properties": {
+            "reason": {
+              "type": "string",
+              "maxLength": 500
+            },
+            "destination_item_id": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "reason",
+            "destination_item_id"
           ],
           "additionalProperties": false
         },
@@ -3855,7 +3872,7 @@
   },
   {
     "name": "report_commit",
-    "description": "Report every commit for its item, and set pushed true once it is on the remote. A packet built from an older commit is marked out of date. clean: triage verified the lead worktree.",
+    "description": "Record each commit and whether pushed. Older packet commits become stale; clean confirms worktree triage.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -3939,7 +3956,7 @@
   },
   {
     "name": "submit_packet",
-    "description": "Hand finished work to the owner for review once built, checked and every commit reported, with changed_files and branch. The owner must verify without asking you. No code: built_from_documents. Details: docket-review-packet.",
+    "description": "Send finished, checked work with its branch, changed_files and commit to the owner. No code: built_from_documents. Details: docket-review-packet.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -4129,7 +4146,7 @@
   },
   {
     "name": "get_review",
-    "description": "Read the owner's review decisions, round by round. 'changes' notes became steps or Bugs (result_ref); approved items stay approved; deferred items aren't verified.",
+    "description": "Read owner decisions by round. 'changes' became steps or Bugs (result_ref); moved items are not verified.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -4175,7 +4192,7 @@
   },
   {
     "name": "ask_owner",
-    "description": "Ask owner; read get_item; grant role=agent.",
+    "description": "Ask owner; read get_item. reach project/all needs rule; can_wait: ticket or later; gap: permission, role=agent.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -4233,80 +4250,75 @@
           "type": "string",
           "maxLength": 2000
         },
-        "gap": {
-          "oneOf": [
-            {
-              "type": "object",
-              "properties": {
-                "kind": {
-                  "type": "string",
-                  "const": "action"
-                },
-                "operation": {
-                  "type": "string",
-                  "maxLength": 300
-                },
-                "target": {
-                  "type": "string",
-                  "maxLength": 300
-                },
-                "environment": {
-                  "type": "string",
-                  "maxLength": 300
-                },
-                "role": {
-                  "type": "string",
-                  "maxLength": 300
-                },
-                "uncovered_field": {
-                  "type": "string",
-                  "maxLength": 100
-                }
-              },
-              "required": [
-                "kind",
-                "operation",
-                "target",
-                "environment",
-                "role",
-                "uncovered_field"
-              ],
-              "additionalProperties": false
-            },
-            {
-              "type": "object",
-              "properties": {
-                "kind": {
-                  "type": "string",
-                  "const": "non_action"
-                },
-                "category": {
-                  "type": "string",
-                  "enum": [
-                    "product_behavior",
-                    "work_scope",
-                    "priority",
-                    "review_feedback"
-                  ]
-                },
-                "choice": {
-                  "type": "string",
-                  "maxLength": 300
-                },
-                "boundary": {
-                  "type": "string",
-                  "maxLength": 500
-                }
-              },
-              "required": [
-                "kind",
-                "category",
-                "choice",
-                "boundary"
-              ],
-              "additionalProperties": false
-            }
+        "reach": {
+          "type": "string",
+          "enum": [
+            "ticket",
+            "epic",
+            "project",
+            "all"
           ]
+        },
+        "rule": {
+          "type": "object",
+          "properties": {
+            "text": {
+              "type": "string",
+              "maxLength": 300
+            },
+            "replaces": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "text"
+          ],
+          "additionalProperties": false
+        },
+        "can_wait": {
+          "type": "string"
+        },
+        "replaces": {
+          "type": "string"
+        },
+        "agreed": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "gap": {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "action"
+            },
+            "operation": {
+              "type": "string"
+            },
+            "target": {
+              "type": "string"
+            },
+            "environment": {
+              "type": "string"
+            },
+            "role": {
+              "type": "string"
+            },
+            "uncovered_field": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "operation",
+            "target",
+            "environment",
+            "role",
+            "uncovered_field"
+          ],
+          "additionalProperties": false
         },
         "proposed_grant": {},
         "form": {
@@ -4328,7 +4340,6 @@
       },
       "required": [
         "context",
-        "gap",
         "id",
         "options",
         "question",

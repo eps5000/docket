@@ -65,6 +65,7 @@ const ASKED_BY = {
   scope: 'docket',
   known_gaps: 'docket',
 } as const satisfies Record<QuestionKind, 'agent' | 'docket'>;
+export const askedBy = (kind: QuestionKind): 'agent' | 'docket' => ASKED_BY[kind];
 
 /** The caller is the item's current lead: its run, its client and its session. */
 function leadsItem(r: ReadContext, itemId: string): boolean {
@@ -99,7 +100,7 @@ function withdrawalRights(r: ReadContext, caller: QuestionCaller, q: StoredQuest
     !closingAnswered &&
     !!run &&
     !isRunOpen(run.state) &&
-    ASKED_BY[kindOf(q)] === 'agent' &&
+    askedBy(kindOf(q)) === 'agent' &&
     leadsItem(r, q.item_id);
   const name = caller.coordinator;
   const coordinator =

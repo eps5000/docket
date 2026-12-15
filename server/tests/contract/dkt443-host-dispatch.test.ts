@@ -42,7 +42,7 @@ async function call(method: string, path: string, body?: object, lease?: string,
   const response = await server.request(path, {
     method,
     headers: {
-      ...(key ? { 'x-docket-host-capability': key } : {}),
+      ...(key ? { 'x-docket-host-capability': key, 'x-docket-runner-boxes': 'yes' } : {}),
       ...(lease ? { 'x-docket-dispatch-lease': lease } : {}),
       ...(body ? { 'content-type': 'application/json' } : {}),
     },

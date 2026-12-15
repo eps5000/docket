@@ -176,9 +176,11 @@ describe('DKT-531 offering requested workers', () => {
 
   it.each(['local', 'ssh', 'box'])('counts and claims it on a %s machine', async (kind) => {
     const { sql, parent, request } = await setup(kind);
+    await host('/agent/workers/heartbeat', { runner_id: 'runner', machines: [], workers: [] });
     const { id } = await request('RCP-2', 'reviewer');
     const { config } = h!.server.runtime;
     const now = h!.server.clock.now().toISOString();
+    sql.prepare("INSERT INTO chat_runners VALUES ('r','1','[]',?,?,?)").run(now, now, now);
     const view = readWorkers(h!.server.runtime.db, config, now, 'RCP');
     expect(view.machines.find((m) => m.id === 'wm_test')?.used_slots).toBe(1);
     expect(view.waiting).toContainEqual(

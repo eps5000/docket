@@ -296,6 +296,7 @@ test('v6.9: a ticket cancellation replaces an internal capacity end before settl
   assert.equal(next.record.by, 'ticket');
   assert.equal(next.action?.kind, 'end_dispatch');
   assert.equal(next.action.body.reason, 'The ticket was canceled');
+  assert.equal(next.action.body.outcome, 'interrupted');
 });
 
 test('review minor: a refused tell never blocks a due listing', () => {

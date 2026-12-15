@@ -4,7 +4,7 @@ import { z } from 'zod';
 import type { Context, Hono } from 'hono';
 import { ToolError, validationError } from '@docket/shared';
 import type { Runtime } from '../runtime.js';
-import { dispatchesService } from '../domain/dispatches.js';
+import { dispatchesService, type RunnerCan } from '../domain/dispatches.js';
 import { readContext } from '../domain/contracts.js';
 import { SYSTEM_ACTOR, type WriteContext } from '../domain/write.js';
 import { errorResponse } from './app.js';
@@ -14,7 +14,11 @@ import { errorBody } from './guards.js';
 const id = z.string().regex(/^dp_[A-Za-z0-9_]+$/);
 const replayKey = z.string().min(1).max(100);
 const time = z.iso.datetime();
-const claim = z.strictObject({ idempotency_key: replayKey, runner_id: z.string().min(1).max(100) });
+const claim = z.strictObject({
+  idempotency_key: replayKey,
+  runner_id: z.string().min(1).max(100),
+  machine_id: z.string().min(1).max(100).optional(),
+});
 const requeue = z.strictObject({
   idempotency_key: replayKey,
   reason: z.string().trim().min(1).max(300),
@@ -60,6 +64,7 @@ const end = z.strictObject({
     .nullable()
     .optional(),
   cost_usd: z.number().nonnegative().nullable().optional(),
+  counts_for: z.literal('ticket').optional(),
 });
 const machine = z.strictObject({
   id: z.string().min(1).max(100),
@@ -137,8 +142,14 @@ function lease(c: Context): string {
     throw new ToolError('forbidden', 'A current dispatch lease is required.');
   return value;
 }
-/** DKT-531: an older runner can't bind a requested worker's run, so it is never offered one. */
-const bindsRuns = (c: Context) => c.req.header('x-docket-runner-can') === 'requested-workers';
+/**
+ * An older runner can't bind a requested worker's run (DKT-531) or run a box (DKT-563), so it is
+ * never offered one. The first header is compared as a whole, so boxes have their own.
+ */
+const runnerCan = (c: Context): RunnerCan => ({
+  bindsRuns: c.req.header('x-docket-runner-can') === 'requested-workers',
+  runsBoxes: c.req.header('x-docket-runner-boxes') === 'yes',
+});
 function write<T>(
   runtime: Runtime,
   operation: string,
@@ -172,7 +183,7 @@ export function agentWorkersRoutes(app: Hono, runtime: Runtime): void {
       const parsed = waitQuery.safeParse(c.req.query());
       if (!parsed.success)
         throw validationError(`${c.req.method} ${c.req.path}`, waitQuery, parsed.error);
-      return dispatchesService.wait(r(), bindsRuns(c));
+      return dispatchesService.wait(r(), runnerCan(c));
     }),
   );
   app.post('/agent/dispatches/:id/claim', (c) =>
@@ -190,7 +201,8 @@ export function agentWorkersRoutes(app: Hono, runtime: Runtime): void {
             input.runner_id,
             input.idempotency_key,
             runtime.config.hostReceiptKey!,
-            bindsRuns(c),
+            runnerCan(c),
+            input.machine_id,
           ),
       );
     }),
@@ -312,7 +324,7 @@ export function agentWorkersRoutes(app: Hono, runtime: Runtime): void {
           workers: input.workers.map((w) => w.dispatch_id),
           payload_hash: proof(JSON.stringify(input)),
         },
-        (w) => dispatchesService.heartbeat(w, input),
+        (w) => dispatchesService.heartbeat(w, input, runnerCan(c)),
         input.idempotency_key,
       );
     }),

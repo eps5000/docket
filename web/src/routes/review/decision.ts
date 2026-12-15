@@ -12,11 +12,24 @@ export interface Draft {
   note: string;
   into: 'checklist' | 'bug';
   follow: 'ticket' | 'none';
+  moveReason: string;
+  destinationMode: 'create' | 'existing';
+  destinationId: string;
+  coveredByHrId: string;
   /** Looks good with a note (owner decision 35): this ticket, the epic's future tickets, or the project. */
   keep: ReviewKeep;
 }
 
-export const EMPTY_DRAFT: Draft = { note: '', into: 'checklist', follow: 'ticket', keep: 'item' };
+export const EMPTY_DRAFT: Draft = {
+  note: '',
+  into: 'checklist',
+  follow: 'ticket',
+  moveReason: '',
+  destinationMode: 'create',
+  destinationId: '',
+  coveredByHrId: '',
+  keep: 'item',
+};
 
 export type Drafts = Record<string, Draft>;
 
@@ -28,7 +41,17 @@ export function tally(items: readonly { hr_item_id: string }[], drafts: Drafts) 
   return {
     decided: kinds.filter(Boolean).length,
     total: items.length,
-    complete: items.length > 0 && kinds.every(Boolean),
+    complete:
+      items.length > 0 &&
+      items.every((item) => {
+        const draft = drafts[item.hr_item_id];
+        return (
+          !!draft?.kind &&
+          (draft.kind !== 'defer' ||
+            (!!draft.moveReason.trim() &&
+              (draft.destinationMode === 'create' || !!draft.destinationId.trim())))
+        );
+      }),
     changes: kinds.filter((k) => k === 'changes').length,
     deferred: kinds.filter((k) => k === 'defer').length,
   };
@@ -43,10 +66,9 @@ export function submitLabel(
 ): string {
   if (!t.complete) return 'Decide every item first';
   if (t.changes > 0) return `Send back to ${agent}`;
-  if (releaseEngine) return t.deferred > 0 ? 'Record release review' : 'Accept review';
-  if (codePacket)
-    return t.deferred > 0 ? `Record review (${t.deferred} deferred)` : 'Approve review';
-  if (t.deferred > 0) return `Close ticket (${t.deferred} deferred)`;
+  if (releaseEngine) return t.deferred > 0 ? 'Record review and moved work' : 'Accept review';
+  if (codePacket) return t.deferred > 0 ? `Record review (${t.deferred} moved)` : 'Approve review';
+  if (t.deferred > 0) return `Close ticket (${t.deferred} moved)`;
   return 'Approve and close ticket';
 }
 
@@ -61,18 +83,18 @@ export function outcomeCallout(
   const id = data.item.id;
   if (t.changes > 0) {
     if (data.release_engine)
-      return `Findings create Bug or Implementation tickets. Bug fixes keep Review open; new scope returns ${id} to In progress. Send a new packet after the findings are Done.${t.deferred > 0 ? ' Deferred items stay deferred.' : ''}`;
-    return `Each finding becomes a checklist item or a bug. ${id} goes back to In progress and you’ll get a round ${data.packet.round + 1} packet.${t.deferred > 0 ? ' Deferred items stay deferred.' : ''}`;
+      return `Findings create Bug or Implementation tickets. Bug fixes keep Review open; new scope returns ${id} to In progress. Send a new packet after the findings are Done.${t.deferred > 0 ? ' Moved items stay in their named later work.' : ''}`;
+    return `Each finding becomes a checklist item or a bug. ${id} goes back to In progress and you’ll get a round ${data.packet.round + 1} packet.${t.deferred > 0 ? ' Moved items stay in their named later work.' : ''}`;
   }
   if (data.release_engine)
     return t.deferred > 0
-      ? `Records your decision on ${data.packet.display_id}. ${id} stays open with deferred items.`
+      ? `Records your decision on ${data.packet.display_id}. Moved items are not verified here and do not hold ${id} open.`
       : `Records your acceptance on ${data.packet.display_id}. ${id} finishes when its remaining review checks are complete. The Update is separate.`;
   if (data.packet.built_from_commit) {
-    return `Records your decision on ${data.packet.display_id}. If the PR has not merged, ${id} stays open until its merge is recorded.${t.deferred > 0 ? ` ${t.deferred} ${t.deferred === 1 ? 'item is' : 'items are'} deferred, not verified.` : ''}`;
+    return `Records your decision on ${data.packet.display_id}. If the PR has not merged, ${id} stays open until its merge is recorded.${t.deferred > 0 ? ` ${t.deferred} ${t.deferred === 1 ? 'item is' : 'items are'} moved to named later work, not verified here.` : ''}`;
   }
   if (t.deferred > 0) {
-    return `Closes ${id}. ${t.deferred === 1 ? '1 item is' : `${t.deferred} items are`} recorded as deferred, not verified; nothing is marked approved that you didn’t check.`;
+    return `Closes ${id}. ${t.deferred === 1 ? '1 item is' : `${t.deferred} items are`} recorded as not verified here and moved to later work; nothing is marked approved that you didn’t check.`;
   }
   const unblocks = data.unblocks.length > 0 ? `, which unblocks ${data.unblocks.join(', ')}` : '';
   return `Approving records your decision on ${data.packet.display_id} and closes ${id}${unblocks}.`;
@@ -102,8 +124,16 @@ export function verdictsOf(items: readonly { hr_item_id: string }[], drafts: Dra
       return {
         hr_item_id: i.hr_item_id,
         kind: 'defer' as const,
-        follow: d.follow,
-        ...(note ? { note } : {}),
+        move: {
+          reason: d.moveReason.trim(),
+          destination:
+            d.destinationMode === 'create'
+              ? { create_ticket: true as const }
+              : {
+                  item_id: d.destinationId.trim().toUpperCase(),
+                  ...(d.coveredByHrId ? { covered_by_hr_item_id: d.coveredByHrId } : {}),
+                },
+        },
       };
     }
     // A note for later (owner decision 35); `keep` only travels with a note.
@@ -127,7 +157,7 @@ export function decidedMessage(
   agent: string,
 ): string {
   if (res.outcome === 'done') {
-    const def = t.deferred > 0 ? ` with ${t.deferred} deferred` : '';
+    const def = t.deferred > 0 ? ` with ${t.deferred} moved to later work` : '';
     const unblocked = res.unblocked.length > 0 ? ` ${res.unblocked.join(', ')} unblocked.` : '';
     return `${id} closed${def}.${unblocked}`;
   }

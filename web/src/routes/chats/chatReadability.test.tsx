@@ -118,7 +118,7 @@ afterEach(() => {
 
 const tool = (title?: string) => plainUpdate({ sessionUpdate: 'tool_call', title }).text as string;
 
-it('groups actual runner calls across messages and within a message while preserving other lines', async () => {
+it('folds known runner calls but leaves a switch visible', async () => {
   show([
     message('cm_1', 'agent', 'line', tool('Read file'), 1),
     message(
@@ -128,11 +128,14 @@ it('groups actual runner calls across messages and within a message while preser
       `${tool('Get context')}${tool()}\nSwitching to Codex while Claude is usage limited\n${tool('Heartbeat')}`,
       2,
     ),
-    message('cm_3', 'agent', 'text', 'Done.', 3),
+    {
+      ...message('cm_3', 'agent', 'text', 'Done.', 3),
+      turn_ended_at: '2026-12-12T01:00:09Z',
+    } as never,
   ]);
   await screen.findByText('Done.');
-  expect(screen.getByText('Used 3 tools')).toBeTruthy();
-  expect(screen.getByText('Used 1 tool')).toBeTruthy();
+  expect(document.querySelectorAll('.chat-turn-work .chat-work-line')).toHaveLength(4);
+  expect(document.querySelector('.chat-turn-work')?.hasAttribute('open')).toBe(false);
   expect(screen.getByText('Switching to Codex while Claude is usage limited')).toBeTruthy();
 });
 
@@ -208,7 +211,7 @@ it('starts an empty chat on a working agent when its default is signed out', asy
     </MemoryRouter>,
   );
   const picker = await screen.findByRole<HTMLSelectElement>('combobox', {
-    name: 'Start this chat on',
+    name: 'Runs on',
   });
   await waitFor(() => expect(picker.value).toBe('Claude'));
   fireEvent.change(screen.getByRole('textbox', { name: 'Message the planner' }), {
@@ -274,7 +277,7 @@ it('shows usage after a finished turn containing only runner lines', async () =>
       turn_cost_usd: 0.5,
     } as never,
   ]);
-  await screen.findByText(/Used 2 tools/i);
+  await screen.findByText('Planner', { exact: true });
   expect(document.body.textContent).toContain('$0.50');
   expect(document.body.textContent).toContain('Codex');
 });
@@ -315,13 +318,17 @@ it('refreshes card pages already loaded when the chat read changes', async () =>
   );
   fireEvent.click(await screen.findByRole('button', { name: 'Show more records' }));
   await waitFor(() =>
-    expect(document.querySelector('[data-record-id="q_late"]')?.textContent).toContain('Open'),
+    expect(document.querySelector('[data-record-id="q_late"]')?.textContent).toContain(
+      'Needs your answer',
+    ),
   );
   state = 'answered';
   api.read.mockResolvedValue({ ...base, chat: { ...chat, version: 3 } });
   await client.invalidateQueries();
   await waitFor(() =>
-    expect(document.querySelector('[data-record-id="q_late"]')?.textContent).toContain('Answered'),
+    expect(document.querySelector('[data-record-id="q_late"]')?.textContent).toContain(
+      'You answered',
+    ),
   );
 });
 
@@ -338,7 +345,10 @@ it('formats only agent replies and groups consecutive stored tool lines without 
       3,
     ),
     message('cm_5', 'agent', 'line', 'Switching to Codex while Claude is usage limited', 4),
-    message('cm_6', 'agent', 'line', 'used tool mcp.docket.heartbeat', 5),
+    {
+      ...message('cm_6', 'agent', 'line', 'used tool mcp.docket.heartbeat', 5),
+      turn_ended_at: '2026-12-12T01:00:09Z',
+    } as never,
   ]);
   const strong = await screen.findByText('DKT-544');
   expect(strong.tagName).toBe('STRONG');
@@ -348,12 +358,11 @@ it('formats only agent replies and groups consecutive stored tool lines without 
   expect(screen.getByText('const n = 1;').closest('code')).toBeTruthy();
   expect(screen.getByRole('link', { name: 'Open' }).getAttribute('rel')).toContain('noopener');
   expect(screen.getByText('Switching to Codex while Claude is usage limited')).toBeTruthy();
-  const groups = screen.getAllByText(/used 2 tools|used 1 tool/i);
-  expect(groups).toHaveLength(2);
-  fireEvent.click(screen.getByText(/used 2 tools/i));
-  expect(screen.getByText('used tool mcp.docket.get_item')).toBeTruthy();
-  expect(screen.getByText('used tool mcp.docket.get_context')).toBeTruthy();
-  expect(document.querySelectorAll('.chat-message').length).toBe(5);
+  expect(document.querySelectorAll('.chat-turn-work')).toHaveLength(1);
+  fireEvent.click(document.querySelector('.chat-turn-work > summary')!);
+  expect(screen.getByText('mcp.docket.get_item')).toBeTruthy();
+  expect(screen.getByText('mcp.docket.get_context')).toBeTruthy();
+  expect(document.querySelectorAll('.chat-work-line')).toHaveLength(3);
 });
 
 it('shows the project default in the picker while the chat has no explicit agent', async () => {
@@ -392,10 +401,10 @@ it('names the recorded state and selected answer on cards after their action dis
   );
   await screen.findByText('Recorded.');
   await waitFor(() =>
-    expect(document.querySelector('[data-record-id="q_1"]')?.textContent).toContain('Answered'),
+    expect(document.querySelector('[data-record-id="q_1"]')?.textContent).toContain('You answered'),
   );
   expect(document.querySelector('[data-record-id="q_1"]')?.textContent).toContain('Yes');
-  expect(document.querySelector('[data-record-id="q_2"]')?.textContent).toContain('Open');
+  expect(document.querySelector('[data-record-id="q_2"]')?.textContent).toContain('Planning form');
   expect(document.querySelector('[data-record-id="q_3"]')?.textContent).toContain('Withdrawn');
   expect(document.querySelector('[data-record-id="dec_1"]')?.textContent).toContain('Undone');
   expect(document.querySelector('[data-record-id="dec_2"]')?.textContent).toContain('Replaced');

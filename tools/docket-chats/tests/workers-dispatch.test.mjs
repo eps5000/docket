@@ -2623,13 +2623,17 @@ test('docket-chats starts worker polling beside chat polling when worker mode is
   const root = await mkdtemp(join(tmpdir(), 'docket-worker-entry-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   const seen = new Set();
+  const said = [];
+  let waits = 0;
   let both;
   const observed = new Promise((resolve) => {
     both = resolve;
   });
   const server = createServer((req, res) => {
     seen.add(req.url);
-    if (seen.has('/agent/chats/turns/wait') && seen.has('/agent/dispatches/wait')) both();
+    said.push(req.headers['x-docket-runner-boxes']);
+    if (req.url === '/agent/dispatches/wait') waits++;
+    if (seen.has('/agent/chats/turns/wait') && waits === 3) both();
     res.writeHead(200, { 'content-type': 'application/json' });
     res.end(
       JSON.stringify(
@@ -2648,6 +2652,12 @@ test('docket-chats starts worker polling beside chat polling when worker mode is
   const hostKey = join(root, 'host.key');
   await writeFile(hostKey, 'fake-host-key-for-local-runner-test');
   await writeFile(bridgePath, 'module.exports = () => ({ close: async () => {} });\n');
+  const old = { id: 'dp_old', dispatch: { id: 'dp_old', item_id: 'DKT-1' }, status: 'claiming' };
+  await mkdir(join(root, 'workers'));
+  await writeFile(
+    join(root, 'workers', 'state.json'),
+    JSON.stringify({ version: 1, runner_id: 'runner', claims: [old], pending_heartbeat: null }),
+  );
   const configPath = join(root, 'config.json');
   await writeFile(
     configPath,
@@ -2658,6 +2668,7 @@ test('docket-chats starts worker polling beside chat polling when worker mode is
       workersFolder: join(root, 'workers'),
       workerBranchOwner: 'eps5000',
       workerMode: true,
+      boxes: true, // DKT-563: no setting can switch cloud boxes on.
       bridgePath,
       home: root,
     }),
@@ -2671,9 +2682,11 @@ test('docket-chats starts worker polling beside chat polling when worker mode is
         DOCKET_CHATS_URL: `http://127.0.0.1:${server.address().port}`,
         DOCKET_SYNC_HOST_KEY_FILE: hostKey,
       },
-      stdio: 'ignore',
+      stdio: ['ignore', 'ignore', 'pipe'],
     },
   );
+  let stderr = '';
+  child.stderr.on('data', (bytes) => (stderr += bytes));
   try {
     await Promise.race([
       observed,
@@ -2683,6 +2696,8 @@ test('docket-chats starts worker polling beside chat polling when worker mode is
     ]);
     assert.ok(seen.has('/agent/chats/turns/wait'));
     assert.ok(seen.has('/agent/dispatches/wait'));
+    assert.deepEqual([...new Set(said)], [undefined]);
+    assert.match(stderr, /worker replay pending/, "the worker loop's log reaches the runner's");
   } finally {
     child.kill('SIGTERM');
     await once(child, 'exit');

@@ -7,6 +7,7 @@ import { applyTransitions, ownerManualStatusMove } from './transitions.js';
 import { onItemClosed } from '../shared-changes.js';
 import { parseQuestionForm } from '../question-form.js';
 import type { StoredQuestion } from '../questions/state.js';
+import { ownReach, storeQuestion } from '../questions/store.js';
 import { withdrawQuestion } from '../questions/withdraw.js';
 import {
   SCOPE_CONTENT_EVENT_SQL,
@@ -63,9 +64,10 @@ export function openScopeQuestion(w: WriteContext, ticketId: string, reasons: Sc
     details: null,
     scope_decision: { ticket_id: ticketId, reasons },
   };
-  const inverse = w.insert('questions', {
+  const inverse = storeQuestion(w, 'docket', {
     id,
     item_id: epic.id,
+    reach: ownReach(epic),
     run_id: lead.id,
     asking_session_id: null,
     asking_client: null,

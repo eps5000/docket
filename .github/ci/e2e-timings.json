@@ -17,6 +17,7 @@
   "b62-github.spec.ts": 20.7,
   "b63-token-use.spec.ts": 18.3,
   "b64-install-scope.spec.ts": 27,
+  "dkt452-workers.spec.ts": 186,
   "harness.spec.ts": 3.2,
   "kit.spec.ts": 26.9,
   "layout.spec.ts": 45.7,

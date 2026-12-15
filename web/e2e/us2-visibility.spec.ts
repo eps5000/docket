@@ -307,7 +307,7 @@ test.describe('Agents and the palette', () => {
     const sections = await page
       .locator('.agents section[data-section]')
       .evaluateAll((els) => els.map((e) => e.getAttribute('data-section')));
-    expect(sections).toEqual(['agents-active', 'agents-workspaces', 'agents-recent']);
+    expect(sections).toEqual(['workers', 'agents-active', 'agents-workspaces', 'agents-recent']);
     expect(await rows.evaluateAll((els) => els.map((e) => e.getAttribute('data-state')))).toEqual([
       'needs_input',
       'failed',

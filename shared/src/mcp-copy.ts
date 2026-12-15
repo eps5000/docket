@@ -88,9 +88,9 @@ export const TOOL_DESCRIPTIONS: Record<ToolName, string> = {
     'Publish checks; after_review marks release work for after owner review. Patches like set_plan; owner checks stay.',
   update_check: "Update one check's state and evidence.",
   declare_human_review:
-    'Declare what the owner must verify by hand before the item can close, one plain instruction each, early. For one PR across an epic, declare on the epic. Details: docket-review-packet.',
+    'Declare each manual owner check early. For one PR across an epic, declare on the epic. Details: docket-review-packet.',
   update_human_review:
-    "Edit or remove a human review item you declared. Items in an open packet are locked; owner-added and set-at-Ready items are the owner's: use move_to_check.",
+    'Edit your review item, propose an agent check, or suggest a home for an old deferral. Open packets and protected items are locked.',
   add_note:
     'Note an item. to: producer wakes epic chat; worker queues message. readiness: pass/gaps (epic tickets). scope: pass/fail with scope_reasons on mid-build ticket.',
   put_document:
@@ -98,12 +98,13 @@ export const TOOL_DESCRIPTIONS: Record<ToolName, string> = {
   link_artifact:
     'Link external evidence: a PR, CI run, deployment, test report or URL. A link is evidence, never approval.',
   report_commit:
-    'Report every commit for its item, and set pushed true once it is on the remote. A packet built from an older commit is marked out of date. clean: triage verified the lead worktree.',
+    'Record each commit and whether pushed. Older packet commits become stale; clean confirms worktree triage.',
   submit_packet:
-    'Hand finished work to the owner for review once built, checked and every commit reported, with changed_files and branch. The owner must verify without asking you. No code: built_from_documents. Details: docket-review-packet.',
+    'Send finished, checked work with its branch, changed_files and commit to the owner. No code: built_from_documents. Details: docket-review-packet.',
   get_review:
-    "Read the owner's review decisions, round by round. 'changes' notes became steps or Bugs (result_ref); approved items stay approved; deferred items aren't verified.",
-  ask_owner: 'Ask owner; read get_item; grant role=agent.',
+    "Read owner decisions by round. 'changes' became steps or Bugs (result_ref); moved items are not verified.",
+  ask_owner:
+    'Ask owner; read get_item. reach project/all needs rule; can_wait: ticket or later; gap: permission, role=agent.',
   ack_question_relay: 'Acknowledge a recorded coordinator relay without reading its answer.',
   record_question_relay_attempt:
     'Relay client: record an idempotent attempt before sending an answer pointer.',

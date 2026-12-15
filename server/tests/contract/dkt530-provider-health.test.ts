@@ -29,6 +29,8 @@ type Workers = {
 };
 let s: TestServer;
 let requestNo = 0;
+/** DKT-563: whether the runner says that it runs boxes. */
+let runsBoxes: boolean;
 let lastFailure = 0;
 let leases: Map<string, { id: string; lease: string; provider?: string }>;
 const sql = () => s.runtime.db.sqlite;
@@ -86,30 +88,43 @@ function queue(...numbers: number[]) {
     s.clock.advance(1_000);
   }
 }
-async function post(path: string, body: Record<string, unknown>, lease?: string) {
+const runnerHeaders = () => ({
+  'x-docket-host-capability': capability,
+  ...(runsBoxes ? { 'x-docket-runner-boxes': 'yes' } : {}),
+});
+async function send(path: string, body: Record<string, unknown>, lease?: string) {
   const response = await s.request(path, {
     method: 'POST',
     headers: {
-      'x-docket-host-capability': capability,
+      ...runnerHeaders(),
       'content-type': 'application/json',
       ...(lease ? { 'x-docket-dispatch-lease': lease } : {}),
     },
     body: JSON.stringify({ idempotency_key: `health-${++requestNo}`, ...body }),
   });
-  const reply = (await response.json()) as Record<string, unknown>;
-  expect(response.status, `${path} ${JSON.stringify(reply)}`).toBe(200);
+  return { status: response.status, reply: (await response.json()) as Record<string, unknown> };
+}
+async function post(path: string, body: Record<string, unknown>, lease?: string) {
+  const { status, reply } = await send(path, body, lease);
+  expect(status, `${path} ${JSON.stringify(reply)}`).toBe(200);
   return reply;
 }
-async function next() {
+/** A heartbeat without workers, from a runner that does or doesn't run boxes. */
+async function beat(boxes: boolean) {
+  runsBoxes = boxes;
+  await post('/agent/workers/heartbeat', { runner_id: 'runner', machines: [], workers: [] });
+}
+async function offer() {
   const response = await s.request('/agent/dispatches/wait', {
-    headers: { 'x-docket-host-capability': capability },
+    headers: runnerHeaders(),
   });
   expect(response.status).toBe(200);
-  const body = (await response.json()) as {
+  return (await response.json()) as {
     dispatch: { id: string; item_id: string; machine_id: string } | null;
+    machine?: { id: string; kind: string; provider: string | null } | null;
   };
-  return body.dispatch;
 }
+const next = async () => (await offer()).dispatch;
 const workers = async () => (await (await s.request('/api/workers')).json()) as Workers;
 const shownMachine = async (name = 'box') =>
   (await workers()).machines.find((m) => m.id === `wm_${name}`);
@@ -211,14 +226,14 @@ const runner = {
         : [],
     });
   },
-  async edit() {
+  async edit(_?: string, config: object = boxConfig()) {
     const response = await s.request('/api/worker-machines/wm_box', {
       method: 'PUT',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({
         name: 'box',
         kind: 'box',
-        config: boxConfig(),
+        config,
         slots: 10,
         sort: 0,
         hourly_price_usd: 0.25,
@@ -256,7 +271,7 @@ async function step(...specs: string[]) {
 /** A refused dispatch stays queued; a failed one's ticket is queued again by the next pass. */
 const queuedAgain = (how: string) => (how === 'refuse' ? [] : ['pass']);
 
-beforeEach(() => {
+beforeEach(async () => {
   s = createTestServer({
     env: {
       DOCKET_HOST_RECEIPT_KEY: capability,
@@ -280,6 +295,7 @@ beforeEach(() => {
       "UPDATE worker_settings SET started_by='docket', total_workers=20, role_agents_json=? WHERE project_key='RCP'",
     )
     .run(JSON.stringify({ implementer: 'codex' }));
+  await beat(true);
 });
 afterEach(async () => s.cleanup());
 
@@ -551,11 +567,11 @@ describe('DKT-530 provider health', () => {
     ticket(6);
     pass();
     expect(newest(5)).toBeUndefined();
-    expect(await waiting(5)).toBe('fake is not working: Setup failed on 4');
+    expect(await waiting(5)).toBe('Fake is not working: Setup failed on 4');
     await step('after:15', 'pass');
     expect((await next())?.item_id).toBe('RCP-5');
     expect(newest(6)).toBeUndefined();
-    expect(await waiting(6)).toBe('fake is not working: Setup failed on 4');
+    expect(await waiting(6)).toBe('Fake is not working: Setup failed on 4');
     await step('claim:5');
     expect(newest(6)).toBeUndefined();
     await step('work:5');
@@ -643,8 +659,8 @@ describe('DKT-530 fair waits', () => {
     expect([2, 3, 4].map((n) => newest(n).machine_id)).toEqual(['wm_box', 'wm_box', 'wm_ssh']);
     await step('claim:2', 'refuse:2');
     for (let poll = 0; poll < 3; poll++) expect((await next())?.item_id).toBe('RCP-4');
-    expect(await waiting(2)).toBe('No capacity for 2');
-    expect(await waiting(3)).toBe('Waits for fake: No capacity for 2');
+    expect(await waiting(2)).toBe('Waits for Fake: No capacity for 2');
+    expect(await waiting(3)).toBe('Waits for Fake: No capacity for 2');
   });
 });
 
@@ -660,11 +676,11 @@ describe('DKT-530 next free machine', () => {
       await step('claim:2', `${how}:2`);
       expect(newest(2)).toMatchObject({ state: 'queued', machine_id: 'wm_other' });
       expect((await next())?.machine_id).toBe('wm_other');
-      expect(await waiting(2)).toMatch(reason);
+      expect(newest(2).reason).toMatch(reason);
       // The second machine fails too: back to the queue, then the normal machine order.
       await step('claim:2', `${how}:2`);
       expect(await next()).toBeNull();
-      expect(await waiting(2)).toMatch(reason);
+      expect(newest(2).reason).toMatch(reason);
       await step('after:10', 'pass');
       expect((await next())?.machine_id).toBe('wm_box');
     },
@@ -687,7 +703,9 @@ describe('DKT-530 next free machine', () => {
         .run(now());
       await step('claim:2', `${how}:2`);
       expect(await next()).toBeNull();
-      expect(await waiting(2)).toBe(how === 'refuse' ? 'No capacity for 2' : 'Setup failed on 2');
+      expect(await waiting(2)).toBe(
+        `Waits for Fake: ${how === 'refuse' ? 'No capacity for 2' : 'Setup failed on 2'}`,
+      );
       await step('after:10', ...queuedAgain(how));
       expect(await next()).toMatchObject({ item_id: 'RCP-2', machine_id: 'wm_box' });
     },
@@ -978,7 +996,7 @@ describe('DKT-530 next free machine', () => {
         await step('claim:2', 'setup_fail:2', 'after:16', 'pass');
       }
       expect(await next()).toBeNull();
-      expect(await waiting(2)).toBe('Three tries failed; waits for its producer');
+      expect(await waiting(2)).toMatch(/^Three starts failed: Docket won't start it again/);
       expect(
         sql().prepare("SELECT count(*) AS n FROM dispatches WHERE item_id='RCP-2'").get(),
       ).toEqual({ n: 3 });
@@ -1253,5 +1271,155 @@ describe('DKT-530 lost worker message', () => {
     expect(flags.map((flag) => flag.summary.split('. ')[0])).toEqual(
       flagged ? [`Worker lost on RCP-2; branch ${lostBranch}`] : [],
     );
+  });
+});
+
+const OFF = 'Cloud boxes are not switched on yet';
+describe('DKT-563 only a runner that runs boxes gets one', () => {
+  const claim = (dispatch: string, body: object = {}) =>
+    send(`/agent/dispatches/${dispatch}/claim`, {
+      runner_id: 'runner',
+      idempotency_key: `claim-${dispatch}`,
+      ...body,
+    });
+
+  it('places nothing on a box and says why, until a heartbeat says that the runner runs them', async () => {
+    noLocal();
+    machine('box', 'box', 0);
+    ticket(2);
+    await beat(false);
+    pass();
+    expect([newest(2), await waiting(2)]).toEqual([undefined, OFF]);
+    await beat(true);
+    pass();
+    expect(newest(2).machine_id).toBe('wm_box');
+  });
+
+  it('a box that is off is passed over, and a full machine stays the reason beside it', async () => {
+    noLocal();
+    machine('box', 'box', 0);
+    machine('ssh', 'ssh', 1, { slots: 1 });
+    await beat(false);
+    queue(2, 3);
+    expect([newest(2).machine_id, newest(3)]).toEqual(['wm_ssh', undefined]);
+    expect(await waiting(3)).toBe('Waiting for a free slot');
+  });
+
+  it('a dispatch already queued on a box is neither offered nor claimed, and holds nobody up', async () => {
+    noLocal();
+    machine('box', 'box', 0, { slots: 1 });
+    queue(2);
+    machine('ssh', 'ssh', 1, { slots: 1 });
+    queue(3);
+    const [box, ssh] = [newest(2), newest(3)];
+    expect([box.machine_id, ssh.machine_id]).toEqual(['wm_box', 'wm_ssh']);
+    await beat(false);
+    expect((await next())?.item_id).toBe('RCP-3');
+    const refused = await claim(box.id);
+    expect([refused.status, JSON.stringify(refused.reply)]).toEqual([
+      409,
+      expect.stringContaining(OFF),
+    ]);
+    expect((await claim(ssh.id)).status).toBe(200);
+    pass();
+    expect([newest(2).state, await waiting(2), await health()]).toEqual([
+      'queued',
+      OFF,
+      expect.objectContaining({ state: 'working' }),
+    ]);
+
+    // A claim that is already held is still answered, so that its box can be ended.
+    await beat(true);
+    const held = await claim(box.id);
+    expect(held.status).toBe(200);
+    await beat(false);
+    expect((await claim(box.id)).reply.lease_token).toBe(held.reply.lease_token);
+  });
+
+  it('a held project stays the reason of a queued box dispatch while boxes are off', async () => {
+    noLocal();
+    machine('box', 'box', 0);
+    queue(2);
+    await beat(false);
+    sql().prepare("UPDATE worker_settings SET held=1 WHERE project_key='RCP'").run();
+    expect(await waiting(2)).toBe('Project held');
+  });
+
+  it('a dispatch on a box that is off moves to another machine once one is free', async () => {
+    noLocal();
+    machine('box', 'box', 0);
+    queue(2);
+    machine('ssh', 'ssh', 1);
+    await beat(false);
+    pass();
+    expect(newest(2).machine_id).toBe('wm_ssh');
+  });
+
+  it('names the machine of an offer, and refuses a claim for another one', async () => {
+    noLocal();
+    expect((await offer()).machine).toBeNull();
+    machine('box', 'box', 0, { slots: 1 });
+    queue(2);
+    machine('ssh', 'ssh', 1);
+    queue(3);
+    expect((await offer()).machine).toEqual({ id: 'wm_box', kind: 'box', provider: 'fake' });
+    const { id: dispatch } = newest(2);
+    expect((await claim(dispatch, { machine_id: 'wm_ssh' })).status).toBe(409);
+    expect(newest(2).state).toBe('queued');
+    expect(sql().prepare('SELECT count(*) AS n FROM worker_boxes').get()).toEqual({ n: 0 });
+    expect((await claim(dispatch, { machine_id: 'wm_box' })).status).toBe(200);
+    expect((await offer()).machine).toEqual({ id: 'wm_ssh', kind: 'ssh', provider: null });
+    // An older runner names no machine.
+    expect((await claim(newest(3).id)).status).toBe(200);
+  });
+
+  it('keeps the settings that a box worker needs', async () => {
+    machine('box', 'box', 0);
+    const stop = { stop: ['x', 'stop', '{name}'], stop_keeps_files: true };
+    const config = { ...boxConfig(), ...stop, target: '{name}', work_dir: '/work' };
+    await runner.edit('', config);
+    const saved = sql().prepare("SELECT config_json FROM worker_machines WHERE id='wm_box'");
+    expect(JSON.parse(saved.pluck().get() as string)).toEqual(config);
+  });
+
+  const endForTicket = async (n: string) => {
+    const held = leases.get(n)!;
+    await runner.box(n, 'deleted', 0);
+    const body = { outcome: 'failed', reason: 'RCP has no repository set.', counts_for: 'ticket' };
+    await post(`/agent/dispatches/${held.id}/end`, body, held.lease);
+  };
+  const record = () => sql().prepare('SELECT * FROM worker_provider_health').all();
+
+  it('a failure that is the fault of the ticket counts for its three tries, not for the provider', async () => {
+    noLocal();
+    machine('box', 'box', 0);
+    queue(2);
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      expect((await next())?.item_id, `try ${attempt}`).toBe('RCP-2');
+      await runner.claim('2');
+      await endForTicket('2');
+      pass();
+    }
+    expect([await next(), await waiting(2)]).toEqual([
+      null,
+      expect.stringMatching(/^Three starts failed: Docket won't start it again/),
+    ]);
+    expect(record()).toEqual([]);
+  });
+
+  it('a trial that such a failure ends says nothing about the provider: the next one may try', async () => {
+    noLocal();
+    machine('box', 'box', 0);
+    queue(2, 3, 4);
+    await step('claim:2', 'claim:3', 'claim:4', 'create_fail:2', 'create_fail:3', 'create_fail:4');
+    await step('after:15', 'pass');
+    const before = record();
+    const trial = (await next())!.item_id.slice(4);
+    await step(`claim:${trial}`);
+    expect(await next()).toBeNull();
+    await endForTicket(trial);
+    pass();
+    expect(record()).toEqual(before);
+    expect(await next()).not.toBeNull();
   });
 });

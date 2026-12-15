@@ -123,7 +123,26 @@ export function inputJsonSchema(tool: Pick<AnyToolDef, 'input'>): JsonSchema {
   // The optional planning form is fully validated by Zod on receipt. Its nested
   // union would exceed ask_owner's definition budget on every tool-list read.
   if (props?.form) props.form = { type: 'object' };
+  if (props?.gap) props.gap = permissionGap(props.gap);
+  if (props?.agreed) props.agreed = { type: 'array', items: { type: 'string' } };
   return schema;
+}
+
+/**
+ * DKT-647: `ask_owner.gap` is only for a permission question. Its other half is
+ * accepted from older agents and ignored, so it isn't advertised; and the
+ * lengths of the fields that are left are checked on receipt.
+ */
+function permissionGap(gap: JsonSchema): JsonSchema {
+  const [action] = (gap.oneOf ?? gap.anyOf) as [JsonSchema];
+  return {
+    ...action,
+    properties: Object.fromEntries(
+      Object.entries(action.properties as Record<string, JsonSchema>).map(
+        ([name, { maxLength: _checked, ...field }]) => [name, field],
+      ),
+    ),
+  };
 }
 
 /** The successful result's full schema (MCP_SPEC §4), which results are validated against. */

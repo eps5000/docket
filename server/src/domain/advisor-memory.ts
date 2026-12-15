@@ -166,11 +166,13 @@ export function createAdvisorMemoryService(deps: ServiceDeps) {
       const digest = deps.services().digest.get(r, { project: chat.project_key });
       return {
         role_skill_key: skill ? key : null,
-        brief_md: skill
-          ? null
-          : chat.scope === 'advisor'
-            ? 'You are the Docket advisor for this project. Check memory against live Docket before relying on it.'
-            : `You are the Docket ${chat.role} for this epic. Use live Docket records.`,
+        brief_md: `${
+          skill
+            ? ''
+            : chat.scope === 'advisor'
+              ? 'You are the Docket advisor for this project. Check memory against live Docket before relying on it. '
+              : `You are the Docket ${chat.role} for this epic. Use live Docket records. `
+        }Do not write run IDs in your replies.`,
         memory_md: memory,
         memory_marks: chat.scope === 'advisor' ? marks(r, chat.project_key, memory) : [],
         messages,

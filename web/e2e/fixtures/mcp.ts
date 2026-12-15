@@ -44,6 +44,26 @@ function fixtureEstimate(tool: string, args: Record<string, unknown>): Record<st
   };
 }
 
+/**
+ * DKT-647: these journeys run with several questions on, where a question must
+ * say how far its answer reaches. When a test names no reach, the question is
+ * about the item it is on. The summary view gives no answer to the agent.
+ */
+async function fixtureReach(
+  client: Client,
+  tool: string,
+  args: Record<string, unknown>,
+): Promise<Record<string, unknown>> {
+  if (tool !== 'ask_owner' || 'reach' in args || typeof args.id !== 'string') return args;
+  const read = (await client.callTool({
+    name: 'get_item',
+    arguments: { id: args.id, view: 'summary' },
+  })) as { content?: { text?: string }[] };
+  // The second line of an item starts with its type: "  epic · P1 · ready".
+  const epic = /^\s*epic\b/.test((read.content?.[0]?.text ?? '').split('\n')[1] ?? '');
+  return { ...args, reach: epic ? 'epic' : 'ticket' };
+}
+
 export interface ToolCallResult {
   isError: boolean;
   /** `structuredContent`: the tool's result, or the ToolError `{code, message}` when `isError`. */
@@ -111,7 +131,7 @@ export async function connectAgent(name = 'e2e-agent', version = '0.0.0'): Promi
           }
         }
       }
-      args = fixtureEstimate(tool, args);
+      args = await fixtureReach(client, tool, fixtureEstimate(tool, args));
       const res = (await client.callTool({ name: tool, arguments: args })) as {
         isError?: boolean;
         structuredContent?: Record<string, unknown>;

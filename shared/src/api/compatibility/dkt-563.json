@@ -1,0 +1,5 @@
+{
+  "version": 1,
+  "compatible_reason": "DKT-563 lets a cloud box machine keep four more optional settings: target, work_dir, stop and stop_keeps_files. Existing settings stay valid. In the host API, wait also names the machine, and machine_id on a claim and counts_for on an end are optional. An older runner sends none of them, and one without the new x-docket-runner-boxes header gets no cloud box work.",
+  "sources": ["api/workers.ts"]
+}

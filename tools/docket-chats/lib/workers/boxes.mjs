@@ -40,17 +40,13 @@ const KNOWN = new Map([
           /^rpc error: code = AlreadyExists desc = failed to create devbox: devbox name "\{name\}" already exists \(rid=[a-z0-9]+\)$/,
         ],
         ['name_or_argument', /^name must be at most 63 characters$/],
-        [
-          'not_signed_in',
-          /^\{"error":\{"message":"not logged in, run `devbox login` to authenticate"\}\}$/,
-        ],
       ],
     },
   ],
 ]);
 // What stderr doesn't say beside a whole listing.
 const NOT_WHOLE =
-  /time[ds]?[ -]?out|deadline|time limit|rate.?limit|too many requests|larger than max|\bconnect|network|\bdial\b|unavailable|reset by peer|\bEOF\b|\bHCS_E_|\bE(?:CONN|TIMEDOUT|HOST|NOTFOUND|AI_AGAIN|PIPE)|cancell?ed|\bcreated\b|\bwait|\bread(?:y|iness)\b|\bssh|\bset[ -]?up\b|\bstart|\bboot|partial|incomplete|could ?n[o']t|unable|cannot|skipp|missing|failed|error|warning/i;
+  /time[ds]?[ -]?out|deadline|time limit|rate.?limit|too many requests|larger than max|\bconnect|network|\bdial\b|unavailable|reset by peer|\bEOF\b|\bHCS_E_|\bE(?:CONN|TIMEDOUT|HOST|NOTFOUND|AI_AGAIN|PIPE)|cancell?ed|\bcreated\b|\bwait|\bread(?:y|iness)\b|\bssh|\bset[ -]?up\b|\bstart|\bboot|partial|incomplete|can(?:no|')t|could ?n[o']t|unable|unreachable|denied|skipp|missing|failed|error|warning/i;
 
 /** The same name as the server gives the dispatch (boxName in dispatches.ts). */
 export function boxName(dispatchId) {

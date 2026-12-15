@@ -356,7 +356,7 @@ describe('DKT-181 computed owner routing', () => {
     ];
     const routed = routeNeedsYou(view, db, 'all', NOW);
     expect(routed.owner_actions?.map((a) => a.action_text)).toEqual([
-      'Review DKT-1/packet 1 (version 4, abc1234): Verify the rollback on the staged build; Check the new review text. Approve, request changes, or defer.',
+      'Review DKT-1/packet 1 (version 4, abc1234): Verify the rollback on the staged build; Check the new review text. Approve, request changes, or move to named later work.',
       'Decide DKT-2: Which scope? Choose Small or Large so implementation can continue.',
       'Decide DKT-4: Which scope? Choose Small or Large so implementation can continue.',
     ]);
