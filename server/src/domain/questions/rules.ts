@@ -17,7 +17,7 @@ import {
 import { type In, type Out, type ReadContext, type ServiceDeps } from '../contracts.js';
 import { callerName, requireItem, type ItemRow } from '../model.js';
 import { applicableGrants } from '../owner-grants.js';
-import { seenByAgents } from '../decisions.js';
+import { heldOver, seenByAgents } from '../decisions.js';
 import { settledQuestion } from '../settled-question.js';
 import type { InverseOp, WriteContext } from '../write.js';
 import { quote, saved } from './answers.js';
@@ -139,16 +139,25 @@ function replacedRule(r: ReadContext, item: ItemRow, ask: Ask): string | null {
   const id = ask.rule?.replaces;
   if (id === undefined) return null;
   // DKT-570: an answer's decision an agent may not see yet is no decision to it.
+  const agent = r.actor.kind === 'agent';
   const decision = r.db.sqlite
     .prepare(
-      `SELECT d.project_key, d.status FROM decision_records d WHERE d.id = ?
-       AND (? OR ${seenByAgents('d')})`,
+      `SELECT d.project_key, d.status, d.pauses_project, ${heldOver('d')} AS held_over
+       FROM decision_records d WHERE d.id = ? AND (? OR ${seenByAgents('d')})`,
     )
-    .get(id, r.actor.kind === 'agent' ? 0 : 1) as
-    { project_key: string; status: string } | undefined;
+    .get(id, agent ? 0 : 1) as
+    { project_key: string; status: string; pauses_project: number; held_over: number } | undefined;
   const everywhere = ask.reach === 'all';
-  if (decision?.status === 'active' && (everywhere || decision.project_key === item.project_key))
-    return id;
+  // DKT-653: a decision an answer superseded stays in force for agents until it is given.
+  const active = decision?.status === 'active' || (agent && decision?.held_over === 1);
+  // DKT-653: an answer never replaces a pause; the owner lifts it (decision 53).
+  if (active && decision!.pauses_project === 1)
+    return refuse(
+      'rule.replaces',
+      'pauses a project',
+      `${id} pauses ${decision!.project_key}. A pause is lifted with Resume, not replaced by a rule. Leave out rule.replaces, and ask the owner to resume ${decision!.project_key} if that is what you need.`,
+    );
+  if (active && (everywhere || decision!.project_key === item.project_key)) return id;
   const question = r.db.sqlite
     .prepare(
       'SELECT q.*, i.project_key FROM questions q JOIN items i ON i.id = q.item_id WHERE q.id = ? AND q.answered_at IS NULL AND q.withdrawn_at IS NULL',
