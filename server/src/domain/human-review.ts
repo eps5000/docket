@@ -38,6 +38,7 @@ import {
   type ReviewMoveRow,
 } from '@docket/shared';
 import type { Db } from '../db/client.js';
+import { reviewChain, supersededReviewCopy } from './review-chain.js';
 import type { HumanReviewService, ServiceDeps } from './contracts.js';
 import { newId } from './ids.js';
 import {
@@ -147,14 +148,24 @@ export function hrList(db: Db, itemId: string): HumanReviewItem[] {
   return rows.map((h) => {
     const to = moves.find((move) => move.source_hr_item_id === h.id);
     const from = moves.filter((move) => move.destination_hr_item_id === h.id);
+    const chain = to ? reviewChain(db, h.id) : null;
+    const superseded = supersededReviewCopy(db, h);
     return {
       ...hrView(h),
-      ...(to
+      ...(chain?.lastMove
         ? {
             moved_to: {
-              item_id: to.destination_item_id,
-              hr_item_id: to.destination_hr_item_id,
-              reason: to.reason,
+              item_id: chain.leaf.item_id,
+              hr_item_id: chain.leaf.id,
+              reason: chain.lastMove.reason,
+            },
+          }
+        : {}),
+      ...(superseded
+        ? {
+            superseded: {
+              current_home_id: superseded.currentHomeId,
+              no_live_reason: superseded.noLiveReason,
             },
           }
         : {}),
