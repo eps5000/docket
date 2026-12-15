@@ -497,7 +497,9 @@ function answerRecorded(
   input: { project: string; decision: string; relayed_from?: string | undefined },
 ): DecisionRecord | undefined {
   // Only an answer that was given: before that, its decision would hand it over.
-  const where = `d.status = 'active' AND (d.project_key = ? OR d.all_projects = 1) ${GIVEN}`;
+  // DKT-653: one in force for agents (also held over while its replacement isn't
+  // given), or one a given answer superseded, which comes back as superseded.
+  const where = `d.status IN ('active', 'superseded') AND (d.project_key = ? OR d.all_projects = 1) ${GIVEN}`;
   const asked = /\bq_[A-Za-z0-9]+/.exec(input.relayed_from ?? '')?.[0];
   const row = (
     asked
@@ -514,10 +516,11 @@ function answerRecorded(
     (db.sqlite
       .prepare(
         `SELECT d.id FROM decision_records d WHERE d.question_id IS NOT NULL AND ${where}
-         AND d.decision_md = ? ORDER BY d.created_at DESC LIMIT 1`,
+         AND d.decision_md = ? ORDER BY ${inForce('d', true)} DESC, d.created_at DESC LIMIT 1`,
       )
       .get(input.project, input.decision.trim()) as { id: string } | undefined);
-  return same ? decisionById(db, same.id) : undefined;
+  // What the agent may read: a held-over decision names no successor.
+  return same ? decisionById(db, same.id, true) : undefined;
 }
 
 const ownerOnly = (what: string) =>
