@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import type { Attachment } from '@assistant-ui/react';
+import type { Attachment, PendingAttachment } from '@assistant-ui/react';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -85,12 +85,75 @@ it('keeps a refused type out of the composer with the prototype wording', async 
 it('refuses disguised credential file names before upload', async () => {
   const refused: string[] = [];
   const adapter = createChatAttachmentAdapter('ch_a_TST', (reason) => refused.push(reason));
-  for (const name of ['private.key.txt', 'credentials.json', 'id_rsa.txt'])
+  for (const name of [
+    'private.key.txt',
+    'credentials.json',
+    'id_rsa.txt',
+    'service-account.json',
+    '.npmrc.txt',
+  ])
     await expect(adapter.add({ file: new File(['value'], name) })).rejects.toThrow(
       `${name} was not added because it can hold passwords or keys.`,
     );
-  expect(refused).toHaveLength(3);
+  expect(refused).toHaveLength(5);
   expect(api.upload).not.toHaveBeenCalled();
+});
+
+it('releases each uploaded file slot after repeated successful sends', async () => {
+  const adapter = createChatAttachmentAdapter('ch_a_TST', () => {});
+  for (let index = 0; index < 12; index++) {
+    const id = `ca_sent${index}`;
+    api.upload.mockResolvedValueOnce({
+      attachment: { id, name: `note-${index}.txt`, mime: 'text/plain', size: 4, kind: 'text' },
+    });
+    const local = (await adapter.add({
+      file: new File(['note'], `note-${index}.txt`),
+    })) as PendingAttachment;
+    const uploaded = await adapter.send(local);
+    expect(adapter.sizeOf(local.id)).toBeUndefined();
+    expect(adapter.sizeOf(id)).toBe(4);
+    adapter.markSent([id]);
+    expect(adapter.sizeOf(id)).toBeUndefined();
+    expect(uploaded.content).toContainEqual(expect.objectContaining({ data: id }));
+  }
+});
+
+it('counts a failed-send restore only once alongside new files', async () => {
+  const adapter = createChatAttachmentAdapter('ch_a_TST', () => {});
+  api.upload.mockResolvedValueOnce({
+    attachment: { id: 'ca_failed', name: 'failed.txt', mime: 'text/plain', size: 4, kind: 'text' },
+  });
+  const local = (await adapter.add({
+    file: new File(['note'], 'failed.txt'),
+  })) as PendingAttachment;
+  await adapter.send(local);
+  adapter.trackRestored([{ id: 'ca_failed', size: 4 }]);
+  expect(adapter.sizeOf(local.id)).toBeUndefined();
+  expect(adapter.sizeOf('ca_failed')).toBe(4);
+  for (let index = 0; index < 9; index++)
+    await adapter.add({ file: new File(['note'], `new-${index}.txt`) });
+  await expect(adapter.add({ file: new File(['note'], 'eleventh.txt') })).rejects.toThrow(
+    'eleventh.txt was not added. A message can hold 10 files.',
+  );
+});
+
+it('releases an uploaded file slot when its chip is removed', async () => {
+  const adapter = createChatAttachmentAdapter('ch_a_TST', () => {});
+  api.upload.mockResolvedValueOnce({
+    attachment: {
+      id: 'ca_removed',
+      name: 'removed.txt',
+      mime: 'text/plain',
+      size: 4,
+      kind: 'text',
+    },
+  });
+  const local = (await adapter.add({
+    file: new File(['note'], 'removed.txt'),
+  })) as PendingAttachment;
+  const uploaded = await adapter.send(local);
+  await adapter.remove(uploaded);
+  expect(adapter.sizeOf('ca_removed')).toBeUndefined();
 });
 
 it('counts restored files with their sizes alongside newly chosen files', async () => {

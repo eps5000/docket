@@ -56,12 +56,19 @@ export function createChatAttachmentAdapter(
     },
     async remove(attachment) {
       active.delete(attachment.id);
+      for (const part of attachment.content ?? [])
+        if (part.type === 'file' && part.sourceType === 'id') active.delete(part.data);
     },
     async send(attachment) {
       const result = await apiClient['chats.uploadAttachment']({
         params: { id: chatId },
         body: { file: attachment.file },
       });
+      const size = active.get(attachment.id);
+      if (size !== undefined) {
+        active.delete(attachment.id);
+        active.set(result.attachment.id, size);
+      }
       return {
         ...attachment,
         status: { type: 'complete' },
