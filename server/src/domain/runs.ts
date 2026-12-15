@@ -2111,6 +2111,12 @@ export function createRunsService(deps: ServiceDeps): RunsService {
     finish(w, input) {
       const run = requireRun(w.db, input.run_id);
       assertOwnRun(w, run);
+      // DKT-687: as release_lead, finish_run can't end a run the owner stopped.
+      if (w.actor.kind !== 'owner' && ownerStopped(w.db, run.id))
+        throw new ToolError(
+          'conflict',
+          `${OWNER_STOPPED}: the run stays parked until the owner's Start or a message wakes it.`,
+        );
       if (!isRunOpen(run.state) || leaseExpired(run, w.now)) throw runEndedError(w.db, run, w.now);
       const item = requireItem(w.db, run.item_id);
       checkExit(w.db, input.exit);
