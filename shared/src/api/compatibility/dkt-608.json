@@ -1,0 +1,5 @@
+{
+  "version": 1,
+  "compatible_reason": "DKT-608 adds an optional discussion field (when the owner started a talk, and the words for whoever may read them) to the agent's question read, and fills the existing discussion_quiet problem kind. Older clients ignore the field; the route that starts a talk and every other schema were already shipped by DKT-665 and stay as they were.",
+  "sources": ["api/read.ts", "mcp/types.ts"]
+}

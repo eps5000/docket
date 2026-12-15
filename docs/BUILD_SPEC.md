@@ -1929,7 +1929,7 @@ Groundwork, switched off: an item can't have a second open question yet, and no 
 - **Reach and rules in the set (DKT-653):** a rule's `affected` comes from `affectedEpics` in `questions/affected.ts`: the epics in Planning, Ready, In progress or Review that aren't archived, of the asking project for reach `project` and of every project for `all`, the asking project first, then by project and age. `replaces` names what `rule_replaces` names while it is still in force: an active decision (its title) or an open rule question (its rule). Once that decision is withdrawn or superseded, or that question answered or withdrawn, the next read has no `replaces`. Saving the answer supersedes the decision while it is still active (§5.80). `can.only_epic` is true for an answerable rule (`kindOf` is `rule`, so never a permission) whose set is an epic's.
 - **Only this epic (DKT-653):** `answers.save` accepts `reach: "epic"` only on a rule of an epic or one of its tickets, and stores it as `answer_reach`; `records.answered` then puts the decision on the epic, without its `Rule:` line, and the event says the answer is for this epic only. Any other question refuses `reach` with `validation` (`details.fields.reach`) and stores nothing. With several questions on, a rule with choices is answered with one of them or with *None of these*: a free text alone is refused with `validation` (`details.fields.option`). With the switch off, today's dialog keeps *Something else*.
 - **Owner routes** (§7) answer `503 unavailable` while the switch is off. Their bodies and replies, and the optional fields on Needs you, the item, the review, decisions and chat cards, are in `shared/src/questions.ts`. No reply carries those fields until the ticket named beside each one fills it.
-- **`discussion_quiet`** is a problem kind for the producer: a discussion nobody ended for a day. Nothing raises it before DKT-608.
+- **`discussion_quiet`** is a problem kind for the producer: a discussion nobody ended for a day (§5.84).
 
 <a id="dkt665"></a>
 
@@ -2056,6 +2056,19 @@ Every place that shows or counts the owner's questions reads `server/src/domain/
 - **Item detail** (`GET /api/items/:id`): `questions: {group, answers}`, the entry the item belongs to (`answers` is DKT-668's), and `open_packet.discussion`.
 - **The epic header.** `entryRollup` (`epic-headline-read.ts`) keeps the needed questions, drops reviews in discussion and, with two or more needed, or one and saved answers, makes them one row for the epic: "3 questions for you" or "2 questions left, 1 answered", *Answer* or *Continue*, `/items/<epic>`. The sentence still counts each question needed now.
 - **The switch** is read through `severalOn(db)` (§5.82).
+
+<a id="dkt608"></a>
+
+### 5.84 Let's discuss (DKT-608, epic DKT-306)
+
+`server/src/domain/questions/discuss.ts` starts and ends a talk about a request. Choices and known gaps are in [DKT-608](decisions/DKT-608.md).
+
+- **Start.** `start(w, deps, request, text)` (route `POST /api/questions/discuss`, `503` while the switch is off) takes a question: an agent's question, outcomes or a planning approval. A review answers `unavailable` until DKT-657. It is refused with `conflict` for a withdrawn, answered or already discussed question, one Docket asked itself (`discussRefusal`), and an older `expected_version`. It sets `discussion_at`, `discussion_text` (optional, up to the question text limit) and the next `revision`; the run that asked goes from `needs_input` to `open` unless another needed question holds it (`waitsForOwner`); and it writes `question.discussion_started` without an inverse, so it can't be undone. The question set says `can.discuss` per question.
+- **Telling the agent** is the event: `chat-wakes.ts` wakes the epic's hosted chat for it once (the owner as actor), and `conditional-wait.ts` ends a wait on that question or its item. Agent reads (`shown.ts`) add `discussion: {started_at, text}`, the text only where `mayRead` allows; `compact.ts` prints it as `the owner wrote: …`. Nothing is stored per delivery: the words show on each read while the talk goes on.
+- **Holding.** `stateOf` says `discussion`, so the question isn't counted (§5.83), and `holdingOf` keeps it holding its item, as a needed question does: planning facts (`approval_current`, `planning_set_approved`, `owner_outcomes_confirmed`) don't change and `owner_question_open` stays true.
+- **End.** `end(w, request, how)` clears `discussion_at` (the text stays stored) and returns the undo step; it is called by `answers.save` (answered), `rules.replaced` (replaced) and `withdrawQuestion` (withdrawn), and does nothing on a question not in discussion. Nothing else ends a talk: chat messages, time or other questions. Replacing a discussed question needs `agreed`; the withdrawal event's summary and data carry it.
+- **A quiet talk.** `quietDiscussions(r, itemIds)` lists open questions discussed for `DISCUSSION_QUIET_MS` (24 h) or longer, with the switch on; `discussionQuietProblems` (`problems.ts`) turns each into the producer's problem `discussion_quiet:<question>` (observed when it went quiet), part of every problem read (`views.ts`), so `HANDLING_LIMIT_MS` escalates it to the coordinator a day later. It is read, never scheduled.
+- **Web.** `Discuss` (`web/src/routes/questions/Discuss.tsx`) takes the request as a prop and sits in the questions window's footer and in the single answer dialog; `Agreed` shows what was agreed on the question asked again (UI_SPEC §6.3).
 
 ## 6. MCP tool contract
 
