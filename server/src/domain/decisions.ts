@@ -84,6 +84,8 @@ interface DecisionDbRow {
   all_projects: number;
   version: number;
   created_at: string;
+  /** DKT-653: only in what an agent reads; 1 when the decision is held over for agents. */
+  held_over?: number;
 }
 
 const SELECT = `SELECT d.*, (SELECT n.id FROM decision_records n WHERE n.supersedes_id = d.id ORDER BY n.created_at DESC, n.id DESC LIMIT 1) AS superseded_by_id
@@ -106,6 +108,26 @@ export const seenByAgents = (alias: string) =>
   WHERE g.id = ${alias}.question_id AND ${GIVEN_ANSWER}))`;
 const GIVEN = `AND ${seenByAgents('d')}`;
 
+/**
+ * DKT-653: a decision an owner's answer superseded stays in force for agents
+ * until that answer is given. The answer's decision is hidden from them until
+ * then (`seenByAgents`), so otherwise they would see neither. The owner sees it
+ * replaced at once. `alias` names `decision_records`.
+ */
+const supersededBy = (alias: string, seen: boolean) =>
+  `EXISTS (SELECT 1 FROM decision_records n WHERE n.supersedes_id = ${alias}.id
+  AND ${seen ? '' : 'NOT '}${seenByAgents('n')})`;
+export const heldOver = (alias: string) =>
+  `(${alias}.status = 'superseded' AND ${supersededBy(alias, false)} AND NOT ${supersededBy(alias, true)})`;
+/** In force for the reader: active, and for an agent also held over. */
+export const inForce = (alias: string, forAgent: boolean) =>
+  forAgent ? `(${alias}.status = 'active' OR ${heldOver(alias)})` : `${alias}.status = 'active'`;
+/** What an agent reads: a held-over decision reads as active, and only a successor it may see is named. */
+const AGENT_SELECT = `SELECT d.*, (SELECT n.id FROM decision_records n WHERE n.supersedes_id = d.id
+  AND ${seenByAgents('n')} ORDER BY n.created_at DESC, n.id DESC LIMIT 1) AS superseded_by_id,
+  ${heldOver('d')} AS held_over FROM decision_records d`;
+const selectFor = (forAgent: boolean | undefined) => (forAgent ? AGENT_SELECT : SELECT);
+
 const missing = (id: string) =>
   new ToolError('not_found', `No decision ${id}. Check it with list_decisions include_inactive.`);
 
@@ -125,7 +147,8 @@ const ORDER = `ORDER BY CASE d.authority WHEN 'owner' THEN 0 ELSE 1 END, d.creat
 
 export function recordView(db: Db, d: DecisionDbRow): DecisionRecord {
   const build = decisionBuildState(db, d.building_ticket_id, d.build_kind);
-  const retired = d.status === 'active' && build.state === 'retired';
+  const own = d.held_over ? 'active' : d.status;
+  const retired = own === 'active' && build.state === 'retired';
   const provenance = ownerDecisionProvenance(db, d);
   let sourceEventSeq = provenance.sourceEventSeq;
   if (sourceEventSeq !== null) {
@@ -148,7 +171,7 @@ export function recordView(db: Db, d: DecisionDbRow): DecisionRecord {
     rationale_md: d.rationale_md,
     authority: d.authority,
     author: d.author,
-    status: retired ? 'retired' : d.status,
+    status: retired ? 'retired' : own,
     building_ticket_id: d.building_ticket_id,
     build_kind: d.build_kind,
     build_state: build.state,
@@ -164,8 +187,9 @@ export function recordView(db: Db, d: DecisionDbRow): DecisionRecord {
   };
 }
 
-export function decisionById(db: Db, id: string): DecisionRecord | undefined {
-  const row = db.sqlite.prepare(`${SELECT} WHERE d.id = ?`).get(id) as DecisionDbRow | undefined;
+export function decisionById(db: Db, id: string, forAgent = false): DecisionRecord | undefined {
+  const row = db.sqlite.prepare(`${selectFor(forAgent)} WHERE d.id = ?`).get(id) as
+    DecisionDbRow | undefined;
   return row ? recordView(db, row) : undefined;
 }
 
@@ -312,7 +336,7 @@ export function inScopeOf(
   return (
     db.sqlite
       .prepare(
-        `${SELECT} WHERE ${opts.includeInactive ? '' : "d.status = 'active' AND"} (
+        `${selectFor(opts.forAgent)} WHERE ${opts.includeInactive ? '' : `${inForce('d', !!opts.forAgent)} AND`} (
            d.all_projects = 1 OR (d.project_key = ? AND (
            d.scope_kind = 'project'
            OR (d.scope_kind = 'epic' AND d.scope_id IN (SELECT value FROM json_each(?)))
@@ -345,13 +369,14 @@ export function ofScope(
   scope: { kind: DecisionPlace; id?: string | null },
   opts: { includeInactive?: boolean; forAgent?: boolean } = {},
 ): DecisionRecord[] {
-  const status = `${opts.includeInactive ? '' : "AND d.status = 'active'"} ${opts.forAgent ? GIVEN : ''}`;
+  const status = `${opts.includeInactive ? '' : `AND ${inForce('d', !!opts.forAgent)}`} ${opts.forAgent ? GIVEN : ''}`;
+  const select = selectFor(opts.forAgent);
   const rows =
     scope.kind === 'all'
-      ? db.sqlite.prepare(`${SELECT} WHERE d.all_projects = 1 ${status} ${ORDER}`).all()
+      ? db.sqlite.prepare(`${select} WHERE d.all_projects = 1 ${status} ${ORDER}`).all()
       : db.sqlite
           .prepare(
-            `${SELECT} WHERE d.project_key = ? AND d.scope_kind = ? AND d.scope_id IS ?
+            `${select} WHERE d.project_key = ? AND d.scope_kind = ? AND d.scope_id IS ?
              AND d.all_projects = 0 ${status} ${ORDER}`,
           )
           .all(project, scope.kind, scope.kind === 'project' ? null : (scope.id ?? null));
@@ -520,7 +545,17 @@ export function createDecisionsService(_deps: ServiceDeps): DecisionsService {
     }
   }
 
-  function mustBeActive(db: Db, row: DecisionDbRow, verb: string): void {
+  function mustBeActive(db: Db, row: DecisionDbRow, verb: string, actor?: Actor): void {
+    // DKT-653: held over for an agent, so it can't name the answer's decision.
+    if (actor?.kind === 'agent' && row.status === 'superseded') {
+      const seen = decisionById(db, row.id, true)!;
+      if (seen.status === 'active')
+        throw new ToolError(
+          'conflict',
+          `${row.id} can't be ${verb} now: the owner answered a question that replaces it, and Docket gives that answer to its own agent first. Follow ${row.id} until then, and check list_decisions again later.`,
+          { current: seen },
+        );
+    }
     const effective = decisionById(db, row.id)!;
     if (effective.status !== 'active') {
       throw new ToolError(
@@ -628,7 +663,7 @@ export function createDecisionsService(_deps: ServiceDeps): DecisionsService {
           );
         }
         if (agent && row.authority === 'owner') throw ownerOnly(row.id);
-        mustBeActive(w.db, row, 'superseded');
+        mustBeActive(w.db, row, 'superseded', w.actor);
         // Decision 53: rewording a pause keeps the project paused; only resuming lifts it.
         if (row.pauses_project === 1 && input.scope.kind !== 'project') {
           throw validation(
@@ -764,7 +799,7 @@ export function createDecisionsService(_deps: ServiceDeps): DecisionsService {
         all = (
           r.db.sqlite
             .prepare(
-              `${SELECT} WHERE (d.project_key = ? OR d.all_projects = 1) ${includeInactive ? '' : "AND d.status = 'active'"} ${forAgent ? GIVEN : ''} ${ORDER}`,
+              `${selectFor(forAgent)} WHERE (d.project_key = ? OR d.all_projects = 1) ${includeInactive ? '' : `AND ${inForce('d', forAgent)}`} ${forAgent ? GIVEN : ''} ${ORDER}`,
             )
             .all(input.project) as DecisionDbRow[]
         )
@@ -793,7 +828,7 @@ export function createDecisionsService(_deps: ServiceDeps): DecisionsService {
           decision_id: 'project pause cannot have a building ticket',
         });
       }
-      if (row.status !== 'active') mustBeActive(w.db, row, 'linked to a building ticket');
+      if (row.status !== 'active') mustBeActive(w.db, row, 'linked to a building ticket', w.actor);
       const ticketId = input.building_ticket_id;
       const ticket = ticketId ? itemCore(w.db, ticketId) : null;
       if (
@@ -833,7 +868,7 @@ export function createDecisionsService(_deps: ServiceDeps): DecisionsService {
       if (w.actor.kind !== 'agent' && w.actor.kind !== 'owner') {
         throw new ToolError('forbidden', 'Only the owner or an agent can withdraw a decision.');
       }
-      mustBeActive(w.db, row, 'withdrawn');
+      mustBeActive(w.db, row, 'withdrawn', w.actor);
       const who = w.actor.kind === 'owner' ? 'Owner' : callerName(w.db, w.actor);
       const reason = input.reason.trim();
       const lifting = row.pauses_project === 1;

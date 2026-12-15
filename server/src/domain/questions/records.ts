@@ -139,13 +139,20 @@ export function undone(w: WriteContext, deps: ServiceDeps, question: StoredQuest
 
 /**
  * The owner withdrew the answer before an agent read it: its decision is
- * withdrawn in the same event. Returns that event's inverse. An agent that
- * closes a moot answer leaves the owner's decision as it is.
+ * withdrawn in the same event, and a decision it superseded (DKT-653) is in
+ * force again, as agents still see it. Returns that event's inverse. An agent
+ * that closes a moot answer leaves the owner's decision as it is.
  */
 export function withdrawn(w: WriteContext, question: StoredQuestion): InverseOp[] {
   if (w.actor.kind !== 'owner' || !question.decision_id) return [];
   const decision = w.get('decision_records', question.decision_id) as
-    { status: string } | undefined;
+    { status: string; supersedes_id: string | null } | undefined;
   if (decision?.status !== 'active') return [];
-  return [w.update('decision_records', question.decision_id, { status: 'withdrawn' })];
+  const inverse = [w.update('decision_records', question.decision_id, { status: 'withdrawn' })];
+  const old = decision.supersedes_id
+    ? (w.get('decision_records', decision.supersedes_id) as { status: string } | undefined)
+    : undefined;
+  if (old?.status === 'superseded')
+    inverse.push(w.update('decision_records', decision.supersedes_id!, { status: 'active' }));
+  return inverse;
 }
