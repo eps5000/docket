@@ -32,6 +32,10 @@ import { closedReason, endRequestedChildrenForItem, type ClosedItem } from './ru
 import { OWNER_STOPPED, resumedBranch, resumeOwnerStart } from './owner-stop.js';
 
 const LEASE_MS = 10 * 60_000;
+/** DKT-738: a Docket dispatch carrying a run starts only while that run can go on. */
+const liveRun = (d: string) =>
+  `(${d}.run_id IS NULL OR EXISTS (SELECT 1 FROM runs lr WHERE lr.id = ${d}.run_id
+     AND lr.state IN ('open','needs_input','parked')))`;
 /** What the headers of a runner's request say; an older runner can do neither. */
 /** DKT-700: `skips` names queued dispatches whose box record the runner can't use (at most 20). */
 export type RunnerCan = {
@@ -498,6 +502,7 @@ export const dispatchesService = {
         AND COALESCE(s.held,0) = 0 AND COALESCE(h.held,0) = 0
         AND (d.role != 'implementer' OR i.archived_at IS NULL AND (i.status = 'ready'
              OR d.run_id IS NOT NULL AND i.status = 'progress'))
+        AND (d.role != 'implementer' OR d.requested_by != 'docket' OR ${liveRun('d')})
         AND (d.role != 'implementer' OR NOT EXISTS
              (SELECT 1 FROM runs r WHERE r.item_id = d.item_id AND r.is_lead = 1
               AND r.state IN ('open','needs_input','parked') AND r.id IS NOT d.run_id))
@@ -609,6 +614,11 @@ export const dispatchesService = {
         .get(before.item_id) as { status: string; archived_at: string | null } | undefined;
       const eligible =
         !item?.archived_at &&
+        (before.requested_by !== 'docket' ||
+          !!w.db.sqlite
+            .prepare(`SELECT ${liveRun('d')} FROM dispatches d WHERE d.id = ?`)
+            .pluck()
+            .get(id)) &&
         (item?.status === 'ready'
           ? readyStates(w.db, new BlockIndex(w.db), [before.item_id], { ignorePause: true }).get(
               before.item_id,

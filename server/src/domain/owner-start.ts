@@ -9,7 +9,6 @@ import type { WriteContext } from './write.js';
 import {
   dispatchState,
   ensureThisPc,
-  FAILED_START_WAIT,
   lostDispatches,
   lostKey,
   planDispatch,
@@ -104,7 +103,8 @@ export function ownerStart(w: WriteContext, config: Config, itemId: string, over
         `${machine!.name} isn't working, and ${itemId}'s run is on it. Start it again once ${machine!.name} works.`,
       );
     resume = { run_id: run!.id, restarts: last!.restarts, machine: machine!.id };
-    // Failed resumes count as failed starts of the ticket: three in a row wait for its producer.
+    // Failed resumes count as failed starts: after three in a row the owner releases the claim,
+    // which tells its producer.
     const failed = tries.findIndex((t) => !t.failed);
     ticket = {
       id: item.id,
@@ -122,7 +122,10 @@ export function ownerStart(w: WriteContext, config: Config, itemId: string, over
           .all(itemId) as string[]
       ).filter(Boolean),
       machine_ids: [machine!.id],
-      blocked_reason: (failed < 0 ? tries.length : failed) >= 3 ? FAILED_START_WAIT : undefined,
+      blocked_reason:
+        (failed < 0 ? tries.length : failed) >= 3
+          ? `Three tries to start ${itemId}'s run failed. Release ${itemId}'s lead claim; its producer is then told.`
+          : undefined,
     };
   } else if (item.status === 'ready') {
     ticket = state.tickets.find((t) => t.id === itemId);
