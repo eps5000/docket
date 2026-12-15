@@ -116,6 +116,7 @@ test('planning chat and Advisor read clearly at 1440x900 in both themes', async 
         ),
         turn_started_at: '2026-12-12T00:59:00Z',
         turn_ended_at: '2026-12-12T01:00:05Z',
+        turn_state: 'done',
         turn_first_agent_message_id: 'cm_3',
         turn_agent: 'fake-agent',
       },
@@ -203,7 +204,8 @@ test('planning chat and Advisor read clearly at 1440x900 in both themes', async 
   }
   await page.getByRole('button', { name: 'Advisor' }).click();
   const panel = page.getByRole('complementary', { name: /Advisor · RCP/ });
-  await expect(panel.getByText(/Advisor worked/)).toBeVisible();
+  await expect(panel.locator('.chat-turn-work summary > b')).toHaveText('Advisor');
+  await expect(panel.locator('.chat-turn-work summary > span')).toHaveText(/^worked for \d/);
   await expect(panel.locator('.chat-turn-work .chat-work-line')).toHaveCount(2);
   const tableRegion = panel.getByRole('region', { name: 'Reply table' });
   expect(await tableRegion.evaluate((element) => element.scrollWidth > element.clientWidth)).toBe(

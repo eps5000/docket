@@ -86,6 +86,7 @@ for (const header of ['long', 'short'] as const) {
         ? {
             turn_started_at: '2026-12-12T01:00:00Z',
             turn_ended_at: '2026-12-12T01:15:00Z',
+            turn_state: 'done',
           }
         : {}),
       ref_json: null,
