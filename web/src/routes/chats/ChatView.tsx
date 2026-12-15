@@ -821,9 +821,11 @@ export function ChatThread({ read, readOnly = false }: { read: ChatRead; readOnl
                     setAwayFromLatest(log.scrollHeight - log.scrollTop - log.clientHeight > 60);
                   }}
                 >
-                  <ThreadPrimitive.LoadEarlier className="btn">
-                    Show earlier messages
-                  </ThreadPrimitive.LoadEarlier>
+                  {before && (
+                    <ThreadPrimitive.LoadEarlier className="btn">
+                      Show earlier messages
+                    </ThreadPrimitive.LoadEarlier>
+                  )}
                   {messages.length === 0 && (
                     <p className="chat-empty">Start a chat with the {role}.</p>
                   )}
