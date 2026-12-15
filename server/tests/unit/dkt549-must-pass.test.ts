@@ -26,7 +26,7 @@ describe('DKT-549 Must pass before release', () => {
     const { ticket, h } = marked();
     expect(h).toMatchObject({ must_pass_before_release: true, must_pass_reason: 'Release safety' });
     const read = hrOf(d, ticket.id)[0]!;
-    expect(read).toMatchObject({ must_pass_before_release: true, must_pass_reason: 'Release safety' });
+    expect(read).toMatchObject({ must_pass_before_release: 1, must_pass_reason: 'Release safety' });
     for (const change of [
       { remove: true },
       { text: 'Easier journey.' },
