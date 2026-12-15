@@ -50,9 +50,8 @@ type Sent = { name: string; id: string; body: Record<string, unknown>; headers: 
  */
 type Fault =
   'lost' | 'unsent' | 'hang' | number | ((body: object) => void | number | Promise<void>);
-type Store = Record<'start' | 'begin', (x: unknown) => Promise<unknown>> & {
-  close(): Promise<void>;
-};
+type Store = Record<'start' | 'begin' | 'close', (x?: unknown) => Promise<unknown>>;
+type Saved = { claims: { id: string; lease?: string }[] };
 type Beat = { dispatch_id: string; process_state: string };
 
 let cleanup: (() => Promise<void>) | undefined;
@@ -360,10 +359,7 @@ async function world(
     addBox: () => writeFileSync(join(cloud, 'boxes', w.box), ''),
     removeBox: () => rmSync(join(cloud, 'boxes', w.box)),
     record: () => json<{ record: Record<string, unknown> }>(w.recordFile).record,
-    saved: () =>
-      json<{ claims: { id: string; lease?: string }[] }>(w.stateFile).claims.filter(
-        (one) => one.id === dispatch,
-      ),
+    saved: () => json<Saved>(w.stateFile).claims.filter((one) => one.id === dispatch),
     row: (id = dispatch) =>
       get(
         'SELECT state,reason,end_outcome AS outcome,end_reason,run_id,box_state,box_hours,process_state,last_output FROM dispatches WHERE id=?',

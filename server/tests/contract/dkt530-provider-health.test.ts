@@ -1292,7 +1292,7 @@ describe('DKT-563 only a runner that runs boxes gets one', () => {
     }
     expect([await next(), await waiting(2)]).toEqual([
       null,
-      'Three tries failed; waits for its producer',
+      expect.stringMatching(/^Three starts failed: Docket won't start it again/),
     ]);
     expect(record()).toEqual([]);
   });
