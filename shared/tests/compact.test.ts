@@ -148,6 +148,69 @@ describe('format rules', () => {
     expect(text).toContain('  notes_unread:\n  - 11-05 Keep the list printable.');
   });
 
+  describe('DKT-649: every question, each answer whole', () => {
+    const asked = '2026-11-06T09:30:00.000Z';
+    const answered = '2026-11-06T10:00:00.000Z';
+    const questions = [
+      {
+        id: 'q_1',
+        text: 'Per serving or per 100 g?',
+        asked_at: asked,
+        answer: 'Per serving; 100 g in a footnote.',
+        answered_at: answered,
+        choice: { option: 'Per serving', recommended: true, note: '100 g in a footnote.' },
+        reach: 'ticket' as const,
+        state: 'answered' as const,
+      },
+      {
+        id: 'q_2',
+        text: 'Which order?',
+        asked_at: asked,
+        answer: null,
+        answered_at: null,
+        reach: 'epic' as const,
+        state: 'waiting' as const,
+      },
+      { id: 'q_3', text: 'Print margins?', asked_at: asked, answer: null, answered_at: answered },
+    ];
+
+    it('lists them in order, with reach, state and every answer', () => {
+      const text = renderItem(
+        { ...RCP14, open_question: questions[1]!, questions },
+        { view: 'standard', ...opts },
+      );
+      expect(text).toContain(
+        [
+          '  questions:',
+          '  - q_1 Per serving or per 100 g? · asked 09:30Z · reach ticket',
+          '    answer: Per serving; 100 g in a footnote. · 10:00Z',
+          '  - q_2 Which order? · asked 09:30Z · can wait · reach epic',
+          '  - q_3 Print margins? · asked 09:30Z',
+          '    answered 10:00Z; only its own agent gets the answer',
+        ].join('\n'),
+      );
+      expect(text).not.toContain('question: q_2');
+    });
+
+    it('says what a cut reply left unread', () => {
+      const text = renderItem(
+        { ...RCP14, open_question: questions[1]!, unread_answers: 2 },
+        { view: 'standard', ...opts },
+      );
+      expect(text).toContain('  not shown: 2 ready answers; read with get_item RCP-14');
+    });
+
+    it('get_context lists them too', () => {
+      const ctx = {
+        ...RCP14_CONTEXT,
+        item: { ...RCP14_CONTEXT.item, open_question: questions[1]!, questions },
+      };
+      const text = renderContext(ctx, opts);
+      expect(text).toContain('  - q_1 Per serving or per 100 g? · asked 09:30Z · reach ticket');
+      expect(text).toContain('    answer: Per serving; 100 g in a footnote. · 10:00Z');
+    });
+  });
+
   it('lists unresolved blockers with what they wait for', () => {
     const text = renderItem(
       {

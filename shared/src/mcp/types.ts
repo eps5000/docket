@@ -30,6 +30,8 @@ import {
   EVENT_TYPES,
   HUMAN_REVIEW_STATES,
   HR_ITEM_KINDS,
+  QUESTION_REACHES,
+  QUESTION_STATES,
   ITEM_TYPES,
   ITEM_TYPE_ALIASES,
   ITEM_TYPE_INPUTS,
@@ -623,6 +625,17 @@ export const questionSchema = z.object({
 });
 export type Question = z.infer<typeof questionSchema>;
 
+/** DKT-649: one question of an item, as `get_item`, `get_context` and `recovery_report` show it. */
+export const agentQuestionSchema = questionSchema.extend({
+  /** How far the answer applies; left out when it wasn't recorded. */
+  reach: z.enum(QUESTION_REACHES).optional(),
+  /** Always in `questions`; on `open_question` only when it can wait or is being discussed. */
+  state: z.enum(QUESTION_STATES).optional(),
+});
+export type AgentQuestion = z.infer<typeof agentQuestionSchema>;
+/** Ready answers first, then the open ones, then the answers that are for another agent. Only with more than one. */
+const agentQuestions = z.array(agentQuestionSchema).optional();
+
 export const docVersionRefSchema = z.object({
   document_version_id: z.string(),
   version_no: z.number().int(),
@@ -778,6 +791,11 @@ export type ChecklistCounts = z.infer<typeof checklistCountsSchema>;
 export const itemViewSchema = itemSchema.partial().required({ id: true, version: true }).extend({
   counts: checklistCountsSchema.optional(),
   has_open_question: z.boolean().optional(),
+  open_question: agentQuestionSchema.nullable().optional(),
+  /** Comes with `open_question`, so it is no field to pick: the tool list is at its budget. */
+  questions: agentQuestions,
+  /** Answers this agent may read that this reply leaves out. They stay unread. */
+  unread_answers: z.number().int().optional(),
   unread_owner_notes_count: z.number().int().optional(),
 });
 export type ItemView = z.infer<typeof itemViewSchema>;
@@ -888,7 +906,11 @@ export const contextBundleSchema = z.object({
       version: true,
       estimate: true,
     })
-    .extend({ unread_owner_notes: z.number().int() }),
+    .extend({
+      unread_owner_notes: z.number().int(),
+      open_question: agentQuestionSchema.nullable(),
+      questions: agentQuestions,
+    }),
   /** Active, in scope; owner first. */
   decisions: z.array(decisionRecordSchema),
   /** Active typed grants in scope; historical decision prose never appears here as authority. */
