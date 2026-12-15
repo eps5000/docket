@@ -240,6 +240,58 @@ describe('DKT-720 one live home for a review move chain', () => {
     });
   });
 
+  it('also protects a superseded copy on a ticket created by the first move', () => {
+    const source = newTicket(d);
+    const replacement = newTicket(d);
+    const [sourceHr] = declare(d, source, ['Try the whole journey.']);
+    submit(d, source);
+    const moved = owner(d, (w, s) =>
+      s.reviewDecisions.decide(w, {
+        id: source.id,
+        round: 1,
+        verdicts: [
+          {
+            hr_item_id: sourceHr!.id,
+            kind: 'defer',
+            move: { reason: 'Later work', destination: { create_ticket: true } },
+          },
+        ],
+      }),
+    );
+    const firstId = moved.created.find((item) => item.kind === 'test_ticket')!.id;
+    const [firstHr] = hrOf(d, firstId);
+    const at = d.server.runtime.clock().toISOString();
+    d.sql
+      .prepare(
+        `INSERT INTO packets
+       (id,item_id,round,content_hash,created_by,state,created_at,updated_at)
+       VALUES ('pkt_first_history',?,1,'fixture','producer','withdrawn',?,?)`,
+      )
+      .run(firstId, at, at);
+    d.sql
+      .prepare(
+        `INSERT INTO packet_items
+       (id,packet_id,hr_item_id,text_snapshot,created_at,updated_at)
+       VALUES ('pi_first_history','pkt_first_history',?,?,?,?)`,
+      )
+      .run(firstHr!.id, firstHr!.text, at, at);
+    rehome(sourceHr!.id, replacement.id);
+    expect(hrList(d.server.runtime.db, firstId)[0]).toMatchObject({
+      superseded: { current_home_id: replacement.id, no_live_reason: null },
+    });
+    const refusal = d.fails(
+      OWNER_ACTOR,
+      (w, s) =>
+        s.reviewDecisions.createFollowUp(w, {
+          hr_item_id: firstHr!.id,
+          replace_existing: true,
+          move: { reason: 'Stale tab', destination: { create_ticket: true } },
+        }),
+      'conflict',
+    );
+    expect(refusal.message).toContain(replacement.id);
+  });
+
   it('refuses a broken transfer identity before creating a replacement', () => {
     const { sourceHr, firstHr, replacement } = chain();
     d.sql
