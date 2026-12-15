@@ -2291,9 +2291,10 @@ describe('the push turn (DKT-527)', () => {
   });
 
   it('is not given, and the work not checked, when the agent ended during the parking step', async () => {
-    let w!: World;
-    const parking = () => w.agents.at(-1)!.close();
-    w = await begun({ loop: { boxHooks: { parking } } });
+    const made: { world?: World } = {};
+    const parking = () => made.world!.agents.at(-1)!.close();
+    const w = await begun({ loop: { boxHooks: { parking } } });
+    made.world = w;
     w.plan.checkWork = [{ clean: false, reason: 'uncommitted' }];
     await w.parkRun();
     await w.pass(8);
