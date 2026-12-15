@@ -1860,6 +1860,9 @@ describe('DKT-451 sign-ins and the GitHub token of a worker on a box', () => {
     expect(w.row().state).toBe('working');
     expect(order()).toEqual(['prepare', 'handOver', 'start', 'finish', 'handOver', 'start']);
     expect(credentials.calls.filter((one) => one.startsWith('signIn'))).toHaveLength(2);
+    // The clone and finish's Git get the token as well, from this PC each time.
+    for (const name of ['prepare', 'finish'])
+      expect(w.steps.find((one) => one.step === name)!.args).toMatchObject({ token: TOKEN });
   });
 
   it('copies nothing when the machine signs in, and still hands the token', async () => {

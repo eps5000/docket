@@ -103,6 +103,12 @@ test('a preset sign-in is read from its file; others and missing files are refus
   ])
     assert.ok(credentials.known().includes(value), `${value} is known`);
   assert.equal(credentials.mask('x made-up-refresh-token-0001 y'), 'x [masked secret] y');
+  // A file that isn't JSON is copied too, and its whole text is a known secret.
+  const plainHome = join(user, 'plain');
+  await mkdir(plainHome, { recursive: true });
+  await writeFile(join(plainHome, 'auth.json'), 'made-up-sign-in-that-is-not-json');
+  await credentials.signIn({ ...CODEX, env: { CODEX_HOME: plainHome } });
+  assert.ok(credentials.known().includes('made-up-sign-in-that-is-not-json'));
 
   const missing = await credentials.signIn(CODEX).then(
     () => null,

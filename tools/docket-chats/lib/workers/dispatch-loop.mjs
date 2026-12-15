@@ -50,9 +50,9 @@ export function createDispatchLoop(options) {
     options.mcp || require(resolve(options.bridgePath))({ url: root, clientName: 'docket-runner' });
   const agents = new Map(options.agents.map((agent) => [agent.name, agent]));
   const active = new Map();
-  /** DKT-451: sign-ins and tokens are read here, and masked wherever they could show. */
+  /** DKT-451: sign-ins and tokens are read here. Its log has fixed lines only; /end reasons are masked. */
   const credentials = options.credentials || createCredentials({ home: options.home });
-  const log = (line) => (options.log || (() => {}))(credentials.mask(line));
+  const log = options.log || (() => {});
   const tokenHeader = () => {
     const saved = credentials.savedProjectsNow();
     return saved && { 'x-docket-runner-github-tokens': saved.join(',') };

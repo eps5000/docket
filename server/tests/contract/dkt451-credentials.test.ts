@@ -65,23 +65,30 @@ beforeEach(() => {
 afterEach(async () => s.cleanup());
 
 describe('DKT-451 the claim answer names the sign-in method', () => {
-  async function claimed() {
+  async function claimed(agent?: string) {
     runDispatcherPass(s.runtime.write, s.runtime.config);
     const dispatch = sql().prepare("SELECT id FROM dispatches WHERE item_id='RCP-2'").get() as {
       id: string;
     };
+    // A dispatch may run another agent than the role's (a switch after a limit).
+    if (agent) sql().prepare('UPDATE dispatches SET agent=? WHERE id=?').run(agent, dispatch.id);
     const claim = await post(`/agent/dispatches/${dispatch.id}/claim`, { runner_id: 'runner' });
     return claim.workspace as Record<string, unknown>;
   }
 
-  it('for the role agent and then the fallback order, and for no other agent', async () => {
+  it("for the dispatch's agent, the role's, then the fallback order, and for no other agent", async () => {
     sql()
       .prepare(
         "UPDATE worker_settings SET started_by='docket', role_agents_json=?, remote_sign_in_json=? WHERE project_key='RCP'",
       )
       .run(
         JSON.stringify({ implementer: 'Codex' }),
-        JSON.stringify({ Codex: 'copy_from_this_pc', Other: 'copy_from_this_pc' }),
+        JSON.stringify({
+          Codex: 'copy_from_this_pc',
+          Other: 'copy_from_this_pc',
+          Spare: 'copy_from_this_pc',
+          Claude: 'yes',
+        }),
       );
     sql()
       .prepare(
@@ -89,12 +96,15 @@ describe('DKT-451 the claim answer names the sign-in method', () => {
       )
       .run(JSON.stringify(['Claude']), now(), now());
     await beat();
-    const workspace = await claimed();
-    // Claude has no entry, so its machine signs it in; Other isn't in this role's order.
+    const workspace = await claimed('Spare');
+    // The dispatch's agent first, then the role's, then the fallback order; Other is in none.
+    // Claude's entry isn't a method Docket knows, so its machine signs it in.
     expect(workspace.remote_sign_in).toEqual({
+      Spare: 'copy_from_this_pc',
       Codex: 'copy_from_this_pc',
       Claude: 'signed_in_on_machine',
     });
+    expect(Object.keys(workspace.remote_sign_in as object)).toEqual(['Spare', 'Codex', 'Claude']);
   });
 
   it('as "signed in on that machine" when the owner chose nothing', async () => {
