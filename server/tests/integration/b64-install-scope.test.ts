@@ -146,6 +146,8 @@ async function run(shell: ShellName, command: string, cwd: string) {
       clearTimeout(timer);
       resolve({ status, out: out.replace(/\r\n/g, '\n') });
     });
+    // DKT-729: a shell that exits before it reads its stdin closes the pipe; its status tells.
+    child.stdin.on('error', () => {});
     child.stdin.end(
       shell === 'bash' ? `${command}\n` : `${command}\nif (-not $?) { exit 1 }\nexit 0\n`,
     );
