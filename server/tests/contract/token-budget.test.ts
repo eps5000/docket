@@ -135,9 +135,9 @@ export const BEFORE_TEXT = 12_990;
  * token under that main, so the list stays shorter than before (SC-006 of DKT-306) and
  * 9 tokens are left for the rest of the epic. */
 /** DKT-570 (docs/decisions/DKT-570.md): the place `all` (every project) in the decision scope of
- * publish_decision and list_decisions, measured against main d86b00fc: structured 17,148 →
- * 17,151 (+3, the 3 tokens DKT-647 kept for it), text-only 12,732 → 12,735 (+3). No cap rises;
- * the epic's sum so far stays under the catalog before it (SC-006 of DKT-306). */
+ * publish_decision and list_decisions, measured against main 14a6164d: structured 17,170 →
+ * 17,173 (+3, the 3 tokens DKT-647 kept for it), text-only 12,755 → 12,758 (+3). No cap rises.
+ * DKT-306's changes so far: -10 (DKT-647) + 3 = -7, so the list is shorter than before (SC-006). */
 const STRUCTURED_BUDGET = 17_180;
 const TEXT_BUDGET = 12_765;
 const ASK_OWNER_STRUCTURED_MAX = 529;
