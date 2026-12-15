@@ -1822,6 +1822,8 @@ export const shared_parts = sqliteTable(
       .references(() => projects.key, { onDelete: 'cascade' }),
     key: text('key').notNull(),
     kind: text('kind', { enum: SHARED_PART_KINDS }).notNull(),
+    /** A retired exact-file alias points to the active registry key. */
+    canonical_key: text('canonical_key'),
     paths: text('paths', { mode: 'json' })
       .notNull()
       .default(sql`'[]'`),
@@ -3054,6 +3056,8 @@ export const dispatches = sqliteTable(
     failed_machine_id: text('failed_machine_id'),
     /** DKT-687: when the owner stopped this worker; cleared by a later message's wake. */
     stopped_by_owner_at: text('stopped_by_owner_at'),
+    /** DKT-730: when Docket released the open lead after its runner's own end; read as a loss. */
+    lead_released_at: text('lead_released_at'),
     version: version(),
     updated_at: text('updated_at').notNull(),
   },

@@ -10,6 +10,7 @@ import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { runDispatcherPass } from '../../src/domain/dispatcher.js';
+import { workerLossSql } from '../../src/domain/dispatches.js';
 import { mcpClientScript } from '../../src/domain/mcp-client-script.js';
 import { expectOk, startHarness } from '../contract/harness.js';
 import { OWNER_ACTOR } from '../../src/domain/write.js';
@@ -552,6 +553,18 @@ function expectClosed(w: World) {
   expect(w.boxes()).toEqual([]);
   expect(w.record().closed).toBe(true);
   expect(w.saved()).toEqual([]);
+}
+/**
+ * DKT-730: the runner's own end is the one kept, and the planner reads it as a loss, so the next
+ * start takes over its branch (placed once the box slot is free; dkt413-supervision places one).
+ */
+function expectOwnEnd(w: World, outcome: string, reason: RegExp) {
+  expect(w.row()).toMatchObject({ state: 'ended', outcome });
+  expect(w.row().end_reason).toMatch(reason);
+  expect(w.get("SELECT count(*) AS n FROM dispatches WHERE state='lost'")!.n).toBe(0);
+  const loss = `SELECT ${workerLossSql('d', 'r')} AS loss FROM dispatches d JOIN runs r ON r.id = d.run_id WHERE d.id = ?`;
+  expect(w.get(loss, w.dispatch)).toEqual({ loss: 1 });
+  expect(w.agents).toHaveLength(1);
 }
 
 describe('a worker on a cloud box', () => {
@@ -1249,7 +1262,7 @@ describe('the worker at work (G43)', () => {
     const w = await begun();
     w.link('ended', 'an-older-launch');
     w.link('heard');
-    await w.pass(1);
+    await w.pass(1, LIVE);
     expect(w.row().state).toBe('working');
     expect(w.did()).not.toContain('finish');
     w.server.clock.advance(10_000);
@@ -1261,7 +1274,7 @@ describe('the worker at work (G43)', () => {
     // Once its link is lost, nothing of that launch counts any more (G15).
     w.link('ended');
     await w.settle();
-    await w.pass(8);
+    await w.pass(8, LIVE);
     expect(w.row().state).toBe('working');
     expect([w.agents.length, w.count('create'), w.twice()]).toEqual([2, 1, 0]);
   });
@@ -1272,7 +1285,7 @@ describe('the worker at work (G43)', () => {
     await w.beat();
     // The launch had its answer first, so its run is known and its box is finished.
     expect(w.record().runBound).toBe(true);
-    await w.pass(8);
+    await w.pass(8, LIVE);
     expect(w.row().state).toBe('working');
     expect([w.agents.length, w.twice()]).toEqual([2, 0]);
   });
@@ -1280,10 +1293,18 @@ describe('the worker at work (G43)', () => {
   it('ends when its agent ends by itself', async () => {
     const w = await begun();
     w.link('ended');
-    await w.pass(8);
+    await w.pass(8, LIVE);
     expect(w.row()).toMatchObject({ outcome: 'failed', box_state: 'deleted' });
-    expect(w.row().end_reason).toMatch(/^Agent ended$/);
-    expect(w.agents).toHaveLength(1);
+    expectOwnEnd(w, 'failed', /^Agent ended$/);
+  });
+
+  // DKT-730: its runner tries to prove it stopped for minutes; Docket waits for the runner's end.
+  it('ends when its agent ends by itself, also when its finish takes minutes', async () => {
+    const w = await begun();
+    w.plan.finish = [unclear, unclear];
+    w.link('ended');
+    await w.pass(10, LIVE);
+    expectOwnEnd(w, 'failed', /^Agent ended$/);
   });
 
   it('counts as alive for three minutes after its last contact, then as exited', async () => {
@@ -1348,7 +1369,7 @@ describe('a box never holds anybody else', () => {
     writeFileSync(join(w.recordFile, 'in-the-way'), '');
     await w.finishRun();
     insertItem(w.db, { id: 'RCP-3', status: 'ready' });
-    await w.pass(3);
+    await w.pass(3, LIVE);
     expect(w.did()).not.toContain('finish');
     expect(w.names()).not.toContain('end');
     expect(w.boxes()).toEqual([w.box]);
@@ -1364,7 +1385,7 @@ describe('a box never holds anybody else', () => {
     w.placing = false;
     rmSync(w.recordFile, { recursive: true });
     renameSync(aside, w.recordFile);
-    await w.pass(10);
+    await w.pass(10, LIVE);
     expect(w.row()).toMatchObject({ outcome: 'ended', box_state: 'deleted' });
     expectClosed(w);
     // On Windows each refused save is tried for two seconds, as with a virus scanner.
@@ -1656,13 +1677,12 @@ describe('a worker on a box after a runner restart or a lost link', () => {
     w.link('link_lost');
     await w.pass(14, live);
     expect(w.row().end_reason).toMatch(/Box cannot be safely continued/);
+    return w;
   };
   it('ends a silent box that is not proven stopped with its own reason', () => silent({}));
-  // DKT-730: while the runner still tries to stop the silent agent, supervision ends the worker
-  // as lost after 2 minutes, before the runner's own end. Turns green with DKT-730.
-  it.fails('ends it with its own reason also with Docket’s pass every minute (DKT-730)', () =>
-    silent(LIVE),
-  );
+  // DKT-730: the runner's end comes while the run is still open; Docket keeps it, never lost.
+  it('ends it with its own reason also with Docket’s pass every minute (DKT-730)', async () =>
+    expectOwnEnd(await silent(LIVE), 'failed', /^Box cannot be safely continued$/));
 
   it('repeats its own first heartbeat with the same key and body, then sends a fresh one (G8)', async () => {
     const w = await begun();
