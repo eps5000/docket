@@ -1,6 +1,7 @@
 /** DKT-413: one deterministic supervision pass over stored runner observations. */
 import type { Config } from '../config.js';
 import { settleBoxStart } from './provider-health.js';
+import { RUNNER_END_RELEASED } from './dispatches.js';
 import { claimedRunSql, endRequestedRun, restartRequestedRun } from './requested-workers.js';
 import { releaseLostWorkerLead } from './runs.js';
 import type { WriteContext } from './write.js';
@@ -118,16 +119,14 @@ export function superviseWorkers(
       (!worker.state_observed_at || worker.run_last_signal_at > worker.state_observed_at)
         ? worker.run_last_signal_at
         : worker.state_observed_at;
-    // DKT-725: after its run ended, a box's runner still stops its agent and keeps or deletes the
-    // box before it reports the end with its outcome.
-    const runOver =
-      !!worker.run_state && !['open', 'needs_input', 'parked'].includes(worker.run_state);
+    // DKT-725, DKT-730: until it reports the end, a box's runner settles a stopped agent itself (it
+    // starts it again or ends it: finish tries, then keep or delete), and so does a runner that
+    // said it is ending. Supervision waits for that end, within the bound of a box start.
+    const runnerSettles =
+      worker.end_outcome === null && (worker.machine_kind === 'box' || worker.state === 'ending');
     if (
       (worker.process_state === 'exited' || worker.process_state === 'unreachable') &&
-      age(w.now, terminalGraceAt) >=
-        ((worker.state === 'starting' || runOver) && worker.machine_kind === 'box'
-          ? START_GRACE_MS
-          : LOST_GRACE_MS)
+      age(w.now, terminalGraceAt) >= (runnerSettles ? START_GRACE_MS : LOST_GRACE_MS)
     ) {
       // Park deliberately closes a worker process without releasing its run.
       if (worker.state === 'parked' || worker.run_state === 'parked') continue;
@@ -168,25 +167,32 @@ export function superviseWorkers(
       const openRun = !!worker.run_state && ['open', 'needs_input'].includes(worker.run_state);
       // One that says it ended, or was interrupted, isn't lost, so it never starts again (DKT-686).
       const saidEnded = worker.end_outcome !== null && worker.end_outcome !== 'failed';
+      // DKT-730: an implementer's end that its runner reported stays the end, never lost. Its
+      // open lead is released, and the next start takes over its branch (`workerLossSql`).
+      const runnerEnd =
+        !requested && worker.end_outcome !== null ? (worker.end_reason ?? evidence) : null;
       let release = requested ? !saidEnded && (openRun || !worker.run_state) : !worker.run_id;
       if (worker.run_id && !requested) {
         const item = w.db.sqlite
           .prepare('SELECT id,project_key,status FROM items WHERE id = ?')
           .get(worker.item_id) as { id: string; project_key: string; status: string } | undefined;
         release =
-          !!item && openRun && releaseLostWorkerLead(w, item, worker.run_id, evidence, config);
+          !!item &&
+          openRun &&
+          releaseLostWorkerLead(w, item, worker.run_id, runnerEnd ?? evidence, config);
       }
-      const state = release ? 'lost' : 'ended';
+      const state = release && runnerEnd === null ? 'lost' : 'ended';
+      const ended = runnerEnd ?? evidence;
       w.update('dispatches', worker.id, {
         state,
-        reason: evidence,
-        end_reason: evidence,
+        reason: runnerEnd !== null && release && worker.run_id ? RUNNER_END_RELEASED : ended,
+        end_reason: ended,
         ended_at: w.now,
         lease_until: w.now,
       });
       w.event({
         type: 'worker.updated',
-        summary: `Worker ${state} on ${worker.item_id}: ${evidence}`,
+        summary: `Worker ${state} on ${worker.item_id}: ${ended}`,
         item_id: worker.item_id,
         project_key: worker.project_key,
         objects: [{ kind: 'dispatch', id: worker.id }],
@@ -197,7 +203,7 @@ export function superviseWorkers(
         const again = release ? restartRequestedRun(w, config, worker) : null;
         endRequestedRun(w, worker, evidence, { restartedRunId: again });
       }
-      if (release) lost.push(worker.id);
+      if (state === 'lost') lost.push(worker.id);
       continue;
     }
     if (worker.state !== 'working' && worker.state !== 'stalled') continue;
