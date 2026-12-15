@@ -9,8 +9,9 @@ test('Retry and Undo stay readable and keyboard accessible in epic chat', async 
   ownerPage: page,
 }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
-  const capture = async (name: string) => {
+  const capture = async (name: string, theme: 'light' | 'dark') => {
     if (!pictures) return;
+    await setTheme(page, theme);
     mkdirSync(pictures, { recursive: true });
     await page.screenshot({ path: `${pictures}/${name}` });
   };
@@ -162,7 +163,7 @@ test('Retry and Undo stay readable and keyboard accessible in epic chat', async 
       epic.getByText('Interrupted. The agent process ended during the turn.'),
     ).toHaveCount(1);
     await expectAxeClean(page, `interrupted epic chat ${theme}`);
-    await capture(`interrupted-retry-${theme}.png`);
+    await capture(`interrupted-retry-${theme}.png`, theme);
   }
   const retry = epic.getByRole('button', { name: 'Retry' });
   await retry.focus();
@@ -176,7 +177,7 @@ test('Retry and Undo stay readable and keyboard accessible in epic chat', async 
     await setTheme(page, theme);
     await expect(epic.getByRole('button', { name: 'Undo' })).toBeVisible();
     await expectAxeClean(page, `queued epic chat ${theme}`);
-    await capture(`waiting-undo-${theme}.png`);
+    await capture(`waiting-undo-${theme}.png`, theme);
   }
   await epic.getByRole('button', { name: 'Undo' }).click();
   await expect.poll(() => undos).toBe(1);
@@ -187,7 +188,7 @@ test('Retry and Undo stay readable and keyboard accessible in epic chat', async 
   for (const theme of ['light', 'dark'] as const) {
     await setTheme(page, theme);
     await expectAxeClean(page, `undone epic chat ${theme}`);
-    await capture(`after-undo-${theme}.png`);
+    await capture(`after-undo-${theme}.png`, theme);
   }
 });
 
@@ -195,8 +196,9 @@ test('Advisor offers the same Retry and Undo actions in both themes', async ({
   ownerPage: page,
 }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
-  const capture = async (name: string) => {
+  const capture = async (name: string, theme: 'light' | 'dark') => {
     if (!pictures) return;
+    await setTheme(page, theme);
     mkdirSync(pictures, { recursive: true });
     await page.screenshot({ path: `${pictures}/${name}` });
   };
@@ -323,7 +325,7 @@ test('Advisor offers the same Retry and Undo actions in both themes', async ({
     await setTheme(page, theme);
     await expect(advisor.getByRole('button', { name: 'Retry' })).toBeVisible();
     await expectAxeClean(page, `interrupted Advisor ${theme}`);
-    await capture(`advisor-interrupted-retry-${theme}.png`);
+    await capture(`advisor-interrupted-retry-${theme}.png`, theme);
   }
   await advisor.getByRole('button', { name: 'Retry' }).click();
   await expect.poll(() => retries).toBe(1);
@@ -335,7 +337,7 @@ test('Advisor offers the same Retry and Undo actions in both themes', async ({
     await setTheme(page, theme);
     await expect(advisor.getByRole('button', { name: 'Undo' })).toBeVisible();
     await expectAxeClean(page, `queued Advisor ${theme}`);
-    await capture(`advisor-waiting-undo-${theme}.png`);
+    await capture(`advisor-waiting-undo-${theme}.png`, theme);
   }
   const undo = advisor.getByRole('button', { name: 'Undo' });
   await undo.focus();
@@ -348,6 +350,6 @@ test('Advisor offers the same Retry and Undo actions in both themes', async ({
   for (const theme of ['light', 'dark'] as const) {
     await setTheme(page, theme);
     await expectAxeClean(page, `undone Advisor ${theme}`);
-    await capture(`advisor-after-undo-${theme}.png`);
+    await capture(`advisor-after-undo-${theme}.png`, theme);
   }
 });
