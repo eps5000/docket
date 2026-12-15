@@ -2,7 +2,8 @@
  * What one answer window shows (DKT-306): the open questions of an epic and
  * its tickets, needed now first, then those that can wait, each group in the
  * order asked. DKT-651 reads it; DKT-653 adds what a rule affects and replaces,
- * and DKT-656 what changed while the owner was reading.
+ * and when *Only this epic* is offered; DKT-656 what changed while the owner was
+ * reading.
  */
 import {
   WAITS_FOR_LATER,
@@ -15,6 +16,7 @@ import type { ReadContext, ServiceDeps } from '../contracts.js';
 import { requireItem } from '../model.js';
 import { planningDocumentLinks } from '../planning-document-links.js';
 import { isNoneAnswer, parseQuestionChoice, parseQuestionForm } from '../question-form.js';
+import { affectedEpics, replacedBy } from './affected.js';
 import { answerRefusal } from './answers.js';
 import { several } from './rules.js';
 import { factsOf, kindOf, stateOf, type StoredQuestion } from './state.js';
@@ -39,6 +41,9 @@ function entry(
   r: ReadContext,
   q: StoredQuestion & { item_title: string },
   documents: QuestionEntryItem['documents'],
+  /** The set is an epic's; false for a ticket without one. */
+  inEpic: boolean,
+  project: string,
 ): QuestionEntryItem {
   const sql = r.db.sqlite;
   const form = parseQuestionForm(q.form);
@@ -67,7 +72,13 @@ function entry(
     asked_at: q.created_at,
     asker_gone: !!asker && !WORKING_RUNS.includes(asker.state),
     reach: q.reach,
-    rule: isRuleReach(q.reach) ? { text: q.rule ?? '', affected: [], replaces: null } : null,
+    rule: isRuleReach(q.reach)
+      ? {
+          text: q.rule ?? '',
+          affected: affectedEpics(r, q.reach, project),
+          replaces: replacedBy(r, q.rule_replaces),
+        }
+      : null,
     waits_for:
       q.waits_for === null
         ? null
@@ -95,7 +106,8 @@ function entry(
     can: {
       answer: refusal === null,
       answer_refusal: refusal,
-      only_epic: false, // DKT-653
+      // A rule can be limited to its epic; a permission never sets a rule (DKT-647).
+      only_epic: refusal === null && kind === 'rule' && inEpic,
       recommendation:
         refusal === null && kind === 'plain' && !!form?.options.some((o) => o.recommended),
       later: false, // DKT-655
@@ -132,7 +144,7 @@ export function questionSet(
   );
   const questions = rows.map((q) => {
     const links = documents.get(q.id);
-    return entry(r, q, links && [...links]);
+    return entry(r, q, links && [...links], top.type === 'Epic', top.project_key);
   });
   const unsent = sql
     .prepare(
