@@ -80,7 +80,15 @@ async function world(
     pc?: boolean;
     /** Another runner holds the folder with the records. */
     locked?: boolean;
-    loop?: { boxTimes?: object; boxes?: undefined; agents?: object[]; boxHooks?: object };
+    loop?: {
+      boxTimes?: object;
+      boxes?: undefined;
+      agents?: object[];
+      boxHooks?: object;
+      sweep?: boolean;
+    };
+    /** DKT-527: a second box machine at another provider, with its own boxes. */
+    older?: boolean;
   } = {},
 ) {
   const h = await startHarness({
@@ -149,6 +157,21 @@ async function world(
       state,
     );
   machine('box', 'box', 0);
+  // DKT-527: the provider that a dispatch may have tried first, with a cloud of its own.
+  const olderCloud = join(tmp.dir, 'older');
+  if (options.older) {
+    mkdirSync(join(olderCloud, 'boxes'), { recursive: true });
+    const theirs = [process.execPath, fake[1]!, olderCloud];
+    const older: Record<string, unknown> = { provider: 'older', list: [...theirs, 'list'] };
+    for (const kind of ['create', 'reach', 'setup', 'stop', 'delete'])
+      older[kind] = [...theirs, kind, '{name}'];
+    run(
+      "INSERT INTO worker_machines (id,name,kind,config_json,slots,sort,state,hourly_price_usd,weekly_cap_usd) VALUES ('wm_older','Older','box',?,1,1,'ready',0.25,100)",
+      JSON.stringify({ ...older, ...place }),
+    );
+    // It comes first, so that a dispatch tries it before the other.
+    run("UPDATE worker_machines SET sort=2 WHERE id='wm_box'");
+  }
   // Docket adds This PC by itself when there is none.
   machine('pc', 'local', 9, options.pc ? 'ready' : 'not_working');
 
@@ -202,6 +225,7 @@ async function world(
   const plan: Record<string, unknown> = {};
   const prompts: string[] = [];
   const toolCalls: string[] = [];
+  const cancels: string[] = [];
   const agents: ReturnType<typeof makeAgent>[] = [];
   let worker: Client | undefined;
   function makeAgent(args: Args) {
@@ -211,6 +235,12 @@ async function world(
       alive: () => alive,
       args,
       idle: () => endTurn(),
+      /** ACP session/cancel: the turn ends at once. */
+      cancel() {
+        cancels.push(prompts.at(-1) ?? '');
+        endTurn();
+        return Promise.resolve();
+      },
       newSession: () => Promise.resolve({ sessionId: `acp_${agents.length}` }),
       prompt(input: { prompt: { text: string }[] }) {
         prompts.push(input.prompt[0]!.text);
@@ -241,6 +271,8 @@ async function world(
     let current: ReturnType<typeof makeAgent> | undefined;
     return {
       check: (args: Args) => step('check', args, () => ({ node: 'v22.12.0', git: 'git 2' })),
+      /** DKT-527: the read-only work check; it stops nothing and removes nothing. */
+      checkWork: (args: Args) => step('checkWork', args, () => ({ clean: true })),
       prepare: (args: Args) => step('prepare', args, () => `/work/${kind}`),
       markBox: (args: Args) => step('markBox', args, () => ({ result: 'done' })),
       openBridge: (args: Args) =>
@@ -331,6 +363,8 @@ async function world(
       clock: { now: () => server.clock.now().getTime() },
       log: (line: string) => logs.push(line),
       boxes: true,
+      // DKT-527: the sweep lists every provider; the tests of the sweep switch it on.
+      sweep: false,
       ...options.loop,
       boxTimes: { pause: 20, ...options.loop?.boxTimes },
     });
@@ -359,6 +393,20 @@ async function world(
 
   const w = {
     ...{ h, db, server, run, get, machine, sent, edit, steps, plan, prompts, toolCalls, agents },
+    cancels,
+    addOlderBox: () => writeFileSync(join(olderCloud, 'boxes', w.box), ''),
+    olderBoxes: () => readdirSync(join(olderCloud, 'boxes')),
+    setOlder: (value: object) =>
+      writeFileSync(join(olderCloud, 'plan.json'), JSON.stringify(value)),
+    olderCalls: () => {
+      try {
+        return readFileSync(join(olderCloud, 'calls'), 'utf8').trim().split('\n').filter(Boolean);
+      } catch {
+        return [];
+      }
+    },
+    /** A box that turns up with a Docket name. */
+    addNamed: (name: string) => writeFileSync(join(cloud, 'boxes', name), ''),
     logs,
     dispatch,
     box: `docket-${dispatch.replace(/_/g, '--').replace(/[A-Z]/g, (one) => `-${one.toLowerCase()}`)}`,
@@ -1790,5 +1838,261 @@ describe('the owner and Docket, for a worker on a box', () => {
     await w.pass(31, LIVE);
     const later = w.sent.filter((one) => one.name === 'wait').at(-1)!.headers;
     expect(later.get('x-docket-runner-skip')).toBeNull();
+  });
+});
+
+/** DKT-527: the sweep is on, as it is in use. */
+const swept = { loop: { sweep: true } };
+const checks = (w: World) => w.did().filter((one) => one === 'checkWork').length;
+const heartbeats = (w: World) => w.sent.filter((one) => one.name === 'heartbeat').length;
+/** The worker finished, its box is deleted and its record closed: what comes now is the sweep's. */
+async function over(w: World) {
+  await w.finishRun();
+  await w.pass(8);
+  expectClosed(w);
+}
+
+describe('the sweep (DKT-527)', () => {
+  it('deletes a late box of an ended dispatch after one check of its work, and says so once a listing lacks it', async () => {
+    const w = await begun(swept);
+    await over(w);
+    w.addBox();
+    await w.pass(10);
+    expect(w.boxes()).toEqual([]);
+    expect(checks(w)).toBe(1);
+    expect(w.of('deleted')).toHaveLength(1);
+    expect(w.of('deleted')[0]!.body).toMatchObject({ box_name: w.box, provider: 'namespace' });
+    expect(w.of('deleted')[0]!.headers.get('x-docket-dispatch-lease')).toBeNull();
+  });
+
+  it.each([
+    ['not on origin', { clean: false, reason: 'not_on_origin' }, 'work_not_on_origin'],
+    ["can't be read", new Error('The box gave no readable answer'), 'work_unreadable'],
+  ])(
+    'keeps a late box whose work is %s, tells once, and opens no SSH to it again',
+    async (_, answer, finding) => {
+      const w = await begun(swept);
+      await over(w);
+      w.plan.checkWork = [answer];
+      w.addBox();
+      await w.pass(40);
+      expect(w.boxes()).toEqual([w.box]);
+      expect(checks(w)).toBe(1);
+      expect(w.count('delete')).toBe(1); // the decision core's, at the end of the run
+      expect(w.of('findings').map((one) => one.body.finding)).toEqual([finding]);
+      expect(w.get('SELECT box_finding FROM dispatches WHERE id=?', w.dispatch)).toEqual({
+        box_finding: finding,
+      });
+      await w.restart();
+      await w.pass(20);
+      expect([checks(w), w.of('findings').length, w.boxes()]).toEqual([1, 1, [w.box]]);
+    },
+  );
+
+  it('after a restart, before any claim, checks and deletes a box of an ended dispatch whose record is gone', async () => {
+    const w = await begun(swept);
+    await over(w);
+    w.addBox();
+    const before = w.sent.length;
+    await w.restart(() => rmSync(w.recordFile));
+    await w.settle();
+    const since = w.sent.slice(before).map((one) => one.name);
+    expect(since).toEqual(expect.arrayContaining(['machines', 'lookup', 'deleted']));
+    expect(since).not.toContain('claim');
+    expect([w.boxes(), checks(w)]).toEqual([[], 1]);
+  });
+
+  it('shows a box that Docket did not start in its log once, and never touches it nor a box with an open record', async () => {
+    const w = await begun(swept);
+    const stranger = 'docket-dp--stranger1';
+    w.addNamed(stranger);
+    w.addNamed('somebody-else');
+    await w.pass(25);
+    await w.restart();
+    await w.pass(15);
+    expect(w.boxes()).toEqual(expect.arrayContaining([stranger, 'somebody-else', w.box]));
+    const told = w.logs.filter((one) => one.includes(stranger));
+    expect(told).toEqual([expect.stringContaining('Not started by Docket')]);
+    expect(w.cloud().filter((one) => one.includes(stranger) || one.includes('somebody'))).toEqual(
+      [],
+    );
+    expect(checks(w)).toBe(0);
+    const asked = w.sent.filter((one) => one.name === 'lookup').flatMap((one) => one.body.names);
+    expect(asked).not.toContain('somebody-else');
+  });
+
+  it('never touches a box whose record is open, also after its dispatch ended', async () => {
+    const w = await begun(swept);
+    w.plan.finish = dirty(w);
+    await w.finishRun();
+    await w.pass(40);
+    expect(w.row().state).toBe('ended');
+    expect([w.boxes(), w.record().closed, checks(w), w.of('deleted')]).toEqual([
+      [w.box],
+      false,
+      0,
+      [],
+    ]);
+  });
+
+  it('deletes without a check a late box from a create given up on, once its dispatch ended', async () => {
+    const w = await world(swept);
+    w.setCloud({ create: { made: false, exit: 1, err: 'connection lost' } });
+    for (let i = 0; i < 80 && !w.of('requeue').length; i++) await w.pass(1);
+    w.setCloud({});
+    w.cancel();
+    await w.pass(2);
+    expect(w.record()).toMatchObject({ closed: true, givenUpCreates: [w.box] });
+    w.addBox();
+    await w.pass(10);
+    expect([w.boxes(), checks(w)]).toEqual([[], 0]);
+  });
+
+  it('deletes without a check a late box at an earlier provider, while the dispatch works at another and after it ended', async () => {
+    const w = await world({ ...swept, older: true });
+    w.setOlder({ create: { made: false, exit: 1, err: 'connection lost' } });
+    for (let i = 0; i < 80 && !w.of('requeue').length; i++) await w.pass(1);
+    w.run("UPDATE worker_machines SET state='not_working' WHERE id='wm_older'");
+    w.setOlder({});
+    w.placing = true;
+    await w.pass(2);
+    w.placing = false;
+    expect(w.row().state).toBe('working');
+    expect(w.boxes()).toEqual([w.box]);
+    w.addOlderBox();
+    await w.pass(10);
+    expect([w.olderBoxes(), w.boxes(), checks(w)]).toEqual([[], [w.box], 0]);
+    await over(w);
+    w.addOlderBox();
+    await w.pass(10);
+    expect([w.olderBoxes(), checks(w)]).toEqual([[], 0]);
+    expect(w.of('deleted').map((one) => one.body.provider)).toContain('older');
+  });
+
+  it('reads a failed or partial listing as unclear: nothing is deleted until a whole one', async () => {
+    const w = await begun(swept);
+    await over(w);
+    w.addBox();
+    w.setCloud({ list: { exit: 1 } });
+    await w.pass(20);
+    w.setCloud({ list: { err: 'partial result, rate limit' } });
+    await w.pass(10);
+    expect([w.boxes(), checks(w)]).toEqual([[w.box], 0]);
+    expect(w.sent.filter((one) => one.name === 'lookup')).toEqual([]);
+    w.setCloud({});
+    await w.pass(10);
+    expect(w.boxes()).toEqual([]);
+  });
+
+  it('runs every 10 minutes', async () => {
+    const w = await begun(swept);
+    const lists = () => w.sent.filter((one) => one.name === 'machines').length;
+    const first = lists();
+    await w.pass(30);
+    expect(lists() - first).toBe(3);
+  });
+
+  it('tries a failed delete again with growing pauses, tells after an hour, and the finding goes once it is gone', async () => {
+    const w = await begun(swept);
+    await over(w);
+    w.addBox();
+    w.setCloud({ delete: { exit: 1, err: 'boom' } });
+    const deletes = w.count('delete');
+    await w.pass(50);
+    expect(w.of('findings')).toEqual([]);
+    expect(w.count('delete') - deletes).toBe(3);
+    await w.pass(20);
+    expect(w.of('findings').map((one) => one.body.finding)).toEqual(['delete_failed']);
+    expect(w.boxes()).toEqual([w.box]);
+    w.setCloud({});
+    await w.pass(60);
+    expect(w.boxes()).toEqual([]);
+    expect(w.get('SELECT box_finding FROM dispatches WHERE id=?', w.dispatch)).toEqual({
+      box_finding: null,
+    });
+  });
+});
+
+describe('the push turn (DKT-527)', () => {
+  const PUSH = /commit and push/i;
+  it('gives a parked worker with unpushed work one turn to push it, then checks once more and deletes the box', async () => {
+    const w = await begun();
+    w.plan.checkWork = [{ clean: false, reason: 'not_on_origin' }];
+    await w.parkRun();
+    await w.pass(2);
+    expect(w.prompts.at(-1)).toMatch(PUSH);
+    const beats = heartbeats(w);
+    await w.pass(3);
+    expect(heartbeats(w) - beats).toBeGreaterThanOrEqual(3);
+    expect(w.did()).not.toContain('finish');
+    w.agents.at(-1)!.idle();
+    await w.pass(8);
+    expect(w.row()).toMatchObject({ state: 'parked', box_state: 'deleted' });
+    expect(w.did().filter((one) => /^(checkWork|finish)$/.test(one))).toEqual([
+      'checkWork',
+      'finish',
+    ]);
+    expect(w.prompts.filter((one) => PUSH.test(one))).toHaveLength(1);
+  });
+
+  it('lasts at most 10 minutes', async () => {
+    const w = await begun();
+    w.plan.checkWork = [{ clean: false, reason: 'uncommitted' }];
+    await w.parkRun();
+    await w.pass(9);
+    expect(w.cancels).toEqual([]);
+    await w.pass(10);
+    expect(w.cancels).toEqual([expect.stringMatching(PUSH)]);
+    expect(w.row()).toMatchObject({ state: 'parked', box_state: 'deleted' });
+  });
+
+  it('ends at once when the owner stops the worker during it', async () => {
+    const w = await begun();
+    w.plan.checkWork = [{ clean: false, reason: 'uncommitted' }];
+    await w.parkRun();
+    await w.pass(2);
+    w.ownerStops();
+    await w.pass(1);
+    expect(w.cancels).toHaveLength(1);
+    await w.pass(8);
+    expect(w.row()).toMatchObject({ state: 'parked', box_state: 'deleted' });
+  });
+
+  it('ends at once when the ticket is canceled during it', async () => {
+    const w = await begun();
+    w.plan.checkWork = [{ clean: false, reason: 'uncommitted' }];
+    await w.parkRun();
+    await w.pass(2);
+    w.cancel();
+    await w.pass(1);
+    expect(w.cancels).toHaveLength(1);
+    await w.pass(8);
+    expect(w.row()).toMatchObject({ state: 'ended', outcome: 'interrupted' });
+  });
+
+  it.each([
+    ['whose work is on origin', (w: World) => w.parkRun()],
+    [
+      'stopped by the owner',
+      async (w: World) => {
+        w.ownerStops();
+        await w.pass(1);
+      },
+    ],
+    [
+      'whose agent already ended',
+      async (w: World) => {
+        await w.agents.at(-1)!.close();
+        await w.parkRun();
+      },
+    ],
+  ])('is not given to a worker %s', async (_, park) => {
+    const w = await begun();
+    w.plan.checkWork = [{ clean: false, reason: 'uncommitted' }];
+    if (_ === 'whose work is on origin') w.plan.checkWork = [{ clean: true }];
+    await park(w);
+    await w.pass(8);
+    expect(w.prompts.filter((one) => PUSH.test(one))).toEqual([]);
+    expect(w.row().state).toMatch(/parked|ended/);
   });
 });

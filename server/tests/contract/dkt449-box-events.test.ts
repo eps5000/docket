@@ -536,3 +536,194 @@ describe('DKT-449 box host contract', () => {
     ).toMatchObject({ box_hours: 1, cost_usd: 0.24 });
   });
 });
+
+/** DKT-527: the routes of the sweep, and the Problem that Docket raises from its own record. */
+describe('DKT-527 the sweep host routes', () => {
+  const sql = () => server.runtime.db.sqlite;
+  const row = () =>
+    sql()
+      .prepare(
+        "SELECT box_state,box_hours,box_finding,box_finding_at,version FROM dispatches WHERE id = 'dp_box'",
+      )
+      .get() as Record<string, unknown>;
+  const openBoxes = () =>
+    sql()
+      .prepare("SELECT provider FROM worker_boxes WHERE dispatch_id='dp_box' AND ended_at IS NULL")
+      .all();
+  const deleted = (body: Record<string, unknown> = {}) =>
+    post('/agent/boxes/deleted', {
+      dispatch_id: 'dp_box',
+      box_name: 'docket-dp--box',
+      provider: 'fake',
+      ...body,
+    });
+  /** A worker on a box that was made, whose run worked on a branch; then its dispatch ends. */
+  async function created({ ends = 'lost' as string | null } = {}) {
+    const lease = await claim();
+    const at = server.clock.now().toISOString();
+    sql()
+      .prepare(
+        "INSERT INTO runs (id,item_id,client,label,is_lead,state,workspace,last_signal_at,last_signal_kind,created_at,updated_at) VALUES ('run_box','RCP-1','codex','implementer',1,'failed',?,?,'session',?,?)",
+      )
+      .run(JSON.stringify({ path: '/work/rcp-1', branch: 'eps5000/rcp-1-box' }), at, at, at);
+    sql().prepare("UPDATE dispatches SET run_id='run_box' WHERE id='dp_box'").run();
+    const made = await post('/agent/boxes/events', {
+      dispatch_id: 'dp_box',
+      lease_token: lease,
+      box_name: 'docket-dp--box',
+      provider: 'fake',
+      event: 'created',
+    });
+    expect(made.status).toBe(200);
+    if (ends)
+      sql().prepare('UPDATE dispatches SET state=?, ended_at=? WHERE id=?').run(ends, at, 'dp_box');
+    return lease;
+  }
+  const boxProblems = async () => {
+    const body = (await (await server.request('/api/needs-you?scope=RCP')).json()) as {
+      problems?: { id: string; reason: string; explanation?: { what: string } }[];
+      agent_problems?: { id: string; reason: string; explanation?: { what: string } }[];
+    };
+    return [...(body.problems ?? []), ...(body.agent_problems ?? [])].filter((p) =>
+      p.id.startsWith('dispatch_resources:box:'),
+    );
+  };
+  const later = (minutes: number) => {
+    server.clock.current = new Date(server.clock.now().getTime() + minutes * 60_000);
+  };
+
+  it('gives the runner its box machines without a claim', async () => {
+    const response = await server.request('/agent/boxes/machines', {
+      headers: { 'x-docket-host-capability': capability },
+    });
+    expect(response.status).toBe(200);
+    const { machines } = (await response.json()) as {
+      machines: { id: string; provider: string; config: { list: string[] } }[];
+    };
+    expect(machines).toEqual([
+      expect.objectContaining({ id: 'wm_box', provider: 'fake', config: expect.anything() }),
+    ]);
+    expect(machines[0]!.config.list).toEqual(['fake']);
+    expect((await server.request('/agent/boxes/machines')).status).toBe(403);
+  });
+
+  it('tells for each listed name whether Docket has its dispatch, whether it ended, and its providers', async () => {
+    await created();
+    const look = await post('/agent/boxes/lookup', {
+      runner_id: 'runner',
+      names: ['docket-dp--box', 'docket-dp--nobody', 'docket-dp--box'],
+    });
+    expect(look.status).toBe(200);
+    expect((look.body as { boxes: unknown[] }).boxes).toEqual([
+      { name: 'docket-dp--box', known: true, ended: true, mine: true, providers: ['fake'] },
+      { name: 'docket-dp--nobody', known: false, ended: false, mine: false, providers: [] },
+    ]);
+    sql().prepare("UPDATE dispatches SET state='working', ended_at=NULL WHERE id='dp_box'").run();
+    const running = await post('/agent/boxes/lookup', {
+      runner_id: 'another',
+      names: ['docket-dp--box'],
+    });
+    expect((running.body as { boxes: unknown[] }).boxes).toEqual([
+      { name: 'docket-dp--box', known: true, ended: false, mine: false, providers: ['fake'] },
+    ]);
+    expect((await post('/agent/boxes/lookup', { runner_id: 'r', names: ['x'] })).status).toBe(400);
+  });
+
+  it('accepts "prepared" once a box is made, and it changes no box state', async () => {
+    const lease = await created({ ends: null });
+    const prepared = await post('/agent/boxes/events', {
+      dispatch_id: 'dp_box',
+      lease_token: lease,
+      box_name: 'docket-dp--box',
+      provider: 'fake',
+      event: 'prepared',
+    });
+    expect(prepared.status).toBe(200);
+    expect(row()).toMatchObject({ box_state: 'created' });
+  });
+
+  it('takes "deleted" without a lease only for a dispatch that ended or was lost, once', async () => {
+    await created({ ends: null });
+    expect((await deleted()).status).toBe(409);
+    expect(row()).toMatchObject({ box_state: 'created' });
+    sql().prepare("UPDATE dispatches SET state='ended' WHERE id='dp_box'").run();
+    later(30);
+    const done = await deleted();
+    expect(done.status).toBe(200);
+    expect(row()).toMatchObject({ box_state: 'deleted', box_hours: 0.5 });
+    expect(openBoxes()).toEqual([]);
+    const before = row().version;
+    expect((await deleted()).status).toBe(200);
+    expect(row().version).toBe(before);
+    const outsider = await server.request('/agent/boxes/deleted', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ idempotency_key: 'k-outsider', dispatch_id: 'dp_box' }),
+    });
+    expect(outsider.status).toBe(403);
+  });
+
+  it('compares "deleted" with the provider saved for the box, and an earlier one leaves the current box open', async () => {
+    await created();
+    const at = server.clock.now().toISOString();
+    sql()
+      .prepare(
+        "INSERT INTO worker_boxes (id,dispatch_id,generation,provider,machine_id,reserved_at,ended_at,hours,created_at,updated_at) VALUES ('wb_old','dp_box',0+?,'old','wm_box',?,?,0,?,?)",
+      )
+      .run(9, at, at, at, at);
+    expect((await deleted({ provider: 'old' })).status).toBe(200);
+    expect(row()).toMatchObject({ box_state: 'created' });
+    expect(openBoxes()).toEqual([{ provider: 'fake' }]);
+    // The owner changed the machine's provider meanwhile: the saved one still counts.
+    sql()
+      .prepare("UPDATE worker_machines SET config_json=? WHERE id='wm_box'")
+      .run(JSON.stringify({ provider: 'other', list: ['x'], create: ['x'], delete: ['x'] }));
+    expect((await deleted({ provider: 'other' })).status).toBe(200);
+    expect(row()).toMatchObject({ box_state: 'created' });
+    expect((await deleted()).status).toBe(200);
+    expect(row()).toMatchObject({ box_state: 'deleted' });
+  });
+
+  it('raises dispatch_resources once, an hour after the end, naming the branch, until "deleted"', async () => {
+    await created();
+    later(59);
+    expect(await boxProblems()).toEqual([]);
+    later(2);
+    const found = await boxProblems();
+    expect(found).toHaveLength(1);
+    expect(found[0]).toMatchObject({ id: 'dispatch_resources:box:dp_box' });
+    expect(found[0]!.explanation?.what).toContain('eps5000/rcp-1-box');
+    expect((await deleted()).status).toBe(200);
+    expect(await boxProblems()).toEqual([]);
+  });
+
+  it('raises it at once for a finding of the sweep, also after the box was reported deleted', async () => {
+    await created({ ends: null });
+    const finding = (name: string) =>
+      post('/agent/boxes/findings', {
+        dispatch_id: 'dp_box',
+        box_name: 'docket-dp--box',
+        provider: 'fake',
+        finding: name,
+      });
+    expect((await finding('work_not_on_origin')).status).toBe(409);
+    sql()
+      .prepare("UPDATE dispatches SET state='ended', ended_at=? WHERE id='dp_box'")
+      .run(server.clock.now().toISOString());
+    expect((await deleted()).status).toBe(200);
+    expect(await boxProblems()).toEqual([]);
+    // A late box turned up after its record closed, and its work is not on origin.
+    expect((await finding('work_not_on_origin')).status).toBe(200);
+    expect(row()).toMatchObject({ box_finding: 'work_not_on_origin' });
+    const found = await boxProblems();
+    expect(found.map((p) => p.id)).toEqual(['dispatch_resources:box:dp_box']);
+    expect(found[0]!.explanation?.what).toContain('eps5000/rcp-1-box');
+    expect((await finding('delete_failed')).status).toBe(200);
+    expect(await boxProblems()).toHaveLength(1);
+    expect((await finding('anything')).status).toBe(400);
+    // Once the sweep deleted it and a complete listing lacks it, the finding goes.
+    expect((await deleted()).status).toBe(200);
+    expect(row()).toMatchObject({ box_finding: null, box_finding_at: null });
+    expect(await boxProblems()).toEqual([]);
+  });
+});
