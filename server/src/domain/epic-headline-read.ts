@@ -1,4 +1,5 @@
-import type { EpicHeadline, EpicListHeadline } from '@docket/shared';
+import type { EpicHeadline, EpicListHeadline, EpicRollup, QuestionGroup } from '@docket/shared';
+import type { ItemRow } from './model.js';
 import { loadConfig } from '../config.js';
 import type { ReadContext } from './contracts.js';
 import { epicEdges } from './epic-edges.js';
@@ -12,6 +13,7 @@ import {
   type HeadlineReadOptions,
 } from './epic-headline-facts.js';
 import { buildEpicHeadlineRows } from './epic-headline-rows.js';
+import { entryWords } from './questions/entries.js';
 import { classifyEpic } from './epic-headline.js';
 import {
   epicWaitReason,
@@ -109,6 +111,55 @@ function recommendedReleaseAnswer(question: HeadlineFact['questions'][number]): 
   }
 }
 
+/**
+ * DKT-659: with several questions on, the roll-up as the epic's entry says it.
+ * Questions that can wait and what the owner discusses ask nothing. Several
+ * questions needed now, or some already answered, are one row on the epic
+ * that counts each one (`extra` more than the row itself), and opens the window.
+ */
+export function entryRollup(
+  rollup: EpicRollup,
+  entry: QuestionGroup | null,
+  epic: Pick<ItemRow, 'id' | 'title'>,
+): { rollup: EpicRollup; extra: number } {
+  const needed = entry?.needed ?? [];
+  const discussed = new Set(
+    entry?.discussion.filter((x) => x.kind === 'packet').map((x) => x.item_id) ?? [],
+  );
+  const rows = rollup.rows.filter(
+    (row) =>
+      (row.kind !== 'question' ||
+        needed.some((q) => q.item_id === row.item_id && q.text === row.text)) &&
+      (row.kind !== 'packet' || !discussed.has(row.item_id)),
+  );
+  if (!entry || !(needed.length > 1 || (needed.length === 1 && entry.unsent > 0)))
+    return { rollup: { ...rollup, rows }, extra: 0 };
+  const words = entryWords(entry);
+  return {
+    rollup: {
+      ...rollup,
+      rows: [
+        {
+          kind: 'question',
+          item_id: epic.id,
+          item_title: epic.title,
+          text: words.text,
+          action_label: words.action,
+          action_href: `/items/${encodeURIComponent(epic.id)}`,
+        },
+        ...rows.filter((row) => row.kind !== 'question'),
+      ],
+    },
+    extra: needed.length - 1,
+  };
+}
+
+function withEntry(fact: HeadlineFact): { fact: HeadlineFact; extra: number } {
+  if (fact.entry === undefined) return { fact, extra: 0 };
+  const { rollup, extra } = entryRollup(fact.rollup, fact.entry, fact.item);
+  return { fact: { ...fact, rollup }, extra };
+}
+
 function localHeadline(
   fact: HeadlineFact,
   waitingCount: number,
@@ -118,7 +169,11 @@ function localHeadline(
   firstOwnerBlocks = false,
 ): EpicHeadline {
   const { item, workflowState: state, rollup } = fact;
-  const questions = fact.questions.filter((q) => !q.answered_at);
+  // DKT-659: with several questions on, only those needed now ask the owner.
+  const needed = new Set(fact.entry?.needed.map((q) => q.id) ?? []);
+  const questions = fact.questions.filter(
+    (q) => !q.answered_at && (fact.entry === undefined || needed.has(q.id)),
+  );
   const question = questions.find((q) => q.item_id === item.id);
   const ticketQuestions = questions.filter((q) => q.item_id !== item.id);
   const packet = fact.packetByItem?.get(item.id) ?? [...(fact.packetByItem?.values() ?? [])][0];
@@ -599,7 +654,7 @@ export function epicHeadlines(
         values: chainValues(facts.get(id)!, { target: id }),
       });
     resolving.add(id);
-    const fact = facts.get(id)!;
+    const { fact, extra } = withEntry(facts.get(id)!);
     const upstream = blockers.get(id) ?? [];
     const loose = [...new Set(looseBlockers.get(id) ?? [])].sort();
     const waitingEpics = dependents.get(id) ?? [];
@@ -617,7 +672,7 @@ export function epicHeadlines(
       fact,
       waitingEpics.length,
       upstream.length > 0 || loose.length > 0,
-      rows.owner_rows.length,
+      rows.owner_rows.length + extra,
       rows.owner_rows[0]?.action.href,
       rows.firstOwnerUrgency > 0,
     );

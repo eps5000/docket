@@ -201,6 +201,35 @@
   color: var(--ink-2);
   margin-top: 1px;
 }
+/* DKT-659: one entry for all questions of an epic (UI_SPEC §6.1, §6.3). */
+.tl .att.q-entry {
+  align-items: start;
+}
+.tl .q-entry-head {
+  margin: 4px 0 2px;
+}
+.tl .q-entry-list {
+  margin: 2px 0 4px;
+  padding-left: 18px;
+  list-style: disc;
+}
+.tl .q-entry-list li {
+  margin: 2px 0;
+}
+.tl .q-entry-list .chip {
+  margin-left: 6px;
+}
+.tl .q-entry-acts {
+  gap: 8px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+.tl .q-apart {
+  align-items: flex-start;
+  gap: 12px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
 .tl .ico {
   width: 28px;
   height: 28px;

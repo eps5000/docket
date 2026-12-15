@@ -166,6 +166,11 @@ jobs:
         if: matrix.part == 2
         run: pnpm --filter @docket/server exec vitest run --config vitest.perf.config.ts -t 'owner views answer in under 1 s'
 
+      # DKT-659: Needs you with 20 question entries, several questions on against off.
+      - name: Needs you question entries performance
+        if: matrix.part == 2
+        run: pnpm --filter @docket/server exec vitest run --config vitest.perf.config.ts tests/perf/dkt659-needs-you.test.ts
+
   contract:
     name: API and MCP contract (shard ${{ matrix.shard }} of 2)
     needs: plan

@@ -432,6 +432,10 @@ describe('server integration headroom', () => {
       /name: Second route half\s+if: matrix\.part == 2[\s\S]*?DOCKET_ROUTE_PART: '2'[\s\S]*?vitest run tests\/integration\/routes\.test\.ts/,
     );
     assert.match(job, /name: Canonical owner-view performance\s+if: matrix\.part == 2/);
+    assert.match(
+      job,
+      /name: Needs you question entries performance\s+if: matrix\.part == 2\s+run: .*vitest\.perf\.config\.ts tests\/perf\/dkt659-needs-you\.test\.ts/,
+    );
     assert.match(routes, /ROUTE_IDS\.filter\(\(_, index\) => index % 2 === routePart - 1\)/);
   });
 });

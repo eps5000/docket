@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router';
-import type { ForYouRow } from '@docket/shared';
+import type { ForYouRow, QuestionGroup } from '@docket/shared';
 import { Button, Card, CardHeader, EmptyState, Icon } from '../../components/kit';
 import { paths } from '../../lib/paths';
 import { QuestionAnswer, RecommendedLine } from '../shared/QuestionAnswer';
@@ -8,8 +8,11 @@ import { PlanningDocumentLinks } from '../shared/PlanningDocumentLinks';
 import { HelpLink } from '../../help/HelpLink';
 import { apiClient } from '../../app/queryClient';
 import { useSteer } from '../shared/steer';
+import { QuestionEntryCard, isSeveral } from './QuestionEntry';
 
-const rowKey = (r: ForYouRow) => `${r.kind}:${r.item_id}`;
+/** Each question has its own row (DKT-659: an item can have several); a packet is one per item. */
+const rowKey = (r: ForYouRow) =>
+  r.kind === 'question' ? `question:${r.question_id}` : `${r.kind}:${r.item_id}`;
 const planningForm = (r: ForYouRow) =>
   r.kind === 'question' &&
   (r.form?.form?.kind === 'approve_planning_set' || r.form?.form?.kind === 'confirm_outcomes');
@@ -23,9 +26,19 @@ const olderQuestion = (r: ForYouRow) => r.kind === 'question' && (r.older ?? !r.
  * tint, clicking one opens the item, and rows that arrive while the page is
  * open get a 1 s highlight (UI_SPEC §7; none under reduced motion).
  */
-export function ForYouNow({ rows }: { rows: readonly ForYouRow[] }) {
-  // One open question or packet per item is the read contract. Keep a single
-  // visible action if a refresh briefly repeats a row.
+export function ForYouNow({
+  rows,
+  entries,
+}: {
+  rows: readonly ForYouRow[];
+  /**
+   * DKT-659 (several questions on): the questions of one entry are one block,
+   * where its first question is. Without, each question is a row, as before.
+   */
+  entries?: readonly QuestionGroup[];
+}) {
+  // One open packet per item, and each question once, is the read contract.
+  // Keep a single visible action if a refresh briefly repeats a row.
   const visibleRows = rows.filter(
     (row, index) => rows.findIndex((candidate) => rowKey(candidate) === rowKey(row)) === index,
   );
@@ -33,8 +46,9 @@ export function ForYouNow({ rows }: { rows: readonly ForYouRow[] }) {
     .filter((row) => !olderQuestion(row))
     .sort((a, b) => Number(planningForm(b)) - Number(planningForm(a)));
   const older = visibleRows.filter(olderQuestion);
+  const blocks = entryBlocks(current, entries);
   // Rows present on the first render are not new; later arrivals are (until the next change).
-  const keys = visibleRows.map(rowKey);
+  const keys = [...visibleRows.map(rowKey), ...blocks.flatMap((b) => (b.entry ? [b.key] : []))];
   const joined = keys.join('|');
   const [track, setTrack] = useState(() => ({
     joined,
@@ -59,9 +73,18 @@ export function ForYouNow({ rows }: { rows: readonly ForYouRow[] }) {
         <EmptyState text="Nothing to verify. Agents will hand off when work is built." />
       ) : current.length > 0 ? (
         <div data-testid="for-you-current">
-          {current.map((r) => (
-            <ForYouRowView key={rowKey(r)} row={r} fresh={fresh.has(rowKey(r))} />
-          ))}
+          {blocks.map((b) =>
+            b.entry ? (
+              <QuestionEntryCard
+                key={b.key}
+                group={b.entry}
+                rows={b.rows}
+                fresh={fresh.has(b.key)}
+              />
+            ) : (
+              <ForYouRowView key={b.key} row={b.rows[0]!} fresh={fresh.has(b.key)} />
+            ),
+          )}
         </div>
       ) : null}
       {older.length > 0 && (
@@ -74,6 +97,35 @@ export function ForYouNow({ rows }: { rows: readonly ForYouRow[] }) {
       )}
     </Card>
   );
+}
+
+type QuestionRow = Extract<ForYouRow, { kind: 'question' }>;
+type Block =
+  | { key: string; entry: QuestionGroup; rows: QuestionRow[] }
+  | { key: string; entry: null; rows: [ForYouRow] };
+
+/** The rows in order, with the questions of one entry of several in one block. */
+function entryBlocks(rows: readonly ForYouRow[], entries?: readonly QuestionGroup[]): Block[] {
+  const entryOf = new Map(
+    (entries ?? []).filter(isSeveral).flatMap((g) => g.needed.map((q) => [q.id, g] as const)),
+  );
+  const out: Block[] = [];
+  const byEntry = new Map<string, Extract<Block, { entry: QuestionGroup }>>();
+  for (const row of rows) {
+    const entry = row.kind === 'question' ? entryOf.get(row.question_id) : undefined;
+    if (!entry || row.kind !== 'question') {
+      out.push({ key: rowKey(row), entry: null, rows: [row] });
+      continue;
+    }
+    const prior = byEntry.get(entry.item_id);
+    if (prior) prior.rows.push(row);
+    else {
+      const block = { key: `entry:${entry.item_id}`, entry, rows: [row] };
+      byEntry.set(entry.item_id, block);
+      out.push(block);
+    }
+  }
+  return out;
 }
 
 function ForYouRowView({

@@ -221,6 +221,65 @@ describe('the notifier', () => {
     expect(shown).toHaveLength(2);
   });
 
+  // DKT-659: all questions of an epic are one entry in Needs you, so a burst of
+  // questions on the entry notifies once: a second question within 30 s on the
+  // same ticket, or on another ticket of the epic, adds to the entry the owner
+  // was just told about. After 30 s it notifies again.
+  it('a burst of questions on one entry of an epic notifies once', async () => {
+    writePref('on');
+    let now = 1_000_000;
+    const other = { ...questionRow, item_id: 'DOC-5', question_id: 'q_2', text: 'Which pages?' };
+    const third = { ...questionRow, question_id: 'q_3', text: 'Which units?' };
+    const line = (id: string, item: string) => ({
+      id,
+      item_id: item,
+      text: 'A question',
+      asked_by: 'codex',
+      asked_at: questionRow.asked_at,
+      kind: 'plain' as const,
+      reach: 'epic' as const,
+      needed_reason: null,
+    });
+    const n = new Notifier({
+      fetchNeedsYou: async () => ({
+        ...needsYou([questionRow, other, third]),
+        question_groups: [
+          {
+            item_id: 'DOC-1',
+            title: 'Docs',
+            project: 'DOC',
+            needed: [line('q_1', 'DOC-4'), line('q_2', 'DOC-5'), line('q_3', 'DOC-4')],
+            waiting: [],
+            discussion: [],
+            unsent: 0,
+          },
+        ],
+      }),
+      navigate: vi.fn(),
+      now: () => now,
+    });
+    n.start();
+    const asked = (seq: number, item: string, question: string) =>
+      ({
+        seq,
+        type: 'question.asked',
+        objects: [
+          { kind: 'item', id: item },
+          { kind: 'question', id: question },
+        ],
+        for_you: true,
+      }) as StreamChange;
+    await n.handle(asked(40, 'DOC-4', 'q_1'));
+    now += 1_000;
+    await n.handle(asked(41, 'DOC-4', 'q_3')); // the same ticket
+    await n.handle(asked(42, 'DOC-5', 'q_2')); // another ticket of the epic
+    expect(shown.map((x) => x.title)).toEqual(['codex asks on DOC-4']);
+    now += BURST_MS;
+    await n.handle(asked(43, 'DOC-5', 'q_2'));
+    expect(shown.map((x) => x.title)).toEqual(['codex asks on DOC-4', 'codex asks on DOC-5']);
+    expect(shown[1]!.body).toBe('Which pages?');
+  });
+
   it('skips an event already handled by the time it looked (answered, decided)', async () => {
     writePref('on');
     const { n } = notifier([]);

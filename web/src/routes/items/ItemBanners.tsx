@@ -12,6 +12,7 @@ import { PausedBanner } from '../shared/ProjectPause';
 import { ProblemBanners } from './ProblemBanners';
 import { blockerClaim } from './blockerClaim';
 import { QuestionSuccessor } from './QuestionSuccessor';
+import { EntryAnswer, SendTheseNow, entryWords, isSeveral } from '../needs-you/QuestionEntry';
 
 /** Packet ready: amber banner with *Open packet* (UI_SPEC §6.3), and "out of date" when a newer commit came in. */
 export function PacketBanner({
@@ -138,6 +139,57 @@ export function QuestionBanner({
             buttonLabel={`Answer ${agent} on ${itemId}`}
           />
         </div>
+        {/* An older answer that no agent has yet still needs its successor (DKT-659). */}
+        {status && status.question_id !== question.id && !status.read_by_agent_at && (
+          <QuestionSuccessor itemId={itemId} questionId={status.question_id} hasLead={hasLead} />
+        )}
+      </div>
+      <HelpLink anchor="item.question" />
+    </div>
+  );
+}
+
+/**
+ * The questions of this item's epic, as Needs you shows them (DKT-659; FR-032):
+ * how many are left, each one in full, *Send these now* and *Answer* or
+ * *Continue*, which open the same window.
+ */
+export function QuestionEntryBanner({
+  group,
+  itemId,
+}: {
+  group: NonNullable<NonNullable<ItemDetailResponse['questions']>['group']>;
+  itemId: string;
+}) {
+  const words = entryWords(group);
+  return (
+    <div className="banner q" data-banner="question-entry" data-count={group.needed.length}>
+      <Icon name="question" />
+      <div className="grow">
+        <b>{words.head}</b>
+        {words.answered && `, ${words.answered}`}
+        {group.item_id !== itemId && (
+          <>
+            {' '}
+            on{' '}
+            <Link to={paths.item(group.item_id)}>
+              {group.item_id} {group.title}
+            </Link>
+          </>
+        )}
+        <ul className="q-entry-list">
+          {group.needed.map((q) => (
+            <li key={q.id}>
+              {q.item_id !== group.item_id && <span className="mono muted">{q.item_id} </span>}
+              {q.text}
+            </li>
+          ))}
+        </ul>
+        {words.saved && <div className="src">{words.saved}</div>}
+        <div className="row q-banner-action">
+          {group.unsent > 0 && <SendTheseNow itemId={group.item_id} />}
+          <EntryAnswer group={group} row={null} />
+        </div>
       </div>
       <HelpLink anchor="item.question" />
     </div>
@@ -199,6 +251,7 @@ export function FromReviewBanner({
 export function ItemBanners({ data }: { data: ItemDetailResponse }) {
   const { scope } = useShell();
   const item = data.item;
+  const several = isSeveral(data.questions?.group);
   return (
     <>
       <PausedBanner project={item.project} />
@@ -207,7 +260,9 @@ export function ItemBanners({ data }: { data: ItemDetailResponse }) {
         <OutOfScopeBanner id={item.id} project={item.project} />
       )}
       {data.open_packet && <PacketBanner id={item.id} packet={data.open_packet} />}
-      {item.open_question && (
+      {several && <QuestionEntryBanner group={data.questions!.group!} itemId={item.id} />}
+      {/* With an entry of several, this item's own answer still shows how it is delivered. */}
+      {item.open_question && (!several || item.open_question.answer) && (
         <QuestionBanner
           itemId={item.id}
           question={item.open_question}
