@@ -79,10 +79,15 @@ export function runningChatTurn(
   if (!activeChatSessions.get(db)?.has(actor.session_id)) return null;
   const rows = db.sqlite
     .prepare(
-      `SELECT id, chat_id, trigger_json FROM chat_turns
+      `SELECT id, chat_id, trigger_json, retry_of FROM chat_turns
        WHERE mcp_session_id = ? AND state = 'running' AND lease_until > ? LIMIT 2`,
     )
-    .all(actor.session_id, now) as { id: string; chat_id: string; trigger_json: string }[];
+    .all(actor.session_id, now) as {
+    id: string;
+    chat_id: string;
+    trigger_json: string;
+    retry_of: string | null;
+  }[];
   // A bridge session accidentally registered to two turns cannot safely attribute either.
   if (rows.length !== 1) return null;
   const turn = rows[0]!;
@@ -91,9 +96,9 @@ export function runningChatTurn(
     if (trigger.type !== 'owner_message' || !trigger.message_id) return false;
     return !!db.sqlite
       .prepare(
-        "SELECT 1 FROM chat_messages WHERE id = ? AND chat_id = ? AND turn_id = ? AND author = 'owner'",
+        "SELECT 1 FROM chat_messages WHERE id = ? AND chat_id = ? AND turn_id IN (?, ?) AND author = 'owner'",
       )
-      .get(trigger.message_id, turn.chat_id, turn.id);
+      .get(trigger.message_id, turn.chat_id, turn.id, turn.retry_of);
   });
   return { id: turn.id, chat_id: turn.chat_id, message_id: message?.message_id ?? null };
 }
