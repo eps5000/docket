@@ -188,15 +188,16 @@ describe.each([
     });
   });
 
-  it('refuses replaces and agreed as not available', async () => {
+  // DKT-666 makes both work with several questions on (dkt306-replace-question.test.ts).
+  it(`refuses replaces and agreed ${several ? 'that name nothing of this item' : 'as not available'}`, async () => {
     await start(several);
     const { id } = await stored(SIBLING, { reach: 'ticket' });
     const message = await refused(TICKET, { reach: 'ticket', replaces: id }, 'replaces');
-    expect(message).toContain("isn't available");
-    expect(message).toContain('withdraw_decision');
+    expect(message).toContain(several ? `is on ${SIBLING}` : "isn't available");
+    if (!several) expect(message).toContain('withdraw_decision');
     expect(
       await refused(TICKET, { reach: 'ticket', agreed: ['Per serving it is.'] }, 'agreed'),
-    ).toContain("isn't available");
+    ).toContain(several ? 'Add replaces' : "isn't available");
   });
 
   describe('the old plain gap', () => {
@@ -357,12 +358,12 @@ describe('with several questions on', () => {
       );
     });
 
-    it('is refused when it changes on a question that is open already', async () => {
+    // DKT-666: asked again with its ticket, the open question waits for that ticket.
+    it('ties a question that is open already to the ticket named when it is asked again', async () => {
       await start(true);
       const { id } = await stored(TICKET, { reach: 'epic' });
-      const error = expectToolError(await ask(TICKET, waiting(SIBLING)), 'validation');
-      expect(error.details).toMatchObject({ question_id: id });
-      expect(row(id)).toMatchObject({ waits_for: null });
+      expect((await stored(TICKET, waiting(SIBLING))).id).toBe(id);
+      expect(row(id)).toMatchObject({ waits_for: SIBLING });
     });
   });
 
