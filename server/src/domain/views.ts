@@ -1213,6 +1213,21 @@ const STAMP: Intl.DateTimeFormatOptions = {
   minute: '2-digit',
 };
 
+/**
+ * DKT-711: requested workers lost for good: not asked for again on their ticket since, the
+ * ticket still open, and the `run.ended` of their run woke nobody (no `chat_wakes` row).
+ */
+export const LOST_REQUESTS_SQL = `SELECT d.item_id, d.role, d.run_id, coalesce(d.ended_at, d.created_at) AS ended_at
+  FROM dispatches d JOIN items i ON i.id = d.item_id
+  WHERE d.requested_by = 'producer' AND d.state = 'lost' AND d.run_id IS NOT NULL
+    AND i.status NOT IN ('done', 'canceled') AND i.archived_at IS NULL
+    AND NOT EXISTS (SELECT 1 FROM dispatches again WHERE again.item_id = d.item_id
+      AND again.role = d.role AND again.requested_by = 'producer' AND again.rowid > d.rowid)
+    AND NOT EXISTS (SELECT 1 FROM events e INDEXED BY events_item_type_seq
+      JOIN chat_wakes cw ON cw.event_cursor = e.seq
+      WHERE e.item_id = d.item_id AND e.type = 'run.ended'
+        AND json_extract(e.data, '$.run_id') = d.run_id)`;
+
 function problemsOf({
   s,
   allScope,
@@ -1445,6 +1460,38 @@ function problemsOf({
       reached_you: route.reached,
       observed_at: stop.since,
       explanation: explain.start_stopped({ item: id, what: stop.what, route }),
+    });
+  }
+
+  // DKT-711: a requested worker lost for good whose end woke nobody (a paused project, no chat).
+  for (const lost of sql.prepare(LOST_REQUESTS_SQL).all() as {
+    item_id: string;
+    role: string;
+    run_id: string;
+    ended_at: string;
+  }[]) {
+    const item = items.get(lost.item_id);
+    if (!item) continue;
+    const epic = item.type === 'Epic' ? item.id : item.epic_id;
+    const route = checkInRoute({
+      item: lost.item_id,
+      producer: epic ? producerPresence(s.db, epic, now) : null,
+      coordinator: projectCoordinators(s.db, item.project_key)[0] ?? null,
+      since: lost.ended_at,
+      now,
+      graceMs: config.producerGraceMs,
+    });
+    push({
+      ...base,
+      kind: 'requested_worker_lost',
+      id: `requested_worker_lost:${lost.run_id}`,
+      item_id: lost.item_id,
+      title: item.title,
+      run_id: lost.run_id,
+      reason: `${lost.item_id}'s ${lost.role} was lost for good, and nobody was told · next: ${route.name ?? 'you'}`,
+      reached_you: route.reached,
+      observed_at: lost.ended_at,
+      explanation: explain.requested_worker_lost({ item: lost.item_id, role: lost.role, route }),
     });
   }
 

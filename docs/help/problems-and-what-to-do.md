@@ -31,6 +31,7 @@ anchors:
   - problems.radar_conflict
   - problems.idle_ticket
   - problems.start_stopped
+  - problems.requested_worker_lost
   - problems.workflow_missing
   - problems.workflow_switch_unreadable
   - problems.workflow_transition_stale
@@ -115,6 +116,7 @@ Each choice reaches the agent as a note from you, and in its context. Each also 
 | Heading for a merge conflict (two items' branches) | An agent | Neither stops. Docket says which merges first, and the other rebases on it. Pairs that only conflict because a branch is out of date with main aren't listed: fixing that fixes them. |
 | In progress, but nobody is on it | You | A ticket has been In progress for 3 days with no agent, no run and no activity. **Decide…**: move it to Ready so any agent can pick it up, to Planning to reshape it, or to Inbox; cancel it; or clear its old branches and keep it In progress. Meanwhile the conflict radar ignores its branches, and conflicts it had clear with "the other ticket is idle". Any agent working on it again makes it live. |
 | Docket stopped starting it | Its producer, else your coordinator, else you | Docket starts Ready tickets by itself, but this one's starts failed three times, its worker was lost after two restarts, or the lost worker left no known branch. Fix the cause, then claim the ticket, start a takeover on its branch, or move it to Planning and back to Ready so Docket tries again. Left for 30 minutes, it is yours. |
+| A requested worker was lost | Its producer, else your coordinator, else you | A worker your producer asked for (a verifier, a reviewer) was lost, Docket won't ask for it again, and nobody was told: the project was paused, or no producer chat was there to wake. Ask for it again on the ticket, or carry on without it. |
 | No Workflow notes | You | The project has a ticket Ready or In progress but no Workflow notes, so owner-only defaults apply: only you move work to Ready, producers don't implement, and review items and Ready criteria stay. **Open Workflow notes** and save them, starting from Docket's default. Acknowledging it quiets Needs you until the notes are emptied again. |
 | A switch Docket can't read | You | A line in the notes' **Switches** block has a value Docket can't read, so that switch takes its strict default (Ready by you, solo mode off, epic run cap 4). Fix the line it names: Ready authority is owner, producer or planners; Solo mode is off or on; Epic run cap is a whole number from 1 to 20. |
 | The Transition section outlived its reconciliation | You | The project was onboarded as an existing project, so its notes carry a temporary **Transition** section saying its own documents win until the reconciliation is decided. That reconciliation ticket is Done, but the section is still there. **Open Workflow notes** and remove it, or approve the notes proposal the reconciliation filed; **Open the reconciliation** shows the ticket. Acknowledging it quiets Needs you until the notes change. |

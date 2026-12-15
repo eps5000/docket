@@ -243,6 +243,20 @@ export const explain = {
     };
   },
 
+  /** DKT-711: a requested worker lost for good, whose end woke nobody. */
+  requested_worker_lost(f: {
+    item: string;
+    role: string;
+    route: { who: 'agent' | 'owner'; who_text: string };
+  }): ProblemExplanation {
+    return {
+      what: `${f.item}'s ${f.role} was lost for good: Docket won't ask for it again, and nobody was told.`,
+      fix: `Ask for the ${f.role} again on ${f.item}, or carry on without it.`,
+      who: f.route.who,
+      who_text: f.route.who_text,
+    };
+  },
+
   cycle(f: { path: string; members: string[]; imported: boolean }): ProblemExplanation {
     return {
       what: `${listText(f.members)} wait on each other in a loop${f.imported ? ' (from the import)' : ''}: ${f.path}. None of them can start.`,

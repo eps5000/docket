@@ -50,6 +50,7 @@ export const PROBLEM_TITLES: Record<Problem['kind'], string> = {
   missed_pickup: 'Blocked: handoff not picked up',
   discussion_quiet: 'A discussion went quiet',
   start_stopped: 'Docket stopped starting it',
+  requested_worker_lost: 'A requested worker was lost',
   wait_missing_wake: 'Waiting without a clear wake',
   dispatch_custody: 'Dispatch needs a custody check',
   dispatch_resources: 'Completed dispatch has resources to reconcile',

@@ -118,6 +118,7 @@ export const PROBLEM_RESOLVERS = {
     'producer',
     'Fix the cause, then claim the ticket, or move it to Planning and back to Ready.',
   ],
+  requested_worker_lost: ['producer', 'Ask for the worker again, or carry on without it.'],
 } as const satisfies Record<
   Problem['kind'],
   readonly ['producer' | 'coordinator' | 'docket', string]
@@ -175,6 +176,7 @@ export const HANDLING_LIMIT_MS: Record<Problem['kind'], number> = {
   missed_pickup: 2 * HOUR,
   discussion_quiet: 24 * HOUR,
   start_stopped: 4 * HOUR,
+  requested_worker_lost: 4 * HOUR,
 };
 
 function overdue(since: string | null | undefined, now: string, limit: number): boolean {
