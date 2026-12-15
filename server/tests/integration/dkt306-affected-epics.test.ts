@@ -468,28 +468,27 @@ describe('the owner API refuses what it may not store, and writes nothing', () =
   });
 });
 
+/** The owner's Undo, as the browser sends it. */
+async function undoButton() {
+  const request = (path: string, init: RequestInit) =>
+    Promise.resolve(d.server.app.request(`${ORIGIN}${path}`, { method: 'POST', ...init }));
+  const cookies = parseSetCookies(
+    await request('/api/session/unlock', {
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ key: d.server.runtime.secrets.ownerKey() }),
+    }),
+  );
+  const csrf = cookies.docket_csrf!.value;
+  const headers = {
+    cookie: `docket_owner=${cookies.docket_owner!.value}; docket_csrf=${csrf}`,
+    'x-docket-csrf': csrf,
+    'content-type': 'application/json',
+  };
+  return (mutation: string) => request(`/api/mutations/${mutation}/undo`, { headers, body: '{}' });
+}
+
 describe('the answer to a rule supersedes the decision it replaces', () => {
   beforeEach(() => start());
-
-  /** The owner's Undo, as the browser sends it. */
-  async function undoButton() {
-    const request = (path: string, init: RequestInit) =>
-      Promise.resolve(d.server.app.request(`${ORIGIN}${path}`, { method: 'POST', ...init }));
-    const cookies = parseSetCookies(
-      await request('/api/session/unlock', {
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ key: d.server.runtime.secrets.ownerKey() }),
-      }),
-    );
-    const csrf = cookies.docket_csrf!.value;
-    const headers = {
-      cookie: `docket_owner=${cookies.docket_owner!.value}; docket_csrf=${csrf}`,
-      'x-docket-csrf': csrf,
-      'content-type': 'application/json',
-    };
-    return (mutation: string) =>
-      request(`/api/mutations/${mutation}/undo`, { headers, body: '{}' });
-  }
 
   it('in the same write, when the decision is still active at save time; the old one stays readable', () => {
     const old = publishOld();
@@ -570,5 +569,155 @@ describe('the answer to a rule supersedes the decision it replaces', () => {
     expect(
       d.rows('SELECT id FROM decision_records WHERE id = ? AND status = ?', made, 'active'),
     ).toEqual([]);
+  });
+});
+
+describe('a decision an answer supersedes stays in force for agents until that answer is given', () => {
+  beforeEach(() => start());
+
+  type Listed = { id: string; status: string; superseded_by_id: string | null };
+  /** What an agent reads: list_decisions, in scope of a ticket, and get_context. */
+  const agentReads = (reader: Actor, include_inactive = false) => {
+    const list = (more: object) =>
+      (
+        d.services.decisions.list(d.read(reader), {
+          project: 'RCP',
+          include_inactive,
+          limit: 50,
+          ...more,
+        } as Parameters<Services['decisions']['list']>[1]) as unknown as { items: Listed[] }
+      ).items;
+    const context = d.services.context.getContext(d.read(reader), {
+      id: 'RCP-17',
+      budget: 'large',
+    }) as unknown as { decisions: Listed[] };
+    return [list({}), list({ in_scope_of: 'RCP-17' }), list({ scope: { kind: 'project' } })].concat(
+      include_inactive ? [] : [context.decisions],
+    );
+  };
+  const shown = (reads: Listed[][], id: string) => reads.map((r) => r.find((x) => x.id === id));
+  /** A rule answer held back by a second open question of the epic (DKT-650). */
+  const heldAnswer = (old: string) => {
+    const id = askRule('project', { rule: { text: RULE, replaces: old } });
+    ask('Which unit for drinks?', { reach: 'epic' });
+    save(id, { option: 'Per serving' });
+    expect(row(id).answered_at).not.toBeNull();
+    return { id, made: row(id).decision_id! };
+  };
+
+  it('a held answer: agents see the old decision in force, then only the new one once it is given', () => {
+    const old = publishOld();
+    const { made } = heldAnswer(old);
+    // The owner sees it replaced at once.
+    expect(decision(old).status).toBe('superseded');
+    for (const reader of [lead, d.agent('codex')]) {
+      const reads = agentReads(reader);
+      for (const seen of shown(reads, old))
+        expect(seen).toMatchObject({ status: 'active', superseded_by_id: null });
+      expect(shown(reads, made)).toEqual(reads.map(() => undefined));
+      // Also with the inactive ones: nothing names the answer's decision yet.
+      const all = agentReads(reader, true);
+      expect(shown(all, old).map((x) => x?.status)).toEqual(all.map(() => 'active'));
+      expect(JSON.stringify(all)).not.toContain(made);
+    }
+    // Still held: reading the item gives the agent nothing yet.
+    agentReads(lead);
+    expect(shown(agentReads(lead), old)[0]).toMatchObject({ status: 'active' });
+
+    owner((w, s) => s.questions.sendNow(w, { item_id: 'RCP-17' }));
+    agentReads(lead); // get_context gives the answer to its agent
+    for (const reader of [lead, d.agent('codex')]) {
+      const reads = agentReads(reader);
+      expect(shown(reads, old)).toEqual(reads.map(() => undefined));
+      for (const seen of shown(reads, made)) expect(seen).toMatchObject({ status: 'active' });
+      for (const seen of shown(agentReads(reader, true), old))
+        expect(seen).toMatchObject({ status: 'superseded', superseded_by_id: made });
+    }
+  });
+
+  it('an agent may still name it in rule.replaces, and changing it says why it waits', () => {
+    // An agent's project decision the owner's answer replaces.
+    const old = (
+      d.write(d.agent('codex'), (w, s) =>
+        s.decisions.publish(w, {
+          project: 'RCP',
+          scope: { kind: 'project' },
+          title: 'Amounts per 100 g for now',
+          decision: 'Recipes show amounts per 100 g until the owner says.',
+        }),
+      ) as { id: string }
+    ).id;
+    const { made } = heldAnswer(old);
+    const next = ask('Which amount do drinks show?', {
+      reach: 'project',
+      rule: { text: 'Drinks show amounts per glass.', replaces: old },
+    });
+    expect(next).toMatch(/^q_/);
+    const err = d.fails(
+      d.agent('codex'),
+      (w, s) => s.decisions.withdraw(w, { decision_id: old, reason: 'Done with it.' }),
+      'conflict',
+    );
+    expect(err.message).toMatch(/the owner answered a question that replaces it/);
+    expect(JSON.stringify(err)).not.toContain(made);
+    expect(decision(old).status).toBe('superseded');
+  });
+
+  it('the owner withdrawing the answer before it is given puts the old one back for everyone; Undo too', async () => {
+    const old = publishOld();
+    const { id, made } = heldAnswer(old);
+    // The owner closes an answer only once its lead can no longer receive it.
+    d.write(lead, (w, s) =>
+      s.runs.release(w, { id: 'RCP-17', run_id: lead.run_id!, reason: 'Done here.' } as never),
+    );
+    const { mutation_id } = owner((w, s) =>
+      s.messages.withdraw(w, { question_id: id, reason: 'Not needed any more.' }),
+    );
+    expect(decision(made).status).toBe('withdrawn');
+    expect(decision(old).status).toBe('active');
+    for (const seen of shown(agentReads(d.agent('codex')), old))
+      expect(seen).toMatchObject({ status: 'active' });
+    const undo = await undoButton();
+    expect((await undo(mutation_id)).status).toBe(200);
+    expect(decision(made).status).toBe('active');
+    expect(decision(old).status).toBe('superseded');
+  });
+});
+
+describe('a rule for every project never replaces a project pause', () => {
+  beforeEach(() => start());
+
+  const pauseDoc = () =>
+    (
+      owner((w, s) => s.projects.pause(w, { key: 'DOC', reason: 'Docs wait for the new layout.' }))
+        .result as { paused: { decision_id: string } }
+    ).paused.decision_id;
+
+  it('is refused when asked: only a project rule can replace a pause', () => {
+    const paused = pauseDoc();
+    const err = d.fails(
+      lead,
+      (w, s) =>
+        s.messages.askOwner(w, {
+          id: 'RCP-17',
+          ...askForm('Which amount do recipes show?'),
+          run_id: lead.run_id,
+          reach: 'all',
+          rule: { text: RULE, replaces: paused },
+        } as In<'ask_owner'>),
+      'validation',
+    );
+    expect(err.message).toMatch(/only a rule for that project can replace a pause/);
+    expect(err.details).toMatchObject({ fields: { 'rule.replaces': expect.any(String) } });
+  });
+
+  it('a question stored that way shows no "It replaces" line, and saving leaves the pause', () => {
+    const paused = pauseDoc();
+    const id = askRule('all');
+    d.sql.prepare('UPDATE questions SET rule_replaces = ? WHERE id = ?').run(paused, id);
+    expect(entryOf(id).rule!.replaces).toBeNull();
+    save(id, { option: 'Per serving' });
+    expect(decision(row(id).decision_id!)).toMatchObject({ supersedes_id: null });
+    expect(decision(paused).status).toBe('active');
   });
 });
