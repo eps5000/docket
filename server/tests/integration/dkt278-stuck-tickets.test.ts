@@ -3,7 +3,7 @@
  * without a producer. The tickets are made stuck through the runner's and the agents' own
  * services and the dispatcher's pass; the answer is read from GET /api/needs-you.
  */
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { dispatchesService } from '../../src/domain/dispatches.js';
 import { readWorkers, runDispatcherPass } from '../../src/domain/dispatcher.js';
 import { producerWakeProblem } from '../../src/domain/needs-you-routing.js';
@@ -219,12 +219,23 @@ const CASES: [Setup, Reason, keyof typeof ACTS][] = [
   ['no epic', 'an unverified branch', 'takes it over'],
 ];
 
-beforeEach(() => {
-  s = createTestServer({ env: { DOCKET_HOST_RECEIPT_KEY: KEY } });
-});
-afterEach(async () => s.cleanup());
+/** The runtime's own timers, the dispatcher's among them (DKT-725): only the test's passes run. */
+const TIMERS = ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] as const;
+function testServer() {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: [...TIMERS] });
+    s = createTestServer({ env: { DOCKET_HOST_RECEIPT_KEY: KEY } });
+  });
+  afterEach(async () => {
+    // The runtime's timers, the dispatcher's 60-second pass among them, are held, never fired.
+    expect(vi.getTimerCount()).toBeGreaterThan(0);
+    await s.cleanup();
+    vi.useRealTimers();
+  });
+}
 
 describe('DKT-711 a Ready ticket that Docket won’t start any more', () => {
+  testServer();
   it.each(CASES)(
     'with %s, after %s, is one Problem that follows the time limits and clears when somebody %s',
     async (setup, reason, act) => {
@@ -291,6 +302,7 @@ const MACHINES = {
 } as const;
 
 describe('DKT-711 unsaved work of an ended or lost worker', () => {
+  testServer();
   it.each(
     (Object.keys(MACHINES) as (keyof typeof MACHINES)[]).flatMap((machine) =>
       (['ended', 'lost'] as const).map((how) => [machine, how] as const),
@@ -401,6 +413,7 @@ const LOST_CASES: [Setup, 'progress' | 'review', 'claims' | 'moves it to Ready']
 ];
 
 describe('DKT-711 a lost worker on a ticket that isn’t Ready', () => {
+  testServer();
   it.each(LOST_CASES)(
     'with %s, on a ticket in %s, is a failed run at once, also after the week ends, until somebody %s',
     async (setup, status, act) => {
@@ -453,11 +466,22 @@ describe('DKT-711 a lost worker on a ticket that isn’t Ready', () => {
 });
 
 /** DKT-686's requested worker: the runner says its agent is gone, and Docket waits its minutes. */
+const requestedPass = () => runDispatcherPass(h!.server.runtime.write, h!.server.runtime.config);
+/**
+ * DKT-725: DKT-686's harness runs on real timers, so the dispatcher's own pass may fire
+ * between any two steps. Each case runs as it is, and with a pass after every step.
+ */
+let fires = false;
+const step = () => {
+  if (fires) requestedPass();
+};
 async function loseRequested(id: string, lease: string) {
   h!.server.clock.advance(1_000);
   expect((await beat(id, lease, 'exited')).body.workers[0].accepted).toBe(true);
+  step();
   h!.server.clock.advance(3 * MINUTE);
-  runDispatcherPass(h!.server.runtime.write, h!.server.runtime.config);
+  requestedPass();
+  step();
 }
 async function requestedProblems() {
   const body = (await (await h!.server.request('/api/needs-you?scope=RCP')).json()) as {
@@ -469,7 +493,13 @@ async function requestedProblems() {
   );
 }
 
-describe('DKT-711 a requested worker lost for good', () => {
+describe.each([
+  ['as it is', false],
+  ['with the dispatcher’s timer firing after every step', true],
+])('DKT-711 a requested worker lost for good, %s', (_how, timer) => {
+  beforeEach(() => {
+    fires = timer;
+  });
   it.each([
     ['canceled', "UPDATE items SET status='canceled' WHERE id='RCP-2'"],
     ['Done', "UPDATE items SET status='done' WHERE id='RCP-2'"],
@@ -478,8 +508,10 @@ describe('DKT-711 a requested worker lost for good', () => {
     'whose producer’s run is gone is a Problem, also after a week, until the ticket is %s',
     async (_how, close) => {
       const { sql, parent, run, id, lease } = await open(true);
+      step();
       // DKT-686: an older Docket ended the producer without its worker, so nothing asks again.
       sql.prepare("UPDATE runs SET state='finished',end_reason='finished' WHERE id=?").run(parent);
+      step();
       await loseRequested(id, lease);
       expect(sql.prepare('SELECT state FROM dispatches WHERE id=?').pluck().get(id)).toBe('lost');
       const found = await requestedProblems();
@@ -489,10 +521,13 @@ describe('DKT-711 a requested worker lost for good', () => {
       // Its producer wrote to Docket minutes ago: it has it first, then it reaches the owner.
       expect(found[0]!.reached_you).toBeNull();
       h!.server.clock.advance(31 * MINUTE);
+      step();
       expect((await requestedProblems())[0]!.reached_you).toBeTruthy();
       h!.server.clock.advance(7 * 24 * 60 * MINUTE);
+      step();
       expect(await requestedProblems()).toHaveLength(1);
       sql.prepare(close).run();
+      step();
       expect(await requestedProblems()).toEqual([]);
     },
   );
@@ -516,6 +551,7 @@ describe('DKT-711 a requested worker lost for good', () => {
         "INSERT INTO chat_turns (id,chat_id,trigger_json,agent,state,mcp_session_id) SELECT 'ct','ch_e_RCP-1','[]','codex','done',session_id FROM runs WHERE id=?",
       )
       .run(parent);
+    step();
     for (const restarts of [1, 2]) {
       await loseRequested(id, lease);
       const next = sql
@@ -523,7 +559,9 @@ describe('DKT-711 a requested worker lost for good', () => {
         .get(restarts) as { id: string; run_id: string };
       ({ id, run_id: run } = next);
       lease = await claim(id);
+      step();
       await bind(id, run, lease);
+      step();
     }
     const pause = (status: string) =>
       sql
@@ -532,6 +570,7 @@ describe('DKT-711 a requested worker lost for good', () => {
         )
         .run(status, at, at);
     if (paused) pause('active');
+    step();
     await loseRequested(id, lease);
     expect(runRow(sql, run).state).toBe('interrupted');
     expect(sql.prepare('SELECT count(*) FROM chat_wakes').pluck().get()).toBe(paused ? 0 : 1);
@@ -539,8 +578,9 @@ describe('DKT-711 a requested worker lost for good', () => {
     expect((await requestedProblems()).map((p) => p.id)).toEqual(want);
     if (!paused) return;
     pause('superseded');
+    step();
     h!.server.clock.advance(60 * MINUTE);
-    runDispatcherPass(h!.server.runtime.write, h!.server.runtime.config);
+    requestedPass();
     expect((await requestedProblems()).map((p) => p.id)).toEqual(want);
   });
 });
