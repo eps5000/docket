@@ -128,8 +128,10 @@ export function createBoxSweep({
     const earlier =
       one.earlier ||
       !!open?.earlier.some((past) => past.provider === provider && past.names.includes(name));
-    // No agent ever ran on a box given up at an earlier provider: delete, also while the dispatch runs.
-    if (earlier && (!open || open.record.provider !== provider))
+    // No agent ever ran on a box given up at an earlier provider: delete, also while the dispatch
+    // runs here elsewhere. With no record here, only once it ended: a lookup can be minutes old,
+    // and a queued dispatch may be claimed at that provider meanwhile (review N6).
+    if (earlier && (open ? open.record.provider !== provider : ended))
       return remove(one, update, machine, commands, { ended });
     if (open) return; // The decision core owns it, also after its dispatch ended.
     if (!ended) return;
