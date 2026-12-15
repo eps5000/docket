@@ -6,7 +6,6 @@
  */
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { undoMutation } from '../../src/domain/undo.js';
 import { OWNER_ACTOR, type Actor } from '../../src/domain/write.js';
 import type { In } from '../../src/domain/contracts.js';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -14,6 +13,13 @@ import { askForm } from '../helpers.js';
 import { ORIGIN, parseSetCookies } from '../integration/harness.js';
 import { startDomain, type Domain } from '../us1-helpers.js';
 import { expectConflict, startHarness, textOf, type ContractHarness } from './harness.js';
+
+/** The owner's Undo, as the route runs it: the answer's relay goes with it (DKT-650). */
+const undoAnswer = (d: Domain, mutation_id: string) =>
+  d.server.runtime.write.run(
+    { actor: OWNER_ACTOR, operation: 'undo', args: { mutation_id } },
+    (w) => d.services.undo.undo(w, { mutation_id }),
+  );
 
 describe('the switch', () => {
   const src = join(import.meta.dirname, '../../src');
@@ -187,7 +193,8 @@ describe('with the switch off', () => {
           `UPDATE packets SET discussion_at = ?, discussion_text = 'Discussed', agreed = '["Agreed"]'`,
         )
         .run(now),
-      sql().prepare('UPDATE decision_records SET question_id = ?, all_projects = 1').run(question),
+      // DKT-570 made a decision's question and "every project" live, so they're not filled here:
+      // dkt570-answer-decision.test.ts covers what they change.
     ];
     for (const { changes } of filled) expect(changes).toBeGreaterThan(0);
     expect(await replies()).toEqual(before);
@@ -304,7 +311,7 @@ describe('kept up to date before the switch', () => {
     const [firstRelay] = relays();
     expect(stored()).toMatchObject({ answer: 'Grams.', relay_id: firstRelay });
 
-    undoMutation(d.server.runtime.write, first);
+    undoAnswer(d, first);
     expect(relays()).toEqual([]);
     expect(stored()).toMatchObject({ answer: null, relay_id: null });
 
@@ -314,7 +321,7 @@ describe('kept up to date before the switch', () => {
     expect(secondRelay).not.toBe(firstRelay);
     expect(stored()).toMatchObject({ answer: 'Ounces.', relay_id: secondRelay });
 
-    undoMutation(d.server.runtime.write, second);
+    undoAnswer(d, second);
     expect(stored()).toMatchObject({ answer: null, relay_id: null });
   });
 
@@ -332,7 +339,7 @@ describe('kept up to date before the switch', () => {
       const relay = relays().find((id) => id !== 'qrl_left_over');
       expect(relay).toBeDefined();
       expect(stored().relay_id).toBe(relay);
-      undoMutation(d.server.runtime.write, first);
+      undoAnswer(d, first);
       expect(stored()).toMatchObject({ answer: null, relay_id: null });
 
       d.sql.prepare('UPDATE runs SET orchestrator = NULL WHERE id = ?').run(lead.run_id);
@@ -353,7 +360,7 @@ describe('kept up to date before the switch', () => {
     const first = answer('Grams.');
     expect(stored().revision).toBe(2);
 
-    undoMutation(d.server.runtime.write, first);
+    undoAnswer(d, first);
     expect(stored().revision).toBe(3);
     answer('Ounces.');
     expect(stored().revision).toBe(4);

@@ -114,6 +114,7 @@ import {
 } from './links.js';
 import { pendingProposalCounts } from './agent-proposals.js';
 import { pendingReviewMoves } from './human-review.js';
+import { reviewChain } from './review-chain.js';
 import { assertDesignCleared, itemDesignReviews } from './design-review.js';
 import { bugRegressionOf } from './bug-regression.js';
 import { decidedPacketAwaitsMerge } from './review-merge.js';
@@ -1781,11 +1782,8 @@ export function deferredOf(s: Scoped, includeExternalCounts = false): DeferredIn
     s.db.sqlite
       .prepare(
         `SELECT h.id, h.item_id, h.text, h.last_decision, h.follow_up_item_id, h.updated_at,
-                f.status AS follow_status,
-                t.destination_item_id, t.destination_hr_item_id, t.reason AS move_reason,
-                (SELECT count(*) FROM hr_items fh WHERE fh.item_id = f.id AND fh.state <> 'approved') AS follow_open
-         FROM hr_items h LEFT JOIN items f ON f.id = h.follow_up_item_id
-         LEFT JOIN review_item_transfers t ON t.source_hr_item_id = h.id
+                t.destination_item_id
+         FROM hr_items h LEFT JOIN review_item_transfers t ON t.source_hr_item_id = h.id
          WHERE h.state = 'deferred'`,
       )
       .all() as {
@@ -1795,20 +1793,29 @@ export function deferredOf(s: Scoped, includeExternalCounts = false): DeferredIn
       last_decision: string | null;
       follow_up_item_id: string | null;
       updated_at: string;
-      follow_status: Status | null;
-      follow_open: number | null;
       destination_item_id: string | null;
-      destination_hr_item_id: string | null;
-      move_reason: string | null;
     }[]
   ).filter((h) => includeExternalCounts || s.items.has(h.item_id));
   const counts = new Map<string, number>();
   const unverified = new Set<string>();
   const out: DeferredRow[] = [];
+  const homeStatus = s.db.sqlite.prepare('SELECT status FROM items WHERE id = ?');
+  const homeOpen = s.db.sqlite.prepare(
+    "SELECT count(*) AS n FROM hr_items WHERE item_id = ? AND state <> 'approved'",
+  );
+  const homes = new Map<string, { status: Status | null; open: number }>();
   for (const h of rows) {
     counts.set(h.item_id, (counts.get(h.item_id) ?? 0) + 1);
     if (!s.items.has(h.item_id)) continue;
-    const verified = h.follow_status === 'done' && (h.follow_open ?? 0) === 0;
+    const chain = h.destination_item_id ? reviewChain(s.db, h.id) : null;
+    const currentHomeId = chain?.leaf.item_id ?? h.follow_up_item_id;
+    if (currentHomeId && !homes.has(currentHomeId))
+      homes.set(currentHomeId, {
+        status: (homeStatus.get(currentHomeId) as { status: Status } | undefined)?.status ?? null,
+        open: (homeOpen.get(currentHomeId) as { n: number }).n,
+      });
+    const current = currentHomeId ? homes.get(currentHomeId) : null;
+    const verified = current?.status === 'done' && current.open === 0;
     if (verified) continue;
     unverified.add(h.item_id);
     let last: { note?: string | null; at?: string } = {};
@@ -1825,15 +1832,13 @@ export function deferredOf(s: Scoped, includeExternalCounts = false): DeferredIn
       note: last.note ?? null,
       deferred_at: last.at ?? h.updated_at,
       follow_up:
-        h.follow_up_item_id && h.follow_status
-          ? { id: h.follow_up_item_id, status: h.follow_status }
-          : null,
-      ...(h.destination_item_id && h.destination_hr_item_id && h.move_reason
+        currentHomeId && current?.status ? { id: currentHomeId, status: current.status } : null,
+      ...(chain?.lastMove
         ? {
             moved_to: {
-              item_id: h.destination_item_id,
-              hr_item_id: h.destination_hr_item_id,
-              reason: h.move_reason,
+              item_id: chain.leaf.item_id,
+              hr_item_id: chain.leaf.id,
+              reason: chain.lastMove.reason,
             },
           }
         : {}),
@@ -3841,7 +3846,7 @@ export function createViewsService(
         .prepare(
           `SELECT q.id, q.answered_at, q.read_by_agent_at, qr.coordinator,
                 qr.state AS relay_state, qr.attempt_count, qr.acknowledged_at
-         FROM questions q LEFT JOIN question_relays qr ON qr.question_id = q.id
+         FROM questions q LEFT JOIN question_relays qr ON qr.id = q.relay_id
          WHERE q.item_id = ? AND q.answered_at IS NOT NULL AND q.withdrawn_at IS NULL
          ORDER BY q.answered_at DESC, q.id DESC LIMIT 1`,
         )

@@ -9,19 +9,22 @@ import { useBootstrap } from '../../app/useBootstrap';
 import { HelpLink } from '../../help/HelpLink';
 import { queryKeys } from '../../lib/api';
 import { paths } from '../../lib/paths';
-import { DecisionsPanel } from '../shared/DecisionsPanel';
+import { DecisionsPanel, EVERY_PROJECT_SECTION } from '../shared/DecisionsPanel';
 import '../screens.css';
 
 /** Agent-recorded and unconfirmed: what *Needs your review* shows (decision 38). */
 export const needsReview = (d: DecisionRecord) => d.status === 'active' && d.authority === 'agent';
 
-/** Every project-scope record, active and inactive, following `next_cursor` to the end. */
-async function allProjectDecisions(project: string): Promise<DecisionRecord[]> {
+/**
+ * Every record of one place, active and inactive, following `next_cursor` to the end: the
+ * project's own, or (DKT-570) those for every project, whichever project recorded them.
+ */
+async function allDecisions(project: string, place: 'project' | 'all'): Promise<DecisionRecord[]> {
   const out: DecisionRecord[] = [];
   let cursor: string | undefined;
   do {
     const page = await apiClient['decisions.list']({
-      query: { project, scope_kind: 'project', include_inactive: true, cursor },
+      query: { project, scope_kind: place, include_inactive: true, cursor },
     });
     out.push(...page.items);
     cursor = page.next_cursor ?? undefined;
@@ -53,8 +56,13 @@ export function ProjectDecisionsPage() {
   });
   const query = useQuery({
     queryKey: queryKeys.decisions({ project: key, scope_kind: 'project', include_inactive: true }),
-    queryFn: () => allProjectDecisions(key),
+    queryFn: () => allDecisions(key, 'project'),
     enabled: project !== undefined,
+  });
+  const everyProject = useQuery({
+    queryKey: queryKeys.decisions({ project: key, scope_kind: 'all', include_inactive: true }),
+    queryFn: () => allDecisions(key, 'all'),
+    enabled: project !== undefined && !review,
   });
   const records = query.data;
   const toReview = records?.filter(needsReview).length ?? 0;
@@ -62,7 +70,7 @@ export function ProjectDecisionsPage() {
   // The Needs you card's *Open*: once the record is on the page, scroll to it and focus it.
   // On the next frame: with cached data this runs in the navigation's commit, and the shell's
   // own effect (a parent's, so it runs after this one) then moves focus to the view.
-  const ready = records !== undefined;
+  const ready = records !== undefined && (review || everyProject.data !== undefined);
   useEffect(() => {
     if (!ready || !focus) return;
     let el: HTMLElement | undefined;
@@ -144,6 +152,22 @@ export function ProjectDecisionsPage() {
           }
         />
       )}
+      {!review &&
+        // DKT-570: the decisions for every project, a place of their own; only yours are here.
+        (everyProject.isError ? (
+          <ErrorState error={everyProject.error} onRetry={() => void everyProject.refetch()} />
+        ) : everyProject.data ? (
+          <DecisionsPanel
+            place={{ kind: 'all', project: key }}
+            records={everyProject.data}
+            alwaysOpen
+            title="Every project"
+            sectionKey={EVERY_PROJECT_SECTION}
+            anchor={EVERY_PROJECT_SECTION}
+            revealInactive={everyProject.data.some((d) => d.id === focus && d.status !== 'active')}
+            emptyText="No decisions for every project. Your answers to questions that reach every project are kept here."
+          />
+        ) : null)}
     </div>
   );
 }

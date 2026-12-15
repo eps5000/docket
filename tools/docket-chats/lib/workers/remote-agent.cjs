@@ -149,12 +149,15 @@ const isClosed = (folder, launchId) => readJson(launchFile(folder, launchId, 'cl
 const boxFile = (folder) => path.join(folder, 'box.json');
 const copyFile = (folder) => path.join(folder, 'run-copy.json');
 const copyFolder = (folder) => path.join(folder, 'resume'); // as in remote-bridge.cjs
+const SHA = /^[0-9a-f]{40,64}$/;
 
 async function markBox({ folder, cwd, generation }, execGit) {
   const earlier = readJson(boxFile(folder));
   if (earlier) return earlier.generation === generation ? 'done' : 'refused';
   const origin = await execGit(cwd, ['config', '--get', 'remote.origin.url'], 15_000);
-  writeJson(boxFile(folder), { generation, cwd, origin });
+  // DKT-700 (G35): the commit it starts at is no work of the worker's, even once origin drops it.
+  const start = await execGit(cwd, ['rev-parse', 'HEAD'], 15_000).catch(() => null);
+  writeJson(boxFile(folder), { generation, cwd, origin, ...(SHA.test(start) ? { start } : {}) });
   return 'done';
 }
 
@@ -214,7 +217,7 @@ async function workState({ folder, launchId, gitTimeoutMs }, execGit) {
     fs.rmSync(copyFile(folder));
     fs.rmSync(copyFolder(folder), { recursive: true, force: true });
   }
-  const { cwd, origin } = readJson(boxFile(folder));
+  const { cwd, origin, start } = readJson(boxFile(folder));
   // The worker could write the clone's settings and hooks. None of them runs here.
   const fixed = [
     'core.hooksPath=/dev/null',
@@ -261,8 +264,11 @@ async function workState({ folder, launchId, gitTimeoutMs }, execGit) {
     // A submodule that was fetched is a repository of its own, also after it was put away.
     const unused = await git(tree.worktree, 'submodule', 'status').then(
       (list) => list.split('\n').every((line) => !line || line.startsWith('-')),
-      () => false, // It also fails for a repository that was added without being a submodule.
+      // It fails for a repository that was added without being a submodule. Any other failure,
+      // a broken .gitmodules or a timeout, says nothing about the work: DKT-700 (G36).
+      (error) => (/no submodule mapping found/.test(error.gitStderr || '') ? false : null),
     );
+    if (unused === null) return { unclear: true };
     if (!unused || inGitDir.includes('modules')) return no('submodule');
     const status = [
       'status',
@@ -279,7 +285,7 @@ async function workState({ folder, launchId, gitTimeoutMs }, execGit) {
   if (refs.some((line) => line.endsWith(' refs/stash'))) return no('stash');
   const tips = [...trees.map((tree) => tree.HEAD), ...refs.map((line) => line.split(' ')[0])];
   const commits = [...new Set(tips)].filter((tip) => !/^0+$/.test(tip)); // Zeros: no commit yet.
-  if (!commits.every((tip) => /^[0-9a-f]{40,64}$/.test(tip))) throw new Error('Unreadable commit');
+  if (!commits.every((tip) => SHA.test(tip))) throw new Error('Unreadable commit');
   const refspec = '+refs/heads/*:refs/remotes/origin/*';
   try {
     const quiet = ['--quiet', '--no-tags', '--no-recurse-submodules', '--no-write-fetch-head'];
@@ -288,8 +294,23 @@ async function workState({ folder, launchId, gitTimeoutMs }, execGit) {
     if (/\.lock|File exists|cannot lock/i.test(error.gitStderr || '')) return { unclear: true };
     return no('origin_unreachable');
   }
+  // The start and its history count as on origin; a commit on top of it still counts as work.
+  const known =
+    SHA.test(start || '') &&
+    (await git(cwd, 'cat-file', '-e', `${start}^{commit}`).then(
+      () => true,
+      () => false,
+    ));
   const missingOf = (...some) =>
-    git(cwd, 'rev-list', '--max-count=1', ...some, '--not', '--remotes=origin');
+    git(
+      cwd,
+      'rev-list',
+      '--max-count=1',
+      ...some,
+      '--not',
+      '--remotes=origin',
+      ...(known ? [start] : []),
+    );
   if (!commits.length || !(await missingOf(...commits))) return { clean: true };
   // A branch that was merged as one new commit and deleted is still on origin, under its PR.
   let pulls;

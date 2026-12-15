@@ -6,10 +6,12 @@
 import type { AgentQuestion, QuestionState } from '@docket/shared';
 import type { ReadContext, ServiceDeps } from '../contracts.js';
 import { choiceField } from '../question-form.js';
-import { reachOf, readyAnswers, unreadAnswers } from './delivery.js';
+import { isReady, reachOf, readyAnswers, unreadAnswers } from './delivery.js';
 import type { QuestionCaller } from './rights.js';
 import { several } from './rules.js';
-import { openByUrgency, type StoredQuestion } from './state.js';
+import { factsOf, openByUrgency, stateOf, type StoredQuestion } from './state.js';
+
+const URGENCY: readonly QuestionState[] = ['needed', 'discussion', 'waiting'];
 
 /** The questions part of one agent read. */
 export interface QuestionsShown {
@@ -53,8 +55,11 @@ export function questionsFor(
   }
   const ready = readyAnswers(r, deps, itemId, caller).map((a) => a.question_id);
   const mine = unread.filter((q) => ready.includes(q.id));
-  const others = unread.filter((q) => !ready.includes(q.id));
+  // DKT-650: an answer that isn't ready yet is still open for every agent.
+  const saving = unread.filter((q) => !isReady(r, deps, q));
+  const others = unread.filter((q) => !ready.includes(q.id) && !saving.includes(q));
   if (!several(deps)) {
+    // Every saved answer is ready at once with the switch off.
     const one = mine[0] ?? open[0]?.question ?? others.at(-1);
     return { shown: { open_question: one ? view(one, ready.includes(one.id)) : null }, ready };
   }
@@ -63,9 +68,22 @@ export function questionsFor(
     const reach = answer ? reachOf(q) : q.reach;
     return { ...view(q, answer), ...(reach ? { reach } : {}), state };
   };
+  const unanswered = (q: StoredQuestion) => ({ ...q, answered_at: null, answer: null });
+  const stillOpen = [
+    ...open,
+    ...saving.map((q) => {
+      const asked = unanswered(q);
+      return { question: asked, state: stateOf(asked, factsOf(r, q), r.now).state };
+    }),
+  ].sort(
+    (a, b) =>
+      URGENCY.indexOf(a.state) - URGENCY.indexOf(b.state) ||
+      a.question.created_at.localeCompare(b.question.created_at) ||
+      a.question.id.localeCompare(b.question.id),
+  );
   const questions = [
     ...mine.map((q) => entry(q, 'answered', true)),
-    ...open.map((o) => entry(o.question, o.state)),
+    ...stillOpen.map((o) => entry(o.question, o.state)),
     ...others.map((q) => entry(q, 'answered')),
   ];
   const urgent = questions.find((q) => q.state !== 'answered') ?? questions[0];

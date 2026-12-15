@@ -134,7 +134,10 @@ function HumanReviewRow({
     wasEditing.current = editing;
   }, [editing]);
   const last = hr.last_decision;
-  const run = async (fn: () => Promise<{ mutation_id: string }>, success: string) => {
+  const run = async <T extends { mutation_id: string }>(
+    fn: () => Promise<T>,
+    success: string | ((result: T) => string),
+  ) => {
     setBusy(true);
     try {
       const res = await runOwnerMutation(fn, { success, refetch: [queryKeys.item(itemId)] });
@@ -268,7 +271,7 @@ function HumanReviewRow({
             {last.note && <> “{last.note}”</>}
           </div>
         )}
-        {hr.moved_to ? (
+        {hr.moved_to && !hr.superseded ? (
           <div className="lastdec">
             Not verified here · moved to{' '}
             <Link to={paths.item(hr.moved_to.item_id)} className="mono">
@@ -277,7 +280,8 @@ function HumanReviewRow({
             · {hr.moved_to.reason}
           </div>
         ) : (
-          hr.follow_up_item_id && (
+          hr.follow_up_item_id &&
+          !hr.superseded && (
             <div className="lastdec">
               → later work{' '}
               <Link to={paths.item(hr.follow_up_item_id)} className="mono">
@@ -295,7 +299,22 @@ function HumanReviewRow({
             · {source.reason}
           </div>
         ))}
-        {hr.state === 'deferred' && (
+        {hr.superseded && (
+          <div className="src">
+            Superseded copy ·{' '}
+            {hr.superseded.current_home_id ? (
+              <>
+                current review home{' '}
+                <Link to={paths.item(hr.superseded.current_home_id)} className="mono">
+                  {hr.superseded.current_home_id}
+                </Link>
+              </>
+            ) : (
+              hr.superseded.no_live_reason
+            )}
+          </div>
+        )}
+        {hr.state === 'deferred' && !hr.superseded && (
           <>
             {!hr.moved_to && !hr.follow_up_item_id && (
               <div className="src">Needs a home · deferred earlier without later work</div>
@@ -362,9 +381,10 @@ function HumanReviewRow({
                               },
                             },
                           }),
-                        hr.moved_to || hr.follow_up_item_id
-                          ? 'Review work rehomed.'
-                          : 'Moved to named later work.',
+                        (result) =>
+                          result.moved_live_copy
+                            ? `Moved the live copy on ${result.moved_live_copy.from_item_id} to ${result.moved_live_copy.to_item_id}.`
+                            : 'Moved to named later work.',
                       )
                     }
                   >

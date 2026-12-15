@@ -6,7 +6,7 @@ import { z } from 'zod';
 import {
   ARTIFACT_KINDS,
   DECISION_PROVENANCES,
-  DECISION_SCOPE_KINDS,
+  DECISION_PLACES,
   PACKET_STATES,
   READINESS_RESULTS,
   RELAYED_FROM_MAX,
@@ -393,14 +393,15 @@ export const ackQuestionRelayOutput = mutationOutput({
 
 // ---- publish_decision ----
 
+/** DKT-570: `all` is every project, the owner's only (an answer of that reach). */
 export const decisionScopeInputSchema = z
   .strictObject({
-    kind: z.enum(DECISION_SCOPE_KINDS),
-    /** Required except for `project`. */
+    kind: z.enum(DECISION_PLACES),
+    /** Required except for `project` and `all`. */
     id: objectId.optional(),
   })
   .superRefine((value, ctx) => {
-    if (value.kind !== 'project' && value.id === undefined) {
+    if (value.kind !== 'project' && value.kind !== 'all' && value.id === undefined) {
       ctx.addIssue({
         code: 'custom',
         path: ['id'],

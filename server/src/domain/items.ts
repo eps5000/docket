@@ -438,7 +438,7 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
         reason: `epic ${epic.id} canceled`,
       },
     });
-    onItemClosed(w, release.id, 'canceled');
+    onItemClosed(w, deps.config, release.id, 'canceled');
   }
 
   function openChildren(db: WriteContext['db'], epic: string): string[] {
@@ -1605,7 +1605,7 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
       // B41: the close's branch joins the item's reported branches.
       if (to === 'done') addReportedBranch(w, item.id, input.branch);
       // Decision 36: Done and canceled end the item's leases and its overlaps.
-      if (to === 'done' || to === 'canceled') onItemClosed(w, item.id, to);
+      if (to === 'done' || to === 'canceled') onItemClosed(w, deps.config, item.id, to);
       // Decision 67: the epic closes with its Release, and its Release goes with it when canceled.
       if (to === 'done') closeEpicWithRelease(w, item, deps.config);
       if (to === 'canceled' && item.type === 'Epic') cancelReleaseWith(w, item, who);
@@ -1965,11 +1965,10 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
 
     const labels = base.labels;
     // Active records in scope (decisions.ts, the one scope rule), owner first.
-    const decisions = inScopeOf(db, { ...row, labels }).map((d) => ({
-      id: d.id,
-      title: d.title,
-      authority: d.authority,
-    }));
+    // DKT-570: an answer's decision once its answer was given.
+    const decisions = inScopeOf(db, { ...row, labels }, { forAgent: r.actor.kind !== 'owner' }).map(
+      (d) => ({ id: d.id, title: d.title, authority: d.authority }),
+    );
 
     const documents = (
       sql

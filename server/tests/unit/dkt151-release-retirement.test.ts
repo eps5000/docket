@@ -45,7 +45,10 @@ const placeholder = (epicStatus: Status = 'progress', status: Status = 'inbox') 
   const epic = epicIn(epicStatus);
   return { epic, release: legacyRelease(d.server.runtime.write, epic, { status, accept: true }) };
 };
-const retire = () => retireReleasePlaceholdersAtStart(d.server.runtime.write, (l) => logs.push(l));
+const retire = () =>
+  retireReleasePlaceholdersAtStart(d.server.runtime.write, d.server.runtime.config, (l) =>
+    logs.push(l),
+  );
 const row = (id: string) =>
   d.row<{ status: Status; archived: number }>(
     'SELECT status, archived_at IS NOT NULL AS archived FROM items WHERE id = ?',

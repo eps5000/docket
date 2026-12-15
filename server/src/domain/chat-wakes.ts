@@ -36,6 +36,7 @@ const states = new WeakMap<Db, WakeState>();
 
 const wakeTypes = new Set([
   'question.answered',
+  'question.answers_sent',
   'item.created',
   'item.updated',
   'run.ended',
@@ -52,7 +53,10 @@ function eligibleType(w: WriteContext, input: EventInput): boolean {
   if (input.type === 'worker.updated') return input.data?.wake_reason === 'worker_stalled';
   // DKT-686: a lost worker that Docket starts again needs nobody.
   if (input.type === 'run.ended') return !input.data?.restarted_run_id;
-  if (input.type === 'question.answered') return w.actor.kind === 'owner';
+  // DKT-650: an answer that waits for *Send* or the 2 minutes wakes nobody yet;
+  // `question.answers_sent` does when it goes.
+  if (input.type === 'question.answered') return w.actor.kind === 'owner' && !input.data?.held;
+  if (input.type === 'question.answers_sent') return w.actor.kind === 'owner';
   if (input.type === 'item.updated') {
     const changed = input.data?.changed as Record<string, { new?: unknown }> | undefined;
     return typeof changed?.epic_id?.new === 'string';

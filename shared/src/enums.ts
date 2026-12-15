@@ -357,8 +357,8 @@ export const DECISION_SCOPE_KINDS = ['project', 'epic', 'label', 'item'] as cons
 export type DecisionScopeKind = (typeof DECISION_SCOPE_KINDS)[number];
 /**
  * DKT-306: the places a decision can apply to. `all` is every project: stored on a project
- * record with `all_projects`, so the allowed scope kinds stay as they are. No tool takes it
- * yet; DKT-570 adds it to the decision tools.
+ * record with `all_projects`, so the allowed scope kinds stay as they are. The decision tools
+ * name it as a place of its own (DKT-570); only the owner records one.
  */
 export const DECISION_PLACES = [...DECISION_SCOPE_KINDS, 'all'] as const;
 export type DecisionPlace = (typeof DECISION_PLACES)[number];
@@ -759,7 +759,8 @@ export const EVENT_TYPES = [
   // DKT-306. Nothing writes these yet. A changed answer carries `from`, `to` and `given` (an
   // agent already had the old one)
   'question.answer_changed',
-  // The owner pressed *Send these now*
+  // DKT-650: the owner's answers went to the agent together: *Send these now*, or the 2 minutes
+  // after the last one. Written as the owner, one per item
   'question.answers_sent',
   // The ticket a question waits for was set: by *Answer later*, or by the agent that asked
   'question.wait_set',

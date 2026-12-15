@@ -909,6 +909,8 @@ describe('which events count', () => {
     ['overlap.decided', 'You overruled Docket: GF-1 and GF-2 run in parallel', ['overlap']],
     ['undeclared.decided', 'You kept the undeclared change', ['hold']],
     ['decision.published', 'owner recorded a decision: x', ['decision']],
+    // DKT-570: an answer's decision is part of the answer, which has its own relay.
+    ['decision.published', 'Owner kept an answer as a decision: x', undefined],
     ['decision.confirmed', 'Owner confirmed a decision: x', ['decision']],
     ['item.updated', 'You edited the title', ['title']],
     ['item.updated', 'You edited the description and outcome', ['description', 'outcome']],

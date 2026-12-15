@@ -23,7 +23,7 @@ import {
   CLOSED_BY,
   DECISION_AUTHORITIES,
   DECISION_PROVENANCES,
-  DECISION_SCOPE_KINDS,
+  DECISION_PLACES,
   DECISION_STATUSES,
   DOC_KINDS,
   END_REASONS,
@@ -293,6 +293,10 @@ export const humanReviewItemSchema = z.object({
     .optional(),
   moved_from: z
     .array(z.object({ item_id: z.string(), hr_item_id: z.string(), reason: z.string() }))
+    .optional(),
+  /** A generated copy whose original move now points elsewhere (DKT-720). */
+  superseded: z
+    .object({ current_home_id: z.string().nullable(), no_live_reason: z.string().nullable() })
     .optional(),
   /** DKT-60 FR-108: `release_accept` on a Release's accept item; absent otherwise. */
   kind: z.enum(HR_ITEM_KINDS).optional(),
@@ -810,8 +814,9 @@ export type ItemSummaryView = z.infer<typeof itemSummaryViewSchema>;
 
 // ---- Decisions and context ----
 
+/** DKT-570: `all`, every project, is a place of its own (`id` null). */
 export const decisionScopeSchema = z.object({
-  kind: z.enum(DECISION_SCOPE_KINDS),
+  kind: z.enum(DECISION_PLACES),
   id: z.string().nullable(),
 });
 

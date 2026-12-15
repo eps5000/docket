@@ -1017,7 +1017,7 @@ export interface ReviewDecisionsService {
   createFollowUp(
     w: WriteContext,
     input: { hr_item_id: string } & RouteBody<'deferred.followUp'>,
-  ): ItemSummary;
+  ): ItemSummary & { moved_live_copy?: { from_item_id: string; to_item_id: string } };
 }
 
 /** Notes, artifacts and commits (§5.6 staleness, A08). */
@@ -1138,11 +1138,14 @@ export interface DecisionsService {
     w: WriteContext,
     input: Parameters<typeof recordDelegatedChoice>[1],
   ): ReturnType<typeof recordDelegatedChoice>;
-  /** `pausesProject` is set only by the owner's Pause project (decision 53). */
+  /**
+   * `pausesProject` is set only by the owner's Pause project (decision 53); `questionId` only
+   * by the owner's answer it records (DKT-570, `questions/records.ts`).
+   */
   publish(
     w: WriteContext,
     input: Omit<In<'publish_decision'>, 'run_id'>,
-    opts?: { pausesProject?: boolean },
+    opts?: { pausesProject?: boolean; questionId?: string },
   ): DecisionRecord;
   list(r: ReadContext, input: Omit<In<'list_decisions'>, 'run_id'>): Out<'list_decisions'>;
   setBuild(w: WriteContext, input: Omit<In<'set_decision_build'>, 'run_id'>): DecisionRecord;
@@ -1242,6 +1245,12 @@ export interface QuestionsService {
   undo(w: WriteContext, input: { question_id: string; expected_version: number }): QuestionSet;
   /** `item_id`: the epic, or a ticket without one. */
   sendNow(w: WriteContext, input: { item_id: string }): QuestionSet;
+  /**
+   * DKT-650, Docket's own clock: whether answers are due to go by themselves
+   * (a read), and sending them, as the owner. Returns how many items were told.
+   */
+  anythingDue(r: ReadContext): boolean;
+  sendDue(w: WriteContext): number;
   putOff(
     w: WriteContext,
     input: { question_id: string; expected_version: number; ticket_id: string },

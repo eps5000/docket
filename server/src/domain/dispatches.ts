@@ -33,7 +33,8 @@ import { OWNER_STOPPED } from './owner-stop.js';
 
 const LEASE_MS = 10 * 60_000;
 /** What the headers of a runner's request say; an older runner can do neither. */
-export type RunnerCan = { bindsRuns: boolean; runsBoxes: boolean };
+/** DKT-700: `skips` names queued dispatches whose box record the runner can't use (at most 20). */
+export type RunnerCan = { bindsRuns: boolean; runsBoxes: boolean; skips?: string[] };
 /** A bound worker loss may be stored either as lost or as a lease-expired end. */
 export const workerLossSql = (dispatchAlias: string, runAlias: string) =>
   `(${dispatchAlias}.state = 'lost' OR (${dispatchAlias}.state = 'ended' AND ${runAlias}.end_reason = 'lease_expired'))`;
@@ -466,6 +467,7 @@ export const dispatchesService = {
     const money = cloudMoney(r.db, r.now);
     const providers = boxProviders(r.db, r.now);
     const row = rows.find((candidate) => {
+      if (can?.skips?.includes(candidate.id)) return false;
       if (candidate.role === 'implementer' && !ready.get(candidate.item_id)?.startable)
         return false;
       if (!candidate.machine_id) return true;
@@ -717,7 +719,8 @@ export const dispatchesService = {
     }
     w.update('dispatches', id, {
       state: next,
-      reason: reason ?? before.reason,
+      // DKT-700: a runner's reason is the agent's text, so it is masked like every other one.
+      reason: reason === undefined ? before.reason : w.maskAgentText(reason),
       ...(selected?.kind === 'box' &&
       before.state === 'parked' &&
       next === 'starting' &&
@@ -1154,7 +1157,9 @@ export const dispatchesService = {
               }
             }
           }
-          return { dispatch_id: before.id, accepted: true, lease_until: until };
+          // DKT-700: a parked run can't resume while its project is paused, so a box isn't made for it.
+          const paused = projectPause(w.db, before.project_key) ? { paused: true } : {};
+          return { dispatch_id: before.id, accepted: true, lease_until: until, ...paused };
         })();
       } catch (error) {
         if (!(error instanceof ToolError)) throw error;

@@ -2,7 +2,15 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
@@ -88,7 +96,7 @@ test('a commit that origin does not have is named, also when this PC has it', as
   const { at, commit, local, turn } = fixture(t);
   const names = (sha, id) =>
     assert.rejects(local.prepare(turn(id, sha)), (error) => {
-      const said = `Commit ${sha.slice(0, 12)} isn't in origin.git. Push it, then ask for this worker again.`;
+      const said = `Commit ${sha.slice(0, 12)} isn't on a branch of origin.git. Push it, then ask for this worker again.`;
       assert.equal(error.message, said);
       return true;
     });
@@ -104,6 +112,24 @@ test('a commit that origin does not have is named, also when this PC has it', as
   git(at('author'), 'push', 'origin', 'HEAD:refs/pull/1/head');
   for (const id of ['dp_fork', 'dp_fork_again'])
     assert.equal(git(await local.prepare(turn(id, elsewhere)), 'rev-parse', 'HEAD'), elsewhere);
+});
+
+test('a commit that could not be fetched is named as such, not as missing (DKT-700)', async (t) => {
+  const { at, commit, local, turn } = fixture(t);
+  const elsewhere = commit(at('author'), 'not here');
+  git(at('author'), 'push', 'origin', 'HEAD:refs/heads/elsewhere');
+  await local.prepare(turn('dp_first'));
+  // Main still fetches; only the commit's own fetch fails, and origin never said it lacks it.
+  const hook = at('clone', '.git', 'hooks', 'reference-transaction');
+  writeFileSync(hook, '#!/bin/sh\n[ "$1" = prepared ] && grep -q refs/docket/ && exit 1\nexit 0\n');
+  chmodSync(hook, 0o755);
+  await assert.rejects(local.prepare(turn('dp_offline', elsewhere)), (error) => {
+    assert.match(
+      error.message,
+      new RegExp(`^Commit ${elsewhere.slice(0, 12)} could not be fetched from`),
+    );
+    return true;
+  });
 });
 
 test('a clean folder of a requested worker is removed at its end; one with work is kept', async (t) => {

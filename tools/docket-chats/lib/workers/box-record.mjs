@@ -635,7 +635,9 @@ export async function openBoxStore(
           if (
             previous.record.dispatchId !== dispatchId ||
             claimAttempt <= previous.record.claimAttempt ||
-            previous.record.givenUpCreates.some((name) => !givenUpCreates.includes(name))
+            // DKT-700: names given up at one provider mean nothing at another.
+            (previous.record.provider === provider &&
+              previous.record.givenUpCreates.some((name) => !givenUpCreates.includes(name)))
           )
             fail('invalid_requeue_identity');
         }

@@ -581,6 +581,19 @@
   display: inline-flex;
   flex: none;
 }
+.tl .advisor-choice {
+  position: relative;
+  flex: none;
+}
+.tl .advisor-menu {
+  left: 0;
+  right: auto;
+  width: max-content;
+  min-width: 190px;
+  max-width: min(300px, calc(100vw - 32px));
+  max-height: 280px;
+  overflow-y: auto;
+}
 .tl .newsplit .newbtn {
   border-top-right-radius: 0;
   border-bottom-right-radius: 0;

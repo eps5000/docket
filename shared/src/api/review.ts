@@ -248,8 +248,10 @@ export const followUpBody = input({
   replace_existing: z.literal(true).optional(),
 });
 export const followUpResponse = ownerMutationOutput({
-  /** The new test ticket in Inbox. */
+  /** The named destination, whether newly created or already present. */
   item: itemSummarySchema,
+  /** The actual live review copy moved when the request followed a chain. */
+  moved_live_copy: z.object({ from_item_id: z.string(), to_item_id: z.string() }).optional(),
 });
 
 // ---- Review moves (DKT-60 FR-107) ----

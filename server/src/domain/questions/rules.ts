@@ -17,6 +17,7 @@ import {
 import { type In, type Out, type ReadContext, type ServiceDeps } from '../contracts.js';
 import { callerName, requireItem, type ItemRow } from '../model.js';
 import { applicableGrants } from '../owner-grants.js';
+import { seenByAgents } from '../decisions.js';
 import { settledQuestion } from '../settled-question.js';
 import type { InverseOp, WriteContext } from '../write.js';
 import { quote, saved } from './answers.js';
@@ -136,9 +137,14 @@ function reachOf(deps: ServiceDeps, item: ItemRow, ask: Ask): QuestionReach | nu
 function replacedRule(r: ReadContext, item: ItemRow, ask: Ask): string | null {
   const id = ask.rule?.replaces;
   if (id === undefined) return null;
+  // DKT-570: an answer's decision an agent may not see yet is no decision to it.
   const decision = r.db.sqlite
-    .prepare('SELECT project_key, status FROM decision_records WHERE id = ?')
-    .get(id) as { project_key: string; status: string } | undefined;
+    .prepare(
+      `SELECT d.project_key, d.status FROM decision_records d WHERE d.id = ?
+       AND (? OR ${seenByAgents('d')})`,
+    )
+    .get(id, r.actor.kind === 'agent' ? 0 : 1) as
+    { project_key: string; status: string } | undefined;
   const everywhere = ask.reach === 'all';
   if (decision?.status === 'active' && (everywhere || decision.project_key === item.project_key))
     return id;
@@ -545,7 +551,7 @@ export function acceptQuestion(
  */
 export function replaced(
   w: WriteContext,
-  _deps: ServiceDeps,
+  deps: ServiceDeps,
   old: StoredQuestion,
   by: string,
 ): InverseOp[] {
@@ -553,7 +559,7 @@ export function replaced(
   const agreed = next.agreed ? (JSON.parse(next.agreed) as string[]) : [];
   const ended = end(w, { kind: 'question', id: old.id }, { kind: 'replaced', by, agreed });
   const who = withdrawnBy(w, { run: callingRun(w) }, old);
-  withdrawQuestion(w, old, {
+  withdrawQuestion(w, deps, old, {
     by: who,
     reason: `Asked again as: ${next.text}`,
     summary: `${who} replaced a question: ${quote(old.text, 200)} with ${quote(next.text, 200)}`,

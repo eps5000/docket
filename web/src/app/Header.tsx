@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useQueries, useQuery } from '@tanstack/react-query';
 import { Link, useLocation } from 'react-router';
 import { apiClient } from './queryClient';
 import { queryKeys } from '../lib/api';
@@ -201,34 +201,167 @@ export function Header() {
     null;
   const advisorProject = routeProject ?? (scope === 'all' ? null : scope);
   const advisorId = advisorProject ? `ch_a_${advisorProject}` : null;
+  const bootstrap = useBootstrap();
+  const projects = bootstrap.data?.projects ?? [];
+  const noProjects = bootstrap.isSuccess && projects.length === 0;
+  const [advisorMenuOpen, setAdvisorMenuOpen] = useState(false);
+  const [noProjectMessageFor, setNoProjectMessageFor] = useState<object | null>(null);
+  const needsProject = noProjects && noProjectMessageFor === bootstrap.data;
+  const advisorButton = useRef<HTMLButtonElement>(null);
+  const advisorMenu = useRef<HTMLDivElement>(null);
   const status = useQuery({
     queryKey: queryKeys.chatStatus(advisorId ?? 'none'),
     queryFn: () => apiClient['chats.status']({ params: { id: advisorId! } }),
     enabled: advisorId !== null,
   });
+  const projectStatuses = useQueries({
+    queries: advisorProject
+      ? []
+      : projects.map((project) => ({
+          queryKey: queryKeys.chatStatus(`ch_a_${project.key}`),
+          queryFn: () => apiClient['chats.status']({ params: { id: `ch_a_${project.key}` } }),
+        })),
+  });
+  const unreadProjects = new Set(
+    projects
+      .filter((_, index) => (projectStatuses[index]?.data?.unread_count ?? 0) > 0)
+      .map((project) => project.key),
+  );
+  const hasUnread = advisorProject ? (status.data?.unread_count ?? 0) > 0 : unreadProjects.size > 0;
+
+  useEffect(() => {
+    if (!advisorMenuOpen && !needsProject) return;
+    if (advisorMenuOpen)
+      advisorMenu.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
+    const onDown = (event: MouseEvent) => {
+      if (
+        !advisorMenu.current?.contains(event.target as Node) &&
+        !advisorButton.current?.contains(event.target as Node)
+      ) {
+        setAdvisorMenuOpen(false);
+        setNoProjectMessageFor(null);
+      }
+    };
+    const onKey = (event: globalThis.KeyboardEvent) => {
+      if (needsProject && event.key === 'Escape') {
+        event.preventDefault();
+        setNoProjectMessageFor(null);
+        advisorButton.current?.focus();
+      }
+    };
+    document.addEventListener('mousedown', onDown);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDown);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [advisorMenuOpen, needsProject]);
+
+  const chooseAdvisor = (project: string) => {
+    setAdvisorMenuOpen(false);
+    setNoProjectMessageFor(null);
+    if (scope !== project) setScope(project);
+    setAdvisorOpen(true);
+  };
+  const onAdvisorMenuKey = (event: KeyboardEvent<HTMLDivElement>) => {
+    const items = Array.from(
+      advisorMenu.current?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? [],
+    );
+    const index = items.indexOf(document.activeElement as HTMLElement);
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      setAdvisorMenuOpen(false);
+      advisorButton.current?.focus();
+    } else if (event.key === 'ArrowDown') {
+      event.preventDefault();
+      items[(index + 1) % items.length]?.focus();
+    } else if (event.key === 'ArrowUp') {
+      event.preventDefault();
+      items[(index - 1 + items.length) % items.length]?.focus();
+    } else if (event.key === 'Home') {
+      event.preventDefault();
+      items[0]?.focus();
+    } else if (event.key === 'End') {
+      event.preventDefault();
+      items[items.length - 1]?.focus();
+    } else if (event.key === 'Tab') {
+      setAdvisorMenuOpen(false);
+    }
+  };
   return (
     <header className="top">
       <Breadcrumb />
       <NewButton />
-      {advisorId && (
+      <div className="advisor-choice">
         <button
+          ref={advisorButton}
           type="button"
           className="btn advisor-toggle"
-          aria-expanded={advisorOpen && scope === advisorProject}
+          aria-haspopup={!advisorProject && projects.length > 1 ? 'menu' : undefined}
+          aria-expanded={
+            advisorProject
+              ? advisorOpen && scope === advisorProject
+              : projects.length > 1
+                ? advisorMenuOpen
+                : undefined
+          }
           onClick={() => {
-            if (scope !== advisorProject) setScope(advisorProject!);
-            setAdvisorOpen(scope !== advisorProject || !advisorOpen);
+            if (advisorProject) {
+              if (scope !== advisorProject) setScope(advisorProject);
+              setAdvisorOpen(scope !== advisorProject || !advisorOpen);
+            } else if (projects.length === 1) {
+              chooseAdvisor(projects[0]!.key);
+            } else if (projects.length > 1) {
+              setNoProjectMessageFor(null);
+              setAdvisorMenuOpen(!advisorMenuOpen);
+            } else if (noProjects) {
+              setNoProjectMessageFor(needsProject ? null : (bootstrap.data ?? null));
+            }
           }}
         >
           Advisor
-          {(status.data?.unread_count ?? 0) > 0 && (
+          {hasUnread && (
             <>
               <span className="advisor-unread" aria-hidden="true" />
               <span className="sr"> (new reply)</span>
             </>
           )}
         </button>
-      )}
+        {advisorMenuOpen && (
+          <div
+            ref={advisorMenu}
+            className="newmenu advisor-menu"
+            role="menu"
+            aria-label="Choose a project for Advisor"
+            onKeyDown={onAdvisorMenuKey}
+          >
+            {projects.map((project) => (
+              <button
+                key={project.key}
+                type="button"
+                role="menuitem"
+                tabIndex={-1}
+                onClick={() => chooseAdvisor(project.key)}
+              >
+                <span>
+                  {project.short_name || project.name}
+                  {unreadProjects.has(project.key) && (
+                    <>
+                      <span className="advisor-unread" aria-hidden="true" />
+                      <span className="sr"> (new reply)</span>
+                    </>
+                  )}
+                </span>
+              </button>
+            ))}
+          </div>
+        )}
+        {needsProject && (
+          <div className="newmenu advisor-menu" role="status">
+            Advisor needs a project first.
+          </div>
+        )}
+      </div>
       <button
         type="button"
         className="search"

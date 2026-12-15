@@ -393,11 +393,19 @@ describe('nothing new is dropped as already decided', () => {
       }),
     );
   /** The decision came from the owner's answer to a question on `itemId`. */
-  const fromAnswer = async (decision: string, itemId: string) => {
+  const fromAnswer = async (decision: string, itemId: string, given = false) => {
     const question = await asked(itemId, 'Which retry limit should the import use?');
     sql()
       .prepare('UPDATE decision_records SET question_id = ? WHERE id = ?')
       .run(question, decision);
+    // DKT-570: agents see an answer's decision once its answer was given.
+    if (given) {
+      sql()
+        .prepare(
+          `UPDATE questions SET answer = 'Three.', answered_at = ?, read_by_agent_at = ? WHERE id = ?`,
+        )
+        .run(new Date().toISOString(), new Date().toISOString(), question);
+    }
   };
   const settled = async (id: string, fields: Json = {}) =>
     expectOk(await ask(id, TEXT, fields)).structured.settled;
@@ -419,7 +427,7 @@ describe('nothing new is dropped as already decided', () => {
   it('a decision from an answer on another epic still settles it', async () => {
     await start();
     const decision = await publish({ kind: 'project' });
-    await fromAnswer(decision, FAR);
+    await fromAnswer(decision, FAR, true);
     expect(await settled(TICKET)).toMatchObject({ matches: [{ id: decision }] });
   });
 
