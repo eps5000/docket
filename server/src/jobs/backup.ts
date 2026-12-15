@@ -131,12 +131,22 @@ export function dataChecksums(
     events.rows.update(`${JSON.stringify(row)}\n`);
   }
   const docs = { count: 0, bytes: 0, rows: sha() };
+  const hasChatAttachments = !!sqlite
+    .prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='chat_attachments'")
+    .get();
   for (const row of sqlite
     .prepare(
       `SELECT v.id, v.document_id, v.version_no, v.mime, v.size, v.sha256, v.path,
               d.project_key, d.item_id, d.name, d.kind
        FROM document_versions v JOIN documents d ON d.id = v.document_id
-       ORDER BY v.id`,
+       ${
+         hasChatAttachments
+           ? `UNION ALL
+       SELECT a.id, a.message_id, 1, a.mime, a.size, a.sha256, a.path,
+              a.chat_id, a.message_id, a.name, a.kind FROM chat_attachments a`
+           : ''
+       }
+       ORDER BY id`,
     )
     .iterate() as Iterable<{ path: string; size: number }>) {
     docs.count += 1;
@@ -565,7 +575,14 @@ export async function runBackup(deps: BackupDeps): Promise<BackupResult> {
     const snap = new Database(snapshot, { readonly: true, fileMustExist: true });
     let versions: { path: string; size: number }[];
     try {
-      versions = snap.prepare('SELECT path, size FROM document_versions ORDER BY path').all() as {
+      const hasChatAttachments = !!snap
+        .prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='chat_attachments'")
+        .get();
+      versions = snap
+        .prepare(
+          `SELECT path, size FROM document_versions ${hasChatAttachments ? 'UNION ALL SELECT path, size FROM chat_attachments' : ''} ORDER BY path`,
+        )
+        .all() as {
         path: string;
         size: number;
       }[];

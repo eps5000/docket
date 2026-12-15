@@ -30,6 +30,8 @@ import type { Context, Env, Hono } from 'hono';
 import type { LiveQuestionSession } from '../domain/contracts.js';
 import {
   AGENT_UPLOAD_MAX_BYTES,
+  CHAT_FILE_MAX_BYTES,
+  chatFileSize,
   API_ROUTES,
   NOT_IMPLEMENTED_STATUS,
   ToolError,
@@ -226,7 +228,17 @@ export function defineRoute<K extends RouteId, E extends Env>(
         if (route.bodyKind === 'multipart') {
           const stager = readContext(deps.write.db, uploadActor(deps, {}), deps.write.now());
           const form = await readMultipart(c, label, (file) =>
-            deps.services.documents.stage(stager, file),
+            deps.services.documents.stage(
+              stager,
+              file,
+              id === 'chats.uploadAttachment'
+                ? {
+                    maxBytes: CHAT_FILE_MAX_BYTES,
+                    tooLargeMessage: (name, size) =>
+                      `${name} was not added. It is ${chatFileSize(size)} and the limit is 10 MB.`,
+                  }
+                : undefined,
+            ),
           );
           raw = form.fields;
           staged = form.staged;

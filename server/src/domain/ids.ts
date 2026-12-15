@@ -28,6 +28,7 @@ export const ID_PREFIXES = {
   /** A run's declared resource (MCP_SPEC §4 Resource; BUILD_SPEC §4 `run_resources`). */
   resource: 'rsc',
   chat_message: 'cm',
+  chat_attachment: 'ca',
   chat_turn: 'ct',
   worker_machine: 'wm',
   dispatch: 'dp',

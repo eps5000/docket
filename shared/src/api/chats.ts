@@ -6,6 +6,7 @@ import { chatCardQuestionSchema } from '../questions.js';
 import { json, route } from './route.js';
 
 export const chatId = z.string().regex(/^ch_(?:a_[A-Z]{2,5}|e_[A-Z]{2,5}-[1-9][0-9]*)$/);
+const attachmentId = z.string().regex(/^ca_[A-Za-z0-9]+$/);
 const messageId = z.string().regex(/^cm_[A-Za-z0-9]+$/);
 const optionalText = z.string().nullable();
 /** Host-only claim result; owner text is additive and bounded (DKT-486). */
@@ -21,7 +22,24 @@ export const chatHostClaimResponse = z.object({
   role: z.string(),
   trigger: z.array(z.unknown()),
   owner_messages: z
-    .array(z.object({ id: messageId, body: z.string().min(1).max(32768) }))
+    .array(
+      z.object({
+        id: messageId,
+        body: z.string().max(32768),
+        attachments: z
+          .array(
+            z.object({
+              id: z.string(),
+              name: z.string(),
+              mime: z.string(),
+              size: z.number(),
+              kind: z.enum(['image', 'pdf', 'text']),
+              available: z.boolean(),
+            }),
+          )
+          .optional(),
+      }),
+    )
     .max(30)
     .optional(),
   agent: z.string(),
@@ -62,6 +80,17 @@ export const chatMessageSchema = z.object({
   kind: z.enum(['text', 'card', 'line']),
   body: z.string(),
   ref_json: optionalText,
+  attachments: z
+    .array(
+      z.object({
+        id: z.string(),
+        name: z.string(),
+        mime: z.string(),
+        size: z.number(),
+        kind: z.enum(['image', 'pdf', 'text']),
+      }),
+    )
+    .optional(),
   created_at: z.string(),
   turn_usage_json: optionalText.optional(),
   turn_cost_usd: z.number().nonnegative().nullable().optional(),
@@ -122,9 +151,29 @@ export const sendChatResponse = ownerMutationOutput({
   message: chatMessageSchema,
   turn: chatTurnSchema,
 });
+export const uploadChatAttachmentResponse = ownerMutationOutput({
+  attachment: z.object({
+    id: z.string(),
+    name: z.string(),
+    mime: z.string(),
+    size: z.number(),
+    kind: z.enum(['image', 'pdf', 'text']),
+  }),
+});
 export const deleteChatMessageResponse = ownerMutationOutput({
   deleted: z.literal(true),
   message_id: messageId,
+  attachments: z
+    .array(
+      z.object({
+        id: attachmentId,
+        name: z.string(),
+        mime: z.string(),
+        size: z.number(),
+        kind: z.enum(['image', 'pdf', 'text']),
+      }),
+    )
+    .optional(),
 });
 export const stopChatResponse = ownerMutationOutput({ turn: chatTurnSchema });
 export const retryChatResponse = ownerMutationOutput({ turn: chatTurnSchema });
@@ -316,6 +365,25 @@ export const chatsRoutes = {
     }),
     response: json(updateChatResponse),
   }),
+  'chats.uploadAttachment': route({
+    method: 'POST',
+    path: '/api/chats/:id/attachments',
+    group: 'chats',
+    params: input({ id: chatId }),
+    query: noInput,
+    bodyKind: 'multipart',
+    body: input({ file: z.any().optional() }),
+    response: json(uploadChatAttachmentResponse),
+  }),
+  'chats.attachmentContent': route({
+    method: 'GET',
+    path: '/api/chats/:id/attachments/:attachmentId/content',
+    group: 'chats',
+    params: input({ id: chatId, attachmentId }),
+    query: noInput,
+    body: null,
+    response: { kind: 'file' },
+  }),
   'chats.send': route({
     method: 'POST',
     path: '/api/chats/:id/messages',
@@ -323,7 +391,8 @@ export const chatsRoutes = {
     params: input({ id: chatId }),
     query: noInput,
     body: input({
-      body: z.string().min(1).max(32768),
+      body: z.string().max(32768),
+      attachment_ids: z.array(z.string().startsWith('ca_')).max(10).optional(),
       agent: z.string().min(1).max(100).optional(),
       model: z.string().min(1).max(100).optional(),
       expected_version: expectedVersion,

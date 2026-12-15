@@ -12,11 +12,9 @@ function before(dir: string): string {
   const target = join(dir, 'before-dkt527');
   mkdirSync(join(target, 'meta'), { recursive: true });
   const journal = JSON.parse(readFileSync(join(source, 'meta', '_journal.json'), 'utf8')) as {
-    entries: { tag: string }[];
+    entries: { idx: number; tag: string }[];
   };
-  // Only those before it: a later one applied first would make the migrator skip this one.
-  const own = journal.entries.findIndex(({ tag }) => tag.endsWith('_dkt527_box_finding'));
-  journal.entries = journal.entries.slice(0, own);
+  journal.entries = journal.entries.filter(({ idx }) => idx < 87);
   for (const { tag } of journal.entries)
     copyFileSync(join(source, `${tag}.sql`), join(target, `${tag}.sql`));
   writeFileSync(join(target, 'meta', '_journal.json'), JSON.stringify(journal));
