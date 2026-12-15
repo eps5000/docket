@@ -81,6 +81,16 @@ export function createBoxLoop({ options, adapter, clock, state, host }) {
     secrets.push(lease);
     store?.addKnownSecret(lease);
   };
+  /** DKT-451: every sign-in value and token read on this PC is masked from then on. */
+  const learn = () => {
+    for (const value of host.credentials?.known() || []) if (!secrets.includes(value)) know(value);
+  };
+  /** The project's GitHub token, read again for each step that needs it; never saved. */
+  const tokenOf = async (entry) => {
+    const token = (await host.credentials?.token(entry.dispatch.project_key)) ?? null;
+    learn();
+    return token;
+  };
 
   // ---- Events and actions ----
 
@@ -293,7 +303,8 @@ export function createBoxLoop({ options, adapter, clock, state, host }) {
         return fail('The cloud box has no working Node and Git. Add both to its setup.');
       }
       try {
-        entry.cwd = await adapter.prepare({ dispatch, workspace, machine, signal });
+        const token = await tokenOf(entry);
+        entry.cwd = await adapter.prepare({ dispatch, workspace, machine, signal, token });
         entry.box.cwd = entry.cwd; // A restart goes on in the same folder.
       } catch (error) {
         if (!error.refusedByGit) throw error;
@@ -373,7 +384,7 @@ export function createBoxLoop({ options, adapter, clock, state, host }) {
       let brief = binding ? null : await unlessStopped(steps.readBrief(entry));
       // These two end by the signal themselves, and take what they opened with them.
       const bridge = await steps.openBridge(entry);
-      const agent = await steps.startWorkerAgent(entry, agentConfig);
+      const agent = await steps.startWorkerAgent(entry, agentConfig).finally(learn);
       await unlessStopped(steps.openAgentSession(entry, agentConfig, agent, bridge));
       await unlessStopped(steps.bridgeReady(bridge));
       asked = true;
@@ -467,6 +478,7 @@ export function createBoxLoop({ options, adapter, clock, state, host }) {
         launchId: body.launch_id,
         generation: entry.record.generation,
         signal: limit.signal,
+        token: await tokenOf(entry),
       });
       if (reason) log(`Box ${entry.name}: finish ${answer.result} (${reason})`);
       entry.runId ||= run_id;
@@ -677,8 +689,9 @@ export function createBoxLoop({ options, adapter, clock, state, host }) {
     lease_token: entry.lease,
     process_state: alive(entry) ? 'alive' : 'exited',
     turn_state: entry.prompted ? (entry.turnRunning ? 'running' : 'idle') : 'parked',
+    // DKT-451: the agent may print what it was handed; Docket gets it masked.
     ...(entry.lastOutput
-      ? { last_output: entry.lastOutput, last_output_at: entry.lastOutputAt }
+      ? { last_output: maskText(entry.lastOutput, secrets), last_output_at: entry.lastOutputAt }
       : {}),
   });
   const reported = () =>

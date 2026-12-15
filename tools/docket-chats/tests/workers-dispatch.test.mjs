@@ -143,6 +143,7 @@ async function harness(t, options = {}) {
         lease_token: token,
         machine: { id: 'wm_local', kind: options.machineKind || 'local', config: {} },
         workspace: {
+          ...(options.remoteSignIn && { remote_sign_in: options.remoteSignIn }),
           repository: root,
           base_ref: 'origin/main',
           branch_hint: 'eps5000/dkt-1-build-the-thing',
@@ -373,6 +374,7 @@ async function harness(t, options = {}) {
     },
     clock: { now: () => now },
     log: (line) => logs.push(line),
+    ...(options.credentials && { credentials: options.credentials }),
   };
   if (options.pendingEndReplay) {
     await mkdir(join(root, 'workers'));
@@ -2557,6 +2559,82 @@ test('a worker start failure reason fits the server limit', async (t) => {
   await assert.rejects(h.loop.dispatchOnce());
   const ended = h.calls.find((call) => call.path.endsWith('/end'));
   assert.ok(ended.body.reason.length <= 300);
+});
+
+/** DKT-451: made-up credentials; the copy is a fake that counts its calls. */
+const TOKEN = `github_pat_${'Made0Up'.repeat(8)}`;
+const SIGNED = 'made-up-refresh-token-of-this-pc-0001';
+function fakeCredentials() {
+  const known = [];
+  const learn = (value) => known.includes(value) || known.push(value);
+  const credentials = {
+    signIns: 0,
+    savedProjectsNow: () => ['DKT'],
+    token: async () => (learn(TOKEN), TOKEN),
+    signIn: async () => (
+      credentials.signIns++,
+      learn(SIGNED),
+      { variable: 'CODEX_HOME', dir: 'codex', files: {} }
+    ),
+    known: () => [...known],
+    mask: (text) => known.reduce((all, one) => all.split(one).join('[masked secret]'), text),
+  };
+  return credentials;
+}
+
+test('DKT-451: an SSH launch in machine mode gets the token and no sign-in', async (t) => {
+  const credentials = fakeCredentials();
+  const h = await harness(t, { machineKind: 'ssh', credentials });
+  const handed = [];
+  h.config.machines.ssh.handOver = async (args) => handed.push(args);
+  await h.loop.dispatchOnce();
+  assert.equal(credentials.signIns, 0);
+  assert.deepEqual(
+    handed.map(({ signIn, token }) => [signIn, token]),
+    [[null, TOKEN]],
+  );
+});
+
+test("DKT-451: the agent's output reaches Docket without a copied sign-in or the token", async (t) => {
+  const h = await harness(t, {
+    machineKind: 'ssh',
+    remoteSignIn: { fake: 'copy_from_this_pc' },
+    credentials: fakeCredentials(),
+  });
+  h.config.machines.ssh.handOver = async () => {};
+  await h.loop.dispatchOnce();
+  await h.loop.waitForTurns();
+  h.emitOutput(`it printed ${SIGNED} and ${TOKEN}`);
+  h.advance(30_000);
+  await h.loop.heartbeat();
+  const beat = h.calls.findLast((call) => call.path === '/agent/workers/heartbeat');
+  assert.match(
+    beat.body.workers[0].last_output,
+    /it printed \[masked secret\] and \[masked secret\]$/,
+  );
+});
+
+test('DKT-451: an SSH launch gets its sign-in and token first, and a reason never shows either', async (t) => {
+  const credentials = fakeCredentials();
+  const h = await harness(t, {
+    machineKind: 'ssh',
+    remoteSignIn: { fake: 'copy_from_this_pc' },
+    credentials,
+  });
+  h.config.machines.ssh.handOver = async (args) => {
+    h.machineCalls.push({ method: 'handOver', args });
+    const reason = `The machine refused ${SIGNED} and ${TOKEN}`;
+    throw Object.assign(new Error(reason), { startReason: reason });
+  };
+  await assert.rejects(h.loop.dispatchOnce());
+  const call = (method) => h.machineCalls.find((one) => one.method === method);
+  assert.equal(call('prepare').args.token, TOKEN);
+  const handOver = call('handOver');
+  assert.equal(handOver.args.token, TOKEN);
+  assert.equal(handOver.args.signIn.variable, 'CODEX_HOME');
+  assert.equal(h.machineCalls.filter((call) => call.method === 'start').length, 0);
+  const ended = h.calls.find((call) => call.path.endsWith('/end'));
+  assert.equal(ended.body.reason, 'The machine refused [masked secret] and [masked secret]');
 });
 
 test('a start failure during replay stores its plain reason', async (t) => {

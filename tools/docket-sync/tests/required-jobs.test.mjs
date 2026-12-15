@@ -55,13 +55,14 @@ function renderedJobName(block, values) {
 it('recognizes every actual required job name expanded from ci.yml', () => {
   const integration = jobBlock('server-integration');
   const contract = jobBlock('contract');
+  const noNetwork = jobBlock('contract-no-network');
   const e2e = jobBlock('e2e-shard');
   const specs = Array.from({ length: SHARDS }, (_, index) => `probe-${index}.spec.ts`);
   const timings = Object.fromEntries(specs.map((spec) => [spec, 90]));
   const browserMatrix = buildMatrix(specs, timings, SHARDS);
   assert.equal(browserMatrix.length, SHARDS);
   const fixedNames = Object.entries(GATE_LEAF_NAMES)
-    .filter(([id]) => !['server-integration', 'contract'].includes(id))
+    .filter(([id]) => !['server-integration', 'contract', 'contract-no-network'].includes(id))
     .map(([id, expected]) => {
       const actual = renderedJobName(jobBlock(id), {});
       assert.equal(actual, expected, `${id} matches the sync gate map`);
@@ -71,6 +72,7 @@ it('recognizes every actual required job name expanded from ci.yml', () => {
     ...fixedNames,
     ...matrixValues(integration, 'part').map((part) => renderedJobName(integration, { part })),
     ...matrixValues(contract, 'shard').map((shard) => renderedJobName(contract, { shard })),
+    ...matrixValues(noNetwork, 'part').map((part) => renderedJobName(noNetwork, { part })),
     ...browserMatrix.map((row) => renderedJobName(e2e, row)),
   ];
   for (const name of names) assert.equal(requiredJob(name), true, name);
@@ -154,6 +156,7 @@ async function failedQueueJob(name) {
 it('attributes a failed matrix part of every required job to that part', async () => {
   for (const name of [
     'API and MCP contract (shard 2 of 2)',
+    'Contract suite with no network (part 2 of 2)',
     'server integration tests (1/2)',
     'e2e shard 3 of 4',
   ]) {
