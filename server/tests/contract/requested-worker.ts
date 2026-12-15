@@ -35,6 +35,9 @@ export async function setup(kind = 'local') {
     .run(kind);
   const parent = expectOk(await h.call('claim_lead', { id: 'RCP-1', agent_label: 'producer' }))
     .structured.run_id as string;
+  // DKT-563: a runner says that it runs boxes before any is placed on one.
+  const boxes = { runner_id: 'runner', machines: [], workers: [] };
+  if (kind === 'box') await host('/agent/workers/heartbeat', boxes);
   const request = async (id = 'RCP-2', role = 'verifier') => {
     const out = await h!.call('start_run', {
       id,

@@ -344,7 +344,9 @@ export function restartRequestedRun(
   });
   // What its producer sent the lost worker goes to the new one.
   const moved = w.db.sqlite
-    .prepare("UPDATE worker_messages SET dispatch_id = ? WHERE dispatch_id = ? AND state = 'queued'")
+    .prepare(
+      "UPDATE worker_messages SET dispatch_id = ? WHERE dispatch_id = ? AND state = 'queued'",
+    )
     .run(id, lost.id).changes;
   w.event({
     type: 'worker.updated',
