@@ -503,9 +503,9 @@ describe('the answer to a rule supersedes the decision it replaces', () => {
       project: 'RCP',
       include_inactive: true,
     } as Parameters<Services['decisions']['list']>[1]) as unknown as {
-      decisions: { id: string; status: string; superseded_by_id: string | null }[];
+      items: { id: string; status: string; superseded_by_id: string | null }[];
     };
-    const read = listed.decisions.find((x) => x.id === old);
+    const read = listed.items.find((x) => x.id === old);
     expect(read).toMatchObject({ status: 'superseded', superseded_by_id: made });
     // One write: the supersede is in the answer's own change.
     const events = d.rows<{ type: string; mutation_id: string }>(

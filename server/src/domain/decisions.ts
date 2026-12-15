@@ -620,7 +620,8 @@ export function createDecisionsService(_deps: ServiceDeps): DecisionsService {
             `No decision ${input.supersedes}. Check it with list_decisions include_inactive.`,
           );
         }
-        if (row.project_key !== input.project) {
+        // DKT-653: a decision for every project may replace one of any project.
+        if (row.project_key !== input.project && input.scope.kind !== 'all') {
           throw validation(
             `${row.id} is in ${row.project_key}, not ${input.project}. Supersede it from its own project.`,
             { supersedes: 'in another project' },

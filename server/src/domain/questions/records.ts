@@ -6,7 +6,8 @@
  *
  * Planning approvals, scope choices, known gaps and permissions keep the record
  * they have today and get no second one (FR-021). An answer the owner limited to
- * the epic (DKT-653) goes on the epic and sets no rule. DKT-668 replaces the
+ * the epic (DKT-653) goes on the epic and sets no rule; a rule's answer
+ * supersedes the active decision its rule replaces. DKT-668 replaces the
  * decision of a changed answer.
  *
  * Each runs in the transaction of the answer and returns what undoing restores.
@@ -61,6 +62,29 @@ function textOf(question: StoredQuestion): string {
   return clip(parts.join('\n'), LIMITS.decision_md);
 }
 
+/**
+ * The decision a rule's answer supersedes (DKT-653): the one its rule names,
+ * when it is still active now. The window told the owner "It replaces: …", so
+ * the answer's decision supersedes it in the same write, as `publish_decision`
+ * does. *Only this epic* makes no rule and supersedes nothing; a rule question
+ * it names is DKT-666's `replaces`. A decision that pauses its project is left
+ * as it is for a rule for every project: its replacement must be the project's
+ * own (decision 53).
+ */
+function replacedDecision(
+  w: WriteContext,
+  question: StoredQuestion,
+  place: DecisionPlace,
+): string | undefined {
+  if (kindOf(question) !== 'rule' || question.answer_reach !== null || !question.rule_replaces)
+    return undefined;
+  const old = w.get('decision_records', question.rule_replaces) as
+    { status: string; pauses_project: number } | undefined;
+  if (old?.status !== 'active') return undefined;
+  if (old.pauses_project === 1 && place !== 'project') return undefined;
+  return question.rule_replaces;
+}
+
 /** The first answer was saved: write its decision. */
 export function answered(
   w: WriteContext,
@@ -75,13 +99,16 @@ export function answered(
   )
     return [];
   const item = requireItem(w.db, question.item_id);
+  const scope = placeOf(item, question);
+  const supersedes = replacedDecision(w, question, scope.kind);
   const decision = deps.services().decisions.publish(
     w,
     {
       project: item.project_key,
-      scope: placeOf(item, question),
+      scope,
       title: clip(question.text.trim(), LIMITS.decision_title),
       decision: textOf(question),
+      ...(supersedes ? { supersedes } : {}),
     },
     { questionId: question.id },
   );
