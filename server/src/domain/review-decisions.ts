@@ -125,57 +125,44 @@ function untouchedCreatedReviewHome(
   }
   const events = db.sqlite
     .prepare(
-      `SELECT type, summary, mutation_id,
-              json_extract(data, '$.undo_of') AS undo_of,
-              json_extract(data, '$.hr_item_id') AS hr_item_id,
-              json_extract(data, '$.status.old') AS status_old,
-              json_extract(data, '$.status.new') AS status_new,
-              json_extract(data, '$.reason') AS reason
+      `SELECT type, summary, mutation_id, inverse,
+              json_extract(data, '$.undo_of') AS undo_of
        FROM events WHERE item_id = ? ORDER BY seq`,
     )
     .all(itemId) as {
     type: string;
     summary: string;
     mutation_id: string;
+    inverse: string | null;
     undo_of: string | null;
-    hr_item_id: string | null;
-    status_old: string | null;
-    status_new: string | null;
-    reason: string | null;
   }[];
   if (events[0]?.type !== 'item.created' || events[1]?.type !== 'link.added') return false;
-  // Undo keeps both the rehome's events and their "Undid:" counterparts, and bumps the
-  // ticket's version again. Those paired system events are not a touch by its new owner.
+  // Undo keeps both the original events and their "Undid:" counterparts. A fully
+  // reversed edit is no longer a touch; version increases twice for each item update.
   const later = events.slice(2);
   const originalIds = new Set(later.filter((e) => !e.undo_of).map((e) => e.mutation_id));
+  let expectedVersion = 1;
   for (const mutationId of originalIds) {
     const originals = later.filter((e) => e.mutation_id === mutationId);
     const reversals = later.filter((e) => e.undo_of === mutationId);
-    const removed = originals.filter(
-      (e) => e.type === 'human_review.removed' && e.hr_item_id === hrId,
-    );
-    const canceled = originals.filter(
-      (e) =>
-        e.type === 'item.status_changed' &&
-        e.status_old === 'inbox' &&
-        e.status_new === 'canceled' &&
-        e.reason?.startsWith('Review work moved to '),
-    );
-    if (removed.length !== 1 || canceled.length !== 1) return false;
-    if (
-      originals.some(
-        (e) =>
-          !['human_review.updated', 'human_review.removed', 'item.status_changed'].includes(e.type),
-      )
-    )
-      return false;
     const signatures = originals.map((e) => `${e.type}\0${e.summary}`).sort();
     const undone = reversals.map((e) => `${e.type}\0${e.summary.replace(/^Undid: /, '')}`).sort();
     if (signatures.length !== undone.length || signatures.some((sig, i) => sig !== undone[i]))
       return false;
+    try {
+      for (const event of originals) {
+        const inverses = JSON.parse(event.inverse ?? '[]') as InverseOp[];
+        expectedVersion +=
+          2 *
+          inverses.filter((op) => op.op === 'update' && op.table === 'items' && op.id === itemId)
+            .length;
+      }
+    } catch {
+      return false;
+    }
   }
   if (later.some((e) => e.undo_of && !originalIds.has(e.undo_of))) return false;
-  if (item.version !== 1 + 2 * originalIds.size) return false;
+  if (item.version !== expectedVersion) return false;
   const reviews = db.sqlite.prepare('SELECT id FROM hr_items WHERE item_id = ?').all(itemId) as {
     id: string;
   }[];
