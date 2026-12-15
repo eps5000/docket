@@ -98,6 +98,7 @@ function runner(page: Page) {
         })),
       });
       expect(heard.workers.filter((w: { accepted: boolean }) => !w.accepted)).toEqual([]);
+      return heard.instructions as object[];
     },
     /** Claim the ticket's queued start, as the runner does before it starts a process. */
     async claim(ticket: string) {
@@ -350,7 +351,7 @@ test('a day of workers, each state made by the routes that make it in use', asyn
     await host.to(parked.dispatch, 'state', { state: 'parked', reason: 'Run parked' });
     const working = await start(pass);
     const stalled = await start(LISTS);
-    await start(typo);
+    const typed = await start(typo);
     const dying = await start(lost, mortal);
     await host.beat(working.dispatch, { last_output: 'Running pnpm test' });
     // The first turn that ends gets a reminder from Docket; the second one is a stall.
@@ -421,6 +422,33 @@ test('a day of workers, each state made by the routes that make it in use', asyn
       expect(message!.body).toBe(text);
       await host.messages(working.dispatch, `?ack=${message!.id}`);
       await expect(row).toContainText('Your message was delivered');
+    });
+
+    await test.step('the owner stops a worker', async () => {
+      const row = rowOf(page, 'Fix a typo');
+      const button = row.getByRole('button', { name: `Stop the worker on ${typo}` });
+      await button.press('Enter');
+      const dialog = page.getByRole('dialog', { name: `Stop the implementer on ${typo}?` });
+      await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeFocused();
+      await expectAxeClean(page, 'DKT-687 stop dialog');
+      await dialog.getByRole('button', { name: 'Stop worker' }).click();
+      await expect(row).toContainText('Stopped by the owner');
+      const reason = 'Stopped by the owner';
+      expect(await host.beat()).toContainEqual({
+        action: 'stop',
+        dispatch_id: typed.dispatch,
+        reason,
+      });
+      await host.to(typed.dispatch, 'state', { state: 'parked', reason });
+      await host.beat(typed.dispatch, { process_state: 'exited' });
+      host.gone(typed.dispatch);
+      const stopped = async () =>
+        (await read(page)).groups
+          .flatMap((g) => g.rows)
+          .find((r) => r.dispatch_id === typed.dispatch);
+      await expect.poll(async () => (await stopped())?.stopped_by_owner_at).toBeTruthy();
+      await expect(row).toContainText('Stopped by the owner');
+      await expect(row.getByRole('button', { name: /^Stop/ })).toHaveCount(0);
     });
 
     // Its process is gone now, so that the two minutes until it is lost pass beside the next steps.
