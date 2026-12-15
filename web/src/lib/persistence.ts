@@ -1,6 +1,6 @@
 /**
  * Browser persistence (UI_SPEC §2, "Persistence"). One key per row of the
- * table, and nothing else is stored:
+ * table, and nothing else is stored here:
  *
  * | State                                   | Storage          |
  * |-----------------------------------------|------------------|
@@ -13,6 +13,8 @@
  * | Work's last filter, per project (B43)   | localStorage     |
  * | Overview's time window (decision 43)    | localStorage     |
  * | Map: Hide implied links (decision 60)   | localStorage     |
+ *
+ * An unsent answer is kept by `routes/questions/drafts.ts`, one key per question.
  *
  * Everything else (filters, layout) lives in the URL query. Work's filter
  * lives there too; the stored one applies only when the URL has none.
