@@ -375,6 +375,16 @@ export async function callTool(
         : null;
       if (note && !warnings.includes(note)) warnings.push(note);
     }
+    // DKT-608: the owner chose *Let's discuss* on a question this run may read: tell it
+    // once, on its next mutating call. Not on a call that ends the run: its successor is told.
+    if (
+      signal?.known &&
+      tool.kind === 'mutating' &&
+      !['release_lead', 'finish_run'].includes(tool.name)
+    ) {
+      for (const notice of runtime.services.questions.tellDiscussions(read))
+        if (!warnings.includes(notice)) warnings.push(notice);
+    }
     if (warnings.length > 0) {
       // Write-check warnings (§3.4) join any the service gave (`finish_run`'s).
       const own = (result as { warnings?: string[] }).warnings ?? [];

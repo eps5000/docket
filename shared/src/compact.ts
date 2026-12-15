@@ -601,7 +601,9 @@ function askedLines(
     (q.state && ASKED_STATE[q.state]) ?? null,
     q.reach ? `reach ${q.reach}` : null,
   ]);
-  if (!q.answered_at) return [head];
+  // DKT-608: what the owner wrote when they chose *Let's discuss*, for the agent that may read it.
+  if (!q.answered_at)
+    return q.discussion?.text ? [head, `${indent}  the owner wrote: ${q.discussion.text}`] : [head];
   const at = formatTime(q.answered_at, now);
   return [
     head,

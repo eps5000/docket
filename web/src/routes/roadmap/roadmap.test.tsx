@@ -887,6 +887,35 @@ describe('Roadmap keyboard gestures (A3, P2, P3)', () => {
     expect(live()).toBe('GF-2 moved to global position 2.');
   });
 
+  it('conflict-retry (DKT-755): a refused move re-reads the picker once, before Move here is usable again', async () => {
+    const user = userEvent.setup();
+    renderAt('/roadmap');
+    await loaded(['DKT-1', 'GF-1', 'DKT-2', 'GF-2']);
+    await chooseMove(user, 'GF-2', 'Move to position…');
+    const dialog = await screen.findByRole('dialog', { name: 'Move GF-2' });
+    const select = within(dialog).getByLabelText('Global position (all projects)');
+    await waitFor(() => expect(within(select).getAllByRole('option')).toHaveLength(5));
+    await user.selectOptions(select, 'GF-1');
+    anotherOwnerWrites();
+    const pickerReads = () =>
+      requests.filter((r) => r.method === 'GET' && /[?&]limit=100&candidate_limit=1/.test(r.path))
+        .length;
+    const before = pickerReads();
+    const moveHere = within(dialog).getByRole('button', { name: 'Move here' });
+    await user.click(moveHere);
+    await waitFor(() => expect(writes()).toHaveLength(1));
+    await waitFor(() => expect(moveHere.getAttribute('aria-disabled')).toBeNull());
+    // Once Move here is usable, the picker's order must not be wiped or read again:
+    // a second read left the button disabled under a fast retry (DKT-755).
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+    await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+    expect(pickerReads() - before).toBe(1);
+    expect(moveHere.getAttribute('aria-disabled')).toBeNull();
+    await user.click(moveHere);
+    await loaded(['DKT-1', 'GF-2', 'GF-1', 'DKT-2']);
+    expect(writes()[1]!.body).toEqual({ expected_revision: 2, epic_id: 'GF-2', before_id: 'GF-1' });
+  });
+
   it('undo: Undo restores the order, announces the restored global position and refocuses the row', async () => {
     const user = userEvent.setup();
     renderAt('/roadmap');

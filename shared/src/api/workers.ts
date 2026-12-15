@@ -186,6 +186,9 @@ export const workersRoutes = {
                 item_id: itemId,
                 /** DKT-452: these optional fields are what the Workers rows show. */
                 title: z.string().optional(),
+                /** DKT-453: when this worker was queued, and who started it. */
+                started_at: z.string().optional(),
+                started_by: z.enum(['docket', 'owner', 'producer']).optional(),
                 /** The producer row's epic chat, when it has one. */
                 chat_id: chatId.nullable().optional(),
                 /** The newest message to this worker, from anyone. */

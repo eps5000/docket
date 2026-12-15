@@ -1,5 +1,6 @@
 /** Host-capability adapter for the durable chat turn queue. */
 import { createHash } from 'node:crypto';
+import { contentResponse } from './routes/chats.js';
 import { z } from 'zod';
 import type { Context, Hono } from 'hono';
 import { ToolError, validationError } from '@docket/shared';
@@ -125,7 +126,8 @@ async function handle(
   const refused = guard(runtime, c);
   if (refused) return refused;
   try {
-    return c.json((await fn()) as object);
+    const result = await fn();
+    return result instanceof Response ? result : c.json(result as object);
   } catch (error) {
     if (error instanceof BodyTooLarge)
       return c.json(errorBody('validation', 'Host request body is too large.'), 413);
@@ -153,10 +155,59 @@ export function agentChatsRoutes(app: Hono, runtime: Runtime): void {
         { id: turnId },
         (w) => {
           runtime.services.chatTurns.expire(w);
-          return runtime.services.chatTurns.claim(w, turnId);
+          const claim = runtime.services.chatTurns.claim(w, turnId);
+          const retryOf = (
+            w.db.sqlite.prepare('SELECT retry_of FROM chat_turns WHERE id = ?').get(turnId) as {
+              retry_of: string | null;
+            }
+          ).retry_of;
+          const files = runtime.services.chatAttachments.forTurn(w, turnId, retryOf, claim.agent);
+          return {
+            ...claim,
+            owner_messages: claim.owner_messages?.map((message) => ({
+              ...message,
+              ...(files.has(message.id) ? { attachments: files.get(message.id)! } : {}),
+            })),
+          };
         },
         input.idempotency_key,
       );
+    }),
+  );
+  app.get('/agent/chats/turns/:id/attachments/:attachmentId/content', (c) =>
+    handle(runtime, c, () => {
+      const turnId = id.parse(c.req.param('id'));
+      const token = lease(c);
+      const row = runtime.db.sqlite
+        .prepare(
+          'SELECT state, lease_until, lease_token_hash, retry_of, agent FROM chat_turns WHERE id = ?',
+        )
+        .get(turnId) as
+        | {
+            state: string;
+            lease_until: string | null;
+            lease_token_hash: string | null;
+            retry_of: string | null;
+            agent: string | null;
+          }
+        | undefined;
+      if (
+        !row ||
+        row.state !== 'running' ||
+        !row.lease_until ||
+        row.lease_until <= runtime.clock().toISOString() ||
+        row.lease_token_hash !== createHash('sha256').update(token).digest('hex') ||
+        !row.agent
+      )
+        throw new ToolError('forbidden', 'A current lease for this turn is required.');
+      const file = runtime.services.chatAttachments.hostContent(
+        readContext(runtime.db, SYSTEM_ACTOR, runtime.clock().toISOString()),
+        turnId,
+        row.retry_of,
+        row.agent,
+        c.req.param('attachmentId'),
+      );
+      return contentResponse(file);
     }),
   );
   app.post('/agent/chats/turns/:id/session', (c) =>

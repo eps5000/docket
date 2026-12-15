@@ -1,0 +1,5 @@
+{
+  "version": 1,
+  "compatible_reason": "DKT-453 adds optional fields only: started_at and started_by (docket, owner or producer) on Workers rows, which say when a worker was queued and who started it, and to (worker or producer) on Activity rows of a note that is a message between a worker, its producer and the owner. Older tabs ignore them. Existing requests and fields keep their meaning.",
+  "sources": ["api/workers.ts", "api/types.ts"]
+}

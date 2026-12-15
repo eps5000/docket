@@ -637,6 +637,12 @@ export const agentQuestionSchema = questionSchema.extend({
   reach: z.enum(QUESTION_REACHES).optional(),
   /** Always in `questions`; on `open_question` only when it can wait or is being discussed. */
   state: z.enum(QUESTION_STATES).optional(),
+  /**
+   * DKT-608: the owner chose *Let's discuss*: when, and what they wrote (null when they wrote
+   * nothing, or for an agent that may not read the question). Ask again with `replaces` and
+   * `agreed`, or withdraw it with a reason.
+   */
+  discussion: z.object({ started_at: z.string(), text: z.string().nullable() }).optional(),
 });
 export type AgentQuestion = z.infer<typeof agentQuestionSchema>;
 /** Ready answers first, then the open ones, then the answers that are for another agent. Only with more than one. */

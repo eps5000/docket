@@ -162,6 +162,7 @@ import type { ActivityFinding } from './run-activity.js';
 import type { SplitInput } from './split.js';
 import type { DigestService } from './digest.js';
 import type { createAdvisorMemoryService } from './advisor-memory.js';
+import type { createChatAttachmentsService } from './chat-attachments.js';
 import type { FoundProblem, ProblemsService } from './problems.js';
 import type { SyncService } from './sync.js';
 import type { ResourceRegisterService } from './resource-register.js';
@@ -245,6 +246,8 @@ export interface DeliveryReceipt {
   owner_note_ids: string[];
   /** The questions whose answers were delivered. */
   question_ids: string[];
+  /** DKT-608: the discussions this read showed; their agent counts as told. */
+  discussion_ids?: string[];
   coordinator_dispatch_id?: string;
 }
 
@@ -1241,6 +1244,11 @@ export interface QuestionsService {
   ): number;
   /** Whether several questions are on; only `api/routes/questions.ts` asks. */
   several(): boolean;
+  /**
+   * DKT-608: the notices for discussions the calling run may read and wasn't
+   * told of yet, each marked told. A mutating call adds them to its warnings.
+   */
+  tellDiscussions(r: ReadContext): string[];
   set(r: ReadContext, input: { item_id: string; open?: string | undefined }): QuestionSet;
   /** The first answer, a changed one, or one narrowed to this epic. */
   answer(w: WriteContext, input: { question_id: string } & SaveAnswerInput): QuestionSet;
@@ -1265,7 +1273,11 @@ export interface DocumentsService {
   /** `put_document` (≤ 25 MB inline). */
   put(w: WriteContext, input: In<'put_document'>): Out<'put_document'>;
   /** `/agent-upload`, step 1: stream the bytes to disk (≤ 500 MB), before any transaction. */
-  stage(r: ReadContext, file: UploadFile): Promise<StagedFile>;
+  stage(
+    r: ReadContext,
+    file: UploadFile,
+    limit?: { maxBytes: number; tooLargeMessage?: (name: string, size: number) => string },
+  ): Promise<StagedFile>;
   /** `/agent-upload`, step 2: record the version for staged bytes. */
   commitUpload(
     w: WriteContext,
@@ -1407,6 +1419,7 @@ export interface EpicPlanningService {
 /** Every service. Adapters reach the domain only through this. */
 export interface Services {
   advisorMemory: ReturnType<typeof createAdvisorMemoryService>;
+  chatAttachments: ReturnType<typeof createChatAttachmentsService>;
   chats: typeof chatsService;
   chatTurns: typeof chatTurnsService;
   workerMachines: typeof workerMachinesService & {

@@ -5,6 +5,7 @@ import { unregisterChatSession, type WriteContext } from './write.js';
 import { newId } from './ids.js';
 import { cardsForChat } from './chat-cards.js';
 import { epicChatPhase, syncEpicChatRole } from './chat-leads.js';
+import type { createChatAttachmentsService } from './chat-attachments.js';
 
 const PAGE = 50;
 const MAX_BYTES = 32 * 1024;
@@ -566,6 +567,8 @@ export const chatsService = {
     body: string,
     expectedVersion: number,
     selected?: { agent?: string; model?: string },
+    attachmentIds: string[] = [],
+    attachments?: ReturnType<typeof createChatAttachmentsService>,
   ) {
     requireOwner(w);
     const r: ReadContext = { db: w.db, actor: w.actor, now: w.now };
@@ -576,7 +579,10 @@ export const chatsService = {
       if (phase.readOnly) throw new ToolError('conflict', phase.reason!);
       if (current.status !== 'empty') current = syncEpicChatRole(w, current);
     }
-    if (!body.trim()) throw new ToolError('validation', 'Write a message before sending.');
+    if (!body.trim() && !attachmentIds.length)
+      throw new ToolError('validation', 'Write a message or attach a file before sending.');
+    if (attachmentIds.length && !attachments)
+      throw new ToolError('validation', 'File attachments are unavailable.');
     if (Buffer.byteLength(body, 'utf8') > MAX_BYTES)
       throw new ToolError('validation', 'The message is over 32 KB; shorten it.');
     const defaultAgent = w.db.sqlite
@@ -649,6 +655,7 @@ export const chatsService = {
       body,
       ref_json: null,
     });
+    const attached = attachments?.attach(w, id, messageId, attachmentIds, agent, turn.id) ?? [];
     if (current.status !== 'empty') w.update('chats', id, { status: 'queued', role: current.role });
     changed(
       w,
@@ -659,11 +666,20 @@ export const chatsService = {
     );
     return {
       chat: readableChat(r, id),
-      message: w.require('chat_messages', messageId) as unknown as ChatMessage,
+      message: {
+        ...(w.require('chat_messages', messageId) as unknown as ChatMessage),
+        attachments: attached,
+      },
       turn,
     };
   },
-  deleteQueued(w: WriteContext, id: string, messageId: string, expectedVersion: number) {
+  deleteQueued(
+    w: WriteContext,
+    id: string,
+    messageId: string,
+    expectedVersion: number,
+    attachments?: ReturnType<typeof createChatAttachmentsService>,
+  ) {
     requireOwner(w);
     const r: ReadContext = { db: w.db, actor: w.actor, now: w.now };
     const current = chat(r, id);
@@ -678,6 +694,7 @@ export const chatsService = {
       : undefined;
     if (message.author !== 'owner' || !turn || turn.state !== 'queued')
       throw new ToolError('conflict', 'This message has already been sent to the runner.');
+    const released = attachments?.release(w, messageId) ?? [];
     w.remove('chat_messages', messageId);
     const triggers = (
       JSON.parse(turn.trigger_json) as { type: string; message_id?: string }[]
@@ -707,7 +724,7 @@ export const chatsService = {
       { old: { id: messageId, turn_id: turn.id }, new: null },
       { old: snapshotTurn(turn), new: afterTurn ? snapshotTurn(afterTurn) : null },
     );
-    return { deleted: true as const, message_id: messageId };
+    return { deleted: true as const, message_id: messageId, attachments: released };
   },
   stop(w: WriteContext, id: string, expectedVersion: number) {
     requireOwner(w);

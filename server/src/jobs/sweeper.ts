@@ -321,6 +321,10 @@ export function sweepOnce(runtime: Runtime): {
       return [];
     },
   );
+  // Pending uploads and retained chat files use the same data-volume lifecycle as documents.
+  runtime.write.run({ actor: SYSTEM_ACTOR, operation: 'chat.attachments.sweep', args: {} }, (w) =>
+    runtime.services.chatAttachments.sweep(w),
+  );
   try {
     pruneRecoveredSweepFailures(runtime.db, runtime.clock().toISOString());
   } catch {

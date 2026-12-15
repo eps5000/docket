@@ -665,3 +665,37 @@ async function csrf() {
   const cookie = page.headers.get('set-cookie') ?? '';
   return { origin: ORIGIN, cookie, 'x-docket-csrf': /docket_csrf=([^;]+)/.exec(cookie)?.[1] ?? '' };
 }
+
+describe("DKT-453 the owner's Start of a worker starting again is the owner's", () => {
+  const startedBy = (id: string) =>
+    readWorkers(s.runtime.db, s.runtime.config, now(), 'RCP')
+      .groups.flatMap((g) => g.rows)
+      .find((r) => r.dispatch_id === id)?.started_by;
+
+  it('after a lost worker: restarts 1, started_by owner', async () => {
+    lost(0);
+    const started = await start();
+    expect(started.status).toBe(200);
+    expect(row(started.body.dispatch_id)).toMatchObject({ restarts: 1, requested_by: 'docket' });
+    expect(startedBy(started.body.dispatch_id)).toBe('owner');
+  });
+
+  it('a stopped worker that was itself a restart, woken by Start: started_by owner', async () => {
+    lost(0);
+    pass();
+    const worker = working();
+    expect(row(worker.id).restarts).toBe(1);
+    await stop(worker.id);
+    system((w) =>
+      dispatchesService.end(w, worker.id, worker.token, {
+        outcome: 'interrupted',
+        reason: 'Stopped',
+      }),
+    );
+    s.clock.advance(MINUTE);
+    const started = await start();
+    expect(started.status).toBe(200);
+    expect(row(started.body.dispatch_id)).toMatchObject({ restarts: 1, run_id: worker.run_id });
+    expect(startedBy(started.body.dispatch_id)).toBe('owner');
+  });
+});

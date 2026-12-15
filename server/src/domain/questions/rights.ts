@@ -462,6 +462,32 @@ export function recordedCoordinator(run: { orchestrator: string | null } | undef
   }
 }
 
+/**
+ * DKT-608: whether the caller leads the asking item now, following takeovers:
+ * the live run that took over when one is recorded, else the item's current
+ * lead. Only that run is told of a discussion (a write's notice, or a read that
+ * marks it told); a former lead may still read the question but tells nobody.
+ */
+export function leadsAskingItem(
+  db: Db,
+  actor: Actor,
+  q: Pick<StoredQuestion, 'run_id' | 'item_id'>,
+  now: string,
+): boolean {
+  if (actor.kind !== 'agent') return false;
+  const takeover = recordedTakeover(db, q);
+  const lead = takeover
+    ? takeoverSuccessor(db, q.item_id, takeover.by_run_id, now)
+    : currentItemLead(db, q.item_id, now);
+  return (
+    !!lead &&
+    actor.run_id === lead.id &&
+    actor.client === lead.client &&
+    !!lead.session_id &&
+    actor.session_id === lead.session_id
+  );
+}
+
 export function canDeliverAnswer(
   db: Db,
   actor: Actor,

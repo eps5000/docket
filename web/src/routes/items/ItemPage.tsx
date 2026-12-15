@@ -14,6 +14,7 @@ import { AgentBar } from './AgentBar';
 import { ChecklistTab } from './ChecklistTab';
 import { DependenciesTab } from './DependenciesTab';
 import { DetailsTab } from './DetailsTab';
+import { WorkerPanel } from './WorkerPanel';
 import { EpicMapTab } from './EpicMapTab';
 import { EpicPlanning } from './EpicPlanning';
 import { EpicReleaseTab } from './EpicReleaseTab';
@@ -291,7 +292,15 @@ export function ItemPage() {
 function TabBody({ tab, kind, data }: { tab: ItemTab; kind: ItemKind; data: ItemDetailResponse }) {
   switch (tab) {
     case 'details':
-      return <DetailsTab kind={kind} data={data} />;
+      // DKT-453: a ticket's worker stands above its details, as in the approved prototype.
+      return kind === 'ticket' ? (
+        <div className="stack1">
+          <WorkerPanel data={data} />
+          <DetailsTab kind={kind} data={data} />
+        </div>
+      ) : (
+        <DetailsTab kind={kind} data={data} />
+      );
     case 'planning':
       return kind === 'epic' ? <EpicPlanning data={data} /> : null;
     case 'checklist':

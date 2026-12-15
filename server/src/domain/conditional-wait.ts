@@ -80,7 +80,8 @@ function firstReady(r: ReadContext, answers: StoredQuestion[]): number | undefin
 /**
  * DKT-650: an item wait without a named question. It ends when every needed
  * question of the item is answered and ready, or when the owner sent answers on
- * the item (*Send these now*) after it began. It doesn't know who waits
+ * the item (*Send these now*) or chose *Let's discuss* on one of its questions
+ * (DKT-608) after it began. It doesn't know who waits
  * (docket-wait sends no run), so it never ends for one agent's answer alone.
  */
 function itemDecision(runtime: Runtime, r: ReadContext, item: string, since: number): Decision {
@@ -88,7 +89,8 @@ function itemDecision(runtime: Runtime, r: ReadContext, item: string, since: num
   const { ready } = itemAnswers(r, deps, item);
   const sent = runtime.db.sqlite
     .prepare(
-      "SELECT 1 FROM events WHERE item_id = ? AND type = 'question.answers_sent' AND seq > ? LIMIT 1",
+      `SELECT 1 FROM events WHERE item_id = ? AND seq > ?
+       AND type IN ('question.answers_sent', 'question.discussion_started') LIMIT 1`,
     )
     .get(item, since);
   const unready = unreadAnswers(r, item).filter((q) => !isReady(r, deps, q));
@@ -113,10 +115,11 @@ function decision(
     if (question) {
       if (question.withdrawn_at)
         throw new ToolError('conflict', 'That question was withdrawn. Read the item again.');
-      // A named question: its answer, once it is ready (at once with the switch off).
+      // A named question: its answer, once it is ready (at once with the switch off), or
+      // the owner's wish to discuss it (DKT-608): its agent has to talk, not wait.
       return {
         ref,
-        done: isReady(r, deps, question),
+        done: isReady(r, deps, question) || question.discussion_at !== null,
         recheckAt: firstReady(r, [question]),
       };
     }
@@ -142,13 +145,14 @@ function decision(
     )
     .get(item) as { id: string } | undefined;
   if (packet) return { ref: packet.id, done: false };
-  // Only a question that can wait or is being discussed is open: wait for it, as before.
+  // Only a question that can wait or is being discussed is open: wait for it, as before. One
+  // the owner discusses ends the wait at once (DKT-608): its agent has to talk.
   const question = sql
     .prepare(
-      'SELECT id FROM questions WHERE item_id = ? AND answered_at IS NULL AND withdrawn_at IS NULL ORDER BY created_at DESC, id DESC LIMIT 1',
+      'SELECT id, discussion_at FROM questions WHERE item_id = ? AND answered_at IS NULL AND withdrawn_at IS NULL ORDER BY created_at DESC, id DESC LIMIT 1',
     )
-    .get(item) as { id: string } | undefined;
-  if (question) return { ref: question.id, done: false };
+    .get(item) as { id: string; discussion_at: string | null } | undefined;
+  if (question) return { ref: question.id, done: question.discussion_at !== null };
   const latest = sql
     .prepare(
       `SELECT id, done FROM (
@@ -228,6 +232,7 @@ export async function waitForCondition(
       'review.decided',
       'question.answered',
       'question.answers_sent',
+      'question.discussion_started',
       'packet.withdrawn',
       'question.withdrawn',
     ],

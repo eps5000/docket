@@ -75,6 +75,8 @@ const B2_ROUTES: readonly RouteId[] = [
   'chats.advisor',
   'chats.epic',
   'chats.messages',
+  'chats.uploadAttachment',
+  'chats.attachmentContent',
   'chats.status',
   'chats.selectAgent',
   'chats.markRead',
@@ -388,6 +390,10 @@ const VALID: Record<RouteId, Req> = {
   'chats.advisor': { params: { key: 'RCP' } },
   'chats.epic': { params: { id: 'RCP-1' } },
   'chats.messages': { params: { id: 'ch_a_RCP' } },
+  'chats.uploadAttachment': { params: { id: 'ch_a_RCP' }, body: {} },
+  'chats.attachmentContent': {
+    params: { id: 'ch_a_RCP', attachmentId: 'ca_01M9M5AYQSCZJQQGFS34W6SFNP' },
+  },
   'chats.status': { params: { id: 'ch_a_RCP' } },
   'chats.selectAgent': {
     params: { id: 'ch_a_RCP' },

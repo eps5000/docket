@@ -348,7 +348,7 @@ function Long({ text }: { text: string }) {
 }
 
 /** A raw text that Docket has no plain words for. */
-function Details({ text, of }: { text: string | null | undefined; of: string }) {
+export function Details({ text, of }: { text: string | null | undefined; of: string }) {
   if (!text) return null;
   return (
     <details className="src">
@@ -593,7 +593,7 @@ function MessageDialog({ row, onClose }: { row: Row; onClose: () => void }) {
   );
 }
 
-function StopDialog({ row, onClose }: { row: Row; onClose: () => void }) {
+export function StopDialog({ row, onClose }: { row: Row; onClose: () => void }) {
   const client = useQueryClient();
   const key = useRef(crypto.randomUUID());
   const closed = useRef(false);
@@ -649,7 +649,7 @@ function StopDialog({ row, onClose }: { row: Row; onClose: () => void }) {
   );
 }
 
-async function startWorker(client: QueryClient, itemId: string, overCap: boolean) {
+export async function startWorker(client: QueryClient, itemId: string, overCap: boolean) {
   const { mutation_id } = await apiClient['workers.start']({
     params: { id: itemId },
     body: { ...(overCap ? { over_cap: true as const } : {}), idempotency_key: crypto.randomUUID() },
@@ -659,7 +659,7 @@ async function startWorker(client: QueryClient, itemId: string, overCap: boolean
 }
 
 /** DKT-738: only the caps hold this start; the owner confirms going past them. */
-function PastLimitDialog({ itemId, onClose }: { itemId: string; onClose: () => void }) {
+export function PastLimitDialog({ itemId, onClose }: { itemId: string; onClose: () => void }) {
   const client = useQueryClient();
   const [starting, setStarting] = useState(false);
   const [error, setError] = useState<string | null>(null);

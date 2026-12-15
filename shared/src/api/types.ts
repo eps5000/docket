@@ -252,6 +252,8 @@ export const activityRowSchema = eventRowSchema.extend({
    * those decisions' IDs, so the row links to them. Absent otherwise.
    */
   decision_ids: z.array(z.string()).optional(),
+  /** DKT-453: a note that is a message to the worker or to its producer. */
+  to: z.enum(['worker', 'producer']).optional(),
   grant_choice: z
     .strictObject({
       grant_id: z.string(),

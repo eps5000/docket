@@ -96,6 +96,15 @@ async function harness(
         lease_until: Date.now() + 60_000,
       });
     }
+    if (/\/attachments\/ca_[^/]+\/content$/.test(path)) {
+      assert.equal(req.headers['x-docket-turn-lease'], 'a'.repeat(64));
+      const id = /\/attachments\/(ca_[^/]+)\/content$/.exec(path)?.[1];
+      const bytes = fallbackOptions.files?.[id];
+      if (!bytes) return reply(404, { code: 'not_found' });
+      res.writeHead(200, { 'content-type': 'application/octet-stream' });
+      res.end(bytes);
+      return;
+    }
     if (path.endsWith('/output')) {
       assert.equal(req.headers['x-docket-turn-lease'], 'a'.repeat(64));
       if (rejectOutputOnce) {
@@ -196,13 +205,20 @@ async function harness(
         }))
       : [
           {
-            name: 'fixture',
+            name: fallbackOptions.runnerAgentName || 'fixture',
             ...(fallbackOptions.sign_in && { sign_in: fallbackOptions.sign_in }),
             command: process.execPath,
             args: [fixture],
             env: {
               FAKE_AGENT_EVENTS: events,
               FAKE_ACP_MODE: mode,
+              ...(fallbackOptions.agentInfoName && {
+                FAKE_ACP_AGENT_INFO_NAME: fallbackOptions.agentInfoName,
+              }),
+              ...(fallbackOptions.promptCapabilities?.image && { FAKE_ACP_IMAGE: '1' }),
+              ...(fallbackOptions.promptCapabilities?.embeddedContext && {
+                FAKE_ACP_EMBEDDED_CONTEXT: '1',
+              }),
               ...(gate && { FAKE_ACP_GATE: gate }),
               ...(permissions.length && {
                 FAKE_ACP_PERMISSIONS: JSON.stringify(
@@ -284,6 +300,194 @@ test('runner applies full and read ACP permission policies and read-only mode', 
       );
     });
   }
+});
+
+test('runner sends supported picture and text attachments as ACP image and resource blocks', async (t) => {
+  const picture = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+  const notes = Buffer.from('Owner notes', 'utf8');
+  const h = await harness(t, 'ok', null, 'full', [], 'full', {
+    files: { ca_picture: picture, ca_notes: notes },
+    promptCapabilities: { image: true, embeddedContext: true },
+  });
+  h.turns[0].owner_messages = [
+    {
+      id: 'cm_owner',
+      body: 'Please review',
+      attachments: [
+        {
+          id: 'ca_picture',
+          name: 'picture.png',
+          mime: 'image/png',
+          kind: 'image',
+          available: true,
+        },
+        { id: 'ca_notes', name: 'notes.txt', mime: 'text/plain', kind: 'text', available: true },
+      ],
+    },
+  ];
+  await h.runner.runOnce();
+  const events = (await readFile(h.events, 'utf8')).trim().split('\n').map(JSON.parse);
+  const prompt = events.find((event) => event.event === 'prompt').prompt;
+  assert.equal(prompt[1].type, 'image');
+  assert.equal(prompt[1].data, picture.toString('base64'));
+  assert.equal(prompt[2].type, 'resource');
+  assert.equal(prompt[2].resource.text, 'Owner notes');
+});
+
+test('runner names files an ACP agent cannot read in its prompt and the chat', async (t) => {
+  const h = await harness(t, 'ok', null, 'full', [], 'full', {
+    files: { ca_pdf: Buffer.from('%PDF-1.7') },
+  });
+  h.turns[0].owner_messages = [
+    {
+      id: 'cm_owner',
+      body: 'Review the PDF',
+      attachments: [
+        { id: 'ca_pdf', name: 'review.pdf', mime: 'application/pdf', kind: 'pdf', available: true },
+      ],
+    },
+  ];
+  await h.runner.runOnce();
+  const events = (await readFile(h.events, 'utf8')).trim().split('\n').map(JSON.parse);
+  const prompt = events.find((event) => event.event === 'prompt').prompt;
+  assert.equal(prompt.length, 1);
+  assert.match(prompt[0].text, /review\.pdf was not passed/);
+  assert.ok(
+    h.posts.some(
+      (post) => post.body?.kind === 'line' && /review\.pdf was not passed/.test(post.body.text),
+    ),
+  );
+});
+
+test('runner passes a PDF resource only when the ACP agent supports it', async (t) => {
+  const pdf = Buffer.from('%PDF-1.7');
+  const h = await harness(t, 'ok', null, 'full', [], 'full', {
+    files: { ca_pdf: pdf },
+    promptCapabilities: { image: true, embeddedContext: true },
+  });
+  h.turns[0].owner_messages = [
+    {
+      id: 'cm_owner',
+      body: 'Review this',
+      attachments: [
+        { id: 'ca_pdf', name: 'review.pdf', mime: 'application/pdf', kind: 'pdf', available: true },
+      ],
+    },
+  ];
+  await h.runner.runOnce();
+  const events = (await readFile(h.events, 'utf8')).trim().split('\n').map(JSON.parse);
+  const prompt = events.find((event) => event.event === 'prompt').prompt;
+  assert.equal(prompt[1].type, 'resource');
+  assert.equal(prompt[1].resource.blob, pdf.toString('base64'));
+});
+
+test('runner names a PDF withheld from Codex even when embedded context is advertised', async (t) => {
+  const h = await harness(t, 'ok', null, 'full', [], 'full', {
+    primary: 'Codex',
+    runnerAgentName: 'Codex',
+    agentInfoName: 'codex-acp',
+    files: { ca_pdf: Buffer.from('%PDF-1.7') },
+    promptCapabilities: { image: true, embeddedContext: true },
+  });
+  h.turns[0].owner_messages = [
+    {
+      id: 'cm_owner',
+      body: 'Review this',
+      attachments: [
+        { id: 'ca_pdf', name: 'review.pdf', mime: 'application/pdf', kind: 'pdf', available: true },
+      ],
+    },
+  ];
+  await h.runner.runOnce();
+  const events = (await readFile(h.events, 'utf8')).trim().split('\n').map(JSON.parse);
+  const prompt = events.find((event) => event.event === 'prompt').prompt;
+  assert.equal(prompt.length, 1);
+  assert.match(prompt[0].text, /review\.pdf was not passed to Codex/);
+  assert.ok(
+    h.posts.some(
+      (post) =>
+        post.body?.kind === 'line' && /review\.pdf was not passed to Codex/.test(post.body.text),
+    ),
+  );
+});
+
+test('runner recognizes a renamed Codex adapter by its ACP identity', async (t) => {
+  const h = await harness(t, 'ok', null, 'full', [], 'full', {
+    primary: 'My writing agent',
+    runnerAgentName: 'My writing agent',
+    agentInfoName: 'codex-acp',
+    files: { ca_pdf: Buffer.from('%PDF-1.7') },
+    promptCapabilities: { image: true, embeddedContext: true },
+  });
+  h.turns[0].owner_messages = [
+    {
+      id: 'cm_owner',
+      body: 'Review this',
+      attachments: [
+        { id: 'ca_pdf', name: 'review.pdf', mime: 'application/pdf', kind: 'pdf', available: true },
+      ],
+    },
+  ];
+  await h.runner.runOnce();
+  const events = (await readFile(h.events, 'utf8')).trim().split('\n').map(JSON.parse);
+  const prompt = events.find((event) => event.event === 'prompt').prompt;
+  assert.equal(prompt.length, 1);
+  assert.match(prompt[0].text, /review\.pdf was not passed to My writing agent/);
+  assert.ok(
+    h.posts.some(
+      (post) => post.body?.kind === 'line' && /review\.pdf was not passed/.test(post.body.text),
+    ),
+  );
+});
+
+test('runner bounds file reads and names an oversized attachment', async (t) => {
+  const h = await harness(t, 'ok', null, 'full', [], 'full', {
+    files: { ca_large: Buffer.alloc(10 * 1024 * 1024 + 1) },
+    promptCapabilities: { image: true, embeddedContext: true },
+  });
+  h.turns[0].owner_messages = [
+    {
+      id: 'cm_owner',
+      body: 'Review this',
+      attachments: [
+        { id: 'ca_large', name: 'large.txt', mime: 'text/plain', kind: 'text', available: true },
+      ],
+    },
+  ];
+  await h.runner.runOnce();
+  const events = (await readFile(h.events, 'utf8')).trim().split('\n').map(JSON.parse);
+  const prompt = events.find((event) => event.event === 'prompt').prompt;
+  assert.equal(prompt.length, 1);
+  assert.match(prompt[0].text, /large\.txt was not passed.*10 MB chat limit/);
+});
+
+test('runner delivers ten files from each of two owner messages in one queued turn', async (t) => {
+  const files = Object.fromEntries(
+    Array.from({ length: 20 }, (_, index) => [`ca_${index}`, Buffer.from('note')]),
+  );
+  const h = await harness(t, 'ok', null, 'full', [], 'full', {
+    files,
+    promptCapabilities: { embeddedContext: true },
+  });
+  h.turns[0].owner_messages = [0, 1].map((message) => ({
+    id: `cm_owner_${message}`,
+    body: 'Review the notes',
+    attachments: Array.from({ length: 10 }, (_, index) => ({
+      id: `ca_${message * 10 + index}`,
+      name: `note-${message * 10 + index}.txt`,
+      mime: 'text/plain',
+      kind: 'text',
+      available: true,
+    })),
+  }));
+  await h.runner.runOnce();
+  const events = (await readFile(h.events, 'utf8')).trim().split('\n').map(JSON.parse);
+  const prompt = events.find((event) => event.event === 'prompt').prompt;
+  assert.equal(prompt.filter((part) => part.type === 'resource').length, 20);
+  assert.equal(
+    h.posts.some((post) => /was not passed/.test(post.body?.text || '')),
+    false,
+  );
 });
 
 test('epic turns tell the ACP agent the epic, phase role and bridge run claim', async (t) => {

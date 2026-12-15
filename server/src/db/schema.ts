@@ -1329,6 +1329,8 @@ export const questions = sqliteTable(
     /** *Let's discuss*: when, and what the owner wrote. */
     discussion_at: text('discussion_at'),
     discussion_text: text('discussion_text'),
+    /** DKT-608: when its agent was told of the discussion (once); cleared when the talk ends. */
+    discussion_told_at: text('discussion_told_at'),
     /** Set by *Send*; null: two minutes after the owner's last answer on the epic. */
     answer_ready_at: text('answer_ready_at'),
     /** Only when the owner chose a smaller reach than the question asked; null: `reach` holds. */
@@ -2902,6 +2904,27 @@ export const chat_messages = sqliteTable(
     check('chat_messages_author', oneOf('author', ['owner', 'agent', 'docket'])),
     check('chat_messages_kind', oneOf('kind', ['text', 'card', 'line'])),
     check('chat_messages_body_bytes', sql`length(cast("body" AS blob)) <= 32768`),
+  ],
+);
+
+export const chat_attachments = sqliteTable(
+  'chat_attachments',
+  {
+    id: id(),
+    chat_id: text('chat_id').notNull(),
+    message_id: text('message_id').references(() => chat_messages.id, { onDelete: 'set null' }),
+    recipient_agent: text('recipient_agent'),
+    name: text('name').notNull(),
+    mime: text('mime').notNull(),
+    kind: text('kind', { enum: ['image', 'pdf', 'text'] }).notNull(),
+    size: integer('size').notNull(),
+    sha256: text('sha256').notNull(),
+    path: text('path').notNull(),
+    created_at: text('created_at').notNull(),
+  },
+  (t) => [
+    index('chat_attachments_message').on(t.message_id),
+    index('chat_attachments_chat').on(t.chat_id, t.created_at),
   ],
 );
 
