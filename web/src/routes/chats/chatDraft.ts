@@ -4,6 +4,7 @@ const PREFIX = 'docket.chat-draft.';
 // A blocked sessionStorage still leaves drafts usable while this page is open.
 const unstored = new Map<string, string>();
 const revisions = new Map<string, number>();
+const acknowledged = new Map<string, Set<(text: string) => void>>();
 
 const key = (chatId: string) => `${PREFIX}${chatId}`;
 
@@ -32,8 +33,23 @@ export function rememberChatDraft(chatId: string, text: string): void {
   }
 }
 
+/** A composer reopened during a send needs the same acknowledgement as the old one. */
+export function onChatDraftAcknowledged(
+  chatId: string,
+  notify: (text: string) => void,
+): () => void {
+  const subscribers = acknowledged.get(chatId) ?? new Set<(text: string) => void>();
+  subscribers.add(notify);
+  acknowledged.set(chatId, subscribers);
+  return () => {
+    subscribers.delete(notify);
+    if (subscribers.size === 0) acknowledged.delete(chatId);
+  };
+}
+
 /** A late acknowledgement must not erase text typed after the send began. */
 export function forgetAcknowledgedDraft(chatId: string, text: string, asOf: number): void {
   if (draftRevision(chatId) !== asOf || readChatDraft(chatId) !== text) return;
   rememberChatDraft(chatId, '');
+  for (const notify of acknowledged.get(chatId) ?? []) notify(text);
 }

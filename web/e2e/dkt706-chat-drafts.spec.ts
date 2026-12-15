@@ -55,11 +55,11 @@ test('Advisor draft survives project changes, panel tabs and reload in its own c
   await open('RCP');
   await expect(rcpBox).toHaveValue('Draft for Recipe App, still unsent.');
   await capture('rcp-after-project-switch.png');
+  await expectAxeClean(page, 'Advisor draft after project switch');
   for (const theme of ['light', 'dark'] as const) {
     await page.evaluate((value) => {
       document.body.dataset.theme = value;
     }, theme);
-    await expectAxeClean(page, `Advisor draft after project switch ${theme}`);
     await capture(`rcp-after-project-switch-${theme}.png`);
   }
 

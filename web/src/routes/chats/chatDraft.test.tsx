@@ -188,6 +188,66 @@ it('does not erase newer typing when an earlier send is acknowledged', async () 
   await waitFor(() => expect(box('advisor').value).toBe('Next message still being written'));
 });
 
+it('clears a draft whose sent text had surrounding whitespace', async () => {
+  api.send.mockResolvedValueOnce({
+    mutation_id: 'mut_whitespace',
+    chat: { ...chat('ch_a_RCP'), version: 1 },
+    message: {
+      id: 'cm_whitespace',
+      chat_id: 'ch_a_RCP',
+      author: 'owner',
+      kind: 'text',
+      body: 'hello',
+      turn_id: null,
+      ref_json: null,
+      created_at: '2026-12-15T00:00:00Z',
+    },
+  });
+  const view = show('ch_a_RCP');
+  fireEvent.input(box('advisor'), { target: { value: '  hello  ' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+  await waitFor(() => expect(api.send).toHaveBeenCalledTimes(1));
+  expect(api.send.mock.calls[0]?.[0]?.body?.body).toBe('hello');
+  await waitFor(() => expect(box('advisor').value).toBe(''));
+  view.switchTo('ch_a_DOC');
+  view.switchTo('ch_a_RCP');
+  await waitFor(() => expect(box('advisor').value).toBe(''));
+});
+
+it('clears a reopened composer when its pending send is acknowledged', async () => {
+  let acknowledge!: (result: unknown) => void;
+  api.send.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        acknowledge = resolve;
+      }),
+  );
+  const view = show('ch_a_RCP');
+  fireEvent.input(box('advisor'), { target: { value: 'Sent while reopened' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+  await waitFor(() => expect(api.send).toHaveBeenCalledTimes(1));
+  view.switchTo('ch_a_DOC');
+  view.switchTo('ch_a_RCP');
+  await waitFor(() => expect(box('advisor').value).toBe('Sent while reopened'));
+  await act(async () =>
+    acknowledge({
+      mutation_id: 'mut_reopened',
+      chat: { ...chat('ch_a_RCP'), version: 1 },
+      message: {
+        id: 'cm_reopened',
+        chat_id: 'ch_a_RCP',
+        author: 'owner',
+        kind: 'text',
+        body: 'Sent while reopened',
+        turn_id: null,
+        ref_json: null,
+        created_at: '2026-12-15T00:00:00Z',
+      },
+    }),
+  );
+  await waitFor(() => expect(box('advisor').value).toBe(''));
+});
+
 it('forgets a cleared draft and still lets the owner type when storage refuses writes', async () => {
   const view = show('ch_a_RCP');
   fireEvent.input(box('advisor'), { target: { value: 'Clear me' } });

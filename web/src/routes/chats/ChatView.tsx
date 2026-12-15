@@ -36,6 +36,7 @@ import { ChatWidth, useChatWidth } from './ChatWidth';
 import {
   draftRevision,
   forgetAcknowledgedDraft,
+  onChatDraftAcknowledged,
   readChatDraft,
   rememberChatDraft,
 } from './chatDraft';
@@ -82,8 +83,7 @@ function textOf(message: { content: readonly { type: string; text?: string }[] }
   return message.content
     .filter((part) => part.type === 'text')
     .map((part) => part.text ?? '')
-    .join('')
-    .trim();
+    .join('');
 }
 
 function convertMessage(message: Message): ThreadMessageLike {
@@ -212,20 +212,30 @@ function ChatComposer({
   useEffect(() => {
     if (restored.current === chatId) return;
     restored.current = chatId;
-    aui.composer.setText(readChatDraft(chatId));
+    const draft = readChatDraft(chatId);
+    latestText.current = draft;
+    aui.composer.setText(draft);
   }, [aui, chatId]);
   useEffect(() => {
     latestText.current = text;
   }, [text]);
+  useEffect(
+    () =>
+      onChatDraftAcknowledged(chatId, (sentText) => {
+        if (latestText.current === sentText && !readChatDraft(chatId)) {
+          latestText.current = '';
+          aui.composer.setText('');
+        }
+      }),
+    [aui, chatId],
+  );
   const submit = () => {
     if (!text.trim() || pending) return;
     // Keep the draft until the POST is acknowledged. The runtime composer clears
     // before onNew, which would lose text when Docket rejects a stale version.
-    void send({ content: [{ type: 'text', text }] })
-      .then(() => {
-        if (latestText.current === text && !readChatDraft(chatId)) aui.composer.setText('');
-      })
-      .catch(() => undefined);
+    if (readChatDraft(chatId) !== text) rememberChatDraft(chatId, text);
+    latestText.current = text;
+    void send({ content: [{ type: 'text', text }] }).catch(() => undefined);
   };
   return (
     <ComposerPrimitive.Root className="chat-composer" onSubmit={(event) => event.preventDefault()}>
@@ -240,6 +250,7 @@ function ChatComposer({
         submitMode="none"
         onInput={(event) => {
           const input = event.currentTarget;
+          latestText.current = input.value;
           rememberChatDraft(chatId, input.value);
           input.style.height = 'auto';
           input.style.height = `${Math.min(200, input.scrollHeight)}px`;
@@ -482,7 +493,8 @@ export function ChatThread({ read, readOnly = false }: { read: ChatRead; readOnl
 
   const send = useCallback(
     async (message: { content: readonly { type: string; text?: string }[] }) => {
-      const body = textOf(message);
+      const submittedText = textOf(message);
+      const body = submittedText.trim();
       if (!body || closed) return;
       const sentRevision = draftRevision(chat.id);
       setPending(true);
@@ -509,7 +521,7 @@ export function ChatThread({ read, readOnly = false }: { read: ChatRead; readOnl
       } finally {
         setPending(false);
       }
-      forgetAcknowledgedDraft(chat.id, body, sentRevision);
+      forgetAcknowledgedDraft(chat.id, submittedText, sentRevision);
       // The POST is acknowledged. A later cache/read failure must never turn
       // this into a failed mutation or invite a retry with a fresh key.
       try {
