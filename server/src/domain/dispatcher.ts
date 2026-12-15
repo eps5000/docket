@@ -1361,9 +1361,9 @@ export function readWorkers(db: Db, config: Config, now: string, project?: strin
   const queueWait = (d: Dispatch): Reason => {
     if (orcaProjects.has(d.project_key)) return { reason: 'Orca starts workers for this project' };
     const box = providers.get(d.machine_id ?? '');
-    if (box?.off) return { reason: BOXES_OFF };
     const cap = d.machine_id ? cloudCapReason(db, now, d.machine_id, d.id, state.cloud) : null;
-    const limit = holdOf(d) ?? cap;
+    // In the order of the runner's queue: holds, then boxes that are off, then the cap.
+    const limit = holdOf(d) ?? (box?.off ? BOXES_OFF : null) ?? cap;
     if (limit) return { reason: limit };
     const wait =
       box && (providerWait(box) ?? (providerFull(box) ? 'Waiting for a free slot' : null));
