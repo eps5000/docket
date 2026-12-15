@@ -773,7 +773,7 @@ describe('DKT-450 weekly cloud money cap', () => {
     ).toBe(200);
     const refused = await post('/agent/dispatches/dp_unpriced/claim', { runner_id: 'runner' });
     expect(refused.status).toBe(409);
-    expect(refused.body.error?.message).toBe('Set an hourly price for unpriced');
+    expect(refused.body.error?.message).toBe('Set an hourly price for Unpriced');
   });
 
   it('counts at least one hour for a box deleted this week after starting last week', async () => {

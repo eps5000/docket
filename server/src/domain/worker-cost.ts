@@ -115,12 +115,16 @@ export function cloudMoney(db: Db, now: string): CloudMoney {
   };
 }
 
+/** "Namespace", as its machine is called. */
+export const providerName = ({ provider }: { provider: string }) =>
+  provider.charAt(0).toUpperCase() + provider.slice(1);
+
 export function nextBoxReason(money: CloudMoney, machineId: string, spent?: number): string | null {
   const machine = money.machines.find((row) => row.id === machineId);
   if (!machine) return null;
   const provider = money.providers.find((row) => row.provider === machine.provider);
   if (!provider || provider.cap === null) return null;
-  if (machine.price === null) return `Set an hourly price for ${provider.provider}`;
+  if (machine.price === null) return `Set an hourly price for ${providerName(provider)}`;
   if ((spent ?? provider.spent) + machine.price > provider.cap + 1e-9)
     return `Weekly cloud cap reached ($${provider.cap.toFixed(2)})`;
   return null;
@@ -141,7 +145,7 @@ export function cloudCapReason(
     const provider = money.providers.find((row) => row.provider === machine.provider);
     if (!provider || provider.cap === null) return null;
     return money.missingPrice.includes(claiming)
-      ? `Set an hourly price for ${provider.provider}`
+      ? `Set an hourly price for ${providerName(provider)}`
       : `Weekly cloud cap reached ($${provider.cap.toFixed(2)})`;
   }
   return nextBoxReason(money, machineId);
@@ -198,9 +202,12 @@ export function boxDeleted(db: Db, dispatchId: string, at: string, hours: number
   if (result.changes !== 1) throw new Error('Missing reserved box row');
 }
 
-type WorkerRow = {
+export type WeekDispatch = {
   id: string;
   item_id: string;
+  project_key: string;
+  epic_id: string | null;
+  role: string;
   machine_id: string | null;
   created_at: string;
   ended_at: string | null;
@@ -266,25 +273,40 @@ function reported(usageJson: string | null): { tokens: number | null; cost: numb
   }
 }
 
-/** One row per dispatch. A collector turn belongs to at most one worker session. */
-export function workerCosts(db: Db, now: string): Map<string, WorkerCost> {
-  const start = weekStartUtc(now);
-  const cloud = cloudMoney(db, now);
-  const allowedQueued = new Set(cloud.queued.filter((id) => !cloud.denied.includes(id)));
-  const rows = db.sqlite
+/** DKT-452: a run's saved path, or null when the saved workspace is damaged or has none. */
+const savedPathSql = `CASE WHEN json_valid(r.workspace) THEN CASE json_type(r.workspace,'$.path')
+    WHEN 'text' THEN json_extract(r.workspace,'$.path') END END`;
+
+/** Every dispatch that is open, or that was created, ended or had a box this week; oldest first. */
+export function weekDispatches(db: Db, start: string): WeekDispatch[] {
+  return db.sqlite
     .prepare(
-      `SELECT d.id,d.item_id,d.machine_id,d.created_at,d.ended_at,d.state,
+      `SELECT d.id,d.item_id,d.project_key,d.role,
+    CASE WHEN i.type='Epic' THEN i.id ELSE i.epic_id END AS epic_id,
+    d.machine_id,d.created_at,d.ended_at,d.state,
     d.box_name,d.box_state,d.box_observed_at,d.box_hours,d.cost_usd,
     m.hourly_price_usd AS price,json_extract(m.config_json,'$.provider') AS provider,
-    json_extract(r.workspace,'$.path') AS workspace
-    FROM dispatches d LEFT JOIN worker_machines m ON m.id=d.machine_id
+    ${savedPathSql} AS workspace
+    FROM dispatches d JOIN items i ON i.id=d.item_id
+    LEFT JOIN worker_machines m ON m.id=d.machine_id
     LEFT JOIN runs r ON r.id=d.run_id
     WHERE d.created_at >= ? OR d.ended_at >= ? OR d.state NOT IN ('ended','lost')
        OR EXISTS (SELECT 1 FROM worker_boxes b WHERE b.dispatch_id=d.id
                   AND (b.ended_at IS NULL OR b.ended_at >= ?))
     ORDER BY d.created_at,d.id`,
     )
-    .all(start, start, start) as WorkerRow[];
+    .all(start, start, start) as WeekDispatch[];
+}
+
+/** One row per dispatch. A collector turn belongs to at most one worker session. */
+export function workerCosts(
+  db: Db,
+  now: string,
+  rows = weekDispatches(db, weekStartUtc(now)),
+): Map<string, WorkerCost> {
+  const start = weekStartUtc(now);
+  const cloud = cloudMoney(db, now);
+  const allowedQueued = new Set(cloud.queued.filter((id) => !cloud.denied.includes(id)));
   if (!rows.length) return new Map();
   const oldest = rows[0]!.created_at;
   const sessions = db.sqlite
@@ -305,6 +327,18 @@ export function workerCosts(db: Db, now: string): Map<string, WorkerCost> {
     turnsByItem.set(turn.item_id, list);
   }
   const result = new Map<string, WorkerCost>();
+  // DKT-452: one read for all boxes, not one per dispatch.
+  const boxesByDispatch = new Map<string, BoxRow[]>();
+  for (const box of db.sqlite
+    .prepare(
+      `SELECT id,dispatch_id,reserved_at,started_at,ended_at,hours,provider,hourly_price_usd
+       FROM worker_boxes ORDER BY dispatch_id,generation`,
+    )
+    .all() as BoxRow[]) {
+    const list = boxesByDispatch.get(box.dispatch_id) ?? [];
+    list.push(box);
+    boxesByDispatch.set(box.dispatch_id, list);
+  }
   const sessionByDispatch = new Map<string, SessionRow[]>();
   const claimedTurns = new Set<string>();
   const knownSessions = new Set<string>();
@@ -322,12 +356,7 @@ export function workerCosts(db: Db, now: string): Map<string, WorkerCost> {
   for (const row of rows) {
     const itemTurns = turnsByItem.get(row.item_id) ?? [];
     const workspace = row.workspace ? normalizeWorkspace(row.workspace) : null;
-    const ownBoxes = db.sqlite
-      .prepare(
-        `SELECT id,dispatch_id,reserved_at,started_at,ended_at,hours,provider,hourly_price_usd
-         FROM worker_boxes WHERE dispatch_id=? ORDER BY generation`,
-      )
-      .all(row.id) as BoxRow[];
+    const ownBoxes = boxesByDispatch.get(row.id) ?? [];
     const queuedPrice = allowedQueued.has(row.id) ? (row.price ?? 0) : 0;
     const lifetimeHours = ownBoxes.reduce((sum, box) => sum + boxHoursForDisplay(box, now), 0);
     const savedBoxCost = ownBoxes.reduce(
