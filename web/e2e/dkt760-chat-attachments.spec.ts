@@ -180,6 +180,7 @@ test('chat files in the epic and Advisor match the reviewed states in both theme
   await page.goto(`/items/${id}?tab=chat`);
   await choose(page.getByRole('region', { name: 'Epic chat' }));
   await capture('epic-addfiles');
+  await page.reload();
   await page.getByRole('button', { name: 'Advisor' }).click();
   const panel = page.getByRole('complementary', { name: /Advisor · RCP/ });
   await choose(panel);
@@ -204,6 +205,7 @@ test('chat files in the epic and Advisor match the reviewed states in both theme
   );
   await capture('badfiles');
 
+  await page.reload();
   await page.getByRole('button', { name: 'View architecture.png' }).click();
   await expect(page.getByRole('dialog', { name: 'Picture' })).toBeVisible();
   await capture('viewer');
