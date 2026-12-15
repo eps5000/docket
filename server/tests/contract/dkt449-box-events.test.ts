@@ -615,7 +615,14 @@ describe('DKT-527 the sweep host routes', () => {
     });
     expect(look.status).toBe(200);
     expect((look.body as { boxes: unknown[] }).boxes).toEqual([
-      { name: 'docket-dp--box', known: true, ended: true, mine: true, providers: ['fake'] },
+      {
+        name: 'docket-dp--box',
+        known: true,
+        ended: true,
+        mine: true,
+        providers: ['fake'],
+        project_key: 'RCP',
+      },
       { name: 'docket-dp--nobody', known: false, ended: false, mine: false, providers: [] },
     ]);
     sql().prepare("UPDATE dispatches SET state='working', ended_at=NULL WHERE id='dp_box'").run();
@@ -624,7 +631,14 @@ describe('DKT-527 the sweep host routes', () => {
       names: ['docket-dp--box'],
     });
     expect((running.body as { boxes: unknown[] }).boxes).toEqual([
-      { name: 'docket-dp--box', known: true, ended: false, mine: false, providers: ['fake'] },
+      {
+        name: 'docket-dp--box',
+        known: true,
+        ended: false,
+        mine: false,
+        providers: ['fake'],
+        project_key: 'RCP',
+      },
     ]);
     expect((await post('/agent/boxes/lookup', { runner_id: 'r', names: ['x'] })).status).toBe(400);
   });
@@ -765,6 +779,18 @@ describe('DKT-527 the sweep host routes', () => {
     ).toMatchObject({ resolver: 'producer', next_step: expect.stringContaining('redispatch') });
     expect((await deleted()).status).toBe(200);
     expect(await boxProblems()).toEqual([]);
+  });
+
+  it("names a requested worker's commit, as it has no branch (review N3)", async () => {
+    await created();
+    const sha = 'a'.repeat(40);
+    sql()
+      .prepare("UPDATE runs SET workspace=? WHERE id='run_box'")
+      .run(JSON.stringify({ base_ref: 'origin/main', head_sha: sha, path: '/work/rcp-1' }));
+    sql().prepare("UPDATE dispatches SET requested_by='producer' WHERE id='dp_box'").run();
+    later(61);
+    const [found] = await boxProblems();
+    expect(found!.explanation?.what).toContain(`commit ${sha}`);
   });
 
   it('raises it at once for a finding of the sweep, also after the box was reported deleted', async () => {

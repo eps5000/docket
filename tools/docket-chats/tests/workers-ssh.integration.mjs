@@ -2210,6 +2210,33 @@ test(
       assert.deepEqual(await leaks(), [], 'the fetch kept the token nowhere');
     });
 
+    await t.test(
+      "on a box whose origin needs the token, the work check has it; without it the work can't be read (DKT-527)",
+      async () => {
+        const x = await box('worker', { mark: false });
+        await x.change('git remote set-url origin https://github.com/eps5000/private.git');
+        await adapter.markBox({ dispatch: x.dispatch, machine: x.machine, generation: 3 });
+        await adapter.handOver({ ...x, launchId: x.launchId, signIn: null, token: TOKEN });
+        await running(x);
+        const { dispatch, machine } = x;
+        // The push turn: the agent still works, so its token stays.
+        assert.deepEqual(await adapter.checkWork({ dispatch, machine, token: TOKEN }), {
+          clean: true,
+        });
+        assert.notDeepEqual(await leaks(), [], 'the running agent keeps its token');
+        assert.deepEqual(await leaks(x.folder), [], 'the check kept the token nowhere else');
+        assert.deepEqual(await adapter.checkWork({ dispatch, machine }), {
+          clean: false,
+          reason: 'origin_unreachable',
+        });
+        // The sweep, after the end: the box's secrets go after the check.
+        assert.deepEqual(await adapter.checkWork({ dispatch, machine, token: TOKEN, wipe: true }), {
+          clean: true,
+        });
+        assert.deepEqual(await leaks(), [], 'nothing of the token is left on the box');
+      },
+    );
+
     // close() waits for a wipe under way.
     const work = '/home/worker/workers';
     const machine = {

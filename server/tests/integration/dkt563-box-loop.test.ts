@@ -2022,6 +2022,98 @@ describe('the sweep (DKT-527)', () => {
     expect(w.of('deleted')).toHaveLength(1);
   });
 
+  it('never deletes without a check a box of a create given up on, once another runner claimed the dispatch (review B1)', async () => {
+    const w = await world(swept);
+    w.setCloud({ create: { made: false, exit: 1, err: 'connection lost' } });
+    for (let i = 0; i < 80 && !w.of('requeue').length; i++) await w.pass(1);
+    w.setCloud({});
+    w.cancel();
+    await w.pass(2, LIVE);
+    expect(w.record()).toMatchObject({ closed: true, givenUpCreates: [w.box] });
+    w.run("UPDATE dispatches SET runner_id='rnr_other' WHERE id=?", w.dispatch);
+    w.addBox();
+    await w.pass(25);
+    expect([w.boxes(), checks(w), w.of('deleted')]).toEqual([[w.box], 0, []]);
+  });
+
+  it('never deletes a box at an earlier provider once another runner claimed the dispatch (review B1)', async () => {
+    const w = await world({ ...swept, older: true });
+    w.setOlder({ create: { made: false, exit: 1, err: 'connection lost' } });
+    for (let i = 0; i < 80 && !w.of('requeue').length; i++) await w.pass(1);
+    w.run("UPDATE worker_machines SET state='not_working' WHERE id='wm_older'");
+    w.setOlder({});
+    w.placing = true;
+    await w.pass(2);
+    w.placing = false;
+    await over(w);
+    w.run("UPDATE dispatches SET runner_id='rnr_other' WHERE id=?", w.dispatch);
+    w.addOlderBox();
+    await w.pass(25);
+    expect([w.olderBoxes(), checks(w)]).toEqual([[w.box], 0]);
+  });
+
+  /** A private repository: its origin can be read with the project's token only. */
+  const privateRepo = (w: World) => () => {
+    const asked = w.steps.filter((one) => one.step === 'checkWork').at(-1)!.args;
+    return asked.token ? { clean: true } : { clean: false, reason: 'origin_unreachable' };
+  };
+
+  it("checks a late box's work with the project's token and wipes the box's secrets after (review B2)", async () => {
+    const credentials = fakeCredentials();
+    const w = await begun({ ...swept, loop: { ...swept.loop, credentials } });
+    await over(w);
+    w.plan.checkWork = [privateRepo(w)];
+    w.addBox();
+    await w.pass(10);
+    const asked = w.steps.filter((one) => one.step === 'checkWork').map((one) => one.args);
+    expect(asked).toEqual([expect.objectContaining({ token: TOKEN, wipe: true })]);
+    expect(asked[0]!.dispatch).toMatchObject({ id: w.dispatch, project_key: 'RCP' });
+    expect([w.boxes(), w.of('deleted').length]).toEqual([[], 1]);
+    expect(credentials.calls).toContain('token RCP');
+  });
+
+  it("keeps a late box whose origin can't be read without a token, and says so (review B2)", async () => {
+    const credentials = { ...fakeCredentials(), token: () => Promise.resolve(null) };
+    const w = await begun({ ...swept, loop: { ...swept.loop, credentials } });
+    await over(w);
+    w.plan.checkWork = [privateRepo(w)];
+    w.addBox();
+    await w.pass(10);
+    expect(w.boxes()).toEqual([w.box]);
+    expect(w.of('findings').map((one) => one.body.finding)).toEqual(['work_unreadable']);
+  });
+
+  it('says "deleted" once a box it keeps is gone from a whole listing, without SSH (review B3)', async () => {
+    const w = await begun(swept);
+    await over(w);
+    w.plan.checkWork = [{ clean: false, reason: 'not_on_origin' }];
+    w.addBox();
+    await w.pass(10);
+    expect(w.get('SELECT box_finding FROM dispatches WHERE id=?', w.dispatch)).toEqual({
+      box_finding: 'work_not_on_origin',
+    });
+    w.removeBox(); // The owner deleted it, as the Problem says.
+    await w.pass(30);
+    expect([checks(w), w.of('deleted').length]).toEqual([1, 1]);
+    expect(w.get('SELECT box_finding FROM dispatches WHERE id=?', w.dispatch)).toEqual({
+      box_finding: null,
+    });
+  });
+
+  it('asks Docket about every listed name, 100 at a time (review N1)', async () => {
+    const w = await begun(swept);
+    const strangers = Array.from(
+      { length: 150 },
+      (_, i) => `docket-dp--s${String(i).padStart(3, '0')}`,
+    );
+    for (const name of strangers) w.addNamed(name);
+    await w.pass(10);
+    const lookups = w.sent.filter((one) => one.name === 'lookup');
+    const asked = new Set(lookups.flatMap((one) => one.body.names as string[]));
+    expect(strangers.filter((name) => !asked.has(name))).toEqual([]);
+    expect(lookups.every((one) => (one.body.names as string[]).length <= 100)).toBe(true);
+  });
+
   it('runs every 10 minutes', async () => {
     const w = await begun(swept);
     const lists = () => w.sent.filter((one) => one.name === 'machines').length;
@@ -2073,6 +2165,16 @@ describe('the push turn (DKT-527)', () => {
       'finish',
     ]);
     expect(w.prompts.filter((one) => PUSH.test(one))).toHaveLength(1);
+  });
+
+  it("checks the work with the project's token and leaves the running agent its secrets (review B2)", async () => {
+    const w = await begun({ loop: { credentials: fakeCredentials() } });
+    w.plan.checkWork = [{ clean: true }];
+    await w.parkRun();
+    await w.pass(2);
+    const asked = w.steps.filter((one) => one.step === 'checkWork').map((one) => one.args);
+    expect(asked).toEqual([expect.objectContaining({ token: TOKEN })]);
+    expect(asked[0]!.wipe).toBeFalsy();
   });
 
   it('lasts at most 10 minutes', async () => {
