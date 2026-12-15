@@ -1062,24 +1062,30 @@ export function createReviewDecisionsService(deps: ServiceDeps): ReviewDecisions
           .get(oldHomeId, h.id);
         if (declaredCopy || createdCopy) {
           const old = w.get('hr_items', oldHrId) as HrRow | undefined;
-          if (old?.must_pass_before_release) {
-            throw new ToolError(
-              'conflict',
-              `Remove the Must pass mark on ${old.id} on ${oldHomeId} first, then choose a new home for ${h.id}.`,
-            );
-          }
           const inOpenPacket =
             old &&
-            w.db.sqlite
+            (w.db.sqlite
               .prepare(
-                `SELECT 1 FROM packet_items pi JOIN packets p ON p.id = pi.packet_id
+                `SELECT p.round FROM packet_items pi JOIN packets p ON p.id = pi.packet_id
                WHERE pi.hr_item_id = ? AND p.state = 'open' LIMIT 1`,
               )
-              .get(old.id);
+              .get(old.id) as { round: number } | undefined);
           if (inOpenPacket) {
             throw new ToolError(
               'conflict',
-              `${old!.id} on ${oldHomeId} is in an open packet. Decide or withdraw that packet before choosing another home for ${h.id}.`,
+              `${old!.id} on ${oldHomeId} is in open review round ${inOpenPacket.round}. Decide or withdraw that packet before choosing another home for ${h.id}.`,
+            );
+          }
+          if (old?.must_pass_before_release) {
+            if (old.state === 'approved') {
+              throw new ToolError(
+                'conflict',
+                `${old.id} was verified on ${oldHomeId} and needs no new home.`,
+              );
+            }
+            throw new ToolError(
+              'conflict',
+              `Remove the Must pass mark on ${old.id} on ${oldHomeId} first, then choose a new home for ${h.id}.`,
             );
           }
           if (old?.state === 'declared' || old?.state === 'ready') {
