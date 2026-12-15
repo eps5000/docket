@@ -221,7 +221,15 @@ export const explain = {
     error: string | null;
     /** DKT-136: the producer or coordinator triages it first (check-ins.ts). */
     route?: { who: 'agent' | 'owner'; who_text: string };
+    /** DKT-711: Docket's worker was lost, and the ticket isn't Ready, so nothing restarts it. */
+    lost?: { branch: string | null };
   }): ProblemExplanation {
+    if (f.lost)
+      return {
+        what: `${f.item}'s worker was lost: its process ended and nothing was heard from it again. Nothing restarts it, because ${f.item} isn't Ready.`,
+        fix: `Claim ${f.item}${f.lost.branch ? ` or start a takeover on branch ${f.lost.branch}` : ''}, or move it back to Ready so Docket starts it again.`,
+        ...(f.route ? { who: f.route.who, who_text: f.route.who_text } : RECOVERY),
+      };
     return {
       what: `${f.item}'s lead run failed${f.error ? `: ${f.error}` : '.'} Nothing retries it on its own, so ${f.item} is Blocked until someone triages it.`,
       fix: `Read the error in Activity, then start an agent on ${f.item} again, or move it back to Ready for any agent to claim.`,

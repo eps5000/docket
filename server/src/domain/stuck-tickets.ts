@@ -8,7 +8,8 @@
  */
 import type { Config } from '../config.js';
 import type { Db } from '../db/client.js';
-import { STUCK, dispatchState, planDispatch } from './dispatcher.js';
+import { NON_READY_LOSS_SQL, STUCK, dispatchState, planDispatch } from './dispatcher.js';
+import { verifiedWorkerWorkspace } from './worker-supervision.js';
 
 /** Only a Ready ticket with an ended or lost worker of Docket's can be stuck: skip the plan otherwise. */
 const CANDIDATE_SQL = `SELECT 1 FROM dispatches d JOIN items i ON i.id = d.item_id
@@ -25,7 +26,47 @@ export interface StuckTicket {
   since: string;
 }
 
-export function stuckTickets(db: Db, config: Config, now: string): Map<string, StuckTicket> {
+/** A Docket worker lost on a ticket in progress or Review: the planner won't restart it. */
+export interface LostWorker {
+  dispatch_id: string;
+  item_id: string;
+  run_id: string | null;
+  branch: string | null;
+  since: string;
+}
+
+/** DKT-711: what the planner won't start, and the losses it won't restart (its own query). */
+export interface WorkerStops {
+  ready: ReadonlyMap<string, StuckTicket>;
+  notReady: readonly LostWorker[];
+}
+
+export function workerStops(db: Db, config: Config, now: string): WorkerStops {
+  const rows = db.sqlite
+    .prepare(
+      `SELECT l.id,l.item_id,l.run_id,l.workspace,coalesce(x.ended_at,x.created_at) AS since
+       FROM (${NON_READY_LOSS_SQL}) l JOIN dispatches x ON x.id=l.id ORDER BY since,l.id`,
+    )
+    .all() as {
+    id: string;
+    item_id: string;
+    run_id: string | null;
+    workspace: string | null;
+    since: string;
+  }[];
+  return {
+    ready: stuckTickets(db, config, now),
+    notReady: rows.map((r) => ({
+      dispatch_id: r.id,
+      item_id: r.item_id,
+      run_id: r.run_id,
+      branch: verifiedWorkerWorkspace(r.workspace)?.branch ?? null,
+      since: r.since,
+    })),
+  };
+}
+
+function stuckTickets(db: Db, config: Config, now: string): Map<string, StuckTicket> {
   const out = new Map<string, StuckTicket>();
   if (!db.sqlite.prepare(CANDIDATE_SQL).get()) return out;
   const since = db.sqlite.prepare(SINCE_SQL);

@@ -195,7 +195,7 @@ import {
 import { hostGitFactsFor, hostGitState } from './host-git.js';
 import { checkInRoute, checkInScan, checkInText, type OverdueCheckIn } from './check-ins.js';
 import { quietLeadsOf } from './quiet-lead.js';
-import { producerWakeProblem, routeNeedsYou } from './needs-you-routing.js';
+import { LOST_WORKER_PROBLEM, producerWakeProblem, routeNeedsYou } from './needs-you-routing.js';
 import { typeFields } from './ticket-types.js';
 import type { LiveQuestionSession } from './contracts.js';
 
@@ -204,7 +204,7 @@ const checkInsOf = (scan: ReturnType<typeof checkInScan>) => ({
   calmRuns: scan.calm,
 });
 import { producerPresence } from './epic-producer.js';
-import type { StuckTicket } from './stuck-tickets.js';
+import type { WorkerStops } from './stuck-tickets.js';
 import type { Config } from '../config.js';
 
 type Scope = 'all' | string;
@@ -742,8 +742,8 @@ interface ProblemsInput {
   backupTrouble: BackupTrouble | null;
   /** The recovery thresholds (BUILD_SPEC §5.16), and DKT-136's producer grace. */
   config: RecoveryConfig & Pick<Config, 'producerGraceMs'>;
-  /** DKT-711: the Ready tickets the planner won't start again. */
-  stuck: ReadonlyMap<string, StuckTicket>;
+  /** DKT-711: the Ready tickets the planner won't start again, and the losses it won't restart. */
+  stuck: WorkerStops;
   /** Agent files changed outside Docket (decision 30), already scoped. */
   drift: Problem[];
   /** DKT-136: lead runs whose declared check-in passed (scoped and routed), and runs quiet as declared. */
@@ -1438,8 +1438,35 @@ function problemsOf({
     });
   }
 
+  // DKT-711: a Docket worker lost on a ticket the planner won't restart (In progress, Review)
+  // is a failed run too: nothing retries it. Its producer was woken at the loss (run.wait_flagged).
+  for (const lost of stuck.notReady) {
+    const item = items.get(lost.item_id);
+    if (!item) continue;
+    const route = checkInRoute({
+      item: item.id,
+      producer: item.epic_id ? producerPresence(s.db, item.epic_id, now) : null,
+      coordinator: projectCoordinators(s.db, item.project_key)[0] ?? null,
+      since: lost.since,
+      now,
+      graceMs: config.producerGraceMs,
+    });
+    push({
+      ...base,
+      kind: 'failed_run',
+      id: `${LOST_WORKER_PROBLEM}${lost.dispatch_id}`,
+      item_id: item.id,
+      title: item.title,
+      reason: `${item.id}'s worker was lost. Nothing restarts it, because ${item.id} isn't Ready · Blocked · next: ${route.name ?? 'you'}`,
+      run_id: lost.run_id,
+      reached_you: route.reached,
+      observed_at: lost.since,
+      explanation: explain.failed_run({ item: item.id, error: null, route, lost }),
+    });
+  }
+
   // DKT-711: a Ready ticket that Docket won't start again, routed like a failed run.
-  for (const [id, stop] of stuck) {
+  for (const [id, stop] of stuck.ready) {
     const item = items.get(id);
     if (!item) continue;
     const route = checkInRoute({
@@ -1957,7 +1984,7 @@ export function createViewsService(
   deps: ServiceDeps,
   liveSessions: () => LiveQuestionSession[] = () => [],
   /** DKT-711: given by services.ts, which may load the dispatcher (views.ts can't: a cycle). */
-  stuck: (db: Db, now: string) => ReadonlyMap<string, StuckTicket> = () => new Map(),
+  stuck: (db: Db, now: string) => WorkerStops = () => ({ ready: new Map(), notReady: [] }),
 ): ViewsService {
   const windows = () => windowsOf(deps.config);
   // Needs you is read repeatedly between writes. A lease can expire without

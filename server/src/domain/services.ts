@@ -14,7 +14,7 @@ import { chatTurnsService } from './chat-turns.js';
 import { workerMachinesService } from './worker-machines.js';
 import { dispatchesService } from './dispatches.js';
 import { readWorkers } from './dispatcher.js';
-import { stuckTickets } from './stuck-tickets.js';
+import { workerStops } from './stuck-tickets.js';
 import type { ServiceDeps, Services } from './contracts.js';
 import { createDecisionsService } from './decisions.js';
 import { createDiagnosticsService } from './diagnostics.js';
@@ -72,7 +72,7 @@ export function createServices(
   // Late-bound, so a service can call another (e.g. evidence → packets.markStale).
   const full: ServiceDeps = { ...deps, services: () => services };
   const baseViews = createViewsService(full, liveSessions, (db, now) =>
-    stuckTickets(db, deps.config, now),
+    workerStops(db, deps.config, now),
   );
   const services: Services = {
     advisorMemory: createAdvisorMemoryService(full),

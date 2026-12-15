@@ -6,6 +6,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { dispatchesService } from '../../src/domain/dispatches.js';
 import { readWorkers, runDispatcherPass } from '../../src/domain/dispatcher.js';
+import { producerWakeProblem } from '../../src/domain/needs-you-routing.js';
 import {
   OWNER_ACTOR,
   SYSTEM_ACTOR,
@@ -163,7 +164,13 @@ const REASONS = {
 } as const;
 type Reason = keyof typeof REASONS;
 
-type ProblemRow = { id: string; kind: string; item_id: string | null; reached_you: string | null };
+type ProblemRow = {
+  id: string;
+  kind: string;
+  item_id: string | null;
+  run_id?: string | null;
+  reached_you: string | null;
+};
 async function problems() {
   const body = (await (await s.request('/api/needs-you?scope=RCP')).json()) as {
     problems: ProblemRow[];
@@ -399,9 +406,9 @@ describe('DKT-711 a lost worker on a ticket that isn’t Ready', () => {
     async (setup, status, act) => {
       project(setup);
       lostWorker(BRANCH);
-      const { run_id } = sql()
-        .prepare("SELECT run_id FROM dispatches WHERE item_id = 'RCP-2' AND run_id IS NOT NULL")
-        .get() as { run_id: string };
+      const { id, run_id } = sql()
+        .prepare("SELECT id, run_id FROM dispatches WHERE item_id = 'RCP-2' AND run_id IS NOT NULL")
+        .get() as { id: string; run_id: string };
       // In Review the loss keeps the ticket where it is; In progress stands for a status the
       // workflow keeps (an open PR), after the loss moved it to Ready.
       if (status === 'review')
@@ -416,7 +423,10 @@ describe('DKT-711 a lost worker on a ticket that isn’t Ready', () => {
 
       producerWrites();
       let found = await problems();
-      expect([...found.owner, ...found.agents].map((p) => p.id)).toEqual([`failed_run:${run_id}`]);
+      expect([...found.owner, ...found.agents].map((p) => p.id)).toEqual([`failed_run:lost:${id}`]);
+      expect([...found.owner, ...found.agents][0]!.run_id).toBe(run_id);
+      // The planner's run.wait_flagged woke its producer at the loss: the Problem doesn't again.
+      expect(producerWakeProblem([...found.owner, ...found.agents][0] as never)).toBe(false);
       if (setup === 'a producer') {
         expect(found.agents).toHaveLength(1);
         s.clock.advance(31 * MINUTE);
@@ -431,7 +441,7 @@ describe('DKT-711 a lost worker on a ticket that isn’t Ready', () => {
       pass();
       producerWrites();
       found = await problems();
-      expect([...found.owner, ...found.agents].map((p) => p.id)).toContain(`failed_run:${run_id}`);
+      expect([...found.owner, ...found.agents].map((p) => p.id)).toContain(`failed_run:lost:${id}`);
 
       if (act === 'claims') ACTS.claims();
       else sql().prepare("UPDATE items SET status = 'ready' WHERE id = 'RCP-2'").run();

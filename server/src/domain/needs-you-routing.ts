@@ -125,8 +125,11 @@ export const PROBLEM_RESOLVERS = {
 >;
 
 /** A read-derived problem that can make a hosted producer chat wake. Evented kinds wake by their event. */
+/** DKT-711: a lost worker's `failed_run` id: the planner's run.wait_flagged woke its producer. */
+export const LOST_WORKER_PROBLEM = 'failed_run:lost:';
 export const producerWakeProblem = (problem: Problem): boolean =>
   !!problem.item_id &&
+  !problem.id?.startsWith(LOST_WORKER_PROBLEM) &&
   problem.kind !== 'check_in_overdue' &&
   problem.kind !== 'missed_pickup' &&
   // DKT-711: the planner's run.wait_flagged already woke the producer.
