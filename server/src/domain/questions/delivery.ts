@@ -95,7 +95,7 @@ export function readyAnswers(
 /** Mark these answers as given to the caller, each once. Bookkeeping, not an event. */
 export function give(
   r: ReceiptContext,
-  _deps: ServiceDeps,
+  deps: ServiceDeps,
   answers: readonly Pick<ReadyAnswer, 'question_id'>[],
   _run: QuestionCaller,
 ): void {
@@ -106,7 +106,7 @@ export function give(
       'id' | 'run_id'
     >;
     sql.prepare('UPDATE questions SET read_by_agent_at = ? WHERE id = ?').run(r.now, q.id);
-    if (q.run_id && !stillWaits(r, q.run_id)) {
+    if (q.run_id && !stillWaits(r, q.run_id, on(deps))) {
       sql
         .prepare(
           "UPDATE runs SET state = 'open', updated_at = ? WHERE id = ? AND state = 'needs_input'",
@@ -436,19 +436,24 @@ export function asked(w: WriteContext, _deps: ServiceDeps, q: StoredQuestion): I
 }
 
 /**
- * An answer came in, changed or was undone: whether it goes now, and the
- * coordinator's relay. The run still waits until it reads the answer (`give`).
+ * An answer came in, changed or was undone: whether it goes now, the
+ * coordinator's relay, and the run. With several questions on, the run stops
+ * waiting for the owner when its last needed question is answered, before its
+ * agent reads (FR-019), and waits again when that answer is undone. With them
+ * off it waits until its agent reads the answer (`give`), as before.
  *
  * It is called after the answer's own event. What Undo restores goes with the
- * events written here; the relay and the time it was sent are taken back here,
- * when Undo calls it with the question without an answer, so a relay that other
- * answers share stays.
+ * events written here; the relay, the time it was sent and the run's wait are
+ * taken back here, when Undo calls it with the question without an answer, so
+ * a relay that other answers share stays.
  */
 export function answerIn(w: WriteContext, deps: ServiceDeps, q: StoredQuestion): InverseOp[] {
   if (q.answered_at === null) {
     leaveRelay(w, q);
+    if (on(deps)) asked(w, deps, q);
     return [];
   }
+  if (on(deps)) ownerDone(w, q);
   if (!sendsAtOnce(w, deps, q)) return [];
   // *Send answer* on the one question sends everything saved with it.
   const answers = on(deps) ? unsent(w, topOf(w, q.item_id).id) : [q];
@@ -456,12 +461,21 @@ export function answerIn(w: WriteContext, deps: ServiceDeps, q: StoredQuestion):
   return [];
 }
 
+/** The owner answered `q`: its run no longer waits for them once no needed question of it is open. */
+function ownerDone(w: WriteContext, q: StoredQuestion): void {
+  const run = q.run_id ? getRun(w.db, q.run_id) : undefined;
+  if (run?.state === 'needs_input' && !waitsForOwner(w, run.id))
+    w.update('runs', run.id, { state: 'open' });
+}
+
 /**
- * Whether a run still waits for the owner: a question it asked is needed now,
- * or the answer to one that didn't wait for a ticket is unread. A question that
- * can wait doesn't count (FR-019).
+ * Whether a run still waits for the owner. With several questions on
+ * (`several`), only while a question it asked is needed now: an unread answer is
+ * its agent's to read, not the owner's to give (FR-019). With them off, as
+ * before, also while the answer to one that didn't wait for a ticket is unread.
  */
-export function stillWaits(r: Ctx, runId: string): boolean {
+export function stillWaits(r: Ctx, runId: string, several = false): boolean {
+  if (several) return waitsForOwner(r, runId);
   const asked = r.db.sqlite
     .prepare(
       `SELECT * FROM questions WHERE run_id = ? AND withdrawn_at IS NULL
@@ -485,7 +499,9 @@ export function waitsForOwner(r: Ctx, runId: string): boolean {
 /**
  * `q` was withdrawn or dismissed, and is stored so: its run goes on, unless it
  * still waits for something else. Returns what undoing restores. Takes no
- * `deps`: closing an item has none to give.
+ * `deps`: closing an item has none to give. So it can't ask the switch and
+ * keeps the rule of several questions off: an unread answer still holds a
+ * `needs_input` run, which reading it then ends (a DKT-650 known gap).
  */
 export function withdrawn(w: WriteContext, q: StoredQuestion): InverseOp[] {
   const run = q.run_id ? getRun(w.db, q.run_id) : undefined;

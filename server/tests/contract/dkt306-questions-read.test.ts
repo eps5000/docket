@@ -381,7 +381,8 @@ describe('each answer is given once', () => {
     expect(both.filter((x) => x.text.includes('Grams.'))).toHaveLength(1);
   });
 
-  it('the run waits until it has read every answer, then goes on', async () => {
+  // DKT-650 (FR-019): the run waits for the owner, not for its own reads.
+  it('the run goes on once the last needed question is answered, and reads each answer once', async () => {
     await start();
     const run_id = await claim(TICKET);
     const state = () =>
@@ -389,10 +390,16 @@ describe('each answer is given once', () => {
     const first = await ask(TICKET, 'Which unit should a recipe show?', { run_id });
     const second = await ask(TICKET, 'Which order should a list use?', { run_id });
     await answer(TICKET, first, { text: 'Grams.' });
-    await answer(TICKET, second, { text: 'Newest first.' });
-    await getItem(TICKET, { run_id, fields: ['status'] });
     expect(state()).toBe('needs_input');
-    await getContext(TICKET, { run_id });
+    await answer(TICKET, second, { text: 'Newest first.' });
+    expect(state()).toBe('open');
+    await getItem(TICKET, { run_id, fields: ['status'] });
+    expect(given(first) || given(second)).toBe(false);
+    const read = await getContext(TICKET, { run_id });
+    expect(read.text).toContain('Grams.');
+    expect(read.text).toContain('Newest first.');
+    expect(given(first) && given(second)).toBe(true);
+    expect((await getContext(TICKET, { run_id })).text).not.toContain('Grams.');
     expect(state()).toBe('open');
   });
 });
