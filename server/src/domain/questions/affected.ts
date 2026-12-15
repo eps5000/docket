@@ -36,17 +36,24 @@ export function affectedEpics(
 }
 
 /**
- * What the rule replaces, as the owner reads it: the decision's title, or the
- * rule of the question still being asked. Null when it replaces nothing, or
- * when what it named is gone (the agent was told at the time it asked).
+ * What the rule replaces, as the owner reads it: the title of a decision that
+ * is still active, or the rule of a question that is still open. Null when it
+ * replaces nothing, or when what it named is no longer in force: withdrawn,
+ * superseded, answered. Each read asks again, so a window opened before that
+ * change shows it gone on its next read, and saving the answer supersedes
+ * nothing (`records.answered` names no decision it replaces).
  */
 export function replacedBy(r: ReadContext, id: string | null): Rule['replaces'] {
   if (id === null) return null;
   const sql = r.db.sqlite;
-  const decision = sql.prepare('SELECT title FROM decision_records WHERE id = ?').get(id) as
-    { title: string } | undefined;
+  const decision = sql
+    .prepare("SELECT title FROM decision_records WHERE id = ? AND status = 'active'")
+    .get(id) as { title: string } | undefined;
   if (decision) return { kind: 'decision', id, text: decision.title };
-  const question = sql.prepare('SELECT rule, text FROM questions WHERE id = ?').get(id) as
-    { rule: string | null; text: string } | undefined;
+  const question = sql
+    .prepare(
+      'SELECT rule, text FROM questions WHERE id = ? AND answered_at IS NULL AND withdrawn_at IS NULL',
+    )
+    .get(id) as { rule: string | null; text: string } | undefined;
   return question ? { kind: 'question', id, text: question.rule ?? question.text } : null;
 }
