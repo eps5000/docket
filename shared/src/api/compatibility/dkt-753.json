@@ -1,5 +1,5 @@
 {
   "version": 1,
-  "compatible_reason": "DKT-753 adds the register kinds box and remote_worktree, which Docket writes from the runner's box reports; such a row's run_id is null until its dispatch has a run. Older tabs show a null run as empty and list the new kinds as text. The intent, receipt and coverage bodies still take only the managed kinds, so no older client can write one. Existing requests and fields keep their meaning.",
+  "compatible_reason": "DKT-753 adds the register kinds box and remote_worktree, which Docket writes from the runner's box reports; such a row's run_id is null until its dispatch has a run. Older tabs show a null run as empty and an empty kind label for the new kinds. The intent, receipt and coverage bodies still take only the managed kinds, so no older client can write one. Existing requests and fields keep their meaning.",
   "sources": ["api/resource-register.ts", "enums.ts"]
 }

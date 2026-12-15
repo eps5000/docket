@@ -981,6 +981,29 @@ describe('DKT-753 boxes and remote worktrees in the resource register', () => {
     expect(states().map((one) => one[2])).toEqual(['released', 'released', 'released', 'released']);
   });
 
+  it('a requeue to another runner leaves the first box released and registers the next one anew (review 1 N3)', async () => {
+    const first = await claim();
+    for (const name of ['created', 'prepared', 'deleted'])
+      expect((await event(first, name)).status).toBe(200);
+    expect(
+      (await post('/agent/dispatches/dp_box/requeue', { reason: 'Capacity' }, first)).status,
+    ).toBe(200);
+    const claimed = await post('/agent/dispatches/dp_box/claim', { runner_id: 'another' });
+    expect(claimed.status).toBe(200);
+    const second = (claimed.body as { lease_token: string }).lease_token;
+    for (const name of ['created', 'prepared'])
+      expect((await event(second, name)).status).toBe(200);
+    expect(registered().map((one) => [one.request_key, one.state])).toEqual([
+      ['box_dp_box_1', 'released'],
+      ['box_dp_box_2', 'active'],
+      ['rwt_dp_box_1', 'released'],
+      ['rwt_dp_box_2', 'active'],
+    ]);
+    // The old lease reports nothing about the new box.
+    expect((await event(first, 'deleted')).status).toBe(403);
+    expect(registered().filter((one) => one.state === 'active')).toHaveLength(2);
+  });
+
   it('tells the sweep at which providers a dispatch has a registered box', async () => {
     const lease = await claim();
     const look = async () =>
@@ -994,6 +1017,26 @@ describe('DKT-753 boxes and remote worktrees in the resource register', () => {
     // Released rows still count: Docket made that box.
     expect((await event(lease, 'deleted')).status).toBe(200);
     expect(await look()).toEqual(['fake']);
+  });
+
+  it('reads only box kinds behind a box key: another kind with that key is neither registered nor released (review 1 N5)', async () => {
+    const lease = await claim();
+    run('run_box');
+    const at = server.clock.now().toISOString();
+    sql()
+      .prepare(
+        `INSERT INTO resource_register (id,request_key,request_hash,kind,state,custody,item_id,run_id,dispatch_id,host_id,receipt_boundary,lease_holder,lease_expires_at,created_at,updated_at)
+         VALUES ('rrg_tree','box_dp_box_1','h','worktree','active','exact','RCP-1','run_box','dp_box','local','before_use','run_box',?,?,?)`,
+      )
+      .run(at, at, at);
+    expect((await event(lease, 'created')).status).toBe(200);
+    const look = await post('/agent/boxes/lookup', {
+      runner_id: 'runner',
+      names: ['docket-dp--box'],
+    });
+    expect((look.body as { boxes: { registered: string[] }[] }).boxes[0]!.registered).toEqual([]);
+    expect((await event(lease, 'deleted')).status).toBe(200);
+    expect(registered().map((one) => [one.kind, one.state])).toEqual([['worktree', 'active']]);
   });
 
   it('changes nothing in the host cleanup or the Release gate of the run it is bound to', async () => {

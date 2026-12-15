@@ -250,7 +250,7 @@ function releaseBoxRows(w: WriteContext, row: Dispatch, provider: string, at: st
   const { changes } = w.db.sqlite
     .prepare(
       `UPDATE resource_register SET state='released', released_at=?, updated_at=?, version=version+1
-       WHERE state <> 'released' AND request_key IN (
+       WHERE state <> 'released' AND kind IN ('box','remote_worktree') AND request_key IN (
          SELECT p.prefix || '_' || wb.dispatch_id || '_' || wb.generation
          FROM worker_boxes wb, (SELECT 'box' AS prefix UNION ALL SELECT 'rwt') p
          WHERE wb.dispatch_id=? AND wb.provider=?)`,
@@ -1617,7 +1617,7 @@ export const dispatchesService = {
             r.db.sqlite
               .prepare(
                 `SELECT wb.provider FROM worker_boxes wb JOIN resource_register rr
-                   ON rr.request_key = 'box_' || wb.dispatch_id || '_' || wb.generation
+                   ON rr.kind = 'box' AND rr.request_key = 'box_' || wb.dispatch_id || '_' || wb.generation
                  WHERE wb.dispatch_id=? GROUP BY wb.provider ORDER BY min(wb.generation)`,
               )
               .all(id) as { provider: string }[]
