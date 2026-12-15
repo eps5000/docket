@@ -1,12 +1,13 @@
 /**
  * Needs you with 20 entries (DKT-659; FR-031). The whole request the page
  * makes, GET /api/needs-you?scope=all, is timed with several questions on and
- * off in alternating rounds of the same run, and judged by the speed gate's
- * rule (speed-gate.ts `judgeRatio`). Any cost added anywhere in the read
+ * off in alternating rounds of the same run, and judged by the middle ratio
+ * (speed-gate.ts `judgeRatio`). Any cost added anywhere in the read
  * counts. The limit is what main allowed when DKT-659 merged, times DKT-659's
  * 10% (see SWITCH_ON_LIMIT). The read with several questions on must also be no
  * larger than today's, and each row stays within NEEDS_YOU_ROW_TEXT_LIMIT.
- * Run on demand: `pnpm --filter @docket/server perf -t "20 entries"`. All
+ * Hosted CI runs it in server integration tests (2/2); on demand:
+ * `pnpm --filter @docket/server perf -t "20 entries"`. All
  * content is synthetic.
  */
 import { afterEach, expect, it } from 'vitest';

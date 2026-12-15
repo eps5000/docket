@@ -73,10 +73,12 @@ export interface RatioSample {
 }
 
 /**
- * The same rule for a limit stated as a multiple of another read timed in the
- * same run, such as a switch on against the same read with it off (DKT-659).
- * The other read stands in for the calibration pass: fastest over fastest and
- * middle over middle, and the read is slow only when both say so.
+ * A limit stated as a multiple of another read timed in the same rounds, such
+ * as a switch on against the same read with it off (DKT-659). The other read
+ * stands in for the calibration pass. Unlike `judgeSpeed`, the middle ratio
+ * decides: a round with the base and the read side by side has no lucky pass to
+ * guard against, and one fast round must not hide a lasting slowdown. The
+ * fastest ratio is printed for the log only.
  */
 export function judgeRatio(
   name: string,
@@ -87,7 +89,7 @@ export function judgeRatio(
   const bases = samples.map((sample) => sample.base);
   const fastest = Math.min(...reads) / Math.min(...bases);
   const middle = median(reads) / median(bases);
-  const adjusted = Math.min(fastest, middle);
+  const adjusted = middle;
   const ok = adjusted <= limit;
   const list = (values: number[]) => values.map((value) => value.toFixed(2)).join(' ');
   return {
@@ -95,7 +97,7 @@ export function judgeRatio(
     adjusted,
     line:
       `${ok ? 'ok  ' : 'SLOW'} ${name}: ${adjusted.toFixed(3)} of ${limit} times the base` +
-      ` (by fastest ${fastest.toFixed(3)}, by middle ${middle.toFixed(3)};` +
+      ` (by middle; by fastest ${fastest.toFixed(3)};` +
       ` samples ${list(reads)} ms; base ${list(bases)} ms)`,
   };
 }

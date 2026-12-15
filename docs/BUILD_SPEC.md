@@ -2406,7 +2406,7 @@ Port the prototype's scenario checks; the list below matches what the prototype 
   - the command palette finds items and labels, and Esc closes it;
   - Settings holds projects and connections.
 - **Cross-cutting:**
-  - hosted CI runs the canonical 20-project / 5,000-item / 100,000-event owner-view test, keeping the 1-second budget for every Work layout; the full agent-call performance suite remains on demand;
+  - hosted CI runs the canonical 20-project / 5,000-item / 100,000-event owner-view test, keeping the 1-second budget for every Work layout, and Needs you with 20 question entries against its limit with several questions on (DKT-659); the full agent-call performance suite remains on demand;
   - axe finds no serious or critical violations on each screen, in both light and dark themes;
   - at 1024×900 the packet's decision panel sits under the queue;
   - at 1024×900, on the sample screens and on the stress project's (§8, B35), no page scrolls sideways, no element is wider than its container unless something between them scrolls or clips, board cards keep their text inside, and progress fills have height;
