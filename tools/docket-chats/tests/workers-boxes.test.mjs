@@ -90,10 +90,12 @@ const ANSWERS = [
     unclear,
   ),
   ...all('exit 1, timed out', { exit: 1, err: 'HCS_E_CONNECTION_TIMEOUT\n' }, unclear),
-  ...except(
-    all('exit 1, namespace: not signed in (real)', { exit: 1, err: SIGNED_OUT }, no, NAMESPACE),
-    'list',
+  // The core lists before each create, and a list without a sign-in is unclear too.
+  ...all(
+    'exit 1, namespace: not signed in (real)',
+    { exit: 1, err: SIGNED_OUT },
     unclear,
+    NAMESPACE,
   ),
   ...all('exit 1, the same text from another provider', { exit: 1, err: SIGNED_OUT }, unclear),
   ...all(
@@ -251,6 +253,9 @@ const ANSWERS = [
     ['\x1b[31merror\x1b[0m reading one box', unclear],
     ['unable to read region fra1', unclear],
     ['cannot read region fra1', unclear],
+    ["can't read region fra1", unclear],
+    ['region fra1 unreachable', unclear],
+    ['access to region fra1 denied', unclear],
     ['region fra1 skipped', unclear],
     ['region fra1 is missing from this list', unclear],
     ['Warning: old data', unclear],

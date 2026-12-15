@@ -18,7 +18,11 @@ const runner = createRunner({
   log: (line) => process.stderr.write(`docket-chats: ${line}\n`),
 });
 const workerLoop = config.workerMode
-  ? (await import('./lib/workers/dispatch-loop.mjs')).createDispatchLoop(config)
+  ? (await import('./lib/workers/dispatch-loop.mjs')).createDispatchLoop({
+      ...config,
+      boxes: false, // Only DKT-701 switches this on; no setting can.
+      log: (line) => process.stderr.write(`docket-workers: ${line}\n`),
+    })
   : null;
 if (workerLoop?.disabledReason)
   process.stderr.write(`docket-workers: ${workerLoop.disabledReason}; workers disabled\n`);

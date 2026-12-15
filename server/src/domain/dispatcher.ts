@@ -25,7 +25,13 @@ import { composeWorkerBrief } from './worker-briefs.js';
 import { superviseWorkers, verifiedWorkerWorkspace } from './worker-supervision.js';
 import { workerLossSql } from './dispatches.js';
 import { claimedRunSql } from './requested-workers.js';
-import { boxProviders, providerFull, providerWait, type BoxProvider } from './provider-health.js';
+import {
+  BOXES_OFF,
+  boxProviders,
+  providerFull,
+  providerWait,
+  type BoxProvider,
+} from './provider-health.js';
 
 export interface DispatchState {
   now: string;
@@ -187,6 +193,17 @@ export function planDispatch(state: DispatchState): DispatchPlan {
     const box = cloud?.machines.find((row) => row.id === machineId);
     return cloud && box ? nextBoxReason(cloud, machineId, providerSpend.get(box.provider)) : null;
   };
+  /** Only boxes could take it, and they are off. */
+  const onlyOff = (project: string, allowed?: string[]) => {
+    const able = machines.filter(
+      (m) =>
+        (!m.project || m.project === project) &&
+        (!allowed || allowed.includes(m.id)) &&
+        m.state !== 'not_working' &&
+        !m.invalid_facts,
+    );
+    return able.length > 0 && able.every((m) => m.provider?.off);
+  };
   let hostUse = 0;
   for (const row of state.active) {
     if (row.state === 'queued' && projects.get(row.project)?.started_by === 'orca') continue;
@@ -194,6 +211,11 @@ export function planDispatch(state: DispatchState): DispatchPlan {
     open.add(key);
     if (row.state === 'parked') {
       parked.add(key);
+      continue;
+    }
+    if (row.state === 'queued' && onlyOff(row.project)) {
+      // It can't start, so nothing waits behind it: no limit, no hour under the cap, no files.
+      if (!row.cap_wait) spend(row.machine_id, -1);
       continue;
     }
     if (row.role !== 'producer') {
@@ -235,6 +257,7 @@ export function planDispatch(state: DispatchState): DispatchPlan {
         invalid = true;
         continue;
       }
+      if (m.provider?.off) continue;
       const wait = m.provider ? providerWait(m.provider) : null;
       if (waitsFor) {
         if (m.provider?.provider !== waitsFor) continue;
@@ -269,7 +292,11 @@ export function planDispatch(state: DispatchState): DispatchPlan {
         capReason ??
         memory ??
         resting ??
-        (invalid ? 'Machine facts need repair' : 'Waiting for a free slot'),
+        (invalid
+          ? 'Machine facts need repair'
+          : onlyOff(p.key, allowed)
+            ? BOXES_OFF
+            : 'Waiting for a free slot'),
     };
   };
   const take = (m: DispatchState['machines'][number], by: 1 | -1 = 1) => {
@@ -1333,10 +1360,11 @@ export function readWorkers(db: Db, config: Config, now: string, project?: strin
   /** What a queued dispatch waits for now, in the order in which the runner's queue checks. */
   const queueWait = (d: Dispatch): Reason => {
     if (orcaProjects.has(d.project_key)) return { reason: 'Orca starts workers for this project' };
-    const cap = d.machine_id ? cloudCapReason(db, now, d.machine_id, d.id, state.cloud) : null;
-    const limit = holdOf(d) ?? cap;
-    if (limit) return { reason: limit };
     const box = providers.get(d.machine_id ?? '');
+    const cap = d.machine_id ? cloudCapReason(db, now, d.machine_id, d.id, state.cloud) : null;
+    // In the order of the runner's queue: holds, then boxes that are off, then the cap.
+    const limit = holdOf(d) ?? (box?.off ? BOXES_OFF : null) ?? cap;
+    if (limit) return { reason: limit };
     const wait =
       box && (providerWait(box) ?? (providerFull(box) ? 'Waiting for a free slot' : null));
     const on = state.machines.find((m) => m.id === d.machine_id)?.name ?? 'a machine';

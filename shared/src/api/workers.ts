@@ -18,6 +18,10 @@ const config = z.union([
     list: command,
     delete: command,
     setup: command.optional(),
+    stop: command.optional(),
+    stop_keeps_files: z.boolean().optional(),
+    target: z.string().min(1).max(200).optional(),
+    work_dir: z.string().min(1).max(1000).optional(),
     name_prefix: z.string().min(1).max(100).optional(),
   }),
 ]);

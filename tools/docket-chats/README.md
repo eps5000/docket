@@ -64,3 +64,9 @@ The remote worktree remains for resume and for DKT-449's guarded cleanup, also t
 If the host is unreachable when a dispatch ends, its private folder cannot be removed and the ended dispatch is not retained for a later sweep. The gateway key is revoked, so its saved credential cannot reach Docket through that dispatch; remove the folder manually after the host returns until a durable cleanup ledger is available.
 
 The focused gateway test is `node --test tools/docket-chats/tests/workers-gateway.test.mjs`. The SSH integration test is `node --test tools/docket-chats/tests/workers-ssh.integration.mjs`; it builds a disposable sshd image, uses a free host port, a fake ACP agent and fake Docket MCP endpoint, then stops and removes only its own container and image. `server/tests/integration/dkt448-ssh-wake.test.ts` checks park and wake through sshd against a disposable real Docket. The real Docket lost-worker grace remains covered by `server/tests/contract/dkt413-supervision.test.ts`.
+
+## Cloud boxes
+
+`lib/workers/box-loop.mjs` runs one worker on a cloud box: it carries out what `box-state.mjs` decides, with the provider commands of `boxes.mjs` and the SSH adapter. It is switched off here: no setting turns it on until DKT-701, and only tests pass the option. What happens at each step is in [DKT-563](../../docs/decisions/DKT-563.md). `<home>/workers/boxes` holds one record for each box, without secrets, and only one runner can have it open; `<home>/workers/state.json` holds the lease. A box whose record can't be read or saved is left alone and named in the log. `providers.json` has the commands of known providers for the settings of a machine; nothing reads it here.
+
+`server/tests/integration/dkt563-box-loop.test.ts` runs the loop against a disposable Docket and a made-up provider, and the SSH integration test takes one worker through it over sshd.
