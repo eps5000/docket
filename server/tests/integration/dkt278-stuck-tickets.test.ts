@@ -6,7 +6,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { dispatchesService } from '../../src/domain/dispatches.js';
 import { readWorkers, runDispatcherPass } from '../../src/domain/dispatcher.js';
-import { producerWakeProblem } from '../../src/domain/needs-you-routing.js';
 import {
   OWNER_ACTOR,
   SYSTEM_ACTOR,
@@ -36,7 +35,9 @@ const worker = (label = 'rcp-2-implementer'): Actor => ({
   session_id: `session-${label}`,
 });
 
-type Setup = 'a producer' | 'no producer' | 'no epic';
+type Setup = 'a producer' | 'a coordinator' | 'no producer' | 'no epic';
+/** The producer, or else the project's coordinator, has a Problem first (checkInRoute). */
+const agentFirst = (setup: Setup) => setup === 'a producer' || setup === 'a coordinator';
 
 function project(setup: Setup) {
   insertProject(s.runtime.db, 'RCP');
@@ -60,6 +61,10 @@ function project(setup: Setup) {
     } as never);
     s.runtime.services.sharedChanges.declare(w, { id: 'RCP-2', none: true } as never);
   });
+  if (setup === 'a coordinator')
+    sql()
+      .prepare(`UPDATE projects SET coordinators = '["rcp-coordinator"]' WHERE key = 'RCP'`)
+      .run();
   if (setup === 'no epic') return;
   insertItem(s.runtime.db, { id: 'RCP-1', status: 'progress', title: 'Shopping' });
   sql().prepare("UPDATE items SET type = 'Epic' WHERE id = 'RCP-1'").run();
@@ -169,7 +174,9 @@ type ProblemRow = {
   kind: string;
   item_id: string | null;
   run_id?: string | null;
+  reason: string;
   reached_you: string | null;
+  explanation?: { what: string };
 };
 async function problems() {
   const body = (await (await s.request('/api/needs-you?scope=RCP')).json()) as {
@@ -178,6 +185,27 @@ async function problems() {
   };
   const about = (rows: ProblemRow[] = []) => rows.filter((p) => p.item_id === 'RCP-2');
   return { owner: about(body.problems), agents: about(body.agent_problems) };
+}
+
+/** What wakes the epic's hosted producer chat (DKT-307): the derived Problems. */
+const wakes = () =>
+  s.runtime.services.views
+    .producerProblems({ db: s.runtime.db, actor: SYSTEM_ACTOR, now: now() } as never, 'RCP', [
+      'RCP-1',
+    ])
+    .problems.map((p) => p.id);
+/** The planner's last run.wait_flagged on RCP-2 woke the hosted producer chat. */
+function flagWoke() {
+  sql()
+    .prepare(
+      "INSERT OR IGNORE INTO chats (id,project_key,scope,item_id,role,status,created_at,updated_at) VALUES ('ch_e_RCP-1','RCP','epic','RCP-1','producer','idle',?,?)",
+    )
+    .run(now(), now());
+  sql()
+    .prepare(
+      "INSERT INTO chat_wakes (id,chat_id,event_cursor,reason,event_type,at) SELECT 'cw_flag','ch_e_RCP-1',max(seq),'Flag','run.wait_flagged',? FROM events WHERE item_id = 'RCP-2' AND type = 'run.wait_flagged'",
+    )
+    .run(now());
 }
 
 /** What the planner says now: the line in Agents > Workers > Waiting to start. */
@@ -217,6 +245,7 @@ const CASES: [Setup, Reason, keyof typeof ACTS][] = [
   ['no epic', 'three failed starts', 'moves it to Planning and back to Ready'],
   ['no epic', 'two restarts', 'claims'],
   ['no epic', 'an unverified branch', 'takes it over'],
+  ['a coordinator', 'three failed starts', 'claims'],
 ];
 
 /** The runtime's own timers, the dispatcher's among them (DKT-725): only the test's passes run. */
@@ -253,8 +282,20 @@ describe('DKT-711 a Ready ticket that Docket won’t start any more', () => {
       producerWrites();
       let found = await problems();
       expect([...found.owner, ...found.agents].map((p) => p.kind)).toEqual(['start_stopped']);
+      if (setup === 'a coordinator')
+        expect(found.agents[0]!.reason).toContain('next: rcp-coordinator');
+      if (reason === 'three failed starts')
+        expect([...found.owner, ...found.agents][0]!.explanation!.what).toContain(
+          'The last one said: agent command was not found.',
+        );
       if (setup === 'a producer') {
-        // The producer has it first, for the normal time: not yet the owner's.
+        // A flag that woke nobody (no hosted chat, or a paused project) leaves it to the Problem.
+        expect(wakes()).toContain('start_stopped:RCP-2');
+        flagWoke();
+        expect(wakes()).not.toContain('start_stopped:RCP-2');
+      }
+      if (agentFirst(setup)) {
+        // The producer or coordinator has it first, for the normal time: not yet the owner's.
         expect(found.agents).toHaveLength(1);
         s.clock.advance(29 * MINUTE);
         producerWrites();
@@ -410,6 +451,7 @@ const LOST_CASES: [Setup, 'progress' | 'review', 'claims' | 'moves it to Ready']
   ['no producer', 'progress', 'moves it to Ready'],
   ['no epic', 'review', 'moves it to Ready'],
   ['no epic', 'progress', 'claims'],
+  ['a coordinator', 'progress', 'claims'],
 ];
 
 describe('DKT-711 a lost worker on a ticket that isn’t Ready', () => {
@@ -438,9 +480,15 @@ describe('DKT-711 a lost worker on a ticket that isn’t Ready', () => {
       let found = await problems();
       expect([...found.owner, ...found.agents].map((p) => p.id)).toEqual([`failed_run:lost:${id}`]);
       expect([...found.owner, ...found.agents][0]!.run_id).toBe(run_id);
-      // The planner's run.wait_flagged woke its producer at the loss: the Problem doesn't again.
-      expect(producerWakeProblem([...found.owner, ...found.agents][0] as never)).toBe(false);
+      if (setup === 'a coordinator')
+        expect(found.agents[0]!.reason).toContain('next: rcp-coordinator');
       if (setup === 'a producer') {
+        // Only a flag that woke the producer's chat keeps the Problem from waking it again.
+        expect(wakes()).toContain(`failed_run:lost:${id}`);
+        flagWoke();
+        expect(wakes()).not.toContain(`failed_run:lost:${id}`);
+      }
+      if (agentFirst(setup)) {
         expect(found.agents).toHaveLength(1);
         s.clock.advance(31 * MINUTE);
         producerWrites();
@@ -455,6 +503,11 @@ describe('DKT-711 a lost worker on a ticket that isn’t Ready', () => {
       producerWrites();
       found = await problems();
       expect([...found.owner, ...found.agents].map((p) => p.id)).toContain(`failed_run:lost:${id}`);
+      // Days later it is still that failed run, not also an idle ticket.
+      s.clock.advance(4 * 24 * 60 * MINUTE);
+      producerWrites();
+      found = await problems();
+      expect([...found.owner, ...found.agents].map((p) => p.id)).toEqual([`failed_run:lost:${id}`]);
 
       if (act === 'claims') ACTS.claims();
       else sql().prepare("UPDATE items SET status = 'ready' WHERE id = 'RCP-2'").run();
@@ -531,6 +584,23 @@ describe.each([
       expect(await requestedProblems()).toEqual([]);
     },
   );
+
+  it('whose producer is gone goes to the coordinator first, then to the owner', async () => {
+    const { sql, parent, run, id, lease } = await open(true);
+    step();
+    sql.prepare("UPDATE runs SET state='finished',label=NULL WHERE id=?").run(parent);
+    sql.prepare("UPDATE items SET producer=NULL WHERE id='RCP-1'").run();
+    sql.prepare(`UPDATE projects SET coordinators='["rcp-coordinator"]' WHERE key='RCP'`).run();
+    await loseRequested(id, lease);
+    const found = await requestedProblems();
+    expect(found.map((p) => [p.id, p.reached_you])).toEqual([
+      [`requested_worker_lost:${run}`, null],
+    ]);
+    expect(found[0]!.reason).toContain('next: rcp-coordinator');
+    h!.server.clock.advance(31 * MINUTE);
+    step();
+    expect((await requestedProblems())[0]!.reached_you).toBeTruthy();
+  });
 
   it.each([
     ['in a paused project tells nobody, so it is a Problem, also after the pause', true],
