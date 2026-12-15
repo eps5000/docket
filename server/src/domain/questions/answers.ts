@@ -1,7 +1,7 @@
 /**
  * Saving an answer (DKT-306): the first one, a changed one, or one narrowed to
- * this epic. Only the first one works, also as *None of these* (DKT-651);
- * DKT-653 adds *Only this epic* and DKT-668 changing and `undo`.
+ * this epic. The first one works, also as *None of these* (DKT-651) and as
+ * *Only this epic* (DKT-653); DKT-668 adds changing and `undo`.
  */
 import {
   ToolError,
@@ -12,7 +12,7 @@ import {
 } from '@docket/shared';
 import { notImplemented, type ServiceDeps } from '../contracts.js';
 import { onGapsAnswer } from '../epic-readiness.js';
-import { requireItem } from '../model.js';
+import { requireItem, type ItemRow } from '../model.js';
 import { confirmGrant } from '../owner-grants.js';
 import { choiceField, formatNone, parseQuestionForm, type NoneAnswer } from '../question-form.js';
 import { onPlanningAnswer } from '../workflow/planning-approval.js';
@@ -21,6 +21,7 @@ import type { InverseOp, Row, WriteContext } from '../write.js';
 import { answerIn, sendsAtOnce } from './delivery.js';
 import { end } from './discuss.js';
 import * as records from './records.js';
+import { several } from './rules.js';
 import { kindOf, type StoredQuestion } from './state.js';
 
 /**
@@ -149,6 +150,45 @@ function resolveAnswer(
 }
 
 /**
+ * A rule is answered with one of its choices: its own words go in the note or
+ * in *None of these*, so nothing is saved without a choice (FR-010). With
+ * several questions switched off, today's dialog keeps its *Something else*. *Only this
+ * epic* is the one smaller reach the owner can pick (FR-002, FR-003): on a rule
+ * of an epic or one of its tickets, never on a permission or a plain question.
+ * Returns the reach to store, or null when the question's reach holds.
+ */
+function narrowedReach(
+  deps: ServiceDeps,
+  q: StoredQuestion,
+  item: ItemRow,
+  input: Pick<SaveAnswerInput, 'reach' | 'option' | 'none'>,
+): 'epic' | null {
+  const rule = kindOf(q) === 'rule';
+  const choices = parseQuestionForm(q.form)?.options.length ?? 0;
+  if (rule && several(deps) && choices > 0 && input.option === undefined && !input.none)
+    throw new ToolError(
+      'validation',
+      'This question sets a rule, so it needs one of its choices or “None of these”. Put your own words in the note.',
+      { details: { fields: { option: 'pick a choice or none' } } },
+    );
+  if (input.reach === undefined) return null;
+  const problem = !rule
+    ? 'only on a question that sets a rule'
+    : item.type !== 'Epic' && !item.epic_id
+      ? 'only on a ticket in an epic'
+      : null;
+  if (problem)
+    throw new ToolError(
+      'validation',
+      rule
+        ? `“Only this epic” needs an epic, and ${item.id} has none. Answer it for the reach it asks. Nothing was saved.`
+        : '“Only this epic” is only for a question that sets a rule. Answer it without reach. Nothing was saved.',
+      { details: { fields: { reach: problem } } },
+    );
+  return input.reach;
+}
+
+/**
  * Save the owner's answer to `question`. `version` is the one the owner read
  * (`revision`); another one is refused as a `conflict` with the question as it
  * is now, and nothing is stored.
@@ -161,8 +201,6 @@ export function save(
   version: number,
 ): SaveResult {
   assertCurrent(q, version);
-  if (input.reach !== undefined)
-    throw new ToolError('unavailable', "“Only this epic” can't be saved yet. Nothing was changed.");
   const item = requireItem(w.db, q.item_id);
   if (q.withdrawn_at !== null) {
     throw new ToolError(
@@ -178,6 +216,7 @@ export function save(
       { current: questionView(q) },
     );
   }
+  const narrowed = narrowedReach(deps, q, item, input);
   const { answer, choice, none } = resolveAnswer(q, input);
   const stored = choice ?? none;
   const questionForm = parseQuestionForm(q.form);
@@ -195,6 +234,7 @@ export function save(
     answer,
     answer_choice: stored ? JSON.stringify(stored) : null,
     answered_at: w.now,
+    ...(narrowed ? { answer_reach: narrowed } : {}),
   });
   const approvalInverses = onPlanningAnswer(
     w,
@@ -214,10 +254,17 @@ export function save(
   ];
   const answerSeq = w.event({
     type: 'question.answered',
-    summary: `You answered ${q.asked_by}'s question.`,
+    summary: narrowed
+      ? `You answered ${q.asked_by}'s question for this epic only, so it sets no rule.`
+      : `You answered ${q.asked_by}'s question.`,
     item_id: item.id,
     project_key: item.project_key,
-    data: { question_id: q.id, run_id: q.run_id, ...(held ? { held: true } : {}) },
+    data: {
+      question_id: q.id,
+      run_id: q.run_id,
+      ...(narrowed ? { reach: narrowed } : {}),
+      ...(held ? { held: true } : {}),
+    },
     objects: [{ kind: 'question', id: q.id }],
     inverse: undoable,
   });
@@ -248,7 +295,7 @@ export function save(
   if (item.type === 'Epic' && deps.config.engineWrites.includes('build'))
     openPendingScopeQuestion(w, item.id, deps.config);
   return {
-    kind: 'first',
+    kind: narrowed ? 'narrowed' : 'first',
     question: w.require('questions', q.id) as StoredQuestion,
     inverse: [...undoable, ...kept],
   };
