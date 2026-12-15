@@ -4,7 +4,7 @@
  * once, with "changed" and both answers, also after a takeover, and the
  * coordinator gets a new relay (FR-018). The new decision replaces the old one,
  * which stays readable, and agents follow the old one until the new answer is
- * given (FR-023, DKT-653's heldOver). A save against an older version is
+ * given (FR-023, DKT-653's inForce). A save against an older version is
  * refused with the current one and stores nothing (FR-014). Outcomes,
  * approvals, permissions and Docket's own questions keep their own way back
  * (FR-021). Changing works with several questions off and on. All content is
@@ -464,6 +464,7 @@ describe('the decision a rule names is worked out from the answers', () => {
       const reach = (r: Reach) => (r === 'epic' ? { reach: 'epic' as const } : {});
       save(id, { option: 'Per serving', ...reach(first) });
       let model: Model = { now: first, given: null, withdrawn: false };
+      let released = false;
 
       const check = (m: Model, at: string) => {
         const ruled = !m.withdrawn && m.now === 'full';
@@ -494,9 +495,12 @@ describe('the decision a rule names is worked out from the answers', () => {
 
       const run = (step: Exclude<Step, 'give'>) => {
         if (step === 'withdraw') {
-          d.write(lead, (w, s) =>
-            s.runs.release(w, { id: 'RCP-17', run_id: lead.run_id!, reason: 'Done here.' }),
-          );
+          // Released once: an answer its lead can receive is closed as moot, not withdrawn.
+          if (!released)
+            d.write(lead, (w, s) =>
+              s.runs.release(w, { id: 'RCP-17', run_id: lead.run_id!, reason: 'Done here.' }),
+            );
+          released = true;
           return owner((w, s) =>
             s.messages.withdraw(w, { question_id: id, reason: 'Not needed any more.' }),
           ).mutation_id;

@@ -86,26 +86,55 @@ interface DecisionDbRow {
   all_projects: number;
   version: number;
   created_at: string;
-  /** DKT-653: only in what an agent reads; 1 when the decision is held over for agents. */
-  held_over?: number;
+  /** DKT-653, DKT-668: only in what an agent reads; its status as the answers given leave it. */
+  agent_status?: DecisionDbRow['status'];
 }
 
 /**
- * DKT-668: a superseded decision no decision names (`supersedes_id`) was replaced
- * by the current decision of its own question (an answer changed before an agent
- * had it, so agents never see it), or of the rule question that names it (a rule
- * widened from *Only this epic* after an agent had the answer). Null otherwise.
+ * DKT-668: the decision a rule question names (DKT-653) is decided by that question's
+ * answers alone while nothing else retired it: not a pause, active or superseded, and
+ * superseded by no other decision that is not withdrawn. Its state is worked out, not
+ * tracked: replaced while the answer is a rule (stored at project scope), in force
+ * otherwise. The owner reads the answer as it is now, which `records.settle` stores as
+ * the status; agents read the last answer they were given (`givenDecision`).
  * `alias` names `decision_records`.
  */
-const implicitSuccessor = (alias: string) => `(SELECT iq.decision_id FROM questions iq
-  WHERE ${alias}.status = 'superseded' AND iq.withdrawn_at IS NULL AND iq.decision_id IS NOT NULL
-  AND iq.decision_id <> ${alias}.id
-  AND (iq.id = ${alias}.question_id OR (iq.rule_replaces = ${alias}.id AND iq.answer_reach IS NULL))
-  AND NOT EXISTS (SELECT 1 FROM decision_records ix WHERE ix.supersedes_id = ${alias}.id)
-  ORDER BY iq.answered_at DESC, iq.id DESC LIMIT 1)`;
+const decidedByAnswers = (alias: string) => `(${alias}.pauses_project = 0
+  AND ${alias}.status IN ('active', 'superseded')
+  AND EXISTS (SELECT 1 FROM questions nq WHERE nq.rule_replaces = ${alias}.id AND nq.decision_id IS NOT NULL)
+  AND NOT EXISTS (SELECT 1 FROM decision_records nx WHERE nx.supersedes_id = ${alias}.id
+    AND nx.status <> 'withdrawn' AND (nx.question_id IS NULL OR nx.question_id NOT IN
+      (SELECT nq2.id FROM questions nq2 WHERE nq2.rule_replaces = ${alias}.id))))`;
+/**
+ * The decision of the last answer agents were given of question `q`: its current one
+ * once read, else the one its current decision replaced in the same question (a change
+ * supersedes, in its own question, only the decision of an answer that was given).
+ */
+const givenDecision = (
+  q: string,
+) => `(CASE WHEN ${q}.read_by_agent_at IS NOT NULL THEN ${q}.decision_id
+  ELSE (SELECT gc.supersedes_id FROM decision_records gc JOIN decision_records gp ON gp.id = gc.supersedes_id
+    WHERE gc.id = ${q}.decision_id AND gp.question_id = ${q}.id) END)`;
+/** The rule answer that replaces `alias`, as the owner (`agents` false) or agents read it; null when none. */
+const ruleSuccessor = (alias: string, agents: boolean) => `(SELECT rd.id FROM questions nq
+  JOIN decision_records rd ON rd.id = ${agents ? givenDecision('nq') : 'nq.decision_id'}
+  WHERE nq.rule_replaces = ${alias}.id AND nq.withdrawn_at IS NULL AND rd.scope_kind = 'project'
+  ORDER BY nq.answered_at DESC, nq.id DESC LIMIT 1)`;
+/**
+ * A decision of an answer that was changed before an agent had it is superseded and
+ * no decision names it: it was replaced by its question's current decision. Agents
+ * never see it (`seenByAgents`).
+ */
+const changedAnswerSuccessor = (alias: string) => `(SELECT cq.decision_id FROM questions cq
+  WHERE ${alias}.status = 'superseded' AND cq.id = ${alias}.question_id AND cq.withdrawn_at IS NULL
+  AND cq.decision_id <> ${alias}.id)`;
+const explicitSuccessor = (alias: string, seen: boolean) => `(SELECT n.id FROM decision_records n
+  WHERE n.supersedes_id = ${alias}.id ${seen ? `AND ${seenByAgents('n')}` : ''}
+  ORDER BY n.created_at DESC, n.id DESC LIMIT 1)`;
 
-const SELECT = `SELECT d.*, COALESCE((SELECT n.id FROM decision_records n WHERE n.supersedes_id = d.id ORDER BY n.created_at DESC, n.id DESC LIMIT 1),
-  ${implicitSuccessor('d')}) AS superseded_by_id
+const SELECT = `SELECT d.*, CASE WHEN d.status = 'superseded' AND ${decidedByAnswers('d')}
+  THEN ${ruleSuccessor('d', false)}
+  ELSE COALESCE(${explicitSuccessor('d', false)}, ${changedAnswerSuccessor('d')}) END AS superseded_by_id
   FROM decision_records d`;
 
 /**
@@ -119,8 +148,8 @@ const SELECT = `SELECT d.*, COALESCE((SELECT n.id FROM decision_records n WHERE 
  * The one it names (`questions.decision_id`) is seen once the answer as it is now
  * was given. An earlier one was seen when a later decision of the same question
  * replaced it (`supersedes_id`): that happens only to an answer an agent had. One
- * that was changed before any agent had it is withdrawn instead and never shows.
- * A question that names no decision counts for any of its own, as before.
+ * that was changed before any agent had it is replaced without being named and
+ * never shows. A question that names no decision counts for any of its own, as before.
  */
 /**
  * The same rule as SQL, for any query an agent's input reaches: `alias` names
@@ -141,20 +170,24 @@ const GIVEN = `AND ${seenByAgents('d')}`;
  * replaced at once. `alias` names `decision_records`.
  */
 const supersededBy = (alias: string, seen: boolean) =>
-  `(EXISTS (SELECT 1 FROM decision_records n WHERE n.supersedes_id = ${alias}.id
-  AND ${seen ? '' : 'NOT '}${seenByAgents('n')})
-  OR EXISTS (SELECT 1 FROM decision_records n WHERE n.id = ${implicitSuccessor(alias)}
-  AND ${seen ? '' : 'NOT '}${seenByAgents('n')}))`;
-export const heldOver = (alias: string) =>
-  `(${alias}.status = 'superseded' AND ${supersededBy(alias, false)} AND NOT ${supersededBy(alias, true)})`;
-/** In force for the reader: active, and for an agent also held over. */
+  `EXISTS (SELECT 1 FROM decision_records n WHERE n.supersedes_id = ${alias}.id
+  AND ${seen ? '' : 'NOT '}${seenByAgents('n')})`;
+/**
+ * In force for the reader: active, and for an agent as the answers it was given leave
+ * it. A decision a rule question names follows the last answer given (DKT-668);
+ * any other superseded one is held over until its successor is given (DKT-653).
+ */
 export const inForce = (alias: string, forAgent: boolean) =>
-  forAgent ? `(${alias}.status = 'active' OR ${heldOver(alias)})` : `${alias}.status = 'active'`;
-/** What an agent reads: a held-over decision reads as active, and only a successor it may see is named. */
-const AGENT_SELECT = `SELECT d.*, COALESCE((SELECT n.id FROM decision_records n WHERE n.supersedes_id = d.id
-  AND ${seenByAgents('n')} ORDER BY n.created_at DESC, n.id DESC LIMIT 1),
-  (SELECT n.id FROM decision_records n WHERE n.id = ${implicitSuccessor('d')} AND ${seenByAgents('n')})) AS superseded_by_id,
-  ${heldOver('d')} AS held_over FROM decision_records d`;
+  forAgent
+    ? `(CASE WHEN ${decidedByAnswers(alias)} THEN ${ruleSuccessor(alias, true)} IS NULL
+      ELSE (${alias}.status = 'active' OR (${alias}.status = 'superseded'
+        AND ${supersededBy(alias, false)} AND NOT ${supersededBy(alias, true)})) END)`
+    : `${alias}.status = 'active'`;
+/** What an agent reads: its status as the answers it was given leave it, and only a successor it may see. */
+const AGENT_SELECT = `SELECT d.*, CASE WHEN ${decidedByAnswers('d')} THEN ${ruleSuccessor('d', true)}
+  ELSE ${explicitSuccessor('d', true)} END AS superseded_by_id,
+  CASE WHEN ${inForce('d', true)} THEN 'active' WHEN d.status = 'active' THEN 'superseded'
+  ELSE d.status END AS agent_status FROM decision_records d`;
 const selectFor = (forAgent: boolean | undefined) => (forAgent ? AGENT_SELECT : SELECT);
 
 const missing = (id: string) =>
@@ -176,7 +209,7 @@ const ORDER = `ORDER BY CASE d.authority WHEN 'owner' THEN 0 ELSE 1 END, d.creat
 
 export function recordView(db: Db, d: DecisionDbRow): DecisionRecord {
   const build = decisionBuildState(db, d.building_ticket_id, d.build_kind);
-  const own = d.held_over ? 'active' : d.status;
+  const own = d.agent_status ?? d.status;
   const retired = own === 'active' && build.state === 'retired';
   const provenance = ownerDecisionProvenance(db, d);
   let sourceEventSeq = provenance.sourceEventSeq;
