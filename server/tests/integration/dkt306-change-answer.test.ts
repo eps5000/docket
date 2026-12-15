@@ -423,79 +423,112 @@ describe.each(SWITCHES)('with several questions %s', (_name, env) => {
   });
 });
 
-describe('a rule changed between Only this epic and the rule', () => {
+describe('the decision a rule names is worked out from the answers', () => {
   beforeEach(() => start({ DOCKET_SEVERAL_QUESTIONS: 'on' }, true));
 
+  type Reach = 'epic' | 'full';
+  type Step = 'give' | 'widen' | 'narrow' | 'withdraw';
+  /** What decides it: the answer as it is now, the last one given, and a withdrawal. */
+  interface Model {
+    now: Reach;
+    given: Reach | null;
+    withdrawn: boolean;
+  }
   const RULE = 'Recipes show amounts per serving.';
-  const askRule = (old: string) =>
-    ask('Which amount do recipes show?', { reach: 'project', rule: { text: RULE, replaces: old } });
-  /** In force for this agent: in its list of active decisions. */
-  const inForceFor = (reader: Actor, id: string) => agentDecisions(reader).some((x) => x.id === id);
+  const ROWS: [Reach, Step[]][] = [
+    ['epic', ['widen']],
+    ['epic', ['give', 'widen']],
+    ['full', ['narrow']],
+    // Review 2, finding 1: both in force for agents until the new answer is given.
+    ['full', ['give', 'narrow', 'give']],
+    // Finding 2: widened after it was given, narrowed again before it was given again.
+    ['epic', ['give', 'widen', 'narrow', 'give']],
+    ['epic', ['widen', 'narrow']],
+    ['full', ['narrow', 'widen']],
+    ['full', ['give', 'narrow', 'widen', 'give']],
+    ['epic', ['give', 'widen', 'give', 'narrow', 'give']],
+    // Finding 3: narrowed after it was given, then withdrawn.
+    ['full', ['give', 'narrow', 'withdraw']],
+    ['epic', ['give', 'widen', 'withdraw']],
+    ['full', ['withdraw']],
+  ];
 
-  for (const given of [false, true]) {
-    const when = given ? 'after the agent had it' : 'before the agent had it';
+  for (const [first, steps] of ROWS) {
+    it(`${first}, then ${steps.join(', ')}: both views at each step, and Undo of each`, () => {
+      const named = publishOld();
+      const id = ask('Which amount do recipes show?', {
+        reach: 'project',
+        rule: { text: RULE, replaces: named },
+      });
+      const reader = d.agent('codex');
+      const reach = (r: Reach) => (r === 'epic' ? { reach: 'epic' as const } : {});
+      save(id, { option: 'Per serving', ...reach(first) });
+      let model: Model = { now: first, given: null, withdrawn: false };
 
-    it(`widening to the rule, ${when}: the named decision is replaced, as a first answer would`, () => {
-      const old = publishOld();
-      const id = askRule(old);
-      save(id, { option: 'Per serving', reach: 'epic' });
-      expect(statusOf(old)).toBe('active');
-      if (given) expect(answerOf(id)).toBeDefined();
-      const widen = () => save(id, { option: 'Per serving' });
+      const check = (m: Model, at: string) => {
+        const ruled = !m.withdrawn && m.now === 'full';
+        expect(statusOf(named), `owner, ${at}`).toBe(ruled ? 'superseded' : 'active');
+        if (ruled) expect(ownerDecision(named).superseded_by_id, at).toBe(question(id).decision_id);
+        const mine = decisionsOf(id);
+        expect(
+          mine.filter((x) => x.status === 'active').length,
+          `owner's answer decisions in force, ${at}`,
+        ).toBe(m.withdrawn ? 0 : 1);
+        const seen = agentDecisions(reader);
+        const agentRuled = !m.withdrawn && m.given === 'full';
+        expect(
+          seen.some((x) => x.id === named),
+          `agents, ${at}`,
+        ).toBe(!agentRuled);
+        expect(
+          seen.filter((x) => mine.some((y) => y.id === x.id)).length,
+          `agents' answer decisions in force, ${at}`,
+        ).toBe(!m.withdrawn && m.given ? 1 : 0);
+        if (agentRuled)
+          expect(
+            agentDecisions(reader, true).find((x) => x.id === named)?.superseded_by_id,
+            at,
+          ).toBeTruthy();
+      };
+      check(model, 'first answer');
 
-      // Undo of the change puts the named decision back in force.
-      const { mutation_id } = widen();
-      expect(statusOf(old)).toBe('superseded');
-      owner((w, s) => s.undo.undo(w, { mutation_id }));
-      expect(statusOf(old)).toBe('active');
+      const run = (step: Exclude<Step, 'give'>) => {
+        if (step === 'withdraw') {
+          d.write(lead, (w, s) =>
+            s.runs.release(w, { id: 'RCP-17', run_id: lead.run_id!, reason: 'Done here.' }),
+          );
+          return owner((w, s) =>
+            s.messages.withdraw(w, { question_id: id, reason: 'Not needed any more.' }),
+          ).mutation_id;
+        }
+        return save(id, { option: 'Per serving', ...reach(step === 'widen' ? 'full' : 'epic') })
+          .mutation_id;
+      };
+      const after = (m: Model, step: Step): Model =>
+        step === 'give'
+          ? { ...m, given: m.now }
+          : step === 'withdraw'
+            ? { ...m, withdrawn: true }
+            : { ...m, now: step === 'widen' ? 'full' : 'epic' };
 
-      widen();
-      const now = question(id).decision_id!;
-      expect(statusOf(old)).toBe('superseded');
-      expect(ownerDecision(old).superseded_by_id).toBe(now);
-      // Agents keep the earlier view until the new answer is given.
-      for (const reader of [lead, d.agent('codex')]) expect(inForceFor(reader, old)).toBe(true);
-      expect(answerOf(id)).toBeDefined();
-      expect(inForceFor(d.agent('codex'), old)).toBe(false);
-      expect(
-        agentDecisions(d.agent('codex'), true).find((x) => x.id === old)?.superseded_by_id,
-      ).toBe(now);
-    });
-
-    it(`narrowing to Only this epic, ${when}: the named decision is in force again`, () => {
-      const old = publishOld();
-      const id = askRule(old);
-      save(id, { option: 'Per serving' });
-      expect(statusOf(old)).toBe('superseded');
-      if (given) expect(answerOf(id)).toBeDefined();
-      const narrow = () => save(id, { option: 'Per serving', reach: 'epic' });
-
-      const { mutation_id } = narrow();
-      expect(statusOf(old)).toBe('active');
-      owner((w, s) => s.undo.undo(w, { mutation_id }));
-      expect(statusOf(old)).toBe('superseded');
-
-      narrow();
-      expect(statusOf(old)).toBe('active');
-      expect(decisionsOf(id).filter((x) => x.status === 'active')).toHaveLength(1);
-      expect(answerOf(id)).toBeDefined();
-      expect(inForceFor(d.agent('codex'), old)).toBe(true);
+      for (const [i, step] of steps.entries()) {
+        const at = `step ${i + 1}, ${step}`;
+        if (step === 'give') {
+          expect(answerOf(id), at).toBeDefined();
+          model = after(model, step);
+          check(model, at);
+          continue;
+        }
+        const mutation_id = run(step);
+        check(after(model, step), at);
+        owner((w, s) => s.undo.undo(w, { mutation_id }));
+        check(model, `${at}, undone`);
+        run(step);
+        model = after(model, step);
+        check(model, `${at}, again`);
+      }
     });
   }
-
-  it('withdrawing the answer after a widening puts the named decision back in force', () => {
-    const old = publishOld();
-    const id = askRule(old);
-    save(id, { option: 'Per serving', reach: 'epic' });
-    save(id, { option: 'Per serving' });
-    expect(statusOf(old)).toBe('superseded');
-    d.write(lead, (w, s) =>
-      s.runs.release(w, { id: 'RCP-17', run_id: lead.run_id!, reason: 'Done here.' }),
-    );
-    owner((w, s) => s.messages.withdraw(w, { question_id: id, reason: 'Not needed any more.' }));
-    expect(statusOf(old)).toBe('active');
-    expect(decisionsOf(id).map((x) => x.status)).toEqual(['withdrawn', 'withdrawn']);
-  });
 });
 
 describe('what keeps its own way back', () => {
