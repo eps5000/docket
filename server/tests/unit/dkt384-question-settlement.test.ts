@@ -87,7 +87,7 @@ describe('DKT-384 answered question without a lead', () => {
     ).toContain('already answered');
     const read = d.read(lead);
     const result = d.services.items.get(read, { id: 'RCP-17', view: 'standard' });
-    expect(result.delivery?.question_id).toBe(questionId);
+    expect(result.delivery?.question_ids).toEqual([questionId]);
     d.services.messages.markDelivered(read, result.delivery!);
     d.write(lead, (w, s) => s.runs.release(w, { id: 'RCP-17', run_id: runId, reason: 'Handoff.' }));
     d.fails(
@@ -129,7 +129,7 @@ describe('DKT-384 answered question without a lead', () => {
     const { questionId, runId, lead } = answeredWithLead();
     const read = d.read(lead);
     const receipt = d.services.items.get(read, { id: 'RCP-17', view: 'standard' }).delivery;
-    expect(receipt?.question_id).toBe(questionId);
+    expect(receipt?.question_ids).toEqual([questionId]);
     d.write(lead, (w, s) => s.runs.release(w, { id: 'RCP-17', run_id: runId, reason: 'Handoff.' }));
     d.write(OWNER_ACTOR, (w, s) =>
       s.messages.withdraw(w, { question_id: questionId, reason: 'The dependent task is done.' }),

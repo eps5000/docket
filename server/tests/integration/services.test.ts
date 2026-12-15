@@ -298,7 +298,7 @@ describe('the service stubs', () => {
       'recordRelayAttempt',
     ],
     // DKT-306 (DKT-646): wired; its modules are filled by the later tickets.
-    questions: ['several', 'set', 'answer', 'undo', 'sendNow', 'putOff', 'discuss'],
+    questions: ['ready', 'several', 'set', 'answer', 'undo', 'sendNow', 'putOff', 'discuss'],
     // US11 (B10, T100).
     recovery: [
       'report',

@@ -3,6 +3,8 @@
  * transaction after every path that ends a lead, and once at startup for old
  * orphans. The active-state predicate makes replay harmless.
  */
+import { settleBoxStart } from './provider-health.js';
+import { claimedRunSql, endRequestedRun } from './requested-workers.js';
 import type { WriteContext } from './write.js';
 
 type Parent = { id: string; is_lead: number; state: string; end_reason: string | null };
@@ -17,19 +19,27 @@ type Child = {
 const TERMINAL_STATES = new Set(['finished', 'failed', 'interrupted']);
 const ACTIVE_STATES = "('open', 'needs_input', 'parked')";
 
-/** A requested worker's queued slot belongs to its precreated child run. */
+/**
+ * Until its session is opened, a requested worker's slot belongs to its precreated child run:
+ * nobody else could end the dispatch if its runner never comes back (DKT-686).
+ */
 export function endQueuedDispatchForRun(w: WriteContext, runId: string, reason: string): void {
   const rows = w.db.sqlite
     .prepare(
-      "SELECT d.id, d.item_id, d.project_key FROM dispatches d WHERE d.run_id = ? AND d.state = 'queued' AND d.requested_by = 'producer'",
+      `SELECT d.* FROM dispatches d WHERE d.run_id = ? AND d.requested_by = 'producer'
+       AND d.state NOT IN ('ended','lost') AND ${claimedRunSql('d')} IS NULL`,
     )
-    .all(runId) as { id: string; item_id: string; project_key: string }[];
+    .all(runId) as (Parameters<typeof settleBoxStart>[1] & {
+    item_id: string;
+    project_key: string;
+  })[];
   for (const row of rows) {
     w.update('dispatches', row.id, {
       state: 'ended',
       ended_at: w.now,
       end_reason: reason,
       reason: `Run ended: ${reason}`,
+      ...settleBoxStart(w, row, 'other'),
     });
     w.event({
       type: 'worker.updated',
@@ -47,6 +57,19 @@ export function endQueuedDispatchForRun(w: WriteContext, runId: string, reason: 
   }
 }
 
+export type ClosedItem = {
+  id: string;
+  project_key: string;
+  status: string;
+  archived_at: string | null;
+};
+/** The end reason of a run whose item is closed, or null while it is open. */
+export function closedReason(item: Partial<ClosedItem>): string | null {
+  if (item.status === 'canceled') return 'canceled';
+  if (item.status === 'done') return 'finished';
+  return item.archived_at ? 'owner_released' : null;
+}
+
 /** A closed item cannot retain an unled child or an old queued request. */
 export function endRequestedChildrenForItem(
   w: WriteContext,
@@ -55,28 +78,14 @@ export function endRequestedChildrenForItem(
 ): void {
   const children = w.db.sqlite
     .prepare(
-      `SELECT DISTINCT r.id, r.label, r.state FROM runs r JOIN dispatches d ON d.run_id = r.id
+      `SELECT DISTINCT r.id AS run_id, d.role FROM runs r JOIN dispatches d ON d.run_id = r.id
        WHERE r.item_id = ? AND r.is_lead = 0 AND r.state IN ${ACTIVE_STATES}
          AND d.requested_by = 'producer' AND d.state = 'queued' ORDER BY r.created_at, r.id`,
     )
-    .all(item.id) as { id: string; label: string | null; state: string }[];
+    .all(item.id) as { run_id: string; role: string }[];
   for (const child of children) {
-    w.update('runs', child.id, {
-      state: 'interrupted',
-      end_reason: reason,
-      summary: `Ended: ${item.id} closed`,
-    });
-    w.event({
-      type: 'run.ended',
-      summary: `Child run ${child.label ?? child.id} interrupted: ${item.id} closed`,
-      item_id: item.id,
-      project_key: item.project_key,
-      data: { run_id: child.id, end_reason: reason, is_lead: false, from: child.state },
-      objects: [{ kind: 'run', id: child.id }],
-      ...(w.actor.kind === 'owner'
-        ? { inverse: [{ op: 'update' as const, table: 'items' as const, id: item.id, set: {} }] }
-        : {}),
-    });
+    const worker = { ...child, item_id: item.id, project_key: item.project_key };
+    endRequestedRun(w, worker, `${item.id} closed`, { endReason: reason });
   }
   const orphans = w.db.sqlite
     .prepare(

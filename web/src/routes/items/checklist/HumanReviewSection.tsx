@@ -118,6 +118,8 @@ function HumanReviewRow({
   onChanged: () => Promise<void>;
 }) {
   const [editing, setEditing] = useState(false);
+  const [marking, setMarking] = useState(false);
+  const [mustPassReason, setMustPassReason] = useState('');
   const [text, setText] = useState(hr.text);
   const [busy, setBusy] = useState(false);
   const [moving, setMoving] = useState(false);
@@ -136,7 +138,10 @@ function HumanReviewRow({
     setBusy(true);
     try {
       const res = await runOwnerMutation(fn, { success, refetch: [queryKeys.item(itemId)] });
-      if (res) setEditing(false);
+      if (res) {
+        setEditing(false);
+        setMarking(false);
+      }
     } catch (err) {
       showErrorToast(err, 'Couldn’t save. Try again.');
     } finally {
@@ -210,6 +215,49 @@ function HumanReviewRow({
                 : `added by ${hr.added_by_client ?? 'an agent'}`}
             </span>
           </>
+        )}
+        {hr.must_pass_before_release && (
+          <div className="src">Must pass before release · {hr.must_pass_reason}</div>
+        )}
+        {marking && (
+          <div className="hredit">
+            <label className="f" htmlFor={`${fieldId}-must-pass`}>
+              Why must this pass before release?
+            </label>
+            <textarea
+              id={`${fieldId}-must-pass`}
+              className="input"
+              value={mustPassReason}
+              maxLength={TEXT_LIMITS.step}
+              onChange={(event) => setMustPassReason(event.target.value)}
+            />
+            <div className="row" style={{ marginTop: 6 }}>
+              <Button
+                size="sm"
+                variant="primary"
+                disabled={busy || !mustPassReason.trim()}
+                onClick={() =>
+                  void run(
+                    () =>
+                      apiClient['humanReview.update']({
+                        params: { id: itemId, hrId: hr.id },
+                        body: {
+                          expected_version: hr.version,
+                          must_pass_before_release: true,
+                          must_pass_reason: mustPassReason.trim(),
+                        },
+                      }),
+                    'Marked Must pass before release.',
+                  )
+                }
+              >
+                Save Must pass mark
+              </Button>
+              <Button size="sm" variant="ghost" onClick={() => setMarking(false)}>
+                Cancel
+              </Button>
+            </div>
+          </div>
         )}
         {last && (
           <div className="lastdec">
@@ -345,7 +393,7 @@ function HumanReviewRow({
           </span>
         ) : (
           <>
-            {hr.state === 'declared' && !editing && (
+            {hr.state === 'declared' && !editing && !marking && (
               <>
                 <Button
                   ref={editRef}
@@ -377,6 +425,36 @@ function HumanReviewRow({
                 >
                   Remove
                 </Button>
+                {hr.must_pass_before_release ? (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    disabled={busy}
+                    onClick={() =>
+                      void run(
+                        () =>
+                          apiClient['humanReview.update']({
+                            params: { id: itemId, hrId: hr.id },
+                            body: { expected_version: hr.version, must_pass_before_release: false },
+                          }),
+                        'Removed Must pass mark.',
+                      )
+                    }
+                  >
+                    Remove Must pass mark
+                  </Button>
+                ) : (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => {
+                      setMustPassReason('');
+                      setMarking(true);
+                    }}
+                  >
+                    Mark Must pass before release
+                  </Button>
+                )}
               </>
             )}
           </>

@@ -77,6 +77,56 @@ export function requestedBrief(
 
 export type LiveSession = (id: string) => { client: string; stream_open: boolean } | undefined;
 
+/**
+ * DKT-686: a request that waits for a runner has nobody who could signal, so a Docket restart
+ * gives it no end. Bookkeeping like the deadline itself: no version and no event.
+ */
+export function clearWaitingDeadlines(db: Db): void {
+  db.sqlite
+    .prepare(
+      `UPDATE runs SET restart_deadline_at = NULL WHERE restart_deadline_at IS NOT NULL AND id IN
+         (SELECT run_id FROM dispatches WHERE requested_by = 'producer' AND state = 'queued')`,
+    )
+    .run();
+}
+/** Any accepted call of its runner shows that a request without a session goes on. */
+export function runnerCalled(
+  w: WriteContext,
+  worker: Requested & { id: string; requested_by: string; claimed_run_id: string | null },
+): void {
+  if (worker.requested_by !== 'producer' || worker.claimed_run_id) return;
+  const { changes } = w.db.sqlite
+    .prepare(
+      `UPDATE runs SET restart_deadline_at = NULL WHERE id = ? AND restart_deadline_at IS NOT NULL
+       AND state IN ('open','needs_input')`,
+    )
+    .run(worker.run_id);
+  if (!changes) return;
+  w.event({
+    type: 'worker.updated',
+    summary: `The runner of the requested ${worker.role} called after the Docket restart, so its run goes on`,
+    item_id: worker.item_id,
+    project_key: worker.project_key,
+    objects: [{ kind: 'dispatch', id: worker.id }],
+    data: { dispatch: { id: worker.id } },
+  });
+}
+
+/** Until its worker's session is opened, nobody reports for a requested run: not even its producer. */
+export function assertRequestBound(db: Db, runId: string): void {
+  const waiting = db.sqlite
+    .prepare(
+      `SELECT 1 FROM dispatches d WHERE d.run_id = ? AND d.requested_by = 'producer'
+       AND d.state NOT IN ('ended','lost') AND ${claimedRunSql('d')} IS NULL`,
+    )
+    .get(runId);
+  if (waiting)
+    throw new ToolError(
+      'conflict',
+      `Run ${runId} waits for its requested worker; only that worker reports for it, once its session is open.`,
+    );
+}
+
 /** Binds the precreated run to its worker, once. A credential's digest is all that is kept of it. */
 export function bindRequestedRun(
   w: WriteContext,
@@ -120,9 +170,9 @@ export function bindRequestedRun(
   )
     return refuse('Another live session holds this run.');
 
-  const checkout = checkoutOf(run.workspace as string | null);
+  const checkout = requestedCheckout(w.db, run.id);
   const workspace = { path: input.workspace.path, ...checkout };
-  const version = storeBoundBrief(w, config, worker, requestedBrief(w.db, worker, workspace));
+  const version = storeRequestedBrief(w, config, worker, requestedBrief(w.db, worker, workspace));
   w.update('runs', run.id, {
     session_id: input.mcp_session_id,
     client: session.client,
@@ -148,21 +198,30 @@ export function bindRequestedRun(
   w.update('dispatches', worker.id, { brief_document_version_id: version });
 }
 
-/** The brief as the worker gets it, as the next version of the request's placeholder. */
-function storeBoundBrief(w: WriteContext, config: Config, worker: Requested, brief: string) {
+/** The brief as the worker gets it: the next version of its run's document, or the first one. */
+function storeRequestedBrief(w: WriteContext, config: Config, worker: Requested, brief: string) {
   const name = `brief-${worker.run_id}.md`;
-  const document = w.db.sqlite
+  const stored = w.db.sqlite
     .prepare(
       `SELECT d.id, max(v.version_no) + 1 AS next FROM documents d
        JOIN document_versions v ON v.document_id = d.id WHERE d.item_id = ? AND d.name = ?`,
     )
-    .get(worker.item_id, name) as { id: string; next: number };
+    .get(worker.item_id, name) as { id: string | null; next: number };
+  const document = stored.id ? { id: stored.id, next: stored.next } : { id: newId('doc'), next: 1 };
+  if (!stored.id)
+    w.insert('documents', {
+      id: document.id,
+      project_key: worker.project_key,
+      item_id: worker.item_id,
+      name,
+      kind: 'brief',
+    });
   const id = newId('dv');
   const bytes = Buffer.from(brief, 'utf8');
   const path = `${worker.project_key}/${document.id}/v${document.next}/${name}`;
   const full = join(config.paths.docs, path);
   mkdirSync(dirname(full), { recursive: true });
-  // No row names this version yet, so a file here is left from a bind that was rolled back.
+  // No row names this version yet, so a file here is left from a write that was rolled back.
   writeFileSync(full, bytes);
   w.insert('document_versions', {
     id,
@@ -190,30 +249,168 @@ function storeBoundBrief(w: WriteContext, config: Config, worker: Requested, bri
   return id;
 }
 
-/** Its worker is gone for good: the child run ends once, with the evidence. The lead stays as it is. */
-export function endRequestedRun(w: WriteContext, worker: Requested, evidence: string): void {
+/** What the producer asked for. A worker can change its run's workspace, so the request keeps it. */
+export function requestedCheckout(db: Db, runId: string): Checkout {
+  const run = db.sqlite.prepare('SELECT item_id, workspace FROM runs WHERE id = ?').get(runId) as
+    { item_id: string; workspace: string | null } | undefined;
+  return checkoutOf(
+    (db.sqlite
+      .prepare(
+        `SELECT json_extract(data,'$.request') FROM events WHERE type = 'run.started'
+         AND item_id = ? AND json_extract(data,'$.run_id') = ?`,
+      )
+      .pluck()
+      .get(run?.item_id, runId) as string | null) ??
+      run?.workspace ??
+      null,
+  );
+}
+
+const MAX_RESTARTS = 2;
+
+/**
+ * DKT-686: a lost worker's request is queued again, on a new child run with its own brief, in the
+ * write that records the loss. Returns the new run, or null when the producer has to act.
+ */
+export function restartRequestedRun(
+  w: WriteContext,
+  config: Config,
+  lost: Requested & {
+    id: string;
+    agent: string | null;
+    machine_id: string | null;
+    restarts: number;
+  },
+): string | null {
+  const run = w.db.sqlite
+    .prepare(
+      `SELECT r.* FROM runs r JOIN runs parent ON parent.id = r.parent_run_id
+       JOIN items i ON i.id = r.item_id JOIN worker_settings s ON s.project_key = i.project_key
+       WHERE r.id = ? AND r.state IN ('open','needs_input')
+         AND parent.state IN ('open','needs_input','parked')
+         AND i.status NOT IN ('done','canceled') AND i.archived_at IS NULL
+         AND s.started_by = 'docket'`,
+    )
+    .get(lost.run_id) as RunRow | undefined;
+  if (!run || lost.restarts >= MAX_RESTARTS) return null;
+  const { item_id, project_key, role } = lost;
+  const request = requestedCheckout(w.db, run.id);
+  const unassigned = 'assigned by runner';
+  const workspace = { path: unassigned, branch: unassigned, ...request };
+  const runId = newId('run');
+  const worker = { item_id, project_key, role, run_id: runId };
+  const brief = storeRequestedBrief(w, config, worker, requestedBrief(w.db, worker, workspace));
+  // Until the bind it belongs to its producer's session, like the first request.
+  const parent = w.get('runs', run.parent_run_id!)!;
+  w.insert('runs', {
+    id: runId,
+    item_id,
+    parent_run_id: run.parent_run_id,
+    client: parent.client,
+    label: run.label,
+    session_id: parent.session_id,
+    is_lead: false,
+    state: 'open',
+    last_signal_at: w.now,
+    last_signal_kind: 'report',
+    workspace: JSON.stringify(workspace),
+    brief_document_version_id: brief,
+  });
+  w.event({
+    type: 'run.started',
+    summary: `Child run ${runId} started in place of ${run.id}`,
+    item_id,
+    project_key,
+    data: { run_id: runId, parent_run_id: run.parent_run_id, request },
+    objects: [{ kind: 'run', id: runId }],
+  });
+  const restarts = lost.restarts + 1;
+  const id = newId('dp');
+  w.insert('dispatches', {
+    id,
+    project_key,
+    item_id,
+    role,
+    run_id: runId,
+    // The planner keeps it there while that machine can take work.
+    machine_id: lost.machine_id,
+    agent: lost.agent,
+    state: 'queued',
+    reason: `Restart ${restarts} of ${MAX_RESTARTS} after a lost worker`,
+    brief_document_version_id: brief,
+    requested_by: 'producer',
+    restarts,
+    created_at: w.now,
+  });
+  // What its producer sent the lost worker goes to the new one.
+  const moved = w.db.sqlite
+    .prepare(
+      "UPDATE worker_messages SET dispatch_id = ? WHERE dispatch_id = ? AND state = 'queued'",
+    )
+    .run(id, lost.id).changes;
+  w.event({
+    type: 'worker.updated',
+    summary: `Requested ${role} worker queued again after a loss (${restarts} of ${MAX_RESTARTS})`,
+    item_id,
+    project_key,
+    objects: [{ kind: 'dispatch', id }],
+    data: { dispatch: { id, item_id, role, state: 'queued', restarts }, messages_moved: moved },
+  });
+  return runId;
+}
+
+/**
+ * Its worker is gone for good: the child run ends once, with the evidence. The lead stays as it is.
+ * Only an end without a new run needs the producer, so only that one wakes it (chat-wakes.ts).
+ */
+export function endRequestedRun(
+  w: WriteContext,
+  worker: Requested,
+  evidence: string,
+  { restartedRunId = null as string | null, endReason = 'released' } = {},
+): void {
   const run = w.db.sqlite
     .prepare("SELECT * FROM runs WHERE id = ? AND state IN ('open','needs_input','parked')")
     .get(worker.run_id) as RunRow | undefined;
   if (!run) return;
   w.update('runs', run.id, {
     state: 'interrupted',
-    end_reason: 'released',
+    end_reason: endReason,
+    restart_deadline_at: null,
     summary: `Ended: ${evidence}`,
   });
   w.event({
     type: 'run.ended',
-    summary: `Requested ${worker.role} on ${worker.item_id} interrupted: ${evidence}`,
+    summary:
+      `Requested ${worker.role} on ${worker.item_id} interrupted: ${evidence.replace(/[.\s]+$/, '')}. ` +
+      (restartedRunId
+        ? `It starts again on run ${restartedRunId}.`
+        : 'Nothing starts again by itself. Request it again if you still need it.'),
     item_id: worker.item_id,
     project_key: worker.project_key,
     data: {
       run_id: run.id,
       parent_run_id: run.parent_run_id,
-      end_reason: 'released',
+      end_reason: endReason,
       is_lead: false,
       from: run.state,
       evidence,
+      ...(restartedRunId ? { restarted_run_id: restartedRunId } : {}),
     },
     objects: [{ kind: 'run', id: run.id }],
+    // An owner's Undo brings back the ticket's status, never a run.
+    ...(w.actor.kind === 'owner'
+      ? { inverse: [{ op: 'update' as const, table: 'items' as const, id: run.item_id, set: {} }] }
+      : {}),
   });
+}
+
+/** The role of the producer's request that this child run serves, if it serves one. */
+export function requestedRole(db: Db, runId: string): string | undefined {
+  return db.sqlite
+    .prepare(
+      "SELECT role FROM dispatches WHERE run_id = ? AND requested_by = 'producer' ORDER BY created_at DESC, id DESC LIMIT 1",
+    )
+    .pluck()
+    .get(runId) as string | undefined;
 }

@@ -5,6 +5,8 @@ import { readWorkers } from '../../src/domain/dispatcher.js';
 import { dispatchesService } from '../../src/domain/dispatches.js';
 import { endChildrenForPlanningReset } from '../../src/domain/runs.js';
 import { endChildrenForParent } from '../../src/domain/run-children.js';
+import { SYSTEM_ACTOR } from '../../src/domain/write.js';
+import { restartSweep, sweepOnce } from '../../src/jobs/sweeper.js';
 
 let h: ContractHarness | undefined;
 afterEach(async () => {
@@ -52,35 +54,69 @@ const rows = (db: Awaited<ReturnType<typeof setup>>['db']) =>
   }[];
 
 describe('DKT-446 producer requested workers', () => {
-  it.each([
-    ['finish', 'finished', 'finished'],
-    ['release', 'interrupted', 'released'],
-    ['takeover', 'interrupted', 'released'],
-    ['lost', 'interrupted', 'released'],
-    ['restart sweep', 'interrupted', 'service_restart'],
-  ])('closes a requested dispatch at the shared %s run end', async (_name, state, reason) => {
+  // DKT-686: each end through its real service, for a request that waits and for one that starts.
+  const HOUR = 3_600_000;
+  it.each(
+    ['queued', 'starting'].flatMap((at) =>
+      ['finish', 'release', 'takeover', 'lease loss', 'restart sweep'].map((by) => [at, by]),
+    ),
+  )('closes a %s request at a real %s', async (at, by) => {
     const { db, parent } = await setup();
+    const { runtime, clock } = h!.server;
+    insertItem(db, { id: 'RCP-2', status: 'ready' });
+    db.sqlite.prepare("UPDATE items SET epic_id = 'RCP-1' WHERE id = 'RCP-2'").run();
+    const b = h!.b;
+    const lead = expectOk(await h!.call('claim_lead', { id: 'RCP-2', agent_label: 'builder' }, b))
+      .structured.run_id as string;
     const child = expectOk(
-      await h!.call('start_run', {
-        id: 'RCP-1',
-        parent_run_id: parent,
-        dispatch: 'verifier',
-      }),
+      await h!.call('start_run', { id: 'RCP-2', parent_run_id: lead, dispatch: 'verifier' }, b),
     ).structured.run_id as string;
-    h!.server.runtime.write.run(
-      { actor: { kind: 'owner', client: null, label: null }, operation: 'test.run-end', args: {} },
-      (w) => {
-        w.update('runs', child, { state, end_reason: reason });
-        w.event({
-          type: 'run.ended',
-          summary: `Fixture ${_name} end`,
-          item_id: 'RCP-1',
-          project_key: 'RCP',
-          data: { run_id: child },
-        });
-      },
-    );
-    expect(rows(db)[0]?.state).toBe('ended');
+    const { id } = db.sqlite.prepare('SELECT id FROM dispatches').get() as { id: string };
+    if (at === 'starting')
+      runtime.write.run({ actor: SYSTEM_ACTOR, operation: 'test.claim', args: {} }, (w) =>
+        dispatchesService.claim(w, id, 'runner', 'key', 'host-key', {
+          bindsRuns: true,
+          runsBoxes: true,
+        }),
+      );
+    if (by === 'finish')
+      expectOk(await h!.call('finish_run', { run_id: child, result: 'finished', summary: 'x' }, b));
+    if (by === 'release')
+      expectOk(await h!.call('release_lead', { id: 'RCP-2', run_id: lead, reason: 'Over' }, b));
+    if (by === 'takeover') {
+      const workspace = { path: 'C:/work/rcp-2', branch: 'rcp-2' };
+      const commit = { id: 'RCP-2', sha: 'a'.repeat(40), branch: 'rcp-2', pushed: true };
+      expectOk(await h!.call('heartbeat', { run_id: lead, workspace }, b));
+      expectOk(await h!.call('report_commit', { ...commit, run_id: lead }, b));
+      expectOk(await h!.call('heartbeat', { run_id: lead, workspace: { dirty: false } }, b));
+      const waiting_on = { orchestrator: true };
+      expectOk(await h!.call('park_run', { run_id: lead, reason: 'Waits', waiting_on }, b));
+      expectOk(await h!.call('release_lead', { id: 'RCP-1', run_id: parent, reason: 'Later' }));
+      clock.advance(runtime.config.takeoverAfterMs + HOUR);
+      // A triage agent has looked at the holder's folder.
+      const triaged =
+        "UPDATE runs SET workspace=json_set(workspace,'$.clean_verified_at',?) WHERE id=?";
+      db.sqlite.prepare(triaged).run(clock.now().toISOString(), lead);
+      const again = await h!.call('claim_lead', { id: 'RCP-1', agent_label: 'producer' });
+      const { run_id } = expectOk(again).structured;
+      const take_over = { id: 'RCP-2', run_id, reason: 'Gone', take_over: true };
+      expectOk(await h!.call('release_lead', take_over));
+    }
+    if (by === 'lease loss') {
+      clock.advance(runtime.config.leaseMs + 1);
+      sweepOnce(runtime);
+    }
+    if (by === 'restart sweep') {
+      // A waiting request has nobody who could signal, so only a claimed one has this end.
+      restartSweep(runtime);
+      clock.advance(runtime.config.restartGraceMs);
+      sweepOnce(runtime);
+    }
+    const stays = at === 'queued' && by === 'restart sweep';
+    expect(rows(db)).toMatchObject([{ run_id: child, state: stays ? 'queued' : 'ended' }]);
+    const told =
+      "SELECT count(*) FROM events WHERE type='run.ended' AND json_extract(data,'$.run_id')=?";
+    expect(db.sqlite.prepare(told).pluck().get(child)).toBe(stays ? 0 : 1);
   });
 
   it('closes a requested child dispatch when its parent lead ends', async () => {

@@ -1,0 +1,5 @@
+{
+  "version": 1,
+  "compatible_reason": "DKT-649 adds agent-only shapes: agentQuestionSchema extends questionSchema with optional reach and state, and the agent item view, context bundle and recovery report gain optional questions and unread_answers. QUESTION_REACHES and QUESTION_STATES move from questions.ts to enums.ts with the same values and are still exported from questions.ts. questionSchema and every owner route's request and reply stay as they were.",
+  "sources": ["enums.ts", "mcp/types.ts", "questions.ts"]
+}

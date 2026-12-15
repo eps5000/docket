@@ -101,18 +101,19 @@ export const readHandlers: Pick<
   search_items: (args, ctx) => ctx.services.search.searchItems(ctx.read, args),
   get_item: (args, ctx) => {
     const inspected = ctx.services.known.inspectItem(ctx.read, args.id, args.known);
+    // A ready answer, or a note in a view that shows it, is never hidden behind `known`.
     const pendingDelivery =
       args.known !== undefined &&
-      args.view !== 'summary' &&
-      (ctx.read.db.sqlite
-        .prepare('SELECT 1 FROM owner_notes WHERE item_id = ? AND read_by_agent_at IS NULL LIMIT 1')
-        .get(args.id) !== undefined ||
+      ((args.view !== 'summary' &&
         ctx.read.db.sqlite
           .prepare(
-            `SELECT 1 FROM questions WHERE item_id = ? AND answered_at IS NOT NULL
-          AND read_by_agent_at IS NULL AND withdrawn_at IS NULL LIMIT 1`,
+            'SELECT 1 FROM owner_notes WHERE item_id = ? AND read_by_agent_at IS NULL LIMIT 1',
           )
-          .get(args.id) !== undefined);
+          .get(args.id) !== undefined) ||
+        ctx.services.questions.ready(ctx.read, {
+          item_id: args.id,
+          coordinator_dispatch_id: args.coordinator_dispatch_id,
+        }) > 0);
     const known =
       (args.document_name || pendingDelivery) && inspected.kind !== 'full'
         ? { kind: 'full' as const, token: inspected.token }
@@ -124,7 +125,7 @@ export const readHandlers: Pick<
     const document_text = args.document_name
       ? planningDocumentText(ctx, item.id, args.document_name, args.document_offset ?? 0)
       : undefined;
-    // Owner notes and an answer are returned once, then marked read (BUILD_SPEC §5.7).
+    // Owner notes and answers are returned once, then marked read (BUILD_SPEC §5.7).
     if (delivery) ctx.services.messages.markDelivered(ctx.read, delivery);
     return {
       item,
@@ -134,7 +135,11 @@ export const readHandlers: Pick<
     };
   },
   get_context: (args, ctx) => {
-    const known = ctx.services.known.inspectItem(ctx.read, args.id, args.known);
+    const inspected = ctx.services.known.inspectItem(ctx.read, args.id, args.known);
+    const known =
+      inspected.kind !== 'full' && ctx.services.questions.ready(ctx.read, { item_id: args.id }) > 0
+        ? { kind: 'full' as const, token: inspected.token }
+        : inspected;
     if (known.kind === 'unchanged') return { unchanged: true as const, token: known.token };
     if (known.kind === 'delta') return ctx.services.known.delta(ctx.read, args.id, known);
     return {

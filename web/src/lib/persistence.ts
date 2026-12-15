@@ -16,6 +16,7 @@
  * | Epic chat width (DKT-693)                 | localStorage     |
  *
  * An unsent answer is kept by `routes/questions/drafts.ts`, one key per question.
+ * Unsent chat text is kept by `routes/chats/chatDraft.ts`, one key per chat.
  *
  * Everything else (filters, layout) lives in the URL query. Work's filter
  * lives there too; the stored one applies only when the URL has none.

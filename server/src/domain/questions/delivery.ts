@@ -1,7 +1,8 @@
 /**
  * How an answer gets to its agent (DKT-306): when it is ready, handing it over
  * once, the state of the run that waits, and the coordinator's relay.
- * DKT-665 moves today's rules here; DKT-649, DKT-650 and DKT-668 extend them.
+ * DKT-665 moved today's rules here; DKT-650 and DKT-668 extend them.
+ * What one read shows of it is in `shown.ts`.
  *
  * `questions.relay_id` names the relay an answer went with; acknowledging,
  * undoing and the item page go by it, never by "the newest relay".
@@ -16,8 +17,9 @@ import {
 } from '../contracts.js';
 import { newId } from '../ids.js';
 import { getRun, ms, requireItem } from '../model.js';
+import { parseQuestionChoice } from '../question-form.js';
 import type { InverseOp, WriteContext } from '../write.js';
-import { recordedCoordinator, type QuestionCaller } from './rights.js';
+import { mayRead, recordedCoordinator, type QuestionCaller } from './rights.js';
 import type { StoredQuestion } from './state.js';
 
 /** One answer an agent may have now, complete by itself. */
@@ -34,14 +36,41 @@ export interface ReadyAnswer {
   changed_from: string | null;
 }
 
-/** Every ready answer on the item that the caller may read and nobody was given yet. */
+/** The item's answers nobody was given yet, in the order their questions were asked. */
+export function unreadAnswers(r: ReadContext, itemId: string): StoredQuestion[] {
+  return r.db.sqlite
+    .prepare(
+      `SELECT * FROM questions WHERE item_id = ? AND answered_at IS NOT NULL
+       AND read_by_agent_at IS NULL AND withdrawn_at IS NULL ORDER BY created_at, id`,
+    )
+    .all(itemId) as StoredQuestion[];
+}
+
+/** How far an answer applies: smaller than the question's reach when the owner chose so. */
+export const reachOf = (q: StoredQuestion) => q.answer_reach ?? q.reach;
+
+/**
+ * Every ready answer on the item that the caller may read and nobody was given
+ * yet, the oldest question first. A saved answer is ready at once until DKT-650.
+ */
 export function readyAnswers(
-  _r: ReadContext,
-  _deps: ServiceDeps,
-  _itemId: string,
-  _run: QuestionCaller,
+  r: ReadContext,
+  deps: ServiceDeps,
+  itemId: string,
+  run: QuestionCaller,
 ): ReadyAnswer[] {
-  return notImplemented('questions.readyAnswers')();
+  return unreadAnswers(r, itemId)
+    .filter((q) => mayRead(r, deps, run, q))
+    .map((q) => ({
+      question_id: q.id,
+      item_id: q.item_id,
+      question: q.text,
+      answer: q.answer!,
+      choice: parseQuestionChoice(q.answer_choice),
+      reach: reachOf(q),
+      answered_at: q.answered_at!,
+      changed_from: null, // DKT-668
+    }));
 }
 
 /** Mark these answers as given to the caller, each once. Bookkeeping, not an event. */

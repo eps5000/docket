@@ -195,15 +195,19 @@ export function neededNow(r: ReadContext, itemId: string): StoredQuestion[] {
 
 const URGENCY: readonly QuestionState[] = ['needed', 'discussion', 'waiting'];
 
-/** The one open question to show where only one fits: needed, then discussed, then waiting. */
+/** The item's open questions with their state: needed, then discussed, then waiting. */
+export function openByUrgency(
+  r: ReadContext,
+  itemId: string,
+): { question: StoredQuestion; state: QuestionState }[] {
+  return openQuestions(r, itemId)
+    .map((question) => ({ question, state: stateOf(question, factsOf(r, question), r.now).state }))
+    .sort((a, b) => URGENCY.indexOf(a.state) - URGENCY.indexOf(b.state));
+}
+
+/** The one open question to show where only one fits. */
 export function mostUrgent(r: ReadContext, itemId: string): StoredQuestion | null {
-  const rank = (question: StoredQuestion) =>
-    URGENCY.indexOf(stateOf(question, factsOf(r, question), r.now).state);
-  return (
-    openQuestions(r, itemId)
-      .map((question) => ({ question, rank: rank(question) }))
-      .sort((a, b) => a.rank - b.rank)[0]?.question ?? null
-  );
+  return openByUrgency(r, itemId)[0]?.question ?? null;
 }
 
 /** The item's open question of this kind, such as its one open planning request. */
