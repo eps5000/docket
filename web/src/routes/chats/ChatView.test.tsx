@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { MemoryRouter, useLocation } from 'react-router';
 import { ChatView } from './ChatView';
@@ -641,9 +642,18 @@ it('renders the latest 50 stored messages without inventing an older page', asyn
   show();
   expect(await screen.findByText('Message 50')).toBeTruthy();
   expect(document.querySelectorAll('.chat-message')).toHaveLength(50);
-  expect(
-    screen.getByRole('button', { name: 'Show earlier messages' }).hasAttribute('disabled'),
-  ).toBe(true);
+  expect(screen.queryByRole('button', { name: 'Show earlier messages' })).toBeNull();
+});
+
+it('shows only the empty state when a chat has no messages or earlier page', async () => {
+  api.read.mockResolvedValue({
+    chat: { ...chat, status: 'empty' },
+    messages: [],
+    next_before: null,
+  });
+  show();
+  expect(await screen.findByText('Start a chat with the planner.')).toBeTruthy();
+  expect(screen.queryByRole('button', { name: 'Show earlier messages' })).toBeNull();
 });
 
 it('renders newest-first responses in transcript order across older pages', async () => {
@@ -668,12 +678,21 @@ it('renders newest-first responses in transcript order across older pages', asyn
     );
   expect(await screen.findByText('Sixth')).toBeTruthy();
   expect(ids()).toEqual(['cm_5', 'cm_6']);
+  expect(
+    screen.getByRole('button', { name: 'Show earlier messages' }).hasAttribute('disabled'),
+  ).toBe(false);
   fireEvent.click(screen.getByRole('button', { name: 'Show earlier messages' }));
   await screen.findByText('Third');
   expect(ids()).toEqual(['cm_3', 'cm_4', 'cm_5', 'cm_6']);
-  fireEvent.click(screen.getByRole('button', { name: 'Show earlier messages' }));
+  const lastPageButton = screen.getByRole<HTMLButtonElement>('button', {
+    name: 'Show earlier messages',
+  });
+  lastPageButton.focus();
+  await userEvent.keyboard('{Enter}');
   await screen.findByText('First');
   expect(ids()).toEqual(['cm_1', 'cm_2', 'cm_3', 'cm_4', 'cm_5', 'cm_6']);
+  expect(screen.queryByRole('button', { name: 'Show earlier messages' })).toBeNull();
+  expect(document.activeElement).toBe(screen.getByRole('region', { name: 'Chat messages' }));
   expect(api.page).toHaveBeenNthCalledWith(2, {
     params: { id: chat.id },
     query: { before: 'cm_3' },
