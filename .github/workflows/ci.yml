@@ -80,7 +80,7 @@ jobs:
       - uses: ./.github/actions/setup
 
       - name: CI planner and gates
-        run: node --test .github/ci/ci.test.mjs .github/ci/flaky-confirm.test.mjs .github/ci/compatibility-fresh-clone.test.mjs docker/smoke/smoke.test.mjs docker/smoke/auth-route.test.mjs docker/smoke/task-auth-broker.test.mjs tools/docket-deploy/restore-copy.test.mjs tools/docket-producer-replace.test.mjs tools/docket-lead-release.test.mjs tools/docket-sync/tests/scheduled-task-action.test.mjs
+        run: node --test .github/ci/ci.test.mjs .github/ci/flaky-confirm.test.mjs .github/ci/compatibility-fresh-clone.test.mjs docker/smoke/smoke.test.mjs docker/smoke/auth-route.test.mjs docker/smoke/task-auth-broker.test.mjs tools/docket-deploy/restore-copy.test.mjs tools/docket-producer-replace.test.mjs tools/docket-lead-release.test.mjs tools/docket-sync/tests/scheduled-task-action.test.mjs tools/docket-sync/tests/required-jobs.test.mjs
 
       - name: Chat runner fake ACP and POSIX launcher tests
         run: node --test tools/docket-chats/tests/*.test.mjs
