@@ -138,6 +138,7 @@ export function createDocket({
       return result;
     },
     session: (id, body) => request(turnPath(id, 'session'), body, held(id)),
+    mentionFiles: (id, body) => request(turnPath(id, 'mention-files'), body, held(id)),
     renew: (id) => request(turnPath(id, 'renew'), {}, held(id)),
     output: (id, body) => request(turnPath(id, 'output'), body, held(id)),
     attachment,

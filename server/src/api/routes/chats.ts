@@ -78,6 +78,9 @@ export function chatsRoutes<E extends Env>(api: Hono<E>, deps: RouteDeps): void 
   defineRoute(api, 'chats.status', deps, ({ read, params, services }) =>
     services.chats.status(read, params.id),
   );
+  defineRoute(api, 'chats.mentions', deps, ({ read, params, query, services }) =>
+    services.chats.mentions(read, params.id, query.q),
+  );
   defineRoute(api, 'chats.selectAgent', deps, ({ mutate, params, body, services }) => {
     const { result, mutation_id } = mutate(
       (w) => services.chats.selectAgent(w, params.id, body.agent, body.expected_version),
