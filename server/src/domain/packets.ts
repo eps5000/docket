@@ -547,12 +547,15 @@ export function createPacketsService(deps: ServiceDeps): PacketsService {
           { details: { fields: { built_from_commit: 'full_40_hex_required' } } },
         );
       }
+      const reviewSubstatus =
+        builtInRelease || item.status === 'review'
+          ? evaluate(w.db, item.id, w.now, { config: deps.config }).substatus
+          : null;
       if (
         builtInRelease
-          ? !['release_checks', 'fixing_findings', 'building'].includes(
-              evaluate(w.db, item.id, w.now, { config: deps.config }).substatus,
-            )
-          : item.status !== 'progress' && item.status !== 'review'
+          ? !['release_checks', 'fixing_findings', 'building'].includes(reviewSubstatus!)
+          : item.status !== 'progress' &&
+            !(item.status === 'review' && reviewSubstatus === 'checkpoint' && !open)
       ) {
         throw new ToolError(
           'validation',

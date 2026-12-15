@@ -159,6 +159,11 @@ async function fixture(row: Row, n: number) {
     ).run('chk_after_' + n, id, APPROVAL, APPROVAL);
   }
   if (row.owner === 'ticket') {
+    if (row.laterBuild)
+      sql().prepare(
+        'INSERT INTO commits (id,item_id,sha,reported_by,reported_at,created_at,updated_at) VALUES (?,?,?,?,?,?,?)',
+      ).run('commit_table_' + n, id, n.toString(16).padStart(40, '0'), 'table-agent',
+        LATER_BUILD, LATER_BUILD, LATER_BUILD);
     sql().prepare(
       "INSERT INTO agent_checks (id,item_id,position,text,state,evidence,after_review,added_by,created_at,updated_at) VALUES (?,?,0,'Build journey','pass','Fixture evidence',0,'producer',?,?)",
     ).run('chk_build_' + n, id, APPROVAL, APPROVAL);
@@ -204,6 +209,10 @@ it('uses real next actions across two review items, later Build, after-review ch
             if (next.status === 'done') {
               reconcile(f.id);
               expect(state(f.id).status, JSON.stringify({ row, before: next, after: state(f.id) })).toBe('done');
+              if (owner === 'ticket' && kind === 'stale-looking approval' && laterBuild && merged && !afterReview) {
+                expect(work.currentApprovals.map((item) => item.id)).toContain(f.a);
+                expect(next.next_action ?? '').not.toMatch(/review packet|owner review/i);
+              }
             } else if (/move the [0-9]+ deferred review/i.test(action)) {
               expect(next.next_owner, JSON.stringify(row)).toBe('owner');
               expect((await ownerPost('/api/deferred/' + f.a + '/follow-up', {
@@ -211,6 +220,10 @@ it('uses real next actions across two review items, later Build, after-review ch
               })).status, JSON.stringify(row)).toBe(200);
             } else if (/send a fresh review packet|send a review packet|replace out-of-date round/i.test(action)) {
               expect(next.next_owner, JSON.stringify(row)).toBe('producer');
+              if (owner === 'epic' && kind === 'stale-looking approval' && laterBuild && !afterReview) {
+                expect(action).toMatch(/fresh review packet/i);
+                expect(work.eligible.map((item) => item.id)).toContain(f.a);
+              }
               expectOk(await h.call('submit_packet', {
                 id: f.id,
                 run_id: f.runId,
