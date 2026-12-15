@@ -19,6 +19,8 @@ import { insertItem, insertProject, tempDir } from '../helpers.js';
 const URL_BASE = 'http://127.0.0.1:9';
 const CAPABILITY = 'test_host_capability_1234567890123456';
 const MIN = 60_000;
+/** Docket's pass after every minute too, as in use, for cases that meet its supervision (DKT-725). */
+const LIVE = { docket: true };
 const tools = (path: string) => pathToFileURL(resolve('..', 'tools/docket-chats', path)).href;
 // DKT-725: each virtual minute is real work (a heartbeat over HTTP, Docket's pass), and some
 // tests drive 85 of them; under full-suite load they outgrow vitest's 5 s default.
@@ -914,7 +916,7 @@ describe('a runner that stops and starts again (G1)', () => {
         .filter((one) => JSON.stringify([one.id, one.body]).includes(w.dispatch))
         .map((one) => [one.name, one.body.machines]);
       expect(heard).toEqual([['heartbeat', []]]);
-      await w.pass(step === 'create' ? 45 : 12);
+      await w.pass(step === 'create' ? 45 : 12, LIVE);
       expect(w.row()).toMatchObject(expected);
       expect([w.count('create'), w.agents.length, w.twice()]).toEqual([creates, starts, 0]);
       if (step === 'finish') expectClosed(w);
@@ -933,7 +935,7 @@ describe('a runner that stops and starts again (G1)', () => {
     await w.settle();
     expect([w.of('claim'), w.record().closed]).toEqual([[], true]);
     w.placing = true;
-    await w.pass(1);
+    await w.pass(1, LIVE);
     expect(w.row().state).toBe('working');
   });
 
@@ -969,11 +971,11 @@ describe('a runner that stops and starts again (G1)', () => {
     await w.beat();
     await w.restart();
     w.healed();
-    await w.pass(2);
+    await w.pass(2, LIVE);
     const claims = w.of('claim').map((one) => JSON.stringify(one.body));
     expect(claims.length).toBeGreaterThan(1);
     expect(new Set(claims).size).toBe(1);
-    await w.pass(3);
+    await w.pass(3, LIVE);
     expect(w.row().state).toBe('working');
     expect(w.count('create')).toBe(1);
   });
@@ -1555,9 +1557,6 @@ describe('a parked worker on a box that is woken', () => {
     expect(w.prompts.filter((one) => one.includes('Rebase first'))).toHaveLength(1);
   });
 });
-
-// Docket's pass after every minute, as in use: these cases meet its supervision (DKT-725).
-const LIVE = { docket: true };
 
 describe('a worker on a box after a runner restart or a lost link', () => {
   it.each(['restart', 'link'])(

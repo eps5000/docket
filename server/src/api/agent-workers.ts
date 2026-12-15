@@ -142,10 +142,6 @@ function lease(c: Context): string {
     throw new ToolError('forbidden', 'A current dispatch lease is required.');
   return value;
 }
-/**
- * An older runner can't bind a requested worker's run (DKT-531) or run a box (DKT-563), so it is
- * never offered one. The first header is compared as a whole, so boxes have their own.
- */
 /** DKT-700: dispatch IDs to pass over. Anything that isn't one is left out, never refused. */
 const skips = (value: string | undefined) =>
   (value ?? '')
@@ -153,6 +149,10 @@ const skips = (value: string | undefined) =>
     .slice(0, 20)
     .map((one) => one.trim())
     .filter((one) => /^dp_[A-Za-z0-9_]{1,64}$/.test(one));
+/**
+ * An older runner can't bind a requested worker's run (DKT-531) or run a box (DKT-563), so it is
+ * never offered one. The first header is compared as a whole, so boxes have their own.
+ */
 const runnerCan = (c: Context): RunnerCan => ({
   bindsRuns: c.req.header('x-docket-runner-can') === 'requested-workers',
   runsBoxes: c.req.header('x-docket-runner-boxes') === 'yes',

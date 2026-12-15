@@ -13,6 +13,8 @@ const MINUTE = 60_000;
 const TIMES = { prepare: 20 * MINUTE, launch: 5 * MINUTE, finish: 6 * MINUTE, pause: 3000 };
 /** DKT-700: a box put aside, or a store another process holds, is tried again this often (G3, gap 8). */
 const AGAIN = 30_000;
+/** Gap 9: how long a dispatch whose record can't be used is passed over before it is offered again. */
+const SKIP_FOR = 30 * MINUTE;
 /** G41: the pauses before a wake is tried again on a run that stayed parked, as on This PC. */
 const wakePause = (tries) => Math.min(2 ** (tries - 1), 15) * MINUTE;
 const requested = (entry) => entry.dispatch?.requested_by === 'producer';
@@ -53,8 +55,11 @@ export function createBoxLoop({ options, adapter, clock, state, host }) {
   /** Gap 8: when another process holds the records, they are opened again from this time on. */
   let reopenAt = 0;
   let openingNow = false;
-  /** Gap 9: offered dispatches whose record can't be used. Docket passes them over for this runner. */
-  const skipped = new Set();
+  /**
+   * Gap 9: offered dispatches whose record can't be used, with when. Docket passes them over for
+   * this runner. After SKIP_FOR one is offered again, so that one that ended elsewhere drops out.
+   */
+  const skipped = new Map();
 
   const track = (promise) => {
     work.add(promise);
@@ -534,11 +539,12 @@ export function createBoxLoop({ options, adapter, clock, state, host }) {
         if (error.status) forget(entry);
         throw error;
       }
-      forget(entry);
       const worker = answer.workers?.find((one) => one.dispatch_id === entry.id);
       hear(entry, worker);
       for (const one of answer.instructions || [])
         if (one.dispatch_id === entry.id) await instructed(one);
+      // Only now: a restart before this repeats the heartbeat, and its answer brings them again.
+      forget(entry);
       return { result: worker?.accepted ? 'done' : 'refused' };
     },
     async report_deleted(entry, { body }) {
@@ -606,6 +612,9 @@ export function createBoxLoop({ options, adapter, clock, state, host }) {
     const entry = entries.get(dispatch_id);
     if (!entry) return false;
     if (action === 'stop') {
+      // A saved wake is used up: the owner's park holds until the next wake (review 1, as This PC).
+      Object.assign(entry.box, { wake: null, wakeTries: 0, wakeAt: 0 });
+      persist(entry);
       // The owner's stop parks a worker that has a run; without one the core ends it.
       await post(entry, {
         type: 'want',
@@ -625,10 +634,6 @@ export function createBoxLoop({ options, adapter, clock, state, host }) {
   async function wake(entry) {
     const { record, box } = entry;
     if (!box.wake || entry.stuck || !record || record.closed) return;
-    if (record.want === 'end' || record.ended) {
-      Object.assign(box, { wake: null, wakeTries: 0, wakeAt: 0 });
-      return persist(entry);
-    }
     if (record.want !== 'park' || entry.paused || clock.now() < (box.wakeAt || 0)) return;
     await post(entry, { type: 'want', want: 'run', by: 'docket', reason: box.wake.reason });
   }
@@ -784,7 +789,7 @@ export function createBoxLoop({ options, adapter, clock, state, host }) {
         if (!complained.has(id)) log(`Box ${identity.boxName} is not started: ${error.message}`);
         complained.add(id);
         // Gap 9: Docket offers the next box ticket instead of this one.
-        skipped.add(id);
+        if (!skipped.has(id)) skipped.set(id, clock.now());
         return false;
       }
       skipped.delete(id);
@@ -824,7 +829,10 @@ export function createBoxLoop({ options, adapter, clock, state, host }) {
       }
     },
     /** Gap 9: sent with each wait, so that Docket offers another dispatch. */
-    skips: () => [...skipped].slice(0, 20),
+    skips() {
+      for (const [id, since] of skipped) if (clock.now() - since >= SKIP_FOR) skipped.delete(id);
+      return [...skipped.keys()].slice(0, 20);
+    },
     /** G42: for the sweep and the push turn. Copies: changing them changes nothing. */
     boxRecords: () =>
       [...entries.values()]
