@@ -260,6 +260,15 @@ test('the Worker panel and the epic Workers line, each state made by its routes'
       await expect(header.getByRole('checkbox')).toHaveCount(0);
       await fits(page, line, 'epic Workers line');
       const held = HELD;
+      // The seed's RCP-17 is not shaped: it gets what Ready needs.
+      const { item } = await call('get_item', { id: held, view: 'summary' });
+      await call('update_item', {
+        id: held,
+        expected_version: item.version,
+        outcome_md: 'The planner keeps the selected week after a reload.',
+        acceptance: ['A reload keeps the selected week.'],
+      });
+      await call('declare_shared_changes', { id: held, none: true });
       const hold = line.getByRole('checkbox', { name: 'Hold new starts for this epic' });
       await hold.check();
       await expect(page.getByText(`Held new starts for ${EPIC}`)).toBeVisible();
