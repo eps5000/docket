@@ -97,6 +97,8 @@ const NEW = {
     agreed: null,
     discussion_at: null,
     discussion_text: null,
+    // DKT-608 (0089): this test migrates to the latest schema.
+    discussion_told_at: null,
     answer_ready_at: null,
     answer_reach: null,
     decision_id: null,

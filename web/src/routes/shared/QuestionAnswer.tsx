@@ -16,7 +16,8 @@ import type {
 import { Button, Dialog, DialogCancel } from '../../components/kit';
 import { apiClient } from '../../app/queryClient';
 import { showToast } from '../../lib/undo';
-import { Discuss } from '../questions/Discuss';
+import { Agreed, Discuss } from '../questions/Discuss';
+import { StepPanelSlot } from '../questions/StepPanel';
 import { forgetDraft, keepFormDraft, keptFormDraft } from '../questions/drafts';
 import {
   afterSave,
@@ -343,6 +344,8 @@ function QuestionDialog({
   const checkedRef = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
   const [editingGrant, setEditingGrant] = useState(false);
+  /** Where *Let's discuss* opens its fields: under the question. */
+  const [panel, setPanel] = useState<HTMLElement | null>(null);
   const steer = useSteer(itemId);
 
   const send = async () => {
@@ -382,55 +385,59 @@ function QuestionDialog({
   };
 
   return (
-    <Dialog
-      title={question}
-      className="q-dialog"
-      onClose={onClose}
-      initialFocus={() =>
-        // A key that was meant for the question before must not answer this one.
-        swapped
-          ? (formRef.current?.closest<HTMLElement>('[role="dialog"]') ?? null)
-          : (checkedRef.current ?? otherRef.current)
-      }
-      footer={
-        <>
-          <span className="src q-foot">
-            After sending, check this item for delivery. The coordinator handles the relay.
-          </span>
-          {entry?.can.discuss && (
-            <Discuss
-              request={{ kind: 'question', id: entry.id, version: entry.version }}
-              onDone={onClose}
-            />
-          )}
-          <DialogCancel onClick={onClose}>Cancel</DialogCancel>
-          <Button type="submit" form={formId} variant="primary" disabled={busy}>
-            Send answer
-          </Button>
-        </>
-      }
-    >
-      <form id={formId} ref={formRef} onSubmit={onSubmit}>
-        <QuestionFields
-          itemId={itemId}
-          agent={agent}
-          askedAt={askedAt}
-          documents={documents}
-          linkEvidence={linkEvidence}
-          form={form}
-          entry={entry}
-          draft={draft}
-          onDraft={(next) => type({ draft: next, grant })}
-          grant={grant}
-          onGrant={(next) => type({ draft, grant: next })}
-          openedAt={openedAt}
-          editingGrant={editingGrant}
-          onEditingGrant={setEditingGrant}
-          checkedRef={checkedRef}
-          otherRef={otherRef}
-          onKeyDown={sendOnCtrlEnter}
-        />
-      </form>
-    </Dialog>
+    <StepPanelSlot value={panel}>
+      <Dialog
+        title={question}
+        className="q-dialog"
+        onClose={onClose}
+        initialFocus={() =>
+          // A key that was meant for the question before must not answer this one.
+          swapped
+            ? (formRef.current?.closest<HTMLElement>('[role="dialog"]') ?? null)
+            : (checkedRef.current ?? otherRef.current)
+        }
+        footer={
+          <>
+            <span className="src q-foot">
+              After sending, check this item for delivery. The coordinator handles the relay.
+            </span>
+            {entry?.can.discuss && (
+              <Discuss
+                request={{ kind: 'question', id: entry.id, version: entry.version }}
+                onDone={onClose}
+              />
+            )}
+            <DialogCancel onClick={onClose}>Cancel</DialogCancel>
+            <Button type="submit" form={formId} variant="primary" disabled={busy}>
+              Send answer
+            </Button>
+          </>
+        }
+      >
+        <form id={formId} ref={formRef} onSubmit={onSubmit}>
+          {entry && <Agreed question={entry} />}
+          <QuestionFields
+            itemId={itemId}
+            agent={agent}
+            askedAt={askedAt}
+            documents={documents}
+            linkEvidence={linkEvidence}
+            form={form}
+            entry={entry}
+            draft={draft}
+            onDraft={(next) => type({ draft: next, grant })}
+            grant={grant}
+            onGrant={(next) => type({ draft, grant: next })}
+            openedAt={openedAt}
+            editingGrant={editingGrant}
+            onEditingGrant={setEditingGrant}
+            checkedRef={checkedRef}
+            otherRef={otherRef}
+            onKeyDown={sendOnCtrlEnter}
+          />
+        </form>
+        <div ref={setPanel} />
+      </Dialog>
+    </StepPanelSlot>
   );
 }

@@ -84,6 +84,12 @@ export const questionDiscussionSchema = z.object({
   started_at: z.string(),
   /** What the owner wrote; null when they wrote nothing. */
   text: z.string().nullable(),
+  /**
+   * DKT-608: the epic's lead works in the epic's Docket chat, so the talk is there.
+   * False for a ticket without an epic or a lead outside Docket's chat: the agent
+   * reads the words with the question. Absent from an older server.
+   */
+  chat: z.boolean().optional(),
 });
 export type QuestionDiscussion = z.infer<typeof questionDiscussionSchema>;
 
@@ -218,6 +224,8 @@ export const questionGroupSchema = z.object({
   item_id: z.string(),
   title: z.string(),
   project: z.string(),
+  /** DKT-608: the entry is an epic's, so it has a chat tab. Absent from an older server. */
+  epic: z.boolean().optional(),
   /** Each of these counts as one. */
   needed: z.array(
     z.object({
