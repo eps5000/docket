@@ -8,26 +8,23 @@ import {
   NONE_OF_THESE,
   ToolError,
   WAITS_FOR_LATER,
+  findInternalRef,
   isRuleReach,
   type ActionGap,
   type QuestionKind,
   type QuestionReach,
 } from '@docket/shared';
-import {
-  notImplemented,
-  type In,
-  type Out,
-  type ReadContext,
-  type ServiceDeps,
-} from '../contracts.js';
-import { requireItem, type ItemRow } from '../model.js';
+import { type In, type Out, type ReadContext, type ServiceDeps } from '../contracts.js';
+import { callerName, requireItem, type ItemRow } from '../model.js';
 import { applicableGrants } from '../owner-grants.js';
 import { settledQuestion } from '../settled-question.js';
 import type { InverseOp, WriteContext } from '../write.js';
-import { quote } from './answers.js';
-import { mayWithdraw, type QuestionCaller } from './rights.js';
+import { quote, saved } from './answers.js';
+import { end } from './discuss.js';
+import { askedBy, callingRun, mayWithdraw, withdrawnBy, type QuestionCaller } from './rights.js';
 import { factsOf, kindOf, mostUrgent, openOfForm, stateOf, type StoredQuestion } from './state.js';
 import { ownReach } from './store.js';
+import { withdrawQuestion } from './withdraw.js';
 
 /** An item can hold several open questions. Off until DKT-663. */
 export function several(deps: Pick<ServiceDeps, 'config'>): boolean {
@@ -233,16 +230,104 @@ const bare = (label: string) =>
     .toLowerCase()
     .replace(/[^\p{L}\p{N}]+/gu, '');
 
-/** What DKT-306 adds to the question, or a refusal that says what to change. */
-function newFields(r: ReadContext, deps: ServiceDeps, item: ItemRow, ask: Ask): QuestionFields {
-  // DKT-666 makes these two work.
-  for (const field of ['replaces', 'agreed'] as const)
-    if (ask[field] !== undefined)
+/**
+ * The open question this one replaces (FR-006, FR-029): one of the same item that
+ * nobody answered or closed, that the caller may withdraw, with what was agreed
+ * when the owner discussed it. Several questions only; until then both fields are
+ * refused as not available, as before.
+ */
+function replacedQuestion(
+  r: ReadContext,
+  deps: ServiceDeps,
+  item: ItemRow,
+  ask: Ask,
+  by: QuestionCaller,
+): StoredQuestion | null {
+  if (!several(deps)) {
+    for (const field of ['replaces', 'agreed'] as const)
+      if (ask[field] !== undefined)
+        refuse(
+          field,
+          'is not available yet',
+          `${field} isn't available yet. Leave it out. To ask an open question in another way, withdraw it first with withdraw_decision (question_id, reason, run_id).`,
+        );
+    return null;
+  }
+  const id = ask.replaces;
+  if (id === undefined) {
+    if (ask.agreed !== undefined)
       refuse(
-        field,
-        'is not available yet',
-        `${field} isn't available yet. Leave it out. To ask an open question in another way, withdraw it first with withdraw_decision (question_id, reason, run_id).`,
+        'agreed',
+        'needs replaces',
+        'agreed lists what was agreed about the question this one replaces. Add replaces with the ID of that question, or leave agreed out.',
       );
+    return null;
+  }
+  const old = r.db.sqlite.prepare('SELECT * FROM questions WHERE id = ?').get(id) as
+    StoredQuestion | undefined;
+  const no = (problem: string, message: string): never => {
+    throw new ToolError('validation', message, {
+      details: { ...(old ? { question_id: id } : {}), fields: { replaces: problem } },
+    });
+  };
+  if (!old)
+    return no(
+      'names no question',
+      `No open question ${id}. Use the ID that ask_owner or get_item gave you, or leave replaces out to ask a new question.`,
+    );
+  if (old.item_id !== item.id)
+    no(
+      'is on another item',
+      `${id} is on ${old.item_id}, not ${item.id}. A question replaces only one of its own item: ask this one on ${old.item_id}, or leave replaces out.`,
+    );
+  if (old.withdrawn_at !== null)
+    no(
+      'is closed',
+      `${id} was already withdrawn, so there is nothing to replace. Leave replaces out to ask the new question.`,
+    );
+  if (old.answered_at !== null)
+    no(
+      'is answered',
+      `${id} was already answered. Read the answer with get_item; if a choice remains, ask a new question without replaces.`,
+    );
+  if (askedBy(kindOf(old)) === 'docket')
+    no(
+      'was asked by Docket',
+      `Docket asked ${id} itself, and only the owner answers it. Leave replaces out.`,
+    );
+  if (!mayWithdraw(r, deps, by, old))
+    throw new ToolError(
+      'forbidden',
+      `Only the run that asked ${id}, or the current lead of ${item.id} once that run has ended, can replace it. If it is out of date, have its coordinator withdraw it with withdraw_decision (question_id, reason, coordinator), then ask.`,
+      { details: { question_id: id, fields: { replaces: 'may not be replaced by you' } } },
+    );
+  if (old.discussion_at !== null && !ask.agreed?.length)
+    refuse(
+      'agreed',
+      'is required after a discussion',
+      `The owner discussed ${id}. Add agreed: the list of what was agreed, one sentence each, so the owner sees what the talk changed.`,
+    );
+  (ask.agreed ?? []).forEach((line, i) => {
+    const internal = findInternalRef(line);
+    if (internal)
+      refuse(
+        `agreed[${i}]`,
+        'plain words, no IDs, hashes, paths or links',
+        `agreed[${i}] contains "${internal}". The owner reads it: say it in everyday words.`,
+      );
+  });
+  return old;
+}
+
+/** What DKT-306 adds to the question, or a refusal that says what to change. */
+function newFields(
+  r: ReadContext,
+  deps: ServiceDeps,
+  item: ItemRow,
+  ask: Ask,
+  by: QuestionCaller,
+): { fields: QuestionFields; replace: StoredQuestion | null } {
+  const replace = replacedQuestion(r, deps, item, ask, by);
   const reach = reachOf(deps, item, ask);
   if (several(deps)) {
     const taken = ask.options.findIndex((option) => bare(option.label) === bare(NONE_OF_THESE));
@@ -254,25 +339,108 @@ function newFields(r: ReadContext, deps: ServiceDeps, item: ItemRow, ask: Ask): 
       );
   }
   return {
-    reach,
-    rule: ask.rule?.text ?? null,
-    rule_replaces: replacedRule(r, item, ask),
-    waits_for: waitsFor(r, deps, item, ask),
-    replaces_id: null,
-    agreed: null,
+    fields: {
+      reach,
+      rule: ask.rule?.text ?? null,
+      rule_replaces: replacedRule(r, item, ask),
+      waits_for: waitsFor(r, deps, item, ask),
+      replaces_id: replace?.id ?? null,
+      agreed: replace && ask.agreed ? JSON.stringify(ask.agreed) : null,
+    },
+    replace,
   };
 }
 
+interface StoredForm {
+  context?: string;
+  why_it_matters?: string;
+  options?: unknown;
+  recommendation_reason?: string;
+  details?: string | null;
+  proposed_grant?: unknown;
+  grant_versions?: string[] | null;
+}
+
+/** The options as they are stored. */
+const storedOptions = (options: Ask['options']) =>
+  options.map(({ label, description, consequences, recommended }) => ({
+    label,
+    description,
+    consequences,
+    ...(recommended ? { recommended: true } : {}),
+  }));
+
 /**
- * The field in which the open question differs from what was asked again. An
- * agent that left a field out said nothing about it, so that is no difference.
+ * What the owner reads that differs from the open question, with several
+ * questions on: the agent asked something else, so the open one isn't returned.
  */
-function changedField(open: StoredQuestion, ask: Ask, fields: QuestionFields): string | null {
-  if (ask.reach !== undefined && open.reach !== fields.reach) return 'reach';
-  if (ask.rule && (open.rule !== fields.rule || open.rule_replaces !== fields.rule_replaces))
-    return 'rule';
-  if (ask.can_wait !== undefined && open.waits_for !== fields.waits_for) return 'can_wait';
+function changedContent(
+  w: WriteContext,
+  item: ItemRow,
+  open: StoredQuestion,
+  form: StoredForm | null,
+  ask: Ask,
+): string | null {
+  const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+  // A permission is matched by its action, so its words can differ here.
+  if (open.text !== ask.question) return 'question';
+  if (!same(form?.context, ask.context)) return 'context';
+  if (!same(form?.why_it_matters, ask.why_it_matters)) return 'why_it_matters';
+  if (!same(form?.options, storedOptions(ask.options))) return 'options';
+  if (!same(form?.recommendation_reason, ask.recommendation_reason)) return 'recommendation_reason';
+  if (!same(form?.details ?? null, ask.details ?? null)) return 'details';
+  if (
+    ask.gap &&
+    (!same(form?.proposed_grant, ask.proposed_grant) ||
+      !same(form?.grant_versions, grantVersions(w, item.id, ask.gap)))
+  )
+    return 'proposed_grant';
   return null;
+}
+
+/**
+ * How the open question differs from what was asked again: the field, or a
+ * ticket to tie it to. An agent that left a field out said nothing about it, so
+ * that is no difference.
+ */
+function changedField(
+  w: WriteContext,
+  deps: ServiceDeps,
+  item: ItemRow,
+  open: StoredQuestion,
+  form: StoredForm | null,
+  ask: Ask,
+  fields: QuestionFields,
+): { changed: string | null; tie: string | null } {
+  const on = several(deps);
+  let tie: string | null = null;
+  const changed = (() => {
+    if (ask.reach !== undefined && open.reach !== fields.reach) return 'reach';
+    if (ask.rule && (open.rule !== fields.rule || open.rule_replaces !== fields.rule_replaces))
+      return 'rule';
+    if (ask.can_wait !== undefined && open.waits_for !== fields.waits_for) {
+      // A ticket named on the second call is taken over (workplan, "What an agent asks twice").
+      if (!on || fields.waits_for === WAITS_FOR_LATER) return 'can_wait';
+      tie = fields.waits_for;
+    }
+    return on ? changedContent(w, item, open, form, ask) : null;
+  })();
+  return { changed, tie: changed ? null : tie };
+}
+
+/** The question asked again names a ticket: it waits for that one now (FR-005, FR-007). */
+function tieTo(w: WriteContext, item: ItemRow, open: StoredQuestion, ticket: string) {
+  const inverse = saved(w, open, { waits_for: ticket });
+  w.event({
+    type: 'question.wait_set',
+    summary: `${callerName(w.db, w.actor)} says this question can wait for ${ticket}: ${quote(open.text, 200)}`,
+    item_id: item.id,
+    project_key: item.project_key,
+    data: { question_id: open.id, waits_for: ticket, was: open.waits_for },
+    objects: [{ kind: 'question', id: open.id }],
+    inverse: [inverse],
+  });
+  return w.require('questions', open.id) as StoredQuestion;
 }
 
 export function acceptQuestion(
@@ -284,15 +452,16 @@ export function acceptQuestion(
   const askingSessionId = w.actor.kind === 'agent' ? w.actor.session_id : null;
   const planningForm = input.form;
   const proposedGrant = input.proposed_grant;
-  const fields = newFields(w, deps, item, input);
+  const { fields, replace } = newFields(w, deps, item, input, by);
   const openOnes = w.db.sqlite
     .prepare(
       'SELECT * FROM questions WHERE item_id = ? AND answered_at IS NULL AND withdrawn_at IS NULL ORDER BY created_at DESC, id DESC',
     )
     .all(item.id) as StoredQuestion[];
   for (const open of openOnes) {
+    if (open.id === replace?.id) continue;
     const oldForm = open.form
-      ? (JSON.parse(open.form) as {
+      ? (JSON.parse(open.form) as StoredForm & {
           gap?: { kind: 'non_action' } | ActionGap;
           proposed_grant?: typeof proposedGrant;
           grant_versions?: string[];
@@ -300,6 +469,8 @@ export function acceptQuestion(
       : null;
     const oldGap = oldForm?.gap;
     const currentAction = input.gap;
+    // With several questions on, other limits are a change of the same question:
+    // refused below with how to replace it, never a second one beside it.
     const sameAction =
       !!currentAction &&
       oldGap?.kind === 'action' &&
@@ -308,9 +479,10 @@ export function acceptQuestion(
       oldGap.environment === currentAction.environment &&
       oldGap.role === currentAction.role &&
       oldGap.uncovered_field === currentAction.uncovered_field &&
-      JSON.stringify(oldForm?.proposed_grant) === JSON.stringify(proposedGrant) &&
-      JSON.stringify(oldForm?.grant_versions) ===
-        JSON.stringify(grantVersions(w, item.id, input.gap));
+      (several(deps) ||
+        (JSON.stringify(oldForm?.proposed_grant) === JSON.stringify(proposedGrant) &&
+          JSON.stringify(oldForm?.grant_versions) ===
+            JSON.stringify(grantVersions(w, item.id, input.gap))));
     // Without a gap nothing asks for permission, and the open one doesn't either.
     const sameNonAction =
       !currentAction &&
@@ -323,46 +495,71 @@ export function acceptQuestion(
         (open.asking_session_id === askingSessionId && open.asking_client === w.actor.client)) &&
       (sameAction || sameNonAction)
     ) {
-      const changed = changedField(open, input, fields);
+      const { changed, tie } = changedField(w, deps, item, open, oldForm, input, fields);
       if (changed)
         throw new ToolError(
           'validation',
-          `This question is open on ${item.id} already, with another ${changed}. Withdraw it with withdraw_decision (question_id, reason, run_id), then ask it again.`,
+          `This question is open on ${item.id} already, with another ${changed}. ${
+            !several(deps)
+              ? 'Withdraw it with withdraw_decision (question_id, reason, run_id), then ask it again.'
+              : mayWithdraw(w, deps, by, open)
+                ? `To ask it this way instead, ask again with replaces: "${open.id}"${open.discussion_at ? ' and agreed' : ''}.`
+                : 'Wait for the owner to answer it, or have its coordinator withdraw it with withdraw_decision (question_id, reason, coordinator), then ask again.'
+          }`,
           { details: { question_id: open.id, fields: { [changed]: 'differs' } } },
         );
-      return { kind: 'existing', question: open };
+      return { kind: 'existing', question: tie ? tieTo(w, item, open, tie) : open };
     }
   }
   // With several questions on, only a second planning request is one too many.
   const inTheWay = several(deps)
-    ? planningForm && openOnes.find((open) => PLANNING_REQUESTS.includes(kindOf(open)))
+    ? planningForm &&
+      openOnes.find((open) => open.id !== replace?.id && PLANNING_REQUESTS.includes(kindOf(open)))
     : openOnes[0];
   if (inTheWay) {
-    const next = mayWithdraw(w, deps, by, inTheWay)
-      ? 'Wait for the owner to answer it, or withdraw it with withdraw_decision (question_id, reason, run_id) if it is out of date.'
-      : 'Wait for the owner to answer it, or have its coordinator withdraw it with withdraw_decision (question_id, reason, coordinator) if it is out of date.';
+    const next = !mayWithdraw(w, deps, by, inTheWay)
+      ? 'Wait for the owner to answer it, or have its coordinator withdraw it with withdraw_decision (question_id, reason, coordinator) if it is out of date.'
+      : several(deps)
+        ? `Wait for the owner to answer it, or ask again with replaces: "${inTheWay.id}" to ask it in another way.`
+        : 'Wait for the owner to answer it, or withdraw it with withdraw_decision (question_id, reason, run_id) if it is out of date.';
     throw new ToolError(
       'validation',
       `${item.id} already has an open question: ${quote(inTheWay.text)}. ${next}`,
       { details: { question_id: inTheWay.id } },
     );
   }
-  const settled = planningForm ? null : settledQuestion(w.db, deps, item, input.question);
+  // A question that names what it replaces is meant to change it, so it reaches the owner.
+  const names = several(deps) && (replace !== null || input.rule?.replaces !== undefined);
+  const settled = planningForm || names ? null : settledQuestion(w.db, deps, item, input.question);
   if (settled) return { kind: 'settled', settled };
-  return { kind: 'new', fields, replace: null };
+  return { kind: 'new', fields, replace };
 }
 
 /**
- * The question `by` was stored and replaces `old`: close `old`. Its discussion,
- * if any, ends right after this. Returns what undoing restores. DKT-666 fills it.
+ * The question `by` was stored and replaces `old`: close `old`, in the same write
+ * and so in the same mutation. The history names both: the new question stores
+ * `replaces_id`, and the withdrawal of the old one says what replaced it. Its
+ * discussion ends as replaced, with what was agreed, before the withdrawal could
+ * end it as withdrawn. Returns what undoing restores beside the withdrawal's own
+ * event.
  */
 export function replaced(
-  _w: WriteContext,
+  w: WriteContext,
   _deps: ServiceDeps,
-  _old: StoredQuestion,
-  _by: string,
+  old: StoredQuestion,
+  by: string,
 ): InverseOp[] {
-  return notImplemented('questions.replaced')();
+  const next = w.require('questions', by) as StoredQuestion;
+  const agreed = next.agreed ? (JSON.parse(next.agreed) as string[]) : [];
+  const ended = end(w, { kind: 'question', id: old.id }, { kind: 'replaced', by, agreed });
+  const who = withdrawnBy(w, { run: callingRun(w) }, old);
+  withdrawQuestion(w, old, {
+    by: who,
+    reason: `Asked again as: ${next.text}`,
+    summary: `${who} replaced a question: ${quote(old.text, 200)} with ${quote(next.text, 200)}`,
+    data: { run_id: old.run_id, replaced_by: by },
+  });
+  return ended;
 }
 
 /**
