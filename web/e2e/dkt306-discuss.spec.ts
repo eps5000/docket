@@ -230,7 +230,7 @@ test('a planning approval: Let’s discuss in the answer dialog approves nothing
   expect((item.structured.item as { status: string }).status).toBe('planning');
 });
 
-test('asked again after the talk: refused without what was agreed, then the list comes first', async ({
+test('asked again after the talk: refused without what was agreed, then the list comes first and the answer counts', async ({
   ownerPage: page,
 }) => {
   const first = await ask('RCP-1', FIRST);
@@ -260,4 +260,15 @@ test('asked again after the talk: refused without what was agreed, then the list
   await expect(next).toContainText('Your answer here is what counts, not the talk.');
   await expectAxeClean(page, 'what was agreed', { include: '.dlg' });
   await shoot(page, 'agreed');
+
+  // Its answer is what counts: the recommended choice is picked, so Send answer gives it.
+  await next.getByRole('button', { name: 'Send answer' }).click();
+  await expect(next).toHaveCount(0);
+  await expect(row).toHaveCount(0);
+  const read = await codex.call('get_item', { id: 'RCP-1', run_id: run });
+  expect(read.isError, read.text).toBe(false);
+  const open = (read.structured.item as { open_question: Record<string, unknown> | null })
+    .open_question;
+  expect(open).toMatchObject({ text: AGAIN, answer: expect.stringContaining('Chose:') });
+  expect(open).not.toHaveProperty('discussion');
 });
