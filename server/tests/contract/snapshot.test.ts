@@ -794,7 +794,12 @@ describe('tools/list: input schemas (§3, §5)', () => {
     expect(props('set_checks').checks!.items!.properties!.text!.maxLength).toBe(
       limit('step, check and human review item text'),
     );
-    expect(props('declare_human_review').items!.items!.maxLength).toBe(
+    const humanReview = props('declare_human_review').items!.items!.anyOf!;
+    expect(humanReview[0]!.maxLength).toBe(limit('step, check and human review item text'));
+    expect(humanReview[1]!.properties!.text!.maxLength).toBe(
+      limit('step, check and human review item text'),
+    );
+    expect(humanReview[1]!.properties!.must_pass_reason!.maxLength).toBe(
       limit('step, check and human review item text'),
     );
     expect(props('add_note').text!.maxLength).toBe(limit('`note`, `outcome` (summary lines)'));

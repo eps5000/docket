@@ -1919,6 +1919,15 @@
                         "null"
                       ]
                     },
+                    "must_pass_before_release": {
+                      "type": "boolean"
+                    },
+                    "must_pass_reason": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
                     "move_proposal": {
                       "type": "object",
                       "properties": {
@@ -13542,6 +13551,15 @@
                 "null"
               ]
             },
+            "must_pass_before_release": {
+              "type": "boolean"
+            },
+            "must_pass_reason": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "move_proposal": {
               "type": "object",
               "properties": {
@@ -13730,6 +13748,15 @@
               ]
             },
             "follow_up_item_id": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "must_pass_before_release": {
+              "type": "boolean"
+            },
+            "must_pass_reason": {
               "type": [
                 "string",
                 "null"

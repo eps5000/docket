@@ -88,7 +88,7 @@ export const TOOL_DESCRIPTIONS: Record<ToolName, string> = {
     'Publish checks; after_review marks release work for after owner review. Patches like set_plan; owner checks stay.',
   update_check: "Update one check's state and evidence.",
   declare_human_review:
-    'Declare each manual owner check early. For one PR across an epic, declare on the epic. Details: docket-review-packet.',
+    'Declare owner checks early; mark Must pass with a reason. One PR across an epic: declare there. Details: docket-review-packet.',
   update_human_review:
     'Edit your review item, propose an agent check, or suggest a home for an old deferral. Open packets and protected items are locked.',
   add_note:

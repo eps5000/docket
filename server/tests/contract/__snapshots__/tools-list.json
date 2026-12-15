@@ -3407,7 +3407,7 @@
   },
   {
     "name": "declare_human_review",
-    "description": "Declare each manual owner check early. For one PR across an epic, declare on the epic. Details: docket-review-packet.",
+    "description": "Declare owner checks early; mark Must pass with a reason. One PR across an epic: declare there. Details: docket-review-packet.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -3419,8 +3419,30 @@
           "maxItems": 10,
           "type": "array",
           "items": {
-            "type": "string",
-            "maxLength": 500
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 500
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "text": {
+                    "type": "string",
+                    "maxLength": 500
+                  },
+                  "must_pass_reason": {
+                    "type": "string",
+                    "maxLength": 500
+                  }
+                },
+                "required": [
+                  "text",
+                  "must_pass_reason"
+                ],
+                "additionalProperties": false
+              }
+            ]
           }
         },
         "run_id": {

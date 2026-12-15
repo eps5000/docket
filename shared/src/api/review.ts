@@ -88,6 +88,8 @@ export const packetViewSchema = z.object({
       text: z.string(),
       state: humanReviewStateSchema,
       kind: z.enum(['release_accept']).optional(),
+      must_pass_before_release: z.boolean().optional(),
+      must_pass_reason: z.string().nullable().optional(),
       decision: reviewVerdictSchema.nullable(),
     }),
   ),

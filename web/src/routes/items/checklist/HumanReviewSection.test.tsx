@@ -109,8 +109,14 @@ describe('Must pass before release in the review section', () => {
     renderReview(declaredHr());
     const user = userEvent.setup();
     await user.click(screen.getByRole('button', { name: 'Mark Must pass before release' }));
-    expect(screen.getByRole('button', { name: 'Save Must pass mark' })).toHaveProperty('disabled', true);
-    await user.type(screen.getByLabelText('Why must this pass before release?'), 'Owner safety check');
+    expect(screen.getByRole('button', { name: 'Save Must pass mark' })).toHaveProperty(
+      'disabled',
+      true,
+    );
+    await user.type(
+      screen.getByLabelText('Why must this pass before release?'),
+      'Owner safety check',
+    );
     await user.click(screen.getByRole('button', { name: 'Save Must pass mark' }));
     await waitFor(() =>
       expect(update).toHaveBeenCalledWith({

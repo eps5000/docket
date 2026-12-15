@@ -938,17 +938,17 @@ For `set_checks` and `update_check`, skipping an `after_review` check requires a
 For a Bug, name the regression test in acceptance criteria and publish a matching check with `set_checks` before Ready and update it to `pass` with the RED/GREEN commit evidence before Done (DKT-328). The existing `known_gaps` field carries the owner-approved no-test exception.
 
 #### `declare_human_review`
-**Description:** "Declare each manual owner check early. For one PR across an epic, declare on the epic. Details: docket-review-packet."
-- **Input:** `id`, `items: string[]` (1–10, each ≤ 500).
+**Description:** "Declare owner checks early; mark Must pass with a reason. One PR across an epic: declare there. Details: docket-review-packet."
+- **Input:** `id`, `items: (string | { text, must_pass_reason })[]` (1–10, each text and reason ≤ 500). A reason marks that item **Must pass before release**; declare it early, before the owner packet.
 - **Output:** `{ human_review: HumanReviewItem[] }`.
 
 #### `update_human_review`
 **Description:** "Edit your review item, propose an agent check, or suggest a home for an old deferral. Open packets and protected items are locked."
 - **Input:** `id`, `hr_item_id`, `expected_version`, and one of `text?`, `remove?: true`, `move_to_check?: { check, reason }`, or `propose_later_work?: { reason, destination_item_id }` (reason ≤ 500; DKT-549).
 - **Output:** `{ human_review: HumanReviewItem[], review_move? }`. `review_move: { id, hr_item_id, state }` is the pending move `move_to_check` filed.
-- **`move_to_check`** (DKT-60 FR-107; §5.17): proposes moving the item to the agent check `check`, for the owner to approve on Needs you. Approval removes the item and adds the check as a pending agent check, as the owner, in one undoable write. Refused for a Release's accept item.
+- **`move_to_check`** (DKT-60 FR-107; §5.17): proposes moving the item to the agent check `check`, for the owner to approve on Needs you. Approval removes the item and adds the check as a pending agent check, as the owner, in one undoable write. Refused for a Release's accept item or an item marked Must pass before release. An agent cannot remove, reword or unmark a Must pass item.
 - **`propose_later_work`** (DKT-549): on a historical deferred item with no destination, suggests why and an active same-project ticket or epic. It changes no verdict or close gate. The owner sees the proposal in the source review section and confirms or changes it with Move to later work; the resulting transfer links both review items and leaves the source unverified.
-- **Errors:** `forbidden` (owner-added or locked), `review_item_protected` (DKT-60 FR-106: set at Ready, owner-added, or a Release's accept item), `conflict`.
+- **Errors:** `forbidden` (owner-added or locked), `review_item_protected` (set at Ready, owner-added, Release accept, or Must pass), `conflict`.
 
 ### 5.6 Evidence
 

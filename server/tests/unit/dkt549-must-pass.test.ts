@@ -22,6 +22,16 @@ function marked() {
 }
 
 describe('DKT-549 Must pass before release', () => {
+  it('keeps existing ordinary review items unmarked after the migration', () => {
+    const ticket = newTicket(d);
+    const [h] = declare(d, ticket, ['Try the ordinary path.']);
+    expect(hrOf(d, ticket.id)[0]).toMatchObject({
+      id: h!.id,
+      must_pass_before_release: 0,
+      must_pass_reason: null,
+    });
+  });
+
   it('keeps an agent-marked item and its reason from declaration, before Ready', () => {
     const { ticket, h } = marked();
     expect(h).toMatchObject({ must_pass_before_release: true, must_pass_reason: 'Release safety' });
@@ -59,7 +69,7 @@ describe('DKT-549 Must pass before release', () => {
         expected_version: h!.version,
         must_pass_before_release: true,
         must_pass_reason: 'Required product judgment',
-      } as In<'humanReview.update'>),
+      }),
     );
     expect(marked).toMatchObject({
       must_pass_before_release: true,
@@ -72,7 +82,7 @@ describe('DKT-549 Must pass before release', () => {
           hrId: h!.id,
           expected_version: marked.version,
           must_pass_before_release: false,
-        } as In<'humanReview.update'>),
+        }),
       ),
     ).toMatchObject({ must_pass_before_release: false, must_pass_reason: null });
   });
@@ -80,6 +90,11 @@ describe('DKT-549 Must pass before release', () => {
   it('refuses moving a marked item in the owner packet and keeps the packet open', () => {
     const { ticket, h } = marked();
     submit(d, ticket);
+    expect(d.services.packets.screen(d.read(), { id: ticket.id }).packet.items[0]).toMatchObject({
+      hr_item_id: h.id,
+      must_pass_before_release: true,
+      must_pass_reason: 'Release safety',
+    });
     const refusal = d.fails(
       OWNER_ACTOR,
       (w, s) =>
@@ -119,7 +134,7 @@ describe('DKT-549 Must pass before release', () => {
         expected_version: h!.version,
         must_pass_before_release: true,
         must_pass_reason: 'Owner judgment',
-      } as In<'humanReview.update'>),
+      }),
     );
     const refusal = d.fails(
       OWNER_ACTOR,

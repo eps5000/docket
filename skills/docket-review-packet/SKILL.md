@@ -29,6 +29,8 @@ Declare review only for a reason in `../docket-producer/references/release.md`. 
 
 **Items stay put once the owner relies on them.** Never remove or reword an item set at Ready, one the owner added, or a Release's "Accept or defer this release for real users": `update_human_review` refuses with `review_item_protected`. If an agent check can do what an item asks, propose the move instead: `update_human_review { id, hr_item_id, expected_version, move_to_check: { check, reason } }`. The owner approves it (the item goes, the check is added) or keeps it as review. Before Ready you may still change items you declared yourself.
 
+For a review that the owner must approve before this release can finish, declare `{ text, must_pass_reason }` instead of a plain string. The reason appears in the owner's packet. A Must pass item cannot move to later work or an agent check, and an agent cannot remove, reword or unmark it. Only the owner may change the mark before the packet is sent.
+
 ## 2. Before you submit
 
 - [ ] Everything is committed, pushed and reported (`report_commit … pushed: true`).
