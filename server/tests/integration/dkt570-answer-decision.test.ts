@@ -87,6 +87,16 @@ const only = (questionId: string) => {
   return rows[0]!;
 };
 
+/** The refusal a write gets, whatever its code. */
+function refused(by: Actor, fn: (w: WriteContext, s: Services) => unknown) {
+  try {
+    d.write(by, fn);
+  } catch (err) {
+    return err as { code: string; message: string };
+  }
+  throw new Error('expected a refusal');
+}
+
 /** The owner's Undo, as the browser sends it; returns the response. */
 async function undoButton() {
   const request = (path: string, init: RequestInit) =>
@@ -390,6 +400,58 @@ describe.each(SWITCHES)('with several questions %s', (_name, env) => {
       (w, s) => s.decisions.withdraw(w, { decision_id: decision.id, reason: 'Mine now.' }),
       'forbidden',
     );
+  });
+
+  it("naming an answer's decision before the answer is given tells an agent nothing", () => {
+    const id = ask('Which amount should every page use?', { reach: 'project', rule: RULE });
+    pick(id);
+    const decision = only(id).id;
+    const fake = decision.slice(0, -1) + (decision.endsWith('A') ? 'B' : 'A');
+    const other = d.agent('codex');
+    // A rule that replaces it, asked by its own agent before the answer reached it.
+    const replacing = (target: string) => (w: WriteContext, s: Services) =>
+      s.messages.askOwner(w, {
+        id: 'RCP-17',
+        run_id: lead.run_id!,
+        ...askForm('Should every page show amounts per 100 g instead?'),
+        reach: 'project',
+        rule: { text: 'Amounts are shown per 100 g everywhere.', replaces: target },
+      } as In<'ask_owner'>);
+    // A ticket added to the started epic, whose mid-flight reason cites it.
+    const { id: added } = d.write(other, (w, s) =>
+      s.items.create(w, {
+        project: 'RCP',
+        type: 'Task',
+        title: 'Synthetic per-page amounts',
+        priority: 2,
+        status: 'inbox',
+        epic: 'RCP-1',
+      }),
+    );
+    const cite =
+      (reason: 'known_gap' | 'new_scope', target: string) => (w: WriteContext, s: Services) =>
+        s.items.update(w, {
+          id: added,
+          midflight_reason: reason,
+          midflight_note: `${target} settled this.`,
+        } as never);
+    const same = (a: { code: string; message: string }, b: { code: string; message: string }) =>
+      expect([a.code, a.message.replaceAll(decision, '<id>')]).toEqual([
+        b.code,
+        b.message.replaceAll(fake, '<id>'),
+      ]);
+    for (const [by, write] of [
+      [lead, replacing],
+      [other, (t: string) => cite('known_gap', t)],
+      [other, (t: string) => cite('new_scope', t)],
+    ] as const) {
+      same(refused(by, write(decision)), refused(by, write(fake)));
+    }
+
+    receive();
+    const asked = d.write(lead, replacing(decision)) as { question_id: string };
+    expect(question(asked.question_id)).toMatchObject({ rule_replaces: decision });
+    d.write(other, cite('known_gap', decision));
   });
 
   it('the decision of a moot or withdrawn answer never reaches an agent', () => {
