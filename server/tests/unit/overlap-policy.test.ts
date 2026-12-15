@@ -81,6 +81,19 @@ describe('1. Can they safely run at the same time?', () => {
     ).toMatchObject({ outcome: 'parallel', reason: 'file_only', parts: ['file:src/App.cs'] });
   });
 
+  it('reports different file keys for one path as a file-only overlap', () => {
+    expect(
+      classify(
+        [change('file:docket-deliver', 'change', { paths: ['tools/docket-deliver.mjs'] })],
+        [change('file:tools/docket-deliver.mjs', 'change', { paths: ['tools/docket-deliver.mjs'] })],
+      ),
+    ).toMatchObject({
+      outcome: 'parallel',
+      reason: 'file_only',
+      parts: ['file:docket-deliver', 'file:tools/docket-deliver.mjs'],
+    });
+  });
+
   it('add-only changes to different members run in parallel', () => {
     expect(
       classify([change('model:Token.expiresAt')], [change('model:Token.scopes')]),
