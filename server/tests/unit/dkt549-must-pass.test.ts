@@ -247,6 +247,14 @@ describe('DKT-549 Must pass before release', () => {
             verdicts: [{ hr_item_id: copy!.id, kind: 'approve' }],
           }),
         );
+      const packetBefore = d.row<{ state: string }>(
+        'SELECT state FROM packets WHERE item_id = ? AND round = 1',
+        oldHome.id,
+      );
+      const originalBefore = d.row<{ follow_up_item_id: string | null }>(
+        'SELECT follow_up_item_id FROM hr_items WHERE id = ?',
+        original!.id,
+      );
 
       const refusal = d.fails(
         OWNER_ACTOR,
@@ -261,6 +269,7 @@ describe('DKT-549 Must pass before release', () => {
       expect(refusal.message).toContain(copy!.id);
       expect(refusal.message).toContain(oldHome.id);
       if (packetState === 'open') {
+        expect(refusal.message).toContain('round 1');
         expect(refusal.message).toMatch(/Decide or withdraw.*packet/);
       } else {
         expect(refusal.message).toMatch(/verified.*old home|verified.*on /);
@@ -273,6 +282,12 @@ describe('DKT-549 Must pass before release', () => {
         must_pass_before_release: 1,
       });
       expect(hrOf(d, newHome.id)).toHaveLength(0);
+      expect(
+        d.row('SELECT state FROM packets WHERE item_id = ? AND round = 1', oldHome.id),
+      ).toEqual(packetBefore);
+      expect(d.row('SELECT follow_up_item_id FROM hr_items WHERE id = ?', original!.id)).toEqual(
+        originalBefore,
+      );
     },
   );
 
