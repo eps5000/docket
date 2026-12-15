@@ -48,6 +48,8 @@ export function createTestServer(
     log?: (line: string) => void;
     /** Reuse a data directory (a restart on the same volume); the caller removes it. */
     dataDir?: string;
+    /** False: Docket's timer runs no dispatcher pass; the test runs each one. */
+    dispatcher?: boolean;
   } = {},
 ): TestServer {
   const tmp = tempDir('docket-int-');
@@ -65,6 +67,7 @@ export function createTestServer(
     toolHandlers: opts.toolHandlers,
     services: opts.services,
     log: opts.log,
+    dispatcher: opts.dispatcher,
   });
   installStatusWriteGuard(runtime.db.sqlite);
   const app = createApp(runtime, { webRoot });

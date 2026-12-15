@@ -121,6 +121,17 @@ describe('DKT-543 chat output read cost', () => {
          VALUES ('run_wake_failed','RCP-905','codex',1,'failed',?,'report',?,?)`,
         )
         .run(at, at, at);
+      // DKT-711: a verifier requested on RCP-902, lost for good, whose end woke nobody.
+      d.sql
+        .prepare(
+          "INSERT INTO runs (id,item_id,client,is_lead,state,last_signal_at,last_signal_kind,created_at,updated_at) VALUES ('run_wake_asked','RCP-902','codex',0,'interrupted',?,'report',?,?)",
+        )
+        .run(at, at, at);
+      d.sql
+        .prepare(
+          "INSERT INTO dispatches (id,project_key,item_id,role,run_id,agent,state,reason,requested_by,created_at,ended_at) VALUES ('dp_wake_asked','RCP','RCP-902','verifier','run_wake_asked','codex','lost','Lost','producer',?,?)",
+        )
+        .run(at, at);
       d.clock.advance(4 * 24 * 60 * 60_000);
       const full = d.services.views.needsYou(d.read(), { scope: 'RCP' });
       const hosted = new Set(['RCP-900', 'RCP-902', 'RCP-904', 'RCP-905', 'RCP-907', 'RCP-908']);
@@ -158,6 +169,8 @@ describe('DKT-543 chat output read cost', () => {
         'promote_failed',
         // Declared by DKT-646; nothing raises it before DKT-608.
         'discussion_quiet',
+        // DKT-711: the planner's run.wait_flagged wakes; the Problem only if that woke nobody.
+        'start_stopped',
       ]);
       const producerKinds = Object.entries(PROBLEM_RESOLVERS)
         .filter(([kind, [route]]) => route === 'producer' && !itemlessOrEvented.has(kind))

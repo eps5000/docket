@@ -82,6 +82,8 @@ export interface HarnessOptions {
   log?: (line: string) => void;
   /** Environment overrides for the server's configuration. */
   env?: Record<string, string>;
+  /** False: Docket's timer runs no dispatcher pass; the test runs each one (DKT-725). */
+  dispatcher?: boolean;
 }
 
 /**
@@ -99,6 +101,7 @@ export async function startHarness(opts: HarnessOptions = {}): Promise<ContractH
     services: opts.services,
     log: opts.log,
     env: opts.env,
+    dispatcher: opts.dispatcher,
   });
   if (opts.seed !== false) {
     loadSampleSeed(server.runtime.db, {
