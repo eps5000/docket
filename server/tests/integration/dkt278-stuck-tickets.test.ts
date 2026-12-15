@@ -270,6 +270,8 @@ describe('DKT-711 a Ready ticket that Docket won’t start any more', () => {
     async (setup, reason, act) => {
       project(setup);
       REASONS[reason].make();
+      // Until the planner's pass flags it, nobody knows whether that flag wakes the producer.
+      if (setup === 'a producer') expect(wakes()).not.toContain('start_stopped:RCP-2');
       pass();
       // The planner's own state: Docket won't start it again.
       expect(waiting().map((w) => w.reason)).toEqual([
