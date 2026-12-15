@@ -1,7 +1,6 @@
 /** DKT-413: one deterministic supervision pass over stored runner observations. */
 import type { Config } from '../config.js';
 import { settleBoxStart } from './provider-health.js';
-import { RUNNER_END_RELEASED } from './dispatches.js';
 import { claimedRunSql, endRequestedRun, restartRequestedRun } from './requested-workers.js';
 import { releaseLostWorkerLead } from './runs.js';
 import type { WriteContext } from './write.js';
@@ -119,11 +118,15 @@ export function superviseWorkers(
       (!worker.state_observed_at || worker.run_last_signal_at > worker.state_observed_at)
         ? worker.run_last_signal_at
         : worker.state_observed_at;
-    // DKT-725, DKT-730: until it reports the end, a box's runner settles a stopped agent itself (it
-    // starts it again or ends it: finish tries, then keep or delete), and so does a runner that
-    // said it is ending. Supervision waits for that end, within the bound of a box start.
-    const runnerSettles =
-      worker.end_outcome === null && (worker.machine_kind === 'box' || worker.state === 'ending');
+    // DKT-730: until it reports the end, a box's runner settles a stopped agent itself (it starts
+    // it again or ends it: finish tries, then keep or delete), and so does a runner that said it is
+    // ending. Supervision waits for that end, within the bound of a box start. The owner's stop
+    // keeps the grace it had before (DKT-725: a box that starts, or whose run is over).
+    const runOver =
+      !!worker.run_state && !['open', 'needs_input', 'parked'].includes(worker.run_state);
+    const runnerSettles = worker.stopped_by_owner_at
+      ? (worker.state === 'starting' || runOver) && worker.machine_kind === 'box'
+      : worker.end_outcome === null && (worker.machine_kind === 'box' || worker.state === 'ending');
     if (
       (worker.process_state === 'exited' || worker.process_state === 'unreachable') &&
       age(w.now, terminalGraceAt) >= (runnerSettles ? START_GRACE_MS : LOST_GRACE_MS)
@@ -168,7 +171,7 @@ export function superviseWorkers(
       // One that says it ended, or was interrupted, isn't lost, so it never starts again (DKT-686).
       const saidEnded = worker.end_outcome !== null && worker.end_outcome !== 'failed';
       // DKT-730: an implementer's end that its runner reported stays the end, never lost. Its
-      // open lead is released, and the next start takes over its branch (`workerLossSql`).
+      // open lead is released, and `lead_released_at` makes the next start take over its branch.
       const runnerEnd =
         !requested && worker.end_outcome !== null ? (worker.end_reason ?? evidence) : null;
       let release = requested ? !saidEnded && (openRun || !worker.run_state) : !worker.run_id;
@@ -185,8 +188,9 @@ export function superviseWorkers(
       const ended = runnerEnd ?? evidence;
       w.update('dispatches', worker.id, {
         state,
-        reason: runnerEnd !== null && release && worker.run_id ? RUNNER_END_RELEASED : ended,
+        reason: ended,
         end_reason: ended,
+        ...(runnerEnd !== null && release && worker.run_id ? { lead_released_at: w.now } : {}),
         ended_at: w.now,
         lease_until: w.now,
       });

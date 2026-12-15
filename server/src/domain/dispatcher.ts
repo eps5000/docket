@@ -532,7 +532,7 @@ const runDispatchSql = (run: string) =>
  * the ended lead of one that failed between its claim and its binding. DKT-711 reads it too.
  */
 export const NON_READY_LOSS_SQL = `WITH tried AS MATERIALIZED (
-  SELECT d.rowid AS dispatch_rowid,d.run_id IS NULL AS unbound,d.id,d.item_id,d.project_key,d.state,d.reason,d.end_outcome,
+  SELECT d.rowid AS dispatch_rowid,d.run_id IS NULL AS unbound,d.id,d.item_id,d.project_key,d.state,d.reason,d.end_outcome,d.lead_released_at,
     d.created_at,coalesce(d.run_id,(
       SELECT own.id FROM runs own INDEXED BY runs_item
       WHERE own.item_id=d.item_id AND own.is_lead=1 AND ${runDispatchSql('own')}=d.id

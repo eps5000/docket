@@ -41,14 +41,12 @@ export type RunnerCan = {
   /** DKT-451: projects with a GitHub token on the runner's PC; undefined when it didn't say. */
   githubTokens?: string[];
 };
-/** DKT-730: its runner ended it with its lead run still open, so Docket released the lead. */
-export const RUNNER_END_RELEASED = 'Ended by its runner; its claim was released for a takeover';
 /**
  * A bound worker loss may be stored as lost, as a lease-expired end, or as a runner's end whose
  * open lead Docket released (DKT-730): each is taken over on its branch.
  */
 export const workerLossSql = (dispatchAlias: string, runAlias: string) =>
-  `(${dispatchAlias}.state = 'lost' OR (${dispatchAlias}.state = 'ended' AND (${runAlias}.end_reason = 'lease_expired' OR ${dispatchAlias}.reason = '${RUNNER_END_RELEASED}')))`;
+  `(${dispatchAlias}.state = 'lost' OR (${dispatchAlias}.state = 'ended' AND (${runAlias}.end_reason = 'lease_expired' OR ${dispatchAlias}.lead_released_at IS NOT NULL)))`;
 /** Since when a worker waits for the coordinator and has no answer yet, or NULL. */
 const WAITING_SINCE = `(SELECT waiting.parked_at FROM runs waiting
   WHERE waiting.id = d.run_id AND waiting.state = 'parked'
@@ -132,6 +130,7 @@ type Dispatch = {
   start_open: number;
   box_failures: number;
   stopped_by_owner_at: string | null;
+  lead_released_at: string | null;
 };
 type Machine = {
   id: string;
