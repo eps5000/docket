@@ -134,6 +134,7 @@ import {
 } from './model.js';
 import { coordinatorOf } from './recovery-model.js';
 import { hostGitFactsFor, hostGitState } from './host-git.js';
+import type { Config } from '../config.js';
 import type { InverseOp, WriteContext } from './write.js';
 import {
   applyTransitions,
@@ -1594,8 +1595,13 @@ export function endLeasesOf(
 }
 
 /** What closing or canceling an item ends: its leases, and the overlaps it was part of. */
-export function onItemClosed(w: WriteContext, itemId: string, to: 'done' | 'canceled'): void {
-  withdrawClosedQuestions(w, itemId);
+export function onItemClosed(
+  w: WriteContext,
+  config: Config,
+  itemId: string,
+  to: 'done' | 'canceled',
+): void {
+  withdrawClosedQuestions(w, config, itemId);
   if (w.actor.kind === 'agent' && to === 'canceled') {
     const stopped = w.db.sqlite
       .prepare(

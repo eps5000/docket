@@ -1,0 +1,5 @@
+{
+  "version": 1,
+  "compatible_reason": "DKT-720 adds an optional superseded-copy location to HumanReviewItem and an optional moved-live-copy receipt to the existing deferred follow-up response. Older clients ignore both fields. Existing route inputs and required response fields remain unchanged, while the server refuses a stale move on a superseded copy with an actionable conflict.",
+  "sources": ["api/review.ts", "mcp/types.ts"]
+}

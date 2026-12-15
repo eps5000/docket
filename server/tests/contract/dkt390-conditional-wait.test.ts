@@ -104,7 +104,9 @@ describe('DKT-390 conditional waits', () => {
     expect(await resumed.text()).toContain('changed decision_ref=q_wait390');
   });
 
-  it('keeps an unpinned item wait on the open question despite an unread answer', async () => {
+  // DKT-650 closed DKT-400's gap as far as a wait without a run can: it waits for every
+  // needed answer of the item, not for one pinned question (dkt306-delivery.test.ts).
+  it('waits for the item, not one question, when an unread answer is there too', async () => {
     h = await startHarness();
     const sql = h.server.runtime.db.sqlite;
     const now = new Date().toISOString();
@@ -124,7 +126,7 @@ describe('DKT-390 conditional waits', () => {
       '/agent/changes/wait?until_decision=RCP-14&timeout_s=0&format=text',
     );
     expect(result.status).toBe(200);
-    expect(await result.text()).toContain('timeout decision_ref=q_open390');
+    expect(await result.text()).toMatch(/^timeout decision_ref=RCP-14_[0-9]+\n$/);
   });
 
   it('keeps an unpinned item wait on an open packet despite an unread answer', async () => {

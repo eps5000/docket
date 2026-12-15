@@ -34,6 +34,7 @@ import { ToolError, parseSwitches, type ReviewResponse } from '@docket/shared';
 import type { Db } from '../db/client.js';
 import type { PacketsService, ServiceDeps } from './contracts.js';
 import { hrRows } from './human-review.js';
+import { reviewChain } from './review-chain.js';
 import { newId } from './ids.js';
 import {
   BlockIndex,
@@ -226,6 +227,8 @@ function verdictView(db: Db, d: DecisionRow, buildFindingIds: ReadonlySet<string
     )
     .get(d.hr_item_id) as
     { destination_item_id: string; destination_hr_item_id: string; reason: string } | undefined;
+  const chain = move ? reviewChain(db, d.hr_item_id) : null;
+  const currentMove = chain?.lastMove;
   return {
     kind: d.kind,
     note: d.note,
@@ -233,15 +236,15 @@ function verdictView(db: Db, d: DecisionRow, buildFindingIds: ReadonlySet<string
     follow: d.follow,
     keep,
     decision_id: keep === 'epic' || keep === 'project' ? d.result_ref : null,
-    result_ref: move
-      ? `→ moved to ${move.destination_item_id}`
+    result_ref: currentMove
+      ? `→ moved to ${chain!.leaf.item_id}`
       : resultText(d, keep, !!d.result_ref && buildFindingIds.has(d.result_ref)),
-    ...(move
+    ...(currentMove
       ? {
           moved_to: {
-            item_id: move.destination_item_id,
-            hr_item_id: move.destination_hr_item_id,
-            reason: move.reason,
+            item_id: chain!.leaf.item_id,
+            hr_item_id: chain!.leaf.id,
+            reason: currentMove.reason,
           },
         }
       : {}),

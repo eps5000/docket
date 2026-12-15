@@ -9,7 +9,7 @@
  *
  * A shell that isn't on this machine is skipped.
  */
-import { spawn, spawnSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import {
   existsSync,
   mkdirSync,
@@ -42,6 +42,7 @@ import { driftCheckOnce } from '../../src/jobs/sweeper.js';
 import { readBundledFiles, syncBundledFiles } from '../../src/jobs/bundled.js';
 import { insertProject, tempDir, type TempDir } from '../helpers.js';
 import { hostGitPass } from '../host-git.js';
+import { spawnIn } from '../spawn-in.js';
 import { PROTECTED_MODE, createTestServer, type TestServer } from './harness.js';
 
 vi.setConfig({ testTimeout: 240_000, hookTimeout: 60_000 });
@@ -110,36 +111,6 @@ let n = 0;
 const squash = (out: string) =>
   // eslint-disable-next-line no-control-regex
   out.replace(/\u001b\[[0-9;?]*[a-zA-Z]/g, '').replace(/[\s|]+/g, '');
-
-interface Ran {
-  status: number | null;
-  out: string;
-}
-
-/** Run a command line in a shell, in `cwd`, with the server still serving (async spawn). */
-function spawnIn(
-  exe: string,
-  args: string[],
-  cwd: string,
-  env: Record<string, string | undefined>,
-  stdin?: string,
-): Promise<Ran> {
-  return new Promise((resolve) => {
-    const child = spawn(exe, args, {
-      cwd,
-      env: { ...process.env, DOCKET_TOKEN: undefined, DOCKET_URL: undefined, ...env },
-    });
-    let out = '';
-    child.stdout.on('data', (d: Buffer) => (out += d.toString('utf8')));
-    child.stderr.on('data', (d: Buffer) => (out += d.toString('utf8')));
-    const timer = setTimeout(() => child.kill(), 120_000);
-    child.on('close', (status) => {
-      clearTimeout(timer);
-      resolve({ status, out: out.replace(/\r\n/g, '\n').trimEnd() });
-    });
-    child.stdin.end(stdin ?? '');
-  });
-}
 
 function runUpdate(
   shell: Shell,

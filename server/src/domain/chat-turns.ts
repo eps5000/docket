@@ -510,9 +510,9 @@ export const chatTurnsService = {
     event(w, parent, old, after, 'Chat turn claimed by host');
     const ownerMessages = w.db.sqlite
       .prepare(
-        "SELECT id, body FROM chat_messages WHERE turn_id = ? AND author = 'owner' ORDER BY rowid DESC LIMIT 30",
+        "SELECT id, body FROM chat_messages WHERE turn_id IN (?, ?) AND author = 'owner' ORDER BY rowid DESC LIMIT 30",
       )
-      .all(id) as { id: string; body: string }[];
+      .all(old.retry_of ?? id, id) as { id: string; body: string }[];
     const resume: ChatHostClaimResume = { output_sequence: after.output_sequence };
     const project = w.db.sqlite
       .prepare('SELECT name, main_branch FROM projects WHERE key = ?')
@@ -699,7 +699,11 @@ export const chatTurnsService = {
     const old = turn(w, id);
     if (old.chat_id !== chatId)
       throw new ToolError('not_found', 'No turn with that ID in this chat.');
+    const latest = w.db.sqlite
+      .prepare('SELECT id FROM chat_turns WHERE chat_id = ? ORDER BY rowid DESC LIMIT 1')
+      .get(chatId) as { id: string } | undefined;
     if (
+      latest?.id !== id ||
       (old.state !== 'interrupted' && !(old.state === 'failed' && old.outcome === 'signed_out')) ||
       old.retry_count >= 1
     )

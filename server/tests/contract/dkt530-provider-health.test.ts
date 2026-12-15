@@ -1322,9 +1322,10 @@ describe('DKT-563 only a runner that runs boxes gets one', () => {
     ]);
     expect((await claim(ssh.id)).status).toBe(200);
     pass();
+    // DKT-700: SSH is only full, so that is the reason (G39), not boxes that are off.
     expect([newest(2).state, await waiting(2), await health()]).toEqual([
       'queued',
-      OFF,
+      'Waiting for a free slot',
       expect.objectContaining({ state: 'working' }),
     ]);
 
@@ -1421,5 +1422,74 @@ describe('DKT-563 only a runner that runs boxes gets one', () => {
     pass();
     expect(record()).toEqual(before);
     expect(await next()).not.toBeNull();
+  });
+});
+
+describe('DKT-700 the host API for box workers', () => {
+  const skipping = async (value?: string) => {
+    const response = await s.request('/agent/dispatches/wait', {
+      headers: {
+        ...runnerHeaders(),
+        ...(value === undefined ? {} : { 'x-docket-runner-skip': value }),
+      },
+    });
+    expect(response.status).toBe(200);
+    return ((await response.json()) as { dispatch: { item_id: string } | null }).dispatch?.item_id;
+  };
+
+  it('passes over the queued dispatches that a runner names, and ignores anything else in that header', async () => {
+    noLocal();
+    machine('box', 'box', 0);
+    await beat(true);
+    queue(2, 3);
+    const first = newest(2).id;
+    expect(await skipping()).toBe('RCP-2');
+    expect(await skipping(first)).toBe('RCP-3');
+    expect(await skipping(`dp_unknown, ${first}`)).toBe('RCP-3');
+    // Never a 400: a value that is not a dispatch ID is left out, and so is the 21st ID.
+    expect(await skipping('not an id,;DROP')).toBe('RCP-2');
+    const many = [...Array.from({ length: 20 }, (_, i) => `dp_other${i}`), first].join(',');
+    expect(await skipping(many)).toBe('RCP-2');
+  });
+
+  it('tells a box worker that its project is paused, and only then', async () => {
+    noLocal();
+    machine('box', 'box', 0);
+    await beat(true);
+    queue(2);
+    await runner.claim('2');
+    await runner.work('2');
+    const { id: dispatch_id, lease } = leases.get('2')!;
+    const answer = async () =>
+      (
+        (await post('/agent/workers/heartbeat', {
+          runner_id: 'runner',
+          machines: [],
+          workers: [
+            { dispatch_id, lease_token: lease, process_state: 'alive', turn_state: 'idle' },
+          ],
+        })) as { workers: Record<string, unknown>[] }
+      ).workers[0];
+    expect(await answer()).not.toHaveProperty('paused');
+    s.runtime.write.run({ actor: OWNER_ACTOR, operation: 'projects.pause', args: {} }, (w) =>
+      s.runtime.services.projects.pause(w, { key: 'RCP', reason: 'Not now' }),
+    );
+    expect(await answer()).toMatchObject({ accepted: true, paused: true });
+  });
+
+  it("masks a secret in a worker's reason that comes with a change of its state", async () => {
+    noLocal();
+    machine('box', 'box', 0);
+    await beat(true);
+    queue(2);
+    await runner.claim('2');
+    const { id: dispatch, lease } = leases.get('2')!;
+    const secret = 'ghp_abcdefghijklmnopqrstuvwxyz0123456789';
+    await post(
+      `/agent/dispatches/${dispatch}/state`,
+      { state: 'parked', reason: `Use ${secret}` },
+      lease,
+    );
+    expect(newest(2).reason).not.toContain(secret);
   });
 });

@@ -363,7 +363,7 @@ export function applyTransitions(
       },
       inverse: [inverse],
     });
-    if (to === 'done') onItemClosed(w, id, 'done');
+    if (to === 'done') onItemClosed(w, config, id, 'done');
     moved.push({ id, from, to });
   }
   return { moved };

@@ -85,13 +85,12 @@ export function createRuntime(opts: RuntimeOptions = {}): Runtime {
     knownSecrets: () => secrets.known(),
     onCommit: (seqs) => bus.emit('change', seqs),
     onEvent: projectWakeEvent,
-    onItemUpdate: (w, before, set) =>
-      retireScopeQuestionOnItemExit(w, before, set, config.engineWrites.includes('build')),
+    onItemUpdate: (w, before, set) => retireScopeQuestionOnItemExit(w, config, before, set),
   });
   let stopChatWakes = () => {};
   let stopDispatcher = () => {};
   // DKT-151 R7: untouched generated Release placeholders retire; their epics release on themselves.
-  retireReleasePlaceholdersAtStart(write, log);
+  retireReleasePlaceholdersAtStart(write, config, log);
   captureCutoverDisagreements(db, config, clock().toISOString());
 
   const callLog = new CallLog({ dir: config.paths.logs, clock });

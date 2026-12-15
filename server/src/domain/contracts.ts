@@ -1017,7 +1017,7 @@ export interface ReviewDecisionsService {
   createFollowUp(
     w: WriteContext,
     input: { hr_item_id: string } & RouteBody<'deferred.followUp'>,
-  ): ItemSummary;
+  ): ItemSummary & { moved_live_copy?: { from_item_id: string; to_item_id: string } };
 }
 
 /** Notes, artifacts and commits (§5.6 staleness, A08). */
@@ -1245,6 +1245,12 @@ export interface QuestionsService {
   undo(w: WriteContext, input: { question_id: string; expected_version: number }): QuestionSet;
   /** `item_id`: the epic, or a ticket without one. */
   sendNow(w: WriteContext, input: { item_id: string }): QuestionSet;
+  /**
+   * DKT-650, Docket's own clock: whether answers are due to go by themselves
+   * (a read), and sending them, as the owner. Returns how many items were told.
+   */
+  anythingDue(r: ReadContext): boolean;
+  sendDue(w: WriteContext): number;
   putOff(
     w: WriteContext,
     input: { question_id: string; expected_version: number; ticket_id: string },

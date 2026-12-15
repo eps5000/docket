@@ -13,8 +13,9 @@
  *   `conflict`. An unread answer never blocks another question; get_item
  *   chooses a deliverable answer before a newer open question.
  * - The owner answers (`question.answered`, undoable) and leaves notes
- *   (`owner_note.added`, undoable). Answering doesn't touch the run: it
- *   stays `needs_input` until the agent reads the answer.
+ *   (`owner_note.added`, undoable). With several questions off, answering
+ *   doesn't touch the run: it stays `needs_input` until the agent reads the
+ *   answer. With them on, the last needed answer ends the wait (DKT-650).
  *
  * Decision 48 (B61): `withdraw` retracts an unanswered question, for the run
  * that asked it, its recorded coordinator or a registered one, and, once that
@@ -434,7 +435,7 @@ export function createMessagesService(deps: ServiceDeps): MessagesService {
         );
       }
       const who = withdrawnBy(w, caller, q);
-      withdrawQuestion(w, q, {
+      withdrawQuestion(w, deps, q, {
         by: who,
         reason,
         form: scopeWithdrawalForm(w, q.form),

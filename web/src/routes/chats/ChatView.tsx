@@ -27,6 +27,7 @@ import { queryKeys } from '../../lib/api';
 import { handleMutationError, toastSuccess } from '../../lib/undo';
 import { AgentPicker } from './AgentPicker';
 import { ChatStatus } from './ChatStatus';
+import { QueuedMessageUndo, restoredDraftText } from './chatRetryUndo';
 import { ChatAvailability } from './ChatAvailability';
 import { ChatCards, type ChatCard } from './ChatCards';
 import { useRunnerExpiry } from './useRunnerExpiry';
@@ -126,6 +127,11 @@ const RecordCardsContext = createContext<{
   target: string | null;
   summaries: Map<string, WorkSummary>;
   folded: Set<string>;
+  pending: boolean;
+  readOnly: boolean;
+  retryTurnId: string | null;
+  onRetry: () => void;
+  onUndoQueued: (message: Message) => void;
 } | null>(null);
 
 function ChatMessageRow() {
@@ -138,15 +144,25 @@ function ChatMessageRow() {
   const summary = records?.summaries.get(id);
   if (stored?.kind === 'line') {
     if (isFoldableLine(stored) && !summary) return null;
+    const interruptedRetry =
+      !!records &&
+      /^Interrupted\b/.test(stored.body) &&
+      stored.turn_id === records.retryTurnId &&
+      !records.readOnly;
     return (
       <MessagePrimitive.Root
         id={`chat-message-${id}`}
-        className="chat-message chat-message-line"
+        className={`chat-message chat-message-line${interruptedRetry ? ' chat-message-interrupted-retry' : ''}`}
         data-message-id={id}
       >
         {visibleLineParts(stored).map((line, index) => (
           <span key={index}>{line}</span>
         ))}
+        {interruptedRetry && (
+          <Button size="sm" disabled={records.pending} onClick={records.onRetry}>
+            Retry
+          </Button>
+        )}
         {summary && <TurnWork summary={summary} target={records?.target ?? null} anchorId={id} />}
         {records && (
           <ChatCards
@@ -173,10 +189,20 @@ function ChatMessageRow() {
       ) : (
         <MessagePrimitive.Parts />
       )}
-      {role === 'user' && when && Number.isFinite(when.valueOf()) && (
-        <time className="chat-message-time" dateTime={stored!.created_at}>
-          {when.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}
-        </time>
+      {role === 'user' && (
+        <div className="chat-message-meta">
+          {when && Number.isFinite(when.valueOf()) && (
+            <time className="chat-message-time" dateTime={stored!.created_at}>
+              {when.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}
+            </time>
+          )}
+          {stored?.turn_state === 'queued' && records && !records.readOnly && (
+            <QueuedMessageUndo
+              disabled={records.pending}
+              onUndo={() => records.onUndoQueued(stored)}
+            />
+          )}
+        </div>
       )}
       {records && (
         <ChatCards
@@ -196,6 +222,8 @@ function ChatComposer({
   pending,
   send,
   stop,
+  restore,
+  onRestoreApplied,
 }: {
   chatId: string;
   role: string;
@@ -203,9 +231,12 @@ function ChatComposer({
   pending: boolean;
   send: (message: { content: readonly { type: string; text?: string }[] }) => Promise<void>;
   stop: () => Promise<void>;
+  restore: { id: string; text: string } | null;
+  onRestoreApplied: () => void;
 }) {
   const aui = useAui();
   const inputId = useId();
+  const inputRef = useRef<HTMLTextAreaElement>(null);
   const text = useAuiState((state) => state.composer.text);
   const latestText = useRef(text);
   const restored = useRef<string | null>(null);
@@ -219,6 +250,15 @@ function ChatComposer({
   useEffect(() => {
     latestText.current = text;
   }, [text]);
+  useEffect(() => {
+    if (!restore) return;
+    const next = restoredDraftText(restore.text, latestText.current);
+    latestText.current = next;
+    rememberChatDraft(chatId, next);
+    aui.composer.setText(next);
+    inputRef.current?.focus({ preventScroll: true });
+    onRestoreApplied();
+  }, [aui, chatId, onRestoreApplied, restore]);
   useEffect(
     () =>
       onChatDraftAcknowledged(chatId, (sentText) => {
@@ -243,6 +283,7 @@ function ChatComposer({
         Message the {role}
       </label>
       <ComposerPrimitive.Input
+        ref={inputRef}
         id={inputId}
         aria-label={`Message the ${role}`}
         placeholder={`Write a message to the ${role}`}
@@ -297,6 +338,8 @@ export function ChatThread({ read, readOnly = false }: { read: ChatRead; readOnl
   const [cursor, setCursor] = useState<string | null | undefined>();
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
+  const [undoneIds, setUndoneIds] = useState<Set<string>>(() => new Set());
+  const [restore, setRestore] = useState<{ id: string; text: string } | null>(null);
   const chat = read.chat;
   const statusQuery = useQuery({
     queryKey: queryKeys.chatStatus(chat.id),
@@ -346,8 +389,8 @@ export function ChatThread({ read, readOnly = false }: { read: ChatRead; readOnl
     const byId = new Map(older.map((message) => [message.id, message]));
     for (const message of read.messages) byId.set(message.id, message);
     // DKT-424 orders by created_at DESC, id DESC; the transcript is ascending.
-    return [...byId.values()].sort(compareMessages);
-  }, [older, read.messages]);
+    return [...byId.values()].filter((message) => !undoneIds.has(message.id)).sort(compareMessages);
+  }, [older, read.messages, undoneIds]);
   const turnWork = useMemo(() => buildTurnWork(messages, chat.role), [messages, chat.role]);
   const cards = useMemo(() => {
     const byRecord = new Map<string, ChatCard>();
@@ -461,7 +504,10 @@ export function ChatThread({ read, readOnly = false }: { read: ChatRead; readOnl
     chat.scope === 'advisor' ? 'advisor' : chat.role === 'producer' ? 'producer' : 'planner';
   const liveTurn = liveTurnDetails(messages, status?.chat.status === 'running');
   const interruptedRecorded = messages.some(
-    (message) => message.author === 'docket' && /^Interrupted\b/.test(message.body),
+    (message) =>
+      message.turn_id === status?.chat.retry_turn_id &&
+      message.kind === 'line' &&
+      /^Interrupted\b/.test(message.body),
   );
   const workingAgents = status?.runner?.agents ?? [];
   const defaultAgent = status?.default_agent;
@@ -529,7 +575,10 @@ export function ChatThread({ read, readOnly = false }: { read: ChatRead; readOnl
         client.setQueryData<ChatRead>(queryKeys.chat(chat.id), (current) => {
           if (!current || current.chat.version > result.chat.version) return current;
           if (current.messages.some((item) => item.id === result.message.id)) return current;
-          const all = [result.message, ...current.messages].sort((a, b) => compareMessages(b, a));
+          const all = [
+            { ...result.message, turn_state: result.turn.state },
+            ...current.messages,
+          ].sort((a, b) => compareMessages(b, a));
           return {
             ...current,
             chat: result.chat,
@@ -561,6 +610,41 @@ export function ChatThread({ read, readOnly = false }: { read: ChatRead; readOnl
       );
     }
   }, [chat.id, currentVersion, refreshConflict]);
+  const undoQueued = async (message: Message) => {
+    if (pending || closed) return;
+    setPending(true);
+    setError(null);
+    try {
+      await apiClient['chats.deleteMessage']({
+        params: { id: chat.id, messageId: message.id },
+        body: { expected_version: currentVersion, idempotency_key: crypto.randomUUID() },
+      });
+      setUndoneIds((current) => new Set(current).add(message.id));
+      setOlder((current) => current.filter((item) => item.id !== message.id));
+      client.setQueryData<ChatRead>(queryKeys.chat(chat.id), (current) =>
+        current
+          ? { ...current, messages: current.messages.filter((item) => item.id !== message.id) }
+          : current,
+      );
+      setRestore({ id: message.id, text: message.body });
+      void client.invalidateQueries({ queryKey: queryKeys.chatStatus(chat.id) });
+      void client.invalidateQueries({ queryKey: queryKeys.chat(chat.id) });
+    } catch (cause) {
+      const conflict = await refreshConflict(cause);
+      const latest = client
+        .getQueryData<ChatRead>(queryKeys.chat(chat.id))
+        ?.messages.find((item) => item.id === message.id);
+      setError(
+        conflict && latest?.turn_state !== 'queued'
+          ? 'Too late to undo. The agent already has this message.'
+          : conflict
+            ? 'Chat changed. Review the latest message, then undo again.'
+            : 'Could not undo the message. Try again.',
+      );
+    } finally {
+      setPending(false);
+    }
+  };
   const loadEarlier = useCallback(async () => {
     if (!before) return;
     setError(null);
@@ -740,7 +824,7 @@ export function ChatThread({ read, readOnly = false }: { read: ChatRead; readOnl
     setError(null);
     try {
       let version = currentVersion;
-      if (!chat.agent && selectedAgent) {
+      if (status?.chat.status === 'failed' && !chat.agent && selectedAgent) {
         const selected = await apiClient['chats.selectAgent']({
           params: { id: chat.id },
           body: {
@@ -760,6 +844,7 @@ export function ChatThread({ read, readOnly = false }: { read: ChatRead; readOnl
         params: { id: chat.id, turn },
         body: { expected_version: version, idempotency_key: crypto.randomUUID() },
       });
+      logRef.current?.focus({ preventScroll: true });
       await Promise.all([
         client.invalidateQueries({ queryKey: queryKeys.chat(chat.id) }),
         client.invalidateQueries({ queryKey: queryKeys.chatStatus(chat.id) }),
@@ -779,7 +864,18 @@ export function ChatThread({ read, readOnly = false }: { read: ChatRead; readOnl
     <AssistantRuntimeProvider runtime={runtime}>
       <StoredMessageContext.Provider value={messageById}>
         <RecordCardsContext.Provider
-          value={{ ...recordPlacement, messages, chat, target, ...turnWork }}
+          value={{
+            ...recordPlacement,
+            messages,
+            chat,
+            target,
+            ...turnWork,
+            pending,
+            readOnly: closed,
+            retryTurnId: status?.chat.retry_turn_id ?? null,
+            onRetry: () => void retrySignedOut(),
+            onUndoQueued: (message) => void undoQueued(message),
+          }}
         >
           <section
             ref={viewRef}
@@ -858,6 +954,8 @@ export function ChatThread({ read, readOnly = false }: { read: ChatRead; readOnl
                         startedAt={liveTurn.startedAt}
                         latestTool={liveTurn.latestTool}
                         onStop={closed ? undefined : () => void stop()}
+                        onRetry={closed ? undefined : () => void retrySignedOut()}
+                        retryDisabled={pending}
                       />
                     )}
                 </ThreadPrimitive.Viewport>
@@ -921,6 +1019,8 @@ export function ChatThread({ read, readOnly = false }: { read: ChatRead; readOnl
                   pending={pending}
                   send={send}
                   stop={stop}
+                  restore={restore}
+                  onRestoreApplied={() => setRestore(null)}
                 />
               )}
             </ThreadPrimitive.Root>
