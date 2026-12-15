@@ -24,7 +24,7 @@ import { useLocation } from 'react-router';
 import { apiClient } from '../../app/queryClient';
 import { CHAT_FILE_MAX_COUNT } from '@docket/shared';
 import { Button, ErrorState, Skeleton } from '../../components/kit';
-import { queryKeys } from '../../lib/api';
+import { ApiError, queryKeys } from '../../lib/api';
 import { handleMutationError, toastSuccess } from '../../lib/undo';
 import { AgentPicker } from './AgentPicker';
 import { ChatStatus } from './ChatStatus';
@@ -661,7 +661,9 @@ export function ChatThread({ read, readOnly = false }: { read: ChatRead; readOnl
         setError(
           conflict
             ? 'Chat changed. Review the latest messages, then send again.'
-            : 'Could not send the message. Try again.',
+            : cause instanceof ApiError && cause.code === 'validation'
+              ? cause.message
+              : 'Could not send the message. Try again.',
         );
         throw cause;
       } finally {

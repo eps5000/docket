@@ -6,6 +6,7 @@ import { MemoryRouter } from 'react-router';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ChatThread } from './ChatView';
 import { createChatAttachmentAdapter } from './chatAttachmentAdapter';
+import { ApiError } from '../../lib/api';
 
 const api = vi.hoisted(() => ({ upload: vi.fn(), send: vi.fn() }));
 globalThis.ResizeObserver = class {
@@ -234,4 +235,34 @@ it('restores an uploaded file with its size when sending the message fails', asy
   expect(await screen.findByText('Could not send the message. Try again.')).toBeTruthy();
   expect(screen.getByText('5 bytes')).toBeTruthy();
   expect(screen.getByText('This file goes only to Codex.')).toBeTruthy();
+});
+
+it('explains a full queued reply and keeps its text and file ready to retry', async () => {
+  api.upload.mockResolvedValue({
+    attachment: { id: 'ca_wait', name: 'later.txt', mime: 'text/plain', size: 5, kind: 'text' },
+  });
+  api.send.mockRejectedValue(
+    new ApiError('chats.send', 400, {
+      code: 'validation',
+      message:
+        'This queued reply already has 100 MB of files. Wait for it to start, then send again.',
+    }),
+  );
+  show();
+  const input = screen.getByRole('textbox', { name: 'Message the advisor' });
+  fireEvent.change(input, { target: { value: 'Please use this later' } });
+  fireEvent.drop(document.querySelector('.chat-composer')!, {
+    dataTransfer: {
+      files: [new File(['later'], 'later.txt', { type: 'text/plain' })],
+      types: ['Files'],
+    },
+  });
+  expect(await screen.findByText('later.txt')).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+  expect((await screen.findByRole('alert')).textContent).toContain(
+    'Wait for it to start, then send again.',
+  );
+  await waitFor(() => expect((input as HTMLTextAreaElement).value).toBe('Please use this later'));
+  expect(screen.getByText('later.txt')).toBeTruthy();
+  expect(screen.getByText('5 bytes')).toBeTruthy();
 });
