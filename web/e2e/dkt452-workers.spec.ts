@@ -550,35 +550,32 @@ test('a day of workers, each state made by the routes that make it in use', asyn
     });
 
     await test.step('the owner starts a worker past the limit, after a confirm (DKT-738)', async () => {
-      // This PC follows the worker total, and the total is what already runs.
+      // This PC follows the worker total, which the workers already running fill; then a new ticket.
       await machine('This PC', { slots: null });
-      const running = (await read(page)).groups
-        .flatMap((g) => g.rows)
-        .filter((r) => r.role !== 'producer' && !['ended', 'lost'].includes(r.state)).length;
       const { settings: now } = (await (await page.request.get(path)).json()) as Json;
       await owner(page, 'PUT', path, {
         ...now,
         project_key: undefined,
         version: undefined,
-        total_workers: running,
+        total_workers: 1,
+        own_starts: 'over_cap_after_confirm',
         expected_version: now.version,
       });
-      const why = async () => (await read(page)).waiting.find((w) => w.item_id === next)?.reason;
+      const priced = await ticket('Print a price list');
+      await ownerReady(priced);
+      const why = async () => (await read(page)).waiting.find((w) => w.item_id === priced)?.reason;
       await expect.poll(why, { timeout: 30_000 }).toBe('Waiting for a free slot');
       await page.goto('/agents');
-      const start = section(page).getByRole('button', { name: `Start a worker on ${next}` });
+      const start = section(page).getByRole('button', { name: `Start a worker on ${priced}` });
       await start.press('Enter');
-      const dialog = page.getByRole('dialog', { name: `Start ${next} past the limit?` });
+      const dialog = page.getByRole('dialog', { name: `Start ${priced} past the limit?` });
       await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeFocused();
       await expectAxeClean(page, 'DKT-738 start past the limit');
       await dialog.getByRole('button', { name: 'Start anyway' }).click();
-      await expect(page.getByText(`Started a worker on ${next}`)).toBeVisible();
-      const started = async () =>
-        (await read(page)).groups
-          .flatMap((g) => g.rows)
-          .find((r) => r.item_id === next && r.state === 'queued')?.reason;
-      await expect.poll(started).toBe('Started by the owner past the limits');
-      await shows(page, 'started past the limit', [next]);
+      await expect(page.getByText(`Started a worker on ${priced}`)).toBeVisible();
+      // Its stored reason is routine, so the list says where it is queued (the API test reads the reason).
+      await expect.poll(why).toBe('Queued for This PC');
+      await shows(page, 'started past the limit', [priced]);
     });
   } finally {
     await mortal.close().catch(() => {});

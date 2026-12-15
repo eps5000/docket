@@ -489,7 +489,7 @@ export const dispatchesService = {
     const paused = projectPauses(r.db);
     const queued = r.db.sqlite
       .prepare(
-        `SELECT d.* FROM dispatches d
+        `SELECT d.*, i.status = 'progress' AS resume FROM dispatches d
       JOIN projects p ON p.key = d.project_key AND p.deleted_at IS NULL
       LEFT JOIN worker_settings s ON s.project_key = d.project_key
       LEFT JOIN items i ON i.id = d.item_id
@@ -503,7 +503,7 @@ export const dispatchesService = {
               AND r.state IN ('open','needs_input','parked') AND r.id IS NOT d.run_id))
       ORDER BY d.created_at, d.id`,
       )
-      .all(can?.bindsRuns ? 1 : 0) as Dispatch[];
+      .all(can?.bindsRuns ? 1 : 0) as (Dispatch & { resume: number | null })[];
     const rows = queued.filter((row) => !paused.has(row.project_key));
     const ready = readyStates(
       r.db,
@@ -518,7 +518,7 @@ export const dispatchesService = {
       // DKT-738: the owner's Start of a run the stop parked carries its run; its ticket is In progress.
       if (
         candidate.role === 'implementer' &&
-        !candidate.run_id &&
+        !candidate.resume &&
         !ready.get(candidate.item_id)?.startable
       )
         return false;
@@ -607,13 +607,14 @@ export const dispatchesService = {
       const item = w.db.sqlite
         .prepare('SELECT status,archived_at FROM items WHERE id=?')
         .get(before.item_id) as { status: string; archived_at: string | null } | undefined;
-      const eligible = before.run_id
-        ? item?.status === 'progress' && !item.archived_at
-        : item?.status === 'ready' &&
-          !item.archived_at &&
-          readyStates(w.db, new BlockIndex(w.db), [before.item_id], { ignorePause: true }).get(
-            before.item_id,
-          )?.startable;
+      const eligible =
+        !item?.archived_at &&
+        (item?.status === 'ready'
+          ? readyStates(w.db, new BlockIndex(w.db), [before.item_id], { ignorePause: true }).get(
+              before.item_id,
+            )?.startable
+          : // DKT-738: the owner's Start of a run the stop parked carries the run of an In-progress ticket.
+            !!before.run_id && item?.status === 'progress');
       if (!eligible) throw new ToolError('conflict', 'This ticket is no longer ready to start.');
     }
     const held = w.db.sqlite
