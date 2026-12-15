@@ -696,6 +696,7 @@ export type ActorKind = (typeof ACTOR_KINDS)[number];
 
 export const EVENT_TYPES = [
   'chat.updated',
+  'chat.mention_catalog',
   'worker.updated',
   // Items
   'item.created',
@@ -874,6 +875,7 @@ export type EventType = (typeof EVENT_TYPES)[number];
  * background sync costs no agent a turn (decision 49). Asking for the type by name still works.
  */
 export const QUIET_EVENT_TYPES: readonly string[] = [
+  'chat.mention_catalog',
   'sync.ingested',
   // DKT-100: updating Docket concerns the owner, never an agent's turn.
   'update.requested',

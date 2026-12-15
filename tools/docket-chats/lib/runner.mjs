@@ -6,6 +6,7 @@ import { allowsPermission, readOnlyMode } from './permissions.mjs';
 import { createBridge, bridgeServerForAgent } from './bridge.mjs';
 import { earliestReset, nextAgent, usageLimit } from './fallback.mjs';
 import { validateAgentCommand } from './config.mjs';
+import { publishMentionFiles } from './mention-files.mjs';
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -54,8 +55,12 @@ function ownerPrompt(messages) {
   for (const message of messages.slice().reverse()) {
     if (remaining === 0) break;
     if (typeof message?.body !== 'string') continue;
+    const source =
+      Array.isArray(message.mentions) && message.mentions.length
+        ? `${message.body}\n\nMentioned references (identifiers only): ${JSON.stringify(message.mentions)}`
+        : message.body;
     let body = '';
-    for (const char of message.body) {
+    for (const char of source) {
       const size = Buffer.byteLength(char, 'utf8');
       if (size > remaining) break;
       body += char;
@@ -65,7 +70,7 @@ function ownerPrompt(messages) {
   }
   const omitted =
     messages.length > kept.length ||
-    kept.some((body, index) => body !== messages[messages.length - 1 - index]?.body);
+    kept.some((body, index) => !body.startsWith(messages[messages.length - 1 - index]?.body ?? ''));
   return `${omitted ? '[Earlier owner message text truncated to 64 KiB]\n' : ''}${kept.reverse().join('\n\n')}`;
 }
 
@@ -456,6 +461,14 @@ export function createRunner(options) {
           );
         if (abandoned) throw new DocketError('lease_lost');
         const cwd = typeof folder === 'string' ? folder : folder.cwd;
+        if (typeof docket.mentionFiles === 'function') {
+          try {
+            await publishMentionFiles(docket, turn.id, cwd, options.mentionGit);
+          } catch {
+            // A file catalog is optional to running a chat. The UI keeps Files absent until it arrives.
+            log('mention_files_unavailable');
+          }
+        }
         if (folder.noticeKind === 'moved')
           enqueue({
             kind: 'line',

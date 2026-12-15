@@ -30,7 +30,7 @@ vi.mock('../../app/queryClient', () => ({
 const chat = {
   id: 'ch_e_TST-1',
   project_key: 'TST',
-  scope: 'epic',
+  scope: 'epic' as const,
   item_id: 'TST-1',
   role: 'planner',
   agent: 'codex',
@@ -75,8 +75,8 @@ it('opens the grouped mention list with @, filters, and chooses by keyboard', as
   const input = screen.getByRole('textbox', { name: 'Message the planner' });
   fireEvent.change(input, { target: { value: '@' } });
   const list = await screen.findByRole('listbox', { name: 'Files, tickets and documents' });
-  expect(list.querySelectorAll('[role="group"]')).toHaveLength(3);
-  expect(input.getAttribute('aria-activedescendant')).toBeTruthy();
+  await waitFor(() => expect(list.querySelectorAll('[role="group"]')).toHaveLength(3));
+  await waitFor(() => expect(input.getAttribute('aria-activedescendant')).toBeTruthy());
   fireEvent.keyDown(input, { key: 'ArrowDown' });
   fireEvent.keyDown(input, { key: 'Enter' });
   expect((input as HTMLTextAreaElement).value).toContain('TST-2');
@@ -87,11 +87,27 @@ it('the Mention button opens the list and a chosen reference is sent without con
   show();
   fireEvent.click(screen.getByRole('button', { name: 'Mention' }));
   await screen.findByRole('listbox', { name: 'Files, tickets and documents' });
-  fireEvent.click(screen.getByRole('option', { name: /TST-2/ }));
+  fireEvent.click(await screen.findByRole('option', { name: /TST-2/ }));
   fireEvent.click(screen.getByRole('button', { name: 'Send' }));
   await waitFor(() => expect(api.send).toHaveBeenCalled());
   expect(api.send.mock.calls[0]?.[0]?.body.mentions).toEqual([{ kind: 'ticket', id: 'TST-2' }]);
   expect(JSON.stringify(api.send.mock.calls[0]?.[0])).not.toContain('A ticket');
+});
+
+it('filters, reports no match, closes with Escape and chooses with Tab', async () => {
+  show();
+  const input = screen.getByRole('textbox', { name: 'Message the planner' });
+  fireEvent.change(input, { target: { value: '@TST-2' } });
+  await screen.findByRole('option', { name: /TST-2/ });
+  expect(screen.queryByRole('group', { name: 'Files' })).toBeNull();
+  fireEvent.change(input, { target: { value: '@nonesuch' } });
+  expect(await screen.findByText(/Nothing matches/)).toBeTruthy();
+  fireEvent.keyDown(input, { key: 'Escape' });
+  await waitFor(() => expect(screen.queryByRole('listbox')).toBeNull());
+  fireEvent.change(input, { target: { value: '@' } });
+  await screen.findByRole('option', { name: /UI_SPEC.md/ });
+  fireEvent.keyDown(input, { key: 'Tab' });
+  expect((input as HTMLTextAreaElement).value).toContain('@docs/UI_SPEC.md');
 });
 
 it('explains the missing code folder while keeping Tickets and Documents available', async () => {
@@ -107,5 +123,5 @@ it('explains the missing code folder while keeping Tickets and Documents availab
   });
   await screen.findByRole('listbox');
   expect(screen.queryByRole('group', { name: 'Files' })).toBeNull();
-  expect(screen.getByText(/code folder/i)).toBeTruthy();
+  expect(await screen.findByText(/code folder/i)).toBeTruthy();
 });

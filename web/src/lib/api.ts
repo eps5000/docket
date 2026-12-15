@@ -535,6 +535,7 @@ const DECISIONS = [
  */
 export const INVALIDATION: Record<EventType, readonly QueryFamily[]> = {
   'chat.updated': ['chat'],
+  'chat.mention_catalog': [],
   'worker.updated': ['workers', 'item'],
   'item.created': [...ITEM_VIEWS, 'bootstrap', 'settings'],
   'item.updated': [...ITEM_VIEWS, 'review'],
