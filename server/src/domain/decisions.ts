@@ -172,23 +172,33 @@ const GIVEN = `AND ${seenByAgents('d')}`;
 const supersededBy = (alias: string, seen: boolean) =>
   `EXISTS (SELECT 1 FROM decision_records n WHERE n.supersedes_id = ${alias}.id
   AND ${seen ? '' : 'NOT '}${seenByAgents('n')})`;
+/** In force for agents: the answers they were given decide it (DKT-653, DKT-668). */
+const inForceForAgents = (alias: string) => `(CASE WHEN ${decidedByAnswers(alias)}
+  THEN ${ruleSuccessor(alias, true)} IS NULL
+  ELSE (${alias}.status = 'active' OR (${alias}.status = 'superseded'
+    AND ${supersededBy(alias, false)} AND NOT ${supersededBy(alias, true)})) END)`;
 /**
- * In force for the reader: active, and for an agent as the answers it was given leave
- * it. A decision a rule question names follows the last answer given (DKT-668);
- * any other superseded one is held over until its successor is given (DKT-653).
+ * DKT-668: the agent view, a decision's status as agents see it. Every agent read and
+ * write goes through it (`inForce`, `decisionById(…, true)` and `agentView`): a
+ * decision a rule names follows the last answer agents were given, and any other one
+ * an answer superseded is held over until that answer is given (DKT-653).
+ * `alias` names `decision_records`.
  */
+export const agentStatus = (alias: string) => `(CASE WHEN ${inForceForAgents(alias)} THEN 'active'
+  WHEN ${alias}.status = 'active' THEN 'superseded' ELSE ${alias}.status END)`;
+/** In force for the reader: active, as the owner reads it or as agents see it. */
 export const inForce = (alias: string, forAgent: boolean) =>
-  forAgent
-    ? `(CASE WHEN ${decidedByAnswers(alias)} THEN ${ruleSuccessor(alias, true)} IS NULL
-      ELSE (${alias}.status = 'active' OR (${alias}.status = 'superseded'
-        AND ${supersededBy(alias, false)} AND NOT ${supersededBy(alias, true)})) END)`
-    : `${alias}.status = 'active'`;
-/** What an agent reads: its status as the answers it was given leave it, and only a successor it may see. */
+  forAgent ? `${agentStatus(alias)} = 'active'` : `${alias}.status = 'active'`;
+/** What an agent reads: the agent view, and only a successor it may see. */
 const AGENT_SELECT = `SELECT d.*, CASE WHEN ${decidedByAnswers('d')} THEN ${ruleSuccessor('d', true)}
   ELSE ${explicitSuccessor('d', true)} END AS superseded_by_id,
-  CASE WHEN ${inForce('d', true)} THEN 'active' WHEN d.status = 'active' THEN 'superseded'
-  ELSE d.status END AS agent_status FROM decision_records d`;
+  ${agentStatus('d')} AS agent_status FROM decision_records d`;
 const selectFor = (forAgent: boolean | undefined) => (forAgent ? AGENT_SELECT : SELECT);
+
+/** DKT-668: the agent view of one decision (`agentStatus`); undefined when there is none. */
+export function agentView(db: Db, id: string): DecisionRecord | undefined {
+  return decisionById(db, id, true);
+}
 
 const missing = (id: string) =>
   new ToolError('not_found', `No decision ${id}. Check it with list_decisions include_inactive.`);
@@ -567,13 +577,14 @@ function answerRecorded(
   // Only an answer that was given: before that, its decision would hand it over.
   // DKT-653: one in force for agents (also held over while its replacement isn't
   // given), or one a given answer superseded, which comes back as superseded.
-  const where = `d.status IN ('active', 'superseded') AND (d.project_key = ? OR d.all_projects = 1) ${GIVEN}`;
+  const where = `${agentStatus('d')} IN ('active', 'superseded') AND (d.project_key = ? OR d.all_projects = 1) ${GIVEN}`;
   const asked = /\bq_[A-Za-z0-9]+/.exec(input.relayed_from ?? '')?.[0];
   const row = (
     asked
       ? db.sqlite
           .prepare(
-            `SELECT d.id FROM questions q JOIN decision_records d ON d.id = q.decision_id
+            // DKT-668: the last decision agents were given for it, also while a change waits.
+            `SELECT d.id FROM questions q JOIN decision_records d ON d.id = ${givenDecision('q')}
              WHERE q.id = ? AND ${where}`,
           )
           .get(asked, input.project)
@@ -617,17 +628,26 @@ export function createDecisionsService(deps: ServiceDeps): DecisionsService {
   }
 
   function mustBeActive(db: Db, row: DecisionDbRow, verb: string, actor?: Actor): void {
-    // DKT-653: held over for an agent, so it can't name the answer's decision.
-    if (actor?.kind === 'agent' && row.status === 'superseded') {
-      const seen = decisionById(db, row.id, true)!;
-      if (seen.status === 'active')
+    const effective = decisionById(db, row.id)!;
+    if (actor?.kind === 'agent') {
+      const seen = agentView(db, row.id)!;
+      // DKT-653, DKT-668: an answer agents don't have yet changes it: say only that it exists.
+      if (seen.status !== effective.status)
         throw new ToolError(
           'conflict',
-          `${row.id} can't be ${verb} now: the owner answered a question that replaces it, and Docket gives that answer to its own agent first. Follow ${row.id} until then, and check list_decisions again later.`,
+          seen.status === 'active'
+            ? `${row.id} can't be ${verb} now: the owner answered a question that replaces it, and Docket gives that answer to its own agent first. Follow ${row.id} until then, and check list_decisions again later.`
+            : `${row.id} can't be ${verb} now: the owner answered a question about it, and Docket gives that answer to its own agent first. Until then ${row.id} is ${seen.status}, as list_decisions shows it.`,
           { current: seen },
         );
+      if (seen.status !== 'active')
+        throw new ToolError(
+          'conflict',
+          `${row.id} is already ${seen.status}; only an active decision can be ${verb}. List the active ones with list_decisions.`,
+          { current: seen },
+        );
+      return;
     }
-    const effective = decisionById(db, row.id)!;
     if (effective.status !== 'active') {
       throw new ToolError(
         'conflict',
@@ -899,7 +919,8 @@ export function createDecisionsService(deps: ServiceDeps): DecisionsService {
           decision_id: 'project pause cannot have a building ticket',
         });
       }
-      if (row.status !== 'active') mustBeActive(w.db, row, 'linked to a building ticket', w.actor);
+      if (row.status !== 'active' || w.actor.kind === 'agent')
+        mustBeActive(w.db, row, 'linked to a building ticket', w.actor);
       const ticketId = input.building_ticket_id;
       const ticket = ticketId ? itemCore(w.db, ticketId) : null;
       if (

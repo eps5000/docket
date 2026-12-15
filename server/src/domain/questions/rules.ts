@@ -17,7 +17,7 @@ import {
 import { type In, type Out, type ReadContext, type ServiceDeps } from '../contracts.js';
 import { callerName, requireItem, type ItemRow } from '../model.js';
 import { applicableGrants } from '../owner-grants.js';
-import { inForce, seenByAgents } from '../decisions.js';
+import { agentStatus, seenByAgents } from '../decisions.js';
 import { settledQuestion } from '../settled-question.js';
 import type { InverseOp, WriteContext } from '../write.js';
 import { quote, saved } from './answers.js';
@@ -142,16 +142,15 @@ function replacedRule(r: ReadContext, item: ItemRow, ask: Ask): string | null {
   const agent = r.actor.kind === 'agent';
   const decision = r.db.sqlite
     .prepare(
-      `SELECT d.project_key, d.status, d.pauses_project, ${inForce('d', true)} AS agents_in_force
+      `SELECT d.project_key, d.status, d.pauses_project, ${agentStatus('d')} AS agent_status
        FROM decision_records d WHERE d.id = ? AND (? OR ${seenByAgents('d')})`,
     )
     .get(id, agent ? 0 : 1) as
-    | { project_key: string; status: string; pauses_project: number; agents_in_force: number }
+    | { project_key: string; status: string; pauses_project: number; agent_status: string }
     | undefined;
   const everywhere = ask.reach === 'all';
-  // DKT-653: a decision an answer superseded stays in force for agents until it is given;
-  // DKT-668: one a rule names is as the answers agents were given leave it.
-  const active = decision?.status === 'active' || (agent && decision?.agents_in_force === 1);
+  // DKT-653, DKT-668: an agent names what is in force as agents see it (`agentStatus`).
+  const active = (agent ? decision?.agent_status : decision?.status) === 'active';
   // DKT-653: an answer never replaces a pause; the owner lifts it (decision 53).
   if (active && decision!.pauses_project === 1)
     return refuse(
