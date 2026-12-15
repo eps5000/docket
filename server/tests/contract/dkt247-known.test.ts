@@ -45,9 +45,12 @@ describe('DKT-247 state tokens and known reads', () => {
     const epic = await create('Token parent');
     const child = await create('Token child', epic);
     const before = stateToken(h.server.runtime.db, epic);
-    expect(before).toMatch(new RegExp(`^ws1\\.22\\.${epic}\\.\\d+$`));
+    // DKT-571: then the print of the decisions its reader sees.
+    expect(before).toMatch(new RegExp(`^ws1\\.22\\.${epic}\\.\\d+\\.d[0-9a-f]{8}$`));
     const seq = event(child);
-    expect(stateToken(h.server.runtime.db, epic)).toBe(`ws1.22.${epic}.${seq}`);
+    expect(stateToken(h.server.runtime.db, epic)).toMatch(
+      new RegExp(`^ws1\\.22\\.${epic}\\.${seq}\\.d[0-9a-f]{8}$`),
+    );
     const details = h.server.runtime.db.sqlite
       .prepare(`EXPLAIN QUERY PLAN ${STATE_SEQS_SQL}`)
       .all(JSON.stringify([epic])) as { detail: string }[];
@@ -171,9 +174,11 @@ describe('DKT-247 state tokens and known reads', () => {
   it('returns the full bundle after another kind of change', async () => {
     const epic = await create('Other change parent');
     const known = stateToken(h.server.runtime.db, epic);
-    event(epic, 'note.added');
+    // DKT-571: a note is a part of its own; an edit to the item is read in full.
+    event(epic, 'item.updated');
     const reply = expectOk(await h.call('get_context', { id: epic, known }));
     expect(reply.structured.context).toBeDefined();
+    expect(reply.structured.workflow_state).toBeUndefined();
     expect(reply.structured.unchanged).not.toBe(true);
     expect(reply.structured.token).not.toBe(known);
   });
@@ -193,7 +198,7 @@ describe('DKT-247 state tokens and known reads', () => {
   it('rejects a pruned token and does not mutate the database on a known read', async () => {
     const epic = await create('Pruned parent');
     const known = stateToken(h.server.runtime.db, epic);
-    const seq = Number(known.slice(known.lastIndexOf('.') + 1));
+    const seq = Number(/\.(\d+)\.d[0-9a-f]{8}$/.exec(known)![1]);
     const sql = h.server.runtime.db.sqlite;
     const now = h.server.runtime.clock().toISOString();
     sql

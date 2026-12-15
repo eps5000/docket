@@ -1,5 +1,6 @@
 import type { Db } from '../../db/client.js';
 import { requireItem } from '../model.js';
+import { decisionPrint } from '../decisions.js';
 import { definitionFor } from './definition-for.js';
 
 /** A terminal transition must remain visible after its child leaves the open set. */
@@ -35,10 +36,32 @@ export function tokenFor(itemId: string, version: number, seq: number): string {
   return `ws1.${version}.${itemId}.${seq}`;
 }
 
-export function stateToken(db: Db, itemId: string): string {
+/**
+ * DKT-571: a read's token also carries `.d<print>` of the decisions its reader sees
+ * (`decisionPrint`), since they can change with no event on the item. A token
+ * without it (`workflow_state.token`) is still accepted, and its decisions count
+ * as changed.
+ */
+const PRINTED = /^(.*)\.d([0-9a-f]{8})$/;
+
+export function withPrint(token: string, print: string): string {
+  return `${PRINTED.exec(token)?.[1] ?? token}.d${print}`;
+}
+
+/** The token without its print, and the print, or null when it has none. */
+export function splitPrint(token: string): { bare: string; print: string | null } {
+  const match = PRINTED.exec(token);
+  return match ? { bare: match[1]!, print: match[2]! } : { bare: token, print: null };
+}
+
+/** The token a read gives an agent now. */
+export function stateToken(db: Db, itemId: string, forAgent = true): string {
   const item = requireItem(db, itemId);
   const definition = definitionFor(db, item.project_key);
-  return tokenFor(itemId, definition.version, stateSeqs(db, [itemId]).get(itemId) ?? 0);
+  return withPrint(
+    tokenFor(itemId, definition.version, stateSeqs(db, [itemId]).get(itemId) ?? 0),
+    decisionPrint(db, itemId, forAgent),
+  );
 }
 
 export type TokenRejection = 'malformed' | 'foreign' | 'old_definition' | 'pruned' | 'future';

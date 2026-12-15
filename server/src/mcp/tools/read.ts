@@ -13,6 +13,37 @@ import type { ToolContext, ToolHandlers } from '../register.js';
 
 const DOCUMENT_CHUNK_BYTES = 8192;
 
+/**
+ * DKT-571: one token per reply. The state's token is the reply's, which also carries
+ * the print of the decisions its reader sees.
+ */
+function stamp<T extends object>(o: T, token: string): T {
+  const state = (o as { workflow_state?: { token: string } | null }).workflow_state;
+  return state ? { ...o, workflow_state: { ...state, token } } : o;
+}
+
+/** A context's decisions, grants and their cut markers, from a later read of it. */
+function decisionsFrom<
+  T extends {
+    decisions: unknown;
+    grants?: unknown;
+    grant_rejections?: unknown;
+    truncated_sections: string[];
+  },
+>(context: T, after: T): T {
+  const ofDecisions = (marker: string) => /decision|typed grant/.test(marker);
+  return {
+    ...context,
+    decisions: after.decisions,
+    grants: after.grants,
+    grant_rejections: after.grant_rejections,
+    truncated_sections: [
+      ...context.truncated_sections.filter((m) => !ofDecisions(m)),
+      ...after.truncated_sections.filter(ofDecisions),
+    ],
+  };
+}
+
 /** Read a UTF-8 chunk without splitting a character at the byte boundary. */
 function planningDocumentText(ctx: ToolContext, itemId: string, name: string, offset: number) {
   const row = ctx.read.db.sqlite
@@ -100,52 +131,131 @@ export const readHandlers: Pick<
   list_projects: (_args, ctx) => ctx.services.search.listProjects(ctx.read),
   search_items: (args, ctx) => ctx.services.search.searchItems(ctx.read, args),
   get_item: (args, ctx) => {
-    const inspected = ctx.services.known.inspectItem(ctx.read, args.id, args.known);
-    // A ready answer, or a note in a view that shows it, is never hidden behind `known`.
-    const pendingDelivery =
-      args.known !== undefined &&
-      ((args.view !== 'summary' &&
-        ctx.read.db.sqlite
-          .prepare(
-            'SELECT 1 FROM owner_notes WHERE item_id = ? AND read_by_agent_at IS NULL LIMIT 1',
-          )
-          .get(args.id) !== undefined) ||
-        ctx.services.questions.ready(ctx.read, {
-          item_id: args.id,
-          coordinator_dispatch_id: args.coordinator_dispatch_id,
-        }) > 0);
-    const known =
-      (args.document_name || pendingDelivery) && inspected.kind !== 'full'
-        ? { kind: 'full' as const, token: inspected.token }
-        : inspected;
-    if (known.kind === 'unchanged') return { unchanged: true as const, token: known.token };
-    if (known.kind === 'delta' && !args.document_name)
-      return ctx.services.known.delta(ctx.read, args.id, known);
+    const known = ctx.services.known;
+    /**
+     * The item's decisions as agents see them once this reply's answers are given: giving
+     * one can change them with no event (DKT-653, DKT-668), and its token says so (DKT-571).
+     */
+    const decisionsAfter = <T extends object>(item: T): T => ({
+      ...item,
+      decisions: ctx.services.items.get(ctx.read, {
+        id: args.id,
+        view: 'standard',
+        fields: ['decisions'],
+      }).item.decisions,
+    });
+    const ungiven = known.ungiven(ctx.read, args.id);
+    const inspected = known.inspectItem(ctx.read, args.id, args.known);
+    const summary = args.view === 'summary';
+    // DKT-571: a ready answer, or a note in a view that shows it, is a change even without
+    // an event since the token: it comes in the changes-only reply, never hidden behind it.
+    const pending =
+      args.known === undefined
+        ? []
+        : [
+            ...(ctx.services.questions.ready(ctx.read, {
+              item_id: args.id,
+              coordinator_dispatch_id: args.coordinator_dispatch_id,
+            }) > 0
+              ? (['answers'] as const)
+              : []),
+            ...(!summary &&
+            ctx.read.db.sqlite
+              .prepare(
+                'SELECT 1 FROM owner_notes WHERE item_id = ? AND read_by_agent_at IS NULL LIMIT 1',
+              )
+              .get(args.id) !== undefined
+              ? (['notes'] as const)
+              : []),
+          ];
+    let state = known.withParts(inspected, pending);
+    // A document, or a summary of more than a status change, is read in full.
+    if (
+      state.kind !== 'full' &&
+      (args.document_name ||
+        (summary && state.kind === 'delta' && state.parts.some((part) => part !== 'status')))
+    )
+      state = { kind: 'full', token: state.token };
+    if (state.kind === 'unchanged') return { unchanged: true as const, token: state.token };
+    if (state.kind === 'delta') {
+      const changes = stamp(known.delta(ctx.read, args.id, state), state.token);
+      const fields = known.itemPartFields(state.parts, args.fields);
+      if (!fields) return changes;
+      const { item, delivery } = ctx.services.items.get(ctx.read, {
+        ...args,
+        view: args.view === 'full' ? 'full' : 'standard',
+        fields: fields as NonNullable<typeof args.fields>,
+      });
+      // Given once (BUILD_SPEC §5.7): the answers and notes this reply shows.
+      if (delivery) ctx.services.messages.markDelivered(ctx.read, delivery);
+      const after = known.settle(ctx.read, args.id, state.token, args.known, ungiven);
+      const show =
+        after.moved &&
+        ('decisions' in item ||
+          (after.decisions && (!args.fields || args.fields.includes('decisions'))));
+      return {
+        ...stamp(changes, after.token),
+        token: after.token,
+        item: show ? decisionsAfter(item) : item,
+      };
+    }
     const { item, delivery } = ctx.services.items.get(ctx.read, args);
     const document_text = args.document_name
       ? planningDocumentText(ctx, item.id, args.document_name, args.document_offset ?? 0)
       : undefined;
     // Owner notes and answers are returned once, then marked read (BUILD_SPEC §5.7).
     if (delivery) ctx.services.messages.markDelivered(ctx.read, delivery);
+    const after = known.settle(ctx.read, args.id, state.token, args.known, ungiven);
     return {
-      item,
+      item: stamp(after.moved && 'decisions' in item ? decisionsAfter(item) : item, after.token),
       ...(document_text ? { document_text } : {}),
-      token: known.token,
-      ...(known.kind === 'full' && known.rejected ? { known_rejected: known.rejected } : {}),
+      token: after.token,
+      ...(state.rejected ? { known_rejected: state.rejected } : {}),
     };
   },
   get_context: (args, ctx) => {
-    const inspected = ctx.services.known.inspectItem(ctx.read, args.id, args.known);
-    const known =
-      inspected.kind !== 'full' && ctx.services.questions.ready(ctx.read, { item_id: args.id }) > 0
-        ? { kind: 'full' as const, token: inspected.token }
-        : inspected;
-    if (known.kind === 'unchanged') return { unchanged: true as const, token: known.token };
-    if (known.kind === 'delta') return ctx.services.known.delta(ctx.read, args.id, known);
+    const known = ctx.services.known;
+    const ungiven = known.ungiven(ctx.read, args.id);
+    /**
+     * The context, with its decisions read again when the answers it gave changed them
+     * (DKT-653, DKT-668), and its token as it is after them (DKT-571).
+     */
+    const readContext = (token: string) => {
+      const bundle = ctx.services.context.getContext(ctx.read, args);
+      const after = known.settle(ctx.read, args.id, token, args.known, ungiven);
+      return {
+        after,
+        bundle: after.moved
+          ? decisionsFrom(bundle, ctx.services.context.getContext(ctx.read, args, { give: false }))
+          : bundle,
+      };
+    };
+    const inspected = known.inspectItem(ctx.read, args.id, args.known);
+    // DKT-571: a ready answer is a change even without an event since the token.
+    const state = known.withParts(
+      inspected,
+      args.known !== undefined && ctx.services.questions.ready(ctx.read, { item_id: args.id }) > 0
+        ? ['answers']
+        : [],
+    );
+    if (state.kind === 'unchanged') return { unchanged: true as const, token: state.token };
+    if (state.kind === 'delta') {
+      const changes = stamp(known.delta(ctx.read, args.id, state), state.token);
+      if (state.parts.every((part) => part === 'status')) return changes;
+      // The full context, cut by the same budget and given the same answers, shown in part.
+      const context = readContext(state.token);
+      const parts = context.after.decisions ? known.withParts(state, ['decisions']) : state;
+      return {
+        ...stamp(changes, context.after.token),
+        token: context.after.token,
+        context: known.contextParts(context.bundle, parts.kind === 'delta' ? parts.parts : []),
+      };
+    }
+    const context = readContext(state.token);
     return {
-      context: ctx.services.context.getContext(ctx.read, args),
-      token: known.token,
-      ...(known.rejected ? { known_rejected: known.rejected } : {}),
+      context: stamp(context.bundle, context.after.token),
+      token: context.after.token,
+      ...(state.rejected ? { known_rejected: state.rejected } : {}),
     };
   },
   dependency_subgraph: (args, ctx) => ctx.services.subgraph.dependencySubgraph(ctx.read, args),
