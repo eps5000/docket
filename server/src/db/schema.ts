@@ -1822,6 +1822,8 @@ export const shared_parts = sqliteTable(
       .references(() => projects.key, { onDelete: 'cascade' }),
     key: text('key').notNull(),
     kind: text('kind', { enum: SHARED_PART_KINDS }).notNull(),
+    /** A retired exact-file alias points to the active registry key. */
+    canonical_key: text('canonical_key'),
     paths: text('paths', { mode: 'json' })
       .notNull()
       .default(sql`'[]'`),

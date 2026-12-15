@@ -422,7 +422,6 @@ describe('DKT-309 global sequence and review files', () => {
       { key: `file:${ci}`, paths: [ci] },
       { key: 'file:dkt292-s2-16', paths: [compact, snapshot, 'very/long/unrelated/path.ts'] },
       { key: 'file:dkt-owner-grants-contract-compat', paths: [snapshot] },
-      { key: 'file:dkt-smoke-ci', paths: [ci] },
     ];
     const registry = await item('Registry for handoff');
     await declare(

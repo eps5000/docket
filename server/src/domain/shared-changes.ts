@@ -161,6 +161,7 @@ interface PartRow {
   id: string;
   project_key: string;
   key: string;
+  canonical_key: string | null;
   kind: SharedPartKind;
   paths: string;
   single_writer: number;
@@ -211,9 +212,42 @@ function requireProject(db: Db, key: string): void {
 }
 
 function partByKey(db: Db, project: string, key: string): PartRow | undefined {
-  return db.sqlite
+  const row = db.sqlite
     .prepare('SELECT * FROM shared_parts WHERE project_key = ? AND key = ?')
     .get(project, key) as PartRow | undefined;
+  return row?.canonical_key ? partByKey(db, project, row.canonical_key) : row;
+}
+
+/** A single literal file path; broad parts have their own registry identity. */
+function literalFilePath(key: string, paths: readonly string[]): string | null {
+  if (!key.startsWith('file:')) return null;
+  const path = (paths.length ? paths : [key.slice(5)])[0];
+  if (paths.length > 1 || !path || /[?*]/.test(path)) return null;
+  return path;
+}
+
+function existingFileAlias(
+  db: Db,
+  project: string,
+  key: string,
+  paths: readonly string[],
+): string | null {
+  const path = literalFilePath(key, paths);
+  if (!path) return null;
+  const rows = db.sqlite
+    .prepare(
+      "SELECT key, paths FROM shared_parts WHERE project_key = ? AND kind = 'file' AND archived_at IS NULL",
+    )
+    .all(project) as { key: string; paths: string }[];
+  const parsed = rows.map((row) => {
+    const registered = JSON.parse(row.paths) as string[];
+    return { key: row.key, paths: registered.length ? registered : [row.key.slice(5)] };
+  });
+  if (parsed.some((row) => row.paths.some((p) => p.startsWith(`${path}/`)))) return null;
+  return (
+    parsed.find((row) => row.key !== key && literalFilePath(row.key, row.paths) === path)?.key ??
+    null
+  );
 }
 
 const kindOf = (key: string) => key.slice(0, key.indexOf(':')) as SharedPartKind;
@@ -558,6 +592,12 @@ function insertPart(
   createdBy: string,
 ): { id: string; inverse: InverseOp } {
   assertAppendOnlyKind(part.key, part.append_only);
+  const alias = existingFileAlias(w.db, project, part.key, part.paths ?? []);
+  if (alias)
+    throw new ToolError(
+      'validation',
+      `${part.key} maps to the same file as ${alias}. Use ${alias} instead.`,
+    );
   if (isGlobalTarget(part.key)) {
     const others = w.db.sqlite
       .prepare(
@@ -640,7 +680,15 @@ function declare(
     });
   }
 
-  const changes = input.changes ?? [];
+  // An old client may still name a retired alias. Store the active key instead.
+  const changes = [
+    ...new Map(
+      (input.changes ?? []).map((change) => {
+        const canonical = partByKey(db, project, change.part)?.key ?? change.part;
+        return [canonical, { ...change, part: canonical }] as const;
+      }),
+    ).values(),
+  ];
   const missing: string[] = [];
   const archived: string[] = [];
   // Decision 39: `model:Token.expiresAt` is member `expiresAt` of the registered `model:Token`.
@@ -2283,10 +2331,32 @@ function contextShared(r: ReadContext, id: string): ContextShared {
   const decl = declarationOf(db, item.id);
   const overlapping: ContextShared['overlapping'] = [];
   const mine = new Set(declaredKeys(db, item.id));
+  const registered = db.sqlite
+    .prepare('SELECT project_key, key, kind, paths FROM shared_parts WHERE archived_at IS NULL')
+    .all() as PartRow[];
+  const seenOverlap = new Set<string>();
   for (const key of mine) {
-    for (const o of inFlightFor(db, item.project_key, key, item.id)) {
-      // Decision 39: name the member the other item declared.
-      overlapping.push({ ...o, part: o.member ? `${key}.${o.member}` : key });
+    const own = partByKey(db, item.project_key, key);
+    if (!own) continue;
+    for (const peer of registered) {
+      if (
+        !targetsOverlap(
+          { key: own.key, kind: own.kind, paths: parseList(own.paths), project: own.project_key },
+          {
+            key: peer.key,
+            kind: peer.kind,
+            paths: parseList(peer.paths),
+            project: peer.project_key,
+          },
+        )
+      )
+        continue;
+      for (const o of inFlightFor(db, peer.project_key, peer.key, item.id)) {
+        const part = o.member ? `${peer.key}.${o.member}` : peer.key;
+        if (seenOverlap.has(`${o.id}:${part}`)) continue;
+        seenOverlap.add(`${o.id}:${part}`);
+        overlapping.push({ ...o, part });
+      }
     }
   }
   const others = (
@@ -2521,10 +2591,21 @@ export function createSharedChangesService(deps: ServiceDeps): SharedChangesServ
         input.expected_version,
       ) as unknown as PartRow;
       requireProject(w.db, before.project_key);
+      if (before.canonical_key)
+        throw new ToolError(
+          'validation',
+          `${before.key} is an old file alias. Edit ${before.canonical_key} instead.`,
+        );
       assertAppendOnlyKind(before.key, input.append_only);
       const set: Record<string, unknown> = {};
       const changed: string[] = [];
       if (input.paths !== undefined) {
+        const alias = existingFileAlias(w.db, before.project_key, before.key, input.paths);
+        if (alias)
+          throw new ToolError(
+            'validation',
+            `${before.key} maps to the same file as ${alias}. Use ${alias} instead.`,
+          );
         set.paths = input.paths;
         changed.push('paths');
       }

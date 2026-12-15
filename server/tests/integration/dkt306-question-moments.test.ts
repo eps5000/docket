@@ -558,7 +558,8 @@ it('one function withdraws a question', () => {
   expect(writers).toEqual(['domain/questions/withdraw.ts']);
 });
 
-it('an answer the server can not store yet is refused, not stored without it', () => {
+// DKT-653: *Only this epic* is the one reach the owner can change, and only on a rule.
+it('a smaller reach on a question that sets no rule is refused, not stored without it', () => {
   start();
   const id = asked('Which unit?');
   const row = () => d.row('SELECT * FROM questions WHERE id = ?', id);
@@ -572,9 +573,9 @@ it('an answer the server can not store yet is refused, not stored without it', (
         option: 'Per serving',
         reach: 'epic',
       }),
-    'unavailable',
+    'validation',
   );
-  expect(refusal.message).toMatch(/can't be saved yet\. Nothing was changed\./);
+  expect(refusal.message).toMatch(/only for a question that sets a rule\..*Nothing was saved\./);
   expect(row()).toEqual(before);
 });
 
