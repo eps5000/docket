@@ -742,11 +742,10 @@ describe('DKT-426 host turn queue', () => {
     });
     const newer = await send('ch_a_RCP', 'undo these words');
     expect((await call('GET', '/api/chats/ch_a_RCP/status')).data.chat.retry_turn_id).toBeNull();
-    const undone = await call(
-      'DELETE',
-      `/api/chats/ch_a_RCP/messages/${newer.data.message.id}`,
-      { expected_version: newer.data.chat.version, idempotency_key: 'undo-new-message' },
-    );
+    const undone = await call('DELETE', `/api/chats/ch_a_RCP/messages/${newer.data.message.id}`, {
+      expected_version: newer.data.chat.version,
+      idempotency_key: 'undo-new-message',
+    });
     expect(undone.status).toBe(200);
     const status = await call('GET', '/api/chats/ch_a_RCP/status');
     expect(status.data.chat.status).toBe('interrupted');

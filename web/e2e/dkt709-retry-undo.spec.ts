@@ -219,6 +219,7 @@ test('Retry and Undo stay readable and keyboard accessible in epic chat', async 
   await page.keyboard.press('Enter');
   await expect.poll(() => retries).toBe(1);
   await expect(retry).toHaveCount(0);
+  await expect(epic.getByRole('region', { name: 'Chat messages' })).toBeFocused();
 
   state = 'queued';
   await page.reload();
@@ -234,6 +235,7 @@ test('Retry and Undo stay readable and keyboard accessible in epic chat', async 
   await expect(epic.getByRole('textbox', { name: 'Message the planner' })).toHaveValue(
     'Please check the second option before you continue.',
   );
+  await expect(epic.getByRole('textbox', { name: 'Message the planner' })).toBeFocused();
   for (const theme of ['light', 'dark'] as const) {
     await setTheme(page, theme);
     await expectAxeClean(page, `undone epic chat ${theme}`);
@@ -402,6 +404,7 @@ test('Advisor offers the same Retry and Undo actions in both themes', async ({
   await advisor.getByRole('button', { name: 'Retry' }).click();
   await expect.poll(() => retries).toBe(1);
   await expect(advisor.getByRole('button', { name: 'Retry' })).toHaveCount(0);
+  await expect(advisor.getByRole('region', { name: 'Chat messages' })).toBeFocused();
 
   state = 'queued';
   advisor = await openAdvisor();
@@ -419,6 +422,7 @@ test('Advisor offers the same Retry and Undo actions in both themes', async ({
   await expect(advisor.getByRole('textbox', { name: 'Message the advisor' })).toHaveValue(
     'Check the project priorities.',
   );
+  await expect(advisor.getByRole('textbox', { name: 'Message the advisor' })).toBeFocused();
   for (const theme of ['light', 'dark'] as const) {
     await setTheme(page, theme);
     await expectAxeClean(page, `undone Advisor ${theme}`);

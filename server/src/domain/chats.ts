@@ -690,7 +690,14 @@ export const chatsService = {
         "SELECT state FROM chat_turns WHERE chat_id = ? AND state IN ('queued','running','waiting') ORDER BY CASE state WHEN 'queued' THEN 0 WHEN 'running' THEN 1 ELSE 2 END LIMIT 1",
       )
       .get(id) as { state: string } | undefined;
-    w.update('chats', id, { status: remaining?.state ?? 'idle' });
+    const settled = remaining
+      ? null
+      : (w.db.sqlite
+          .prepare(
+            "SELECT state FROM chat_turns WHERE chat_id = ? AND state IN ('done','failed','interrupted') ORDER BY rowid DESC LIMIT 1",
+          )
+          .get(id) as { state: string } | undefined);
+    w.update('chats', id, { status: remaining?.state ?? settled?.state ?? 'idle' });
     const afterTurn =
       triggers.length === 0 ? null : (w.require('chat_turns', turn.id) as unknown as ChatTurn);
     changed(

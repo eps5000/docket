@@ -510,9 +510,9 @@ export const chatTurnsService = {
     event(w, parent, old, after, 'Chat turn claimed by host');
     const ownerMessages = w.db.sqlite
       .prepare(
-        "SELECT id, body FROM chat_messages WHERE turn_id = ? AND author = 'owner' ORDER BY rowid DESC LIMIT 30",
+        "SELECT id, body FROM chat_messages WHERE turn_id IN (?, ?) AND author = 'owner' ORDER BY rowid DESC LIMIT 30",
       )
-      .all(old.retry_of ?? id) as { id: string; body: string }[];
+      .all(old.retry_of ?? id, id) as { id: string; body: string }[];
     const resume: ChatHostClaimResume = { output_sequence: after.output_sequence };
     const project = w.db.sqlite
       .prepare('SELECT name, main_branch FROM projects WHERE key = ?')

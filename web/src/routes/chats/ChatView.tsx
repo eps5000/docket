@@ -236,6 +236,7 @@ function ChatComposer({
 }) {
   const aui = useAui();
   const inputId = useId();
+  const inputRef = useRef<HTMLTextAreaElement>(null);
   const text = useAuiState((state) => state.composer.text);
   const latestText = useRef(text);
   const restored = useRef<string | null>(null);
@@ -255,6 +256,7 @@ function ChatComposer({
     latestText.current = next;
     rememberChatDraft(chatId, next);
     aui.composer.setText(next);
+    inputRef.current?.focus({ preventScroll: true });
     onRestoreApplied();
   }, [aui, chatId, onRestoreApplied, restore]);
   useEffect(
@@ -281,6 +283,7 @@ function ChatComposer({
         Message the {role}
       </label>
       <ComposerPrimitive.Input
+        ref={inputRef}
         id={inputId}
         aria-label={`Message the ${role}`}
         placeholder={`Write a message to the ${role}`}
@@ -841,6 +844,7 @@ export function ChatThread({ read, readOnly = false }: { read: ChatRead; readOnl
         params: { id: chat.id, turn },
         body: { expected_version: version, idempotency_key: crypto.randomUUID() },
       });
+      logRef.current?.focus({ preventScroll: true });
       await Promise.all([
         client.invalidateQueries({ queryKey: queryKeys.chat(chat.id) }),
         client.invalidateQueries({ queryKey: queryKeys.chatStatus(chat.id) }),
