@@ -245,7 +245,8 @@ test('the epic header and the ticket page show the entry in the same words and o
   const banner = page.locator('[data-banner="question-entry"]');
   await expect(banner).toContainText('2 questions for you');
   await expect(banner).toContainText('RCP-1');
-  await expect(banner.getByRole('listitem')).toHaveText([FIRST, SECOND]);
+  // A question asked on another ticket names it.
+  await expect(banner.getByRole('listitem')).toHaveText([FIRST, `RCP-17 ${SECOND}`]);
   await expect(page.locator('[data-banner="question"]')).toHaveCount(0);
   await expectAxeClean(page, 'the ticket banner with the entry', {
     include: '[data-banner="question-entry"]',
