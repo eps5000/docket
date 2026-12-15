@@ -313,6 +313,8 @@ describe('the service stubs', () => {
       'sendDue',
       'putOff',
       'discuss',
+      // DKT-608: the discussion notice of a mutating call.
+      'tellDiscussions',
     ],
     // US11 (B10, T100).
     recovery: [
