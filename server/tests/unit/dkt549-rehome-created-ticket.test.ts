@@ -182,9 +182,12 @@ describe('DKT-721 empty generated review home', () => {
     undo(d, first.mutation_id);
     expect(statusOf(d, oldId)?.status).toBe('inbox');
     expect(hrOf(d, oldId)).toMatchObject([{ state: 'declared' }]);
-    rehome(sourceHr.id, next.id);
+    const second = rehome(sourceHr.id, next.id);
     expect(statusOf(d, oldId)?.status).toBe('canceled');
     expect(hrOf(d, oldId)).toHaveLength(0);
+    undo(d, second.mutation_id);
+    rehome(sourceHr.id, next.id);
+    expect(statusOf(d, oldId)?.status).toBe('canceled');
   });
 
   it('does not cancel an existing destination ticket when its moved copy leaves', () => {
