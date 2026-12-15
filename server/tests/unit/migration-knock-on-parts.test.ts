@@ -107,7 +107,11 @@ describe('0056_knock_on_parts migration', () => {
         expected: expectedMigrationCount(),
       });
       expect(rows(db, 'shared_parts')).toEqual(
-        (before.parts as Record<string, unknown>[]).map((part) => ({ ...part, append_only: 0 })),
+        (before.parts as Record<string, unknown>[]).map((part) => ({
+          ...part,
+          append_only: 0,
+          canonical_key: null,
+        })),
       );
       expect(rows(db, 'item_shared_changes')).toEqual(before.declarations);
       expect(db.sqlite.pragma('foreign_key_check')).toEqual([]);

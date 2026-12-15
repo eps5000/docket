@@ -76,7 +76,7 @@ export function createRuntime(opts: RuntimeOptions = {}): Runtime {
   }
   const secrets = new SecretStore(config);
   const db = openDb(config.paths.db);
-  migrateDb(db);
+  migrateDb(db, { now: clock().toISOString(), log });
 
   const bus = new EventEmitter();
   bus.setMaxListeners(0);
