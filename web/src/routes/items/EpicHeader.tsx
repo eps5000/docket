@@ -94,8 +94,9 @@ export function EpicHeader({
         action.href.startsWith(`/items/${encodeURIComponent(id)}`)));
   /** *Answer* was pressed and Docket reads which questions are open. */
   const answerOpening = answerHere && answerOpen && !answerRead;
+  // Only while the entry has a question needed now; otherwise the action stays a link.
   const opensWindow = (label: string, href: string) =>
-    several && /^(answer|continue)\b/i.test(label) && href.startsWith('/items/');
+    !!entry?.needed.length && /^(answer|continue)\b/i.test(label) && href.startsWith('/items/');
   const windowHere = !!action && !answerHere && !pickHere && opensWindow(action.label, action.href);
   const startHere = headline?.state === 'idea' && !!action;
   const resumeHere = headline?.state === 'projpause' && !!action;
