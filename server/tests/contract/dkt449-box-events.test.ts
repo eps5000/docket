@@ -1,4 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import {
+  cleanupTargets,
+  registerCleanupTargets,
+  remainingTicketResources,
+} from '../../src/domain/resource-cleanup.js';
+import { dispatchesService } from '../../src/domain/dispatches.js';
+import { OWNER_ACTOR, SYSTEM_ACTOR, type WriteContext } from '../../src/domain/write.js';
 import { insertItem, insertProject } from '../helpers.js';
 import { createTestServer, type TestServer } from '../integration/harness.js';
 
@@ -622,6 +629,7 @@ describe('DKT-527 the sweep host routes', () => {
         mine: true,
         claimed_by_other: false,
         providers: ['fake'],
+        registered: ['fake'],
         project_key: 'RCP',
       },
       {
@@ -631,6 +639,7 @@ describe('DKT-527 the sweep host routes', () => {
         mine: false,
         claimed_by_other: false,
         providers: [],
+        registered: [],
       },
     ]);
     sql().prepare("UPDATE dispatches SET state='working', ended_at=NULL WHERE id='dp_box'").run();
@@ -646,6 +655,7 @@ describe('DKT-527 the sweep host routes', () => {
         mine: false,
         claimed_by_other: true,
         providers: ['fake'],
+        registered: ['fake'],
         project_key: 'RCP',
       },
     ]);
@@ -830,5 +840,211 @@ describe('DKT-527 the sweep host routes', () => {
     expect((await deleted()).status).toBe(200);
     expect(row()).toMatchObject({ box_finding: null, box_finding_at: null });
     expect(await boxProblems()).toEqual([]);
+  });
+});
+
+describe('DKT-753 boxes and remote worktrees in the resource register', () => {
+  const sql = () => server.runtime.db.sqlite;
+  const as = <T>(fn: (w: WriteContext) => T, actor = SYSTEM_ACTOR): T =>
+    server.runtime.write.run({ actor, operation: `test.${++sequence}`, args: {} }, fn).result;
+  const registered = () =>
+    sql()
+      .prepare(
+        "SELECT request_key,kind,state,custody,item_id,run_id,host_id,lease_holder,released_at FROM resource_register WHERE dispatch_id='dp_box' ORDER BY request_key",
+      )
+      .all() as Record<string, string | null>[];
+  const event = (lease: string, name: string, provider = 'fake') =>
+    post('/agent/boxes/events', {
+      dispatch_id: 'dp_box',
+      lease_token: lease,
+      box_name: 'docket-dp--box',
+      provider,
+      event: name,
+    });
+  const run = (id: string, state = 'open', dispatch: string | null = null) => {
+    const at = server.clock.now().toISOString();
+    sql()
+      .prepare(
+        `INSERT INTO runs (id,item_id,client,label,is_lead,state,orchestrator,workspace,last_signal_at,last_signal_kind,lease_expires_at,created_at,updated_at)
+         VALUES (?,'RCP-1','codex','implementer',1,?,?,?,?,'session',?,?,?)`,
+      )
+      .run(
+        id,
+        state,
+        dispatch ? JSON.stringify({ name: 'docket', dispatch_id: dispatch }) : null,
+        JSON.stringify({ path: '/work/rcp-1', branch: 'eps5000/rcp-1-box' }),
+        at,
+        '2099-01-01T00:00:00.000Z',
+        at,
+        at,
+      );
+  };
+  const row = (key: string, fields: Record<string, unknown>) => ({
+    request_key: key,
+    custody: 'exact',
+    item_id: 'RCP-1',
+    host_id: 'fake',
+    lease_holder: 'dp_box',
+    ...fields,
+  });
+
+  it('registers the box at "created" and its worktree at "prepared" before the run, binds the run at the session and releases both at "deleted"', async () => {
+    const lease = await claim();
+    expect((await event(lease, 'created')).status).toBe(200);
+    const box = { kind: 'box', state: 'active', run_id: null, released_at: null };
+    expect(registered()).toEqual([row('box_dp_box_1', box)]);
+    expect((await event(lease, 'prepared')).status).toBe(200);
+    expect((await event(lease, 'prepared')).status).toBe(200);
+    const tree = { ...box, kind: 'remote_worktree' };
+    expect(registered()).toEqual([row('box_dp_box_1', box), row('rwt_dp_box_1', tree)]);
+    run('run_box');
+    const session = await post(
+      '/agent/dispatches/dp_box/session',
+      { agent: 'codex', acp_session_id: 'acp-1', run_id: 'run_box' },
+      lease,
+    );
+    expect(session.status).toBe(200);
+    expect(registered().map((one) => one.run_id)).toEqual(['run_box', 'run_box']);
+    server.clock.current = new Date('2026-12-13T11:30:00.000Z');
+    expect((await event(lease, 'deleted')).status).toBe(200);
+    const released = {
+      state: 'released',
+      run_id: 'run_box',
+      released_at: '2026-12-13T11:30:00.000Z',
+    };
+    expect(registered()).toEqual([
+      row('box_dp_box_1', { ...box, ...released }),
+      row('rwt_dp_box_1', { ...tree, ...released }),
+    ]);
+  });
+
+  it("binds the run when the owner's stop gives the dispatch its run, before any session", async () => {
+    const lease = await claim();
+    expect((await event(lease, 'created')).status).toBe(200);
+    run('run_claimed', 'open', 'dp_box');
+    as((w) => dispatchesService.ownerStop(w, 'dp_box'), OWNER_ACTOR);
+    expect(sql().prepare("SELECT run_id FROM dispatches WHERE id='dp_box'").pluck().get()).toBe(
+      'run_claimed',
+    );
+    expect(registered().map((one) => one.run_id)).toEqual(['run_claimed']);
+  });
+
+  it('writes a dispatch\'s run on its rows at once when it has one, and the sweep\'s "deleted" releases them at that provider only', async () => {
+    const lease = await claim();
+    run('run_box');
+    sql().prepare("UPDATE dispatches SET run_id='run_box' WHERE id='dp_box'").run();
+    expect((await event(lease, 'created')).status).toBe(200);
+    expect((await event(lease, 'prepared')).status).toBe(200);
+    expect(registered().map((one) => [one.kind, one.run_id])).toEqual([
+      ['box', 'run_box'],
+      ['remote_worktree', 'run_box'],
+    ]);
+    // An earlier provider's box was registered too; its "deleted" leaves the current box's rows.
+    const at = server.clock.now().toISOString();
+    sql().prepare("UPDATE worker_boxes SET generation=2 WHERE dispatch_id='dp_box'").run();
+    sql()
+      .prepare(
+        "UPDATE resource_register SET request_key=replace(request_key,'_1','_2') WHERE dispatch_id='dp_box'",
+      )
+      .run();
+    sql()
+      .prepare(
+        "INSERT INTO worker_boxes (id,dispatch_id,generation,provider,machine_id,reserved_at,ended_at,hours,created_at,updated_at) VALUES ('wb_old','dp_box',1,'old','wm_box',?,?,0,?,?)",
+      )
+      .run(at, at, at, at);
+    sql()
+      .prepare(
+        `INSERT INTO resource_register (id,request_key,request_hash,kind,state,custody,item_id,run_id,dispatch_id,host_id,receipt_boundary,lease_holder,lease_expires_at,created_at,updated_at)
+         VALUES ('rrg_old','box_dp_box_1','','box','active','exact','RCP-1','run_box','dp_box','old','after_start','dp_box',?,?,?)`,
+      )
+      .run(at, at, at);
+    sql().prepare("UPDATE dispatches SET state='ended', ended_at=? WHERE id='dp_box'").run(at);
+    const gone = (provider: string) =>
+      post('/agent/boxes/deleted', {
+        dispatch_id: 'dp_box',
+        box_name: 'docket-dp--box',
+        provider,
+      });
+    expect((await gone('old')).status).toBe(200);
+    const states = () => registered().map((one) => [one.request_key, one.host_id, one.state]);
+    expect(states()).toEqual([
+      ['box_dp_box_1', 'old', 'released'],
+      ['box_dp_box_2', 'fake', 'active'],
+      ['rwt_dp_box_2', 'fake', 'active'],
+    ]);
+    expect((await gone('fake')).status).toBe(200);
+    expect(states().map((one) => one[2])).toEqual(['released', 'released', 'released']);
+  });
+
+  it('tells the sweep at which providers a dispatch has a registered box', async () => {
+    const lease = await claim();
+    const look = async () =>
+      (
+        (await post('/agent/boxes/lookup', { runner_id: 'runner', names: ['docket-dp--box'] }))
+          .body as { boxes: { registered: string[] }[] }
+      ).boxes[0]!.registered;
+    expect(await look()).toEqual([]);
+    expect((await event(lease, 'created')).status).toBe(200);
+    expect(await look()).toEqual(['fake']);
+    // Released rows still count: Docket made that box.
+    expect((await event(lease, 'deleted')).status).toBe(200);
+    expect(await look()).toEqual(['fake']);
+  });
+
+  it('changes nothing in the host cleanup or the Release gate of the run it is bound to', async () => {
+    const lease = await claim();
+    run('run_box');
+    sql().prepare("UPDATE dispatches SET run_id='run_box' WHERE id='dp_box'").run();
+    expect((await event(lease, 'created')).status).toBe(200);
+    expect((await event(lease, 'prepared')).status).toBe(200);
+    insertItem(server.runtime.db, { id: 'RCP-9', status: 'progress' });
+    sql().prepare("UPDATE items SET type='Epic' WHERE id='RCP-9'").run();
+    sql().prepare("UPDATE items SET status='done', epic_id='RCP-9' WHERE id='RCP-1'").run();
+    sql().prepare("UPDATE runs SET state='finished' WHERE id='run_box'").run();
+    const { db, config } = server.runtime;
+    const read = () => ({
+      targets: cleanupTargets(db, config),
+      registered: registerCleanupTargets(db),
+      remaining: remainingTicketResources(db, config, 'RCP-9'),
+    });
+    const withRows = read();
+    sql().prepare("DELETE FROM resource_register WHERE dispatch_id='dp_box'").run();
+    expect(withRows).toEqual(read());
+    expect(withRows.targets.targets.map((one) => one.run_id)).toEqual(['run_box']);
+  });
+
+  it("shows the rows in the register, and only the runner's box reports change them", async () => {
+    const lease = await claim();
+    expect((await event(lease, 'created')).status).toBe(200);
+    const list = (await (await server.request('/api/resource-register?kind=box')).json()) as {
+      rows: {
+        id: string;
+        run_id: string | null;
+        lease_recheck_due: boolean;
+        next_action: string;
+      }[];
+    };
+    expect(list.rows).toEqual([
+      expect.objectContaining({
+        run_id: null,
+        lease_recheck_due: false,
+        next_action: 'await_runner_report',
+      }),
+    ]);
+    const id = list.rows[0]!.id;
+    const register = server.runtime.services.resourceRegister;
+    const request_key = 'box_dp_box_1';
+    for (const change of [
+      (w: WriteContext) => register.release(w, id, { request_key }, true),
+      (w: WriteContext) => register.outcome(w, id, { request_key, outcome: 'failed' }, true),
+      (w: WriteContext) => register.renew(w, id, { request_key, lease_seconds: 600 }, true),
+      (w: WriteContext) =>
+        register.transfer(w, id, { request_key, target_run_id: 'run_x', lease_seconds: 600 }),
+      (w: WriteContext) => register.ownerDisposition(w, id, { action: 'keep', triage_seq: 1 }),
+    ])
+      expect(() => as(change, OWNER_ACTOR)).toThrow(/runner's box reports/);
+    expect(registered()).toEqual([
+      row('box_dp_box_1', { kind: 'box', state: 'active', run_id: null, released_at: null }),
+    ]);
   });
 });
