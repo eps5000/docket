@@ -403,8 +403,8 @@ describe("DKT-453 the epic's Workers line", () => {
         waiting: [wait('RCP-4', 'Waiting for a free slot')],
       }),
     );
-    expect(text(box)).toMatch('2 workers: 1 working · 1 parked');
-    expect(text(box)).toMatch('1 waiting to start');
+    // A ticket waiting to start counts as one of the epic's workers: the parts add up to the head.
+    expect(text(box)).toMatch('3 workers: 1 working · 1 parked · 1 waiting to start');
     expect(text(box)).toMatch('Worker cost this week ~$12.60');
     expect(within(box).getByRole('link', { name: 'Open Workers' }).getAttribute('href')).toBe(
       '/agents#workers',
@@ -420,7 +420,7 @@ describe("DKT-453 the epic's Workers line", () => {
         waiting: [wait('RCP-4', 'Waiting for a free slot')],
       }),
     );
-    expect(text(box)).toMatch('2 workers: 1 working · 2 waiting to start');
+    expect(text(box)).toMatch('3 workers: 1 working · 2 waiting to start');
     expect(text(box)).not.toMatch(/waiting to start.*waiting to start/);
   });
 
