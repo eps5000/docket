@@ -9,6 +9,7 @@ import { allowsKind, readOnlyMode } from '../permissions.mjs';
 import { createMachines, workerPermission } from './machines.mjs';
 import { createWorkerState } from './state.mjs';
 import { createBoxLoop } from './box-loop.mjs';
+import { createCredentials, signInMethod } from './credentials.mjs';
 
 const NEVER = new AbortController().signal;
 const terminal = new Set(['finished', 'failed', 'interrupted', 'ended']);
@@ -49,7 +50,14 @@ export function createDispatchLoop(options) {
     options.mcp || require(resolve(options.bridgePath))({ url: root, clientName: 'docket-runner' });
   const agents = new Map(options.agents.map((agent) => [agent.name, agent]));
   const active = new Map();
+  /** DKT-451: sign-ins and tokens are read here. Its log has fixed lines only; /end reasons are masked. */
+  const credentials = options.credentials || createCredentials({ home: options.home });
   const log = options.log || (() => {});
+  const tokenHeader = () => {
+    const saved = credentials.savedProjectsNow();
+    return saved && { 'x-docket-runner-github-tokens': saved.join(',') };
+  };
+  tokenHeader(); // The first read starts now, so that the first heartbeats can carry it.
   /** DKT-563: only tests switch cloud boxes on. An installed runner can't until DKT-701. */
   let boxes = null;
   const starts = new Set();
@@ -123,6 +131,8 @@ export function createDispatchLoop(options) {
         'x-docket-runner-can': 'requested-workers',
         ...(runsBoxes ? { 'x-docket-runner-boxes': 'yes' } : {}),
         ...(lease ? { 'x-docket-dispatch-lease': lease } : {}),
+        // DKT-451: which projects have a GitHub token here; an older Docket ignores it.
+        ...(path === '/agent/workers/heartbeat' && tokenHeader()),
         ...extra,
         ...(body === undefined ? {} : { 'content-type': 'application/json' }),
       },
@@ -369,6 +379,7 @@ export function createDispatchLoop(options) {
     }
   }
   async function end(entry, outcome, reason) {
+    reason = credentials.mask(reason);
     entry.pendingEnd ||= {
       idempotency_key: key(),
       outcome,
@@ -495,6 +506,20 @@ export function createDispatchLoop(options) {
   async function startWorkerAgent(entry, agentConfig) {
     const { cwd } = entry;
     const readOnly = runsReadOnly(entry);
+    // DKT-451: a remote machine gets this launch's sign-in and token first. Never in a heartbeat.
+    if (entry.adapter.handOver) {
+      const copy = signInMethod(entry.workspace, agentConfig.name) === 'copy_from_this_pc';
+      const signIn = copy ? await credentials.signIn(agentConfig) : null;
+      const token = await credentials.token(entry.dispatch.project_key);
+      if (signIn || token)
+        await entry.adapter.handOver({
+          dispatch: entry.dispatch,
+          machine: entry.machine,
+          signIn,
+          token,
+          ...entry.launch,
+        });
+    }
     entry.agent = await entry.adapter.start({
       agentConfig,
       cwd,
@@ -701,6 +726,7 @@ export function createDispatchLoop(options) {
       dispatch: entry.dispatch,
       workspace: entry.workspace,
       machine: entry.machine,
+      token: await credentials.token(entry.dispatch.project_key),
     });
     if (await cancelStoppedStart()) return;
     chooseBranch(entry);
@@ -1010,8 +1036,9 @@ export function createDispatchLoop(options) {
       lease_token: entry.lease,
       process_state: entry.agent?.alive() || entry.starting ? 'alive' : 'exited',
       turn_state: entry.agent ? (entry.turnRunning ? 'running' : 'idle') : 'parked',
+      // DKT-451: the agent may print what it was handed; Docket gets it masked.
       ...(entry.lastOutput
-        ? { last_output: entry.lastOutput, last_output_at: entry.lastOutputAt }
+        ? { last_output: credentials.mask(entry.lastOutput), last_output_at: entry.lastOutputAt }
         : {}),
     }));
     workers.push(...(boxes?.workers() || []));
@@ -1154,6 +1181,7 @@ export function createDispatchLoop(options) {
         persist,
         startFailureReason,
         scheduleMessages,
+        credentials,
         readRun: (entry) => readRun(entry, ['status', 'runs']),
         createClient: (client) => require(resolve(options.bridgePath))(client),
         steps: {

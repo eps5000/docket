@@ -425,6 +425,18 @@ test('Codex on a fake SSH machine opens its runner bridge with the preset and re
         assert.equal(await on(commands, launch), 1, 'the first try stops only what is its own');
         assert.equal(agent.alive(), true);
       }
+      // DKT-451: the wrapper merges this machine's CODEX_CONFIG under the runner's.
+      const spec = JSON.parse(
+        (
+          await exec('docker', [
+            'exec',
+            host.name,
+            'cat',
+            `/workspace/workers/.docket-runner/${dispatch.id}/agent.json`,
+          ])
+        ).stdout,
+      );
+      assert.deepEqual(spec.merge_env, { CODEX_CONFIG: preset.config_env_json_replace || [] });
       const attempts = (await readFile(join(host.root, `codex-${kind}.jsonl`), 'utf8'))
         .trim()
         .split('\n')
@@ -987,7 +999,7 @@ const MACHINE = {
   stopLimitMs: 3000,
 };
 
-async function boxes(t) {
+async function boxes(t, settings = {}) {
   const host = await sshd(t);
   const on = control(t, host.name);
   await on(({ sh }) =>
@@ -1000,7 +1012,12 @@ async function boxes(t) {
       git push -q origin HEAD:refs/pull/7/head && git push -q origin HEAD~:refs/heads/deleted
       chown -R worker /srv && chmod -R a+rwX /srv`),
   );
-  const adapter = createSshAdapter({ sshConfigPath: host.config, home: host.root, ...MACHINE });
+  const adapter = createSshAdapter({
+    sshConfigPath: host.config,
+    home: host.root,
+    ...MACHINE,
+    ...settings,
+  });
   t.after(() => adapter.close());
   let count = 0;
   return {
@@ -1917,3 +1934,259 @@ git config --global url.ssh://box/.insteadOf https://github.com/nobody/`);
       await on(({ sh }) => sh('kill -9 $(pidof ssh-agent)'));
     });
 });
+
+/** DKT-451: a Git server on the machine that answers only to the made-up token (by its hash). */
+const GIT_HTTP = `const http = require('node:http');
+const { spawn } = require('node:child_process');
+const { createHash } = require('node:crypto');
+const expected = require('node:fs').readFileSync('/srv/http/expected', 'utf8').trim();
+http.createServer((req, res) => {
+  const auth = createHash('sha256').update(req.headers.authorization || '').digest('hex');
+  if (auth !== expected) {
+    res.writeHead(401, { 'WWW-Authenticate': 'Basic realm="git"' });
+    return res.end();
+  }
+  const url = new URL(req.url, 'http://git');
+  const env = { ...process.env, GIT_PROJECT_ROOT: '/srv/http', GIT_HTTP_EXPORT_ALL: '1',
+    PATH_INFO: url.pathname, QUERY_STRING: url.search.slice(1), REQUEST_METHOD: req.method,
+    CONTENT_TYPE: req.headers['content-type'] || '', REMOTE_ADDR: '127.0.0.1' };
+  const cgi = spawn('git', ['http-backend'], { env });
+  req.pipe(cgi.stdin);
+  let head = Buffer.alloc(0);
+  let sent = false;
+  cgi.stdout.on('data', (chunk) => {
+    if (sent) return res.write(chunk);
+    head = Buffer.concat([head, chunk]);
+    const text = head.toString('latin1');
+    const end = text.search(/\\r?\\n\\r?\\n/);
+    if (end < 0) return;
+    let status = 200;
+    for (const line of text.slice(0, end).split(/\\r?\\n/)) {
+      const [name, ...value] = line.split(':');
+      if (name.toLowerCase() === 'status') status = parseInt(value.join(':'), 10);
+      else res.setHeader(name, value.join(':').trim());
+    }
+    res.writeHead(status);
+    sent = true;
+    res.write(head.subarray(text.slice(0, end).length + text.slice(end).match(/^\\r?\\n\\r?\\n/)[0].length));
+  });
+  cgi.stdout.on('end', () => res.end());
+}).listen(8471, '127.0.0.1');
+`;
+
+test(
+  'DKT-451: a remote worker gets its sign-in and GitHub token for one launch, in its private folder',
+  { timeout: 180_000 },
+  async (t) => {
+    // The token's host stands for https://github.com; 8472 is any other host.
+    const { host, on, adapter, box } = await boxes(t, { gitHost: 'http://127.0.0.1:8471' });
+    const { createCredentials } = await import('../lib/workers/credentials.mjs');
+    const TOKEN = `github_pat_${'Made0Up'.repeat(8)}`;
+    const SIGNED = 'made-up-refresh-token-of-this-pc-0001';
+    const basic = 'Basic ' + Buffer.from(`x-access-token:${TOKEN}`).toString('base64');
+    const { createHash } = await import('node:crypto');
+    await writeFile(join(host.root, 'git-http.cjs'), GIT_HTTP);
+    await on(
+      ({ sh, fs }, a) => {
+        sh('mkdir -p /srv/http && git clone -q --bare /srv/origin.git /srv/http/private.git');
+        fs.writeFileSync('/srv/http/expected', a.hash);
+        sh('nohup node /workspace/git-http.cjs >/dev/null 2>&1 &');
+        // Another host: it notes what each request says to sign in with, and asks for a password.
+        fs.writeFileSync(
+          '/srv/other.cjs',
+          `require('node:http').createServer((req, res) => {
+            require('node:fs').appendFileSync('/srv/other-auth', (req.headers.authorization || 'none') + '\\n');
+            res.writeHead(401, { 'WWW-Authenticate': 'Basic realm="other"' }).end();
+          }).listen(8472, '127.0.0.1');`,
+        );
+        sh('nohup node /srv/other.cjs >/dev/null 2>&1 &');
+        // A machine whose Git keeps every password it is given, unless it is told not to.
+        sh(
+          'git config --global url.http://127.0.0.1:8471/private.git.insteadOf https://github.com/eps5000/private.git && git config --global credential.helper store',
+          'worker',
+        );
+      },
+      { hash: createHash('sha256').update(basic).digest('hex') },
+    );
+    // This PC: a made-up Codex sign-in, read by the runner's own code.
+    const pc = await mkdtemp(join(tmpdir(), 'dkt451-pc-'));
+    t.after(() => rm(pc, { recursive: true, force: true }));
+    await mkdir(join(pc, '.codex'));
+    const auth = JSON.stringify({ tokens: { refresh_token: SIGNED } });
+    await writeFile(join(pc, '.codex', 'auth.json'), auth);
+    const credentials = createCredentials({ home: pc, homedir: pc, env: {} });
+    const codex = {
+      name: 'Codex',
+      command: 'npx',
+      args: ['@agentclientprotocol/codex-acp@2.12.0'],
+    };
+    const signIn = await credentials.signIn(codex);
+    /** Every file that holds either secret, outside the given folder, where Git, the agent or a log could write. */
+    const leaks = (inside = '/nowhere') =>
+      on(
+        ({ sh }, a) =>
+          sh(
+            `for s in "${a.token}" "${a.signed}"; do grep -rlsF -D skip -- "$s" /home /root /tmp /var /etc /srv /opt /run /dev/shm || true; done`,
+          )
+            .split('\n')
+            .filter((file) => file && !file.startsWith(a.inside + '/')),
+        { token: TOKEN, signed: SIGNED, inside },
+      );
+    const exists = (file) => on(({ fs }, f) => fs.existsSync(f), file);
+
+    await t.test('on an SSH machine', async () => {
+      const work = '/home/worker/workers';
+      const machine = {
+        id: 'wm_ssh',
+        kind: 'ssh',
+        config: { target: hostOf('worker'), work_dir: work },
+      };
+      const workspace = {
+        repository: 'eps5000/private',
+        base_ref: 'origin/main',
+        branch_hint: 'eps5000/dkt-451-private',
+      };
+      const without = { id: 'dp_no_token', item_id: 'DKT-451', project_key: 'GF' };
+      await assert.rejects(adapter.prepare({ dispatch: without, workspace, machine }), {
+        message: /could not get eps5000\/private/,
+      });
+      const dispatch = { id: 'dp_cred_ssh', item_id: 'DKT-451', project_key: 'DKT' };
+      const folder = `${work}/.docket-runner/${dispatch.id}`;
+      const cwd = await adapter.prepare({ dispatch, workspace, machine, token: TOKEN });
+      assert.deepEqual(await leaks(), [], 'the clone kept the token nowhere');
+      // A stop during the copy fails it, and the end removes whatever arrived.
+      const stopped = { ...dispatch, id: 'dp_cred_stopped' };
+      const stop = new AbortController();
+      const copy = adapter.handOver({
+        dispatch: stopped,
+        machine,
+        signIn,
+        token: TOKEN,
+        signal: stop.signal,
+      });
+      setImmediate(() => stop.abort());
+      await assert.rejects(copy);
+      // Nothing is written outside the private folder, nor through a link in it.
+      const bad = (files) =>
+        adapter.handOver({ dispatch: stopped, machine, signIn: { ...signIn, files }, token: null });
+      const refused = { code: 'remote_command_failed' }; // at once, not by a timeout
+      await assert.rejects(bad({ '../../../outside': signIn.files['auth.json'] }), refused);
+      const into = `${work}/.docket-runner/${stopped.id}/sign-in`;
+      await on(
+        ({ sh }, d) =>
+          sh(`mkdir -p ${d} /tmp/elsewhere; ln -s /tmp/elsewhere ${d}/codex`, 'worker'),
+        into,
+      );
+      await assert.rejects(bad(signIn.files), refused);
+      const written = await on(
+        ({ fs }, w) => [
+          fs.existsSync(`${w}/.docket-runner/outside`),
+          fs.readdirSync('/tmp/elsewhere'),
+        ],
+        work,
+      );
+      assert.deepEqual(written, [false, []]);
+      await adapter.teardown({ dispatch: stopped, machine, reason: 'ended' });
+      assert.equal(await exists(`${work}/.docket-runner/${stopped.id}`), false);
+
+      // As the bridge does for the runner: the hand-over and the start name one launch.
+      const launchId = 'ssh_dkt451';
+      await adapter.handOver({ dispatch, machine, launchId, signIn, token: TOKEN });
+      const seen = `${work}/seen-${dispatch.id}`;
+      const agent = await adapter.start({
+        agentConfig: {
+          name: 'Codex',
+          command: 'sh',
+          args: [
+            '-c',
+            `{ printf '%s\\n' "$CODEX_HOME"; test -n "$GH_TOKEN" && echo token; grep -q oauth_token "$GH_CONFIG_DIR/hosts.yml" && echo gh; git ls-remote http://127.0.0.1:8472/other.git >/dev/null 2>&1; git ls-remote https://github.com/eps5000/private.git refs/heads/main >/dev/null && echo git; } > ${seen}; ${fakeAgent}`,
+          ],
+        },
+        cwd,
+        dispatch,
+        machine,
+        launchId,
+        onUpdate: () => {},
+      });
+      t.after(() => agent.close().catch(() => {}));
+      const lines = await until(
+        () =>
+          on(
+            ({ fs }, f) => fs.existsSync(f) && fs.readFileSync(f, 'utf8').trim().split('\n'),
+            seen,
+          ),
+        'the agent',
+      );
+      assert.deepEqual(
+        lines,
+        [`${folder}/sign-in/codex`, 'token', 'gh', 'git'],
+        'the agent signs in, and gh and Git have the token',
+      );
+      const copied = await on(
+        ({ fs }, f) => ({ text: fs.readFileSync(f, 'utf8'), mode: fs.statSync(f).mode & 0o777 }),
+        `${folder}/sign-in/codex/auth.json`,
+      );
+      assert.deepEqual(copied, { text: auth, mode: 0o600 });
+      assert.deepEqual(await leaks(folder), [], 'only the private folder holds them');
+      assert.equal(await exists('/home/worker/.git-credentials'), false);
+      // Git asked the other host too, and gave it no token.
+      const other = await on(({ fs }) => fs.readFileSync('/srv/other-auth', 'utf8'));
+      assert.deepEqual([...new Set(other.trim().split('\n'))], ['none'], 'no other host gets it');
+
+      // A park keeps the run's folder, and the sign-in and token go, without the caller waiting.
+      // The next hand-over waits for that wipe, so the wipe can't take the new copy.
+      await adapter.teardown({ agent, dispatch, machine, cwd, reason: 'parked' });
+      await adapter.handOver({ dispatch, machine, signIn, token: TOKEN });
+      assert.equal(await exists(`${folder}/sign-in/codex/auth.json`), true, 'the new copy stays');
+      await adapter.teardown({ dispatch, machine, cwd, reason: 'parked' });
+      await until(async () => !(await exists(`${folder}/sign-in`)), 'the wipe');
+      assert.equal(await exists(`${folder}/secrets.json`), false);
+      assert.equal(
+        await exists(`${folder}/remote-agent.cjs`),
+        true,
+        'the folder stays for the wake',
+      );
+      assert.deepEqual(await leaks(), []);
+      await adapter.teardown({ dispatch, machine, cwd, reason: 'ended' });
+      assert.equal(await exists(folder), false);
+    });
+
+    await t.test('on a box that is kept', async () => {
+      const x = await box('worker');
+      await adapter.handOver({ ...x, launchId: x.launchId, signIn, token: TOKEN });
+      await running(x);
+      assert.equal(await exists(`${x.folder}/sign-in/codex/auth.json`), true);
+      assert.deepEqual(await leaks(x.folder), []);
+      await x.change('echo $PWD > new.txt');
+      const kept = await x.finish();
+      assert.deepEqual([kept.stopped, kept.clean], [true, false], 'the box is kept');
+      assert.equal(await exists(`${x.folder}/sign-in`), false, 'the kept box has no sign-in');
+      assert.equal(await exists(`${x.folder}/secrets.json`), false);
+      assert.deepEqual(await leaks(), [], 'nothing of either is left on the box');
+    });
+
+    await t.test("on a box whose origin needs the token, finish's Git has it", async () => {
+      const x = await box('worker', { mark: false });
+      await x.change('git remote set-url origin https://github.com/eps5000/private.git');
+      await adapter.markBox({ dispatch: x.dispatch, machine: x.machine, generation: 3 });
+      await adapter.handOver({ ...x, launchId: x.launchId, signIn: null, token: TOKEN });
+      await running(x);
+      const done = await adapter.finish({ ...x, generation: 3, token: TOKEN });
+      assert.deepEqual([done.stopped, done.clean, done.reason], [true, true, undefined]);
+      assert.deepEqual(await leaks(), [], 'the fetch kept the token nowhere');
+    });
+
+    // close() waits for a wipe under way.
+    const work = '/home/worker/workers';
+    const machine = {
+      id: 'wm_ssh',
+      kind: 'ssh',
+      config: { target: hostOf('worker'), work_dir: work },
+    };
+    const last = { id: 'dp_cred_close', item_id: 'DKT-451', project_key: 'DKT' };
+    await adapter.handOver({ dispatch: last, machine, signIn, token: TOKEN });
+    await adapter.teardown({ dispatch: last, machine, reason: 'parked' });
+    await adapter.close();
+    assert.equal(await exists(`${work}/.docket-runner/${last.id}/sign-in`), false);
+  },
+);

@@ -1,19 +1,21 @@
 # Headless per-user Scheduled Task. Install copies only the named runner files;
 # Remove unregisters the task and deletes only those installed code files.
 param(
-  [ValidateSet('Install', 'Remove', 'Verify', 'CheckMachine')][string]$Action,
+  [ValidateSet('Install', 'Remove', 'Verify', 'CheckMachine', 'GitHubToken')][string]$Action,
   [string]$Config,
   [string]$DocketUrl = 'http://127.0.0.1:7420',
   [string]$HostKeyFile,
   [string]$Node,
   [string]$Target,
   [string]$WorkDir,
-  [string]$TaskName = 'Docket Chats'
+  [string]$TaskName = 'Docket Chats',
+  [string]$Project,
+  [switch]$Clear
 )
 
-$script:TopFiles = @('docket-chats.mjs', 'agents.json', 'providers.json', 'check-ssh.mjs', 'launch.ps1', 'launch.sh', 'manage.ps1', 'README.md')
+$script:TopFiles = @('docket-chats.mjs', 'agents.json', 'providers.json', 'check-ssh.mjs', 'save-github-token.mjs', 'launch.ps1', 'launch.sh', 'manage.ps1', 'README.md')
 $script:LibFiles = @('acp-client.mjs', 'agent-checks.mjs', 'bridge.mjs', 'config.mjs', 'docket.mjs', 'fallback.mjs', 'mcp-stdio.cjs', 'node-requirement.mjs', 'permissions.mjs', 'runner.mjs', 'worktree.mjs')
-$script:WorkerFiles = @('dispatch-loop.mjs', 'machines.mjs', 'state.mjs', 'ssh.mjs', 'gateway.mjs', 'remote-agent.cjs', 'remote-proxy.cjs', 'remote-bridge.cjs', 'box-record.mjs', 'box-state.mjs', 'boxes.mjs', 'box-loop.mjs')
+$script:WorkerFiles = @('dispatch-loop.mjs', 'machines.mjs', 'state.mjs', 'ssh.mjs', 'gateway.mjs', 'remote-agent.cjs', 'remote-proxy.cjs', 'remote-bridge.cjs', 'box-record.mjs', 'box-state.mjs', 'boxes.mjs', 'box-loop.mjs', 'credentials.mjs')
 $script:VendorFiles = @('acp-sdk.mjs', 'LICENSE', 'README.md')
 
 function Get-Paths {
@@ -137,6 +139,21 @@ function Invoke-Manage {
       if (-not $Node) { $Node = (Get-Command node -ErrorAction Stop).Source }
       & $Node (Join-Path $PSScriptRoot 'check-ssh.mjs') $Config $Target $WorkDir
       if ($LASTEXITCODE -ne 0) { throw 'SSH machine check failed.' }
+      return 0
+    }
+    if ($Action -eq 'GitHubToken') {
+      # DKT-451: one project's token into the runner's private home; asked for hidden, sent on stdin.
+      if (-not $Project) { throw 'GitHubToken needs -Project, such as -Project DKT.' }
+      if (-not $Node) { $Node = (Get-Command node -ErrorAction Stop).Source }
+      $runnerHome = Join-Path $paths.Root 'home'
+      if ($Config) { $runnerHome = (Get-Content -LiteralPath $Config -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop).home }
+      $save = Join-Path $PSScriptRoot 'save-github-token.mjs'
+      if ($Clear) { '' | & $Node $save $runnerHome $Project --remove }
+      else {
+        $secure = Read-Host -AsSecureString "GitHub token for $Project (fine-grained, this project's repositories only)"
+        [Net.NetworkCredential]::new('', $secure).Password | & $Node $save $runnerHome $Project
+      }
+      if ($LASTEXITCODE -ne 0) { throw 'The GitHub token was not saved.' }
       return 0
     }
     if ($Action -eq 'Verify') {

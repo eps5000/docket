@@ -1,14 +1,14 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter, once } from 'node:events';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import { chmod, mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { delimiter, join, resolve } from 'node:path';
 import { PassThrough } from 'node:stream';
-import { createLink, createSshAdapter } from '../lib/workers/ssh.mjs';
+import { askpass, createLink, createSshAdapter } from '../lib/workers/ssh.mjs';
 
 const require = createRequire(import.meta.url);
 const wrapperFile = resolve('tools/docket-chats/lib/workers/remote-agent.cjs');
@@ -234,3 +234,80 @@ test(
     }
   },
 );
+
+test("DKT-451: the agent gets the launch's secrets, and the machine's CODEX_CONFIG under the runner's", () => {
+  const { agentEnv } = require(wrapperFile);
+  const machine = {
+    HOME: '/home/worker',
+    CODEX_CONFIG: JSON.stringify({
+      model: 'theirs',
+      mcp_servers: { mine: { url: 'http://mine' }, docket: { command: 'theirs' } },
+    }),
+  };
+  const ours = { mcp_servers: { docket: { enabled: false, url: 'http://127.0.0.1:9/mcp' } } };
+  const spec = {
+    env: { CODEX_CONFIG: JSON.stringify(ours), A: '1' },
+    merge_env: { CODEX_CONFIG: ['mcp_servers.docket'] },
+  };
+  const secrets = { GH_TOKEN: 'made-up', CODEX_HOME: '/p/sign-in/codex' };
+  const env = agentEnv(machine, spec, secrets);
+  // Theirs stays, ours wins, and the docket entry is ours alone: two transports would refuse it.
+  assert.deepEqual(JSON.parse(env.CODEX_CONFIG), {
+    model: 'theirs',
+    mcp_servers: { mine: { url: 'http://mine' }, docket: ours.mcp_servers.docket },
+  });
+  assert.deepEqual(
+    [env.HOME, env.A, env.GH_TOKEN, env.CODEX_HOME],
+    ['/home/worker', '1', 'made-up', '/p/sign-in/codex'],
+  );
+  // A machine value that can't be read is left out; without merge_env, ours replaces it as before.
+  assert.deepEqual(JSON.parse(agentEnv({ CODEX_CONFIG: '{' }, spec).CODEX_CONFIG), ours);
+  assert.deepEqual(JSON.parse(agentEnv(machine, { env: spec.env }).CODEX_CONFIG), ours);
+  // A docket entry the machine writes as dotted keys goes too, as on this PC.
+  const dotted = {
+    CODEX_CONFIG: JSON.stringify({
+      'mcp_servers.docket.command': 'theirs',
+      mcp_servers: { 'docket.command': 'theirs', mine: { url: 'http://mine' } },
+    }),
+  };
+  assert.deepEqual(JSON.parse(agentEnv(dotted, spec).CODEX_CONFIG), {
+    mcp_servers: { mine: { url: 'http://mine' }, docket: ours.mcp_servers.docket },
+  });
+});
+
+test("DKT-451: the agent takes only its own launch's secrets, never an older launch's", async (t) => {
+  const { launchSecrets } = require(wrapperFile);
+  const folder = await mkdtemp(join(tmpdir(), 'dkt451-secrets-'));
+  t.after(() => rm(folder, { recursive: true, force: true }));
+  const file = join(folder, 'secrets.json');
+  await writeFile(file, JSON.stringify({ launch_id: 'ssh_new', env: { GH_TOKEN: 'made-up' } }));
+  assert.deepEqual(launchSecrets(file, 'ssh_new'), { GH_TOKEN: 'made-up' });
+  // A wipe that failed leaves the file of a launch before: it is not this launch's.
+  assert.deepEqual(launchSecrets(file, 'ssh_later'), {});
+  await writeFile(file, JSON.stringify({ env: { GH_TOKEN: 'made-up' } }));
+  assert.deepEqual(launchSecrets(file, 'ssh_new'), {});
+  assert.deepEqual(launchSecrets(join(folder, 'none.json'), 'ssh_new'), {});
+});
+
+test('DKT-451: the askpass answers the whole prompts of the token host, and nothing else', async (t) => {
+  const folder = await mkdtemp(join(tmpdir(), 'dkt451-askpass-'));
+  t.after(() => rm(folder, { recursive: true, force: true }));
+  await writeFile(join(folder, 'askpass'), askpass('https://github.com'));
+  const env = { ...process.env, DOCKET_GIT_PASSWORD: 'made-up-token' };
+  const ask = (prompt) => {
+    const { status, stdout } = spawnSync('sh', [join(folder, 'askpass'), prompt], { env });
+    return [status, String(stdout)];
+  };
+  assert.deepEqual(ask("Username for 'https://github.com': "), [0, 'x-access-token\n']);
+  assert.deepEqual(ask("Password for 'https://x-access-token@github.com': "), [
+    0,
+    'made-up-token\n',
+  ]);
+  // A newer Git shows the user name decoded: this one copies the token host's prompt.
+  for (const prompt of [
+    "Password for 'https://x-access-token@github.com'@evil.example': ",
+    "Username for 'https://github.com.evil.example': ",
+    "Password for 'https://other@github.com': ",
+  ])
+    assert.deepEqual(ask(prompt), [1, ''], prompt);
+});

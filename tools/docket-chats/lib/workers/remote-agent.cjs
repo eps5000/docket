@@ -145,6 +145,57 @@ function closeLaunch(folder, launchId) {
 
 const isClosed = (folder, launchId) => readJson(launchFile(folder, launchId, 'closed')) !== null;
 
+// ---- DKT-451: what one launch hands its agent. Only the private folder holds it, until the wipe.
+const SECRETS = ['sign-in', 'secrets.json', 'github-token', 'gh'];
+function wipeSecrets({ folder }) {
+  for (const name of SECRETS) fs.rmSync(path.join(folder, name), { recursive: true, force: true });
+  return true;
+}
+const plain = (value) => !!value && typeof value === 'object' && !Array.isArray(value);
+/** As agentConfigVariant on this PC: ours wins, and a path in replace is ours alone. */
+function mergeConfig(base, ours, replace, prefix = '') {
+  const merged = { ...base };
+  for (const [key, value] of Object.entries(ours)) {
+    const at = prefix ? `${prefix}.${key}` : key;
+    merged[key] =
+      plain(value) && !replace.has(at)
+        ? mergeConfig(plain(merged[key]) ? merged[key] : {}, value, replace, at)
+        : value;
+  }
+  return merged;
+}
+/** This launch's secrets: a file left by an older launch (its wipe failed) is not used. */
+function launchSecrets(file, launchId) {
+  const secrets = readJson(file);
+  return (secrets?.launch_id === launchId && secrets.env) || {};
+}
+/** The machine's environment, the launch's settings, its secrets; a JSON setting of the machine stays under ours. */
+function agentEnv(machine, spec, secrets = {}) {
+  const env = { ...machine, ...spec.env, ...secrets };
+  for (const [name, replace] of Object.entries(spec.merge_env || {})) {
+    let theirs;
+    try {
+      theirs = JSON.parse(machine[name]);
+    } catch {
+      continue; // Unreadable or absent: ours alone, as before.
+    }
+    if (!plain(theirs) || !spec.env?.[name]) continue;
+    // As agentConfigVariant: a replaced path written as a dotted key of the machine's goes too.
+    for (const at of replace) {
+      const [head, ...rest] = at.split('.');
+      for (const key of Object.keys(theirs))
+        if (key === at || key.startsWith(`${at}.`)) delete theirs[key];
+      if (rest.length === 1 && plain(theirs[head])) {
+        theirs[head] = { ...theirs[head] };
+        for (const key of Object.keys(theirs[head]))
+          if (key.startsWith(`${rest[0]}.`)) delete theirs[head][key];
+      }
+    }
+    env[name] = JSON.stringify(mergeConfig(theirs, JSON.parse(spec.env[name]), new Set(replace)));
+  }
+  return env;
+}
+
 // ---- What ssh.mjs does on a cloud box. Each function gets { folder, ... } and answers in JSON.
 const boxFile = (folder) => path.join(folder, 'box.json');
 const copyFile = (folder) => path.join(folder, 'run-copy.json');
@@ -203,6 +254,8 @@ async function finishLaunch({ folder, launchId, generation, take, graceMs, limit
   // Hidden processes count only beside a launch that really started, and not after a restart.
   const since = trace && !rebooted ? trace.born : Infinity;
   const { stopped } = await stopLaunch(launchId, { since, graceMs, limitMs });
+  // DKT-451: once nothing of the launch runs, its sign-in and token go, also on a box that is kept.
+  if (stopped) wipeSecrets({ folder });
   return { stopped, ...(stopped && take ? copiesOf({ folder, launchId }) : { tagged: false }) };
 }
 
@@ -350,7 +403,15 @@ async function run(configPath) {
   const silent = () => clocks().some((now, i) => now - heard[i] >= limit);
   const child = spawn(spec.command, spec.args, {
     cwd: spec.cwd,
-    env: { ...process.env, ...spec.env, [LAUNCH_ENV]: launchId, [TRY_ENV]: tryId },
+    env: {
+      ...agentEnv(
+        process.env,
+        spec,
+        launchSecrets(path.join(path.dirname(configPath), 'secrets.json'), launchId),
+      ),
+      [LAUNCH_ENV]: launchId,
+      [TRY_ENV]: tryId,
+    },
     stdio: ['pipe', 'pipe', 'ignore'],
     shell: false,
     detached: process.platform !== 'win32',
@@ -407,5 +468,14 @@ async function run(configPath) {
   });
 }
 
-module.exports = { markBox, copiesOf, putCopies, finishLaunch, workState };
+module.exports = {
+  markBox,
+  copiesOf,
+  putCopies,
+  finishLaunch,
+  workState,
+  wipeSecrets,
+  agentEnv,
+  launchSecrets,
+};
 if (process.argv[2]) run(process.argv[2]);
