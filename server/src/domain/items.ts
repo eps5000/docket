@@ -57,6 +57,7 @@ import {
 } from './ready-acceptance.js';
 import { RecoveryReader } from './recovery-model.js';
 import { decidedPacketAwaitsMerge } from './review-merge.js';
+import { assertReviewDestinationCanClose } from './review-transfer-guard.js';
 import {
   BlockIndex,
   EVENT_COLUMNS,
@@ -1396,6 +1397,19 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
             },
           );
         }
+        const unplaced = w.db.sqlite
+          .prepare(
+            `SELECT h.id FROM hr_items h WHERE h.item_id = ? AND h.state = 'deferred'
+            AND h.follow_up_item_id IS NULL AND NOT EXISTS
+              (SELECT 1 FROM review_item_transfers t WHERE t.source_hr_item_id = h.id)
+            ORDER BY h.position, h.id`,
+          )
+          .all(item.id) as { id: string }[];
+        if (unplaced.length > 0)
+          throw new ToolError(
+            'validation',
+            `Move the old deferred review ${unplaced.map((h) => h.id).join(', ')} on ${item.id} to named later work before closing it.`,
+          );
         if (decidedPacketAwaitsMerge(w.db, item.id)) {
           throw new ToolError(
             'conflict',
@@ -1427,6 +1441,7 @@ export function createItemsService(deps: ServiceDeps): ItemsService {
         }
       }
       if (to === 'canceled') {
+        assertReviewDestinationCanClose(w.db, item.id, 'cancel');
         // Decision 67: a Release goes only with its epic.
         assertReleaseStays(w.db, item, 'cancel');
         if (agent && !input.reason) {

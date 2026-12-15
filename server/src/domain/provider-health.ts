@@ -3,6 +3,7 @@
  * across its machines; a runner heartbeat never writes this fact.
  */
 import type { Db } from '../db/client.js';
+import { providerName } from './worker-cost.js';
 import type { Row, WriteContext } from './write.js';
 
 const MINUTE = 60_000;
@@ -23,6 +24,8 @@ export type BoxProvider = {
   until: string | null;
   /** Not working, but one dispatch may try it now. */
   trial: boolean;
+  /** DKT-563: the runner's last heartbeat didn't say that it runs boxes. */
+  off?: boolean;
 };
 
 type HealthRow = {
@@ -49,6 +52,23 @@ export const BOX_PROVIDERS_SQL = `SELECT json_extract(m.config_json,'$.provider'
     AND (d.state NOT IN ('queued','ended','lost') OR d.box_name IS NOT NULL)
   WHERE m.kind = 'box' GROUP BY 1`;
 
+const RUNS_BOXES_KEY = 'worker_runner_boxes';
+export const BOXES_OFF = 'Cloud boxes are not switched on yet';
+/** Keeps what the header of a heartbeat says, for the planner: an older runner says nothing. */
+export function keepRunsBoxes(w: WriteContext, on: boolean): void {
+  const saved = w.get('settings', RUNS_BOXES_KEY);
+  const before = !!saved && (JSON.parse(String(saved.value)) as { on: boolean }).on;
+  if (before === on) return;
+  if (saved) w.update('settings', RUNS_BOXES_KEY, { value: { on } });
+  else w.insert('settings', { key: RUNS_BOXES_KEY, value: { on } });
+  w.event({
+    type: 'worker.updated',
+    summary: on ? 'The runner can run cloud boxes' : 'The runner can no longer run cloud boxes',
+    objects: [],
+    data: { runs_boxes: on },
+  });
+}
+
 /** Each box machine's provider, with its slots and health. Machines of one provider share the record. */
 export function boxProviders(db: Db, now: string): Map<string, BoxProvider> {
   const sql = db.sqlite;
@@ -58,6 +78,9 @@ export function boxProviders(db: Db, now: string): Map<string, BoxProvider> {
       row,
     ]),
   );
+  const off = !sql
+    .prepare("SELECT 1 FROM settings WHERE key=? AND json_extract(value,'$.on')=1")
+    .get(RUNS_BOXES_KEY);
   const facts = new Map<string, BoxProvider>();
   for (const row of sql.prepare(BOX_PROVIDERS_SQL).all() as Pick<
     BoxProvider,
@@ -69,6 +92,7 @@ export function boxProviders(db: Db, now: string): Map<string, BoxProvider> {
       message: null,
       until: null,
       trial: false,
+      off,
     };
     facts.set(row.provider, fact);
     const stored = health.get(row.provider);
@@ -102,8 +126,8 @@ export const providerFull = (fact: BoxProvider) => !fact.slots || fact.used >= f
 export function providerWait(fact: BoxProvider): string | null {
   if (fact.state === 'working') return null;
   return fact.state === 'paused'
-    ? `Waits for ${fact.provider}: ${fact.message}`
-    : `${fact.provider} is not working: ${fact.message}`;
+    ? `Waits for ${providerName(fact)}: ${fact.message}`
+    : `${providerName(fact)} is not working: ${fact.message}`;
 }
 
 type BoxStart = { id: string; machine_id: string | null; start_open: number; box_failures: number };

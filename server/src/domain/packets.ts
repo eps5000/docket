@@ -58,6 +58,7 @@ import { applyTransitions, engineWrites } from './workflow/transitions.js';
 import { releaseTicketOf } from './release.js';
 import { assertDefinitionReleaseClear } from './workflow/release-refusal.js';
 import { lastBuildClose } from './workflow/last-build-close.js';
+import { reviewWorkOf } from './workflow/review-work.js';
 
 export interface PacketRow {
   id: string;
@@ -138,7 +139,9 @@ export function reviewedBugClosedSincePacket(
   return (
     epicStatus !== 'done' &&
     !!packet &&
-    !!db.sqlite.prepare('SELECT 1 FROM hr_items WHERE item_id = ? LIMIT 1').get(epicId) &&
+    !!db.sqlite
+      .prepare("SELECT 1 FROM hr_items WHERE item_id = ? AND state != 'deferred' LIMIT 1")
+      .get(epicId) &&
     (lastBuildClose(db, epicId) ?? '') > packet.created_at
   );
 }
@@ -158,7 +161,7 @@ export function decisionsOf(db: Db, packetId: string): DecisionRow[] {
 function packetItems(db: Db, packetId: string) {
   return db.sqlite
     .prepare(
-      `SELECT pi.hr_item_id, pi.text_snapshot, h.state FROM packet_items pi
+      `SELECT pi.hr_item_id, pi.text_snapshot, h.state, h.kind FROM packet_items pi
        JOIN hr_items h ON h.id = pi.hr_item_id
        WHERE pi.packet_id = ? ORDER BY h.position, pi.id`,
     )
@@ -166,6 +169,7 @@ function packetItems(db: Db, packetId: string) {
     hr_item_id: string;
     text_snapshot: string;
     state: 'declared' | 'ready' | 'approved' | 'deferred';
+    kind: 'release_accept' | null;
   }[];
 }
 
@@ -212,6 +216,13 @@ export function resultText(
 /** A decision as the packet screen shows it. */
 function verdictView(db: Db, d: DecisionRow, buildFindingIds: ReadonlySet<string>) {
   const keep = keepOf(db, d);
+  const move = db.sqlite
+    .prepare(
+      `SELECT destination_item_id, destination_hr_item_id, reason
+    FROM review_item_transfers WHERE source_hr_item_id = ?`,
+    )
+    .get(d.hr_item_id) as
+    { destination_item_id: string; destination_hr_item_id: string; reason: string } | undefined;
   return {
     kind: d.kind,
     note: d.note,
@@ -219,7 +230,18 @@ function verdictView(db: Db, d: DecisionRow, buildFindingIds: ReadonlySet<string
     follow: d.follow,
     keep,
     decision_id: keep === 'epic' || keep === 'project' ? d.result_ref : null,
-    result_ref: resultText(d, keep, !!d.result_ref && buildFindingIds.has(d.result_ref)),
+    result_ref: move
+      ? `→ moved to ${move.destination_item_id}`
+      : resultText(d, keep, !!d.result_ref && buildFindingIds.has(d.result_ref)),
+    ...(move
+      ? {
+          moved_to: {
+            item_id: move.destination_item_id,
+            hr_item_id: move.destination_hr_item_id,
+            reason: move.reason,
+          },
+        }
+      : {}),
     decided_at: d.decided_at,
   };
 }
@@ -525,12 +547,15 @@ export function createPacketsService(deps: ServiceDeps): PacketsService {
           { details: { fields: { built_from_commit: 'full_40_hex_required' } } },
         );
       }
+      const reviewSubstatus =
+        builtInRelease || item.status === 'review'
+          ? evaluate(w.db, item.id, w.now, { config: deps.config }).substatus
+          : null;
       if (
         builtInRelease
-          ? !['release_checks', 'fixing_findings', 'building'].includes(
-              evaluate(w.db, item.id, w.now, { config: deps.config }).substatus,
-            )
-          : item.status !== 'progress'
+          ? !['release_checks', 'fixing_findings', 'building'].includes(reviewSubstatus!)
+          : item.status !== 'progress' &&
+            !(item.status === 'review' && reviewSubstatus === 'checkpoint' && !open)
       ) {
         throw new ToolError(
           'validation',
@@ -554,14 +579,17 @@ export function createPacketsService(deps: ServiceDeps): PacketsService {
         );
       }
       const all = hrRows(w.db, item.id);
-      const reReview =
-        builtInRelease &&
-        reviewedBugClosedSincePacket(w.db, item.id, latestPacketOf(w.db, item.id), item.status);
-      const eligible = all.filter(
-        (h) =>
-          h.state === 'declared' ||
-          (reReview && (h.state === 'approved' || h.state === 'deferred')),
+      const work = reviewWorkOf(
+        w.db,
+        item.id,
+        builtInRelease ? lastBuildClose(w.db, item.id) : null,
+        {
+          requiresBuild: builtInRelease,
+          packetOpen: false,
+          packetOutdated: false,
+        },
       );
+      const eligible = all.filter((h) => work.eligible.some((candidate) => candidate.id === h.id));
       if (eligible.length === 0) {
         const next =
           item.type === 'Epic' && engineWrites(deps.config, 'release')
@@ -574,7 +602,7 @@ export function createPacketsService(deps: ServiceDeps): PacketsService {
         );
       }
       assertVerifyTarget(w.db, item, input.how[0]);
-      let chosen = eligible.filter((h) => h.state !== 'deferred');
+      let chosen = eligible;
       if (input.hr_item_ids) {
         chosen = [];
         for (const id of [...new Set(input.hr_item_ids)]) {
@@ -589,7 +617,7 @@ export function createPacketsService(deps: ServiceDeps): PacketsService {
           if (!eligible.some((candidate) => candidate.id === h.id)) {
             throw new ToolError(
               'validation',
-              `${id} is ${h.state}; only declared items or approved/deferred items needing re-review go into a packet. Leave it out of hr_item_ids.`,
+              `${id} is ${h.state}; only declared items or approved items needing re-review go into a packet. Leave it out of hr_item_ids.`,
               { details: { fields: { hr_item_ids: `${id} is ${h.state}` } } },
             );
           }
@@ -599,7 +627,7 @@ export function createPacketsService(deps: ServiceDeps): PacketsService {
       if (chosen.length === 0) {
         throw new ToolError(
           'validation',
-          `${item.id} has no declared review items for this packet. To review deferred items after Build changed, pass their ids in the optional hr_item_ids input; otherwise complete the release checks.`,
+          `${item.id} has no declared review items for this packet. A move to named later work stays decided after Build changes; complete the remaining release checks.`,
           { details: { reason: 'nothing_chosen' } },
         );
       }
@@ -950,6 +978,7 @@ export function createPacketsService(deps: ServiceDeps): PacketsService {
               hr_item_id: pi.hr_item_id,
               text: pi.text_snapshot,
               state: pi.state,
+              ...(pi.kind ? { kind: pi.kind } : {}),
               decision: d ? verdictView(db, d, buildFindingIds) : null,
             };
           }),

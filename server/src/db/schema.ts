@@ -871,6 +871,8 @@ export const hr_items = sqliteTable(
     follow_up_item_id: text('follow_up_item_id').references((): AnySQLiteColumn => items.id, {
       onDelete: 'set null',
     }),
+    /** Producer's suggested placement for an earlier bare deferral; owner decides. */
+    move_proposal: text('move_proposal', { mode: 'json' }),
     /** DKT-60 FR-108: `release_accept` for a Release's accept item; null for every other item. */
     kind: text('kind', { enum: HR_ITEM_KINDS }),
     version: version(),
@@ -885,6 +887,37 @@ export const hr_items = sqliteTable(
     uniqueIndex('hr_items_one_release_accept')
       .on(t.item_id)
       .where(sql.raw(`"kind" = 'release_accept'`)),
+  ],
+);
+
+/** A review moved to named later work; the source remains unverified. */
+export const review_item_transfers = sqliteTable(
+  'review_item_transfers',
+  {
+    id: id(),
+    source_hr_item_id: text('source_hr_item_id')
+      .notNull()
+      .references(() => hr_items.id, { onDelete: 'cascade' }),
+    source_item_id: itemRef('source_item_id'),
+    source_decision_id: text('source_decision_id').references(
+      (): AnySQLiteColumn => review_decisions.id,
+      { onDelete: 'set null' },
+    ),
+    destination_item_id: itemRef('destination_item_id'),
+    destination_hr_item_id: text('destination_hr_item_id')
+      .notNull()
+      .references(() => hr_items.id, { onDelete: 'cascade' }),
+    reason: text('reason').notNull(),
+    moved_by: text('moved_by').notNull(),
+    moved_at: text('moved_at').notNull(),
+    version: version(),
+    ...timestamps,
+  },
+  (t) => [
+    uniqueIndex('review_item_transfers_source').on(t.source_hr_item_id),
+    index('review_item_transfers_destination').on(t.destination_item_id),
+    index('review_item_transfers_destination_hr').on(t.destination_hr_item_id),
+    check('review_item_transfers_reason', lenBetween('reason', 1, STEP_TEXT_MAX)),
   ],
 );
 

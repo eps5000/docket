@@ -454,7 +454,8 @@ export const queryKeys = {
   criticalPath: (id: string) => [ROOT, 'work', 'critical-path', id] as const,
   /** Decision 54. Under `work`, so any change to an item, link or run refreshes it. */
   pickEpic: (project: string) => [ROOT, 'work', 'pick-epic', project] as const,
-  search: (q: string) => [ROOT, 'search', q] as const,
+  search: (q: string, project: string, expanded: boolean) =>
+    [ROOT, 'search', q, project, expanded] as const,
   label: (project: string, name: string) => [ROOT, 'labels', project, name] as const,
   decisions: (query: RouteQueryInput<'decisions.list'>) => [ROOT, 'decisions', query] as const,
   settings: () => [ROOT, 'settings'] as const,
@@ -538,7 +539,15 @@ export const INVALIDATION: Record<EventType, readonly QueryFamily[]> = {
   'item.created': [...ITEM_VIEWS, 'bootstrap', 'settings'],
   'item.updated': [...ITEM_VIEWS, 'review'],
   // B41: a close's branch joins the item's reported branches (Shared changes).
-  'item.status_changed': [...ITEM_VIEWS, 'review', 'agents', 'bootstrap', 'settings', 'itemShared'],
+  'item.status_changed': [
+    ...ITEM_VIEWS,
+    'review',
+    'agents',
+    'workers',
+    'bootstrap',
+    'settings',
+    'itemShared',
+  ],
   'item.regression_override': ['item'],
   'item.archived': ['item', 'work', 'labels', 'burndown', 'settings'],
   'item.unarchived': ['item', 'work', 'labels', 'burndown', 'settings'],

@@ -1014,7 +1014,10 @@ export interface ReviewDecisionsService {
     input: { id: string } & RouteBody<'review.decide'>,
   ): OwnerOut<DecideResponse>;
   /** *Create test ticket* for a deferred item. */
-  createFollowUp(w: WriteContext, input: { hr_item_id: string }): ItemSummary;
+  createFollowUp(
+    w: WriteContext,
+    input: { hr_item_id: string } & RouteBody<'deferred.followUp'>,
+  ): ItemSummary;
 }
 
 /** Notes, artifacts and commits (§5.6 staleness, A08). */

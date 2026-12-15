@@ -107,6 +107,8 @@ export const workflowStateSchema = z.object({
     ])
     .nullable(),
   next_action: z.string().nullable(),
+  /** Machine-readable primary action, used for owner routing without matching sentence text. */
+  next_reason: z.enum(['review_placement']).optional(),
   pending_steps: z
     .array(
       z.object({
@@ -281,6 +283,15 @@ export const humanReviewItemSchema = z.object({
     })
     .nullable(),
   follow_up_item_id: z.string().nullable(),
+  move_proposal: z
+    .object({ reason: z.string(), destination_item_id: z.string(), proposed_by: z.string() })
+    .optional(),
+  moved_to: z
+    .object({ item_id: z.string(), hr_item_id: z.string(), reason: z.string() })
+    .optional(),
+  moved_from: z
+    .array(z.object({ item_id: z.string(), hr_item_id: z.string(), reason: z.string() }))
+    .optional(),
   /** DKT-60 FR-108: `release_accept` on a Release's accept item; absent otherwise. */
   kind: z.enum(HR_ITEM_KINDS).optional(),
 });

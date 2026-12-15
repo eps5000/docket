@@ -389,6 +389,12 @@
                     "null"
                   ]
                 },
+                "next_reason": {
+                  "type": "string",
+                  "enum": [
+                    "review_placement"
+                  ]
+                },
                 "pending_steps": {
                   "type": "array",
                   "items": {
@@ -492,6 +498,7 @@
                       "all_build_tickets_done",
                       "release_packet_sent",
                       "owner_accepted",
+                      "review_resolved",
                       "owner_bug_findings_open",
                       "owner_bug_findings_since_packet",
                       "review_bug_closed_since_packet",
@@ -961,6 +968,12 @@
                   "null"
                 ]
               },
+              "next_reason": {
+                "type": "string",
+                "enum": [
+                  "review_placement"
+                ]
+              },
               "pending_steps": {
                 "type": "array",
                 "items": {
@@ -1064,6 +1077,7 @@
                     "all_build_tickets_done",
                     "release_packet_sent",
                     "owner_accepted",
+                    "review_resolved",
                     "owner_bug_findings_open",
                     "owner_bug_findings_since_packet",
                     "review_bug_closed_since_packet",
@@ -1904,6 +1918,69 @@
                         "string",
                         "null"
                       ]
+                    },
+                    "move_proposal": {
+                      "type": "object",
+                      "properties": {
+                        "reason": {
+                          "type": "string"
+                        },
+                        "destination_item_id": {
+                          "type": "string"
+                        },
+                        "proposed_by": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "reason",
+                        "destination_item_id",
+                        "proposed_by"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "moved_to": {
+                      "type": "object",
+                      "properties": {
+                        "item_id": {
+                          "type": "string"
+                        },
+                        "hr_item_id": {
+                          "type": "string"
+                        },
+                        "reason": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "item_id",
+                        "hr_item_id",
+                        "reason"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "moved_from": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "item_id": {
+                            "type": "string"
+                          },
+                          "hr_item_id": {
+                            "type": "string"
+                          },
+                          "reason": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "item_id",
+                          "hr_item_id",
+                          "reason"
+                        ],
+                        "additionalProperties": false
+                      }
                     },
                     "kind": {
                       "type": "string",
@@ -3741,6 +3818,12 @@
               "null"
             ]
           },
+          "next_reason": {
+            "type": "string",
+            "enum": [
+              "review_placement"
+            ]
+          },
           "pending_steps": {
             "type": "array",
             "items": {
@@ -3844,6 +3927,7 @@
                 "all_build_tickets_done",
                 "release_packet_sent",
                 "owner_accepted",
+                "review_resolved",
                 "owner_bug_findings_open",
                 "owner_bug_findings_since_packet",
                 "review_bug_closed_since_packet",
@@ -6455,6 +6539,12 @@
                   "null"
                 ]
               },
+              "next_reason": {
+                "type": "string",
+                "enum": [
+                  "review_placement"
+                ]
+              },
               "pending_steps": {
                 "type": "array",
                 "items": {
@@ -6558,6 +6648,7 @@
                     "all_build_tickets_done",
                     "release_packet_sent",
                     "owner_accepted",
+                    "review_resolved",
                     "owner_bug_findings_open",
                     "owner_bug_findings_since_packet",
                     "review_bug_closed_since_packet",
@@ -7099,6 +7190,12 @@
               "null"
             ]
           },
+          "next_reason": {
+            "type": "string",
+            "enum": [
+              "review_placement"
+            ]
+          },
           "pending_steps": {
             "type": "array",
             "items": {
@@ -7202,6 +7299,7 @@
                 "all_build_tickets_done",
                 "release_packet_sent",
                 "owner_accepted",
+                "review_resolved",
                 "owner_bug_findings_open",
                 "owner_bug_findings_since_packet",
                 "review_bug_closed_since_packet",
@@ -7628,6 +7726,26 @@
                   "type": "null"
                 }
               ]
+            },
+            "moved_to": {
+              "type": "object",
+              "properties": {
+                "item_id": {
+                  "type": "string"
+                },
+                "hr_item_id": {
+                  "type": "string"
+                },
+                "reason": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "item_id",
+                "hr_item_id",
+                "reason"
+              ],
+              "additionalProperties": false
             }
           },
           "required": [
@@ -8770,6 +8888,12 @@
                         "null"
                       ]
                     },
+                    "next_reason": {
+                      "type": "string",
+                      "enum": [
+                        "review_placement"
+                      ]
+                    },
                     "pending_steps": {
                       "type": "array",
                       "items": {
@@ -8873,6 +8997,7 @@
                           "all_build_tickets_done",
                           "release_packet_sent",
                           "owner_accepted",
+                          "review_resolved",
                           "owner_bug_findings_open",
                           "owner_bug_findings_since_packet",
                           "review_bug_closed_since_packet",
@@ -9635,6 +9760,12 @@
                   "null"
                 ]
               },
+              "next_reason": {
+                "type": "string",
+                "enum": [
+                  "review_placement"
+                ]
+              },
               "pending_steps": {
                 "type": "array",
                 "items": {
@@ -9738,6 +9869,7 @@
                     "all_build_tickets_done",
                     "release_packet_sent",
                     "owner_accepted",
+                    "review_resolved",
                     "owner_bug_findings_open",
                     "owner_bug_findings_since_packet",
                     "review_bug_closed_since_packet",
@@ -10227,6 +10359,12 @@
                   "null"
                 ]
               },
+              "next_reason": {
+                "type": "string",
+                "enum": [
+                  "review_placement"
+                ]
+              },
               "pending_steps": {
                 "type": "array",
                 "items": {
@@ -10330,6 +10468,7 @@
                     "all_build_tickets_done",
                     "release_packet_sent",
                     "owner_accepted",
+                    "review_resolved",
                     "owner_bug_findings_open",
                     "owner_bug_findings_since_packet",
                     "review_bug_closed_since_packet",
@@ -10819,6 +10958,12 @@
                   "null"
                 ]
               },
+              "next_reason": {
+                "type": "string",
+                "enum": [
+                  "review_placement"
+                ]
+              },
               "pending_steps": {
                 "type": "array",
                 "items": {
@@ -10922,6 +11067,7 @@
                     "all_build_tickets_done",
                     "release_packet_sent",
                     "owner_accepted",
+                    "review_resolved",
                     "owner_bug_findings_open",
                     "owner_bug_findings_since_packet",
                     "review_bug_closed_since_packet",
@@ -11562,6 +11708,12 @@
                   "null"
                 ]
               },
+              "next_reason": {
+                "type": "string",
+                "enum": [
+                  "review_placement"
+                ]
+              },
               "pending_steps": {
                 "type": "array",
                 "items": {
@@ -11665,6 +11817,7 @@
                     "all_build_tickets_done",
                     "release_packet_sent",
                     "owner_accepted",
+                    "review_resolved",
                     "owner_bug_findings_open",
                     "owner_bug_findings_since_packet",
                     "review_bug_closed_since_packet",
@@ -12165,6 +12318,12 @@
                   "null"
                 ]
               },
+              "next_reason": {
+                "type": "string",
+                "enum": [
+                  "review_placement"
+                ]
+              },
               "pending_steps": {
                 "type": "array",
                 "items": {
@@ -12268,6 +12427,7 @@
                     "all_build_tickets_done",
                     "release_packet_sent",
                     "owner_accepted",
+                    "review_resolved",
                     "owner_bug_findings_open",
                     "owner_bug_findings_since_packet",
                     "review_bug_closed_since_packet",
@@ -13581,6 +13741,69 @@
                 "null"
               ]
             },
+            "move_proposal": {
+              "type": "object",
+              "properties": {
+                "reason": {
+                  "type": "string"
+                },
+                "destination_item_id": {
+                  "type": "string"
+                },
+                "proposed_by": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "reason",
+                "destination_item_id",
+                "proposed_by"
+              ],
+              "additionalProperties": false
+            },
+            "moved_to": {
+              "type": "object",
+              "properties": {
+                "item_id": {
+                  "type": "string"
+                },
+                "hr_item_id": {
+                  "type": "string"
+                },
+                "reason": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "item_id",
+                "hr_item_id",
+                "reason"
+              ],
+              "additionalProperties": false
+            },
+            "moved_from": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "item_id": {
+                    "type": "string"
+                  },
+                  "hr_item_id": {
+                    "type": "string"
+                  },
+                  "reason": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "item_id",
+                  "hr_item_id",
+                  "reason"
+                ],
+                "additionalProperties": false
+              }
+            },
             "kind": {
               "type": "string",
               "enum": [
@@ -13710,6 +13933,69 @@
                 "string",
                 "null"
               ]
+            },
+            "move_proposal": {
+              "type": "object",
+              "properties": {
+                "reason": {
+                  "type": "string"
+                },
+                "destination_item_id": {
+                  "type": "string"
+                },
+                "proposed_by": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "reason",
+                "destination_item_id",
+                "proposed_by"
+              ],
+              "additionalProperties": false
+            },
+            "moved_to": {
+              "type": "object",
+              "properties": {
+                "item_id": {
+                  "type": "string"
+                },
+                "hr_item_id": {
+                  "type": "string"
+                },
+                "reason": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "item_id",
+                "hr_item_id",
+                "reason"
+              ],
+              "additionalProperties": false
+            },
+            "moved_from": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "item_id": {
+                    "type": "string"
+                  },
+                  "hr_item_id": {
+                    "type": "string"
+                  },
+                  "reason": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "item_id",
+                  "hr_item_id",
+                  "reason"
+                ],
+                "additionalProperties": false
+              }
             },
             "kind": {
               "type": "string",
@@ -14355,6 +14641,12 @@
                   "null"
                 ]
               },
+              "next_reason": {
+                "type": "string",
+                "enum": [
+                  "review_placement"
+                ]
+              },
               "pending_steps": {
                 "type": "array",
                 "items": {
@@ -14458,6 +14750,7 @@
                     "all_build_tickets_done",
                     "release_packet_sent",
                     "owner_accepted",
+                    "review_resolved",
                     "owner_bug_findings_open",
                     "owner_bug_findings_since_packet",
                     "review_bug_closed_since_packet",
@@ -16377,6 +16670,12 @@
                         "null"
                       ]
                     },
+                    "next_reason": {
+                      "type": "string",
+                      "enum": [
+                        "review_placement"
+                      ]
+                    },
                     "pending_steps": {
                       "type": "array",
                       "items": {
@@ -16480,6 +16779,7 @@
                           "all_build_tickets_done",
                           "release_packet_sent",
                           "owner_accepted",
+                          "review_resolved",
                           "owner_bug_findings_open",
                           "owner_bug_findings_since_packet",
                           "review_bug_closed_since_packet",
@@ -17928,6 +18228,12 @@
                         "null"
                       ]
                     },
+                    "next_reason": {
+                      "type": "string",
+                      "enum": [
+                        "review_placement"
+                      ]
+                    },
                     "pending_steps": {
                       "type": "array",
                       "items": {
@@ -18031,6 +18337,7 @@
                           "all_build_tickets_done",
                           "release_packet_sent",
                           "owner_accepted",
+                          "review_resolved",
                           "owner_bug_findings_open",
                           "owner_bug_findings_since_packet",
                           "review_bug_closed_since_packet",
@@ -19283,6 +19590,12 @@
                         "null"
                       ]
                     },
+                    "next_reason": {
+                      "type": "string",
+                      "enum": [
+                        "review_placement"
+                      ]
+                    },
                     "pending_steps": {
                       "type": "array",
                       "items": {
@@ -19386,6 +19699,7 @@
                           "all_build_tickets_done",
                           "release_packet_sent",
                           "owner_accepted",
+                          "review_resolved",
                           "owner_bug_findings_open",
                           "owner_bug_findings_since_packet",
                           "review_bug_closed_since_packet",

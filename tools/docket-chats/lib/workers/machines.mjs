@@ -50,6 +50,7 @@ export function createMachines(config) {
     chatsFolder: config.workersFolder,
     gitCommand: config.gitCommand || execGit,
   });
+  const ssh = createSshAdapter(config);
   return {
     local: {
       async openBridge({ dispatch }) {
@@ -182,6 +183,8 @@ export function createMachines(config) {
         return 'removed';
       },
     },
-    ssh: createSshAdapter(config),
+    ssh,
+    // DKT-563: the box loop reaches its boxes as SSH machines. A start of dispatch-loop.mjs never does.
+    box: ssh,
   };
 }

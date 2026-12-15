@@ -1,6 +1,7 @@
 /** DKT-441 owner worker storage routes. No route starts a worker. */
 import { z } from 'zod';
 import { itemId, projectKey } from '../mcp/common.js';
+import { chatId } from './chats.js';
 import { expectedVersion, input, jsonResponse, noInput, ownerMutationOutput } from './common.js';
 import { json, route } from './route.js';
 
@@ -17,6 +18,10 @@ const config = z.union([
     list: command,
     delete: command,
     setup: command.optional(),
+    stop: command.optional(),
+    stop_keeps_files: z.boolean().optional(),
+    target: z.string().min(1).max(200).optional(),
+    work_dir: z.string().min(1).max(1000).optional(),
     name_prefix: z.string().min(1).max(100).optional(),
   }),
 ]);
@@ -53,6 +58,8 @@ export const workerMachineSchema = z.object({
       until: z.string().nullable(),
     })
     .optional(),
+  /** DKT-452: why the provider's weekly cap starts no new box on this machine, or null. */
+  cap_wait: z.string().nullable().optional(),
   facts: z.record(z.string(), z.unknown()),
   last_seen: z.string().nullable(),
   version: z.number().int(),
@@ -139,6 +146,31 @@ export const workersRoutes = {
               z.object({
                 role: z.string(),
                 item_id: itemId,
+                /** DKT-452: these optional fields are what the Workers rows show. */
+                title: z.string().optional(),
+                /** The producer row's epic chat, when it has one. */
+                chat_id: chatId.nullable().optional(),
+                /** The newest message to this worker, from anyone. */
+                last_message: z
+                  .object({
+                    from: z.enum(['owner', 'producer', 'docket']),
+                    state: z.enum(['queued', 'delivered']),
+                    created_at: z.string(),
+                  })
+                  .nullable()
+                  .optional(),
+                /** The owner's newest message while undelivered, also one to an earlier worker. */
+                owner_message: z
+                  .object({ created_at: z.string(), earlier: z.boolean() })
+                  .nullable()
+                  .optional(),
+                /** When its producer was woken for the stall that it is in now. */
+                producer_told_at: z.string().nullable().optional(),
+                ended_at: z.string().nullable().optional(),
+                /** How an ended dispatch ended, when its runner said. */
+                end_outcome: z.string().nullable().optional(),
+                /** True when the run's saved workspace is damaged. */
+                workspace_unreadable: z.boolean().optional(),
                 dispatch_id: z.string().nullable(),
                 run_id: z.string().nullable(),
                 machine_id: machineId.nullable(),
@@ -146,6 +178,11 @@ export const workersRoutes = {
                 model: z.string().nullable(),
                 state: z.string(),
                 reason: z.string().nullable(),
+                /**
+                 * The runner's text, evidence and not a sentence of Docket: the end of `reason`, or
+                 * else why a wake or a box start failed. The page shows it only behind Details.
+                 */
+                failure: z.string().optional(),
                 elapsed_ms: z.number().nullable(),
                 last_output: z.string().nullable(),
                 last_output_at: z.string().nullable(),
@@ -163,12 +200,19 @@ export const workersRoutes = {
         waiting: z.array(
           z.object({
             item_id: itemId,
+            title: z.string().optional(),
             project: z.string(),
             epic: itemId.nullable(),
             role: z.string(),
             reason: z.string(),
+            /** As a row's `failure`. */
+            failure: z.string().optional(),
+            /** When the limit in `reason` ends. */
+            until: z.string().nullable().optional(),
           }),
         ),
+        /** DKT-452: the shown projects that Docket starts workers for. */
+        docket_projects: z.array(projectKey).optional(),
         week_cost_usd: z.number(),
         weekly_provider_costs: z.array(
           z.object({ machine_id: machineId, provider: z.string(), cost_usd: z.number() }),

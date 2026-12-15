@@ -133,7 +133,7 @@ describe('DKT-342 Bug regression evidence feedback', () => {
     });
   });
 
-  it('keeps an undecided owner checkpoint in Review after a merged Bug with old prose evidence', async () => {
+  it('sends an undecided owner checkpoint after a merged Bug with old prose evidence', async () => {
     const { id, run_id, check_id } = await bug();
     expectOk(
       await h.call('declare_human_review', {
@@ -156,7 +156,21 @@ describe('DKT-342 Bug regression evidence feedback', () => {
     );
     const state = evaluate(h.server.runtime.db, id, h.server.clock.now().toISOString());
     expect(state.substatus).toBe('checkpoint');
-    expect(state.next_owner).toBe('owner');
+    expect(state.next_owner).toBe('producer');
+    expect(state.next_action).toMatch(/send a fresh review packet/);
+    expectOk(
+      await h.call('submit_packet', {
+        id,
+        run_id,
+        how: ['Verify target: docket-dev http://127.0.0.1:7421 version test.'],
+        checked: [],
+        estimate: '5 min',
+        built_from_commit: 'a'.repeat(40),
+      }),
+    );
+    expect(evaluate(h.server.runtime.db, id, h.server.clock.now().toISOString()).next_owner).toBe(
+      'owner',
+    );
     expect(sql().prepare('SELECT status FROM items WHERE id = ?').get(id)).toEqual({
       status: 'review',
     });

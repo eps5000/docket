@@ -74,10 +74,12 @@ test('signed-out picker and Settings row fit and pass axe at 1440x900 in both th
   const retryBox = await page
     .getByRole('button', { name: 'Retry with selected agent' })
     .boundingBox();
-  const pickerBox = await page.locator('.chat-agent-picker').boundingBox();
+  const stateBox = await page.locator('.chat-outside-state').boundingBox();
   expect(retryBox).not.toBeNull();
-  expect(pickerBox).not.toBeNull();
-  expect(Math.abs(retryBox!.x - pickerBox!.x)).toBeLessThanOrEqual(2);
+  expect(stateBox).not.toBeNull();
+  expect(retryBox!.width).toBeLessThan(260);
+  expect(retryBox!.x).toBeGreaterThanOrEqual(stateBox!.x);
+  expect(retryBox!.x + retryBox!.width).toBeLessThanOrEqual(stateBox!.x + stateBox!.width);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(1441);
   await expectAxeClean(page, 'signed-out chat picker');
   for (const theme of ['light', 'dark'] as const) {
@@ -113,19 +115,18 @@ test('signed-out picker and Settings row fit and pass axe at 1440x900 in both th
   const panel = page.getByRole('complementary', { name: /Advisor · RCP/ });
   await expect(panel.getByRole('button', { name: 'Retry with selected agent' })).toBeVisible();
   const advisorLayout = await panel.evaluate((element) => {
-    const button = element.querySelector<HTMLButtonElement>('.chat-heading button');
-    const picker = element.querySelector<HTMLElement>('.chat-agent-picker');
+    const button = element.querySelector<HTMLButtonElement>('.chat-outside-state button');
     return {
       panelWidth: element.clientWidth,
       contentWidth: element.scrollWidth,
-      buttonX: button?.getBoundingClientRect().x,
-      pickerX: picker?.getBoundingClientRect().x,
+      buttonWidth: button?.getBoundingClientRect().width,
+      buttonRight: button?.getBoundingClientRect().right,
+      panelRight: element.getBoundingClientRect().right,
     };
   });
   expect(advisorLayout.contentWidth).toBeLessThanOrEqual(advisorLayout.panelWidth + 1);
-  expect(Math.abs((advisorLayout.buttonX ?? 0) - (advisorLayout.pickerX ?? 0))).toBeLessThanOrEqual(
-    2,
-  );
+  expect(advisorLayout.buttonWidth).toBeLessThan(260);
+  expect(advisorLayout.buttonRight).toBeLessThanOrEqual(advisorLayout.panelRight);
   await expectAxeClean(page, 'signed-out narrow Advisor panel');
 
   await page.route('**/api/projects/*/chat-settings', async (route) => {

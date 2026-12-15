@@ -553,9 +553,10 @@ describe('DKT-247 workflow facts', () => {
     checkpoint(ticket);
     const before = facts(ticket);
     decision(ticket, 'approve');
+    sql().prepare("UPDATE hr_items SET state = 'approved' WHERE id = ?").run(`hr_${ticket}`);
     const after = facts(ticket);
     expect(after.checkpoint_decided).toBe(true);
-    expect(flips(before, after)).toEqual(['checkpoint_decided']);
+    expect(flips(before, after)).toEqual(['no_undecided_human_review', 'checkpoint_decided']);
   });
 
   it('flips owner_accepted after the owner approves the release packet', async () => {
@@ -566,9 +567,16 @@ describe('DKT-247 workflow facts', () => {
     checkpoint(epic);
     const before = facts(epic);
     decision(epic, 'approve');
+    sql()
+      .prepare("UPDATE hr_items SET state = 'approved', last_decision = ? WHERE id = ?")
+      .run(JSON.stringify({ kind: 'approve', round: 1, at: now() }), `hr_${epic}`);
     const after = facts(epic);
     expect(after.owner_accepted).toBe(true);
-    expect(flips(before, after)).toEqual(['owner_accepted']);
+    expect(flips(before, after)).toEqual([
+      'owner_accepted',
+      'review_resolved',
+      'no_undecided_human_review',
+    ]);
   });
 
   it('flips owner_bug_findings_open for a review Bug that still needs work', async () => {
