@@ -45,6 +45,9 @@ export const reviewVerdictSchema = z.object({
   decision_id: z.string().nullable(),
   /** "→ bug RCP-30", "→ test ticket RCP-29", "→ checklist item", "→ decision for the epic". */
   result_ref: z.string().nullable(),
+  moved_to: z
+    .object({ item_id: z.string(), hr_item_id: z.string(), reason: z.string() })
+    .optional(),
   decided_at: z.string(),
 });
 
@@ -84,6 +87,7 @@ export const packetViewSchema = z.object({
       /** The text as it was in this round. */
       text: z.string(),
       state: humanReviewStateSchema,
+      kind: z.enum(['release_accept']).optional(),
       decision: reviewVerdictSchema.nullable(),
     }),
   ),
@@ -152,20 +156,30 @@ export type ReviewResponse = z.infer<typeof reviewResponse>;
 
 // ---- POST /api/review/:id/decisions ----
 
+export const reviewMoveInput = z.strictObject({
+  reason: text(500),
+  destination: z.union([
+    z.strictObject({ create_ticket: z.literal(true) }),
+    z.strictObject({ item_id: z.string().min(1), covered_by_hr_item_id: objectId.optional() }),
+  ]),
+});
+
 export const verdictInputSchema = z
   .strictObject({
     hr_item_id: objectId,
     kind: reviewKindSchema,
     /**
-     * Required for `changes`, optional for `defer` and `approve`. On an
+     * Required for `changes`, optional for a named move and `approve`. On an
      * approval it's a note for later (owner decision 35): stored on the
      * verdict and posted to the item's agent as an owner note.
      */
     note: text(TEXT_LIMITS.note).optional(),
     /** `changes` only: a checklist item on this ticket, or a new Bug in Ready. */
     into: z.enum(REVIEW_INTO).optional(),
-    /** `defer` only: a test ticket in Inbox, or none. */
+    /** Legacy field on stored defer verdicts; a new move still needs `move`. */
     follow: z.enum(REVIEW_FOLLOW).optional(),
+    /** New deferred decisions are moves to named later work. */
+    move: reviewMoveInput.optional(),
     /**
      * `approve` with a note only: keep the note for this item (the default),
      * or also publish it as an owner decision for the item's epic or the
@@ -184,6 +198,14 @@ export const verdictInputSchema = z
       ctx.addIssue({ code: 'custom', path: ['into'], message: 'Only for changes.' });
     if (v.kind !== 'defer' && v.follow !== undefined)
       ctx.addIssue({ code: 'custom', path: ['follow'], message: 'Only for defer.' });
+    if (v.move !== undefined && v.kind !== 'defer')
+      ctx.addIssue({ code: 'custom', path: ['move'], message: 'Only for Move to later work.' });
+    if (v.kind === 'defer' && !v.move)
+      ctx.addIssue({
+        code: 'custom',
+        path: ['move'],
+        message: 'Reload this page to move the review to named later work.',
+      });
     if (v.keep !== undefined && (v.kind !== 'approve' || v.note === undefined))
       ctx.addIssue({ code: 'custom', path: ['keep'], message: 'Only for approve with a note.' });
   });
@@ -218,6 +240,11 @@ export const refreshResponse = ownerMutationOutput({ item: itemSummarySchema });
 // ---- POST /api/deferred/:hrId/follow-up ----
 
 export const followUpParams = input({ hrId: objectId });
+// An old tab's empty body reaches the domain's actionable Reload refusal.
+export const followUpBody = input({
+  move: reviewMoveInput.optional(),
+  replace_existing: z.literal(true).optional(),
+});
 export const followUpResponse = ownerMutationOutput({
   /** The new test ticket in Inbox. */
   item: itemSummarySchema,
@@ -318,7 +345,7 @@ export const reviewRoutes = {
     group: 'review',
     params: followUpParams,
     query: noInput,
-    body: noInput,
+    body: followUpBody,
     response: json(followUpResponse),
     undoable: true,
   }),

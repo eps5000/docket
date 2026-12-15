@@ -481,12 +481,6 @@ describe('every owner action still works from Overview', () => {
       'Move to Ready(RCP-5)',
       /\/api\/items\/RCP-5$/,
     ],
-    [
-      'deferred: Create test ticket',
-      '[data-card="deferred"]',
-      'Create test ticket',
-      /\/api\/deferred\/hri_1\/follow-up$/,
-    ],
   ];
 
   it.each(actions)('%s', async (_name, card, button, request) => {
@@ -495,6 +489,15 @@ describe('every owner action still works from Overview', () => {
     await section();
     await user.click(within(inCard(card)).getByRole('button', { name: button }));
     await waitFor(() => expect(sent.some((c) => request.test(c.path))).toBe(true));
+  });
+
+  it('an earlier deferral opens its review section for a named move', async () => {
+    renderAt();
+    await section();
+    const link = within(inCard('[data-card="deferred"]')).getByRole('link', {
+      name: 'Move to later work on RCP-3',
+    });
+    expect(link.getAttribute('href')).toBe('/items/RCP-3?tab=checklist');
   });
 
   it('does not render recorded decisions from a legacy Needs You response', async () => {

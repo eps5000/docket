@@ -40,6 +40,7 @@ import {
 } from './decision';
 import '../screens.css';
 import { HelpLink } from '../../help/HelpLink';
+import { MoveForm } from './MoveForm';
 
 type Packet = ReviewResponse['packet'];
 /** DKT-60 FR-115: a document version a commitless packet was built from. */
@@ -198,7 +199,7 @@ function ViewingChip({ data }: { data: ReviewResponse }) {
 const ROUND_CHIP = {
   sent_back: { kind: 'warn', text: 'sent back' },
   approved: { kind: 'ok', text: 'approved' },
-  closed_with_deferred: { kind: 'info', text: 'closed, deferred' },
+  closed_with_deferred: { kind: 'info', text: 'closed · moved, not verified here' },
 } as const;
 
 /**
@@ -319,6 +320,7 @@ function PacketBody({
                 noteMissing={noteError === it.hr_item_id}
                 setDraft={(patch) => setDraft(it.hr_item_id, patch)}
                 scope={scope}
+                projectKey={data.item.project}
                 releaseEngine={data.release_engine === true}
               />
             ) : (
@@ -477,7 +479,7 @@ const VERDICTS: { kind: VerdictKind; label: string; icon: 'check' | 'x' | 'pause
   [
     { kind: 'approve', label: 'Looks good', icon: 'check', cls: 'ap' },
     { kind: 'changes', label: 'Needs changes', icon: 'x', cls: 'ch' },
-    { kind: 'defer', label: 'Defer', icon: 'pause', cls: 'df' },
+    { kind: 'defer', label: 'Move to later work', icon: 'pause', cls: 'df' },
   ];
 
 /** A radio group of three verdicts: arrow keys move and select (ARIA radio pattern). */
@@ -485,24 +487,27 @@ function VerdictGroup({
   n,
   value,
   onChange,
+  canMove = true,
 }: {
   n: number;
   value?: VerdictKind;
   onChange: (kind: VerdictKind) => void;
+  canMove?: boolean;
 }) {
+  const options = canMove ? VERDICTS : VERDICTS.filter((verdict) => verdict.kind !== 'defer');
   const refs = useRef<(HTMLButtonElement | null)[]>([]);
-  const index = VERDICTS.findIndex((v) => v.kind === value);
+  const index = options.findIndex((v) => v.kind === value);
   const onKey = (e: KeyboardEvent, i: number) => {
     const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
     if (!step) return;
     e.preventDefault();
-    const next = (i + step + VERDICTS.length) % VERDICTS.length;
-    onChange(VERDICTS[next]!.kind);
+    const next = (i + step + options.length) % options.length;
+    onChange(options[next]!.kind);
     refs.current[next]?.focus();
   };
   return (
     <div className="verdict" role="radiogroup" aria-label={`Decision for item ${n + 1}`}>
-      {VERDICTS.map((v, i) => (
+      {options.map((v, i) => (
         <button
           key={v.kind}
           ref={(el) => {
@@ -548,6 +553,7 @@ export function LiveItem({
   noteMissing,
   setDraft,
   scope,
+  projectKey = scope.item.split('-')[0] ?? '',
   releaseEngine = false,
 }: {
   n: number;
@@ -556,6 +562,7 @@ export function LiveItem({
   noteMissing: boolean;
   setDraft: (patch: Partial<Draft>) => void;
   scope: KeepScope;
+  projectKey?: string;
   releaseEngine?: boolean;
 }) {
   const noteId = `note-${item.hr_item_id}`;
@@ -568,7 +575,24 @@ export function LiveItem({
       <div style={{ fontWeight: 600 }}>
         {n + 1}. <LinkText text={item.text} />
       </div>
-      <VerdictGroup n={n} value={draft.kind} onChange={(kind) => setDraft({ kind })} />
+      <VerdictGroup
+        n={n}
+        value={draft.kind}
+        canMove={item.kind !== 'release_accept'}
+        onChange={(kind) =>
+          setDraft({
+            kind,
+            note: '',
+            moveReason: '',
+            destinationMode: 'create',
+            destinationId: '',
+            coveredByHrId: '',
+          })
+        }
+      />
+      {item.kind === 'release_accept' && (
+        <div className="src">This review must pass before this release can finish.</div>
+      )}
       {draft.kind === 'approve' && (
         <div className="verdict-more" data-approve-note="">
           <label className="f" htmlFor={noteId}>
@@ -652,34 +676,13 @@ export function LiveItem({
         </div>
       )}
       {draft.kind === 'defer' && (
-        <div className="verdict-more">
-          <label className="f" htmlFor={noteId}>
-            Why defer, and what’s still needed (optional)
-          </label>
-          <textarea
-            id={noteId}
-            className="input"
-            value={draft.note}
-            placeholder="e.g. Needs a real Android device; test with the next mobile pass"
-            onChange={(e) => setDraft({ note: e.target.value })}
-          />
-          <div className="row wrap" style={{ marginTop: 6 }}>
-            <span className="src">Follow-up</span>
-            <SegmentedControl
-              label={`Follow-up for deferred item ${n + 1}`}
-              value={draft.follow}
-              onChange={(follow) => setDraft({ follow })}
-              options={[
-                { key: 'ticket', label: 'Create a test ticket in Inbox' },
-                { key: 'none', label: 'No ticket: agent follows the project workflow' },
-              ]}
-            />
-          </div>
-          <div className="src" style={{ marginTop: 4 }}>
-            Deferring clears the gate so work can continue. The item is recorded as{' '}
-            <b>not verified</b>, never as approved.
-          </div>
-        </div>
+        <MoveForm
+          draft={draft}
+          onChange={setDraft}
+          project={projectKey}
+          sourceId={scope.item}
+          prefix={`move-${item.hr_item_id}`}
+        />
       )}
     </div>
   );
@@ -694,8 +697,7 @@ const PAST: Record<VerdictKind, { kind: ProvenanceKind; label: string }> = {
 /** A decided (or withdrawn) round: each item's decision in its own style (FR-054). */
 export function PastItem({ n, item, itemId }: { n: number; item: PacketItem; itemId: string }) {
   const d = item.decision;
-  const ref =
-    d?.result_ref ?? (d?.kind === 'defer' ? '→ agent follows the project workflow' : null);
+  const ref = d?.result_ref ?? (d?.kind === 'defer' ? '→ needs a home for later work' : null);
   const refId = ref ? /([A-Z]{2,5}-\d+)$/.exec(ref)?.[1] : undefined;
   return (
     <div className="hritem" data-hr={item.hr_item_id} data-decision={d?.kind ?? 'none'}>
@@ -704,7 +706,11 @@ export function PastItem({ n, item, itemId }: { n: number; item: PacketItem; ite
       </div>
       {d ? (
         <div className="row wrap" style={{ marginTop: 6 }}>
-          <Provenance kind={PAST[d.kind].kind} label={PAST[d.kind].label} />
+          <Provenance
+            kind={PAST[d.kind].kind}
+            label={d.moved_to ? 'Not verified here' : PAST[d.kind].label}
+          />
+          {d.moved_to && <span className="src">Reason: {d.moved_to.reason}</span>}
           {d.note && (
             <span data-note="">
               {d.kind === 'approve' && <span className="src">Note for later: </span>}“{d.note}”

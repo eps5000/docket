@@ -257,6 +257,9 @@ export const deferredReviewsOutput = readOutput({
       note: z.string().nullable(),
       deferred_at: z.string(),
       follow_up: z.object({ id: z.string(), status: statusSchema }).nullable(),
+      moved_to: z
+        .object({ item_id: z.string(), hr_item_id: z.string(), reason: z.string() })
+        .optional(),
     }),
   ),
   next_cursor: nextCursor,

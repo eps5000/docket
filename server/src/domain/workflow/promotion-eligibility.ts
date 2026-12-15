@@ -2,6 +2,8 @@ import type { Config } from '../../config.js';
 import type { Db } from '../../db/client.js';
 import { latestPacketOf } from '../packets.js';
 import { productionUpdateMode } from '../workflow-switches.js';
+import { lastBuildClose } from './last-build-close.js';
+import { reviewWorkOf } from './review-work.js';
 
 /** An accepted packet must identify exactly one full commit before any host action. */
 export function fullAcceptedCommit(
@@ -40,9 +42,20 @@ export function currentPromotionAcceptance(
   if (requireAgentMode && productionUpdateMode(db, item.project_key) !== 'agents') return false;
   const packet = latestPacketOf(db, epic);
   if (!packet || packet.state !== 'decided') return false;
+  const work = reviewWorkOf(db, epic, lastBuildClose(db, epic), {
+    requiresBuild: true,
+    packetOpen: false,
+    packetOutdated: false,
+  });
+  if (!work.resolved || work.currentApprovals.length === 0) return false;
   const decision = db.sqlite
-    .prepare("SELECT 1 FROM review_decisions WHERE id = ? AND packet_id = ? AND kind = 'approve'")
-    .get(decisionId, packet.id);
+    .prepare(
+      `SELECT 1 FROM review_decisions d JOIN packets p ON p.id = d.packet_id
+       JOIN hr_items h ON h.id = d.hr_item_id
+       WHERE d.id = ? AND p.item_id = ? AND d.kind = 'approve' AND h.state = 'approved'
+         AND p.round = json_extract(h.last_decision, '$.round') LIMIT 1`,
+    )
+    .get(decisionId, epic);
   if (!decision) return false;
   return true;
 }

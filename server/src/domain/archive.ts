@@ -26,6 +26,7 @@ import { settleIdle as idleSettle } from './idle.js';
 import type { InverseOp, WriteContext } from './write.js';
 import { ownerManualStatusMove } from './workflow/transitions.js';
 import { withdrawClosedQuestions } from './closed-questions.js';
+import { assertReviewDestinationCanClose } from './review-transfer-guard.js';
 
 const OPEN = ['inbox', 'planning', 'ready', 'progress', 'review'];
 const list = (ids: string[]) => ids.join(', ');
@@ -43,6 +44,7 @@ export function createArchiveService(deps: ServiceDeps): ArchiveService {
   }
 
   function archiveOne(w: WriteContext, item: ItemRow): void {
+    assertReviewDestinationCanClose(w.db, item.id, 'archive');
     withdrawClosedQuestions(w, item.id);
     const inverse = w.update('items', item.id, { archived_at: w.now });
     w.event({
@@ -125,6 +127,7 @@ export function createArchiveService(deps: ServiceDeps): ArchiveService {
           { details: { status: item.status, allowed: OPEN } },
         );
       }
+      assertReviewDestinationCanClose(w.db, item.id, 'cancel');
       // Decision 67: a Release goes only with its epic, and goes with it.
       assertReleaseStays(w.db, item, 'cancel');
       const release = item.type === 'Epic' ? releaseOf(w.db, item.id) : null;

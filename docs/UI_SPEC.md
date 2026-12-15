@@ -905,14 +905,15 @@ Not in the sidebar. It opens from *Open packet* (Needs you, the ticket banner, t
   - **Earlier round:** callout "Earlier round. Its decisions are shown below and don't carry over." Read-only.
   - **Out of date:** red callout with *Ask for a fresh packet*.
   - **Sections:**
-    - **What you're verifying:** each item is a bordered box with the number + text and a verdict radio group: *Looks good* (✓), *Needs changes* (×), *Defer* (‖);
+    - **What you're verifying:** each item is a bordered box with the number + text and a verdict radio group: *Looks good* (✓), *Needs changes* (×), *Move to later work* (‖), except a Release accept item cannot move;
     - **How to verify:** ordered list;
     - **Already checked by the agent:** provenance badge + text + evidence;
     - **Known gaps:** bullets;
     - **Attachments:** buttons that open the document viewer.
   - **Looks good** reveals "Notes for later (optional)", a textarea with the placeholder "e.g. Fine here, but next time put the fixture in tests/fixtures/" (decision 35). Once the note has text, "Keep it for" [This ticket | The epic's future tickets | All <project> work] (the project's short name; *This ticket* is the default), and a line under it says what the choice does: "Posted as a note for the agent on RCP-12.", "Also saved as an owner decision on RCP-1: agents get it on the epic's other tickets." or "Also saved as an owner decision for Recipe App: every agent working on it gets it." Without an epic, *The epic's future tickets* is disabled, and "RCP-20 has no epic, so the note can't go to an epic's tickets." (its description) shows under the control. A blank note sends nothing.
   - **Needs changes** reveals "What needs to change (required)", a textarea, and "Send it back as" [Checklist item on this ticket | New bug ticket].
-  - **Defer** reveals "Why defer, and what's still needed (optional)" and "Follow-up" [Create a test ticket in Inbox | No ticket: agent follows the project workflow], plus the note "Deferring clears the gate so work can continue. The item is recorded as not verified, never as approved."
+  - **Move to later work (DKT-549)** alone reveals two required questions: "Why move this?" and "Where will this be done?" The latter offers a new ticket in the same project or a searchable ticket or epic picker. Search accepts number or title; each row names the ID, title and status, and omits canceled, archived, Release and source items. A Done destination is shown only when it has an existing review item that can cover the work. The producer's proposed destination is preselected. Only when that destination has review items does "It is already covered by…" offer a specific existing item; otherwise the review item is added there. Looks good and Needs changes show no move fields. The record and item say "Not verified here" and link to the new home. A bare Defer from an old tab is refused with a reload message.
+  - An earlier bare deferral with no follow-up offers the same Move form in the source item's Human review section. A producer proposal pre-fills why and where, labeled as a proposal; the owner confirms or changes it. The page shows at most one Needs you action per open source when placement is its remaining close gate, and none for a Done source. A destination carrying moved review work cannot be canceled or archived until the owner selects another home.
   - **Past rounds** show the decision provenance badge, the note, and "→ checklist item", "→ bug RCP-30" or "→ test ticket RCP-29". An approval's note reads "Note for later: “…”"; when it was kept for the epic or the project, "→ decision for the epic's future tickets" or "→ decision for all the project's work" links to the ticket's Details, whose Decisions list it (its *Why* reads "From your review of RCP-12, round 2: …"). The item's History row for the review adds "· See the decision".
 - **Right, decision:**
   - "Your decision · round n", "n of k items decided";
@@ -923,12 +924,12 @@ Not in the sidebar. It opens from *Open packet* (Needs you, the ticket banner, t
     |---|---|
     | Not every item decided | *Decide every item first* (disabled) |
     | Any item needs changes | *Send back to codex* |
-    | Any item deferred | *Close ticket (1 deferred)* |
+    | Any item moved | *Close ticket (1 moved)* |
     | All approved | *Approve and close ticket* |
 
   - a callout below says exactly what will happen ("Approving records your decision on pkt-9c0e and closes RCP-12, which unblocks RCP-22, RCP-23.").
-  - **Code packets (DKT-122):** the primary button says *Approve review* (or *Record review (N deferred)*), and the callout says a ticket with an unmerged linked PR stays open. The approval is recorded now; the agent closes that ticket after merge evidence arrives. Document-only packets retain the labels above.
-  - **Built-in Release with the `release` writer enabled (DKT-267):** *Needs changes* offers *New implementation ticket (new scope)* or *New bug ticket*. Past rounds link to the created Implementation ticket. With all items approved the button says *Accept release for promotion*; the callout says the epic stays in Review until promotion finishes. Bug fixes keep Review open; new scope returns the epic to In progress. With the writer disabled, the labels above remain in use.
+  - **Code packets (DKT-122):** the primary button says *Approve review* (or *Record review (N moved)*), and the callout says a ticket with an unmerged linked PR stays open. The decision is recorded now; the agent closes that ticket after merge evidence arrives. Document-only packets retain the labels above.
+  - **Built-in Release with the `release` writer enabled (DKT-267):** *Needs changes* offers *New implementation ticket (new scope)* or *New bug ticket*. Past rounds link to the created Implementation ticket. With an approval the button says *Accept review*; with moved items it says *Record review and moved work*. The callout says moved work was not verified here and does not hold the epic open; the Update is separate. Bug fixes keep Review open; new scope returns the epic to In progress. With the writer disabled, the labels above remain in use.
   - After submitting: a toast with Undo, and the queue advances to the next packet.
 
 ### 6.5 Label page (`/labels/:project/:name`)

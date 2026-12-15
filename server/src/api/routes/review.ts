@@ -27,9 +27,9 @@ export function reviewRoutes<E extends Env>(api: Hono<E>, deps: RouteDeps): void
     return { mutation_id, item: result };
   });
 
-  defineRoute(api, 'deferred.followUp', deps, ({ services, mutate, params }) => {
+  defineRoute(api, 'deferred.followUp', deps, ({ services, mutate, params, body }) => {
     const { result, mutation_id } = mutate((w) =>
-      services.reviewDecisions.createFollowUp(w, { hr_item_id: params.hrId }),
+      services.reviewDecisions.createFollowUp(w, { hr_item_id: params.hrId, ...body }),
     );
     return { mutation_id, item: result };
   });

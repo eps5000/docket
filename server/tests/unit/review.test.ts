@@ -183,10 +183,14 @@ describe('human review items', () => {
     );
   });
 
-  it('declaring the text of a deferred item re-declares it instead of adding a duplicate', () => {
+  it('keeps an owner-moved item closed to agents while the owner can request new work with the same words', () => {
     const { t, hr } = handedOff([TWO[0]!]);
     decide(d, t.id, 1, [
-      { hr_item_id: hr[0]!.id, kind: 'defer', note: 'No phone handy', follow: 'none' },
+      {
+        hr_item_id: hr[0]!.id,
+        kind: 'defer',
+        move: { reason: 'No phone handy', destination: { create_ticket: true } },
+      },
     ]);
     expect(statusOf(d, t.id).status).toBe('done');
     const t2 = { ...t, agent: d.agent('codex') };
@@ -197,12 +201,17 @@ describe('human review items', () => {
         reason: 'Recheck on a phone',
       } as In<'set_status'>),
     );
-    const list = d.write(t2.agent, (w, s) =>
-      s.humanReview.declare(w, { id: t.id, items: [TWO[0]!] }),
+    const refusal = d.fails(
+      t2.agent,
+      (w, s) => s.humanReview.declare(w, { id: t.id, items: [TWO[0]!] }),
+      'review_item_protected',
     );
-    expect(list).toHaveLength(1);
-    expect(list[0]!).toMatchObject({ id: hr[0]!.id, state: 'declared' });
-    expect(list[0]!.last_decision?.kind).toBe('defer');
+    expect(refusal.message).toMatch(/moved by the owner/);
+    const added = owner<{ id: string }>(d, (w, s) =>
+      s.humanReview.ownerAdd(w, { id: t.id, text: TWO[0]! }),
+    );
+    expect(added.id).not.toBe(hr[0]!.id);
+    expect(hrOf(d, t.id).map((item) => item.state)).toEqual(['deferred', 'declared']);
   });
 
   it('declaring on a closed item is refused', () => {
@@ -545,8 +554,7 @@ describe('decision outcomes', () => {
       {
         hr_item_id: hr[0]!.id,
         kind: 'defer',
-        note: 'Only one browser profile handy.',
-        follow: 'ticket',
+        move: { reason: 'Only one browser profile handy.', destination: { create_ticket: true } },
       },
     ]);
     expect(out.outcome).toBe('done');
@@ -564,7 +572,7 @@ describe('decision outcomes', () => {
     expect(task).toMatchObject({
       type: 'Implementation',
       status: 'inbox',
-      epic_id: 'RCP-1',
+      epic_id: null,
       priority: 3,
     });
     expect(task.title.startsWith('Verify: ')).toBe(true);
@@ -577,19 +585,22 @@ describe('decision outcomes', () => {
     ).toEqual([{ type: 'relates' }]);
   });
 
-  it('defer without a follow-up: Done, nothing created, the item deferred', () => {
+  it('refuses a bare deferral without a reason or named later work', () => {
     const { t, hr } = handedOff([TWO[0]!]);
     const before = d.row<{ n: number }>('SELECT count(*) AS n FROM items').n;
-    const out = decide(d, t.id, 1, [{ hr_item_id: hr[0]!.id, kind: 'defer', follow: 'none' }]);
-    expect(out).toMatchObject({ outcome: 'done', created: [] });
+    const error = d.fails(
+      OWNER_ACTOR,
+      (w, s) =>
+        s.reviewDecisions.decide(w, {
+          id: t.id,
+          round: 1,
+          verdicts: [{ hr_item_id: hr[0]!.id, kind: 'defer', follow: 'none' }],
+        }),
+      'validation',
+    );
+    expect(error.message).toMatch(/reload/i);
     expect(d.row<{ n: number }>('SELECT count(*) AS n FROM items').n).toBe(before);
-    expect(hrOf(d, t.id)[0]).toMatchObject({ state: 'deferred', follow_up_item_id: null });
-    expect(
-      d.row<{ follow: string; note: string | null }>(
-        'SELECT follow, note FROM review_decisions WHERE hr_item_id = ?',
-        hr[0]!.id,
-      ),
-    ).toEqual({ follow: 'none', note: null });
+    expect(hrOf(d, t.id)[0]).toMatchObject({ state: 'ready', follow_up_item_id: null });
   });
 
   it('mixed (approve, changes, defer): In progress; the deferred item stays deferred', () => {
@@ -597,7 +608,11 @@ describe('decision outcomes', () => {
     const out = decide(d, t.id, 1, [
       { hr_item_id: hr[0]!.id, kind: 'approve' },
       { hr_item_id: hr[1]!.id, kind: 'changes', note: 'Space does nothing.', into: 'checklist' },
-      { hr_item_id: hr[2]!.id, kind: 'defer', note: 'No tablet', follow: 'ticket' },
+      {
+        hr_item_id: hr[2]!.id,
+        kind: 'defer',
+        move: { reason: 'No tablet', destination: { create_ticket: true } },
+      },
     ]);
     expect(out.outcome).toBe('progress');
     expect(hrOf(d, t.id).map((h) => h.state)).toEqual(['approved', 'declared', 'deferred']);
@@ -820,8 +835,7 @@ describe('undo restores everything', () => {
         {
           hr_item_id: hr[1]!.id,
           kind: 'defer' as const,
-          note: 'No keyboard',
-          follow: 'ticket' as const,
+          move: { reason: 'No keyboard', destination: { create_ticket: true as const } },
         },
       ],
     ],
@@ -863,30 +877,157 @@ describe('undo restores everything', () => {
   });
 });
 
-describe('test ticket for a deferred item (Create test ticket)', () => {
-  it('creates the follow-up once, records it on the item and the decision, and can be undone', () => {
+describe('place a historical deferred item', () => {
+  it('allows voluntary placement on a Done source without reopening it', () => {
     const { t, hr } = handedOff([TWO[0]!]);
-    decide(d, t.id, 1, [{ hr_item_id: hr[0]!.id, kind: 'defer', follow: 'none' }]);
+    decide(d, t.id, 1, [{ hr_item_id: hr[0]!.id, kind: 'approve' }]);
+    d.sql
+      .prepare("UPDATE hr_items SET state='deferred', follow_up_item_id=NULL WHERE id=?")
+      .run(hr[0]!.id);
+    d.sql
+      .prepare("UPDATE review_decisions SET kind='defer',follow='none' WHERE hr_item_id=?")
+      .run(hr[0]!.id);
+    const target = newTicket(d);
+    owner(d, (w, s) =>
+      s.reviewDecisions.createFollowUp(w, {
+        hr_item_id: hr[0]!.id,
+        move: { reason: 'Later coverage', destination: { item_id: target.id } },
+      }),
+    );
+    expect(statusOf(d, t.id).status).toBe('done');
+    expect(hrOf(d, t.id)[0]!.follow_up_item_id).toBe(target.id);
+  });
+
+  it('requires a new home before a moved destination can be canceled or archived', () => {
+    const { t, hr } = handedOff([TWO[0]!]);
+    const first = newTicket(d);
+    decide(d, t.id, 1, [
+      {
+        hr_item_id: hr[0]!.id,
+        kind: 'defer',
+        move: {
+          reason: 'Device coverage is later work',
+          destination: { item_id: first.id },
+        },
+      },
+    ]);
+    const version = d.row<{ version: number }>(
+      'SELECT version FROM items WHERE id = ?',
+      first.id,
+    ).version;
+    const cancel = d.fails(
+      OWNER_ACTOR,
+      (w, s) =>
+        s.archive.cancel(w, {
+          id: first.id,
+          expected_version: version,
+          reason: 'Replaced',
+        }),
+      'conflict',
+    );
+    expect(cancel.message).toContain(hr[0]!.id);
+    // Archiving has a separate Done-only gate; make the destination eligible.
+    d.sql
+      .prepare("UPDATE items SET status = 'done', closed_at = ? WHERE id = ?")
+      .run(d.server.runtime.clock().toISOString(), first.id);
+    const archive = d.fails(
+      OWNER_ACTOR,
+      (w, s) => s.archive.archive(w, { id: first.id }),
+      'conflict',
+    );
+    expect(archive.message).toContain(hr[0]!.id);
+    const second = newTicket(d);
+    owner(d, (w, s) =>
+      s.reviewDecisions.createFollowUp(w, {
+        hr_item_id: hr[0]!.id,
+        replace_existing: true,
+        move: { reason: 'Now covered by a dedicated ticket', destination: { item_id: second.id } },
+      }),
+    );
+    expect(d.row<{ status: string }>('SELECT status FROM items WHERE id = ?', t.id).status).toBe(
+      'done',
+    );
+    expect(
+      d.row<{ destination_item_id: string }>(
+        'SELECT destination_item_id FROM review_item_transfers WHERE source_hr_item_id = ?',
+        hr[0]!.id,
+      ).destination_item_id,
+    ).toBe(second.id);
+    owner(d, (w, s) => s.archive.archive(w, { id: first.id }));
+  });
+
+  it('moves the old item once without rewriting its decision, and can be undone', () => {
+    const { t, hr } = handedOff([TWO[0]!]);
+    decide(d, t.id, 1, [{ hr_item_id: hr[0]!.id, kind: 'approve' }]);
+    // A migrated pre-DKT-549 bare deferral has no destination. Keep its round
+    // and decision as history while the owner places it with the new form.
+    d.sql.prepare("UPDATE items SET status = 'review', closed_at = NULL WHERE id = ?").run(t.id);
+    d.sql
+      .prepare("UPDATE hr_items SET state = 'deferred', follow_up_item_id = NULL WHERE id = ?")
+      .run(hr[0]!.id);
+    d.sql
+      .prepare("UPDATE review_decisions SET kind = 'defer', follow = 'none' WHERE hr_item_id = ?")
+      .run(hr[0]!.id);
+    d.sql.prepare("UPDATE runs SET state = 'open', end_reason = NULL WHERE id = ?").run(t.run_id);
+    const proposedHome = newTicket(d);
+    const proposed = d.write(t.agent, (w, s) =>
+      s.humanReview.update(w, {
+        id: t.id,
+        hr_item_id: hr[0]!.id,
+        expected_version: hrOf(d, t.id)[0]!.version,
+        propose_later_work: {
+          reason: 'Producer suggests a device pass',
+          destination_item_id: proposedHome.id,
+        },
+      } as In<'update_human_review'>),
+    );
+    expect(proposed[0]).toMatchObject({
+      state: 'deferred',
+      move_proposal: {
+        reason: 'Producer suggests a device pass',
+        destination_item_id: proposedHome.id,
+      },
+    });
+    expect(
+      d.rows('SELECT id FROM review_item_transfers WHERE source_hr_item_id = ?', hr[0]!.id),
+    ).toEqual([]);
+    const move = {
+      reason: 'A dedicated device pass is needed',
+      destination: { create_ticket: true as const },
+    };
     const out = owner<{ id: string; status: string }>(d, (w, s) =>
-      s.reviewDecisions.createFollowUp(w, { hr_item_id: hr[0]!.id }),
+      s.reviewDecisions.createFollowUp(w, { hr_item_id: hr[0]!.id, move }),
     );
     expect(out).toMatchObject({ status: 'inbox' });
     expect(hrOf(d, t.id)[0]!.follow_up_item_id).toBe(out.id);
     expect(
-      d.row<{ follow: string; result_ref: string }>(
+      d.row<{ follow: string; result_ref: string | null }>(
         'SELECT follow, result_ref FROM review_decisions WHERE hr_item_id = ?',
         hr[0]!.id,
       ),
-    ).toEqual({ follow: 'ticket', result_ref: out.id });
+    ).toEqual({ follow: 'none', result_ref: null });
+    expect(
+      d.row<{ destination_item_id: string; reason: string }>(
+        'SELECT destination_item_id, reason FROM review_item_transfers WHERE source_hr_item_id = ?',
+        hr[0]!.id,
+      ),
+    ).toEqual({ destination_item_id: out.id, reason: move.reason });
     d.fails(
       OWNER_ACTOR,
-      (w, s) => s.reviewDecisions.createFollowUp(w, { hr_item_id: hr[0]!.id }),
+      (w, s) =>
+        s.reviewDecisions.createFollowUp(w, {
+          hr_item_id: hr[0]!.id,
+          move: { reason: move.reason, destination: { item_id: out.id } },
+        }),
       'conflict',
     );
     d.clock.advance(1000);
     undo(d, out.mutation_id);
     expect(hrOf(d, t.id)[0]!.follow_up_item_id).toBeNull();
     expect(d.rows('SELECT id FROM items WHERE id = ?', out.id)).toEqual([]);
+    expect(
+      d.rows('SELECT id FROM review_item_transfers WHERE source_hr_item_id = ?', hr[0]!.id),
+    ).toEqual([]);
   });
 
   it('only for deferred items', () => {
@@ -894,7 +1035,11 @@ describe('test ticket for a deferred item (Create test ticket)', () => {
     const [a] = declare(d, t, [TWO[0]!]);
     d.fails(
       OWNER_ACTOR,
-      (w, s) => s.reviewDecisions.createFollowUp(w, { hr_item_id: a!.id }),
+      (w, s) =>
+        s.reviewDecisions.createFollowUp(w, {
+          hr_item_id: a!.id,
+          move: { reason: 'Later', destination: { create_ticket: true } },
+        }),
       'validation',
     );
   });

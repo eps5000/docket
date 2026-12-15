@@ -1,19 +1,14 @@
-import { useQueryClient } from '@tanstack/react-query';
-import { useState } from 'react';
 import { Link } from 'react-router';
 import { STATUS_LABELS, type DeferredRow } from '@docket/shared';
-import { Button, Card, CardHeader, EmptyState } from '../../components/kit';
-import { apiClient } from '../../app/queryClient';
-import { queryKeys } from '../../lib/api';
+import { Card, CardHeader, EmptyState } from '../../components/kit';
 import { paths } from '../../lib/paths';
-import { runOwnerMutation, showErrorToast } from '../../lib/undo';
 
 /** Rows shown before *View all N →* (UI_SPEC §6.1). */
 export const LOWER_CARD_ROWS = 3;
 
 /**
- * Deferred, not verified · N (UI_SPEC §6.1): item + review text + the test
- * ticket, or "No follow-up ticket" with *Create test ticket* (US3).
+ * Deferred, not verified · N (UI_SPEC §6.1): item, review text and its named
+ * home, or a link to place an older bare deferral.
  */
 export function DeferredCard({ rows }: { rows: readonly DeferredRow[] }) {
   return (
@@ -35,7 +30,15 @@ export function DeferredCard({ rows }: { rows: readonly DeferredRow[] }) {
                 {r.text}
               </div>
               <div className="src one">
-                {r.follow_up ? (
+                {r.moved_to ? (
+                  <>
+                    Not verified here · moved to{' '}
+                    <Link to={paths.item(r.moved_to.item_id)} className="mono">
+                      {r.moved_to.item_id}
+                    </Link>{' '}
+                    · {r.moved_to.reason}
+                  </>
+                ) : r.follow_up ? (
                   <>
                     Test ticket{' '}
                     <Link to={paths.item(r.follow_up.id)} className="mono">
@@ -44,10 +47,14 @@ export function DeferredCard({ rows }: { rows: readonly DeferredRow[] }) {
                     · {STATUS_LABELS[r.follow_up.status].toLowerCase()}
                   </>
                 ) : (
-                  'No follow-up ticket'
+                  'Needs a home for later work'
                 )}
               </div>
-              {!r.follow_up && <CreateTestTicket hrId={r.hr_item_id} />}
+              {!r.follow_up && (
+                <Link to={paths.item(r.item_id, 'checklist')}>
+                  Move to later work on {r.item_id}
+                </Link>
+              )}
             </div>
           </div>
         ))
@@ -61,31 +68,5 @@ export function DeferredCard({ rows }: { rows: readonly DeferredRow[] }) {
         </div>
       )}
     </Card>
-  );
-}
-
-/** *Create test ticket*: a Task in Inbox carrying the deferred check (undoable). */
-function CreateTestTicket({ hrId }: { hrId: string }) {
-  const queryClient = useQueryClient();
-  const [busy, setBusy] = useState(false);
-  return (
-    <Button
-      size="sm"
-      style={{ marginTop: 4 }}
-      disabled={busy}
-      onClick={() => {
-        setBusy(true);
-        void runOwnerMutation(() => apiClient['deferred.followUp']({ params: { hrId } }), {
-          success: (r) => `Created test ticket ${r.item.id} in Inbox.`,
-        })
-          .catch((err: unknown) => showErrorToast(err, 'Couldn’t create it. Try again.'))
-          .finally(() => {
-            setBusy(false);
-            void queryClient.invalidateQueries({ queryKey: queryKeys.all });
-          });
-      }}
-    >
-      Create test ticket
-    </Button>
   );
 }

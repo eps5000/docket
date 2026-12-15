@@ -255,15 +255,16 @@ describe('the Done gate (decision 13)', () => {
     expect(err.message).toContain('submit_packet');
   });
 
-  it('allows done once every human review item is approved or deferred', () => {
+  it('allows done once every human review item is approved or moved to later work', () => {
     const id = itemIn('review');
+    const later = itemIn('planning');
     const t = d.clock.now().toISOString();
     d.sql
       .prepare(
-        `INSERT INTO hr_items (id, item_id, position, text, state, added_by, version, created_at, updated_at)
-         VALUES ('hr_ok', ?, 0, 'Checked.', 'approved', 'claude', 1, ?, ?), ('hr_later', ?, 1, 'Later.', 'deferred', 'claude', 1, ?, ?)`,
+        `INSERT INTO hr_items (id, item_id, position, text, state, added_by, version, follow_up_item_id, created_at, updated_at)
+         VALUES ('hr_ok', ?, 0, 'Checked.', 'approved', 'claude', 1, NULL, ?, ?), ('hr_later', ?, 1, 'Later.', 'deferred', 'claude', 1, ?, ?, ?)`,
       )
-      .run(id, t, t, id, t, t);
+      .run(id, t, t, id, later, t, t);
     expect(move(id, 'done').status).toBe('done');
   });
 

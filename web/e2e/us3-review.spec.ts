@@ -142,11 +142,12 @@ test.describe('the packet screen', () => {
     await page.goto('/review/RCP-18');
     await radio(page, 1, 'Needs changes').click();
     await expect(page.getByLabel(/What needs to change/)).toBeVisible();
-    await radio(page, 2, 'Defer').click();
-    await expect(page.getByText('Deferring clears the gate so work can continue.')).toBeVisible();
+    await radio(page, 2, 'Move to later work').click();
+    await expect(page.getByLabel(/Why move this/)).toBeVisible();
+    await page.getByLabel(/Why move this/).fill('A separate device pass is needed.');
     await expect(submitButton(page)).toHaveText('Send back to codex');
     await expect(page.locator('.decide-callout').first()).toContainText(
-      'goes back to In progress and you’ll get a round 2 packet. Deferred items stay deferred.',
+      'goes back to In progress and you’ll get a round 2 packet. Moved items stay in their named later work.',
     );
     await shoot(page, 'packet-deciding');
 
@@ -175,16 +176,36 @@ test.describe('the packet screen', () => {
     await expect(page.getByText('0 of 2 items decided')).toBeVisible();
   });
 
-  test('Defer with a follow-up closes the ticket as not verified; the decided round reads as past', async ({
+  test('Move to a new ticket closes the source as not verified; the decided round reads as past', async ({
     page,
   }) => {
     await handOff(codex, 'DOC-5', ['Search for “install” and check the first hit.', TWO[0]!]);
     await page.goto('/review/DOC-5');
+    await expect(page.getByRole('heading', { name: 'Your decision · round 1' })).toBeVisible();
+    await expect(radio(page, 2, 'Move to later work')).toBeVisible();
+    await shoot(page, 'dkt549-open-review');
     await radio(page, 1, 'Looks good').click();
-    await radio(page, 2, 'Defer').click();
-    await expect(submitButton(page)).toHaveText('Record review (1 deferred)');
+    await radio(page, 2, 'Move to later work').click();
+    await page.getByLabel(/Why move this/).fill('Needs a separate phone pass.');
+    await shoot(page, 'dkt549-move-new');
+    if (out) {
+      await page.getByRole('radio', { name: 'Existing ticket or epic in DOC' }).click();
+      await page.getByRole('button', { name: 'Search by number or title' }).click();
+      await page.getByRole('combobox', { name: 'Search' }).fill('DOC-9');
+      await expect(page.getByRole('option', { name: /DOC-9/ })).toBeVisible();
+      await shoot(page, 'dkt549-picker');
+      await page.getByRole('option', { name: /DOC-9/ }).click();
+      await expect(
+        page.locator('[data-move-form]').getByRole('button', { name: /DOC-9 ·/ }),
+      ).toBeVisible();
+      await shoot(page, 'dkt549-move-existing');
+      await page.getByRole('radio', { name: 'Create a ticket in DOC' }).click();
+    }
+    await expect(submitButton(page)).toHaveText('Record review (1 moved)');
     await submitButton(page).click();
-    await expect(page.getByRole('status')).toContainText('DOC-5 closed with 1 deferred.');
+    await expect(page.getByRole('status')).toContainText(
+      'DOC-5 closed with 1 moved to later work.',
+    );
     await page.goto('/review/DOC-5');
     // Decided: shown as past, each decision in its own owner-decision style.
     await expect(page.getByRole('heading', { name: 'Viewing' })).toBeVisible();
@@ -193,8 +214,8 @@ test.describe('the packet screen', () => {
     ).toHaveText(/Looked good/);
     await expect(
       page.locator('[data-decision="defer"] [data-provenance="owner_defer"]'),
-    ).toHaveText(/Deferred · not verified/);
-    await expect(page.locator('[data-decision="defer"]')).toContainText('→ test ticket DOC-');
+    ).toHaveText(/Not verified here/);
+    await expect(page.locator('[data-decision="defer"]')).toContainText('→ moved to DOC-');
     await expect(page.getByRole('heading', { name: 'Round 1' })).toBeVisible();
     await shoot(page, 'packet-decided');
   });
@@ -340,7 +361,7 @@ test.describe('the Checklist tab: human review', () => {
 });
 
 test.describe('Needs you', () => {
-  test('a packet is for you, and Create test ticket follows up a deferred check', async ({
+  test('a packet is for you, and an earlier bare deferral opens the Move form', async ({
     page,
   }) => {
     await unlock(page.context());
@@ -349,11 +370,15 @@ test.describe('Needs you', () => {
     await expect(page.getByRole('heading', { name: /^For you now/ })).toBeVisible();
     await shoot(page, 'needs-you');
     const deferred = page.locator('[data-card="deferred"]');
-    const create = deferred.getByRole('button', { name: 'Create test ticket' }).first();
-    await expect(create).toBeVisible();
-    await create.click();
-    await expect(page.getByRole('status')).toContainText(
-      /Created test ticket [A-Z]+-\d+ in Inbox\./,
-    );
+    const place = deferred.getByRole('link', { name: /Move to later work on/ }).first();
+    await expect(place).toBeVisible();
+    await place.click();
+    await expect(
+      page.getByText(/Needs a home · deferred earlier without later work/),
+    ).toBeVisible();
+    await shoot(page, 'dkt549-earlier-deferral');
+    await page.getByRole('button', { name: 'Move to later work' }).click();
+    await expect(page.getByLabel(/Why move this/)).toBeVisible();
+    await shoot(page, 'dkt549-earlier-form');
   });
 });

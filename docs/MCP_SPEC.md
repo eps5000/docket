@@ -307,7 +307,7 @@ TypeScript notation. The zod source of truth lives in `shared/`.
 
 `workflow_state` is computed for `get_item`, `get_context`, paginated `search_items` rows, and capped `get_digest` rows. `Status` uses the stored API spellings (`progress` means In progress). `substatus` is never a client write. The definition ID and version identify which rules evaluated this state; `token` is the change cursor described in §3.2. The two template substitutions in `next_action` are `{id}` and `{blocking}`; blocking fact names are rendered through the shared plain-language label map. When Done or Canceled is fully settled, `next_owner` and `next_action` are null; pending postmortem, clean-up or an owner decision retains a real actor and action. Owner waits, problems, manual owner pins, and historical planning are flags alongside the substatus, not replacement steps. `grandfathered` identifies the migration cohort; `planning_historical` marks an epic past Planning unless the owner has moved it back to Planning; `planning_legacy` also covers epics that reached Build without a submitted set.
 
-For an epic with no declared human review item or packet, the Release engine moves it to Done only after a Build ticket is Done, every remaining release gate settles, every passed check has evidence, and at least one review-environment or disposable-instance check has a recorded pass and evidence assertion after the last Build ticket finished. No production check, promotion or owner Update is required. Only the exact historical canonical Production smoke checks are excluded from the close gate; their true stored states remain unchanged. A declared human review item requires owner acceptance of a packet sent after the last Build ticket finished and completion of remaining checks; it does not wait for production. An open ticket, Bug, work step, owner question, or declared/ready review item prevents Done. In `release_checks`, `next_action` names the exact unfinished check or evidence and the producer who records it. When Build closes during an open epic packet, Needs you drops that stale round and names the producer. Once Build is finished again, `submit_packet` replaces the old round in the same transaction with a `replaced` withdrawal event and no owner note; without a Build change, a second packet is refused. After a decided round, approved items may enter a fresh packet after later Build work changes; deferred items enter only when named in the optional `hr_item_ids` input. An epic already in Review never falls below Building. `submit_packet` without declared review names the engine close path; `set_status` refuses a premature close with a named hold. Definition version 22 invalidates earlier state tokens.
+For an epic with no declared human review item or packet, the Release engine moves it to Done only after a Build ticket is Done, every remaining release gate settles, every passed check has evidence, and at least one review-environment or disposable-instance check has a recorded pass and evidence assertion after the last Build ticket finished. No production check, promotion or owner Update is required. Only the exact historical canonical Production smoke checks are excluded from the close gate; their true stored states remain unchanged. A declared human review item requires owner acceptance of a packet sent after the last Build ticket finished and completion of remaining checks; it does not wait for production. An open ticket, Bug, work step, owner question, or declared/ready review item prevents Done. In `release_checks`, `next_action` names the exact unfinished check or evidence and the producer who records it. When Build closes during an open epic packet, Needs you drops that stale round and names the producer. Once Build is finished again, `submit_packet` replaces the old round in the same transaction with a `replaced` withdrawal event and no owner note; without a Build change, a second packet is refused. After a decided round, approved items may enter a fresh packet after later Build work changes; moved items stay decided after Build changes, and an earlier bare deferral needs a named home through Move to later work. An epic already in Review never falls below Building. `submit_packet` without declared review names the engine close path; `set_status` refuses a premature close with a named hold. Definition version 22 invalidates earlier state tokens.
 
 **Epic Done pending-step guard (DKT-360).** A direct `set_status done` for an Epic refuses with `release_gates` while `workflow_state.pending_steps` is nonempty, naming each step and its `satisfied_by` evidence, including when release engine writes are enabled. The owner item PATCH has the same pending-step refusal. An owner may instead send a nonblank `override_reason` with the Epic Done PATCH; its `item.status_changed` event stores the reason, and status-only Undo restores the prior status and pin. An agent cannot use this exception. The release engine uses the evidenced review-environment or disposable check rule above for a no-review Epic; historical Production smoke checks never gate it.
 
@@ -422,6 +422,9 @@ type HumanReviewItem = { id: string; text: string; state: 'declared'|'ready'|'ap
   locked: boolean; version: number;
   last_decision: { kind: 'approve'|'changes'|'defer'; note: string|null; round: number; at: string; result_ref: string|null } | null;
   follow_up_item_id: string|null;
+  move_proposal?: { reason: string; destination_item_id: string; proposed_by: string };
+  moved_to?: { item_id: string; hr_item_id: string; reason: string };
+  moved_from?: { item_id: string; hr_item_id: string; reason: string }[];
   kind?: 'release_accept' };   // DKT-60 FR-108: a Release's accept item, which agents can't edit, remove or move
 type Run = { run_id: string; parent_run_id: string|null; client: string; label: string|null; is_lead: boolean;
   run_state: RunState; started_at: string; last_signal_at: string; lease_expires_at: string|null;
@@ -665,7 +668,7 @@ The format for each tool below:
 #### `deferred_reviews`
 **Description:** "List human review checks the owner deferred, with any follow-up ticket. For cleanup."
 - **Input:** `project?`, `cursor?`, `limit?`.
-- **Output:** `{ items: [{ item_id, title, hr_item_id, text, note, deferred_at, follow_up: { id, status }|null }], next_cursor }`.
+- **Output:** `{ items: [{ item_id, title, hr_item_id, text, note, deferred_at, follow_up: { id, status }|null, moved_to?: { item_id, hr_item_id, reason } }], next_cursor }`. A moved item is not verified at its source. An old bare deferral has neither a transfer nor a follow-up; the producer can propose a home and the owner places it.
 
 #### `get_changes`
 **Description:** "Read changes or wait: until production:sha[:seen] or decision:item[:ref]. wait_s holds briefly."
@@ -682,7 +685,7 @@ The format for each tool below:
 - **Damaged lifecycle marker:** retention and new cutover fail closed. Change reads recover the largest pruning watermark and cutover sequence from retained audit maintenance events once per process. Cursors at or below that watermark still return `cursor_gap`; later cursors continue normally over retained events. If no committed maintenance event exists, no pruning is proven and the feed remains readable. A no-marker read caches cutover presence per database handle to avoid repeated historical scans; a marker created or observed by that handle invalidates the cached absence.
 - **`docket-wait`** (`.sh` and `.ps1`, BUILD_SPEC §5.17): `--cursor N --project KEY --item ID --types a,b --timeout SECONDS --url URL`. It blocks, retries through a Docket restart, prints the text above, and exits 0 (changed), 2 (timed out) or 1 (error).
 
-For a built-in code-release Epic, an all-approved owner review refuses a packet whose commit is absent or cannot resolve to exactly one full SHA. The transaction writes no decision, `epic.release_accepted` event or promotion row and asks for a fresh full-SHA packet. A valid legacy short SHA is resolved at approval and included in the acceptance event, so later commit reports cannot change `accepted_commit` for that approval.
+For a built-in code-release Epic, a resolved review with at least one current approval refuses acceptance if that approval packet has no unique full SHA. The transaction writes no decision, `epic.release_accepted` event or promotion row and asks for a fresh full-SHA packet. A valid legacy short SHA is resolved at approval and included in the acceptance event, so later commit reports cannot change `accepted_commit` for that approval.
 
 #### `get_digest`
 **Description:** "Project digest. known or cursor returns changes."
@@ -935,15 +938,16 @@ For `set_checks` and `update_check`, skipping an `after_review` check requires a
 For a Bug, name the regression test in acceptance criteria and publish a matching check with `set_checks` before Ready and update it to `pass` with the RED/GREEN commit evidence before Done (DKT-328). The existing `known_gaps` field carries the owner-approved no-test exception.
 
 #### `declare_human_review`
-**Description:** "Declare what the owner must verify by hand before the item can close, one plain instruction each, early. For one PR across an epic, declare on the epic. Details: docket-review-packet."
+**Description:** "Declare each manual owner check early. For one PR across an epic, declare on the epic. Details: docket-review-packet."
 - **Input:** `id`, `items: string[]` (1–10, each ≤ 500).
 - **Output:** `{ human_review: HumanReviewItem[] }`.
 
 #### `update_human_review`
-**Description:** "Edit or remove a human review item you declared. Items in an open packet are locked; owner-added and set-at-Ready items are the owner's: use move_to_check."
-- **Input:** `id`, `hr_item_id`, `expected_version`, and one of `text?`, `remove?: true` or `move_to_check?: { check, reason }` (each ≤ 500; DKT-60, §5.17).
+**Description:** "Edit your review item, propose an agent check, or suggest a home for an old deferral. Open packets and protected items are locked."
+- **Input:** `id`, `hr_item_id`, `expected_version`, and one of `text?`, `remove?: true`, `move_to_check?: { check, reason }`, or `propose_later_work?: { reason, destination_item_id }` (reason ≤ 500; DKT-549).
 - **Output:** `{ human_review: HumanReviewItem[], review_move? }`. `review_move: { id, hr_item_id, state }` is the pending move `move_to_check` filed.
 - **`move_to_check`** (DKT-60 FR-107; §5.17): proposes moving the item to the agent check `check`, for the owner to approve on Needs you. Approval removes the item and adds the check as a pending agent check, as the owner, in one undoable write. Refused for a Release's accept item.
+- **`propose_later_work`** (DKT-549): on a historical deferred item with no destination, suggests why and an active same-project ticket or epic. It changes no verdict or close gate. The owner sees the proposal in the source review section and confirms or changes it with Move to later work; the resulting transfer links both review items and leaves the source unverified.
 - **Errors:** `forbidden` (owner-added or locked), `review_item_protected` (DKT-60 FR-106: set at Ready, owner-added, or a Release's accept item), `conflict`.
 
 ### 5.6 Evidence
@@ -971,7 +975,7 @@ For a Bug, name the regression test in acceptance criteria and publish a matchin
 - **Output:** `{ artifact }`.
 
 #### `report_commit`
-**Description:** "Report every commit for its item, and set pushed true once it is on the remote. A packet built from an older commit is marked out of date. clean: triage verified the lead worktree."
+**Description:** "Record each commit and whether pushed. Older packet commits become stale; clean confirms worktree triage."
 - **Input:** `id`, `sha` (7–40 hex), `branch?`, `message?` (first line, ≤ 200), `pr_url?`, `pushed?: boolean = false` (true once the commit is on the remote; it updates the run's `pushed_sha`), `clean?` (DKT-158: a triage agent verified the ticket's worktree clean with this commit pushed as its head; needs your own `run_id`, `pushed: true` and `branch`, which must be the lead's branch (its workspace record, else the branch its claim named; with neither, it's refused), else `validation`. It sets the item's lead run's workspace `head_sha`, `pushed_sha`, `branch`, `dirty: false` and `clean_verified_at`, for a retried takeover).
 - **Output:** `{ recorded: true, stale_packets: [{ item_id, packet_id, round }] }`.
 - **Note:** Reporting the same SHA for the same item again is a no-op.
@@ -979,10 +983,10 @@ For a Bug, name the regression test in acceptance criteria and publish a matchin
 ### 5.7 Review and the owner
 
 #### `submit_packet`
-**Description:** "Hand finished work to the owner for review once built, checked and every commit reported, with changed_files and branch. The owner must verify without asking you. No code: built_from_documents. Details: docket-review-packet."
+**Description:** "Send finished, checked work with its branch, changed_files and commit to the owner. No code: built_from_documents. Details: docket-review-packet."
 - **Input:**
   - `id`, `built_from_commit` (recorded with `report_commit` if not already) or `built_from_documents: [{ name, version }]` (DKT-60 FR-115, §5.17: document versions on the item, for a Design or Exploration ticket or a Release ticket or epic release whose epic changed no code), `estimate` (for example `"10 min"`);
-  - `hr_item_ids?` (defaults to every declared item; a deferred item is included only when its id is named, after Build has changed);
+  - `hr_item_ids?` (defaults to every declared item; a moved item stays decided and is never added automatically after Build changes);
   - `how: string[]` (1–15 steps). The first starts `Verify target:` and names a URL or `document <name> vN`; it cannot point to the production URL derived from server configuration. A Release ticket or epic release first step names the project's configured Workflow `Review environment`, its URL and candidate version. If that switch is unset, unreadable or explicitly `merge`, packet validation retains the legacy `docket-dev` name requirement. Names match as whole tokens with whitespace normalized, anywhere outside the URL. This packet compatibility fallback does not change the workflow engine's `merge` default for an unset switch;
   - `checked: [{ text, provenance, evidence }]`;
   - `gaps?: string[]`;
@@ -1002,7 +1006,7 @@ For a Bug, name the regression test in acceptance criteria and publish a matchin
   - When an epic Build ticket closes after an open round was sent and Build is finished again, the producer's `submit_packet` atomically withdraws that round with reason `replaced` and sends the next round. The new round says which one it replaces. The owner need not withdraw the old round; a decision on it made first still stands. Checks marked `after_review` may remain open until the owner accepts.
 
 #### `get_review`
-**Description:** "Read the owner's review decisions, round by round. 'changes' notes became steps or Bugs (result_ref); approved items stay approved; deferred items aren't verified."
+**Description:** "Read owner decisions by round. 'changes' became steps or Bugs (result_ref); moved items are not verified."
 - **Input:** `id`.
 - **Output:** `{ rounds: [{ packet_id, round, state, stale, built_from_commit, submitted_at, decided_at, items: [{ hr_item_id, text, decision: { kind, note, into, follow, result_ref }|null }] }] }`.
 
@@ -1566,7 +1570,7 @@ Moving to Ready happens only if the project's workflow lets the agent do it.
 ```
 deferred_reviews { project: "RCP" } → [{ item_id: "RCP-11", text: "Sign in from a second browser…", follow_up: { id: "RCP-29", status: "inbox" } }]
 ```
-Either work the follow-up ticket like any other, or `add_note` on the original with a proposed plan.
+Work a named follow-up like any other. For an earlier bare deferral with no named home, use `update_human_review.propose_later_work` with a reason and same-project destination. The owner confirms or changes that proposal with Move to later work; an agent cannot make the move or re-declare the moved item.
 
 ### 7.10 Recording and following decisions
 ```
@@ -1624,7 +1628,7 @@ The resumed worker calls `claim_lead`, which works on In progress items with no 
 |---|---|
 | Approves every item | `review.decided`; the item is `done` with `closed_by: owner` |
 | Sends back | `review.decided`; the item is `progress` with no lead (`resumable`); new work steps with `from_review`, or new Bug items (Planning, for regression declaration) linked by `relates` |
-| Defers an item | `review.decided`; the item is `deferred`; with a follow-up, a new Implementation ticket in Inbox titled "Verify: …" |
+| Moves an item to later work | `review.decided`; the item is `deferred`, not verified here, with a reason and a link to a named same-project ticket or epic and its review item. A new Implementation ticket in Inbox is available; an old tab's bare Defer is refused with Reload. |
 | Asks for a fresh packet | `packet.withdrawn` and `owner_note.added`; the item is `progress`, `resumable` |
 | Answers a question | `question.answered`; the answer shows in `get_item` once |
 | Leaves a note | `owner_note.added`; it shows in `get_item.unread_owner_notes` once |

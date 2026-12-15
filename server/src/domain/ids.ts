@@ -73,6 +73,7 @@ export const ID_PREFIXES = {
   commit: 'cmt',
   artifact: 'art',
   review_decision: 'rd',
+  review_transfer: 'rtr',
   promotion: 'pro',
   packet_item: 'pki',
   packet_attachment: 'pka',
