@@ -1,0 +1,331 @@
+/**
+ * DKT-454: the rules and words of Settings > Workers, kept pure so that each one has a test.
+ * Machine states are DKT-452's (`machineOf`), so Agents and Settings say the same.
+ */
+import { safeAcpCommand, type RouteBody, type RouteResult } from '@docket/shared';
+import { machineOf, money, type Group, type Machine, type Workers } from '../agents/workersModel';
+import { inline, say } from '../agents/workerReasons';
+import { formatUsd } from '../usage/usageText';
+
+export type WorkerSettingsData = RouteResult<'workers.settings'>['settings'];
+type ChatData = RouteResult<'chats.settings'>;
+export type RunnerAgent = NonNullable<ChatData['runner']>['agents'][number];
+export type CustomAgent = ChatData['settings']['custom_agents'][number];
+export type SignInMethod = 'copy_from_this_pc' | 'signed_in_on_machine';
+export type MachineInput = RouteBody<'workers.createMachine'>;
+
+export const SIGN_OUT_WARNING =
+  "A remote worker that refreshes the sign-in can sign this PC's agent out; then sign in again here.";
+export const ESTIMATES = 'Estimates are not bills.';
+export const TOKENS_NOT_REPORTED = 'Tokens not reported';
+export const NO_REASON = 'the runner gave no reason.';
+export const MEMORY_UNKNOWN =
+  'No machine reports its free memory yet, so with this rule no worker starts.';
+export const GITHUB_TOKEN_STEP = (key: string) =>
+  `powershell -NoProfile -ExecutionPolicy Bypass -File .\\tools\\docket-chats\\manage.ps1 -Action GitHubToken -Project ${key}`;
+
+/** The roles a worker can have. The last three share one folded row, as in the prototype. */
+export const ROLES = [
+  { key: 'implementer', label: 'Implementer' },
+  { key: 'reviewer', label: 'Exact-head reviewer' },
+] as const;
+export const OTHER_ROLES = [
+  { key: 'verifier', label: 'Readiness verifier' },
+  { key: 'planner', label: 'Planner' },
+  { key: 'investigator', label: 'Investigator' },
+] as const;
+const ROLE_ORDER: string[] = [...ROLES, ...OTHER_ROLES].map((role) => role.key);
+
+/** The shipped ACP adapters whose sign-in file the runner can copy (`credentials.mjs`). */
+const PRESET_PACKAGES = ['@agentclientprotocol/codex-acp', '@agentclientprotocol/claude-agent-acp'];
+const namesPackage = (text: string) =>
+  PRESET_PACKAGES.some((pkg) => text === pkg || text.includes(`${pkg}@`));
+
+/**
+ * Copy is offered only for an agent that runs a shipped Codex or Claude ACP preset: the runner's
+ * sign-in step names the pinned package, or a project's own agent starts it. A name alone is not.
+ */
+export function isPreset(name: string, runner: RunnerAgent[], custom: CustomAgent[]): boolean {
+  const own = custom.find((agent) => agent.name === name);
+  if (own) return own.args.some(namesPackage);
+  const reported = runner.find((agent) => agent.name === name);
+  return !!reported?.sign_in && namesPackage(reported.sign_in);
+}
+
+/** Chats' rule for a working agent (AgentPicker, ChatAvailability): ready, configured or auth_unknown. */
+const WORKING_STATES = ['ready', 'configured', 'auth_unknown'];
+/** A role option's words: an agent the runner reports signed out or not working says so. */
+export function agentLabel(name: string, runner: RunnerAgent[]): string {
+  const reported = runner.find((agent) => agent.name === name);
+  if (reported?.signed_in === false) return `${name} (signed out)`;
+  return reported && !WORKING_STATES.includes(reported.state) ? `${name} (not working)` : name;
+}
+
+export type SignInRow = { agent: string; preset: boolean; method: SignInMethod };
+/** Each agent of the roles, then of the Chats usage-limit order, once each, in that order. */
+export function signInRows(
+  settings: Pick<WorkerSettingsData, 'role_agents' | 'remote_sign_in'>,
+  fallback: string[],
+  runner: RunnerAgent[],
+  custom: CustomAgent[],
+): SignInRow[] {
+  const roles = Object.keys(settings.role_agents).sort(
+    (a, b) => rank(a) - rank(b) || a.localeCompare(b),
+  );
+  const names = [
+    ...new Set([...roles.map((role) => settings.role_agents[role]!), ...fallback].filter(Boolean)),
+  ];
+  return names.map((agent) => {
+    const preset = isPreset(agent, runner, custom);
+    const stored = settings.remote_sign_in[agent];
+    return {
+      agent,
+      preset,
+      method: preset && stored === 'copy_from_this_pc' ? stored : 'signed_in_on_machine',
+    };
+  });
+}
+const rank = (role: string) => {
+  const at = ROLE_ORDER.indexOf(role);
+  return at < 0 ? ROLE_ORDER.length : at;
+};
+
+/** Workers at once before it is sent: empty, or 1 to 100 as the server takes it. */
+export const settingsProblem = (draft: WorkerSettingsData) =>
+  draft.total_workers === null || inRange(draft.total_workers, 1, 100)
+    ? null
+    : 'Workers at once is a whole number from 1 to 100.';
+const inRange = (value: number | null, min: number, max: number, whole = true) =>
+  value !== null && (!whole || Number.isInteger(value)) && value >= min && value <= max;
+
+/**
+ * The settings to save: the stored hold and version, and no copy for an agent shown as unable to.
+ * An agent not in `rows` (the runner hasn't reported it) keeps its stored method.
+ */
+export function saveBody(
+  draft: WorkerSettingsData,
+  stored: WorkerSettingsData,
+  rows: SignInRow[],
+): RouteBody<'workers.saveSettings'> {
+  const presets = new Map(rows.map((row) => [row.agent, row.preset]));
+  const remote = Object.fromEntries(
+    Object.entries(draft.remote_sign_in).map(([agent, method]) => [
+      agent,
+      method === 'copy_from_this_pc' && presets.get(agent) === false
+        ? 'signed_in_on_machine'
+        : method,
+    ]),
+  ) as Record<string, SignInMethod>;
+  return {
+    started_by: draft.started_by,
+    total_workers: draft.total_workers,
+    role_agents: draft.role_agents,
+    own_starts: draft.own_starts,
+    remote_sign_in: remote,
+    memory_threshold_mb: draft.memory_threshold_mb,
+    // A hold is set on Agents; a save here never changes it.
+    held: stored.held,
+    // The version the draft was made from: a change since then is a conflict, never overwritten.
+    expected_version: draft.version,
+    idempotency_key: crypto.randomUUID(),
+  };
+}
+
+export type TokenState =
+  | { kind: 'saved'; text: 'Token saved on this PC'; step?: undefined }
+  | { kind: 'none'; text: 'No token saved'; step: string }
+  | { kind: 'unknown'; text: 'Not known yet'; step?: undefined };
+/** From the runner's list of projects with a token on this PC; never a value. */
+export function tokenState(machines: Machine[], project: string): TokenState {
+  const list = machines.find((machine) => machine.kind === 'local')?.facts.github_token_projects;
+  if (!Array.isArray(list) || !list.every((key) => typeof key === 'string'))
+    return { kind: 'unknown', text: 'Not known yet' };
+  return list.includes(project)
+    ? { kind: 'saved', text: 'Token saved on this PC' }
+    : { kind: 'none', text: 'No token saved', step: GITHUB_TOKEN_STEP(project) };
+}
+
+const NOT_WORKING = /^(Not working|New boxes fail)$/;
+/** A machine's kind, slots and state in DKT-452's words; a reason that isn't known is Details. */
+export function machineWords(machine: Machine, data: Workers, now: number) {
+  const words = machineOf(machine, data, now);
+  let state = words.state.text;
+  let detail: string | null = null;
+  let facts = words.facts;
+  if (NOT_WORKING.test(state)) {
+    const message = machine.kind === 'box' ? machine.health?.message : null;
+    const reason = message ? say(message) : null;
+    if (reason?.text) {
+      state = `${state}: ${inline(reason.text)}`;
+      // machineOf put the reason first among the facts: said once, in the state.
+      const rest = facts.split(' · ').slice(1).join(' · ');
+      facts = rest.charAt(0).toUpperCase() + rest.slice(1);
+    } else if (reason?.detail) detail = reason.detail;
+    else state = `${state}: ${NO_REASON}`;
+  }
+  const config = machine.config as { target?: string; work_dir?: string; provider?: string };
+  const price = machine.hourly_price_usd;
+  const kind =
+    machine.kind === 'local'
+      ? 'This computer'
+      : machine.kind === 'ssh'
+        ? ['SSH', config.target, config.work_dir].filter(Boolean).join(' · ')
+        : ['Cloud boxes', config.provider, price === null ? null : `${formatUsd(price)} an hour`]
+            .filter(Boolean)
+            .join(' · ');
+  return {
+    kind,
+    slots: machine.slots === null ? 'Follows Workers at once' : String(machine.slots),
+    state,
+    tone: words.state.tone,
+    facts,
+    detail,
+  };
+}
+
+/** This week's estimate of a box machine against its weekly cap. */
+export function capOf(machine: Machine, data: Workers) {
+  const spent = data.weekly_provider_costs.find((c) => c.machine_id === machine.id)?.cost_usd ?? 0;
+  const cap = machine.weekly_cap_usd;
+  return {
+    spent,
+    cap,
+    text:
+      cap === null ? `${money(spent)} this week` : `${money(spent)} of ${formatUsd(cap)} a week`,
+    share: cap ? Math.min(1, spent / cap) : 0,
+  };
+}
+
+/** Each epic's worker cost this week; a worker whose agent reports no tokens is said. */
+export function epicCosts(groups: Group[]) {
+  return groups.map((group) => ({
+    id: group.epic_id,
+    title: group.title,
+    cost: money(group.week_cost_usd),
+    tokens: group.rows.some((row) => row.agent_tokens === null) ? TOKENS_NOT_REPORTED : null,
+  }));
+}
+
+/** The dispatcher treats unknown memory as too little: with a rule and no report, nothing starts. */
+export function memoryWarning(threshold: number | null, machines: Machine[]): string | null {
+  if (threshold === null) return null;
+  return machines.some((machine) => typeof machine.facts.free_memory_mb === 'number')
+    ? null
+    : MEMORY_UNKNOWN;
+}
+
+/** One command line as arguments: quotes group, no shell, no credential (as Chats' ACP command). */
+export function parseCommand(line: string): string[] | null {
+  const matches = [...line.matchAll(/(?:[^\s"']+|"[^"]*"|'[^']*')+/g)];
+  if (!matches.length) return null;
+  let end = 0;
+  for (const match of matches) {
+    if (line.slice(end, match.index).trim()) return null;
+    end = match.index + match[0].length;
+  }
+  if (line.slice(end).trim()) return null;
+  const args = matches.map((match) => match[0].replace(/^(?:"([\s\S]*)"|'([\s\S]*)')$/, '$1$2'));
+  return args.every(safeAcpCommand) ? args : null;
+}
+/** An argument with a double quote is single-quoted; one with both quotes can't round-trip. */
+export const formatCommand = (args: readonly string[] | undefined) =>
+  (args ?? [])
+    .map((arg) => (arg.includes('"') ? `'${arg}'` : /[\s']/.test(arg) ? `"${arg}"` : arg))
+    .join(' ');
+
+export const BOX_COMMANDS = ['create', 'reach', 'list', 'delete', 'setup'] as const;
+export type MachineForm = {
+  kind: 'local' | 'ssh' | 'box';
+  name: string;
+  slots: string;
+  sort: number;
+  target?: string;
+  work_dir?: string;
+  provider?: string;
+  price?: string;
+  cap?: string;
+} & Partial<Record<(typeof BOX_COMMANDS)[number], string>>;
+
+const number = (text: string | undefined) => {
+  const value = text?.trim();
+  return value ? Number(value) : null;
+};
+
+/** The form as a machine; what the form doesn't show of a stored box stays as stored. */
+export function machineBody(
+  form: MachineForm,
+  stored?: Machine,
+): Omit<MachineInput, 'idempotency_key'> {
+  const base = {
+    project_key: stored ? stored.project_key : undefined,
+    name: form.name.trim(),
+    kind: form.kind,
+    slots: form.kind === 'local' && !form.slots.trim() ? null : (number(form.slots) as number),
+    sort: form.sort,
+  };
+  if (form.kind === 'local')
+    return { ...base, config: {}, hourly_price_usd: null, weekly_cap_usd: null };
+  if (form.kind === 'ssh')
+    return {
+      ...base,
+      config: { target: form.target?.trim() ?? '', work_dir: form.work_dir?.trim() ?? '' },
+      hourly_price_usd: null,
+      weekly_cap_usd: null,
+    };
+  const kept: Record<string, unknown> = stored?.kind === 'box' ? { ...stored.config } : {};
+  for (const key of BOX_COMMANDS) {
+    const args = parseCommand(form[key] ?? '');
+    if (args) kept[key] = args;
+    else delete kept[key];
+  }
+  return {
+    ...base,
+    config: { ...kept, provider: form.provider?.trim() ?? '' } as MachineInput['config'],
+    hourly_price_usd: number(form.price),
+    weekly_cap_usd: number(form.cap),
+  };
+}
+
+/** The editor's fields for a stored machine, or a new one of this kind. */
+export function machineForm(machine: Machine | null, sort: number): MachineForm {
+  if (!machine) return { kind: 'ssh', name: '', slots: '1', sort };
+  const config = machine.config as Record<string, unknown>;
+  const text = (key: string) => (typeof config[key] === 'string' ? (config[key] as string) : '');
+  const form: MachineForm = {
+    kind: machine.kind,
+    name: machine.name,
+    slots: machine.slots === null ? '' : String(machine.slots),
+    sort: machine.sort,
+    target: text('target'),
+    work_dir: text('work_dir'),
+    provider: text('provider'),
+    price: machine.hourly_price_usd === null ? '' : String(machine.hourly_price_usd),
+    cap: machine.weekly_cap_usd === null ? '' : String(machine.weekly_cap_usd),
+  };
+  for (const key of BOX_COMMANDS)
+    form[key] = Array.isArray(config[key]) ? formatCommand(config[key] as string[]) : '';
+  return form;
+}
+
+/** What is wrong with the form before it is sent, in plain words, or null. */
+export function formProblem(form: MachineForm): string | null {
+  if (!form.name.trim()) return 'Give the machine a name.';
+  if (form.name.trim().length > 120) return 'A name is at most 120 characters.';
+  const slots = number(form.slots);
+  if (!(form.kind === 'local' && slots === null) && !inRange(slots, 1, 100))
+    return 'Slots is a whole number from 1 to 100.';
+  if (form.kind === 'ssh' && !(form.target?.trim() && form.work_dir?.trim()))
+    return 'An SSH machine needs its target and working folder.';
+  if (form.kind === 'box') {
+    if (!form.provider?.trim()) return 'Name the provider.';
+    for (const key of BOX_COMMANDS) {
+      const line = form[key]?.trim() ?? '';
+      if ((key !== 'setup' || line) && !parseCommand(line))
+        return `The ${key} command is a program and its arguments, with no shell and no credential.`;
+    }
+    for (const value of [form.price, form.cap])
+      if (!inRange(number(value), 0, 100_000, false))
+        return 'Set the hourly price and the weekly cap in dollars, up to 100,000.';
+  }
+  return null;
+}
