@@ -25,6 +25,7 @@ import {
   type EpicReadinessResult,
   type ItemSummary,
   type PlanningRequest,
+  type QuestionKind,
 } from '@docket/shared';
 import type { Db } from '../db/client.js';
 import type { EpicPlanningService, ServiceDeps } from './contracts.js';
@@ -48,6 +49,7 @@ import { latestScopeChange, scopeChangeLabel } from './workflow/scope-currency.j
 import type { InverseOp, WriteContext } from './write.js';
 import { queueTurn } from './chat-turns.js';
 import { cancelQueuedPlanningTurn } from './chat-leads.js';
+import { holding, kindOf, untied, type StoredQuestion } from './questions/state.js';
 
 const PLANNABLE = new Set(['inbox', 'planning']);
 const AT_LEAST_READY = ['ready', 'progress', 'review', 'done'];
@@ -196,10 +198,19 @@ const PLANNING_TITLES = {
   verification: 'Verification',
 } as const;
 
+const PLANNING_FORMS: readonly QuestionKind[] = ['outcomes', 'approval'];
+
+/** What to do about questions that still wait for a ticket that doesn't exist (FR-005). */
+function untiedReason(later: readonly StoredQuestion[]): string {
+  const first = later[0]!;
+  const more = later.length > 1 ? ` and ${later.length - 1} more` : '';
+  return `A question still waits for a later ticket: “${first.text}” (${first.id})${more}. Before the epic can become Ready, tie it to a ticket (ask it again with can_wait set to that ticket) or have the owner answer it.`;
+}
+
 /** Four fixed steps, derived afresh from the epic's documents, questions, tickets and check. */
 export function planningStepsOf(
   db: Db,
-  epic: Pick<ItemRow, 'id'>,
+  epic: Pick<ItemRow, 'id'> & { status?: string },
   approval: PlanningApprovalFacts = planningApprovalFacts(db, epic.id),
   legacyBridge = !approval.has_rows && usesLegacyPlanningBridge(db, epic.id),
   enginePlanning = false,
@@ -214,20 +225,24 @@ export function planningStepsOf(
     .all(epic.id) as { name: string; version_no: number }[];
   const spec = docs.find((d) => d.name === 'spec.md');
   const plan = docs.find((d) => d.name === 'plan.md');
-  const questions = db.sqlite
-    .prepare(
-      `SELECT count(*) AS open_count,
-                coalesce(sum(CASE WHEN i.status IN ('inbox', 'planning')
-                  OR CASE WHEN json_valid(q.form) THEN json_extract(q.form, '$.form.kind')
-                    ELSE NULL END IN ('confirm_outcomes', 'approve_planning_set')
-                  THEN 1 ELSE 0 END), 0) AS blocking_count
-         FROM questions q JOIN items i ON i.id = q.item_id
-         WHERE q.item_id = ? AND q.answered_at IS NULL AND q.withdrawn_at IS NULL`,
-    )
-    .get(epic.id) as { open_count: number; blocking_count: number };
-  // An ordinary question holds planning only while this epic is in Inbox or
-  // Planning. Planning forms still hold the steps at every status.
+  // DKT-654 (FR-025): only a question that holds the epic counts, so one that
+  // can wait lets planning go on. An ordinary question holds planning only while
+  // this epic is in Inbox or Planning; planning forms hold the steps at every status.
+  const held = holding({ db, now: new Date().toISOString() }, epic.id);
+  const status =
+    epic.status ??
+    (db.sqlite.prepare('SELECT status FROM items WHERE id = ?').get(epic.id) as { status: string })
+      .status;
+  const questions = {
+    open_count: held.length,
+    blocking_count: held.filter(
+      ({ question }) => PLANNABLE.has(status) || PLANNING_FORMS.includes(kindOf(question)),
+    ).length,
+  };
   const blockingQuestions = questions.blocking_count;
+  // FR-005: a question that waits for "later" is tied to a ticket or answered before
+  // Ready; past Planning, `assertEpicPlanningReady` no longer runs.
+  const later = PLANNABLE.has(status) ? untied({ db }, epic.id) : [];
   const tickets = db.sqlite
     .prepare(
       `SELECT id, title, status, version FROM items WHERE epic_id = ?
@@ -241,7 +256,8 @@ export function planningStepsOf(
   const notReady = tickets.filter((t) => t.status === 'inbox' || t.status === 'planning');
   const approvalRequired = enginePlanning || approval.has_rows || !legacyBridge;
   const approvedPlan = !approvalRequired || approval.approval_current;
-  const breakdownDone = !!plan && approvedPlan && tickets.length > 0 && unshaped.length === 0;
+  const breakdownDone =
+    !!plan && approvedPlan && tickets.length > 0 && unshaped.length === 0 && later.length === 0;
   const readiness = latestReadiness(db, epic.id);
   const noteSeq =
     (
@@ -412,14 +428,18 @@ export function planningStepsOf(
             ? 'Get owner approval of the current planning set first.'
             : tickets.length === 0
               ? 'Create and shape at least one ticket.'
-              : `Shape ${unshaped.map(({ ticket }) => ticket.id).join(', ')}${undeclared.length ? `; declare shared changes for ${undeclared.map(({ ticket }) => ticket.id).join(', ')}` : ''}.`,
+              : unshaped.length === 0 && later[0]
+                ? untiedReason(later)
+                : `Shape ${unshaped.map(({ ticket }) => ticket.id).join(', ')}${undeclared.length ? `; declare shared changes for ${undeclared.map(({ ticket }) => ticket.id).join(', ')}` : ''}.`,
       evidence: !plan
         ? 'Waiting for plan.md'
         : tickets.length === 0
           ? 'No tickets yet'
-          : unshaped.length
-            ? `${tickets.length} tickets; unshaped: ${unshaped.map(({ ticket }) => ticket.id).join(', ')}${undeclared.length ? `; undeclared: ${undeclared.map(({ ticket }) => ticket.id).join(', ')}` : ''}`
-            : `${tickets.length} shaped ticket${tickets.length === 1 ? '' : 's'}`,
+          : unshaped.length === 0 && later.length
+            ? `${later.length} question${later.length === 1 ? ' waits' : 's wait'} for a later ticket`
+            : unshaped.length
+              ? `${tickets.length} tickets; unshaped: ${unshaped.map(({ ticket }) => ticket.id).join(', ')}${undeclared.length ? `; undeclared: ${undeclared.map(({ ticket }) => ticket.id).join(', ')}` : ''}`
+              : `${tickets.length} shaped ticket${tickets.length === 1 ? '' : 's'}`,
     },
     {
       key: 'verification',
@@ -460,6 +480,12 @@ export function assertEpicPlanningReady(
   epic: ItemRow,
   options: { skipKnockOns?: boolean; enginePlanning?: boolean } = {},
 ): void {
+  // FR-005: said first, whatever else is still open, because only this needs the owner or a tie.
+  const later = untied(w, epic.id);
+  if (later.length > 0)
+    throw new ToolError('validation', `${epic.id} cannot move to Ready: ${untiedReason(later)}`, {
+      details: { question_id: later[0]!.id, waits_for: 'later' },
+    });
   const approval = planningApprovalFacts(w.db, epic.id);
   const steps = planningStepsOf(
     w.db,

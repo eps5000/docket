@@ -503,7 +503,7 @@ const ownerOnly = (what: string) =>
 
 // ---- The service ----
 
-export function createDecisionsService(_deps: ServiceDeps): DecisionsService {
+export function createDecisionsService(deps: ServiceDeps): DecisionsService {
   /** The record, or `not_found`; `conflict` with `current` on a stale expected version. */
   function load(w: WriteContext, id: string, expected?: number): DecisionDbRow {
     const stored = w.get('decision_records', id) as DecisionDbRow | undefined;
@@ -547,7 +547,7 @@ export function createDecisionsService(_deps: ServiceDeps): DecisionsService {
     confirmGrant,
     preapproveOwnerStep,
     withdrawGrant,
-    reserveGrant,
+    reserveGrant: (w, input) => reserveGrant(w, input, deps),
     reconcileGrant,
     recordDelegatedChoice,
     publish(w, input, opts) {

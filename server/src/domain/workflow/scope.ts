@@ -7,7 +7,8 @@ import type { ServiceDeps } from '../contracts.js';
 import { applyTransitions, ownerManualStatusMove } from './transitions.js';
 import { onItemClosed } from '../shared-changes.js';
 import { parseQuestionForm } from '../question-form.js';
-import type { StoredQuestion } from '../questions/state.js';
+import { ownQuestionInTheWay } from '../questions/rules.js';
+import { openOfForm } from '../questions/state.js';
 import { ownReach, storeQuestion } from '../questions/store.js';
 import { withdrawQuestion } from '../questions/withdraw.js';
 import {
@@ -17,16 +18,18 @@ import {
 } from './scope-currency.js';
 
 /** A failed letter/spirit check has one current epic question, never one per retry. */
-export function openScopeQuestion(w: WriteContext, ticketId: string, reasons: ScopeReason[]): void {
+export function openScopeQuestion(
+  w: WriteContext,
+  ticketId: string,
+  reasons: ScopeReason[],
+  config?: Config,
+): void {
   const ticket = requireItem(w.db, ticketId);
   if (!ticket.epic_id) throw new ToolError('conflict', 'The ticket is no longer in an epic.');
   const epic = requireItem(w.db, ticket.epic_id);
   if (epic.status !== 'progress' && epic.status !== 'review') return;
-  const open = w.db.sqlite
-    .prepare(
-      `SELECT id, form FROM questions WHERE item_id = ? AND answered_at IS NULL AND withdrawn_at IS NULL LIMIT 1`,
-    )
-    .get(epic.id) as { id: string; form: string | null } | undefined;
+  // DKT-654: with several questions on, only another scope question is in the way.
+  const open = ownQuestionInTheWay(w, config && { config }, epic.id, 'scope');
   if (open) {
     const current = parseQuestionForm(open.form);
     if (current?.scope_decision?.ticket_id === ticketId) return;
@@ -93,15 +96,10 @@ export function openScopeQuestion(w: WriteContext, ticketId: string, reasons: Sc
 }
 
 /** One epic owner question is open at a time. Queue the oldest still-current scope failure. */
-export function openPendingScopeQuestion(w: WriteContext, epicId: string): void {
+export function openPendingScopeQuestion(w: WriteContext, epicId: string, config?: Config): void {
   const epic = requireItem(w.db, epicId);
   if (epic.status !== 'progress' && epic.status !== 'review') return;
-  const open = w.db.sqlite
-    .prepare(
-      'SELECT 1 FROM questions WHERE item_id = ? AND answered_at IS NULL AND withdrawn_at IS NULL LIMIT 1',
-    )
-    .get(epicId);
-  if (open) return;
+  if (ownQuestionInTheWay(w, config && { config }, epicId, 'scope')) return;
   const pending = w.db.sqlite
     .prepare(
       `SELECT s.item_id, s.reasons_json FROM scope_results s
@@ -125,7 +123,12 @@ export function openPendingScopeQuestion(w: WriteContext, epicId: string): void 
     )
     .get(epicId, epicId) as { item_id: string; reasons_json: string } | undefined;
   if (pending)
-    openScopeQuestion(w, pending.item_id, JSON.parse(pending.reasons_json) as ScopeReason[]);
+    openScopeQuestion(
+      w,
+      pending.item_id,
+      JSON.parse(pending.reasons_json) as ScopeReason[],
+      config,
+    );
 }
 
 /** Keep a withdrawn failure out of the queue until a newer verifier result exists. */
@@ -151,11 +154,8 @@ function withdrawOpenScopeQuestion(
   ticketId: string | null,
   reason: string,
 ): boolean {
-  const open = w.db.sqlite
-    .prepare(
-      'SELECT * FROM questions WHERE item_id = ? AND answered_at IS NULL AND withdrawn_at IS NULL LIMIT 1',
-    )
-    .get(epicId) as StoredQuestion | undefined;
+  // DKT-654: the scope question, found among several open ones.
+  const open = openOfForm(w, epicId, 'scope') ?? undefined;
   const scope = parseQuestionForm(open?.form)?.scope_decision;
   if (!open || !scope || (ticketId && scope.ticket_id !== ticketId)) return false;
   withdrawQuestion(w, { config }, open, {
@@ -185,7 +185,7 @@ export function withdrawScopeQuestionAfterPass(
       'A newer independent scope check passed for this ticket.',
     )
   )
-    openPendingScopeQuestion(w, ticket.epic_id);
+    openPendingScopeQuestion(w, ticket.epic_id, config);
 }
 
 /** Shared write-path hook for cancellation, completion, epic moves and undo. */
@@ -214,7 +214,7 @@ export function retireScopeQuestionOnItemExit(
     withdrawOpenScopeQuestion(w, config, epicId, epic ? null : id, reason) &&
     config.engineWrites.includes('build')
   )
-    openPendingScopeQuestion(w, epicId);
+    openPendingScopeQuestion(w, epicId, config);
 }
 
 /** Apply the owner's exact choice on the existing answer route. */

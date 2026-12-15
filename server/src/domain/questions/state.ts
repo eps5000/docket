@@ -5,7 +5,8 @@
  * has to run for a question to become needed and a restart loses nothing.
  *
  * Every function here takes the read context first. `stateOf` is pure: give it
- * `factsOf(r, question)`. Nothing outside this directory calls these yet.
+ * `factsOf(r, question)`. Whether the owner holds an item is asked here too
+ * (`holding`, DKT-654), so no caller counts open questions itself.
  */
 import {
   WAITS_FOR_LATER,
@@ -19,6 +20,7 @@ import type { questions } from '../../db/schema.js';
 import type { ReadContext } from '../contracts.js';
 import { BlockIndex } from '../model.js';
 import { parseQuestionForm } from '../question-form.js';
+import { severalOn } from './switch.js';
 
 /** One row of `questions`, as stored (JSON columns are text). */
 export type StoredQuestion = typeof questions.$inferSelect;
@@ -123,9 +125,12 @@ interface ItemFacts {
   epic_id: string | null;
 }
 
+/** What the functions below read: the database and the time. */
+type Facts = Pick<ReadContext, 'db' | 'now'>;
+
 /** The stored facts `stateOf` needs for one question. */
 export function factsOf(
-  r: ReadContext,
+  r: Facts,
   question: Pick<StoredQuestion, 'item_id' | 'waits_for'>,
 ): QuestionFacts {
   const sql = r.db.sqlite;
@@ -177,7 +182,7 @@ export function kindOf(question: Pick<StoredQuestion, 'form' | 'reach'>): Questi
 }
 
 /** The item's open questions, in the order they were asked. */
-function openQuestions(r: ReadContext, itemId: string): StoredQuestion[] {
+function openQuestions(r: Pick<ReadContext, 'db'>, itemId: string): StoredQuestion[] {
   return r.db.sqlite
     .prepare(
       `SELECT * FROM questions WHERE item_id = ? AND answered_at IS NULL AND withdrawn_at IS NULL
@@ -197,7 +202,7 @@ const URGENCY: readonly QuestionState[] = ['needed', 'discussion', 'waiting'];
 
 /** The item's open questions with their state: needed, then discussed, then waiting. */
 export function openByUrgency(
-  r: ReadContext,
+  r: Facts,
   itemId: string,
 ): { question: StoredQuestion; state: QuestionState }[] {
   return openQuestions(r, itemId)
@@ -217,4 +222,89 @@ export function openOfForm(
   kind: QuestionKind,
 ): StoredQuestion | null {
   return openQuestions(r, itemId).find((question) => kindOf(question) === kind) ?? null;
+}
+
+/** It waits for a ticket that exists, not for "later". */
+const waitsForTicket = (q: Pick<StoredQuestion, 'waits_for'>): q is { waits_for: string } =>
+  q.waits_for !== null && q.waits_for !== WAITS_FOR_LATER;
+
+/** An open question with its state now. */
+export interface Holding {
+  question: StoredQuestion;
+  state: QuestionState;
+}
+
+/**
+ * The open questions that hold each of `itemIds` now (FR-024, FR-025, FR-029),
+ * needed first, then in the order they were asked:
+ * - its own question that is needed now, or in discussion while it waits for no
+ *   ticket;
+ * - a question that waits for it as its ticket, waiting or not, until it is
+ *   answered or withdrawn. It holds only that ticket, not the item that asked.
+ *
+ * A question that waits for a ticket holds nothing else while it waits. With
+ * several questions off no question waits or is discussed, so every open
+ * question holds its item, as before (`severalOn`).
+ */
+export function holdingOf(r: Facts, itemIds: readonly string[]): Map<string, Holding[]> {
+  const out = new Map<string, Holding[]>(itemIds.map((id) => [id, []]));
+  if (itemIds.length === 0) return out;
+  const rows = r.db.sqlite
+    .prepare(
+      `SELECT * FROM questions WHERE answered_at IS NULL AND withdrawn_at IS NULL
+       AND (item_id IN (SELECT value FROM json_each(?)) OR waits_for IN (SELECT value FROM json_each(?)))
+       ORDER BY created_at, id`,
+    )
+    .all(JSON.stringify(itemIds), JSON.stringify(itemIds)) as StoredQuestion[];
+  // With several questions off, every open question holds its item and nothing
+  // else, as before, also one stored while they were on.
+  const on = severalOn(r.db);
+  for (const question of rows) {
+    // Most questions wait for nothing and aren't discussed: needed, without reading more.
+    const state =
+      !on || (question.waits_for === null && question.discussion_at === null)
+        ? 'needed'
+        : stateOf(question, factsOf(r, question), r.now).state;
+    if (!on) {
+      out.get(question.item_id)?.push({ question, state });
+      continue;
+    }
+    const own = out.get(question.item_id);
+    if (own && (state === 'needed' || (state === 'discussion' && !waitsForTicket(question))))
+      own.push({ question, state });
+    const ticket = waitsForTicket(question) ? out.get(question.waits_for) : undefined;
+    if (ticket && question.waits_for !== question.item_id && factsOf(r, question).ticket?.in_epic)
+      ticket.push({ question, state });
+  }
+  for (const list of out.values())
+    list.sort((a, b) => URGENCY.indexOf(a.state) - URGENCY.indexOf(b.state));
+  return out;
+}
+
+/** The open questions that hold `itemId` now; see `holdingOf`. */
+export function holding(r: Facts, itemId: string): Holding[] {
+  return holdingOf(r, [itemId]).get(itemId) ?? [];
+}
+
+/** The open questions that wait for `ticketId` as their ticket: it can't start before they are answered. */
+export function waitingFor(r: Facts, ticketId: string): StoredQuestion[] {
+  return holding(r, ticketId)
+    .map(({ question }) => question)
+    .filter((question) => question.waits_for === ticketId);
+}
+
+/**
+ * The open questions on the epic or its tickets that wait for "later": each must
+ * be tied to a ticket or answered before the epic becomes Ready (FR-005).
+ */
+export function untied(r: Pick<ReadContext, 'db'>, epicId: string): StoredQuestion[] {
+  if (!severalOn(r.db)) return [];
+  return r.db.sqlite
+    .prepare(
+      `SELECT q.* FROM questions q JOIN items i ON i.id = q.item_id
+       WHERE q.answered_at IS NULL AND q.withdrawn_at IS NULL AND q.waits_for = ?
+         AND (i.id = ? OR i.epic_id = ?)
+       ORDER BY q.created_at, q.id`,
+    )
+    .all(WAITS_FOR_LATER, epicId, epicId) as StoredQuestion[];
 }

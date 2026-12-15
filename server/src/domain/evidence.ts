@@ -337,7 +337,7 @@ export function createEvidenceService(deps: ServiceDeps): EvidenceService {
       if (scope?.result === 'pass' && engineWrites(deps.config, 'build'))
         withdrawScopeQuestionAfterPass(w, deps.config, item.id);
       if (scope?.result === 'fail' && engineWrites(deps.config, 'build'))
-        openScopeQuestion(w, item.id, scope.reasons);
+        openScopeQuestion(w, item.id, scope.reasons, deps.config);
       if (readiness) {
         recordReadiness(w, { item, seq }, readiness);
         if (

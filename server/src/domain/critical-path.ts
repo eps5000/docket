@@ -22,6 +22,7 @@ import type { Db } from '../db/client.js';
 import { compareIds } from './links.js';
 import { BlockIndex, requireItem, summarize, type ItemRow, type RunWindows } from './model.js';
 import { readyStates } from './next-work.js';
+import { holding } from './questions/state.js';
 import { waitKindsOf } from './wait-kind.js';
 import { parseJson } from './recovery-model.js';
 
@@ -335,11 +336,8 @@ export function criticalPath(
   if (head) {
     const holds = present[1] ?? null;
     const link = holds ? index.blockers.get(holds)?.find((l) => l.from_id === head.id) : undefined;
-    const question = db.sqlite
-      .prepare(
-        'SELECT 1 FROM questions WHERE item_id = ? AND answered_at IS NULL AND withdrawn_at IS NULL LIMIT 1',
-      )
-      .get(head.id);
+    // DKT-654: a question holds the head only by the questions' own rule.
+    const question = holding({ db, now: ctx.now }, head.id).length > 0;
     const run = head.lead
       ? (db.sqlite.prepare('SELECT waiting_on FROM runs WHERE id = ?').get(head.lead.run_id) as
           { waiting_on: string | null } | undefined)
@@ -354,7 +352,7 @@ export function criticalPath(
         inCycle: loop,
         waitingFor: link ? index.waitingFor(link) : null,
         holds,
-        openQuestion: !!question,
+        openQuestion: question,
         readyWait: ready.get(head.id)?.waiting_on ?? null,
         parkedOn: parseJson<WaitingOn>(run?.waiting_on),
       }),

@@ -99,7 +99,8 @@ import { unclaimedParentEpics } from './parent-claims.js';
 import { pickUpPlanningRequest } from './epic-planning.js';
 import { ownerActionForWait, personWaitNextStep } from './person-wait.js';
 import { WaitReader } from './wait.js';
-import { waitsForOwner } from './questions/delivery.js';
+import { resumesWaiting } from './questions/delivery.js';
+import { waitingFor } from './questions/state.js';
 import { assertDesignCleared } from './design-review.js';
 import {
   checkProducerClaim,
@@ -581,8 +582,9 @@ export function createRunsService(deps: ServiceDeps): RunsService {
     // The start gate remains in claim() and startRun() for new work.
     if (item.type !== 'Epic' && !(allowDoneClose && item.status === 'done'))
       assertTicketStartAllowed(w.db, item, deps.config, w.now);
-    // DKT-650: only a question needed now makes it wait for the owner.
-    const asked = waitsForOwner(w, run.id);
+    // DKT-650: with several questions on, only a question needed now makes it wait;
+    // DKT-654: with them off, an unread answer too, as before.
+    const asked = resumesWaiting(w, deps, run.id);
     const since = run.parked_at ?? run.updated_at;
     const ready = parkInfo(w.db, run, w.now).resume_ready;
     w.update('runs', run.id, {
@@ -640,8 +642,8 @@ export function createRunsService(deps: ServiceDeps): RunsService {
   function endCoordinatorPark(w: WriteContext, run: RunRow): void {
     const park = activeCoordinatorPark(run)!;
     const item = requireItem(w.db, run.item_id);
-    // DKT-650: only a question needed now makes it wait for the owner.
-    const asked = waitsForOwner(w, run.id);
+    // DKT-650/DKT-654: the same rule as a resume.
+    const asked = resumesWaiting(w, deps, run.id);
     const stored = parseJson<Record<string, unknown>>(run.coordinator_park)!;
     const activity = storedActivity(run);
     const ready = parkInfo(w.db, run, w.now).resume_ready;
@@ -1358,6 +1360,16 @@ export function createRunsService(deps: ServiceDeps): RunsService {
               allowed: !item.epic_id ? ['planning', 'ready', 'progress'] : ['ready', 'progress'],
             },
           },
+        );
+      }
+
+      // DKT-654 (FR-024): a question that waits for this ticket holds it until answered.
+      const waits = item.type === 'Epic' ? undefined : waitingFor(w, item.id)[0];
+      if (waits) {
+        throw new ToolError(
+          'validation',
+          `${item.id} waits for the owner's answer to question ${waits.id}: “${waits.text}” It can start once the owner answers it. Pick another item from search_items "ready_to_start".`,
+          { details: { question_id: waits.id } },
         );
       }
 
