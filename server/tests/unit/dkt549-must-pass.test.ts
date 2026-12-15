@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { In } from '../../src/domain/contracts.js';
 import { OWNER_ACTOR } from '../../src/domain/write.js';
+import { pendingReviewMoves } from '../../src/domain/human-review.js';
 import { startDomain, type Domain } from '../us1-helpers.js';
-import { declare, hrOf, newTicket, submit } from '../us3-helpers.js';
+import { declare, hrOf, newTicket, owner, submit, undo } from '../us3-helpers.js';
 
 let d: Domain;
 beforeEach(() => {
@@ -142,5 +143,137 @@ describe('DKT-549 Must pass before release', () => {
       'review_item_protected',
     );
     expect(refusal.message).toMatch(/Must pass before release/);
+  });
+
+  it.each([false, true])(
+    'refuses rehoming a Must pass copy, with packet history = %s',
+    (withHistory) => {
+      const source = newTicket(d);
+      const first = newTicket(d);
+      const second = newTicket(d);
+      const [h] = declare(d, source, ['Try the later journey.']);
+      submit(d, source);
+      owner(d, (w, s) =>
+        s.reviewDecisions.decide(w, {
+          id: source.id,
+          round: 1,
+          verdicts: [
+            {
+              hr_item_id: h!.id,
+              kind: 'defer',
+              move: { reason: 'Later work', destination: { item_id: first.id } },
+            },
+          ],
+        }),
+      );
+      const [copy] = hrOf(d, first.id);
+      if (withHistory) {
+        submit(d, first);
+        d.sql.prepare("UPDATE packets SET state='withdrawn' WHERE item_id=?").run(first.id);
+        d.sql.prepare("UPDATE hr_items SET state='declared' WHERE id=?").run(copy!.id);
+      }
+      owner(d, (w, s) =>
+        s.humanReview.ownerUpdate(w, {
+          id: first.id,
+          hrId: copy!.id,
+          expected_version: copy!.version,
+          must_pass_before_release: true,
+          must_pass_reason: 'Owner judgment stays required',
+        }),
+      );
+      const refusal = d.fails(
+        OWNER_ACTOR,
+        (w, s) =>
+          s.reviewDecisions.createFollowUp(w, {
+            hr_item_id: h!.id,
+            replace_existing: true,
+            move: { reason: 'Another home', destination: { item_id: second.id } },
+          }),
+        'conflict',
+      );
+      expect(refusal.message).toContain(`Remove the Must pass mark on ${copy!.id} on ${first.id} first`);
+      expect(hrOf(d, first.id)[0]).toMatchObject({
+        id: copy!.id,
+        state: 'declared',
+        must_pass_before_release: 1,
+        must_pass_reason: 'Owner judgment stays required',
+      });
+      expect(hrOf(d, second.id)).toHaveLength(0);
+    },
+  );
+
+  it('settles pending move cards when the owner marks an item, so approve-all can continue', () => {
+    const first = newTicket(d);
+    const second = newTicket(d);
+    const [firstHr] = declare(d, first, ['Try the first flow.']);
+    const [secondHr] = declare(d, second, ['Try the second flow.']);
+    for (const [ticket, h] of [
+      [first, firstHr!],
+      [second, secondHr!],
+    ] as const)
+      d.write(ticket.agent, (w, s) =>
+        s.humanReview.update(w, {
+          id: ticket.id,
+          hr_item_id: h.id,
+          expected_version: h.version,
+          move_to_check: { check: 'Automate the flow', reason: 'Repeatable' },
+        } as In<'update_human_review'>),
+      );
+    const moves = d.rows<{ id: string; hr_item_id: string }>(
+      "SELECT id, hr_item_id FROM review_moves WHERE state='pending' ORDER BY item_id",
+    );
+    owner(d, (w, s) =>
+      s.humanReview.ownerUpdate(w, {
+        id: first.id,
+        hrId: firstHr!.id,
+        expected_version: firstHr!.version,
+        must_pass_before_release: true,
+        must_pass_reason: 'Owner must see it',
+      }),
+    );
+    expect(pendingReviewMoves(d.server.runtime.db, 'RCP').map((m) => m.hr_item_id)).toEqual([
+      secondHr!.id,
+    ]);
+    expect(
+      d.row<{ state: string }>('SELECT state FROM review_moves WHERE hr_item_id=?', firstHr!.id),
+    ).toEqual({ state: 'kept' });
+    const result = owner(d, (w, s) =>
+      s.humanReview.approveAllMoves(w, { key: 'RCP', move_ids: moves.map((m) => m.id) }),
+    );
+    expect(result.approved).toHaveLength(1);
+    expect(result.approved[0]!.move_id).toBe(moves.find((m) => m.hr_item_id === secondHr!.id)!.id);
+  });
+
+  it('keeps a consistent decision when Undo of unmark follows a defer', () => {
+    const { ticket, h } = marked();
+    const first = newTicket(d);
+    const unmark = owner(d, (w, s) =>
+      s.humanReview.ownerUpdate(w, {
+        id: ticket.id,
+        hrId: h.id,
+        expected_version: h.version,
+        must_pass_before_release: false,
+      }),
+    );
+    submit(d, ticket);
+    owner(d, (w, s) =>
+      s.reviewDecisions.decide(w, {
+        id: ticket.id,
+        round: 1,
+        verdicts: [
+          {
+            hr_item_id: h.id,
+            kind: 'defer',
+            move: { reason: 'Later work', destination: { item_id: first.id } },
+          },
+        ],
+      }),
+    );
+    expect(() => undo(d, unmark.mutation_id)).toThrow();
+    expect(hrOf(d, ticket.id)[0]).toMatchObject({
+      state: 'deferred',
+      must_pass_before_release: 0,
+      must_pass_reason: null,
+    });
   });
 });
