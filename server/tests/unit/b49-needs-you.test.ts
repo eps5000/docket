@@ -106,7 +106,8 @@ describe('parked_too_long goes to the coordinator first', () => {
     expect(owners(id)!.reached_you).toBe('Not handled by an agent for a day');
   });
 
-  it('with no coordinator it reaches the owner at once, saying why', () => {
+  // DKT-758: an orchestrator wait with no coordinator goes to its producer or the parked lead first.
+  it('with no coordinator it reaches the owner only after the agents miss their grace', () => {
     const run_id = claim('RCP-17');
     park(run_id, {
       orchestrator: true,
@@ -117,9 +118,12 @@ describe('parked_too_long goes to the coordinator first', () => {
       },
     });
     d.clock.advance(d.server.runtime.config.parkMaxMs + minutes(1));
-    const p = owners(`parked_too_long:${run_id}`)!;
-    expect(p.reached_you).toBe('No coordinator or lead is on RCP-17');
-    expect(p.explanation!.who).toBe('owner');
+    expect(owners(`parked_too_long:${run_id}`)).toBeUndefined();
+    expect(agents(`parked_too_long:${run_id}`)!.explanation!.who).toBe('agent');
+    d.clock.advance(grace());
+    expect(owners(`parked_too_long:${run_id}`)!.reached_you).toBe(
+      'Not handled by an agent for a day',
+    );
   });
 
   it('a legacy unmatched person wait stays with the coordinator', () => {

@@ -17,66 +17,59 @@ beforeEach(async () => {
 });
 afterEach(() => h.close());
 
-interface Card {
-  next_owner: { kind: string; name: string; item_id: string | null; step: string };
-}
+type Next = { kind: string; name: string; item_id: string | null; step: string };
 const ok = (r: Awaited<ReturnType<ContractHarness['call']>>) =>
   expectOk(r).structured as Record<string, unknown>;
 const claim = async (id: string, extra: Record<string, unknown> = {}) =>
   ok(await h.call('claim_lead', { id, agent_label: 'worker', ...extra })).run_id as string;
-const parkOnOrchestrator = async (run_id: string) =>
+const park = async (run_id: string, waiting_on: Record<string, unknown> = { orchestrator: true }) =>
   (
-    ok(
-      await h.call('park_run', {
-        run_id,
-        reason: "Waiting for the producer's review",
-        waiting_on: { orchestrator: true },
-      }),
-    ).wait as Card
+    ok(await h.call('park_run', { run_id, reason: 'Waiting for my producer', waiting_on }))
+      .wait as {
+      next_owner: Next;
+    }
   ).next_owner;
-const needs = () =>
-  h.server.runtime.services.views.needsYou(
+/** The owner sees nothing for the run, and its missing-wake Problem is an agent's. */
+const nothingForOwner = (run: string, item: string, wake = true) => {
+  const view = h.server.runtime.services.views.needsYou(
     readContext(h.server.runtime.db, OWNER_ACTOR, h.server.runtime.clock()),
     { scope: 'RCP' },
   );
-/** What the owner sees for this run: owner-actor problems and owner actions on its item. */
-const ownerRows = (run: string, item: string) => {
-  const view = needs();
-  return [
-    ...view.problems
-      .filter((p) => p.run_id === run && needsYouProblemActor(p) === 'owner')
-      .map((p) => `${p.kind}: ${p.explanation?.who_text ?? ''}`),
-    ...(view.owner_actions ?? []).filter((a) => a.item_id === item).map((a) => a.kind),
-  ];
+  const all = [...view.problems, ...(view.agent_problems ?? [])].filter((p) => p.run_id === run);
+  expect(all.filter((p) => needsYouProblemActor(p) === 'owner').map((p) => p.kind)).toEqual([]);
+  expect((view.owner_actions ?? []).filter((a) => a.item_id === item)).toEqual([]);
+  if (wake) expect(all.find((p) => p.kind === 'wait_missing_wake')?.explanation?.who).toBe('agent');
+  return all;
 };
-const wakeProblem = (run: string) =>
-  [...needs().problems, ...(needs().agent_problems ?? [])].find(
-    (p) => p.run_id === run && p.kind === 'wait_missing_wake',
-  );
+const WAKE_STEP = 'name a wake event, actor and deadline';
 
 describe('DKT-758 park_run waiting on the orchestrator', () => {
   it('a recorded Orca orchestrator answers as before', async () => {
     await claim('RCP-1', { agent_label: 'rcp-producer' });
     const session = ok(await h.call('whoami', {}, h.b)).session_id as string;
     const run = await claim('RCP-17', { orchestrator: { name: 'orca', session_id: session } });
-    const next = await parkOnOrchestrator(run);
-    expect(next).toMatchObject({ kind: 'orchestrator', name: 'orca' });
-    expect(next.step).toBe('RCP-17: name a wake event, actor and deadline');
-    expect(wakeProblem(run)?.explanation).toMatchObject({ who: 'agent' });
-    expect(ownerRows(run, 'RCP-17')).toEqual([]);
+    expect(await park(run)).toMatchObject({
+      kind: 'orchestrator',
+      name: 'orca',
+      step: `RCP-17: ${WAKE_STEP}`,
+    });
+    nothingForOwner(run, 'RCP-17');
   });
 
   it('names the epic lead, not the owner, when only a producer leads the epic', async () => {
     await claim('RCP-1', { agent_label: 'rcp-producer' });
     const run = await claim('RCP-17');
-    const next = await parkOnOrchestrator(run);
-    expect(next).toMatchObject({ kind: 'lead', name: 'rcp-producer', item_id: 'RCP-1' });
-    expect(next.step).toBe('RCP-17: name a wake event, actor and deadline');
-    const p = wakeProblem(run);
-    expect(p?.explanation).toMatchObject({ who: 'agent' });
-    expect(p?.explanation?.who_text).toContain('rcp-producer');
-    expect(p?.explanation?.fix).toMatch(/^rcp-producer: /);
-    expect(ownerRows(run, 'RCP-17')).toEqual([]);
+    expect(await park(run)).toEqual({
+      kind: 'lead',
+      name: 'rcp-producer',
+      item_id: 'RCP-1',
+      step: `RCP-17: ${WAKE_STEP}`,
+    });
+    const wake = nothingForOwner(run, 'RCP-17').find((p) => p.kind === 'wait_missing_wake');
+    expect(wake?.explanation).toMatchObject({
+      who_text: 'Producer: rcp-producer',
+      fix: expect.stringMatching(/^rcp-producer: /),
+    });
   });
 
   it('names the wait plainly when no orchestrator, coordinator or producer is recorded', async () => {
@@ -94,15 +87,13 @@ describe('DKT-758 park_run waiting on the orchestrator', () => {
       ).item as { id: string }
     ).id;
     const run = await claim(id);
-    const next = await parkOnOrchestrator(run);
-    expect(next).toEqual({
+    expect(await park(run)).toEqual({
       kind: 'orchestrator',
       name: 'no orchestrator recorded',
       item_id: null,
-      step: `${id}: no orchestrator is recorded; name a wake event, actor and deadline, or say what it waits for`,
+      step: `${id}: no orchestrator is recorded; ${WAKE_STEP}, or say what it waits for`,
     });
-    expect(wakeProblem(run)?.explanation).toMatchObject({ who: 'agent' });
-    expect(ownerRows(run, id)).toEqual([]);
+    nothingForOwner(run, id);
   });
 
   it('a planner child run names the run that started it', async () => {
@@ -110,28 +101,22 @@ describe('DKT-758 park_run waiting on the orchestrator', () => {
     const child = ok(
       await h.call('start_run', { id: 'RCP-1', parent_run_id: lead, agent_label: 'rcp-planner' }),
     ).run_id as string;
-    const next = await parkOnOrchestrator(child);
+    const next = await park(child);
     expect(next).toMatchObject({ kind: 'lead', item_id: 'RCP-1' });
     expect(next.name).toContain('rcp-producer');
-    expect(wakeProblem(child)?.explanation).toMatchObject({ who: 'agent' });
-    expect(ownerRows(child, 'RCP-1')).toEqual([]);
+    nothingForOwner(child, 'RCP-1');
   });
 
-  it('never routes a parked_too_long orchestrator wait to the owner first', async () => {
+  it('a parked_too_long orchestrator wait goes to the producer first, not the owner', async () => {
     await claim('RCP-1', { agent_label: 'rcp-producer' });
     const run = await claim('RCP-17');
     const due_at = new Date(h.server.clock.now().getTime() + 30 * 86_400_000).toISOString();
-    expectOk(
-      await h.call('park_run', {
-        run_id: run,
-        reason: 'Waiting for the producer',
-        waiting_on: {
-          orchestrator: true,
-          wake: { actor: 'rcp-producer', event: 'review', due_at },
-        },
-      }),
-    );
+    await park(run, {
+      orchestrator: true,
+      wake: { actor: 'rcp-producer', event: 'review', due_at },
+    });
     h.server.clock.advance(h.server.runtime.config.parkMaxMs);
-    expect(ownerRows(run, 'RCP-17')).toEqual([]);
+    const late = nothingForOwner(run, 'RCP-17', false).find((p) => p.kind === 'parked_too_long');
+    expect(late?.explanation).toMatchObject({ who: 'agent', who_text: 'Producer: rcp-producer' });
   });
 });
