@@ -114,10 +114,14 @@ export function superviseWorkers(
       (!worker.state_observed_at || worker.run_last_signal_at > worker.state_observed_at)
         ? worker.run_last_signal_at
         : worker.state_observed_at;
+    // DKT-725: after its run ended, a box's runner still stops its agent and keeps or deletes the
+    // box before it reports the end with its outcome.
+    const runOver =
+      !!worker.run_state && !['open', 'needs_input', 'parked'].includes(worker.run_state);
     if (
       (worker.process_state === 'exited' || worker.process_state === 'unreachable') &&
       age(w.now, terminalGraceAt) >=
-        (worker.state === 'starting' && worker.machine_kind === 'box'
+        ((worker.state === 'starting' || runOver) && worker.machine_kind === 'box'
           ? START_GRACE_MS
           : LOST_GRACE_MS)
     ) {
