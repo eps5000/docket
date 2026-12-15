@@ -677,8 +677,9 @@ export function createBoxLoop({ options, adapter, clock, state, host }) {
     lease_token: entry.lease,
     process_state: alive(entry) ? 'alive' : 'exited',
     turn_state: entry.prompted ? (entry.turnRunning ? 'running' : 'idle') : 'parked',
+    // DKT-451: the agent may print what it was handed; Docket gets it masked.
     ...(entry.lastOutput
-      ? { last_output: entry.lastOutput, last_output_at: entry.lastOutputAt }
+      ? { last_output: maskText(entry.lastOutput, secrets), last_output_at: entry.lastOutputAt }
       : {}),
   });
   const reported = () =>

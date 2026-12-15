@@ -37,13 +37,19 @@ const stoppedError = () => Object.assign(new Error('The step was stopped'), { co
 /**
  * DKT-451: Git asks this for the GitHub token, from the caller's environment (prepare, finish) or
  * from the file beside it (the agent: Codex hides variables named like a token from its commands).
+ * It answers the token's own host only; any other host that asks gets nothing.
  */
-const ASKPASS = `#!/bin/sh
+const askpass = (host) => {
+  const at = /^(https?):\/\/([A-Za-z0-9.-]+(?::\d{1,5})?)$/.exec(host);
+  if (!at) throw new Error('Invalid Git host for the token');
+  return `#!/bin/sh
 case "$1" in
-Username*) echo x-access-token ;;
-*) if [ -n "$DOCKET_GIT_PASSWORD" ]; then printf '%s\\n' "$DOCKET_GIT_PASSWORD"; else cat "$(dirname "$0")/github-token"; fi ;;
+"Username for '${host}'"*) echo x-access-token ;;
+"Password for '${at[1]}://x-access-token@${at[2]}'"*) if [ -n "$DOCKET_GIT_PASSWORD" ]; then printf '%s\\n' "$DOCKET_GIT_PASSWORD"; else cat "$(dirname "$0")/github-token"; fi ;;
+*) exit 1 ;;
 esac
 `;
+};
 /** Git with the token: the askpass, and no credential helper that could keep it. */
 const gitAuth = (folder, path, token) => ({
   GIT_ASKPASS: path.join(folder, 'askpass'),
@@ -468,6 +474,7 @@ async function onBox(config, machine, dispatch, call, payload = {}, timeout) {
 /** DKT-563: the steps of a box take a stop signal. After it, none starts or leaves an ssh process. */
 export function createSshAdapter(settings) {
   const gateway = createGateway({ baseUrl: settings.baseUrl || DOCKET_URL });
+  const ASKPASS = askpass(settings.gitHost || 'https://github.com');
   const bridgeStates = new Map();
   const launchOf = (machine, dispatch, launchId) => {
     const id =
@@ -685,7 +692,7 @@ export function createSshAdapter(settings) {
      * DKT-451: one launch's sign-in and GitHub token, into the private folder and nowhere else.
      * The agent finds them through secrets.json; finish or teardown wipes them.
      */
-    async handOver({ dispatch, machine, signIn, token, signal }) {
+    async handOver({ dispatch, machine, launchId, signIn, token, signal }) {
       const config = { ...settings, signal };
       const { path: remotePath } = placement(machine);
       const folder = privateDir(machine, dispatch);
@@ -707,11 +714,13 @@ export function createSshAdapter(settings) {
           GH_CONFIG_DIR: remotePath.join(folder, 'gh'),
         });
       }
+      // Only this launch takes them: a file that an older launch left is not read.
+      const secrets = JSON.stringify({ launch_id: launchOf(machine, dispatch, launchId), env });
       await wipes.get(dispatch.id);
-      await installFiles(config, machine, dispatch, {
-        ...files,
-        'secrets.json': JSON.stringify({ env }),
-      });
+      // On a box, in the same turn as its run credential (decision (b)).
+      const write = () =>
+        installFiles(config, machine, dispatch, { ...files, 'secrets.json': secrets });
+      await (isBox(machine) ? inTurn(dispatch, write) : write());
     },
     /** Writes on a prepared box which generation it is. finish works only on that one. */
     async markBox({ dispatch, machine, generation, signal }) {

@@ -10,6 +10,13 @@ if (!home || !project || (flag && flag !== '--remove')) {
   );
   process.exit(2);
 }
+// Typed at a terminal, the token would show on the screen: it must come through a pipe.
+if (!flag && process.stdin.isTTY) {
+  process.stderr.write(
+    'Pipe the token in: read -rs T && printf %s "$T" | node save-github-token.mjs ...\n',
+  );
+  process.exit(2);
+}
 try {
   if (flag) {
     await removeToken(home, project);

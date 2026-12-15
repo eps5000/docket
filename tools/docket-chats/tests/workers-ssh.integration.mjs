@@ -2054,16 +2054,44 @@ test(
       const folder = `${work}/.docket-runner/${dispatch.id}`;
       const cwd = await adapter.prepare({ dispatch, workspace, machine, token: TOKEN });
       assert.deepEqual(await leaks(), [], 'the clone kept the token nowhere');
-      // A stop during the copy leaves nothing behind.
+      // A stop during the copy fails it, and the end removes whatever arrived.
       const stopped = { ...dispatch, id: 'dp_cred_stopped' };
-      const aborted = AbortSignal.abort();
-      await assert.rejects(
-        adapter.handOver({ dispatch: stopped, machine, signIn, token: TOKEN, signal: aborted }),
-        { code: 'stopped' },
+      const stop = new AbortController();
+      const copy = adapter.handOver({
+        dispatch: stopped,
+        machine,
+        signIn,
+        token: TOKEN,
+        signal: stop.signal,
+      });
+      setImmediate(() => stop.abort());
+      await assert.rejects(copy);
+      // Nothing is written outside the private folder, nor through a link in it.
+      const bad = (files) =>
+        adapter.handOver({ dispatch: stopped, machine, signIn: { ...signIn, files }, token: null });
+      const refused = { code: 'remote_command_failed' }; // at once, not by a timeout
+      await assert.rejects(bad({ '../../../outside': signIn.files['auth.json'] }), refused);
+      const into = `${work}/.docket-runner/${stopped.id}/sign-in`;
+      await on(
+        ({ sh }, d) =>
+          sh(`mkdir -p ${d} /tmp/elsewhere; ln -s /tmp/elsewhere ${d}/codex`, 'worker'),
+        into,
       );
+      await assert.rejects(bad(signIn.files), refused);
+      const written = await on(
+        ({ fs }, w) => [
+          fs.existsSync(`${w}/.docket-runner/outside`),
+          fs.readdirSync('/tmp/elsewhere'),
+        ],
+        work,
+      );
+      assert.deepEqual(written, [false, []]);
+      await adapter.teardown({ dispatch: stopped, machine, reason: 'ended' });
       assert.equal(await exists(`${work}/.docket-runner/${stopped.id}`), false);
 
-      await adapter.handOver({ dispatch, machine, signIn, token: TOKEN });
+      // As the bridge does for the runner: the hand-over and the start name one launch.
+      const launchId = 'ssh_dkt451';
+      await adapter.handOver({ dispatch, machine, launchId, signIn, token: TOKEN });
       const seen = `${work}/seen-${dispatch.id}`;
       const agent = await adapter.start({
         agentConfig: {
@@ -2077,6 +2105,7 @@ test(
         cwd,
         dispatch,
         machine,
+        launchId,
         onUpdate: () => {},
       });
       t.after(() => agent.close().catch(() => {}));
@@ -2105,7 +2134,11 @@ test(
       assert.deepEqual([...new Set(other.trim().split('\n'))], ['none'], 'no other host gets it');
 
       // A park keeps the run's folder, and the sign-in and token go, without the caller waiting.
+      // The next hand-over waits for that wipe, so the wipe can't take the new copy.
       await adapter.teardown({ agent, dispatch, machine, cwd, reason: 'parked' });
+      await adapter.handOver({ dispatch, machine, signIn, token: TOKEN });
+      assert.equal(await exists(`${folder}/sign-in/codex/auth.json`), true, 'the new copy stays');
+      await adapter.teardown({ dispatch, machine, cwd, reason: 'parked' });
       await until(async () => !(await exists(`${folder}/sign-in`)), 'the wipe');
       assert.equal(await exists(`${folder}/secrets.json`), false);
       assert.equal(
@@ -2142,5 +2175,18 @@ test(
       assert.deepEqual([done.stopped, done.clean, done.reason], [true, true, undefined]);
       assert.deepEqual(await leaks(), [], 'the fetch kept the token nowhere');
     });
+
+    // close() waits for a wipe under way.
+    const work = '/home/worker/workers';
+    const machine = {
+      id: 'wm_ssh',
+      kind: 'ssh',
+      config: { target: hostOf('worker'), work_dir: work },
+    };
+    const last = { id: 'dp_cred_close', item_id: 'DKT-451', project_key: 'DKT' };
+    await adapter.handOver({ dispatch: last, machine, signIn, token: TOKEN });
+    await adapter.teardown({ dispatch: last, machine, reason: 'parked' });
+    await adapter.close();
+    assert.equal(await exists(`${work}/.docket-runner/${last.id}/sign-in`), false);
   },
 );

@@ -76,12 +76,15 @@ test('a preset sign-in is read from its file; others and missing files are refus
     tokens: {
       access_token: 'made-up-access-token-0001',
       refresh_token: 'made-up-refresh-token-0001',
+      account_id: 'made-up-account-id-00001',
     },
+    last_refresh: '2026-12-15T10:00:00.000Z',
   };
   await writeFile(join(codexHome, 'auth.json'), JSON.stringify(codex));
   await mkdir(join(user, '.claude'), { recursive: true });
   const claude = {
     claudeAiOauth: { accessToken: 'made-up-claude-access-01', refreshToken: 'short' },
+    mcpOAuth: { server: { accessToken: 'made-up-mcp-server-token-01' } },
   };
   await writeFile(join(user, '.claude', '.credentials.json'), JSON.stringify(claude));
   const credentials = createCredentials({ home, homedir: user, env: {} });
@@ -103,6 +106,20 @@ test('a preset sign-in is read from its file; others and missing files are refus
   ])
     assert.ok(credentials.known().includes(value), `${value} is known`);
   assert.equal(credentials.mask('x made-up-refresh-token-0001 y'), 'x [masked secret] y');
+  // Ids and times are not secrets: they would mask plain text.
+  for (const value of ['made-up-account-id-00001', '2026-12-15T10:00:00.000Z'])
+    assert.ok(!credentials.known().includes(value), `${value} is not a secret`);
+  // Claude's file also holds MCP servers' tokens: only its own sign-in goes.
+  assert.deepEqual(
+    JSON.parse(Buffer.from(byDefault.files['.credentials.json'], 'base64').toString()),
+    { claudeAiOauth: claude.claudeAiOauth },
+  );
+  await writeFile(join(user, '.claude', '.credentials.json'), JSON.stringify({ mcpOAuth: {} }));
+  const none = await credentials.signIn(CLAUDE).then(
+    () => null,
+    (error) => error,
+  );
+  assert.match(none.startReason, /^Claude has no sign-in file on this PC to copy\./);
   // A file that isn't JSON is copied too, and its whole text is a known secret.
   const plainHome = join(user, 'plain');
   await mkdir(plainHome, { recursive: true });

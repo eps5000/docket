@@ -16,6 +16,7 @@ const PRESETS = [
     folder: '.codex',
     dir: 'codex',
     files: ['auth.json'],
+    secrets: ['OPENAI_API_KEY', 'tokens.id_token', 'tokens.access_token', 'tokens.refresh_token'],
   },
   {
     package: '@agentclientprotocol/claude-agent-acp',
@@ -23,6 +24,9 @@ const PRESETS = [
     folder: '.claude',
     dir: 'claude',
     files: ['.credentials.json'],
+    // The file also holds MCP servers' and plugins' tokens (mcpOAuth, pluginSecrets): never those.
+    only: 'claudeAiOauth',
+    secrets: ['claudeAiOauth.accessToken', 'claudeAiOauth.refreshToken'],
   },
 ];
 const PROJECT = /^[A-Z]{2,5}$/;
@@ -59,7 +63,6 @@ export function createCredentials({ home, env = process.env, homedir = userHome(
   const known = new Set();
   const learn = (value) => {
     if (typeof value === 'string' && value.trim().length >= 16) known.add(value.trim());
-    else if (value && typeof value === 'object') Object.values(value).forEach(learn);
   };
   const refuse = (reason) => Object.assign(new Error(reason), { startReason: reason });
   let saved; // undefined until read: unknown, not "none"
@@ -102,22 +105,29 @@ export function createCredentials({ home, env = process.env, homedir = userHome(
         );
       const folder =
         agent.env?.[known.variable] || env[known.variable] || join(homedir, known.folder);
+      const missing = () =>
+        refuse(
+          `${agent.name} has no sign-in file on this PC to copy. Sign in on this PC, or choose Signed in on that machine.`,
+        );
       const files = {};
       for (const name of known.files) {
-        let text;
+        let text = await readFile(join(folder, name), 'utf8').catch(() => {
+          throw missing();
+        });
+        let json;
         try {
-          text = await readFile(join(folder, name), 'utf8');
-        } catch {
-          throw refuse(
-            `${agent.name} has no sign-in file on this PC to copy. Sign in on this PC, or choose Signed in on that machine.`,
-          );
-        }
-        learn(text);
-        try {
-          learn(JSON.parse(text));
+          json = JSON.parse(text);
         } catch {
           // Not JSON: the whole text is still a known secret.
         }
+        if (known.only) {
+          if (!json?.[known.only]) throw missing();
+          json = { [known.only]: json[known.only] };
+          text = JSON.stringify(json);
+        }
+        learn(text);
+        // The secret fields only: ids and times would mask plain text and refuse box records.
+        for (const at of known.secrets) learn(at.split('.').reduce((one, key) => one?.[key], json));
         files[name] = Buffer.from(text).toString('base64');
       }
       return { variable: known.variable, dir: known.dir, files };

@@ -164,6 +164,11 @@ function mergeConfig(base, ours, replace, prefix = '') {
   }
   return merged;
 }
+/** This launch's secrets: a file left by an older launch (its wipe failed) is not used. */
+function launchSecrets(file, launchId) {
+  const secrets = readJson(file);
+  return (secrets?.launch_id === launchId && secrets.env) || {};
+}
 /** The machine's environment, the launch's settings, its secrets; a JSON setting of the machine stays under ours. */
 function agentEnv(machine, spec, secrets = {}) {
   const env = { ...machine, ...spec.env, ...secrets };
@@ -402,7 +407,7 @@ async function run(configPath) {
       ...agentEnv(
         process.env,
         spec,
-        readJson(path.join(path.dirname(configPath), 'secrets.json'))?.env,
+        launchSecrets(path.join(path.dirname(configPath), 'secrets.json'), launchId),
       ),
       [LAUNCH_ENV]: launchId,
       [TRY_ENV]: tryId,
@@ -463,5 +468,14 @@ async function run(configPath) {
   });
 }
 
-module.exports = { markBox, copiesOf, putCopies, finishLaunch, workState, wipeSecrets, agentEnv };
+module.exports = {
+  markBox,
+  copiesOf,
+  putCopies,
+  finishLaunch,
+  workState,
+  wipeSecrets,
+  agentEnv,
+  launchSecrets,
+};
 if (process.argv[2]) run(process.argv[2]);

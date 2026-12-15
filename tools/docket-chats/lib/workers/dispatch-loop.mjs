@@ -991,8 +991,9 @@ export function createDispatchLoop(options) {
       lease_token: entry.lease,
       process_state: entry.agent?.alive() || entry.starting ? 'alive' : 'exited',
       turn_state: entry.agent ? (entry.turnRunning ? 'running' : 'idle') : 'parked',
+      // DKT-451: the agent may print what it was handed; Docket gets it masked.
       ...(entry.lastOutput
-        ? { last_output: entry.lastOutput, last_output_at: entry.lastOutputAt }
+        ? { last_output: credentials.mask(entry.lastOutput), last_output_at: entry.lastOutputAt }
         : {}),
     }));
     workers.push(...(boxes?.workers() || []));
