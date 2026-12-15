@@ -1,6 +1,6 @@
 /** Project-scoped chat references. File names arrive from the host's chat checkout, never file bodies. */
 import { createHash } from 'node:crypto';
-import { ToolError } from '@docket/shared';
+import { isSensitiveChatFileName, ToolError } from '@docket/shared';
 import type { ReadContext } from './contracts.js';
 import type { WriteContext } from './write.js';
 
@@ -27,14 +27,7 @@ export function safeMentionFile(path: string): boolean {
     return false;
   const parts = path.split('/');
   if (parts.some((part) => !part || part === '.' || part === '..')) return false;
-  return parts.every(
-    (part) =>
-      !/^\.env(?:\.|$)/i.test(part) &&
-      !/\.(?:pem|key|pfx|p12|kdbx|jks|keystore)$/i.test(part) &&
-      !/^(?:id_rsa|id_ed25519|credentials|secrets|service[-_]?account)/i.test(part) &&
-      !/^\.(?:npmrc|pypirc|netrc|git-credentials|envrc)$/i.test(part) &&
-      !/(?:^|[._-])private[-_]?key(?:[._-]|$)/i.test(part),
-  );
+  return parts.every((part) => !isSensitiveChatFileName(part));
 }
 
 function chatProject(r: ReadContext, chatId: string): string {

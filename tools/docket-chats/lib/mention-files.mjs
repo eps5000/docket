@@ -3,7 +3,16 @@ import { lstat, realpath } from 'node:fs/promises';
 import { isAbsolute, join, relative, sep } from 'node:path';
 import { execGit } from './worktree.mjs';
 
-/** Keep this deny list in step with server/src/domain/chat-mentions.ts. */
+/** The installed host runner is standalone; mirror shared/src/chat-files.ts here. */
+function isSensitiveChatFileName(name) {
+  return (
+    /^(?:id_rsa|id_ed25519|credentials|secrets|service[-_]?account)/i.test(name) ||
+    /(?:^|[._-])(?:env|envrc|npmrc|pypirc|netrc|git[-_]?credentials|pem|key|pfx|p12|kdbx|jks|keystore|credentials?|passwords?|secrets?|tokens?|service[-_]?account|private[-_]?key)(?=$|[._-])/i.test(
+      name,
+    )
+  );
+}
+
 export function safeMentionFile(path) {
   if (
     typeof path !== 'string' ||
@@ -17,14 +26,7 @@ export function safeMentionFile(path) {
     return false;
   const parts = path.split('/');
   if (parts.some((part) => !part || part === '.' || part === '..')) return false;
-  return parts.every(
-    (part) =>
-      !/^\.env(?:\.|$)/i.test(part) &&
-      !/\.(?:pem|key|pfx|p12|kdbx|jks|keystore)$/i.test(part) &&
-      !/^(?:id_rsa|id_ed25519|credentials|secrets|service[-_]?account)/i.test(part) &&
-      !/^\.(?:npmrc|pypirc|netrc|git-credentials|envrc)$/i.test(part) &&
-      !/(?:^|[._-])private[-_]?key(?:[._-]|$)/i.test(part),
-  );
+  return parts.every((part) => !isSensitiveChatFileName(part));
 }
 
 async function liveRegularFile(root, path) {

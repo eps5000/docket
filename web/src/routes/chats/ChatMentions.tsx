@@ -6,6 +6,7 @@ import {
   type TriggerItem,
 } from '@assistant-ui/react';
 import { useCallback, useMemo } from 'react';
+import { isSensitiveChatFileName } from '@docket/shared';
 import { apiClient } from '../../app/queryClient';
 
 export type MentionRef = { kind: 'file' | 'ticket' | 'document'; id: string; token: string };
@@ -43,12 +44,16 @@ export function ChatMentions({
   const items = useMemo(
     () =>
       groups.flatMap((group) =>
-        (data?.[group.key] ?? []).map((item) => ({
-          id: item.id,
-          type: group.kind,
-          label: item.label,
-          description: item.description,
-        })),
+        (data?.[group.key] ?? [])
+          .filter(
+            (item) => group.kind !== 'file' || !item.id.split('/').some(isSensitiveChatFileName),
+          )
+          .map((item) => ({
+            id: item.id,
+            type: group.kind,
+            label: item.label,
+            description: item.description,
+          })),
       ),
     [data],
   );
