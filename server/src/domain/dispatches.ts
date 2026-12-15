@@ -202,6 +202,70 @@ function clearFinding(w: WriteContext, row: Dispatch) {
   w.update('dispatches', row.id, { box_finding: null, box_finding_at: null });
   changed(w, row, dispatch(read(w), row.id), 'Runner found the box gone');
 }
+/**
+ * DKT-753: Docket's register entry for the open box generation (`box`) or the worktree on it
+ * (`remote_worktree`), written once from the runner's report, with the dispatch's run if it has one.
+ */
+function registerBox(w: WriteContext, row: Dispatch, kind: 'box' | 'remote_worktree', at: string) {
+  const open = w.db.sqlite
+    .prepare(
+      'SELECT generation, provider FROM worker_boxes WHERE dispatch_id=? AND ended_at IS NULL',
+    )
+    .get(row.id) as { generation: number; provider: string } | undefined;
+  if (!open) return;
+  w.db.sqlite
+    .prepare(
+      `INSERT INTO resource_register (id,request_key,request_hash,kind,state,custody,item_id,run_id,
+         dispatch_id,host_id,receipt_boundary,lease_holder,lease_expires_at,observed_at,
+         observation_source,created_at,updated_at)
+       VALUES (?,?,'',?,'active','exact',?,?,?,?,'after_start',?,?,?,'runner',?,?)
+       ON CONFLICT (request_key) DO NOTHING`,
+    )
+    .run(
+      newId('rrg'),
+      `${kind === 'box' ? 'box' : 'rwt'}_${row.id}_${open.generation}`,
+      kind,
+      row.item_id,
+      row.run_id,
+      row.id,
+      open.provider.slice(0, 80),
+      row.id,
+      at,
+      at,
+      w.now,
+      w.now,
+    );
+}
+/** DKT-753: the run a dispatch gets goes on its box rows that have none. */
+function bindBoxRows(w: WriteContext, dispatchId: string, runId: string) {
+  w.db.sqlite
+    .prepare(
+      `UPDATE resource_register SET run_id=?, updated_at=?, version=version+1
+       WHERE dispatch_id=? AND run_id IS NULL AND kind IN ('box','remote_worktree')`,
+    )
+    .run(runId, w.now, dispatchId);
+}
+/** DKT-753: a box reported deleted at a provider; its rows, and its worktree's, are released. */
+function releaseBoxRows(w: WriteContext, row: Dispatch, provider: string, at: string) {
+  const { changes } = w.db.sqlite
+    .prepare(
+      `UPDATE resource_register SET state='released', released_at=?, updated_at=?, version=version+1
+       WHERE state <> 'released' AND request_key IN (
+         SELECT p.prefix || '_' || wb.dispatch_id || '_' || wb.generation
+         FROM worker_boxes wb, (SELECT 'box' AS prefix UNION ALL SELECT 'rwt') p
+         WHERE wb.dispatch_id=? AND wb.provider=?)`,
+    )
+    .run(at, w.now, row.id, provider);
+  if (changes)
+    w.event({
+      type: 'resource.register_changed',
+      summary: `Box of ${row.id} at ${provider}: released`,
+      item_id: row.item_id,
+      project_key: row.project_key,
+      data: { action: 'released', dispatch_id: row.id, provider, count: changes },
+      objects: [{ kind: 'dispatch', id: row.id }],
+    });
+}
 /** The box is gone: its hours and cost count, its slot is free, and a finding about it goes. */
 function closeBox(w: WriteContext, before: Dispatch, observedAt: string, boxHours?: number) {
   const hours =
@@ -210,9 +274,10 @@ function closeBox(w: WriteContext, before: Dispatch, observedAt: string, boxHour
       3_600_000;
   const reserved = w.db.sqlite
     .prepare(
-      'SELECT hourly_price_usd AS price FROM worker_boxes WHERE dispatch_id=? AND ended_at IS NULL',
+      'SELECT hourly_price_usd AS price, provider FROM worker_boxes WHERE dispatch_id=? AND ended_at IS NULL',
     )
-    .get(before.id) as { price: number | null } | undefined;
+    .get(before.id) as { price: number | null; provider: string } | undefined;
+  if (reserved) releaseBoxRows(w, before, reserved.provider, observedAt);
   const price = reserved?.price ?? 0;
   w.update('dispatches', before.id, {
     box_state: 'deleted',
@@ -534,6 +599,7 @@ export const dispatchesService = {
           }
         : {}),
     });
+    if (runId && !before.run_id) bindBoxRows(w, id, runId);
     // Nothing restarts its child run; the run's end tells the producer once.
     if (requested) endRequestedRun(w, before, OWNER_STOPPED);
     const after = dispatch(read(w), id);
@@ -971,6 +1037,7 @@ export const dispatchesService = {
       model: input.model ?? null,
       run_id: input.run_id ?? before.run_id,
     });
+    if (input.run_id && !before.run_id) bindBoxRows(w, id, input.run_id);
     const after = dispatch(read(w), id);
     changed(w, before, after, 'Runner bound worker session');
     return {
@@ -1405,7 +1472,10 @@ export const dispatchesService = {
     });
     // DKT-527: the provider saved with the box counts, not the machine as it is now.
     const saved = savedProviders(w, id);
-    if (input.event === 'deleted' && saved.earlier(input.provider)) return answer('deleted');
+    if (input.event === 'deleted' && saved.earlier(input.provider)) {
+      releaseBoxRows(w, before, input.provider, observedAt);
+      return answer('deleted');
+    }
     const selected = machine(read(w), before.machine_id);
     const provider =
       saved.latest ??
@@ -1445,7 +1515,8 @@ export const dispatchesService = {
     else if (!before.box_name)
       throw new ToolError('conflict', 'Report box creation before later events.');
     else if (input.event === 'prepared') {
-      // DKT-527: a remote worktree is on the box now (DKT-753 registers it); the box is unchanged.
+      // DKT-527: a remote worktree is on the box now; the box is unchanged. DKT-753 registers it.
+      registerBox(w, before, 'remote_worktree', observedAt);
       changed(w, before, before, 'Runner reported box prepared');
       return answer('prepared');
     } else if (input.event === 'created') {
@@ -1457,7 +1528,10 @@ export const dispatchesService = {
       w.update('dispatches', id, {
         box_state: input.event,
       });
-    if (input.event === 'created') boxCreated(w.db, id, observedAt);
+    if (input.event === 'created') {
+      boxCreated(w.db, id, observedAt);
+      registerBox(w, before, 'box', observedAt);
+    }
     const after = dispatch(read(w), id);
     changed(w, before, after, `Runner reported box ${input.event}`);
     return answer(input.event);
@@ -1487,6 +1561,7 @@ export const dispatchesService = {
     // An earlier provider's box, or a late one whose rows are all closed: the current box stays.
     if (input.provider !== current || before.box_state === 'deleted' || !before.box_name) {
       if (!saved.open) clearFinding(w, before);
+      releaseBoxRows(w, before, input.provider, observedAt);
       return answer;
     }
     // A pre-table dispatch gets its row first, as the leased report does, so that its hours count.
@@ -1536,6 +1611,18 @@ export const dispatchesService = {
               .all(id) as { provider: string }[]
           ).map((one) => one.provider)
         : [];
+      // DKT-753: the sweep deletes only a registered box, unless its record proves no agent ran.
+      const registered = row
+        ? (
+            r.db.sqlite
+              .prepare(
+                `SELECT wb.provider FROM worker_boxes wb JOIN resource_register rr
+                   ON rr.request_key = 'box_' || wb.dispatch_id || '_' || wb.generation
+                 WHERE wb.dispatch_id=? GROUP BY wb.provider ORDER BY min(wb.generation)`,
+              )
+              .all(id) as { provider: string }[]
+          ).map((one) => one.provider)
+        : [];
       return {
         name,
         known: !!row,
@@ -1544,6 +1631,7 @@ export const dispatchesService = {
         // Review B1: a requeued dispatch has no runner; one that another runner claimed is its.
         claimed_by_other: !!row?.runner_id && row.runner_id !== runnerId,
         providers,
+        registered,
         // Review B2: the sweep reads the work with this project's token.
         ...(row && { project_key: row.project_key }),
       };

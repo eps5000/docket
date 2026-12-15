@@ -939,25 +939,30 @@ describe('DKT-753 boxes and remote worktrees in the resource register', () => {
       ['box', 'run_box'],
       ['remote_worktree', 'run_box'],
     ]);
-    // An earlier provider's box was registered too; its "deleted" leaves the current box's rows.
+    // Two earlier providers' boxes were registered too; their "deleted" leaves the current rows.
     const at = server.clock.now().toISOString();
-    sql().prepare("UPDATE worker_boxes SET generation=2 WHERE dispatch_id='dp_box'").run();
+    sql().prepare("UPDATE worker_boxes SET generation=3 WHERE dispatch_id='dp_box'").run();
     sql()
       .prepare(
-        "UPDATE resource_register SET request_key=replace(request_key,'_1','_2') WHERE dispatch_id='dp_box'",
+        "UPDATE resource_register SET request_key=replace(request_key,'_1','_3') WHERE dispatch_id='dp_box'",
       )
       .run();
-    sql()
-      .prepare(
-        "INSERT INTO worker_boxes (id,dispatch_id,generation,provider,machine_id,reserved_at,ended_at,hours,created_at,updated_at) VALUES ('wb_old','dp_box',1,'old','wm_box',?,?,0,?,?)",
-      )
-      .run(at, at, at, at);
-    sql()
-      .prepare(
-        `INSERT INTO resource_register (id,request_key,request_hash,kind,state,custody,item_id,run_id,dispatch_id,host_id,receipt_boundary,lease_holder,lease_expires_at,created_at,updated_at)
-         VALUES ('rrg_old','box_dp_box_1','','box','active','exact','RCP-1','run_box','dp_box','old','after_start','dp_box',?,?,?)`,
-      )
-      .run(at, at, at);
+    ['old', 'older'].forEach((provider, n) => {
+      sql()
+        .prepare(
+          "INSERT INTO worker_boxes (id,dispatch_id,generation,provider,machine_id,reserved_at,ended_at,hours,created_at,updated_at) VALUES (?,'dp_box',?,?,'wm_box',?,?,0,?,?)",
+        )
+        .run(`wb_${provider}`, n + 1, provider, at, at, at, at);
+      sql()
+        .prepare(
+          `INSERT INTO resource_register (id,request_key,request_hash,kind,state,custody,item_id,run_id,dispatch_id,host_id,receipt_boundary,lease_holder,lease_expires_at,created_at,updated_at)
+           VALUES (?,?,'','box','active','exact','RCP-1','run_box','dp_box',?,'after_start','dp_box',?,?,?)`,
+        )
+        .run(`rrg_${provider}`, `box_dp_box_${n + 1}`, provider, at, at, at);
+    });
+    const states = () => registered().map((one) => [one.request_key, one.host_id, one.state]);
+    // The runner's leased report, then the sweep's, each for its own provider only.
+    expect((await event(lease, 'deleted', 'old')).status).toBe(200);
     sql().prepare("UPDATE dispatches SET state='ended', ended_at=? WHERE id='dp_box'").run(at);
     const gone = (provider: string) =>
       post('/agent/boxes/deleted', {
@@ -965,15 +970,15 @@ describe('DKT-753 boxes and remote worktrees in the resource register', () => {
         box_name: 'docket-dp--box',
         provider,
       });
-    expect((await gone('old')).status).toBe(200);
-    const states = () => registered().map((one) => [one.request_key, one.host_id, one.state]);
+    expect((await gone('older')).status).toBe(200);
     expect(states()).toEqual([
       ['box_dp_box_1', 'old', 'released'],
-      ['box_dp_box_2', 'fake', 'active'],
-      ['rwt_dp_box_2', 'fake', 'active'],
+      ['box_dp_box_2', 'older', 'released'],
+      ['box_dp_box_3', 'fake', 'active'],
+      ['rwt_dp_box_3', 'fake', 'active'],
     ]);
     expect((await gone('fake')).status).toBe(200);
-    expect(states().map((one) => one[2])).toEqual(['released', 'released', 'released']);
+    expect(states().map((one) => one[2])).toEqual(['released', 'released', 'released', 'released']);
   });
 
   it('tells the sweep at which providers a dispatch has a registered box', async () => {
@@ -1040,7 +1045,12 @@ describe('DKT-753 boxes and remote worktrees in the resource register', () => {
       (w: WriteContext) => register.renew(w, id, { request_key, lease_seconds: 600 }, true),
       (w: WriteContext) =>
         register.transfer(w, id, { request_key, target_run_id: 'run_x', lease_seconds: 600 }),
-      (w: WriteContext) => register.ownerDisposition(w, id, { action: 'keep', triage_seq: 1 }),
+      (w: WriteContext) =>
+        register.settle(w, id, {
+          request_key,
+          observed_at: server.clock.now().toISOString(),
+          proof: { result: 'never_created', ledger: 'action_not_started' },
+        }),
     ])
       expect(() => as(change, OWNER_ACTOR)).toThrow(/runner's box reports/);
     expect(registered()).toEqual([

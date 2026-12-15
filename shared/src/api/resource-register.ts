@@ -134,7 +134,8 @@ const registerRow = z.object({
   id: z.string(),
   request_key: z.string(),
   item_id: z.string(),
-  run_id: z.string(),
+  /** DKT-753: null for a box or remote worktree whose dispatch has no run yet. */
+  run_id: z.string().nullable(),
   pending_transfer_key: z.string().nullable(),
   dispatch_id: z.string().nullable(),
   kind: z.enum(REGISTER_KINDS),
