@@ -276,9 +276,12 @@ export function QuestionsApart({ groups }: { groups: readonly QuestionGroup[] })
                 </p>
               </div>
               <div className="row q-entry-acts">
-                <Link className="btn sm" to={paths.item(group.item_id, 'chat')}>
-                  Open the chat
-                </Link>
+                {/* Only an epic has a chat tab; a ticket without one has none to open. */}
+                {group.epic && (
+                  <Link className="btn sm" to={paths.item(group.item_id, 'chat')}>
+                    Open the chat
+                  </Link>
+                )}
                 {x.kind === 'question' ? (
                   <OpenOn itemId={group.item_id} questionId={x.id}>
                     Answer after all

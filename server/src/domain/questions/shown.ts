@@ -7,11 +7,20 @@ import type { AgentQuestion, QuestionState } from '@docket/shared';
 import type { ReadContext, ServiceDeps } from '../contracts.js';
 import { choiceField } from '../question-form.js';
 import { isReady, reachOf, readyAnswers, toldAnswer, unreadAnswers } from './delivery.js';
-import type { QuestionCaller } from './rights.js';
+import { mayRead, type QuestionCaller } from './rights.js';
 import { several } from './rules.js';
 import { factsOf, openByUrgency, stateOf, type StoredQuestion } from './state.js';
 
 const URGENCY: readonly QuestionState[] = ['needed', 'discussion', 'waiting'];
+
+/**
+ * DKT-608: what the owner wrote when they chose *Let's discuss*, for an agent
+ * that may read the question; others learn only that it is discussed.
+ */
+const discussionOf = (q: StoredQuestion, readable: boolean) => ({
+  started_at: q.discussion_at!,
+  text: readable ? q.discussion_text : null,
+});
 
 /** The questions part of one agent read. */
 export interface QuestionsShown {
@@ -67,7 +76,14 @@ export function questionsFor(
   const entry = (q: StoredQuestion, state: QuestionState, answer = false) => {
     // A reach the owner made smaller is part of the answer.
     const reach = answer ? reachOf(q) : q.reach;
-    return { ...view(q, answer), ...(reach ? { reach } : {}), state };
+    return {
+      ...view(q, answer),
+      ...(reach ? { reach } : {}),
+      state,
+      ...(state === 'discussion' && q.discussion_at !== null
+        ? { discussion: discussionOf(q, mayRead(r, deps, caller, q)) }
+        : {}),
+    };
   };
   const unanswered = (q: StoredQuestion) => ({ ...q, answered_at: null, answer: null });
   const stillOpen = [
@@ -96,6 +112,18 @@ export function questionsFor(
     shown: { open_question, ...(questions.length > 1 ? { questions } : {}) },
     ready,
   };
+}
+
+/**
+ * DKT-608: the discussed questions in this part of a finished reply. Their
+ * agent counts as told (`markTold` checks that it may read them).
+ */
+export function discussionsIn(shown: {
+  open_question?: AgentQuestion | null | undefined;
+  questions?: AgentQuestion[] | undefined;
+}): string[] {
+  const seen = [...(shown.questions ?? []), ...(shown.open_question ? [shown.open_question] : [])];
+  return [...new Set(seen.filter((q) => q.discussion !== undefined).map((q) => q.id))];
 }
 
 /**

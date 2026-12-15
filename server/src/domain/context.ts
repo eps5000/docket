@@ -82,7 +82,7 @@ import { openPartialExit } from './exit-reports.js';
 import { pausedForAgents, projectPause } from './project-pause.js';
 import { resolveSwitches } from './workflow-switches.js';
 import { callingRun } from './questions/rights.js';
-import { answersIn, questionsFor } from './questions/shown.js';
+import { answersIn, discussionsIn, questionsFor } from './questions/shown.js';
 import { storedActivity } from './run-activity.js';
 import { WaitReader } from './wait.js';
 import { waitKindsOf } from './wait-kind.js';
@@ -156,6 +156,7 @@ export function createContextService(deps: ServiceDeps): ContextService {
         item_id: bundle.item.id,
         owner_note_ids: [],
         question_ids: answersIn(bundle.item),
+        discussion_ids: discussionsIn(bundle.item),
       });
       return bundle;
     },

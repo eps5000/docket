@@ -129,6 +129,7 @@ import { epicSharedChangesOf, needsYouShared, sharedFlagsOf } from './shared-cha
 import {
   ackCovers,
   appendOnlyBareProblems,
+  discussionQuietProblems,
   explain,
   latestResolutions,
   leadingItems,
@@ -2520,6 +2521,8 @@ export function createViewsService(
       ...stalledProblems,
       ...(wakeOnly ? [] : workflowProblems(r.db, s.inScope)),
       ...appendOnlyBareProblems(r.db, scope, wakeOnly ? [...s.items.keys()] : undefined),
+      // DKT-608: a discussion with the owner that nothing ended for a day.
+      ...discussionQuietProblems(r, s.items),
     ];
     if (wakeOnly) all.splice(0, all.length, ...all.filter(producerWakeProblem));
     const runIds = [...new Set(all.map((p) => p.run_id).filter((id): id is string => !!id))];

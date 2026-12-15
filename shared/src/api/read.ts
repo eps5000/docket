@@ -202,8 +202,7 @@ export const PROBLEM_KINDS = [
   // DKT-136: a declared check-in passed with no word from the run, and a handoff nobody picked up
   'check_in_overdue',
   'missed_pickup',
-  // DKT-306: a talk about a question or a review that nobody ended for a day. Nothing raises it
-  // until DKT-608
+  // DKT-306: a talk about a question or a review that nobody ended for a day (DKT-608)
   'discussion_quiet',
   // DKT-711: a Ready ticket that Docket won't start again by itself, and a requested
   // worker lost for good whose end woke nobody

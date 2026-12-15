@@ -588,8 +588,9 @@ export function replaced(
   withdrawQuestion(w, deps, old, {
     by: who,
     reason: `Asked again as: ${next.text}`,
-    summary: `${who} replaced a question: ${quote(old.text, 200)} with ${quote(next.text, 200)}`,
-    data: { run_id: old.run_id, replaced_by: by },
+    // After a talk, the history says what was agreed (DKT-608).
+    summary: `${who} replaced a question: ${quote(old.text, 200)} with ${quote(next.text, 200)}${agreed.length > 0 ? `. Agreed: ${quote(agreed.join(' '), 300)}` : ''}`,
+    data: { run_id: old.run_id, replaced_by: by, ...(agreed.length > 0 ? { agreed } : {}) },
   });
   return ended;
 }

@@ -1,0 +1,31 @@
+/* *Let's discuss* (DKT-608; UI_SPEC §6.3): its fields under the question, and what a talk agreed. */
+.tl .discuss {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 14px 0 0;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+.tl .discuss .f {
+  margin: 0;
+}
+.tl .discuss textarea {
+  min-height: 72px;
+}
+.tl .discuss .src {
+  margin: 0;
+}
+.tl .discuss-acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.tl .discuss-agreed ul {
+  margin: 4px 0;
+  padding-left: 20px;
+}
+.tl .discuss-agreed p {
+  margin: 4px 0 0;
+}
