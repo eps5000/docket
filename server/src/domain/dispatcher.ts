@@ -1381,13 +1381,22 @@ export function readWorkers(db: Db, config: Config, now: string, project?: strin
     const failure = d.box_failures ? storedFailure(d) : undefined;
     return failure && !wait.failure ? { ...wait, failure } : wait;
   };
+  /** As the planner's onlyOff: boxes that are off are all that could take this project's work. */
+  const onlyOffNow = (project: string) => {
+    const able = state.machines.filter(
+      (m) => (!m.project || m.project === project) && m.state !== 'not_working' && !m.invalid_facts,
+    );
+    return able.length > 0 && able.every((m) => m.provider?.off);
+  };
   /** What a queued dispatch waits for now, in the order in which the runner's queue checks. */
   const queueWait = (d: Dispatch): Reason => {
     if (orcaProjects.has(d.project_key)) return { reason: 'Orca starts workers for this project' };
     const box = providers.get(d.machine_id ?? '');
     const cap = d.machine_id ? cloudCapReason(db, now, d.machine_id, d.id, state.cloud) : null;
     // In the order of the runner's queue: holds, then boxes that are off, then the cap.
-    const limit = holdOf(d) ?? (box?.off ? BOXES_OFF : null) ?? cap;
+    // DKT-700 (G39): only when no other machine could take it; one that is only full is the reason.
+    const off = box?.off && (onlyOffNow(d.project_key) ? BOXES_OFF : 'Waiting for a free slot');
+    const limit = holdOf(d) ?? (off || null) ?? cap;
     if (limit) return { reason: limit };
     const wait =
       box && (providerWait(box) ?? (providerFull(box) ? 'Waiting for a free slot' : null));

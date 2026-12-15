@@ -11,8 +11,11 @@ import { placement } from './ssh.mjs';
 const MINUTE = 60_000;
 /** The longest time of each step that has no limit of its own, and the pause between two tries to reach a box. */
 const TIMES = { prepare: 20 * MINUTE, launch: 5 * MINUTE, finish: 6 * MINUTE, pause: 3000 };
-const LOST = 'The connection to the cloud box was lost';
-const PARKED = 'Parked workers on cloud boxes come later';
+/** DKT-700: a box put aside, or a store another process holds, is tried again this often (G3, gap 8). */
+const AGAIN = 30_000;
+/** G41: the pauses before a wake is tried again on a run that stayed parked, as on This PC. */
+const wakePause = (tries) => Math.min(2 ** (tries - 1), 15) * MINUTE;
+const requested = (entry) => entry.dispatch?.requested_by === 'producer';
 const REPORTS = {
   report_starting: 'state',
   report_parked: 'state',
@@ -47,6 +50,11 @@ export function createBoxLoop({ options, adapter, clock, state, host }) {
   const work = new Set();
   let store = null;
   let held = [];
+  /** Gap 8: when another process holds the records, they are opened again from this time on. */
+  let reopenAt = 0;
+  let openingNow = false;
+  /** Gap 9: offered dispatches whose record can't be used. Docket passes them over for this runner. */
+  const skipped = new Set();
 
   const track = (promise) => {
     work.add(promise);
@@ -69,24 +77,56 @@ export function createBoxLoop({ options, adapter, clock, state, host }) {
     }
   }
   function post(entry, event) {
-    if (entry.stuck || entry.gone || closing.signal.aborted) return;
+    if (entry.gone || closing.signal.aborted) return;
+    // G4: an event that wasn't saved comes again once the box is back. A tick says nothing new.
+    if (entry.stuck) return void (event.type === 'tick' || entry.refused.push(event));
     entry.posted = track(
       store.advance(entry.id, event, clock.now()).then(
         ({ record }) => {
           entry.record = record;
+          entry.toldAside = false;
           if (record.closed) drop(entry);
         },
         (error) => {
-          // Nothing is called without its saved step, so this box waits for the next start.
-          if (entry.stuck) return;
-          entry.stuck = true;
-          log(
-            `Box ${entry.name}: ${error.message}. It is left alone until the runner starts again`,
-          );
+          // Nothing is called without its saved step: this box is put aside until retry takes it.
+          if (event.type !== 'tick') entry.refused.push(event);
+          putAside(entry, error.message);
         },
       ),
     );
     return entry.posted;
+  }
+  /** G6: once in the log, with its ticket and box. G1: Docket still hears of the worker. */
+  function putAside(entry, why) {
+    if (entry.stuck) return;
+    entry.stuck = true;
+    entry.triedAt = clock.now();
+    if (entry.toldAside) return; // Tried again and still refused: said already.
+    entry.toldAside = true;
+    const ticket = entry.dispatch?.item_id || entry.id;
+    log(`Box ${entry.name} of ${ticket} is put aside (${why}); it is tried again every 30 seconds`);
+  }
+  /** G3: the box's calls end first, so that no second launch can run beside the first. */
+  async function takeBack(entry) {
+    entry.triedAt = clock.now();
+    entry.halt?.();
+    await entry.calling;
+    const problems = await store.retry(clock.now(), entry.id);
+    // G34: only this box's own answer counts; an ID inside another file names nobody here.
+    const own = problems.find((one) => one.reason === 'removed') || problems[0];
+    if (own?.reason === 'removed') {
+      log(`Box ${entry.name}: its record was removed, so the runner lets the box go`);
+      return drop(entry);
+    }
+    if (own) return;
+    try {
+      entry.record = store.read(entry.id);
+    } catch {
+      return;
+    }
+    entry.stuck = false;
+    if (entry.record.closed) return drop(entry);
+    for (const event of entry.refused.splice(0)) await post(entry, event);
   }
   /** Saved before the running step is stopped, so that its answer doesn't bring its own reason. */
   function wantEnd(entry, reason, by = 'docket') {
@@ -95,6 +135,7 @@ export function createBoxLoop({ options, adapter, clock, state, host }) {
   }
   function act({ dispatchId }, action) {
     const entry = entries.get(dispatchId);
+    if (entry?.stuck) return;
     if (entry) {
       entry.record = store.read(dispatchId);
       entry.calling = track(perform(entry, action));
@@ -136,8 +177,6 @@ export function createBoxLoop({ options, adapter, clock, state, host }) {
 
   /** Why this claim can't have a box, as the arguments of wantEnd. */
   function refusal({ dispatch, workspace, machine, commands }) {
-    if (dispatch.requested_by === 'producer')
-      return ["Requested workers can't use cloud boxes yet", 'ticket'];
     if (!workspace.repository)
       return [
         `${dispatch.project_key} has no repository set. Set its GitHub repository in Settings.`,
@@ -238,6 +277,7 @@ export function createBoxLoop({ options, adapter, clock, state, host }) {
       }
       try {
         entry.cwd = await adapter.prepare({ dispatch, workspace, machine, signal });
+        entry.box.cwd = entry.cwd; // A restart goes on in the same folder.
       } catch (error) {
         if (!error.refusedByGit) throw error;
         blameTicket(entry);
@@ -284,8 +324,8 @@ export function createBoxLoop({ options, adapter, clock, state, host }) {
     if (entry.early) return void entry.early.push({ launch_id, state: heard });
     if (heard === 'heard') return void (entry.heardAt = clock.now());
     passContact(entry);
-    if (heard === 'link_lost') wantEnd(entry, LOST);
-    else void post(entry, { type: 'agent', state: 'ended' });
+    // A lost link: the core proves the old agent stopped, then starts on the same box and run.
+    void post(entry, { type: 'agent', state: heard === 'link_lost' ? 'link_lost' : 'ended' });
   }
   /** The wrapper answers every few seconds; the record needs it only once for each heartbeat. */
   function passContact(entry) {
@@ -294,7 +334,7 @@ export function createBoxLoop({ options, adapter, clock, state, host }) {
     void post(entry, { type: 'agent', state: 'heard' });
   }
 
-  async function launch(entry, { key }) {
+  async function launch(entry, { key, body }) {
     const limit = limited(entry, times.launch);
     const { signal } = limit;
     const stopped = new Promise((_, stop) => {
@@ -305,36 +345,62 @@ export function createBoxLoop({ options, adapter, clock, state, host }) {
     entry.early = [];
     entry.launch = { launchId: key, signal, onLink: (heard) => onLink(entry, heard) };
     let asked = false;
+    // G12: a run that exists goes on; without one the worker starts fresh.
+    const resuming = !!body?.continue_run && !!entry.runId && (!requested(entry) || entry.bound);
+    const binding = requested(entry) && !entry.bound;
     try {
       const agentConfig = host.agents.get(entry.dispatch.agent);
       if (!agentConfig) throw new Error('Selected worker agent is not configured');
       steps.chooseBranch(entry);
-      const brief = await unlessStopped(steps.readBrief(entry));
+      // The bind stores a requested worker's brief, so it is read after that.
+      let brief = binding ? null : await unlessStopped(steps.readBrief(entry));
       // These two end by the signal themselves, and take what they opened with them.
       const bridge = await steps.openBridge(entry);
       const agent = await steps.startWorkerAgent(entry, agentConfig);
       await unlessStopped(steps.openAgentSession(entry, agentConfig, agent, bridge));
       await unlessStopped(steps.bridgeReady(bridge));
       asked = true;
-      await unlessStopped(steps.claimRun(entry, bridge, brief));
-      await unlessStopped(steps.recordSession(entry, bridge, null));
-      const after = () => begin(entry, agent, brief);
+      if (resuming) {
+        const resumed = await unlessStopped(bridge.call('heartbeat', { run_id: entry.runId }));
+        // G41: the run stayed parked, the project was paused meanwhile: no launch is used up.
+        if (resumed?.run_state === 'parked') return await stillParked(entry);
+      } else if (!requested(entry)) await unlessStopped(steps.claimRun(entry, bridge, brief));
+      // G30: a requested worker's run exists already; it is bound to the session, never claimed.
+      const bind = binding ? await unlessStopped(steps.createBind(entry, bridge)) : null;
+      await unlessStopped(steps.recordSession(entry, bridge, bind));
+      brief ??= await unlessStopped(steps.readBrief(entry));
+      const after = () => begin(entry, agent, brief, resuming);
       return { result: 'done', run: 'open', after };
     } catch (error) {
-      wantEnd(entry, host.startFailureReason(error));
+      // A launch cut short by the owner's stop keeps the owner's reason.
+      if (entry.record.want === 'run') wantEnd(entry, host.startFailureReason(error));
       await letGo(entry);
       return { result: 'unclear', ...(asked ? await runNow(entry) : { run: 'none' }) };
     } finally {
       limit.done();
     }
   }
+  /** G41: the wake stays saved and is asked again after 1, 2, 4, 8, then every 15 minutes. */
+  async function stillParked(entry) {
+    await letGo(entry);
+    const tries = (entry.box.wakeTries || 0) + 1;
+    Object.assign(entry.box, { wakeTries: tries, wakeAt: clock.now() + wakePause(tries) });
+    persist(entry);
+    const park = { type: 'want', want: 'park', by: 'worker', reason: 'Run parked' };
+    return { result: 'unclear', run: 'parked', after: () => post(entry, park) };
+  }
   /** After the launch's answer: what its link said meanwhile, then "working", then the prompt. */
-  async function begin(entry, agent, brief) {
+  async function begin(entry, agent, brief, resuming) {
     const { early } = entry;
     entry.early = null;
     for (const heard of early) onLink(entry, heard);
     await entry.posted;
-    const wanted = () => entry.record.want === 'run' && entry.agent === agent && !entry.stuck;
+    // An agent whose link was lost meanwhile is not "working": the core finishes it first.
+    const wanted = () =>
+      entry.record.want === 'run' &&
+      entry.record.agent === 'running' &&
+      entry.agent === agent &&
+      !entry.stuck;
     if (!wanted()) return;
     entry.box.owed = {
       idempotency_key: `${entry.record.launch}:working`,
@@ -345,8 +411,13 @@ export function createBoxLoop({ options, adapter, clock, state, host }) {
     persist(entry);
     await sayWorking(entry);
     if (!wanted()) return;
-    await steps.sendFirstPrompt(entry, agent, brief, false);
+    // G44: the messages that woke it come first, each confirmed once, also after a restart.
+    await steps.sendFirstPrompt(entry, agent, brief, resuming);
     entry.prompted = true;
+    if (entry.box.wake) {
+      Object.assign(entry.box, { wake: null, wakeTries: 0, wakeAt: 0 });
+      persist(entry);
+    }
     log('worker started');
   }
   function sayWorking(entry) {
@@ -390,6 +461,7 @@ export function createBoxLoop({ options, adapter, clock, state, host }) {
 
   /** With the copy of the run's credential that finish brought back. */
   async function release(entry) {
+    if (requested(entry)) return { result: 'done' };
     const saved = await adapter.savedRun({ dispatch: entry.dispatch });
     if (!saved) return { result: 'refused' };
     const client = host.createClient({ ...saved, clientName: 'docket-worker' });
@@ -404,6 +476,27 @@ export function createBoxLoop({ options, adapter, clock, state, host }) {
         });
       if (!answer.isError) return { result: 'done' };
       return { result: 'refused', ...(await runNow(entry)) };
+    } finally {
+      await client.close();
+    }
+  }
+
+  /** G11: the run is looked up first; one that is parked already counts as done (g). */
+  async function parkRun(entry) {
+    if (!entry.runId) return { result: 'done', run: 'none' };
+    const now = await runNow(entry);
+    if (now.over || now.run === 'none' || now.run === 'parked') return { result: 'done', ...now };
+    const args = { run_id: entry.runId, reason: entry.record.reason || 'Parked' };
+    if (entry.bridge && entry.agent?.alive()) {
+      await entry.bridge.call('park_run', args);
+      return { result: 'done', run: 'parked' };
+    }
+    const saved = await adapter.savedRun({ dispatch: entry.dispatch });
+    if (!saved) return { result: 'refused' };
+    const client = host.createClient({ ...saved, clientName: 'docket-worker' });
+    try {
+      const answer = await client.call('park_run', args);
+      return answer.isError ? { result: 'refused', ...(await runNow(entry)) } : { result: 'done' };
     } finally {
       await client.close();
     }
@@ -426,11 +519,27 @@ export function createBoxLoop({ options, adapter, clock, state, host }) {
     stop_box: box('stop'),
     delete: box('delete'),
     release_run: release,
+    park_run: parkRun,
+    /** G8: saved before it is sent, and repeated as it is until it has an answer; k. */
     async heartbeat(entry, { key }) {
-      const workers = [workerOf(entry)];
-      const body = { idempotency_key: key, runner_id: host.runnerId, machines: [], workers };
-      const { accepted } = (await request('/agent/workers/heartbeat', body)).workers[0];
-      return { result: accepted ? 'done' : 'refused' };
+      if (!entry.box.beat) {
+        const workers = [workerOf(entry)];
+        entry.box.beat = { idempotency_key: key, runner_id: host.runnerId, machines: [], workers };
+        persist(entry);
+      }
+      let answer;
+      try {
+        answer = await request('/agent/workers/heartbeat', entry.box.beat);
+      } catch (error) {
+        if (error.status) forget(entry);
+        throw error;
+      }
+      forget(entry);
+      const worker = answer.workers?.find((one) => one.dispatch_id === entry.id);
+      hear(entry, worker);
+      for (const one of answer.instructions || [])
+        if (one.dispatch_id === entry.id) await instructed(one);
+      return { result: worker?.accepted ? 'done' : 'refused' };
     },
     async report_deleted(entry, { body }) {
       if (!entry.record.ended) await runNow(entry);
@@ -443,12 +552,98 @@ export function createBoxLoop({ options, adapter, clock, state, host }) {
         state: entry.record.acceptedState,
       }),
   };
+  /**
+   * G12: Docket's end releases only a run that is bound to the dispatch. After a launch without an
+   * answer the run is bound first, with the launch ID as the agent's session (o: implementers only;
+   * a requested worker's child run is closed by the end itself, f).
+   */
+  async function bindBeforeEnd(entry) {
+    const { record } = entry;
+    if (record.runBound || entry.box.bound || !entry.runId || !record.launch || requested(entry))
+      return;
+    const session = {
+      idempotency_key: `${record.launch}:bind`,
+      agent: entry.dispatch.agent,
+      model: entry.dispatch.model ?? null,
+      acp_session_id: record.launch,
+      mcp_session_id: entry.mcpSessionId ?? null,
+      run_id: entry.runId,
+    };
+    await request(path(entry.id, 'session'), session, entry.lease).catch((error) => {
+      if (!error.status) throw error; // Unclear: the end waits and the bind is asked again.
+    });
+    entry.box.bound = true;
+    persist(entry);
+  }
   for (const [kind, operation] of Object.entries(REPORTS))
-    ACTIONS[kind] = (entry, { body }) => {
+    ACTIONS[kind] = async (entry, { body }) => {
+      if (kind === 'end_dispatch') await bindBeforeEnd(entry);
       const { countsFor } = entry.box;
       const blame = body.outcome === 'failed' && countsFor && { counts_for: countsFor };
       return report(entry, path(entry.id, operation), { ...body, ...blame });
     };
+
+  function forget(entry) {
+    entry.box.beat = null;
+    persist(entry);
+  }
+
+  // ---- Wakes, parks and the owner's stop ----
+
+  /** What Docket said about one worker. Its `paused` comes from DKT-700 on; older ones say nothing. */
+  function hear(entry, worker) {
+    if (!worker?.accepted || entry.stuck || !entry.record) return;
+    entry.paused = !!worker.paused;
+    const { want, by } = entry.record;
+    // The pause came after the wake: the box goes again, and the wake waits for the pause's end.
+    if (entry.paused && entry.box.wake && want === 'run' && by === 'docket')
+      void post(entry, { type: 'want', want: 'park', by: 'docket', reason: 'Project paused' });
+    // A saved wake is tried with what this answer says, never with an older one.
+    else void track(wake(entry));
+  }
+  /** G10: the wake is saved as an event before the heartbeat that brought it counts as answered. */
+  async function instructed({ dispatch_id, action, reason }) {
+    const entry = entries.get(dispatch_id);
+    if (!entry) return false;
+    if (action === 'stop') {
+      // The owner's stop parks a worker that has a run; without one the core ends it.
+      await post(entry, {
+        type: 'want',
+        want: 'park',
+        by: 'owner',
+        reason: reason || 'Stopped by the owner',
+      });
+      entry.halt?.(); // A start under way is cut short; a run that exists is parked.
+    } else if (action === 'wake') {
+      Object.assign(entry.box, { wake: { reason: reason || 'Woken' }, wakeTries: 0, wakeAt: 0 });
+      persist(entry);
+      await wake(entry);
+    }
+    return true;
+  }
+  /** A saved wake goes on when the run is parked, the project isn't, and its pause is over. */
+  async function wake(entry) {
+    const { record, box } = entry;
+    if (!box.wake || entry.stuck || !record || record.closed) return;
+    if (record.want === 'end' || record.ended) {
+      Object.assign(box, { wake: null, wakeTries: 0, wakeAt: 0 });
+      return persist(entry);
+    }
+    if (record.want !== 'park' || entry.paused || clock.now() < (box.wakeAt || 0)) return;
+    await post(entry, { type: 'want', want: 'run', by: 'docket', reason: box.wake.reason });
+  }
+  /** G42: the box's own step between "the run is parked" and "want park", while its agent runs. */
+  async function parkedByWorker(entry) {
+    try {
+      await options.boxHooks?.parking?.({
+        dispatchId: entry.id,
+        agentRunning: !!entry.agent?.alive(),
+      });
+    } catch {
+      log(`Box ${entry.name}: its parking step failed`);
+    }
+    await post(entry, { type: 'want', want: 'park', by: 'worker', reason: 'Run parked' });
+  }
 
   // ---- The shared heartbeat: values from memory, and nothing of a box is waited for ----
 
@@ -483,7 +678,7 @@ export function createBoxLoop({ options, adapter, clock, state, host }) {
       if (status === 'canceled') cancel(entry);
       else if (want !== 'run' || agent !== 'running') return;
       else if (over) void post(entry, { type: 'run_over', finished: now === 'finished' });
-      else if (now === 'parked') wantEnd(entry, PARKED);
+      else if (now === 'parked') await parkedByWorker(entry);
       else if (now) {
         if (entry.prompted) host.scheduleMessages(entry); // The brief comes first.
         await entry.bridge?.call('heartbeat', { run_id: entry.runId });
@@ -496,9 +691,12 @@ export function createBoxLoop({ options, adapter, clock, state, host }) {
   }
 
   async function open() {
+    if (openingNow || closing.signal.aborted) return;
+    openingNow = true;
     const folder = join(options.home, 'workers', 'boxes');
     const saved = state.claims().filter((one) => one.box);
-    for (const { lease } of saved) if (lease) secrets.push(lease);
+    for (const { lease } of saved) if (lease && !secrets.includes(lease)) secrets.push(lease);
+    held = [];
     let opened;
     try {
       opened = await openBoxStore(folder, {
@@ -510,31 +708,47 @@ export function createBoxLoop({ options, adapter, clock, state, host }) {
       await opened.start(clock.now());
     } catch (error) {
       if (error.code !== 'no_box_saved') {
-        log(`Cloud boxes are off: ${error.code || 'their records could not be opened'}`);
-        await opened?.close();
+        await opened?.close().catch(() => {});
+        // Gap 8: the boxes of state.json are named once; their records are tried every 30 seconds.
+        if (!reopenAt) {
+          const names = saved.map((one) => boxName(one.id)).join(', ') || 'none';
+          const why = error.code || 'their records could not be opened';
+          log(`Cloud boxes wait for their records (${why}). Boxes in state.json: ${names}`);
+        }
+        reopenAt = clock.now() + AGAIN;
+        openingNow = false;
         return;
       }
     }
+    reopenAt = 0;
     store = opened;
+    // A restart doesn't end a worker: the core asks with a heartbeat first, then goes on (DKT-700).
     for (const one of saved) {
+      if (entries.has(one.id)) continue;
       const entry = enter(one);
       try {
         entry.record = store.read(one.id);
       } catch (error) {
-        log(`Box ${entry.name} is left alone until the runner starts again: ${error.message}`);
-        entry.stuck = true;
+        putAside(entry, `its record can't be used: ${error.message}`);
         continue;
       }
       if (entry.record.closed) drop(entry);
-      // Until DKT-700 a worker can't go on after a restart. The first call is the core's heartbeat.
-      else wantEnd(entry, 'Runner restarted');
     }
     const first = held;
     held = null;
+    openingNow = false;
     for (const [one, action] of first) act(one, action);
   }
   function enter(fields) {
-    const entry = { ...fields, name: boxName(fields.id), record: null, adapter, lastOutput: '' };
+    const entry = {
+      ...fields,
+      name: boxName(fields.id),
+      record: null,
+      adapter,
+      lastOutput: '',
+      refused: [],
+      cwd: fields.box?.cwd,
+    };
     entry.commands = () =>
       (entry.made ||= createBoxCommands(entry.machine.config, {
         log,
@@ -544,7 +758,7 @@ export function createBoxLoop({ options, adapter, clock, state, host }) {
     return entry;
   }
 
-  const opening = track(open());
+  let opening = track(open());
   return {
     /** Only then may Docket offer a box. */
     on: () => !!store && !closing.signal.aborted,
@@ -553,10 +767,14 @@ export function createBoxLoop({ options, adapter, clock, state, host }) {
     async take(dispatch, machine) {
       const { id } = dispatch;
       const identity = { dispatchId: id, claimAttempt: 1, boxName: boxName(id) };
+      const earlier = [];
       try {
         const before = store.read(id);
         identity.claimAttempt = before.claimAttempt + 1;
-        identity.givenUpCreates = before.givenUpCreates;
+        // Names given up at another provider mean nothing here; state.json keeps them for the sweep.
+        if (before.provider === machine.provider) identity.givenUpCreates = before.givenUpCreates;
+        else if (before.givenUpCreates.length)
+          earlier.push({ provider: before.provider, names: before.givenUpCreates });
       } catch {
         // No record yet, or one that begin refuses.
       }
@@ -565,9 +783,12 @@ export function createBoxLoop({ options, adapter, clock, state, host }) {
       } catch (error) {
         if (!complained.has(id)) log(`Box ${identity.boxName} is not started: ${error.message}`);
         complained.add(id);
+        // Gap 9: Docket offers the next box ticket instead of this one.
+        skipped.add(id);
         return false;
       }
-      const entry = enter({ id, dispatch, offered: machine, status: 'box', box: {} });
+      skipped.delete(id);
+      const entry = enter({ id, dispatch, offered: machine, status: 'box', box: { earlier } });
       entry.record = store.read(id);
       try {
         persist(entry);
@@ -583,9 +804,18 @@ export function createBoxLoop({ options, adapter, clock, state, host }) {
     },
     /** Once with every heartbeat, before anything in it is waited for. */
     beat() {
+      if (!store) {
+        if (reopenAt && clock.now() >= reopenAt) opening = track(open());
+        return;
+      }
       for (const entry of entries.values()) {
-        const { record, stuck } = entry;
-        if (stuck || !record || !store) continue;
+        if (entry.stuck) {
+          if (!entry.retrying && clock.now() - entry.triedAt >= AGAIN)
+            entry.retrying = track(takeBack(entry).finally(() => (entry.retrying = null)));
+          continue;
+        }
+        const { record } = entry;
+        if (!record) continue;
         passContact(entry);
         if (!record.step) void post(entry, { type: 'tick' });
         if (record.ended) continue;
@@ -593,21 +823,29 @@ export function createBoxLoop({ options, adapter, clock, state, host }) {
         void track(look(entry));
       }
     },
+    /** Gap 9: sent with each wait, so that Docket offers another dispatch. */
+    skips: () => [...skipped].slice(0, 20),
+    /** G42: for the sweep and the push turn. Copies: changing them changes nothing. */
+    boxRecords: () =>
+      [...entries.values()]
+        .filter((entry) => entry.record)
+        .map((entry) => ({
+          dispatchId: entry.id,
+          record: structuredClone(entry.record),
+          earlier: structuredClone(entry.box?.earlier || []),
+        })),
     workers: () => reported().map(workerOf),
     machines: () => reported().map((entry) => entry.machine),
     /** What Docket answered to one worker of a heartbeat. An old heartbeat says nothing of a new claim. */
-    heard({ dispatch_id, lease_token }, accepted) {
+    heard({ dispatch_id, lease_token }, answer) {
       const entry = entries.get(dispatch_id);
-      if (accepted || lease_token !== entry?.lease) return;
+      if (lease_token !== entry?.lease) return;
+      if (answer?.accepted) return hear(entry, answer);
       void post(entry, { type: 'custody_lost' });
       entry.halt?.();
     },
-    /** An instruction for a box. False: it is about another worker. */
-    instructed({ dispatch_id, action }) {
-      const entry = entries.get(dispatch_id);
-      if (entry && action === 'stop') wantEnd(entry, 'Stopped by the owner', 'owner');
-      return !!entry;
-    },
+    /** An instruction for a box, saved before it returns (G10). False: it is about another worker. */
+    instructed,
     /** Until nothing is under way; a step that hangs is waited for too. */
     async idle() {
       while (work.size) await Promise.allSettled(work);

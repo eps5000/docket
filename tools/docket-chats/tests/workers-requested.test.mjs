@@ -2,7 +2,15 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
@@ -111,7 +119,10 @@ test('a commit that could not be fetched is named as such, not as missing (DKT-7
   const elsewhere = commit(at('author'), 'not here');
   git(at('author'), 'push', 'origin', 'HEAD:refs/heads/elsewhere');
   await local.prepare(turn('dp_first'));
-  git(at('clone'), 'remote', 'set-url', 'origin', at('nowhere.git'));
+  // Main still fetches; only the commit's own fetch fails, and origin never said it lacks it.
+  const hook = at('clone', '.git', 'hooks', 'reference-transaction');
+  writeFileSync(hook, '#!/bin/sh\n[ "$1" = prepared ] && grep -q refs/docket/ && exit 1\nexit 0\n');
+  chmodSync(hook, 0o755);
   await assert.rejects(local.prepare(turn('dp_offline', elsewhere)), (error) => {
     assert.match(
       error.message,

@@ -90,8 +90,13 @@ export class RepositoryError extends Error {}
 /** Git refuses a checkout that was killed midway until it is forced twice: it is still locked. */
 const removeHint = (path) =>
   `run git worktree remove -f -f "${path}" in the project's own clone. That deletes any files in that folder.`;
+/** DKT-700: what origin said, or didn't, about a commit that a requested worker starts at. */
 export const missingCommit = (commit, repository) =>
-  `Commit ${commit.slice(0, 12)} isn't in ${repository}. Push it, then ask for this worker again.`;
+  `Commit ${commit.slice(0, 12)} isn't on a branch of ${repository}. Push it, then ask for this worker again.`;
+export const unfetchedCommit = (commit, repository) =>
+  `Commit ${commit.slice(0, 12)} could not be fetched from ${repository}. Check that it can be reached, then ask for this worker again.`;
+/** Git's own words for a commit that origin doesn't hand out. Anything else is a failed fetch. */
+export const ORIGIN_LACKS = /not our ref|couldn't find remote ref/;
 
 export function repositoryIdentity(value) {
   if (typeof value !== 'string' || !value || /[\r\n\0]/.test(value)) return null;
@@ -512,7 +517,8 @@ export function createWorktree({
             if (!(await command(clone, ...list))) throw new Error('not on origin');
           } catch (error) {
             if (error.message === 'Git command timed out') throw error;
-            throw new RepositoryError(missingCommit(commit, repoLabel));
+            const lacks = error.message === 'not on origin' || ORIGIN_LACKS.test(error.gitStderr);
+            throw new RepositoryError((lacks ? missingCommit : unfetchedCommit)(commit, repoLabel));
           }
         }
         if (!hadTarget) {
