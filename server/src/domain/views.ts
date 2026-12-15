@@ -23,6 +23,7 @@
  * (`forecast.timeline`, added by the read route); the date risk rule is
  * shared with it (`dateRiskBlockers` in model.ts).
  */
+import { OWNER_STOPPED, ownerStopped } from './owner-stop.js';
 import { openPartialExit, storedExit } from './exit-reports.js';
 import { epicRollups, groupOf, rollupFor, stalledEpics } from './epic-rollup.js';
 import { epicEdges } from './epic-edges.js';
@@ -1077,7 +1078,14 @@ function recoveryProblems(
     // Decision 48: an owner's decision holds it, and aging restarts when the owner lifts it.
     const hold = decisionHold(db, run);
     const aging = agingFrom(since, hold);
-    if (!custody && !missingWake && !heldByOwner(hold) && ms(now) - ms(aging) >= config.parkMaxMs) {
+    // DKT-687: the owner's stop holds it like an owner's decision does, while it is the stop's park.
+    if (
+      !custody &&
+      !missingWake &&
+      !heldByOwner(hold) &&
+      !(run.parked_reason === OWNER_STOPPED && ownerStopped(db, run.id)) &&
+      ms(now) - ms(aging) >= config.parkMaxMs
+    ) {
       // DKT-246: a person label alone cannot make a problem the owner's. A
       // current action appears separately in owner_actions; legacy unmatched
       // parks stay with the producer and coordinator.

@@ -23,7 +23,8 @@ import type { InverseOp, WriteContext } from '../write.js';
 import { quote, saved } from './answers.js';
 import { end } from './discuss.js';
 import { askedBy, callingRun, mayWithdraw, withdrawnBy, type QuestionCaller } from './rights.js';
-import { factsOf, kindOf, mostUrgent, openOfForm, stateOf, type StoredQuestion } from './state.js';
+import { factsOf, holding, kindOf, openOfForm, type StoredQuestion } from './state.js';
+import { permissionHeld } from './permission.js';
 import { ownReach } from './store.js';
 import { withdrawQuestion } from './withdraw.js';
 
@@ -522,6 +523,21 @@ export function acceptQuestion(
     ? planningForm &&
       openOnes.find((open) => open.id !== replace?.id && PLANNING_REQUESTS.includes(kindOf(open)))
     : openOnes[0];
+  // FR-025: outcomes aren't put to the owner while a question needed now is open.
+  const needed =
+    several(deps) && planningForm?.kind === 'confirm_outcomes' && !inTheWay
+      ? holding(w, item.id).find(
+          ({ question }) =>
+            question.id !== replace?.id && !PLANNING_REQUESTS.includes(kindOf(question)),
+        )?.question
+      : undefined;
+  if (needed) {
+    throw new ToolError(
+      'validation',
+      `${item.id} has a question the owner must answer first: ${quote(needed.text)}. Ask for the outcomes once it is answered, or ask it again with can_wait if it can wait for a ticket.`,
+      { details: { question_id: needed.id } },
+    );
+  }
   if (inTheWay) {
     const next = !mayWithdraw(w, deps, by, inTheWay)
       ? 'Wait for the owner to answer it, or have its coordinator withdraw it with withdraw_decision (question_id, reason, coordinator) if it is out of date.'
@@ -570,19 +586,36 @@ export function replaced(
 
 /**
  * An open question or an unread answer keeps an existing permission from being
- * relied on. With the switch on, a question that can wait doesn't, unless it asks
- * for a permission itself. With it off every open question does, also one that was
- * stored while it was on.
+ * relied on: `permissionHeld` (permission.ts) by the switch. Without the config
+ * (a direct call), the stricter rule of the switch off.
  */
-export function holdsPermission(r: ReadContext, deps: ServiceDeps, itemId: string): boolean {
-  const open = mostUrgent(r, itemId);
-  if (open && (!several(deps) || stateOf(open, factsOf(r, open), r.now).state !== 'waiting'))
-    return true;
-  if (openOfForm(r, itemId, 'permission')) return true;
-  const unread = r.db.sqlite
-    .prepare(
-      'SELECT id FROM questions WHERE item_id = ? AND withdrawn_at IS NULL AND answered_at IS NOT NULL AND read_by_agent_at IS NULL LIMIT 1',
-    )
-    .get(itemId) as { id: string } | undefined;
-  return unread !== undefined;
+export function holdsPermission(
+  r: ReadContext,
+  deps: Pick<ServiceDeps, 'config'> | undefined,
+  itemId: string,
+): boolean {
+  return permissionHeld(r, deps ? several(deps) : false, itemId);
+}
+
+/**
+ * The open question that keeps Docket from asking its own question of `kind`
+ * (known gaps, scope) on `itemId`. With several questions on, only an open
+ * question of the same kind: Docket asks beside the others. With them off, as
+ * before, the newest open question of any kind.
+ */
+export function ownQuestionInTheWay(
+  r: ReadContext,
+  deps: Pick<ServiceDeps, 'config'> | undefined,
+  itemId: string,
+  kind: QuestionKind,
+): StoredQuestion | null {
+  // Without the config (a direct call), as with the switch off.
+  if (deps && several(deps)) return openOfForm(r, itemId, kind);
+  return (
+    (r.db.sqlite
+      .prepare(
+        'SELECT * FROM questions WHERE item_id = ? AND answered_at IS NULL AND withdrawn_at IS NULL ORDER BY created_at DESC, id DESC LIMIT 1',
+      )
+      .get(itemId) as StoredQuestion | undefined) ?? null
+  );
 }

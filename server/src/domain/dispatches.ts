@@ -29,6 +29,7 @@ import {
   settleBoxStart,
 } from './provider-health.js';
 import { closedReason, endRequestedChildrenForItem, type ClosedItem } from './run-children.js';
+import { OWNER_STOPPED } from './owner-stop.js';
 
 const LEASE_MS = 10 * 60_000;
 /** What the headers of a runner's request say; an older runner can do neither. */
@@ -125,6 +126,7 @@ type Dispatch = {
   created_at: string;
   start_open: number;
   box_failures: number;
+  stopped_by_owner_at: string | null;
 };
 type Machine = {
   id: string;
@@ -355,6 +357,98 @@ export const dispatchesService = {
       data: { text, to: 'worker', message_id: result.message_id, state: 'queued' },
     });
     return result;
+  },
+  /**
+   * DKT-687: the owner's Stop, in one transaction: the stop record, and a claimed run parked with
+   * nothing to wait for. One that hasn't claimed its ticket ends (queued) or is ended by its
+   * runner; a requested worker before its session ends its child run. A second stop changes nothing.
+   */
+  ownerStop(w: WriteContext, id: string, expectedVersion?: number) {
+    const before = dispatch(read(w), id);
+    const answer = (row: Dispatch) => {
+      const runId = row.claimed_run_id ?? row.run_id;
+      const run = runId
+        ? (w.db.sqlite.prepare('SELECT state FROM runs WHERE id = ?').pluck().get(runId) as
+            string | undefined)
+        : undefined;
+      return {
+        dispatch_id: row.id,
+        state: row.state,
+        run_id: runId,
+        run_state: run ?? null,
+        stopped_by_owner_at: row.stopped_by_owner_at,
+      };
+    };
+    if (before.stopped_by_owner_at) return answer(before);
+    if (['ended', 'lost'].includes(before.state))
+      throw new ToolError('conflict', 'This worker has ended; there is nothing to stop.');
+    if (expectedVersion !== undefined && before.version !== expectedVersion)
+      throw new ToolError('conflict', 'This worker changed since you read it. Read it and retry.');
+    // An implementer's claim names its dispatch before /session binds the run (DKT-530).
+    const runId =
+      before.claimed_run_id ??
+      (before.requested_by === 'producer'
+        ? null
+        : ((w.db.sqlite
+            .prepare(
+              `SELECT id FROM runs WHERE item_id = ? AND is_lead = 1
+                 AND state IN ('open','needs_input','parked') AND json_valid(orchestrator)
+                 AND json_extract(orchestrator,'$.dispatch_id') = ?
+               ORDER BY created_at DESC LIMIT 1`,
+            )
+            .pluck()
+            .get(before.item_id, before.id) as string | undefined) ?? null));
+    const run = runId
+      ? (w.db.sqlite.prepare('SELECT * FROM runs WHERE id = ?').get(runId) as RunRow | undefined)
+      : undefined;
+    if (run && ['open', 'needs_input', 'parked'].includes(run.state)) {
+      // Its own wait no longer wakes it: only a message does (or the owner's Start, DKT-738).
+      w.update('runs', run.id, {
+        state: 'parked',
+        parked_reason: OWNER_STOPPED,
+        waiting_on: {},
+        parked_at: run.state === 'parked' && run.parked_at ? run.parked_at : w.now,
+        lease_expires_at: null,
+        restart_deadline_at: null,
+        park_activity: { since: w.now, flag: null },
+        status_update: null,
+        coordinator_park: null,
+        summary: null,
+        exit_report: null,
+      });
+      w.event({
+        type: 'run.parked',
+        summary: `The owner stopped the ${before.role} on ${before.item_id}; its run is parked`,
+        item_id: before.item_id,
+        project_key: before.project_key,
+        data: { run_id: run.id, reason: OWNER_STOPPED, waiting_on: {}, from: run.state },
+        objects: [{ kind: 'run', id: run.id }],
+      });
+    }
+    // Queued, or requested before its session opened (its child run had no agent yet): it ends now.
+    const requested = !runId && before.requested_by === 'producer';
+    const ends = before.state === 'queued' || requested;
+    w.update('dispatches', id, {
+      stopped_by_owner_at: w.now,
+      reason: OWNER_STOPPED,
+      // An implementer's run is the dispatch's own from its claim, before /session binds it.
+      ...(runId && !before.run_id ? { run_id: runId } : {}),
+      ...(ends
+        ? {
+            state: 'ended',
+            end_outcome: 'interrupted',
+            end_reason: OWNER_STOPPED,
+            ended_at: w.now,
+            lease_until: w.now,
+            ...settleBoxStart(w, before, 'other'),
+          }
+        : {}),
+    });
+    // Nothing restarts its child run; the run's end tells the producer once.
+    if (requested) endRequestedRun(w, before, OWNER_STOPPED);
+    const after = dispatch(read(w), id);
+    changed(w, before, after, `The owner stopped the ${before.role} on ${before.item_id}`);
+    return answer(after);
   },
   queueMessage(
     w: WriteContext,
@@ -614,6 +708,11 @@ export const dispatchesService = {
     _observedAt?: string,
   ) {
     const before = active(w, id, token);
+    // DKT-687: after the owner's stop only the stop's own end is reported; the reason stays.
+    if (before.stopped_by_owner_at) {
+      if (next !== 'parked' && next !== 'ending') return { dispatch: view(before) };
+      reason = OWNER_STOPPED;
+    }
     const allowed: Record<string, string[]> = {
       starting: ['working', 'waiting', 'parked', 'stalled', 'ending'],
       working: ['waiting', 'parked', 'stalled', 'ending'],
@@ -789,8 +888,9 @@ export const dispatchesService = {
   ) {
     // An end isn't a sign that the worker goes on.
     const before = claimed(read(w), id, token);
-    // The first end that its runner reported stays.
-    const outcome = before.end_outcome ?? input.outcome;
+    // The first end that its runner reported stays. An owner's stop is no failure (DKT-687).
+    const outcome =
+      before.end_outcome ?? (before.stopped_by_owner_at ? 'interrupted' : input.outcome);
     const endedAt = laterOrNow(input.observed_at, w.now);
     const run = before.claimed_run_id
       ? (w.db.sqlite.prepare('SELECT state FROM runs WHERE id = ?').get(before.claimed_run_id) as
@@ -838,7 +938,9 @@ export const dispatchesService = {
         end_reason: outcome,
         usage_json: usage,
       });
-    const endReason = (before.end_outcome && before.end_reason) || w.maskAgentText(input.reason);
+    const endReason =
+      (before.end_outcome && before.end_reason) ||
+      (before.stopped_by_owner_at ? OWNER_STOPPED : w.maskAgentText(input.reason));
     w.update('dispatches', id, {
       state: needsGrace ? 'ending' : 'ended',
       end_reason: endReason,
@@ -862,7 +964,10 @@ export const dispatchesService = {
     const after = dispatch(read(w), id);
     changed(w, before, after, 'Runner ended dispatch');
     // Without a worker, or parked for one that is gone: nobody will work this run any more.
-    if (before.requested_by === 'producer' && !needsGrace) endRequestedRun(w, before, endReason);
+    // The owner's stop keeps a requested run parked for a message to wake.
+    const kept = !!before.stopped_by_owner_at && run?.state === 'parked';
+    if (before.requested_by === 'producer' && !needsGrace && !kept)
+      endRequestedRun(w, before, endReason);
     return {
       dispatch: view(after),
       cleanup_state: after.box_name && after.box_state !== 'deleted' ? 'pending' : 'none',
@@ -926,7 +1031,7 @@ export const dispatchesService = {
         machineChanged(w, local, local.project_key);
       }
     }
-    const instructions: { action: 'wake'; dispatch_id: string; reason: string }[] = [];
+    const instructions: { action: 'wake' | 'stop'; dispatch_id: string; reason: string }[] = [];
     const workers = input.workers.map((observation) => {
       try {
         // A refused worker must not leave its row half updated while other
@@ -936,10 +1041,17 @@ export const dispatchesService = {
           if (before.runner_id !== input.runner_id)
             throw new ToolError('forbidden', 'This runner does not hold the dispatch.');
           runnerCalled(w, before);
+          // DKT-687: the runner hears the owner's stop at each heartbeat while the dispatch is open
+          // (a saved wake of its own ends on it), and after /end while the process lives.
+          const stopNow = () =>
+            instructions.push({ action: 'stop', dispatch_id: before.id, reason: OWNER_STOPPED });
           // /end is terminal evidence. A late host heartbeat cannot revive its
           // process observation, restart loss grace, or renew its claim.
-          if (before.end_outcome !== null)
+          if (before.end_outcome !== null) {
+            if (before.stopped_by_owner_at && observation.process_state === 'alive') stopNow();
             return { dispatch_id: before.id, accepted: true, lease_until: before.lease_until };
+          }
+          let stopLifted = false;
           const until = new Date(Date.parse(w.now) + LEASE_MS).toISOString();
           const hostWrite = observation.last_write_at
             ? laterOrNow(observation.last_write_at, w.now)
@@ -1035,7 +1147,10 @@ export const dispatchesService = {
               }
             }
           }
-          if (before.state === 'parked' && before.claimed_run_id) {
+          // While a stopped worker's process lives nothing wakes it: a wake would lift the stop
+          // that the runner is still carrying out. A message waits until the process is gone.
+          const stopRunning = !!before.stopped_by_owner_at && observation.process_state === 'alive';
+          if (before.state === 'parked' && before.claimed_run_id && !stopRunning) {
             const parked = w.db.sqlite
               .prepare(
                 'SELECT state,item_id,waiting_on,parked_at,updated_at,parked_reason FROM runs WHERE id = ?',
@@ -1054,7 +1169,9 @@ export const dispatchesService = {
                    WHERE s.project_key = ? AND (s.held = 1 OR COALESCE(h.held,0) = 1)`,
                 )
                 .get(before.item_id, before.project_key);
-              const readyNow = !held && parkInfo(w.db, parked, w.now).resume_ready;
+              // After the owner's stop (which empties its wait) only a later message wakes it.
+              const stoppedAt = before.stopped_by_owner_at;
+              const readyNow = !held && !stoppedAt && parkInfo(w.db, parked, w.now).resume_ready;
               const resumeSource = `resume:${before.run_id}:${parked.parked_at ?? parked.updated_at}`;
               const ready = w.db.sqlite
                 .prepare(
@@ -1078,12 +1195,12 @@ export const dispatchesService = {
               const messages = w.db.sqlite
                 .prepare(
                   `SELECT id,"from" AS sender FROM worker_messages WHERE dispatch_id = ? AND state = 'queued'
-                   AND "from" <> 'docket' AND NOT EXISTS (
+                   AND "from" <> 'docket' AND (? IS NULL OR created_at > ?) AND NOT EXISTS (
                      SELECT 1 FROM events receipt WHERE receipt.type = 'worker.updated'
                        AND json_extract(receipt.data,'$.wake_instruction.source') = 'message:' || worker_messages.id
                    ) ORDER BY created_at,id`,
                 )
-                .all(before.id) as { id: string; sender: string }[];
+                .all(before.id, stoppedAt, stoppedAt) as { id: string; sender: string }[];
               const messageWakes = messages.some((message) => !held || message.sender === 'owner');
               const sources = [
                 readyNow && ready && resumeSource,
@@ -1094,6 +1211,11 @@ export const dispatchesService = {
                   ? 'Queued message for parked worker'
                   : 'Run resume_ready';
                 instructions.push({ action: 'wake', dispatch_id: before.id, reason });
+                // The wake lifts the owner's stop.
+                if (stoppedAt) {
+                  w.update('dispatches', before.id, { stopped_by_owner_at: null });
+                  stopLifted = true;
+                }
                 for (const source of sources)
                   w.event({
                     type: 'worker.updated',
@@ -1106,6 +1228,7 @@ export const dispatchesService = {
               }
             }
           }
+          if (before.stopped_by_owner_at && !stopLifted) stopNow();
           // DKT-700: a parked run can't resume while its project is paused, so a box isn't made for it.
           const paused = projectPause(w.db, before.project_key) ? { paused: true } : {};
           return { dispatch_id: before.id, accepted: true, lease_until: until, ...paused };

@@ -34,6 +34,7 @@ import {
   heldEpicPlanningChildAction,
   routinePlanningPin,
 } from './epic-ready.js';
+import { holding } from '../questions/state.js';
 import { lastBuildClose } from './last-build-close.js';
 import { reviewWorkOf, type ReviewWork } from './review-work.js';
 
@@ -228,14 +229,7 @@ export function evaluate(
   const closed = item.status === 'done' || item.status === 'canceled';
   const question_waits = closed
     ? 0
-    : (opts.snapshot?.owner_waits ??
-      (
-        db.sqlite
-          .prepare(
-            'SELECT count(*) AS n FROM questions WHERE item_id = ? AND answered_at IS NULL AND withdrawn_at IS NULL',
-          )
-          .get(itemId) as { n: number }
-      ).n);
+    : (opts.snapshot?.owner_waits ?? holding({ db, now }, itemId).length);
   const owner_waits = closed
     ? 0
     : item.type === 'Epic'
@@ -451,11 +445,8 @@ export function evaluate(
     }
   }
   if (item.type === 'Epic' && !closed && facts.owner_question_open) {
-    const question = db.sqlite
-      .prepare(
-        'SELECT text FROM questions WHERE item_id = ? AND answered_at IS NULL AND withdrawn_at IS NULL ORDER BY created_at, id LIMIT 1',
-      )
-      .get(itemId) as { text: string } | undefined;
+    // DKT-654: the first question that holds the epic, needed before discussed.
+    const question = holding({ db, now }, itemId)[0]?.question;
     if (question) {
       if (
         !state.next_action ||

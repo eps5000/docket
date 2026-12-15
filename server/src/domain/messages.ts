@@ -55,6 +55,7 @@ import {
   successorHandle,
   withdrawnBy,
 } from './questions/rights.js';
+import { PERMISSION_HELD } from './questions/permission.js';
 import { acceptQuestion, grantVersions, holdsPermission, replaced } from './questions/rules.js';
 import type { StoredQuestion } from './questions/state.js';
 import { storeQuestion } from './questions/store.js';
@@ -257,10 +258,7 @@ export function createMessagesService(deps: ServiceDeps): MessagesService {
         );
         if (evaluated.kind === 'covered') {
           if (holdsPermission(w, deps, item.id)) {
-            throw new ToolError(
-              'conflict',
-              'An earlier owner question or answer is unresolved. Wait for the owner to answer an open question or for the eligible agent to read an unread answer before acting on this grant.',
-            );
+            throw new ToolError('conflict', PERMISSION_HELD);
           }
           return { covered: { grant_id: evaluated.grant.id, version: evaluated.grant.version } };
         }
@@ -445,7 +443,7 @@ export function createMessagesService(deps: ServiceDeps): MessagesService {
         data: { run_id: q.run_id, moot: closingAnswered },
       });
       if (!closingAnswered && item.type === 'Epic' && deps.config.engineWrites.includes('build'))
-        openPendingScopeQuestion(w, item.id);
+        openPendingScopeQuestion(w, item.id, deps.config);
       return { id: q.id, text: q.text, withdrawn_at: w.now };
     },
 

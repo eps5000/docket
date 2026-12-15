@@ -90,8 +90,11 @@ async function harness(t, options = {}) {
         releaseStage = resolve;
       })
     : null;
+  let prepares = 0;
   const pauseStage = async (stage) => {
     if (options.pauseStage !== stage) return;
+    // DKT-687: a wake's step, not the first start's.
+    if (options.pauseWake && prepares < 2) return;
     stageReached = stage;
     await stageGate;
   };
@@ -297,6 +300,7 @@ async function harness(t, options = {}) {
     },
     async prepare(args) {
       machineCalls.push({ method: 'prepare', args });
+      prepares += 1;
       await pauseStage('prepare');
       if (failPrepare) throw new Error('prepare failed');
       return root;
@@ -354,7 +358,10 @@ async function harness(t, options = {}) {
               await pauseStage('claim_lead');
               return { run_id: 'run_test' };
             }
-            if (name === 'heartbeat') return { run_state: resumeHeartbeatState };
+            if (name === 'heartbeat') {
+              await pauseStage('resume');
+              return { run_state: resumeHeartbeatState };
+            }
             if (name === 'release_lead') return { released: true };
             throw new Error(`Unknown bridge call ${name}`);
           },
@@ -400,7 +407,15 @@ async function harness(t, options = {}) {
       JSON.stringify({
         version: 1,
         runner_id: 'runner-test',
-        claims: [{ id: 'dp_test', dispatch, lease: token, status: 'claiming' }],
+        claims: [
+          {
+            id: 'dp_test',
+            dispatch,
+            lease: token,
+            status: 'claiming',
+            ...(options.replayStopped ? { stopRequested: true, stopReason: STOPPED } : {}),
+          },
+        ],
       }),
     );
   }
@@ -595,7 +610,7 @@ async function harness(t, options = {}) {
       instructions.push({ action: 'wake', dispatch_id: id, run_id: 'run_test' });
     },
     stop: (id = 'dp_test') => {
-      instructions.push({ action: 'stop', dispatch_id: id });
+      instructions.push({ action: 'stop', dispatch_id: id, reason: 'Stopped by the owner' });
     },
     advance: (ms) => {
       now += ms;
@@ -1237,46 +1252,69 @@ test('an owner stop cancels a pending message-read retry', async (t) => {
   assert.equal(h.machineCalls.filter((call) => call.method === 'start').length, 2);
 });
 
-for (const stage of [
-  'prepare',
-  'brief',
-  'bridge_open',
-  'agent',
-  'bridge_ready',
-  'claim_lead',
-  'session',
-  'working_state',
-]) {
-  test(`an owner stop during initial ${stage} cancels the start without parking`, async (t) => {
+const STOPPED = 'Stopped by the owner';
+const parkedReports = (h, id = 'dp_test') =>
+  h.calls.filter(
+    (call) =>
+      call.path === `/agent/dispatches/${id}/state` &&
+      call.body?.state === 'parked' &&
+      call.body.reason === STOPPED,
+  );
+const ends = (h, id = 'dp_test') =>
+  h.calls.filter((call) => call.path === `/agent/dispatches/${id}/end`);
+/** DKT-687: nothing of the worker runs any more: no agent, and every bridge closed with it. */
+function nothingRuns(h) {
+  assert.equal(
+    h.machineCalls.some((call) => call.method === 'start' && !h.lastAgent()),
+    false,
+  );
+  assert.equal(Boolean(h.lastAgent()?.alive()), false);
+  const started = h.machineCalls.filter((call) => call.method === 'openBridge').length;
+  const torn = h.machineCalls.filter((call) => call.method === 'teardown').length;
+  assert.ok(torn >= (started ? 1 : 0), 'every opened bridge is torn down');
+}
+
+const START_STAGES = ['prepare', 'brief', 'bridge_open', 'agent', 'bridge_ready'];
+const CLAIMED_STAGES = ['claim_lead', 'session', 'working_state'];
+for (const stage of [...START_STAGES, ...CLAIMED_STAGES]) {
+  test(`an owner stop during initial ${stage} leaves nothing running and keeps a claimed run parked`, async (t) => {
     const h = await harness(t, { pauseStage: stage });
     const starting = h.loop.dispatchOnce();
     await waitFor(() => h.stageReached() === stage, stage);
     h.stop();
     await h.loop.heartbeat();
+    // Saved at once: a runner restart before the next step check still cancels the start.
+    const saved = JSON.parse(await readFile(join(h.root, 'workers', 'state.json'), 'utf8'));
+    assert.deepEqual([saved.claims[0].stopRequested, saved.claims[0].stopReason], [true, STOPPED]);
     h.unblockStage();
     await starting;
-    assert.equal(Boolean(h.lastAgent()?.alive()), false);
-    assert.equal(
-      h.calls.some((call) => call.path.endsWith('/end')),
-      true,
-    );
-    assert.equal(
-      h.calls.some((call) => call.path.endsWith('/state') && call.body?.state === 'parked'),
-      false,
-    );
-    const claims = h.bridgeCalls.filter((call) => call.name === 'claim_lead').length;
-    assert.equal(claims, ['claim_lead', 'session', 'working_state'].includes(stage) ? 1 : 0);
-    if (claims)
-      assert.equal(h.bridgeCalls.filter((call) => call.name === 'release_lead').length, 1);
+    await h.loop.waitForStarts();
+    nothingRuns(h);
+    assert.equal(h.bridgeCalls.filter((call) => call.name === 'release_lead').length, 0);
+    if (CLAIMED_STAGES.includes(stage)) {
+      assert.equal(ends(h).length, 0);
+      assert.equal(parkedReports(h).length, 1);
+    } else {
+      assert.deepEqual(
+        ends(h).map((call) => [call.body.outcome, call.body.reason]),
+        [['interrupted', STOPPED]],
+      );
+    }
+    // Nothing starts it again: not the next heartbeat, nor a later one.
+    await h.loop.heartbeat();
+    h.advance(60 * 60_000);
+    await h.loop.heartbeat();
+    assert.equal(h.machineCalls.filter((call) => call.method === 'prepare').length, 1);
   });
 }
 
-for (const [requested_by, outcome] of [
-  ['producer', 'ended'],
-  ['docket', 'failed'],
+for (const [requested_by, stage, parks] of [
+  ['producer', 'session', false],
+  ['producer', 'working_state', true],
+  ['docket', 'working_state', true],
 ])
-  test(`an owner stop right after the bind ends a worker of ${requested_by} as ${outcome}`, async (t) => {
-    const h = await harness(t, { pauseStage: 'working_state' });
+  test(`an owner stop of a worker of ${requested_by} at ${stage} ${parks ? 'parks its run' : 'ends it interrupted'}`, async (t) => {
+    const h = await harness(t, { pauseStage: stage });
     Object.assign(h.dispatch, {
       requested_by,
       run_id: requested_by === 'docket' ? null : 'run_test',
@@ -1290,18 +1328,120 @@ for (const [requested_by, outcome] of [
       return bridge;
     };
     const starting = h.loop.dispatchOnce();
-    await waitFor(() => h.stageReached() === 'working_state', 'the start report');
+    await waitFor(() => h.stageReached() === stage, stage);
     h.stop();
     await h.loop.heartbeat();
     h.unblockStage();
     await starting;
-    const ends = h.calls.filter((call) => call.path.endsWith('/end'));
+    nothingRuns(h);
     // Docket starts a requested worker again after a failure, never after its owner's stop.
     assert.deepEqual(
-      ends.map((call) => call.body.outcome),
-      [outcome],
+      ends(h).map((call) => call.body.outcome),
+      parks ? [] : ['interrupted'],
     );
+    assert.equal(parkedReports(h).length, parks ? 1 : 0);
   });
+
+const WAKE_STAGES = [
+  'prepare',
+  'brief',
+  'bridge_open',
+  'agent',
+  'bridge_ready',
+  'resume',
+  'session',
+  'working_state',
+];
+for (const stage of WAKE_STAGES)
+  test(`an owner stop during a wake's ${stage} leaves nothing running and the run parked`, async (t) => {
+    const h = await harness(t, { pauseStage: stage, pauseWake: true, backgroundStarts: true });
+    await h.loop.dispatchOnce();
+    await h.loop.waitForTurns();
+    h.setRunState('parked');
+    await h.loop.heartbeat();
+    h.wake();
+    await h.loop.heartbeat();
+    await waitFor(() => h.stageReached() === stage, stage);
+    h.stop();
+    await h.loop.heartbeat();
+    h.unblockStage();
+    await h.loop.waitForStarts();
+    nothingRuns(h);
+    assert.equal(ends(h).length, 0);
+    assert.equal(h.bridgeCalls.filter((call) => call.name === 'release_lead').length, 0);
+    assert.equal(parkedReports(h).length, 1);
+    // A stopped wake isn't tried again.
+    h.advance(60 * 60_000);
+    await h.loop.heartbeat();
+    await h.loop.waitForStarts();
+    assert.equal(h.machineCalls.filter((call) => call.method === 'prepare').length, 2);
+  });
+
+test("a stop runs in the background: another worker's heartbeat does not wait for its teardown", async (t) => {
+  const h = await harness(t, { twoWorkers: true, backgroundStarts: true });
+  await h.loop.dispatchOnce();
+  await h.loop.dispatchOnce();
+  h.pauseNextTeardown();
+  h.stop('dp_test');
+  try {
+    const beat = h.loop.heartbeat();
+    assert.equal(
+      await Promise.race([
+        beat.then(() => 'done'),
+        new Promise((done) => setTimeout(() => done('held'), 200)),
+      ]),
+      'done',
+      'the stop held the heartbeat',
+    );
+    const beats = h.calls.filter((call) => call.path === '/agent/workers/heartbeat').length;
+    // Docket says it again while the process lives; one stop is under way.
+    h.stop('dp_test');
+    await h.loop.heartbeat();
+    assert.ok(h.calls.filter((call) => call.path === '/agent/workers/heartbeat').length > beats);
+  } finally {
+    // A failed check must not leave the teardown paused: the harness waits for it.
+    h.unblockNextTeardown();
+  }
+  await waitFor(() => parkedReports(h).length === 1, 'the stopped worker reported parked');
+  await new Promise((done) => setTimeout(done, 50));
+  assert.equal(parkedReports(h).length, 1);
+  assert.equal(ends(h).length, 0);
+});
+
+test('a message that wakes a worker during its stop starts it only after the stop is reported', async (t) => {
+  const h = await harness(t, { backgroundStarts: true });
+  await h.loop.dispatchOnce();
+  await h.loop.waitForTurns();
+  const release = h.pauseNextParkReport();
+  h.stop();
+  await h.loop.heartbeat();
+  h.wake();
+  try {
+    await h.loop.heartbeat();
+    await h.loop.heartbeat();
+    assert.equal(h.machineCalls.filter((call) => call.method === 'prepare').length, 1);
+  } finally {
+    release();
+  }
+  await waitFor(
+    () => h.machineCalls.filter((call) => call.method === 'prepare').length === 2,
+    'the wake after the stop',
+  );
+  await h.loop.waitForStarts();
+  const states = h.calls.filter((call) => call.path.endsWith('/state')).map((c) => c.body.state);
+  assert.equal(states.at(-1), 'working');
+});
+
+test('a stop saved before a runner restart cancels the replayed start', async (t) => {
+  const h = await harness(t, { replayClaiming: true, replayStopped: true });
+  await h.loop.replay();
+  await h.loop.waitForStarts();
+  assert.equal(h.machineCalls.filter((call) => call.method === 'start').length, 0);
+  assert.deepEqual(
+    ends(h).map((call) => [call.body.outcome, call.body.reason]),
+    [['interrupted', STOPPED]],
+  );
+});
 
 test('a lost heartbeat response replays its wake instruction on the same request key', async (t) => {
   const h = await harness(t);
@@ -1812,7 +1952,10 @@ test('owner stop replays a failed parked report with its first key', async (t) =
   await h.loop.dispatchOnce();
   h.failParkReport();
   h.stop();
-  await assert.rejects(h.loop.heartbeat(), /503/);
+  // DKT-687: the stop runs beside the heartbeat, so its failed report doesn't fail the heartbeat.
+  await h.loop.heartbeat();
+  await waitFor(() => parkedReports(h).length === 1, 'the failed parked report');
+  await new Promise((done) => setImmediate(done));
   const first = h.calls.find(
     (call) => call.path.endsWith('/state') && call.body?.state === 'parked',
   ).body;
@@ -1923,6 +2066,43 @@ test('a stop instruction cancels a pending local wake retry', async (t) => {
   await h.loop.heartbeat();
   await h.loop.heartbeat();
   assert.equal(h.machineCalls.filter((call) => call.method === 'start').length, 2);
+});
+
+test('a stop Docket repeats for a parked worker ends its wake retries and is reported once, also after a restart', async (t) => {
+  const h = await harness(t);
+  await h.loop.dispatchOnce();
+  h.setRunState('parked');
+  await h.loop.heartbeat();
+  // A wake whose resume finds the run parked: the stop came first.
+  h.setResumeHeartbeatState('parked');
+  h.wake();
+  await h.loop.heartbeat();
+  const starts = () => h.machineCalls.filter((call) => call.method === 'start').length;
+  const stopReports = () =>
+    h.calls.filter(
+      (call) =>
+        call.path.endsWith('/state') &&
+        call.body?.state === 'parked' &&
+        call.body?.reason === 'Stopped by the owner',
+    ).length;
+  assert.equal(starts(), 2);
+  // Docket says stop at every heartbeat while the dispatch is open, its process gone or not.
+  for (let beat = 0; beat < 6; beat++) {
+    if (beat === 3) await h.restart();
+    h.stop();
+    h.advance(16 * 60_000);
+    await h.loop.heartbeat();
+  }
+  assert.equal(starts(), 2);
+  assert.equal(stopReports(), 1);
+  // Docket's next wake lifts the stop; a later stop is heard and reported again.
+  h.setResumeHeartbeatState('open');
+  h.wake();
+  await h.loop.heartbeat();
+  assert.equal(starts(), 3);
+  h.stop();
+  await h.loop.heartbeat();
+  await waitFor(() => stopReports() === 2, 'second stop reported');
 });
 
 test('claim intent survives a lost response and replays with the original key', async (t) => {
@@ -2215,16 +2395,16 @@ test('a hanging wake does not hold another worker heartbeat or stop and is start
     release();
     await first.catch(() => {});
   }
-  await waitFor(
-    () => h.calls.some((call) => call.path === '/agent/dispatches/dp_test/end'),
-    'stopped wake end',
-  );
+  // DKT-687: the stopped wake keeps its run parked; it doesn't end the worker.
+  await waitFor(() => parkedReports(h).length > 0, 'stopped wake parked');
+  assert.equal(ends(h).length, 0);
   assert.equal(
     h.machineCalls.filter((call) => call.method === 'start' && call.args.dispatch.id === 'dp_test')
       .length,
     1,
   );
-  assert.equal(h.loop.activeCount(), 1);
+  // Both stopped workers stay with their runs parked, for a message to wake.
+  assert.equal(h.loop.activeCount(), 2);
 });
 
 test('a replayed start does not hold the shared heartbeat', async (t) => {

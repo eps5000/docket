@@ -282,6 +282,21 @@ describe('DKT-720 one live home for a review move chain', () => {
         firstHr!.id,
       ),
     ).toEqual({ destination_item_id: third.id });
+    const repointEvents = d.rows<{ item_id: string; summary: string; data: string }>(
+      `SELECT item_id, summary, data FROM events
+       WHERE mutation_id = ? AND type = 'human_review.updated'
+         AND json_extract(data, '$.repointed_sources') IS NOT NULL`,
+      moved.mutation_id,
+    );
+    expect(repointEvents).toHaveLength(1);
+    expect(repointEvents[0]!.item_id).toBe(first.id);
+    expect(repointEvents[0]!.summary).toContain(firstHr!.id);
+    expect(repointEvents[0]!.summary).toContain(first.id);
+    expect(repointEvents[0]!.summary).toContain(third.id);
+    expect(JSON.parse(repointEvents[0]!.data)).toMatchObject({
+      hr_item_id: firstHr!.id,
+      destination_item_id: third.id,
+    });
     const oldVersion = d.row<{ version: number }>(
       'SELECT version FROM items WHERE id = ?',
       second.id,

@@ -4,6 +4,7 @@ import { settleBoxStart } from './provider-health.js';
 import { claimedRunSql, endRequestedRun, restartRequestedRun } from './requested-workers.js';
 import { releaseLostWorkerLead } from './runs.js';
 import type { WriteContext } from './write.js';
+import { OWNER_STOPPED } from './owner-stop.js';
 
 const LOST_GRACE_MS = 2 * 60_000;
 // Three 120 s creates can each need three 120 s partial deletes, followed by
@@ -33,6 +34,7 @@ type Worker = {
   machine_id: string | null;
   start_open: number;
   box_failures: number;
+  stopped_by_owner_at: string | null;
   machine_kind: string | null;
   run_state: string | null;
   run_workspace: string | null;
@@ -74,7 +76,7 @@ export function superviseWorkers(
       `SELECT d.id,d.project_key,d.item_id,d.role,d.agent,d.requested_by,d.run_id,d.state,d.turn_state,
               d.process_state,d.state_observed_at,d.end_outcome,d.end_reason,
               d.last_output_at,d.last_write_at,d.created_at,d.restarts,
-              d.machine_id,d.start_open,d.box_failures,
+              d.machine_id,d.start_open,d.box_failures,d.stopped_by_owner_at,
               (SELECT kind FROM worker_machines WHERE id = d.machine_id) AS machine_kind,
               (SELECT MAX(s.started_at) FROM worker_sessions s WHERE s.dispatch_id = d.id)
                 AS activity_started_at,
@@ -105,7 +107,9 @@ export function superviseWorkers(
         objects: [{ kind: 'dispatch', id: worker.id }],
         data: { dispatch: { id: worker.id, state: 'ended' } },
       });
-      if (requested) endRequestedRun(w, worker, worker.end_reason ?? 'its worker ended');
+      // The owner's stop keeps a requested run parked for a message to wake (DKT-687).
+      if (requested && !worker.stopped_by_owner_at)
+        endRequestedRun(w, worker, worker.end_reason ?? 'its worker ended');
       continue;
     }
     const terminalGraceAt =
@@ -127,6 +131,28 @@ export function superviseWorkers(
     ) {
       // Park deliberately closes a worker process without releasing its run.
       if (worker.state === 'parked' || worker.run_state === 'parked') continue;
+      // DKT-687: the owner stopped it, so it isn't lost: it ends and nothing starts it again.
+      if (worker.stopped_by_owner_at) {
+        w.update('dispatches', worker.id, {
+          state: 'ended',
+          reason: OWNER_STOPPED,
+          end_outcome: worker.end_outcome ?? 'interrupted',
+          end_reason: worker.end_reason ?? OWNER_STOPPED,
+          ended_at: w.now,
+          lease_until: w.now,
+          ...settleBoxStart(w, worker, 'other'),
+        });
+        w.event({
+          type: 'worker.updated',
+          summary: `Worker ended on ${worker.item_id}: ${OWNER_STOPPED}`,
+          item_id: worker.item_id,
+          project_key: worker.project_key,
+          objects: [{ kind: 'dispatch', id: worker.id }],
+          data: { dispatch: { id: worker.id, state: 'ended' } },
+        });
+        if (requested) endRequestedRun(w, worker, OWNER_STOPPED);
+        continue;
+      }
       // A later Docket signal is live evidence. The runner must resolve its
       // old dead observation before any release can follow.
       if (
@@ -175,7 +201,7 @@ export function superviseWorkers(
       continue;
     }
     if (worker.state !== 'working' && worker.state !== 'stalled') continue;
-    if (worker.process_state !== 'alive') continue;
+    if (worker.process_state !== 'alive' || worker.stopped_by_owner_at) continue;
     const lastActivity = Math.max(
       Date.parse(worker.activity_started_at ?? worker.created_at),
       worker.last_output_at ? Date.parse(worker.last_output_at) : 0,
