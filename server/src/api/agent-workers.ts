@@ -94,7 +94,8 @@ const box = z.strictObject({
   idempotency_key: replayKey,
   dispatch_id: id,
   lease_token: z.string().regex(/^[a-f0-9]{64}$/),
-  event: z.enum(['created', 'reachable', 'setup', 'deleted', 'failed']),
+  // DKT-527: 'prepared' says that a remote worktree is on the box; it changes no box state.
+  event: z.enum(['created', 'reachable', 'setup', 'prepared', 'deleted', 'failed']),
   box_name: z.string().min(1).max(200),
   provider: z.string().min(1).max(100),
   observed_at: time.optional(),
@@ -104,6 +105,27 @@ const box = z.strictObject({
     .nonnegative()
     .max(24 * 365)
     .optional(),
+});
+/** DKT-527: what the sweep sends. Only Docket-named boxes; the runner never sends another name. */
+const boxNameOnly = z.string().regex(/^docket-[a-z0-9-]{1,56}$/);
+const boxLookup = z.strictObject({
+  idempotency_key: replayKey.optional(),
+  runner_id: z.string().min(1).max(100),
+  names: z.array(boxNameOnly).min(1).max(100),
+});
+const boxGone = z.strictObject({
+  idempotency_key: replayKey,
+  dispatch_id: id,
+  box_name: boxNameOnly,
+  provider: z.string().min(1).max(100),
+  observed_at: time.optional(),
+});
+const boxFinding = z.strictObject({
+  idempotency_key: replayKey,
+  dispatch_id: id,
+  box_name: boxNameOnly,
+  provider: z.string().min(1).max(100),
+  finding: z.enum(['work_not_on_origin', 'work_unreadable', 'delete_failed']),
 });
 const messageQuery = z.strictObject({ ack: z.string().max(4000).optional() });
 const waitQuery = z.strictObject({});
@@ -384,6 +406,40 @@ export function agentWorkersRoutes(app: Hono, runtime: Runtime): void {
           payload_hash: proof(JSON.stringify(input)),
         },
         (w) => dispatchesService.boxEvent(w, input.dispatch_id, input.lease_token, input),
+        input.idempotency_key,
+      );
+    }),
+  );
+  // DKT-527: the sweep's routes. None needs a lease: they read, or act only on ended dispatches.
+  app.get('/agent/boxes/machines', (c) =>
+    handle(runtime, c, () => dispatchesService.boxMachines(r())),
+  );
+  app.post('/agent/boxes/lookup', (c) =>
+    handle(runtime, c, async () => {
+      const input = await body(c, boxLookup);
+      return dispatchesService.boxLookup(r(), input.runner_id, input.names);
+    }),
+  );
+  app.post('/agent/boxes/deleted', (c) =>
+    handle(runtime, c, async () => {
+      const input = await body(c, boxGone);
+      return write(
+        runtime,
+        'agent.boxes.deleted',
+        { id: input.dispatch_id, payload_hash: proof(JSON.stringify(input)) },
+        (w) => dispatchesService.boxGone(w, input),
+        input.idempotency_key,
+      );
+    }),
+  );
+  app.post('/agent/boxes/findings', (c) =>
+    handle(runtime, c, async () => {
+      const input = await body(c, boxFinding);
+      return write(
+        runtime,
+        'agent.boxes.findings',
+        { id: input.dispatch_id, payload_hash: proof(JSON.stringify(input)) },
+        (w) => dispatchesService.boxFinding(w, input),
         input.idempotency_key,
       );
     }),
