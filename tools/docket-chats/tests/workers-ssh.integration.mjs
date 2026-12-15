@@ -1295,7 +1295,10 @@ const WORK = [
   [
     // DKT-700 (G36): a submodule list that fails is no answer.
     'a submodule list that Git cannot read',
-    "printf '[submodule' > .gitmodules && git add .gitmodules && git commit -qm bad" +
+    // Git reads .gitmodules only for a submodule in the index, so the list fails only with one.
+    "printf '[submodule' > .gitmodules && git add .gitmodules" +
+      ' && git update-index --add --cacheinfo "160000,$(git rev-parse HEAD),sub"' +
+      ' && git commit -qm bad' +
       ' && git push -q origin HEAD:refs/heads/bad1',
     'unclear',
   ],
