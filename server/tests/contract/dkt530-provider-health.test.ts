@@ -3,7 +3,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   lostDispatches,
   NON_READY_LOSS_WAKE_SQL,
+  planDispatch,
   runDispatcherPass,
+  type DispatchState,
 } from '../../src/domain/dispatcher.js';
 import { BOX_PROVIDERS_SQL, OPEN_TRIAL_SQL } from '../../src/domain/provider-health.js';
 import { OWNER_ACTOR } from '../../src/domain/write.js';
@@ -595,6 +597,28 @@ describe('DKT-530 provider health', () => {
     expect((await next())?.item_id).toBe('RCP-6');
   });
 
+  it('a dispatch of a paused project does not keep the trial from another project', async () => {
+    noLocal();
+    machine('box', 'box', 0);
+    queue(2, 3, 4, 5);
+    await step(...stopped);
+    for (const n of [2, 3, 4]) status(n, 'done');
+    insertProject(s.runtime.db, 'ABC');
+    insertItem(s.runtime.db, { id: 'ABC-1', project: 'ABC', status: 'ready' });
+    sql()
+      .prepare(
+        `UPDATE worker_settings SET started_by='docket',role_agents_json='{"implementer":"codex"}'`,
+      )
+      .run();
+    sql()
+      .prepare(
+        "INSERT INTO decision_records (id,project_key,scope_kind,title,decision_md,authority,author,status,pauses_project,created_at,updated_at) VALUES ('dec_pause','RCP','project','Pause','Wait','owner','owner','active',1,?,?)",
+      )
+      .run(now(), now());
+    await step('after:15', 'pass');
+    expect((await next())?.item_id).toBe('ABC-1');
+  });
+
   it('counts failures per provider across its machines', async () => {
     noLocal();
     machine('box', 'box', 0, { slots: 4 });
@@ -989,6 +1013,83 @@ describe('DKT-530 next free machine', () => {
     }
     expect((await next())?.item_id).toBe('RCP-2');
   });
+});
+
+/** Queued dispatches on full or stopped machines; every project has its own spare machine. */
+function plan(
+  machines: [id: string, project: string | null, slots: number, state?: string][],
+  queued: [item: string, machine: string, capWait?: boolean][],
+  cloud?: DispatchState['cloud'],
+) {
+  const key = (item: string) => item.split('-')[0]!;
+  return planDispatch({
+    now: now(),
+    host_limit: 9,
+    epic_limit: 9,
+    projects: queued.map(([item]) => ({
+      key: key(item),
+      started_by: 'docket',
+      total_workers: null,
+      held: false,
+      paused: false,
+      role_agents: {},
+      memory_threshold_mb: null,
+    })),
+    epics: [],
+    tickets: [],
+    facts: [],
+    cloud,
+    machines: machines.map(([id, project, slots, state = 'ready'], sort) => ({
+      ...{ id, name: id, project, kind: 'box', sort, slots, state, free_memory_mb: null },
+    })),
+    active: queued.map(([item_id, machine_id, cap_wait]) => ({
+      ...{ item_id, dispatch_id: item_id, project: key(item_id), epic: null, parts: [] },
+      ...{ role: 'implementer', state: 'queued', machine_id, cap_wait },
+    })),
+  }).moves.map((move) => [move.item_id, move.machine_id]);
+}
+it('DKT-530 a plan repeats until nothing moves', () => {
+  // A can only follow B, which comes later and leaves for its own project's machine.
+  const machines = [
+    ['own', 'B', 1],
+    ['shared', null, 1],
+    ['last', null, 1],
+  ] as Parameters<typeof plan>[0];
+  expect(
+    plan(machines, [
+      ['A-1', 'last'],
+      ['B-1', 'shared'],
+    ]),
+  ).toEqual([
+    ['A-1', 'shared'],
+    ['B-1', 'own'],
+  ]);
+});
+it('DKT-530 a queued ticket without an hour under the cap takes none from another', () => {
+  // One provider, two prices: $0.25 of $0.50 is spent, and A waits for an hour of $0.50.
+  const prices = { dear: 0.5, cheap: 0.25 };
+  const cloud: DispatchState['cloud'] = {
+    providers: [{ provider: 'fake', cap: 0.5, spent: 0.25, machine_id: 'dear' }],
+    machines: Object.entries(prices).map(([id, price]) => ({ id, provider: 'fake', price })),
+    queued: ['A-1', 'B-1'],
+    denied: ['A-1'],
+    missingPrice: [],
+  };
+  const machines = [
+    ['dear', 'A', 1],
+    ['cheap', 'B', 1],
+    ['gone', 'B', 1, 'not_working'],
+  ] as Parameters<typeof plan>[0];
+  expect(
+    plan(
+      machines,
+      [
+        ['A-1', 'dear', true],
+        ['B-1', 'gone'],
+      ],
+      cloud,
+    ),
+  ).toEqual([['B-1', 'cheap']]);
 });
 
 it('DKT-530 reads provider health through indexes, never through events', () => {

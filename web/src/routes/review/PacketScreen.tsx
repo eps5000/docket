@@ -578,7 +578,7 @@ export function LiveItem({
       <VerdictGroup
         n={n}
         value={draft.kind}
-        canMove={item.kind !== 'release_accept'}
+        canMove={item.kind !== 'release_accept' && !item.must_pass_before_release}
         onChange={(kind) =>
           setDraft({
             kind,
@@ -592,6 +592,12 @@ export function LiveItem({
       />
       {item.kind === 'release_accept' && (
         <div className="src">This review must pass before this release can finish.</div>
+      )}
+      {item.must_pass_before_release && (
+        <div className="src">
+          Must pass before release · {item.must_pass_reason}. This review must pass before this
+          release can finish.
+        </div>
       )}
       {draft.kind === 'approve' && (
         <div className="verdict-more" data-approve-note="">

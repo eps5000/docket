@@ -6,9 +6,10 @@ import type { Config } from '../config.js';
 import type { WriteContext } from './write.js';
 import {
   bindRequestedRun,
-  checkoutOf,
   claimedRunSql,
   endRequestedRun,
+  requestedCheckout,
+  runnerCalled,
   type LiveSession,
 } from './requested-workers.js';
 import { newId } from './ids.js';
@@ -16,7 +17,7 @@ import { sanitizeAgentText } from './chats.js';
 import { projectGit } from './project-git.js';
 import { suggestedBranch } from './git-naming.js';
 import { parkInfo } from './recovery-model.js';
-import { projectPause } from './project-pause.js';
+import { projectPause, projectPauses } from './project-pause.js';
 import { BlockIndex, type RunRow } from './model.js';
 import { readyStates } from './next-work.js';
 import { boxCreated, boxDeleted, cloudCapReason, cloudMoney, reserveBox } from './worker-cost.js';
@@ -27,6 +28,7 @@ import {
   providerFull,
   settleBoxStart,
 } from './provider-health.js';
+import { closedReason, endRequestedChildrenForItem, type ClosedItem } from './run-children.js';
 
 const LEASE_MS = 10 * 60_000;
 /** What the headers of a runner's request say; an older runner can do neither. */
@@ -224,7 +226,11 @@ function claimed(r: ReadContext, id: string, token: string, allowExpired = false
     throw new ToolError('forbidden', 'This runner does not hold the dispatch lease.');
   return row;
 }
-const active = (w: WriteContext, id: string, token: string) => claimed(read(w), id, token);
+function active(w: WriteContext, id: string, token: string): Dispatch {
+  const row = claimed(read(w), id, token);
+  runnerCalled(w, row);
+  return row;
+}
 function laterOrNow(value: string | undefined, now: string): string {
   return value && value <= now ? value : now;
 }
@@ -238,12 +244,9 @@ function workspace(r: ReadContext, row: Dispatch) {
   const git = projectGit(r.db, row.project_key);
   let branchHint = suggestedBranch(row.item_id, item.title);
   const commit =
-    row.requested_by === 'producer' &&
-    checkoutOf(
-      r.db.sqlite.prepare('SELECT workspace FROM runs WHERE id = ?').pluck().get(row.run_id) as
-        string | null,
-    ).head_sha;
-  if (row.restarts > 0) {
+    row.requested_by === 'producer' && row.run_id && requestedCheckout(r.db, row.run_id).head_sha;
+  // A requested worker has a commit to check out, not a branch to go on with.
+  if (row.restarts > 0 && row.requested_by !== 'producer') {
     const prior = r.db.sqlite
       .prepare(
         `SELECT run.workspace, CASE WHEN ${workerLossSql('previous', 'run')} THEN 1 ELSE 0 END AS was_loss
@@ -342,7 +345,8 @@ export const dispatchesService = {
     return { message_id: id, dispatch_id: target.id, state: 'queued' as const };
   },
   wait(r: ReadContext, can?: RunnerCan) {
-    const rows = r.db.sqlite
+    const paused = projectPauses(r.db);
+    const queued = r.db.sqlite
       .prepare(
         `SELECT d.* FROM dispatches d
       JOIN projects p ON p.key = d.project_key AND p.deleted_at IS NULL
@@ -358,6 +362,7 @@ export const dispatchesService = {
       ORDER BY d.created_at, d.id`,
       )
       .all(can?.bindsRuns ? 1 : 0) as Dispatch[];
+    const rows = queued.filter((row) => !paused.has(row.project_key));
     const ready = readyStates(
       r.db,
       new BlockIndex(r.db),
@@ -406,6 +411,7 @@ export const dispatchesService = {
         !['ended', 'lost'].includes(before.state) &&
         before.lease_token_hash === hash(token)
       ) {
+        runnerCalled(w, before);
         if (before.lease_until <= w.now) {
           w.update('dispatches', id, {
             lease_until: new Date(Date.parse(w.now) + LEASE_MS).toISOString(),
@@ -435,6 +441,12 @@ export const dispatchesService = {
       .get(before.project_key) as { started_by: string } | undefined;
     if (starter?.started_by !== 'docket')
       throw new ToolError('conflict', 'Orca starts workers for this project.');
+    const paused = projectPause(w.db, before.project_key);
+    if (paused)
+      throw new ToolError(
+        'conflict',
+        `The owner paused ${before.project_key}: ${paused.reason}. This worker stays queued until the pause ends.`,
+      );
     const openRun =
       before.role === 'implementer' &&
       w.db.sqlite
@@ -517,7 +529,13 @@ export const dispatchesService = {
     );
   },
   requeue(w: WriteContext, id: string, token: string, reason: string) {
-    const before = active(w, id, token);
+    const before = claimed(read(w), id, token);
+    const item = w.db.sqlite
+      .prepare('SELECT id, project_key, status, archived_at FROM items WHERE id = ?')
+      .get(before.item_id) as ClosedItem;
+    const closed = before.requested_by === 'producer' && closedReason(item);
+    // A request whose ticket closed doesn't go on.
+    if (!closed) runnerCalled(w, before);
     const box = machine(read(w), before.machine_id);
     if (
       before.state !== 'starting' ||
@@ -538,9 +556,10 @@ export const dispatchesService = {
       state_observed_at: null,
       ...(box?.kind === 'box' ? { box_name: null, box_state: null, box_observed_at: null } : {}),
     });
-    const after = dispatch(read(w), id);
-    changed(w, before, after, 'Runner returned dispatch to queue');
-    return { dispatch: view(after) };
+    changed(w, before, dispatch(read(w), id), 'Runner returned dispatch to queue');
+    // A request whose ticket closed while it started ends here, like one that waited in the queue.
+    if (closed) endRequestedChildrenForItem(w, item, closed);
+    return { dispatch: view(dispatch(read(w), id)) };
   },
   state(
     w: WriteContext,
@@ -723,7 +742,10 @@ export const dispatchesService = {
       counts_for?: 'ticket';
     },
   ) {
-    const before = active(w, id, token);
+    // An end isn't a sign that the worker goes on.
+    const before = claimed(read(w), id, token);
+    // The first end that its runner reported stays.
+    const outcome = before.end_outcome ?? input.outcome;
     const endedAt = laterOrNow(input.observed_at, w.now);
     const run = before.claimed_run_id
       ? (w.db.sqlite.prepare('SELECT state FROM runs WHERE id = ?').get(before.claimed_run_id) as
@@ -755,7 +777,7 @@ export const dispatchesService = {
     if (session)
       w.update('worker_sessions', session.id, {
         ended_at: endedAt,
-        end_reason: input.outcome,
+        end_reason: outcome,
         usage_json: usage,
       });
     else if (usage)
@@ -768,10 +790,10 @@ export const dispatchesService = {
         mcp_session_id: null,
         started_at: before.created_at,
         ended_at: endedAt,
-        end_reason: input.outcome,
+        end_reason: outcome,
         usage_json: usage,
       });
-    const endReason = w.maskAgentText(input.reason);
+    const endReason = (before.end_outcome && before.end_reason) || w.maskAgentText(input.reason);
     w.update('dispatches', id, {
       state: needsGrace ? 'ending' : 'ended',
       end_reason: endReason,
@@ -779,10 +801,10 @@ export const dispatchesService = {
       ...settleBoxStart(
         w,
         before,
-        input.outcome === 'failed' && input.counts_for !== 'ticket' ? 'failed' : 'other',
+        outcome === 'failed' && input.counts_for !== 'ticket' ? 'failed' : 'other',
         endReason,
       ),
-      end_outcome: input.outcome,
+      end_outcome: outcome,
       ended_at: needsGrace ? null : endedAt,
       cost_usd:
         before.cost_usd == null && agentCost == null
@@ -849,6 +871,7 @@ export const dispatchesService = {
           const before = claimed(read(w), observation.dispatch_id, observation.lease_token, true);
           if (before.runner_id !== input.runner_id)
             throw new ToolError('forbidden', 'This runner does not hold the dispatch.');
+          runnerCalled(w, before);
           // /end is terminal evidence. A late host heartbeat cannot revive its
           // process observation, restart loss grace, or renew its claim.
           if (before.end_outcome !== null)
@@ -1080,6 +1103,7 @@ export const dispatchesService = {
       throw new ToolError('forbidden', 'This runner does not hold the box report lease.');
     if (input.box_name !== boxName(id) || (before.box_name && before.box_name !== input.box_name))
       throw new ToolError('forbidden', 'Only the dispatch-owned box can be reported.');
+    runnerCalled(w, before);
     const selected = machine(read(w), before.machine_id);
     if (
       !selected ||

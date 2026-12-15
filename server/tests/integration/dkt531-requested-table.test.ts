@@ -10,7 +10,7 @@ import { pathToFileURL } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { runDispatcherPass } from '../../src/domain/dispatcher.js';
 import { mcpClientScript } from '../../src/domain/mcp-client-script.js';
-import { waitCheckOnce } from '../../src/jobs/sweeper.js';
+import { restartSweep, sweepOnce, waitCheckOnce } from '../../src/jobs/sweeper.js';
 import { expectOk, startHarness, type ContractHarness } from '../contract/harness.js';
 import { insertItem, insertProject, tempDir } from '../helpers.js';
 
@@ -300,6 +300,8 @@ async function world(role: (typeof ROLES)[number]) {
         told: one("SELECT count(*) FROM chat_wakes WHERE event_type='run.ended'"),
         leadUntouched: leadRow() === leadBefore,
         leadCalls: toolCalls.filter((name) => ['claim_lead', 'release_lead'].includes(name)),
+        // DKT-686: the request that followed a loss, with its own worker.
+        again: one('SELECT count(*) FROM dispatches WHERE restarts > 0'),
         agentsAlive: agents.filter((agent) => agent.alive()).length,
       };
     },
@@ -410,16 +412,16 @@ const EVENTS = [
   'repeated',
   'answer lost',
 ] as const;
-const DONE = { dispatch: 'ended', run: 'finished', ended: 1, told: 1, agentsAlive: 0 };
+const DONE = { dispatch: 'ended', run: 'finished', ended: 1, told: 1, again: 0, agentsAlive: 0 };
 /** It never opened a session: over at once. */
-const ENDED = { dispatch: 'ended', run: 'interrupted', ended: 1, told: 1, agentsAlive: 0 };
-/** It had a session: over after the two-minute grace. */
-const LOST = { ...ENDED, dispatch: 'lost' };
+const ENDED = { ...DONE, run: 'interrupted' };
+/** It had a session: lost after the two-minute grace, and asked for again (DKT-686). */
+const LOST = { ...ENDED, dispatch: 'lost', told: 0, again: 1, agentsAlive: 1 };
 /** The producer's own run ended, so there is nobody left to wake. */
 const ORPHANED = { ...ENDED, told: 0 };
-const WORKS = { dispatch: 'working', run: 'open', ended: 0, told: 0, agentsAlive: 1 };
-const PARKED = { dispatch: 'parked', run: 'parked', ended: 0, told: 0, agentsAlive: 0 };
-const WAITS = { dispatch: 'queued', run: 'open', ended: 0, told: 0, agentsAlive: 0 };
+const WORKS = { dispatch: 'working', run: 'open', ended: 0, told: 0, again: 0, agentsAlive: 1 };
+const PARKED = { dispatch: 'parked', run: 'parked', ended: 0, told: 0, again: 0, agentsAlive: 0 };
+const WAITS = { dispatch: 'queued', run: 'open', ended: 0, told: 0, again: 0, agentsAlive: 0 };
 type Expected = typeof DONE | null;
 
 /** One row per step; `null` where that can't happen. The role changes nothing. */
@@ -482,4 +484,23 @@ describe.each(ROLES)('a requested %s', (role) => {
     await w.settle();
     expect(w.outcome()).toEqual({ ...expected, leadUntouched: true, leadCalls: [] });
   });
+});
+
+it('stays open after a Docket restart through a long step, while its runner renews it', async () => {
+  const w = await world('verifier');
+  await STEPS.working(w);
+  restartSweep(w.server.runtime);
+  // Twenty minutes in which the agent itself doesn't call Docket; the restart's limit is fifteen.
+  for (let i = 0; i < 40; i++) {
+    w.server.clock.advance(30_000);
+    await w.loop().heartbeat();
+    sweepOnce(w.server.runtime);
+    runDispatcherPass(w.server.runtime.write, w.server.runtime.config);
+  }
+  expect(w.outcome()).toMatchObject(WORKS);
+  // Without a runner that renews it, the same time ends it.
+  restartSweep(w.server.runtime);
+  w.server.clock.advance(20 * 60_000);
+  sweepOnce(w.server.runtime);
+  expect(w.outcome()).toMatchObject({ run: 'interrupted', again: 0 });
 });

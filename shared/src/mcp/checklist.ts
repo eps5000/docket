@@ -145,7 +145,18 @@ export const updateCheckOutput = mutationOutput({ check: checkSchema });
 
 export const declareHumanReviewInput = mutationInput({
   id: itemId,
-  items: z.array(text(TEXT_LIMITS.step)).min(1).max(LIMITS.human_review_declare_max),
+  items: z
+    .array(
+      z.union([
+        text(TEXT_LIMITS.step),
+        z.strictObject({
+          text: text(TEXT_LIMITS.step),
+          must_pass_reason: text(TEXT_LIMITS.step),
+        }),
+      ]),
+    )
+    .min(1)
+    .max(LIMITS.human_review_declare_max),
 });
 export const declareHumanReviewOutput = mutationOutput({
   human_review: z.array(humanReviewItemSchema),

@@ -161,7 +161,8 @@ export function decisionsOf(db: Db, packetId: string): DecisionRow[] {
 function packetItems(db: Db, packetId: string) {
   return db.sqlite
     .prepare(
-      `SELECT pi.hr_item_id, pi.text_snapshot, h.state, h.kind FROM packet_items pi
+      `SELECT pi.hr_item_id, pi.text_snapshot, h.state, h.kind,
+        h.must_pass_before_release, h.must_pass_reason FROM packet_items pi
        JOIN hr_items h ON h.id = pi.hr_item_id
        WHERE pi.packet_id = ? ORDER BY h.position, pi.id`,
     )
@@ -170,6 +171,8 @@ function packetItems(db: Db, packetId: string) {
     text_snapshot: string;
     state: 'declared' | 'ready' | 'approved' | 'deferred';
     kind: 'release_accept' | null;
+    must_pass_before_release: number;
+    must_pass_reason: string | null;
   }[];
 }
 
@@ -979,6 +982,12 @@ export function createPacketsService(deps: ServiceDeps): PacketsService {
               text: pi.text_snapshot,
               state: pi.state,
               ...(pi.kind ? { kind: pi.kind } : {}),
+              ...(pi.must_pass_before_release
+                ? {
+                    must_pass_before_release: true,
+                    must_pass_reason: pi.must_pass_reason,
+                  }
+                : {}),
               decision: d ? verdictView(db, d, buildFindingIds) : null,
             };
           }),

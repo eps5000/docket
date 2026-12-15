@@ -256,6 +256,23 @@ export function createDispatchLoop(options) {
         entry.deliveryTask = null;
       });
   }
+  /**
+   * A parked worker has no agent whose next delivery would acknowledge what it was already told.
+   * In the background: a hanging answer must not hold the shared heartbeat.
+   */
+  function scheduleAcknowledgment(entry) {
+    // Docket takes at most 50 in one call; the next heartbeat sends the rest.
+    const ids = (entry.messageReceipts || []).slice(0, 50);
+    if (!ids.length || entry.agent || entry.acknowledging) return;
+    entry.acknowledging = acknowledgeMessages(
+      entry,
+      ids.map((id) => ({ id })),
+    )
+      .catch(() => log('worker message acknowledgment pending'))
+      .finally(() => {
+        entry.acknowledging = null;
+      });
+  }
   const path = (id, operation) => `/agent/dispatches/${encodeURIComponent(id)}/${operation}`;
   const key = () => randomUUID();
   async function reportState(entry, state, reason) {
@@ -618,7 +635,9 @@ export function createDispatchLoop(options) {
     const binding = requested(entry) && !entry.bound;
     const cancelStoppedStart = async () => {
       if (entry.stopRequested) {
-        await end(entry, claimed(entry) ? 'failed' : 'ended', 'Stopped by owner during start');
+        // Docket starts a requested worker again after a failure, so its stop isn't one.
+        const failed = claimed(entry) && !requested(entry);
+        await end(entry, failed ? 'failed' : 'ended', 'Stopped by owner during start');
         return true;
       }
       if (closed) {
@@ -914,6 +933,7 @@ export function createDispatchLoop(options) {
     await replay();
     for (const entry of active.values()) {
       if (entry.pendingEnd) continue;
+      scheduleAcknowledgment(entry);
       if (entry.pendingParkReport && !entry.starting)
         await reportParked(entry, entry.pendingParkReport.reason).catch(() =>
           log('worker parked state pending'),

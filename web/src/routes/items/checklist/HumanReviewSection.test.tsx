@@ -8,6 +8,40 @@ import type { HumanReviewItem, ItemDetailResponse } from '@docket/shared';
 import { createAppQueryClient, apiClient } from '../../../app/queryClient';
 import { HumanReviewSection } from './HumanReviewSection';
 
+function declaredHr(over: Partial<HumanReviewItem> = {}): HumanReviewItem {
+  return {
+    id: 'hr_mark',
+    text: 'Try the full release journey.',
+    state: 'declared',
+    added_by: 'owner',
+    added_by_client: null,
+    locked: false,
+    version: 1,
+    last_decision: null,
+    follow_up_item_id: null,
+    ...over,
+  };
+}
+
+function renderReview(hr: HumanReviewItem) {
+  const data = {
+    item: {
+      id: 'RCP-1',
+      project: 'RCP',
+      status: 'planning',
+      checklist: { human_review: [hr] },
+    },
+    open_packet: null,
+  } as unknown as ItemDetailResponse;
+  return render(
+    <QueryClientProvider client={createAppQueryClient()}>
+      <MemoryRouter>
+        <HumanReviewSection kind="ticket" data={data} />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+}
+
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
@@ -62,6 +96,53 @@ describe('old review follow-ups', () => {
             destination: { create_ticket: true },
           },
         },
+      }),
+    );
+  });
+});
+
+describe('Must pass before release in the review section', () => {
+  it('asks the owner for a reason before marking a declared item', async () => {
+    const update = vi
+      .spyOn(apiClient, 'humanReview.update')
+      .mockResolvedValue({ mutation_id: 'mut_mark' } as never);
+    renderReview(declaredHr());
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Mark Must pass before release' }));
+    expect(screen.getByRole('button', { name: 'Save Must pass mark' })).toHaveProperty(
+      'disabled',
+      true,
+    );
+    await user.type(
+      screen.getByLabelText('Why must this pass before release?'),
+      'Owner safety check',
+    );
+    await user.click(screen.getByRole('button', { name: 'Save Must pass mark' }));
+    await waitFor(() =>
+      expect(update).toHaveBeenCalledWith({
+        params: { id: 'RCP-1', hrId: 'hr_mark' },
+        body: {
+          expected_version: 1,
+          must_pass_before_release: true,
+          must_pass_reason: 'Owner safety check',
+        },
+      }),
+    );
+  });
+
+  it('shows the reason and lets the owner remove the mark', async () => {
+    const update = vi
+      .spyOn(apiClient, 'humanReview.update')
+      .mockResolvedValue({ mutation_id: 'mut_unmark' } as never);
+    renderReview(
+      declaredHr({ must_pass_before_release: true, must_pass_reason: 'Owner safety check' }),
+    );
+    expect(screen.getByText(/Must pass before release · Owner safety check/)).toBeTruthy();
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Remove Must pass mark' }));
+    await waitFor(() =>
+      expect(update).toHaveBeenCalledWith({
+        params: { id: 'RCP-1', hrId: 'hr_mark' },
+        body: { expected_version: 1, must_pass_before_release: false },
       }),
     );
   });
