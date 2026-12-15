@@ -160,7 +160,7 @@ test('epic and Advisor mentions group, filter, and send references in both theme
       body: body.body,
       turn_id: 'ct_mention',
       ref_json: JSON.stringify(body.mentions),
-      created_at: new Date().toISOString(),
+      created_at: '2026-12-15T10:05:00Z',
     };
     messages = [message, ...messages];
     return route.fulfill({
