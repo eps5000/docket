@@ -79,7 +79,7 @@ export function createDocket({
       throw new DocketError('bad_response', response.status);
     }
   }
-  async function attachment(turnId, attachmentId) {
+  async function attachment(turnId, attachmentId, maxBytes = 10 * 1024 * 1024) {
     const key =
       hostCapability || (capabilityFile && (await readFile(capabilityFile, 'utf8')).trim());
     if (!key) throw new DocketError('host_capability_absent');
@@ -98,7 +98,27 @@ export function createDocket({
         response.status === 403 ? 'lease_lost' : 'attachment_unavailable',
         response.status,
       );
-    return Buffer.from(await response.arrayBuffer());
+    if (Number(response.headers.get('content-length')) > maxBytes)
+      throw new DocketError('attachment_too_large');
+    const reader = response.body?.getReader();
+    if (!reader) throw new DocketError('attachment_unavailable');
+    const chunks = [];
+    let size = 0;
+    try {
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        size += value.byteLength;
+        if (size > maxBytes) throw new DocketError('attachment_too_large');
+        chunks.push(value);
+      }
+    } catch (error) {
+      await reader.cancel().catch(() => {});
+      throw error;
+    } finally {
+      reader.releaseLock();
+    }
+    return Buffer.concat(chunks, size);
   }
   const turnPath = (id, operation) => `/agent/chats/turns/${encodeURIComponent(id)}/${operation}`;
   const held = (id) => {

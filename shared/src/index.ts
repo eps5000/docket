@@ -9,6 +9,7 @@ export const APP_NAME = 'Docket';
 export * from './enums.js';
 export * from './errors.js';
 export * from './secrets.js';
+export * from './chat-files.js';
 export * from './mcp/index.js';
 export * from './mcp-copy.js';
 export * from './compact.js';

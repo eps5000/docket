@@ -1,14 +1,20 @@
 /** DKT-760: private chat file storage. Paths are relative to the backed-up docs volume. */
 import { mkdirSync, readFileSync, renameSync, rmSync } from 'node:fs';
 import { dirname, isAbsolute, relative, resolve } from 'node:path';
-import { ToolError } from '@docket/shared';
+import {
+  CHAT_FILE_MAX_BYTES,
+  CHAT_FILE_MAX_COUNT,
+  chatFileSize,
+  isSensitiveChatFileName,
+  ToolError,
+} from '@docket/shared';
 import type { ReadContext, ServiceDeps, StagedFile } from './contracts.js';
 import type { WriteContext } from './write.js';
 import { newId } from './ids.js';
 import { chatsService } from './chats.js';
 
-const LIMIT = 10 * 1024 * 1024;
-const MAX = 10;
+const LIMIT = CHAT_FILE_MAX_BYTES;
+const MAX = CHAT_FILE_MAX_COUNT;
 const image = new Map([
   ['png', 'image/png'],
   ['jpg', 'image/jpeg'],
@@ -34,12 +40,6 @@ type Row = ChatAttachment & {
   created_at: string;
 };
 const message = (name: string, why: string) => `${name} was not added. ${why}`;
-const size = (bytes: number) =>
-  bytes < 1024
-    ? `${bytes} bytes`
-    : bytes < 1048576
-      ? `${Math.round(bytes / 1024)} KB`
-      : `${(bytes / 1048576).toFixed(bytes < LIMIT ? 1 : 0)} MB`;
 const publicRow = ({ id, name, mime, size, kind }: Row): ChatAttachment => ({
   id,
   name,
@@ -64,7 +64,7 @@ function classify(staged: StagedFile): {
       'validation',
       message(name || 'The file', 'Use a file name of at most 120 characters.'),
     );
-  if (/^\.env|\.(?:pem|key|pfx|p12)$/i.test(name))
+  if (isSensitiveChatFileName(name))
     throw new ToolError(
       'validation',
       `${name} was not added because it can hold passwords or keys.`,
@@ -82,7 +82,7 @@ function classify(staged: StagedFile): {
   if (staged.size > LIMIT)
     throw new ToolError(
       'validation',
-      message(name, `It is ${size(staged.size)} and the limit is 10 MB.`),
+      message(name, `It is ${chatFileSize(staged.size)} and the limit is 10 MB.`),
     );
   const bytes = readFileSync(staged.path);
   if (kind === 'pdf' && !bytes.subarray(0, 5).equals(Buffer.from('%PDF-')))
@@ -136,13 +136,8 @@ export function createChatAttachmentsService(deps: ServiceDeps) {
     upload(w: WriteContext, chatId: string, staged: StagedFile): ChatAttachment {
       const chat = assertChat(w, chatId);
       const info = classify(staged);
-      const pending = w.db.sqlite
-        .prepare(
-          'SELECT count(*) AS n FROM chat_attachments WHERE chat_id = ? AND message_id IS NULL',
-        )
-        .get(chatId) as { n: number };
-      if (pending.n >= MAX)
-        throw new ToolError('validation', message(info.name, `A message can hold ${MAX} files.`));
+      // A pending upload is only a candidate for the next message. A removed
+      // chip or failed send must not consume a later message's ten-file budget.
       const id = newId('ca');
       const path = `${chat.project_key}/chat-attachments/${id}`;
       const full = fullPath(path);

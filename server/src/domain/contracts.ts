@@ -1265,7 +1265,11 @@ export interface DocumentsService {
   /** `put_document` (≤ 25 MB inline). */
   put(w: WriteContext, input: In<'put_document'>): Out<'put_document'>;
   /** `/agent-upload`, step 1: stream the bytes to disk (≤ 500 MB), before any transaction. */
-  stage(r: ReadContext, file: UploadFile): Promise<StagedFile>;
+  stage(
+    r: ReadContext,
+    file: UploadFile,
+    limit?: { maxBytes: number; tooLargeMessage?: (name: string, size: number) => string },
+  ): Promise<StagedFile>;
   /** `/agent-upload`, step 2: record the version for staged bytes. */
   commitUpload(
     w: WriteContext,

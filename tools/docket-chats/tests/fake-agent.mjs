@@ -44,7 +44,7 @@ app.onRequest(methods.agent.initialize, async () => {
       },
       ...(process.env.FAKE_ACP_NO_RESUME === '1' ? {} : { sessionCapabilities: { resume: {} } }),
     },
-    agentInfo: { name: 'fake-agent', version: 'test-1' },
+    agentInfo: { name: process.env.FAKE_ACP_AGENT_INFO_NAME || 'fake-agent', version: 'test-1' },
     authMethods: [],
   };
 });
