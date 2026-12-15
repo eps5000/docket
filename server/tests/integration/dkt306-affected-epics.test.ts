@@ -467,3 +467,108 @@ describe('the owner API refuses what it may not store, and writes nothing', () =
     );
   });
 });
+
+describe('the answer to a rule supersedes the decision it replaces', () => {
+  beforeEach(() => start());
+
+  /** The owner's Undo, as the browser sends it. */
+  async function undoButton() {
+    const request = (path: string, init: RequestInit) =>
+      Promise.resolve(d.server.app.request(`${ORIGIN}${path}`, { method: 'POST', ...init }));
+    const cookies = parseSetCookies(
+      await request('/api/session/unlock', {
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ key: d.server.runtime.secrets.ownerKey() }),
+      }),
+    );
+    const csrf = cookies.docket_csrf!.value;
+    const headers = {
+      cookie: `docket_owner=${cookies.docket_owner!.value}; docket_csrf=${csrf}`,
+      'x-docket-csrf': csrf,
+      'content-type': 'application/json',
+    };
+    return (mutation: string) =>
+      request(`/api/mutations/${mutation}/undo`, { headers, body: '{}' });
+  }
+
+  it('in the same write, when the decision is still active at save time; the old one stays readable', () => {
+    const old = publishOld();
+    const id = askRule('project', { rule: { text: RULE, replaces: old } });
+    const { mutation_id } = save(id, { option: 'Per serving' });
+    const made = row(id).decision_id!;
+    expect(decision(made)).toMatchObject({ status: 'active', supersedes_id: old });
+    expect(decision(old)).toMatchObject({ status: 'superseded' });
+    // The owner's list still has it, superseded by the answer's decision.
+    const listed = d.services.decisions.list(d.read(OWNER_ACTOR), {
+      project: 'RCP',
+      include_inactive: true,
+    } as Parameters<Services['decisions']['list']>[1]) as unknown as {
+      decisions: { id: string; status: string; superseded_by_id: string | null }[];
+    };
+    const read = listed.decisions.find((x) => x.id === old);
+    expect(read).toMatchObject({ status: 'superseded', superseded_by_id: made });
+    // One write: the supersede is in the answer's own change.
+    const events = d.rows<{ type: string; mutation_id: string }>(
+      "SELECT type, mutation_id FROM events WHERE type IN ('question.answered', 'decision.superseded', 'decision.published') ORDER BY seq DESC LIMIT 3",
+    );
+    expect(new Set(events.map((e) => e.mutation_id))).toEqual(new Set([mutation_id]));
+    expect(events.map((e) => e.type).sort()).toEqual([
+      'decision.published',
+      'decision.superseded',
+      'question.answered',
+    ]);
+  });
+
+  it('also a decision of another project, for a rule for every project', () => {
+    const other = (
+      owner((w, s) =>
+        s.decisions.publish(w, {
+          project: 'DOC',
+          scope: { kind: 'project' },
+          title: 'Docs show amounts per 100 g',
+          decision: 'The docs show amounts per 100 g.',
+        }),
+      ).result as { id: string }
+    ).id;
+    const id = askRule('all', { rule: { text: RULE, replaces: other } });
+    save(id, { option: 'Per serving' });
+    expect(decision(row(id).decision_id!)).toMatchObject({ all_projects: 1, supersedes_id: other });
+    expect(decision(other)).toMatchObject({ status: 'superseded' });
+  });
+
+  it('not with Only this epic, which makes no rule', () => {
+    const old = publishOld();
+    const id = askRule('project', { rule: { text: RULE, replaces: old } });
+    save(id, { option: 'Per serving', reach: 'epic' });
+    expect(decision(row(id).decision_id!)).toMatchObject({ supersedes_id: null });
+    expect(decision(old)).toMatchObject({ status: 'active' });
+  });
+
+  it('not a rule question it names, which DKT-666 replaces', () => {
+    const first = ask('Which amount do recipes show?', { reach: 'project', rule: { text: RULE } });
+    const next = ask('Which amount do drinks show?', {
+      reach: 'project',
+      rule: { text: 'Drinks show amounts per glass.', replaces: first },
+    });
+    const before = d.rows('SELECT * FROM decision_records ORDER BY id');
+    save(next, { option: 'Per serving' });
+    expect(decision(row(next).decision_id!)).toMatchObject({ supersedes_id: null });
+    const after = d.rows<{ id: string }>('SELECT * FROM decision_records ORDER BY id');
+    expect(after.filter((r) => r.id !== row(next).decision_id)).toEqual(before);
+  });
+
+  it('Undo of the answer takes the supersede back with its decision', async () => {
+    const undo = await undoButton();
+    const old = publishOld();
+    const id = askRule('project', { rule: { text: RULE, replaces: old } });
+    const { mutation_id } = save(id, { option: 'Per serving' });
+    const made = row(id).decision_id!;
+    expect(decision(old).status).toBe('superseded');
+    expect((await undo(mutation_id!)).status).toBe(200);
+    expect(decision(old)).toMatchObject({ status: 'active' });
+    expect(row(id)).toMatchObject({ answered_at: null, decision_id: null });
+    expect(
+      d.rows('SELECT id FROM decision_records WHERE id = ? AND status = ?', made, 'active'),
+    ).toEqual([]);
+  });
+});
