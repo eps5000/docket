@@ -153,6 +153,7 @@ import {
   eventRow,
   isRunOpen,
   ms,
+  projectCoordinators,
   requireItem,
   summarize,
   windowsOf,
@@ -203,6 +204,7 @@ const checkInsOf = (scan: ReturnType<typeof checkInScan>) => ({
   calmRuns: scan.calm,
 });
 import { producerPresence } from './epic-producer.js';
+import type { StuckTicket } from './stuck-tickets.js';
 import type { Config } from '../config.js';
 
 type Scope = 'all' | string;
@@ -740,6 +742,8 @@ interface ProblemsInput {
   backupTrouble: BackupTrouble | null;
   /** The recovery thresholds (BUILD_SPEC §5.16), and DKT-136's producer grace. */
   config: RecoveryConfig & Pick<Config, 'producerGraceMs'>;
+  /** DKT-711: the Ready tickets the planner won't start again. */
+  stuck: ReadonlyMap<string, StuckTicket>;
   /** Agent files changed outside Docket (decision 30), already scoped. */
   drift: Problem[];
   /** DKT-136: lead runs whose declared check-in passed (scoped and routed), and runs quiet as declared. */
@@ -1220,6 +1224,7 @@ function problemsOf({
   drift,
   checkIns,
   calmRuns,
+  stuck,
   wakeOnly = false,
 }: ProblemsInput): Problem[] {
   const { index, items, now } = s;
@@ -1415,6 +1420,31 @@ function problemsOf({
         error: r.error ? sentence(r.error) : null,
         route,
       }),
+    });
+  }
+
+  // DKT-711: a Ready ticket that Docket won't start again, routed like a failed run.
+  for (const [id, stop] of stuck) {
+    const item = items.get(id);
+    if (!item) continue;
+    const route = checkInRoute({
+      item: id,
+      producer: item.epic_id ? producerPresence(s.db, item.epic_id, now) : null,
+      coordinator: projectCoordinators(s.db, item.project_key)[0] ?? null,
+      since: stop.since,
+      now,
+      graceMs: config.producerGraceMs,
+    });
+    push({
+      ...base,
+      kind: 'start_stopped',
+      id: `start_stopped:${id}`,
+      item_id: id,
+      title: item.title,
+      reason: `Docket won't start ${id} again: ${stop.what.toLowerCase()} · next: ${route.name ?? 'you'}`,
+      reached_you: route.reached,
+      observed_at: stop.since,
+      explanation: explain.start_stopped({ item: id, what: stop.what, route }),
     });
   }
 
@@ -1879,6 +1909,8 @@ SELECT i.* FROM candidates c JOIN items i ON i.id = c.item_id
 export function createViewsService(
   deps: ServiceDeps,
   liveSessions: () => LiveQuestionSession[] = () => [],
+  /** DKT-711: given by services.ts, which may load the dispatcher (views.ts can't: a cycle). */
+  stuck: (db: Db, now: string) => ReadonlyMap<string, StuckTicket> = () => new Map(),
 ): ViewsService {
   const windows = () => windowsOf(deps.config);
   // Needs you is read repeatedly between writes. A lease can expire without
@@ -2107,6 +2139,7 @@ export function createViewsService(
       config: deps.config,
       drift: wakeOnly ? [] : driftProblems(r.db, s.inScope, scope === 'all'),
       ...checkInsOf(checkInScan(r.db, r.now, deps.config, new Set(s.items.keys()))),
+      stuck: stuck(r.db, r.now),
       wakeOnly,
     });
     const stalledOnsets = new Map<string, string>();

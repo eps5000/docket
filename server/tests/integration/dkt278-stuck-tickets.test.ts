@@ -49,6 +49,15 @@ function project(setup: Setup) {
     )
     .run();
   insertItem(s.runtime.db, { id: 'RCP-2', status: 'ready', title: 'Print a shopping list' });
+  // Shaped as a Ready ticket is, so the owner can move it back to Ready.
+  as(OWNER_ACTOR, (w) => {
+    s.runtime.services.items.update(w, {
+      id: 'RCP-2',
+      outcome_md: 'The list prints.',
+      acceptance: ['One line per item'],
+    } as never);
+    s.runtime.services.sharedChanges.declare(w, { id: 'RCP-2', none: true } as never);
+  });
   if (setup === 'no epic') return;
   insertItem(s.runtime.db, { id: 'RCP-1', status: 'progress', title: 'Shopping' });
   sql().prepare("UPDATE items SET type = 'Epic' WHERE id = 'RCP-1'").run();
@@ -252,6 +261,125 @@ describe('DKT-711 a Ready ticket that Docket won’t start any more', () => {
       found = await problems();
       expect([...found.owner, ...found.agents].filter((p) => p.kind === 'start_stopped')).toEqual(
         [],
+      );
+    },
+  );
+});
+
+const MACHINES = {
+  'This PC': { kind: 'local', config: {}, path: 'C:/work/rcp-2' },
+  'an SSH machine': { kind: 'ssh', config: { target: 'me@home' }, path: '/home/me/work/rcp-2' },
+  'a box': {
+    kind: 'box',
+    config: {
+      provider: 'fake',
+      create: ['fake'],
+      reach: ['fake'],
+      list: ['fake'],
+      delete: ['fake'],
+    },
+    path: '/workspaces/rcp-2',
+  },
+} as const;
+
+describe('DKT-711 unsaved work of an ended or lost worker', () => {
+  it.each(
+    (Object.keys(MACHINES) as (keyof typeof MACHINES)[]).flatMap((machine) =>
+      (['ended', 'lost'] as const).map((how) => [machine, how] as const),
+    ),
+  )(
+    'on %s, a worker that %s with unpushed commits and changed files is still a Problem after the week ends',
+    async (machine, how) => {
+      project('no epic');
+      const m = MACHINES[machine];
+      sql().prepare("DELETE FROM worker_machines WHERE id = 'wm_local'").run();
+      sql()
+        .prepare(
+          "INSERT INTO worker_machines (id,name,kind,config_json,state,slots,sort) VALUES ('wm_here',?,?,?,'ready',2,0)",
+        )
+        .run(machine, m.kind, JSON.stringify(m.config));
+      sql()
+        .prepare(
+          "INSERT INTO dispatches (id,project_key,item_id,role,machine_id,agent,state,reason,requested_by,created_at) VALUES ('dp_here','RCP','RCP-2','implementer','wm_here','codex','queued','Ready','docket',?)",
+        )
+        .run(now());
+      const { lease_token: token } = system((w) =>
+        dispatchesService.claim(w, 'dp_here', 'runner', 'claim-here', KEY, {
+          bindsRuns: true,
+          runsBoxes: true,
+        }),
+      ) as { lease_token: string };
+      const agent = worker();
+      const { run_id } = as(agent, (w) =>
+        s.runtime.services.runs.claim(w, {
+          id: 'RCP-2',
+          agent_label: 'rcp-2-implementer',
+          workspace: { path: m.path, branch: BRANCH, base_ref: 'origin/main' },
+        } as never),
+      ) as { run_id: string };
+      system((w) =>
+        dispatchesService.session(w, 'dp_here', token, {
+          agent: 'codex',
+          acp_session_id: 'acp',
+          run_id,
+        }),
+      );
+      as({ ...agent, run_id }, (w) =>
+        s.runtime.services.evidence.reportCommit(w, {
+          id: 'RCP-2',
+          sha: 'a'.repeat(40),
+          pushed: false,
+        } as never),
+      );
+      s.runtime.services.runs.heartbeat(
+        { db: s.runtime.db, actor: { ...agent, run_id }, now: now() } as never,
+        { run_id, workspace: { dirty: true } } as never,
+      );
+      if (how === 'ended') {
+        as({ ...agent, run_id }, (w) =>
+          s.runtime.services.runs.finish(w, {
+            run_id,
+            result: 'failed',
+            summary: 'Gave up',
+          } as never),
+        );
+        system((w) =>
+          dispatchesService.end(w, 'dp_here', token, {
+            outcome: 'failed',
+            reason: 'Run failed',
+            observed_at: now(),
+          }),
+        );
+      } else {
+        s.clock.advance(1_000);
+        system((w) =>
+          dispatchesService.heartbeat(w, {
+            runner_id: 'runner',
+            machines: [],
+            workers: [
+              {
+                dispatch_id: 'dp_here',
+                lease_token: token,
+                process_state: 'exited',
+                turn_state: 'idle',
+              },
+            ],
+          }),
+        );
+        s.clock.advance(2 * MINUTE + 1_000);
+      }
+      pass();
+      // The week ends (Monday 00:00 UTC), and with it this week's history on Agents > Workers.
+      s.clock.advance(Date.parse('2026-11-16T01:00:00.000Z') - s.clock.now().getTime());
+      pass();
+      const found = await problems();
+      expect([...found.owner, ...found.agents].map((p) => p.id)).toContain(
+        `unpushed_work:${run_id}`,
+      );
+      s.clock.advance(7 * 24 * 60 * MINUTE);
+      const later = await problems();
+      expect([...later.owner, ...later.agents].map((p) => p.id)).toContain(
+        `unpushed_work:${run_id}`,
       );
     },
   );

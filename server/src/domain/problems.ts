@@ -229,6 +229,20 @@ export const explain = {
     };
   },
 
+  /** DKT-711: the planner's own wait, in the Workers page's words ("Three starts failed"). */
+  start_stopped(f: {
+    item: string;
+    what: string;
+    route: { who: 'agent' | 'owner'; who_text: string };
+  }): ProblemExplanation {
+    return {
+      what: `Docket won't start ${f.item} again by itself: ${f.what.toLowerCase()}. It stays Ready, and nobody works on it.`,
+      fix: `Fix the cause, then claim ${f.item}, start a takeover on its branch, or move it to Planning and back to Ready so Docket tries again.`,
+      who: f.route.who,
+      who_text: f.route.who_text,
+    };
+  },
+
   cycle(f: { path: string; members: string[]; imported: boolean }): ProblemExplanation {
     return {
       what: `${listText(f.members)} wait on each other in a loop${f.imported ? ' (from the import)' : ''}: ${f.path}. None of them can start.`,

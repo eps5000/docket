@@ -1,0 +1,5 @@
+{
+  "version": 1,
+  "compatible_reason": "DKT-711 adds one problem kind, start_stopped, for a Ready ticket that Docket won't start again by itself. Requests and existing fields keep their meaning; an older tab shows the row with its server-written words.",
+  "sources": ["api/read.ts"]
+}

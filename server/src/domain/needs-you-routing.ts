@@ -114,16 +114,22 @@ export const PROBLEM_RESOLVERS = {
     'producer',
     'Ask again with what was agreed, or withdraw the request with a reason.',
   ],
+  start_stopped: [
+    'producer',
+    'Fix the cause, then claim the ticket, or move it to Planning and back to Ready.',
+  ],
 } as const satisfies Record<
   Problem['kind'],
   readonly ['producer' | 'coordinator' | 'docket', string]
 >;
 
-/** A read-derived problem that can make a hosted producer chat wake. */
+/** A read-derived problem that can make a hosted producer chat wake. Evented kinds wake by their event. */
 export const producerWakeProblem = (problem: Problem): boolean =>
   !!problem.item_id &&
   problem.kind !== 'check_in_overdue' &&
   problem.kind !== 'missed_pickup' &&
+  // DKT-711: the planner's run.wait_flagged already woke the producer.
+  problem.kind !== 'start_stopped' &&
   PROBLEM_RESOLVERS[problem.kind][0] === 'producer';
 
 const target = (itemId: string | null, problemId?: string) =>
@@ -168,6 +174,7 @@ export const HANDLING_LIMIT_MS: Record<Problem['kind'], number> = {
   check_in_overdue: 2 * HOUR,
   missed_pickup: 2 * HOUR,
   discussion_quiet: 24 * HOUR,
+  start_stopped: 4 * HOUR,
 };
 
 function overdue(since: string | null | undefined, now: string, limit: number): boolean {

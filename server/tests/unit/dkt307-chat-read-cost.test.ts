@@ -158,6 +158,8 @@ describe('DKT-543 chat output read cost', () => {
         'promote_failed',
         // Declared by DKT-646; nothing raises it before DKT-608.
         'discussion_quiet',
+        // DKT-711: the planner's run.wait_flagged wakes the producer.
+        'start_stopped',
       ]);
       const producerKinds = Object.entries(PROBLEM_RESOLVERS)
         .filter(([kind, [route]]) => route === 'producer' && !itemlessOrEvented.has(kind))
@@ -169,7 +171,10 @@ describe('DKT-543 chat output read cost', () => {
       for (const [kind, [route]] of Object.entries(PROBLEM_RESOLVERS)) {
         const candidate = { kind, item_id: 'RCP-902' } as Problem;
         expect(producerWakeProblem(candidate)).toBe(
-          route === 'producer' && kind !== 'check_in_overdue' && kind !== 'missed_pickup',
+          route === 'producer' &&
+            kind !== 'check_in_overdue' &&
+            kind !== 'missed_pickup' &&
+            kind !== 'start_stopped',
         );
       }
     } finally {

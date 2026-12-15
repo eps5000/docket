@@ -205,6 +205,8 @@ export const PROBLEM_KINDS = [
   // DKT-306: a talk about a question or a review that nobody ended for a day. Nothing raises it
   // until DKT-608
   'discussion_quiet',
+  // DKT-711: a Ready ticket that Docket won't start again by itself
+  'start_stopped',
 ] as const;
 
 /** DKT-60 FR-306: a ticket added mid-flight and readied by its creator, for the owner. */

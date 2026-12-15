@@ -65,6 +65,7 @@ const handledFixtures = {
   check_in_overdue: true,
   missed_pickup: true,
   discussion_quiet: true,
+  start_stopped: true,
   packet: true,
   question: true,
   resource_triage: true,
