@@ -254,6 +254,46 @@ describe('DKT-650 several answers through the installed relay', () => {
     expect(unread()).toBe(3);
   });
 
+  it('two runs after a handover: the old run’s answers go to its coordinator, the new run’s to its own', async () => {
+    const first = await ask('Which unit should a recipe show?');
+    const second = await ask('Which order should a list use?');
+    expectOk(await h.call('release_lead', { id: ITEM, run_id: lead, reason: 'Handing over.' }));
+    const next = String(
+      expectOk(
+        await h.call('claim_lead', {
+          id: ITEM,
+          agent_label: 'orca-w4',
+          orchestrator: { ...ORCHESTRATOR, dispatch_id: 'ctx_real2', session_id: session },
+        }),
+      ).structured.run_id,
+    );
+    await answer(first);
+    await answer(second);
+    h.server.clock.advance(2 * MIN);
+    expect(answersOnce(h.server.runtime)).toBe(1);
+    await step();
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.body).toContain(`Docket run ${lead}`);
+    expect(relayed()).toHaveLength(1);
+
+    // The new run asks and is answered alone: a relay of its own.
+    const third = await ask('Which colour should a tag have?', next);
+    await answer(third);
+    await step();
+    expect(sent).toHaveLength(2);
+    expect(sent[1]!.body).toContain(`Docket run ${next}`);
+    expect(relayOf(third)).not.toBe(relayOf(first));
+    expect(holds).toEqual([]);
+    // The new lead reads every answer once.
+    const read = async () => {
+      const result = expectOk(await h.call('get_item', { id: ITEM, run_id: next }));
+      return (result.structured.item as { questions?: { answer: string | null }[] }).questions;
+    };
+    expect((await read())!.filter((q) => q.answer !== null)).toHaveLength(3);
+    expect(unread()).toBe(0);
+    expect(await read()).toBeUndefined();
+  });
+
   it('two coordinators on one item: each gets its own relay, one after the other', async () => {
     const child = String(
       expectOk(
