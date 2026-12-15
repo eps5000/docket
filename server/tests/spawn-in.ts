@@ -26,6 +26,9 @@ export function spawnIn(
       clearTimeout(timer);
       resolve({ status, out: out.replace(/\r\n/g, '\n').trimEnd() });
     });
+    // DKT-729: a child that exits before it reads its stdin closes the pipe (EPIPE, or EOF on
+    // Windows). That is the child's answer, read from its status and output, not an error.
+    child.stdin.on('error', () => {});
     child.stdin.end(stdin ?? '');
   });
 }
