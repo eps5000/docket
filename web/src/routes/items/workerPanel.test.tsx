@@ -8,7 +8,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ActivityRow, ItemDetailResponse } from '@docket/shared';
-import { formatClock } from '../../lib/format';
+import { formatClock, formatStamp } from '../../lib/format';
 import { workersFixture } from '../agents/workers.fixture';
 import type { Row, Workers as Data } from '../agents/workersModel';
 import { EpicWorkers } from './activity/EpicWorkers';
@@ -75,6 +75,13 @@ function mount(ui: React.ReactNode, value: Data) {
     </QueryClientProvider>,
   );
 }
+/** The answer is read and shown: what isn't there now won't come. */
+const settled = () =>
+  waitFor(() =>
+    expect(client.getQueryCache().find({ queryKey: ['docket'], exact: false })?.state.status).toBe(
+      'success',
+    ),
+  );
 async function panel(value: Data, detail = item()) {
   mount(<WorkerPanel data={detail} />, value);
   return screen.findByRole('region', { name: 'Worker' });
@@ -107,15 +114,12 @@ describe('DKT-453 the Worker panel', () => {
   });
 
   it.each([
-    ['owner', 'by you'],
-    ['producer', 'asked for by its producer'],
-  ] as const)('started by %s reads "%s"', async (by, words) => {
+    ['owner', (at: string) => `started ${at} by you`],
+    ['producer', (at: string) => `asked for by its producer at ${at}`],
+  ] as const)('started by %s', async (by, words) => {
     const started = ago(600);
     const region = await panel(only(row({ started_at: started, started_by: by })));
-    const at = formatClock(started);
-    expect(text(region)).toMatch(
-      by === 'owner' ? `started ${at} by you` : `asked for by its producer at ${at}`,
-    );
+    expect(text(region)).toMatch(words(formatClock(started)));
   });
 
   it('tokens not reported reads so, never as a cost of 0', async () => {
@@ -183,9 +187,10 @@ describe('DKT-453 the Worker panel', () => {
     );
     fireEvent.click(within(dialog).getByRole('button', { name: 'Start anyway' }));
     await waitFor(() => expect(api['workers.start']).toHaveBeenCalledTimes(2));
-    expect(api['workers.start'].mock.calls[0][0]).toMatchObject({ params: { id: 'RCP-2' } });
-    expect(api['workers.start'].mock.calls[0][0].body).not.toHaveProperty('over_cap');
-    expect(api['workers.start'].mock.calls[1][0].body).toMatchObject({ over_cap: true });
+    const [first, second] = api['workers.start'].mock.calls.map(([call]) => call);
+    expect(first).toMatchObject({ params: { id: 'RCP-2' } });
+    expect(first.body).not.toHaveProperty('over_cap');
+    expect(second.body).toMatchObject({ over_cap: true });
   });
 
   it('Stop asks first, then stops the worker through the owner route', async () => {
@@ -212,9 +217,41 @@ describe('DKT-453 the Worker panel', () => {
     ).toBeTruthy();
   });
 
+  it('a worker stopped while it still runs offers no second Stop', async () => {
+    const region = await panel(
+      only(row({ stopped_by_owner_at: ago(10), item_status: 'progress' })),
+    );
+    expect(text(region)).toMatch('Stopped by the owner');
+    expect(within(region).queryByRole('button', { name: /^Stop/ })).toBeNull();
+  });
+
+  it('a parked worker has no process anywhere', async () => {
+    const region = await panel(only(row({ state: 'parked', reason: 'Run parked' })));
+    expect(text(region)).toMatch('Implementer with Codex (gpt-5.5), no process while parked');
+  });
+
+  it('a start of another day says its date', async () => {
+    const started = ago(2 * 86_400);
+    const region = await panel(only(row({ started_at: started, started_by: 'docket' })));
+    expect(text(region)).toMatch(`started ${formatStamp(started)} by Docket`);
+  });
+
+  it("a stopped worker's Start waits while its ticket waits to start, as on Agents", async () => {
+    const region = await panel(
+      data({
+        groups: [
+          group([row({ state: 'parked', stopped_by_owner_at: ago(60), item_status: 'progress' })]),
+        ],
+        waiting: [{ ...wait('RCP-2', 'Queued for This PC'), role: 'verifier' }],
+      }),
+    );
+    expect(text(region)).toMatch('Waiting to start: Queued for This PC (verifier)');
+    expect(within(region).queryByRole('button', { name: /^Start/ })).toBeNull();
+  });
+
   it('nothing for a ticket with no Docket worker and no wait', async () => {
     mount(<WorkerPanel data={item()} />, data({ groups: [group([row({ item_id: 'RCP-9' })])] }));
-    await waitFor(() => expect(api['workers.list']).toHaveBeenCalled());
+    await settled();
     expect(screen.queryByRole('region', { name: 'Worker' })).toBeNull();
   });
 });
@@ -242,7 +279,7 @@ describe('DKT-453 messages on the panel', () => {
   const lines = (region: HTMLElement) =>
     within(within(region).getByRole('list', { name: 'Messages' }))
       .getAllByRole('listitem')
-      .map((li) => li.textContent);
+      .map((li) => text(li));
 
   it('lists the messages oldest first, who to whom, with the state on the newest only', async () => {
     const region = await panel(
@@ -250,10 +287,10 @@ describe('DKT-453 messages on the panel', () => {
       item({ activity }),
     );
     expect(lines(region)).toEqual([
-      `codex · rcp-2-reviewer → producerThe review is done.${formatClock(ago(950))}`,
-      `Worker → producerShould wait reasons name the file?${formatClock(ago(900))}`,
-      `Producer → workerName the ticket and the file.${formatClock(ago(600))}`,
-      `You → workerPlease also cover a paused project.${formatClock(ago(120))} · queued: delivered after its current step`,
+      `codex · rcp-2-reviewer → producer The review is done. ${formatClock(ago(950))}`,
+      `Worker → producer Should wait reasons name the file? ${formatClock(ago(900))}`,
+      `Producer → worker Name the ticket and the file. ${formatClock(ago(600))}`,
+      `You → worker Please also cover a paused project. ${formatClock(ago(120))} · queued: delivered after its current step`,
     ]);
     // Said once: the message list, not the last-sign lines, says that it is queued.
     expect(text(region)).not.toMatch('Your message is queued');
@@ -265,6 +302,51 @@ describe('DKT-453 messages on the panel', () => {
       item({ activity }),
     );
     expect(lines(region).at(-1)).toMatch(/ · delivered$/);
+  });
+
+  const mine = (at: string) =>
+    note('note.added', 'Run the e2e too.', at, {
+      actor: 'owner',
+      actor_kind: 'owner',
+      to: 'worker',
+    });
+
+  it("the owner's message still waiting while Docket's is newer", async () => {
+    const region = await panel(
+      only(
+        row({
+          last_message: { from: 'docket', state: 'queued', created_at: ago(10) },
+          owner_message: { created_at: ago(120), earlier: false },
+        }),
+      ),
+      item({ activity: [mine(ago(120))] }),
+    );
+    expect(lines(region)).toEqual([
+      `You → worker Run the e2e too. ${formatClock(ago(120))} · queued: delivered after its current step`,
+    ]);
+    // Docket's own message isn't a note on the ticket: its line stays under the worker.
+    expect(text(region)).toMatch('Docket’s message is queued');
+    expect(text(region)).not.toMatch('Your message is queued');
+  });
+
+  it('a message an ended or earlier worker never got: not delivered', async () => {
+    const ended = { state: 'ended', end_outcome: 'ended', ended_at: ago(30) } as const;
+    for (const worker of [
+      row({ ...ended, last_message: { from: 'owner', state: 'queued', created_at: ago(120) } }),
+      row({ owner_message: { created_at: ago(120), earlier: true } }),
+    ]) {
+      const region = await panel(only(worker), item({ activity: [mine(ago(120))] }));
+      expect(lines(region).at(-1)).toMatch(/ · not delivered$/);
+      cleanup();
+    }
+  });
+
+  it('Shift+Enter makes a new line and sends nothing', async () => {
+    const region = await panel(only(row()));
+    const box = within(region).getByRole('textbox', { name: 'Message the worker' });
+    fireEvent.change(box, { target: { value: 'Two' } });
+    fireEvent.keyDown(box, { key: 'Enter', shiftKey: true });
+    expect(api['workers.message']).not.toHaveBeenCalled();
   });
 
   it('the box sends the next prompt through the owner route', async () => {
@@ -343,9 +425,18 @@ describe("DKT-453 the epic's Workers line", () => {
     expect((hold as HTMLInputElement).checked).toBe(true);
   });
 
+  it('an epic of a project that Orca starts shows its line while it has Docket workers', async () => {
+    const box = await line(data({ groups: [group([row()])], docket_projects: [] }));
+    expect(text(box)).toMatch('1 worker: 1 working');
+  });
+
   it('nothing for an epic of a project that Docket starts no workers for', async () => {
-    mount(<EpicWorkers epicId="RCP-1" project="RCP" />, data({ groups: [], docket_projects: [] }));
-    await waitFor(() => expect(api['workers.list']).toHaveBeenCalled());
+    // Its group has only its producer: no worker of Docket's.
+    mount(
+      <EpicWorkers epicId="RCP-1" project="RCP" />,
+      data({ groups: [group([])], docket_projects: [] }),
+    );
+    await settled();
     expect(screen.queryByRole('group', { name: 'Workers' })).toBeNull();
   });
 });

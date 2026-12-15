@@ -284,6 +284,8 @@ function activityRows(db: Db, itemId: string, limit: number, before?: number): A
         `SELECT ${EVENT_COLUMNS}, e.project_key, json_extract(e.data, '$.kept') AS kept,
            CASE WHEN e.type IN ('note.added', 'producer_note.added')
              THEN json_extract(e.data, '$.receipt') END AS receipt_data,
+           CASE WHEN e.type IN ('note.added', 'producer_note.added')
+             THEN json_extract(e.data, '$.to') END AS note_to,
            CASE WHEN e.type = 'grant.choice_recorded' THEN e.data END AS grant_data
          FROM ${EVENT_FROM} WHERE e.item_id = ?${cursorFilter} ORDER BY e.seq DESC LIMIT ?`,
       )
@@ -291,6 +293,7 @@ function activityRows(db: Db, itemId: string, limit: number, before?: number): A
       project_key: string | null;
       kept: string | null;
       receipt_data: string | null;
+      note_to: string | null;
       grant_data: string | null;
     })[]
   ).map((e) => ({
@@ -301,6 +304,8 @@ function activityRows(db: Db, itemId: string, limit: number, before?: number): A
     ...keptDecisions(e.kept),
     ...receiptActivity(e.receipt_data),
     ...grantChoice(e.type, e.grant_data),
+    // DKT-453: a message between worker, producer and owner, as the Worker panel lists them.
+    ...(e.note_to === 'worker' || e.note_to === 'producer' ? { to: e.note_to } : {}),
   }));
 }
 

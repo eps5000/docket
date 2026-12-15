@@ -88,6 +88,22 @@ describe('DKT-453 who started a worker', () => {
     expect(row).toMatchObject({ started_by: 'docket', started_at: created(row!.dispatch_id!) });
   });
 
+  it("an owner's later write about a Docket worker doesn't make it the owner's", () => {
+    runDispatcherPass(s.runtime.write, s.runtime.config);
+    const [row] = rowsOf('RCP-3');
+    s.clock.advance(60_000);
+    as(OWNER_ACTOR, (w) =>
+      w.event({
+        type: 'worker.updated',
+        summary: 'Owner queued a worker message',
+        item_id: 'RCP-3',
+        project_key: 'RCP',
+        data: { dispatch: { id: row!.dispatch_id, message_id: 'msg_1', message_state: 'queued' } },
+      }),
+    );
+    expect(rowsOf('RCP-3')).toMatchObject([{ started_by: 'docket' }]);
+  });
+
   it("the owner's Start: started_by owner", async () => {
     s.clock.advance(60_000);
     const { dispatch_id } = await owner('/api/items/RCP-2/workers');

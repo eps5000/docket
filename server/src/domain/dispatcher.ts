@@ -1312,6 +1312,11 @@ export function readWorkers(db: Db, config: Config, now: string, project?: strin
           WHERE e.item_id = d.item_id AND e.type = 'worker.updated'
             AND json_extract(e.data, '$.wake_reason') = 'worker_stalled'
             AND json_extract(e.data, '$.dispatch.id') = d.id ORDER BY e.seq DESC LIMIT 1) END AS producer_told_at,
+        CASE WHEN d.requested_by = 'producer' THEN 'producer'
+          WHEN EXISTS (SELECT 1 FROM events e WHERE e.item_id = d.item_id AND e.type = 'worker.updated'
+            AND e.at = d.created_at AND e.actor_kind = 'owner'
+            AND json_extract(e.data, '$.dispatch.id') = d.id) THEN 'owner'
+          ELSE 'docket' END AS started_by,
         o.created_at AS owner_at, o.dispatch_id AS owner_dispatch, o.state AS owner_state, m.id AS message_id, o.id AS owner_id,
         m.\`from\` AS message_from, m.state AS message_state, m.created_at AS message_at,
         CASE WHEN r.workspace IS NULL THEN 0 WHEN NOT json_valid(r.workspace) THEN 1
@@ -1341,6 +1346,7 @@ export function readWorkers(db: Db, config: Config, now: string, project?: strin
     state: string;
     reason: string;
     requested_by: string;
+    started_by: 'docket' | 'owner' | 'producer';
     end_reason: string | null;
     end_outcome: string | null;
     stopped_by_owner_at: string | null;
@@ -1516,6 +1522,9 @@ export function readWorkers(db: Db, config: Config, now: string, project?: strin
       agent: d.agent,
       model: d.model,
       state: d.state,
+      // DKT-453: who started it (an owner's Start is the queue event the owner wrote) and when.
+      started_at: d.created_at,
+      started_by: d.started_by,
       producer_told_at: d.producer_told_at,
       owner_message:
         d.owner_state === 'queued' && d.owner_id !== d.message_id
