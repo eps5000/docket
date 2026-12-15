@@ -39,6 +39,7 @@ import { obsoleteProductionSmoke } from '../production-check.js';
 import { shapingMissing } from '../shaping.js';
 import { estimateBlocksReady } from '../estimate.js';
 import { githubPrFactsUsable, prUrlKey } from '../sync.js';
+import { holdingOf, holding } from '../questions/state.js';
 import { planningApprovalFacts, usesLegacyPlanningBridge } from './planning-approval.js';
 import { scopeChangeSeq, scopeChangeSeqs } from './scope-currency.js';
 import { lastBuildBoundaries } from './last-build-close.js';
@@ -301,7 +302,6 @@ export function pageTicketFacts(
       OR EXISTS (SELECT 1 FROM github_pr_links l WHERE l.item_id = i.id AND l.kind = 'primary') AS has_pr_link,
       (SELECT r.state FROM runs r WHERE r.item_id = i.id AND r.is_lead = 1 AND r.state IN ${OPEN_STORED_SQL} LIMIT 1) AS lead_state,
       (SELECT r.waiting_on FROM runs r WHERE r.item_id = i.id AND r.is_lead = 1 AND r.state IN ${OPEN_STORED_SQL} LIMIT 1) AS lead_waiting_on,
-      (SELECT count(*) FROM questions q WHERE q.item_id = i.id AND q.answered_at IS NULL AND q.withdrawn_at IS NULL) AS owner_waits,
       EXISTS (SELECT 1 FROM links l WHERE l.to_id = i.id AND l.type = 'blocks') AS has_link,
       EXISTS (SELECT 1 FROM part_overlaps o WHERE o.state = 'sequenced' AND o.link_id IS NULL
         AND json_extract(o.evidence, '$.internal_wait') = 1
@@ -351,7 +351,6 @@ export function pageTicketFacts(
     has_pr_link: number;
     lead_state: string | null;
     lead_waiting_on: string | null;
-    owner_waits: number;
     has_link: number;
     has_internal_wait: number;
     pr_observations: string;
@@ -602,6 +601,11 @@ export function pageTicketFacts(
         scopedRows.flatMap((row) => (row.epic_id ? [row.epic_id] : [])),
       )
     : { tickets: new Map<string, number>(), designs: new Map<string, number>() };
+  // DKT-654: the questions that hold each ticket, by the questions' own rule.
+  const holds = holdingOf(
+    { db, now },
+    rows.map((row) => row.id),
+  );
   for (const row of rows) {
     const facts = Object.fromEntries(FACT_NAMES.map((name) => [name, false])) as FactSet;
     facts.item_canceled = row.status === 'canceled';
@@ -610,7 +614,7 @@ export function pageTicketFacts(
     facts.lead_active = row.lead_state !== null;
     facts.work_in_progress = row.status === 'progress';
     facts.run_parked = row.lead_state === 'parked';
-    facts.owner_question_open = row.owner_waits > 0;
+    facts.owner_question_open = (holds.get(row.id)?.length ?? 0) > 0;
     const blockerId = blockerByItem.get(row.id);
     facts.blocker_open = !!blockerId;
     facts.ticket_inbox = row.status === 'inbox';
@@ -719,7 +723,7 @@ export function pageTicketFacts(
       facts,
       pr_fact_source: pr.source,
       open_pr: pr.openIdentity,
-      owner_waits: row.owner_waits,
+      owner_waits: holds.get(row.id)?.length ?? 0,
       unplaced_review_count: row.unplaced_review_count,
       first_declared_review: row.first_declared_review
         ? (JSON.parse(row.first_declared_review) as { id: string; text: string })
@@ -777,11 +781,8 @@ export function computeFacts(db: Db, itemId: string, now: string, opts: FactOpti
   facts.lead_active = !!lead;
   facts.work_in_progress = item.status === 'progress';
   facts.run_parked = lead?.state === 'parked';
-  facts.owner_question_open = !!db.sqlite
-    .prepare(
-      'SELECT 1 FROM questions WHERE item_id = ? AND answered_at IS NULL AND withdrawn_at IS NULL LIMIT 1',
-    )
-    .get(itemId);
+  // DKT-654: only a question that holds this item, by the questions' own rule.
+  facts.owner_question_open = holding({ db, now }, itemId).length > 0;
   if (item.type === 'Release') {
     const parent = item.epic_id ? computeFacts(db, item.epic_id, now, opts) : null;
     facts.legacy_release_ticket = true;

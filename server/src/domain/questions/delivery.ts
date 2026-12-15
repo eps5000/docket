@@ -472,17 +472,29 @@ function ownerDone(w: WriteContext, q: StoredQuestion): void {
  * Whether a run still waits for the owner. With several questions on
  * (`several`), only while a question it asked is needed now: an unread answer is
  * its agent's to read, not the owner's to give (FR-019). With them off, as
- * before, also while the answer to one that didn't wait for a ticket is unread.
+ * before, while any question it asked is open, whatever wait or discussion was
+ * stored with it (DKT-654), and while the answer to one that didn't wait for a
+ * ticket is unread.
  */
 export function stillWaits(r: Ctx, runId: string, several = false): boolean {
   if (several) return waitsForOwner(r, runId);
-  const asked = r.db.sqlite
-    .prepare(
-      `SELECT * FROM questions WHERE run_id = ? AND withdrawn_at IS NULL
-       AND (answered_at IS NULL OR (read_by_agent_at IS NULL AND waits_for IS NULL))`,
-    )
-    .all(runId) as StoredQuestion[];
-  return asked.some((q) => q.answered_at !== null || needed(r, q));
+  return (
+    r.db.sqlite
+      .prepare(
+        `SELECT 1 FROM questions WHERE run_id = ? AND withdrawn_at IS NULL
+         AND (answered_at IS NULL OR (read_by_agent_at IS NULL AND waits_for IS NULL)) LIMIT 1`,
+      )
+      .get(runId) !== undefined
+  );
+}
+
+/**
+ * Whether a run that goes on (from a park, or when a park ends) still waits:
+ * `stillWaits` by the switch. With it off, also for its agent to read an
+ * answer, so a permission isn't relied on before then (DKT-654).
+ */
+export function resumesWaiting(r: Ctx, deps: SwitchDeps, runId: string): boolean {
+  return stillWaits(r, runId, on(deps));
 }
 
 /** Whether a run has a question that is needed now and not answered: it waits for the owner. */

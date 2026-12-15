@@ -2,6 +2,7 @@ import type { WorkflowState } from '@docket/shared';
 import type { Config } from '../../config.js';
 import type { Db } from '../../db/client.js';
 import { requireItem } from '../model.js';
+import { holdingOf } from '../questions/state.js';
 import { definitionFor } from './definition-for.js';
 import { evaluate, evaluateFacts, workflowPageDb } from './engine.js';
 import { pageTicketFacts, type TicketFactSnapshot } from './facts.js';
@@ -30,7 +31,7 @@ export function pageWorkflowStates(
   const seqs = stateSeqs(db, existing);
   const definitions = new Map<string, ReturnType<typeof definitionFor>>();
   const ownerCache = new Map<string, WorkflowState['next_owner']>();
-  primeParentOwnerPage(pageDb, snapshots, ownerCache);
+  primeParentOwnerPage(pageDb, snapshots, ownerCache, now);
   for (const id of existing) {
     const item = snapshots.get(id)?.item ?? requireItem(pageDb, id);
     let definition = definitions.get(item.project_key);
@@ -57,6 +58,7 @@ export function primeParentOwnerPage(
   pageDb: Db,
   snapshots: ReadonlyMap<string, TicketFactSnapshot>,
   ownerCache: Map<string, WorkflowState['next_owner']>,
+  now = new Date().toISOString(),
 ): void {
   // Before an approval or legacy bridge, a Planning epic with no request
   // selects `idea` or `clarify` from its lead claim. Resolve these common
@@ -88,23 +90,22 @@ export function primeParentOwnerPage(
       !usesLegacyPlanningBridge(pageDb, id),
   );
   if (simpleParents.length) {
+    // DKT-654: only a question that holds the epic, by the questions' own rule.
+    const held = holdingOf({ db: pageDb, now }, simpleParents);
     for (const row of pageDb.sqlite
       .prepare(
         `SELECT ep.id,
-           EXISTS (SELECT 1 FROM runs r WHERE r.item_id = ep.id AND r.is_lead = 1) AS lead_claimed,
-           EXISTS (SELECT 1 FROM questions q WHERE q.item_id = ep.id AND q.answered_at IS NULL
-             AND q.withdrawn_at IS NULL) AS owner_question_open
+           EXISTS (SELECT 1 FROM runs r WHERE r.item_id = ep.id AND r.is_lead = 1) AS lead_claimed
          FROM json_each(?) wanted JOIN items ep ON ep.id = wanted.value
          WHERE ep.type = 'Epic' AND ep.status = 'planning' AND ep.type_info IS NULL`,
       )
       .all(JSON.stringify(simpleParents)) as {
       id: string;
       lead_claimed: number;
-      owner_question_open: number;
     }[])
       ownerCache.set(
         row.id,
-        row.lead_claimed ? (row.owner_question_open ? 'owner' : 'planner') : 'owner',
+        row.lead_claimed ? (held.get(row.id)?.length ? 'owner' : 'planner') : 'owner',
       );
   }
 }
