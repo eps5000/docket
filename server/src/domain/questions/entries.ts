@@ -21,8 +21,8 @@ type Row = StoredQuestion & {
   top_project: string;
 };
 
-/** Which entries to read: one project or all of them, or the one entry of an item. */
-type Where = { project: string | null } | { item: string };
+/** Which entries to read: one project or all of them, the one entry of an item, or named epics. */
+type Where = { project: string | null } | { item: string } | { tops: readonly string[] };
 
 /** The words of a review the owner is discussing. */
 export const discussedReviewText = (title: string) => `Review of ${title}`;
@@ -38,8 +38,15 @@ function read(r: ReadContext, deps: Pick<ServiceDeps, 'config'>, where: Where): 
     'item' in where
       ? `${top} = (SELECT CASE WHEN x.type <> 'Epic' AND x.epic_id IS NOT NULL AND ${on ? 1 : 0} = 1
                     THEN x.epic_id ELSE x.id END FROM items x WHERE x.id = @item)`
-      : '(@project IS NULL OR i.project_key = @project)';
-  const params = 'item' in where ? { item: where.item } : { project: where.project };
+      : 'tops' in where
+        ? `${top} IN (SELECT value FROM json_each(@tops))`
+        : '(@project IS NULL OR i.project_key = @project)';
+  const params =
+    'item' in where
+      ? { item: where.item }
+      : 'tops' in where
+        ? { tops: JSON.stringify(where.tops) }
+        : { project: where.project };
   const rows = sql
     .prepare(
       `SELECT q.*, t.id AS top_id, t.title AS top_title, t.project_key AS top_project
@@ -79,11 +86,14 @@ function read(r: ReadContext, deps: Pick<ServiceDeps, 'config'>, where: Where): 
       continue;
     }
     // Off, every open question holds its item, as today. On, most questions wait
-    // for nothing and aren't discussed: needed, without reading more.
+    // for nothing and aren't discussed: needed, without reading more. A discussed
+    // one is discussed whatever it waits for (`stateOf`), so it needs no facts either.
     const status =
       !on || (q.waits_for === null && q.discussion_at === null)
         ? { state: 'needed' as const, reason: null }
-        : stateOf(q, factsOf(r, q), r.now);
+        : q.discussion_at !== null
+          ? { state: 'discussion' as const, reason: null }
+          : stateOf(q, factsOf(r, q), r.now);
     const line = {
       id: q.id,
       item_id: q.item_id,
@@ -151,6 +161,15 @@ export function questionEntries(
   project: string | null,
 ): QuestionGroup[] {
   return read(r, deps, { project });
+}
+
+/** The entries of the named epics (or items without an epic), in the order first asked. */
+export function questionEntriesOf(
+  r: ReadContext,
+  deps: Pick<ServiceDeps, 'config'>,
+  tops: readonly string[],
+): QuestionGroup[] {
+  return tops.length === 0 ? [] : read(r, deps, { tops });
 }
 
 /** The one entry `itemId` belongs to: its epic's, or its own without one. Null when it has none. */

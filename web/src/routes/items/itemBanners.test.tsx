@@ -59,7 +59,7 @@ const group: QuestionGroup = {
   unsent: 1,
 };
 
-it('shows the entry of its epic in the words of Needs you, and opens the same window', async () => {
+it('shows the entry of its epic in the words of Needs you, and opens the same window on its first question', async () => {
   const set = { can: { several: true }, questions: [{ id: 'q_1' }, { id: 'q_2' }] };
   mocks.set.mockResolvedValue({ set });
   shown(<QuestionEntryBanner group={group} itemId="RCP-17" />);
@@ -72,8 +72,11 @@ it('shows the entry of its epic in the words of Needs you, and opens the same wi
   );
   expect(screen.getByRole('button', { name: 'Send these now' })).toBeTruthy();
   await userEvent.click(screen.getByRole('button', { name: 'Continue the questions on RCP-1' }));
-  await waitFor(() => expect(mocks.open).toHaveBeenCalledExactlyOnceWith(set, undefined));
-  expect(mocks.set).toHaveBeenCalledWith({ params: { id: 'RCP-1' }, query: {} }, expect.anything());
+  await waitFor(() => expect(mocks.open).toHaveBeenCalledExactlyOnceWith(set, 'q_1'));
+  expect(mocks.set).toHaveBeenCalledWith(
+    { params: { id: 'RCP-1' }, query: { open: 'q_1' } },
+    expect.anything(),
+  );
 });
 
 it('offers a successor for an older answer no agent has yet while a newer question fills the banner', async () => {

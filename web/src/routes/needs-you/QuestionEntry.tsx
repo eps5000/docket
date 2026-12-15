@@ -91,7 +91,7 @@ export function EntryAnswer({
             return;
           }
           setOpening(true);
-          void openQuestionOf(group.item_id).finally(() => setOpening(false));
+          void openQuestionOf(group.item_id, group.needed[0]?.id).finally(() => setOpening(false));
         }}
       >
         {label ?? words.action}
@@ -200,7 +200,10 @@ export function QuestionEntryCard({
       </div>
       <div className="row q-entry-acts">
         {group.unsent > 0 && <SendTheseNow itemId={group.item_id} />}
-        <EntryAnswer group={group} row={rows[0] ?? null} />
+        <EntryAnswer
+          group={group}
+          row={rows.find((r) => r.question_id === group.needed[0]?.id) ?? rows[0] ?? null}
+        />
       </div>
     </div>
   );

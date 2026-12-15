@@ -722,7 +722,18 @@ describe('one entry for the questions of the epic', () => {
         item_id: 'LAB-61',
         title: 'Harbor export',
         project: 'LAB',
-        needed: [],
+        needed: [
+          {
+            id: 'q-61',
+            item_id: 'LAB-61',
+            text: 'Which harbor file goes first?',
+            asked_by: 'codex',
+            asked_at: '2026-12-01T10:00:00.000Z',
+            kind: 'plain',
+            reach: 'epic',
+            needed_reason: null,
+          },
+        ],
         waiting: [],
         discussion: [],
         unsent: 1,
@@ -740,15 +751,15 @@ describe('one entry for the questions of the epic', () => {
       </QueryClientProvider>,
     );
 
-  it('its row opens the questions window, even when it is not among the first three', async () => {
+  it('its row opens the questions window on the first question needed now, even when it is not among the first three', async () => {
     const set = { can: { several: true }, questions: [{ id: 'q-61' }, { id: 'q-62' }] };
     mocks.set.mockResolvedValue({ set });
     mount(withEntry(entryHeadline('Continue')));
     await userEvent.click(screen.getByRole('button', { name: 'Show all' }));
     await userEvent.click(screen.getByRole('button', { name: 'Continue' }));
-    await waitFor(() => expect(mocks.open).toHaveBeenCalledExactlyOnceWith(set, undefined));
+    await waitFor(() => expect(mocks.open).toHaveBeenCalledExactlyOnceWith(set, 'q-61'));
     expect(mocks.set).toHaveBeenCalledWith(
-      { params: { id: 'LAB-61' }, query: {} },
+      { params: { id: 'LAB-61' }, query: { open: 'q-61' } },
       expect.anything(),
     );
   });
@@ -765,7 +776,30 @@ describe('one entry for the questions of the epic', () => {
     };
     mount(withEntry(headline));
     await userEvent.click(screen.getByRole('button', { name: 'Answer' }));
-    await waitFor(() => expect(mocks.open).toHaveBeenCalledExactlyOnceWith(set, undefined));
+    await waitFor(() => expect(mocks.open).toHaveBeenCalledExactlyOnceWith(set, 'q-61'));
+  });
+
+  it('*Answer* opens the window on the first question needed now, not on the epic’s newest one that can wait', async () => {
+    const set = { can: { several: true }, questions: [{ id: 'q-61' }, { id: 'q-63' }] };
+    mocks.set.mockResolvedValue({ set });
+    const data = withEntry({
+      ...entryHeadline('Answer'),
+      state: 'tq',
+      text: 'It needs your answer.',
+      action: { label: 'Answer', href: '/items/LAB-61', primary: true },
+      owner_rows: [],
+    });
+    data.questions!.group!.unsent = 0;
+    data.item.open_question = {
+      id: 'q-63',
+      text: 'Which paper sizes must the export fit?',
+      asked_at: '2026-12-01T10:05:00.000Z',
+      answer: null,
+    } as ItemDetailResponse['item']['open_question'];
+    mount(data);
+    await userEvent.click(screen.getByRole('button', { name: 'Answer' }));
+    await waitFor(() => expect(mocks.open).toHaveBeenCalledExactlyOnceWith(set, 'q-61'));
+    expect(screen.queryByRole('dialog')).toBeNull();
   });
 
   it('with several questions off, the rows stay links', async () => {

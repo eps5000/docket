@@ -14,7 +14,7 @@ import { unshapedByEpic } from './epic-readiness.js';
 import { epicRollups, rollupFor, stalledEpics } from './epic-rollup.js';
 import { midflightByEpic } from './midflight.js';
 import { lostAnsweredQuestions } from './messages.js';
-import { questionEntries } from './questions/entries.js';
+import { questionEntriesOf } from './questions/entries.js';
 import { severalOn } from './questions/switch.js';
 import { BlockIndex, windowsOf, type ItemRow } from './model.js';
 import { projectPauses } from './project-pause.js';
@@ -592,7 +592,7 @@ export function readHeadlineFacts(
     reviewSignals.filter((row) => row.kind === 'future').map((row) => row.epic_id),
   );
   const entries = severalOn(db)
-    ? new Map(questionEntries(context, options, null).map((g) => [g.item_id, g]))
+    ? new Map(questionEntriesOf(context, options, ids).map((g) => [g.item_id, g]))
     : null;
   const facts = new Map<string, HeadlineFact>();
   for (const id of ids) {
