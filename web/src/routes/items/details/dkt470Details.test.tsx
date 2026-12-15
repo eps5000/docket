@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ItemDetailResponse } from '@docket/shared';
@@ -17,12 +17,15 @@ vi.mock('../../../app/queryClient', () => ({
     'items.get': getItem,
   },
 }));
+const openToChange = vi.hoisted(() => vi.fn());
+vi.mock('../../questions/openQuestions', () => ({ openToChange }));
 vi.mock('../../../app/ShellState', () => ({
   useShell: () => ({ scope: 'all' }),
 }));
 afterEach(() => {
   cleanup();
   getItem.mockReset();
+  openToChange.mockReset();
 });
 
 const epic = (over: Record<string, unknown> = {}) =>
@@ -297,5 +300,58 @@ describe('DKT-488 moved epic facts', () => {
     show(<DetailsTab kind="epic" data={data} />);
     expect(screen.queryByText('Status details')).toBeNull();
     expect(screen.queryByText('Your answers')).toBeNull();
+  });
+});
+
+describe('DKT-668 Change on the answers of an epic or ticket', () => {
+  const answer = (id: string, question: string, text: string, can_change: boolean) => ({
+    question_id: id,
+    item_id: 'TST-1',
+    question,
+    version: 2,
+    answer: {
+      text,
+      choice: null,
+      none: false,
+      note: null,
+      reach: 'epic',
+      answered_at: '2026-12-01T10:00:00.000Z',
+      given: false,
+    },
+    can_change,
+  });
+  const answers = [
+    answer('q1', 'Approve?', 'Chose: Approve the plan', false),
+    answer('q2', 'Which amount does the card show?', 'Chose: Per serving', true),
+  ];
+
+  it('lists each answer, with Change where it can still be changed, and opens the window on it', async () => {
+    openToChange.mockResolvedValue(true);
+    show(<DetailsTab kind="epic" data={epic({ questions: { group: null, answers } })} />);
+    const section = document.querySelector('[data-section="your-answers"]') as HTMLElement;
+    expect(section.textContent).toContain('Which amount does the card show?');
+    expect(section.textContent).toContain('“Chose: Per serving”');
+    expect(within(section).queryByRole('button', { name: 'Change: Approve?' })).toBeNull();
+    expect(within(section).getByRole('button', { name: 'Withdraw this answer' })).toBeTruthy();
+    fireEvent.click(
+      within(section).getByRole('button', { name: 'Change: Which amount does the card show?' }),
+    );
+    await waitFor(() => expect(openToChange).toHaveBeenCalledWith('TST-1', 'q2'));
+  });
+
+  it('shows them on a ticket only when it has answers', () => {
+    const ticket = (over: Record<string, unknown>) => {
+      const data = epic(over);
+      Object.assign(data.item, { type: 'Implementation', acceptance: [], outcome: 'Done.' });
+      return data;
+    };
+    show(<DetailsTab kind="ticket" data={ticket({ questions: { group: null, answers: [] } })} />);
+    expect(document.querySelector('[data-section="your-answers"]')).toBeNull();
+    cleanup();
+    show(<DetailsTab kind="ticket" data={ticket({ questions: { group: null, answers } })} />);
+    const section = document.querySelector('[data-section="your-answers"]') as HTMLElement;
+    expect(
+      within(section).getByRole('button', { name: 'Change: Which amount does the card show?' }),
+    ).toBeTruthy();
   });
 });

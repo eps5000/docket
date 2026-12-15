@@ -560,6 +560,41 @@ describe('state → appearance', () => {
     );
   });
 
+  it('offers Change on a decision whose answer can still be changed (DKT-668)', () => {
+    const base = {
+      id: 'dec_answer',
+      project: 'RCP',
+      scope: { kind: 'epic', id: 'RCP-1' },
+      title: 'Per serving',
+      decision_md: 'Show nutrition per serving.',
+      rationale_md: null,
+      authority: 'owner',
+      author: 'owner',
+      status: 'active',
+      supersedes_id: null,
+      superseded_by_id: null,
+      created_at: '2026-11-20T10:00:00.000Z',
+      confirmed_at: null,
+      version: 1,
+      source_event_seq: 4,
+    } as OwnerDecisionRead;
+    const opened: unknown[] = [];
+    const question = { id: 'q_1', item_id: 'RCP-17', can_change: true };
+    const { rerender } = render(
+      <DecisionRow record={{ ...base, question }} canAct onChangeAnswer={(q) => opened.push(q)} />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Change: Per serving' }));
+    expect(opened).toEqual([question]);
+    for (const record of [
+      { ...base, question: { ...question, can_change: false } },
+      { ...base, question, status: 'superseded' as const },
+      base,
+    ]) {
+      rerender(<DecisionRow record={record} canAct onChangeAnswer={() => {}} />);
+      expect(screen.queryByRole('button', { name: /^Change/ })).toBeNull();
+    }
+  });
+
   it('labels priority for screen readers', () => {
     const { container } = render(<Priority p={1} />);
     expect(container.textContent).toBe('Priority P1');

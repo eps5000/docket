@@ -15,6 +15,7 @@ import { queryKeys } from '../../lib/api';
 import { paths } from '../../lib/paths';
 import { runOwnerMutation, showErrorToast } from '../../lib/undo';
 import { HelpLink } from '../../help/HelpLink';
+import { openToChange } from '../questions/openQuestions';
 
 /** Where a Decisions section sits (UI_SPEC §6.3.5), and what it can scope a new record to. */
 export type DecisionsPlace =
@@ -254,6 +255,11 @@ export function DecisionsPanel({
         : `Cleared the building ticket for “${d.title}”.`,
     );
 
+  const changeAnswer = async (question: { id: string; item_id: string }) => {
+    if (!(await openToChange(question.item_id, question.id)))
+      showErrorToast('That answer can’t be opened now. Reload the page and try again.');
+  };
+
   const rows = (list: readonly DecisionRecord[]) =>
     list.map((d) => (
       <DecisionRow
@@ -278,6 +284,7 @@ export function DecisionsPanel({
           d.scope.kind === 'label' || d.scope.kind === 'all' ? undefined : () => setGrantSource(d)
         }
         onSetBuild={(ticketId, kind) => void setBuild(d, ticketId, kind)}
+        onChangeAnswer={(question) => void changeAnswer(question)}
       />
     ));
 
