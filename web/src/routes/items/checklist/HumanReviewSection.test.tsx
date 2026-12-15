@@ -48,6 +48,17 @@ afterEach(() => {
 });
 
 describe('old review follow-ups', () => {
+  it('shows the current home but no Move control on a superseded generated copy', () => {
+    renderReview(declaredHr({
+      state: 'deferred',
+      follow_up_item_id: 'RCP-3',
+      moved_to: { item_id: 'RCP-3', hr_item_id: 'hr_live', reason: 'Better home' },
+      superseded: true,
+    } as Partial<HumanReviewItem>));
+    expect(screen.getByRole('link', { name: 'RCP-3' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Choose a new home' })).toBeNull();
+  });
+
   it('lets the owner choose a new home and sends replace_existing', async () => {
     const followUp = vi
       .spyOn(apiClient, 'deferred.followUp')
