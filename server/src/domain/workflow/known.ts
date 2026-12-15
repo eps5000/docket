@@ -105,8 +105,9 @@ export function ungiven(r: ReadContext, id: string): string[] {
  * After a reply gave answers: its token with the decisions as they are now, whether
  * giving them changed the decisions (`moved`: show them read again), and whether the
  * decisions part belongs in a changes-only reply. The decision of an answer given in
- * this reply travels as that answer; anything else that changed with it (a decision
- * an answer replaced) makes the decisions part (DKT-653, DKT-668).
+ * this reply travels as that answer while it shows nothing more than the answer
+ * (`decisionPrint`); anything else that changed with it (a build link added before it
+ * was given, a decision an answer replaced) makes the decisions part (DKT-653, DKT-668).
  */
 export function settle(
   r: ReadContext,

@@ -413,30 +413,78 @@ export function inScopeOf(
     .filter((row) => opts.includeInactive || row.status === 'active');
 }
 
+/** Keys sorted at every level, so a print doesn't depend on the order properties come in. */
+function canonical(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(canonical);
+  if (value === null || typeof value !== 'object') return value;
+  return Object.fromEntries(
+    Object.keys(value)
+      .sort()
+      .map((key) => [key, canonical((value as Record<string, unknown>)[key])]),
+  );
+}
+
 /**
- * DKT-571: a short print of the decisions a reader sees on an item, as `inScopeOf`
- * lists them: each one's id, version, status and successor, and its build state.
- * It changes whenever that list does, also with no event on the item: a decision of
- * its epic, project or labels, or an answer given, changed or withdrawn. `except`
- * leaves out decisions the reader has as answers in the same reply.
+ * DKT-571: the print of a decisions part: eight hex characters of SHA-256 over the
+ * records exactly as the part shows them, field for field.
+ */
+export function decisionsPrint(records: readonly object[]): string {
+  return createHash('sha256')
+    .update(JSON.stringify(canonical(records)))
+    .digest('hex')
+    .slice(0, 8);
+}
+
+/**
+ * DKT-571: the print of the decisions a reader sees on an item: the records
+ * `inScopeOf` gives that reader, which are what `get_context` shows in its decisions
+ * part, so it changes whenever they do, with or without an event on the item.
+ *
+ * `answers`: the decisions of answers this reply gives. Each travels as its answer
+ * and is left out while it shows nothing more than the answer did when it was
+ * published (version 1); a build link or any later write makes it count.
+ *
+ * Known gap (DKT-776): a decision held over for agents (DKT-653: `agentStatus`
+ * differs from its stored status) shows them the stored version, which the owner's
+ * answer raised. So for agents the print leaves out the version and
+ * `source_event_seq` of any decision a rule question names, held or not: leaving
+ * them out only while held would itself move the print when the hold starts.
  */
 export function decisionPrint(
   db: Db,
   itemId: string,
   forAgent: boolean,
-  except: readonly string[] = [],
+  answers: readonly string[] = [],
 ): string {
   const item = db.sqlite
     .prepare('SELECT id, project_key, type, epic_id FROM items WHERE id = ?')
     .get(itemId) as Omit<ScopeSubject, 'labels'>;
-  const lines = scopeRows(db, { ...item, labels: labelsOf(db, itemId) }, { forAgent })
-    .filter((row) => !except.includes(row.id))
-    .map((row) => {
-      const build = decisionBuildState(db, row.building_ticket_id, row.build_kind).state;
-      const status = row.agent_status ?? row.status;
-      return `${row.id}:${row.version}:${status}:${row.superseded_by_id ?? ''}:${build ?? ''}`;
-    });
-  return createHash('sha256').update(lines.join('\n')).digest('hex').slice(0, 8);
+  const rows = scopeRows(db, { ...item, labels: labelsOf(db, itemId) }, { forAgent });
+  const named = new Set(
+    forAgent
+      ? (
+          db.sqlite
+            .prepare(
+              `SELECT DISTINCT rule_replaces AS id FROM questions
+               WHERE rule_replaces IN (SELECT value FROM json_each(?))`,
+            )
+            .all(JSON.stringify(rows.map((row) => row.id))) as { id: string }[]
+        ).map((row) => row.id)
+      : [],
+  );
+  const shown = rows.flatMap((row) => {
+    const record = recordView(db, row);
+    if (record.status !== 'active') return [];
+    if (answers.includes(record.id) && record.version === 1) return [];
+    if (named.has(record.id)) {
+      const seen: Partial<DecisionRecord> = { ...record };
+      delete seen.version;
+      delete seen.source_event_seq;
+      return [seen];
+    }
+    return [record];
+  });
+  return decisionsPrint(shown);
 }
 
 function scopeRows(
