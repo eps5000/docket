@@ -193,6 +193,15 @@ describe('a limit as a multiple of another read in the same run (DKT-659)', () =
     expect(judgeRatio('switch on', slower, 1.46)).toMatchObject({ ok: false });
   });
 
+  it('fails a lasting slowdown that one fast round would hide', () => {
+    // One round at 1.45, eight at 1.55: the fastest ratio passes, the middle one doesn't.
+    const lasting = [14.5, 15.5, 15.5, 15.5, 15.5, 15.5, 15.5, 15.5, 15.5].map((ms) => ({
+      base: 10,
+      ms,
+    }));
+    expect(judgeRatio('switch on', lasting, 1.46)).toMatchObject({ ok: false });
+  });
+
   it('prints every sample and every base', () => {
     const { line } = judgeRatio('switch on', today, 1.46);
     expect(line).toContain('samples 15.60 16.10');
