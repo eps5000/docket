@@ -558,6 +558,84 @@ describe('the decisions part follows the decisions agents see', () => {
       expect(decisionIds(await read(tool, { run_id, ...large(tool) }), tool)).toContain(named);
     },
   );
+
+  /** A token's print: the eight hex characters after its last `.d`. */
+  const printOf = (token: string) => /\.d([0-9a-f]{8})$/.exec(token)![1];
+
+  it.each(TOOLS)(
+    '%s: a rule answer not given yet changes nothing an agent sees, until it is given',
+    async (tool) => {
+      await start();
+      const run_id = await claim();
+      const published = expectOk(
+        await h.call('publish_decision', {
+          project: 'RCP',
+          scope: { kind: 'project' },
+          title: 'Recipes show amounts per 100 g',
+          decision: 'Every recipe shows amounts per 100 g.',
+          run_id,
+        }),
+      );
+      const named = String((published.structured.decision as Json).id);
+      const q = await ask('Which amount do recipes show?', run_id, h.a, {
+        reach: 'project',
+        rule: { text: 'Recipes show amounts per serving.', replaces: named },
+      });
+      // Another agent: the answer is never given to it, only to the one that asked.
+      const before = await read(tool, { ...large(tool) }, h.b);
+      await owner(`/api/items/${TICKET}/answer`, { question_id: q, option: 'Per serving' });
+      const held = await read(tool, { ...large(tool), known: tokenOf(before) }, h.b);
+      expect(given(q)).toBe(false);
+      expect(printOf(tokenOf(held))).toBe(printOf(tokenOf(before)));
+      expect(decisionIds(held, tool)).toBeUndefined();
+      expect(held.text).not.toMatch(/^changed since \S+: (\w+, )*decisions\b/);
+      // Given to the agent that asked: now every agent sees the rule replace it.
+      await read(tool, { run_id });
+      expect(given(q)).toBe(true);
+      const after = await read(tool, { ...large(tool), known: tokenOf(held) }, h.b);
+      expect(printOf(tokenOf(after))).not.toBe(printOf(tokenOf(held)));
+      expect(decisionIds(after, tool)).not.toContain(named);
+    },
+  );
+
+  it.each(TOOLS)(
+    '%s: a build link added before the answer is given comes in the reply that gives it',
+    async (tool) => {
+      await start();
+      const run_id = await claim();
+      const q = await ask('Which unit should a recipe show?', run_id);
+      const before = await read(tool, { run_id, ...large(tool) });
+      await answer(q, 'Grams.');
+      await owner(`/api/decisions/${decisionOf(q)}/build`, { building_ticket_id: 'RCP-19' });
+      expect(given(q)).toBe(false);
+      const reply = await read(tool, { run_id, ...large(tool), known: tokenOf(before) });
+      expect(given(q)).toBe(true);
+      expect(reply.text).toMatch(/^changed since \S+: answers, decisions\b/);
+      expect(decisionIds(reply, tool)).toContain(decisionOf(q));
+      if (tool === 'get_context') expect(reply.text).toContain('build RCP-19');
+      const again = await read(tool, { run_id, ...large(tool), known: tokenOf(reply) });
+      expect(again.text).toBe(`unchanged since ${tokenOf(reply)}`);
+    },
+  );
+
+  it('the print is the hash of the decisions part as it shows them', async () => {
+    const { decisionsPrint } = await import('../../src/domain/decisions.js');
+    await start();
+    const run_id = await claim();
+    const q = await ask('Which unit should a recipe show?', run_id);
+    await answer(q, 'Grams.');
+    await owner(`/api/decisions/${decisionOf(q)}/build`, { building_ticket_id: 'RCP-19' });
+    for (const reader of [h.a, h.b]) {
+      const full = await read('get_context', { budget: 'large' }, reader);
+      const context = contextOf(full);
+      expect(context.truncated_sections as string[]).not.toContainEqual(
+        expect.stringMatching(/decision/),
+      );
+      const shown = context.decisions as Parameters<typeof decisionsPrint>[0];
+      expect(shown.length).toBeGreaterThan(0);
+      expect(printOf(tokenOf(full))).toBe(decisionsPrint(shown));
+    }
+  });
 });
 
 describe('one line, or the full read and why', () => {
