@@ -150,6 +150,8 @@ async function run(shell: ShellName, command: string, cwd: string) {
       clearTimeout(timer);
       resolve({ status, out });
     });
+    // DKT-729: a shell that exits before it reads its stdin closes the pipe; its status tells.
+    child.stdin.on('error', () => {});
     // PowerShell reads the pasted line from stdin, then exits with its status.
     // bash reads it from stdin too, as a pasted line (Windows argument quoting would mangle a long -c).
     if (shell === 'bash')
