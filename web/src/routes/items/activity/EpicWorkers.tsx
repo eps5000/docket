@@ -27,8 +27,15 @@ export function EpicWorkers({ epicId, project }: { epicId: string; project: stri
   // A project that Orca starts shows the line only while the epic has workers of Docket's.
   if (!data.docket_projects?.includes(project) && !rows.length) return null;
   const producer = group.rows.find((row) => row.role === 'producer' && !row.dispatch_id);
-  const summary = groupSummary({ group, producer, rows, open: rows.filter(isOpen).length });
+  const said = groupSummary({ group, producer, rows, open: rows.filter(isOpen).length });
   const waiting = viewOf(data).waiting.filter((wait) => wait.epic === epicId).length;
+  // Workers starting again and tickets waiting are one count of waiting to start.
+  const queued = rows.filter((row) => row.state === 'queued').length;
+  const summary = !waiting
+    ? said
+    : queued
+      ? said.replace(`${queued} waiting to start`, `${queued + waiting} waiting to start`)
+      : `${said} · ${waiting} waiting to start`;
   const held = choice?.version === group.hold_version ? choice.held : group.held;
   const change = async (next: boolean) => {
     if (saving) return;
@@ -57,10 +64,7 @@ export function EpicWorkers({ epicId, project }: { epicId: string; project: stri
   return (
     <div className="card ew" role="group" aria-labelledby={id} data-epic-workers>
       <h4 id={id}>Workers</h4>
-      <div>
-        {summary}
-        {waiting > 0 && ` · ${waiting} waiting to start`}
-      </div>
+      <div>{summary}</div>
       <div className="src">
         Worker cost this week {money(group.week_cost_usd)} ·{' '}
         <Link to="/agents#workers">Open Workers</Link>

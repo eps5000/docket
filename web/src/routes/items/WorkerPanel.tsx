@@ -75,14 +75,14 @@ function whereText(row: Row, data: Workers): string {
 
 /** A message between worker, producer and owner, as the ticket's history recorded it. */
 type Message = { row: ActivityRow; who: string; to: 'worker' | 'producer' };
+/** Docket's own notes (a cleanup triage, a budget stop) aren't messages between them. */
+const isMessage = (a: ActivityRow) =>
+  (a.type === 'note.added' && a.to === 'worker' && a.actor_kind !== 'system') ||
+  (a.type === 'producer_note.added' && a.to === 'producer' && a.actor_kind === 'agent');
 function messagesOf(data: ItemDetailResponse): Message[] {
   const lead = data.item.lead ? leadName(data.item.lead) : null;
   return data.activity
-    .filter(
-      (a) =>
-        (a.type === 'note.added' && a.to === 'worker') ||
-        (a.type === 'producer_note.added' && a.to === 'producer'),
-    )
+    .filter(isMessage)
     .map((row) => {
       const to = row.to!;
       if (to === 'worker') return { row, to, who: row.actor_kind === 'owner' ? 'You' : 'Producer' };
@@ -96,7 +96,7 @@ function messageState({ row, to }: Message, workers: Row[]): string | null {
   if (to !== 'worker') return null;
   for (const worker of workers) {
     const last = worker.last_message;
-    if (last && last.from !== 'docket' && last.created_at === row.at) {
+    if (last && last.created_at === row.at) {
       if (last.state === 'delivered') return 'delivered';
       return isOpen(worker) ? QUEUED : 'not delivered';
     }
@@ -122,7 +122,6 @@ export function WorkerPanel({ data }: { data: ItemDetailResponse }) {
   if (!rows.length && !waits.length) return null;
   const now = query.dataUpdatedAt;
   const runnerOff = workers.runner.state === 'off';
-  const busy = rows.some((row) => row.role === 'implementer' && isOpen(row));
   const messages = messagesOf(data);
   const writable = rows.find(
     (row) => row.run_id && isOpen(row) && !['queued', 'ending'].includes(row.state),
@@ -158,7 +157,7 @@ export function WorkerPanel({ data }: { data: ItemDetailResponse }) {
             {wait.role !== 'implementer' && ` (${roleName(wait.role).toLowerCase()})`}
           </span>
           <Details text={worded(wait).detail} of={id} />
-          {wait.role === 'implementer' && !busy && (
+          {wait.role === 'implementer' && (
             <span className="wp-acts">
               <Button size="sm" aria-label={`Start a worker on ${id}`} onClick={() => start(id)}>
                 Start
