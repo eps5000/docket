@@ -211,7 +211,7 @@ describe("Let's discuss in the window", () => {
     // No chat to talk in: the toast doesn't send the owner to one.
     await waitFor(() =>
       expect(lastToast()).toBe(
-        'In discussion. The agent is told on its next Docket call.',
+        'In discussion. The agent is told when it next updates Docket or opens this ticket.',
       ),
     );
   });

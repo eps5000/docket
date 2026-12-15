@@ -116,6 +116,38 @@ it('follows a takeover: the run that took over is told, once', async () => {
   expect((await heartbeat(producer, h.a)).warnings).toEqual([]);
 });
 
+it('gives all the owner wrote, up to its 2,000 characters, without clipping', async () => {
+  const long =
+    `${'Who owns a shared list, and who may hand it on? '.repeat(42)}`.slice(0, 1_999) + '.';
+  expect(long).toHaveLength(2_000);
+  const q = await ask();
+  await discuss(q, long);
+  const [notice] = (await heartbeat(worker, h.b)).warnings;
+  expect(notice).toContain(`They wrote: “${long}”`);
+});
+
+it('only the lead now is told: a finished former lead that reads it leaves the notice to its successor', async () => {
+  const q = await ask();
+  await discuss(q, WORDS);
+  expectOk(
+    await h.call(
+      'finish_run',
+      { run_id: worker, result: 'finished', summary: 'Stopping here for now.' },
+      h.b,
+    ),
+  );
+  // The old run may still read the question (no other lead yet), but that tells nobody.
+  const read = expectOk(await h.call('get_item', { id: TICKET, run_id: worker }, h.b));
+  const open = (read.structured.item as { open_question: { state?: string } }).open_question;
+  expect(open.state).toBe('discussion');
+  const next = await h.connect({ name: 'claude-code', version: '1.0.0' });
+  const successor = await silent.claimBranch(h, TICKET, 'next-worker', next);
+  const told = await heartbeat(successor, next);
+  expect(told.warnings).toHaveLength(1);
+  expect(told.warnings[0]).toContain(`They wrote: “${WORDS}”`);
+  expect((await heartbeat(successor, next)).warnings).toEqual([]);
+});
+
 it('a read that shows the discussion tells the agent, so no notice follows', async () => {
   const q = await ask();
   await discuss(q, WORDS);
