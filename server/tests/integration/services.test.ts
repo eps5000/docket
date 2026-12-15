@@ -130,6 +130,11 @@ describe('the service stubs', () => {
       'boxEvent',
       // DKT-687: the owner stops a worker.
       'ownerStop',
+      // DKT-527: the sweep.
+      'boxGone',
+      'boxFinding',
+      'boxLookup',
+      'boxMachines',
     ],
     workerMachines: [
       'machines',
