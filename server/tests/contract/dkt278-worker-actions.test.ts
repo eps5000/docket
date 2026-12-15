@@ -588,7 +588,7 @@ describe('DKT-738 a claimed run the stop parked, with no open dispatch', () => {
     expect(rows().filter((d) => d.state !== 'ended')).toEqual([]);
   });
 
-  it('three failed resumes in a row: the fourth Start is refused as for any ticket', async () => {
+  it('three failed resumes in a row: the fourth Start says to release the claim', async () => {
     const { run_id } = await stranded();
     for (const at of [1, 2, 3]) {
       const id = (await start()).body.dispatch_id as string;
@@ -605,7 +605,10 @@ describe('DKT-738 a claimed run the stop parked, with no open dispatch', () => {
     }
     expect(await start({ over_cap: true })).toMatchObject({
       status: 409,
-      body: { message: 'Three tries failed; waits for its producer' },
+      body: {
+        message:
+          "Three tries to start RCP-2's run failed. Release RCP-2's lead claim; its producer is then told.",
+      },
     });
     expect(run(run_id)).toMatchObject({ state: 'parked' });
   });
@@ -625,6 +628,18 @@ describe('DKT-738 a claimed run the stop parked, with no open dispatch', () => {
     else expect((await owner('/api/items/RCP-2/release', {}, false)).status).toBe(200);
     pass();
     expect(row(id)).toMatchObject({ state: 'ended', reason: 'Ticket no longer Ready to start' });
+  });
+
+  it('a queued resume whose run the owner released is offered to no runner before the pass', async () => {
+    await stranded();
+    const id = (await start()).body.dispatch_id as string;
+    expect((await owner('/api/items/RCP-2/release', {}, false)).status).toBe(200);
+    const can = { bindsRuns: true, runsBoxes: true };
+    const offer = dispatchesService.wait(readContext(s.runtime.db, SYSTEM_ACTOR, now()), can);
+    expect(offer.dispatch?.id).not.toBe(id);
+    expect(() =>
+      system((w) => dispatchesService.claim(w, id, 'runner', 'claim-stale', KEY, can)),
+    ).toThrow('This ticket is no longer ready to start.');
   });
 
   it("a run parked with the stop's words that Docket never started: refused plainly", async () => {
