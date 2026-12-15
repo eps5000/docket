@@ -7,25 +7,67 @@
  * Planning approvals, scope choices, known gaps and permissions keep the record
  * they have today and get no second one (FR-021). An answer the owner limited to
  * the epic (DKT-653) goes on the epic and sets no rule; a rule's answer
- * supersedes the active decision its rule replaces. DKT-668 replaces the
- * decision of a changed answer.
+ * supersedes the active decision its rule replaces. A changed answer's decision
+ * replaces the old one (DKT-668), leaving the decisions as that answer would have
+ * if it came first: agents follow the old one until the new one is given, and one
+ * no agent ever saw stays hidden from them (`changed`).
  *
  * Each runs in the transaction of the answer and returns what undoing restores.
  */
 import { LIMITS, type DecisionPlace, type QuestionKind } from '@docket/shared';
-import { notImplemented, type ServiceDeps } from '../contracts.js';
+import type { Db } from '../../db/client.js';
+import type { ServiceDeps } from '../contracts.js';
 import { requireItem, type ItemRow } from '../model.js';
 import type { InverseOp, WriteContext } from '../write.js';
 import { kindOf, type StoredQuestion } from './state.js';
 
 /** These keep the record they have today (FR-021). */
-const KEEP_THEIR_RECORD: readonly QuestionKind[] = [
+const KEEP_THEIR_RECORD = [
   'outcomes',
   'approval',
   'scope',
   'known_gaps',
   'permission',
-];
+] as const satisfies readonly QuestionKind[];
+const keepsItsRecord = (question: Pick<StoredQuestion, 'form' | 'reach'>) =>
+  (KEEP_THEIR_RECORD as readonly QuestionKind[]).includes(kindOf(question));
+
+/**
+ * What the owner does instead of changing such an answer (FR-021): each keeps its
+ * own way back. Docket's own questions (scope, known gaps) are among them.
+ */
+const WAY_BACK: Record<(typeof KEEP_THEIR_RECORD)[number], string> = {
+  outcomes:
+    'Confirmed outcomes can’t be changed here. To change them, move the epic back to Planning, and the agent asks you again.',
+  approval:
+    'A planning approval can’t be changed here. To take it back, move the epic back to Planning.',
+  permission:
+    'A permission can’t be changed here. To take it back, use Withdraw grant under Typed grants in the item’s Decisions; the agent asks again if it still needs it.',
+  scope:
+    'Docket asked this to settle the epic’s scope, so it can’t be changed here. Move the ticket into or out of the epic on its page instead.',
+  known_gaps:
+    'Docket asked this to accept known gaps, so it can’t be changed here. To decide again, move the epic back to Planning.',
+};
+
+/**
+ * Why the owner can't change the saved answer to `question`; null when they can
+ * (FR-013): any answer, while its item is open, except those that keep their
+ * own record and way back (FR-021).
+ */
+export function changeRefusal(
+  db: Db,
+  question: Pick<StoredQuestion, 'item_id' | 'form' | 'reach' | 'withdrawn_at'>,
+): string | null {
+  if (question.withdrawn_at !== null)
+    return 'This answer was withdrawn. It no longer counts, so it can’t be changed.';
+  const kind = kindOf(question);
+  if ((KEEP_THEIR_RECORD as readonly QuestionKind[]).includes(kind))
+    return WAY_BACK[kind as (typeof KEEP_THEIR_RECORD)[number]];
+  const item = requireItem(db, question.item_id);
+  if (item.archived_at !== null || item.status === 'done' || item.status === 'canceled')
+    return `${item.id} is closed, so its answers can’t be changed. Leave a note on it instead.`;
+  return null;
+}
 
 const clip = (text: string, max: number) =>
   text.length <= max ? text : `${text.slice(0, max - 1).trimEnd()}…`;
@@ -81,22 +123,15 @@ function replacedDecision(w: WriteContext, question: StoredQuestion): string | u
   return question.rule_replaces;
 }
 
-/** The first answer was saved: write its decision. */
-export function answered(
+/** Write the decision of the answer as it is now, superseding `supersedes`. */
+function write(
   w: WriteContext,
   deps: ServiceDeps,
   question: StoredQuestion,
+  supersedes: string | undefined,
 ): InverseOp[] {
-  if (
-    w.actor.kind !== 'owner' ||
-    question.answered_at === null ||
-    question.decision_id !== null ||
-    KEEP_THEIR_RECORD.includes(kindOf(question))
-  )
-    return [];
   const item = requireItem(w.db, question.item_id);
   const scope = placeOf(item, question);
-  const supersedes = replacedDecision(w, question);
   const decision = deps.services().decisions.publish(
     w,
     {
@@ -111,13 +146,118 @@ export function answered(
   return [w.update('questions', question.id, { decision_id: decision.id })];
 }
 
-/** The answer changed: its new decision replaces the old one, which stays readable. */
-export function changed(
-  _w: WriteContext,
-  _deps: ServiceDeps,
-  _question: StoredQuestion,
+/** The first answer was saved: write its decision. */
+export function answered(
+  w: WriteContext,
+  deps: ServiceDeps,
+  question: StoredQuestion,
 ): InverseOp[] {
-  return notImplemented('questions.changed')();
+  if (
+    w.actor.kind !== 'owner' ||
+    question.answered_at === null ||
+    question.decision_id !== null ||
+    keepsItsRecord(question)
+  )
+    return [];
+  return write(w, deps, question, replacedDecision(w, question));
+}
+
+interface DecisionRow {
+  id: string;
+  title: string;
+  status: string;
+  supersedes_id: string | null;
+  question_id: string | null;
+  project_key: string;
+}
+
+/**
+ * The answer changed (FR-023). The old decision is replaced and stays readable:
+ *
+ * - When an agent had the old answer, the new decision supersedes it, and agents
+ *   follow the old one until the new answer is given (DKT-653, `inForce`).
+ * - When none had it, it is marked superseded by the new one without being named
+ *   (`changedAnswerSuccessor` in `decisions.ts`), so agents never see it, and the
+ *   new decision supersedes what the old one did in this question: the decision of
+ *   the answer agents were last given. A change supersedes nothing else, so that
+ *   link always means "given" (`givenDecision`).
+ *
+ * The decision the rule names is then worked out from the answer, not from the
+ * steps that led to it (`settle`). `before` is the question as it was, `after`
+ * with the new answer.
+ */
+export function changed(
+  w: WriteContext,
+  deps: ServiceDeps,
+  before: StoredQuestion,
+  after: StoredQuestion,
+): InverseOp[] {
+  if (w.actor.kind !== 'owner' || keepsItsRecord(after)) return [];
+  const get = (id: string) => w.get('decision_records', id) as DecisionRow | undefined;
+  const old = before.decision_id ? get(before.decision_id) : undefined;
+  if (old?.status !== 'active')
+    return [...write(w, deps, after, undefined), ...settle(w, after.id)];
+  const given = before.read_by_agent_at !== null;
+  const inverse = write(w, deps, after, given ? old.id : undefined);
+  if (!given) {
+    const now = (w.require('questions', after.id) as StoredQuestion).decision_id!;
+    // The decision of the answer agents were last given is superseded already: it is only named.
+    const earlier = old.supersedes_id ? get(old.supersedes_id) : undefined;
+    if (earlier?.question_id === after.id && earlier.status === 'superseded')
+      inverse.push(w.update('decision_records', now, { supersedes_id: earlier.id }));
+    replaced(w, old, now, before.item_id);
+  }
+  inverse.push(...settle(w, after.id));
+  return inverse;
+}
+
+/**
+ * The decision a rule question names (DKT-653) follows the question's answer as it
+ * is now: replaced while that answer sets the rule, in force when it is limited to
+ * the epic or the question is withdrawn. Left alone when something else decided it:
+ * a pause, a withdrawal, or another decision that replaced it. What agents read
+ * follows the last answer they were given (`inForce` in `decisions.ts`).
+ */
+export function settle(w: WriteContext, questionId: string): InverseOp[] {
+  const q = w.require('questions', questionId) as StoredQuestion;
+  if (kindOf(q) !== 'rule' || !q.rule_replaces) return [];
+  const named = w.get('decision_records', q.rule_replaces) as
+    (DecisionRow & { pauses_project: number }) | undefined;
+  if (!named || named.pauses_project === 1) return [];
+  if (named.status !== 'active' && named.status !== 'superseded') return [];
+  const elsewhere = w.db.sqlite
+    .prepare(
+      `SELECT 1 FROM decision_records x WHERE x.supersedes_id = ? AND x.status <> 'withdrawn'
+        AND (x.question_id IS NULL OR x.question_id NOT IN
+          (SELECT id FROM questions WHERE rule_replaces = ?))`,
+    )
+    .get(named.id, named.id);
+  if (elsewhere) return [];
+  const rule = q.withdrawn_at === null && q.decision_id !== null && q.answer_reach === null;
+  const status = rule ? 'superseded' : 'active';
+  return named.status === status ? [] : [w.update('decision_records', named.id, { status })];
+}
+
+/**
+ * The answer changed before an agent had it: its old decision is replaced by the
+ * new answer's, for the owner, in an event of its own. Agents never see it.
+ */
+function replaced(w: WriteContext, old: DecisionRow, by: string, itemId: string): void {
+  const inverse = [w.update('decision_records', old.id, { status: 'superseded' })];
+  w.event({
+    type: 'decision.superseded',
+    summary: `Owner changed the answer before an agent had it, so this decision was replaced by the new answer: ${clip(old.title, 80)}`,
+    item_id: itemId,
+    project_key: old.project_key,
+    data: {
+      decision_id: old.id,
+      superseded_by: by,
+      reason: 'Its answer was changed before an agent had it.',
+      status: { old: 'active', new: 'superseded' },
+    },
+    objects: [{ kind: 'decision', id: old.id }],
+    inverse,
+  });
 }
 
 /**
@@ -134,21 +274,32 @@ export function undone(w: WriteContext, deps: ServiceDeps, question: StoredQuest
 }
 
 /**
- * The owner withdrew the answer before an agent read it: its decision is
- * withdrawn in the same event, and a decision it superseded (DKT-653) is in
- * force again, as agents still see it. Returns that event's inverse. An agent
- * that closes a moot answer leaves the owner's decision as it is.
+ * The owner withdrew the answer: every decision of the question is withdrawn in the
+ * same event, what its current decision superseded outside the question is in force
+ * again, and the decision its rule names is worked out again (`settle`). Returns that
+ * event's inverse. An agent that closes a moot answer leaves the owner's decisions as
+ * they are; so does a question whose decision something else already replaced.
  */
 export function withdrawn(w: WriteContext, question: StoredQuestion): InverseOp[] {
   if (w.actor.kind !== 'owner' || !question.decision_id) return [];
-  const decision = w.get('decision_records', question.decision_id) as
-    { status: string; supersedes_id: string | null } | undefined;
-  if (decision?.status !== 'active') return [];
-  const inverse = [w.update('decision_records', question.decision_id, { status: 'withdrawn' })];
-  const old = decision.supersedes_id
-    ? (w.get('decision_records', decision.supersedes_id) as { status: string } | undefined)
+  const current = w.get('decision_records', question.decision_id) as DecisionRow | undefined;
+  if (current?.status !== 'active') return [];
+  const inverse: InverseOp[] = [];
+  const own = w.db.sqlite
+    .prepare(
+      `SELECT id FROM decision_records WHERE question_id = ? AND status IN ('active', 'superseded')`,
+    )
+    .all(question.id) as { id: string }[];
+  for (const { id } of own) inverse.push(w.update('decision_records', id, { status: 'withdrawn' }));
+  const outside = current.supersedes_id
+    ? (w.get('decision_records', current.supersedes_id) as DecisionRow | undefined)
     : undefined;
-  if (old?.status === 'superseded')
-    inverse.push(w.update('decision_records', decision.supersedes_id!, { status: 'active' }));
+  if (
+    outside?.status === 'superseded' &&
+    outside.question_id !== question.id &&
+    outside.id !== question.rule_replaces
+  )
+    inverse.push(w.update('decision_records', outside.id, { status: 'active' }));
+  inverse.push(...settle(w, question.id));
   return inverse;
 }
