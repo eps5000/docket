@@ -7,7 +7,7 @@ import { epicEdges } from './epic-edges.js';
 import { storedExit, type OpenPartialExit, type StoredExit } from './exit-reports.js';
 import { canApproveOpenGaps, openGaps, storedGaps } from './epic-readiness.js';
 import { OPEN_STORED_SQL, type ItemRow, type RunRow } from './model.js';
-import { PROBLEM_RESOLVERS } from './needs-you-routing.js';
+import { problemResolver } from './needs-you-routing.js';
 import { projectPauses } from './project-pause.js';
 import { ownerStepsAhead } from './owner-steps-ahead.js';
 import { normalLine } from './ready-acceptance.js';
@@ -576,7 +576,7 @@ export function epicRollups(
   for (const problem of problems) {
     const id = problem.item_id;
     if (!id || !byId.has(id) || problem.acknowledged) continue;
-    const resolver = PROBLEM_RESOLVERS[problem.kind]?.[0] ?? 'producer';
+    const resolver = problemResolver(problem)?.[0] ?? 'producer';
     add(
       id,
       named(

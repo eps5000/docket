@@ -579,9 +579,11 @@ describe('a worker on a cloud box', () => {
     expect(w.row()).toMatchObject({ state: 'ended', outcome: 'ended', box_state: 'deleted' });
     expect(w.row().box_hours).toBeGreaterThan(0);
     expect(w.row().box_hours).toBeLessThan(0.2);
-    // G27: one "created". G13: "working" after the launch. The box goes after the end.
+    // G27: one "created". DKT-527: one "prepared" once it is marked. G13: "working" after the
+    // launch. The box goes after the end.
     expect(w.names().filter((one) => /^(box|state|end|requeue)/.test(one))).toEqual([
       'box:created',
+      'box:prepared',
       'state:working',
       'end',
       'box:deleted',
@@ -1941,7 +1943,8 @@ describe('the sweep (DKT-527)', () => {
     for (let i = 0; i < 80 && !w.of('requeue').length; i++) await w.pass(1);
     w.setCloud({});
     w.cancel();
-    await w.pass(2);
+    await w.pass(2, LIVE); // Docket ends the queued dispatch of a canceled ticket.
+    expect(w.row().state).toBe('ended');
     expect(w.record()).toMatchObject({ closed: true, givenUpCreates: [w.box] });
     w.addBox();
     await w.pass(10);

@@ -1029,6 +1029,26 @@ export function createSshAdapter(settings) {
         ...(work.reason && { reason: work.reason }),
       };
     },
+    /**
+     * DKT-527: the work check alone, read-only: it stops nothing and removes nothing, so it can run
+     * while the agent works (the push turn) and after the end (the sweep). Unreadable: it throws.
+     */
+    async checkWork({ dispatch, machine, signal }) {
+      if (!isBox(machine)) throw new Error('Invalid box');
+      const config = { ...settings, signal };
+      const gitTimeoutMs = config.finishGitTimeoutMs || 120_000;
+      const asked = { readOnly: true, gitTimeoutMs };
+      const work = await onBox(
+        config,
+        machine,
+        dispatch,
+        'workState',
+        asked,
+        2 * gitTimeoutMs + 60_000,
+      );
+      if (!work || work.unclear) throw new Error('The work on the box could not be read');
+      return work.clean === true ? { clean: true } : { clean: false, reason: work.reason };
+    },
     /** Where this PC can use a box worker's run while no launch runs: options for the Docket client. */
     async savedRun({ dispatch }) {
       const copies = runCopies(settings, dispatch);

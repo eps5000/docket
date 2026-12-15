@@ -666,11 +666,13 @@ describe('DKT-527 the sweep host routes', () => {
   it('compares "deleted" with the provider saved for the box, and an earlier one leaves the current box open', async () => {
     await created();
     const at = server.clock.now().toISOString();
+    // Its first box was at another provider, given up on; the box of now is its second.
+    sql().prepare("UPDATE worker_boxes SET generation=2 WHERE dispatch_id='dp_box'").run();
     sql()
       .prepare(
-        "INSERT INTO worker_boxes (id,dispatch_id,generation,provider,machine_id,reserved_at,ended_at,hours,created_at,updated_at) VALUES ('wb_old','dp_box',0+?,'old','wm_box',?,?,0,?,?)",
+        "INSERT INTO worker_boxes (id,dispatch_id,generation,provider,machine_id,reserved_at,ended_at,hours,created_at,updated_at) VALUES ('wb_old','dp_box',1,'old','wm_box',?,?,0,?,?)",
       )
-      .run(9, at, at, at, at);
+      .run(at, at, at, at);
     expect((await deleted({ provider: 'old' })).status).toBe(200);
     expect(row()).toMatchObject({ box_state: 'created' });
     expect(openBoxes()).toEqual([{ provider: 'fake' }]);
