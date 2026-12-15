@@ -127,12 +127,15 @@ function seed() {
   turn('mix-2', 'RCP-6', 'acp-mix', day('10:20'), '/mix', { output: 700 }, 'house-model');
   worker('dp_host', 'RCP-7', 'ended', day('10:00'), { ended: day('10:30'), cost: 2.5 });
 
-  // Turns added in reverse time order: the sum keeps time order, to the last bit.
+  // The sum keeps time order, then the order turns were added, to the last bit: keys sort
+  // against time and the two 10:20 turns, and turns were added out of time order. Summed by
+  // key, by insertion or with the 10:20 tie swapped, the cost differs in its last bit.
   worker('dp_order', 'RCP-12', 'working', day('10:00'), { path: '/order' });
   session('ws_order', 'dp_order', 'acp-order', day('10:00'));
-  turn('ord-3', 'RCP-12', 'acp-order', day('10:30'), '/order', { fresh: 150_000 });
-  turn('ord-2', 'RCP-12', 'acp-order', day('10:20'), '/order', { fresh: 100_000 });
-  turn('ord-1', 'RCP-12', 'acp-order', day('10:10'), '/order', { fresh: 50_000 });
+  turn('ord-a', 'RCP-12', 'acp-order', day('10:30'), '/order', { fresh: 100_000 });
+  turn('ord-c', 'RCP-12', 'acp-order', day('10:20'), '/order', { fresh: 350_000 });
+  turn('ord-b', 'RCP-12', 'acp-order', day('10:20'), '/order', { fresh: 150_000 });
+  turn('ord-d', 'RCP-12', 'acp-order', day('10:10'), '/order', { fresh: 50_000 });
 
   // The change of week: a worker still open since last week, and one that finished late.
   worker('dp_w1', 'RCP-8', 'working', lastWeek('22:00'), { path: '/w1' });
@@ -174,7 +177,7 @@ const EXPECTED: Record<string, [number | null, number | null, number]> = {
   dp_np: [500, null, 0],
   dp_mix: [DOLLAR_IN + 700, 1, 1],
   dp_host: [null, 2.5, 2.5],
-  dp_order: [300_000, 0.1 + 0.2 + 0.3, 0.1 + 0.2 + 0.3],
+  dp_order: [650_000, 0.1 + 0.7 + 0.3 + 0.2, 0.1 + 0.7 + 0.3 + 0.2],
   dp_w1: [DOLLAR_IN * 1.5 + 100_000, 1 + 0.5 + 1, 0.5 + 1],
   dp_w2: [100, 3 + 2, 2],
 };
@@ -255,7 +258,7 @@ describe('DKT-712 worker cost reads', () => {
     expect(costsOf(day('11:00'))).toEqual(EXPECTED);
     const body = (await s.request('/api/workers').then((r) => r.json())) as Workers;
     expect(body.week_cost_usd).toBeCloseTo(WEEK_TOTAL, 9);
-    expect(WEEK_TOTAL).toBeCloseTo(14.6, 9);
+    expect(WEEK_TOTAL).toBeCloseTo(15.3, 9);
 
     // Next Monday only open workers remain, none of their turns are this week's, and with
     // dp_s1 gone its turn in the shared workspace falls to dp_s2.
