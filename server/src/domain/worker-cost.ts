@@ -314,12 +314,15 @@ export function workerCosts(
       'SELECT id,dispatch_id,acp_session_id,mcp_session_id,started_at,ended_at,model,usage_json FROM worker_sessions WHERE started_at >= ?',
     )
     .all(oldest) as SessionRow[];
+  // DKT-712: only the turns of these workers' tickets, in time order as before (sums keep their bits).
   const turns = db.sqlite
     .prepare(
       `SELECT key,item_id,session_id,workspace,at,model,fresh_input,cached_input,cache_write,
-    cache_write_1h,output FROM usage_turns WHERE link='ticket' AND item_id IS NOT NULL AND at >= ?`,
+    cache_write_1h,output FROM usage_turns INDEXED BY usage_turns_item
+    WHERE item_id IN (SELECT value FROM json_each(?)) AND link='ticket' AND at >= ?
+    ORDER BY at,rowid`,
     )
-    .all(oldest) as TurnRow[];
+    .all(JSON.stringify([...new Set(rows.map((row) => row.item_id))]), oldest) as TurnRow[];
   const turnsByItem = new Map<string, TurnRow[]>();
   for (const turn of turns) {
     const list = turnsByItem.get(turn.item_id) ?? [];
