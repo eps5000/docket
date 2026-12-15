@@ -1,5 +1,5 @@
 {
   "version": 1,
-  "compatible_reason": "DKT-711 adds one problem kind, start_stopped, for a Ready ticket that Docket won't start again by itself. Requests and existing fields keep their meaning; an older tab shows the row with its server-written words.",
+  "compatible_reason": "DKT-711 adds two problem kinds, start_stopped (a Ready ticket that Docket won't start again by itself) and requested_worker_lost (a requested worker lost for good that woke nobody), and failed_run rows with ID failed_run:lost:<dispatch> for a lost worker on a ticket that isn't Ready. Requests and existing fields keep their meaning; an older tab shows the rows with their server-written words.",
   "sources": ["api/read.ts"]
 }

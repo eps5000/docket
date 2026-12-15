@@ -72,7 +72,7 @@ function stuckTickets(db: Db, config: Config, now: string): Map<string, StuckTic
   const since = db.sqlite.prepare(SINCE_SQL);
   for (const wait of planDispatch(dispatchState(db, config, now)).waits) {
     const what = STUCK[wait.reason];
-    if (!what || wait.role !== 'implementer') continue;
+    if (!what) continue;
     const at = (since.get(wait.item_id) as { at: string | null }).at;
     out.set(wait.item_id, { what, since: at ?? now });
   }

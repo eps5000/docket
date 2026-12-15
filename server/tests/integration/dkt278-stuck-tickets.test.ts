@@ -470,25 +470,32 @@ async function requestedProblems() {
 }
 
 describe('DKT-711 a requested worker lost for good', () => {
-  it('whose producer’s run is gone is a Problem, also after a week, until the ticket closes', async () => {
-    const { sql, parent, run, id, lease } = await open(true);
-    // DKT-686: an older Docket ended the producer without its worker, so nothing asks again.
-    sql.prepare("UPDATE runs SET state='finished',end_reason='finished' WHERE id=?").run(parent);
-    await loseRequested(id, lease);
-    expect(sql.prepare('SELECT state FROM dispatches WHERE id=?').pluck().get(id)).toBe('lost');
-    const found = await requestedProblems();
-    expect(found.map((p) => [p.id, p.item_id])).toEqual([
-      [`requested_worker_lost:${run}`, 'RCP-2'],
-    ]);
-    // Its producer wrote to Docket minutes ago: it has it first, then it reaches the owner.
-    expect(found[0]!.reached_you).toBeNull();
-    h!.server.clock.advance(31 * MINUTE);
-    expect((await requestedProblems())[0]!.reached_you).toBeTruthy();
-    h!.server.clock.advance(7 * 24 * 60 * MINUTE);
-    expect(await requestedProblems()).toHaveLength(1);
-    sql.prepare("UPDATE items SET status='canceled' WHERE id='RCP-2'").run();
-    expect(await requestedProblems()).toEqual([]);
-  });
+  it.each([
+    ['canceled', "UPDATE items SET status='canceled' WHERE id='RCP-2'"],
+    ['Done', "UPDATE items SET status='done' WHERE id='RCP-2'"],
+    ['archived', "UPDATE items SET archived_at='2026-11-20T00:00:00.000Z' WHERE id='RCP-2'"],
+  ])(
+    'whose producer’s run is gone is a Problem, also after a week, until the ticket is %s',
+    async (_how, close) => {
+      const { sql, parent, run, id, lease } = await open(true);
+      // DKT-686: an older Docket ended the producer without its worker, so nothing asks again.
+      sql.prepare("UPDATE runs SET state='finished',end_reason='finished' WHERE id=?").run(parent);
+      await loseRequested(id, lease);
+      expect(sql.prepare('SELECT state FROM dispatches WHERE id=?').pluck().get(id)).toBe('lost');
+      const found = await requestedProblems();
+      expect(found.map((p) => [p.id, p.item_id])).toEqual([
+        [`requested_worker_lost:${run}`, 'RCP-2'],
+      ]);
+      // Its producer wrote to Docket minutes ago: it has it first, then it reaches the owner.
+      expect(found[0]!.reached_you).toBeNull();
+      h!.server.clock.advance(31 * MINUTE);
+      expect((await requestedProblems())[0]!.reached_you).toBeTruthy();
+      h!.server.clock.advance(7 * 24 * 60 * MINUTE);
+      expect(await requestedProblems()).toHaveLength(1);
+      sql.prepare(close).run();
+      expect(await requestedProblems()).toEqual([]);
+    },
+  );
 
   it.each([
     ['in a paused project tells nobody, so it is a Problem, also after the pause', true],
