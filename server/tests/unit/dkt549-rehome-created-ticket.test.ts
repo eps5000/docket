@@ -73,6 +73,7 @@ describe('DKT-721 empty generated review home', () => {
     'title edit',
     'label edit',
     'owner note',
+    'claimed run',
     'agent check',
     'work step',
     'other review item',
@@ -100,6 +101,15 @@ describe('DKT-721 empty generated review home', () => {
           VALUES ('note_keep',?,'This ticket has independent work',?,?)`,
         )
         .run(oldId, at, at);
+    } else if (change === 'claimed run') {
+      const at = d.server.runtime.clock().toISOString();
+      d.sql
+        .prepare(
+          `INSERT INTO runs
+          (id,item_id,client,is_lead,state,last_signal_at,last_signal_kind,created_at,updated_at)
+          VALUES ('run_keep',?,'codex',1,'open',?,'session',?,?)`,
+        )
+        .run(oldId, at, at, at);
     } else if (change === 'agent check') {
       owner(d, (w, s) =>
         s.checklist.setChecks(w, {
@@ -156,6 +166,25 @@ describe('DKT-721 empty generated review home', () => {
       false,
     );
     expect(hrOf(d, next.id)).toMatchObject([{ state: 'declared' }]);
+  });
+
+  it('preserves a generated ticket after its status changes', () => {
+    const { sourceHr, oldId, next } = generatedHome();
+    owner(d, (w, s) => s.items.setStatus(w, { id: oldId, status: 'planning' }));
+    rehome(sourceHr.id, next.id);
+    expect(statusOf(d, oldId)?.status).toBe('planning');
+  });
+
+  it('cancels the same untouched home when the first rehome was undone', () => {
+    const { sourceHr, oldId, next } = generatedHome();
+    const first = rehome(sourceHr.id, next.id);
+    expect(statusOf(d, oldId)?.status).toBe('canceled');
+    undo(d, first.mutation_id);
+    expect(statusOf(d, oldId)?.status).toBe('inbox');
+    expect(hrOf(d, oldId)).toMatchObject([{ state: 'declared' }]);
+    rehome(sourceHr.id, next.id);
+    expect(statusOf(d, oldId)?.status).toBe('canceled');
+    expect(hrOf(d, oldId)).toHaveLength(0);
   });
 
   it('does not cancel an existing destination ticket when its moved copy leaves', () => {
