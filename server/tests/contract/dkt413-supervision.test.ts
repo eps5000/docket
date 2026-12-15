@@ -91,6 +91,7 @@ function expectTakeover() {
     .get() as { restarts: number; reason: string };
   expect(next.restarts).toBe(1);
   expect(next.reason).toContain(branch);
+  expect(row().lead_released_at).toBe(now());
 }
 function onSsh() {
   sql()
@@ -558,8 +559,8 @@ describe('DKT-413 worker supervision', () => {
     expect(events('claim.released')).toHaveLength(0);
   });
 
-  it("DKT-730: the owner's stop comes first: the run stays parked with its claim", async () => {
-    worker('dp_first', { process: 'alive' });
+  /** The owner's Stop, as the Workers section sends it (DKT-687). */
+  async function ownerStop() {
     const page = await server.request('/api/needs-you', { headers: { origin: ORIGIN } });
     const cookie = page.headers.get('set-cookie') ?? '';
     const stopped = await server.request('/api/dispatches/dp_first/stop', {
@@ -573,6 +574,11 @@ describe('DKT-413 worker supervision', () => {
       body: JSON.stringify({ idempotency_key: 'owner-stop' }),
     });
     expect(stopped.status).toBe(200);
+  }
+
+  it("DKT-730: the owner's stop comes first: the run stays parked with its claim", async () => {
+    worker('dp_first', { process: 'alive' });
+    await ownerStop();
     heartbeat('exited', 'idle');
     server.clock.advance(3 * 60_000);
     pass();
@@ -584,6 +590,52 @@ describe('DKT-413 worker supervision', () => {
     expect(row()).toMatchObject({ state: 'ended', end_outcome: 'interrupted' });
     expect(run().state).toBe('parked');
     expect(events('claim.released')).toHaveLength(0);
+  });
+
+  it('DKT-730: a stopped start that its runner is ending ends "Stopped by the owner" within the old grace', async () => {
+    worker('dp_first', { process: 'alive', state: 'starting' });
+    sql().prepare("UPDATE dispatches SET run_id = NULL WHERE id = 'dp_first'").run();
+    await ownerStop();
+    system((w) => dispatchesService.state(w, 'dp_first', token, 'ending', 'Stopped by the owner'));
+    heartbeat('exited', 'idle');
+    server.clock.advance(121_000);
+    pass();
+    expect(row()).toMatchObject({ state: 'ended', end_reason: 'Stopped by the owner' });
+  });
+
+  it('DKT-730: a runner end at the restart limit waits for the producer, never a fresh start', () => {
+    worker('dp_first', { process: 'alive', restarts: 2 });
+    hostedProducer();
+    reportEnd('Agent ended');
+    server.clock.advance(121_000);
+    const result = pass();
+    pass();
+    expect(row()).toMatchObject({ state: 'ended', end_reason: 'Agent ended' });
+    expect(result.waits).toContainEqual(
+      expect.objectContaining({
+        item_id: 'RCP-2',
+        reason: 'Restarted twice; waits for its producer',
+      }),
+    );
+    expect(
+      sql().prepare("SELECT count(*) AS n FROM dispatches WHERE state = 'queued'").get(),
+    ).toEqual({ n: 0 });
+  });
+
+  it('DKT-730: a run that finishes during the grace is no takeover, whatever its reasons say', () => {
+    worker('dp_first', { process: 'alive' });
+    const said = 'Ended by its runner; its claim was released for a takeover';
+    system((w) => dispatchesService.state(w, 'dp_first', token, 'ending', said));
+    reportEnd(said);
+    sql().prepare("UPDATE runs SET state = 'finished' WHERE id = 'run_worker'").run();
+    server.clock.advance(121_000);
+    pass();
+    pass();
+    expect(row()).toMatchObject({ state: 'ended', end_reason: said, lead_released_at: null });
+    expect(events('claim.released')).toHaveLength(0);
+    expect(
+      sql().prepare("SELECT count(*) AS n FROM dispatches WHERE state = 'queued'").get(),
+    ).toEqual({ n: 0 });
   });
 
   it('keeps an intentionally parked claim when its process closes', () => {
