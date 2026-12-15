@@ -38,6 +38,10 @@ app.onRequest(methods.agent.initialize, async () => {
     protocolVersion: 1,
     agentCapabilities: {
       loadSession: true,
+      promptCapabilities: {
+        image: process.env.FAKE_ACP_IMAGE === '1',
+        embeddedContext: process.env.FAKE_ACP_EMBEDDED_CONTEXT === '1',
+      },
       ...(process.env.FAKE_ACP_NO_RESUME === '1' ? {} : { sessionCapabilities: { resume: {} } }),
     },
     agentInfo: { name: 'fake-agent', version: 'test-1' },

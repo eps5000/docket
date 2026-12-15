@@ -1,10 +1,178 @@
 import { afterEach, expect, it } from 'vitest';
+import { existsSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { createTestServer, type TestServer } from '../integration/harness.js';
 import { insertProject } from '../helpers.js';
+import { SYSTEM_ACTOR } from '../../src/domain/write.js';
 
 let server: TestServer;
+const KEY = 'host_test_capability_1234567890123456';
 afterEach(async () => {
   if (server) await server.cleanup();
+});
+
+async function upload(name: string, bytes: Uint8Array, type: string) {
+  const form = new FormData();
+  form.append('file', new File([bytes], name, { type }));
+  const response = await server.request('/api/chats/ch_a_TST/attachments', {
+    method: 'POST',
+    body: form,
+  });
+  return {
+    status: response.status,
+    data: (await response.json()) as {
+      attachment?: { id: string; name: string };
+      error?: { code: string; message: string };
+    },
+  };
+}
+
+async function host(path: string, method = 'GET', body?: object, lease?: string) {
+  const response = await server.request(path, {
+    method,
+    headers: {
+      'x-docket-host-capability': KEY,
+      ...(lease ? { 'x-docket-turn-lease': lease } : {}),
+      ...(body ? { 'content-type': 'application/json' } : {}),
+    },
+    body: body && JSON.stringify(body),
+  });
+  return response;
+}
+
+it('stores an attached picture, sends a files-only message, and limits host reads to its turn lease', async () => {
+  server = createTestServer({ env: { DOCKET_HOST_RECEIPT_KEY: KEY } });
+  insertProject(server.runtime.db, 'TST');
+  await host('/agent/chats/runner-heartbeat', 'POST', {
+    version: 'test',
+    agents: [{ name: 'codex', state: 'configured' }],
+  });
+  const png = Uint8Array.from([137, 80, 78, 71, 13, 10, 26, 10, 1, 2, 3]);
+  const stored = await upload('picture.png', png, 'image/png');
+  expect(stored.status).toBe(200);
+  const id = stored.data.attachment!.id;
+  const sentResponse = await server.request('/api/chats/ch_a_TST/messages', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      body: '',
+      attachment_ids: [id],
+      agent: 'codex',
+      expected_version: 0,
+      idempotency_key: 'files-only',
+    }),
+  });
+  expect(sentResponse.status).toBe(200);
+  const sent = (await sentResponse.json()) as {
+    message: { id: string; attachments: { id: string }[] };
+    turn: { id: string };
+  };
+  expect(sent.message.attachments).toMatchObject([{ id }]);
+  const owner = await server.request(`/api/chats/ch_a_TST/attachments/${id}/content`);
+  expect(owner.status).toBe(200);
+  expect(new Uint8Array(await owner.arrayBuffer())).toEqual(png);
+  expect((await host(`/agent/chats/turns/${sent.turn.id}/attachments/${id}/content`)).status).toBe(
+    403,
+  );
+  const claimedResponse = await host(`/agent/chats/turns/${sent.turn.id}/claim`, 'POST', {
+    idempotency_key: 'claim-1',
+  });
+  expect(claimedResponse.status).toBe(200);
+  const claimed = (await claimedResponse.json()) as {
+    lease_token: string;
+    owner_messages: { attachments: { id: string; available: boolean }[] }[];
+  };
+  expect(claimed.owner_messages[0]!.attachments).toMatchObject([{ id, available: true }]);
+  expect(
+    (
+      await host(
+        `/agent/chats/turns/${sent.turn.id}/attachments/${id}/content`,
+        'GET',
+        undefined,
+        'b'.repeat(64),
+      )
+    ).status,
+  ).toBe(403);
+  const bytes = await host(
+    `/agent/chats/turns/${sent.turn.id}/attachments/${id}/content`,
+    'GET',
+    undefined,
+    claimed.lease_token,
+  );
+  expect(bytes.status).toBe(200);
+  expect(new Uint8Array(await bytes.arrayBuffer())).toEqual(png);
+  expect(
+    (
+      await host(
+        `/agent/chats/turns/${sent.turn.id}/finish`,
+        'POST',
+        { outcome: 'interrupted', idempotency_key: 'finish-1' },
+        claimed.lease_token,
+      )
+    ).status,
+  ).toBe(200);
+  const version = (
+    server.runtime.db.sqlite.prepare("SELECT version FROM chats WHERE id='ch_a_TST'").get() as {
+      version: number;
+    }
+  ).version;
+  const retryResponse = await server.request(`/api/chats/ch_a_TST/turns/${sent.turn.id}/retry`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ expected_version: version, idempotency_key: 'retry-1' }),
+  });
+  expect(retryResponse.status).toBe(200);
+  const retry = (await retryResponse.json()) as { turn: { id: string } };
+  const replay = await host(`/agent/chats/turns/${retry.turn.id}/claim`, 'POST', {
+    idempotency_key: 'claim-retry',
+  });
+  expect(replay.status).toBe(200);
+  const replayClaim = (await replay.json()) as {
+    lease_token: string;
+    owner_messages: { attachments: { id: string; available: boolean }[] }[];
+  };
+  expect(replayClaim.owner_messages[0]!.attachments).toMatchObject([{ id, available: true }]);
+  expect(
+    (
+      await host(
+        `/agent/chats/turns/${retry.turn.id}/attachments/${id}/content`,
+        'GET',
+        undefined,
+        replayClaim.lease_token,
+      )
+    ).status,
+  ).toBe(200);
+});
+
+it('returns a queued message’s files to the composer when undone', async () => {
+  server = createTestServer({ env: { DOCKET_HOST_RECEIPT_KEY: KEY } });
+  insertProject(server.runtime.db, 'TST');
+  await host('/agent/chats/runner-heartbeat', 'POST', {
+    version: 'test',
+    agents: [{ name: 'codex', state: 'configured' }],
+  });
+  const stored = await upload('notes.txt', new TextEncoder().encode('hello'), 'text/plain');
+  const id = stored.data.attachment!.id;
+  const sent = (await (
+    await server.request('/api/chats/ch_a_TST/messages', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        body: 'Read it',
+        attachment_ids: [id],
+        agent: 'codex',
+        expected_version: 0,
+        idempotency_key: 'send-1',
+      }),
+    })
+  ).json()) as { message: { id: string }; chat: { version: number } };
+  const removed = await server.request(`/api/chats/ch_a_TST/messages/${sent.message.id}`, {
+    method: 'DELETE',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ expected_version: sent.chat.version, idempotency_key: 'undo-1' }),
+  });
+  expect(removed.status).toBe(200);
+  expect(await removed.json()).toMatchObject({ attachments: [{ id, name: 'notes.txt' }] });
 });
 
 it('rejects an unsupported chat attachment by name and type', async () => {
@@ -23,4 +191,53 @@ it('rejects an unsupported chat attachment by name and type', async () => {
       message: 'journey.webm was not added. Attach pictures, PDFs or text files.',
     },
   });
+});
+
+it('enforces the file size, count and secret-file refusals on the server', async () => {
+  server = createTestServer();
+  insertProject(server.runtime.db, 'TST');
+  const secret = await upload('.env', new TextEncoder().encode('KEY=value'), 'text/plain');
+  expect(secret.status).toBe(400);
+  expect(secret.data.error?.message).toBe(
+    '.env was not added because it can hold passwords or keys.',
+  );
+  const oversized = await upload('large.txt', new Uint8Array(10 * 1024 * 1024 + 1), 'text/plain');
+  expect(oversized.status).toBe(400);
+  expect(oversized.data.error?.message).toBe(
+    'large.txt was not added. It is 10 MB and the limit is 10 MB.',
+  );
+  for (let i = 0; i < 10; i++)
+    expect(
+      (await upload(`note-${i}.txt`, new TextEncoder().encode('note'), 'text/plain')).status,
+    ).toBe(200);
+  const eleventh = await upload('extra.txt', new TextEncoder().encode('note'), 'text/plain');
+  expect(eleventh.status).toBe(400);
+  expect(eleventh.data.error?.message).toBe(
+    'extra.txt was not added. A message can hold 10 files.',
+  );
+});
+
+it('removes an expired unsent file from the backed-up data volume', async () => {
+  server = createTestServer();
+  insertProject(server.runtime.db, 'TST');
+  const uploaded = await upload('forgotten.txt', new TextEncoder().encode('notes'), 'text/plain');
+  expect(uploaded.status).toBe(200);
+  const id = uploaded.data.attachment!.id;
+  const row = server.runtime.db.sqlite
+    .prepare('SELECT path FROM chat_attachments WHERE id=?')
+    .get(id) as { path: string };
+  const file = resolve(server.runtime.config.paths.docs, row.path);
+  expect(existsSync(file)).toBe(true);
+  server.runtime.db.sqlite
+    .prepare('UPDATE chat_attachments SET created_at=? WHERE id=?')
+    .run('2020-01-01T00:00:00Z', id);
+  const swept = server.runtime.write.run(
+    { actor: SYSTEM_ACTOR, operation: 'test.chat-attachment-sweep', args: {} },
+    (w) => server.runtime.services.chatAttachments.sweep(w),
+  ).result;
+  expect(swept).toBe(1);
+  expect(existsSync(file)).toBe(false);
+  expect(
+    server.runtime.db.sqlite.prepare('SELECT id FROM chat_attachments WHERE id=?').get(id),
+  ).toBeUndefined();
 });

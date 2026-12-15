@@ -599,6 +599,50 @@ export function createRunner(options) {
             : '';
         const currentOwnerIds = new Set((turn.owner_messages || []).map((message) => message.id));
         const ownerText = ownerPrompt(turn.owner_messages);
+        const promptFiles = [];
+        const unreadableFiles = [];
+        const capabilities = entry.agent.capabilities?.promptCapabilities || {};
+        for (const ownerMessage of turn.owner_messages || []) {
+          for (const file of ownerMessage.attachments || []) {
+            let why = null;
+            if (!file.available) why = `it was sent only to the original agent`;
+            else if (file.kind === 'image' && !capabilities.image)
+              why = `${agentName} cannot read pictures in an ACP prompt`;
+            else if (file.kind !== 'image' && !capabilities.embeddedContext)
+              why = `${agentName} cannot read attached files in an ACP prompt`;
+            else if (file.kind === 'pdf' && /codex/i.test(agentName))
+              why = `${agentName} cannot read PDF attachments`;
+            if (why) {
+              unreadableFiles.push(`${file.name} was not passed to ${agentName}: ${why}.`);
+              continue;
+            }
+            try {
+              const bytes = await docket.attachment(turn.id, file.id);
+              if (file.kind === 'image')
+                promptFiles.push({
+                  type: 'image',
+                  data: bytes.toString('base64'),
+                  mimeType: file.mime,
+                });
+              else
+                promptFiles.push({
+                  type: 'resource',
+                  resource: {
+                    uri: `docket://chat/${turn.chat_id}/attachment/${file.id}/${encodeURIComponent(file.name)}`,
+                    mimeType: file.mime,
+                    ...(file.kind === 'pdf'
+                      ? { blob: bytes.toString('base64') }
+                      : { text: bytes.toString('utf8') }),
+                  },
+                });
+            } catch {
+              unreadableFiles.push(
+                `${file.name} was not passed to ${agentName}: the file could not be read.`,
+              );
+            }
+          }
+        }
+        for (const line of unreadableFiles) enqueue({ kind: 'line', text: `${line}\n` });
         const promptText = seed
           ? [
               epicLeadBrief,
@@ -669,8 +713,11 @@ export function createRunner(options) {
             prompt: [
               {
                 type: 'text',
-                text: [worktreeWarning, promptText, ownerText].filter(Boolean).join('\n\n'),
+                text: [worktreeWarning, promptText, ownerText, ...unreadableFiles]
+                  .filter(Boolean)
+                  .join('\n\n'),
               },
+              ...promptFiles,
             ],
           });
           result = await Promise.race([promptRequest, stalled, aborted]);

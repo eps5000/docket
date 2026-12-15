@@ -79,6 +79,27 @@ export function createDocket({
       throw new DocketError('bad_response', response.status);
     }
   }
+  async function attachment(turnId, attachmentId) {
+    const key =
+      hostCapability || (capabilityFile && (await readFile(capabilityFile, 'utf8')).trim());
+    if (!key) throw new DocketError('host_capability_absent');
+    const response = await fetchImpl(
+      root + turnPath(turnId, `attachments/${encodeURIComponent(attachmentId)}/content`),
+      {
+        headers: { 'x-docket-host-capability': key, 'x-docket-turn-lease': held(turnId) },
+        signal: AbortSignal.timeout(30_000),
+        redirect: 'error',
+      },
+    ).catch(() => {
+      throw new DocketError('unreachable');
+    });
+    if (!response.ok)
+      throw new DocketError(
+        response.status === 403 ? 'lease_lost' : 'attachment_unavailable',
+        response.status,
+      );
+    return Buffer.from(await response.arrayBuffer());
+  }
   const turnPath = (id, operation) => `/agent/chats/turns/${encodeURIComponent(id)}/${operation}`;
   const held = (id) => {
     const token = leases.get(id);
@@ -99,6 +120,7 @@ export function createDocket({
     session: (id, body) => request(turnPath(id, 'session'), body, held(id)),
     renew: (id) => request(turnPath(id, 'renew'), {}, held(id)),
     output: (id, body) => request(turnPath(id, 'output'), body, held(id)),
+    attachment,
     async finish(id, body) {
       const result = await request(
         turnPath(id, 'finish'),

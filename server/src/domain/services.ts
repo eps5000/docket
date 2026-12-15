@@ -10,6 +10,7 @@ import { createBackupService } from './backup.js';
 import { createChecklistService } from './checklist.js';
 import { createContextService } from './context.js';
 import { chatsService } from './chats.js';
+import { createChatAttachmentsService } from './chat-attachments.js';
 import { chatTurnsService } from './chat-turns.js';
 import { workerMachinesService } from './worker-machines.js';
 import { dispatchesService } from './dispatches.js';
@@ -78,6 +79,7 @@ export function createServices(
   const services: Services = {
     advisorMemory: createAdvisorMemoryService(full),
     chats: chatsService,
+    chatAttachments: createChatAttachmentsService(full),
     chatTurns: chatTurnsService,
     workerMachines: {
       ...workerMachinesService,
