@@ -242,6 +242,12 @@ test.describe.serial('US11 recovery', () => {
     ]);
 
     await openNeedsYou(page, 'all');
+    // DKT-758: with no coordinator recorded, an agent holds the missing wake, not the owner.
+    const held = page.locator('[data-group="wait-missing-wake"]');
+    await held.locator('summary').first().click();
+    const record = held.locator('.ny-record').filter({ hasText: 'RCP-17' });
+    await expect(record).not.toContainText('Who acts: You');
+    await record.locator('summary').click();
     await expect(row(page, 'wait_missing_wake', 'RCP-17')).toContainText(
       'no wake event, actor and deadline are named',
     );

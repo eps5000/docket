@@ -181,7 +181,13 @@ import { ticketActuals } from './ticket-actuals.js';
 import { epicPlanningOf } from './epic-planning.js';
 import { explainIdle, idleDay, idleTickets } from './idle.js';
 import { producersByItem, storedActivity, storedStatusUpdate } from './run-activity.js';
-import { WaitReader, openWaitFlags, verifiedLiveDispatch, waitCoordinator } from './wait.js';
+import {
+  WaitReader,
+  openWaitFlags,
+  verifiedLiveDispatch,
+  waitCoordinator,
+  waitRelay,
+} from './wait.js';
 import { UNDO_WINDOW_MS } from './undo.js';
 import { allowedOriginsFor } from '../api/guards.js';
 import {
@@ -1035,8 +1041,9 @@ function recoveryProblems(
         },
       });
     } else if (missingWake) {
-      const coordinator = coordinatorOf(run);
-      const actor = waiting.wake?.actor ?? coordinator ?? 'the owner';
+      // DKT-758: the agent that relays the wake holds this first, never the owner.
+      const relay = waitRelay(db, run);
+      const actor = waiting.wake?.actor ?? relay?.name ?? 'the parked agent';
       const why = cycle
         ? 'the named wake depends on this parked item'
         : !waiting.wake
@@ -1056,8 +1063,10 @@ function recoveryProblems(
         explanation: {
           what: `${run.item_id} is parked and keeps its claim, but ${why}. Docket cannot wake the Orca session.`,
           fix: `${actor}: record an external wake event and deadline with update_run_status, or revise the wait. Verify custody before any handoff; no claim or host action is automatic.`,
-          who: coordinator ? 'agent' : 'owner',
-          who_text: coordinator ? `Coordinator: ${actor}` : 'You: no coordinator is named',
+          who: 'agent',
+          who_text:
+            relay?.who_text ??
+            'The parked agent: no orchestrator, coordinator or producer is recorded',
         },
       });
     }
@@ -1101,6 +1110,8 @@ function recoveryProblems(
       // DKT-246: a person label alone cannot make a problem the owner's. A
       // current action appears separately in owner_actions; legacy unmatched
       // parks stay with the producer and coordinator.
+      // DKT-758: an orchestrator wait goes first to its relay, else to the parked lead itself.
+      const relay = waiting.orchestrator ? waitRelay(db, run) : null;
       const route: RecoveryRoute = waiting.person
         ? {
             who: 'agent',
@@ -1109,12 +1120,13 @@ function recoveryProblems(
           }
         : recoveryRoute({
             item: run.item_id,
-            lead: false,
-            coordinator: coordinatorOf(run),
+            lead: !!waiting.orchestrator && !relay,
+            coordinator: waiting.orchestrator ? (relay?.name ?? null) : coordinatorOf(run),
             since: new Date(ms(aging) + config.parkMaxMs).toISOString(),
             now,
             graceMs: config.agentProblemGraceMs,
           });
+      if (relay?.kind === 'lead') route.who_text = relay.who_text;
       push({
         ...base,
         kind: 'parked_too_long',

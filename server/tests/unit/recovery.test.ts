@@ -323,10 +323,16 @@ describe('resume_ready and the parking Problems', () => {
         due_at: new Date(d.clock.now().getTime() + 72 * 3_600_000).toISOString(),
       },
     });
+    // DKT-758: with no coordinator, the parked lead holds it first (agent problems).
+    const agentProblems = () =>
+      d.services.views
+        .needsYou(d.read(OWNER_ACTOR), { scope: 'all' })
+        .agent_problems!.filter((p) => p.kind === 'parked_too_long');
     d.clock.advance(cfg().parkMaxMs - minutes(1));
-    expect(problems('parked_too_long')).toEqual([]);
+    expect(agentProblems()).toEqual([]);
     d.clock.advance(minutes(1));
-    const [p] = problems('parked_too_long');
+    expect(problems('parked_too_long')).toEqual([]);
+    const [p] = agentProblems();
     expect(p).toMatchObject({ item_id: 'RCP-17', run_id });
     expect(p!.reason).toBe('Parked since Nov 6 · waiting on the coordinator · keeps its claim');
     expect(run(run_id).state).toBe('parked');
