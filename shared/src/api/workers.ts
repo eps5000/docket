@@ -123,6 +123,26 @@ export const workersRoutes = {
       }),
     ),
   }),
+  /** DKT-738: the owner's Start; `over_cap` after a confirm that Settings allow. */
+  'workers.start': route({
+    method: 'POST',
+    path: '/api/items/:id/workers',
+    group: 'workers',
+    params: input({ id: itemId }),
+    query: noInput,
+    body: input({ over_cap: z.literal(true).optional(), idempotency_key: idempotencyKey }),
+    response: json(
+      ownerMutationOutput({
+        dispatch_id: z.string().regex(/^dp_[A-Za-z0-9_]+$/),
+        item_id: itemId,
+        role: z.literal('implementer'),
+        machine_id: z.string().nullable(),
+        agent: z.string().nullable(),
+        reason: z.string(),
+        over_cap: z.boolean(),
+      }),
+    ),
+  }),
   /** DKT-687: the owner's Stop. A claimed run is parked in the same write; nothing restarts it. */
   'workers.stop': route({
     method: 'POST',
@@ -189,6 +209,8 @@ export const workersRoutes = {
                 end_outcome: z.string().nullable().optional(),
                 /** DKT-687: when the owner stopped it; a later message's wake clears it. */
                 stopped_by_owner_at: z.string().nullable().optional(),
+                /** DKT-738: its ticket's status, sent with a stop record; Start needs In progress. */
+                item_status: z.string().optional(),
                 /** True when the run's saved workspace is damaged. */
                 workspace_unreadable: z.boolean().optional(),
                 dispatch_id: z.string().nullable(),
