@@ -34,6 +34,12 @@ import { formatChatCost } from './chatCost';
 import { Markdown } from '../shared/Markdown';
 import { ChatWidth, useChatWidth } from './ChatWidth';
 import {
+  draftRevision,
+  forgetAcknowledgedDraft,
+  readChatDraft,
+  rememberChatDraft,
+} from './chatDraft';
+import {
   buildTurnWork,
   isFoldableLine,
   liveTurnDetails,
@@ -184,12 +190,14 @@ function ChatMessageRow() {
 }
 
 function ChatComposer({
+  chatId,
   role,
   running,
   pending,
   send,
   stop,
 }: {
+  chatId: string;
   role: string;
   running: boolean;
   pending: boolean;
@@ -200,6 +208,12 @@ function ChatComposer({
   const inputId = useId();
   const text = useAuiState((state) => state.composer.text);
   const latestText = useRef(text);
+  const restored = useRef<string | null>(null);
+  useEffect(() => {
+    if (restored.current === chatId) return;
+    restored.current = chatId;
+    aui.composer.setText(readChatDraft(chatId));
+  }, [aui, chatId]);
   useEffect(() => {
     latestText.current = text;
   }, [text]);
@@ -209,7 +223,7 @@ function ChatComposer({
     // before onNew, which would lose text when Docket rejects a stale version.
     void send({ content: [{ type: 'text', text }] })
       .then(() => {
-        if (latestText.current === text) aui.composer.setText('');
+        if (latestText.current === text && !readChatDraft(chatId)) aui.composer.setText('');
       })
       .catch(() => undefined);
   };
@@ -226,6 +240,7 @@ function ChatComposer({
         submitMode="none"
         onInput={(event) => {
           const input = event.currentTarget;
+          rememberChatDraft(chatId, input.value);
           input.style.height = 'auto';
           input.style.height = `${Math.min(200, input.scrollHeight)}px`;
         }}
@@ -469,6 +484,7 @@ export function ChatThread({ read, readOnly = false }: { read: ChatRead; readOnl
     async (message: { content: readonly { type: string; text?: string }[] }) => {
       const body = textOf(message);
       if (!body || closed) return;
+      const sentRevision = draftRevision(chat.id);
       setPending(true);
       setError(null);
       let result: Awaited<ReturnType<(typeof apiClient)['chats.send']>>;
@@ -493,6 +509,7 @@ export function ChatThread({ read, readOnly = false }: { read: ChatRead; readOnl
       } finally {
         setPending(false);
       }
+      forgetAcknowledgedDraft(chat.id, body, sentRevision);
       // The POST is acknowledged. A later cache/read failure must never turn
       // this into a failed mutation or invite a retry with a fresh key.
       try {
@@ -881,6 +898,7 @@ export function ChatThread({ read, readOnly = false }: { read: ChatRead; readOnl
                 <p className="chat-closed">This epic’s chat is read only.</p>
               ) : (
                 <ChatComposer
+                  chatId={chat.id}
                   role={role}
                   running={stoppable && (!status || status.chat.status === 'idle')}
                   pending={pending}

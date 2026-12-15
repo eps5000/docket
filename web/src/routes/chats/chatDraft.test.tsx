@@ -153,6 +153,41 @@ it('clears an acknowledged draft even after the panel unmounts, but keeps a fail
   await waitFor(() => expect(box('advisor').value).toBe('Keep on failure'));
 });
 
+it('does not erase newer typing when an earlier send is acknowledged', async () => {
+  let acknowledge!: (result: unknown) => void;
+  api.send.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        acknowledge = resolve;
+      }),
+  );
+  const view = show('ch_a_RCP');
+  fireEvent.input(box('advisor'), { target: { value: 'First message' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+  await waitFor(() => expect(api.send).toHaveBeenCalledTimes(1));
+  fireEvent.input(box('advisor'), { target: { value: 'Next message still being written' } });
+  await act(async () =>
+    acknowledge({
+      mutation_id: 'mut_2',
+      chat: { ...chat('ch_a_RCP'), version: 1 },
+      message: {
+        id: 'cm_2',
+        chat_id: 'ch_a_RCP',
+        author: 'owner',
+        kind: 'text',
+        body: 'First message',
+        turn_id: null,
+        ref_json: null,
+        created_at: '2026-12-15T00:00:00Z',
+      },
+    }),
+  );
+  expect(box('advisor').value).toBe('Next message still being written');
+  view.switchTo('ch_a_DOC');
+  view.switchTo('ch_a_RCP');
+  await waitFor(() => expect(box('advisor').value).toBe('Next message still being written'));
+});
+
 it('forgets a cleared draft and still lets the owner type when storage refuses writes', async () => {
   const view = show('ch_a_RCP');
   fireEvent.input(box('advisor'), { target: { value: 'Clear me' } });
