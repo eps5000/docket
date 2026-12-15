@@ -6,6 +6,7 @@ import { MemoryRouter } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { HumanReviewItem, ItemDetailResponse } from '@docket/shared';
 import { createAppQueryClient, apiClient } from '../../../app/queryClient';
+import { toasts } from '../../../lib/undo';
 import { HumanReviewSection } from './HumanReviewSection';
 
 function declaredHr(over: Partial<HumanReviewItem> = {}): HumanReviewItem {
@@ -45,24 +46,39 @@ function renderReview(hr: HumanReviewItem) {
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+  toasts.reset();
 });
 
 describe('old review follow-ups', () => {
   it('shows the current home but no Move control on a superseded generated copy', () => {
-    renderReview(declaredHr({
-      state: 'deferred',
-      follow_up_item_id: 'RCP-3',
-      moved_to: { item_id: 'RCP-3', hr_item_id: 'hr_live', reason: 'Better home' },
-      superseded: true,
-    } as Partial<HumanReviewItem>));
+    renderReview(
+      declaredHr({
+        state: 'deferred',
+        follow_up_item_id: 'RCP-3',
+        moved_to: { item_id: 'RCP-3', hr_item_id: 'hr_live', reason: 'Better home' },
+        superseded: { current_home_id: 'RCP-3', no_live_reason: null },
+      } as Partial<HumanReviewItem>),
+    );
     expect(screen.getByRole('link', { name: 'RCP-3' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Choose a new home' })).toBeNull();
   });
 
+  it('explains when a superseded copy has no live review home', () => {
+    renderReview(
+      declaredHr({
+        state: 'deferred',
+        superseded: { current_home_id: null, no_live_reason: 'Verified at RCP-3.' },
+      }),
+    );
+    expect(screen.getByText(/Verified at RCP-3/)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /Move|Choose a new home/ })).toBeNull();
+  });
+
   it('lets the owner choose a new home and sends replace_existing', async () => {
-    const followUp = vi
-      .spyOn(apiClient, 'deferred.followUp')
-      .mockResolvedValue({ mutation_id: 'mut_1' } as never);
+    const followUp = vi.spyOn(apiClient, 'deferred.followUp').mockResolvedValue({
+      mutation_id: 'mut_1',
+      moved_live_copy: { from_item_id: 'RCP-2', to_item_id: 'RCP-3' },
+    } as never);
     const hr: HumanReviewItem = {
       id: 'hr_old',
       text: 'Try the later path',
@@ -108,6 +124,9 @@ describe('old review follow-ups', () => {
           },
         },
       }),
+    );
+    expect(toasts.snapshot().map((toast) => toast.message)).toContain(
+      'Moved the live copy on RCP-2 to RCP-3.',
     );
   });
 });

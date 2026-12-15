@@ -39,6 +39,7 @@ import {
 } from '@docket/shared';
 import type { ReviewDecisionsService, ServiceDeps } from './contracts.js';
 import { hrRows, parseLastDecision, removeItem, type HrRow } from './human-review.js';
+import { reviewChain, supersededReviewCopy } from './review-chain.js';
 import { allocateItemId, newId } from './ids.js';
 import {
   BlockIndex,
@@ -913,17 +914,49 @@ export function createReviewDecisionsService(deps: ServiceDeps): ReviewDecisions
       };
     },
 
-    createFollowUp(w, input): ItemSummary {
+    createFollowUp(
+      w,
+      input,
+    ): ItemSummary & { moved_live_copy?: { from_item_id: string; to_item_id: string } } {
       if (w.actor.kind !== 'owner') {
         throw new ToolError(
           'forbidden',
           'Only the owner creates test tickets from the deferred list.',
         );
       }
-      const h = w.get('hr_items', input.hr_item_id) as HrRow | undefined;
-      if (!h) {
+      const requested = w.get('hr_items', input.hr_item_id) as HrRow | undefined;
+      if (!requested) {
         throw new ToolError('not_found', `No human review item ${input.hr_item_id}.`);
       }
+      const superseded = supersededReviewCopy(w.db, requested);
+      if (superseded) {
+        throw new ToolError(
+          'conflict',
+          superseded.currentHomeId
+            ? `${requested.id} is a superseded copy. Its review work is now at ${superseded.currentHomeId}; choose a new home from the current chain instead.`
+            : `${requested.id} is a superseded copy. ${superseded.noLiveReason ?? 'There is no live review copy to move.'}`,
+        );
+      }
+      const chain = reviewChain(w.db, requested.id);
+      if (chain.nodes.length > 1 && chain.leaf.state === 'approved')
+        throw new ToolError(
+          'conflict',
+          `${chain.leaf.id} was verified on ${chain.leaf.item_id} and needs no new home.`,
+        );
+      if (chain.nodes.length > 1 && chain.leaf.state === 'deferred')
+        throw new ToolError(
+          'conflict',
+          `${requested.id} has no live review copy after ${chain.leaf.item_id}. Reload and repair its review link before choosing another home.`,
+        );
+      const h =
+        chain.nodes.length > 2
+          ? (w.get('hr_items', chain.leafSource!.id) as HrRow | undefined)
+          : requested;
+      if (!h)
+        throw new ToolError(
+          'conflict',
+          `Review item ${chain.leafSource!.id} disappeared. Reload the page.`,
+        );
       const parent = requireItem(w.db, h.item_id);
       if (h.state !== 'deferred') {
         throw new ToolError(
@@ -1019,19 +1052,6 @@ export function createReviewDecisionsService(deps: ServiceDeps): ReviewDecisions
           }),
         );
       }
-      const seq = j.event({
-        type: 'human_review.updated',
-        summary: `You ${prior || legacyHome ? 'replaced the home of' : 'moved'} a deferred review item of ${parent.id} to ${destination.itemId}; it was not verified here`,
-        item_id: parent.id,
-        project_key: parent.project_key,
-        data: {
-          hr_item_id: h.id,
-          destination_item_id: destination.itemId,
-          destination_hr_item_id: destination.hrId,
-          reason: input.move.reason.trim(),
-        },
-        objects: [{ kind: 'item', id: destination.itemId }],
-      });
       const oldHomeId = prior?.destination_item_id ?? legacyHome;
       const oldHrId =
         prior?.destination_hr_item_id ??
@@ -1046,6 +1066,25 @@ export function createReviewDecisionsService(deps: ServiceDeps): ReviewDecisions
                 .get(legacyHome, h.id) as { id: string } | undefined
             )?.id
           : undefined);
+      const seq = j.event({
+        type: 'human_review.updated',
+        summary: oldHomeId
+          ? `You moved the live copy on ${oldHomeId} to ${destination.itemId} for review item ${requested.id}; it was not verified there`
+          : `You moved a deferred review item of ${parent.id} to ${destination.itemId}; it was not verified here`,
+        item_id: requested.item_id,
+        project_key: parent.project_key,
+        data: {
+          hr_item_id: h.id,
+          requested_hr_item_id: requested.id,
+          destination_item_id: destination.itemId,
+          destination_hr_item_id: destination.hrId,
+          reason: input.move.reason.trim(),
+        },
+        objects: [
+          ...(oldHomeId ? [{ kind: 'item' as const, id: oldHomeId }] : []),
+          { kind: 'item', id: destination.itemId },
+        ],
+      });
       if (oldHomeId && oldHrId) {
         const declaredCopy = w.db.sqlite
           .prepare(
@@ -1076,13 +1115,13 @@ export function createReviewDecisionsService(deps: ServiceDeps): ReviewDecisions
               `${old!.id} on ${oldHomeId} is in open review round ${inOpenPacket.round}. Decide or withdraw that packet before choosing another home for ${h.id}.`,
             );
           }
+          if (old?.state === 'approved') {
+            throw new ToolError(
+              'conflict',
+              `${old.id} was verified on ${oldHomeId} and needs no new home.`,
+            );
+          }
           if (old?.must_pass_before_release) {
-            if (old.state === 'approved') {
-              throw new ToolError(
-                'conflict',
-                `${old.id} was verified on ${oldHomeId} and needs no new home.`,
-              );
-            }
             throw new ToolError(
               'conflict',
               `Remove the Must pass mark on ${old.id} on ${oldHomeId} first, then choose a new home for ${h.id}.`,
@@ -1127,7 +1166,12 @@ export function createReviewDecisionsService(deps: ServiceDeps): ReviewDecisions
       }
       const acceptanceSeq = acceptResolvedEpic(w, j, parent);
       applyTransitions(w, [parent.id], { event_seq: acceptanceSeq ?? seq }, w.now, deps.config);
-      return summaryOf({ db: w.db, windows: windows(), now: w.now }, destination.itemId);
+      return {
+        ...summaryOf({ db: w.db, windows: windows(), now: w.now }, destination.itemId),
+        ...(oldHomeId
+          ? { moved_live_copy: { from_item_id: oldHomeId, to_item_id: destination.itemId } }
+          : {}),
+      };
     },
   };
 }

@@ -31,7 +31,11 @@ export function reviewRoutes<E extends Env>(api: Hono<E>, deps: RouteDeps): void
     const { result, mutation_id } = mutate((w) =>
       services.reviewDecisions.createFollowUp(w, { hr_item_id: params.hrId, ...body }),
     );
-    return { mutation_id, item: result };
+    return {
+      mutation_id,
+      item: result,
+      ...(result.moved_live_copy ? { moved_live_copy: result.moved_live_copy } : {}),
+    };
   });
 
   // DKT-60 FR-107: the owner's review-move card. Stubs answer 501 until DKT-66.

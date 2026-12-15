@@ -1017,7 +1017,7 @@ export interface ReviewDecisionsService {
   createFollowUp(
     w: WriteContext,
     input: { hr_item_id: string } & RouteBody<'deferred.followUp'>,
-  ): ItemSummary;
+  ): ItemSummary & { moved_live_copy?: { from_item_id: string; to_item_id: string } };
 }
 
 /** Notes, artifacts and commits (§5.6 staleness, A08). */

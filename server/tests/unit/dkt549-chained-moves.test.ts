@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { followUpResponse } from '@docket/shared';
 import { OWNER_ACTOR } from '../../src/domain/write.js';
 import { hrList } from '../../src/domain/human-review.js';
 import { startDomain, type Domain } from '../us1-helpers.js';
@@ -21,11 +22,13 @@ function chain() {
     s.reviewDecisions.decide(w, {
       id: source.id,
       round: 1,
-      verdicts: [{
-        hr_item_id: sourceHr!.id,
-        kind: 'defer',
-        move: { reason: 'Try it later', destination: { item_id: first.id } },
-      }],
+      verdicts: [
+        {
+          hr_item_id: sourceHr!.id,
+          kind: 'defer',
+          move: { reason: 'Try it later', destination: { item_id: first.id } },
+        },
+      ],
     }),
   );
   const [firstHr] = hrOf(d, first.id);
@@ -34,15 +37,25 @@ function chain() {
     s.reviewDecisions.decide(w, {
       id: first.id,
       round: 1,
-      verdicts: [{
-        hr_item_id: firstHr!.id,
-        kind: 'defer',
-        move: { reason: 'Needs another round', destination: { item_id: later.id } },
-      }],
+      verdicts: [
+        {
+          hr_item_id: firstHr!.id,
+          kind: 'defer',
+          move: { reason: 'Needs another round', destination: { item_id: later.id } },
+        },
+      ],
     }),
   );
   const [laterHr] = hrOf(d, later.id);
-  return { source, sourceHr: sourceHr!, first, firstHr: firstHr!, later, laterHr: laterHr!, replacement };
+  return {
+    source,
+    sourceHr: sourceHr!,
+    first,
+    firstHr: firstHr!,
+    later,
+    laterHr: laterHr!,
+    replacement,
+  };
 }
 
 function rehome(sourceHrId: string, destinationId: string) {
@@ -68,10 +81,29 @@ describe('DKT-720 one live home for a review move chain', () => {
     expect(liveRows([first.id, later.id, replacement.id])).toHaveLength(1);
     expect(hrOf(d, replacement.id)).toMatchObject([{ state: 'declared' }]);
     expect(hrList(d.server.runtime.db, source.id)[0]!.moved_to?.item_id).toBe(replacement.id);
-    expect((moved as unknown as { moved_live_copy?: { from_item_id: string; to_item_id: string } }).moved_live_copy)
-      .toMatchObject({ from_item_id: later.id, to_item_id: replacement.id });
-    expect(d.rows<{ summary: string }>("SELECT summary FROM events WHERE type = 'human_review.updated' ORDER BY seq DESC LIMIT 2")
-      .some((e) => e.summary.includes(later.id) && e.summary.includes(replacement.id))).toBe(true);
+    expect(
+      d.services.packets.screen(d.read(OWNER_ACTOR), { id: source.id, round: 1 }).packet.items[0],
+    ).toMatchObject({ decision: { moved_to: { item_id: replacement.id } } });
+    expect(
+      d.services.packets
+        .deferredReviews(d.read(), { project: 'RCP', limit: 100 })
+        .items.find((row) => row.hr_item_id === sourceHr.id),
+    ).toMatchObject({ moved_to: { item_id: replacement.id }, follow_up: { id: replacement.id } });
+    expect(
+      (moved as unknown as { moved_live_copy?: { from_item_id: string; to_item_id: string } })
+        .moved_live_copy,
+    ).toMatchObject({ from_item_id: later.id, to_item_id: replacement.id });
+    expect(
+      followUpResponse.parse({ ...moved, item: moved }),
+    ).toMatchObject({ moved_live_copy: { from_item_id: later.id, to_item_id: replacement.id } });
+    expect(
+      d
+        .rows<{ summary: string }>(
+          "SELECT summary FROM events WHERE item_id = ? AND type = 'human_review.updated' ORDER BY seq DESC LIMIT 2",
+          source.id,
+        )
+        .some((e) => e.summary.includes(later.id) && e.summary.includes(replacement.id)),
+    ).toBe(true);
     undo(d, moved.mutation_id);
     expect(liveRows([first.id, later.id, replacement.id])).toHaveLength(1);
     expect(hrOf(d, later.id)).toMatchObject([{ state: 'declared' }]);
@@ -82,11 +114,16 @@ describe('DKT-720 one live home for a review move chain', () => {
     const { sourceHr, first, later, replacement } = chain();
     submit(d, later);
     const before = d.row<{ count: number }>('SELECT count(*) AS count FROM events')!.count;
-    const refusal = d.fails(OWNER_ACTOR, (w, s) => s.reviewDecisions.createFollowUp(w, {
-      hr_item_id: sourceHr.id,
-      replace_existing: true,
-      move: { reason: 'Different home', destination: { item_id: replacement.id } },
-    }), 'conflict');
+    const refusal = d.fails(
+      OWNER_ACTOR,
+      (w, s) =>
+        s.reviewDecisions.createFollowUp(w, {
+          hr_item_id: sourceHr.id,
+          replace_existing: true,
+          move: { reason: 'Different home', destination: { item_id: replacement.id } },
+        }),
+      'conflict',
+    );
     expect(refusal.message).toMatch(/round|packet/i);
     expect(liveRows([first.id, later.id, replacement.id])).toHaveLength(1);
     expect(hrOf(d, replacement.id)).toHaveLength(0);
@@ -97,14 +134,23 @@ describe('DKT-720 one live home for a review move chain', () => {
     const { sourceHr, later, replacement } = chain();
     submit(d, later);
     const [leaf] = hrOf(d, later.id);
-    owner(d, (w, s) => s.reviewDecisions.decide(w, {
-      id: later.id, round: 1, verdicts: [{ hr_item_id: leaf!.id, kind: 'approve' }],
-    }));
-    const refusal = d.fails(OWNER_ACTOR, (w, s) => s.reviewDecisions.createFollowUp(w, {
-      hr_item_id: sourceHr.id,
-      replace_existing: true,
-      move: { reason: 'Different home', destination: { item_id: replacement.id } },
-    }), 'conflict');
+    owner(d, (w, s) =>
+      s.reviewDecisions.decide(w, {
+        id: later.id,
+        round: 1,
+        verdicts: [{ hr_item_id: leaf!.id, kind: 'approve' }],
+      }),
+    );
+    const refusal = d.fails(
+      OWNER_ACTOR,
+      (w, s) =>
+        s.reviewDecisions.createFollowUp(w, {
+          hr_item_id: sourceHr.id,
+          replace_existing: true,
+          move: { reason: 'Different home', destination: { item_id: replacement.id } },
+        }),
+      'conflict',
+    );
     expect(refusal.message).toMatch(/verified|approved/i);
     expect(hrOf(d, replacement.id)).toHaveLength(0);
     expect(hrOf(d, later.id)).toMatchObject([{ state: 'approved' }]);
@@ -117,27 +163,120 @@ describe('DKT-720 one live home for a review move chain', () => {
     const replacement = newTicket(d);
     const [sourceHr] = declare(d, source, ['Try the whole journey.']);
     submit(d, source);
-    owner(d, (w, s) => s.reviewDecisions.decide(w, {
-      id: source.id,
-      round: 1,
-      verdicts: [{
-        hr_item_id: sourceHr!.id,
-        kind: 'defer',
-        move: { reason: 'Later work', destination: { item_id: first.id } },
-      }],
-    }));
+    owner(d, (w, s) =>
+      s.reviewDecisions.decide(w, {
+        id: source.id,
+        round: 1,
+        verdicts: [
+          {
+            hr_item_id: sourceHr!.id,
+            kind: 'defer',
+            move: { reason: 'Later work', destination: { item_id: first.id } },
+          },
+        ],
+      }),
+    );
     const [firstHr] = hrOf(d, first.id);
     submit(d, first);
     d.sql.prepare("UPDATE packets SET state='withdrawn' WHERE item_id=?").run(first.id);
     d.sql.prepare("UPDATE hr_items SET state='declared' WHERE id=?").run(firstHr!.id);
     rehome(sourceHr!.id, replacement.id);
-    const refusal = d.fails(OWNER_ACTOR, (w, s) => s.reviewDecisions.createFollowUp(w, {
-      hr_item_id: firstHr!.id,
-      replace_existing: true,
-      move: { reason: 'Stale tab', destination: { item_id: later.id } },
-    }), 'conflict');
+    const refusal = d.fails(
+      OWNER_ACTOR,
+      (w, s) =>
+        s.reviewDecisions.createFollowUp(w, {
+          hr_item_id: firstHr!.id,
+          replace_existing: true,
+          move: { reason: 'Stale tab', destination: { item_id: later.id } },
+        }),
+      'conflict',
+    );
     expect(refusal.message).toContain(replacement.id);
-    expect(hrList(d.server.runtime.db, first.id)[0]).toMatchObject({ superseded: true });
+    expect(hrList(d.server.runtime.db, first.id)[0]).toMatchObject({
+      superseded: { current_home_id: replacement.id, no_live_reason: null },
+    });
     expect(liveRows([first.id, later.id, replacement.id])).toHaveLength(1);
+    const version = d.row<{ version: number }>(
+      'SELECT version FROM items WHERE id = ?',
+      replacement.id,
+    )!.version;
+    const cancel = d.fails(
+      OWNER_ACTOR,
+      (w, s) =>
+        s.archive.cancel(w, {
+          id: replacement.id,
+          expected_version: version,
+          reason: 'Different scope',
+        }),
+      'conflict',
+    );
+    expect(cancel.message).toContain(source.id);
+    expect(cancel.message).not.toContain(firstHr!.id);
+    const [replacementHr] = hrOf(d, replacement.id);
+    const remove = d.fails(
+      OWNER_ACTOR,
+      (w, s) =>
+        s.humanReview.ownerRemove(w, {
+          id: replacement.id,
+          hrId: replacementHr!.id,
+        }),
+      'conflict',
+    );
+    expect(remove.message).toContain(source.id);
+    expect(remove.message).not.toContain(firstHr!.id);
+    submit(d, replacement);
+    const [finished] = hrOf(d, replacement.id);
+    owner(d, (w, s) =>
+      s.reviewDecisions.decide(w, {
+        id: replacement.id,
+        round: 1,
+        verdicts: [{ hr_item_id: finished!.id, kind: 'approve' }],
+      }),
+    );
+    expect(hrList(d.server.runtime.db, first.id)[0]).toMatchObject({
+      superseded: { current_home_id: null, no_live_reason: `Verified at ${replacement.id}.` },
+    });
+  });
+
+  it('refuses a broken transfer identity before creating a replacement', () => {
+    const { sourceHr, firstHr, replacement } = chain();
+    d.sql
+      .prepare(
+        'UPDATE review_item_transfers SET destination_item_id=? WHERE destination_hr_item_id=?',
+      )
+      .run(replacement.id, firstHr.id);
+    const refusal = d.fails(
+      OWNER_ACTOR,
+      (w, s) =>
+        s.reviewDecisions.createFollowUp(w, {
+          hr_item_id: sourceHr.id,
+          replace_existing: true,
+          move: { reason: 'Different home', destination: { item_id: replacement.id } },
+        }),
+      'conflict',
+    );
+    expect(refusal.message).toMatch(/no review copy|repair/i);
+    expect(hrOf(d, replacement.id)).toHaveLength(0);
+  });
+
+  it('refuses a cyclic transfer identity rather than moving a guessed copy', () => {
+    const { source, sourceHr, firstHr, replacement } = chain();
+    d.sql
+      .prepare(
+        'UPDATE review_item_transfers SET destination_item_id=?, destination_hr_item_id=? WHERE source_hr_item_id=?',
+      )
+      .run(source.id, sourceHr.id, firstHr.id);
+    const refusal = d.fails(
+      OWNER_ACTOR,
+      (w, s) =>
+        s.reviewDecisions.createFollowUp(w, {
+          hr_item_id: sourceHr.id,
+          replace_existing: true,
+          move: { reason: 'Different home', destination: { item_id: replacement.id } },
+        }),
+      'conflict',
+    );
+    expect(refusal.message).toMatch(/loops|repair/i);
+    expect(hrOf(d, replacement.id)).toHaveLength(0);
   });
 });
