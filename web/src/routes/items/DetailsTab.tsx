@@ -17,7 +17,7 @@ import { YourAnswersSection } from './details/YourAnswersSection';
 
 /**
  * Details (UI_SPEC §6.3 table). Ticket: Known gaps (decision 58; hidden when
- * none), Outcome, Decisions (hidden when none), Shared changes (decision 36),
+ * none), Outcome, Your answers (DKT-668; hidden when none), Decisions (hidden when none), Shared changes (decision 36),
  * GitHub (decision 49), Documents, Dates and effort. Epic: Planning (DKT-153),
  * Brief and documents, Decisions, Tickets in this epic. Both end with Token use when that source is on (decision 48).
  */
@@ -42,6 +42,8 @@ export function DetailsTab({ kind, data }: { kind: ItemKind; data: ItemDetailRes
       <KnownGapsSection data={data} />
       <OutcomeSection data={data} />
       <TypeSpecificSection item={data.item} />
+      {/* DKT-668: a ticket lists its answers, each with *Change*, when there are any. */}
+      {!!data.questions?.answers.length && <YourAnswersSection data={data} />}
       <DecisionsSection data={data} kind={kind} />
       <SharedChangesSection data={data} />
       <GitHubSection data={data} />

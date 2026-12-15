@@ -372,6 +372,14 @@ export function createMessagesService(deps: ServiceDeps): MessagesService {
           `No question ${input.question_id} on ${item.id}. Reload the item to see its question.`,
         );
       }
+      // A change goes through the questions window, with the version read (DKT-668).
+      if (q.answered_at !== null) {
+        throw new ToolError(
+          'conflict',
+          `You already answered this question: ${quote(q.answer ?? '')}. Leave a note to add to it.`,
+          { current: questionView(q) },
+        );
+      }
       const { text, option, note, grant } = input;
       return questionView(save(w, deps, q, { text, option, note, grant }, q.revision).question);
     },

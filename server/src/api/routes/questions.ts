@@ -3,9 +3,10 @@
  * change an answer, undo it, send now, put off and discuss. Every reply is the
  * new set. The schemas are in shared/src/questions.ts.
  *
- * All of them answer "not available" while `severalQuestions` is off.
- * DKT-668 (changing an answer) works without the switch, so it takes the guard
- * off the routes it needs; DKT-663 removes the guard.
+ * Sending now, putting off and discussing answer "not available" while
+ * `severalQuestions` is off; DKT-663 removes the guard. Reading the set,
+ * saving or changing an answer and taking it back work without the switch,
+ * because changing an answer does (DKT-668).
  */
 import { ToolError } from '@docket/shared';
 import type { Env, Hono } from 'hono';
@@ -21,12 +22,10 @@ export function questionsRoutes<E extends Env>(api: Hono<E>, deps: RouteDeps): v
   };
 
   defineRoute(api, 'questions.set', deps, ({ services, read, params, query }) => {
-    guard();
     return { set: services.questions.set(read, { item_id: params.id, ...query }) };
   });
 
   defineRoute(api, 'questions.answer', deps, ({ services, mutate, params, body }) => {
-    guard();
     const { result, mutation_id } = mutate((w) =>
       services.questions.answer(w, { question_id: params.id, ...body }),
     );
@@ -34,7 +33,6 @@ export function questionsRoutes<E extends Env>(api: Hono<E>, deps: RouteDeps): v
   });
 
   defineRoute(api, 'questions.undo', deps, ({ services, mutate, params, body }) => {
-    guard();
     const { result, mutation_id } = mutate((w) =>
       services.questions.undo(w, { question_id: params.id, ...body }),
     );

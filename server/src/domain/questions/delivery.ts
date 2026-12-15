@@ -2,7 +2,8 @@
  * How an answer gets to its agent (DKT-306): when it is ready, telling the
  * agent, handing it over once, the state of the run that waits, and the
  * coordinator's relay. DKT-665 moved today's rules here; DKT-650 added when
- * answers go and the shared relay; DKT-668 extends them.
+ * answers go and the shared relay; DKT-668 a changed answer, which an agent
+ * that had the old one gets again, once, with both (`changedFrom`).
  * What one read shows of it is in `shown.ts`.
  *
  * An answer is **ready** (an agent that reads gets it) when the owner sent it,
@@ -88,8 +89,42 @@ export function readyAnswers(
       choice: parseQuestionChoice(q.answer_choice),
       reach: reachOf(q),
       answered_at: q.answered_at!,
-      changed_from: null, // DKT-668
+      changed_from: changedFrom(r, q),
     }));
+}
+
+/**
+ * The answer the agent had before the owner changed it (DKT-668), while the
+ * changed one isn't given yet; null when the agent never had one. Each change
+ * after an agent had the answer names it on its `question.answered` event
+ * (`changed_from`), and a further change before the next read carries it on, so
+ * the newest one that wasn't undone says it.
+ */
+export function changedFrom(r: Pick<ReadContext, 'db'>, q: StoredQuestion): string | null {
+  if (q.answered_at === null || q.read_by_agent_at !== null) return null;
+  const row = r.db.sqlite
+    .prepare(
+      `SELECT json_extract(e.data, '$.changed_from') AS changed_from FROM events e
+       WHERE e.item_id = ? AND e.type = 'question.answered'
+         AND json_extract(e.data, '$.question_id') = ?
+         AND NOT EXISTS (SELECT 1 FROM events u WHERE u.item_id = e.item_id
+           AND u.type = 'question.answered' AND u.seq > e.seq
+           AND json_extract(u.data, '$.undo_of') = e.mutation_id)
+       ORDER BY e.seq DESC LIMIT 1`,
+    )
+    .get(q.item_id, q.id) as { changed_from: string | null } | undefined;
+  return row?.changed_from ?? null;
+}
+
+/**
+ * The answer as an agent is given it: a changed one says so, with the answer
+ * it had before, after the new one, so it still starts with "Chose:" (DKT-668).
+ */
+export function toldAnswer(r: Pick<ReadContext, 'db'>, q: StoredQuestion): string | null {
+  const before = changedFrom(r, q);
+  return before === null
+    ? q.answer
+    : `${q.answer ?? ''}\n\nThe owner changed this answer after you had it. Before: ${before}`;
 }
 
 /** Mark these answers as given to the caller, each once. Bookkeeping, not an event. */
@@ -397,6 +432,28 @@ function relay(
       // Undoing the answer removes the relay in `answerIn`, unless other answers share it.
       inverse: undo?.has(q.id) ? [undo.get(q.id)!] : null,
     });
+  }
+}
+
+/**
+ * Undo took a changed answer back (DKT-668): the answer is as it was, with its
+ * relay. A relay this change made that no answer is in any more goes, or is
+ * withdrawn once it was tried.
+ */
+export function changeUndone(w: WriteContext, mutationId: string): void {
+  const made = (
+    w.db.sqlite
+      .prepare(
+        `SELECT json_extract(data, '$.relay_id') AS id FROM events
+         WHERE mutation_id = ? AND type = 'question.relayed'`,
+      )
+      .all(mutationId) as { id: string | null }[]
+  ).flatMap((e) => (e.id ? [e.id] : []));
+  for (const relayId of made) {
+    if (relayAnswers(w, relayId).length > 0) continue;
+    const relayRow = w.get('question_relays', relayId) as RelayRow | undefined;
+    if (relayRow?.attempt_count === 0) w.remove('question_relays', relayId);
+    else if (relayRow) w.update('question_relays', relayId, { state: 'withdrawn' });
   }
 }
 

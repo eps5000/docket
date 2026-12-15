@@ -36,6 +36,12 @@ interface Kept {
   /** Only when the owner edited it. */
   grant?: GrantProposalFields;
   onlyEpic: boolean;
+  /**
+   * A change of a saved answer (DKT-668). The questions of an epic list an
+   * answered one only when the window opens on it, so it stays when they are read
+   * without it, until it is saved, its answer moves on, or the tab closes.
+   */
+  change?: true;
 }
 
 /** What the browser refused to store. It lasts until the page is left. */
@@ -99,6 +105,7 @@ function parse(raw: string | null): Kept | null {
     unpicked: saved.unpicked === true,
     ...(isGrantDraft(saved.grant) ? { grant: saved.grant } : {}),
     onlyEpic: saved.onlyEpic === true,
+    ...(saved.change === true ? { change: true as const } : {}),
   };
 }
 
@@ -157,7 +164,8 @@ export function forgetClosed(set: QuestionSet, asOf: number): void {
   for (const id of new Set([...stored, ...unstored.keys()])) {
     const kept = read(id);
     const question = now.get(id);
-    if (question ? isOver(question, kept) : kept?.set === set.item_id) forgetDraft(id, asOf);
+    const gone = kept?.set === set.item_id && !kept.change;
+    if (question ? isOver(question, kept) : gone) forgetDraft(id, asOf);
   }
 }
 
@@ -195,6 +203,7 @@ export function keepStepDraft(setId: string, q: QuestionEntryItem, draft: StepDr
     unpicked: !words && option === null,
     ...(grant ? { grant } : {}),
     onlyEpic: draft.onlyEpic,
+    ...(q.answer ? { change: true as const } : {}),
   });
 }
 

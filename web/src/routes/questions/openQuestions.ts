@@ -14,8 +14,7 @@ const READ_LIMIT_MS = 5000;
 
 /**
  * The questions of the item's epic, also `openOn` when it is answered already.
- * Null when they can't be read: several questions are switched off, or Docket
- * can't be reached. What was typed for a question that is no longer open is cleared.
+ * Null when they can't be read: Docket can't be reached. What was typed for a question that is no longer open is cleared.
  */
 export async function readQuestionSet(
   itemId: string,
@@ -89,6 +88,28 @@ export const openQuestionWindow = (set: QuestionSet, openOn?: string): void => {
   if (!open) setOpen({ key: ++windows, set, openOn });
 };
 export const closeQuestionWindow = (): void => setOpen(null);
+
+/**
+ * *Change* on an answer of an item, or on a decision that came from an answer
+ * (DKT-668): the window opens on that question, with or without the switch.
+ * False when it couldn't: another window or dialog is open, the questions
+ * can't be read, or the question is no longer in them.
+ */
+export async function openToChange(itemId: string, questionId: string): Promise<boolean> {
+  const opening = startOpening(() => {});
+  if (!opening) return false;
+  try {
+    const save = afterSave();
+    if (save) await save;
+    if (!opening.isCurrent()) return false;
+    const set = await readQuestionSet(itemId, questionId);
+    if (!opening.isCurrent() || !set?.questions.some((q) => q.id === questionId)) return false;
+    openQuestionWindow(set, questionId);
+    return true;
+  } finally {
+    opening.end();
+  }
+}
 
 /** From pressing *Answer* until the window opens, or until today's dialog closes. */
 export interface Opening {

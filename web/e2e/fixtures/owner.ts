@@ -92,6 +92,40 @@ export async function ownerAnswer(
   }
 }
 
+/**
+ * Change a saved answer through the real owner route (DKT-668), with the
+ * version the set reads now, as another tab would.
+ */
+export async function ownerChangeAnswer(
+  itemId: string,
+  questionId: string,
+  option: string,
+): Promise<void> {
+  const api = await request.newContext({ baseURL });
+  try {
+    if (PROTECTED) {
+      const unlock = await api.post('/api/session/unlock', { data: { key: ownerKey() } });
+      expect(unlock.status(), await unlock.text()).toBe(200);
+    }
+    const boot = await api.get('/api/bootstrap');
+    const name = boot.headers()['x-docket-csrf-cookie'] ?? 'docket_csrf';
+    const csrf = (await api.storageState()).cookies.find((cookie) => cookie.name === name)?.value;
+    const read = await api.get(`/api/items/${itemId}/questions?open=${questionId}`);
+    expect(read.status(), await read.text()).toBe(200);
+    const { set } = (await read.json()) as {
+      set: { questions: { id: string; version: number }[] };
+    };
+    const version = set.questions.find((q) => q.id === questionId)!.version;
+    const changed = await api.post(`/api/questions/${questionId}/answer`, {
+      data: { expected_version: version, option },
+      headers: { 'x-docket-csrf': csrf ?? '', origin: baseURL },
+    });
+    expect(changed.status(), `the owner changes ${questionId}: ${await changed.text()}`).toBe(200);
+  } finally {
+    await api.dispose();
+  }
+}
+
 /** A synthetic new epic completes the real owner planning decision. */
 export async function ownerApprovePlanning(
   agent: McpAgent,

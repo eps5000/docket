@@ -72,10 +72,12 @@ function merge(state: WindowState, set: QuestionSet, about: string): WindowState
     if (next.version !== before.version) {
       if (before.id === state.current && before.id !== about) return entry;
       const draft = drafts[before.id];
+      // An answer saved elsewhere can still be changed (DKT-668): it keeps what was written.
+      const takes = isOpen(next) || (!!next.answer && next.can?.answer === true);
       // After *Undo* the owner goes on from the answer they took back.
       if (isOpen(next) && before.answer) drafts[before.id] = initialDraft(before);
-      else if (isOpen(next) && draft) drafts[before.id] = draftAfterChange(next, draft);
-      else if (!isOpen(next)) delete drafts[before.id];
+      else if (takes && draft) drafts[before.id] = draftAfterChange(next, draft);
+      else if (!takes) delete drafts[before.id];
     }
     return { ...entry, question: next };
   });
