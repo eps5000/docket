@@ -548,6 +548,38 @@ test('a day of workers, each state made by the routes that make it in use', asyn
         /Its process exited at [A-Z][a-z]{2} \d+ \d\d:\d\d, then no sign of life for 2 min/,
       ]);
     });
+
+    await test.step('the owner starts a worker past the limit, after a confirm (DKT-738)', async () => {
+      // This PC follows the worker total, and the total is what already runs.
+      await machine('This PC', { slots: null });
+      const running = (await read(page)).groups
+        .flatMap((g) => g.rows)
+        .filter((r) => r.role !== 'producer' && !['ended', 'lost'].includes(r.state)).length;
+      const { settings: now } = (await (await page.request.get(path)).json()) as Json;
+      await owner(page, 'PUT', path, {
+        ...now,
+        project_key: undefined,
+        version: undefined,
+        total_workers: running,
+        expected_version: now.version,
+      });
+      const why = async () => (await read(page)).waiting.find((w) => w.item_id === next)?.reason;
+      await expect.poll(why, { timeout: 30_000 }).toBe('Waiting for a free slot');
+      await page.goto('/agents');
+      const start = section(page).getByRole('button', { name: `Start a worker on ${next}` });
+      await start.press('Enter');
+      const dialog = page.getByRole('dialog', { name: `Start ${next} past the limit?` });
+      await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeFocused();
+      await expectAxeClean(page, 'DKT-738 start past the limit');
+      await dialog.getByRole('button', { name: 'Start anyway' }).click();
+      await expect(page.getByText(`Started a worker on ${next}`)).toBeVisible();
+      const started = async () =>
+        (await read(page)).groups
+          .flatMap((g) => g.rows)
+          .find((r) => r.item_id === next && r.state === 'queued')?.reason;
+      await expect.poll(started).toBe('Started by the owner past the limits');
+      await shows(page, 'started past the limit', [next]);
+    });
   } finally {
     await mortal.close().catch(() => {});
     await agent.close();

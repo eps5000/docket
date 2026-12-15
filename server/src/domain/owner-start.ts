@@ -19,7 +19,7 @@ import {
 } from './dispatcher.js';
 import { dispatchesService } from './dispatches.js';
 import { composeWorkerBrief } from './worker-briefs.js';
-import { ownerStopped } from './owner-stop.js';
+import { OWNER_STOPPED, ownerStopped } from './owner-stop.js';
 
 const SLOT = 'Waiting for a free slot';
 export const OWNER_STARTED = 'Started by the owner';
@@ -70,10 +70,11 @@ export function ownerStart(w: WriteContext, config: Config, itemId: string, over
   if (item.status === 'progress') {
     const run = db
       .prepare(
-        "SELECT id,workspace FROM runs WHERE item_id = ? AND is_lead = 1 AND state = 'parked' ORDER BY created_at DESC LIMIT 1",
+        "SELECT id,parked_reason FROM runs WHERE item_id = ? AND is_lead = 1 AND state = 'parked' ORDER BY created_at DESC LIMIT 1",
       )
-      .get(itemId) as { id: string; workspace: string | null } | undefined;
-    if (!run || !ownerStopped(w.db, run.id))
+      .get(itemId) as { id: string; parked_reason: string | null } | undefined;
+    // Still the stop's own park: a resumed start that failed before its agent's first call.
+    if (!run || !(ownerStopped(w.db, run.id) || run.parked_reason === OWNER_STOPPED))
       refuse(
         `${itemId} is in progress with its own worker; only a run your Stop parked starts again from here.`,
       );

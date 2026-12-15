@@ -2,7 +2,7 @@
  * Agents, Workers (DKT-452, UI_SPEC §6.6): the machines, the workers under their epic's
  * producer, and the tickets waiting to start with why. `workersModel.ts` has the words.
  */
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { useEffect, useId, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { Link } from 'react-router';
@@ -57,6 +57,9 @@ type Context = {
   runnerOff: boolean;
   onMessage: (row: Row) => void;
   onStop: (row: Row) => void;
+  /** DKT-738: the owner's Start, and the tickets it may reach from the waiting list. */
+  onStart: (itemId: string) => void;
+  waiting: Set<string>;
 };
 /** Shows the rest of a list and puts the focus on the first link that this adds. */
 function showAll(setAll: (all: boolean) => void, listId: string, rows: string) {
@@ -84,11 +87,21 @@ export function WorkersSection() {
   // Above the rows, so that a failed reload or a finished worker can't close it.
   const [writing, setWriting] = useState<Row | null>(null);
   const [stopping, setStopping] = useState<Row | null>(null);
+  const [pastLimit, setPastLimit] = useState<string | null>(null);
+  const client = useQueryClient();
+  const start = (itemId: string) =>
+    void startWorker(client, itemId, false).catch((cause: unknown) =>
+      // Only the caps hold it, and Settings let the owner go past them after a confirm.
+      (cause as { details?: { over_cap?: unknown } })?.details?.over_cap === true
+        ? setPastLimit(itemId)
+        : showErrorToast(cause),
+    );
   const body = useRef<HTMLDivElement>(null);
   const close = () => {
     flushSync(() => {
       setWriting(null);
       setStopping(null);
+      setPastLimit(null);
     });
     // The button that opened it may be gone with its row.
     if (document.activeElement === document.body) body.current?.focus();
@@ -123,6 +136,7 @@ export function WorkersSection() {
                 now={query.dataUpdatedAt}
                 onMessage={setWriting}
                 onStop={setStopping}
+                onStart={start}
               />
             )
           }
@@ -130,6 +144,7 @@ export function WorkersSection() {
       </div>
       {writing && <MessageDialog row={writing} onClose={close} />}
       {stopping && <StopDialog row={stopping} onClose={close} />}
+      {pastLimit && <PastLimitDialog itemId={pastLimit} onClose={close} />}
     </Section>
   );
 }
@@ -217,9 +232,16 @@ function NotSetUp({ data, project }: { data: Workers; project: string | undefine
   );
 }
 
-type RunningProps = Pick<Context, 'now' | 'onMessage' | 'onStop'> & { data: Workers };
-function Running({ data, now, onMessage, onStop }: RunningProps) {
+type RunningProps = Pick<Context, 'now' | 'onMessage' | 'onStop' | 'onStart'> & { data: Workers };
+function Running({ data, now, onMessage, onStop, onStart }: RunningProps) {
   const view = viewOf(data);
+  const waiting = new Set(view.waiting.map((wait) => wait.item_id));
+  // A ticket whose worker is open is reached by a message, not by Start.
+  const busy = new Set(
+    data.groups.flatMap((g) =>
+      g.rows.filter((r) => r.role === 'implementer' && isOpen(r)).map((r) => r.item_id),
+    ),
+  );
   const runnerOff = data.runner.state === 'off';
   const limits = limitsOf(view.waiting);
   return (
@@ -267,7 +289,15 @@ function Running({ data, now, onMessage, onStop }: RunningProps) {
               <EpicGroup
                 key={group.group.epic_id ?? 'none'}
                 view={group}
-                context={{ machines: data.machines, now, runnerOff, onMessage, onStop }}
+                context={{
+                  machines: data.machines,
+                  now,
+                  runnerOff,
+                  onMessage,
+                  onStop,
+                  onStart,
+                  waiting,
+                }}
               />
             ))}
           </table>
@@ -275,7 +305,7 @@ function Running({ data, now, onMessage, onStop }: RunningProps) {
       ) : (
         <EmptyState text="No workers are running." />
       )}
-      <WaitingList waiting={view.waiting} runnerOff={runnerOff} />
+      <WaitingList waiting={view.waiting} runnerOff={runnerOff} busy={busy} onStart={onStart} />
     </div>
   );
 }
@@ -435,13 +465,19 @@ function EpicGroup({ view, context }: { view: View; context: Context }) {
 
 function WorkerRow({ row, context }: { row: ShownRow; context: Context }) {
   const canWrite = row.run_id && isOpen(row) && !['queued', 'ending'].includes(row.state);
-  // DKT-687: a parked worker runs nothing to stop; the owner's Start is DKT-738.
+  // DKT-687: a parked worker runs nothing to stop.
   const canStop =
     row.dispatch_id &&
     row.role !== 'producer' &&
     isOpen(row) &&
     !row.stopped_by_owner_at &&
     !['parked', 'ending'].includes(row.state);
+  // DKT-738: a worker the owner stopped starts again here, unless its ticket waits below.
+  const canStart =
+    row.role === 'implementer' &&
+    !!row.stopped_by_owner_at &&
+    !context.waiting.has(row.item_id) &&
+    (isOpen(row) ? row.state === 'parked' : !!row.run_id);
   return (
     <tr data-worker={row.item_id} data-state={row.state}>
       <td className="wk-kid">
@@ -475,6 +511,15 @@ function WorkerRow({ row, context }: { row: ShownRow; context: Context }) {
             onClick={() => context.onStop(row)}
           >
             Stop
+          </Button>
+        )}
+        {canStart && (
+          <Button
+            size="sm"
+            aria-label={`Start the worker on ${row.item_id} again`}
+            onClick={() => context.onStart(row.item_id)}
+          >
+            Start
           </Button>
         )}
       </td>
@@ -603,7 +648,70 @@ function StopDialog({ row, onClose }: { row: Row; onClose: () => void }) {
   );
 }
 
-function WaitingList({ waiting, runnerOff }: { waiting: Wait[]; runnerOff: boolean }) {
+async function startWorker(client: QueryClient, itemId: string, overCap: boolean) {
+  const { mutation_id } = await apiClient['workers.start']({
+    params: { id: itemId },
+    body: { ...(overCap ? { over_cap: true as const } : {}), idempotency_key: crypto.randomUUID() },
+  });
+  toastSuccess(`Started a worker on ${itemId}`, mutation_id);
+  void client.invalidateQueries({ queryKey: queryKeys.workers() });
+}
+
+/** DKT-738: only the caps hold this start; the owner confirms going past them. */
+function PastLimitDialog({ itemId, onClose }: { itemId: string; onClose: () => void }) {
+  const client = useQueryClient();
+  const [starting, setStarting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const confirm = async () => {
+    if (starting) return;
+    setStarting(true);
+    setError(null);
+    try {
+      await startWorker(client, itemId, true);
+      onClose();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'The worker was not started.');
+      setStarting(false);
+    }
+  };
+  return (
+    <Dialog
+      title={`Start ${itemId} past the limit?`}
+      onClose={onClose}
+      initialFocus={() => document.querySelector<HTMLElement>('.dlg [data-dialog-cancel]')}
+      footer={
+        <>
+          <DialogCancel onClick={onClose} />
+          <Button variant="primary" onClick={() => void confirm()}>
+            Start anyway
+          </Button>
+        </>
+      }
+    >
+      <p>
+        Every worker slot your Settings allow is in use. This worker starts anyway; the others keep
+        running.
+      </p>
+      {error && (
+        <div className="field-err" role="alert">
+          {error}
+        </div>
+      )}
+    </Dialog>
+  );
+}
+
+function WaitingList({
+  waiting,
+  runnerOff,
+  busy,
+  onStart,
+}: {
+  waiting: Wait[];
+  runnerOff: boolean;
+  busy: Set<string>;
+  onStart: (itemId: string) => void;
+}) {
   const [all, setAll] = useState(false);
   const id = useId();
   return (
@@ -622,6 +730,15 @@ function WaitingList({ waiting, runnerOff }: { waiting: Wait[]; runnerOff: boole
                 {waitText(wait, runnerOff)}
                 <Details text={worded(wait).detail} of={wait.item_id} />
               </div>
+              {wait.role === 'implementer' && !busy.has(wait.item_id) && (
+                <Button
+                  size="sm"
+                  aria-label={`Start a worker on ${wait.item_id}`}
+                  onClick={() => onStart(wait.item_id)}
+                >
+                  Start
+                </Button>
+              )}
             </li>
           ))}
         </ul>

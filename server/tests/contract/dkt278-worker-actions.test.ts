@@ -518,6 +518,32 @@ describe('DKT-738 a claimed run the stop parked, with no open dispatch', () => {
     },
   );
 
+  it('a resumed start that fails leaves the run to a new Start, not to another park', async () => {
+    const { run_id } = await stranded();
+    const first = (await start()).body.dispatch_id as string;
+    const { lease_token } = system((w) =>
+      dispatchesService.claim(w, first, 'runner', 'claim-first', KEY, {
+        bindsRuns: true,
+        runsBoxes: true,
+      }),
+    ) as { lease_token: string };
+    system((w) =>
+      dispatchesService.end(w, first, lease_token, {
+        outcome: 'failed',
+        reason: 'Worker could not start',
+      }),
+    );
+    expect(run(run_id)).toMatchObject({ state: 'parked' });
+    s.clock.advance(MINUTE);
+    expect((await start()).body).toMatchObject({ reason: 'Started by the owner' });
+    // A run parked for another reason is its worker's own: Start doesn't reach it.
+    sql().prepare("UPDATE runs SET parked_reason = 'Waits for RCP-9' WHERE id = ?").run(run_id);
+    sql().prepare("UPDATE dispatches SET state = 'ended' WHERE item_id = 'RCP-2'").run();
+    expect((await start()).body.message).toBe(
+      'RCP-2 is in progress with its own worker; only a run your Stop parked starts again from here.',
+    );
+  });
+
   it.each([
     [
       'is not working',
