@@ -25,6 +25,8 @@ const KINDS: Record<RegisterKind, string> = {
   dev_server: 'Dev server',
   session: 'Session',
   other: 'Other',
+  box: 'Cloud box',
+  remote_worktree: 'Remote worktree',
 };
 const STATES: Record<RegisterState, string> = {
   pending: 'Pending',
