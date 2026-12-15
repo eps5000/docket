@@ -251,11 +251,13 @@ describe('DKT-720 one live home for a review move chain', () => {
       s.reviewDecisions.decide(w, {
         id: source.id,
         round: 1,
-        verdicts: [{
-          hr_item_id: sourceHr!.id,
-          kind: 'defer',
-          move: { reason: 'Later work', destination: { item_id: first.id } },
-        }],
+        verdicts: [
+          {
+            hr_item_id: sourceHr!.id,
+            kind: 'defer',
+            move: { reason: 'Later work', destination: { item_id: first.id } },
+          },
+        ],
       }),
     );
     const [firstHr] = hrOf(d, first.id);
@@ -265,22 +267,58 @@ describe('DKT-720 one live home for a review move chain', () => {
     rehome(sourceHr!.id, second.id);
 
     const moved = rehome(sourceHr!.id, third.id);
-    expect(moved.moved_live_copy).toEqual({ from_item_id: second.id, to_item_id: third.id });
+    expect(
+      (moved as unknown as { moved_live_copy?: { from_item_id: string; to_item_id: string } })
+        .moved_live_copy,
+    ).toEqual({ from_item_id: second.id, to_item_id: third.id });
     expect(liveRows([first.id, second.id, third.id])).toHaveLength(1);
     expect(hrOf(d, third.id)).toMatchObject([{ state: 'declared' }]);
     expect(hrList(d.server.runtime.db, first.id)[0]).toMatchObject({
       superseded: { current_home_id: third.id, no_live_reason: null },
     });
+    expect(
+      d.row<{ destination_item_id: string }>(
+        'SELECT destination_item_id FROM review_item_transfers WHERE source_hr_item_id = ?',
+        firstHr!.id,
+      ),
+    ).toEqual({ destination_item_id: third.id });
+    const oldVersion = d.row<{ version: number }>(
+      'SELECT version FROM items WHERE id = ?',
+      second.id,
+    )!.version;
+    owner(d, (w, s) =>
+      s.archive.cancel(w, {
+        id: second.id,
+        expected_version: oldVersion,
+        reason: 'The review moved on',
+      }),
+    );
     const [thirdHr] = hrOf(d, third.id);
-    const version = d.row<{ version: number }>('SELECT version FROM items WHERE id = ?', third.id)!.version;
-    const cancel = d.fails(OWNER_ACTOR, (w, s) => s.archive.cancel(w, {
-      id: third.id, expected_version: version, reason: 'Different scope',
-    }), 'conflict');
+    const version = d.row<{ version: number }>(
+      'SELECT version FROM items WHERE id = ?',
+      third.id,
+    )!.version;
+    const cancel = d.fails(
+      OWNER_ACTOR,
+      (w, s) =>
+        s.archive.cancel(w, {
+          id: third.id,
+          expected_version: version,
+          reason: 'Different scope',
+        }),
+      'conflict',
+    );
     expect(cancel.message).toContain(sourceHr!.id);
     expect(cancel.message).not.toContain(firstHr!.id);
-    const remove = d.fails(OWNER_ACTOR, (w, s) => s.humanReview.ownerRemove(w, {
-      id: third.id, hrId: thirdHr!.id,
-    }), 'conflict');
+    const remove = d.fails(
+      OWNER_ACTOR,
+      (w, s) =>
+        s.humanReview.ownerRemove(w, {
+          id: third.id,
+          hrId: thirdHr!.id,
+        }),
+      'conflict',
+    );
     expect(remove.message).toContain(sourceHr!.id);
     expect(remove.message).not.toContain(firstHr!.id);
   });
@@ -289,36 +327,57 @@ describe('DKT-720 one live home for a review move chain', () => {
     const { sourceHr, later, replacement } = chain();
     submit(d, later);
     const [leaf] = hrOf(d, later.id);
-    owner(d, (w, s) => s.reviewDecisions.decide(w, {
-      id: later.id,
-      round: 1,
-      verdicts: [{ hr_item_id: leaf!.id, kind: 'approve' }],
-    }));
+    owner(d, (w, s) =>
+      s.reviewDecisions.decide(w, {
+        id: later.id,
+        round: 1,
+        verdicts: [{ hr_item_id: leaf!.id, kind: 'approve' }],
+      }),
+    );
     const at = d.server.runtime.clock().toISOString();
-    d.sql.prepare(`INSERT INTO packets
+    d.sql
+      .prepare(
+        `INSERT INTO packets
       (id,item_id,round,content_hash,created_by,state,created_at,updated_at)
-      VALUES ('pkt_open_recheck',?,2,'fixture','producer','open',?,?)`).run(later.id, at, at);
-    d.sql.prepare(`INSERT INTO packet_items
+      VALUES ('pkt_open_recheck',?,2,'fixture','producer','open',?,?)`,
+      )
+      .run(later.id, at, at);
+    d.sql
+      .prepare(
+        `INSERT INTO packet_items
       (id,packet_id,hr_item_id,text_snapshot,created_at,updated_at)
-      VALUES ('pi_open_recheck','pkt_open_recheck',?,?,?,?)`).run(leaf!.id, leaf!.text, at, at);
-    const refusal = d.fails(OWNER_ACTOR, (w, s) => s.reviewDecisions.createFollowUp(w, {
-      hr_item_id: sourceHr.id,
-      replace_existing: true,
-      move: { reason: 'Different home', destination: { item_id: replacement.id } },
-    }), 'conflict');
+      VALUES ('pi_open_recheck','pkt_open_recheck',?,?,?,?)`,
+      )
+      .run(leaf!.id, leaf!.text, at, at);
+    const refusal = d.fails(
+      OWNER_ACTOR,
+      (w, s) =>
+        s.reviewDecisions.createFollowUp(w, {
+          hr_item_id: sourceHr.id,
+          replace_existing: true,
+          move: { reason: 'Different home', destination: { item_id: replacement.id } },
+        }),
+      'conflict',
+    );
     expect(refusal.message).toMatch(/open review round 2/i);
     expect(refusal.message).toContain(leaf!.id);
   });
 
   it('points at the movable leaf when its onward follow-up has no transfer row', () => {
     const { sourceHr, later, laterHr, replacement } = chain();
-    d.sql.prepare("UPDATE hr_items SET state='deferred', follow_up_item_id=? WHERE id=?")
+    d.sql
+      .prepare("UPDATE hr_items SET state='deferred', follow_up_item_id=? WHERE id=?")
       .run(replacement.id, laterHr.id);
-    const refusal = d.fails(OWNER_ACTOR, (w, s) => s.reviewDecisions.createFollowUp(w, {
-      hr_item_id: sourceHr.id,
-      replace_existing: true,
-      move: { reason: 'Different home', destination: { create_ticket: true } },
-    }), 'conflict');
+    const refusal = d.fails(
+      OWNER_ACTOR,
+      (w, s) =>
+        s.reviewDecisions.createFollowUp(w, {
+          hr_item_id: sourceHr.id,
+          replace_existing: true,
+          move: { reason: 'Different home', destination: { create_ticket: true } },
+        }),
+      'conflict',
+    );
     expect(refusal.message).toContain(laterHr.id);
     expect(refusal.message).toContain(later.id);
     expect(refusal.message).toMatch(/Move/i);

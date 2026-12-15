@@ -938,16 +938,34 @@ export function createReviewDecisionsService(deps: ServiceDeps): ReviewDecisions
         );
       }
       const chain = reviewChain(w.db, requested.id);
+      const leafOpenRound =
+        chain.nodes.length > 1
+          ? (w.db.sqlite
+              .prepare(
+                `SELECT p.round FROM packet_items pi JOIN packets p ON p.id = pi.packet_id
+             WHERE pi.hr_item_id = ? AND p.state = 'open' LIMIT 1`,
+              )
+              .get(chain.leaf.id) as { round: number } | undefined)
+          : undefined;
+      if (leafOpenRound)
+        throw new ToolError(
+          'conflict',
+          `${chain.leaf.id} on ${chain.leaf.item_id} is in open review round ${leafOpenRound.round}. Decide or withdraw that packet before choosing another home.`,
+        );
       if (chain.nodes.length > 1 && chain.leaf.state === 'approved')
         throw new ToolError(
           'conflict',
           `${chain.leaf.id} was verified on ${chain.leaf.item_id} and needs no new home.`,
         );
-      if (chain.nodes.length > 1 && chain.leaf.state === 'deferred')
+      if (chain.nodes.length > 1 && chain.leaf.state === 'deferred') {
+        const leaf = w.get('hr_items', chain.leaf.id) as HrRow | undefined;
         throw new ToolError(
           'conflict',
-          `${requested.id} has no live review copy after ${chain.leaf.item_id}. Reload and repair its review link before choosing another home.`,
+          leaf?.follow_up_item_id
+            ? `${chain.leaf.id} on ${chain.leaf.item_id} has later work at ${leaf.follow_up_item_id}. Use Move on ${chain.leaf.item_id} to choose a new home for that review item.`
+            : `${requested.id} has no live review copy after ${chain.leaf.item_id}. Reload and repair its review link before choosing another home.`,
         );
+      }
       const h =
         chain.nodes.length > 2
           ? (w.get('hr_items', chain.leafSource!.id) as HrRow | undefined)
@@ -1132,6 +1150,37 @@ export function createReviewDecisionsService(deps: ServiceDeps): ReviewDecisions
               .prepare('SELECT 1 FROM packet_items WHERE hr_item_id = ? LIMIT 1')
               .get(old.id);
             if (!history) {
+              const incoming = w.db.sqlite
+                .prepare(
+                  `SELECT t.id, t.source_hr_item_id, t.source_item_id,
+                          source.state AS source_state
+                   FROM review_item_transfers t
+                   JOIN hr_items source ON source.id = t.source_hr_item_id
+                   WHERE t.destination_hr_item_id = ?`,
+                )
+                .all(old.id) as {
+                id: string;
+                source_hr_item_id: string;
+                source_item_id: string;
+                source_state: string;
+              }[];
+              for (const row of incoming) {
+                const supersededSource = supersededReviewCopy(w.db, {
+                  id: row.source_hr_item_id,
+                  item_id: row.source_item_id,
+                  state: row.source_state,
+                });
+                if (supersededSource?.currentHomeId !== destination.itemId) continue;
+                j.add(
+                  w.update('review_item_transfers', row.id, {
+                    destination_item_id: destination.itemId,
+                    destination_hr_item_id: destination.hrId,
+                    reason: input.move.reason.trim(),
+                    moved_by: 'owner',
+                    moved_at: w.now,
+                  }),
+                );
+              }
               removeItem(w, requireItem(w.db, oldHomeId), old, 'You');
             } else {
               j.add(
