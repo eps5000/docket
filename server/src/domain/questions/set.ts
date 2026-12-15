@@ -76,7 +76,7 @@ function entry(
       ? {
           text: q.rule ?? '',
           affected: affectedEpics(r, q.reach, project),
-          replaces: replacedBy(r, q.rule_replaces, q.reach),
+          replaces: replacedBy(r, q.rule_replaces),
         }
       : null,
     waits_for:

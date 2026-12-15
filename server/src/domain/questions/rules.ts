@@ -149,15 +149,14 @@ function replacedRule(r: ReadContext, item: ItemRow, ask: Ask): string | null {
   const everywhere = ask.reach === 'all';
   // DKT-653: a decision an answer superseded stays in force for agents until it is given.
   const active = decision?.status === 'active' || (agent && decision?.held_over === 1);
-  if (active && (everywhere || decision!.project_key === item.project_key)) {
-    if (everywhere && decision!.pauses_project === 1)
-      return refuse(
-        'rule.replaces',
-        'pauses a project',
-        `${id} pauses ${decision!.project_key}, and only a rule for that project can replace a pause (decision 53). Set reach to "project" on a ${decision!.project_key} item to replace it, or leave out rule.replaces.`,
-      );
-    return id;
-  }
+  // DKT-653: an answer never replaces a pause; the owner lifts it (decision 53).
+  if (active && decision!.pauses_project === 1)
+    return refuse(
+      'rule.replaces',
+      'pauses a project',
+      `${id} pauses ${decision!.project_key}. A pause is lifted with Resume, not replaced by a rule. Leave out rule.replaces, and ask the owner to resume ${decision!.project_key} if that is what you need.`,
+    );
+  if (active && (everywhere || decision!.project_key === item.project_key)) return id;
   const question = r.db.sqlite
     .prepare(
       'SELECT q.*, i.project_key FROM questions q JOIN items i ON i.id = q.item_id WHERE q.id = ? AND q.answered_at IS NULL AND q.withdrawn_at IS NULL',

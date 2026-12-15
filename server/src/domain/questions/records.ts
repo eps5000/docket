@@ -67,21 +67,17 @@ function textOf(question: StoredQuestion): string {
  * when it is still active now. The window told the owner "It replaces: …", so
  * the answer's decision supersedes it in the same write, as `publish_decision`
  * does. *Only this epic* makes no rule and supersedes nothing; a rule question
- * it names is DKT-666's `replaces`. A decision that pauses its project is left
- * as it is for a rule for every project: its replacement must be the project's
- * own (decision 53).
+ * it names is DKT-666's `replaces`. A decision that pauses its project is never
+ * replaced: the owner lifts a pause with Resume (decision 53), and a replacement
+ * would carry the answer's text as the pause's reason.
  */
-function replacedDecision(
-  w: WriteContext,
-  question: StoredQuestion,
-  place: DecisionPlace,
-): string | undefined {
+function replacedDecision(w: WriteContext, question: StoredQuestion): string | undefined {
   if (kindOf(question) !== 'rule' || question.answer_reach !== null || !question.rule_replaces)
     return undefined;
   const old = w.get('decision_records', question.rule_replaces) as
     { status: string; pauses_project: number } | undefined;
   if (old?.status !== 'active') return undefined;
-  if (old.pauses_project === 1 && place !== 'project') return undefined;
+  if (old.pauses_project === 1) return undefined;
   return question.rule_replaces;
 }
 
@@ -100,7 +96,7 @@ export function answered(
     return [];
   const item = requireItem(w.db, question.item_id);
   const scope = placeOf(item, question);
-  const supersedes = replacedDecision(w, question, scope.kind);
+  const supersedes = replacedDecision(w, question);
   const decision = deps.services().decisions.publish(
     w,
     {

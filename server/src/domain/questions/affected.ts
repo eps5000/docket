@@ -41,15 +41,11 @@ export function affectedEpics(
  * replaces nothing, or when what it named is no longer in force: withdrawn,
  * superseded, answered. Each read asks again, so a window opened before that
  * change shows it gone on its next read, and saving the answer supersedes
- * nothing that is gone (`records.answered` checks again). A rule for every
- * project never names a decision that pauses a project: only a project rule can
- * replace one (decision 53), so Save wouldn't, and the window doesn't promise it.
+ * nothing that is gone (`records.answered` checks again). A rule never names a
+ * decision that pauses a project: the owner lifts a pause with Resume
+ * (decision 53), so Save doesn't replace it, and the window doesn't promise it.
  */
-export function replacedBy(
-  r: ReadContext,
-  id: string | null,
-  reach: string | null,
-): Rule['replaces'] {
+export function replacedBy(r: ReadContext, id: string | null): Rule['replaces'] {
   if (id === null) return null;
   const sql = r.db.sqlite;
   const decision = sql
@@ -57,7 +53,7 @@ export function replacedBy(
       "SELECT title, pauses_project FROM decision_records WHERE id = ? AND status = 'active'",
     )
     .get(id) as { title: string; pauses_project: number } | undefined;
-  if (decision && decision.pauses_project === 1 && reach === 'all') return null;
+  if (decision?.pauses_project === 1) return null;
   if (decision) return { kind: 'decision', id, text: decision.title };
   const question = sql
     .prepare(
