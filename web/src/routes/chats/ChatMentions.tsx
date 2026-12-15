@@ -86,7 +86,7 @@ export function ChatMentions({
       className="chat-mention-popover"
     >
       <ComposerPrimitive.TriggerPopover.Directive {...mention.directive} />
-      <ComposerPrimitive.TriggerPopoverItems role="presentation">
+      <ComposerPrimitive.TriggerPopoverItems>
         {(visible) => (
           <>
             {visible.length
