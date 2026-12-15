@@ -190,6 +190,30 @@ describe('DKT-721 empty generated review home', () => {
     expect(statusOf(d, oldId)?.status).toBe('canceled');
   });
 
+  it('cancels after an added review item was undone', () => {
+    const { sourceHr, oldId, next } = generatedHome();
+    const added = owner(d, (w, s) =>
+      s.humanReview.declare(w, { id: oldId, items: ['Accidental extra review'] }),
+    );
+    undo(d, added.mutation_id);
+    expect(hrOf(d, oldId)).toHaveLength(1);
+    rehome(sourceHr.id, next.id);
+    expect(statusOf(d, oldId)?.status).toBe('canceled');
+  });
+
+  it('cancels after a rehome Undo and an added review item Undo', () => {
+    const { sourceHr, oldId, next } = generatedHome();
+    const first = rehome(sourceHr.id, next.id);
+    undo(d, first.mutation_id);
+    const added = owner(d, (w, s) =>
+      s.humanReview.declare(w, { id: oldId, items: ['Accidental extra review'] }),
+    );
+    undo(d, added.mutation_id);
+    expect(hrOf(d, oldId)).toHaveLength(1);
+    rehome(sourceHr.id, next.id);
+    expect(statusOf(d, oldId)?.status).toBe('canceled');
+  });
+
   it('does not cancel an existing destination ticket when its moved copy leaves', () => {
     const source = newTicket(d);
     const first = newTicket(d);
