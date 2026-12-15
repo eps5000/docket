@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { dispatchesService } from '../../src/domain/dispatches.js';
 import { readWorkers, runDispatcherPass } from '../../src/domain/dispatcher.js';
 import { resumeIfParked } from '../../src/mcp/register.js';
+import { waitCheckOnce } from '../../src/jobs/sweeper.js';
 import {
   OWNER_ACTOR,
   SYSTEM_ACTOR,
@@ -70,6 +71,25 @@ const heartbeat = (id: string, token: string, process_state: string, turn_state 
       machines: [],
       workers: [{ dispatch_id: id, lease_token: token, process_state, turn_state }],
     }),
+  );
+const STOP = (id: string) => ({ action: 'stop', dispatch_id: id, reason: STOPPED });
+const message = (id: string, from: 'owner' | 'producer', text: string) =>
+  sql()
+    .prepare(
+      "INSERT INTO worker_messages (id,dispatch_id,`from`,body,state,created_at) VALUES (?,?,?,?,'queued',?)",
+    )
+    .run(`msg_${++n}`, id, from, text, now());
+const wakes = (id: string, token: string, process = 'exited') =>
+  heartbeat(id, token, process, 'parked').instructions.filter((one) => one.action === 'wake');
+/** The coordinator changes the parked run's reason and wait (update_status). */
+const coordinatorParks = (reason: string, waiting_on: object) =>
+  as(worker, (w) =>
+    s.runtime.services.runs.updateStatus(w, {
+      id: 'RCP-2',
+      coordinator: 'docket',
+      park_reason: reason,
+      waiting_on,
+    } as never),
   );
 const stopsFor = (id: string, token: string, process = 'alive') =>
   heartbeat(id, token, process).instructions.filter(
@@ -164,8 +184,12 @@ function at(stage: Stage, kind: Kind = 'This PC') {
     } as never),
   );
   system((w) => dispatchesService.state(w, id, token, 'parked', 'Run parked'));
-  if (stage === 'waking')
-    system((w) => dispatchesService.state(w, id, token, 'starting', 'Waking'));
+  if (stage === 'waking') {
+    // As the runner does: a message's wake, then heartbeats of the starting process, no /state.
+    message(id, 'owner', 'Please carry on');
+    expect(wakes(id, token)).toHaveLength(1);
+    heartbeat(id, token, 'alive', 'parked');
+  }
   return { id, token, run_id };
 }
 const heartbeatBoxes = () =>
@@ -233,14 +257,15 @@ describe('DKT-687 a claimed worker', () => {
       ).toThrow(/stopped/i);
       expect(lead()).toMatchObject({ id: run.id, state: 'parked' });
       // The runner hears it while its process lives, and its report of the end changes nothing.
-      expect(stopsFor(id, token)).toEqual([{ action: 'stop', dispatch_id: id, reason: STOPPED }]);
+      expect(stopsFor(id, token)).toEqual([STOP(id)]);
       if (KINDS[kind][0] === 'box' && stage !== 'ending')
         system((w) =>
           dispatchesService.end(w, id, token, { outcome: 'failed', reason: 'Box work stopped' }),
         );
       else if (stage !== 'ending')
         system((w) => dispatchesService.state(w, id, token, 'parked', 'Run parked'));
-      expect(stopsFor(id, token, 'exited')).toEqual([]);
+      // Its process gone, the runner still hears it while the dispatch is open (a saved wake ends).
+      expect(stopsFor(id, token, 'exited')).toEqual(dispatch(id)!.end_outcome ? [] : [STOP(id)]);
       for (let minute = 0; minute < 45; minute++) {
         s.clock.advance(MINUTE);
         pass();
@@ -306,22 +331,16 @@ describe('DKT-687 a claimed worker', () => {
 
   it('wakes on a message from the owner or the producer sent after the stop, not on one before it', async () => {
     const { id, token } = at('working');
-    const message = (from: 'owner' | 'producer', text: string) =>
-      sql()
-        .prepare(
-          "INSERT INTO worker_messages (id,dispatch_id,`from`,body,state,created_at) VALUES (?,?,?,?,'queued',?)",
-        )
-        .run(`msg_${++n}`, id, from, text, now());
-    message('owner', 'Before the stop');
+    message(id, 'owner', 'Before the stop');
     s.clock.advance(1_000);
     await stop(id);
     system((w) => dispatchesService.state(w, id, token, 'parked', 'Run parked'));
     s.clock.advance(1_000);
-    const wakes = () =>
-      heartbeat(id, token, 'exited', 'parked').instructions.filter((one) => one.action === 'wake');
-    expect(wakes()).toEqual([]);
-    message('producer', 'Carry on');
-    expect(wakes()).toEqual([expect.objectContaining({ action: 'wake', dispatch_id: id })]);
+    expect(wakes(id, token)).toEqual([]);
+    message(id, 'producer', 'Carry on');
+    // The wake lifts the stop, so this answer doesn't also say stop.
+    const answer = heartbeat(id, token, 'exited', 'parked').instructions;
+    expect(answer).toEqual([expect.objectContaining({ action: 'wake', dispatch_id: id })]);
     expect(dispatch(id)!.stopped_by_owner_at).toBeNull();
     resumeIfParked(s.runtime, worker, lead()!.id as string);
     expect(lead()!.state).toBe('open');
@@ -333,7 +352,78 @@ describe('DKT-687 a claimed worker', () => {
     system((w) => dispatchesService.state(w, id, token, 'parked', 'Run parked'));
     system((w) => s.runtime.services.runs.resume(w, { run_id: lead()!.id as string }));
     expect(dispatch(id)!.stopped_by_owner_at).not.toBeNull();
-    expect(heartbeat(id, token, 'exited', 'parked').instructions).toEqual([]);
+    expect(heartbeat(id, token, 'exited', 'parked').instructions).toEqual([STOP(id)]);
+  });
+
+  it('a message sent while its stopped wake is still running waits until the process is gone', async () => {
+    const { id, token } = at('waking');
+    await stop(id);
+    s.clock.advance(1_000);
+    message(id, 'owner', 'One more thing');
+    // While the process lives: only the stop, which stays, and the message stays queued.
+    expect(heartbeat(id, token, 'alive', 'parked').instructions).toEqual([STOP(id)]);
+    expect(dispatch(id)!.stopped_by_owner_at).not.toBeNull();
+    system((w) => dispatchesService.state(w, id, token, 'parked', STOPPED));
+    expect(wakes(id, token)).toEqual([
+      expect.objectContaining({ action: 'wake', dispatch_id: id }),
+    ]);
+    expect(dispatch(id)!.stopped_by_owner_at).toBeNull();
+  });
+
+  it("the stopped agent's own park keeps the stop's reason and empty wait, so its wait never wakes it", async () => {
+    const { id, token, run_id } = at('working');
+    await stop(id);
+    system((w) => dispatchesService.state(w, id, token, 'parked', STOPPED));
+    const soon = new Date(s.clock.now().getTime() + MINUTE).toISOString();
+    as(worker, (w) =>
+      s.runtime.services.runs.park(w, {
+        run_id,
+        reason: 'Waits a minute',
+        waiting_on: { until: soon },
+      } as never),
+    );
+    expect(lead()).toMatchObject({ state: 'parked', parked_reason: STOPPED, waiting_on: '{}' });
+    s.clock.advance(2 * MINUTE);
+    waitCheckOnce(s.runtime);
+    pass();
+    expect(heartbeat(id, token, 'exited', 'parked').instructions).toEqual([STOP(id)]);
+    expect(dispatch(id)!.stopped_by_owner_at).not.toBeNull();
+  });
+
+  it("a coordinator's wait on the stopped run never wakes it either", async () => {
+    const { id, token } = at('working');
+    await stop(id);
+    system((w) => dispatchesService.state(w, id, token, 'parked', STOPPED));
+    const soon = new Date(s.clock.now().getTime() + MINUTE).toISOString();
+    coordinatorParks('Waits a minute', { until: soon });
+    s.clock.advance(2 * MINUTE);
+    waitCheckOnce(s.runtime);
+    pass();
+    expect(heartbeat(id, token, 'exited', 'parked').instructions).toEqual([STOP(id)]);
+    expect(dispatch(id)!.stopped_by_owner_at).not.toBeNull();
+  });
+
+  it('parked again for another reason after its dispatch ended, it is reminded as usual', async () => {
+    const { id, token } = at('working', 'a box');
+    await stop(id);
+    system((w) =>
+      dispatchesService.end(w, id, token, { outcome: 'failed', reason: 'Box work stopped' }),
+    );
+    coordinatorParks('Waits for CI', {
+      orchestrator: true,
+      wake: { actor: 'rcp-producer', event: 'CI ends', due_at: '2099-01-01T00:00:00Z' },
+    });
+    s.clock.advance(30 * 24 * 60 * MINUTE);
+    pass();
+    const body = (await (await s.request('/api/needs-you?scope=RCP')).json()) as {
+      problems: { item_id: string; kind: string }[];
+      agent_problems?: { item_id: string; kind: string }[];
+    };
+    expect(
+      [...body.problems, ...(body.agent_problems ?? [])]
+        .filter((p) => p.item_id === 'RCP-2')
+        .map((p) => p.kind),
+    ).toContain('parked_too_long');
   });
 
   it('stopped while parked, its own wait no longer wakes it and it is never parked too long', async () => {

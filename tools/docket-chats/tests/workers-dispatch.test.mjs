@@ -2066,6 +2066,43 @@ test('a stop instruction cancels a pending local wake retry', async (t) => {
   assert.equal(h.machineCalls.filter((call) => call.method === 'start').length, 2);
 });
 
+test('a stop Docket repeats for a parked worker ends its wake retries and is reported once, also after a restart', async (t) => {
+  const h = await harness(t);
+  await h.loop.dispatchOnce();
+  h.setRunState('parked');
+  await h.loop.heartbeat();
+  // A wake whose resume finds the run parked: the stop came first.
+  h.setResumeHeartbeatState('parked');
+  h.wake();
+  await h.loop.heartbeat();
+  const starts = () => h.machineCalls.filter((call) => call.method === 'start').length;
+  const stopReports = () =>
+    h.calls.filter(
+      (call) =>
+        call.path.endsWith('/state') &&
+        call.body?.state === 'parked' &&
+        call.body?.reason === 'Stopped by the owner',
+    ).length;
+  assert.equal(starts(), 2);
+  // Docket says stop at every heartbeat while the dispatch is open, its process gone or not.
+  for (let beat = 0; beat < 6; beat++) {
+    if (beat === 3) await h.restart();
+    h.stop();
+    h.advance(16 * 60_000);
+    await h.loop.heartbeat();
+  }
+  assert.equal(starts(), 2);
+  assert.equal(stopReports(), 1);
+  // Docket's next wake lifts the stop; a later stop is heard and reported again.
+  h.setResumeHeartbeatState('open');
+  h.wake();
+  await h.loop.heartbeat();
+  assert.equal(starts(), 3);
+  h.stop();
+  await h.loop.heartbeat();
+  await waitFor(() => stopReports() === 2, 'second stop reported');
+});
+
 test('claim intent survives a lost response and replays with the original key', async (t) => {
   const h = await harness(t);
   h.loseClaimResponse();
