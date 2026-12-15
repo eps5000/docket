@@ -16,6 +16,7 @@ import {
 const api = vi.hoisted(() => ({
   suggestions: vi.fn(),
   status: vi.fn(),
+  upload: vi.fn(),
   send: vi.fn(),
   deleteMessage: vi.fn(),
   markRead: vi.fn(),
@@ -31,6 +32,7 @@ vi.mock('../../app/queryClient', () => ({
   apiClient: {
     'chats.mentions': api.suggestions,
     'chats.status': api.status,
+    'chats.uploadAttachment': api.upload,
     'chats.send': api.send,
     'chats.deleteMessage': api.deleteMessage,
     'chats.markRead': api.markRead,
@@ -117,6 +119,33 @@ it('the Mention button opens the list and a chosen reference is sent without con
   expect(JSON.stringify(api.send.mock.calls[0]?.[0])).not.toContain('A ticket');
 });
 
+it('sends a selected mention and an uploaded file in the same message', async () => {
+  api.upload.mockResolvedValue({
+    attachment: { id: 'ca_notes', name: 'notes.txt', mime: 'text/plain', size: 5, kind: 'text' },
+  });
+  show();
+  fireEvent.click(screen.getByRole('button', { name: 'Mention' }));
+  fireEvent.click(await screen.findByRole('option', { name: /TST-2/ }));
+  fireEvent.drop(document.querySelector('.chat-composer')!, {
+    dataTransfer: {
+      files: [new File(['hello'], 'notes.txt', { type: 'text/plain' })],
+      types: ['Files'],
+    },
+  });
+  expect(await screen.findByText('notes.txt')).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+  await waitFor(() =>
+    expect(api.send).toHaveBeenCalledWith(
+      expect.objectContaining({
+        body: expect.objectContaining({
+          attachment_ids: ['ca_notes'],
+          mentions: [{ kind: 'ticket', id: 'TST-2', token: '@TST-2' }],
+        }),
+      }),
+    ),
+  );
+});
+
 it('retains chosen IDs through a chat switch and reload before sending', async () => {
   const view = show();
   fireEvent.click(screen.getByRole('button', { name: 'Mention' }));
@@ -169,6 +198,42 @@ it('restores chosen IDs when a queued message is undone', async () => {
   expect(api.send.mock.calls[0]?.[0]?.body.mentions).toEqual([
     { kind: 'ticket', id: 'TST-2', token: '@TST-2' },
   ]);
+});
+
+it('restores a queued mention and file together for resend', async () => {
+  const file = { id: 'ca_queued', name: 'notes.txt', mime: 'text/plain', size: 5, kind: 'text' };
+  api.deleteMessage.mockResolvedValue({ chat, attachments: [file] });
+  const queued = {
+    id: 'cm_both',
+    chat_id: chat.id,
+    author: 'owner' as const,
+    kind: 'text' as const,
+    body: 'Check @TST-2',
+    turn_id: 'ct_both',
+    ref_json: JSON.stringify([{ kind: 'ticket', id: 'TST-2', token: '@TST-2' }]),
+    attachments: [file],
+    turn_state: 'queued' as const,
+    created_at: '2026-12-15T00:00:00Z',
+  };
+  show(chat, [queued]);
+  fireEvent.click(await screen.findByRole('button', { name: 'Undo' }));
+  await waitFor(() =>
+    expect(
+      screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Message the planner' }).value,
+    ).toContain('@TST-2'),
+  );
+  expect(await screen.findByText('notes.txt')).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+  await waitFor(() =>
+    expect(api.send).toHaveBeenCalledWith(
+      expect.objectContaining({
+        body: expect.objectContaining({
+          attachment_ids: ['ca_queued'],
+          mentions: [{ kind: 'ticket', id: 'TST-2', token: '@TST-2' }],
+        }),
+      }),
+    ),
+  );
 });
 
 it('keeps newer selected IDs when an older send acknowledges late', () => {
