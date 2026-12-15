@@ -157,7 +157,7 @@ async function world(
 
   const sent: Sent[] = [];
   /** Changes an answer of Docket, by the name of its request. */
-  const edit: Record<string, (answer: object) => object> = {};
+  const edit: Record<string, (answer: object, body: Record<string, unknown>) => object> = {};
   const faults: { name: string; fault: Fault; times: number }[] = [];
   const fetchImpl = async (url: string, init: RequestInit) => {
     const { pathname, search } = new URL(url);
@@ -182,7 +182,7 @@ async function world(
     const response = await inApp(url, init);
     if (hit?.fault === 'lost') throw new TypeError('The answer was lost');
     if (!edit[name] || !response.ok) return response;
-    return Response.json(edit[name]((await response.json()) as object));
+    return Response.json(edit[name]((await response.json()) as object, body));
   };
 
   const steps: { step: string; args: Args }[] = [];
@@ -597,6 +597,26 @@ describe('a worker on a cloud box', () => {
     expect(w.did()).not.toContain('savedRun');
     await w.pass(4);
     expect(w.get('SELECT state FROM runs WHERE id=?', child)!.state).not.toBe('open');
+  });
+
+  it('a requested worker whose launch had no answer is not bound before its end: the end closes its run (o)', async () => {
+    const w = await world();
+    w.placing = true;
+    const { id, child } = await requested(w);
+    w.fault('session', 'unsent', 3);
+    w.plan.savedRun = null;
+    await w.pass(20);
+    expect(w.names(id)).toContain('end');
+    const binds = w.sent.filter(
+      (one) =>
+        one.id === id && one.name === 'session' && /:bind$/.test(String(one.body.idempotency_key)),
+    );
+    expect(binds).toEqual([]);
+    w.placing = true;
+    await w.pass(3);
+    expect(['open', 'parked']).not.toContain(
+      w.get('SELECT state FROM runs WHERE id=?', child)!.state,
+    );
   });
 
   it('a requested worker whose box was not made goes back to the queue with its own run (G30)', async () => {
@@ -1408,6 +1428,18 @@ describe('a parked worker on a box that is woken', () => {
     expect(w.twice()).toBe(0);
   });
 
+  it('is used up once it started: a woken worker that parks itself again stays parked', async () => {
+    const w = await begun();
+    await parked(w);
+    w.message('Rebase first');
+    await w.pass(10);
+    expect([w.row().state, w.agents.length]).toEqual(['working', 2]);
+    await parked(w);
+    await w.pass(10);
+    expect(w.row().state).toBe('parked');
+    expect([w.count('create'), w.agents.length]).toEqual([2, 2]);
+  });
+
   it('is saved as an event before the heartbeat that brought it counts as answered (G10)', async () => {
     const w = await begun();
     await parked(w);
@@ -1638,6 +1670,59 @@ describe('the owner and Docket, for a worker on a box', () => {
     expect(w.names().filter((one) => /^(end|requeue)$/.test(one))).toEqual([]);
   });
 
+  it('a stop by the owner during a woken start uses up the wake: nothing starts again', async () => {
+    const w = await begun();
+    await parked(w);
+    w.setCloud({ create: { wait: true } });
+    w.message('Rebase first');
+    await w.beat(false);
+    await until(() => w.count('create') === 2);
+    w.ownerStops();
+    await w.heartbeat();
+    w.go();
+    await w.pass(12, LIVE);
+    expect(w.agents).toHaveLength(1);
+    expect(w.record()).toMatchObject({ want: 'park', by: 'owner' });
+    expect(w.row().state).toBe('parked');
+  });
+
+  it('a stop by the owner of a wake that a pause turned back: the end of the pause starts nothing', async () => {
+    const w = await begun();
+    await parked(w);
+    w.message('Rebase first');
+    w.edit.heartbeat = (answer) => {
+      if (JSON.stringify(answer).includes('"wake"')) {
+        delete w.edit.heartbeat;
+        w.pause();
+      }
+      return answer;
+    };
+    await w.pass(2);
+    expect([w.count('create'), w.agents.length]).toEqual([2, 2]);
+    w.ownerStops();
+    await w.pass(3, LIVE);
+    w.pause(false);
+    await w.pass(12, LIVE);
+    expect([w.count('create'), w.agents.length]).toEqual([2, 2]);
+    expect(w.row().state).toBe('parked');
+    expect(w.record()).toMatchObject({ want: 'park', by: 'owner' });
+  });
+
+  it("a stop that comes with the answer to the box's own heartbeat parks it too", async () => {
+    const w = await begun();
+    const stop = [{ action: 'stop', dispatch_id: w.dispatch, reason: 'Stopped by the owner' }];
+    w.edit.heartbeat = (answer, body) => {
+      if (!String(body.idempotency_key).includes(':heartbeat:')) return answer;
+      delete w.edit.heartbeat;
+      return { ...answer, instructions: stop };
+    };
+    await w.restart();
+    await w.pass(8, LIVE);
+    expect(w.edit.heartbeat).toBeUndefined();
+    expect(w.record()).toMatchObject({ want: 'park', by: 'owner' });
+    expect(w.runState()).toBe('parked');
+  });
+
   it('a stop by the owner of a worker that parked itself meanwhile parks nothing twice (g)', async () => {
     const w = await begun();
     await w.parkRun();
@@ -1678,5 +1763,10 @@ describe('the owner and Docket, for a worker on a box', () => {
     expect(w.get("SELECT state FROM dispatches WHERE item_id='RCP-3'")!.state).toBe('working');
     const skipped = w.sent.filter((one) => one.name === 'wait').at(-1)!.headers;
     expect(skipped.get('x-docket-runner-skip')).toBe(w.dispatch);
+    // Ended elsewhere, it is no longer named after a while: the 20 places go to live dispatches.
+    w.run("UPDATE dispatches SET state='ended' WHERE id=?", w.dispatch);
+    await w.pass(31, LIVE);
+    const later = w.sent.filter((one) => one.name === 'wait').at(-1)!.headers;
+    expect(later.get('x-docket-runner-skip')).toBeNull();
   });
 });
