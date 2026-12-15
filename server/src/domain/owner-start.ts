@@ -9,6 +9,7 @@ import type { WriteContext } from './write.js';
 import {
   dispatchState,
   ensureThisPc,
+  FAILED_START_WAIT,
   lostDispatches,
   lostKey,
   planDispatch,
@@ -49,15 +50,24 @@ export function ownerStart(w: WriteContext, config: Config, itemId: string, over
   const notReady = `${itemId} can't start: only a Ready ticket, or one whose run your Stop parked, starts from here.`;
   const open = db
     .prepare(
-      `SELECT id,machine_id,agent,stopped_by_owner_at FROM dispatches WHERE item_id = ?
+      `SELECT id,machine_id,agent,state,stopped_by_owner_at FROM dispatches WHERE item_id = ?
        AND role = 'implementer' AND state NOT IN ('ended','lost') ORDER BY rowid DESC LIMIT 1`,
     )
     .get(itemId) as
-    | { id: string; machine_id: string; agent: string; stopped_by_owner_at: string | null }
+    | {
+        id: string;
+        machine_id: string;
+        agent: string;
+        state: string;
+        stopped_by_owner_at: string | null;
+      }
     | undefined;
   if (open) {
     if (!open.stopped_by_owner_at)
       refuse(`${itemId} already has a worker. Send it a message instead.`);
+    // Its runner hasn't carried the stop out yet: a message now would reach a worker going away.
+    if (open.state !== 'parked')
+      refuse(`${itemId}'s worker is still stopping. Try Start again in a minute.`);
     // A message after the stop: the heartbeat that wakes it lifts the stop in its own write.
     dispatchesService.ownerMessage(w, open.id, OWNER_WAKE_TEXT);
     return answer(open.id, item, open, 'Wakes with your message', false);
@@ -78,21 +88,24 @@ export function ownerStart(w: WriteContext, config: Config, itemId: string, over
       refuse(
         `${itemId} is in progress with its own worker; only a run your Stop parked starts again from here.`,
       );
-    const last = db
+    const tries = db
       .prepare(
-        'SELECT machine_id,restarts FROM dispatches WHERE run_id = ? ORDER BY rowid DESC LIMIT 1',
+        "SELECT machine_id,restarts,state = 'ended' AND end_outcome = 'failed' AS failed FROM dispatches WHERE run_id = ? AND requested_by = 'docket' ORDER BY rowid DESC",
       )
-      .get(run!.id) as { machine_id: string | null; restarts: number };
-    const machine = state.machines.find((m) => m.id === last.machine_id);
-    if (!machine)
-      refuse(
-        `The machine ${itemId}'s run was on is gone. Claim the ticket, or move it to Planning and back to Ready.`,
-      );
+      .all(run!.id) as { machine_id: string | null; restarts: number; failed: number }[];
+    const release = `Release ${itemId}'s lead claim, then start it from Waiting to start.`;
+    const last = tries[0];
+    if (!last)
+      refuse(`Docket didn't start ${itemId}'s run, so it can't start it again. ${release}`);
+    const machine = state.machines.find((m) => m.id === last!.machine_id);
+    if (!machine) refuse(`The machine ${itemId}'s run was on is gone. ${release}`);
     if (machine!.state === 'not_working')
       refuse(
         `${machine!.name} isn't working, and ${itemId}'s run is on it. Start it again once ${machine!.name} works.`,
       );
-    resume = { run_id: run!.id, restarts: last.restarts, machine: machine!.id };
+    resume = { run_id: run!.id, restarts: last!.restarts, machine: machine!.id };
+    // Failed resumes count as failed starts of the ticket: three in a row wait for its producer.
+    const failed = tries.findIndex((t) => !t.failed);
     ticket = {
       id: item.id,
       project: item.project_key,
@@ -109,6 +122,7 @@ export function ownerStart(w: WriteContext, config: Config, itemId: string, over
           .all(itemId) as string[]
       ).filter(Boolean),
       machine_ids: [machine!.id],
+      blocked_reason: (failed < 0 ? tries.length : failed) >= 3 ? FAILED_START_WAIT : undefined,
     };
   } else if (item.status === 'ready') {
     ticket = state.tickets.find((t) => t.id === itemId);

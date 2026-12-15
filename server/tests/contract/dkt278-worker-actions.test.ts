@@ -613,6 +613,10 @@ describe('DKT-738 a claimed run the stop parked, with no open dispatch', () => {
   it.each([
     ['moves to Done', "UPDATE items SET status = 'done' WHERE id = 'RCP-2'"],
     ['is canceled', "UPDATE items SET status = 'canceled' WHERE id = 'RCP-2'"],
+    [
+      'stays In progress while its run ends',
+      "UPDATE runs SET state = 'interrupted' WHERE item_id = 'RCP-2'",
+    ],
     ["loses its run to the owner's release", ''],
   ])('a queued resume whose ticket %s ends as stale, holding no slot', async (_, change) => {
     await stranded();

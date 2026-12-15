@@ -476,6 +476,7 @@ function WorkerRow({ row, context }: { row: ShownRow; context: Context }) {
   const canStart =
     row.role === 'implementer' &&
     !!row.stopped_by_owner_at &&
+    row.item_status === 'progress' &&
     !context.waiting.has(row.item_id) &&
     (isOpen(row) ? row.state === 'parked' : !!row.run_id);
   return (

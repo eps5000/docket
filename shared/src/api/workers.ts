@@ -209,6 +209,8 @@ export const workersRoutes = {
                 end_outcome: z.string().nullable().optional(),
                 /** DKT-687: when the owner stopped it; a later message's wake clears it. */
                 stopped_by_owner_at: z.string().nullable().optional(),
+                /** DKT-738: its ticket's status, sent with a stop record; Start needs In progress. */
+                item_status: z.string().optional(),
                 /** True when the run's saved workspace is damaged. */
                 workspace_unreadable: z.boolean().optional(),
                 dispatch_id: z.string().nullable(),

@@ -1063,7 +1063,11 @@ export function runDispatcherPass(write: WritePath, config: Config): DispatchPla
       }
       const queued = w.db.sqlite
         .prepare(
-          "SELECT d.id,d.item_id,d.project_key,i.status,i.archived_at FROM dispatches d JOIN items i ON i.id=d.item_id WHERE d.state='queued' AND d.requested_by='docket' AND d.role='implementer' AND d.run_id IS NULL",
+          `SELECT d.id,d.item_id,d.project_key,i.status,i.archived_at,d.run_id IS NOT NULL AS resume,
+           EXISTS (SELECT 1 FROM runs r WHERE r.id=d.run_id AND r.is_lead=1
+             AND r.state IN ('open','needs_input','parked')) AS live
+         FROM dispatches d JOIN items i ON i.id=d.item_id
+         WHERE d.state='queued' AND d.requested_by='docket' AND d.role='implementer'`,
         )
         .all() as {
         id: string;
@@ -1071,17 +1075,26 @@ export function runDispatcherPass(write: WritePath, config: Config): DispatchPla
         project_key: string;
         status: string;
         archived_at: string | null;
+        resume: number;
+        live: number;
       }[];
       const ready = readyStates(
         w.db,
         new BlockIndex(w.db),
         queued
-          .filter((row) => row.status === 'ready' && !row.archived_at)
+          .filter((row) => !row.resume && row.status === 'ready' && !row.archived_at)
           .map((row) => row.item_id),
         { ignorePause: true },
       );
       for (const row of queued) {
-        if (row.status === 'ready' && !row.archived_at && ready.get(row.item_id)?.startable)
+        // DKT-738: the owner's Start of a run the stop parked waits while that run can go on.
+        if (row.resume && row.status === 'progress' && !row.archived_at && row.live) continue;
+        if (
+          !row.resume &&
+          row.status === 'ready' &&
+          !row.archived_at &&
+          ready.get(row.item_id)?.startable
+        )
           continue;
         const reason = STALE_QUEUE_REASON;
         w.update('dispatches', row.id, {
@@ -1289,7 +1302,7 @@ export function readWorkers(db: Db, config: Config, now: string, project?: strin
   );
   const dispatches = sql
     .prepare(
-      `SELECT d.id, d.item_id, i.title, d.project_key, CASE WHEN i.type = 'Epic' THEN i.id ELSE i.epic_id END AS epic_id, d.role, ${claimedRunSql('d')} AS run_id, d.machine_id, d.agent, d.model, d.state, d.reason, d.requested_by, d.end_reason, d.end_outcome, d.stopped_by_owner_at,
+      `SELECT d.id, d.item_id, i.title, d.project_key, CASE WHEN i.type = 'Epic' THEN i.id ELSE i.epic_id END AS epic_id, d.role, ${claimedRunSql('d')} AS run_id, d.machine_id, d.agent, d.model, d.state, d.reason, d.requested_by, d.end_reason, d.end_outcome, d.stopped_by_owner_at, i.status AS item_status,
         CASE WHEN d.state = 'parked' AND json_valid(r.waiting_on) AND NOT EXISTS (SELECT 1 FROM events e
           WHERE e.item_id = d.item_id AND e.type = 'run.resume_ready' AND e.at >= coalesce(r.parked_at, r.updated_at)
             AND json_extract(e.data, '$.run_id') = r.id)
@@ -1331,6 +1344,7 @@ export function readWorkers(db: Db, config: Config, now: string, project?: strin
     end_reason: string | null;
     end_outcome: string | null;
     stopped_by_owner_at: string | null;
+    item_status: string;
     parked_on: string | null;
     producer_told_at: string | null;
     owner_at: string;
@@ -1509,7 +1523,9 @@ export function readWorkers(db: Db, config: Config, now: string, project?: strin
           : null,
       ended_at: d.ended_at,
       end_outcome: d.end_outcome,
-      ...(d.stopped_by_owner_at ? { stopped_by_owner_at: d.stopped_by_owner_at } : {}),
+      ...(d.stopped_by_owner_at
+        ? { stopped_by_owner_at: d.stopped_by_owner_at, item_status: d.item_status }
+        : {}),
       reason: null,
       ...reasonOf(d),
       last_message: d.message_from && {
