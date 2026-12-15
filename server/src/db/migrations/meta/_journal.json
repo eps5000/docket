@@ -631,6 +631,13 @@
       "when": 1796850000029,
       "tag": "0089_dkt608_discussion_told",
       "breakpoints": true
+    },
+    {
+      "idx": 90,
+      "version": "6",
+      "when": 1796850000030,
+      "tag": "0090_dkt753_register_kinds",
+      "breakpoints": true
     }
   ]
 }
