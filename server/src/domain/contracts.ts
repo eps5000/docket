@@ -41,6 +41,7 @@ import type { chatsService } from './chats.js';
 import type { chatTurnsService } from './chat-turns.js';
 import type { workerMachinesService } from './worker-machines.js';
 import type { dispatchesService } from './dispatches.js';
+import type { ownerStart } from './owner-start.js';
 import {
   ToolError,
   type ActivityPhase,
@@ -1409,6 +1410,8 @@ export interface Services {
   chatTurns: typeof chatTurnsService;
   workerMachines: typeof workerMachinesService & {
     workers(r: ReadContext, project?: string): RouteResult<'workers.list'>;
+    /** DKT-738: the owner's Start. */
+    start(w: WriteContext, itemId: string, overCap?: boolean): ReturnType<typeof ownerStart>;
   };
   dispatches: typeof dispatchesService;
   known: ReturnType<typeof createKnownService>;

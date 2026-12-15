@@ -13,6 +13,7 @@ import { chatsService } from './chats.js';
 import { chatTurnsService } from './chat-turns.js';
 import { workerMachinesService } from './worker-machines.js';
 import { dispatchesService } from './dispatches.js';
+import { ownerStart } from './owner-start.js';
 import { readWorkers } from './dispatcher.js';
 import { workerStops } from './stuck-tickets.js';
 import type { ServiceDeps, Services } from './contracts.js';
@@ -83,6 +84,7 @@ export function createServices(
       workers: (read, project) => ({
         ...readWorkers(read.db, deps.config, read.now, project),
       }),
+      start: (w, itemId, overCap) => ownerStart(w, deps.config, itemId, overCap),
     },
     dispatches: dispatchesService,
     known: createKnownService(full),
