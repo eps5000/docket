@@ -212,7 +212,7 @@ describe('Docket’s own questions among several', () => {
     planner = claim('RCP-1', planner);
     const other = ask(planner, 'RCP-1', 'Which shelf comes first?');
     const reasons = [Object.keys(SCOPE_REASONS)[0]] as ScopeReason[];
-    d.write(planner, (w) => openScopeQuestion(w, 'RCP-22', reasons));
+    d.write(planner, (w) => openScopeQuestion(w, 'RCP-22', reasons, d.server.runtime.config));
     const scope = d.rows<{ id: string; withdrawn_at: string | null }>(
       "SELECT id, withdrawn_at FROM questions WHERE item_id = 'RCP-1' AND id <> ?",
       other,

@@ -25,6 +25,7 @@ import {
   type RunRow,
 } from './model.js';
 import { projectPauses } from './project-pause.js';
+import { holdingOf } from './questions/state.js';
 import { unclaimedParentEpics } from './parent-claims.js';
 import { waitingOnOverlap } from './shared-changes.js';
 import { crossEpicTicketLinksForTickets, type CrossEpicTicketLink } from './links.js';
@@ -78,6 +79,9 @@ export function readyStates(
     ).map((row) => [row.ticket_id, row.epic_id]),
   );
   const unclaimedEpics = unclaimedParentEpics(db, ids);
+  // DKT-654 (FR-024): a question that waits for the ticket holds it until answered.
+  const held = holdingOf({ db, now: new Date().toISOString() }, ids);
+  const asked = (id: string) => held.get(id)?.find(({ question }) => question.waits_for === id);
   const crossing = new Map<string, CrossEpicTicketLink>();
   for (const link of crossEpicTicketLinksForTickets(db, ids)) {
     crossing.set(link.from, link);
@@ -107,7 +111,9 @@ export function readyStates(
                   ? 'your overlap decision'
                   : design.has(id)
                     ? 'your design review'
-                    : null;
+                    : asked(id)
+                      ? `your answer to question ${asked(id)!.question.id}`
+                      : null;
     out.set(id, { startable: waiting_on === null, waiting_on });
   }
   return out;

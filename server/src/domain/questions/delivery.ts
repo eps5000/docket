@@ -485,6 +485,15 @@ export function stillWaits(r: Ctx, runId: string, several = false): boolean {
   return asked.some((q) => q.answered_at !== null || needed(r, q));
 }
 
+/**
+ * Whether a run that goes on (from a park, or when a park ends) still waits:
+ * `stillWaits` by the switch. With it off, also for its agent to read an
+ * answer, so a permission isn't relied on before then (DKT-654).
+ */
+export function resumesWaiting(r: Ctx, deps: SwitchDeps, runId: string): boolean {
+  return stillWaits(r, runId, on(deps));
+}
+
 /** Whether a run has a question that is needed now and not answered: it waits for the owner. */
 export function waitsForOwner(r: Ctx, runId: string): boolean {
   return (
