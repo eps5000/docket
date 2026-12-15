@@ -1329,8 +1329,16 @@ async function realJourney(page: Page, agent: McpAgent) {
   ).toEqual([]);
 
   const api = page.context().request;
+  // DKT-326: the context's request pool can reuse a keep-alive socket just as the server
+  // closes it ("socket hang up"); a GET is safe to send once more (DKT-755).
+  const get = (url: string) =>
+    api
+      .get(url)
+      .catch((error) =>
+        /ECONNRESET|socket hang up/.test(String(error)) ? api.get(url) : Promise.reject(error),
+      );
   const read = async () => {
-    const r = await api.get('/api/roadmap?project=all&limit=100&candidate_limit=100');
+    const r = await get('/api/roadmap?project=all&limit=100&candidate_limit=100');
     expect(r.status()).toBe(200);
     return (await r.json()) as {
       revision: number;
@@ -1343,7 +1351,7 @@ async function realJourney(page: Page, agent: McpAgent) {
   expect(before.slice(-2)).toEqual([a, b]);
 
   // owner-only: an agent bearer and a foreign Origin are refused and change nothing.
-  const boot = await api.get('/api/bootstrap');
+  const boot = await get('/api/bootstrap');
   const csrfName = boot.headers()['x-docket-csrf-cookie'] ?? 'docket_csrf';
   const csrf = (await page.context().cookies()).find((k) => k.name === csrfName)?.value ?? '';
   const rev = (await read()).revision;
@@ -1448,7 +1456,7 @@ async function realJourney(page: Page, agent: McpAgent) {
   await drag(page, handleOf(candidateOf(page, c)), rowOf(page, a), 'before');
   await expect(live(page)).toHaveText(`${c} added to the roadmap at global position ${rankA}.`);
   expect((await ids()).slice(-3)).toEqual([c, a, b]);
-  const item = await api.get(`/api/items/${c}`);
+  const item = await get(`/api/items/${c}`);
   expect(((await item.json()) as { item: { status: string } }).item.status).toBe('inbox');
   const promotedHeadline = rowOf(page, c).locator('[data-epic-headline][data-size="row"]');
   await expect(promotedHeadline.locator('.epic-headline-verdict')).toHaveText('Not started');
