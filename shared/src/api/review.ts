@@ -80,7 +80,11 @@ export const packetViewSchema = z.object({
   created_at: z.string(),
   /** DKT-551: the producer replaced an open round after Build changed. */
   replaces_round: z.number().int().optional(),
-  withdrawn_reason: z.enum(['replaced', 'fresh_packet']).optional(),
+  /** `withdrawn` (DKT-657): its agent withdrew it after a talk, saying why (`withdrawn_text`). */
+  withdrawn_reason: z.enum(['replaced', 'fresh_packet', 'withdrawn']).optional(),
+  withdrawn_text: z.string().optional(),
+  /** DKT-657: the version the owner read, for *Let's discuss* (optional: absent from older servers). */
+  version: z.number().int().optional(),
   items: z.array(
     z.object({
       hr_item_id: z.string(),
@@ -98,9 +102,9 @@ export const packetViewSchema = z.object({
     z.object({ text: z.string(), provenance: provenanceSchema, evidence: z.string() }),
   ),
   gaps: z.array(z.string()),
-  /** DKT-306: the owner is discussing this review (optional; filled by DKT-657). */
+  /** DKT-306: the owner is discussing this review (several questions on; DKT-657). */
   discussion: questionDiscussionSchema.optional(),
-  /** DKT-306: what was agreed in the talk about the packet before (optional; filled by DKT-657). */
+  /** DKT-306: what was agreed in the talk about the packet before (DKT-657). */
   agreed: z.array(z.string()).optional(),
   attachments: z.array(
     z.object({
@@ -141,6 +145,8 @@ export const reviewResponse = jsonResponse({
       round: z.number().int(),
       estimate: z.string(),
       stale: z.boolean(),
+      /** DKT-657: the owner is discussing it: listed, but not counted in "Ready for you". */
+      discussed: z.boolean().optional(),
     }),
   ),
   rounds: z.array(

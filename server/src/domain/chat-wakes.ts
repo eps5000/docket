@@ -39,6 +39,7 @@ const wakeTypes = new Set([
   'question.answered',
   'question.answers_sent',
   'question.discussion_started',
+  'packet.discussion_started',
   'item.created',
   'item.updated',
   'run.ended',
@@ -60,7 +61,8 @@ function eligibleType(w: WriteContext, input: EventInput): boolean {
   if (input.type === 'question.answered') return w.actor.kind === 'owner' && !input.data?.held;
   if (input.type === 'question.answers_sent') return w.actor.kind === 'owner';
   // DKT-608: the owner wants to talk; its summary carries none of the owner's words.
-  if (input.type === 'question.discussion_started') return w.actor.kind === 'owner';
+  if (input.type === 'question.discussion_started' || input.type === 'packet.discussion_started')
+    return w.actor.kind === 'owner';
   if (input.type === 'item.updated') {
     const changed = input.data?.changed as Record<string, { new?: unknown }> | undefined;
     return typeof changed?.epic_id?.new === 'string';

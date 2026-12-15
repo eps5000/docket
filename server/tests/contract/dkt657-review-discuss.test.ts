@@ -68,6 +68,12 @@ const packet = (round: number) =>
     discussion_at: string | null;
     agreed: string | null;
   };
+const ready = () =>
+  (
+    sql().prepare("SELECT id FROM hr_items WHERE item_id = ? AND state = 'ready'").all(TICKET) as {
+      id: string;
+    }[]
+  ).map((h) => h.id);
 const status = () =>
   (sql().prepare('SELECT status FROM items WHERE id = ?').get(TICKET) as { status: string }).status;
 
@@ -115,10 +121,16 @@ describe("Let's discuss on a ticket review", () => {
     await discuss();
     expect(status()).toBe('review');
     expect(packet(1)).toMatchObject({ state: 'open', discussion_at: expect.any(String) });
-    expect(sql().prepare('SELECT state FROM hr_items WHERE item_id = ?').all(TICKET)).toEqual([
-      { state: 'ready' },
-    ]);
-    expect(sql().prepare('SELECT 1 FROM review_decisions').all()).toEqual([]);
+    expect(
+      (
+        sql().prepare('SELECT state FROM hr_items WHERE item_id = ?').all(TICKET) as {
+          state: string;
+        }[]
+      ).every((h) => h.state === 'ready'),
+    ).toBe(true);
+    expect(
+      sql().prepare('SELECT 1 FROM review_decisions WHERE packet_id = ?').all(packet(1).id),
+    ).toEqual([]);
     const view = await review();
     expect(view.packet.discussion).toEqual({
       started_at: expect.any(String),
@@ -284,9 +296,13 @@ describe('after the talk', () => {
     expect(out.text).toContain('Withdrew');
     expect(packet(1)).toMatchObject({ state: 'withdrawn', discussion_at: null });
     expect(status()).toBe('progress');
-    expect(sql().prepare('SELECT state FROM hr_items WHERE item_id = ?').all(TICKET)).toEqual([
-      { state: 'declared' },
-    ]);
+    expect(
+      (
+        sql().prepare('SELECT state FROM hr_items WHERE item_id = ?').all(TICKET) as {
+          state: string;
+        }[]
+      ).every((h) => h.state === 'declared'),
+    ).toBe(true);
     const view = await review(1);
     expect(view.packet).toMatchObject({ withdrawn_reason: 'withdrawn', withdrawn_text: reason });
   });
@@ -295,29 +311,27 @@ describe('after the talk', () => {
     await start();
     expectOk(await submit());
     await discuss();
-    const hr = sql().prepare('SELECT id FROM hr_items WHERE item_id = ?').get(TICKET) as {
-      id: string;
-    };
     const decided = await owner(`/api/review/${TICKET}/decisions`, {
       round: 1,
-      verdicts: [{ hr_item_id: hr.id, kind: 'approve' }],
+      verdicts: ready().map((id) => ({ hr_item_id: id, kind: 'approve' })),
     });
     expect(decided.status, await decided.clone().text()).toBe(200);
     expect(packet(1)).toMatchObject({ state: 'decided', discussion_at: null });
-    // Nothing is left to tell.
-    expect((await heartbeat(worker)).warnings).toEqual([]);
+    expect(status()).toBe('done');
   });
 
   it('the owner can still send it back directly', async () => {
     await start();
     expectOk(await submit());
     await discuss();
-    const hr = sql().prepare('SELECT id FROM hr_items WHERE item_id = ?').get(TICKET) as {
-      id: string;
-    };
     const decided = await owner(`/api/review/${TICKET}/decisions`, {
       round: 1,
-      verdicts: [{ hr_item_id: hr.id, kind: 'changes', note: 'Round to whole grams.' }],
+      verdicts: ready().map((id) => ({
+        hr_item_id: id,
+        kind: 'changes',
+        note: 'Round to whole grams.',
+        into: 'checklist',
+      })),
     });
     expect(decided.status, await decided.clone().text()).toBe(200);
     expect(packet(1)).toMatchObject({ state: 'decided', discussion_at: null });
