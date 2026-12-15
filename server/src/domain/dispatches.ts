@@ -1495,8 +1495,10 @@ export const dispatchesService = {
     const boxes = [...new Set(names)].map((name) => {
       const id = dispatchOfBox(name);
       const row = id
-        ? (r.db.sqlite.prepare('SELECT state, runner_id FROM dispatches WHERE id = ?').get(id) as
-            { state: string; runner_id: string | null } | undefined)
+        ? (r.db.sqlite
+            .prepare('SELECT state, runner_id, project_key FROM dispatches WHERE id = ?')
+            .get(id) as
+            { state: string; runner_id: string | null; project_key: string } | undefined)
         : undefined;
       const providers = row
         ? (
@@ -1512,7 +1514,11 @@ export const dispatchesService = {
         known: !!row,
         ended: !!row && ['ended', 'lost'].includes(row.state),
         mine: !!row && row.runner_id === runnerId,
+        // Review B1: a requeued dispatch has no runner; one that another runner claimed is its.
+        claimed_by_other: !!row?.runner_id && row.runner_id !== runnerId,
         providers,
+        // Review B2: the sweep reads the work with this project's token.
+        ...(row && { project_key: row.project_key }),
       };
     });
     return { boxes };

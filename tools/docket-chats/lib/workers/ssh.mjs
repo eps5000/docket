@@ -1122,21 +1122,33 @@ export function createSshAdapter(settings) {
      * DKT-527: the work check alone, read-only: it stops nothing and removes nothing, so it can run
      * while the agent works (the push turn) and after the end (the sweep). Unreadable: it throws.
      */
-    async checkWork({ dispatch, machine, signal }) {
+    async checkWork({ dispatch, machine, signal, token, wipe: after = false }) {
       if (!isBox(machine)) throw new Error('Invalid box');
       const config = { ...settings, signal };
       const gitTimeoutMs = config.finishGitTimeoutMs || 120_000;
-      const asked = { readOnly: true, gitTimeoutMs };
-      const work = await onBox(
-        config,
-        machine,
-        dispatch,
-        'workState',
-        asked,
-        2 * gitTimeoutMs + 60_000,
-      );
-      if (!work || work.unclear) throw new Error('The work on the box could not be read');
-      return work.clean === true ? { clean: true } : { clean: false, reason: work.reason };
+      const folder = privateDir(machine, dispatch);
+      // DKT-451: Git reads origin with the project's token, as finish does; it stays in memory.
+      const asked = {
+        readOnly: true,
+        gitTimeoutMs,
+        ...(token && { auth: gitAuth(folder, placement(machine).path, token) }),
+      };
+      try {
+        if (token) await installFiles(config, machine, dispatch, { askpass: ASKPASS });
+        const work = await onBox(
+          config,
+          machine,
+          dispatch,
+          'workState',
+          asked,
+          2 * gitTimeoutMs + 60_000,
+        );
+        if (!work || work.unclear) throw new Error('The work on the box could not be read');
+        return work.clean === true ? { clean: true } : { clean: false, reason: work.reason };
+      } finally {
+        // The sweep, after the end: no sign-in or token of the launch stays on a kept box.
+        if (after) await onBox(settings, machine, dispatch, 'wipeSecrets').catch(() => {});
+      }
     },
     /** Where this PC can use a box worker's run while no launch runs: options for the Docket client. */
     async savedRun({ dispatch }) {

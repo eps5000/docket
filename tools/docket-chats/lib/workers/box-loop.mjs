@@ -100,6 +100,7 @@ export function createBoxLoop({ options, adapter, clock, state, host }) {
                 earlier: entry.box?.earlier || [],
               })),
           readRecord: (id) => store.read(id),
+          token: (project_key) => tokenOf({ dispatch: { project_key } }),
         });
 
   const track = (promise) => {
@@ -733,29 +734,39 @@ export function createBoxLoop({ options, adapter, clock, state, host }) {
     if (!agent?.alive()) return;
     let work;
     try {
-      work = await adapter.checkWork({ dispatch: entry.dispatch, machine: entry.machine });
+      work = await adapter.checkWork({
+        dispatch: entry.dispatch,
+        machine: entry.machine,
+        token: await tokenOf(entry), // The agent still works: its secrets stay on the box.
+      });
     } catch {
       work = { clean: false, reason: 'its work could not be read' };
     }
-    if (work.clean || !agent.alive() || entry.record.want !== 'run') return;
+    if (work.clean) return;
     const stop = new AbortController();
     entry.pushTurn = { stop, until: clock.now() + times.pushTurn };
+    const stopped = new Promise((done) => {
+      stop.signal.addEventListener('abort', done);
+      closing.signal.addEventListener('abort', done);
+    });
+    const over = () => stop.signal.aborted || closing.signal.aborted;
     const where = entry.branch ? ` to ${entry.branch}` : '';
-    const text = `Your run is parked, but work on this box is not on origin (${work.reason}). Commit and push it${where} now, then end your turn. Start nothing new: the box is deleted after this turn.`;
-    entry.turnRunning = true;
+    const text = `Your run is parked, but work on this box is not on origin (${work.reason}). Commit and push it${where} now, then end your turn. Start nothing new: after this turn the runner checks the work again, deletes the box if all of it is on origin, and otherwise keeps the box for the producer.`;
     try {
+      // Review N2: the turn in which the agent parked may still run; this one comes after it.
+      if (entry.turnRunning && entry.prompt) await Promise.race([entry.prompt, stopped]);
+      if (over() || !agent.alive() || entry.record.want !== 'run') return;
+      entry.turnRunning = true;
       const turn = agent
         .prompt({ sessionId: entry.acpSessionId, prompt: [{ type: 'text', text }] })
-        .catch(() => log(`Box ${entry.name}: its push turn failed`));
-      const stopped = new Promise((done) => {
-        stop.signal.addEventListener('abort', done);
-        closing.signal.addEventListener('abort', done);
-      });
+        .catch(() => log(`Box ${entry.name}: its push turn failed`))
+        .finally(() => {
+          if (entry.prompt === turn) entry.turnRunning = false;
+        });
+      entry.prompt = turn;
       await Promise.race([turn, stopped]);
-      if (stop.signal.aborted || closing.signal.aborted)
-        await agent.cancel?.(entry.acpSessionId)?.catch?.(() => {});
     } finally {
-      entry.turnRunning = false;
+      if (over()) await agent.cancel?.(entry.acpSessionId)?.catch?.(() => {});
       entry.pushTurn = null;
     }
   }
@@ -923,6 +934,8 @@ export function createBoxLoop({ options, adapter, clock, state, host }) {
         return false;
       }
       skipped.delete(id);
+      // Review N4: at this provider the name is the core's again; what the sweep kept of it goes.
+      sweep?.forget(machine.provider, identity.boxName);
       const entry = enter({ id, dispatch, offered: machine, status: 'box', box: { earlier } });
       entry.record = store.read(id);
       try {

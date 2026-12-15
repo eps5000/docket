@@ -231,7 +231,6 @@ type WorkFilterRow = {
 
 const isOpenStatus = (s: string) => (OPEN_STATUSES as readonly string[]).includes(s);
 
-/** Activity rows the item page loads at once ("small enough to load at once"). */
 /** DKT-527: boxes of ended or lost dispatches that Docket still counts, or that the sweep reported. */
 const LEFT_BOXES_SQL = `
   SELECT d.id, d.item_id, d.run_id, d.requested_by, d.box_name, d.box_finding, d.box_finding_at,
@@ -269,6 +268,7 @@ function boxWork(db: Db, box: LeftBox): string | null {
   }
 }
 
+/** Activity rows the item page loads at once ("small enough to load at once"). */
 export const ACTIVITY_LIMIT = 200;
 
 /** A review's notes kept as owner decisions (owner decision 35), for the Activity row's links. */

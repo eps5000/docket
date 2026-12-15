@@ -620,10 +620,18 @@ describe('DKT-527 the sweep host routes', () => {
         known: true,
         ended: true,
         mine: true,
+        claimed_by_other: false,
         providers: ['fake'],
         project_key: 'RCP',
       },
-      { name: 'docket-dp--nobody', known: false, ended: false, mine: false, providers: [] },
+      {
+        name: 'docket-dp--nobody',
+        known: false,
+        ended: false,
+        mine: false,
+        claimed_by_other: false,
+        providers: [],
+      },
     ]);
     sql().prepare("UPDATE dispatches SET state='working', ended_at=NULL WHERE id='dp_box'").run();
     const running = await post('/agent/boxes/lookup', {
@@ -636,6 +644,7 @@ describe('DKT-527 the sweep host routes', () => {
         known: true,
         ended: false,
         mine: false,
+        claimed_by_other: true,
         providers: ['fake'],
         project_key: 'RCP',
       },

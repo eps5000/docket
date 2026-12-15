@@ -47,6 +47,10 @@ type Args = {
   signal?: AbortSignal;
   launchId?: string;
   generation?: number;
+  /** DKT-527: the work check's token, the dispatch it reads, and whether it wipes after. */
+  token?: string | null;
+  dispatch?: { id: string; project_key?: string };
+  wipe?: boolean;
   machine: { config: { target?: string } };
   onLink?(event: { launch_id: string; state: string }): void;
   onUpdate?(session: string, update: { text: string }): void;
@@ -506,12 +510,12 @@ async function world(
       };
     },
     /** The worker parks its own run, until the given minutes have passed. */
-    async parkRun(reason = 'Waiting for the review', minutes = 30, id = dispatch) {
+    async parkRun(reason = 'Waiting for the review', minutes = 30, id = dispatch, ends = true) {
       const until = new Date(server.clock.now().getTime() + minutes * MIN).toISOString();
       const run_id = w.row(id).run_id;
       const parked = await worker!.call('park_run', { run_id, reason, waiting_on: { until } });
       expect(parked.isError, JSON.stringify(parked)).toBeFalsy();
-      agents.at(-1)?.idle();
+      if (ends) agents.at(-1)?.idle(); // The agent ends the turn in which it parked.
     },
     pause: (paused = true) =>
       server.runtime.write.run(
@@ -2114,6 +2118,21 @@ describe('the sweep (DKT-527)', () => {
     expect(lookups.every((one) => (one.body.names as string[]).length <= 100)).toBe(true);
   });
 
+  it('forgets what it kept of a name once this runner takes it at that provider again (review N4)', async () => {
+    const w = await world(swept);
+    const key = `namespace/${w.box}`;
+    const kept = () => Object.keys(json<{ sweep?: object }>(w.stateFile).sweep ?? {});
+    await w.restart(() => {
+      const saved = json<object>(w.stateFile);
+      const sweep = { [key]: { provider: 'namespace', name: w.box, earlier: true } };
+      writeFileSync(w.stateFile, JSON.stringify({ ...saved, sweep }));
+    });
+    expect(kept()).toEqual([key]);
+    await w.pass(3);
+    expect(w.row().state).toBe('working');
+    expect(kept()).toEqual([]);
+  });
+
   it('runs every 10 minutes', async () => {
     const w = await begun(swept);
     const lists = () => w.sent.filter((one) => one.name === 'machines').length;
@@ -2175,6 +2194,18 @@ describe('the push turn (DKT-527)', () => {
     const asked = w.steps.filter((one) => one.step === 'checkWork').map((one) => one.args);
     expect(asked).toEqual([expect.objectContaining({ token: TOKEN })]);
     expect(asked[0]!.wipe).toBeFalsy();
+  });
+
+  it('comes after the turn in which the agent parked, not beside it (review N2)', async () => {
+    const w = await begun();
+    w.plan.checkWork = [{ clean: false, reason: 'uncommitted' }];
+    await w.parkRun(undefined, undefined, undefined, false);
+    await w.pass(3);
+    expect(w.prompts.filter((one) => PUSH.test(one))).toEqual([]);
+    w.agents.at(-1)!.idle();
+    await w.pass(1);
+    expect(w.prompts.filter((one) => PUSH.test(one))).toHaveLength(1);
+    expect(w.prompts.at(-1)).toMatch(/keeps the box for the producer/);
   });
 
   it('lasts at most 10 minutes', async () => {

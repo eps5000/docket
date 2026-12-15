@@ -33,7 +33,17 @@ export function dispatchOfBox(name) {
  * open records of the core, with their provider and earlier providers. `readRecord(id)`: a record
  * that the store holds, closed ones too; it throws for a missing or unusable one.
  */
-export function createBoxSweep({ request, adapter, state, clock, log, mask, records, readRecord }) {
+export function createBoxSweep({
+  request,
+  adapter,
+  state,
+  clock,
+  log,
+  mask,
+  records,
+  readRecord,
+  token = async () => null,
+}) {
   let running = null;
   let lastAt = -Infinity;
   const saved = () => state.sweep();
@@ -75,24 +85,28 @@ export function createBoxSweep({ request, adapter, state, clock, log, mask, reco
       if (listed.result !== 'done') continue;
       const names = listed.names.filter((name) => dispatchOfBox(name));
       const boxes = saved();
+      // Deleted here, or kept and deleted by the owner: a whole listing without it proves it gone.
       for (const one of Object.values(boxes))
-        if (one.provider === provider && one.deleting && !names.includes(one.name)) await gone(one);
-      if (!names.length) continue;
-      let answers;
-      try {
-        ({ boxes: answers } = await request('/agent/boxes/lookup', {
-          runner_id: state.runnerId,
-          names: names.slice(0, 100),
-        }));
-      } catch {
-        continue;
-      }
+        if (one.provider === provider && (one.deleting || one.checked) && !names.includes(one.name))
+          await gone(one);
       const placed = { ...machine, kind: 'box', name: machine.id };
-      for (const answer of answers || []) await consider(provider, placed, commands, answer);
+      for (let at = 0; at < names.length; at += 100) {
+        let answers;
+        try {
+          ({ boxes: answers } = await request('/agent/boxes/lookup', {
+            runner_id: state.runnerId,
+            names: names.slice(at, at + 100),
+          }));
+        } catch {
+          continue;
+        }
+        for (const answer of answers || []) await consider(provider, placed, commands, answer);
+      }
     }
   }
 
-  async function consider(provider, machine, commands, { name, known, ended, mine }) {
+  async function consider(provider, machine, commands, answer) {
+    const { name, known, ended, mine, claimed_by_other: other, project_key } = answer;
     const id = dispatchOfBox(name);
     if (!id) return;
     const key = `${provider}/${name}`;
@@ -101,6 +115,15 @@ export function createBoxSweep({ request, adapter, state, clock, log, mask, reco
       Object.assign(one, fields);
       save({ ...saved(), [key]: one });
     };
+    if (!known) {
+      if (!one.foreign) {
+        update({ foreign: true });
+        log(`Box ${name} at ${provider}: Not started by Docket; the runner never touches it`);
+      }
+      return;
+    }
+    // Another runner claimed the dispatch: its box may hold that runner's work (review B1).
+    if (other) return;
     const open = records().find((entry) => entry.dispatchId === id);
     const earlier =
       one.earlier ||
@@ -109,13 +132,6 @@ export function createBoxSweep({ request, adapter, state, clock, log, mask, reco
     if (earlier && (!open || open.record.provider !== provider))
       return remove(one, update, machine, commands, { ended });
     if (open) return; // The decision core owns it, also after its dispatch ended.
-    if (!known) {
-      if (!one.foreign) {
-        update({ foreign: true });
-        log(`Box ${name} at ${provider}: Not started by Docket; the runner never touches it`);
-      }
-      return;
-    }
     if (!ended) return;
     let record = null;
     try {
@@ -130,12 +146,18 @@ export function createBoxSweep({ request, adapter, state, clock, log, mask, reco
     if (!one.checked) {
       let checked;
       try {
-        const work = await adapter.checkWork({ dispatch: { id }, machine: on(machine, name) });
+        const work = await adapter.checkWork({
+          dispatch: { id, project_key },
+          machine: on(machine, name),
+          token: project_key ? await token(project_key).catch(() => null) : null,
+          wipe: true, // The dispatch ended: no secret of its launch stays on the box.
+        });
         checked = work.clean ? 'clean' : UNREAD.has(work.reason) ? 'unreadable' : 'dirty';
       } catch {
         checked = 'unreadable';
       }
-      update({ checked });
+      // Ended, so that a whole listing without the kept box tells Docket it's gone (review B3).
+      update({ checked, ended: true });
     }
     if (one.checked !== 'clean') {
       if (!one.told) {
@@ -203,8 +225,17 @@ export function createBoxSweep({ request, adapter, state, clock, log, mask, reco
     }
   }
 
+  /** The core takes the name at this provider again: nothing saved of it is still true. */
+  function forget(provider, name) {
+    const boxes = saved();
+    if (!boxes[`${provider}/${name}`]) return;
+    delete boxes[`${provider}/${name}`];
+    save(boxes);
+  }
+
   return {
     keepEarlier,
+    forget,
     /** Starts a pass when one is due; the caller never waits for it inside a heartbeat. */
     due: () => !running && clock.now() - lastAt >= SWEEP_EVERY,
     run() {
