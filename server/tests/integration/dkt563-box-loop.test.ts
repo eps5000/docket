@@ -1894,6 +1894,19 @@ describe('the sweep (DKT-527)', () => {
     expect(w.of('deleted')[0]!.headers.get('x-docket-dispatch-lease')).toBeNull();
   });
 
+  it('never checks or deletes a late box that Docket has no register entry for (DKT-753), and says so once', async () => {
+    const w = await begun(swept);
+    await over(w);
+    w.run('DELETE FROM resource_register WHERE dispatch_id=?', w.dispatch);
+    w.addBox();
+    await w.pass(25);
+    await w.restart();
+    await w.pass(15);
+    expect([w.boxes(), checks(w), w.of('deleted'), w.of('findings')]).toEqual([[w.box], 0, [], []]);
+    const told = w.logs.filter((one) => one.includes('no register entry'));
+    expect(told).toEqual([expect.stringContaining(`Box ${w.box} at namespace`)]);
+  });
+
   it.each([
     ['not on origin', { clean: false, reason: 'not_on_origin' }, 'work_not_on_origin'],
     ["can't be read", new Error('The box gave no readable answer'), 'work_unreadable'],

@@ -9,6 +9,12 @@ import type { Config } from '../config.js';
 import type { Db } from '../db/client.js';
 import { hostRepoPath } from './host-worktrees.js';
 
+/**
+ * DKT-753: a box or remote worktree row is Docket's own record of a runner's box; the host helper
+ * never holds or cleans it, and it changes nothing in how its run is cleaned up or gated.
+ */
+const HOST_KINDS = "rr.kind NOT IN ('box', 'remote_worktree')";
+
 /** The same configured capability threshold governs host auth and gate admission. */
 export function hostCapabilityConfigured(key: string | null | undefined): key is string {
   return (key?.trim().length ?? 0) >= 32;
@@ -62,7 +68,7 @@ export function registerCleanupTargets(db: Db): {
            r.last_signal_at AS run_ended_at, p.main_branch
     FROM resource_register rr JOIN items i ON i.id = rr.item_id
     JOIN runs r ON r.id = rr.run_id JOIN projects p ON p.key = i.project_key
-    WHERE i.status IN ('done', 'canceled')
+    WHERE i.status IN ('done', 'canceled') AND ${HOST_KINDS}
       AND r.state IN ('finished', 'failed', 'interrupted')
       AND (rr.state NOT IN ('released', 'failed') OR
            (rr.kind = 'worker' AND EXISTS (
@@ -147,7 +153,7 @@ export function cleanupTargets(
     WHERE i.status IN ('done', 'canceled')
       AND r.state IN ('finished', 'failed', 'interrupted')
       AND (r.orchestrator IS NOT NULL OR r.workspace IS NOT NULL)
-      AND NOT EXISTS (SELECT 1 FROM resource_register rr WHERE rr.run_id = r.id)
+      AND NOT EXISTS (SELECT 1 FROM resource_register rr WHERE rr.run_id = r.id AND ${HOST_KINDS})
     ORDER BY r.id LIMIT 5001`,
     )
     .all() as Candidate[];
@@ -226,7 +232,7 @@ export function remainingTicketResources(
       `SELECT rr.id, rr.item_id, rr.run_id, rr.kind, rr.state, rr.custody,
               rr.pending_transfer_key, rr.hold_reason
        FROM resource_register rr JOIN items i ON i.id = rr.item_id
-       WHERE i.epic_id = ? AND i.type NOT IN ('Epic', 'Release')
+       WHERE i.epic_id = ? AND i.type NOT IN ('Epic', 'Release') AND ${HOST_KINDS}
        ORDER BY rr.item_id, rr.run_id, rr.id`,
     )
     .all(epic) as {

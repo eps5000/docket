@@ -220,7 +220,11 @@ export const REGISTER_KINDS = [
   'dev_server',
   'session',
   'other',
+  // DKT-753: Docket writes these from the runner's box reports; the host helper never holds them.
+  'box',
+  'remote_worktree',
 ] as const;
+/** The kinds the host helper may hold and clean (DKT-174). */
 export const MANAGED_REGISTER_KINDS = [
   'worktree',
   'worker',
@@ -230,6 +234,8 @@ export const MANAGED_REGISTER_KINDS = [
   'temp_dir',
 ] as const;
 export type RegisterKind = (typeof REGISTER_KINDS)[number];
+/** DKT-753: register kinds that may wait for their dispatch's run. */
+export const BOX_REGISTER_KINDS = ['box', 'remote_worktree'] as const;
 export const REGISTER_STATES = ['pending', 'active', 'unknown', 'failed', 'released'] as const;
 export type RegisterState = (typeof REGISTER_STATES)[number];
 export const REGISTER_CUSTODY = ['exact', 'declared', 'held'] as const;
