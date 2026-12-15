@@ -845,6 +845,39 @@ test('a dequeue before any batch also needs an explicit named same-round retry',
   assert.deepEqual(calls, ['enqueue']);
 });
 
+test('a queue recovery name cannot be reused and a merged PR cannot be requeued', async () => {
+  const closedBatch = { number: 99, head: B, state: 'CLOSED', included: [42], base: 'main' };
+  const failureKey = `99:${B}`;
+  for (const [prState, used, expectedReason] of [
+    ['OPEN', ['flake-1'], 'queue_recovery_used'],
+    ['MERGED', [], 'dequeued_or_batch_closed'],
+  ]) {
+    const { port, calls } = fake({
+      remote: async () => A,
+      batch: async () => closedBatch,
+      pull: async () => ({
+        number: 42,
+        head: A,
+        branch: 'work',
+        base: 'main',
+        state: prState,
+        draft: false,
+      }),
+    });
+    const ledger = {
+      pushed: true,
+      queued: true,
+      batchHead: B,
+      batchNumber: 99,
+      queueFailureReported: failureKey,
+      queueRecoveriesUsed: used,
+    };
+    const outcome = await advance({ ...request, queueRecovery: 'flake-1' }, port, ledger);
+    assert.equal(outcome.reason, expectedReason);
+    assert.deepEqual(calls, []);
+  }
+});
+
 test('denied access holds without a mutation', async () => {
   const { port, calls } = fake({
     remote: async () => {
