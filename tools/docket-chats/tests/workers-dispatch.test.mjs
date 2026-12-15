@@ -1919,7 +1919,10 @@ test('owner stop replays a failed parked report with its first key', async (t) =
   await h.loop.dispatchOnce();
   h.failParkReport();
   h.stop();
-  await assert.rejects(h.loop.heartbeat(), /503/);
+  // DKT-687: the stop runs beside the heartbeat, so its failed report doesn't fail the heartbeat.
+  await h.loop.heartbeat();
+  await waitFor(() => parkedReports(h).length === 1, 'the failed parked report');
+  await new Promise((done) => setImmediate(done));
   const first = h.calls.find(
     (call) => call.path.endsWith('/state') && call.body?.state === 'parked',
   ).body;
@@ -2330,7 +2333,8 @@ test('a hanging wake does not hold another worker heartbeat or stop and is start
       .length,
     1,
   );
-  assert.equal(h.loop.activeCount(), 1);
+  // Both stopped workers stay with their runs parked, for a message to wake.
+  assert.equal(h.loop.activeCount(), 2);
 });
 
 test('a replayed start does not hold the shared heartbeat', async (t) => {
