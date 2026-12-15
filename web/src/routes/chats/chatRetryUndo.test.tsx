@@ -140,6 +140,15 @@ it('offers one Retry for the latest interrupted reply and queues it by mouse', a
   );
 });
 
+it('moves keyboard focus to the chat log after Retry', async () => {
+  show();
+  const retry = await screen.findByRole('button', { name: 'Retry' });
+  retry.focus();
+  await userEvent.keyboard('{Enter}');
+  await waitFor(() => expect(api.retry).toHaveBeenCalledTimes(1));
+  expect(document.activeElement).toBe(screen.getByRole('region', { name: 'Chat messages' }));
+});
+
 it('puts Retry beside a stored interruption without repeating its text', async () => {
   api.read.mockResolvedValue({
     chat,
@@ -229,10 +238,11 @@ it('undoes a waiting Advisor message by keyboard', async () => {
   undo.focus();
   await userEvent.keyboard('{Enter}');
   await waitFor(() => expect(api.deleteMessage).toHaveBeenCalledTimes(1));
-  expect(
-    (await screen.findByRole<HTMLTextAreaElement>('textbox', { name: 'Message the advisor' }))
-      .value,
-  ).toBe('Take this back');
+  const composer = await screen.findByRole<HTMLTextAreaElement>('textbox', {
+    name: 'Message the advisor',
+  });
+  await waitFor(() => expect(composer.value).toBe('Take this back'));
+  expect(document.activeElement).toBe(composer);
   expect(document.querySelector('.chat-owner-text')).toBeNull();
 });
 
