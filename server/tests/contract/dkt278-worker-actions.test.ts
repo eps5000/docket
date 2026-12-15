@@ -53,15 +53,22 @@ const waiting = () =>
 const settings = (set: string) =>
   sql().prepare(`UPDATE worker_settings SET ${set} WHERE project_key = 'RCP'`).run();
 
+/** An answer of the owner's route, or its refusal. */
+type Answer = Record<string, unknown> & {
+  message: string;
+  details?: { over_cap?: boolean };
+  dispatch_id: string;
+  mutation_id: string;
+};
 async function owner(path: string, body: object = {}, key = true) {
   const response = await s.request(path, {
     method: 'POST',
     headers: { 'content-type': 'application/json', ...(await csrf()) },
     body: JSON.stringify(key ? { idempotency_key: `owner-${++n}`, ...body } : body),
   });
-  const json = (await response.json()) as Record<string, any>;
+  const json = (await response.json()) as Answer & { error?: Answer };
   // A refusal's message and details, or the answer.
-  return { status: response.status, body: (json.error ?? json) as Record<string, any> };
+  return { status: response.status, body: json.error ?? json };
 }
 const start = (body: object = {}, id = 'RCP-2') => owner(`/api/items/${id}/workers`, body);
 const stop = (id: string) => owner(`/api/dispatches/${id}/stop`);
