@@ -210,6 +210,7 @@ import { quietLeadsOf } from './quiet-lead.js';
 import { producerWakeProblem, routeNeedsYou } from './needs-you-routing.js';
 import { questionEntries, questionEntryOf } from './questions/entries.js';
 import { severalOn } from './questions/switch.js';
+import { QuestionFactsCache } from './questions/state.js';
 import { typeFields } from './ticket-types.js';
 import type { LiveQuestionSession } from './contracts.js';
 
@@ -2621,16 +2622,25 @@ export function createViewsService(
   const handledByAgents = (p: Problem) => p.explanation?.who === 'agent' && !p.reached_you;
 
   function needsYou(
-    r: ReadContext,
+    read: ReadContext,
     scope: Scope,
     workflowStates = true,
     advisory = true,
   ): NeedsYouResponse {
+    // DKT-756: each question's facts are worked out once for this read, and dropped with it.
+    const questionFacts = new QuestionFactsCache();
+    const r = { ...read, questionFacts };
     const knownStates = new Map<string, WorkflowState>();
     const statesFor = (ids: readonly string[]) => {
       const unique = [...new Set(ids)];
       const missing = unique.filter((id) => !knownStates.has(id));
-      for (const [id, state] of pageWorkflowStates(r.db, missing, r.now, deps.config))
+      for (const [id, state] of pageWorkflowStates(
+        r.db,
+        missing,
+        r.now,
+        deps.config,
+        questionFacts,
+      ))
         knownStates.set(id, state);
       return new Map(unique.map((id) => [id, knownStates.get(id)!]));
     };

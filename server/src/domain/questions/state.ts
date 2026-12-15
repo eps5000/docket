@@ -8,6 +8,7 @@
  * `factsOf(r, question)`. Whether the owner holds an item is asked here too
  * (`holding`, DKT-654), so no caller counts open questions itself.
  */
+import type { Statement } from 'better-sqlite3';
 import {
   WAITS_FOR_LATER,
   isRuleReach,
@@ -125,17 +126,68 @@ interface ItemFacts {
   epic_id: string | null;
 }
 
-/** What the functions below read: the database and the time. */
-type Facts = Pick<ReadContext, 'db' | 'now'>;
+/**
+ * One read's question facts (DKT-756). A read that asks about many items, such
+ * as a page of workflow states, asks which questions hold an epic from its
+ * facts, its planning steps, its owner waits and its next action. With one of
+ * these passed on as `questionFacts`, `factsOf` works out each question's
+ * facts once for the read and the other calls reuse them. Make one per read
+ * and drop it with the read: it is never kept, nor shared with another read, a
+ * run or a write, so it never serves facts a write has changed.
+ */
+export class QuestionFactsCache {
+  private readonly facts = new Map<string, QuestionFacts>();
+  private readonly statements = new Map<string, Statement>();
 
-/** The stored facts `stateOf` needs for one question. */
+  /** The facts of `key`, worked out by `work` the first time in this read. */
+  get(key: string, work: () => QuestionFacts): QuestionFacts {
+    let facts = this.facts.get(key);
+    if (!facts) {
+      facts = work();
+      this.facts.set(key, facts);
+    }
+    return facts;
+  }
+
+  /** A statement prepared once for the read. */
+  prepare(r: Pick<ReadContext, 'db'>, query: string): Statement {
+    let statement = this.statements.get(query);
+    if (!statement) {
+      statement = r.db.sqlite.prepare(query);
+      this.statements.set(query, statement);
+    }
+    return statement;
+  }
+}
+
+/** A read that keeps its question facts (DKT-756); see `QuestionFactsCache`. */
+export interface KeepsQuestionFacts {
+  readonly questionFacts?: QuestionFactsCache;
+}
+
+/** What the functions below read: the database and the time, and the read's question facts if it keeps them. */
+export type QuestionRead = Pick<ReadContext, 'db' | 'now'> & KeepsQuestionFacts;
+type Facts = QuestionRead;
+
+/** The stored facts `stateOf` needs for one question; once per read that keeps them. */
 export function factsOf(
   r: Facts,
   question: Pick<StoredQuestion, 'item_id' | 'waits_for'>,
 ): QuestionFacts {
-  const sql = r.db.sqlite;
+  const cache = r.questionFacts;
+  if (!cache) return workOutFacts(r, question, (query) => r.db.sqlite.prepare(query));
+  return cache.get(JSON.stringify([r.now, question.item_id, question.waits_for]), () =>
+    workOutFacts(r, question, (query) => cache.prepare(r, query)),
+  );
+}
+
+function workOutFacts(
+  r: Facts,
+  question: Pick<StoredQuestion, 'item_id' | 'waits_for'>,
+  prepare: (query: string) => Statement,
+): QuestionFacts {
   const itemOf = (id: string) =>
-    sql.prepare('SELECT id, type, status, epic_id FROM items WHERE id = ?').get(id) as
+    prepare('SELECT id, type, status, epic_id FROM items WHERE id = ?').get(id) as
       ItemFacts | undefined;
   const asker = itemOf(question.item_id);
   const epicId = asker ? (asker.type === 'Epic' ? asker.id : asker.epic_id) : null;
@@ -151,12 +203,10 @@ export function factsOf(
       .filter((link) => !index.cleared(link, r.now))
       .flatMap((link) => index.status(link.from_id) ?? []);
   }
-  const last = sql
-    .prepare(
-      `SELECT max(q.answered_at) AS at FROM questions q JOIN items i ON i.id = q.item_id
+  const last = prepare(
+    `SELECT max(q.answered_at) AS at FROM questions q JOIN items i ON i.id = q.item_id
        WHERE q.withdrawn_at IS NULL AND (q.item_id = ? OR i.epic_id = ?)`,
-    )
-    .get(top?.id ?? question.item_id, epicId) as { at: string | null };
+  ).get(top?.id ?? question.item_id, epicId) as { at: string | null };
   return {
     planning: !!top && BEFORE_WORK.includes(top.status),
     ticket: ticket
@@ -261,10 +311,11 @@ export function holdingOf(r: Facts, itemIds: readonly string[]): Map<string, Hol
   const on = severalOn(r.db);
   for (const question of rows) {
     // Most questions wait for nothing and aren't discussed: needed, without reading more.
-    const state =
+    const facts =
       !on || (question.waits_for === null && question.discussion_at === null)
-        ? 'needed'
-        : stateOf(question, factsOf(r, question), r.now).state;
+        ? null
+        : factsOf(r, question);
+    const state = facts ? stateOf(question, facts, r.now).state : 'needed';
     if (!on) {
       out.get(question.item_id)?.push({ question, state });
       continue;
@@ -273,7 +324,7 @@ export function holdingOf(r: Facts, itemIds: readonly string[]): Map<string, Hol
     if (own && (state === 'needed' || (state === 'discussion' && !waitsForTicket(question))))
       own.push({ question, state });
     const ticket = waitsForTicket(question) ? out.get(question.waits_for) : undefined;
-    if (ticket && question.waits_for !== question.item_id && factsOf(r, question).ticket?.in_epic)
+    if (ticket && question.waits_for !== question.item_id && facts?.ticket?.in_epic)
       ticket.push({ question, state });
   }
   for (const list of out.values())
