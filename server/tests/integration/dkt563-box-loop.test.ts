@@ -1907,6 +1907,16 @@ describe('DKT-451 sign-ins and the GitHub token of a worker on a box', () => {
     }
   });
 
+  it("masks the copied sign-in and the token in the agent's output before Docket gets it", async () => {
+    const w = await world({ loop: { credentials: fakeCredentials() } });
+    copyMode(w);
+    await w.beat();
+    w.agents[0]!.args.onUpdate!('acp_1', { text: `it printed ${SIGNED} and ${TOKEN}` });
+    await w.pass(1);
+    expect(w.row().last_output).toBe('it printed [masked secret] and [masked secret]');
+    for (const one of w.sent) expect(JSON.stringify(one.body)).not.toContain(SIGNED);
+  });
+
   it('tells Docket which projects have a token, by a header on its heartbeat, never the token', async () => {
     const w = await begun({ loop: { credentials: fakeCredentials() } });
     const beats = w.sent.filter((one) => one.name === 'heartbeat');

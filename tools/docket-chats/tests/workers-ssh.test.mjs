@@ -274,3 +274,17 @@ test("DKT-451: the agent gets the launch's secrets, and the machine's CODEX_CONF
     mcp_servers: { mine: { url: 'http://mine' }, docket: ours.mcp_servers.docket },
   });
 });
+
+test("DKT-451: the agent takes only its own launch's secrets, never an older launch's", async (t) => {
+  const { launchSecrets } = require(wrapperFile);
+  const folder = await mkdtemp(join(tmpdir(), 'dkt451-secrets-'));
+  t.after(() => rm(folder, { recursive: true, force: true }));
+  const file = join(folder, 'secrets.json');
+  await writeFile(file, JSON.stringify({ launch_id: 'ssh_new', env: { GH_TOKEN: 'made-up' } }));
+  assert.deepEqual(launchSecrets(file, 'ssh_new'), { GH_TOKEN: 'made-up' });
+  // A wipe that failed leaves the file of a launch before: it is not this launch's.
+  assert.deepEqual(launchSecrets(file, 'ssh_later'), {});
+  await writeFile(file, JSON.stringify({ env: { GH_TOKEN: 'made-up' } }));
+  assert.deepEqual(launchSecrets(file, 'ssh_new'), {});
+  assert.deepEqual(launchSecrets(join(folder, 'none.json'), 'ssh_new'), {});
+});

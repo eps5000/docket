@@ -2381,18 +2381,61 @@ test('a worker start failure reason fits the server limit', async (t) => {
   assert.ok(ended.body.reason.length <= 300);
 });
 
-test('DKT-451: an SSH launch gets its sign-in and token first, and a reason never shows either', async (t) => {
-  const TOKEN = `github_pat_${'Made0Up'.repeat(8)}`;
-  const SIGNED = 'made-up-refresh-token-of-this-pc-0001';
+/** DKT-451: made-up credentials; the copy is a fake that counts its calls. */
+const TOKEN = `github_pat_${'Made0Up'.repeat(8)}`;
+const SIGNED = 'made-up-refresh-token-of-this-pc-0001';
+function fakeCredentials() {
   const known = [];
   const learn = (value) => known.includes(value) || known.push(value);
   const credentials = {
+    signIns: 0,
     savedProjectsNow: () => ['DKT'],
     token: async () => (learn(TOKEN), TOKEN),
-    signIn: async () => (learn(SIGNED), { variable: 'CODEX_HOME', dir: 'codex', files: {} }),
+    signIn: async () => (
+      credentials.signIns++,
+      learn(SIGNED),
+      { variable: 'CODEX_HOME', dir: 'codex', files: {} }
+    ),
     known: () => [...known],
     mask: (text) => known.reduce((all, one) => all.split(one).join('[masked secret]'), text),
   };
+  return credentials;
+}
+
+test('DKT-451: an SSH launch in machine mode gets the token and no sign-in', async (t) => {
+  const credentials = fakeCredentials();
+  const h = await harness(t, { machineKind: 'ssh', credentials });
+  const handed = [];
+  h.config.machines.ssh.handOver = async (args) => handed.push(args);
+  await h.loop.dispatchOnce();
+  assert.equal(credentials.signIns, 0);
+  assert.deepEqual(
+    handed.map(({ signIn, token }) => [signIn, token]),
+    [[null, TOKEN]],
+  );
+});
+
+test("DKT-451: the agent's output reaches Docket without a copied sign-in or the token", async (t) => {
+  const h = await harness(t, {
+    machineKind: 'ssh',
+    remoteSignIn: { fake: 'copy_from_this_pc' },
+    credentials: fakeCredentials(),
+  });
+  h.config.machines.ssh.handOver = async () => {};
+  await h.loop.dispatchOnce();
+  await h.loop.waitForTurns();
+  h.emitOutput(`it printed ${SIGNED} and ${TOKEN}`);
+  h.advance(30_000);
+  await h.loop.heartbeat();
+  const beat = h.calls.findLast((call) => call.path === '/agent/workers/heartbeat');
+  assert.match(
+    beat.body.workers[0].last_output,
+    /it printed \[masked secret\] and \[masked secret\]$/,
+  );
+});
+
+test('DKT-451: an SSH launch gets its sign-in and token first, and a reason never shows either', async (t) => {
+  const credentials = fakeCredentials();
   const h = await harness(t, {
     machineKind: 'ssh',
     remoteSignIn: { fake: 'copy_from_this_pc' },

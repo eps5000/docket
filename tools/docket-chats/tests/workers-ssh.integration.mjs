@@ -999,7 +999,7 @@ const MACHINE = {
   stopLimitMs: 3000,
 };
 
-async function boxes(t) {
+async function boxes(t, settings = {}) {
   const host = await sshd(t);
   const on = control(t, host.name);
   await on(({ sh }) =>
@@ -1012,7 +1012,12 @@ async function boxes(t) {
       git push -q origin HEAD:refs/pull/7/head && git push -q origin HEAD~:refs/heads/deleted
       chown -R worker /srv && chmod -R a+rwX /srv`),
   );
-  const adapter = createSshAdapter({ sshConfigPath: host.config, home: host.root, ...MACHINE });
+  const adapter = createSshAdapter({
+    sshConfigPath: host.config,
+    home: host.root,
+    ...MACHINE,
+    ...settings,
+  });
   t.after(() => adapter.close());
   let count = 0;
   return {
@@ -1973,7 +1978,8 @@ test(
   'DKT-451: a remote worker gets its sign-in and GitHub token for one launch, in its private folder',
   { timeout: 180_000 },
   async (t) => {
-    const { host, on, adapter, box } = await boxes(t);
+    // The token's host stands for https://github.com; 8472 is any other host.
+    const { host, on, adapter, box } = await boxes(t, { gitHost: 'http://127.0.0.1:8471' });
     const { createCredentials } = await import('../lib/workers/credentials.mjs');
     const TOKEN = `github_pat_${'Made0Up'.repeat(8)}`;
     const SIGNED = 'made-up-refresh-token-of-this-pc-0001';
@@ -1985,6 +1991,15 @@ test(
         sh('mkdir -p /srv/http && git clone -q --bare /srv/origin.git /srv/http/private.git');
         fs.writeFileSync('/srv/http/expected', a.hash);
         sh('nohup node /workspace/git-http.cjs >/dev/null 2>&1 &');
+        // Another host: it notes what each request says to sign in with, and asks for a password.
+        fs.writeFileSync(
+          '/srv/other.cjs',
+          `require('node:http').createServer((req, res) => {
+            require('node:fs').appendFileSync('/srv/other-auth', (req.headers.authorization || 'none') + '\\n');
+            res.writeHead(401, { 'WWW-Authenticate': 'Basic realm="other"' }).end();
+          }).listen(8472, '127.0.0.1');`,
+        );
+        sh('nohup node /srv/other.cjs >/dev/null 2>&1 &');
         // A machine whose Git keeps every password it is given, unless it is told not to.
         sh(
           'git config --global url.http://127.0.0.1:8471/private.git.insteadOf https://github.com/eps5000/private.git && git config --global credential.helper store',
@@ -2056,7 +2071,7 @@ test(
           command: 'sh',
           args: [
             '-c',
-            `{ printf '%s\\n' "$CODEX_HOME"; test -n "$GH_TOKEN" && echo token; grep -q oauth_token "$GH_CONFIG_DIR/hosts.yml" && echo gh; git ls-remote https://github.com/eps5000/private.git refs/heads/main >/dev/null && echo git; } > ${seen}; ${fakeAgent}`,
+            `{ printf '%s\\n' "$CODEX_HOME"; test -n "$GH_TOKEN" && echo token; grep -q oauth_token "$GH_CONFIG_DIR/hosts.yml" && echo gh; git ls-remote http://127.0.0.1:8472/other.git >/dev/null 2>&1; git ls-remote https://github.com/eps5000/private.git refs/heads/main >/dev/null && echo git; } > ${seen}; ${fakeAgent}`,
           ],
         },
         cwd,
@@ -2085,6 +2100,9 @@ test(
       assert.deepEqual(copied, { text: auth, mode: 0o600 });
       assert.deepEqual(await leaks(folder), [], 'only the private folder holds them');
       assert.equal(await exists('/home/worker/.git-credentials'), false);
+      // Git asked the other host too, and gave it no token.
+      const other = await on(({ fs }) => fs.readFileSync('/srv/other-auth', 'utf8'));
+      assert.deepEqual([...new Set(other.trim().split('\n'))], ['none'], 'no other host gets it');
 
       // A park keeps the run's folder, and the sign-in and token go, without the caller waiting.
       await adapter.teardown({ agent, dispatch, machine, cwd, reason: 'parked' });
