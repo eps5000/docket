@@ -1,9 +1,14 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import {
   advance,
   docketProfileMatches,
+  livePort,
   pushArgs,
   queueStateFromChecks,
   selectBatch,
@@ -288,6 +293,7 @@ function fake(overrides = {}) {
       calls.push('enqueue');
     },
     batch: async () => null,
+    batchWorkflow: async () => null,
     queueState: async () => 'queued',
     remoteIsAncestor: async () => true,
     main: async () => ({ sha: C, tree: D }),
@@ -573,6 +579,86 @@ test('changed local or remote head holds before push', async () => {
   assert.deepEqual(wrongPr.calls, []);
 });
 
+test('dirty worktree at the reviewed head names its paths and keeps the same round', async () => {
+  const { port, calls } = fake({
+    local: async () => ({
+      repo: request.repo,
+      branch: request.branch,
+      head: request.head,
+      clean: false,
+      dirtyPaths: [' M tracked.txt', '?? throwaway.mjs'],
+      dirtyCount: 2,
+    }),
+  });
+  const outcome = await advance(request, port, {});
+  assert.equal(outcome.reason, 'dirty_worktree');
+  assert.deepEqual(outcome.evidence.paths, ['tracked.txt', 'throwaway.mjs']);
+  assert.equal(outcome.evidence.count, 2);
+  assert.match(outcome.nextAction, /same request/i);
+  assert.deepEqual(calls, []);
+});
+
+test('dirty worktree evidence caps paths while retaining the full count', async () => {
+  const lines = Array.from({ length: 14 }, (_, i) => `?? scratch-${i}.txt`);
+  const { port } = fake({
+    local: async () => ({
+      repo: request.repo,
+      branch: request.branch,
+      head: request.head,
+      clean: false,
+      dirtyPaths: lines,
+      dirtyCount: lines.length,
+    }),
+  });
+  const outcome = await advance(request, port, {});
+  assert.equal(outcome.reason, 'dirty_worktree');
+  assert.equal(outcome.evidence.count, 14);
+  assert.equal(outcome.evidence.paths.length, 10);
+  assert.equal(outcome.evidence.paths[0], 'scratch-0.txt');
+});
+
+test('the live adapter retains Git status paths for tracked and untracked files', async () => {
+  const worktree = mkdtempSync(join(tmpdir(), 'dkt722-deliver-'));
+  const git = (...args) =>
+    execFileSync('git', ['-C', worktree, ...args], { encoding: 'utf8', stdio: 'pipe' }).trim();
+  try {
+    git('init', '-b', 'work');
+    git('config', 'user.name', 'Fixture');
+    git('config', 'user.email', 'fixture@example.invalid');
+    git('remote', 'add', 'origin', 'https://github.com/eps5000/docket.git');
+    writeFileSync(join(worktree, 'tracked.txt'), 'before');
+    git('add', 'tracked.txt');
+    git('commit', '-m', 'fixture');
+    writeFileSync(join(worktree, 'tracked.txt'), 'after');
+    writeFileSync(join(worktree, 'throwaway.mjs'), 'temporary');
+    const local = await livePort({ ...request, worktree }).local();
+    assert.equal(local.repo, request.repo);
+    assert.equal(local.branch, 'work');
+    assert.equal(local.clean, false);
+    assert.equal(local.dirtyCount, 2);
+    assert.deepEqual(local.dirtyPaths, [' M tracked.txt', '?? throwaway.mjs']);
+  } finally {
+    rmSync(worktree, { recursive: true, force: true });
+  }
+});
+
+test('local repo, branch and head mismatches have separate reasons and observed values', async () => {
+  for (const [field, observed, reason, expectedKey, observedKey] of [
+    ['repo', 'other/repo', 'changed_repo', 'expectedRepo', 'observedRepo'],
+    ['branch', 'other-branch', 'changed_branch', 'expectedBranch', 'observedBranch'],
+    ['head', B, 'changed_head', 'expectedHead', 'observedHead'],
+  ]) {
+    const local = { repo: request.repo, branch: request.branch, head: request.head, clean: true };
+    local[field] = observed;
+    const { port, calls } = fake({ local: async () => local });
+    const outcome = await advance(request, port, {});
+    assert.equal(outcome.reason, reason);
+    assert.equal(outcome.evidence[expectedKey], request[field]);
+    assert.equal(outcome.evidence[observedKey], observed);
+    assert.deepEqual(calls, []);
+  }
+});
+
 test('push carries an exact remote lease and a raced remote cannot be overwritten', async () => {
   assert.deepEqual(pushArgs(request, B), [
     'push',
@@ -728,6 +814,101 @@ test('dequeue, stale batch and uncertain merged identity hold', async () => {
     (await advance(request, mismatch.port, { ...ledger })).reason,
     'uncertain_merged_identity',
   );
+});
+
+test('a failed closed batch gives evidence and a named same-round queue recovery', async () => {
+  const ledger = {
+    key: 'eps5000/docket:DKT-284:42:review-1',
+    pushed: true,
+    queued: true,
+    queuedAt: '2026-12-15T07:00:00Z',
+    batchHead: B,
+    batchNumber: 99,
+  };
+  const closed = { number: 99, head: B, state: 'CLOSED', included: [42], base: 'main' };
+  const { port, calls } = fake({
+    remote: async () => A,
+    batch: async (since) =>
+      Date.parse(since) > Date.parse('2026-12-15T07:01:00Z') ? null : closed,
+    checks: async (sha) =>
+      sha === A
+        ? { build: 'SUCCESS', e2e: 'SUCCESS' }
+        : { build: 'SUCCESS', e2e: 'FAILURE', 'full-suite': 'SKIPPED' },
+  });
+  const held = await advance(request, port, ledger);
+  assert.equal(held.reason, 'dequeued_or_batch_closed');
+  assert.equal(held.evidence.batchNumber, 99);
+  assert.equal(held.evidence.batchHead, B);
+  assert.deepEqual(held.evidence.failedChecks, { e2e: 'FAILURE', 'full-suite': 'SKIPPED' });
+  assert.match(held.nextAction, /queueRecovery/);
+  assert.deepEqual(calls, []);
+
+  const retry = await advance({ ...request, queueRecovery: 'unrelated-flake-1' }, port, ledger);
+  assert.equal(retry.state, 'waiting');
+  assert.equal(retry.reason, 'queued');
+  assert.deepEqual(calls, ['enqueue']);
+  assert.equal(ledger.queueRecoveryUsed, 'unrelated-flake-1');
+  const replay = await advance({ ...request, queueRecovery: 'unrelated-flake-1' }, port, ledger);
+  assert.equal(replay.reason, 'awaiting_batch');
+  assert.deepEqual(calls, ['enqueue']);
+});
+
+test('a dequeue before any batch also needs an explicit named same-round retry', async () => {
+  const ledger = { pushed: true, queued: true, queuedAt: '2026-12-15T07:00:00Z' };
+  let state = 'dequeued';
+  const { port, calls } = fake({
+    remote: async () => A,
+    queueState: async () => state,
+    enqueue: async () => {
+      calls.push('enqueue');
+      state = 'queued';
+    },
+  });
+  const held = await advance(request, port, ledger);
+  assert.equal(held.reason, 'dequeued_before_batch');
+  assert.match(held.nextAction, /queueRecovery/);
+  assert.deepEqual(calls, []);
+  const retry = await advance({ ...request, queueRecovery: 'queue-flake-1' }, port, ledger);
+  assert.equal(retry.reason, 'queued');
+  assert.deepEqual(calls, ['enqueue']);
+  assert.equal(
+    (await advance({ ...request, queueRecovery: 'queue-flake-1' }, port, ledger)).reason,
+    'awaiting_batch',
+  );
+  assert.deepEqual(calls, ['enqueue']);
+});
+
+test('a queue recovery name cannot be reused and a merged PR cannot be requeued', async () => {
+  const closedBatch = { number: 99, head: B, state: 'CLOSED', included: [42], base: 'main' };
+  const failureKey = `99:${B}`;
+  for (const [prState, used, expectedReason] of [
+    ['OPEN', ['flake-1'], 'queue_recovery_used'],
+    ['MERGED', [], 'dequeued_or_batch_closed'],
+  ]) {
+    const { port, calls } = fake({
+      remote: async () => A,
+      batch: async () => closedBatch,
+      pull: async () => ({
+        number: 42,
+        head: A,
+        branch: 'work',
+        base: 'main',
+        state: prState,
+        draft: false,
+      }),
+    });
+    const ledger = {
+      pushed: true,
+      queued: true,
+      batchHead: B,
+      batchNumber: 99,
+      queueFailureReported: failureKey,
+      queueRecoveriesUsed: used,
+    };
+    const outcome = await advance({ ...request, queueRecovery: 'flake-1' }, port, ledger);
+    assert.equal(outcome.reason, expectedReason);
+    assert.deepEqual(calls, []);
+  }
 });
 
 test('denied access holds without a mutation', async () => {
@@ -1176,6 +1357,43 @@ test('missing or pending required batch checks have an absolute wait limit', asy
       }
     }
   }
+});
+
+test('an active exact-head batch waits past 30 minutes but holds after 120 minutes', async () => {
+  const workflow = {
+    status: 'in_progress',
+    url: 'https://github.test/actions/runs/99',
+    unfinishedJobs: Array.from({ length: 12 }, (_, i) => `e2e shard ${i + 1}`),
+    unfinishedCount: 12,
+  };
+  const { port } = fake({
+    remote: async () => A,
+    batch: async () => ({ number: 99, head: B, state: 'OPEN', included: [42], base: 'main' }),
+    checks: async (sha) =>
+      sha === B
+        ? { build: 'SUCCESS', e2e: 'PENDING', 'full-suite': undefined }
+        : { build: 'SUCCESS', e2e: 'SUCCESS' },
+    batchWorkflow: async (sha) => {
+      assert.equal(sha, B);
+      return workflow;
+    },
+  });
+  const ledger = {
+    key: 'eps5000/docket:DKT-284:42:review-1',
+    pushed: true,
+    queued: true,
+    batchSeenAt: new Date(Date.now() - 31 * 60_000).toISOString(),
+  };
+  const waiting = await advance(request, port, ledger);
+  assert.equal(waiting.state, 'waiting');
+  assert.equal(waiting.reason, 'batch_checks_pending');
+  ledger.batchSeenAt = new Date(Date.now() - 121 * 60_000).toISOString();
+  const stuck = await advance(request, port, ledger);
+  assert.equal(stuck.reason, 'batch_workflow_stuck');
+  assert.equal(stuck.evidence.workflowUrl, workflow.url);
+  assert.equal(stuck.evidence.unfinishedCount, 12);
+  assert.deepEqual(stuck.evidence.unfinishedJobs, workflow.unfinishedJobs.slice(0, 10));
+  assert.match(stuck.nextAction, /inspect the stuck run/i);
 });
 
 test('direct profile proves branch tree before merging and resulting main after', async () => {
