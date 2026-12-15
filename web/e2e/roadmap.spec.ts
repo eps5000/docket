@@ -1502,6 +1502,9 @@ async function realJourney(page: Page, agent: McpAgent) {
   );
   await expect(moveDialog).toContainText(`now at global position ${rankA + 1}`);
   await expect(moveSelect).toHaveValue(a);
+  // The retry needs Move here usable again: it stays disabled until the refused move's
+  // re-read lands (DKT-755), so a press before that does nothing.
+  await expect(moveHere).not.toHaveAttribute('aria-disabled', 'true');
   await moveHere.focus();
   await page.keyboard.press('Enter');
   await expect(moveDialog).toBeHidden();
