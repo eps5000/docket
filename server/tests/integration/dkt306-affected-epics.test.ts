@@ -433,13 +433,14 @@ describe('the owner API refuses what it may not store, and writes nothing', () =
     await refuses(answer, alone, { reach: 'epic' }, 'validation');
   });
 
-  it('an answered question, a withdrawn one and an older version', async () => {
+  it('an answered question read before its answer, a withdrawn one and an older version', async () => {
     const answer = await browser();
     const answered = askRule('project');
     expect((await answer(answered, { expected_version: 1, option: 'Per serving' })).status).toBe(
       200,
     );
-    await refuses(answer, answered, { expected_version: 2, reach: 'epic' }, 'conflict');
+    // DKT-668: an answer can be changed, but only from the version as it is now.
+    await refuses(answer, answered, { expected_version: 1, reach: 'epic' }, 'conflict');
     const withdrawn = ask('Which amount do drinks show?', {
       reach: 'project',
       rule: { text: RULE },

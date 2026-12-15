@@ -249,6 +249,7 @@ describe('switched off', () => {
       ['RCP-17', [b], [], [], 0],
     ]);
     const detail = d.services.views.itemDetail(r, { id: 'RCP-17' } as never);
-    expect(detail.questions).toBeUndefined();
+    // No group without the switch; the item's answers come with or without it (DKT-668).
+    expect(detail.questions?.group).toBeNull();
   });
 });

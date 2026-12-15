@@ -28,6 +28,11 @@ const CHANGED: StepError = {
   title: 'This question changed after you opened it, so your answer isn’t saved',
   text: 'This is the question as it is now. Please choose again. What you wrote is still here.',
 };
+/** An answer was saved or changed elsewhere since it was opened (DKT-668). */
+const ANSWER_CHANGED: StepError = {
+  title: 'An answer was saved elsewhere after you opened this, so yours isn’t saved',
+  text: 'This is the answer as it is now. To change it, choose again. What you wrote is still here.',
+};
 
 /** The second press of a double click must not answer or skip the next question too. */
 const isRepeat = (event: MouseEvent) => event.detail > 1;
@@ -150,7 +155,8 @@ export function QuestionWindow({
     dispatch({ type: 'set', set: now, about: before.id });
     // Start at the question again: the button that had the focus may be gone.
     dispatch({ type: 'go', to: before.id });
-    if (after.can.answer) setError({ id: before.id, ...CHANGED });
+    const answerMoved = after.answer?.answered_at !== before.answer?.answered_at;
+    if (after.can.answer) setError({ id: before.id, ...(answerMoved ? ANSWER_CHANGED : CHANGED) });
   };
 
   /** Run one save about `about`. What fails stays on screen, with what was picked and written. */
@@ -223,7 +229,13 @@ export function QuestionWindow({
           params: { id: question.id },
           body: { expected_version: question.version, ...answer.body },
         }),
-      one ? 'Answer sent.' : 'Answer saved.',
+      question.answer
+        ? question.answer.given
+          ? 'Changed. The agent is told.'
+          : 'Answer changed.'
+        : one
+          ? 'Answer sent.'
+          : 'Answer saved.',
       true,
     );
   };

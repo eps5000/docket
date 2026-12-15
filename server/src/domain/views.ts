@@ -31,6 +31,7 @@ import type { AnswerPick } from './epic-headline-facts.js';
 import { entryRollup, epicHeadlines, epicWaitReasons, listHeadline } from './epic-headline-read.js';
 import { epicHeadlineRows } from './epic-headline-rows.js';
 import { latestAnswer } from './latest-answer.js';
+import { itemAnswers } from './questions/set.js';
 import { planningDocumentLinks } from './planning-document-links.js';
 import {
   auditFreshAt,
@@ -4161,18 +4162,20 @@ export function createViewsService(
           ...child,
           workflow_state: pageStates.get(child.id),
         })),
-        decisions,
+        // DKT-668: as the Decisions page reads them, so one from an answer offers *Change*.
+        decisions: deps.services().decisions.ownerRead(r, decisions),
         plan_history,
         activity,
         open_packet,
         from_review,
         answer_unread: unreadAnswer,
         latest_question_status: latestQuestionStatus,
-        // DKT-659: the one entry of its epic, as Needs you shows it. Its answers, each
-        // with *Change*, come with changing an answer (DKT-668).
-        ...(severalOn(r.db)
-          ? { questions: { group: questionEntryOf(r, deps, row.id), answers: [] } }
-          : {}),
+        // DKT-659: the one entry of its epic, as Needs you shows it, with the switch on.
+        // DKT-668: its answers, each with *Change*, with or without the switch.
+        questions: {
+          group: severalOn(r.db) ? questionEntryOf(r, deps, row.id) : null,
+          answers: itemAnswers(r, row.id),
+        },
         question_form: question && !question.answered_at ? parseQuestionForm(question.form) : null,
         notes_unread: notes.n,
         label_briefs,

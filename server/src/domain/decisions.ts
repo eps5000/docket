@@ -33,6 +33,8 @@ import type { Db } from '../db/client.js';
 import { type DecisionsService, type ReadContext, type ServiceDeps } from './contracts.js';
 import { newId } from './ids.js';
 import { callerName } from './model.js';
+import { changeRefusal } from './questions/records.js';
+import type { StoredQuestion } from './questions/state.js';
 import { decisionBuildState, type BuildKind } from './decision-retirement.js';
 import { buildLinkVersionBumps } from './decision-provenance.js';
 import { ownerDecisionProvenance } from './decision-source-index.js';
@@ -84,11 +86,55 @@ interface DecisionDbRow {
   all_projects: number;
   version: number;
   created_at: string;
-  /** DKT-653: only in what an agent reads; 1 when the decision is held over for agents. */
-  held_over?: number;
+  /** DKT-653, DKT-668: only in what an agent reads; its status as the answers given leave it. */
+  agent_status?: DecisionDbRow['status'];
 }
 
-const SELECT = `SELECT d.*, (SELECT n.id FROM decision_records n WHERE n.supersedes_id = d.id ORDER BY n.created_at DESC, n.id DESC LIMIT 1) AS superseded_by_id
+/**
+ * DKT-668: the decision a rule question names (DKT-653) is decided by that question's
+ * answers alone while nothing else retired it: not a pause, active or superseded, and
+ * superseded by no other decision that is not withdrawn. Its state is worked out, not
+ * tracked: replaced while the answer is a rule (stored at project scope), in force
+ * otherwise. The owner reads the answer as it is now, which `records.settle` stores as
+ * the status; agents read the last answer they were given (`givenDecision`).
+ * `alias` names `decision_records`.
+ */
+const decidedByAnswers = (alias: string) => `(${alias}.pauses_project = 0
+  AND ${alias}.status IN ('active', 'superseded')
+  AND EXISTS (SELECT 1 FROM questions nq WHERE nq.rule_replaces = ${alias}.id AND nq.decision_id IS NOT NULL)
+  AND NOT EXISTS (SELECT 1 FROM decision_records nx WHERE nx.supersedes_id = ${alias}.id
+    AND nx.status <> 'withdrawn' AND (nx.question_id IS NULL OR nx.question_id NOT IN
+      (SELECT nq2.id FROM questions nq2 WHERE nq2.rule_replaces = ${alias}.id))))`;
+/**
+ * The decision of the last answer agents were given of question `q`: its current one
+ * once read, else the one its current decision replaced in the same question (a change
+ * supersedes, in its own question, only the decision of an answer that was given).
+ */
+const givenDecision = (
+  q: string,
+) => `(CASE WHEN ${q}.read_by_agent_at IS NOT NULL THEN ${q}.decision_id
+  ELSE (SELECT gc.supersedes_id FROM decision_records gc JOIN decision_records gp ON gp.id = gc.supersedes_id
+    WHERE gc.id = ${q}.decision_id AND gp.question_id = ${q}.id) END)`;
+/** The rule answer that replaces `alias`, as the owner (`agents` false) or agents read it; null when none. */
+const ruleSuccessor = (alias: string, agents: boolean) => `(SELECT rd.id FROM questions nq
+  JOIN decision_records rd ON rd.id = ${agents ? givenDecision('nq') : 'nq.decision_id'}
+  WHERE nq.rule_replaces = ${alias}.id AND nq.withdrawn_at IS NULL AND rd.scope_kind = 'project'
+  ORDER BY nq.answered_at DESC, nq.id DESC LIMIT 1)`;
+/**
+ * A decision of an answer that was changed before an agent had it is superseded and
+ * no decision names it: it was replaced by its question's current decision. Agents
+ * never see it (`seenByAgents`).
+ */
+const changedAnswerSuccessor = (alias: string) => `(SELECT cq.decision_id FROM questions cq
+  WHERE ${alias}.status = 'superseded' AND cq.id = ${alias}.question_id AND cq.withdrawn_at IS NULL
+  AND cq.decision_id <> ${alias}.id)`;
+const explicitSuccessor = (alias: string, seen: boolean) => `(SELECT n.id FROM decision_records n
+  WHERE n.supersedes_id = ${alias}.id ${seen ? `AND ${seenByAgents('n')}` : ''}
+  ORDER BY n.created_at DESC, n.id DESC LIMIT 1)`;
+
+const SELECT = `SELECT d.*, CASE WHEN d.status = 'superseded' AND ${decidedByAnswers('d')}
+  THEN ${ruleSuccessor('d', false)}
+  ELSE COALESCE(${explicitSuccessor('d', false)}, ${changedAnswerSuccessor('d')}) END AS superseded_by_id
   FROM decision_records d`;
 
 /**
@@ -97,15 +143,24 @@ const SELECT = `SELECT d.*, (SELECT n.id FROM decision_records n WHERE n.superse
  * (DKT-649), and the owner can still undo it. Once given, it is an ordinary owner
  * decision for every agent in its scope. A moot or withdrawn answer is never given,
  * so its decision never shows.
+ *
+ * DKT-668: an answer can be changed, so a question can have several decisions.
+ * The one it names (`questions.decision_id`) is seen once the answer as it is now
+ * was given. An earlier one was seen when a later decision of the same question
+ * replaced it (`supersedes_id`): that happens only to an answer an agent had. One
+ * that was changed before any agent had it is replaced without being named and
+ * never shows. A question that names no decision counts for any of its own, as before.
  */
-const GIVEN_ANSWER = `g.read_by_agent_at IS NOT NULL AND g.withdrawn_at IS NULL`;
 /**
  * The same rule as SQL, for any query an agent's input reaches: `alias` names
  * `decision_records`. Other places that take a decision ID from an agent use it.
  */
 export const seenByAgents = (alias: string) =>
-  `(${alias}.question_id IS NULL OR EXISTS (SELECT 1 FROM questions g
-  WHERE g.id = ${alias}.question_id AND ${GIVEN_ANSWER}))`;
+  `(${alias}.question_id IS NULL OR EXISTS (SELECT 1 FROM questions ga
+  WHERE ga.id = ${alias}.question_id AND ga.withdrawn_at IS NULL
+  AND ((ga.read_by_agent_at IS NOT NULL AND COALESCE(ga.decision_id, ${alias}.id) = ${alias}.id)
+    OR EXISTS (SELECT 1 FROM decision_records gs
+      WHERE gs.supersedes_id = ${alias}.id AND gs.question_id = ga.id))))`;
 const GIVEN = `AND ${seenByAgents('d')}`;
 
 /**
@@ -117,26 +172,43 @@ const GIVEN = `AND ${seenByAgents('d')}`;
 const supersededBy = (alias: string, seen: boolean) =>
   `EXISTS (SELECT 1 FROM decision_records n WHERE n.supersedes_id = ${alias}.id
   AND ${seen ? '' : 'NOT '}${seenByAgents('n')})`;
-export const heldOver = (alias: string) =>
-  `(${alias}.status = 'superseded' AND ${supersededBy(alias, false)} AND NOT ${supersededBy(alias, true)})`;
-/** In force for the reader: active, and for an agent also held over. */
+/** In force for agents: the answers they were given decide it (DKT-653, DKT-668). */
+const inForceForAgents = (alias: string) => `(CASE WHEN ${decidedByAnswers(alias)}
+  THEN ${ruleSuccessor(alias, true)} IS NULL
+  ELSE (${alias}.status = 'active' OR (${alias}.status = 'superseded'
+    AND ${supersededBy(alias, false)} AND NOT ${supersededBy(alias, true)})) END)`;
+/**
+ * DKT-668: the agent view, a decision's status as agents see it. Every agent read and
+ * write goes through it (`inForce`, `decisionById(…, true)` and `agentView`): a
+ * decision a rule names follows the last answer agents were given, and any other one
+ * an answer superseded is held over until that answer is given (DKT-653).
+ * `alias` names `decision_records`.
+ */
+export const agentStatus = (alias: string) => `(CASE WHEN ${inForceForAgents(alias)} THEN 'active'
+  WHEN ${alias}.status = 'active' THEN 'superseded' ELSE ${alias}.status END)`;
+/** In force for the reader: active, as the owner reads it or as agents see it. */
 export const inForce = (alias: string, forAgent: boolean) =>
-  forAgent ? `(${alias}.status = 'active' OR ${heldOver(alias)})` : `${alias}.status = 'active'`;
-/** What an agent reads: a held-over decision reads as active, and only a successor it may see is named. */
-const AGENT_SELECT = `SELECT d.*, (SELECT n.id FROM decision_records n WHERE n.supersedes_id = d.id
-  AND ${seenByAgents('n')} ORDER BY n.created_at DESC, n.id DESC LIMIT 1) AS superseded_by_id,
-  ${heldOver('d')} AS held_over FROM decision_records d`;
+  forAgent ? `${agentStatus(alias)} = 'active'` : `${alias}.status = 'active'`;
+/** What an agent reads: the agent view, and only a successor it may see. */
+const AGENT_SELECT = `SELECT d.*, CASE WHEN ${decidedByAnswers('d')} THEN ${ruleSuccessor('d', true)}
+  ELSE ${explicitSuccessor('d', true)} END AS superseded_by_id,
+  ${agentStatus('d')} AS agent_status FROM decision_records d`;
 const selectFor = (forAgent: boolean | undefined) => (forAgent ? AGENT_SELECT : SELECT);
+
+/** DKT-668: the agent view of one decision (`agentStatus`); undefined when there is none. */
+export function agentView(db: Db, id: string): DecisionRecord | undefined {
+  return decisionById(db, id, true);
+}
 
 const missing = (id: string) =>
   new ToolError('not_found', `No decision ${id}. Check it with list_decisions include_inactive.`);
 
 /** DKT-570: an answer's decision that this caller may not see yet, so it reads as missing. */
-function unseen(db: Db, actor: Actor, row: { question_id: string | null }): boolean {
+function unseen(db: Db, actor: Actor, row: { id: string; question_id: string | null }): boolean {
   if (actor.kind !== 'agent' || !row.question_id) return false;
   return !db.sqlite
-    .prepare(`SELECT 1 FROM questions g WHERE g.id = ? AND ${GIVEN_ANSWER}`)
-    .get(row.question_id);
+    .prepare(`SELECT 1 FROM decision_records d WHERE d.id = ? AND ${seenByAgents('d')}`)
+    .get(row.id);
 }
 
 /** Owner records first, then newest. */
@@ -147,7 +219,7 @@ const ORDER = `ORDER BY CASE d.authority WHEN 'owner' THEN 0 ELSE 1 END, d.creat
 
 export function recordView(db: Db, d: DecisionDbRow): DecisionRecord {
   const build = decisionBuildState(db, d.building_ticket_id, d.build_kind);
-  const own = d.held_over ? 'active' : d.status;
+  const own = d.agent_status ?? d.status;
   const retired = own === 'active' && build.state === 'retired';
   const provenance = ownerDecisionProvenance(db, d);
   let sourceEventSeq = provenance.sourceEventSeq;
@@ -266,24 +338,30 @@ export function decisionChatSources(db: Db, records: DecisionRecord[]) {
 
 /**
  * DKT-570, for the owner's pages: the question each record's answer came from.
- * An answer can't be changed yet (DKT-668), so `can_change` is false.
+ * *Change* (DKT-668) is on the decision the answer names now, while it can be
+ * changed; never on one a change replaced.
  */
 function answerSources(db: Db, records: DecisionRecord[]) {
   const rows = records.length
     ? (db.sqlite
         .prepare(
-          `SELECT d.id, q.id AS question_id, q.item_id FROM decision_records d
+          `SELECT q.*, d.id AS record_id FROM decision_records d
            JOIN questions q ON q.id = d.question_id
            WHERE d.id IN (SELECT value FROM json_each(?))`,
         )
-        .all(JSON.stringify(records.map((d) => d.id))) as {
-        id: string;
-        question_id: string;
-        item_id: string;
-      }[])
+        .all(JSON.stringify(records.map((d) => d.id))) as (StoredQuestion & {
+        record_id: string;
+      })[])
     : [];
   return new Map(
-    rows.map((row) => [row.id, { id: row.question_id, item_id: row.item_id, can_change: false }]),
+    rows.map((row) => [
+      row.record_id,
+      {
+        id: row.id,
+        item_id: row.item_id,
+        can_change: row.decision_id === row.record_id && changeRefusal(db, row) === null,
+      },
+    ]),
   );
 }
 
@@ -499,13 +577,14 @@ function answerRecorded(
   // Only an answer that was given: before that, its decision would hand it over.
   // DKT-653: one in force for agents (also held over while its replacement isn't
   // given), or one a given answer superseded, which comes back as superseded.
-  const where = `d.status IN ('active', 'superseded') AND (d.project_key = ? OR d.all_projects = 1) ${GIVEN}`;
+  const where = `${agentStatus('d')} IN ('active', 'superseded') AND (d.project_key = ? OR d.all_projects = 1) ${GIVEN}`;
   const asked = /\bq_[A-Za-z0-9]+/.exec(input.relayed_from ?? '')?.[0];
   const row = (
     asked
       ? db.sqlite
           .prepare(
-            `SELECT d.id FROM questions q JOIN decision_records d ON d.id = q.decision_id
+            // DKT-668: the last decision agents were given for it, also while a change waits.
+            `SELECT d.id FROM questions q JOIN decision_records d ON d.id = ${givenDecision('q')}
              WHERE q.id = ? AND ${where}`,
           )
           .get(asked, input.project)
@@ -549,17 +628,26 @@ export function createDecisionsService(deps: ServiceDeps): DecisionsService {
   }
 
   function mustBeActive(db: Db, row: DecisionDbRow, verb: string, actor?: Actor): void {
-    // DKT-653: held over for an agent, so it can't name the answer's decision.
-    if (actor?.kind === 'agent' && row.status === 'superseded') {
-      const seen = decisionById(db, row.id, true)!;
-      if (seen.status === 'active')
+    const effective = decisionById(db, row.id)!;
+    if (actor?.kind === 'agent') {
+      const seen = agentView(db, row.id)!;
+      // DKT-653, DKT-668: an answer agents don't have yet changes it: say only that it exists.
+      if (seen.status !== effective.status)
         throw new ToolError(
           'conflict',
-          `${row.id} can't be ${verb} now: the owner answered a question that replaces it, and Docket gives that answer to its own agent first. Follow ${row.id} until then, and check list_decisions again later.`,
+          seen.status === 'active'
+            ? `${row.id} can't be ${verb} now: the owner answered a question that replaces it, and Docket gives that answer to its own agent first. Follow ${row.id} until then, and check list_decisions again later.`
+            : `${row.id} can't be ${verb} now: the owner answered a question about it, and Docket gives that answer to its own agent first. Until then ${row.id} is ${seen.status}, as list_decisions shows it.`,
           { current: seen },
         );
+      if (seen.status !== 'active')
+        throw new ToolError(
+          'conflict',
+          `${row.id} is already ${seen.status}; only an active decision can be ${verb}. List the active ones with list_decisions.`,
+          { current: seen },
+        );
+      return;
     }
-    const effective = decisionById(db, row.id)!;
     if (effective.status !== 'active') {
       throw new ToolError(
         'conflict',
@@ -831,7 +919,8 @@ export function createDecisionsService(deps: ServiceDeps): DecisionsService {
           decision_id: 'project pause cannot have a building ticket',
         });
       }
-      if (row.status !== 'active') mustBeActive(w.db, row, 'linked to a building ticket', w.actor);
+      if (row.status !== 'active' || w.actor.kind === 'agent')
+        mustBeActive(w.db, row, 'linked to a building ticket', w.actor);
       const ticketId = input.building_ticket_id;
       const ticket = ticketId ? itemCore(w.db, ticketId) : null;
       if (

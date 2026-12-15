@@ -156,6 +156,50 @@ it('a read or a save never clears what was written after it started', () => {
   expect(stored('q_a')).toBeNull();
 });
 
+it('a change typed on a saved answer stays when the questions are read without it (DKT-668)', () => {
+  const answered = question('q_c', {
+    version: 2,
+    state: 'answered',
+    answer: {
+      text: 'Chose: Yes (the recommended option)',
+      choice: { option: 'Yes', recommended: true, note: null },
+      none: false,
+      note: null,
+      reach: 'ticket',
+      answered_at: '2026-12-15T10:00:00.000Z',
+      given: true,
+    },
+  });
+  keepStepDraft('RCP-1', answered, { ...initialDraft(answered), picked: 'No', note: 'Not yet.' });
+  // The window for the other questions reads the epic without it.
+  forgetClosed(setOf('RCP-1', A), textSoFar());
+  expect(keptStepDraft(answered)).toMatchObject({ picked: 'No', note: 'Not yet.' });
+  // Its answer moved on elsewhere: opening it again starts from that answer.
+  forgetClosed(setOf('RCP-1', { ...answered, version: 3 }), textSoFar());
+  expect(stored('q_c')).toBeNull();
+  // Saving it clears it too.
+  keepStepDraft('RCP-1', answered, { ...initialDraft(answered), picked: 'No' });
+  forgetDraft('q_c');
+  expect(stored('q_c')).toBeNull();
+});
+
+it('a saved "None of these" opens with what the owner wrote (DKT-668)', () => {
+  const none = question('q_n', {
+    version: 2,
+    state: 'answered',
+    answer: {
+      text: 'None of the offered options was chosen. Note: Let me choose in settings.',
+      choice: null,
+      none: true,
+      note: 'Let me choose in settings.',
+      reach: 'ticket',
+      answered_at: '2026-12-15T10:00:00.000Z',
+      given: false,
+    },
+  });
+  expect(initialDraft(none)).toMatchObject({ picked: NONE, note: 'Let me choose in settings.' });
+});
+
 it('a question that is put off or discussed keeps its text; a saved or closed one doesn’t', () => {
   const start = openWindow({ set: setOf('RCP-1', A, question('q_b')) });
   const state = windowReducer(start, {
