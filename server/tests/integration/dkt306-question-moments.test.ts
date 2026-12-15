@@ -246,8 +246,7 @@ describe('each moment calls its module once', () => {
     d.services.messages.markDelivered(d.read(lead), {
       item_id: 'RCP-17',
       owner_note_ids: [],
-      question_id: id,
-      delivered_to: 'claude',
+      question_ids: [id],
     });
     expect(result()).toHaveProperty('covered');
   });
@@ -294,8 +293,7 @@ describe('each moment calls its module once', () => {
     const receipt = {
       item_id: 'RCP-17',
       owner_note_ids: [],
-      question_id: id,
-      delivered_to: 'claude',
+      question_ids: [id],
     };
     const given = () =>
       d.row<{ at: string | null }>('SELECT read_by_agent_at AS at FROM questions WHERE id = ?', id)

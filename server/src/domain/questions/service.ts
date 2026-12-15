@@ -8,9 +8,10 @@ import { ToolError, type DiscussRequest } from '@docket/shared';
 import type { QuestionsService, ServiceDeps } from '../contracts.js';
 import type { WriteContext } from '../write.js';
 import { assertCurrent, save, undo } from './answers.js';
-import { sendNow } from './delivery.js';
+import { readyAnswers, sendNow } from './delivery.js';
 import { start } from './discuss.js';
 import { putOff } from './later.js';
+import { callingRun } from './rights.js';
 import { several } from './rules.js';
 import { questionSet } from './set.js';
 import type { StoredQuestion } from './state.js';
@@ -45,6 +46,11 @@ function requestItem(w: WriteContext, request: DiscussRequest, version: number):
 export function createQuestionsService(deps: ServiceDeps): QuestionsService {
   return {
     several: () => several(deps),
+    ready: (r, { item_id, coordinator_dispatch_id }) =>
+      readyAnswers(r, deps, item_id, {
+        run: callingRun(r),
+        dispatch_id: coordinator_dispatch_id,
+      }).length,
     set: (r, input) => questionSet(r, deps, input.item_id, input.open),
     answer(w, { question_id, expected_version, ...input }) {
       const { question } = save(w, deps, load(w, question_id), input, expected_version);
