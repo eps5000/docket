@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { drizzle } from 'drizzle-orm/better-sqlite3';
 import { migrate } from 'drizzle-orm/better-sqlite3/migrator';
 import { afterEach, expect, it } from 'vitest';
@@ -80,7 +80,7 @@ it('backs up and verifies chat files after migration 0088', async () => {
   const path = 'chat/TST/ca_test.txt';
   const bytes = Buffer.from('chat file in archive');
   const full = join(server.runtime.config.paths.docs, path);
-  mkdirSync(join(full, '..'), { recursive: true });
+  mkdirSync(dirname(full), { recursive: true });
   writeFileSync(full, bytes);
   const hash = createHash('sha256').update(bytes).digest('hex');
   server.runtime.db.sqlite
