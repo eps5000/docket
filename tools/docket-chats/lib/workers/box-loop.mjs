@@ -2,6 +2,7 @@ import { join } from 'node:path';
 import { setTimeout as pause } from 'node:timers/promises';
 import { boxName, createBoxCommands } from './boxes.mjs';
 import { maskText, openBoxStore } from './box-record.mjs';
+import { createBoxSweep } from './box-sweep.mjs';
 import { placement } from './ssh.mjs';
 
 // Carries out what the decision core (box-state.mjs) asks for, and decides nothing itself. Every
@@ -10,7 +11,14 @@ import { placement } from './ssh.mjs';
 
 const MINUTE = 60_000;
 /** The longest time of each step that has no limit of its own, and the pause between two tries to reach a box. */
-const TIMES = { prepare: 20 * MINUTE, launch: 5 * MINUTE, finish: 6 * MINUTE, pause: 3000 };
+const TIMES = {
+  prepare: 20 * MINUTE,
+  launch: 5 * MINUTE,
+  finish: 6 * MINUTE,
+  pause: 3000,
+  /** DKT-527: the longest push turn. */
+  pushTurn: 10 * MINUTE,
+};
 /** DKT-700: a box put aside, or a store another process holds, is tried again this often (G3, gap 8). */
 const AGAIN = 30_000;
 /** Gap 9: how long a dispatch whose record can't be used is passed over before it is offered again. */
@@ -72,6 +80,28 @@ export function createBoxLoop({ options, adapter, clock, state, host }) {
    * this runner. After SKIP_FOR one is offered again, so that one that ended elsewhere drops out.
    */
   const skipped = new Map();
+  /** DKT-527: boxes the core no longer owns. Only tests switch it off, to count provider calls. */
+  const sweep =
+    options.sweep === false
+      ? null
+      : createBoxSweep({
+          request: (operation, body) => request(operation, body),
+          adapter,
+          state,
+          clock,
+          log,
+          mask: (text) => maskText(text, secrets),
+          records: () =>
+            [...entries.values()]
+              .filter((entry) => entry.record && !entry.record.closed)
+              .map((entry) => ({
+                dispatchId: entry.id,
+                record: entry.record,
+                earlier: entry.box?.earlier || [],
+              })),
+          readRecord: (id) => store.read(id),
+          token: (project_key) => tokenOf({ dispatch: { project_key } }),
+        });
 
   const track = (promise) => {
     work.add(promise);
@@ -95,6 +125,12 @@ export function createBoxLoop({ options, adapter, clock, state, host }) {
   // ---- Events and actions ----
 
   function drop(entry) {
+    // DKT-527: the names given up at an earlier provider outlive the record (DKT-700 gap 3).
+    try {
+      sweep?.keepEarlier(entry.box?.earlier);
+    } catch {
+      log(`Box ${entry.name}: its earlier names could not be kept for the sweep`);
+    }
     entry.gone = true;
     entries.delete(entry.id);
     try {
@@ -314,6 +350,15 @@ export function createBoxLoop({ options, adapter, clock, state, host }) {
       persist(entry);
       const { generation } = entry.record;
       const marked = await adapter.markBox({ dispatch, machine, generation, signal });
+      // DKT-527: a remote worktree is on the box now. Once, beside the queue; its answer is ignored.
+      if (marked.result === 'done')
+        void track(
+          request('/agent/boxes/events', {
+            ...event(entry, 'prepared'),
+            idempotency_key: `${entry.id}:${generation}:prepared`,
+            lease_token: entry.lease,
+          }),
+        );
       return { result: marked.result === 'done' ? 'done' : 'unclear' };
     } finally {
       limit.done();
@@ -648,6 +693,8 @@ export function createBoxLoop({ options, adapter, clock, state, host }) {
         by: 'owner',
         reason: reason || 'Stopped by the owner',
       });
+      // DKT-527: then the push turn ends at once; its own park would come first otherwise.
+      entry.pushTurn?.stop.abort();
       entry.halt?.(); // A start under way is cut short; a run that exists is parked.
     } else if (action === 'wake') {
       Object.assign(entry.box, { wake: { reason: reason || 'Woken' }, wakeTries: 0, wakeAt: 0 });
@@ -670,10 +717,72 @@ export function createBoxLoop({ options, adapter, clock, state, host }) {
         dispatchId: entry.id,
         agentRunning: !!entry.agent?.alive(),
       });
+      await pushTurn(entry);
     } catch {
       log(`Box ${entry.name}: its parking step failed`);
     }
+    // An owner's stop or a cancel during the push turn has its own reason already.
+    if (entry.record.want !== 'run' || entry.canceled) return;
     await post(entry, { type: 'want', want: 'park', by: 'worker', reason: 'Run parked' });
+  }
+  /**
+   * DKT-527: work that is not on origin gets one more turn of the still-running agent, at most 10
+   * minutes, to commit and push it. finish checks the branch once more after it.
+   */
+  async function pushTurn(entry) {
+    const { agent } = entry;
+    if (!agent?.alive()) return;
+    let work;
+    try {
+      work = await adapter.checkWork({
+        dispatch: entry.dispatch,
+        machine: entry.machine,
+        token: await tokenOf(entry), // The agent still works: its secrets stay on the box.
+      });
+    } catch {
+      work = { clean: false, reason: 'its work could not be read' };
+    }
+    if (work.clean) return;
+    const stop = new AbortController();
+    entry.pushTurn = { stop, until: clock.now() + times.pushTurn };
+    const stopped = new Promise((done) => {
+      stop.signal.addEventListener('abort', done);
+      closing.signal.addEventListener('abort', done);
+    });
+    const over = () => stop.signal.aborted || closing.signal.aborted;
+    const where = entry.branch ? ` to ${entry.branch}` : '';
+    const text = `Your run is parked, but work on this box is not on origin (${work.reason}). Commit and push it${where} now, then end your turn. Start nothing new: after this turn the runner checks the work again, deletes the box if all of it is on origin, and otherwise keeps the box for the producer.`;
+    try {
+      // Review N2: the turn in which the agent parked may still run; this one comes after it.
+      if (entry.turnRunning && entry.prompt) await Promise.race([entry.prompt, stopped]);
+      if (over() || !agent.alive() || entry.record.want !== 'run') return;
+      entry.turnRunning = true;
+      const turn = agent
+        .prompt({ sessionId: entry.acpSessionId, prompt: [{ type: 'text', text }] })
+        .catch(() => log(`Box ${entry.name}: its push turn failed`))
+        .finally(() => {
+          if (entry.prompt === turn) entry.turnRunning = false;
+        });
+      entry.prompt = turn;
+      await Promise.race([turn, stopped]);
+    } finally {
+      if (over()) await agent.cancel?.(entry.acpSessionId)?.catch?.(() => {});
+      entry.pushTurn = null;
+    }
+  }
+  /** The push turn ends at once at its time limit or when the ticket is canceled. */
+  function watchTurn(entry) {
+    const { pushTurn: turn } = entry;
+    if (!turn) return;
+    if (clock.now() >= turn.until) return void turn.stop.abort();
+    void track(
+      readRun(entry).then(({ status }) => {
+        if (status !== 'canceled') return;
+        entry.canceled = true;
+        turn.stop.abort();
+        cancel(entry);
+      }),
+    );
   }
 
   // ---- The shared heartbeat: values from memory, and nothing of a box is waited for ----
@@ -710,8 +819,11 @@ export function createBoxLoop({ options, adapter, clock, state, host }) {
       if (status === 'canceled') cancel(entry);
       else if (want !== 'run' || agent !== 'running') return;
       else if (over) void post(entry, { type: 'run_over', finished: now === 'finished' });
-      else if (now === 'parked') await parkedByWorker(entry);
-      else if (now) {
+      // DKT-527: not waited for here: its push turn may take 10 minutes.
+      else if (now === 'parked' && !entry.parking) {
+        entry.parking = true;
+        void parkedByWorker(entry).finally(() => (entry.parking = false));
+      } else if (now) {
         if (entry.prompted) host.scheduleMessages(entry); // The brief comes first.
         await entry.bridge?.call('heartbeat', { run_id: entry.runId });
       }
@@ -770,6 +882,8 @@ export function createBoxLoop({ options, adapter, clock, state, host }) {
     held = null;
     openingNow = false;
     for (const [one, action] of first) act(one, action);
+    // DKT-527: at each start too, before any claim: Docket names the box machines.
+    if (sweep) void track(sweep.run());
   }
   function enter(fields) {
     const entry = {
@@ -820,6 +934,8 @@ export function createBoxLoop({ options, adapter, clock, state, host }) {
         return false;
       }
       skipped.delete(id);
+      // Review N4: at this provider the name is the core's again; what the sweep kept of it goes.
+      sweep?.forget(machine.provider, identity.boxName);
       const entry = enter({ id, dispatch, offered: machine, status: 'box', box: { earlier } });
       entry.record = store.read(id);
       try {
@@ -852,8 +968,11 @@ export function createBoxLoop({ options, adapter, clock, state, host }) {
         if (!record.step) void post(entry, { type: 'tick' });
         if (record.ended) continue;
         void sayWorking(entry);
+        watchTurn(entry);
         void track(look(entry));
       }
+      // DKT-527: never awaited here; one pass at a time.
+      if (sweep?.due()) void track(sweep.run());
     },
     /** Gap 9: sent with each wait, so that Docket offers another dispatch. */
     skips() {

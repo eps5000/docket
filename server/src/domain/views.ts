@@ -96,6 +96,7 @@ import {
   type QuestionGroup,
 } from '@docket/shared';
 import { migrationStatus, type Db } from '../db/client.js';
+import { requestedCheckout } from './requested-workers.js';
 import { APP_VERSION, readWebBundleId } from '../version.js';
 import {
   isNotImplemented,
@@ -238,6 +239,43 @@ type WorkFilterRow = {
 };
 
 const isOpenStatus = (s: string) => (OPEN_STATUSES as readonly string[]).includes(s);
+
+/** DKT-527: boxes of ended or lost dispatches that Docket still counts, or that the sweep reported. */
+const LEFT_BOXES_SQL = `
+  SELECT d.id, d.item_id, d.run_id, d.requested_by, d.box_name, d.box_finding, d.box_finding_at,
+         coalesce(d.ended_at, d.updated_at) AS since
+  FROM dispatches d
+  WHERE d.state IN ('ended','lost')
+    AND (d.box_finding IS NOT NULL
+      OR (coalesce(d.ended_at, d.updated_at) <= @before
+        AND EXISTS (SELECT 1 FROM worker_boxes b WHERE b.dispatch_id = d.id AND b.ended_at IS NULL)))
+  ORDER BY d.id`;
+type LeftBox = {
+  id: string;
+  item_id: string;
+  run_id: string | null;
+  requested_by: string;
+  box_name: string | null;
+  box_finding: string | null;
+  box_finding_at: string | null;
+  since: string;
+};
+const hourBefore = (now: string) => new Date(Date.parse(now) - 3_600_000).toISOString();
+/** The branch the worker worked on, or a requested worker's commit (it has no branch). */
+function boxWork(db: Db, box: LeftBox): string | null {
+  if (!box.run_id) return null;
+  if (box.requested_by === 'producer') {
+    const sha = requestedCheckout(db, box.run_id).head_sha;
+    return sha ? `commit ${sha}` : null;
+  }
+  const raw = db.sqlite.prepare('SELECT workspace FROM runs WHERE id = ?').pluck().get(box.run_id);
+  try {
+    const branch = (JSON.parse(String(raw)) as { branch?: unknown }).branch;
+    return typeof branch === 'string' && branch ? `branch ${branch}` : null;
+  } catch {
+    return null;
+  }
+}
 
 /** Activity rows the item page loads at once ("small enough to load at once"). */
 export const ACTIVITY_LIMIT = 200;
@@ -1513,6 +1551,41 @@ function problemsOf({
       reached_you: route.reached,
       observed_at: lost.since,
       explanation: explain.failed_run({ item: item.id, error: null, route, lost }),
+    });
+  }
+
+  // DKT-527: a box that its worker left behind, from Docket's own record: its dispatch ended or
+  // was lost an hour ago and its box isn't reported deleted, or the sweep found it can't go.
+  // One Problem per box, routed like a failed run; it goes with an accepted "deleted".
+  for (const box of sql.prepare(LEFT_BOXES_SQL).all({ before: hourBefore(now) }) as LeftBox[]) {
+    const item = items.get(box.item_id);
+    if (!item) continue;
+    const route = checkInRoute({
+      item: item.id,
+      producer: item.epic_id ? producerPresence(s.db, item.epic_id, now) : null,
+      coordinator: projectCoordinators(s.db, item.project_key)[0] ?? null,
+      since: box.box_finding_at ?? box.since,
+      now,
+      graceMs: config.producerGraceMs,
+    });
+    const work = boxWork(s.db, box);
+    push({
+      ...base,
+      kind: 'dispatch_resources',
+      id: `dispatch_resources:box:${box.id}`,
+      item_id: item.id,
+      title: item.title,
+      run_id: box.run_id,
+      reason: `${item.id}'s cloud box ${box.box_name ?? ''} is still there after its worker ended · next: ${route.name ?? 'you'}`,
+      reached_you: route.reached,
+      observed_at: box.box_finding_at ?? box.since,
+      explanation: explain.box_left({
+        item: item.id,
+        box: box.box_name,
+        work,
+        finding: box.box_finding,
+        route,
+      }),
     });
   }
 

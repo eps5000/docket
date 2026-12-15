@@ -128,6 +128,8 @@ type Dispatch = {
   ended_at: string | null;
   box_state: string | null;
   box_observed_at: string | null;
+  box_finding: BoxFinding | null;
+  box_finding_at: string | null;
   box_hours: number | null;
   cost_usd: number | null;
   created_at: string;
@@ -159,6 +161,82 @@ const boxName = (id: string) => {
   return name;
 };
 const read = (w: WriteContext): ReadContext => ({ db: w.db, actor: w.actor, now: w.now });
+export type BoxFinding = 'work_not_on_origin' | 'work_unreadable' | 'delete_failed';
+/** DKT-527: the providers of a dispatch's boxes: the open one, the newest, and any earlier one. */
+function savedProviders(w: WriteContext, id: string) {
+  const rows = w.db.sqlite
+    .prepare(
+      'SELECT provider, ended_at FROM worker_boxes WHERE dispatch_id=? ORDER BY generation DESC',
+    )
+    .all(id) as { provider: string; ended_at: string | null }[];
+  const open = rows.find((one) => !one.ended_at)?.provider ?? null;
+  const latest = rows[0]?.provider ?? null;
+  return {
+    open,
+    latest,
+    earlier: (provider: string) =>
+      provider !== latest && rows.some((one) => one.provider === provider),
+  };
+}
+function machineHas(w: WriteContext, row: Dispatch, provider: string) {
+  const selected = machine(read(w), row.machine_id);
+  return (
+    selected?.kind === 'box' &&
+    (JSON.parse(selected.config_json) as { provider?: string }).provider === provider
+  );
+}
+/** The box of an ended or lost dispatch: the sweep may report on it without a lease. */
+function sweptDispatch(w: WriteContext, id: string, name: string): Dispatch {
+  const row = dispatch(read(w), id);
+  if (name !== boxName(id))
+    throw new ToolError('forbidden', 'Only the dispatch-owned box can be reported.');
+  if (!['ended', 'lost'].includes(row.state))
+    throw new ToolError(
+      'conflict',
+      'Its runner still holds this box. Report it without a lease only once the dispatch ended.',
+    );
+  return row;
+}
+function clearFinding(w: WriteContext, row: Dispatch) {
+  if (!row.box_finding) return;
+  w.update('dispatches', row.id, { box_finding: null, box_finding_at: null });
+  changed(w, row, dispatch(read(w), row.id), 'Runner found the box gone');
+}
+/** The box is gone: its hours and cost count, its slot is free, and a finding about it goes. */
+function closeBox(w: WriteContext, before: Dispatch, observedAt: string, boxHours?: number) {
+  const hours =
+    boxHours ??
+    Math.max(0, Date.parse(observedAt) - Date.parse(before.box_observed_at || observedAt)) /
+      3_600_000;
+  const reserved = w.db.sqlite
+    .prepare(
+      'SELECT hourly_price_usd AS price FROM worker_boxes WHERE dispatch_id=? AND ended_at IS NULL',
+    )
+    .get(before.id) as { price: number | null } | undefined;
+  const price = reserved?.price ?? 0;
+  w.update('dispatches', before.id, {
+    box_state: 'deleted',
+    box_observed_at: observedAt,
+    box_hours: (before.box_hours ?? 0) + hours,
+    cost_usd: (before.cost_usd ?? 0) + hours * price,
+    box_finding: null,
+    box_finding_at: null,
+  });
+  boxDeleted(w.db, before.id, observedAt, hours);
+}
+/** The reverse of boxName: `docket-dp--a-b` is `dp_aB`. Null for any other name. */
+export function dispatchOfBox(name: string): string | null {
+  const body = /^docket-([a-z0-9-]{1,56})$/.exec(name)?.[1];
+  if (!body) return null;
+  const id = body.replace(/--|-([a-z])|-/g, (whole, letter: string | undefined) =>
+    whole === '--' ? '_' : letter ? letter.toUpperCase() : '\0',
+  );
+  try {
+    return /^dp_[A-Za-z0-9_]+$/.test(id) && boxName(id) === name ? id : null;
+  } catch {
+    return null;
+  }
+}
 function dispatch(r: ReadContext, id: string): Dispatch {
   const row = r.db.sqlite
     .prepare(`SELECT d.*, ${claimedRunSql('d')} AS claimed_run_id FROM dispatches d WHERE d.id = ?`)
@@ -1320,27 +1398,35 @@ export const dispatchesService = {
     if (input.box_name !== boxName(id) || (before.box_name && before.box_name !== input.box_name))
       throw new ToolError('forbidden', 'Only the dispatch-owned box can be reported.');
     runnerCalled(w, before);
-    const selected = machine(read(w), before.machine_id);
-    if (
-      !selected ||
-      selected.kind !== 'box' ||
-      (JSON.parse(selected.config_json) as { provider?: string }).provider !== input.provider
-    )
-      throw new ToolError('conflict', 'This dispatch has no matching box provider.');
     const observedAt = laterOrNow(input.observed_at, w.now);
+    const answer = (state: string) => ({
+      box: { dispatch_id: id, name: input.box_name, state, observed_at: observedAt },
+      cleanup_state: state === 'deleted' ? 'complete' : 'pending',
+    });
+    // DKT-527: the provider saved with the box counts, not the machine as it is now.
+    const saved = savedProviders(w, id);
+    if (input.event === 'deleted' && saved.earlier(input.provider)) return answer('deleted');
+    const selected = machine(read(w), before.machine_id);
+    const provider =
+      saved.latest ??
+      (selected?.kind === 'box'
+        ? (JSON.parse(selected.config_json) as { provider?: string }).provider
+        : undefined);
+    if (!provider || provider !== input.provider)
+      throw new ToolError('conflict', 'This dispatch has no matching box provider.');
     if (before.box_state === 'deleted') {
       if (input.event !== 'deleted')
         throw new ToolError('conflict', 'Reserve the next box generation through wake first.');
-      return {
-        box: { dispatch_id: id, name: input.box_name, state: 'deleted', observed_at: observedAt },
-        cleanup_state: 'complete',
-      };
+      clearFinding(w, before);
+      return answer('deleted');
     }
     // A pre-table or damaged dispatch must still accept its provider's deletion report.
     const openBox = w.db.sqlite
       .prepare('SELECT id FROM worker_boxes WHERE dispatch_id=? AND ended_at IS NULL')
       .get(id);
-    if (!openBox)
+    if (!openBox) {
+      if (!selected || selected.kind !== 'box')
+        throw new ToolError('conflict', 'This dispatch has no matching box provider.');
       reserveBox(
         w.db,
         before.box_observed_at ?? before.created_at,
@@ -1349,6 +1435,7 @@ export const dispatchesService = {
         input.provider,
         selected.hourly_price_usd,
       );
+    }
     if ((input.event === 'created' || input.event === 'failed') && !before.box_name)
       w.update('dispatches', id, {
         box_name: input.box_name,
@@ -1357,45 +1444,127 @@ export const dispatchesService = {
       });
     else if (!before.box_name)
       throw new ToolError('conflict', 'Report box creation before later events.');
-    else if (input.event === 'created') {
+    else if (input.event === 'prepared') {
+      // DKT-527: a remote worktree is on the box now (DKT-753 registers it); the box is unchanged.
+      changed(w, before, before, 'Runner reported box prepared');
+      return answer('prepared');
+    } else if (input.event === 'created') {
       if (before.box_state !== 'reserved')
         throw new ToolError('conflict', 'The previous box has not been deleted.');
       w.update('dispatches', id, { box_state: 'created', box_observed_at: observedAt });
-    } else if (input.event === 'deleted') {
-      if (before.box_state === 'deleted')
-        throw new ToolError('conflict', 'This box deletion was already reported.');
-      const hours =
-        input.box_hours ??
-        Math.max(0, Date.parse(observedAt) - Date.parse(before.box_observed_at || observedAt)) /
-          3_600_000;
-      const reserved = w.db.sqlite
-        .prepare(
-          'SELECT hourly_price_usd AS price FROM worker_boxes WHERE dispatch_id=? AND ended_at IS NULL',
-        )
-        .get(id) as { price: number | null } | undefined;
-      const price = reserved?.price ?? 0;
-      w.update('dispatches', id, {
-        box_state: 'deleted',
-        box_observed_at: observedAt,
-        box_hours: (before.box_hours ?? 0) + hours,
-        cost_usd: (before.cost_usd ?? 0) + hours * price,
-      });
-      boxDeleted(w.db, id, observedAt, hours);
-    } else
+    } else if (input.event === 'deleted') closeBox(w, before, observedAt, input.box_hours);
+    else
       w.update('dispatches', id, {
         box_state: input.event,
       });
     if (input.event === 'created') boxCreated(w.db, id, observedAt);
     const after = dispatch(read(w), id);
     changed(w, before, after, `Runner reported box ${input.event}`);
-    return {
-      box: {
-        dispatch_id: id,
-        name: input.box_name,
-        state: input.event,
-        observed_at: observedAt,
-      },
-      cleanup_state: input.event === 'deleted' ? 'complete' : 'pending',
+    return answer(input.event);
+  },
+  /**
+   * DKT-527: the sweep's report that a box is gone, without a lease. The runner sends it only after
+   * a complete listing of its provider lacks the box, and only an ended or lost dispatch takes it.
+   */
+  boxGone(
+    w: WriteContext,
+    input: { dispatch_id: string; box_name: string; provider: string; observed_at?: string },
+  ) {
+    const id = input.dispatch_id;
+    const before = sweptDispatch(w, id, input.box_name);
+    const observedAt = laterOrNow(input.observed_at, w.now);
+    const answer = {
+      box: { dispatch_id: id, name: input.box_name, state: 'deleted', observed_at: observedAt },
+      cleanup_state: 'complete',
     };
+    const saved = savedProviders(w, id);
+    // A dispatch without any box row is compared with its machine, as before DKT-527.
+    const current = saved.latest
+      ? saved.open
+      : machineHas(w, before, input.provider)
+        ? input.provider
+        : null;
+    // An earlier provider's box, or a late one whose rows are all closed: the current box stays.
+    if (input.provider !== current || before.box_state === 'deleted' || !before.box_name) {
+      if (!saved.open) clearFinding(w, before);
+      return answer;
+    }
+    // A pre-table dispatch gets its row first, as the leased report does, so that its hours count.
+    if (!saved.latest) {
+      const selected = machine(read(w), before.machine_id)!;
+      reserveBox(
+        w.db,
+        before.box_observed_at ?? before.created_at,
+        id,
+        selected.id,
+        input.provider,
+        selected.hourly_price_usd,
+      );
+    }
+    closeBox(w, before, observedAt);
+    changed(w, before, dispatch(read(w), id), 'Runner found the box gone');
+    return answer;
+  },
+  /** DKT-527: what the sweep found on a box whose record closed; Docket tells the producer. */
+  boxFinding(
+    w: WriteContext,
+    input: { dispatch_id: string; box_name: string; provider: string; finding: BoxFinding },
+  ) {
+    const before = sweptDispatch(w, input.dispatch_id, input.box_name);
+    if (before.box_finding !== input.finding) {
+      w.update('dispatches', before.id, { box_finding: input.finding, box_finding_at: w.now });
+      changed(w, before, dispatch(read(w), before.id), 'Runner found a box it cannot delete');
+    }
+    return { dispatch_id: before.id, finding: input.finding };
+  },
+  /** DKT-527: for each listed name, what Docket knows of its dispatch. Other names are never sent. */
+  boxLookup(r: ReadContext, runnerId: string, names: string[]) {
+    const boxes = [...new Set(names)].map((name) => {
+      const id = dispatchOfBox(name);
+      const row = id
+        ? (r.db.sqlite
+            .prepare('SELECT state, runner_id, project_key FROM dispatches WHERE id = ?')
+            .get(id) as
+            { state: string; runner_id: string | null; project_key: string } | undefined)
+        : undefined;
+      const providers = row
+        ? (
+            r.db.sqlite
+              .prepare(
+                'SELECT DISTINCT provider FROM worker_boxes WHERE dispatch_id=? ORDER BY generation',
+              )
+              .all(id) as { provider: string }[]
+          ).map((one) => one.provider)
+        : [];
+      return {
+        name,
+        known: !!row,
+        ended: !!row && ['ended', 'lost'].includes(row.state),
+        mine: !!row && row.runner_id === runnerId,
+        // Review B1: a requeued dispatch has no runner; one that another runner claimed is its.
+        claimed_by_other: !!row?.runner_id && row.runner_id !== runnerId,
+        providers,
+        // Review B2: the sweep reads the work with this project's token.
+        ...(row && { project_key: row.project_key }),
+      };
+    });
+    return { boxes };
+  },
+  /** DKT-527: the box machines, so that the sweep can list their providers before any claim. */
+  boxMachines(r: ReadContext) {
+    const rows = r.db.sqlite
+      .prepare("SELECT id, config_json FROM worker_machines WHERE kind = 'box' ORDER BY sort, id")
+      .all() as { id: string; config_json: string }[];
+    const machines = rows.flatMap((row) => {
+      try {
+        const config = JSON.parse(row.config_json) as { provider?: unknown };
+        return typeof config.provider === 'string'
+          ? [{ id: row.id, provider: config.provider, config }]
+          : [];
+      } catch {
+        return [];
+      }
+    });
+    return { machines };
   },
 };

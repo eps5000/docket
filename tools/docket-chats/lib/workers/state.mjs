@@ -35,6 +35,8 @@ export function createWorkerState(home, requestedId) {
       runner_id: data.runner_id,
       claims: [...claims.values()],
       pending_heartbeat: data.pending_heartbeat || null,
+      // DKT-527: what the box sweep learnt, by provider and box name.
+      ...(data.sweep ? { sweep: data.sweep } : {}),
     });
     const temporary = `${file}.${randomUUID()}.tmp`;
     writeFileSync(temporary, bytes, { mode: 0o600, flag: 'wx' });
@@ -55,6 +57,12 @@ export function createWorkerState(home, requestedId) {
     pendingHeartbeat: () => data.pending_heartbeat || null,
     setPendingHeartbeat(body) {
       data.pending_heartbeat = body;
+      save();
+    },
+    /** DKT-527: copies; setSweep saves the whole map. */
+    sweep: () => structuredClone(data.sweep || {}),
+    setSweep(boxes) {
+      data.sweep = boxes;
       save();
     },
     clearPendingHeartbeat() {

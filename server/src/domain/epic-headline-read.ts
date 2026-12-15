@@ -23,7 +23,7 @@ import {
   LATER_OWNER_STEP_DETAIL,
   EPIC_HEADLINE_WORDS,
 } from './headline-words.js';
-import { PROBLEM_RESOLVERS } from './needs-you-routing.js';
+import { problemResolver } from './needs-you-routing.js';
 import { BlockIndex } from './model.js';
 
 const itemPath = (id: string) => `/items/${encodeURIComponent(id)}`;
@@ -831,7 +831,7 @@ export function epicHeadlines(
           return {
             target: row.item_id,
             title: PROBLEM_HEADLINE_TITLES[problem.kind],
-            text: PROBLEM_HANDLER_WORDS[PROBLEM_RESOLVERS[problem.kind][0]],
+            text: PROBLEM_HANDLER_WORDS[problemResolver(problem)[0]],
           };
         }),
         waiting_epics: rows.entries.waiting_epics.map((target) => ({
