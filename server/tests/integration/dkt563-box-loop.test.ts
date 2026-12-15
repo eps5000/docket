@@ -80,7 +80,13 @@ async function world(
     pc?: boolean;
     /** Another runner holds the folder with the records. */
     locked?: boolean;
-    loop?: { boxTimes?: object; boxes?: undefined; agents?: object[]; boxHooks?: object };
+    loop?: {
+      boxTimes?: object;
+      boxes?: undefined;
+      agents?: object[];
+      boxHooks?: object;
+      credentials?: object;
+    };
   } = {},
 ) {
   const h = await startHarness({
@@ -243,6 +249,8 @@ async function world(
       check: (args: Args) => step('check', args, () => ({ node: 'v22.12.0', git: 'git 2' })),
       prepare: (args: Args) => step('prepare', args, () => `/work/${kind}`),
       markBox: (args: Args) => step('markBox', args, () => ({ result: 'done' })),
+      // DKT-451: what this PC hands the machine for one launch.
+      handOver: (args: Args) => step('handOver', args, () => undefined),
       openBridge: (args: Args) =>
         step('openBridge', args, () => {
           const client = createClient({ url: URL_BASE, clientName: 'docket-worker', store });
@@ -1790,5 +1798,121 @@ describe('the owner and Docket, for a worker on a box', () => {
     await w.pass(31, LIVE);
     const later = w.sent.filter((one) => one.name === 'wait').at(-1)!.headers;
     expect(later.get('x-docket-runner-skip')).toBeNull();
+  });
+});
+
+/** DKT-451: made up, as every sign-in and token in tests. */
+const TOKEN = `github_pat_${'Made0Up'.repeat(8)}`;
+const SIGNED = 'made-up-refresh-token-of-this-pc-0001';
+/** The copy is a fake: it says when it was asked, and gives a made-up sign-in. */
+function fakeCredentials(fail?: string) {
+  const calls: string[] = [];
+  const known: string[] = [];
+  return {
+    calls,
+    savedProjects: () => Promise.resolve(['RCP']),
+    token(project: string) {
+      calls.push(`token ${project}`);
+      if (!known.includes(TOKEN)) known.push(TOKEN);
+      return Promise.resolve(TOKEN);
+    },
+    signIn(agent: { name: string }) {
+      calls.push(`signIn ${agent.name}`);
+      if (fail) return Promise.reject(Object.assign(new Error(fail), { startReason: fail }));
+      if (!known.includes(SIGNED)) known.push(SIGNED);
+      const auth = Buffer.from(JSON.stringify({ refresh_token: SIGNED })).toString('base64');
+      return Promise.resolve({
+        variable: 'CODEX_HOME',
+        dir: 'codex',
+        files: { 'auth.json': auth },
+      });
+    },
+    known: () => [...known],
+    mask: (text: string) =>
+      known.reduce((all, one) => all.split(one).join('[masked secret]'), text),
+  };
+}
+type HandOver = { signIn?: { files: object } | null; token?: string | null; launchId?: string };
+const copyMode = (w: World) =>
+  w.run(`UPDATE worker_settings SET remote_sign_in_json='{"fake":"copy_from_this_pc"}'`);
+
+describe('DKT-451 sign-ins and the GitHub token of a worker on a box', () => {
+  it('copies the sign-in before each launch in copy mode, also on the same box after a lost link', async () => {
+    const credentials = fakeCredentials();
+    const w = await world({ loop: { credentials } });
+    copyMode(w);
+    await w.beat();
+    expect(w.row().state).toBe('working');
+    expect(credentials.calls.filter((one) => one.startsWith('signIn'))).toEqual(['signIn fake']);
+    const order = () =>
+      w.did().filter((one) => ['prepare', 'handOver', 'start', 'finish'].includes(one));
+    expect(order()).toEqual(['prepare', 'handOver', 'start']);
+    const first = w.steps.find((one) => one.step === 'handOver')!.args as HandOver;
+    expect(first).toMatchObject({
+      token: TOKEN,
+      signIn: { files: { 'auth.json': expect.any(String) } },
+    });
+    expect(first.launchId).toBe(w.agents[0]!.args.launchId);
+    // DKT-700 starts again on the same box, without prepare: the sign-in comes again.
+    w.plan.finish = [dirty(w)];
+    w.link('link_lost');
+    await w.pass(8, LIVE);
+    expect(w.row().state).toBe('working');
+    expect(order()).toEqual(['prepare', 'handOver', 'start', 'finish', 'handOver', 'start']);
+    expect(credentials.calls.filter((one) => one.startsWith('signIn'))).toHaveLength(2);
+  });
+
+  it('copies nothing when the machine signs in, and still hands the token', async () => {
+    const credentials = fakeCredentials();
+    const w = await begun({ loop: { credentials } });
+    expect(w.row().state).toBe('working');
+    expect(credentials.calls.some((one) => one.startsWith('signIn'))).toBe(false);
+    const handed = w.steps
+      .filter((one) => one.step === 'handOver')
+      .map((one) => one.args as HandOver);
+    expect(handed).toEqual([expect.objectContaining({ signIn: null, token: TOKEN })]);
+  });
+
+  it('ends with a plain reason when the sign-in cannot be copied, and the box is deleted', async () => {
+    const reason = 'fake has no sign-in file on this PC to copy.';
+    const w = await world({ loop: { credentials: fakeCredentials(reason) } });
+    copyMode(w);
+    await w.beat();
+    await w.pass(8);
+    expect(w.did()).not.toContain('start');
+    expect(w.row()).toMatchObject({ state: 'ended', outcome: 'failed', end_reason: reason });
+    expect(w.boxes()).toEqual([]);
+  });
+
+  it('masks the token and the copied sign-in in its log, its record and its reasons', async () => {
+    const w = await world({ loop: { credentials: fakeCredentials() } });
+    copyMode(w);
+    w.plan.prepare = () => {
+      w.setCloud({ delete: { exit: 1, err: `no ${TOKEN} ${SIGNED}` } });
+      throw refusedByGit(`Git said no to ${TOKEN} after ${SIGNED}`);
+    };
+    await w.beat();
+    await w.pass(3);
+    expect(w.record().reason).toMatch(/^Git said no to \[masked secret\]/);
+    const everything = w.logs.join('\n') + readFileSync(w.recordFile, 'utf8');
+    for (const secret of [TOKEN, SIGNED]) {
+      expect(everything).not.toContain(secret);
+      for (const one of w.sent) expect(JSON.stringify(one.body)).not.toContain(secret);
+    }
+  });
+
+  it('tells Docket which projects have a token, by a header on its heartbeat, never the token', async () => {
+    const w = await begun({ loop: { credentials: fakeCredentials() } });
+    const beats = w.sent.filter((one) => one.name === 'heartbeat');
+    expect(beats.length).toBeGreaterThan(0);
+    for (const one of beats) {
+      expect(one.headers.get('x-docket-runner-github-tokens')).toBe('RCP');
+      expect(JSON.stringify(one.body)).not.toContain(TOKEN);
+    }
+    expect(
+      JSON.parse(
+        String(w.get("SELECT facts_json FROM worker_machines WHERE id='wm_pc'")!.facts_json),
+      ),
+    ).toMatchObject({ github_token_projects: ['RCP'] });
   });
 });

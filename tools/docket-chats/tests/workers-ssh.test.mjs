@@ -234,3 +234,33 @@ test(
     }
   },
 );
+
+test("DKT-451: the agent gets the launch's secrets, and the machine's CODEX_CONFIG under the runner's", () => {
+  const { agentEnv } = require(wrapperFile);
+  const machine = {
+    HOME: '/home/worker',
+    CODEX_CONFIG: JSON.stringify({
+      model: 'theirs',
+      mcp_servers: { mine: { url: 'http://mine' }, docket: { command: 'theirs' } },
+    }),
+  };
+  const ours = { mcp_servers: { docket: { enabled: false, url: 'http://127.0.0.1:9/mcp' } } };
+  const spec = {
+    env: { CODEX_CONFIG: JSON.stringify(ours), A: '1' },
+    merge_env: { CODEX_CONFIG: ['mcp_servers.docket'] },
+  };
+  const secrets = { GH_TOKEN: 'made-up', CODEX_HOME: '/p/sign-in/codex' };
+  const env = agentEnv(machine, spec, secrets);
+  // Theirs stays, ours wins, and the docket entry is ours alone: two transports would refuse it.
+  assert.deepEqual(JSON.parse(env.CODEX_CONFIG), {
+    model: 'theirs',
+    mcp_servers: { mine: { url: 'http://mine' }, docket: ours.mcp_servers.docket },
+  });
+  assert.deepEqual(
+    [env.HOME, env.A, env.GH_TOKEN, env.CODEX_HOME],
+    ['/home/worker', '1', 'made-up', '/p/sign-in/codex'],
+  );
+  // A machine value that can't be read is left out; without merge_env, ours replaces it as before.
+  assert.deepEqual(JSON.parse(agentEnv({ CODEX_CONFIG: '{' }, spec).CODEX_CONFIG), ours);
+  assert.deepEqual(JSON.parse(agentEnv(machine, { env: spec.env }).CODEX_CONFIG), ours);
+});
