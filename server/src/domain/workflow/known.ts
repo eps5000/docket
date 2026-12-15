@@ -4,7 +4,15 @@ import { requireItem } from '../model.js';
 import { definitionFor } from './definition-for.js';
 import { evaluate, workflowPageDb } from './engine.js';
 import { pageTicketFacts } from './facts.js';
-import { parseKnown, stateSeqs, tokenFor, type TokenRejection } from './token.js';
+import { decisionPrint } from '../decisions.js';
+import {
+  parseKnown,
+  splitPrint,
+  stateSeqs,
+  tokenFor,
+  withPrint,
+  type TokenRejection,
+} from './token.js';
 import { AUDIT_LIFECYCLE_KEY } from '../audit-evidence-lifecycle.js';
 import type { Config } from '../../config.js';
 
@@ -21,10 +29,12 @@ export type KnownState =
   | { kind: 'delta'; token: string; ids: string[]; since: number; parts: KnownPart[] }
   | { kind: 'full'; token: string; rejected?: TokenRejection };
 
-/** Event types by prefix, then by name. Any other event on the item makes the read full. */
+/**
+ * Event types by prefix, then by name. Any other event on the item makes the read full.
+ * Decision events have none: the decisions part follows the token's print (`decisionPrint`).
+ */
 const PART_BY_PREFIX: [string, KnownPart][] = [
   ['question.', 'answers'],
-  ['decision.', 'decisions'],
   ['grant.', 'decisions'],
   ['human_review.', 'checks'],
   ['review_move.', 'checks'],
@@ -70,8 +80,57 @@ const inOrder = (parts: Iterable<KnownPart>): KnownPart[] => {
 export function withParts(state: KnownState, extra: readonly KnownPart[]): KnownState {
   if (extra.length === 0 || state.kind === 'full') return state;
   if (state.kind === 'delta') return { ...state, parts: inOrder([...state.parts, ...extra]) };
-  const seq = Number(state.token.slice(state.token.lastIndexOf('.') + 1));
+  const { bare } = splitPrint(state.token);
+  const seq = Number(bare.slice(bare.lastIndexOf('.') + 1));
   return { kind: 'delta', token: state.token, ids: [], since: seq, parts: inOrder(extra) };
+}
+
+/** The print of the decisions this reader sees on the item (agents: as given to them). */
+const printFor = (r: ReadContext, id: string, except: readonly string[] = []) =>
+  decisionPrint(r.db, id, r.actor.kind !== 'owner', except);
+
+/** The answered questions on the item not given yet: the reply that follows may give them. */
+export function ungiven(r: ReadContext, id: string): string[] {
+  return (
+    r.db.sqlite
+      .prepare(
+        `SELECT id FROM questions WHERE item_id = ? AND answered_at IS NOT NULL
+         AND read_by_agent_at IS NULL AND withdrawn_at IS NULL`,
+      )
+      .all(id) as { id: string }[]
+  ).map((row) => row.id);
+}
+
+/**
+ * After a reply gave answers: its token with the decisions as they are now, whether
+ * giving them changed the decisions (`moved`: show them read again), and whether the
+ * decisions part belongs in a changes-only reply. The decision of an answer given in
+ * this reply travels as that answer; anything else that changed with it (a decision
+ * an answer replaced) makes the decisions part (DKT-653, DKT-668).
+ */
+export function settle(
+  r: ReadContext,
+  id: string,
+  token: string,
+  known: string | undefined,
+  before: readonly string[],
+): { token: string; moved: boolean; decisions: boolean } {
+  const post = printFor(r, id);
+  if (post === splitPrint(token).print) return { token, moved: false, decisions: false };
+  const given = (
+    r.db.sqlite
+      .prepare(
+        `SELECT decision_id FROM questions WHERE id IN (SELECT value FROM json_each(?))
+         AND read_by_agent_at IS NOT NULL AND decision_id IS NOT NULL`,
+      )
+      .all(JSON.stringify(before)) as { decision_id: string }[]
+  ).map((row) => row.decision_id);
+  const was = known === undefined ? null : splitPrint(known).print;
+  return {
+    token: withPrint(token, post),
+    moved: true,
+    decisions: printFor(r, id, given) !== was,
+  };
 }
 
 /** The retained audit boundary, read without walking event history on every poll. */
@@ -99,20 +158,25 @@ export function inspectItemKnown(r: ReadContext, id: string, known?: string): Kn
   const item = requireItem(r.db, id);
   const version = definitionFor(r.db, item.project_key).version;
   const currentSeq = stateSeqs(r.db, [id]).get(id) ?? 0;
-  const token = tokenFor(id, version, currentSeq);
+  const print = printFor(r, id);
+  const token = withPrint(tokenFor(id, version, currentSeq), print);
   if (known === undefined) return { kind: 'full', token };
-  const parsed = parseKnown(known, id, version, currentSeq, prunedThrough(r));
+  const { bare, print: knownPrint } = splitPrint(known);
+  const parsed = parseKnown(bare, id, version, currentSeq, prunedThrough(r));
   if (parsed.rejected) return { kind: 'full', token, rejected: parsed.rejected };
-  if (parsed.seq === currentSeq) return { kind: 'unchanged', token };
+  // DKT-571: the decisions part follows what the reader sees, not the events.
+  const decisions: KnownPart[] = knownPrint === print ? [] : ['decisions'];
+  if (parsed.seq === currentSeq)
+    return decisions.length === 0
+      ? { kind: 'unchanged', token }
+      : { kind: 'delta', token, ids: [], since: parsed.seq, parts: decisions };
 
   const events = r.db.sqlite
     .prepare(
       `WITH watched AS (
     SELECT id FROM items WHERE id = ?
     UNION ALL SELECT id FROM items INDEXED BY items_epic WHERE epic_id = ?
-  ) SELECT e.seq, e.item_id, e.type,
-    CASE WHEN e.type LIKE 'decision.%' THEN (SELECT d.question_id FROM decision_records d
-      WHERE d.id = json_extract(e.data, '$.decision_id')) END AS question_id
+  ) SELECT e.seq, e.item_id, e.type
     FROM watched
     JOIN events e INDEXED BY events_item ON e.item_id = watched.id
     WHERE e.seq > ? ORDER BY e.seq LIMIT ?`,
@@ -121,26 +185,28 @@ export function inspectItemKnown(r: ReadContext, id: string, known?: string): Kn
     seq: number;
     item_id: string;
     type: string;
-    question_id: string | null;
   }[];
   if (events.length > CHANGE_LIMIT) return { kind: 'full', token };
-  const parts = new Set<KnownPart>();
+  const parts = new Set<KnownPart>(decisions);
+  const ids = new Set<string>();
   for (const event of events) {
+    if (event.type === 'item.status_changed') ids.add(event.item_id);
     // A child of an epic shows in its read only by its status (`changed_tickets`).
-    // An answer's decision (DKT-570) is that answer kept as the owner's: it travels as the
-    // answer, and agents see the record only once the answer is given.
-    const part = event.item_id !== id ? null : event.question_id ? 'answers' : partOf(event.type);
-    if (event.type !== 'item.status_changed' && part === null) return { kind: 'full', token };
-    parts.add(part ?? 'status');
+    if (event.item_id !== id) {
+      if (event.type !== 'item.status_changed') return { kind: 'full', token };
+      parts.add('status');
+      continue;
+    }
+    // What a decision event changes for this reader is in the print, if anything.
+    if (event.type.startsWith('decision.')) continue;
+    const part = partOf(event.type);
+    if (part === null) return { kind: 'full', token };
+    parts.add(part);
   }
   return {
     kind: 'delta',
     token,
-    ids: [
-      ...new Set(
-        events.filter((event) => event.type === 'item.status_changed').map((e) => e.item_id),
-      ),
-    ],
+    ids: [...ids],
     since: parsed.seq,
     parts: inOrder(parts),
   };
@@ -374,5 +440,7 @@ export function createKnownService(deps: ServiceDeps) {
     withParts,
     itemPartFields,
     contextParts,
+    ungiven,
+    settle,
   };
 }

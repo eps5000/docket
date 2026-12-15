@@ -21,6 +21,7 @@
  *   lines routes to a governance owner action. Historical acknowledgement
  *   and grouped-review fields remain stored without a migration.
  */
+import { createHash } from 'node:crypto';
 import {
   LIMITS,
   ToolError,
@@ -407,14 +408,49 @@ export function inScopeOf(
   subject: ScopeSubject,
   opts: { includeInactive?: boolean; ticketAnswers?: boolean; forAgent?: boolean } = {},
 ): DecisionRecord[] {
+  return scopeRows(db, subject, opts)
+    .map((row) => recordView(db, row))
+    .filter((row) => opts.includeInactive || row.status === 'active');
+}
+
+/**
+ * DKT-571: a short print of the decisions a reader sees on an item, as `inScopeOf`
+ * lists them: each one's id, version, status and successor, and its build state.
+ * It changes whenever that list does, also with no event on the item: a decision of
+ * its epic, project or labels, or an answer given, changed or withdrawn. `except`
+ * leaves out decisions the reader has as answers in the same reply.
+ */
+export function decisionPrint(
+  db: Db,
+  itemId: string,
+  forAgent: boolean,
+  except: readonly string[] = [],
+): string {
+  const item = db.sqlite
+    .prepare('SELECT id, project_key, type, epic_id FROM items WHERE id = ?')
+    .get(itemId) as Omit<ScopeSubject, 'labels'>;
+  const lines = scopeRows(db, { ...item, labels: labelsOf(db, itemId) }, { forAgent })
+    .filter((row) => !except.includes(row.id))
+    .map((row) => {
+      const build = decisionBuildState(db, row.building_ticket_id, row.build_kind).state;
+      const status = row.agent_status ?? row.status;
+      return `${row.id}:${row.version}:${status}:${row.superseded_by_id ?? ''}:${build ?? ''}`;
+    });
+  return createHash('sha256').update(lines.join('\n')).digest('hex').slice(0, 8);
+}
+
+function scopeRows(
+  db: Db,
+  subject: ScopeSubject,
+  opts: { includeInactive?: boolean; ticketAnswers?: boolean; forAgent?: boolean },
+): DecisionDbRow[] {
   const epics = [subject.epic_id, subject.type === 'Epic' ? subject.id : null].filter(
     (x): x is string => x !== null,
   );
   const ticketAnswers = subject.type === 'Epic' && opts.ticketAnswers !== false;
-  return (
-    db.sqlite
-      .prepare(
-        `${selectFor(opts.forAgent)} WHERE ${opts.includeInactive ? '' : `${inForce('d', !!opts.forAgent)} AND`} (
+  return db.sqlite
+    .prepare(
+      `${selectFor(opts.forAgent)} WHERE ${opts.includeInactive ? '' : `${inForce('d', !!opts.forAgent)} AND`} (
            d.all_projects = 1 OR (d.project_key = ? AND (
            d.scope_kind = 'project'
            OR (d.scope_kind = 'epic' AND d.scope_id IN (SELECT value FROM json_each(?)))
@@ -423,18 +459,15 @@ export function inScopeOf(
            OR (? AND d.scope_kind = 'item' AND d.question_id IS NOT NULL
              AND d.scope_id IN (SELECT id FROM items WHERE epic_id = ?)))))
          ${opts.forAgent ? GIVEN : ''} ${ORDER}`,
-      )
-      .all(
-        subject.project_key,
-        JSON.stringify(epics),
-        subject.id,
-        JSON.stringify(subject.labels),
-        ticketAnswers ? 1 : 0,
-        subject.id,
-      ) as DecisionDbRow[]
-  )
-    .map((row) => recordView(db, row))
-    .filter((row) => opts.includeInactive || row.status === 'active');
+    )
+    .all(
+      subject.project_key,
+      JSON.stringify(epics),
+      subject.id,
+      JSON.stringify(subject.labels),
+      ticketAnswers ? 1 : 0,
+      subject.id,
+    ) as DecisionDbRow[];
 }
 
 /**

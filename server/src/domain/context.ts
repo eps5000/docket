@@ -55,6 +55,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { evaluate } from './workflow/engine.js';
+import { withPrint } from './workflow/token.js';
 import {
   WAIT_FLAG_KINDS,
   activityText,
@@ -68,7 +69,7 @@ import type { ContextService, ReadContext, ServiceDeps } from './contracts.js';
 import { currentTarget, effectiveNotes } from './agent-files.js';
 import { targetName } from './agent-proposals.js';
 import { proposalActionText, proposalTarget } from './needs-you-routing.js';
-import { inScopeOf, labelsOf, ticketAnswerOf } from './decisions.js';
+import { decisionPrint, inScopeOf, labelsOf, ticketAnswerOf } from './decisions.js';
 import { applicableGrants, rejectedGrants } from './owner-grants.js';
 import { BlockIndex, activeLead, coordinatorParkOf, currentSteps, requireItem } from './model.js';
 import { contextResolutions } from './problems.js';
@@ -149,8 +150,9 @@ const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? o
 
 export function createContextService(deps: ServiceDeps): ContextService {
   return {
-    getContext(r, input) {
+    getContext(r, input, opts) {
       const bundle = assemble(r, deps, input.id, input.budget ?? 'medium');
+      if (opts?.give === false) return bundle;
       // Given once (DKT-649): only the answers that are still in it after the cuts.
       deps.services().messages.markDelivered(r, {
         item_id: bundle.item.id,
@@ -372,9 +374,15 @@ function gather(r: ReadContext, deps: ServiceDeps, id: string): Full {
       }
     : null;
 
+  // DKT-571: the token a read gives, with the print of the decisions this reader sees,
+  // counted in the budget at its full length.
+  const printed = <T extends { token: string }>(state: T): T => ({
+    ...state,
+    token: withPrint(state.token, decisionPrint(db, row.id, r.actor.kind !== 'owner')),
+  });
   return {
     ready,
-    workflow_state: evaluate(db, row.id, r.now, { config: deps.config }),
+    workflow_state: printed(evaluate(db, row.id, r.now, { config: deps.config })),
     item: {
       id: row.id,
       title: row.title,

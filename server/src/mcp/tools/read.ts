@@ -14,21 +14,12 @@ import type { ToolContext, ToolHandlers } from '../register.js';
 const DOCUMENT_CHUNK_BYTES = 8192;
 
 /**
- * Whether a reply gave a rule answer that replaces another decision. Agents see that
- * decision replaced from the moment the answer is given, with no event of its own
- * (DKT-653, DKT-668), so the reply that gives it reads its decisions again afterwards:
- * otherwise they would be stale, and its token would keep them so (DKT-571).
+ * DKT-571: one token per reply. The state's token is the reply's, which also carries
+ * the print of the decisions its reader sees.
  */
-function givesRule(ctx: ToolContext, questionIds: readonly string[]): boolean {
-  return (
-    questionIds.length > 0 &&
-    ctx.read.db.sqlite
-      .prepare(
-        `SELECT 1 FROM questions WHERE id IN (SELECT value FROM json_each(?))
-         AND rule_replaces IS NOT NULL LIMIT 1`,
-      )
-      .get(JSON.stringify(questionIds)) !== undefined
-  );
+function stamp<T extends object>(o: T, token: string): T {
+  const state = (o as { workflow_state?: { token: string } | null }).workflow_state;
+  return state ? { ...o, workflow_state: { ...state, token } } : o;
 }
 
 /** A context's decisions, grants and their cut markers, from a later read of it. */
@@ -141,7 +132,10 @@ export const readHandlers: Pick<
   search_items: (args, ctx) => ctx.services.search.searchItems(ctx.read, args),
   get_item: (args, ctx) => {
     const known = ctx.services.known;
-    /** The item's decisions as agents see them once this reply's answers are given. */
+    /**
+     * The item's decisions as agents see them once this reply's answers are given: giving
+     * one can change them with no event (DKT-653, DKT-668), and its token says so (DKT-571).
+     */
     const decisionsAfter = <T extends object>(item: T): T => ({
       ...item,
       decisions: ctx.services.items.get(ctx.read, {
@@ -150,6 +144,7 @@ export const readHandlers: Pick<
         fields: ['decisions'],
       }).item.decisions,
     });
+    const ungiven = known.ungiven(ctx.read, args.id);
     const inspected = known.inspectItem(ctx.read, args.id, args.known);
     const summary = args.view === 'summary';
     // DKT-571: a ready answer, or a note in a view that shows it, is a change even without
@@ -183,7 +178,7 @@ export const readHandlers: Pick<
       state = { kind: 'full', token: state.token };
     if (state.kind === 'unchanged') return { unchanged: true as const, token: state.token };
     if (state.kind === 'delta') {
-      const changes = known.delta(ctx.read, args.id, state);
+      const changes = stamp(known.delta(ctx.read, args.id, state), state.token);
       const fields = known.itemPartFields(state.parts, args.fields);
       if (!fields) return changes;
       const { item, delivery } = ctx.services.items.get(ctx.read, {
@@ -193,10 +188,16 @@ export const readHandlers: Pick<
       });
       // Given once (BUILD_SPEC §5.7): the answers and notes this reply shows.
       if (delivery) ctx.services.messages.markDelivered(ctx.read, delivery);
-      const ruled =
-        givesRule(ctx, delivery?.question_ids ?? []) &&
-        (!args.fields || args.fields.includes('decisions'));
-      return { ...changes, item: ruled ? decisionsAfter(item) : item };
+      const after = known.settle(ctx.read, args.id, state.token, args.known, ungiven);
+      const show =
+        after.moved &&
+        ('decisions' in item ||
+          (after.decisions && (!args.fields || args.fields.includes('decisions'))));
+      return {
+        ...stamp(changes, after.token),
+        token: after.token,
+        item: show ? decisionsAfter(item) : item,
+      };
     }
     const { item, delivery } = ctx.services.items.get(ctx.read, args);
     const document_text = args.document_name
@@ -204,29 +205,28 @@ export const readHandlers: Pick<
       : undefined;
     // Owner notes and answers are returned once, then marked read (BUILD_SPEC §5.7).
     if (delivery) ctx.services.messages.markDelivered(ctx.read, delivery);
-    const ruled = givesRule(ctx, delivery?.question_ids ?? []) && 'decisions' in item;
+    const after = known.settle(ctx.read, args.id, state.token, args.known, ungiven);
     return {
-      item: ruled ? decisionsAfter(item) : item,
+      item: stamp(after.moved && 'decisions' in item ? decisionsAfter(item) : item, after.token),
       ...(document_text ? { document_text } : {}),
-      token: state.token,
+      token: after.token,
       ...(state.rejected ? { known_rejected: state.rejected } : {}),
     };
   },
   get_context: (args, ctx) => {
     const known = ctx.services.known;
-    /** The context, with its decisions read again when it gave a rule answer. */
-    const readContext = () => {
+    const ungiven = known.ungiven(ctx.read, args.id);
+    /**
+     * The context, with its decisions read again when the answers it gave changed them
+     * (DKT-653, DKT-668), and its token as it is after them (DKT-571).
+     */
+    const readContext = (token: string) => {
       const bundle = ctx.services.context.getContext(ctx.read, args);
-      // The answers it gave: those it shows with their words (questions/shown.ts `answersIn`).
-      const shown = [...(bundle.item.questions ?? []), bundle.item.open_question];
-      const ruled = givesRule(
-        ctx,
-        shown.flatMap((q) => (q && q.answer !== null ? [q.id] : [])),
-      );
+      const after = known.settle(ctx.read, args.id, token, args.known, ungiven);
       return {
-        ruled,
-        bundle: ruled
-          ? decisionsFrom(bundle, ctx.services.context.getContext(ctx.read, args))
+        after,
+        bundle: after.moved
+          ? decisionsFrom(bundle, ctx.services.context.getContext(ctx.read, args, { give: false }))
           : bundle,
       };
     };
@@ -240,19 +240,21 @@ export const readHandlers: Pick<
     );
     if (state.kind === 'unchanged') return { unchanged: true as const, token: state.token };
     if (state.kind === 'delta') {
-      const changes = known.delta(ctx.read, args.id, state);
+      const changes = stamp(known.delta(ctx.read, args.id, state), state.token);
       if (state.parts.every((part) => part === 'status')) return changes;
       // The full context, cut by the same budget and given the same answers, shown in part.
-      const context = readContext();
-      const parts = context.ruled ? known.withParts(state, ['decisions']) : state;
+      const context = readContext(state.token);
+      const parts = context.after.decisions ? known.withParts(state, ['decisions']) : state;
       return {
-        ...changes,
+        ...stamp(changes, context.after.token),
+        token: context.after.token,
         context: known.contextParts(context.bundle, parts.kind === 'delta' ? parts.parts : []),
       };
     }
+    const context = readContext(state.token);
     return {
-      context: readContext().bundle,
-      token: state.token,
+      context: stamp(context.bundle, context.after.token),
+      token: context.after.token,
       ...(state.rejected ? { known_rejected: state.rejected } : {}),
     };
   },

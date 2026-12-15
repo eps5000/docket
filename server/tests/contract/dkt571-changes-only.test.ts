@@ -173,8 +173,10 @@ describe('only the parts that changed', () => {
 
     const ctx = await read('get_context', { run_id, known: tokenOf(context) });
     const gotContext = (contextOf(ctx) ?? {}) as Json;
+    // The get_item read above gave the answer, so its decision is new to this older token.
+    const contextKeys = [...CONTEXT_KEYS[part]!, ...(part === 'answers' ? ['decisions'] : [])];
     for (const key of ALL_CONTEXT)
-      expect(has(gotContext, key), key).toBe(CONTEXT_KEYS[part]!.includes(key));
+      expect(has(gotContext, key), key).toBe(contextKeys.includes(key));
     expect(ctx.text).toMatch(new RegExp(`^changed since ${tokenOf(context)}: ${part}\\b`));
 
     // A part comes back whole: the same as a full read shows it.
@@ -224,8 +226,12 @@ describe('answers', () => {
       const parts = await read(tool, { run_id, known: tokenOf(before) });
       expect(parts.text).toContain('Round to one gram.');
       expect(given(q)).toBe(true);
+      // Not given again. The decision it wrote is new to that token, so get_context
+      // shows it among the decisions, as a full read would.
       const again = await read(tool, { run_id, known: tokenOf(before) });
-      expect(again.text).not.toContain('Round to one gram.');
+      const shown = tool === 'get_item' ? itemOf(again) : (contextOf(again).item as Json);
+      expect(shown.open_question ?? null).toBeNull();
+      if (tool === 'get_item') expect(again.text).not.toContain('Round to one gram.');
     },
   );
 
