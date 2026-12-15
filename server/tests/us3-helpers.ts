@@ -97,6 +97,10 @@ export type Verdict = {
   note?: string;
   into?: 'checklist' | 'bug';
   follow?: 'ticket' | 'none';
+  move?: {
+    reason: string;
+    destination: { create_ticket: true } | { item_id: string; covered_by_hr_item_id?: string };
+  };
   /** Approve with a note only (owner decision 35). */
   keep?: 'item' | 'epic' | 'project';
 };

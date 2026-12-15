@@ -341,6 +341,10 @@ describe('satisfied_when: verified', () => {
     link(a, b, 'verified');
     setReview(a, 'approved', 0);
     setReview(a, 'deferred', 1);
+    const later = create('Later verification');
+    d.sql
+      .prepare('UPDATE hr_items SET follow_up_item_id = ? WHERE item_id = ? AND position = 1')
+      .run(later, a);
     finish(a);
     expect(block(b)).toEqual({
       blocked: true,

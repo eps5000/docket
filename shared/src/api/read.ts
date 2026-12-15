@@ -884,6 +884,8 @@ export const searchResponse = jsonResponse({
       project: z.string(),
       jira_key: z.string().nullable(),
       archived: z.boolean(),
+      /** Included for Done candidates in the review Move picker. */
+      review_item_count: z.number().optional(),
       /**
        * B35: why it matched, when not by ID, Jira key or text: `step_source` is a work step
        * whose `source` holds the query (a Jira sub-task's key), named in `step`.

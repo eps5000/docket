@@ -103,7 +103,9 @@ function approvedReview(item: string, suffix: string): string {
   const now = d.clock.now().toISOString();
   const decision = `rd_${suffix}`;
   d.sql.prepare('UPDATE packets SET state = ? WHERE id = ?').run('decided', `pkt_${suffix}`);
-  d.sql.prepare('UPDATE hr_items SET state = ? WHERE id = ?').run('approved', `hr_${suffix}`);
+  d.sql
+    .prepare('UPDATE hr_items SET state = ?, last_decision = ? WHERE id = ?')
+    .run('approved', JSON.stringify({ kind: 'approve', round: 1, at: now }), `hr_${suffix}`);
   d.sql
     .prepare(
       "INSERT INTO review_decisions (id,packet_id,hr_item_id,kind,decided_at,created_at,updated_at) VALUES (?,?,?,'approve',?,?,?)",

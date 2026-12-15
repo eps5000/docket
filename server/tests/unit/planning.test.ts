@@ -242,6 +242,16 @@ describe('owner cancel', () => {
     const palette = d.services.search.palette(d.read(), { q: 'Offline mode' } as never);
     expect(palette.items.map((i) => i.id)).toContain('RCP-20');
   });
+
+  it('uses the project as a ranking hint while the review picker filters destinations', () => {
+    const palette = d.services.search.palette(d.read(), {
+      q: 'a',
+      project: 'RCP',
+      expanded: 'true',
+    } as never);
+    expect(palette.items.length).toBeGreaterThan(0);
+    expect(palette.items[0]?.project).toBe('RCP');
+  });
 });
 
 // ---- Archive (BUILD_SPEC §5.8) ----

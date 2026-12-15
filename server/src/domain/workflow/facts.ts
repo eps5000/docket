@@ -42,6 +42,7 @@ import { githubPrFactsUsable, prUrlKey } from '../sync.js';
 import { planningApprovalFacts, usesLegacyPlanningBridge } from './planning-approval.js';
 import { scopeChangeSeq, scopeChangeSeqs } from './scope-currency.js';
 import { lastBuildBoundaries } from './last-build-close.js';
+import { reviewWork, type ReviewWork, type ReviewWorkItem } from './review-work.js';
 
 export type FactSet = Record<FactName, boolean>;
 export type PrFactSource = 'sync' | 'reported' | 'unknown';
@@ -256,6 +257,7 @@ export interface FactOptions {
   open_pr?: { value?: string };
   last_build_close?: { value: string | null };
   review_history?: { value: boolean };
+  review_work?: { value: ReviewWork | null };
   open_build?: { value: boolean };
 }
 
@@ -265,6 +267,8 @@ export interface TicketFactSnapshot {
   pr_fact_source: PrFactSource;
   open_pr?: string;
   owner_waits: number;
+  unplaced_review_count: number;
+  first_declared_review: { id: string; text: string } | null;
   problems: number;
   blocker_id?: string;
   blocker_snapshot?: TicketFactSnapshot;
@@ -310,7 +314,17 @@ export function pageTicketFacts(
       AND NOT EXISTS (SELECT 1 FROM agent_checks c WHERE c.item_id = i.id
         AND (c.state NOT IN ('pass', 'skipped') OR c.evidence IS NULL OR trim(c.evidence) = '')) AS checks_evidenced,
       NOT EXISTS (SELECT 1 FROM hr_items h WHERE h.item_id = i.id
-        AND h.state IN ('declared', 'ready')) AS no_undecided_review
+        AND (h.state IN ('declared', 'ready') OR
+          (i.status != 'done' AND h.state = 'deferred' AND h.follow_up_item_id IS NULL
+            AND NOT EXISTS (SELECT 1 FROM review_item_transfers t WHERE t.source_hr_item_id = h.id))))
+        AS no_undecided_review,
+      (SELECT count(*) FROM hr_items h WHERE h.item_id = i.id AND h.state = 'deferred'
+        AND h.follow_up_item_id IS NULL AND NOT EXISTS
+          (SELECT 1 FROM review_item_transfers t WHERE t.source_hr_item_id = h.id))
+        AS unplaced_review_count,
+      (SELECT json_object('id', h.id, 'text', h.text) FROM hr_items h
+        WHERE h.item_id = i.id AND h.state = 'declared'
+        ORDER BY h.position, h.id LIMIT 1) AS first_declared_review
     FROM items i
     LEFT JOIN workflow_event_summary s ON s.item_id = i.id
     WHERE i.id IN (SELECT value FROM json_each(?)) AND i.type NOT IN ('Epic', 'Release')
@@ -346,6 +360,8 @@ export function pageTicketFacts(
     has_checks: number;
     checks_evidenced: number;
     no_undecided_review: number;
+    unplaced_review_count: number;
+    first_declared_review: string | null;
   })[];
   const bugChecks = new Map<string, RegressionCheck[]>();
   const gatedBugs = rows
@@ -640,8 +656,13 @@ export function pageTicketFacts(
     facts.checkpoint_named = !!row.has_hr;
     const packet = latestPackets.get(row.id);
     facts.open_current_packet = packet?.state === 'open';
+    const checkpointOutcome = packet
+      ? roundOutcome(packet.state, decisionKinds.get(packet.id) ?? [])
+      : null;
     facts.checkpoint_decided =
-      !!packet && roundOutcome(packet.state, decisionKinds.get(packet.id) ?? []) === 'approved';
+      !!packet &&
+      !!facts.no_undecided_human_review &&
+      (checkpointOutcome === 'approved' || checkpointOutcome === 'closed_with_deferred');
     const since = row.epic_id ? starts.get(row.epic_id) : undefined;
     facts.added_mid_flight =
       !!since &&
@@ -699,6 +720,10 @@ export function pageTicketFacts(
       pr_fact_source: pr.source,
       open_pr: pr.openIdentity,
       owner_waits: row.owner_waits,
+      unplaced_review_count: row.unplaced_review_count,
+      first_declared_review: row.first_declared_review
+        ? (JSON.parse(row.first_declared_review) as { id: string; text: string })
+        : null,
       problems: 0,
       ...(blockerId ? { blocker_id: blockerId } : {}),
       ...(row.lead_state === 'parked'
@@ -892,17 +917,23 @@ export function computeFacts(db: Db, itemId: string, now: string, opts: FactOpti
     }
     facts.no_undecided_human_review = !db.sqlite
       .prepare(
-        "SELECT 1 FROM hr_items WHERE item_id = ? AND state IN ('declared', 'ready') LIMIT 1",
+        `SELECT 1 FROM hr_items h WHERE h.item_id = ? AND
+         (h.state IN ('declared', 'ready') OR (h.state = 'deferred' AND ? != 'done'
+           AND h.follow_up_item_id IS NULL AND NOT EXISTS
+             (SELECT 1 FROM review_item_transfers t WHERE t.source_hr_item_id = h.id))) LIMIT 1`,
       )
-      .get(itemId);
+      .get(itemId, item.status);
     facts.checkpoint_named = !!db.sqlite
       .prepare('SELECT 1 FROM hr_items WHERE item_id = ? LIMIT 1')
       .get(itemId);
     const currentPacket = latestPacketOf(db, itemId);
     facts.open_current_packet = currentPacket?.state === 'open';
+    const checkpointOutcome = currentPacket
+      ? roundOutcome(currentPacket.state, decisionsOf(db, currentPacket.id))
+      : null;
     facts.checkpoint_decided =
-      !!currentPacket &&
-      roundOutcome(currentPacket.state, decisionsOf(db, currentPacket.id)) === 'approved';
+      !!facts.no_undecided_human_review &&
+      (checkpointOutcome === 'approved' || checkpointOutcome === 'closed_with_deferred');
     if (item.epic_id) {
       const epic = db.sqlite
         .prepare(
@@ -991,7 +1022,35 @@ export function computeFacts(db: Db, itemId: string, now: string, opts: FactOpti
     if (opts.last_build_close) opts.last_build_close.value = lastBuildAt;
     if (opts.review_history) opts.review_history.value = releaseBoundary.review_history;
     facts.checkpoint_named = releaseBoundary.has_hr;
-    facts.no_undecided_human_review = releaseBoundary.no_undecided;
+    const reviewItems = !releaseBoundary.has_hr
+      ? []
+      : (db.sqlite
+          .prepare(
+            `
+      SELECT h.id, h.text, h.state, h.follow_up_item_id, p.created_at AS reviewed_at,
+        t.id AS transfer_id
+      FROM hr_items h
+      LEFT JOIN packets p ON p.item_id = h.item_id
+        AND p.round = json_extract(h.last_decision, '$.round')
+      LEFT JOIN review_item_transfers t ON t.source_hr_item_id = h.id
+      WHERE h.item_id = ?`,
+          )
+          .all(itemId) as ReviewWorkItem[]);
+    const work = reviewWork(reviewItems, lastBuildAt, {
+      requiresBuild: true,
+      packetOpen: currentPacket?.state === 'open',
+      packetOutdated: facts.review_bug_closed_since_packet,
+    });
+    if (opts.review_work) opts.review_work.value = work;
+    facts.no_undecided_human_review =
+      item.status === 'done' ||
+      work.items.every(
+        (h) =>
+          h.state !== 'declared' &&
+          h.state !== 'ready' &&
+          (h.state !== 'deferred' || !!h.transfer_id || !!h.follow_up_item_id),
+      );
+    facts.review_resolved = work.resolved;
     // A decided findings round is not a fresh review packet. A new open round
     // is required after its Build tickets finish; withdrawn rounds do not count.
     facts.release_packet_sent = releaseWriter
@@ -1001,18 +1060,14 @@ export function computeFacts(db: Db, itemId: string, now: string, opts: FactOpti
           .get(itemId);
     if (currentPacket) {
       const decisions = decisionsOf(db, currentPacket.id);
-      facts.owner_accepted =
-        roundOutcome(currentPacket.state, decisions) === 'approved' &&
-        decisions.some((decision) => decision.kind === 'approve') &&
-        lastBuildAt !== null &&
-        currentPacket.created_at >= lastBuildAt;
+      facts.owner_accepted = work.resolved && work.currentApprovals.length > 0;
       if (facts.owner_accepted) {
         const promotion = db.sqlite
           .prepare(
-            `SELECT r.state FROM release_promotions r JOIN review_decisions d ON d.id = r.accept_decision_id
-           WHERE r.epic_id = ? AND d.packet_id = ? LIMIT 1`,
+            `SELECT r.state FROM release_promotions r WHERE r.epic_id = ?
+             ORDER BY r.created_at DESC, r.id DESC LIMIT 1`,
           )
-          .get(itemId, currentPacket.id) as { state: string } | undefined;
+          .get(itemId) as { state: string } | undefined;
         facts.promote_running = promotion?.state === 'running' || promotion?.state === 'promoted';
         facts.promote_failed = promotion?.state === 'failed';
         // Promotion success is a deploy receipt, never evidence of an epic check.

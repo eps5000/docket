@@ -536,6 +536,19 @@ export function createSearchService(deps: ServiceDeps): SearchService {
             return count < PALETTE_OTHERS_PER_PROJECT;
           });
       const items = visible.map((x) => {
+        // The review Move picker asks for a project. Only Done candidates need
+        // this extra fact: they are eligible destinations when review already
+        // covers the work. Keep the shared palette ranking unchanged.
+        const reviewItemCount =
+          input.project === x.project_key && x.status === 'done'
+            ? (
+                sql
+                  .prepare(
+                    "SELECT count(*) AS n FROM hr_items WHERE item_id = ? AND state != 'deferred'",
+                  )
+                  .get(x.id) as { n: number }
+              ).n
+            : undefined;
         const step = exactMatch(x) ? undefined : stepOf.get(x.id);
         return {
           id: x.id,
@@ -545,6 +558,7 @@ export function createSearchService(deps: ServiceDeps): SearchService {
           project: x.project_key,
           jira_key: x.jira_key,
           archived: x.archived_at !== null,
+          ...(reviewItemCount === undefined ? {} : { review_item_count: reviewItemCount }),
           ...(step
             ? {
                 matched: 'step_source' as const,

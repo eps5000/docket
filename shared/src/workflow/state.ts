@@ -60,6 +60,7 @@ export interface WorkflowState {
   substatus: EpicSubstatus | TicketSubstatus;
   next_owner: NextOwner | null;
   next_action: string | null;
+  next_reason?: 'review_placement';
   /** Requirements selected by the same definition branch as next_action. */
   pending_steps?: PendingWorkflowStep[];
   /** A declared owner action that must precede the selected pending release step. */

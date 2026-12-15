@@ -214,8 +214,37 @@ describe('the deferred list (deferred_reviews, Needs you)', () => {
   function deferOne(follow: 'ticket' | 'none', text = 'Sign in from a second browser.') {
     const { t } = handedOff({}, [text]);
     const hr = hrOf(d, t.id);
+    if (follow === 'none') {
+      // An earlier bare deferral is historical data, not a valid new choice.
+      decide(d, t.id, 1, [{ hr_item_id: hr[0]!.id, kind: 'approve' }]);
+      d.sql
+        .prepare(
+          "UPDATE review_decisions SET kind='defer', note='One profile only', follow='none' WHERE hr_item_id=?",
+        )
+        .run(hr[0]!.id);
+      d.sql
+        .prepare(
+          "UPDATE hr_items SET state='deferred', follow_up_item_id=NULL, last_decision=? WHERE id=?",
+        )
+        .run(
+          JSON.stringify({
+            kind: 'defer',
+            note: 'One profile only',
+            round: 1,
+            at: d.server.runtime.clock().toISOString(),
+            result_ref: null,
+          }),
+          hr[0]!.id,
+        );
+      return { t, hrId: hr[0]!.id, followId: null };
+    }
     const out = decide(d, t.id, 1, [
-      { hr_item_id: hr[0]!.id, kind: 'defer', note: 'One profile only', follow },
+      {
+        hr_item_id: hr[0]!.id,
+        kind: 'defer',
+        note: 'One profile only',
+        move: { reason: 'One profile only', destination: { create_ticket: true } },
+      },
     ]);
     return { t, hrId: hr[0]!.id, followId: out.created[0]?.id ?? null };
   }
