@@ -10,7 +10,8 @@ import {
 } from '@docket/shared';
 import type { Db } from '../db/client.js';
 import { buildLinkVersionBumps } from './decision-provenance.js';
-import type { ReadContext } from './contracts.js';
+import type { ReadContext, ServiceDeps } from './contracts.js';
+import { grantHeld, PERMISSION_HELD } from './questions/permission.js';
 import { newId } from './ids.js';
 import { assertCallerRun, BlockIndex, ms, requireItem } from './model.js';
 import { declaredOwnerSteps, hostInstallTargets } from './owner-step-requirements.js';
@@ -737,11 +738,15 @@ export function confirmGrant(w: WriteContext, input: ConfirmGrantInput): OwnerGr
 export function reserveGrant(
   w: WriteContext,
   action: GrantAction & { idempotency_key: string },
+  deps?: Pick<ServiceDeps, 'services'>,
 ): { reservation_id: string; grant_id: string; status: UseStatus; lease_expires_at: string } {
   const run = assertCallerRun(w.db, w.actor, w.now);
   if (!run || run.item_id !== action.item_id || run.state !== 'open') {
     throw new ToolError('forbidden', 'The asking run must be open on this item.');
   }
+  // DKT-654 (plan §8): ask the questions themselves, not only the run's state. A
+  // run can be open while its answer is unread, or another question holds the item.
+  if (grantHeld(w, deps, action.item_id)) throw new ToolError('conflict', PERMISSION_HELD);
   if (action.role !== GRANT_ROLE) throw new ToolError('forbidden', GRANT_ROLE_MESSAGE);
   // A replay of the same action returns its original reservation even after the
   // last permitted use has been spent. A new key can never reuse that slot.

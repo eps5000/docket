@@ -113,7 +113,10 @@ function ChatCardRow({
           <span className="chat-record-id"> {card.record_id}</span>
         )}
         {card.state === 'answered' && card.answer && (
-          <span className="chat-record-answer">{card.answer}</span>
+          <>
+            <span className="chat-record-answer-label"> — Answer: </span>
+            <span className="chat-record-answer">{card.answer}</span>
+          </>
         )}
       </div>
       <div className="chat-record-bottom">

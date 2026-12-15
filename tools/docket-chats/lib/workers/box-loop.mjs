@@ -41,6 +41,18 @@ const CERTAIN = {
 };
 
 /** `host` is what dispatch-loop.mjs shares: its requests, its custody file and the steps of a start. */
+/**
+ * G4: an event refused while the box is put aside comes again once it is back. A tick says nothing
+ * new, and the same want as the last one queued (the owner's stop, repeated at each heartbeat) once.
+ */
+export function queueRefused(queue, event) {
+  if (event.type === 'tick') return;
+  const last = queue.at(-1);
+  const same = ['type', 'want', 'by', 'reason'].every((key) => last?.[key] === event[key]);
+  if (event.type === 'want' && same) return;
+  queue.push(event);
+}
+
 export function createBoxLoop({ options, adapter, clock, state, host }) {
   const { path, persist, steps } = host;
   const times = { ...TIMES, ...options.boxTimes };
@@ -119,7 +131,7 @@ export function createBoxLoop({ options, adapter, clock, state, host }) {
   function post(entry, event) {
     if (entry.gone || closing.signal.aborted) return;
     // G4: an event that wasn't saved comes again once the box is back. A tick says nothing new.
-    if (entry.stuck) return void (event.type === 'tick' || entry.refused.push(event));
+    if (entry.stuck) return void queueRefused(entry.refused, event);
     entry.posted = track(
       store.advance(entry.id, event, clock.now()).then(
         ({ record }) => {
@@ -129,7 +141,7 @@ export function createBoxLoop({ options, adapter, clock, state, host }) {
         },
         (error) => {
           // Nothing is called without its saved step: this box is put aside until retry takes it.
-          if (event.type !== 'tick') entry.refused.push(event);
+          queueRefused(entry.refused, event);
           putAside(entry, error.message);
         },
       ),

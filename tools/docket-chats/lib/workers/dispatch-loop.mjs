@@ -97,6 +97,10 @@ export function createDispatchLoop(options) {
       parkedReported: Boolean(entry.parkedReported),
       parkReportFinal: Boolean(entry.parkReportFinal),
       wakeFailureReason: entry.wakeFailureReason || null,
+      stopRequested: Boolean(entry.stopRequested),
+      stopBeforeBind: Boolean(entry.stopBeforeBind),
+      stopReason: entry.stopReason || null,
+      stopDone: Boolean(entry.stopDone),
       offered: entry.offered,
       box: entry.box,
     });
@@ -631,14 +635,53 @@ export function createDispatchLoop(options) {
         entry.turnRunning = false;
       });
   }
+  /**
+   * DKT-687: the owner's stop. It runs beside the heartbeat, so no other worker waits for it. A
+   * start in progress stops at its next step; a working agent is taken down now.
+   */
+  function stop(entry, reason) {
+    entry.stopReason = reason;
+    if (entry.starting) {
+      if (entry.stopRequested) return;
+      entry.stopRequested = true;
+      // A requested worker that Docket hadn't bound yet holds no run: its stop ends it.
+      entry.stopBeforeBind = requested(entry) && !entry.bound;
+      persist(entry);
+      return;
+    }
+    // Docket says it again at each heartbeat until a wake lifts it: one stop is enough.
+    if (entry.stopping || entry.stopDone) return;
+    entry.stopping = stopped(entry)
+      .catch(() => log('worker stop pending'))
+      .finally(() => {
+        entry.stopping = null;
+      });
+  }
+  /** Nothing of the worker runs any more. A claimed run stays parked: Docket parked it. */
+  async function stopped(entry) {
+    const reason = entry.stopReason;
+    entry.stopRequested = false;
+    if (!claimed(entry) || entry.stopBeforeBind) return end(entry, 'interrupted', reason);
+    // Before the teardown yields: a wake or message read pending from before the stop is over.
+    entry.stopDone = true;
+    entry.status = 'parked';
+    entry.wakePending = false;
+    entry.messageReadPending = false;
+    entry.pendingWakeMessages = [];
+    // The park before a wake was reported; this one says why it is parked now.
+    entry.parkedReported = false;
+    entry.parkReportFinal = false;
+    entry.pendingParkReport = null;
+    persist(entry);
+    await teardown(entry, 'stopped');
+    await reportParked(entry, reason, true);
+  }
   async function launch(entry) {
     const resuming = claimed(entry) && Boolean(entry.mcpSessionId);
     const binding = requested(entry) && !entry.bound;
     const cancelStoppedStart = async () => {
       if (entry.stopRequested) {
-        // Docket starts a requested worker again after a failure, so its stop isn't one.
-        const failed = claimed(entry) && !requested(entry);
-        await end(entry, failed ? 'failed' : 'ended', 'Stopped by owner during start');
+        await stopped(entry);
         return true;
       }
       if (closed) {
@@ -895,6 +938,8 @@ export function createDispatchLoop(options) {
   const runState = async (entry) => (entry.runId ? (await readRun(entry)).state : null);
   async function wake(entry, awakened) {
     if (entry.agent || entry.starting || entry.pendingEnd) return;
+    // Docket's wake lifts the owner's stop: a later stop is carried out again.
+    entry.stopDone = false;
     entry.wakePending = true;
     persist(entry);
     entry.starting = true;
@@ -1013,20 +1058,7 @@ export function createDispatchLoop(options) {
         if (stopped.has(instruction) || (await boxes?.instructed(instruction))) continue;
         const entry = active.get(instruction.dispatch_id);
         if (instruction.action === 'stop' && entry) {
-          if (entry.starting) {
-            entry.stopRequested = true;
-            continue;
-          }
-          try {
-            if (entry.agent) await reportParked(entry, 'Stopped by owner', true);
-          } finally {
-            if (entry.agent) await teardown(entry, 'stopped');
-            entry.status = 'parked';
-            entry.wakePending = false;
-            entry.messageReadPending = false;
-            entry.pendingWakeMessages = [];
-            persist(entry);
-          }
+          stop(entry, instruction.reason);
         } else if (
           instruction.action === 'wake' &&
           entry &&

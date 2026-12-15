@@ -50,7 +50,9 @@ import { clearShaping, needsShapingOf } from './shaping.js';
 import { readySnapshot } from './ready-acceptance.js';
 import type { InverseOp, WriteContext } from './write.js';
 import { canDeliverAnswer } from './questions/rights.js';
-import type { StoredQuestion } from './questions/state.js';
+import { save } from './questions/answers.js';
+import { ownQuestionInTheWay } from './questions/rules.js';
+import { kindOf, type StoredQuestion } from './questions/state.js';
 import { ownReach, storeQuestion } from './questions/store.js';
 
 // ---- Known gaps: storage ----
@@ -288,18 +290,31 @@ export function gapsQuestion(
   };
 }
 
-interface OpenQuestion {
-  id: string;
-  form: string | null;
+/**
+ * The run Docket's question would be bound to: the caller's lead on the item,
+ * also when the caller named no run_id (`askAboutGaps`).
+ */
+function boundRun(w: WriteContext, id: string) {
+  const lead = activeLead(w.db, id);
+  return lead &&
+    w.actor.kind === 'agent' &&
+    lead.client === w.actor.client &&
+    lead.session_id === w.actor.session_id
+    ? lead
+    : undefined;
 }
 
-/** The item's open question, and whether it is the known-gaps one. */
+/**
+ * The question in the way of Docket's own about the gaps (DKT-654: with several
+ * questions on, only its own one, found among several), whether it is that one,
+ * and whether the caller has an answer to read first. The answer is read as the
+ * run the question would be bound to, so a lead that left out run_id isn't
+ * asked again after the owner said no.
+ */
 function questionState(w: WriteContext, deps: ServiceDeps, id: string) {
-  const open = w.db.sqlite
-    .prepare(
-      'SELECT id, form FROM questions WHERE item_id = ? AND answered_at IS NULL AND withdrawn_at IS NULL ORDER BY created_at DESC LIMIT 1',
-    )
-    .get(id) as OpenQuestion | undefined;
+  const open = ownQuestionInTheWay(w, deps, id, 'known_gaps');
+  const run = boundRun(w, id);
+  const reader = run && !w.actor.run_id ? { ...w.actor, run_id: run.id } : w.actor;
   const unreadForCaller = (
     w.db.sqlite
       .prepare(
@@ -310,7 +325,7 @@ function questionState(w: WriteContext, deps: ServiceDeps, id: string) {
   ).some((question) =>
     canDeliverAnswer(
       w.db,
-      w.actor,
+      reader,
       question,
       undefined,
       w.now,
@@ -318,8 +333,13 @@ function questionState(w: WriteContext, deps: ServiceDeps, id: string) {
       deps.config.liveWindowMs,
     ),
   );
-  const isGaps = (q: OpenQuestion) => !!q.form && q.form.includes('"ready_with_gaps"');
-  return { open, gapsAsked: !!open && isGaps(open), unreadForCaller };
+  return {
+    open,
+    gapsAsked: !!open && kindOf(open) === 'known_gaps',
+    unreadForCaller,
+    /** The run to name when the caller left it out. */
+    runId: run && !w.actor.run_id ? run.id : null,
+  };
 }
 
 /**
@@ -342,7 +362,7 @@ export class GapsRefusal extends ToolError {
     const tail = state.gapsAsked
       ? `Docket already asked the owner to approve them; the answer arrives in get_item. Leave ${item.id} in Planning until then.`
       : state.unreadForCaller
-        ? `Read the owner's waiting answer with get_item first, then try again.`
+        ? `Read the owner's waiting answer with get_item${state.runId ? ` (run_id "${state.runId}")` : ''} first, then try again.`
         : state.open
           ? `${item.id} has another open question; once the owner answers it, try again and Docket will ask about the gaps.`
           : `Docket asked the owner: “Approve moving ${item.id} to Ready with these gaps?” The answer arrives in get_item, and if they approve, ${item.id} moves to Ready. Until then leave it in Planning, or settle the gaps (update_item known_gaps) and try again.`;
@@ -378,14 +398,8 @@ function askAboutGaps(
   const who = callerName(w.db, w.actor);
   const { text, form } = gapsQuestion(item, gaps, who);
   // The asking run or the exact no-claim MCP session (a planner usually has no run).
-  const lead = activeLead(w.db, item.id);
-  const runId =
-    lead &&
-    w.actor.kind === 'agent' &&
-    lead.client === w.actor.client &&
-    lead.session_id === w.actor.session_id
-      ? lead.id
-      : null;
+  const lead = boundRun(w, item.id);
+  const runId = lead?.id ?? null;
   const id = newId('q', ms(w.now));
   storeQuestion(w, 'docket', {
     id,
@@ -504,29 +518,22 @@ export function approveGaps(
   return { decision_id: record.id, moved };
 }
 
-/** Approving on the item page answers Docket's open question about the gaps, so it leaves Needs you. */
+/**
+ * Approving on the item page answers Docket's open question about the gaps, so it
+ * leaves Needs you. It is answered as any answer is (`answers.save`): its record,
+ * its discussion and its run follow (DKT-654). The gaps are approved already, so
+ * the answer approves nothing more.
+ */
 function answerGapsQuestion(w: WriteContext, deps: ServiceDeps, item: ItemRow): void {
   const state = questionState(w, deps, item.id);
   if (!state.open || !state.gapsAsked) return;
-  const choice = {
-    option: GAP_APPROVE_OPTION,
-    recommended: true,
-    note: 'Approved on the item page.',
-  };
-  const inverse = w.update('questions', state.open.id, {
-    answer: `Chose: ${GAP_APPROVE_OPTION} (the recommended option). Note: Approved on the item page.`,
-    answer_choice: JSON.stringify(choice),
-    answered_at: w.now,
-  });
-  w.event({
-    type: 'question.answered',
-    summary: `You answered: “${GAP_APPROVE_OPTION}” on the item page`,
-    item_id: item.id,
-    project_key: item.project_key,
-    data: { question_id: state.open.id },
-    objects: [{ kind: 'question', id: state.open.id }],
-    inverse: [inverse],
-  });
+  save(
+    w,
+    deps,
+    state.open,
+    { option: GAP_APPROVE_OPTION, note: 'Approved on the item page.' },
+    state.open.revision,
+  );
 }
 
 /**

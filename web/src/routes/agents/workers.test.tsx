@@ -14,6 +14,7 @@ const api = vi.hoisted(() => ({
   'workers.settings': vi.fn(),
   'workers.holdProject': vi.fn(),
   'workers.message': vi.fn(),
+  'workers.stop': vi.fn(),
   'chats.settings': vi.fn(),
 }));
 const shell = vi.hoisted(() => ({ scope: 'RCP' }));
@@ -92,6 +93,9 @@ const ROWS: [string, Row[], string, string | RegExp, string][] = [
   ['queued again after it was stopped', [row({ state: 'ended', end_outcome: 'failed', reason: 'Run interrupted' }), row({ state: 'queued', reason: null, restarts: 1, run_id: null, last_output_at: null, last_write_at: null })], 'Starting again (1 of 2)42 min', 'No sign yet', '~$1.80'],
   ['a failure that ends in a word of the sentence', [row({ state: 'queued', reason: 'Namespace is not working: working', failure: 'working', restarts: 1, run_id: null, last_output_at: null, last_write_at: null })], 'Starting again (1 of 2): Namespace is not workingDetails of RCP-2working42 min', 'No sign yet', '~$1.80'],
   ['a state from a newer server', [row({ state: 'on_hold' })], 'On hold42 min', /pnpm/, '~$1.80'],
+  ['stopped by the owner', [row({ state: 'parked', reason: 'Stopped by the owner', stopped_by_owner_at: ago(60) })], 'Stopped by the owner42 min', /pnpm/, '~$1.80'],
+  ['stopped by the owner before its claim', [row({ state: 'ended', end_outcome: 'interrupted', run_id: null, reason: 'Stopped by the owner', stopped_by_owner_at: ago(60), ended_at: ago(60) })], 'Stopped by the owner42 min', /^Ended at /, '~$1.80'],
+  ['stopped by owner, an older row', [row({ state: 'ended', end_outcome: 'failed', reason: 'Stopped by owner', failure: 'Stopped by owner', ended_at: ago(60) })], 'StoppedDetails of RCP-2Stopped by owner42 min', /^Ended at /, '~$1.80'],
   ['damaged workspace', [row({ workspace_unreadable: true })], 'Working42 min', /ago\)Its saved workspace can’t be read$/, '~$1.80'],
 ];
 it.each(ROWS)('worker row: %s', async (_name, rows, stateText, sign, cost) => {
@@ -333,7 +337,8 @@ it('sends a message to a worker that has a run, keeps the text on an error and r
   const early = row({ item_id: 'RCP-3', title: 'Not up yet', state: 'starting', run_id: null });
   await show(data({ groups: [group([row(), early]), noEpic()] }));
   const { open, dialog, box, send } = await write(' ');
-  expect(cells('Not up yet')[6]).toBe('');
+  // Before its run, a worker can be stopped but not written to.
+  expect(cells('Not up yet')[6]).toBe('Stop');
   expect(send).toHaveProperty('disabled', true);
   fireEvent.change(box, { target: { value: ' Cover a paused project. ' } });
   fireEvent.click(send);
@@ -448,4 +453,52 @@ it('keeps an epic readable when nothing runs and no machine is known', async () 
   expect(section.textContent).toContain('No machine is known yet.');
   expect(section.textContent).toContain('No workers are running.');
   expect(section.textContent).toContain('No tickets are waiting to start.');
+});
+
+it('stops a worker after a confirm that starts on Cancel, and offers no Stop on a parked or stopped one', async () => {
+  api['workers.stop'].mockResolvedValue({
+    mutation_id: 'mut_stop',
+    dispatch_id: 'dp_RCP-2_working',
+  });
+  const parked = row({
+    item_id: 'RCP-3',
+    title: 'Waits for a review',
+    state: 'parked',
+    reason: 'On RCP-9',
+  });
+  const stopped = row({
+    item_id: 'RCP-4',
+    title: 'Already stopped',
+    state: 'parked',
+    stopped_by_owner_at: ago(60),
+  });
+  await show(data({ groups: [group([row(), parked, stopped]), noEpic()] }));
+  expand(/Show the workers of RCP-1/);
+  for (const title of ['Waits for a review', 'Already stopped'])
+    expect(
+      within(screen.getByText(title).closest('tr')!).queryByRole('button', { name: /^Stop/ }),
+    ).toBeNull();
+  const open = screen.getByRole('button', { name: 'Stop the worker on RCP-2' });
+  open.focus();
+  fireEvent.click(open);
+  const dialog = screen.getByRole('dialog', { name: 'Stop the implementer on RCP-2?' });
+  expect(dialog.textContent).toContain('A claimed ticket stays claimed');
+  expect(document.activeElement).toBe(within(dialog).getByRole('button', { name: 'Cancel' }));
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Stop worker' }));
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  expect(api['workers.stop']).toHaveBeenCalledWith({
+    params: { id: 'dp_RCP-2_working' },
+    body: { idempotency_key: expect.any(String) },
+  });
+  expect(document.activeElement).toBe(open);
+});
+
+it('keeps the Stop dialog open with the reason when Docket refuses it', async () => {
+  api['workers.stop'].mockRejectedValue(new Error('This worker has ended'));
+  await show(data());
+  expand(/Show the workers of RCP-1/);
+  fireEvent.click(screen.getByRole('button', { name: 'Stop the worker on RCP-2' }));
+  const dialog = screen.getByRole('dialog', { name: 'Stop the implementer on RCP-2?' });
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Stop worker' }));
+  expect((await within(dialog).findByRole('alert')).textContent).toContain('This worker has ended');
 });
